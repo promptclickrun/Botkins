@@ -53,6 +53,7 @@ export function fakeHost(answers = {}) {
     },
     paths: { documents: () => answers.documents ?? "/documents" },
     pdf: note("pdf", async () => Buffer.from("%PDF-test")),
+    snapshot: note("snapshot", async () => Buffer.from("\x89PNG-test")),
     theme: { set: note("theme.set") },
     background: { apply: note("background.apply", answers.background), refresh: note("background.refresh") },
     window: {

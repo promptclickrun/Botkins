@@ -13,12 +13,13 @@ const pause = () => new Promise((done) => setImmediate(done));
 const asJson = (path) => JSON.stringify(path).slice(1, -1);
 
 /**
- * Resolves to the set of `paths` named by a chat message.
+ * Resolves to the set of `paths` named by a chat message or a task/epic attachment.
  * @param options.dbFile  workspace.db, read on its own read-only connection. When it doesn't exist, only `chats` is read.
  * @param options.chats   the chats in memory (messages not yet saved count too).
+ * @param options.tasks   the tasks/epics in memory whose attachments may reference uploaded files.
  * @param options.open    opens the database (tests pass one that fails).
  */
-export async function uploadReferences(paths, { dbFile, chats = () => [], open = (file) => new DatabaseSync(file, { readOnly: true }), slice = REFERENCE_SLICE } = {}) {
+export async function uploadReferences(paths, { dbFile, chats = () => [], tasks = () => [], open = (file) => new DatabaseSync(file, { readOnly: true }), slice = REFERENCE_SLICE } = {}) {
   const wanted = new Map(paths.map((path) => [asJson(path), path]));
   const found = new Set();
   const look = (text) => {
@@ -29,6 +30,11 @@ export async function uploadReferences(paths, { dbFile, chats = () => [], open =
       wanted.delete(needle);
     }
   };
+  const liveTasks = tasks() ?? [];
+  for (let at = 0; at < liveTasks.length && wanted.size; at += slice) {
+    for (const task of liveTasks.slice(at, at + slice)) if (task?.attachments?.length) look(JSON.stringify(task.attachments));
+    await pause();
+  }
   const live = chats() ?? [];
   for (let at = 0; at < live.length && wanted.size; at += slice) {
     for (const chat of live.slice(at, at + slice)) for (const message of chat?.messages ?? []) look(JSON.stringify(message));

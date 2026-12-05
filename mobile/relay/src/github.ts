@@ -16,8 +16,6 @@ export const GITHUB_ROUTE_TTL_SECONDS = 300;
 export const GITHUB_ROUTE_TTL_MS = GITHUB_ROUTE_TTL_SECONDS * 1000;
 export const GITHUB_SETUP_STATE_TTL_SECONDS = 600; // 10 minutes
 export const GITHUB_SETUP_STATE_TTL_MS = GITHUB_SETUP_STATE_TTL_SECONDS * 1000;
-/** Per-room GitHub installation bindings expire after 7 days unless re-authorized via OAuth setup. */
-export const GITHUB_BINDING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const GITHUB_DELIVERY_DEDUPE_TTL_MS = 10 * 60_000;
 export const GITHUB_DELIVERY_DEDUPE_MAX = 4096;
 export const GITHUB_CLAIM_TTL_MS = 10 * 60_000;
@@ -129,8 +127,6 @@ export interface GitHubInstallationBinding {
   suspended: boolean;
   updatedAt: number;
   boundAt?: number;
-  expiresAt?: number;
-  expired?: boolean;
 }
 
 export interface GitHubSubscribeMessage {
@@ -186,8 +182,6 @@ export interface GitHubInstallationSyncFrame {
     suspended: boolean;
     updatedAt: number;
     boundAt?: number;
-    expiresAt?: number;
-    expired?: boolean;
   }>;
 }
 
@@ -291,16 +285,6 @@ export function normalizeSubscribedRepos(rawRepos: unknown): string[] | null {
   }
   out.sort();
   return out;
-}
-
-/** Reads the per-room GitHub binding TTL (defaults to 7 days; tests may override with `GITHUB_BINDING_TTL_MS`). */
-export function bindingTtlMsOf(env?: { GITHUB_BINDING_TTL_MS?: string } | null): number {
-  const raw = env?.GITHUB_BINDING_TTL_MS;
-  if (typeof raw === "string" && /^\d{1,12}$/.test(raw.trim())) {
-    const parsed = Number(raw.trim());
-    if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
-  }
-  return GITHUB_BINDING_TTL_MS;
 }
 
 /**
@@ -836,7 +820,14 @@ export async function mintSingleRepoInstallationToken(
       signal: AbortSignal.timeout(GITHUB_OAUTH_TIMEOUT_MS),
     });
     if (!res.ok) {
-      return { ok: false, error: res.status === 404 || res.status === 422 ? "repo_not_in_installation" : "github_token_failed", status: res.status };
+      // 404 on the installation itself: it was uninstalled. 403 naming a suspension: it was suspended.
+      // Either way the binding is dead, and the caller unbinds it (a webhook may have been missed).
+      if (res.status === 404) return { ok: false, error: "installation_gone", status: 404 };
+      if (res.status === 403) {
+        const message = String(((await res.json().catch(() => null)) as { message?: unknown } | null)?.message ?? "");
+        if (/suspend/i.test(message)) return { ok: false, error: "installation_suspended", status: 403 };
+      }
+      return { ok: false, error: res.status === 422 ? "repo_not_in_installation" : "github_token_failed", status: res.status };
     }
     const body = (await res.json().catch(() => null)) as {
       token?: string;

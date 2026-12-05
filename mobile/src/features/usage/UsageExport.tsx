@@ -1,0 +1,81 @@
+// Usage › Export: what (the view that is open, or the full report), as what (CSV, PNG, HTML), and
+// for a PNG or HTML, the layout (portrait as on the phone, landscape as on the computer). The
+// computer makes the file ("usage-export-v1") and the phone's share sheet saves or sends it.
+import { router, useLocalSearchParams } from "expo-router";
+import { Check, FileOutput } from "lucide-react-native";
+import { useState } from "react";
+import { View } from "react-native";
+import { shareFile } from "@/state/files";
+import { useCapability, useOnline } from "@/state/hooks";
+import { api } from "@/state/link";
+import { showToast } from "@/state/store";
+import { EmptyState, Group, Label, Row, Sheet, useTheme } from "@/ui";
+import { EXPORT_FORMATS, EXPORT_ORIENTATIONS, EXPORT_SCOPES, type ExportFormat, type ExportOrientation, type ExportScope, isUsageTab, tabLabel } from "./view";
+
+export default function UsageExport() {
+  const params = useLocalSearchParams<{ days?: string; harness?: string; tab?: string; harnessLabel?: string }>();
+  const { colors, dark } = useTheme();
+  const can = useCapability("usage-export-v1");
+  const online = useOnline();
+  const days = [7, 30, 90].includes(Number(params.days)) ? Number(params.days) : 7;
+  const tab = isUsageTab(params.tab) ? params.tab : "overview";
+  const harness = params.harness || "";
+  const [scope, setScope] = useState<ExportScope>("view");
+  const [format, setFormat] = useState<ExportFormat>("csv");
+  // The phone's own shape first.
+  const [orientation, setOrientation] = useState<ExportOrientation>("portrait");
+  const [busy, setBusy] = useState(false);
+  const check = <Check size={18} color={colors.accentText} strokeWidth={2.6} />;
+
+  const go = async () => {
+    setBusy(true);
+    try {
+      const file = await api.exportUsageFile({ days, tab, scope, format, ...(harness && scope === "view" && { harness }), ...(format !== "csv" && { orientation }), ...(dark && format !== "csv" && { dark: true }) });
+      if (await shareFile(file)) {
+        showToast("Exported.", "success");
+        router.back();
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "That didn't work.", "error");
+    }
+    setBusy(false);
+  };
+
+  const viewNote = tabLabel(tab) + " · " + days + " days" + (harness ? " · " + (params.harnessLabel || harness) : "");
+  return (
+    <Sheet title="Export usage" action="Export" onAction={() => void go()} actionDisabled={!can || !online || busy} actionLoading={busy}>
+      {!can ? (
+        <EmptyState icon={FileOutput} title="Update the app on your computer" />
+      ) : (
+        <>
+          <View>
+            <Label>What</Label>
+            <Group>
+              {EXPORT_SCOPES.map((item) => (
+                <Row key={item.id} title={item.label} subtitle={item.id === "view" ? viewNote : item.note} trailing={item.id === scope ? check : undefined} onPress={() => setScope(item.id)} />
+              ))}
+            </Group>
+          </View>
+          <View>
+            <Label>Export as</Label>
+            <Group>
+              {EXPORT_FORMATS.map((item) => (
+                <Row key={item.id} title={item.label} subtitle={item.note} trailing={item.id === format ? check : undefined} onPress={() => setFormat(item.id)} />
+              ))}
+            </Group>
+          </View>
+          {format !== "csv" && (
+            <View>
+              <Label>Layout</Label>
+              <Group>
+                {EXPORT_ORIENTATIONS.map((item) => (
+                  <Row key={item.id} title={item.label} subtitle={item.note} trailing={item.id === orientation ? check : undefined} onPress={() => setOrientation(item.id)} />
+                ))}
+              </Group>
+            </View>
+          )}
+        </>
+      )}
+    </Sheet>
+  );
+}

@@ -31,6 +31,10 @@ own. A request makes its sound through the card; a finished turn still gets its 
 - **Who draws it.** The phone, only while the app is in front (it knows a turn's steps only for the
   chat on screen). The computer holds back then, and sends the whole card again the moment the app
   leaves (`link.push.presence` false), so the card shows each chat's current step from then on.
+  iOS hides the Lock Screen card and the Dynamic Island while the app is in front, so the phone
+  sends only milestones then (a chat's phase changes, a chat is added or gone: `activityMilestone`
+  and `cardMarks` in `src/state/activityPace.ts`) and brings the card fully up to date once as the
+  app leaves the foreground.
 - **One chat.** With one chat on it, the card shows that chat's last two steps and the latest
   sentence of thinking under its row (from the sealed `s` and `th`).
 - **Ending.** Once every chat on it has ended, the computer sends that as an update and keeps the
@@ -176,6 +180,12 @@ A risky approval opens the app and asks for Face ID first. Nothing secret is eve
 Widgets read a snapshot the app writes to its App Group (`group.app.botkins.mobile`,
 `widgets.json`). It holds each paired computer's Botkins (looks, states, the newest chats), plans
 and limits, and model names. Nothing in it leaves the phone. The computer is not involved.
+
+The app asks iOS which widget kinds are installed when it starts and each time it comes to the
+front. A write reloads only the installed kinds whose data changed (`setWidgetDataFor`,
+`widgetPrints` in `src/state/widgetData.ts`). While the app is in front, nothing is written when no
+changed kind is installed. In the background the file is still written, because the Share sheet
+and the Live Activities read it too.
 
 With spaces (`spaces-v1`) it also holds `panels`: for each panel of the person's spaces, pinned
 spaces first, its title, the one thing it says (`value` and `note`: `panelHeadline` in

@@ -1254,6 +1254,10 @@ test("live voice: the chat so far, newest last, only what was said, labelled and
   assert.match(kept, /^\(Earlier messages left out\.\)/);
   for (const line of kept.split("\n").slice(1)) assert.ok(line.length <= LIVE_LIMITS.message + 20, "each message is cut: " + line.length);
   assert.equal(liveTranscript([], { botName: "Pip" }), "");
+  assert.equal(
+    liveTranscript([said("assistant", "Showings tonight ([JustWatch](https://justwatch.com/x)).")], { botName: "Pip" }),
+    "Pip: Showings tonight.",
+  );
 });
 
 test("live voice: the instructions answer from what is known, ask the bot for new work, and carry the identity", () => {

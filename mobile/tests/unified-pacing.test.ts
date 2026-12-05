@@ -1,0 +1,110 @@
+// Unified mode (two or more computers) keeps the same 250 ms text pacing as one computer, and a
+// structural change still reaches the store at once. Runs the real link.ts, batcher and store with
+// stand-ins for the native modules and the link clients.
+import assert from "node:assert/strict";
+import Module, { createRequire } from "node:module";
+import { test } from "node:test";
+
+const load = createRequire(__filename);
+function standIn(path: string, exports: unknown) {
+  const id = load.resolve(path);
+  const replacement = new Module(id);
+  replacement.exports = exports;
+  replacement.loaded = true;
+  load.cache[id] = replacement;
+}
+
+type Options = { onParts(parts: Record<string, unknown>): void; onState(link: string): void };
+const clients = new Map<string, Options>();
+const pairings = ["h1", "h2"].map((serverId) => ({ serverId, secretKey: "s", serverKey: "k", name: serverId, deviceId: "phone", hosts: ["localhost"] }));
+
+standIn("react-native", { AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" } });
+standIn("expo-device", {});
+standIn("expo-network", {});
+standIn("expo-crypto", { getRandomBytes: (n: number) => new Uint8Array(n) });
+standIn("expo/fetch", { fetch: async () => { throw new Error("unexpected network call"); } });
+standIn("../src/state/nearby", {});
+standIn("../src/state/presence", {});
+standIn("../modules/botkins-cipher", { nativeCipher: null });
+const prefs = { primaryHost: null, unifiedHosts: true, excludedUnifiedHosts: [], settingsHost: null };
+standIn("../src/state/prefs", { usePrefs: { getState: () => prefs }, loadPrefs: async () => {}, setPrefs() {} });
+standIn("../src/state/chatPrefs", { useChatPrefs: { subscribe() {}, getState: () => ({ textStreaming: true }) }, textMode: () => "chunks" });
+standIn("../src/state/keep", {
+  keep: async () => {},
+  forget: async () => {},
+  readKept: async (key: string) => {
+    if (key === "botkins.computers.v1") return JSON.stringify({ current: "h1", ids: ["h1", "h2"] });
+    const pairing = pairings.find((item) => key.endsWith(item.serverId));
+    return pairing ? JSON.stringify(pairing) : null;
+  },
+});
+standIn("../src/link/client", {
+  LinkError: class extends Error {},
+  LinkClient: class {
+    constructor(pairing: { serverId: string }, options: Options) { clients.set(pairing.serverId, options); }
+    start() {}
+    stop() {}
+    watch() {}
+    watchReasoning() {}
+    textStreamingChanged() {}
+    rest() {}
+    wake() {}
+  },
+});
+
+test("unified text ticks pace like one computer; a message, approval or run status commits at once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const { boot } = load("../src/state/link");
+  const { useApp } = load("../src/state/store");
+  await boot();
+  assert.deepEqual([...clients.keys()].sort(), ["h1", "h2"], "both computers are followed");
+  const h1 = clients.get("h1")!;
+  const h2 = clients.get("h2")!;
+  const chats = [{ id: "c1", bot: "b1", title: "One", time: 1 }];
+  for (const host of [h1, h2]) {
+    host.onState("online");
+    host.onParts({ bots: [], chats: host === h1 ? chats : [], runs: [], live: {} });
+  }
+  t.mock.timers.tick(2000);
+
+  let commits = 0;
+  const stop = useApp.subscribe(() => commits++);
+  // 30 text ticks over 3 s on the first computer, as unified-pacing-bench.ts sends them.
+  for (let i = 1; i <= 30; i++) {
+    h1.onParts({ "text:c1": { stream: "w".repeat(i), thinking: "" } });
+    t.mock.timers.tick(100);
+  }
+  t.mock.timers.tick(1000);
+  if (process.env.PACING_COUNT) console.log("unified store commits:", commits);
+  assert.ok(commits <= 13, `30 text ticks made ${commits} store commits; one computer makes 13`);
+  assert.ok(commits >= 10, `the words still arrive every 250 ms or so (${commits} commits)`);
+  assert.equal(useApp.getState().texts.c1?.stream, "w".repeat(30), "the newest words reach the store");
+
+  // A new message commits at once, with the words held before it.
+  h1.onParts({ "text:c1": { stream: "w".repeat(31), thinking: "" } });
+  commits = 0;
+  h1.onParts({ "chat:c1": { id: "c1", from: 0, total: 1, messages: [{ id: "m1", role: "assistant", text: "done" }], runs: [] }, "text:c1": null });
+  assert.equal(commits, 1, "a new message commits without waiting");
+  assert.equal(useApp.getState().texts.c1, undefined);
+
+  // An approval from the other computer: its live list changes, so the merged lists are pushed at once.
+  commits = 0;
+  h2.onParts({ live: { streams: {}, intents: {}, thinking: {}, speakers: {}, queued: {}, requests: [{ id: "r1", chat: "c9", time: 5 }], active: [] } });
+  assert.ok(commits >= 1, "an approval commits without waiting");
+  assert.equal(useApp.getState().parts.live?.requests?.length, 1);
+
+  // A run's status change commits at once.
+  h1.onParts({ runs: [{ id: "run1", status: "running", time: 2 }] });
+  assert.equal(useApp.getState().parts.runs?.[0]?.status, "running", "a new run commits without waiting");
+  h1.onParts({ runs: [{ id: "run1", status: "done", time: 2 }] });
+  assert.equal(useApp.getState().parts.runs?.[0]?.status, "done", "a run status change commits without waiting");
+
+  // A computer going offline still updates the merged view, and the same state twice does nothing.
+  commits = 0;
+  h2.onState("offline");
+  assert.equal(useApp.getState().unifiedHosts.find((host: { id: string }) => host.id === "h2")?.state, "offline");
+  const afterOffline = commits;
+  h2.onState("offline");
+  assert.equal(commits, afterOffline, "an unchanged link state rebuilds nothing");
+  stop();
+});

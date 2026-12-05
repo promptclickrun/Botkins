@@ -55,6 +55,39 @@ function runSummaryDelta(previous, next, base) {
   return previous && next && { patch: "summaries", base, ...rowsDelta(previous, next) };
 }
 
+/** A chat row without `context`: a client with "chat-summary-deltas-v1" gets it in `context:<id>` for the chats it watches. */
+const leanRow = (row) => {
+  if (!row || typeof row !== "object" || !("context" in row)) return row;
+  const { context: _context, ...rest } = row;
+  return rest;
+};
+
+/**
+ * The `chats` part for a client with "chat-summary-deltas-v1": rows without `context`, and after the
+ * first whole list only the rows that changed since the version the client acknowledged. `json` is
+ * undefined when no row changed (only a context did): the part is then not sent, and the client
+ * moves its base to the new version. Caches follow `runRowsFor`.
+ */
+export function chatRowsFor(part, previous, acknowledged) {
+  if (!part.chatDelivery) {
+    const rows = JSON.parse(part.json);
+    const lean = Array.isArray(rows) ? rows.map(leanRow) : rows;
+    const baseline = rowsById(lean);
+    part.chatDelivery = { full: JSON.stringify(lean), snapshot: baseline && { version: part.v, baseline }, patches: new WeakMap() };
+  }
+  const { full, snapshot, patches } = part.chatDelivery;
+  if (!snapshot || !previous || previous.version !== acknowledged) return { json: full, snapshot };
+  let delivery = patches.get(previous);
+  if (!delivery) {
+    const delta = rowsDelta(previous.baseline, snapshot.baseline);
+    const empty = !delta.set && !delta.remove && !delta.order;
+    const patch = !empty && JSON.stringify({ patch: "chats", base: acknowledged, ...delta });
+    delivery = { json: empty ? undefined : Buffer.byteLength(patch) < Buffer.byteLength(full) ? patch : full, snapshot };
+    patches.set(previous, delivery);
+  }
+  return delivery;
+}
+
 /** All caches belong to one authorized, versioned part. Sessions remember only the snapshot sent
  * to them. Two phones with the same view and base share the decoded projection and the wire patch. */
 export function runRowsFor(part, summaries, previous, acknowledged) {

@@ -3,6 +3,7 @@
 // background. The native side saves it in the App Group and asks iOS to draw the widgets again.
 import { AppState } from "react-native";
 import { Activities } from "../../modules/botkins-activity";
+import { count } from "./ledger";
 import { lookOf } from "@/data/botLook";
 import { watchFaces } from "@/data/downloadedFaces";
 import { readPanels, readSpaceOnce, watchSpaceContents } from "@/features/spaces/data";
@@ -12,12 +13,36 @@ import { isUnifiedActive, pooledEntries } from "./link";
 import { loadProviderUsage, providerUsageNow, watchProviderUsage } from "./providerUsage";
 import { type QuietLive, useApp } from "./store";
 import { unscopeValueForHost } from "./unified";
-import { computerPart, panelParts, sameSnapshot, type WidgetSnapshot, withComputer } from "./widgetData";
+import { changedKinds, computerPart, panelParts, type WidgetPrints, type WidgetSnapshot, widgetPrints, widgetWrite, withComputer } from "./widgetData";
 
 /** Plans and limits older than this are asked for again when the app comes to the front and a usage widget is on show. */
 const USAGE_OLD_MS = 10 * 60_000;
 
 let saved: WidgetSnapshot | undefined;
+/** What each widget kind read from `saved`, so a check needs one pass over the new snapshot. */
+let prints: WidgetPrints | undefined;
+/** The widget kinds the person has put somewhere, asked at start and on each foreground; null until known. */
+let installed: string[] | null = null;
+/** Kinds that changed while nothing showing them was installed: reloaded once one is. */
+const missed = new Set<string>();
+
+/** Asks iOS which widgets are on show. A build without the call leaves it unknown (every change reloads). */
+async function readInstalled() {
+  if (!Activities?.installedWidgets) return;
+  try {
+    const next = await Activities.installedWidgets();
+    const added = next.filter((kind) => !installed?.includes(kind) && missed.has(kind));
+    installed = next;
+    // A widget put on the Home Screen since the last write gets what it missed: one full write now.
+    if (added.length) {
+      for (const kind of added) missed.delete(kind);
+      prints = undefined;
+      pacer.flushNow();
+    }
+  } catch {
+    // Unknown: writes go on as before.
+  }
+}
 
 function toQuietLive(live: NonNullable<ReturnType<typeof pooledEntries>[number]["parts"]["live"]>): QuietLive {
   const streams: Record<string, boolean> = {};
@@ -78,9 +103,23 @@ function snapshotNow(): WidgetSnapshot | undefined {
 
 function write() {
   const next = snapshotNow();
-  if (!next || !Activities?.setWidgetData || sameSnapshot(saved, next)) return;
+  if (!next || !Activities?.setWidgetData) return;
+  const nextPrints = widgetPrints(next);
+  const changed = changedKinds(prints, nextPrints);
+  const plan = widgetWrite(changed, Activities.setWidgetDataFor ? installed : null, AppState.currentState === "active");
+  // Kinds nobody has on show are noted, and reloaded when the person adds one.
+  if (installed) for (const kind of changed) if (!installed.includes(kind)) missed.add(kind);
+  if (!plan.write) return;
   saved = next;
-  void Activities.setWidgetData(JSON.stringify(next)).catch(() => {});
+  prints = nextPrints;
+  const json = JSON.stringify(next);
+  if (Activities.setWidgetDataFor) {
+    if (plan.reload.length) count("widgetReloads", plan.reload.length);
+    void Activities.setWidgetDataFor(json, plan.reload).catch(() => {});
+  } else {
+    count("widgetReloads");
+    void Activities.setWidgetData(json).catch(() => {});
+  }
 }
 const pacer = createCoalescedPacer({ quietMs: WIDGET_QUIET_MS, minIntervalMs: WIDGET_MIN_INTERVAL_MS, run: write });
 const soon = () => {
@@ -126,11 +165,15 @@ export async function startWidgets() {
   started = true;
   try {
     const kept = await Activities.getWidgetData?.();
-    if (kept) saved = JSON.parse(kept) as WidgetSnapshot;
+    if (kept) {
+      saved = JSON.parse(kept) as WidgetSnapshot;
+      prints = widgetPrints(saved);
+    }
   } catch {
     // Unreadable: the next write starts it afresh.
   }
   syncFaces();
+  await readInstalled();
   useApp.subscribe((state, before) => {
     if (state.parts.bots !== before.parts.bots || state.parts.chats !== before.parts.chats || state.parts.runs !== before.parts.runs || state.parts.live !== before.parts.live || state.models !== before.models || state.pairing !== before.pairing || state.synced !== before.synced) soon();
     if (state.parts.spaces !== before.parts.spaces) soon();
@@ -144,6 +187,7 @@ export async function startWidgets() {
   watchSpaceContents(soon);
   AppState.addEventListener("change", (next) => {
     if (next === "active") {
+      void readInstalled();
       void freshUsage();
       void freshPanels();
     } else pacer.flushNow();

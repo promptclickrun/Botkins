@@ -17,6 +17,7 @@ import { POSES } from "./botkin-svg.mjs";
 import { agree } from "./crypto.mjs";
 import { Failure } from "./tools.mjs";
 import { wavFromPcm } from "./voice.mjs";
+import { stripCitationLinks } from "./voice-citations.mjs";
 
 export const GADGET_CAPABILITY = "gadgets-v1";
 /** Settings, Wi-Fi, restart and the Botkin's faces (gadget/docs/contract.md, "Settings"). */
@@ -207,6 +208,7 @@ export function speakable(markdown) {
   text = text.replace(/(^|\n)[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(\n[ \t]*\2[ \t]*(?=\n|$)|$)/g, "$1\nCode block.\n");
   text = text.replace(/(^|\n\n)((?: {4}|\t)[^\n]*(?:\n(?: {4}|\t)[^\n]*)*)/g, "$1Code block.");
   text = text.replace(/<!--[\s\S]*?-->/g, " ").replace(/<\/?[a-z][^>]*>/gi, " ");
+  text = stripCitationLinks(text);
   text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, (_all, alt) => (alt.trim() ? "Image: " + alt.trim() + "." : ""));
   text = text.replace(/\[([^\]]+)\]\((?:[^()]|\([^)]*\))*\)/g, "$1");
   text = text.replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1");

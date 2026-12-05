@@ -1,56 +1,58 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { buildFrostBands, buildFrostVeil, FROST_INTENSITIES, frostBandHeight } from "../src/ui/frostBands";
+import { BACKDROP_IDS } from "../src/ui/backdrops";
+import { buildFrostVeil, FROST_INTENSITY, frostBlurCount, frostBlurHeight } from "../src/ui/frostBands";
 
-test("progressive frost builds strictly decreasing overlapping blur bands with increasing intensity", () => {
-  const bands = buildFrostBands(97, 140);
-  assert.equal(bands.length, 4);
-  assert.equal(bands[0].height, 140, "outermost band starts at full reach");
-  assert.ok(bands[0].intensity <= 3, "outermost onset is sub-pixel gentle so there is no hard line");
-  for (let i = 1; i < bands.length; i++) {
-    assert.ok(bands[i].height < bands[i - 1].height, "each tighter band steps closer to the screen edge");
-    assert.ok(bands[i].intensity > bands[i - 1].intensity, "blur compounds progressively toward the edge");
-  }
-  assert.ok(bands.at(-1)!.height < 40 && bands.at(-1)!.height > 0);
+test("Clean backdrop mounts no blur view: the canvas veil alone frosts the edge", () => {
+  assert.equal(frostBlurCount({ ios: true, reduceTransparency: false, backdrop: "clean" }), 0);
 });
 
-test("progressive frost handles zero, tiny, and collapsed whole/end ranges without duplicate or zero heights", () => {
-  assert.deepEqual(buildFrostBands(0, 0), []);
-  assert.deepEqual(buildFrostBands(0, -10), []);
-  for (const [whole, end] of [[0, 44], [6, 40], [100, 100], [120, 80], [2, 5]] as const) {
-    const bands = buildFrostBands(whole, end);
-    assert.ok(bands.length > 0);
-    for (let i = 0; i < bands.length; i++) {
-      assert.ok(bands[i].height >= 1 && bands[i].height <= end);
-      if (i > 0) assert.ok(bands[i].height < bands[i - 1].height);
-    }
+test("every other backdrop mounts exactly one blur view per edge, so at most 2 per chat", () => {
+  for (const backdrop of BACKDROP_IDS.filter((id) => id !== "clean")) {
+    const perEdge = frostBlurCount({ ios: true, reduceTransparency: false, backdrop });
+    assert.equal(perEdge, 1, backdrop);
+    assert.ok(perEdge * 2 <= 2, "top + bottom frost stays within 2 blur views per chat");
   }
 });
 
-test("frostBandHeight interpolates continuously across dynamic transitions without jumps", () => {
+test("Reduce Transparency and non-iOS mount no blur view on any backdrop", () => {
+  for (const backdrop of BACKDROP_IDS) {
+    assert.equal(frostBlurCount({ ios: true, reduceTransparency: true, backdrop }), 0, backdrop);
+    assert.equal(frostBlurCount({ ios: false, reduceTransparency: false, backdrop }), 0, backdrop);
+  }
+});
+
+test("the single blur band stays inside the frost span and past its strong zone", () => {
+  assert.equal(frostBlurHeight(0, 0), 0);
+  assert.equal(frostBlurHeight(10, -5), 0);
+  assert.equal(frostBlurHeight(10, Number.NaN), 0);
+  for (const [whole, end] of [[97, 140], [0, 44], [6, 40], [100, 100], [120, 80], [2, 5]] as const) {
+    const height = frostBlurHeight(whole, end);
+    assert.ok(height > 0 && height <= end + 0.001, `${whole},${end}`);
+    assert.ok(height >= Math.min(end, whole) * 0.42, "blur covers the strong zone behind the chrome");
+  }
+  assert.ok(FROST_INTENSITY > 0 && FROST_INTENSITY <= 100);
+});
+
+test("frostBlurHeight interpolates continuously across chrome transitions without jumps", () => {
   // Portrait carousel expanded (98, 130) -> tucked pill (56, 81), and landscape (28, 52) -> (0, 19).
   for (const [from, to] of [
     [[98, 130], [56, 81]],
     [[28, 52], [0, 19]],
     [[38, 64], [74, 100]],
   ] as const) {
-    let prev = FROST_INTENSITIES.map((_, i) => frostBandHeight(i, from[0], from[1]));
+    let prev = frostBlurHeight(from[0], from[1]);
     for (let step = 1; step <= 20; step++) {
       const t = step / 20;
       const whole = from[0] + (to[0] - from[0]) * t;
       const end = from[1] + (to[1] - from[1]) * t;
-      const heights = FROST_INTENSITIES.map((_, i) => frostBandHeight(i, whole, end));
-      for (let i = 0; i < heights.length; i++) {
-        assert.ok(heights[i] > 0 && heights[i] <= end + 0.001);
-        if (i > 0) assert.ok(heights[i] < heights[i - 1], "bands stay strictly ordered throughout animation");
-        assert.ok(Math.abs(heights[i] - prev[i]) < 4, "no discontinuous jump between adjacent animation frames");
-      }
-      prev = heights;
+      const height = frostBlurHeight(whole, end);
+      assert.ok(height > 0 && height <= end + 0.001);
+      assert.ok(Math.abs(height - prev) < 4, "no discontinuous jump between adjacent animation frames");
+      prev = height;
     }
   }
-  assert.equal(frostBandHeight(0, 0, 0), 0);
-  assert.equal(frostBandHeight(0, 10, -5), 0);
 });
 
 test("frost veil mirrors stops cleanly between top and bottom edges and stays translucent with live blur", () => {
@@ -71,10 +73,13 @@ test("frost veil mirrors stops cleanly between top and bottom edges and stays tr
   assert.equal(fallback.alphas.at(-1), 0);
 });
 
-test("Frost keeps unmasked BlurViews mounted with stable slot keys during dynamic resizing", () => {
+test("Frost mounts one unmasked BlurView per edge, gated by frostBlurCount, and keeps it mounted while resizing", () => {
   const source = readFileSync(new URL("../src/ui/Frost.tsx", import.meta.url), "utf8");
+  assert.equal(source.match(/<BlurView\b/g)?.length, 1, "exactly one BlurView element per Frost edge");
+  assert.doesNotMatch(source, /FROST_INTENSITIES|FrostBandSlice/, "no stacked blur bands");
+  assert.match(source, /frostBlurCount\(/, "the Clean / Reduce Transparency gate decides whether blur mounts");
   assert.doesNotMatch(source, /MaskedView|masked-view/);
-  assert.doesNotMatch(source, /key=\{band\.height\}/, "height-keyed BlurViews would unmount/remount on resize");
+  assert.match(source, /useAnimatedStyle\(\(\) => \(\{\s*height: frostBlurHeight/, "height animates on the UI thread");
   assert.match(source, /systemUltraThinMaterialLight/);
   assert.match(source, /systemUltraThinMaterialDark/);
 });

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronRight, Layers, MessageCircle, Play, Plus, RotateCcw, Send, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { Check, ChevronRight, FileText, Layers, MessageCircle, Paperclip, Play, Plus, RotateCcw, Send, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { Button } from "glisse";
 import { BotAvatar } from "./Avatar";
 import { RichText } from "./RichText";
-import type { BotTask, Project, State, TaskKind, TaskPriority, TaskReviewMode, TaskStatus } from "./types";
+import type { Attachment, BotTask, Project, State, TaskKind, TaskPriority, TaskReviewMode, TaskStatus } from "./types";
 import { Folded, WorkBar, WorkNeeds, type WorkNav } from "./WorkBar";
 import "./tasks.css";
 
@@ -60,6 +60,7 @@ export default function TasksPage({
   const [formParentId, setFormParentId] = useState<string>("");
   const [formOrchestratorId, setFormOrchestratorId] = useState<string>("");
   const [formReview, setFormReview] = useState<TaskReviewMode>("person");
+  const [formAttachments, setFormAttachments] = useState<Attachment[]>([]);
   const dialog = useRef<HTMLDialogElement>(null);
 
   const allActive = useMemo(() => (state.tasks ?? []).filter((t) => t.status !== "archived"), [state.tasks]);
@@ -119,6 +120,7 @@ export default function TasksPage({
       setFormParentId(item.parentId ?? "");
       setFormOrchestratorId(item.orchestratorBotId ?? "");
       setFormReview(item.review ?? (item.orchestratorBotId ? "bot" : "person"));
+      setFormAttachments(item.attachments ? [...item.attachments] : []);
     } else {
       const k: TaskKind = item.kind ?? "task";
       const parentEpic = item.parentId ? epicMap.get(item.parentId) : undefined;
@@ -127,6 +129,7 @@ export default function TasksPage({
       setFormParentId(k === "epic" ? "" : (item.parentId ?? epicFilter ?? ""));
       setFormOrchestratorId(parentEpic?.orchestratorBotId ?? "");
       setFormReview(parentEpic?.orchestratorBotId ? "bot" : "person");
+      setFormAttachments([]);
     }
   }
 
@@ -212,6 +215,12 @@ export default function TasksPage({
             <small>{bot?.name ?? "Anyone"}</small>
             {reviewer && <span className="task-reviewer-badge">Reviewing: {reviewer}</span>}
             {orchestrator && <span className="task-orch-badge">Orch: {orchestrator}</span>}
+            {!!t.attachments?.length && (
+              <span className="task-attach-badge" title={t.attachments.map((a) => a.name).join(", ")}>
+                <Paperclip size={11} aria-hidden="true" />
+                {t.attachments.length}
+              </span>
+            )}
             {t.priority !== "normal" && <em>{t.priority}</em>}
           </span>
         </button>
@@ -536,6 +545,7 @@ export default function TasksPage({
                     parentId: isEpic ? null : (formParentId || null),
                     priority: String(f.get("priority")) as TaskPriority,
                     review,
+                    attachments: formAttachments,
                     ...(!current && { status: editing.status as "later" | "ready" }),
                   }),
                 true,
@@ -630,8 +640,62 @@ export default function TasksPage({
             </label>
             <label>
               Details
-              <textarea name="body" rows={4} maxLength={8000} defaultValue={current?.body} disabled={currentRunning} />
+              <textarea name="body" rows={6} maxLength={100000} defaultValue={current?.body} disabled={currentRunning} />
             </label>
+
+            <div className="task-attachments-box">
+              <div className="task-attachments-head">
+                <small>Attachments{formAttachments.length ? ` (${formAttachments.length})` : ""}</small>
+                {!currentRunning && (
+                  <button
+                    type="button"
+                    className="btn soft small"
+                    disabled={formAttachments.length >= 10}
+                    onClick={() =>
+                      void api
+                        .chooseFiles()
+                        .then((picked) => {
+                          if (!picked?.length) return;
+                          setFormAttachments((prev) => {
+                            const seen = new Set(prev.map((a) => a.path));
+                            const merged = [...prev];
+                            for (const file of picked) {
+                              if (merged.length >= 10 || seen.has(file.path)) continue;
+                              seen.add(file.path);
+                              merged.push(file);
+                            }
+                            return merged;
+                          });
+                        })
+                        .catch(fail)
+                    }
+                  >
+                    <Paperclip size={13} aria-hidden="true" /> Attach files
+                  </button>
+                )}
+              </div>
+              {formAttachments.length > 0 ? (
+                <ul className="task-attachments-list">
+                  {formAttachments.map((file) => (
+                    <li key={file.path} className="task-attachment-chip">
+                      <FileText size={13} aria-hidden="true" />
+                      <span title={file.path}>{file.name}</span>
+                      {!currentRunning && (
+                        <button
+                          type="button"
+                          aria-label={"Remove " + file.name}
+                          onClick={() => setFormAttachments((prev) => prev.filter((item) => item.path !== file.path))}
+                        >
+                          <X size={12} aria-hidden="true" />
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="epic-children-empty">Attach full plans, specs, or reference files (up to 10).</p>
+              )}
+            </div>
 
             <div className="pref-columns">
               <label>

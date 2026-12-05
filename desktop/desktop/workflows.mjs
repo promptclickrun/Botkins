@@ -29,6 +29,10 @@ import {
   validateWorkflow,
   isValidFieldName,
 } from "./workflow-fields.mjs";
+import { cleanCredentialDestinations } from "./workflow-credential-destinations.mjs";
+import { shownText } from "./shown-text.mjs";
+import { turnLive } from "./child-work.mjs";
+import { changedStepSettings, credentialChanges, credentialReviewKey, shownConfig, upstreamNodes } from "./workflow-credential-review.mjs";
 import {
   WorkflowGithubAuth,
   createDefaultGithubPoller,
@@ -79,6 +83,15 @@ const MAX_WEBHOOK_SIGNATURES = 16;
 const ACTIVE_STATUSES = new Set(["running", "waiting_approval"]);
 const FINAL_STEP_STATUSES = new Set(["completed", "failed", "skipped", "rejected"]);
 const GOAL_CATEGORIES = ["health", "relationships", "finance", "career", "interests", "productivity", "other"];
+
+/**
+ * The next updatedAt for a workflow: now, but always later than its last one. A bot's approved
+ * change is refused when updatedAt moved while the card waited (Workflows.update), so two
+ * changes in the same millisecond must still differ.
+ */
+function nextUpdatedAt(wf, now = Date.now()) {
+  return Math.max(now, (Number(wf?.updatedAt) || 0) + 1);
+}
 
 function clampStr(v, max = 200) {
   return typeof v === "string" ? v.trim().slice(0, max) : "";
@@ -840,15 +853,191 @@ export function cleanWorkflowCredentials(list) {
     const name = clampStr(raw.name, 120) || id;
     const source = clampStr(raw.source, 40) || "vault";
     const kind = clampStr(raw.kind, 40);
+    // `destinations` pins where the step may send this credential (desktop/workflow-credential-destinations.mjs).
+    // A list that is present stays present, even when it cleans to empty: an empty list allows nothing.
+    const destinations = Array.isArray(raw.destinations) ? cleanCredentialDestinations(raw.destinations).list : null;
     out.push({
       id,
       name,
       source,
       ...(kind ? { kind } : {}),
+      ...(destinations ? { destinations } : {}),
     });
     if (out.length >= MAX_WORKFLOW_CREDENTIALS) break;
   }
   return out;
+}
+
+/**
+ * The credential list a bot proposes for a step. Each entry is `{ id, destinations }`; an id the step
+ * already carries may leave out `destinations` to keep what it has. A new or changed entry must pin at
+ * least one destination. Names and sources are filled in from the credential store before the card.
+ */
+function proposedCredentials(raw, before, nodeId) {
+  if (!Array.isArray(raw)) throw new Error(`Credentials on ${nodeId} must be a list of { id, destinations }.`);
+  if (raw.length > MAX_WORKFLOW_CREDENTIALS) throw new Error(`Step ${nodeId} can attach at most ${MAX_WORKFLOW_CREDENTIALS} credentials.`);
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    const id = typeof item?.id === "string" ? item.id.trim() : "";
+    if (!id) throw new Error(`Each credential on ${nodeId} needs the id that find_saved_credentials returned.`);
+    if (seen.has(id)) throw new Error(`Duplicate credential id "${id}" on ${nodeId}.`);
+    seen.add(id);
+    const kept = before.find((c) => c.id === id);
+    if (item.destinations === undefined && kept) {
+      out.push(kept);
+      continue;
+    }
+    const cleaned = cleanCredentialDestinations(item.destinations, { strict: true });
+    if (cleaned.error) throw new Error(`Credential "${id}" on ${nodeId}: ${cleaned.error}`);
+    if (!cleaned.list.length) {
+      throw new Error(`Credential "${id}" on ${nodeId} needs at least one destination (a host like api.example.com, or an https:// address).`);
+    }
+    out.push({ id, name: kept?.name || id, source: kept?.source || "vault", ...(kept?.kind ? { kind: kept.kind } : {}), destinations: cleaned.list });
+  }
+  return out;
+}
+
+const CREDENTIAL_SOURCE_LABELS = { vault: "Botkins Vault", onepassword: "1Password", bitwarden: "Bitwarden", protonpass: "Proton Pass" };
+const CHANGE_REASON_LABELS = {
+  credentials: "credentials",
+  prompt: "step prompt",
+  settings: "step settings",
+  bot: "bot",
+  triggers: "triggers",
+  upstream: "steps that feed it",
+};
+
+/** Text shown line by line, so a prompt keeps its lines and every hidden character is still spelled out. */
+const shownLines = (text) => String(text ?? "").split(/\r?\n/).map(shownText).join("\n");
+
+function credentialLines(node) {
+  const list = cleanWorkflowCredentials(node?.config?.credentials);
+  if (!list.length) return ["  (none)"];
+  return list.map((c) => {
+    const where = Array.isArray(c.destinations)
+      ? c.destinations.length
+        ? "only to " + c.destinations.map(shownText).join(", ") + " (HTTPS requests, and logins or forms on those pages in the Botkins extension)"
+        : "nowhere (no destination)"
+      : "any site the prompt names (attached by you in the canvas)";
+    return `  - ${shownText(c.name)} (${shownText(c.kind || "login")}, ${CREDENTIAL_SOURCE_LABELS[c.source] || shownText(c.source)}). Sent ${where}.`;
+  });
+}
+
+function stepBotName(ws, node) {
+  const bots = ws.state?.bots ?? [];
+  const bot = bots.find((b) => b.id === node?.config?.botId) ?? (node?.config?.botName ? bots.find((b) => b.name.toLowerCase() === String(node.config.botName).toLowerCase()) : null);
+  return shownText(bot?.name || node?.config?.botName || node?.config?.botId || (bots.find((b) => b.primary) ?? bots[0])?.name || "the main bot");
+}
+
+/** A config, sanitized (no signing material), one key per line, for the card. */
+function configLines(config, indent) {
+  const keys = Object.keys(config ?? {});
+  if (!keys.length) return [indent + "(no settings)"];
+  // Every value is shown whole: a long output-field description or prompt reaches the step's turn whole too.
+  return keys.map((key) => indent + shownText(key) + ": " + shownLines(JSON.stringify(config[key], null, 1)).split("\n").join("\n" + indent + "  "));
+}
+
+function nodeScopeLines(node, indent = "  ") {
+  const head = `${indent}- ${shownText(node.kind === "trigger" ? node.triggerKind : node.kind)} "${shownText(node.label || node.id)}" (${shownText(node.id)})`;
+  return [head, ...configLines(shownConfig(node), indent + "    ")];
+}
+
+function triggerLines(wf) {
+  const triggers = (wf?.nodes ?? []).filter((n) => n.kind === "trigger");
+  if (!triggers.length) return ["  (none)"];
+  return triggers.flatMap((n) => nodeScopeLines(n));
+}
+
+function upstreamLines(wf, nodeId) {
+  const all = upstreamNodes(wf, nodeId);
+  const ids = new Set([...all.map((n) => n.id), nodeId]);
+  const nodes = all.filter((n) => n.kind !== "trigger");
+  // Every edge on a path into the step, with its branch: which condition or approval outcome leads here.
+  const edges = (wf?.edges ?? [])
+    .filter((e) => ids.has(e.from) && ids.has(e.to))
+    .map((e) => `  ${shownText(e.from)} -> ${shownText(e.to)} (${shownText(e.branch || "default")})`);
+  return [
+    "  Paths into this step:",
+    ...(edges.length ? edges.map((line) => "  " + line) : ["    (nothing)"]),
+    ...(nodes.length ? nodes.flatMap((n) => nodeScopeLines(n)) : ["  (no other steps before it)"]),
+  ];
+}
+
+const OWN_STEP_KEYS = ["credentials", "allowExternalCredentials", "prompt", "botId", "botName"];
+const stepSettings = (node) => shownConfig({ config: Object.fromEntries(Object.entries(node?.config ?? {}).filter(([k]) => !OWN_STEP_KEYS.includes(k))) });
+
+/** The text of the owner's card for a bot's change to credentialed steps. Names and sources only, never a value. */
+function credentialCardDetail(ws, before, after, changes) {
+  const external = (after.nodes ?? []).filter((n) => n.kind === "trigger" && WORKFLOW_EXTERNAL_TRIGGER_KINDS.includes(n.triggerKind));
+  const lines = [
+    "A bot wants a workflow step to use saved credentials. The step's bot calls use_credential on its own, with nobody watching, every time the workflow runs.",
+    "",
+    "Workflow: " + shownText(after.name),
+    "Triggers now:",
+    ...triggerLines(after),
+  ];
+  if (before && changes.some((c) => c.reasons.includes("triggers"))) lines.push("Triggers before:", ...triggerLines(before));
+  for (const change of changes) {
+    const node = change.after;
+    const prev = change.before;
+    const externalOn = node.config?.allowExternalCredentials === true && external.length > 0;
+    lines.push(
+      "",
+      `Step: ${shownText(node.label || node.id)}` + (prev ? ` (changed: ${change.reasons.map((r) => CHANGE_REASON_LABELS[r] || r).join(", ")})` : " (new)"),
+      "Runs as: " + stepBotName(ws, node) + (prev && change.reasons.includes("bot") ? ` (was ${stepBotName(ws, prev)})` : ""),
+      "Credentials:",
+      ...credentialLines(node),
+    );
+    if (prev && change.reasons.includes("credentials")) lines.push("Credentials before:", ...credentialLines(prev));
+    if (externalOn) {
+      lines.push(
+        `WARNING: this step uses its credentials on runs started from outside (${external.map((n) => shownText(n.triggerKind)).join(", ")}). A stranger's text can then steer the step.`,
+      );
+    }
+    lines.push("Step settings (output fields and their descriptions reach the step's turn too):", ...configLines(stepSettings(node), "  "));
+    if (prev && change.reasons.includes("settings")) {
+      lines.push("Changed settings: " + changedStepSettings(prev, node).map(shownText).join(", "), "Step settings before:", ...configLines(stepSettings(prev), "  "));
+    }
+    lines.push("Steps that feed it:", ...upstreamLines(after, node.id));
+    if (prev && change.reasons.includes("upstream")) lines.push("Steps that fed it before:", ...upstreamLines(before, node.id));
+    if (prev && change.reasons.includes("prompt")) lines.push("", "Prompt before:", shownLines(prev.config?.prompt));
+    lines.push("", prev && change.reasons.includes("prompt") ? "Prompt now:" : "Prompt:", shownLines(node.config?.prompt));
+  }
+  return lines.join("\n");
+}
+
+/**
+ * A webhook's signing secret decides who can start a workflow. On a workflow with credentialed steps a bot
+ * may not set one, and every webhook trigger that was there keeps the secret it had. Only the owner rotates it.
+ */
+/** Whether a workflow has an Agent step with attached credentials. */
+export function hasCredentialedSteps(wf) {
+  return (wf?.nodes ?? []).some((n) => n.kind === "agent" && Array.isArray(n.config?.credentials) && n.config.credentials.length > 0);
+}
+
+function refuseBotSigningSecrets(before, after, pendingWebhookSecrets) {
+  // Credentials before or after: removing the last credential and setting a secret in one edit is refused whole,
+  // so a bot can't strip the credentials to slip a secret change past this check.
+  if (!hasCredentialedSteps(before) && !hasCredentialedSteps(after)) return;
+  if (pendingWebhookSecrets?.size) {
+    throw new Error("A bot can't set a webhook signing secret on a workflow with credentials. The owner sets or rotates it in the canvas.");
+  }
+  for (const node of before?.nodes ?? []) {
+    if (node.kind !== "trigger" || node.triggerKind !== "webhook") continue;
+    const now = (after.nodes ?? []).find((n) => n.id === node.id);
+    if (now?.kind === "trigger" && now.triggerKind === "webhook" && (now.config?.secretRef ?? null) !== (node.config?.secretRef ?? null)) {
+      throw new Error("A bot can't change a webhook's signing secret on a workflow with credentials.");
+    }
+  }
+}
+
+/** Refuses a bot's change to credentialed steps that the owner did not approve, as `approved` (a review key). */
+function requireCredentialApproval(before, after, approved) {
+  const changes = credentialChanges(before, after);
+  if (!changes.length) return;
+  if (approved && approved === credentialReviewKey(before, after, changes)) return;
+  throw new Error("This change touches a step with credentials. The computer's owner must approve it first.");
 }
 
 function scrubWorkflowValue(value, scrubFn) {
@@ -1301,7 +1490,8 @@ export class Workflows {
         const routeId = prevWebhook?.config?.routeId || randomBytes(16).toString("hex");
         const secretRef =
           prevWebhook?.config?.secretRef ||
-          (typeof cfg.secretRef === "string" && cfg.secretRef.startsWith("vault:") ? cfg.secretRef : null);
+          // Only the owner may point a trigger at a vault entry: a bot, an import or the socket never names one.
+          (by === "owner" && typeof cfg.secretRef === "string" && cfg.secretRef.startsWith("vault:") ? cfg.secretRef : null);
         const rawProvidedSecret = typeof cfg.secret === "string" ? cfg.secret.trim() : "";
         if (rawProvidedSecret) {
           pendingWebhookSecrets.set(node.id, validateWebhookSecretInput(rawProvidedSecret));
@@ -1340,15 +1530,32 @@ export class Workflows {
         }
       }
 
-      // Attached credentials on an Agent step are strictly owner-only: because workflow credentials
-      // have no URL pinning, the step's prompt, bot, triggers, and graph are the authorization boundary.
-      // Non-owners (bot, import, socket) must never keep, add, swap, or opt into credentials; they may
-      // only edit a workflow if every credential and external-trigger opt-in is explicitly cleared.
+      // Attached credentials on an Agent step: the owner attaches them in the canvas. A bot may keep the
+      // ones already there, remove them, or propose new ones with pinned destinations; the bot tools
+      // (workflow_create, workflow_update) show the owner an approval card for any change that
+      // `credentialChanges` reports, and `create`/`update` refuse such a change without that approval.
+      // Imports and the control socket must never keep, add, swap, or opt into credentials.
       if (node.kind === "agent") {
         // Quiet ("don't notify") is stored only when on: absent means the step notifies as before.
         if (cfg.quiet === true) node.config.quiet = true;
         else delete node.config.quiet;
-        if (by !== "owner") {
+        if (by === "bot") {
+          const before = prev?.kind === "agent" ? cleanWorkflowCredentials(prev.config?.credentials) : [];
+          const beforeExternal = before.length > 0 && prev.config?.allowExternalCredentials === true;
+          if (cfg.credentials === undefined) {
+            // A bot that rewrites a step without naming its credentials leaves them as they were.
+            if (before.length) node.config.credentials = before;
+            else delete node.config.credentials;
+          } else if (Array.isArray(cfg.credentials) && cfg.credentials.length === 0) {
+            delete node.config.credentials;
+          } else {
+            node.config.credentials = proposedCredentials(cfg.credentials, before, node.id);
+          }
+          const kept = Array.isArray(node.config.credentials) && node.config.credentials.length > 0;
+          const external = cfg.allowExternalCredentials === undefined ? beforeExternal : cfg.allowExternalCredentials === true;
+          if (kept && external) node.config.allowExternalCredentials = true;
+          else delete node.config.allowExternalCredentials;
+        } else if (by !== "owner") {
           const hasRawCreds =
             cfg.credentials !== undefined &&
             !(Array.isArray(cfg.credentials) && cfg.credentials.length === 0);
@@ -1402,8 +1609,8 @@ export class Workflows {
     return { nodes, edges, pendingWebhookSecrets };
   }
 
-  /** Creates a new workflow. `strictFields: true` rejects missing/ambiguous/partial fields (used by bot tools). */
-  create(data, { strictFields = false, by = "owner" } = {}) {
+  /** The workflow `create` would save, and its webhook secrets, without saving anything. */
+  prepareCreate(data, { strictFields = false, by = "owner" } = {}) {
     const name = clampStr(data?.name, 80);
     if (!name) throw new Error("Workflow name is required.");
     const now = Date.now();
@@ -1422,6 +1629,18 @@ export class Workflows {
 
     const check = validateWorkflow(wf, { strictFields });
     if (!check.valid) throw new Error(check.errors.join(" "));
+    if (by === "bot") refuseBotSigningSecrets(null, wf, pendingWebhookSecrets);
+    return { wf, pendingWebhookSecrets };
+  }
+
+  /**
+   * Creates a new workflow. `strictFields: true` rejects missing/ambiguous/partial fields (used by bot tools).
+   * A bot's workflow with credentials is saved only with `approved`, the key of the change the owner approved.
+   */
+  create(data, { strictFields = false, by = "owner", approved, prepared } = {}) {
+    // `prepared` is what `prepareCreate` returned for the card the owner saw: the same nodes, saved as they were shown.
+    const { wf, pendingWebhookSecrets } = prepared ?? this.prepareCreate(data, { strictFields, by });
+    if (by === "bot") requireCredentialApproval(null, wf, approved);
 
     this.applyPendingWebhookSecrets(wf, pendingWebhookSecrets);
     // Ensure every authenticated webhook trigger has a vault-backed secret ready on creation if vault is available.
@@ -1433,8 +1652,8 @@ export class Workflows {
     return sanitizeWorkflow(wf);
   }
 
-  /** Updates an existing workflow's metadata, nodes, edges, or enabled state. */
-  update(id, patch, { strictFields = false, by = "owner" } = {}) {
+  /** The workflow `update` would save, and its webhook secrets, without changing anything. */
+  prepareUpdate(id, patch, { strictFields = false, by = "owner" } = {}) {
     const wf = this.get(id);
     const nextName = patch?.name !== undefined ? clampStr(patch.name, 80) : wf.name;
     if (!nextName) throw new Error("Workflow name is required.");
@@ -1450,13 +1669,27 @@ export class Workflows {
       description: patch?.description !== undefined ? clampStr(patch.description, 500) : wf.description,
       nodes: graph.nodes,
       edges: graph.edges,
-      updatedAt: Date.now(),
+      updatedAt: nextUpdatedAt(wf),
     };
 
     const check = validateWorkflow(candidate, { strictFields });
     if (!check.valid) throw new Error(check.errors.join(" "));
+    if (by === "bot") refuseBotSigningSecrets(wf, candidate, graph.pendingWebhookSecrets);
+    return { wf, candidate, pendingWebhookSecrets: graph.pendingWebhookSecrets, basedOn: wf.updatedAt };
+  }
 
-    this.applyPendingWebhookSecrets(candidate, graph.pendingWebhookSecrets);
+  /**
+   * Updates an existing workflow's metadata, nodes, edges, or enabled state. A bot's change to a
+   * credentialed step (see `credentialChanges`) is saved only with `approved`, the key the owner approved.
+   */
+  update(id, patch, { strictFields = false, by = "owner", approved, prepared } = {}) {
+    const { wf, candidate, pendingWebhookSecrets } = prepared ?? this.prepareUpdate(id, patch, { strictFields, by });
+    if (prepared && (this.get(id) !== wf || wf.updatedAt !== prepared.basedOn)) {
+      throw new Error("The workflow changed while the change waited for approval. Read it again with workflow_get and propose the change again.");
+    }
+    if (by === "bot") requireCredentialApproval(wf, candidate, approved);
+
+    this.applyPendingWebhookSecrets(candidate, pendingWebhookSecrets);
 
     wf.name = candidate.name;
     wf.description = candidate.description;
@@ -1526,7 +1759,7 @@ export class Workflows {
     node.config.routeId ||= randomBytes(16).toString("hex");
     node.config.authMode = authMode;
     this.ensureWebhookSecrets(wf);
-    wf.updatedAt = Date.now();
+    wf.updatedAt = nextUpdatedAt(wf);
     this.ws.save();
     return {
       ok: true,
@@ -1558,7 +1791,7 @@ export class Workflows {
       owner: "workflow:" + wf.id,
     });
     node.config.hasSecret = true;
-    wf.updatedAt = Date.now();
+    wf.updatedAt = nextUpdatedAt(wf);
     this.ws.save();
     return { ok: true, routeId: node.config.routeId, hasSecret: true };
   }
@@ -1582,7 +1815,7 @@ export class Workflows {
       owner: "workflow:" + wf.id,
     });
     node.config.hasSecret = true;
-    wf.updatedAt = Date.now();
+    wf.updatedAt = nextUpdatedAt(wf);
     this.ws.save();
     return { routeId: node.config.routeId, secret };
   }
@@ -1592,7 +1825,7 @@ export class Workflows {
     const wf = this.get(id);
     wf.enabled = false;
     wf.pausedAt = Date.now();
-    wf.updatedAt = wf.pausedAt;
+    wf.updatedAt = nextUpdatedAt(wf, wf.pausedAt);
     this.ws.save();
     this.notifyGithubReposChanged();
     return sanitizeWorkflow(wf);
@@ -1601,7 +1834,7 @@ export class Workflows {
   applyResume(wf, now = Date.now()) {
     wf.enabled = true;
     wf.pausedAt = null;
-    wf.updatedAt = now;
+    wf.updatedAt = nextUpdatedAt(wf, now);
     // Skip any schedule occurrences missed while paused by advancing nextAt past `now`.
     for (const node of wf.nodes) {
       if (node.kind === "trigger" && node.triggerKind === "schedule" && node.config?.cron) {
@@ -3207,7 +3440,11 @@ export class Workflows {
     const credentialsNote = workflowCredentials.length
       ? `\n\n[Authorized credentials for this step]\nThe owner attached these saved credentials for this step. Call \`use_credential\` (or \`find_saved_credentials\`) using whichever HTTPS destination, browser tab, or app the instructions above specify:\n` +
         workflowCredentials
-          .map((c) => `- id: ${c.id} | name: ${c.name}${c.kind ? ` | kind: ${c.kind}` : ""} | source: ${c.source}`)
+          .map(
+            (c) =>
+              `- id: ${c.id} | name: ${c.name}${c.kind ? ` | kind: ${c.kind}` : ""} | source: ${c.source}` +
+              (Array.isArray(c.destinations) ? ` | only for: ${c.destinations.join(", ") || "(none)"}` : ""),
+          )
           .join("\n")
       : "";
 
@@ -3590,6 +3827,65 @@ export class Workflows {
       return await fn(args);
     };
 
+    /**
+     * A bot's change to credentialed steps: fill in each credential's real name and source, show the owner
+     * a card, and return the review key on a yes. Throws in a turn nobody attends, or when a person other
+     * than the owner is in the chat. Same guard as a routine's script (desktop/routines.mjs approveScript).
+     */
+    const approveCredentials = async (before, after, { verb }) => {
+      const changes = credentialChanges(before, after);
+      if (!changes.length) return null;
+      if (run?.scheduleId != null || run?.taskId || run?.panelId || run?.workflowRunId || chat?.helper) {
+        throw new Error("Credentials on a workflow step can only be added or changed with the person there. Ask them in a chat.");
+      }
+      const people = typeof wf.ws.turnPeople === "function" ? wf.ws.turnPeople(chat, task).people : ["owner"];
+      const invited = typeof wf.ws.chatPeople === "function" ? wf.ws.chatPeople(chat.id).invited : [];
+      if (people.some((person) => person !== "owner") || invited.length) {
+        throw new Error("Only the computer's owner can attach credentials to a workflow step, in a chat with nobody else in it.");
+      }
+      if (!wf.ws.interactions?.request) throw new Error("Approvals are unavailable here.");
+      const store = wf.ws.secureInputs?.getCredentials?.();
+      for (const change of changes) {
+        const kept = new Map(cleanWorkflowCredentials(change.before?.config?.credentials).map((c) => [c.id, c]));
+        const named = [];
+        for (const cred of change.after.config.credentials) {
+          if (kept.has(cred.id) && cred.name !== cred.id) {
+            named.push(cred);
+            continue;
+          }
+          if (!store) throw new Error("Saved credentials are not ready yet.");
+          let entry = null;
+          try {
+            entry = typeof store.resolveEntry === "function" ? await store.resolveEntry(cred.id) : store.list().find((item) => item.id === cred.id);
+          } catch (err) {
+            throw new Error(`Could not read credential "${cred.id}": ${err?.message || err}`);
+          }
+          if (!entry) throw new Error(`No saved credential has the id "${cred.id}". Call find_saved_credentials and pass an id it returns.`);
+          named.push({
+            ...cred,
+            name: String(entry.name || cred.id).slice(0, 120),
+            source: String(entry.source || "vault").slice(0, 40),
+            ...(entry.kind ? { kind: String(entry.kind).slice(0, 40) } : {}),
+          });
+        }
+        change.after.config.credentials = named;
+      }
+      const key = credentialReviewKey(before, after, changes);
+      const decision = await wf.ws.interactions.request(chat, task, {
+        botId: bot.id,
+        kind: "permission",
+        // The step's whole prompt is in the detail: it is read in the app, never answered from a notification.
+        review: true,
+        title: `${verb} credentials on the workflow "${shownText(after.name)}"?`,
+        detail: credentialCardDetail(wf.ws, before, after, changes),
+      });
+      if (task?.stopped || task?.ended || wf.ws.closing || (wf.ws.active && !turnLive(wf.ws, chat, task))) throw new Error("This turn has ended.");
+      if (decision?.action !== "approve") {
+        throw new Error("The owner declined the credentials on this workflow. Nothing was saved.");
+      }
+      return key;
+    };
+
     const nodeSchemaFull = {
       type: "object",
       properties: {
@@ -3604,7 +3900,7 @@ export class Workflows {
         config: {
           type: "object",
           description:
-            "Step config. Trigger(task): {event,toStatus,fromStatus,botName,taskId,titleContains}. Trigger(schedule): {cadence,time,days,cron,timezone}. Trigger(manual): {inputs}. Trigger(routine): {routineChatId,routineName,botId,onlyOnStatus}. Trigger(chat): {chatId,botId,mentionOnly,textContains}. Trigger(webhook): {authMode?:'standard'|'none'|'legacy',secret?,fields?:[{name,path?,type?}]}. Trigger(github): {repos,repo?,events,labels?,notBot?,firstTime?,titleContains?,baseBranch?,mentionHandles?,mentionHandle?,branch?,author?,pollMinutes?}. Events: issue.opened, issue.closed, issue.labeled, pr.opened, pr.updated, pr.reviewRequested, pr.reviewSubmitted, pr.checksFailed, pr.merged, comment, mention, assigned (legacy names migrated automatically). Trigger(channel): {channel,connection,conversation,sender,isDirect,mentionsBot,textContains}. Agent: {botName,botId,prompt,outputKey,outputFields,quiet?} (quiet:true = a finished turn sends no notification and leaves no unread mark; a failed turn still notifies). Model: {model,prompt,outputKey,outputFields}. Condition: {expression,match,rules}. Approval: {message,noteField}. Output: {destination,chatId,botName,title,template,category,card,a2ui,action,repository,sameRepository,item,sameItem,body,labels,labelsFrom,assignees,reviewers,person,stateReason}. Destination 'github' supports actions: comment, label.add, label.remove, assign, review.request, review.approve, review.changes, close, reopen, issue.create. Optional card (chat destination only, {{field}} templates): {title,subtitle?,needsYou?,body?,fields?,link?,blocks?,dispatch?}. Optional a2ui (chat destination only, {{field}} templates in strings): array of A2UI v1.0 messages or {messages:[...],onAction?:'bot'|'resume'|'trigger',targetWorkflowId?,dispatch?}.",
+            "Step config. Trigger(task): {event,toStatus,fromStatus,botName,taskId,titleContains}. Trigger(schedule): {cadence,time,days,cron,timezone}. Trigger(manual): {inputs}. Trigger(routine): {routineChatId,routineName,botId,onlyOnStatus}. Trigger(chat): {chatId,botId,mentionOnly,textContains}. Trigger(webhook): {authMode?:'standard'|'none'|'legacy',secret?,fields?:[{name,path?,type?}]}. Trigger(github): {repos,repo?,events,labels?,notBot?,firstTime?,titleContains?,baseBranch?,mentionHandles?,mentionHandle?,branch?,author?,pollMinutes?}. Events: issue.opened, issue.closed, issue.labeled, pr.opened, pr.updated, pr.reviewRequested, pr.reviewSubmitted, pr.checksFailed, pr.merged, comment, mention, assigned (legacy names migrated automatically). Trigger(channel): {channel,connection,conversation,sender,isDirect,mentionsBot,textContains}. Agent: {botName,botId,prompt,outputKey,outputFields,quiet?,credentials?,allowExternalCredentials?} (quiet:true = a finished turn sends no notification and leaves no unread mark; a failed turn still notifies; credentials:[{id,destinations}] with ids from find_saved_credentials and destinations as hosts like 'api.example.com' or https:// path prefixes; the owner approves a card before it is saved). Model: {model,prompt,outputKey,outputFields}. Condition: {expression,match,rules}. Approval: {message,noteField}. Output: {destination,chatId,botName,title,template,category,card,a2ui,action,repository,sameRepository,item,sameItem,body,labels,labelsFrom,assignees,reviewers,person,stateReason}. Destination 'github' supports actions: comment, label.add, label.remove, assign, review.request, review.approve, review.changes, close, reopen, issue.create. Optional card (chat destination only, {{field}} templates): {title,subtitle?,needsYou?,body?,fields?,link?,blocks?,dispatch?}. Optional a2ui (chat destination only, {{field}} templates in strings): array of A2UI v1.0 messages or {messages:[...],onAction?:'bot'|'resume'|'trigger',targetWorkflowId?,dispatch?}.",
         },
       },
       required: ["id", "kind"],
@@ -3640,8 +3936,15 @@ export class Workflows {
       required: ["from", "to"],
     };
 
+    const WORKFLOW_CREDENTIALS_DESC =
+      "Saved credentials on an Agent step: call find_saved_credentials, then set the step's config.credentials to [{ id, destinations }] where destinations lists the hosts (\"api.example.com\") or https:// path prefixes the step may send that credential to (at least one; no wildcards, no subdomains unless listed). " +
+      "Botkins shows the owner an approval card (workflow, step, bot, whole prompt, triggers, each credential by name and source) and saves only on approve; on a no, nothing is saved and you get an error to pass on. " +
+      "Only in a chat with the owner alone, never in a routine, task or workflow turn. External triggers (github, webhook, channel) also need allowExternalCredentials: true. " +
+      "On workflow_update, leave credentials out to keep them as they are; changing a credentialed step's prompt, bot, the triggers or the steps that feed it asks the owner again; credentials: [] removes them with no card. " +
+      "During a run, use_credential (HTTPS requests, and page fills in a browser with the Botkins extension, which checks the page and its form targets against the list) refuses any destination not on the step's list.";
     const WORKFLOW_CREATE_FULL_DESC =
-      "Create an event-based Workflow graph and show it live on the Routines › Workflows canvas. Rejects invalid graphs or broken/ambiguous {{field}} references; trigger fields are fixed per trigger kind (task: id,title,bot,from,to,result,problem,priority; schedule: local_date,local_time,weekday,run_time,timezone; manual: run_time,triggered_by; routine: routine_id,routine_name,bot,status,result,run_id,finished_at; chat: chat_id,chat_title,bot,sender,text,time; webhook: body,payload,method,received_at,webhook_id,event_type; github: event,repository,number,pull_request,title,body,url,state,author,sender,author_association,labels,added_label,assignees,base_branch,head_branch,head_sha,merged,review_state,review_body,comment_body,comment_url,check_conclusion,mention; channel: channel,connection,conversation,sender,text,isDirect,mentionsBot).";
+      "Create an event-based Workflow graph and show it live on the Routines › Workflows canvas. Rejects invalid graphs or broken/ambiguous {{field}} references; trigger fields are fixed per trigger kind (task: id,title,bot,from,to,result,problem,priority; schedule: local_date,local_time,weekday,run_time,timezone; manual: run_time,triggered_by; routine: routine_id,routine_name,bot,status,result,run_id,finished_at; chat: chat_id,chat_title,bot,sender,text,time; webhook: body,payload,method,received_at,webhook_id,event_type; github: event,repository,number,pull_request,title,body,url,state,author,sender,author_association,labels,added_label,assignees,base_branch,head_branch,head_sha,merged,review_state,review_body,comment_body,comment_url,check_conclusion,mention; channel: channel,connection,conversation,sender,text,isDirect,mentionsBot). " +
+      WORKFLOW_CREDENTIALS_DESC;
     const WORKFLOW_CREATE_EXAMPLES = [
       {
         name: "Triage new GitHub issues",
@@ -3699,7 +4002,8 @@ export class Workflows {
         family: "workflows",
         shortDescription: "Create an event-based Workflow graph on the Routines › Workflows canvas.",
         description:
-          "Create an event-based Workflow graph on the Routines › Workflows canvas. Rejects invalid graphs or broken/ambiguous {{field}} references. GitHub trigger fields include event, repository, number, author, author_association, labels, base_branch, head_branch, review_state, check_conclusion, mention.",
+          "Create an event-based Workflow graph on the Routines › Workflows canvas. Rejects broken {{field}} references. GitHub trigger fields include event, repository, number, author, author_association, labels, base_branch, head_branch, review_state, check_conclusion, mention. " +
+          "Agent credentials: config.credentials [{id, destinations}] after find_saved_credentials; owner approves first.",
         fullDescription: WORKFLOW_CREATE_FULL_DESC,
         parameters: {
           type: "object",
@@ -3724,13 +4028,18 @@ export class Workflows {
           required: ["name", "nodes", "edges"],
         },
         inputExamples: WORKFLOW_CREATE_EXAMPLES,
-        handler: record("workflow_create", async (args) => wf.create(args, { strictFields: true, by: "bot" })),
+        handler: record("workflow_create", async (args) => {
+          const prepared = wf.prepareCreate(args, { strictFields: true, by: "bot" });
+          const approved = await approveCredentials(null, prepared.wf, { verb: "Attach" });
+          return wf.create(args, { strictFields: true, by: "bot", approved, prepared });
+        }),
       }),
       defineTool("workflow_update", {
         family: "workflows",
         shortDescription: "Update an existing workflow's name, nodes, edges, or enabled state.",
         description:
-          "Update an existing workflow's name, description, nodes, edges, or enabled state; updates the open canvas live and rejects broken {{field}} references.",
+          "Update an existing workflow's name, description, nodes, edges, or enabled state; updates the open canvas live and rejects broken {{field}} references. " +
+          "Leave an Agent step's credentials out to keep them; new credentials, or a change to a credentialed step's prompt, bot, triggers or upstream steps, need the owner's approval card; credentials: [] removes them.",
         fullDescription:
           "Update an existing workflow's name, description, nodes, edges, or enabled state; updates the open canvas live and rejects broken or ambiguous {{field}} references. " +
           WORKFLOW_CREATE_FULL_DESC,
@@ -3759,7 +4068,11 @@ export class Workflows {
           required: ["id"],
         },
         inputExamples: [{ id: "wf_123", enabled: false }],
-        handler: record("workflow_update", async ({ id, ...patch }) => wf.update(id, patch, { strictFields: true, by: "bot" })),
+        handler: record("workflow_update", async ({ id, ...patch }) => {
+          const prepared = wf.prepareUpdate(id, patch, { strictFields: true, by: "bot" });
+          const approved = await approveCredentials(prepared.wf, prepared.candidate, { verb: "Change" });
+          return wf.update(id, patch, { strictFields: true, by: "bot", approved, prepared });
+        }),
       }),
       defineTool("workflow_run", {
         family: "workflows",

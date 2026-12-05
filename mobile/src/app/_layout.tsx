@@ -8,6 +8,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { loadFaces } from "@/state/faceFiles";
 import { startSettingsSync } from "@/state/settingsSync";
 import { boot } from "@/state/link";
+import { loadEnergySwitch } from "@/state/energy";
 import { watchForCrashes } from "@/state/lastCrash";
 import { Failed } from "@/features/crash/Failed";
 import { listenForShortcuts } from "@/features/shortcuts/bridge";
@@ -46,6 +47,7 @@ export default function RootLayout() {
   useEffect(() => {
     try { loadFaces(); } catch (error) { console.warn("Could not read downloaded faces", error); }
     startSettingsSync();
+    void loadEnergySwitch();
     void boot();
   }, []);
   // The phone's own parts (tab bar, menus, keyboard, alerts) follow the chosen mode too.
@@ -240,7 +242,9 @@ export default function RootLayout() {
               <Stack.Screen name="settings/github" />
               <Stack.Screen name="settings/teamwork" />
               <Stack.Screen name="settings/usage" />
+              <Stack.Screen name="settings/usage-export" options={tall} />
               <Stack.Screen name="settings/about" />
+              <Stack.Screen name="settings/energy" />
               <Stack.Screen name="settings/feedback" />
               <Stack.Screen name="settings/chat" />
               <Stack.Screen name="settings/experimental" />

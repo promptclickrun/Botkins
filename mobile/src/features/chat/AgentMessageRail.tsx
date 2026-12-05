@@ -1,12 +1,11 @@
 // Quiet hairline cards for bot-to-bot messages on phone (incoming, grouped outgoing asks,
 // grouped task handoffs, and folded node calls).
 import { ArrowUpRight, Bot as BotIcon, Check, ChevronDown, ChevronRight, CircleAlert, Globe, X as XIcon } from "lucide-react-native";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSequence, withTiming } from "react-native-reanimated";
 import type { Bot, Message, Run, TeamAsk } from "@/link/types";
 import { useChats, usePart } from "@/state/hooks";
-import { BotAvatar, Markdown, space, T, Tap, useOnShow, useTheme } from "@/ui";
+import { BotAvatar, Markdown, space, T, Tap, useTheme } from "@/ui";
 import {
   askRowSummary,
   buildIncomingRail,
@@ -28,23 +27,9 @@ function clock(time?: number): string {
   }
 }
 
-function PulseDot({ color, size = 6 }: { color: string; size?: number }) {
-  const reduced = useReducedMotion();
-  const visible = useOnShow();
-  const opacity = useSharedValue(reduced ? 0.85 : 0.4);
-  useEffect(() => {
-    if (reduced || !visible) {
-      opacity.value = 0.85;
-      return;
-    }
-    opacity.value = withRepeat(
-      withSequence(withTiming(1, { duration: 700 }), withTiming(0.35, { duration: 700 })),
-      -1,
-      false,
-    );
-  }, [reduced, visible, opacity]);
-  const anim = useAnimatedStyle(() => ({ opacity: opacity.value }));
-  return <Animated.View style={[{ width: size, height: size, borderRadius: size / 2, backgroundColor: color }, anim]} />;
+/** A still dot for a helper that is still working (no loop: see StatusCapsule's StatusDot). */
+function LiveDot({ color, size = 6 }: { color: string; size?: number }) {
+  return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color, opacity: 0.85 }} />;
 }
 
 function RailFace({ bot, remote, size = 18 }: { bot?: Bot; remote?: boolean; size?: number }) {
@@ -385,7 +370,7 @@ const DispatchSubSection = memo(function DispatchSubSection({
         ) : (
           <ChevronRight size={13} color={colors.muted} strokeWidth={2.2} />
         )}
-        {live && <PulseDot color={colors.accent} size={6} />}
+        {live && <LiveDot color={colors.accent} size={6} />}
         <T variant="footnote" weight="500" color="ink2" numberOfLines={1} style={styles.rowSummary}>
           {label}
         </T>
@@ -477,7 +462,7 @@ export const AgentMessageRail = memo(function AgentMessageRail({
           ) : (
             <ChevronRight size={13} color={colors.muted} strokeWidth={2.2} />
           )}
-          {model.live && <PulseDot color={colors.accent} size={6} />}
+          {model.live && <LiveDot color={colors.accent} size={6} />}
           <RailFace bot={singleBot} remote={isRemoteOnly} size={18} />
           <T variant="footnote" weight="600" color="ink" numberOfLines={1} style={styles.rowName}>
             {model.title}

@@ -1534,6 +1534,7 @@ export type BotTask = {
   projectId?: string;
   parentId?: string;
   dependsOn?: string[];
+  attachments?: { name: string; path: string; kind?: "file" | "directory" }[];
   createdAt: number;
   updatedAt: number;
   chatId?: string;
@@ -1558,6 +1559,7 @@ export type TaskInput = {
   priority?: TaskPriority;
   status?: "later" | "ready";
   review?: TaskReviewMode;
+  attachments?: { name: string; path: string; kind?: "file" | "directory" }[];
 };
 export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: number; doneAt?: number };
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
@@ -1823,14 +1825,30 @@ export type ArtifactPage = { items: Artifact[]; nextCursor: string | null };
 /** A piece of a file, as base64. `nextOffset` is where the next piece starts; null at the end. A folder has no data. */
 export type ArtifactChunk = { artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null };
 /** `cacheHitRate`: read from cache ÷ (uncached input + read + written), null when no run counts it. Both cache fields are absent from an older computer. */
-export type UsageTotals = { turns: number; input: number; output: number; cacheRead: number; cacheWrite?: number; cost: number; aiCredits?: number; priced: number; cacheHitRate?: number | null };
+/** How the turns of a usage row went. Absent from an older computer. */
+export type UsagePerformance = { medianMs: number | null; firstTokenMs: number | null; toolsPerTurn: number | null; finished: number; failed: number; stopped: number; interrupted: number };
+export type UsageTotals = { turns: number; input: number; output: number; cacheRead: number; cacheWrite?: number; cost: number; aiCredits?: number; priced: number; cacheHitRate?: number | null; performance?: UsagePerformance };
 export type UsageReport = {
   days: number;
   totals: UsageTotals;
-  byDay: (UsageTotals & { date: string })[];
-  byModel: (UsageTotals & { model: string })[];
+  byDay: (UsageTotals & { date: string; harnessTokens?: Record<string, number> })[];
+  byModel: (UsageTotals & { model: string; provider?: string })[];
   byBot: (UsageTotals & { botId: string; name: string })[];
+  /** Turns by the harness they ran in (`harness` is its id, "unknown" when a turn didn't record it). An older computer leaves it out. */
+  byHarness?: (UsageTotals & { harness: string; label: string })[];
+  /** Turns by what started them (chats, routines, tasks, workflows, panels). An older computer leaves it out. */
+  bySource?: (UsageTotals & { source: string; label: string })[];
+  /** Turns and tokens by the hour of the day they started, 0 to 23. An older computer leaves it out. */
+  byHour?: { hour: number; turns: number; tokens: number }[];
+  /** Every harness with turns in the range, whatever the filter, for the picker. An older computer leaves it out. */
+  harnesses?: { id: string; label: string }[];
+  /** The harness the report was narrowed to, when one was. */
+  harness?: string;
 };
+/** What a usage report or its export is narrowed to. */
+export type UsageFilter = { harness?: string };
+/** The Usage screen's export ("usage-export-v1"): this view or the full report, as CSV, PNG or HTML, portrait or landscape. */
+export type UsageExportRequest = { days: number; harness?: string; tab: "overview" | "harnesses" | "models" | "bots" | "activity" | "limits"; scope: "view" | "full"; format: "csv" | "png" | "html"; orientation?: "portrait" | "landscape"; dark?: boolean };
 
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",
@@ -1876,6 +1894,8 @@ export type UsageReport = {
  * "stream-appends-v1" (boolean indicators and cursor-based text), "text-chunks-v1" (word chunks), and
  * "text-watch-v1" (restrict text to the conversations that display replies).
  * "run-summary-deltas-v1" (incremental visible run summaries with runSummaries: "delta").
+ * "chat-summary-deltas-v1" (only the changed chat rows with chatSummaries: "delta", rows without `context`,
+ * and a watched chat's context window alone in "context:<chatId>").
  * "run-step-deltas-v1" (incremental working-run steps for a client that requests light steps and runSteps: "delta").
  * "step-details-v1" (steps without their long input and output for a client that asks; `link.step` reads one).
  * "turn-timeline-v1" (a turn in the order it happened: text before a step, a steer or a request
@@ -2199,8 +2219,6 @@ export type GithubAgentInstallation = {
   suspended: boolean;
   updatedAt: number;
   boundAt?: number;
-  expiresAt?: number;
-  expired?: boolean;
   manageUrl?: string;
 };
 
@@ -2219,7 +2237,10 @@ export type GithubAgentStatus = {
   mentionHandle: string;
   relayConnected: boolean;
   eventsOn: boolean;
+  /** True only when an installation is suspended or GitHub ended a binding ("revoked"). Bindings don't expire by age. */
   hasExpiredBindings?: boolean;
+  /** Bindings GitHub ended (uninstall, suspension, member removal), until the installation is bound again. */
+  revoked?: GithubAgentRevoked[];
   relayUserTokenFallback?: boolean;
   installations: GithubAgentInstallation[];
   repos: GithubAgentRepoConfig[];
@@ -2231,6 +2252,14 @@ export type GithubAgentStatus = {
     receivedAt: string;
   } | null;
   manageAppUrl: string;
+};
+
+export type GithubAgentRevoked = {
+  installationId: number;
+  accountLogin: string;
+  reason: "removed" | "suspended";
+  repos: string[];
+  at: number;
 };
 
 export type GithubAgentInstallUrl = {
@@ -2269,6 +2298,8 @@ export type Workflow = {
   createdAt: number;
   updatedAt: number;
   lastRunAt?: number | null;
+  /** Set when GitHub ended the binding this workflow's GitHub trigger rides on. */
+  githubRevoked?: { installationId: number; accountLogin: string; reason: "removed" | "suspended" };
 };
 export type WorkflowGithubUncertainInfo = {
   nodeId?: string;
@@ -2284,6 +2315,8 @@ export type WorkflowCredentialAttachment = {
   name: string;
   source: string;
   kind?: string;
+  /** Hosts or https:// prefixes this step may send the credential to. Absent: anywhere the prompt names. */
+  destinations?: string[];
 };
 export type WorkflowCredentialChoice = {
   id: string;
@@ -3258,9 +3291,11 @@ export type Calls = {
   addTodo(projectId: string, text: string): string;
   updateTodo(projectId: string, todoId: string, patch: { text?: string; done?: boolean }): void;
   deleteTodo(projectId: string, todoId: string): void;
-  usage(days: number): UsageReport;
+  usage(days: number, filter?: UsageFilter): UsageReport;
   /** The usage table of 7, 30 or 90 days as the text of a .csv file. Needs "files-v1". */
-  exportUsageText(days: number): SharedFile;
+  exportUsageText(days: number, filter?: UsageFilter): SharedFile;
+  /** The Usage screen's export as a file. Needs "usage-export-v1". */
+  exportUsageFile(request: UsageExportRequest): SharedFile;
   // The calls below were always allowed to a phone; they got their types when the phone got their screens.
   /** Agents in the providers' own tools that can become bots, and making bots of some of them (answers the new bots' ids). */
   importableAgents(): ImportableAgent[];
@@ -3611,9 +3646,13 @@ export type Calls = {
   /** Hands the desktop a sign-in the phone finished, for an MCP server that signs in with OAuth. */
   "link.adoptMcpSignIn"(serverId: string, grant: { clientId: string; accessToken: string; refreshToken?: string; expiresIn?: number; scope?: string; redirectUri: string }): { status: string; tools: string[] };
   /** Starts a tool's OAuth sign-in for the phone's own browser (capability "startMcpSignIn"): the page to open and the app address it comes back to. */
-  "link.startMcpSignIn"(serverId: string): { url: string; redirect: string };
-  /** The address the phone's browser came back to. Answers the tool's sign-in state once the computer keeps the tokens. */
-  "link.finishMcpSignIn"(serverId: string, address: string): McpAuth | undefined;
+  "link.startMcpSignIn"(serverId: string): { url: string; redirect: string; code?: string; expiresIn?: number };
+  /**
+   * The address the phone's browser came back to. Answers the tool's sign-in state once the computer keeps the tokens.
+   * After a start that gave a `code` (Microsoft Entra), the address is "" and this waits a short while for the computer to see the
+   * sign-in done: `{ pending: true }` means it hasn't yet, so ask again.
+   */
+  "link.finishMcpSignIn"(serverId: string, address: string): McpAuth | { pending: true } | undefined;
   // ---- The wiki. Paths are relative to the wiki and use "/". Every change bumps revs.wiki.
   wikiTree(): WikiTree;
   /** What an export of the whole wiki, or of one page and the pages around it, would hold. Needs "files-v1". */

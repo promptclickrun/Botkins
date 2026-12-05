@@ -190,12 +190,15 @@ test("a bot's own voice goes over the shared one for reading aloud and live voic
   assert.deepEqual(voice.calls.find((c) => c[0] === "live")[1].override, bots.live);
 });
 
-test("speakable drops Markdown marks, code blocks and link addresses", () => {
-  const out = speakable("# Title\n\n- **Bold** item with [a page](https://example.com/x) and `x()`\n\n```js\nlet a = 1;\n```\nSee https://example.com/long");
+test("speakable drops Markdown marks, code blocks, citation links and link addresses", () => {
+  const out = speakable("# Title\n\n- **Bold** item with [a page](https://example.com/x) and `x()` ([JustWatch](https://justwatch.com/a), [Yahoo](https://yahoo.com/b)).\n\n```js\nlet a = 1;\n```\nSee https://example.com/long");
   assert.ok(!/[#*`]/.test(out));
   assert.ok(!out.includes("example.com"));
+  assert.ok(!/JustWatch|Yahoo/.test(out), "citation labels dropped: " + out);
   assert.match(out, /a page/);
   assert.match(out, /The code is in the chat/);
+  assert.equal(speakable("Showings tonight ([JustWatch](https://justwatch.com/x))."), "Showings tonight.");
+  assert.equal(speakable("Not streaming yet ([CableTV](https://cabletv.com/a), [Yahoo](https://yahoo.com/b))."), "Not streaming yet.");
 });
 
 test("splitSentences and cutForSpeech cut at sentence ends", () => {

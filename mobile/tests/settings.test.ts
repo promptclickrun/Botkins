@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { REMOTE_METHODS } from "../link-host/methods.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { liveTurnDisplay } from "../src/features/chat/liveDisplay";
+import { harnessChips } from "../src/features/settings/computer";
 import { clockToDate, costNote, dateToClock, desktopFonts, desktopFontShown, everyBotAllowed, formatCredits, formatMoney, grantSummary, isHexColor, isUsualMenu, isUsualOrder, megabytes, menuOf, movePlace, placeMoved, placeName, PLACES, placeOrder, placeShown, spacesShown, usualMenu, platformName, shareLine, tokens, usageDays, cachePercent } from "../src/features/settings/computer";
 import { filterSkills, folderName, skillOrigin, skillsIn } from "../src/features/skills/shared";
 import { importText, keyHeaderOf, listText } from "../src/features/tools/shared";
@@ -151,6 +152,15 @@ test("about, storage and usage figures", () => {
     days.map((day) => day.input + day.output),
     [0, 0, 0, 0, 11, 0, 22],
   );
+});
+
+test("the harness chips of Usage: all first, each harness of the range, and a picked one with no turns kept", () => {
+  const harnesses = [{ id: "botkins", label: "Botkins" }, { id: "claude", label: "Claude Code" }];
+  assert.deepEqual(harnessChips(undefined, ""), [], "nothing while loading");
+  assert.deepEqual(harnessChips({}, ""), [], "an older computer can't filter: no chips");
+  assert.deepEqual(harnessChips({ harnesses }, "").map((chip) => chip.id), ["", "botkins", "claude"]);
+  assert.equal(harnessChips({ harnesses }, "")[0].label, "All harnesses");
+  assert.deepEqual(harnessChips({ harnesses: [], byHarness: [] }, "omp"), [{ id: "", label: "All harnesses" }, { id: "omp", label: "omp" }], "the picked harness stays a choice");
 });
 
 test("a key goes in Authorization or in a header that carries a key by its name", () => {

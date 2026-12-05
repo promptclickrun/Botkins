@@ -284,6 +284,12 @@ export function prefsApi({ workspace, handlers }) {
     if (!USAGE_DAYS.includes(count)) throw bad("Choose " + USAGE_DAYS.slice(0, -1).join(", ") + " or " + USAGE_DAYS.at(-1) + " days.");
     return count;
   };
+  // A harness to narrow a usage report to: none, or its id (usage.mjs harnessOf).
+  const harnessOption = (value) => {
+    if (value === undefined || value === null) return {};
+    if (typeof value !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(value)) throw bad("Choose a harness by its id, such as botkins, copilot or claude.");
+    return { harness: value };
+  };
   return {
     // ── Preferences ──
     /** The preferences by their keys: all of them, or the one named. */
@@ -329,15 +335,20 @@ export function prefsApi({ workspace, handlers }) {
     },
 
     // ── Usage ──
-    /** Turns, tokens and cost over 7, 30 or 90 days, by day, model and bot. */
-    "usage.report": ([period]) => handlers.usage(days(period)),
+    /** Turns, tokens and cost over 7, 30 or 90 days, by day, model, bot and harness; of one harness when it is named. */
+    "usage.report": ([period, harness]) => handlers.usage(days(period), harnessOption(harness)),
     /**
      * The same period as a CSV file: { name, days, text }. It is made from the recorded runs and
      * kept nowhere (the phone's export is kept as a file of the first bot; this one is not).
      */
-    "usage.export": ([period]) => {
+    "usage.export": async ([period, harness, shape]) => {
       const range = days(period);
-      return { name: "botkins-usage-" + range + "d.csv", days: range, text: usageCsv(workspace.state, { days: range, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }) };
+      // With a shape ({ format, tab, scope, orientation }), the Usage screen's export (usage-export.mjs).
+      if (shape !== undefined && shape !== null) {
+        const file = await handlers.usageExportHere({ days: range, ...harnessOption(harness), tab: "overview", scope: "view", format: "csv", ...(typeof shape === "object" ? shape : {}) });
+        return { ...file, days: range };
+      }
+      return { name: "botkins-usage-" + range + "d.csv", days: range, text: usageCsv(workspace.state, { days: range, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...harnessOption(harness) }) };
     },
 
     // ── The cache ──

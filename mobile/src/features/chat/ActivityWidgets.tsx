@@ -18,15 +18,7 @@ import {
   Wrench,
 } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Platform, type StyleProp, type TextStyle, View } from "react-native";
-import Animated, {
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from "react-native-reanimated";
+import { Platform, type StyleProp, type TextStyle, View } from "react-native";
 import type { Step } from "@/link/types";
 import { radius, space, T, Tap, useTheme } from "@/ui";
 import {
@@ -41,6 +33,7 @@ import {
   commandShown,
 } from "./activityModel";
 import { StepMark } from "./bits";
+import { useElapsedClock } from "./useElapsedClock";
 
 const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
@@ -151,7 +144,6 @@ export function IconStack({
 /** Subtle shimmer pulse for live thinking and work summaries. */
 export function ShimmerLabel({
   text,
-  active,
   variant = "subhead",
   weight,
   color = "muted",
@@ -159,6 +151,7 @@ export function ShimmerLabel({
   style,
 }: {
   text: string;
+  /** Whether the work is under way. The label is still either way (battery review, 2026-12-05). */
   active: boolean;
   variant?: "subhead" | "footnote" | "caption" | "body";
   weight?: "400" | "500" | "600" | "700";
@@ -166,45 +159,18 @@ export function ShimmerLabel({
   numberOfLines?: number;
   style?: StyleProp<TextStyle>;
 }) {
-  const reduce = useReducedMotion();
-  const opacity = useSharedValue(1);
-  useEffect(() => {
-    if (!active || reduce) {
-      opacity.value = 1;
-      return;
-    }
-    opacity.value = withRepeat(
-      withSequence(withTiming(0.45, { duration: 850 }), withTiming(1, { duration: 850 })),
-      -1,
-      true,
-    );
-  }, [active, reduce, opacity]);
-  const animStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
-  if (!active || reduce) {
-    return (
-      <T variant={variant} weight={weight} color={color} numberOfLines={numberOfLines} style={style}>
-        {text}
-      </T>
-    );
-  }
   return (
-    <Animated.View style={[animStyle, { flexShrink: 1 }]}>
-      <T variant={variant} weight={weight} color={color} numberOfLines={numberOfLines} style={style}>
-        {text}
-      </T>
-    </Animated.View>
+    <T variant={variant} weight={weight} color={color} numberOfLines={numberOfLines} style={style}>
+      {text}
+    </T>
   );
 }
 
 /** Centered rounded "Working Xm Ys" pill shown while a turn is active in Open mode. */
 export function WorkingPill({ startedAt }: { startedAt: number }) {
   const { colors } = useTheme();
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [startedAt]);
+  // The shared one-second clock: it stops while the chat is hidden or the app is in the back.
+  const now = useElapsedClock(true);
   const elapsed = formatWorkingDuration(Math.max(0, now - startedAt));
   return (
     <View style={{ alignItems: "center", paddingVertical: space.xs }} accessibilityRole="text" accessibilityLabel={"Working " + elapsed}>
@@ -221,7 +187,7 @@ export function WorkingPill({ startedAt }: { startedAt: number }) {
           borderColor: colors.line,
         }}
       >
-        <ActivityIndicator size="small" color={colors.muted} style={{ transform: [{ scale: 0.72 }] }} />
+        <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: colors.accent, opacity: 0.9 }} />
         <T variant="footnote" weight="600" color="ink2">
           Working
         </T>
@@ -726,15 +692,12 @@ export function OpenWorkGroupRow({ group }: { group: OpenWorkGroup }) {
         }}
       >
         <View style={{ width: 16, height: 16, alignItems: "center", justifyContent: "center" }}>
-          {group.running ? (
-            <ActivityIndicator size="small" color={colors.muted} style={{ transform: [{ scale: 0.72 }] }} />
-          ) : (
-            <KindIcon
-              kind={group.primaryKind}
-              size={15}
-              color={group.failedCount > 0 ? colors.danger : colors.muted}
-            />
-          )}
+          {/* Still while it runs too: the accent says it is under way, without a spinner. */}
+          <KindIcon
+            kind={group.primaryKind}
+            size={15}
+            color={group.running ? colors.accent : group.failedCount > 0 ? colors.danger : colors.muted}
+          />
         </View>
         <ShimmerLabel
           active={group.running}

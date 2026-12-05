@@ -74,7 +74,7 @@ export function runProjectChoice(chat: ChatSummary, event: string, savesMode = f
   return false;
 }
 
-/** On a chat with no messages yet: its project and mode, as one quiet pill that opens the choices. */
+/** On a chat with no messages yet: its project name, as one quiet pill that opens the project/mode/folder choices. */
 export function ProjectPill(context: ProjectContext) {
   const { colors } = useTheme();
   const multiple = useCapability("project-folders-v1");
@@ -83,14 +83,14 @@ export function ProjectPill(context: ProjectContext) {
   if (!actions.length) return null;
   const project = context.projects?.find((p) => p.id === context.chat.projectId);
   const Icon = project?.folder ? FolderGit2 : FolderKanban;
-  const label = project ? project.name + (multiple && project.folder ? " · " + (context.chat.folder ?? project.folder) : "") + (project.folder && actions.length > 1 ? " · " + MODE_LABELS[context.chat.mode ?? "default"].label : "") : "Work in a project…";
+  const label = project ? project.name : "Work in a project…";
   return (
     <MenuView actions={actions} onPressAction={({ nativeEvent }) => runProjectChoice(context.chat, nativeEvent.event, savesMode)}>
       <View
         accessible
         accessibilityRole="button"
-        accessibilityLabel={project ? "Project, " + label : label}
-        style={{ minHeight: 40, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface }}
+        accessibilityLabel={project ? "Project, " + project.name : label}
+        style={{ minHeight: 40, maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface }}
       >
         <Icon size={15} color={colors.muted} strokeWidth={2.2} />
         <T variant="subhead" weight="600" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>

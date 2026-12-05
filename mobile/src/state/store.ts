@@ -3,7 +3,7 @@
 import { PendingSends } from "../../link-host/pending-sends";
 import { create } from "zustand";
 import type { LinkRoute, LinkState, Pairing } from "@/link/client";
-import type { ChatDetail, Live, Message, ModelInfo, Parts, ProviderStatus, ReasoningView, Run, SkillInfo } from "@/link/types";
+import type { ChatContext, ChatDetail, Live, Message, ModelInfo, Parts, ProviderStatus, ReasoningView, Run, SkillInfo } from "@/link/types";
 import type { UnifiedHostStatus } from "./unified";
 
 /** A chat's messages as loaded so far: a run of them ending at the newest. */
@@ -47,6 +47,11 @@ export type AppState = {
   chats: Record<string, ChatView | undefined>;
   /** The turn a chat is working on right now. */
   running: Record<string, Run | null | undefined>;
+  /**
+   * A watched chat's context window, sent apart from its list row by a computer with
+   * "chat-summary-deltas-v1" ("context:<id>"). Read it through `chatContext`: an older computer has it in the row.
+   */
+  contexts: Record<string, ChatContext | undefined>;
   /** Lists the computer is asked for (they aren't part of the synced state). */
   models?: ModelInfo[];
   providers?: ProviderStatus[];
@@ -67,6 +72,7 @@ export const useApp = create<AppState>(() => ({
   texts: {},
   chats: {},
   running: {},
+  contexts: {},
   toast: null,
 }));
 
@@ -154,8 +160,9 @@ function kept<T>(held: T | undefined, next: T): T {
 }
 
 /**
- * A list from the computer again. It comes whole whenever one row changes (the list of chats with
- * every model call of any bot, since a chat's summary holds its context), and every row was a new
+ * A list from the computer again. It comes whole whenever one row changes (the list of chats did with
+ * every model call of any bot, while a chat's summary held its context; with "chat-summary-deltas-v1"
+ * only the changed rows come and the link puts the list together), and every row was a new
  * object: every chat's row on Home and Chats, and the open chat's screen, were drawn again. A row
  * that didn't change stays the same object, and so does the list when none did. Rows are matched by
  * their `id`; a list of anything else is taken as it comes.
@@ -206,6 +213,7 @@ export function applyParts(incoming: Record<string, unknown>) {
     };
     let chats = state.chats;
     let running = state.running;
+    let contexts = state.contexts;
     for (const [name, value] of Object.entries(incoming)) {
       if (name === "live") {
         const live = value as Live | QuietLive;
@@ -228,6 +236,13 @@ export function applyParts(incoming: Record<string, unknown>) {
         const id = name.slice(4);
         const nextRun = (value as Run | null) ?? null;
         if (!sameValue(running[id], nextRun)) running = { ...running, [id]: nextRun };
+      } else if (name.startsWith("context:")) {
+        const id = name.slice(8);
+        const next = (value as ChatContext | null) ?? undefined;
+        if (sameValue(contexts[id], next)) continue;
+        contexts = { ...contexts };
+        if (next) contexts[id] = next;
+        else delete contexts[id];
       } else if (name.startsWith("reasoning:")) {
         const id = name.slice(10);
         const held = running[id];
@@ -244,8 +259,8 @@ export function applyParts(incoming: Record<string, unknown>) {
         Object.assign(parts, { [name]: rows });
       }
     }
-    if (state.synced && parts === state.parts && texts === state.texts && chats === state.chats && running === state.running) return state;
-    return { parts, texts, chats, running, synced: true };
+    if (state.synced && parts === state.parts && texts === state.texts && chats === state.chats && running === state.running && contexts === state.contexts) return state;
+    return { parts, texts, chats, running, contexts, synced: true };
   });
 }
 
@@ -254,4 +269,9 @@ export function showToast(text: string, tone: Toast["tone"] = "info") {
   const id = ++toastId;
   useApp.setState({ toast: { id, text, tone } });
   setTimeout(() => useApp.getState().toast?.id === id && useApp.setState({ toast: null }), tone === "error" ? 4200 : 2400);
+}
+
+/** A chat's context window: on its own when the computer sends it apart ("chat-summary-deltas-v1"), else in the row. */
+export function chatContext(state: Pick<AppState, "contexts">, chat: { id: string; context?: ChatContext } | undefined): ChatContext | undefined {
+  return chat ? state.contexts[chat.id] ?? chat.context : undefined;
 }

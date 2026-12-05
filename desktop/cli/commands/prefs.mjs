@@ -228,15 +228,25 @@ const daysOf = (context) => {
   if (![7, 30, 90].includes(days)) throw usage("--days is 7, 30 or 90.");
   return days;
 };
+const HARNESS = { harness: { type: "string", value: "id", about: "Count only the turns of one harness, by its id (botkins, copilot, pi, omp, claude, codex, opencode, unknown)" } };
+/** The arguments of a usage call: the days, then the harness when one is named. */
+const usageArgs = (context) => {
+  const days = daysOf(context);
+  const harness = context.options.harness;
+  if (harness === undefined) return days === undefined ? [] : [days];
+  if (typeof harness !== "string" || !harness.trim()) throw usage("--harness names a harness, such as botkins or claude.");
+  return [days ?? 30, harness.trim().toLowerCase()];
+};
 const money = (value) => "$" + (value >= 100 ? value.toFixed(0) : value.toFixed(2));
 const cost = (row) => (row.priced ? money(row.cost) : "-");
 /** A cache hit rate as a whole percent, "-" when no turn counted one (or the computer is older). */
 const cached = (row) => (typeof row.cacheHitRate !== "number" ? "-" : row.cacheHitRate > 0 && row.cacheHitRate < 0.01 ? "<1%" : Math.round(row.cacheHitRate * 100) + "%");
 const usageText = (report) =>
   [
-    "The last " + report.days + " days: " + count(report.totals.turns, "turn", "turns") + ".",
+    "The last " + report.days + " days" + (report.harness ? ", " + (report.harnesses?.find((item) => item.id === report.harness)?.label ?? safe(report.harness)) + " only" : "") + ": " + count(report.totals.turns, "turn", "turns") + ".",
     "Tokens in " + number(report.totals.input) + ", out " + number(report.totals.output) + ", read from the cache " + number(report.totals.cacheRead) + (report.totals.cacheWrite ? ", written to the cache " + number(report.totals.cacheWrite) : "") + ". Cache hit rate " + cached(report.totals) + ". Cost " + cost(report.totals) + (report.totals.priced && report.totals.priced < report.totals.turns ? " (priced for " + report.totals.priced + " of the " + report.totals.turns + " turns)" : "") + ".",
     ...(report.byModel.length ? ["", "By model:", table(["MODEL", "PROVIDER", "TURNS", "IN", "OUT", "CACHED", "COST"], report.byModel.map((row) => [safe(row.model), safe(row.provider ?? ""), row.turns, number(row.input), number(row.output), cached(row), cost(row)]))] : []),
+    ...(report.byHarness?.length ? ["", "By harness:", table(["HARNESS", "TURNS", "IN", "OUT", "CACHED", "COST"], report.byHarness.map((row) => [safe(row.label), row.turns, number(row.input), number(row.output), cached(row), cost(row)]))] : []),
     ...(report.byBot.length ? ["", "By bot:", table(["BOT", "TURNS", "IN", "OUT", "CACHED", "COST"], report.byBot.map((row) => [safe(row.name), row.turns, number(row.input), number(row.output), cached(row), cost(row)]))] : []),
   ].join("\n");
 
@@ -244,35 +254,53 @@ const usageGroup = {
   summary: "Show what the bots used, and export it as a CSV file",
   commands: {
     show: {
-      summary: "Turns, tokens and cost over 7, 30 or 90 days, by model and by bot",
-      usage: "botkins usage show [--days <7|30|90>]",
-      options: DAYS,
+      summary: "Turns, tokens and cost over 7, 30 or 90 days, by model, bot and harness",
+      usage: "botkins usage show [--days <7|30|90>] [--harness <id>]",
+      options: { ...DAYS, ...HARNESS },
       details: "`--json` adds the numbers for each day. The plans and limits of the model providers are `botkins providers`.",
       async run(context) {
-        const days = daysOf(context);
-        context.print(await context.client.call("usage.report", ...(days === undefined ? [] : [days])), usageText);
+        context.print(await context.client.call("usage.report", ...usageArgs(context)), usageText);
       },
     },
     export: {
-      summary: "Export one row for each turn as CSV, to standard output or to a file",
-      usage: "botkins usage export [--days <7|30|90>] [--output <path>] [--yes]",
-      options: { ...DAYS, output: { type: "string", value: "path", about: "Write the CSV to this file. Without it the CSV goes to standard output" }, ...YES },
-      details: "The rows hold the time, bot, chat, title, model, tokens and cost of each turn. With --json and no --output the answer is { name, days, text }. A file that is there already is overwritten only after a yes (--yes when there is no terminal). A new file can be read by you only.",
+      summary: "Export usage as CSV, PNG or HTML: each turn, a tab of the Usage screen, or the full report",
+      usage: "botkins usage export [--days <7|30|90>] [--harness <id>] [--format <csv|png|html>] [--tab <tab>] [--scope <view|full>] [--orientation <portrait|landscape>] [--output <path>] [--yes]",
+      options: {
+        ...DAYS,
+        ...HARNESS,
+        format: { type: "string", value: "csv|png|html", about: "The kind of file. Without --format, --tab or --scope it is one CSV row for each turn" },
+        tab: { type: "string", value: "overview|harnesses|models|bots|activity|limits", about: "The Usage tab to export (the default is overview)" },
+        scope: { type: "string", value: "view|full", about: "view: the tab with --days and --harness. full: every tab, every harness" },
+        orientation: { type: "string", value: "portrait|landscape", about: "For PNG and HTML: as the phone shows it (portrait) or as the computer does (landscape, the default)" },
+        output: { type: "string", value: "path", about: "Write the file here. Without it a CSV or HTML goes to standard output; a PNG needs --output" },
+        ...YES,
+      },
+      details: "Without --format, --tab or --scope, the rows hold the time, bot, chat, title, model, tokens, cost and harness of each turn. With --json and no --output the answer is { name, days, text } (a PNG has base64 in place of text). A file that is there already is overwritten only after a yes (--yes when there is no terminal). A new file can be read by you only.",
       async run(context) {
-        const days = daysOf(context);
-        const file = await context.client.call("usage.export", ...(days === undefined ? [] : [days]));
+        const { format, tab, scope, orientation } = context.options;
+        const shaped = format !== undefined || tab !== undefined || scope !== undefined || orientation !== undefined;
+        if (format !== undefined && !["csv", "png", "html"].includes(format)) throw usage("--format is csv, png or html.");
+        if (scope !== undefined && !["view", "full"].includes(scope)) throw usage("--scope is view or full.");
+        if (orientation !== undefined && !["portrait", "landscape"].includes(orientation)) throw usage("--orientation is portrait or landscape.");
+        if (tab !== undefined && !["overview", "harnesses", "models", "bots", "activity", "limits"].includes(tab)) throw usage("--tab is overview, harnesses, models, bots, activity or limits.");
         const path = context.options.output;
+        if (format === "png" && path === undefined && !context.json) throw usage("A PNG needs --output <path>.");
+        const args = usageArgs(context);
+        const file = shaped
+          ? await context.client.call("usage.export", args[0] ?? 30, args[1] ?? null, { format: format ?? "csv", tab: tab ?? "overview", scope: scope ?? "view", ...(orientation && { orientation }) })
+          : await context.client.call("usage.export", ...args);
+        const bytes = typeof file.text === "string" ? Buffer.from(file.text, "utf8") : Buffer.from(file.base64, "base64");
         if (path === undefined) {
           if (context.json) return void context.print(file);
           return void context.stdout.write(file.text);
         }
         if (existsSync(path) && !(await confirm(context, "Replace " + path + "?"))) return EXIT.failed;
         try {
-          writeFileSync(path, file.text, { mode: 0o600 });
+          writeFileSync(path, bytes, { mode: 0o600 });
         } catch (error) {
           throw new CliError("The file " + path + " cannot be written: " + error.message);
         }
-        context.print({ name: file.name, days: file.days, saved: path, bytes: Buffer.byteLength(file.text) }, (done) => "Saved " + done.name + " (" + number(done.bytes) + " bytes) to " + safe(path) + ".");
+        context.print({ name: file.name, days: file.days, saved: path, bytes: bytes.length }, (done) => "Saved " + done.name + " (" + number(done.bytes) + " bytes) to " + safe(path) + ".");
       },
     },
   },

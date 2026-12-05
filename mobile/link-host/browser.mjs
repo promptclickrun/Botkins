@@ -354,6 +354,8 @@ export function cleanBrowserState(input) {
     ...(browser && { browser }),
     ...(profile && { profile }),
     ...(version && { version }),
+    // The extension enforces a workflow credential's `destinations` in the page (extension/src/dom-driver.mjs).
+    ...(input.pinnedFill === true && { pinnedFill: true }),
   };
 }
 
@@ -519,6 +521,13 @@ export class BrowserTools {
     if (!Number.isInteger(tabId) || tabId < 0 || !origin || rawFields.length === 0) {
       return Promise.reject(new Error("Invalid secure fill payload."));
     }
+    // A scoped workflow credential goes only to an extension that enforces its destinations in the page.
+    const destinations = Array.isArray(payload?.destinations)
+      ? payload.destinations.filter((d) => typeof d === "string" && d).slice(0, 10)
+      : null;
+    if (Array.isArray(payload?.destinations) && device.browser?.pinnedFill !== true) {
+      return Promise.reject(new Error("This browser extension is too old to keep a workflow credential on its allowed addresses. Update the Botkins extension and try again."));
+    }
     const allowedKeys = new Set();
     const fields = [];
     for (const item of rawFields) {
@@ -552,6 +561,7 @@ export class BrowserTools {
         ...(payload?.autoMap === true && { autoMap: true }),
         submit: Boolean(payload?.submit),
         ...(payload?.allowLocalHttp === true && { allowLocalHttp: true }),
+        ...(destinations && { destinations }),
       },
       at: this.now(),
     };

@@ -36,6 +36,28 @@ test("addresses are not spelled out, links keep their words", () => {
   assert.ok(!speakable("Read <https://example.com/x> first").includes("https"));
 });
 
+test("citation links are skipped when speaking while inline links stay", () => {
+  const sample = [
+    "It's in **theaters only**. Violent Night 2 opened Friday, Dec 4, and isn't streaming or available to rent yet ([CableTV](https://cabletv.com/vn2), [Yahoo](https://yahoo.com/vn2)). Regal, Cinemark, B&B and Marcus all have showings ([JustWatch](https://justwatch.com/vn2)).",
+    "- **Streaming:** it should land on Peacock about 3 to 4 months after opening, so around March or April ([ComingSoon](https://comingsoon.net/vn2)).",
+  ].join("\n\n");
+  const spoken = speakable(sample);
+  assert.ok(!/CableTV|Yahoo|JustWatch|ComingSoon/.test(spoken), "got: " + spoken);
+  assert.equal(
+    spoken,
+    "It's in theaters only. Violent Night 2 opened Friday, Dec 4, and isn't streaming or available to rent yet. Regal, Cinemark, B&B and Marcus all have showings. Streaming: it should land on Peacock about 3 to 4 months after opening, so around March or April.",
+  );
+  // Bracketed footnotes, numeric citations, via/source citations, and trailing links after punctuation are dropped.
+  assert.equal(speakable("Rain starts at 5 PM [[1]](https://weather.example/1)."), "Rain starts at 5 PM.");
+  assert.equal(speakable("Rain starts at 5 PM [1](https://weather.example/1) [2, 3]."), "Rain starts at 5 PM.");
+  assert.equal(speakable("Stores open at 9 AM (via [Target](https://target.com/hours))."), "Stores open at 9 AM.");
+  assert.equal(speakable("Doors open at 7 PM. [Ticketmaster](https://ticketmaster.com/show)"), "Doors open at 7 PM.");
+  assert.equal(speakable("Check [the official schedule](https://example.com/s) (updated daily) first."), "Check the official schedule (updated daily) first.");
+  assert.equal(speakable("Open [the docs](https://example.com/d) to see the steps."), "Open the docs to see the steps.");
+  assert.equal(speakable("Done. [Open the doc](https://example.com/d) to review."), "Done. Open the doc to review.");
+  assert.equal(speakable("See the table (also in [the appendix](https://example.com/a)) for totals."), "See the table (also in the appendix) for totals.");
+});
+
 test("lists, headings and tables become sentences", () => {
   assert.equal(speakable("# Plan\n\n- Buy milk\n- Call Sam\n1. First step\n2. Second step"), "Plan. Buy milk. Call Sam. First step. Second step.");
   assert.equal(speakable("| Name | Size |\n| --- | --- |\n| a.txt | 2 KB |"), "Name, Size. a.txt, 2 KB.");
@@ -1266,6 +1288,11 @@ test("ask_bot gives up after its limit, and a long reply is cut with a note", as
   assert.ok(cut.endsWith(CUT_NOTE));
   // Replies after the person's last message are joined; earlier ones are left out.
   assert.equal(replyText([{ role: "assistant", text: "old" }, { role: "user", text: "q" }, { role: "assistant", text: "one" }, { role: "assistant", text: "two" }]), "one\n\ntwo");
+  // Citation links are stripped before live voice receives the bot's reply.
+  assert.equal(
+    replyText([{ role: "user", text: "q" }, { role: "assistant", text: "Regal has showings ([JustWatch](https://justwatch.com/vn2)). See [the trailer](https://example.com/t)." }]),
+    "Regal has showings. See [the trailer](https://example.com/t).",
+  );
 });
 
 // ---- Settings lines
@@ -1310,4 +1337,79 @@ test("ask_bot reads the reply when the spoken message already occupies its chat 
   chat.push({ role: "assistant", text: "It is noon.", runId: "r" });
   chat.push({ role: "user", text: "Thanks", voiceId: "call:u2" });
   assert.equal(await answer, "It is noon.");
+});
+
+// ---- The voice is never cut off by the bot's own work
+
+test("WebRTC: a tool's answer that comes while the voice talks waits for it, and is never sent over it", async () => {
+  let finish!: (text: string) => void;
+  const rtc = fakeWebRTC();
+  const transport = new WebRTCTransport(rtc.webrtc, rtc.negotiate, () => new Promise<string>((resolve) => (finish = resolve)), async () => {});
+  await transport.start();
+  const channel = rtc.channels[0]!;
+  channel.open();
+  const call = { type: "function_call", call_id: "call_1", name: "ask_bot", arguments: JSON.stringify({ message: "When were the roses watered?" }) };
+  // The voice says "checking that now" and calls ask_bot in one response.
+  channel.receive({ type: "response.created", response: { id: "r1" } });
+  channel.receive({ type: "output_audio_buffer.started", response_id: "r1" });
+  channel.receive({ type: "response.done", response: { status: "completed", output: [call] } });
+  // The voice is still speaking; the bot already answers.
+  finish("Tuesday.");
+  await tick(1);
+  assert.deepEqual(channel.types().slice(-1), ["conversation.item.create"], "the answer goes in, but nothing cuts the voice");
+  assert.ok(!channel.types().includes("response.cancel"));
+  assert.ok(!channel.types().includes("response.create"));
+  channel.receive({ type: "output_audio_buffer.stopped", response_id: "r1" });
+  assert.deepEqual(channel.types().slice(-2), ["conversation.item.create", "response.create"], "said once the voice is quiet");
+  transport.end();
+});
+
+test("OpenAI socket: a tool's answer waits for the phone to finish playing the voice", async () => {
+  const h = harness();
+  const c = clock();
+  const transport = new OpenAISocketTransport({ url: "wss://x", token: "ek_1", session: { type: "session.update", session: {} } }, h.audio, h.connect, h.tools, c.now);
+  const started = transport.start();
+  const socket = h.sockets[0]!;
+  socket.open();
+  await started;
+  const call = { type: "function_call", call_id: "call_1", name: "ask_bot", arguments: JSON.stringify({ message: "hi" }) };
+  socket.receive({ type: "response.created", response: { id: "r1" } });
+  socket.receive({ type: "response.output_audio.delta", item_id: "b1", delta: sound(2000) });
+  socket.receive({ type: "response.done", response: { status: "completed", output: [call] } });
+  await tick(20);
+  const types = () => socket.sent.map((event) => event.type);
+  assert.equal(types().at(-1), "conversation.item.create", "the answer is in, the phone still plays the voice");
+  assert.ok(!types().includes("response.create"));
+  c.advance(2000 + ECHO_TAIL_MS + 10);
+  h.audio.frame("MINE", 0.01);
+  assert.ok(types().includes("response.create"), "asked once the voice and its echo are done");
+  transport.end();
+});
+
+test("the working sound is not the person: it never barges in or reaches the provider", () => {
+  const c = clock();
+  const gate = new MicGate("conversation", c.now);
+  gate.hold(700);
+  for (let i = 0; i < BARGE_IN.frames * 3; i++) {
+    const decision = gate.frame("CHIME", 0.9);
+    assert.equal(decision.barge, false);
+    assert.deepEqual(decision.send, []);
+    c.advance(40);
+  }
+  c.advance(700 + ECHO_TAIL_MS);
+  assert.ok(gate.open());
+  assert.deepEqual(gate.frame("HELLO", 0.3).send, ["HELLO"]);
+});
+
+test("WebRTC: the working sound turns the microphone track off while it plays", async () => {
+  const rtc = fakeWebRTC();
+  const transport = new WebRTCTransport(rtc.webrtc, rtc.negotiate, harness().tools, async () => {});
+  await transport.start();
+  rtc.channels[0]!.open();
+  assert.ok(rtc.track.enabled);
+  transport.holdMic(120);
+  assert.ok(!rtc.track.enabled, "the tick is not sent for the provider to hear");
+  await tick(120 + ECHO_TAIL_MS + 50);
+  assert.ok(rtc.track.enabled);
+  transport.end();
 });

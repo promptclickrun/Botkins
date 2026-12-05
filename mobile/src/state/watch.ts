@@ -2,6 +2,7 @@
 // (Settings › Apple Watch) and the recent sessions of every visible Botkin. It reads
 // only one bounded chat page and never registers that page as a visible iPhone chat.
 import { WatchCompanion } from "../../modules/botkins-watch";
+import { count } from "./ledger";
 import { chatForTap } from "@/features/chat/habits";
 import { chatActivity } from "./sessionActivity";
 import type { ChatSummary } from "@/link/types";
@@ -22,10 +23,16 @@ import {
 import { api, holdBackgroundLink, isSavedStorageLocked, syncForPush } from "./link";
 import { mergeChat, type ChatView, type PhoneParts, useApp } from "./store";
 
+const NO_TEXTS: ReturnType<typeof useApp.getState>["texts"] = {};
 let begun = false;
 let publishing: ReturnType<typeof setTimeout> | null = null;
+/** While a voice session is open, the Watch follows the reply as it streams. */
 const WATCH_PROGRESS_MS = 1_000;
-const WATCH_AWAY_PROGRESS_MS = 15_000;
+/**
+ * Without a voice session the Watch gets milestones (attention, a turn ending, a new message) at
+ * once and other changes at most this often, reachable or not: a glance does not need every tick.
+ */
+const WATCH_IDLE_PROGRESS_MS = 15_000;
 let disconnected: ReturnType<typeof setTimeout> | null = null;
 let revision = Date.now();
 let sentSignature = "";
@@ -103,7 +110,8 @@ function publish(durable = true) {
       link: state.link,
       parts: state.parts,
       chats: hasWatchPage(state.chats[pageChat], pageCount) ? state.chats : { ...state.chats, ...pages },
-      texts: state.texts,
+      // The reply as it streams shows only during a voice session; a glance gets the finished message.
+      texts: voiceOpen() ? state.texts : NO_TEXTS,
     },
     revision: revision + 1,
     voice,
@@ -127,8 +135,15 @@ function publish(durable = true) {
   const snapshot = { ...pending, revision };
   const json = encodeWatchSnapshot(snapshot);
   sentSignature = signature;
+  count("watchSnapshots");
   const delivery = !durable && WatchCompanion.updateProgress ? WatchCompanion.updateProgress(json) : WatchCompanion.update(json);
   void delivery.catch(() => {});
+}
+
+/** A voice session is open on the Watch: it shows the reply as it streams. */
+function voiceOpen() {
+  const status = watchVoiceState().status;
+  return status !== "idle" && status !== "ended" && status !== "error";
 }
 
 function publishSoon(immediate = false) {
@@ -136,7 +151,7 @@ function publishSoon(immediate = false) {
   if (immediate) {
     publish();
   } else if (!publishing) {
-    publishing = setTimeout(() => publish(false), reachable ? WATCH_PROGRESS_MS : WATCH_AWAY_PROGRESS_MS);
+    publishing = setTimeout(() => publish(false), reachable && voiceOpen() ? WATCH_PROGRESS_MS : WATCH_IDLE_PROGRESS_MS);
   }
 }
 
@@ -313,9 +328,14 @@ export async function startWatchCompanion() {
       const activityChanged = oldActivity !== activity;
       const milestone = selectionChanged || state.link !== before.link || state.booted !== before.booted || (activityChanged &&
         (activity === "waiting" || oldActivity === "waiting" || activity === "needs-input" || oldActivity === "needs-input" || activity === "idle" || oldActivity === "idle"));
-      if (selectionChanged || selected?.count !== beforeSelected?.count || state.link !== before.link) void refreshPage(false, milestone);
-      if (milestone || activityChanged || selected !== beforeSelected || state.parts.bots !== before.parts.bots || state.parts.chats !== before.parts.chats ||
-          (id && (state.chats[id] !== before.chats[id] || state.texts[id]?.stream !== before.texts[id]?.stream))) publishSoon(milestone);
+      const countChanged = selected?.count !== beforeSelected?.count;
+      const now = milestone || (countChanged && !voiceOpen());
+      if (selectionChanged || countChanged || state.link !== before.link) void refreshPage(false, now);
+      // Streamed text reaches the Watch only while a voice session is open; otherwise the finished
+      // message arrives with the count change. A new message goes at once, reachable or not.
+      const streamed = !!id && voiceOpen() && state.texts[id]?.stream !== before.texts[id]?.stream;
+      if (milestone || activityChanged || countChanged || selected !== beforeSelected || state.parts.bots !== before.parts.bots || state.parts.chats !== before.parts.chats ||
+          (id && state.chats[id] !== before.chats[id]) || streamed) publishSoon(now);
     }),
   );
   await WatchCompanion.start();

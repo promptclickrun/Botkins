@@ -14,6 +14,7 @@
 //
 // The person's own Pi setup (~/.pi) is left alone: Pi runs with a folder of Botkins' own
 // (PI_CODING_AGENT_DIR). Only Botkins and explicitly enabled marketplace packages are loaded.
+import { contentFilterError, isContentFilterError } from "../content-filter.mjs";
 import { PiPackages } from "./packages.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -817,6 +818,9 @@ class PiSession extends ProviderSession {
       // The harness has the conversation in its own session now.
       this.lost = "";
       const reply = turn.text.trim();
+      // A content filter that stopped the reply partway leaves cut-off text: the turn fails, so it
+      // is never kept as a finished reply (the workspace retries it on another model).
+      if (turn.stopReason === "error" && isContentFilterError(turn.error)) throw contentFilterError(errorText(turn.error));
       if (!reply && turn.stopReason === "error") {
         const said = errorText(turn.error) || this.provider.name + " couldn't get an answer from the model.";
         throw new Error(/out of extra usage/i.test(said) ? said + EXTRA_USAGE : said);

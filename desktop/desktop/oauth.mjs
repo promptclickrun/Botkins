@@ -113,6 +113,72 @@ export function accountOf(reply) {
   return null;
 }
 const sameAddress = (a, b) => String(a).replace(/\/+$/, "") === String(b).replace(/\/+$/, "");
+
+// Microsoft Entra ID. Its shared sign-in addresses (/common, /organizations, /consumers) serve one
+// description for every organization, so the issuer it names is a template ("{tenantid}"), not the
+// address it was fetched from. That is accepted here and nowhere else: on Microsoft's own sign-in hosts,
+// for those three paths, with the sign-in page and token address under the very path that was asked.
+const ENTRA_HOSTS = new Set(["login.microsoftonline.com", "login.microsoftonline.us", "login.partner.microsoftonline.cn"]);
+const ENTRA_SHARED = /^\/(common|organizations|consumers)\/v2\.0$/;
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The shared Entra path ("organizations") of a sign-in server address, or null when it isn't one. */
+function entraShared(issuer) {
+  if (issuer.protocol !== "https:" || !ENTRA_HOSTS.has(issuer.hostname) || issuer.port) return null;
+  return ENTRA_SHARED.exec(issuer.pathname.replace(/\/+$/, ""))?.[1] ?? null;
+}
+/**
+ * Whether `doc` is Entra's own description of the shared sign-in address `issuer` (a URL): its issuer is
+ * the template on the same host, and it signs in and hands out tokens under the shared path that was asked.
+ */
+export function entraDescribes(doc, issuer) {
+  const tenant = entraShared(issuer);
+  if (!tenant || !doc || typeof doc !== "object") return false;
+  const base = issuer.origin + "/" + tenant + "/oauth2/v2.0/";
+  return doc.issuer === issuer.origin + "/{tenantid}/v2.0" && doc.authorization_endpoint === base + "authorize" && doc.token_endpoint === base + "token";
+}
+/** Whether `named` is an organization's own Entra issuer on the host of the shared `issuer` ("…/<tenant id>/v2.0"). */
+const entraTenantIssuer = (named, issuer) => {
+  const match = /^(https:\/\/[^/]+)\/([^/]+)\/v2\.0\/?$/.exec(String(named ?? ""));
+  return !!match && match[1] === new URL(issuer).origin && GUID.test(match[2]);
+};
+/**
+ * Checks an Entra `id_token` when the token answer has one: it must name a real organization (`tid`, a GUID)
+ * and be issued by that organization on the host that was asked. The payload is read, not verified, as in accountOf.
+ */
+function checkEntraIdToken(reply, issuer) {
+  const token = reply?.id_token;
+  if (typeof token !== "string") return;
+  let claims = null;
+  try {
+    claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"));
+  } catch {}
+  const tid = claims?.tid;
+  if (typeof tid !== "string" || !GUID.test(tid) || claims.iss !== new URL(issuer).origin + "/" + tid + "/v2.0")
+    throw new Error("Microsoft's answer didn't name a real organization for this account. The sign-in is over. Start it again.");
+}
+/**
+ * A plain sentence for a refusal from Microsoft's sign-in, which names its reason with an AADSTS number.
+ * The number stays in the sentence so an administrator can look it up. Null when there is no number.
+ */
+export function entraReason(text, name) {
+  const code = /AADSTS(\d+)/.exec(String(text ?? ""))?.[1];
+  if (!code) return null;
+  const tag = " (AADSTS" + code + ")";
+  const reasons = {
+    50011: "Microsoft won't send this sign-in back to Botkins: the Microsoft app that " + name + " uses doesn't list Botkins' return address",
+    65001: "Your organization hasn't agreed to let this app use " + name + " for your account yet. An administrator can grant consent, or you can when your organization allows it",
+    65004: "You declined the permissions " + name + " asked for, so the sign-in stopped",
+    90094: "An administrator of your organization has to approve " + name + " before you can sign in",
+    90095: "An administrator of your organization has to approve " + name + " before you can sign in",
+    50105: "Your account isn't assigned to " + name + " in your organization. Ask an administrator to add you",
+    53003: "Your organization's access policies blocked this sign-in",
+    50020: "This account can't sign in to " + name + ". Use a work or school account of an organization that uses it",
+    700016: "The Microsoft app that " + name + " uses isn't available in your organization",
+    7000218: "The Microsoft app that " + name + " uses doesn't allow sign-in with a code. Enter a client ID of an app registration that allows public client flows",
+  };
+  const first = String(text).replace(/^.*?AADSTS\d+:\s*/s, "").split(/(?<=\.)\s|\r?\n|Trace ID:/)[0].trim().slice(0, 200);
+  return (reasons[code] ?? "Microsoft refused the sign-in to " + name + (first ? ": " + first.replace(/\.$/, "") : "")) + tag + ".";
+}
 /** The value of one parameter in a WWW-Authenticate header. */
 export function challengeParam(header, name) {
   const match = new RegExp("(?:^|[\\s,])" + name + '\\s*=\\s*(?:"([^"]*)"|([^\\s,]+))', "i").exec(header ?? "");
@@ -131,6 +197,12 @@ const page = (title, body) =>
  * bearer token is always sent as "Bearer"; any other kind is left as the server named it.
  */
 export const scheme = (type) => (typeof type !== "string" || !type.trim() || /^bearer$/i.test(type.trim()) ? "Bearer" : type.trim());
+
+/** Entra renews a sign-in only when `offline_access` was asked for, so it is added to Entra's scopes. */
+const entraScope = (scope, entra) => (entra && scope && !scope.split(/\s+/).includes("offline_access") ? scope + " offline_access" : scope);
+/** Hosts of the page where a person types Microsoft's sign-in code. */
+const DEVICE_PAGE = /(^|\.)(microsoft\.com|microsoftonline\.com|microsoftonline\.us|microsoftonline\.cn|chinacloudapi\.cn)$/;
+const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
 export class McpOAuth {
   /**
@@ -229,6 +301,8 @@ export class McpOAuth {
     const own = url.origin + url.pathname.replace(/\/+$/, "");
     let metadataUrl = hint.resourceMetadataUrl;
     let scope = hint.scope;
+    // The Microsoft app that a server behind Entra names in its challenge, for a sign-in server that doesn't register apps.
+    let challengeClient;
     if (!metadataUrl) {
       // An unauthenticated request makes the server say where its sign-in lives.
       try {
@@ -247,6 +321,7 @@ export class McpOAuth {
         const challenge = probe.headers.get("www-authenticate");
         metadataUrl = challengeParam(challenge, "resource_metadata");
         scope ??= challengeParam(challenge, "scope");
+        challengeClient = challengeParam(challenge, "client_id");
         await probe.body?.cancel?.().catch(() => {});
       } catch {
         // The well-known addresses below are tried next.
@@ -288,12 +363,21 @@ export class McpOAuth {
         ]
       : [issuer.origin + "/.well-known/oauth-authorization-server", issuer.origin + "/.well-known/openid-configuration"];
     let meta = null;
+    let entra = false;
     for (const place of tries) {
       try {
         const found = await this.json(place, undefined, { limit });
         // The description must be the sign-in server's own (RFC 8414): it names the address it was asked at.
-        if (found.ok && found.body?.authorization_endpoint && found.body?.token_endpoint && sameAddress(found.body.issuer, issuer.href)) {
+        // Entra's shared addresses name a template instead, which is accepted only as entraDescribes says.
+        if (!found.ok || !found.body?.authorization_endpoint || !found.body?.token_endpoint) continue;
+        if (sameAddress(found.body.issuer, issuer.href)) {
           meta = found.body;
+          break;
+        }
+        if (entraDescribes(found.body, issuer)) {
+          // From here on the sign-in server is the address that was asked, not the template.
+          meta = { ...found.body, issuer: issuer.href.replace(/\/+$/, "") };
+          entra = true;
           break;
         }
       } catch {}
@@ -324,9 +408,15 @@ export class McpOAuth {
         ...(meta.revocation_endpoint && { revocation_endpoint: String(meta.revocation_endpoint) }),
       },
       limit,
-      scope: scope ?? (Array.isArray(resource?.scopes_supported) ? resource.scopes_supported.join(" ") : undefined),
+      scope: entraScope(scope ?? (Array.isArray(resource?.scopes_supported) ? resource.scopes_supported.join(" ") : undefined), entra),
       // The token is asked for this server and no other (RFC 8707). Anything after "?" stays out of it.
       resource: aboutThis(resource?.resource) ? String(resource.resource) : own,
+      ...(entra && {
+        entra: true,
+        // Entra v2 names the server by its scope; `resource` is a v1 word that some of its flows refuse.
+        sendResource: false,
+        ...(typeof challengeClient === "string" && GUID.test(challengeClient) && { challengeClient }),
+      }),
     };
   }
   /**
@@ -503,14 +593,32 @@ export class McpOAuth {
     this.flows.set(server.id, flow);
     this.changed();
     let listener;
+    let entra = false;
     try {
       const found = await this.discover(server, hint);
       const { meta } = found;
+      entra = !!found.entra;
       const saved = this.read(server) ?? {};
       const approved = client ? null : await approvedClient(server.url, meta.issuer);
-      const wanted = approved ? approved.scope : scope || found.scope;
+      const wanted = approved ? approved.scope : entraScope(scope, entra) || found.scope;
       const port = approved ? Number(approved.callback.port || 80) : this.port;
-      const missingClient = () => new Error("Ask your administrator or the server operator to configure an approved OAuth client for " + server.name + ". You can also enter a client ID in this server's advanced sign-in settings.");
+      const missingClient = () =>
+        new Error(
+          entra
+            ? "Microsoft's sign-in doesn't let apps register themselves, and " + server.name + " didn't name a Microsoft app to sign in with. Ask your administrator for the client ID of an app registration for " + server.name + " (a public client that allows http://localhost), and enter it in this server's advanced sign-in settings."
+            : "Ask your administrator or the server operator to configure an approved OAuth client for " + server.name + ". You can also enter a client ID in this server's advanced sign-in settings.",
+        );
+      // Microsoft Entra registers no apps. The client is the one the person entered, else the one the server named in its
+      // challenge. That one signs in with a code typed on Microsoft's page (it takes no return address of Botkins'), as
+      // does any Entra sign-in from a phone; a client the person entered signs in through this computer's browser.
+      if (entra && !approved) {
+        const app = client ?? (found.challengeClient ? { clientId: found.challengeClient } : null);
+        if (!app) throw missingClient();
+        if (!client || (oauthRedirect && !client.clientSecret)) {
+          if (!meta.device_authorization_endpoint) throw missingClient();
+          return await this.deviceSignIn(server, flow, { found, app, wanted, open, patience, finished, aborted, phone: !!oauthRedirect });
+        }
+      }
       if (!approved && !client && !meta.registration_endpoint && !saved.registered) throw missingClient();
       // A phone's browser uses its own redirect URI (bounced back to the phone app), so only a client Botkins registers itself can be used.
       if (oauthRedirect && (approved || client))
@@ -558,7 +666,8 @@ export class McpOAuth {
       flow.port = oauthRedirect ? null : listener.port;
       flow.cancel = listener.cancel;
       if (flow.cancelled) throw new Error("Sign-in was cancelled.");
-      const redirect = oauthRedirect ?? approved?.redirectUri ?? redirectUri(listener.port);
+      // Entra takes any port on http://localhost for an app registered with it, and 127.0.0.1 only when that is registered too.
+      const redirect = oauthRedirect ?? approved?.redirectUri ?? (entra ? "http://localhost:" + listener.port + "/callback" : redirectUri(listener.port));
       let app = client ?? approved;
       // A secret the person entered was for one sign-in server. It is never sent to another one the
       // server names later; entering it again accepts the new one.
@@ -603,7 +712,7 @@ export class McpOAuth {
         state,
         code_challenge: b64(createHash("sha256").update(verifier).digest()),
         code_challenge_method: "S256",
-        resource: found.resource,
+        ...(found.sendResource !== false && { resource: found.resource }),
         ...(wanted && { scope: wanted }),
       }))
         authorize.searchParams.set(key, value);
@@ -616,45 +725,160 @@ export class McpOAuth {
       if (flow.cancelled) throw new Error("Sign-in was cancelled.");
       // When the server names itself in the answer it must be the one that was asked (RFC 9207),
       // and a server that says it names itself must do so.
-      if ((iss && !sameAddress(iss, found.issuer)) || (!iss && meta.authorization_response_iss_parameter_supported === true))
+      // (Entra's shared address answers for the person's own organization: its issuer is that organization's, on the same host.)
+      if ((iss && !sameAddress(iss, found.issuer) && !(entra && entraTenantIssuer(iss, found.issuer))) || (!iss && meta.authorization_response_iss_parameter_supported === true))
         throw new Error("The sign-in answer came from a different server than the one asked. The sign-in is over. Start it again.");
       const request = this.tokenRequest(meta, app, {
         grant_type: "authorization_code",
         code,
         redirect_uri: redirect,
         code_verifier: verifier,
-        resource: found.resource,
+        ...(found.sendResource !== false && { resource: found.resource }),
       });
       request.catch(() => {});
       // A cancel while the request is out ends the sign-in at once; what the request brings is dropped.
       const reply = await Promise.race([request, aborted]);
       // Nothing between this look and the write waits: a cancel is either before it, and nothing is written, or after it.
       if (flow.cancelled) throw new Error("Sign-in was cancelled.");
-      const again = !!this.read(server)?.accessToken;
-      const account = accountOf(reply);
-      this.write(server, {
-        issuer: found.issuer,
-        tokenEndpoint: meta.token_endpoint,
-        ...(meta.revocation_endpoint && { revocationEndpoint: meta.revocation_endpoint }),
-        limit: found.limit,
-        ...(Array.isArray(meta.token_endpoint_auth_methods_supported) && { authMethods: meta.token_endpoint_auth_methods_supported }),
-        resource: found.resource,
-        url: server.url,
-        redirectUri: redirect,
-        clientId: app.clientId,
-        ...(app.registered && { registered: true, ...(app.clientSecret && { clientSecret: app.clientSecret }) }),
-        ...this.tokens(reply, { scope: wanted }),
-      });
-      finished?.({ account, again });
+      if (entra) checkEntraIdToken(reply, found.issuer);
+      this.keep(server, found, { clientId: app.clientId, registered: app.registered, clientSecret: app.clientSecret, redirectUri: redirect }, reply, wanted, finished);
       return this.status(server);
     } catch (error) {
       // A sign-in that was ended for a reason says that reason, whichever step it was in.
-      throw flow.cancelled && flow.reason ? new Error(flow.reason) : error;
+      if (flow.cancelled && flow.reason) throw new Error(flow.reason);
+      // Microsoft names its refusals with a number: they are said in plain words, with the number.
+      const plain = entra && !flow.cancelled && entraReason(error?.message, server.name);
+      throw plain ? Object.assign(new Error(plain), { code: error?.code }) : error;
     } finally {
       listener?.close();
       this.flows.delete(server.id);
       this.changed();
     }
+  }
+  /** Writes a finished sign-in to the vault and says so to `finished`. */
+  keep(server, found, app, reply, wanted, finished) {
+    const { meta } = found;
+    const again = !!this.read(server)?.accessToken;
+    const account = accountOf(reply);
+    this.write(server, {
+      issuer: found.issuer,
+      tokenEndpoint: meta.token_endpoint,
+      ...(meta.revocation_endpoint && { revocationEndpoint: meta.revocation_endpoint }),
+      limit: found.limit,
+      ...(Array.isArray(meta.token_endpoint_auth_methods_supported) && { authMethods: meta.token_endpoint_auth_methods_supported }),
+      resource: found.resource,
+      ...(found.sendResource === false && { sendResource: false }),
+      url: server.url,
+      ...(app.redirectUri && { redirectUri: app.redirectUri }),
+      clientId: app.clientId,
+      ...(app.registered && { registered: true, ...(app.clientSecret && { clientSecret: app.clientSecret }) }),
+      ...this.tokens(reply, { scope: wanted }),
+    });
+    finished?.({ account, again });
+  }
+  /**
+   * Signs in with a code the person types on the sign-in server's own page (RFC 8628), for a Microsoft app that takes no
+   * return address of Botkins'. Nothing comes back to this computer: Botkins asks the token address until the person is
+   * done, the code runs out, or the sign-in is cancelled.
+   *
+   * The page and the code go to `open(page, { code, expiresIn })`. The window has no place for a code, so for it Botkins
+   * shows a page of its own on this computer with the code and a link on to Microsoft. A terminal shows the code, and a
+   * phone's sign-in hands it to the phone (`phone`).
+   */
+  async deviceSignIn(server, flow, { found, app, wanted, open, patience, finished, aborted, phone }) {
+    const { meta } = found;
+    const deviceEndpoint = endpoint(meta.device_authorization_endpoint, "sign-in code address", found.limit);
+    if (new URL(deviceEndpoint).origin !== new URL(meta.token_endpoint).origin) throw new Error(server.name + "'s sign-in code address is on a different site than its sign-in server, which Botkins doesn't accept.");
+    const asked = await Promise.race([
+      this.json(deviceEndpoint, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+        body: new URLSearchParams({ client_id: app.clientId, ...(wanted && { scope: wanted }) }).toString(),
+      }),
+      aborted,
+    ]);
+    if (flow.cancelled) throw new Error("Sign-in was cancelled.");
+    const given = asked.body ?? {};
+    if (!asked.ok || typeof given.device_code !== "string" || typeof given.user_code !== "string" || !/^[A-Za-z0-9-]{4,24}$/.test(given.user_code))
+      throw Object.assign(new Error(given.error_description || given.error || "The sign-in server answered " + asked.status + "."), { code: given.error });
+    let page;
+    try {
+      page = new URL(String(given.verification_uri ?? given.verification_url));
+    } catch {}
+    // The person types the code on the sign-in server's own page, and on no other.
+    if (!page || page.protocol !== "https:" || page.username || page.password || !DEVICE_PAGE.test(page.hostname))
+      throw new Error(server.name + "'s sign-in named a page to enter its code on that isn't Microsoft's, which Botkins doesn't accept.");
+    const lasts = Math.min(Number(given.expires_in) > 0 ? Number(given.expires_in) * 1000 : 900_000, patience ?? SIGN_IN_TIMEOUT);
+    const ends = Date.now() + lasts;
+    let every = Math.max(1, Number(given.interval) || 5) * 1000;
+    let shown = null;
+    let wake = () => {};
+    flow.cancel = () => wake();
+    try {
+      if (open === this.open && !phone) {
+        shown = await this.codePage(server.name, given.user_code, page.href, lasts);
+        await open(shown.url, {});
+      } else await open(page.href, { code: given.user_code, expiresIn: Math.round(lasts / 1000) });
+      for (;;) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, Math.min(every, Math.max(0, ends - Date.now())));
+          wake = () => (clearTimeout(timer), resolve());
+        });
+        if (flow.cancelled) throw new Error("Sign-in was cancelled.");
+        if (Date.now() >= ends) throw new Error("The sign-in code ran out before it was entered. Start the sign-in again.");
+        try {
+          const reply = await Promise.race([this.tokenRequest(meta, app, { grant_type: DEVICE_GRANT, device_code: given.device_code }), aborted]);
+          if (flow.cancelled) throw new Error("Sign-in was cancelled.");
+          if (found.entra) checkEntraIdToken(reply, found.issuer);
+          this.keep(server, found, { clientId: app.clientId }, reply, wanted, finished);
+          return this.status(server);
+        } catch (error) {
+          if (flow.cancelled) throw new Error("Sign-in was cancelled.");
+          if (error.code === "authorization_pending") continue;
+          if (error.code === "slow_down") {
+            every += 5000;
+            continue;
+          }
+          if (error.code === "expired_token") throw new Error("The sign-in code ran out before it was entered. Start the sign-in again.");
+          if (error.code === "access_denied" || error.code === "authorization_declined") throw new Error("Sign-in was cancelled.");
+          throw error;
+        }
+      }
+    } finally {
+      shown?.close();
+    }
+  }
+  /**
+   * A page on this computer that shows a sign-in code and leads on to the page to type it on, for the window's own
+   * browser. It answers only this computer's own address, and only GET /. Resolves { url, close }.
+   */
+  codePage(name, code, page, lasts) {
+    return new Promise((resolve, reject) => {
+      const body =
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Sign in to " + escapeHtml(name) + "</title>" +
+        "<body style=\"font:16px system-ui;margin:12vh auto;max-width:30rem;text-align:center;color:#1a1420\">" +
+        "<h1 style=\"font-size:1.4rem\">Sign in to " + escapeHtml(name) + "</h1>" +
+        "<p>Enter this code on Microsoft's sign-in page:</p>" +
+        "<p style=\"font:600 2rem ui-monospace,monospace;letter-spacing:.12em;user-select:all\">" + escapeHtml(code) + "</p>" +
+        "<p><a href=\"" + escapeHtml(page) + "\" style=\"display:inline-block;padding:.6rem 1.2rem;border-radius:.6rem;background:#1a1420;color:#fff;text-decoration:none\">Continue to Microsoft</a></p>" +
+        "<p style=\"color:#6b6470\">Botkins finishes by itself once you are signed in. You can then close this tab.</p></body>";
+      const server = createServer((request, response) => {
+        const fine = /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(String(request.headers.host ?? "")) && request.method === "GET" && request.url === "/";
+        response.writeHead(fine ? 200 : 404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" });
+        response.end(fine ? body : "Not found");
+      });
+      server.once("error", reject);
+      server.on("clientError", (_error, socket) => socket.destroy());
+      server.listen(0, "127.0.0.1", () => {
+        const timer = setTimeout(() => close(), lasts);
+        const close = () => {
+          clearTimeout(timer);
+          server.close();
+          server.closeAllConnections?.();
+        };
+        resolve({ url: "http://127.0.0.1:" + server.address().port + "/", close });
+      });
+    });
   }
   /**
    * Takes a sign-in a paired phone made, so the person doesn't sign in a second time here. The phone
@@ -761,7 +985,13 @@ export class McpOAuth {
         const reply = await this.tokenRequest(
           { token_endpoint: endpoint(saved.tokenEndpoint, "token address", saved.limit ?? 0), token_endpoint_auth_methods_supported: saved.authMethods },
           { clientId: saved.clientId, clientSecret: saved.registered ? saved.clientSecret : client?.clientSecret },
-          { grant_type: "refresh_token", refresh_token: saved.refreshToken, ...(saved.resource && { resource: saved.resource }) },
+          {
+            grant_type: "refresh_token",
+            refresh_token: saved.refreshToken,
+            ...(saved.resource && saved.sendResource !== false && { resource: saved.resource }),
+            // Entra v2 names what a token is for by its scope, never by `resource`.
+            ...(saved.sendResource === false && saved.scope && { scope: entraScope(saved.scope, true) }),
+          },
         );
         if (!unchanged()) return null;
         const { needsSignIn: _lapsed, ...rest } = saved;

@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["BotkinsCipherModule"]
+  },
+  "android": {
+    "modules": ["app.botkins.cipher.BotkinsCipherModule"]
+  }
+}

@@ -197,7 +197,7 @@ export const REMOTE_METHODS = new Set([
   "wikiTree", "wikiPage", "saveWikiPage", "createWikiPage", "createWikiPageFor", "createWikiFolder", "moveWiki",
   "deleteWiki", "searchWiki", "wikiHistory", "wikiVersion", "restoreWikiVersion", "wikiExportPlan", "exportWikiFile",
   // Usage and storage. "testNotification" shows a notification on the computer, which is what its button is for.
-  "usage", "exportUsageText", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "workspaceStats", "workspacePrune", "providerUsage", "testNotification",
+  "usage", "exportUsageText", "exportUsageFile", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "workspaceStats", "workspacePrune", "providerUsage", "testNotification",
   // The computer's folders, by name only, and the two calls that take one a person chose there
   "listFolders", "addProjectFolder", "addSkillFolderAt",
   // What a bot made or was given ("artifacts-v1"): the app keeps an index, and these read only what is in it
@@ -271,6 +271,16 @@ const refuse = (sentence) => {
   throw new Error(sentence);
 };
 
+// A usage report's harness filter: a harness id, as usage.mjs harnessOf names it. An older computer
+// keeps only the days and answers a report with no `harnesses`, so a phone shows no harness picker.
+const HARNESS_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** The harness of a usage call's options, or undefined for every harness. Anything but options is dropped, as before. */
+function usageHarness(options) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) return undefined;
+  if (!only(options, ["harness"]) || typeof options.harness !== "string" || !HARNESS_ID.test(options.harness)) refuse("Choose a harness.");
+  return options.harness;
+}
+
 /** The arguments of a call that stands in for a file or folder dialog, or null when `method` is not one. */
 function fileArgs(method, args) {
   const first = args[0];
@@ -295,9 +305,19 @@ function fileArgs(method, args) {
       if (options.timeZone !== undefined && options.timeZone !== null && (typeof options.timeZone !== "string" || !/^[A-Za-z0-9_+\-/]{1,64}$/.test(options.timeZone))) refuse("That time zone is unknown.");
       return [first, { format: options.format ?? "md", ...(typeof options.fork === "string" && { fork: options.fork }), ...(options.includeTools === true && { includeTools: true }), ...(typeof options.timeZone === "string" && { timeZone: options.timeZone }) }];
     }
-    case "exportUsageText":
+    case "exportUsageText": {
       if (!Number.isInteger(first) || first < 1 || first > MAX_DAYS) refuse("Choose a range to export.");
-      return [first];
+      const harness = usageHarness(args[1]);
+      return harness ? [first, { harness }] : [first];
+    }
+    case "exportUsageFile": {
+      // The Usage screen's export ("usage-export-v1"): the computer checks the rest (usage-export.mjs).
+      if (!only(object, Object.keys(object).filter((key) => ["days", "harness", "tab", "scope", "format", "orientation", "dark"].includes(key))) || !Object.keys(object).length) refuse("Choose what to export.");
+      if (![7, 30, 90].includes(object.days) || !["view", "full"].includes(object.scope) || !["csv", "png", "html"].includes(object.format) || typeof object.tab !== "string" || object.tab.length > 20) refuse("Choose what to export.");
+      if (object.orientation !== undefined && !["portrait", "landscape"].includes(object.orientation)) refuse("Choose portrait or landscape.");
+      const harness = object.harness === undefined || object.harness === null || object.harness === "" ? undefined : usageHarness({ harness: object.harness });
+      return [{ days: object.days, tab: object.tab, scope: object.scope, format: object.format, ...(harness && { harness }), ...(object.orientation && { orientation: object.orientation }), ...(object.dark === true && { dark: true }) }];
+    }
     case "exportWikiFile": {
       if (!WIKI_FORMATS.includes(object.format)) refuse("Choose a format to export.");
       const paths = Array.isArray(object.paths) ? object.paths : [];
@@ -570,7 +590,7 @@ function catalogArgs(method, args) {
  * (`context.uploads`, for `context.deviceId`); any other attachment is dropped without a word, and the
  * path kept is the file's real one. Its mentions are cleaned to the shapes above.
  */
-export function remoteArgs(method, args, { deviceId, uploads } = {}) {
+export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
   if (method === "markChatsRead") {
     if (args.length !== 1 || !Array.isArray(args[0]) || args[0].length > MAX_MARK_CHATS_READ || !args[0].every((id) => clean(id))) {
       throw new Error("Choose valid chats to mark as read.");
@@ -587,6 +607,11 @@ export function remoteArgs(method, args, { deviceId, uploads } = {}) {
   if (method === "setMyAvatar") {
     if (args.length > 1) throw new Error("Choose one picture.");
     return [cleanAvatar(args[0])];
+  }
+  if (method === "usage") {
+    if (args.length < 1 || args.length > 2 || !Number.isInteger(args[0])) throw new Error("Choose 7, 30 or 90 days.");
+    const harness = usageHarness(args[1]);
+    return harness ? [args[0], { harness }] : [args[0]];
   }
   if (method === "stopHelper" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the helper or command to stop.");
   if (method === "routineRuns") {
@@ -810,6 +835,29 @@ export function remoteArgs(method, args, { deviceId, uploads } = {}) {
     }
     const said = cleanMentions(mentions);
     return [args[0], args[1], { ...options, ...(own.length && { attachments: own }), ...(said.length && { mentions: said }) }];
+  }
+  if (method === "saveTask" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) && args[0].attachments !== undefined) {
+    const data = args[0];
+    if (!Array.isArray(data.attachments)) throw new Error("Attachments must be a list.");
+    const kept = [];
+    const existing = data.id ? (state?.tasks ?? []).find((t) => t.id === data.id) : null;
+    const existingByPath = new Map((existing?.attachments ?? []).map((a) => [a.path, a]));
+    for (const item of data.attachments) {
+      if (kept.length >= MAX_ATTACHMENTS) break;
+      const rawPath = typeof item === "string" ? item : item?.path;
+      if (typeof rawPath !== "string" || !rawPath) continue;
+      // Preserve attachments already on this task/epic, or accept new files uploaded by this device.
+      const prev = existingByPath.get(rawPath);
+      if (prev) {
+        if (!kept.some((a) => a.path === prev.path)) kept.push(prev);
+        continue;
+      }
+      const ownPath = uploads?.ownFile(deviceId, rawPath);
+      if (ownPath && !kept.some((a) => a.path === ownPath)) {
+        kept.push({ name: typeof item?.name === "string" && item.name.trim() ? safeName(item.name) : basename(ownPath), path: ownPath, kind: "file" });
+      }
+    }
+    return [{ ...data, attachments: kept }];
   }
   if (method === "addBot" && args[0]?.bundle !== undefined) {
     args = [{ ...args[0], bundle: templateBundle(args[0].bundle) }];

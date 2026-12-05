@@ -305,6 +305,26 @@ test("usage: the report as text and JSON, and the export to standard output or a
   assert.equal(json.days, 30);
   assert.equal(json.totals.turns, 3);
   assert.equal(json.byDay.length, 30);
+  // Each harness gets a row, and --harness narrows the report and the export to one.
+  assert.match(report.out, /By harness:\nHARNESS +TURNS +IN +OUT +CACHED +COST\nUnknown +3 +2,050/);
+  workspace.state.runs.push(run("r4", { input: 10, output: 1, model: "opus" }, { model: { model: "opus", provider: "claude", harness: "claude" } }));
+  const narrowed = await botkins(["usage", "show", "--days", "7", "--harness", "claude"]);
+  assert.equal(narrowed.exit, 0, narrowed.err);
+  assert.match(narrowed.out, /^The last 7 days, Claude Code only: 1 turn\./);
+  const narrowedCsv = await botkins(["usage", "export", "--harness", "claude"]);
+  assert.deepEqual(narrowedCsv.out.trim().split("\n").slice(1).map((line) => line.split(",").at(-1)), ["claude"]);
+  assert.equal((await botkins(["usage", "show", "--harness", "Not A Harness"])).exit === 0, false);
+  workspace.state.runs.pop();
+  // The Usage screen's export from the command line: a tab as CSV or HTML, or the full report.
+  const tabCsv = await botkins(["usage", "export", "--days", "7", "--tab", "harnesses"]);
+  assert.equal(tabCsv.exit, 0, tabCsv.err);
+  assert.match(tabCsv.out, /^harness,label,turns,/);
+  const page = await botkins(["usage", "export", "--format", "html", "--scope", "full", "--orientation", "portrait"]);
+  assert.equal(page.exit, 0, page.err);
+  assert.match(page.out, /^<!doctype html>[\s\S]*width:390px[\s\S]*<h2>Activity<\/h2>/);
+  assert.equal((await botkins(["usage", "export", "--format", "png"])).exit, 2, "a picture needs --output");
+  assert.equal((await botkins(["usage", "export", "--format", "pdf"])).exit, 2);
+  assert.equal((await botkins(["usage", "export", "--tab", "nope"])).exit, 2);
   // A period that is not offered is refused, by the command and by the service.
   const refused = await botkins(["usage", "show", "--days", "10"]);
   assert.equal(refused.exit, 2);
@@ -313,7 +333,7 @@ test("usage: the report as text and JSON, and the export to standard output or a
   // The export: the CSV on standard output, as JSON, or in a file that only the owner reads.
   const csv = await botkins(["usage", "export", "--days", "7"]);
   assert.equal(csv.exit, 0, csv.err);
-  assert.match(csv.out, /^time,date,bot,chat,title,status,trigger,model,input_tokens,output_tokens,cache_read_tokens,cost,duration_ms,provider,cache_write_tokens\n/);
+  assert.match(csv.out, /^time,date,bot,chat,title,status,trigger,model,input_tokens,output_tokens,cache_read_tokens,cost,duration_ms,provider,cache_write_tokens,harness\n/);
   assert.equal(csv.out.trim().split("\n").length, 4);
   assert.match(csv.out, /'=SUM\(A1\)/, "a title that is a formula is guarded");
   const wrapped = (await botkins(["usage", "export", "--days", "7", "--json"])).json();

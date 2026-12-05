@@ -241,10 +241,15 @@ export function WorkflowCredentialsSection({
       {credentials.length > 0 ? (
         <div className="wf-cred-chips">
           {credentials.map((cred) => (
-            <span key={cred.id} className="wf-cred-chip" title={`${cred.name} (${credentialSourceLabel(cred.source)})`}>
+            <span
+              key={cred.id}
+              className="wf-cred-chip"
+              title={`${cred.name} (${credentialSourceLabel(cred.source)})${cred.destinations ? ` · only for ${cred.destinations.join(", ") || "nothing"}` : ""}`}
+            >
               <KeyRound size={11} aria-hidden="true" />
               <span className="wf-cred-chip-name">{cred.name}</span>
               <span className="wf-cred-chip-src">{credentialSourceLabel(cred.source)}</span>
+              {cred.destinations && <span className="wf-cred-chip-src">{cred.destinations.join(", ") || "no destination"}</span>}
               {isOwner && (
                 <button
                   type="button"

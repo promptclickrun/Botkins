@@ -1534,7 +1534,7 @@ export class MockBackend {
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
     this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
-    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", ROUTINE_RUNS);
+    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", ROUTINE_RUNS, "usage-export-v1");
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
     if (this.timeline) this.capabilities.push("turn-timeline-v1");
@@ -4408,13 +4408,45 @@ export class MockBackend {
       const j = i + delta;
       if (j >= 0 && j < project.todos.length) [project.todos[i], project.todos[j]] = [project.todos[j], project.todos[i]];
     },
-    usage: (days) => ({
-      days,
-      totals: { turns: 184, input: 1_420_000, output: 96_000, cacheRead: 610_000, cost: 12.4, priced: 120 },
-      byDay: Array.from({ length: Math.min(days, 14) }, (_, i) => ({ date: new Date(now() - i * 24 * HOUR).toISOString().slice(0, 10), turns: 6 + ((i * 7) % 11), input: 80_000, output: 6000, cacheRead: 30_000, cost: 0.7, priced: 6 })),
-      byModel: [{ model: "Claude Fable 5.2", turns: 80, input: 700_000, output: 50_000, cacheRead: 300_000, cost: 8.1, priced: 80 }, { model: "GPT-5.5 Codex", turns: 64, input: 500_000, output: 30_000, cacheRead: 200_000, cost: 4.3, priced: 40 }],
-      byBot: this.state.bots.map((bot, i) => ({ botId: bot.id, name: bot.name, turns: 60 - i * 11, input: 300_000, output: 20_000, cacheRead: 100_000, cost: 3 - i * 0.5, priced: 30 })),
-    }),
+    usage: (days, filter) => {
+      // A made-up report with the shape of desktop/usage.mjs: harnesses, models, bots, sources, hours.
+      const perf = (medianMs, firstTokenMs, toolsPerTurn, finished, failed, stopped) => ({ medianMs, firstTokenMs, toolsPerTurn, finished, failed, stopped, interrupted: 0 });
+      const harnessRows = [
+        { harness: "botkins", label: "Botkins", turns: 92, input: 210_000, output: 48_000, cacheRead: 3_900_000, cacheWrite: 120_000, cost: 6.2, priced: 92, cacheHitRate: 0.92, performance: perf(28_000, 2_400, 3.1, 90, 1, 1) },
+        { harness: "claude", label: "Claude Code", turns: 44, input: 140_000, output: 26_000, cacheRead: 1_400_000, cacheWrite: 90_000, cost: 4.1, priced: 44, cacheHitRate: 0.86, performance: perf(41_000, 3_100, 4.4, 42, 1, 1) },
+        { harness: "codex", label: "Codex", turns: 28, input: 120_000, output: 14_000, cacheRead: 700_000, cacheWrite: 0, cost: 2.1, priced: 28, cacheHitRate: 0.85, performance: perf(36_000, 4_200, 2.6, 27, 0, 1) },
+        { harness: "copilot", label: "Copilot", turns: 20, input: 90_000, output: 8_000, cacheRead: 420_000, cacheWrite: 0, cost: 0, priced: 0, aiCredits: 46, cacheHitRate: 0.82, performance: perf(46_000, null, 3.4, 19, 1, 0) },
+      ];
+      const pick = (rows) => rows.filter((row) => !filter?.harness || row.harness === filter.harness);
+      const shown = pick(harnessRows);
+      const sum = (key) => shown.reduce((total, row) => total + (row[key] ?? 0), 0);
+      const turns = sum("turns");
+      const share = turns / 184;
+      return {
+        days,
+        ...(filter?.harness && { harness: filter.harness }),
+        harnesses: harnessRows.map((row) => ({ id: row.harness, label: row.label })),
+        byHarness: shown,
+        totals: { turns, input: sum("input"), output: sum("output"), cacheRead: sum("cacheRead"), cacheWrite: sum("cacheWrite"), cost: sum("cost"), priced: sum("priced"), aiCredits: sum("aiCredits"), cacheHitRate: sum("cacheRead") / (sum("input") + sum("cacheRead") + sum("cacheWrite") || 1), performance: perf(34_000, 2_900, 3.3, Math.round(178 * share), Math.round(3 * share), Math.round(3 * share)) },
+        byDay: Array.from({ length: days }, (_, i) => {
+          const tokens = Object.fromEntries(shown.map((row, j) => [row.harness, Math.round((row.input + row.output) / days * (0.6 + ((i * (j + 3)) % 7) / 8))]));
+          return { date: new Date(now() - (days - 1 - i) * 24 * HOUR).toISOString().slice(0, 10), turns: Math.round((6 + ((i * 7) % 11)) * share), input: Object.values(tokens).reduce((a, b) => a + b, 0), output: 6000, cacheRead: 30_000, cost: 0.7, priced: 6, harnessTokens: tokens };
+        }),
+        byModel: [
+          { model: "Claude Fable 5.2", provider: "claude", turns: 80, input: 230_000, output: 50_000, cacheRead: 3_100_000, cacheWrite: 140_000, cost: 8.1, priced: 80, cacheHitRate: 0.89, performance: perf(32_000, 2_600, 3.6, 78, 1, 1) },
+          { model: "GPT-5.5 Codex", provider: "codex", turns: 64, input: 210_000, output: 30_000, cacheRead: 1_900_000, cacheWrite: 30_000, cost: 4.3, priced: 40, cacheHitRate: 0.88, performance: perf(37_000, 3_900, 2.9, 62, 1, 1) },
+          { model: "Auto", provider: "copilot", turns: 20, input: 90_000, output: 8_000, cacheRead: 420_000, cost: 0, priced: 0, cacheHitRate: 0.82, performance: perf(46_000, null, 3.4, 19, 1, 0) },
+        ].map((row) => ({ ...row, turns: Math.round(row.turns * share) })),
+        byBot: this.state.bots.map((bot, i) => ({ botId: bot.id, name: bot.name, turns: Math.round((60 - i * 11) * share), input: 300_000, output: 20_000, cacheRead: 1_100_000, cacheWrite: 20_000, cost: 3 - i * 0.5, priced: 30, cacheHitRate: 0.9 - i * 0.03, performance: perf(30_000 + i * 6_000, 2_500 + i * 400, 3 - i * 0.3, 55 - i * 10, i % 2, 1) })),
+        bySource: [
+          { source: "chat", label: "Chats", turns: Math.round(96 * share), input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0 },
+          { source: "routine", label: "Routines", turns: Math.round(52 * share), input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0 },
+          { source: "task", label: "Tasks", turns: Math.round(26 * share), input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0 },
+          { source: "workflow", label: "Workflows", turns: Math.round(10 * share), input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0 },
+        ],
+        byHour: Array.from({ length: 24 }, (_, hour) => ({ hour, turns: Math.round((hour >= 8 && hour <= 22 ? 4 + ((hour * 5) % 9) : hour === 3 ? 6 : 0) * share), tokens: 0 })),
+      };
+    },
     // What the person does with a chat's side pane (the tabs a bot opened beside the chat).
     // Plugins ("plugins-v1", docs/plugins.md). Nothing here reaches the network.
     "plugins.marketplaces"() {
@@ -4820,6 +4852,14 @@ export class MockBackend {
       // "~/" is this computer's home folder, and a folder written with its slash is the same folder.
       const home = (path) => (path.startsWith("~/") ? "/Users/demo/" + path.slice(2) : path).replace(/(?<=.)\/+$/, "");
       return { items: (query.paths ?? []).map((path) => this.artifacts.find((entry) => bots.has(entry.item.botId) && entry.item.path === home(path))?.item ?? null) };
+    },
+    // The Usage export ("usage-export-v1"): the demo computer hands over a small file of the asked shape.
+    exportUsageFile(request) {
+      const name = "botkins-usage-" + request.days + "d-" + (request.scope === "full" ? "full" : request.tab + (request.harness ? "-" + request.harness : "")) + (request.format === "csv" ? "" : "-" + (request.orientation ?? "landscape")) + "." + request.format;
+      if (request.format === "csv") return { name, text: "harness,turns\nbotkins,92\nclaude,44\n" };
+      if (request.format === "html") return { name, text: "<!doctype html><title>Botkins usage</title><h1>Usage</h1>" };
+      // A 1×1 PNG stands in for the picture.
+      return { name, base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" };
     },
     // The usage table as the text of a .csv file ("Export CSV" without a save dialog).
     exportUsageText(days) {

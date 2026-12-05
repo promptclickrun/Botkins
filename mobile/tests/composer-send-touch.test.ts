@@ -11,7 +11,7 @@ import { mount, phoneModule } from "./render-phone";
 
 type RenderedProps = Record<string, unknown>;
 
-function loadComposer(overrides: { canVoice?: boolean; onHapticTap?: () => void } = {}) {
+function loadComposer(overrides: { canVoice?: boolean; onHapticTap?: () => void; drafts?: Map<string, unknown> } = {}) {
   const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
   const hapticCalls = { tap: 0, select: 0 };
 
@@ -53,7 +53,7 @@ function loadComposer(overrides: { canVoice?: boolean; onHapticTap?: () => void 
       useSettings: () => ({ teamwork: false }),
     },
     "./people": { chatMentionPeople: () => [], myPlace: () => "manages", myself: () => ({ kind: "owner" }) },
-    "./split": { drafts: new Map(), keepDraft: () => {} },
+    "./split": { drafts: overrides.drafts ?? new Map(), keepDraft: () => {} },
     "@/state/link": { api: { "link.chat.typing": async () => {} }, attempt: async () => {} },
     "@/state/store": { showToast: () => {} },
     "@/link/pr-reference": { draftPulls: () => [] },
@@ -288,4 +288,57 @@ test("SendButton disables on empty draft and handles Stop and Voice states", asy
   const disabledNode = disabledScreen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "composer-send");
   assert.equal(disabledNode.props.disabled, true);
   assert.deepEqual(disabledNode.props.accessibilityState, { disabled: true });
+});
+
+// Issue #611: with five or more files attached on an iPhone, the chips' row ran past the message
+// box's rounded corner and drew over its edge. The row must sit inset from the glass and clip its
+// chips to a radius smaller than the glass's own corner, so a full row never leaves the box.
+test("attachment chips stay clipped inside the glass when many files are attached", async (t) => {
+  const files = Array.from({ length: 8 }, (_, i) => ({
+    key: "f" + i,
+    name: "photo-" + (i + 1) + ".png",
+    uri: "file:///photo-" + i,
+    size: 100,
+    kind: "image" as const,
+    progress: 1,
+    status: "done" as const,
+    path: "/uploads/photo-" + i + ".png",
+  }));
+  const { ComposerMod } = loadComposer({ drafts: new Map([["chat-1", { mentions: [], files }]]) });
+
+  const screen = await mount(
+    el(ComposerMod.Composer, {
+      chatId: "chat-1",
+      botId: "bot-1",
+      group: false,
+      bots: new Map(),
+      value: "",
+      onChange: () => {},
+      onSend: async () => true,
+      onStop: () => {},
+      working: false,
+      placeholder: "Message Alfie",
+      model: { provider: "openai", name: "GPT" },
+      inputRef: createRef(),
+      keyboardProgress: { value: 0 },
+    }),
+  );
+  t.after(screen.unmount);
+
+  const surface = screen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "composer-surface");
+  const row = surface.find((n) => n.type === ("ScrollView" as never) && n.props.horizontal === true);
+  const chips = row.findAll((n) => n.type === ("Tap" as never) && String(n.props.accessibilityLabel).startsWith("Remove photo-"));
+  assert.equal(chips.length, files.length, "every attached file shows as a chip in the one row");
+
+  const glass = flattenStyle(surface.find((n) => n.type === ("Glass" as never)).props.style);
+  const style = flattenStyle(row.props.style);
+  assert.equal(style.overflow, "hidden", "the row clips its chips");
+  assert.equal(style.flexGrow, 0, "the row never grows taller than its chips");
+  const inset = Number(style.marginHorizontal);
+  const corner = Number(glass.borderRadius);
+  assert.ok(inset > 0, "the row is inset from the glass's left and right edges");
+  // A rounded clip of radius r, inset by d from a box with corner radius R, stays inside the box's
+  // corner when d + r <= R.
+  assert.ok(Number(style.borderRadius) > 0 && Number(style.borderRadius) < corner, "the row's clip is rounded inside the glass's corner");
+  assert.ok(inset + Number(style.borderRadius) <= corner, "the row's rounded clip stays within the glass's corner curve");
 });

@@ -5,6 +5,7 @@ import { resolveAccessibleSpace } from "../desktop/link/a2ui.mjs";
 import { missingDownloadedFaceIds } from "../desktop/link/settings-sync.mjs";
 import { PendingSends } from "../desktop/link/pending-sends";
 import { CompletionScroll } from "./completionScroll";
+import { resolveSwitchHold, SWITCH_HOLD_MS } from "./transcriptViewport";
 import { chatDisplayEvent, readChatDisplay, settleChatDisplay } from "./chatDisplay";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -240,15 +241,44 @@ function App() {
   /** The bot whose page is open, or "". */
   const [profileId, setProfileId] = useState("");
   // Defer the main pane's route values so clicking a sidebar item updates the sidebar's selected
-  // highlight in the press frame, and heavy page content follows in a low-priority commit (with
-  // LoadingGrid shown if it takes longer than 120ms).
+  // highlight in the press frame, and heavy page content follows in a low-priority commit.
+  // When switching between chats, hold the previous thread rendered for up to 150 ms while the
+  // target thread commits or hydrates so the viewport never flashes empty/stale for one frame.
   const deferredPage = useDeferredValue(page);
   const deferredChatId = useDeferredValue(chatId);
   const deferredSpaceId = useDeferredValue(spaceId);
   const deferredProfileId = useDeferredValue(profileId);
+  const lastReadyChat = useRef<Chat | undefined>(undefined);
+  const switchStartedAt = useRef<number>(0);
+  const [holdExpired, setHoldExpired] = useState(false);
+  const targetChatNow = state?.chats.find((c) => c.id === chatId);
+  const targetChatDeferred = state?.chats.find((c) => c.id === deferredChatId);
+  useEffect(() => {
+    if (targetChatDeferred && targetChatDeferred.id === chatId) {
+      lastReadyChat.current = targetChatDeferred;
+      setHoldExpired(false);
+      return;
+    }
+    if (!chatId) {
+      lastReadyChat.current = undefined;
+      setHoldExpired(false);
+      return;
+    }
+    switchStartedAt.current = Date.now();
+    setHoldExpired(false);
+    const timer = window.setTimeout(() => setHoldExpired(true), SWITCH_HOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [chatId, targetChatDeferred?.id]);
+  const switchHold = resolveSwitchHold(
+    lastReadyChat.current,
+    targetChatDeferred && targetChatDeferred.id === chatId ? targetChatDeferred : undefined,
+    chatId,
+    holdExpired ? SWITCH_HOLD_MS : Math.max(0, Date.now() - switchStartedAt.current),
+    SWITCH_HOLD_MS,
+  );
+  const chatSwitching = !!chatId && switchHold.holding;
   const mainPending =
-    deferredPage !== page ||
-    deferredChatId !== chatId ||
+    (!chatSwitching && (deferredPage !== page || deferredChatId !== chatId)) ||
     deferredSpaceId !== spaceId ||
     deferredProfileId !== profileId;
   const host = state?.remote?.unified ? "unified" : (state?.remote?.using?.id ?? "local");
@@ -1075,7 +1105,7 @@ function App() {
     fail,
   };
   const profileBot = state.bots.find((b) => b.id === profileId);
-  const deferredChat = state.chats.find((c) => c.id === deferredChatId);
+  const deferredChat = chatSwitching ? switchHold.shown : (targetChatDeferred ?? targetChatNow);
   const deferredBot = deferredChat ? state.bots.find((b) => b.id === deferredChat.botId) : undefined;
   const deferredProfileBot = state.bots.find((b) => b.id === deferredProfileId);
   const deferredOpenedSpace = deferredPage === "Space" ? state.spaces?.find((s) => s.id === deferredSpaceId) : undefined;

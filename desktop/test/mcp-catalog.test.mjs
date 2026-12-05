@@ -47,6 +47,13 @@ test("the catalog's entries are unique, well formed, pinned and checked", () => 
       for (const key of e.keys) assert.equal(!!(key.env ?? key.header), true, e.id + " says where a key goes");
     }
     if (e.transport === "stdio") assert.ok(e.keys.every((key) => key.env), e.id + " keys go in the environment");
+    // An OAuth app signs in with no key: its sign-in server registers Botkins, or (Entra) its challenge names the app to use.
+    if (e.auth === "oauth") {
+      assert.equal(e.transport, "http", e.id + " signs in on the web");
+      assert.match(e.verdict, /registration|Entra \(client_id hint/, e.id + " says how Botkins gets a client");
+      if (/no registration/.test(e.verdict)) assert.match(e.verdict, /Entra \(client_id hint, device code/, e.id + " without registration is an Entra app");
+    }
+    assert.match(e.checked, /^\d{4}-\d{2}-\d{2}$/, e.id + " check date");
   }
   // OpenBot's names are nowhere in this table: every description is Botkins' own.
   assert.doesNotMatch(JSON.stringify(CATALOG), /openbot|nightly-labs/i);
@@ -224,4 +231,58 @@ test("an unknown app and a bad option are refused with a sentence", (t) => {
   assert.throws(() => catalog.add("not-here"), /isn't in the catalog/);
   assert.throws(() => catalog.add(7), /Choose an app/);
   assert.throws(() => catalog.add("deepwiki", []), /Invalid options/);
+});
+
+test("Work IQ is an OAuth app behind Entra: adding it says a sign-in comes next, and that sign-in is the code on Microsoft's page", async (t) => {
+  const workiq = entry("workiq");
+  assert.deepEqual(
+    [workiq.name, workiq.category, workiq.transport, workiq.url, workiq.auth, workiq.docs, workiq.checked],
+    ["Work IQ", "work", "http", "https://workiq.svc.cloud.microsoft/mcp", "oauth", "https://github.com/microsoft/work-iq", "2026-12-05"],
+  );
+  const LOGIN = "https://login.microsoftonline.com";
+  const APP = "fdcc1f02-fc51-4226-8753-f668596af7f7";
+  const asked = [];
+  // Work IQ and Entra as they answered on 2026-12-05, with nothing of a person's.
+  const fetch = async (input, init = {}) => {
+    const url = String(input);
+    asked.push(url);
+    const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+    if (url === workiq.url) return json(401, {}, { "www-authenticate": 'Bearer realm="", client_id="' + APP + '", resource_metadata="https://workiq.svc.cloud.microsoft/.well-known/oauth-protected-resource/mcp"' });
+    if (url === "https://workiq.svc.cloud.microsoft/.well-known/oauth-protected-resource/mcp")
+      return json(200, { resource: workiq.url, authorization_servers: [LOGIN + "/organizations/v2.0"], scopes_supported: [APP + "/WorkIQAgent.Ask"] });
+    if (url === LOGIN + "/organizations/v2.0/.well-known/openid-configuration")
+      return json(200, { issuer: LOGIN + "/{tenantid}/v2.0", authorization_endpoint: LOGIN + "/organizations/oauth2/v2.0/authorize", token_endpoint: LOGIN + "/organizations/oauth2/v2.0/token", device_authorization_endpoint: LOGIN + "/organizations/oauth2/v2.0/devicecode" });
+    if (url === LOGIN + "/organizations/oauth2/v2.0/devicecode") {
+      const form = new URLSearchParams(init.body);
+      assert.equal(form.get("client_id"), APP);
+      assert.equal(form.get("scope"), APP + "/WorkIQAgent.Ask offline_access");
+      return json(200, { user_code: "FC7FQXJWQ", device_code: "device-1", verification_uri: "https://login.microsoft.com/device", expires_in: 900, interval: 1 });
+    }
+    if (url === LOGIN + "/organizations/oauth2/v2.0/token") return json(200, { access_token: "access-1", token_type: "Bearer", expires_in: 3600, refresh_token: "refresh-1" });
+    return json(404, {});
+  };
+  const pages = [];
+  const ws = new Workspace(tempDir(t), fakeClient().client, () => {}, {
+    fetch,
+    // The window opens Botkins' own page with the code, which leads on to Microsoft's.
+    openExternal: async (url) => {
+      pages.push(url);
+      const text = await (await globalThis.fetch(url)).text();
+      assert.match(text, /FC7FQXJWQ/);
+      assert.match(text, /https:\/\/login\.microsoft\.com\/device/);
+    },
+  });
+  ws.integrations.reachable = () => true;
+  const catalog = mcpCatalog(() => ws.integrations);
+  const { serverId, next } = catalog.add("workiq");
+  assert.equal(next, "sign-in");
+  assert.deepEqual(ws.integrations.server(serverId).oauth, {}, "no client ID is needed");
+  // The same call the window and the phone make next (api.signInMcpServer).
+  const auth = await ws.integrations.signIn(serverId);
+  assert.equal(auth.signedIn, true);
+  assert.equal(pages.length, 1);
+  assert.match(pages[0], /^http:\/\/127\.0\.0\.1:\d+\/$/);
+  assert.ok(asked.includes(LOGIN + "/organizations/oauth2/v2.0/devicecode"), "it took the device-code path");
+  assert.ok(!asked.some((url) => /\/register|\/authorize/.test(url)), "no registration and no browser return address");
+  assert.equal(catalog.list().entries.find((e) => e.id === "workiq").signedIn, true);
 });

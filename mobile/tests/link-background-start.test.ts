@@ -34,6 +34,7 @@ test("locked background boot parks storage recovery, and a later push restores t
   standIn("expo/fetch", { fetch: async () => { throw new Error("unexpected network call"); } });
   standIn("../src/state/nearby", {});
   standIn("../src/state/presence", {});
+  standIn("../modules/botkins-cipher", { nativeCipher: null });
   standIn("../src/state/prefs", { usePrefs: { getState: () => ({ primaryHost: null }) }, loadPrefs: async () => {} });
   standIn("../src/state/chatPrefs", {
     useChatPrefs: { subscribe() {}, getState: () => ({ textStreaming: textOn }) },

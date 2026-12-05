@@ -62,9 +62,17 @@ export function remoteDialogs({ bind, dialogs, documents, pdf = null }) {
       const path = await chooseFile(bound, { title: "Import a bot template", filters: [{ name: "Bot template", extensions: ["json"] }] });
       return path ? bound.call("importTemplateText", [{ name: basename(path), text: await chosenText(path) }]) : null;
     },
-    exportUsage: async (bound, [days]) => {
-      const file = await bound.call("exportUsageText", [days]);
+    exportUsage: async (bound, [days, filter]) => {
+      const file = await bound.call("exportUsageText", filter ? [days, filter] : [days]);
       return !!(await saveAnswer(file, { title: "Export usage", fallback: "botkins-usage.csv", filters: [{ name: "CSV", extensions: ["csv"] }] }));
+    },
+    // The Usage screen's export ("usage-export-v1"): the computer lays the file out, and it is saved here.
+    saveUsageExport: async (bound, [request]) => {
+      const file = await bound.call("exportUsageFile", [request ?? {}]);
+      const ext = String(file?.name ?? "").split(".").pop() || "csv";
+      const kinds = { csv: ["CSV", "csv"], png: ["PNG image", "png"], html: ["Web page", "html"] }[ext] ?? ["File", ext];
+      const path = await saveAnswer(file, { title: "Export usage", fallback: "botkins-usage." + ext, filters: [{ name: kinds[0], extensions: [kinds[1]] }] });
+      return !!path;
     },
     // The computer lays out the export from its own pages (a phone never sends the document itself).
     // A PDF is printed here from the HTML the computer laid out: a computer with no screen of its own (a server)

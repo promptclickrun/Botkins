@@ -267,6 +267,16 @@ test("provider errors are scrubbed for hooks and callers", async t => {
   assert.doesNotMatch(reported, /synthetic-secret/);
 });
 
+test("a content filter partway through a reply fails the turn instead of keeping the cut-off text", async t => {
+  const { session, faux } = await fixture(t);
+  await session.warm();
+  faux.setResponses([fauxAssistantMessage("Here is the first half of the pl", { stopReason: "error", errorMessage: "Provider finish_reason: content_filter" })]);
+  await assert.rejects(session.send({ prompt: "Go" }), error => error.code === "BOTKINS_CONTENT_FILTER" && /content_filter/.test(error.message));
+  // Any other error after some text still keeps the text, as before.
+  faux.setResponses([fauxAssistantMessage("Partial answer", { stopReason: "error", errorMessage: "Provider finish_reason: network_error" })]);
+  assert.equal((await session.send({ prompt: "Again" })).text, "Partial answer");
+});
+
 test("spawned bash and stdio tools omit host keystore settings", async t => {
   if (process.env.BOTKINS_KEY_FILE !== "synthetic-parent-marker") {
     const env = { ...process.env, BOTKINS_KEY_FILE: "synthetic-parent-marker", BOTKINS_KEY_SOURCE: "synthetic-source" };

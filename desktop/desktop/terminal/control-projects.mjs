@@ -158,6 +158,7 @@ export function projectsApi({ workspace, handlers, bot }) {
     ...(workspace.tasks.waitingOn(t).length && { waitingOn: workspace.tasks.waitingOn(t).map(tied) }),
     ...(workspace.tasks.subtasks(t).length && { subtasks: workspace.tasks.subtasks(t).map(tied) }),
     ...(t.problem && { problem: t.problem }),
+    ...(t.attachments?.length && { attachments: t.attachments }),
     ...(t.result && { result: t.result }),
     ...(t.chatId && { chatId: t.chatId }),
     ...(t.orchestrationChatId && { orchestrationChatId: t.orchestrationChatId }),
@@ -429,6 +430,7 @@ export function projectsApi({ workspace, handlers, bot }) {
         ...(data.review !== undefined && { review: oneOf(REVIEW_MODES, data.review, "A review mode") }),
         ...(data.priority !== undefined && { priority: oneOf(PRIORITIES, data.priority, "A priority") }),
         ...(data.status !== undefined && { status: oneOf(LANES, data.status, "A status") }),
+        ...(data.attachments !== undefined && { attachments: data.attachments }),
         ...ties(data),
       });
       return taskView(task(id));
@@ -437,7 +439,7 @@ export function projectsApi({ workspace, handlers, bot }) {
     async "tasks.edit"([ref, patch = {}, mark]) {
       const found = task(ref);
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new ControlError("Give what to change.", "BAD_ARGUMENT");
-      if (!["title", "kind", "details", "bot", "orchestrator", "reviewer", "review", "priority", "project", "parent", "after"].some((key) => patch[key] !== undefined)) throw new ControlError("Give what to change.", "BAD_ARGUMENT");
+      if (!["title", "kind", "details", "bot", "orchestrator", "reviewer", "review", "priority", "project", "parent", "after", "attachments"].some((key) => patch[key] !== undefined)) throw new ControlError("Give what to change.", "BAD_ARGUMENT");
       const after = { title: patch.title ?? found.title, body: patch.details ?? found.body };
       needsScriptYes(workspace, (typeof after.body === "string" && after.body.trim()) || after.title, mark, "This task");
       const orchProvided = patch.orchestrator !== undefined || patch.reviewer !== undefined;
@@ -451,6 +453,7 @@ export function projectsApi({ workspace, handlers, bot }) {
         ...(orchProvided && { orchestratorBotId: orchRef === null ? null : bot(orchRef).id }),
         ...(patch.review !== undefined && { review: oneOf(REVIEW_MODES, patch.review, "A review mode") }),
         priority: patch.priority === undefined ? found.priority : oneOf(PRIORITIES, patch.priority, "A priority"),
+        ...(patch.attachments !== undefined && { attachments: patch.attachments }),
         ...ties(patch),
       });
       return taskView(task(found.id));

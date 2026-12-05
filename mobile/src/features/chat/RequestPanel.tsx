@@ -13,7 +13,7 @@
 import { Check, ChevronDown, ChevronUp, CircleHelp, Hand, Lock, ShieldAlert } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, Keyboard, StyleSheet, Switch, type TextInputInstance, View } from "react-native";
-import Animated, { FadeInDown, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
+import Animated, { FadeInDown } from "react-native-reanimated";
 import type { AgentRequest, Bot, FormField, RequestAnswer } from "@/link/types";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
@@ -418,18 +418,12 @@ function Question({ request, room, bot, onPrivate, onSent }: { request: AgentReq
   );
 }
 
-/** "Waiting on you", in amber, with a dot that pulses (still when motion is reduced). */
+/** "Waiting on you", in amber, with a still dot (a pulse here never stopped, even off screen). */
 function WaitingBadge() {
   const { colors } = useTheme();
-  const reduced = useReducedMotion();
-  const fade = useSharedValue(1);
-  useEffect(() => {
-    if (!reduced) fade.value = withRepeat(withTiming(0.35, { duration: 800 }), -1, true);
-  }, [reduced, fade]);
-  const dot = useAnimatedStyle(() => ({ opacity: fade.value }));
   return (
     <View accessibilityLabel="Waiting on you" style={{ flexDirection: "row", alignItems: "center", gap: 5, minHeight: 22, paddingHorizontal: 8, borderRadius: 7, backgroundColor: colors.warningSoft }}>
-      <Animated.View style={[{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.warning }, dot]} />
+      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.warning }} />
       <T variant="caption" weight="600" color="warning">
         Waiting on you
       </T>

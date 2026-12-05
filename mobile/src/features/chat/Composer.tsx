@@ -49,6 +49,8 @@ const MAX_LINES = 4;
 /** The field's own padding, top and bottom. */
 const FIELD_PAD = 6;
 const COMPRESSED_WIDTH = 260;
+/** The chips' row: inset from the glass so its 16pt-radius clip stays inside the box's 24pt corners. */
+const CHIP_ROW = { flexGrow: 0, marginTop: 6, marginHorizontal: 8, borderRadius: 16, overflow: "hidden" } as const;
 
 /**
  * Send/Stop/Voice touch geometry: visually a 36pt circle inside the pill, backed by a stationary
@@ -668,7 +670,9 @@ export function Composer({
         {pinned && <PinnedCard item={pinned} onRemove={() => onUnpin?.()} />}
         {!!quote && <QuoteBar text={quote} onRemove={() => onUnquote?.()} />}
         {chips && (
-          <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: space.sm, paddingTop: 4 }}>
+          // Inset and rounded to sit inside the glass's 24pt corners: a full row of chips (five files or
+          // more) otherwise scrolls past the box's curved edge. The ScrollView clips to its own bounds.
+          <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} style={CHIP_ROW} contentContainerStyle={{ gap: 6, paddingHorizontal: space.xs }}>
             {command && (
               <Pill
                 label={"/" + command.name}

@@ -1,6 +1,7 @@
 // OpenAI Realtime: the events both ways, shared by WebRTC (the `oai-events` data channel) and the
 // WebSocket. Names are from the Realtime guides and the event reference, read 2026-11-19.
 import { type InputMode, MicGate, micGateOptionsFor, MIN_TURN_MS, pcmMs, RELEASE_TAIL_MS } from "./input";
+import { ResponseQueue } from "./responses";
 import { argsOf, type Connect, type DuplexLike, LiveBase, type LiveStatus, type Line, obj, OPEN, OutputLevel, parseJson, type SocketLike, str, type ToolRunner } from "./types";
 
 type Hooks = {
@@ -20,6 +21,8 @@ type Hooks = {
   playing?(on: boolean): void;
   /** The session as the provider has it now (`session.updated`). */
   session?(session: Record<string, unknown>): void;
+  /** WebSocket only: the bot's sound still plays on the phone (it plays on after `response.done`). */
+  audible?(): boolean;
 };
 
 export const TRANSCRIBE_MODEL = "gpt-transcribe";
@@ -55,11 +58,29 @@ export const turnsByHand = (session: Record<string, unknown>) => obj(obj(session
 export class OpenAIRealtime {
   private ran = new Set<string>();
   private pending = new Map<string, { name: string; args: string }>();
-  constructor(private readonly hooks: Hooks) {}
+  /** A tool's answer is said once the voice is quiet, never over it or into a refused `response.create`. */
+  private responses: ResponseQueue;
+  constructor(private readonly hooks: Hooks) {
+    this.responses = new ResponseQueue((event) => hooks.send(event), () => !!hooks.audible?.());
+  }
+
+  /** The bot's sound may have stopped by itself (a WebSocket session's player): what waits goes now. */
+  poll() {
+    this.responses.poll();
+  }
+  /** The person stopped the voice. */
+  cut() {
+    this.responses.cut();
+  }
+  /** An answer waits for the voice to be quiet. */
+  get waiting() {
+    return this.responses.pending;
+  }
 
   handle(data: unknown) {
     const event = parseJson(data);
     if (!event) return;
+    this.responses.event(event);
     const type = str(event.type);
     const itemId = str(event.item_id);
     switch (type) {
@@ -78,6 +99,7 @@ export class OpenAIRealtime {
       case "input_audio_buffer.speech_started":
         if (itemId) this.hooks.inputItem?.(itemId);
         this.hooks.interrupted?.();
+        this.responses.cut();
         this.hooks.status("listening");
         return;
       case "response.output_audio.delta":
@@ -136,15 +158,15 @@ export class OpenAIRealtime {
     for (const [callId, call] of this.pending) if (!calls.some((item) => item.callId === callId)) calls.push({ callId, ...call });
     this.pending.clear();
     if (status !== "completed" || !calls.length) return;
-    let answered = 0;
+    const outputs: Record<string, unknown>[] = [];
     for (const call of calls) {
       if (!call.callId || this.ran.has(call.callId)) continue;
       this.ran.add(call.callId);
       const result = await this.hooks.tool(call.name, argsOf(call.args));
-      this.hooks.send({ type: "conversation.item.create", item: { type: "function_call_output", call_id: call.callId, output: JSON.stringify(result.error ? { error: result.output } : { result: result.output }) } });
-      answered += 1;
+      outputs.push({ type: "conversation.item.create", item: { type: "function_call_output", call_id: call.callId, output: JSON.stringify(result.error ? { error: result.output } : { result: result.output }) } });
     }
-    if (answered) this.hooks.send({ type: "response.create" });
+    // The person may have spoken, or the voice still plays: the answer is asked for when it is quiet.
+    if (outputs.length) this.responses.respond(outputs);
   }
 }
 
@@ -194,6 +216,7 @@ export class OpenAISocketTransport extends LiveBase {
       // OpenAI heard the person (only what the phone sent: never the bot's own sound).
       interrupted: () => this.stopPlaying(),
       responding: (on) => (this.responding = on),
+      audible: () => this.gate.botSounding(),
     });
   }
 
@@ -230,6 +253,8 @@ export class OpenAISocketTransport extends LiveBase {
     this.subscriptions.push(
       this.audio.addListener("frame", (frame) => {
         this.hears({ mic: this.muted ? 0 : frame.level });
+        // A tool's answer that waits for the bot's sound (and its echo) to end goes once it has.
+        if (this.protocol.waiting) this.protocol.poll();
         if (this.muted) return;
         const { send, barge } = this.gate.frame(frame.data, frame.level);
         // The person talked clearly over the bot: it stops before their words go.
@@ -240,6 +265,7 @@ export class OpenAISocketTransport extends LiveBase {
         this.hears({ out: event.level });
         this.gate.level(event.level);
         this.talking.level(event.level);
+        if (this.protocol.waiting) this.protocol.poll();
       }),
       // The phone could not keep the sound going (the microphone or the speaker was taken away for good).
       this.audio.addListener("interrupted", (event) => {
@@ -277,6 +303,7 @@ export class OpenAISocketTransport extends LiveBase {
     if (this.responding) this.send({ type: "response.cancel" });
     this.responding = false;
     this.stopPlaying();
+    this.protocol.cut();
     this.talking.stop();
     this.setStatus("listening");
   }

@@ -78,7 +78,7 @@ import { Vault } from "./vault.mjs";
 import { Frames } from "./frames.mjs";
 import { ClaudeArtifacts } from "./claude-artifacts.mjs";
 import { Workflows } from "./workflows.mjs";
-import { GithubAgentManager } from "./github-agent.mjs";
+import { GithubAgentManager, workflowGithubRevoked } from "./github-agent.mjs";
 import { ChannelManager } from "./channels/index.mjs";
 import { effectiveChannelApproval } from "./channels/security.mjs";
 import { registerBuiltInAdapters } from "./channels/adapters/index.mjs";
@@ -101,6 +101,7 @@ import { backgroundField } from "./startup.mjs";
 import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, Harness, harnessField } from "./harness/index.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
 import { friendlyModel } from "./modelnames.mjs";
+import { isContentFilterError } from "./providers/content-filter.mjs";
 import { meterLimit } from "./modeldetails.mjs";
 import { ToolBridge } from "./providers/toolbridge.mjs";
 import { HostDispatch } from "./host-dispatch.mjs";
@@ -189,7 +190,7 @@ function textFieldOptional(text) {
 }
 
 /** A step that Botkins wrote itself about a plugin (`pluginNote`). It is Botkins' word to the person, not work of the bot. */
-export const ownNote = (step) => String(step?.id).startsWith("plugin-note-");
+export const ownNote = (step) => /^(?:plugin|botkins)-note-/.test(String(step?.id));
 /** The steps of a turn that are the bot's work: what is left when Botkins' own notes are taken out. */
 export const botSteps = (steps) => (steps ?? []).filter((step) => !ownNote(step));
 
@@ -761,6 +762,7 @@ export class Workspace {
   turnIntent(task) {
     if (!task) return "";
     if (task.retryReason === "payload" || (task.run?.recovery?.payloadStage && !task.stream)) return "Compacting conversation";
+    if (task.retryReason === "filter") return "Trying another model";
     if (task.retry || (task.run?.recovery?.retried && !task.stream)) return "Retrying connection";
     if (task.intent) return task.intent;
     const run = task.run;
@@ -843,7 +845,8 @@ export class Workspace {
       spaces: this.spaces.part(),
       // A project's list of artifacts holds only the ones that still exist.
       projects: this.projects.listed(),
-      workflows: this.workflows.list(),
+      // A GitHub-triggered workflow whose GitHub connection was ended by GitHub says so on its card.
+      workflows: withGithubRevoked(this.workflows.list(), this.githubAgent.status()),
       workflowRuns: this.workflows.listRuns(null, 100),
       // Channel Hooks: sanitized connections only (never vault refs or raw tokens).
       channels: this.channels.list(),
@@ -1292,7 +1295,7 @@ export class Workspace {
     const also = [...new Set((Array.isArray(rawAlso) ? rawAlso : []).filter((id) => typeof id === "string" && id && id !== "owner"))].slice(0, 8);
     // A routine that sends its result elsewhere tells the bot so, in this turn's prompt (desktop/routines.mjs).
     const where = context.scheduleId != null ? this.panels.routines.destinationNote(this.state.chats.find((c) => c.id === chatId), context.scheduleId) : "";
-    const prompt = textField(text, 32000, "message");
+    const prompt = textField(text, context.taskId ? 150000 : 32000, "message");
     const attachments = validateAttachments(files);
     const quote =
       typeof rawQuote === "string" && rawQuote.trim()
@@ -1459,7 +1462,8 @@ export class Workspace {
     const time = Date.now();
     // It notifies only once it replies (revealReaction): an unseen turn that fails is nobody's to fix.
     const run = { id: randomUUID(), chatId, ...(chat.main && { forkId: chat.activeFork }), title: "Reaction" + (emoji ? " " + emoji : ""), time, status: "Working", detail: "", reaction: true, notify: false };
-    if (child) Object.assign(run, { title: child.kind + " result", taskId: child.taskId, panelId: child.panelId, scheduleId: child.scheduleId });
+    // `childOf`: the run that started the child. A live voice that asked for that run says this reply too (desktop/voicedesk.mjs).
+    if (child) Object.assign(run, { title: child.kind + " result", taskId: child.taskId, panelId: child.panelId, scheduleId: child.scheduleId, ...(child.runId && { childOf: child.runId }) });
     this.state.runs.unshift(run);
     return this.startTurn(chat, bot, { role: "user", text: prompt, runId: run.id, time, author: child?.author, also: child?.also }, run, false);
   }
@@ -2883,7 +2887,8 @@ export class Workspace {
     );
     if (task && !chat.helper) {
       task.gateway = hosted ? this.harness.gateway.server : null;
-      task.route = { choice, hosted: !!hosted, via: hosted ? via : null };
+      // `runner` is the program the turn goes through, for Work and Usage (usage.mjs harnessOf).
+      task.route = { choice, hosted: !!hosted, via: hosted ? via : null, runner: provider.id };
     }
     // An ACP model can summarize a Main chat in a disposable session. It gets only the
     // active transcript, with the same empty folder and tool isolation as a proactive check.
@@ -2947,7 +2952,11 @@ export class Workspace {
           const at = run ? chat.messages.findIndex(m => m.role === "user" && m.runId === run.id) : -1;
           return at < 0 ? (chat.messages?.length ?? 0) : at;
         })()
-      : (run && !chat.group && !chat.helper ? Math.max(0, (chat.messages?.length ?? 0) - 1) : (chat.messages?.length ?? 0));
+      : (run && !chat.group && !chat.helper ? (() => {
+          // Up to the turn's own message: Botkins' lines after it (a model switch) are not history.
+          const at = chat.messages.findIndex(m => m.role === "user" && m.runId === run.id);
+          return at < 0 ? Math.max(0, (chat.messages?.length ?? 0) - 1) : at;
+        })() : (chat.messages?.length ?? 0));
     let catchUpContext = "";
     if (!chat.temporary && !chat.forkContext && !chat.group && switchedProvider) {
       if (!providerEstablished) {
@@ -3893,6 +3902,52 @@ export class Workspace {
     return true;
   }
 
+  /**
+   * A provider's safety filter cut the reply off (finish_reason content_filter, a refusal, a SAFETY
+   * stop). The same model on the same route would most likely be cut off again, so the turn goes on
+   * once on another configured model whose provider is different, and the chat says which.
+   * Returns true when that retry was scheduled.
+   */
+  async retryFiltered(error, chat, bot, run, task) {
+    if (task.stopped || this.closing || !isContentFilterError(error)) return false;
+    const catalog = await this.models().catch(() => []);
+    const name = (choice) => catalog.find((m) => m.id === choice?.model && (!choice.provider || m.provider === choice.provider))?.name ?? friendlyModel(choice?.model ?? "");
+    const from = task.route?.choice ?? this.effectiveModel(chat);
+    // One retry per bot and turn: a second block ends the turn and names both models.
+    const earlier = run.recovery?.filtered?.[bot.id];
+    if (earlier) {
+      task.filterDetail = earlier.from + " and " + earlier.to + " were both blocked by their providers' content filters, so this reply stopped. Try rewording the request, or pick another model.";
+      return false;
+    }
+    if (run.recovery?.commandStarted && !run.recovery.input) return false;
+    const fallback = filterFallback(from, [bot.model, this.state.settings.model, this.state.settings.routineModel, this.state.settings.subagentModel], catalog,
+      (choice) => this.providers.for(choice).id, task.route?.via ?? null);
+    if (!fallback) {
+      task.filterDetail = name(from) + "'s provider blocked this reply with its content filter, and no model on another provider is set up to try instead. Set a bot or default model on another provider, or reword the request.";
+      return false;
+    }
+    const checkpoint = (run.recovery ??= {});
+    const switched = { from: name(from), to: name(fallback) };
+    (checkpoint.filtered ??= {})[bot.id] = switched;
+    checkpoint.botId = bot.id;
+    // The retry opens its session on this route (openSession reads a recovering run's route).
+    checkpoint.route = { choice: fallback };
+    // The cut-off reply is thrown away: the fallback model answers the request afresh, never
+    // "continues" text that a filter stopped partway.
+    delete checkpoint.draft;
+    task.stream = "";
+    const line = switched.from + "'s provider blocked this reply with its content filter, so " + switched.to + " is answering instead.";
+    chat.messages.push({ role: "command", plain: true, time: Date.now(), runId: run.id, ...(isGroup(chat) && { botId: bot.id }), text: line });
+    // The run in Work says it too: a Botkins note among the steps, and which models on the run.
+    const now = Date.now();
+    (run.steps ??= []).push({ id: "botkins-note-filter-" + randomUUID(), name: "Botkins", label: line, status: "Done", started: now, finished: now, ...(isGroup(chat) && { botId: bot.id }) });
+    (run.fallbacks ??= []).push({ botId: bot.id, ...switched, reason: "content_filter" });
+    // The filtered session stays as it was; the chat goes back to its own model on the next message.
+    Object.assign(task, { retry: true, keepSessionOnRetry: true, retryReason: "filter" });
+    this.save();
+    return true;
+  }
+
   // A session that is gone may have finished the reply before it went. Ask the provider's journal
   // whether the turn actually completed before surfacing the loss as Needs you.
   async recoverLost(session, chat, run) {
@@ -3985,7 +4040,10 @@ export class Workspace {
       // A recovered fleet turn continues as a plain reply; starting fleet mode again would re-dispatch its helpers.
       const { fleet: _fleet, ...original } = checkpoint.input;
       const isPayloadRetry = Boolean(checkpoint.payloadStage || checkpoint.payloadStages?.[bot.id]);
-      if (isPayloadRetry && !context) {
+      // A content filter retry drops the cut-off draft (retryFiltered), so with no tool work done
+      // either, the fallback model answers the request as it was.
+      const isFilterRetry = Boolean(checkpoint.filtered?.[bot.id]);
+      if ((isPayloadRetry || isFilterRetry) && !context) {
         // Silent 413 recovery before any partial work happened: resend the original prompt cleanly.
         input = original;
       } else {
@@ -4081,14 +4139,16 @@ export class Workspace {
           markSeen(chat, bot.id);
           this.save();
         } catch (error) {
-          if (task.stopped || this.closing || this.retryConnection(error, run, task)) break;
+          if (task.stopped || this.closing) break;
+          delete task.filterDetail;
+          if ((await this.retryFiltered(error, chat, bot, run, task)) || this.retryConnection(error, run, task)) break;
           commitInterim(chat, run, task);
           failureEnding = turnEnding(error);
           failures.push({
             botId: bot.id,
             detail: isPayloadTooLargeError(error)
               ? "This message or its attachments are too large to send. Remove large files or split it up."
-              : error.message,
+              : task.filterDetail ?? error.message,
           });
           run.failures = failures;
           this.save();
@@ -4519,10 +4579,13 @@ export class Workspace {
       // The run remembers the model it really ran on and whose it is, for Work and Usage. A plan's
       // model that the Copilot runtime ran is still that plan's model.
       const chosen = task.route.choice;
+      // Every run also names the harness it ran in (usage.mjs harnessOf): the hosting harness, or
+      // the provider's own program. A route saved before routes named it falls back to the chat's.
       if (task.route.hosted) run.model = { model: chosen.model, provider: this.providers.for(chosen).id, ...(current?.reasoningEffort && { reasoningEffort: current.reasoningEffort }), harness: task.route.via ?? "copilot" };
       else if (current) {
         const provider = check || task.summarizing ? this.providers.for(chosen).id : chat.sessionProvider;
-        run.model = { ...current, ...(provider && { provider }) };
+        const harness = task.route.runner ?? provider;
+        run.model = { ...current, ...(provider && { provider }), ...(harness && { harness }) };
       }
       if (task.summarizing) {
         const at = chat.messages.findIndex(m => m.role === "user" && m.runId === run.id);
@@ -4775,12 +4838,13 @@ export class Workspace {
       }
       if (task.stopped || this.closing) return;
       if (!check && (await this.recoverPayloadTooLarge(error, session, chat, run, task))) return;
+      if (!check && (await this.retryFiltered(error, chat, bot, run, task))) return;
       if (this.retryConnection(error, run, task)) return;
       run.status = "Needs you";
       run.ending = turnEnding(error);
       run.detail = isPayloadTooLargeError(error)
         ? "This message or its attachments are too large to send. Remove large files or split it up."
-        : error.message;
+        : task.filterDetail ?? error.message;
       if (session) await session.abort().catch(() => {});
     } finally {
       clearTimeout(task.forceStopTimer);
@@ -5381,6 +5445,26 @@ export function settleQuietRun(run) {
 /** A quiet workflow step's turn that finished well: no notification and no unread mark. */
 const quietDone = (run) => run?.workflowQuiet === true && run.notify === false && run.status === "Completed";
 
+export { isContentFilterError };
+
+/**
+ * The model a filtered turn goes on with: the first of the configured models (the bot's, then the
+ * defaults) that the catalog offers and that runs through a different provider and route than
+ * the one that was filtered. Null when there is none.
+ */
+export function filterFallback(from, configured, catalog, providerOf, fromVia = null) {
+  const fromProvider = providerOf(from);
+  for (const choice of configured) {
+    if (!choice?.model) continue;
+    if (providerOf(choice) === fromProvider) continue;
+    if (fromVia && choice.provider === fromVia) continue;
+    const offered = catalog.find((m) => m.id === choice.model && (!choice.provider || m.provider === choice.provider));
+    if (!offered?.available) continue;
+    return { model: choice.model, ...(choice.provider && { provider: choice.provider }), ...(choice.reasoningEffort && offered.efforts?.includes(choice.reasoningEffort) && { reasoningEffort: choice.reasoningEffort }) };
+  }
+  return null;
+}
+
 function turnEnding(error) {
   return ["BOTKINS_TURN_TIMEOUT", "ETIMEDOUT"].includes(error?.code) || error?.name === "TimeoutError" ? "timed-out" : "failed";
 }
@@ -5398,4 +5482,13 @@ export function isPayloadTooLargeError(error) {
   const text = [error?.message, error?.data?.message, error?.data?.error].filter((v) => typeof v === "string").join(" ");
   if (!text) return false;
   return /\b413\b/.test(text) || /request entity too large|payload too large|content too large|request_too_large|the request is too large/i.test(text);
+}
+
+/** Each workflow, with `githubRevoked` on the ones whose GitHub trigger lost its binding (GitHub ended it). */
+function withGithubRevoked(workflows, status) {
+  if (!status?.revoked?.length) return workflows;
+  return workflows.map((wf) => {
+    const revoked = workflowGithubRevoked(wf, status);
+    return revoked ? { ...wf, githubRevoked: revoked } : wf;
+  });
 }

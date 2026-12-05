@@ -767,8 +767,6 @@ export interface GithubAgentInstallation {
   suspended: boolean;
   updatedAt: number;
   boundAt?: number;
-  expiresAt?: number;
-  expired?: boolean;
   manageUrl?: string;
 }
 
@@ -787,7 +785,10 @@ export interface GithubAgentStatus {
   mentionHandle: string;
   relayConnected: boolean;
   eventsOn: boolean;
+  /** True only when an installation is suspended or GitHub ended a binding ("revoked"). Bindings don't expire by age. */
   hasExpiredBindings?: boolean;
+  /** Bindings GitHub ended (uninstall, suspension, member removal), until the installation is bound again. */
+  revoked?: GithubAgentRevoked[];
   relayUserTokenFallback?: boolean;
   installations: GithubAgentInstallation[];
   repos: GithubAgentRepoConfig[];
@@ -799,6 +800,14 @@ export interface GithubAgentStatus {
     receivedAt: string;
   } | null;
   manageAppUrl: string;
+}
+
+export interface GithubAgentRevoked {
+  installationId: number;
+  accountLogin: string;
+  reason: "removed" | "suspended";
+  repos: string[];
+  at: number;
 }
 
 export interface GithubAgentInstallUrl {
@@ -875,6 +884,8 @@ export interface Workflow {
   edges: WorkflowEdge[];
   createdAt: number;
   updatedAt: number;
+  /** Set when GitHub ended the binding this workflow's GitHub trigger rides on. */
+  githubRevoked?: { installationId: number; accountLogin: string; reason: "removed" | "suspended" };
 }
 
 export interface WorkflowInput {
@@ -903,6 +914,8 @@ export interface WorkflowCredentialAttachment {
   name: string;
   source: string;
   kind?: string;
+  /** Hosts or https:// prefixes this step may send the credential to. Absent: anywhere the prompt names. */
+  destinations?: string[];
 }
 
 export interface WorkflowCredentialChoice {
@@ -1791,15 +1804,30 @@ export type UsageTotals = {
   priced: number;
   /** Read from cache ÷ (uncached input + read + written), over runs that count it; null when none do, absent from an older computer. */
   cacheHitRate?: number | null;
+  /** How the turns went: their typical time, first token, tools and how they ended. Absent from an older computer. */
+  performance?: import("./shared/usageView").Performance;
 };
 export type UsageReport = {
   days: number;
   totals: UsageTotals;
-  byDay: (UsageTotals & { date: string })[];
+  byDay: (UsageTotals & { date: string; harnessTokens?: Record<string, number> })[];
   /** `provider` is the model's provider id, for turns made since a run records it. */
   byModel: (UsageTotals & { model: string; provider?: string })[];
   byBot: (UsageTotals & { botId: string; name: string })[];
+  /** Turns by the harness they ran in (`harness` is its id, "unknown" when a turn didn't record it). An older computer leaves it out. */
+  byHarness?: (UsageTotals & { harness: string; label: string })[];
+  /** Turns by what started them (chats, routines, tasks, workflows, panels). An older computer leaves it out. */
+  bySource?: (UsageTotals & { source: string; label: string })[];
+  /** Turns and tokens by the hour of the day they started, 0 to 23. An older computer leaves it out. */
+  byHour?: { hour: number; turns: number; tokens: number }[];
+  /** Every harness with turns in the range, whatever the filter, for the picker. An older computer leaves it out. */
+  harnesses?: { id: string; label: string }[];
+  /** The harness the report was narrowed to, when one was. */
+  harness?: string;
 };
+/** What a usage report or its export is narrowed to. */
+export type UsageFilter = { harness?: string };
+export type UsageExportRequest = import("./shared/usageView").UsageExportRequest;
 /** One limit of a provider's plan, as the provider stated it (docs/PROVIDER_USAGE.md). */
 export type ProviderLimit = {
   /** Stable: "weekly", "session", "premium", "weekly-fable", … */
@@ -2681,7 +2709,7 @@ declare global {
       testNotification(): Promise<void>;
       /** Says which chat is open in the window (null for none), so a phone isn't pinged for it. */
       viewing(chatId: string | null): Promise<void>;
-      usage(days: number): Promise<UsageReport>;
+      usage(days: number, filter?: UsageFilter): Promise<UsageReport>;
       /** What the person did with a chat's side pane (docs/SIDE_PANE.md): chose a tab (null: Details), closed or pinned a panel, closed or opened the pane. */
       sidePane(chatId: string, action: "select" | "remove" | "pin" | "unpin" | "closed" | "opened", panelId?: string | null): Promise<void>;
       /** The computers this app is paired to, and the one in use. */
@@ -2780,7 +2808,9 @@ declare global {
       providerUsage(options?: { refresh?: boolean }): Promise<ProviderUsage[]>;
       /** A read that nobody waited for has come in: ask again. */
       onProviderUsage(fn: () => void): () => void;
-      exportUsage(days: number): Promise<boolean>;
+      exportUsage(days: number, filter?: UsageFilter): Promise<boolean>;
+      /** The Usage export ("usage-export-v1"): CSV, PNG or HTML, saved where the person chooses. Resolves false when they cancel. */
+      saveUsageExport(request: UsageExportRequest): Promise<boolean>;
       "claudeArtifacts.status"(refresh?: boolean): Promise<ClaudeArtifactsStatus>;
       "claudeArtifacts.setModel"(model: "haiku" | "sonnet" | "opus"): Promise<ClaudeArtifactsStatus>;
       "claudeArtifacts.setBotApproval"(botId: string, allowed: boolean): Promise<ClaudeArtifactsStatus>;
@@ -4155,6 +4185,7 @@ export type BotTask = {
   projectId?: string;
   parentId?: string;
   dependsOn?: string[];
+  attachments?: Attachment[];
   createdAt: number;
   updatedAt: number;
   chatId?: string;
@@ -4180,6 +4211,7 @@ export type TaskInput = {
   priority?: TaskPriority;
   status?: "later" | "ready";
   review?: TaskReviewMode;
+  attachments?: Attachment[];
 };
 
 export type LinkPreview = { url: string; title: string; description: string; site: string; image?: string };

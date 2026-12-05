@@ -2,14 +2,14 @@
 // It pairs with a computer, opens encrypted sessions, makes calls, and follows the computer's
 // state by polling or receiving sealed relay updates. Nothing here depends on React Native, so the same
 // code runs in the tests.
-import { type ResourceHandle, trackResource } from "../state/ledger";
-import { agree, b64u, box, cleanCode, concat, fromUtf8, hkdf, INFO, newKeyPair, open, randomBytes, seal, pushNonce, seqBytes, seqNonce, unb64u, unbox, utf8 } from "./crypto";
+import { count, measure, type ResourceHandle, trackResource } from "../state/ledger";
+import { agree, b64u, box, cleanCode, concat, hkdf, INFO, newKeyPair, openText, randomBytes, seal, pushNonce, seqBytes, seqNonce, unb64u, unbox, utf8 } from "./crypto";
 import type { PairTarget } from "./pairing";
 import type { ProfileHost } from "./profile";
 import { normalizeCode } from "./pairing";
 import { isRelayHost } from "./relay";
 import { sha256 } from "@noble/hashes/sha2.js";
-import type { ReasoningDelta, ReasoningView, Run, RunSummary, Step } from "./types";
+import type { ChatSummary, ReasoningDelta, ReasoningView, Run, RunSummary, Step } from "./types";
 
 const PREFIX = "/botkins/v1/";
 export const PROTOCOL = 1;
@@ -88,8 +88,8 @@ async function timed<T>(ms: number, outer: AbortSignal | undefined, run: (signal
   }
 }
 
-async function hello(fetcher: FetchLike, host: string, timeout: number): Promise<Hello> {
-  return timed(timeout, undefined, async (signal) => {
+async function hello(fetcher: FetchLike, host: string, timeout: number, outer?: AbortSignal): Promise<Hello> {
+  return timed(timeout, outer, async (signal) => {
     const response = await fetcher("http://" + host + PREFIX + "hello", { signal });
     const body = (await response.json()) as Hello;
     if (!response.ok || typeof body?.serverId !== "string" || typeof body.publicKey !== "string") throw new Error("Not a Botkins computer");
@@ -97,11 +97,17 @@ async function hello(fetcher: FetchLike, host: string, timeout: number): Promise
   });
 }
 
+/** How long the direct addresses get on their own before the relay is asked as well. */
+export const RELAY_HEAD_START_MS = 250;
+
 /**
  * Finds the computer: asks the direct addresses at once and takes the first that answers as the
- * computer we expect. A relay entry is tried only when none of them did (they get `timeout`, 1.5 s
- * when there is a relay entry to fall back on and 4 s when there is not; the relay gets `relayTimeout`).
- * An answer from the wrong computer does not stop the relay from being tried.
+ * computer we expect. The relay entries join the race after `RELAY_HEAD_START_MS`, or at once when
+ * every direct address has already failed or when the list starts with a relay entry (the last route
+ * that worked). The first right answer wins, so a direct answer inside the head start always beats
+ * the relay, and the requests that lost are aborted. The direct addresses get `timeout` (1.5 s when
+ * there is a relay entry and 4 s when there is not); the relay gets `relayTimeout`. An answer from
+ * the wrong computer counts as a failure, so it does not hold the relay back.
  */
 export async function findHost(
   fetcher: FetchLike,
@@ -114,10 +120,12 @@ export async function findHost(
   const direct = hosts.filter((host) => !isRelayHost(host));
   const relays = hosts.filter(isRelayHost);
   let wrong = false;
+  // Aborted once there is a winner (or none), so no losing request stays open.
+  const done = new AbortController();
   const race = (list: string[], ms: number) =>
     Promise.any(
       list.map(async (host) => {
-        const found = await hello(fetcher, host, ms);
+        const found = await hello(fetcher, host, ms, done.signal);
         if ((expect?.serverKey && found.publicKey !== expect.serverKey) || (expect?.serverId && found.serverId !== expect.serverId)) {
           wrong = true;
           throw new Error("A different computer answered");
@@ -126,16 +134,35 @@ export async function findHost(
       }),
     );
   try {
-    if (direct.length) {
-      try {
-        return await race(direct, timeout ?? (relays.length ? 1500 : 4000));
-      } catch (error) {
-        if (!relays.length) throw error;
+    if (!direct.length) return await race(relays, relayTimeout);
+    const directTry = race(direct, timeout ?? (relays.length ? 1500 : 4000));
+    if (!relays.length) return await directTry;
+    const headStart = isRelayHost(hosts[0]) ? 0 : RELAY_HEAD_START_MS;
+    const relayTry = new Promise<{ host: string; hello: Hello }>((resolve, reject) => {
+      let started = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const go = () => {
+        if (started) return;
+        started = true;
+        clearTimeout(timer);
+        if (done.signal.aborted) return reject(new Error("Found already"));
+        race(relays, relayTimeout).then(resolve, reject);
+      };
+      done.signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+        if (!started) reject(new Error("Found already"));
+      }, { once: true });
+      if (headStart <= 0) go();
+      else {
+        timer = setTimeout(go, headStart);
+        directTry.catch(go);
       }
-    }
-    return await race(relays, relayTimeout);
+    });
+    return await Promise.any([directTry, relayTry]);
   } catch {
     throw new LinkError("not-found", wrong ? "A different computer answered at that address." : "Your computer didn't answer. Check that it is on and on the same network.");
+  } finally {
+    done.abort();
   }
 }
 
@@ -400,7 +427,7 @@ export async function findInvite(
   try {
     const sealed = unb64u(body.card);
     if (sealed.length > 4096 || sealed.length < 28) throw new Error("card");
-    card = JSON.parse(fromUtf8(open(cardKey, sealed.subarray(0, 12), sealed.subarray(12), ""))) as InviteCard;
+    card = JSON.parse(openText(cardKey, sealed.subarray(0, 12), sealed.subarray(12), "")) as InviteCard;
   } catch {
     throw new LinkError("join_closed", "That invite code couldn't be opened.");
   }
@@ -453,6 +480,7 @@ function reasoningPreview(items: ReasoningView["items"], botId?: string) {
 type RowPatch<T> = { base: number; set?: T[]; remove?: string[]; order?: string[] };
 type RunStepPatch = RowPatch<Step> & { patch: "steps"; run: string; metadata?: Omit<Run, "steps"> };
 type RunSummaryPatch = RowPatch<RunSummary> & { patch: "summaries" };
+type ChatSummaryPatch = RowPatch<ChatSummary> & { patch: "chats" };
 
 function patchedRows<T extends { id: string }>(held: T[], patch: RowPatch<T>): T[] | null {
   if (!patch.set?.length && !patch.remove?.length && !patch.order) return held;
@@ -491,6 +519,11 @@ export type LinkOptions = {
   runStepDeltas?: boolean;
   /** Receive keyed edits to the visible run summary list ("run-summary-deltas-v1"). */
   runSummaryDeltas?: boolean;
+  /**
+   * Receive keyed edits to the chat list ("chat-summary-deltas-v1"). Its rows then come without
+   * `context`: a watched chat's comes alone in "context:<id>". A computer without it sends whole rows.
+   */
+  chatSummaryDeltas?: boolean;
   fetch: FetchLike;
   /** Parts that changed on the computer, by name. A chat's detail is "chat:<id>", its running turn "run:<id>". */
   onParts(parts: Record<string, unknown>): void;
@@ -543,6 +576,8 @@ export class LinkClient {
   private supportsStepDeltas: boolean | undefined;
   private supportsSummaryDeltas: boolean | undefined;
   private summaryBase?: { version: number; rows: RunSummary[] };
+  private supportsChatDeltas: boolean | undefined;
+  private chatBase?: { version: number; rows: ChatSummary[] };
   private runBases = new Map<string, { version: number; run: Run }>();
   private receivedFullLive = false;
   /** What the last sync asked for, as the option said it and as it was sent. */
@@ -793,7 +828,10 @@ export class LinkClient {
       const expect = { serverId: pairing.serverId, serverKey: pairing.serverKey };
       const relays = pairing.hosts.filter(isRelayHost);
       // With a relay to fall back on, an address that let the phone down a moment ago is left out.
-      const hosts = relays.length ? [...this.trusted(pairing.hosts.filter((entry) => !isRelayHost(entry))), ...relays] : pairing.hosts;
+      // When the relay was the last route that worked (it is saved first), it goes first here too,
+      // so findHost asks it at once while the direct addresses still race.
+      const directHosts = this.trusted(pairing.hosts.filter((entry) => !isRelayHost(entry)));
+      const hosts = !relays.length ? pairing.hosts : isRelayHost(pairing.hosts[0]) ? [...relays, ...directHosts] : [...directHosts, ...relays];
       const { host } = await findHost(this.options.fetch, hosts, expect);
       try {
         // A direct address gets little time when the relay is there to take over.
@@ -862,6 +900,8 @@ export class LinkClient {
         this.supportsStepDeltas = undefined;
         this.supportsSummaryDeltas = undefined;
         this.summaryBase = undefined;
+        this.supportsChatDeltas = undefined;
+        this.chatBase = undefined;
         this.runBases.clear();
         this.supportsPush = false;
         this.supportsChunks = undefined;
@@ -894,7 +934,10 @@ export class LinkClient {
           const aad = "push:" + session.id + ":" + seq + ":" + (first ? "first" : "more");
           let news: SyncNews;
           try {
-            news = JSON.parse(fromUtf8(open(session.toPhone, pushNonce(counter), part.subarray(8), aad)));
+            count("linkMessages");
+            count("linkBytes", part.length);
+            const plain = measure("decryptMs", () => openText(session.toPhone, pushNonce(counter), part.subarray(8), aad));
+            news = measure("parseMs", () => JSON.parse(plain));
           } catch {
             throw new Retry();
           }
@@ -918,7 +961,10 @@ export class LinkClient {
       return response.arrayBuffer();
     });
     const bytes = new Uint8Array(body);
-    const answer = JSON.parse(fromUtf8(open(session.toPhone, seqNonce(seq), bytes, "ok:" + session.id))) as { r?: T; e?: { message: string } };
+    count("linkMessages");
+    count("linkBytes", bytes.length);
+    const plain = measure("decryptMs", () => openText(session.toPhone, seqNonce(seq), bytes, "ok:" + session.id));
+    const answer = measure("parseMs", () => JSON.parse(plain)) as { r?: T; e?: { message: string } };
     if (answer.e) throw new LinkError("remote", answer.e.message);
     return answer.r as T;
   }
@@ -996,6 +1042,7 @@ export class LinkClient {
     this.have = {};
     this.runBases.clear();
     this.summaryBase = undefined;
+    this.chatBase = undefined;
     this.texts.clear();
     this.reasonings.clear();
     throw new Retry();
@@ -1013,6 +1060,28 @@ export class LinkClient {
       parts.runs = rows;
     }
     this.summaryBase = { version: versions.runs!, rows };
+  }
+
+  /**
+   * The chat list as rows by id ("chat-summary-deltas-v1"). A patch applies to the rows held at the
+   * version it names; any other base asks again from nothing. When only a chat's context changed the
+   * computer sends no list, and the rows held are the ones at the new version.
+   */
+  private expandChatSummaries(parts: Record<string, unknown>, versions: Record<string, number>) {
+    const base = this.chatBase;
+    if (!Object.hasOwn(parts, "chats")) {
+      if (base && versions.chats !== undefined && base.version === this.have.chats) this.chatBase = { version: versions.chats, rows: base.rows };
+      return;
+    }
+    const wire = parts.chats as ChatSummary[] | ChatSummaryPatch;
+    let rows: ChatSummary[];
+    if (Array.isArray(wire)) rows = wire;
+    else {
+      if (wire?.patch !== "chats" || !base || base.version !== wire.base || this.have.chats !== wire.base) this.retryRunSync();
+      rows = patchedRows(base.rows, wire) ?? this.retryRunSync();
+      parts.chats = rows;
+    }
+    this.chatBase = { version: versions.chats!, rows };
   }
 
   private expandRunSteps(parts: Record<string, unknown>, versions: Record<string, number>) {
@@ -1184,6 +1253,7 @@ export class LinkClient {
           delete this.have["run:" + chat];
         }
         const requestSummaryDeltas = this.options.runSummaryDeltas && this.supportsSummaryDeltas !== false;
+        const requestChatDeltas = this.options.chatSummaryDeltas && this.supportsChatDeltas !== false;
         const requestStepDeltas = this.options.runStepDeltas && this.options.lightSteps && this.supportsStepDeltas !== false;
         if (poll.signal.aborted) continue;
         const push = !quick && routeOf(session) === "relay" && this.supportsPush &&
@@ -1197,6 +1267,7 @@ export class LinkClient {
             this.epoch = news.epoch;
             this.runBases.clear();
             this.summaryBase = undefined;
+            this.chatBase = undefined;
             this.have = {};
           }
           if ((this.options.streamAppends || this.options.runStepDeltas) && (watching !== this.watching || detailed !== this.reasoningWatching)) return;
@@ -1208,7 +1279,9 @@ export class LinkClient {
               this.supportsChunks = meta.capabilities?.includes("text-chunks-v1") === true;
               this.supportsStepDeltas = meta.capabilities?.includes("run-step-deltas-v1") === true;
               this.supportsSummaryDeltas = meta.capabilities?.includes("run-summary-deltas-v1") === true;
+              this.supportsChatDeltas = meta.capabilities?.includes("chat-summary-deltas-v1") === true;
             }
+            if (requestChatDeltas && this.supportsChatDeltas) this.expandChatSummaries(news.parts, news.v);
             if (requestSummaryDeltas && this.supportsSummaryDeltas) this.expandRunSummaries(news.parts, news.v);
             if (requestStepDeltas && this.supportsStepDeltas) this.expandRunSteps(news.parts, news.v);
             if (this.options.streamAppends) this.expandText(news.parts, watching.slice(0, 4), requestText);
@@ -1219,7 +1292,7 @@ export class LinkClient {
           }
           this.options.onSync?.();
         };
-        const args = { epoch: this.epoch, have: this.have, watch: watching, templateVersion: 2, ...(restricted && text !== "whole" && { textWatch: this.replyChats }), ...(this.keptPage && { keepPage: this.keptPage }), ...appends, ...(requestReasoning && { reasoningWatch, ...(this.options.separateThinking && { separateThinking: true }) }), ...(text !== "live" && { text: text === "chunks" ? "chunks" : false }), ...(this.options.lightSteps && { steps: "light" }), ...(requestStepDeltas && { runSteps: "delta" }), ...(requestSummaryDeltas && { runSummaries: "delta" }), ...(!push && { wait: quick ? 0 : 25_000 }) };
+        const args = { epoch: this.epoch, have: this.have, watch: watching, templateVersion: 2, ...(restricted && text !== "whole" && { textWatch: this.replyChats }), ...(this.keptPage && { keepPage: this.keptPage }), ...appends, ...(requestReasoning && { reasoningWatch, ...(this.options.separateThinking && { separateThinking: true }) }), ...(text !== "live" && { text: text === "chunks" ? "chunks" : false }), ...(this.options.lightSteps && { steps: "light" }), ...(requestStepDeltas && { runSteps: "delta" }), ...(requestSummaryDeltas && { runSummaries: "delta" }), ...(requestChatDeltas && { chatSummaries: "delta" }), ...(!push && { wait: quick ? 0 : 25_000 }) };
         if (push) this.pushSession = session;
         const pollLedger = trackResource("poll", "LinkClient:sync", push ? "link.follow" : "link.sync", this.pairing.serverId);
         let news: SyncNews;

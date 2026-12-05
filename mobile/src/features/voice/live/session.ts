@@ -291,6 +291,11 @@ export class LiveSessionController {
     void Promise.resolve(this.transport?.setSpeaker(on)).catch(() => {});
   }
 
+  /** The working sound plays `ms` now: the call's microphone is closed for it. */
+  holdMic(ms: number) {
+    this.transport?.holdMic?.(ms);
+  }
+
   interrupt() {
     this.transport?.interrupt();
   }

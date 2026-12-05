@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createElement as el } from "react";
+import { MODE_LABELS, projectBlock, sortedProjects } from "../src/features/bots/projectAccess";
+import type { Bot, ChatSummary, Preferences, Project } from "../src/link/types";
+import { mount, phoneModule } from "./render-phone";
+
+const stub = (name: string) => ({ children, ...props }: Record<string, unknown>) =>
+  el(name, props, children as never);
+
+function loadChatProject() {
+  const mod = phoneModule("../src/features/chat/ChatProject.tsx", {
+    "@react-native-menu/menu": { MenuView: stub("MenuView") },
+    "lucide-react-native": {
+      ChevronDown: stub("ChevronDown"),
+      FolderGit2: stub("FolderGit2"),
+      FolderKanban: stub("FolderKanban"),
+      X: stub("X"),
+    },
+    "react-native": {
+      ActivityIndicator: stub("ActivityIndicator"),
+      ScrollView: stub("ScrollView"),
+      StyleSheet: { hairlineWidth: 0.5 },
+      View: stub("View"),
+    },
+    "@/features/bots/projectAccess": { MODE_LABELS, projectBlock, sortedProjects },
+    "@/state/hooks": { useCapability: () => true },
+    "@/state/link": { api: {}, attempt: (p: Promise<unknown>) => p },
+    "@/ui": {
+      Markdown: stub("Markdown"),
+      radius: { pill: 999, lg: 12 },
+      space: { xs: 4, sm: 8, md: 12 },
+      T: stub("T"),
+      Tap: stub("Tap"),
+      useTheme: () => ({
+        colors: { line: "#ddd", surface: "#fff", muted: "#666", faint: "#999", danger: "#f00" },
+      }),
+    },
+  });
+  return mod as {
+    ProjectPill: (props: {
+      chat: ChatSummary;
+      projects: Project[] | undefined;
+      settings: Preferences | undefined;
+      bots: Map<string, Bot>;
+    }) => ReturnType<typeof el>;
+  };
+}
+
+const bot: Bot = { id: "alfie", name: "Alfie", role: "Head of Orchestration", instructions: "", face: "" };
+const project: Project = {
+  id: "p1",
+  name: "Botkins",
+  folder: "/srv/hermes/workspace/Botkins",
+  folders: ["/srv/hermes/workspace/Botkins", "/srv/hermes/workspace/botkins-website"],
+  todos: [],
+  lastUsed: 1,
+  createdAt: 1,
+};
+
+test("ProjectPill shows only the selected project name and keeps mode/folder in the menu", async () => {
+  const { ProjectPill } = loadChatProject();
+  const chat: ChatSummary = {
+    id: "c1",
+    botId: "alfie",
+    title: "New chat",
+    time: 1,
+    count: 0,
+    projectId: "p1",
+    folder: "/srv/hermes/workspace/Botkins",
+    mode: "yolo",
+  };
+  const { root, unmount } = await mount(
+    el(ProjectPill, {
+      chat,
+      projects: [project],
+      settings: undefined,
+      bots: new Map([[bot.id, bot]]),
+    }),
+  );
+  try {
+    const text = root.root.findByType("T" as never);
+    assert.equal(text.props.children, "Botkins");
+    const button = root.root.findByProps({ accessibilityRole: "button" });
+    assert.equal(button.props.accessibilityLabel, "Project, Botkins");
+    assert.equal(button.props.style.maxWidth, "100%");
+    const menu = root.root.findByType("MenuView" as never);
+    assert.deepEqual(
+      menu.props.actions.map((a: { id: string }) => a.id),
+      ["project", "mode", "folder"],
+    );
+  } finally {
+    await unmount();
+  }
+});
+
+test("ProjectPill shows prompt label when no project is selected", async () => {
+  const { ProjectPill } = loadChatProject();
+  const chat: ChatSummary = {
+    id: "c2",
+    botId: "alfie",
+    title: "New chat",
+    time: 1,
+    count: 0,
+  };
+  const { root, unmount } = await mount(
+    el(ProjectPill, {
+      chat,
+      projects: [project],
+      settings: undefined,
+      bots: new Map([[bot.id, bot]]),
+    }),
+  );
+  try {
+    const text = root.root.findByType("T" as never);
+    assert.equal(text.props.children, "Work in a project…");
+    const button = root.root.findByProps({ accessibilityRole: "button" });
+    assert.equal(button.props.accessibilityLabel, "Work in a project…");
+  } finally {
+    await unmount();
+  }
+});

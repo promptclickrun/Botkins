@@ -14,6 +14,7 @@ import { timingHooks } from "../capabilities/timing.capability.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult } from "../../pi/plan.mjs";
 import { EXTRA_USAGE, errorText, parsePiMcpNotify } from "../../pi/index.mjs";
 import { scrubText } from "../gate.mjs";
+import { contentFilterError, isContentFilterError } from "../../content-filter.mjs";
 import { cliEnv } from "../../cli.mjs";
 import { closeMcp, mcpTransportFactory } from "../mcp.mjs";
 import { sessionEvent, stopRows } from "../events.mjs";
@@ -275,6 +276,8 @@ export class BotkinsHarnessSession extends ProviderSession {
       }
       this.lost = "";
       const text = turn.text.trim();
+      // A reply a content filter cut off partway is not a finished reply (see content-filter.mjs).
+      if (turn.stopReason === "error" && isContentFilterError(turn.error)) throw contentFilterError(this.scrubText(errorText(turn.error)));
       if (!text && turn.stopReason === "error") {
         // The main process's display error is scrubbed and carries Pi's extra-usage guidance.
         if (turn.displayError) throw Error(turn.displayError);

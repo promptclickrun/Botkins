@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, type KeyObject, randomBytes as nodeRandom, sign } from "node:crypto";
 import { test } from "node:test";
 import { agree, b64u, box, concat, fromUtf8, hkdf, INFO, newKeyPair, open, seal, seqBytes, seqNonce, unb64u, unbox, utf8 } from "../src/link/crypto";
-import { findHost, type FetchLike, LinkClient, LinkError, type LinkRoute, type LinkState, pair, type Pairing } from "../src/link/client";
+import { findHost, type FetchLike, LinkClient, LinkError, type LinkRoute, type LinkState, pair, type Pairing, RELAY_HEAD_START_MS } from "../src/link/client";
 import { normalizeHost, parsePairingUrl } from "../src/link/pairing";
 import { isRelayHost, makeRelayHost, parseRelayHost, relayFetch } from "../src/link/relay";
 import { FakeRelay, HOST_PROTOCOL, hostChallenge, roomOf } from "./fake-relay";
@@ -497,8 +497,8 @@ test("findHost prefers a direct address when both answer", async () => {
   const s = scene();
   await s.host.opened;
   s.mode.state = "up";
-  // The relay entry is listed first, and is still not the one chosen.
-  const found = await findHost(s.fetcher, [s.entry, DIRECT], s.expect);
+  // A direct answer inside the head start: the relay is never opened.
+  const found = await findHost(s.fetcher, [DIRECT, s.entry], s.expect);
   assert.equal(found.host, DIRECT);
   assert.equal(found.hello.name, "Test Mac");
   assert.equal(s.host.frames.length, 0, "the relay was never asked");
@@ -517,15 +517,69 @@ test("findHost falls back to the relay when the direct addresses are dead, and t
   assert.equal(found.hello.version, undefined);
 });
 
-test("findHost gives the direct addresses 1.5 s when there is a relay entry to fall back on", async () => {
+test("findHost asks the relay after a short head start when a direct address hangs, and aborts the direct request", async () => {
   const s = scene();
   await s.host.opened;
   s.mode.state = "hang";
+  let aborted = 0;
+  const watch: FetchLike = (url, init) => {
+    init?.signal?.addEventListener("abort", () => (aborted += 1));
+    return s.fetcher(url, init);
+  };
+  const started = Date.now();
+  const found = await findHost(watch, [DIRECT, s.entry], s.expect);
+  const took = Date.now() - started;
+  assert.equal(found.host, s.entry);
+  assert.ok(took >= RELAY_HEAD_START_MS - 20 && took < 1000, "the relay answered after about 250 ms, not 1500 (" + took + " ms)");
+  await until(() => aborted >= 1, "the hanging direct request to be aborted");
+});
+
+test("findHost asks the relay at once when every direct address fails fast", async () => {
+  const s = scene();
+  await s.host.opened;
+  s.mode.state = "down";
   const started = Date.now();
   const found = await findHost(s.fetcher, [DIRECT, s.entry], s.expect);
   const took = Date.now() - started;
   assert.equal(found.host, s.entry);
-  assert.ok(took >= 1400 && took < 3500, "waited about 1500 ms for the direct address (" + took + " ms)");
+  assert.ok(took < RELAY_HEAD_START_MS - 50, "did not wait out the head start (" + took + " ms)");
+});
+
+test("findHost asks the relay at once when it was the last route, while the direct address still races", async () => {
+  const s = scene();
+  await s.host.opened;
+  s.mode.state = "hang";
+  const started = Date.now();
+  const found = await findHost(s.fetcher, [s.entry, DIRECT], s.expect);
+  const took = Date.now() - started;
+  assert.equal(found.host, s.entry);
+  assert.ok(took < RELAY_HEAD_START_MS - 50, "no head start for the direct address (" + took + " ms)");
+  assert.deepEqual(s.direct, [DIRECT], "the direct address was asked too");
+
+  // When the direct address is up, it can still win the race from second place.
+  s.mode.state = "up";
+  const slow: FetchLike = async (url, init) => {
+    if (url.includes("relay!")) await new Promise((resolve) => setTimeout(resolve, 150));
+    return s.fetcher(url, init);
+  };
+  assert.equal((await findHost(slow, [s.entry, DIRECT], s.expect)).host, DIRECT);
+});
+
+test("findHost with a fast direct address never opens the relay", async () => {
+  const s = scene();
+  await s.host.opened;
+  s.mode.state = "up";
+  const asked: string[] = [];
+  const slowDirect: FetchLike = async (url, init) => {
+    asked.push(url);
+    if (!url.includes("relay!")) await new Promise((resolve) => setTimeout(resolve, 100));
+    return s.fetcher(url, init);
+  };
+  const found = await findHost(slowDirect, [DIRECT, s.entry], s.expect);
+  assert.equal(found.host, DIRECT);
+  await wait(RELAY_HEAD_START_MS + 50);
+  assert.equal(asked.filter((url) => url.includes("relay!")).length, 0, "the relay was never asked");
+  assert.equal(s.host.frames.length, 0);
 });
 
 test("findHost tries the relay even when a direct address is the wrong computer, and says so when nothing works", async () => {
@@ -533,8 +587,10 @@ test("findHost tries the relay even when a direct address is the wrong computer,
   await s.host.opened;
   s.mode.state = "up";
   s.computer.impostor = true;
+  const started = Date.now();
   const found = await findHost(s.fetcher, [DIRECT, s.entry], s.expect);
   assert.equal(found.host, s.entry, "the relay answered as the right computer");
+  assert.ok(Date.now() - started < RELAY_HEAD_START_MS - 50, "the wrong answer did not hold the relay back");
 
   // With the relay down as well, the person is told a different computer answered.
   s.relay.down = true;

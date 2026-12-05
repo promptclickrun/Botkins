@@ -8,7 +8,8 @@ import { forget, keep, readKept } from "@/state/keep";
 import * as Network from "expo-network";
 import { AppState, Platform } from "react-native";
 import { checkJoin, findHost, findInvite, type FetchLike, type JoinAttempt, type JoinTarget, LinkClient, LinkError, pair, type PairDevice, type Pairing, startJoin } from "@/link/client";
-import { setRandomSource } from "@/link/crypto";
+import { setCipher, setRandomSource } from "@/link/crypto";
+import { nativeCipher } from "../../modules/botkins-cipher";
 import type { PairTarget } from "@/link/pairing";
 import type { ProfileHost } from "@/link/profile";
 import { relayFetch } from "@/link/relay";
@@ -48,6 +49,8 @@ const savePairing = (pairing: Pairing) => keep(pairingKey(pairing.serverId), JSO
 const fetcher = relayFetch(expoFetch as unknown as FetchLike);
 
 setRandomSource((length) => Crypto.getRandomBytes(length));
+// Link messages are sealed and opened in native code when this build has it (chosen once, here).
+setCipher(nativeCipher);
 
 let client: LinkClient | null = null;
 type PooledHost = {
@@ -89,6 +92,10 @@ function refreshUnifiedStatus() {
     unified: true,
     unifiedHosts: buildUnifiedHostsStatus(kept.list, primaryId, usePrefs.getState().excludedUnifiedHosts, pool),
   });
+}
+/** A key that belongs to one chat, run, context or reply and goes to the store as is, outside the merged lists. */
+function isScopedOnlyKey(key: string): boolean {
+  return key.startsWith("chat:") || key.startsWith("run:") || key.startsWith("reasoning:") || key.startsWith("text:") || key.startsWith("context:");
 }
 function pushMergedUnifiedParts(extra?: Record<string, unknown>) {
   if (!pool.size) return;
@@ -196,6 +203,7 @@ function follow(pairing: Pairing) {
     lightSteps: true,
     runStepDeltas: true,
     runSummaryDeltas: true,
+    chatSummaryDeltas: true,
     textStreaming: (route) => textMode(useChatPrefs.getState().textStreaming && AppState.currentState === "active" && replies.shown().length > 0,
       route, useApp.getState().parts.meta?.capabilities),
     onParts: (incoming) => {
@@ -264,6 +272,7 @@ function followUnified() {
       lightSteps: true,
       runStepDeltas: true,
       runSummaryDeltas: true,
+      chatSummaryDeltas: true,
       textStreaming: (route) =>
         textMode(
           useChatPrefs.getState().textStreaming &&
@@ -278,19 +287,27 @@ function followUnified() {
         const name = (incoming.meta as { name?: string } | undefined)?.name || entry.parts.meta?.name || entry.pairing.name || "Computer";
         const scoped = scopePartsForHost(incoming, pairing.serverId, name, primaryId);
         const extra: Record<string, unknown> = {};
+        let listed = false;
         for (const [k, v] of Object.entries(scoped)) {
-          if (k.startsWith("chat:") || k.startsWith("run:") || k.startsWith("reasoning:") || k.startsWith("text:")) {
+          if (isScopedOnlyKey(k)) {
             extra[k] = v;
           } else {
             (entry.parts as Record<string, unknown>)[k] = v;
+            listed = true;
           }
+        }
+        // Words, a watched chat or a watched run of one computer: push just those, as one computer
+        // would, so the text pacing holds. The merged lists change only with this host's lists.
+        if (!listed && entry.synced && Object.keys(extra).length) {
+          partsBatcher.push(extra);
+          return;
         }
         entry.synced = true;
         refreshUnifiedStatus();
         pushMergedUnifiedParts(extra);
       },
       onState: (link) => {
-        if (pool.get(pairing.serverId) !== entry) return;
+        if (pool.get(pairing.serverId) !== entry || entry.link === link) return;
         entry.link = link;
         if (link === "online") nearbyPace.reset();
         refreshUnifiedStatus();
@@ -353,7 +370,7 @@ async function lookNearby(serverId: string) {
   }
 }
 
-const EMPTY = { route: null, synced: false, parts: {}, texts: {}, chats: {}, running: {}, models: undefined, providers: undefined, skills: undefined } as const;
+const EMPTY = { route: null, synced: false, parts: {}, texts: {}, chats: {}, running: {}, contexts: {}, models: undefined, providers: undefined, skills: undefined } as const;
 
 /**
  * Starts over on the computer in use, or on none: the link to the last one is closed, and nothing
@@ -374,8 +391,10 @@ function startOver() {
 /** Everything saved about the paired computers, read from the keychain. It throws when the keychain can't be read yet. */
 async function readSaved(): Promise<{ kept: Kept; fromOldVersion: boolean }> {
   const index = await readKept(INDEX_KEY);
-  const texts = new Map<string, string | null>();
-  for (const id of savedIds(index)) texts.set(id, await readKept(pairingKey(id)));
+  // One keychain read per computer, all at once: a phone paired with several waits for the slowest, not the sum.
+  const ids = savedIds(index);
+  const values = await Promise.all(ids.map((id) => readKept(pairingKey(id))));
+  const texts = new Map<string, string | null>(ids.map((id, at) => [id, values[at]]));
   const single = index ? null : await readKept(LEGACY_KEY);
   const read = readKeptComputers(index, (id) => texts.get(id) ?? null, single);
   return { kept: read, fromOldVersion: !index && read.list.length > 0 };
@@ -389,11 +408,11 @@ function retrySavedStorage() {
 
 async function restoreSavedStorage() {
   try {
-    const saved = await readSaved();
+    // The choices are read alongside; loadPrefs never throws.
+    const [saved] = await Promise.all([readSaved(), loadPrefs()]);
     savedStorageLocked = false;
     // Do not overwrite a pairing made while protected storage was locked. It will be persisted by
     // that flow once storage is available; the next launch can read the complete index.
-    await loadPrefs();
     if (kept.list.length || useApp.getState().pairings.length) return;
     kept = startupComputers(saved.kept, usePrefs.getState().primaryHost);
     useApp.setState({ pairing: currentOf(kept), pairings: kept.list, link: "connecting" });
@@ -417,10 +436,15 @@ async function startApp() {
   // on. Keep any existing pairing and defer locked background reads until the next foreground.
   let lockedWhileAway = false;
   let saved: { kept: Kept; fromOldVersion: boolean } | undefined;
+  // The choices are read alongside the pairings (loadPrefs never throws). A retry below reads only
+  // the pairings again; restoreSavedStorage reads the choices once more if the keychain was locked.
+  let prefsRead = loadPrefs();
   for (let failed = 0; ; ) {
     try {
       saved = await readSaved();
       kept = saved.kept;
+      // The keychain opened on a retry: the first read of the choices may have met it locked.
+      if (failed) prefsRead = prefsRead.then(loadPrefs);
       // The one pairing an older version saved becomes the list. The old entry goes only once the new ones are written.
       if (saved.fromOldVersion && kept.list[0]) {
         const moved = kept.list[0];
@@ -439,7 +463,7 @@ async function startApp() {
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }
-  await loadPrefs();
+  await prefsRead;
   kept = startupComputers(kept, usePrefs.getState().primaryHost);
   const held = useApp.getState();
   const pairing = savedStorageLocked ? held.pairing : currentOf(kept);
@@ -623,7 +647,7 @@ export function activateProfilePairing(pairing: Pairing) {
   if (activeProfilePairing?.serverId === pairing.serverId && activeProfilePairing.secretKey === pairing.secretKey) return;
   client?.stop();
   activeProfilePairing = pairing;
-  useApp.setState({ pairing, link: "connecting", route: null, synced: false, parts: {}, texts: {}, chats: {}, running: {}, models: undefined, providers: undefined, skills: undefined });
+  useApp.setState({ pairing, link: "connecting", route: null, synced: false, parts: {}, texts: {}, chats: {}, running: {}, contexts: {}, models: undefined, providers: undefined, skills: undefined });
   follow(pairing);
 }
 
@@ -1179,6 +1203,11 @@ export function onChatOnScreen(listener: () => void) {
   watchers.add(listener);
   return () => void watchers.delete(listener);
 }
+/**
+ * Follows a chat while the returned function is not called. It may be called before boot() or before
+ * the link opens: the list is kept here and handed to each new client before it starts, so the first
+ * sync already carries this chat's messages (a boot cache can prime the chat it shows this way).
+ */
 export function watchChat(id: string, showsReply = false) {
   const stop = watched.watch(id);
   const stopReply = showsReply ? replies.watch(id) : undefined;

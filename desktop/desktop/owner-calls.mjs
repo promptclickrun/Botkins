@@ -124,6 +124,7 @@ export const DIALOG_CALLS = {
   exportTemplate: "exportTemplateText",
   importTemplate: "importTemplateText",
   exportUsage: "exportUsageText",
+  saveUsageExport: "exportUsageFile",
   exportWiki: "exportWikiFile",
   importMcpServerFile: "importMcpServers",
   // A skill file picked here is uploaded as bytes ("skill-upload-v1"); a folder is chosen on the other computer.

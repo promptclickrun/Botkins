@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { b64u, random } from "./crypto.mjs";
 import { Failure } from "./tools.mjs";
 import { isSttWav, normalizeWav } from "./wav.mjs";
+import { stripCitationLinks } from "./voice-citations.mjs";
 
 export const STT_PROVIDERS = ["device", "openai", "azure", "elevenlabs", "custom", "local"];
 export const TTS_PROVIDERS = ["device", "openai", "azure", "elevenlabs", "gemini", "custom", "local"];
@@ -1508,9 +1509,9 @@ export function liveContextOf(context) {
   return { location };
 }
 
-/** One message as the voice hears it: code is named, not read, and the whole is one cut line. */
+/** One message as the voice hears it: code is named, not read, citations are dropped, and the whole is one cut line. */
 function spoken(text) {
-  return cut(oneLine(String(text ?? "").replace(/```[\s\S]*?(```|$)/g, " (code) ")), LIVE_LIMITS.message);
+  return cut(oneLine(stripCitationLinks(String(text ?? "")).replace(/```[\s\S]*?(```|$)/g, " (code) ")), LIVE_LIMITS.message);
 }
 
 /**
@@ -1573,7 +1574,7 @@ export function liveInstructions({ bot, messages = [], bots = [], notes = {}, lo
   const coords = location && Number.isFinite(location.latitude) ? location.latitude + ", " + location.longitude : "";
   const place = location?.place ? location.place + (coords ? " (" + coords + ")" : "") : coords && "latitude " + location.latitude + ", longitude " + location.longitude;
   return [
-    "You are the voice of " + name + ", a bot the person works with. Speak as " + name + ", in the first person, warmly and briefly: this is a spoken conversation, so no lists, no Markdown, and one or two sentences unless asked for more.",
+    "You are the voice of " + name + ", a bot the person works with. Speak as " + name + ", in the first person, warmly and briefly: this is a spoken conversation, so no lists, no Markdown, no citations, and one or two sentences unless asked for more.",
     "When the answer is already in the conversation below or in these notes, answer it yourself: what " + name + " already said or found, who you are, who the person is, where they are. Don't ask the bot again for something it already answered. Call the ask_bot tool only for new work: fresh or current information, anything to look up, do, change or remember, or when you aren't sure. Then call it once with the request in the person's own words, wait for the result, and tell them what it answered in your own words. Never make up what the bot would say.",
     ackFirstRule(name),
     userName && "The person's name is " + userName + ".",

@@ -55,6 +55,7 @@ test("LoadingGrid stays hidden below 120ms and renders after 120ms with accessib
       withTiming: (v: unknown) => v,
     },
     "@/state/prefs": { usePrefs: (sel: (p: { backdrop: string }) => unknown) => sel({ backdrop: "clean" }) },
+    "./useMotion": { useMotion: (enabled = true) => enabled, useLoopLedger: () => {} },
     "./theme": {
       tint: (color: string) => color,
       useTheme: () => ({ colors: { ink: "#111", accent: "#923F26" }, dark: false }),
