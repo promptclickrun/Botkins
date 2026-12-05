@@ -12,17 +12,26 @@ import javax.crypto.spec.SecretKeySpec;
  * file with a JDK and check it against @noble byte for byte. Android has the cipher from API 28.
  */
 public final class LinkCipher {
-  public static final String TRANSFORMATION = "ChaCha20/Poly1305/NoPadding";
+  // Android's provider (Conscrypt, API 28+) names it the first way; a desktop JDK the second.
+  private static final String[] NAMES = { "ChaCha20/Poly1305/NoPadding", "ChaCha20-Poly1305" };
+  private static final String NAME = find();
 
   private LinkCipher() {}
 
-  public static boolean supported() {
-    try {
-      Cipher.getInstance(TRANSFORMATION);
-      return true;
-    } catch (Throwable error) {
-      return false;
+  private static String find() {
+    for (String name : NAMES) {
+      try {
+        Cipher.getInstance(name);
+        return name;
+      } catch (Throwable error) {
+        // try the next name
+      }
     }
+    return null;
+  }
+
+  public static boolean supported() {
+    return NAME != null;
   }
 
   public static byte[] seal(byte[] key, byte[] nonce, byte[] plaintext, String aad) throws GeneralSecurityException {
@@ -42,7 +51,8 @@ public final class LinkCipher {
   private static Cipher cipher(int mode, byte[] key, byte[] nonce, String aad) throws GeneralSecurityException {
     if (key.length != 32) throw new GeneralSecurityException("Bad key");
     if (nonce.length != 12) throw new GeneralSecurityException("Bad nonce");
-    Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+    if (NAME == null) throw new GeneralSecurityException("ChaCha20-Poly1305 is not available");
+    Cipher cipher = Cipher.getInstance(NAME);
     cipher.init(mode, new SecretKeySpec(key, "ChaCha20"), new IvParameterSpec(nonce));
     cipher.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
     return cipher;
