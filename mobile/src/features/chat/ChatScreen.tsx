@@ -18,7 +18,7 @@ import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useC
 import { api, attempt, loadEarlier, reactToMessage } from "@/state/link";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { effectiveModel, effortLabel, findModel, modelName } from "@/state/models";
-import { type ChatView, pendingSends, showToast, useApp } from "@/state/store";
+import { type ChatView, chatContext, pendingSends, showToast, useApp } from "@/state/store";
 import { usePrefs } from "@/state/prefs";
 import { useTurnMarks } from "@/state/turnMarks";
 import { frostOf, frostUnder, rowFaceSize, STRIP, TUCK } from "@/features/home/strip";
@@ -865,6 +865,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const keyboardHeight = useKeyboardState((state) => state.height);
   const requestRoom = Math.max(200, Math.min(screenHeight * 0.6, screenHeight - (keyboardUp ? keyboardHeight : insets.bottom) - insets.top - 168));
   const chat = useChat(chatId);
+  const context = useApp((state) => chatContext(state, chat));
   const { forChat, setPin, loaded: phonePinsLoaded } = useMessagePins();
   const pins = useMemo(() => chat && forChat(chat), [chat, forChat]);
   const destinationPin = requestedPin ? pins?.find(one => messagePinKey(one) === requestedPin) : undefined;
@@ -1267,7 +1268,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     );
 
   const empty = !!view && view.messages.length === 0 && !pending.length && !working;
-  const measured = chat.context && chat.context.limit > 0 ? chat.context : undefined;
+  const measured = context && context.limit > 0 ? context : undefined;
   // The first tab's bar has no meter of its own: its menu button wears the context ring.
   const meter = measured ? <ContextMeter chatId={chat.id} context={measured} /> : null;
   // A device simulator open in the side pane: the menu offers it only then.
