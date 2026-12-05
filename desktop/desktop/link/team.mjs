@@ -1186,6 +1186,8 @@ function botIdOf(method, args) {
   if (method === "plugins.setBots") return args[1];
   if (method === "plugins.install" && Array.isArray(args[1]?.bots)) return args[1].bots;
   if (method === "mentionables") return args[1];
+  // The agent picked for a message in a project chat ("project-chat-v1"): a member picks only one their role can use.
+  if (method === "send") return typeof args[2]?.agent?.botId === "string" ? args[2].agent.botId : null;
   return null;
 }
 function chatIdOf(method, args, lookups) {
