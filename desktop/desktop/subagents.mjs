@@ -91,7 +91,8 @@ export class Subagents {
     if (chat?.helper || chat?.subagent || chat?.panelId || run?.panelId) return "";
     return (
       "\n\n## Subagents\n" +
-      "subagent_run hands a focused task to an isolated worker on your model (`tasks` runs up to 8 in parallel; `async: true` runs it in the background for subagent_status, subagent_wait and subagent_stop). " +
+      "subagent_run hands a focused task to an isolated worker (`tasks` runs up to 8 in parallel; `async: true` runs it in the background for subagent_status, subagent_wait and subagent_stop). " +
+      "It runs on your model unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). Give simple or bulk work a cheaper, faster model. " +
       "You can finish this turn before the worker. Any result you have not collected will come back to this chat. Prefer these over your harness's own subagent tools."
     );
   }
@@ -136,7 +137,7 @@ export class Subagents {
           properties: {
             task: { type: "string", description: "Task prompt for a single subagent." },
             label: { type: "string", description: "Short label shown in Activity (2-5 words)." },
-            model: { type: "string", description: "Optional Botkins model override (e.g. 'gemini-4-neon' or 'copilot/gemini-4-neon'). Defaults to the current chat model." },
+            model: { type: "string", description: "Optional model for this worker, from any provider switched on here (e.g. 'gemini-4-neon' or 'openrouter/qwen/qwen3-coder'). Defaults to the current chat model. Pick a cheaper model for simple work." },
             cwd: { type: "string", description: "Optional working directory for the subagent." },
             readonly: { type: "boolean", description: "When true, instructs the subagent to only inspect/read and make no modifications." },
             expecting: { type: "string", description: "Expected output shape (e.g. 'one-line summary', 'JSON list')." },
