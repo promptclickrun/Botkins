@@ -74,3 +74,18 @@ test("a leading pacer runs the first change after a quiet spell at once, then pa
   pacer.schedule();
   assert.equal(runs, 2, "after another quiet spell it runs at once again");
 });
+
+test("in front, a Live Activity changes only for a milestone: a new phase or a chat added or gone", async () => {
+  const { activityMilestone, cardMarks } = await import("../src/state/activityPace");
+  assert.equal(activityMilestone(undefined, { phase: "working" }), true, "a card not drawn yet");
+  assert.equal(activityMilestone({ phase: "working" }, { phase: "working" }), false, "a new step or label");
+  assert.equal(activityMilestone({ phase: "working" }, { phase: "needs-you" }), true);
+  assert.equal(activityMilestone({ phase: "needs-you" }, { phase: "working" }), true);
+  assert.equal(activityMilestone({ phase: "working" }, { phase: "done" }), true);
+  assert.equal(activityMilestone({ phase: "thinking" }, { phase: "failed" }), true);
+  const card = (phases: string[], more = 0) => ({ chats: phases.map((phase, i) => ({ id: "c" + i, phase })), more });
+  assert.equal(cardMarks(card(["working"])), cardMarks(card(["working"])));
+  assert.notEqual(cardMarks(card(["working"])), cardMarks(card(["needs-you"])));
+  assert.notEqual(cardMarks(card(["working"])), cardMarks(card(["working", "thinking"])));
+  assert.notEqual(cardMarks(card(["working"])), cardMarks(card(["working"], 1)));
+});
