@@ -1633,7 +1633,9 @@ export function createDomDriver(win = globalThis) {
     if (secureHasAttr(el, "form")) {
       const formId = secureGetAttr(el, "form");
       if (!formId) return null;
-      const byId = targetDoc?.getElementById?.(formId);
+      // A form= reference resolves in the control's own tree scope (its shadow root or the document).
+      const scope = secureRootOf(el) || targetDoc;
+      const byId = scope?.getElementById?.(formId) ?? targetDoc?.getElementById?.(formId);
       return byId && secureTagOf(byId) === "form" ? byId : null;
     }
     const tag = secureTagOf(el);
@@ -1665,14 +1667,141 @@ export function createDomDriver(win = globalThis) {
     return false;
   }
 
-  // The form's submitters, including external `form=` ones, in document order.
-  function secureSubmittersOf(form, elDoc, elWin) {
-    const controls = elDoc?.querySelectorAll ? elDoc.querySelectorAll("button, input") : [];
-    const out = [];
-    for (const ctrl of controls) {
-      if (isSecureSubmitControl(ctrl) && secureFormOf(ctrl, elDoc, elWin) === form) out.push(ctrl);
+  /** The tree a node lives in: its shadow root, or its document. Read through the prototype so a page can't override it. */
+  function secureRootOf(el) {
+    try {
+      const getRoot = win?.Node?.prototype?.getRootNode ?? (typeof Node !== "undefined" ? Node.prototype.getRootNode : null);
+      if (getRoot) return getRoot.call(el);
+    } catch {}
+    try {
+      return el?.getRootNode?.() ?? el?.ownerDocument ?? null;
+    } catch {
+      return el?.ownerDocument ?? null;
+    }
+  }
+
+  /** Every `button` and `input` in a tree scope, including those in nested shadow roots below it. */
+  function secureControlsIn(root, out = [], depth = 0) {
+    if (!root || depth > 32) return out;
+    let all = [];
+    try {
+      all = root.querySelectorAll ? root.querySelectorAll("*") : [];
+    } catch {}
+    for (const el of all) {
+      const tag = secureTagOf(el);
+      if (tag === "button" || tag === "input") out.push(el);
+      if (el.shadowRoot) secureControlsIn(el.shadowRoot, out, depth + 1);
     }
     return out;
+  }
+
+  // The form's submitters (button, input type=submit and type=image), including external `form=` ones, found in the
+  // form's own tree scope (a shadow root or the document) and the shadow roots below it, plus the document itself.
+  function secureSubmittersOf(form, elDoc, elWin) {
+    const scopes = new Set();
+    const formRoot = secureRootOf(form);
+    if (formRoot) scopes.add(formRoot);
+    if (elDoc) scopes.add(elDoc);
+    const seen = new Set();
+    const out = [];
+    for (const scope of scopes) {
+      for (const ctrl of secureControlsIn(scope)) {
+        if (seen.has(ctrl)) continue;
+        seen.add(ctrl);
+        if (isSecureSubmitControl(ctrl) && secureFormOf(ctrl, ctrl.ownerDocument || elDoc, elWin) === form) out.push(ctrl);
+      }
+    }
+    return out;
+  }
+
+  /** The method a submission would use: the submitter's formmethod, else the form's method. Unknown values mean GET. */
+  function secureMethodOf(form, submitter) {
+    const raw = submitter && secureHasAttr(submitter, "formmethod")
+      ? secureGetAttr(submitter, "formmethod")
+      : secureGetAttr(form, "method");
+    const m = String(raw ?? "").trim().toLowerCase();
+    return m === "post" ? "post" : m === "dialog" ? "dialog" : "get";
+  }
+
+  const forcedPostForms = new WeakSet();
+  const secureSetAttr = (el, name, value) => {
+    try {
+      if (elementProto && typeof elementProto.setAttribute === "function") return elementProto.setAttribute.call(el, name, value);
+    } catch {}
+    try {
+      el.setAttribute(name, value);
+    } catch {}
+  };
+
+  /**
+   * A scoped credential's field must never travel in a URL. A native GET submission (a form with no method, method=get,
+   * or a submitter's formmethod=get) would put every named field, the secret too, in the address, history and server
+   * logs. So the form and its submitters are set to POST, and a capture listener sets any submitter added later to
+   * POST before the browser reads the method (the method is read after the submit event). A login done in JavaScript
+   * (fetch with FormData) and an ordinary POST form work as before.
+   */
+  function secureForcePost(el, elDoc, elWin) {
+    const form = secureFormOf(el, elDoc, elWin);
+    if (!form) return;
+    if (secureMethodOf(form, null) !== "post") secureSetAttr(form, "method", "post");
+    for (const ctrl of secureSubmittersOf(form, elDoc, elWin)) {
+      if (secureHasAttr(ctrl, "formmethod") && secureMethodOf(form, ctrl) !== "post") secureSetAttr(ctrl, "formmethod", "post");
+    }
+    if (forcedPostForms.has(form)) return;
+    forcedPostForms.add(form);
+    try {
+      form.addEventListener(
+        "submit",
+        (event) => {
+          if (secureMethodOf(form, null) !== "post") secureSetAttr(form, "method", "post");
+          const submitter = event?.submitter;
+          try {
+            Object.defineProperty(form, "__botkinsLastSubmitter", { value: submitter || null, configurable: true });
+          } catch {}
+          if (submitter && secureHasAttr(submitter, "formmethod") && secureMethodOf(form, submitter) !== "post") {
+            secureSetAttr(submitter, "formmethod", "post");
+          }
+        },
+        true,
+      );
+      // Backstop: the entry list is built after the method is read. If a page script switched the form or its
+      // submitter back to GET after the listener above, take the filled fields' values out of that list, so they
+      // never reach the URL. A POST submission keeps them.
+      form.addEventListener(
+        "formdata",
+        (event) => {
+          const submitter = form.__botkinsLastSubmitter || null;
+          const anyGet = secureMethodOf(form, null) === "get" ||
+            secureSubmittersOf(form, form.ownerDocument, getWin(form, win)).some((c) => secureMethodOf(form, c) === "get") ||
+            (submitter && secureMethodOf(form, submitter) === "get");
+          if (!anyGet) return;
+          for (const [filledEl] of secretEntries) {
+            let owned = false;
+            try {
+              owned = secureFormOf(filledEl, filledEl.ownerDocument, getWin(filledEl, win)) === form;
+            } catch {}
+            const name = owned ? secureGetAttr(filledEl, "name") : null;
+            if (name) {
+              try {
+                event.formData.delete(name);
+              } catch {}
+            }
+          }
+        },
+        true,
+      );
+    } catch {}
+  }
+
+  /** True when no native submission of `el`'s form would use GET. */
+  function secureNoQueryLeak(el, elDoc, elWin) {
+    const form = secureFormOf(el, elDoc, elWin);
+    if (!form) return true;
+    if (secureMethodOf(form, null) === "get") return false;
+    for (const ctrl of secureSubmittersOf(form, elDoc, elWin)) {
+      if (secureMethodOf(form, ctrl) === "get") return false;
+    }
+    return true;
   }
 
   // Where submitting the filled field would send it must be on the approved page's site
@@ -2067,6 +2196,10 @@ export function createDomDriver(win = globalThis) {
           if ((!blankChild && !destinationAllowed(docUrl, scopedDestinations, { allowLocalHttp })) || !secureSubmitDestinationOk(item.el, expectedOrigin)) {
             return { ok: false, code: "destination_not_allowed", error: "A field's page or form target is not one of the step's allowed destinations." };
           }
+          secureForcePost(item.el, item.el.ownerDocument, getWin(item.el, win));
+          if (!secureNoQueryLeak(item.el, item.el.ownerDocument, getWin(item.el, win))) {
+            return { ok: false, code: "get_submission", error: "The form would put this field in the page address (method GET), so it was not filled." };
+          }
         }
       }
 
@@ -2129,6 +2262,11 @@ export function createDomDriver(win = globalThis) {
           submitRefused = "origin_changed";
         } else if (!resolved.every((item) => secureSubmitDestinationOk(item.el, expectedOrigin))) {
           submitRefused = "cross_site_action";
+        } else if (
+          scopedDestinations &&
+          !resolved.every((item) => (secureForcePost(item.el, item.el.ownerDocument, getWin(item.el, win)), secureNoQueryLeak(item.el, item.el.ownerDocument, getWin(item.el, win))))
+        ) {
+          submitRefused = "get_submission";
         } else {
           secureSubmit(lastEl, expectedOrigin);
           submitted = true;

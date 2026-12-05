@@ -462,6 +462,15 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
       if (opts.authMode === undefined && opts.secret === undefined) {
         throw new ControlError("Pass --auth <standard|none|legacy> or --set-secret.", "BAD_ARGUMENT");
       }
+      // A webhook's auth mode and secret decide who can start a workflow whose steps use saved credentials.
+      // Like attaching credentials, changing them there is the owner's, in the app (workflows.add/edit use by: "socket").
+      const credentialed = (wf.nodes ?? []).some((n) => n.kind === "agent" && Array.isArray(n.config?.credentials) && n.config.credentials.length > 0);
+      if (credentialed) {
+        throw new ControlError(
+          "This workflow has steps with saved credentials. Change its webhook's auth or secret in the Botkins app.",
+          "NOT_IN_THE_APP",
+        );
+      }
       if (opts.authMode !== undefined) {
         if (!["standard", "none", "legacy"].includes(opts.authMode)) {
           throw new ControlError("authMode must be standard, none, or legacy.", "BAD_ARGUMENT");

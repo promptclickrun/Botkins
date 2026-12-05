@@ -925,7 +925,8 @@ function stepBotName(ws, node) {
 function configLines(config, indent) {
   const keys = Object.keys(config ?? {});
   if (!keys.length) return [indent + "(no settings)"];
-  return keys.map((key) => indent + shownText(key) + ": " + shownText(JSON.stringify(config[key])).slice(0, 600));
+  // Every value is shown whole: a long output-field description or prompt reaches the step's turn whole too.
+  return keys.map((key) => indent + shownText(key) + ": " + shownLines(JSON.stringify(config[key], null, 1)).split("\n").join("\n" + indent + "  "));
 }
 
 function nodeScopeLines(node, indent = "  ") {
@@ -940,10 +941,16 @@ function triggerLines(wf) {
 }
 
 function upstreamLines(wf, nodeId) {
-  const nodes = upstreamNodes(wf, nodeId).filter((n) => n.kind !== "trigger");
-  const edges = (wf?.edges ?? []).filter((e) => e.to === nodeId).map((e) => `${shownText(e.from)} (${shownText(e.branch || "default")})`);
+  const all = upstreamNodes(wf, nodeId);
+  const ids = new Set([...all.map((n) => n.id), nodeId]);
+  const nodes = all.filter((n) => n.kind !== "trigger");
+  // Every edge on a path into the step, with its branch: which condition or approval outcome leads here.
+  const edges = (wf?.edges ?? [])
+    .filter((e) => ids.has(e.from) && ids.has(e.to))
+    .map((e) => `  ${shownText(e.from)} -> ${shownText(e.to)} (${shownText(e.branch || "default")})`);
   return [
-    "  Fed directly by: " + (edges.join(", ") || "(nothing)"),
+    "  Paths into this step:",
+    ...(edges.length ? edges.map((line) => "  " + line) : ["    (nothing)"]),
     ...(nodes.length ? nodes.flatMap((n) => nodeScopeLines(n)) : ["  (no other steps before it)"]),
   ];
 }
@@ -995,9 +1002,15 @@ function credentialCardDetail(ws, before, after, changes) {
  * A webhook's signing secret decides who can start a workflow. On a workflow with credentialed steps a bot
  * may not set one, and every webhook trigger that was there keeps the secret it had. Only the owner rotates it.
  */
+/** Whether a workflow has an Agent step with attached credentials. */
+export function hasCredentialedSteps(wf) {
+  return (wf?.nodes ?? []).some((n) => n.kind === "agent" && Array.isArray(n.config?.credentials) && n.config.credentials.length > 0);
+}
+
 function refuseBotSigningSecrets(before, after, pendingWebhookSecrets) {
-  const credentialed = (after?.nodes ?? []).some((n) => n.kind === "agent" && Array.isArray(n.config?.credentials) && n.config.credentials.length);
-  if (!credentialed) return;
+  // Credentials before or after: removing the last credential and setting a secret in one edit is refused whole,
+  // so a bot can't strip the credentials to slip a secret change past this check.
+  if (!hasCredentialedSteps(before) && !hasCredentialedSteps(after)) return;
   if (pendingWebhookSecrets?.size) {
     throw new Error("A bot can't set a webhook signing secret on a workflow with credentials. The owner sets or rotates it in the canvas.");
   }
