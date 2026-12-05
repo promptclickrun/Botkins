@@ -7,7 +7,7 @@ import type { UsageReport } from "@/link/types";
 import { shareFrom } from "@/state/files";
 import { useBots, useCapability, useOnline } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
+import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, useTheme } from "@/ui";
 import { useProviderUsage } from "@/state/providerUsage";
 import {
   chartBars,
@@ -292,12 +292,13 @@ function TabMenu({ tab, onChange }: { tab: UsageTab; onChange: (tab: UsageTab) =
       onPressAction={({ nativeEvent }) => USAGE_TABS.some((t) => t.id === nativeEvent.event) && onChange(nativeEvent.event as UsageTab)}
       shouldOpenOnLongPress={false}
     >
-      <Tap accessibilityRole="button" accessibilityLabel={"Section, " + tabLabel(tab)} accessibilityHint="Opens the list of sections" sink={0.97}>
+      {/* A plain view, as the app's other menus have: a pressable here would take the touch from the menu. */}
+      <View accessible accessibilityRole="button" accessibilityLabel={"Section, " + tabLabel(tab)} accessibilityHint="Opens the list of sections">
         <Card style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: space.md, paddingHorizontal: space.lg }}>
           <T variant="headline">{tabLabel(tab)}</T>
           <ChevronDown size={18} color={colors.muted} strokeWidth={2.4} />
         </Card>
-      </Tap>
+      </View>
     </MenuView>
   );
 }
