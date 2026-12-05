@@ -1823,15 +1823,21 @@ export type ArtifactPage = { items: Artifact[]; nextCursor: string | null };
 /** A piece of a file, as base64. `nextOffset` is where the next piece starts; null at the end. A folder has no data. */
 export type ArtifactChunk = { artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null };
 /** `cacheHitRate`: read from cache ÷ (uncached input + read + written), null when no run counts it. Both cache fields are absent from an older computer. */
-export type UsageTotals = { turns: number; input: number; output: number; cacheRead: number; cacheWrite?: number; cost: number; aiCredits?: number; priced: number; cacheHitRate?: number | null };
+/** How the turns of a usage row went. Absent from an older computer. */
+export type UsagePerformance = { medianMs: number | null; firstTokenMs: number | null; toolsPerTurn: number | null; finished: number; failed: number; stopped: number; interrupted: number };
+export type UsageTotals = { turns: number; input: number; output: number; cacheRead: number; cacheWrite?: number; cost: number; aiCredits?: number; priced: number; cacheHitRate?: number | null; performance?: UsagePerformance };
 export type UsageReport = {
   days: number;
   totals: UsageTotals;
-  byDay: (UsageTotals & { date: string })[];
-  byModel: (UsageTotals & { model: string })[];
+  byDay: (UsageTotals & { date: string; harnessTokens?: Record<string, number> })[];
+  byModel: (UsageTotals & { model: string; provider?: string })[];
   byBot: (UsageTotals & { botId: string; name: string })[];
   /** Turns by the harness they ran in (`harness` is its id, "unknown" when a turn didn't record it). An older computer leaves it out. */
   byHarness?: (UsageTotals & { harness: string; label: string })[];
+  /** Turns by what started them (chats, routines, tasks, workflows, panels). An older computer leaves it out. */
+  bySource?: (UsageTotals & { source: string; label: string })[];
+  /** Turns and tokens by the hour of the day they started, 0 to 23. An older computer leaves it out. */
+  byHour?: { hour: number; turns: number; tokens: number }[];
   /** Every harness with turns in the range, whatever the filter, for the picker. An older computer leaves it out. */
   harnesses?: { id: string; label: string }[];
   /** The harness the report was narrowed to, when one was. */
@@ -1839,6 +1845,8 @@ export type UsageReport = {
 };
 /** What a usage report or its export is narrowed to. */
 export type UsageFilter = { harness?: string };
+/** The Usage screen's export ("usage-export-v1"): this view or the full report, as CSV, PNG or HTML, portrait or landscape. */
+export type UsageExportRequest = { days: number; harness?: string; tab: "overview" | "harnesses" | "models" | "bots" | "activity" | "limits"; scope: "view" | "full"; format: "csv" | "png" | "html"; orientation?: "portrait" | "landscape"; dark?: boolean };
 
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",
@@ -3269,6 +3277,8 @@ export type Calls = {
   usage(days: number, filter?: UsageFilter): UsageReport;
   /** The usage table of 7, 30 or 90 days as the text of a .csv file. Needs "files-v1". */
   exportUsageText(days: number, filter?: UsageFilter): SharedFile;
+  /** The Usage screen's export as a file. Needs "usage-export-v1". */
+  exportUsageFile(request: UsageExportRequest): SharedFile;
   // The calls below were always allowed to a phone; they got their types when the phone got their screens.
   /** Agents in the providers' own tools that can become bots, and making bots of some of them (answers the new bots' ids). */
   importableAgents(): ImportableAgent[];

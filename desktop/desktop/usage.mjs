@@ -14,6 +14,50 @@ export function dayKey(t, timeZone) {
 }
 
 const blank = () => ({ turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, aiCredits: 0, priced: 0, cacheHitRate: null });
+// How a turn went, for the comparisons: its time start to finish and to its first token, its tools and how it ended.
+const blankPerformance = () => ({ medianMs: null, firstTokenMs: null, toolsPerTurn: null, finished: 0, failed: 0, stopped: 0, interrupted: 0 });
+/** How a finished turn ended: "failed", "stopped", "interrupted" or "finished". */
+export function outcomeOf(run) {
+  if (run.ending === "failed" || run.ending === "timed-out") return "failed";
+  if (run.ending === "stopped" || /^Stopped/.test(run.status ?? "")) return "stopped";
+  if (run.ending === "interrupted" || run.status === "Interrupted") return "interrupted";
+  if (run.status === "Needs you" && run.detail) return "failed";
+  return "finished";
+}
+/** What started a turn: a routine, a task, a workflow, a panel, or a person in a chat. */
+export function sourceOf(run) {
+  if (run.scheduleId != null || run.trigger === "scheduled") return "routine";
+  if (run.taskId || run.taskReviewId) return "task";
+  if (run.workflowRunId) return "workflow";
+  if (run.panelId) return "panel";
+  return "chat";
+}
+export const SOURCE_LABELS = { chat: "Chats", routine: "Routines", task: "Tasks", workflow: "Workflows", panel: "Panels" };
+const median = (list) => {
+  if (!list.length) return null;
+  const sorted = list.toSorted((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+};
+// The samples behind each row's performance, kept apart while a report is made.
+const SAMPLES = Symbol("samples");
+function measure(total, run) {
+  const samples = (total[SAMPLES] ??= { ms: [], first: [], tools: 0, counted: 0 });
+  const perf = (total.performance ??= blankPerformance());
+  perf[outcomeOf(run)]++;
+  if (Number.isFinite(run.finished) && run.finished >= run.time) samples.ms.push(run.finished - run.time);
+  if (Number.isFinite(run.firstTokenMs) && run.firstTokenMs >= 0) samples.first.push(run.firstTokenMs);
+  if (Array.isArray(run.usedTools)) {
+    samples.tools += run.usedTools.length;
+    samples.counted++;
+  }
+}
+function settle(total) {
+  const samples = total[SAMPLES];
+  if (!samples) return total;
+  Object.assign(total.performance, { medianMs: median(samples.ms), firstTokenMs: median(samples.first), toolsPerTurn: samples.counted ? samples.tools / samples.counted : null });
+  return total;
+}
 /** A run's cost in USD, or null when it has none or is a legacy Copilot multiplier value. */
 export function runCost(run) {
   const u = run?.usage;
@@ -110,6 +154,9 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
   const runs = only === undefined ? every : every.filter((run) => harnessOf(run) === only);
   const totals = blank();
   const byDay = new Map();
+  const bySource = new Map();
+  const byHour = Array.from({ length: 24 }, (_, hour) => ({ hour, turns: 0, tokens: 0 }));
+  const hourOf = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" });
   for (let i = days - 1; i >= 0; i--) byDay.set(dayKey(now - i * DAY, timeZone), { date: dayKey(now - i * DAY, timeZone), ...blank() });
   const byModel = new Map(),
     byBot = new Map(),
@@ -117,29 +164,48 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
   const botOf = new Map(state.chats.map((c) => [c.id, c.botId]));
   for (const run of runs) {
     add(totals, run);
-    add(byDay.get(dayKey(run.time, timeZone)), run);
+    measure(totals, run);
+    const day = byDay.get(dayKey(run.time, timeZone));
+    add(day, run);
+    // Each day's tokens by harness, for the share-over-time chart.
+    const tokens = (Number(run.usage?.input) || 0) + (Number(run.usage?.output) || 0);
+    day.harnessTokens ??= {};
+    day.harnessTokens[harnessOf(run)] = (day.harnessTokens[harnessOf(run)] ?? 0) + tokens;
+    const source = sourceOf(run);
+    if (!bySource.has(source)) bySource.set(source, { source, label: SOURCE_LABELS[source], ...blank() });
+    add(bySource.get(source), run);
+    const hour = byHour[Number(hourOf.format(run.time)) % 24];
+    hour.turns++;
+    hour.tokens += tokens;
     // Two providers can have a model of the same id; each gets its own row.
     const model = modelOf(run);
     const provider = providerOf(run);
     const key = provider + "\n" + model;
     if (!byModel.has(key)) byModel.set(key, { model, ...(provider && { provider }), ...blank() });
     add(byModel.get(key), run);
+    measure(byModel.get(key), run);
     const botId = botOf.get(run.chatId) ?? "";
     if (!byBot.has(botId))
       byBot.set(botId, { botId, name: state.bots.find((b) => b.id === botId)?.name ?? "Deleted bot", ...blank() });
     add(byBot.get(botId), run);
+    measure(byBot.get(botId), run);
     const id = harnessOf(run);
     if (!byHarness.has(id)) byHarness.set(id, { harness: id, label: harnessLabel(id), ...blank() });
     add(byHarness.get(id), run);
+    measure(byHarness.get(id), run);
   }
+  if (!runs.length) totals.performance = blankPerformance();
+  settle(totals);
   const order = (a, b) => b.input + b.output - (a.input + a.output) || b.turns - a.turns;
   return {
     days,
     totals,
     byDay: [...byDay.values()],
-    byModel: [...byModel.values()].sort(order),
-    byBot: [...byBot.values()].sort(order),
-    byHarness: [...byHarness.values()].sort(order),
+    byModel: [...byModel.values()].map(settle).sort(order),
+    byBot: [...byBot.values()].map(settle).sort(order),
+    byHarness: [...byHarness.values()].map(settle).sort(order),
+    bySource: [...bySource.values()].sort((a, b) => b.turns - a.turns),
+    byHour,
     ...(only !== undefined && { harness: only }),
     harnesses: [...new Set(every.map(harnessOf))].map((id) => ({ id, label: harnessLabel(id) })).sort((a, b) => a.label.localeCompare(b.label)),
   };

@@ -56,6 +56,44 @@ async function pdfOf(html) {
   }
 }
 
+/**
+ * A PNG of a self-contained page at a CSS width, its full height, at twice the pixels. The page is
+ * loaded in a hidden, sandboxed window with scripts off that may load nothing but the page itself.
+ */
+async function snapshotOf(html, { width = 1120, scale = 2 } = {}) {
+  const ses = session.fromPartition("botkins-usage-export");
+  const file = join(app.getPath("temp"), "botkins-snapshot-" + randomUUID() + ".html");
+  const own = pathToFileURL(file).href;
+  ses.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !(details.url === own || /^(data|blob|about):/i.test(details.url)) }));
+  await writeFile(file, html, { mode: 0o600 });
+  const w = Math.max(320, Math.min(2000, Math.round(width)));
+  const shooter = new BrowserWindow({
+    show: false,
+    width: w,
+    height: 800,
+    useContentSize: true,
+    webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false, backgroundThrottling: false },
+  });
+  try {
+    await shooter.loadFile(file);
+    // Scripts are off, so the page is measured and drawn through the debugger rather than by the page.
+    const dbg = shooter.webContents.debugger;
+    dbg.attach("1.3");
+    try {
+      await dbg.sendCommand("Emulation.setDeviceMetricsOverride", { width: w, height: 800, deviceScaleFactor: scale === 1 ? 1 : 2, mobile: false });
+      const { cssContentSize } = await dbg.sendCommand("Page.getLayoutMetrics");
+      const height = Math.min(30000, Math.ceil(cssContentSize.height));
+      const shot = await dbg.sendCommand("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width: w, height, scale: 1 } });
+      return Buffer.from(shot.data, "base64");
+    } finally {
+      dbg.detach();
+    }
+  } finally {
+    shooter.destroy();
+    await rm(file, { force: true });
+  }
+}
+
 /** What Electron's safeStorage wraps a key with: the system keychain's own key. */
 const own = {
   wrap: (text) => safeStorage.encryptString(text).toString("base64"),
@@ -185,6 +223,7 @@ export function electronHost({ window, showWindow, viewing, fillSecurePage, star
     },
     paths: { documents: () => app.getPath("documents") },
     pdf: pdfOf,
+    snapshot: snapshotOf,
     cache: {
       size: () => session.defaultSession.getCacheSize(),
       clear: () => session.defaultSession.clearCache(),

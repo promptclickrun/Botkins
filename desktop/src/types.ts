@@ -1790,16 +1790,22 @@ export type UsageTotals = {
   priced: number;
   /** Read from cache ÷ (uncached input + read + written), over runs that count it; null when none do, absent from an older computer. */
   cacheHitRate?: number | null;
+  /** How the turns went: their typical time, first token, tools and how they ended. Absent from an older computer. */
+  performance?: import("./shared/usageView").Performance;
 };
 export type UsageReport = {
   days: number;
   totals: UsageTotals;
-  byDay: (UsageTotals & { date: string })[];
+  byDay: (UsageTotals & { date: string; harnessTokens?: Record<string, number> })[];
   /** `provider` is the model's provider id, for turns made since a run records it. */
   byModel: (UsageTotals & { model: string; provider?: string })[];
   byBot: (UsageTotals & { botId: string; name: string })[];
   /** Turns by the harness they ran in (`harness` is its id, "unknown" when a turn didn't record it). An older computer leaves it out. */
   byHarness?: (UsageTotals & { harness: string; label: string })[];
+  /** Turns by what started them (chats, routines, tasks, workflows, panels). An older computer leaves it out. */
+  bySource?: (UsageTotals & { source: string; label: string })[];
+  /** Turns and tokens by the hour of the day they started, 0 to 23. An older computer leaves it out. */
+  byHour?: { hour: number; turns: number; tokens: number }[];
   /** Every harness with turns in the range, whatever the filter, for the picker. An older computer leaves it out. */
   harnesses?: { id: string; label: string }[];
   /** The harness the report was narrowed to, when one was. */
@@ -1807,6 +1813,7 @@ export type UsageReport = {
 };
 /** What a usage report or its export is narrowed to. */
 export type UsageFilter = { harness?: string };
+export type UsageExportRequest = import("./shared/usageView").UsageExportRequest;
 /** One limit of a provider's plan, as the provider stated it (docs/PROVIDER_USAGE.md). */
 export type ProviderLimit = {
   /** Stable: "weekly", "session", "premium", "weekly-fable", … */
@@ -2784,6 +2791,8 @@ declare global {
       /** A read that nobody waited for has come in: ask again. */
       onProviderUsage(fn: () => void): () => void;
       exportUsage(days: number, filter?: UsageFilter): Promise<boolean>;
+      /** The Usage export ("usage-export-v1"): CSV, PNG or HTML, saved where the person chooses. Resolves false when they cancel. */
+      saveUsageExport(request: UsageExportRequest): Promise<boolean>;
       "claudeArtifacts.status"(refresh?: boolean): Promise<ClaudeArtifactsStatus>;
       "claudeArtifacts.setModel"(model: "haiku" | "sonnet" | "opus"): Promise<ClaudeArtifactsStatus>;
       "claudeArtifacts.setBotApproval"(botId: string, allowed: boolean): Promise<ClaudeArtifactsStatus>;

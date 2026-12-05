@@ -341,8 +341,13 @@ export function prefsApi({ workspace, handlers }) {
      * The same period as a CSV file: { name, days, text }. It is made from the recorded runs and
      * kept nowhere (the phone's export is kept as a file of the first bot; this one is not).
      */
-    "usage.export": ([period, harness]) => {
+    "usage.export": async ([period, harness, shape]) => {
       const range = days(period);
+      // With a shape ({ format, tab, scope, orientation }), the Usage screen's export (usage-export.mjs).
+      if (shape !== undefined && shape !== null) {
+        const file = await handlers.usageExportHere({ days: range, ...harnessOption(harness), tab: "overview", scope: "view", format: "csv", ...(typeof shape === "object" ? shape : {}) });
+        return { ...file, days: range };
+      }
       return { name: "botkins-usage-" + range + "d.csv", days: range, text: usageCsv(workspace.state, { days: range, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...harnessOption(harness) }) };
     },
 

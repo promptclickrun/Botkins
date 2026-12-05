@@ -1,0 +1,198 @@
+/* Usage in tabs (src/Usage.tsx). Bars take each harness's or provider's brand color from the page. */
+.usage-tabs {
+  margin-bottom: 16px;
+}
+.usage section.usage-card,
+.usage section + section.usage-card {
+  margin-top: 0;
+}
+.usage-card {
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+.usage-card h3 {
+  margin: 0 0 10px;
+  font-size: calc(13px * var(--text-scale));
+}
+.usage .usage-chart.usage-card {
+  margin-top: 0;
+}
+.usage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  align-items: start;
+  gap: 0 14px;
+}
+.usage-hbars {
+  display: grid;
+  gap: 8px;
+}
+.usage-hbar {
+  display: grid;
+  grid-template-columns: minmax(90px, 150px) 1fr 70px;
+  align-items: center;
+  gap: 10px;
+}
+.usage-hbar strong {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.usage-track {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  overflow: hidden;
+}
+.usage-track i {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+}
+.usage-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.usage-who > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+.usage-note,
+.usage-empty {
+  display: block;
+  color: var(--muted);
+  margin-top: 8px;
+}
+.usage-area {
+  width: 100%;
+  height: 140px;
+  display: block;
+  border-radius: 6px;
+}
+.usage-legend2 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.usage-legend2 i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  margin-right: 5px;
+  vertical-align: -1px;
+}
+.usage-stack {
+  display: flex;
+  height: 14px;
+  border-radius: 7px;
+  overflow: hidden;
+}
+.usage-stack i {
+  display: block;
+}
+.usage-hours {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 100px;
+}
+.usage-hours span {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+.usage-hours i {
+  display: block;
+  width: 100%;
+  min-height: 2px;
+  background: #548376;
+  border-radius: 2px 2px 0 0;
+}
+.usage-table-wrap {
+  overflow-x: auto;
+}
+.usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.usage-table th {
+  text-align: right;
+  color: var(--muted);
+  font-weight: 600;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.usage-table td {
+  text-align: right;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.usage-table tr:last-child td {
+  border-bottom: 0;
+}
+.usage-table th:first-child,
+.usage-table td:first-child {
+  text-align: left;
+}
+.usage-export {
+  width: min(560px, 92vw);
+}
+.usage-choice {
+  border: 0;
+  padding: 0;
+  margin: 0 0 14px;
+}
+.usage-choice legend {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.usage-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+.usage-options button {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--canvas);
+}
+.usage-options button small {
+  color: var(--muted);
+}
+.usage-options button[aria-checked="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.usage-limits-export {
+  margin-top: 10px;
+}
+.usage-export .row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}

@@ -1,15 +1,33 @@
-import { ChartColumn, Download } from "lucide-react-native";
+import { MenuView } from "@react-native-menu/menu";
+import { router } from "expo-router";
+import { ChartColumn, ChevronDown, Download } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import type { UsageReport } from "@/link/types";
 import { shareFrom } from "@/state/files";
 import { useBots, useCapability, useOnline } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { compactNumber } from "@/state/time";
-import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, Row, Segmented, space, T, useTheme } from "@/ui";
+import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
 import { useProviderUsage } from "@/state/providerUsage";
+import {
+  chartBars,
+  COMPARE_CHARTS,
+  COMPARE_COLUMNS,
+  compareRows,
+  count,
+  type Grouping,
+  hourLabel,
+  outcomes,
+  overviewMetrics,
+  quietColor,
+  type Report,
+  SOURCE_COLORS,
+  tabLabel,
+  USAGE_TABS,
+  type UsageTab,
+} from "@/features/usage/view";
 import { Limits } from "./Limits";
-import { cachePercent, costNote, formatMoney, harnessChips, shareLine, tokens, type UsageDay, usageDays } from "./computer";
+import { harnessChips, tokens, type UsageDay, usageDays } from "./computer";
 import { Card } from "./shared";
 
 type Range = "7" | "30" | "90";
@@ -19,14 +37,16 @@ const RANGES: { value: Range; label: string }[] = [
   { value: "90", label: "90 days" },
 ];
 
-/** The harness picked on Usage, kept while the app is open. */
+/** The harness and tab picked on Usage, kept while the app is open. */
 let pickedHarness = "";
+let pickedTab: UsageTab = "overview";
 
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const localToday = () => {
   const now = new Date();
   return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
 };
+const asReport = (report: UsageReport) => report as unknown as Report;
 
 type Measure = "turns" | "tokens";
 const MEASURES: { value: Measure; label: string }[] = [
@@ -102,16 +122,203 @@ function Chart({ report, days, measure }: { report: UsageReport; days: number; m
   );
 }
 
-/** How much the bots did: turns, tokens and cost over a range, by day, model, bot and harness, of every harness or one. */
+/** A brand's mark, or a dot in its color. */
+function Mark({ mark, color, label, size = 16 }: { mark?: string; color: string; label: string; size?: number }) {
+  return mark ? <ProviderIcon provider={mark} name={label} size={size} /> : <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: color }} />;
+}
+
+/** One bar per row, in each row's brand color, with its mark and value. */
+function Bars({ title, note, bars, empty = "Not recorded for these turns." }: { title: string; note?: string; bars: { key: string; label: string; color: string; mark?: string; share: number; text: string }[]; empty?: string }) {
+  const { colors } = useTheme();
+  return (
+    <Card style={{ padding: space.lg, gap: space.sm }}>
+      <T variant="subhead" weight="600">
+        {title}
+      </T>
+      {bars.length ? (
+        bars.map((b) => (
+          <View key={b.key} accessible accessibilityLabel={b.label + ", " + b.text} style={{ gap: 4 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+              <Mark mark={b.mark} color={b.color} label={b.label} />
+              <T variant="footnote" style={{ flex: 1 }} numberOfLines={1}>
+                {b.label}
+              </T>
+              <T variant="footnote" weight="600">
+                {b.text}
+              </T>
+            </View>
+            <View style={{ height: 8, borderRadius: 4, backgroundColor: colors.line, overflow: "hidden" }}>
+              <View style={{ width: `${Math.max(2, b.share * 100)}%`, height: 8, borderRadius: 4, backgroundColor: b.color }} />
+            </View>
+          </View>
+        ))
+      ) : (
+        <T variant="footnote" color="muted">
+          {empty}
+        </T>
+      )}
+      {!!note && (
+        <T variant="caption" color="muted">
+          {note}
+        </T>
+      )}
+    </Card>
+  );
+}
+
+function Metrics({ report }: { report: UsageReport }) {
+  const items = overviewMetrics(asReport(report));
+  const pairs = [items.slice(0, 2), items.slice(2, 4), items.slice(4)];
+  return (
+    <View style={{ gap: space.md }}>
+      {pairs.map((pair, i) => (
+        <View key={i} style={{ flexDirection: "row", gap: space.md }}>
+          {pair.map((m) => (
+            <Metric key={m.id} label={m.label} value={m.value} note={m.note || undefined} />
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** A tab that compares harnesses, models or bots: four bar charts, then a row each with its numbers. */
+function Breakdown({ report, grouping }: { report: UsageReport; grouping: Grouping }) {
+  const bots = useBots();
+  const rows = compareRows(asReport(report), grouping);
+  if (!rows.length) return <EmptyState icon={ChartColumn} title="No turns in this range" />;
+  return (
+    <>
+      {COMPARE_CHARTS.map((chart) => {
+        const column = COMPARE_COLUMNS.find((c) => c.id === chart.id)!;
+        return <Bars key={chart.id} title={chart.title} note={chart.note} bars={chartBars(rows, column.measure!, column.value)} />;
+      })}
+      <View>
+        <Label>{"Compare " + grouping}</Label>
+        <Group>
+          {rows.map((row) => (
+            <Row
+              key={row.key}
+              leading={grouping === "bots" ? <BotAvatar bot={bots.find((bot) => bot.id === row.key) ?? { id: row.key }} size={32} badge={false} /> : <Mark mark={row.mark} color={row.color} label={row.label} size={24} />}
+              title={row.label}
+              subtitle={[COMPARE_COLUMNS[0], COMPARE_COLUMNS[1], COMPARE_COLUMNS[2], COMPARE_COLUMNS[5]].map((c) => c.value(row.totals) + " " + c.label.toLowerCase()).join(" · ")}
+              subtitleLines={2}
+              value={COMPARE_COLUMNS[3].value(row.totals)}
+            />
+          ))}
+        </Group>
+      </View>
+    </>
+  );
+}
+
+/** How turns ended, where they came from and when. */
+function Activity({ report }: { report: UsageReport }) {
+  const { colors } = useTheme();
+  const segments = outcomes(asReport(report).totals);
+  const all = segments.reduce((sum, s) => sum + s.amount, 0);
+  const sources = report.bySource ?? [];
+  const peak = Math.max(1, ...sources.map((s) => s.turns));
+  const hours = report.byHour ?? [];
+  const hourPeak = Math.max(1, ...hours.map((h) => h.turns));
+  const busiest = hours.reduce((best, h) => (h.turns > (best?.turns ?? 0) ? h : best), hours[0]);
+  return (
+    <>
+      <Card style={{ padding: space.lg, gap: space.sm }}>
+        <T variant="subhead" weight="600">
+          How turns ended
+        </T>
+        {all ? (
+          <>
+            <View style={{ flexDirection: "row", height: 12, borderRadius: 6, overflow: "hidden" }} accessible accessibilityLabel={segments.map((s) => s.label + " " + s.amount).join(", ")}>
+              {segments.map((s) => (
+                <View key={s.id} style={{ flex: s.amount, backgroundColor: s.color }} />
+              ))}
+            </View>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.md }}>
+              {segments.map((s) => (
+                <View key={s.id} style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                  <View style={{ width: 8, height: 8, borderRadius: 2, backgroundColor: s.color }} />
+                  <T variant="caption" color="muted">
+                    {s.label + " " + count(s.amount)}
+                  </T>
+                </View>
+              ))}
+            </View>
+          </>
+        ) : (
+          <T variant="footnote" color="muted">
+            {report.totals.turns ? "Update the app on your computer to see this." : "No turns in this range."}
+          </T>
+        )}
+      </Card>
+      <Bars title="Where turns came from" empty="No turns in this range." bars={sources.map((s) => ({ key: s.source, label: s.label, color: SOURCE_COLORS[s.source] ?? quietColor(s.source), share: s.turns / peak, text: count(s.turns) }))} />
+      <Card style={{ padding: space.lg, gap: space.sm }}>
+        <T variant="subhead" weight="600">
+          Busiest hours
+        </T>
+        {hours.length ? (
+          <>
+            <View accessible accessibilityRole="image" accessibilityLabel={busiest?.turns ? "Busiest at " + hourLabel(busiest.hour) + ", " + busiest.turns + " turns" : "No turns yet"} style={{ height: 80, flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
+              {hours.map((h) => (
+                <View key={h.hour} style={{ flex: 1, height: h.turns ? Math.max(3, (h.turns / hourPeak) * 80) : 2, borderRadius: 2, backgroundColor: h.turns ? "#548376" : colors.line }} />
+              ))}
+            </View>
+            <View style={{ flexDirection: "row", justifyContent: "space-between" }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              {["12a", "6a", "12p", "6p", "11p"].map((label) => (
+                <T key={label} variant="caption" color="muted">
+                  {label}
+                </T>
+              ))}
+            </View>
+          </>
+        ) : (
+          <T variant="footnote" color="muted">
+            Update the app on your computer to see this.
+          </T>
+        )}
+      </Card>
+    </>
+  );
+}
+
+/** The tab menu: a button with the tab's name that opens the native menu of tabs. */
+function TabMenu({ tab, onChange }: { tab: UsageTab; onChange: (tab: UsageTab) => void }) {
+  const { colors } = useTheme();
+  return (
+    <MenuView
+      title="Usage"
+      actions={USAGE_TABS.map((t) => ({ id: t.id, title: t.label, state: t.id === tab ? ("on" as const) : ("off" as const) }))}
+      onPressAction={({ nativeEvent }) => USAGE_TABS.some((t) => t.id === nativeEvent.event) && onChange(nativeEvent.event as UsageTab)}
+      shouldOpenOnLongPress={false}
+    >
+      <Tap accessibilityRole="button" accessibilityLabel={"Section, " + tabLabel(tab)} accessibilityHint="Opens the list of sections" sink={0.97}>
+        <Card style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: space.md, paddingHorizontal: space.lg }}>
+          <T variant="headline">{tabLabel(tab)}</T>
+          <ChevronDown size={18} color={colors.muted} strokeWidth={2.4} />
+        </Card>
+      </Tap>
+    </MenuView>
+  );
+}
+
+/**
+ * Usage in sections, picked from a menu (the computer shows them as tabs): Overview, harnesses,
+ * models and bots compared, Activity, and plans and limits. The range and harness narrow every one.
+ */
 export default function Usage() {
   const online = useOnline();
-  const bots = useBots();
   const [range, setRange] = useState<Range>("7");
   const [measure, setMeasure] = useState<Measure>("turns");
   const [harness, setHarness] = useState(pickedHarness);
+  const [tab, setTabState] = useState<UsageTab>(pickedTab);
   const pick = (id: string) => {
     pickedHarness = id;
     setHarness(id);
+  };
+  const setTab = (next: UsageTab) => {
+    pickedTab = next;
+    setTabState(next);
   };
   const filter = harness ? { harness } : undefined;
   const [tries, setTries] = useState(0);
@@ -121,10 +328,16 @@ export default function Usage() {
   const key = range + ":" + harness + ":" + tries;
   const limits = useProviderUsage();
   const [pulling, setPulling] = useState(false);
-  // "Export CSV": the computer hands the table over and the phone's share sheet saves or sends it.
+  // The export menu ("usage-export-v1"); an older computer only hands over the CSV of every turn.
   const canExport = useCapability("files-v1");
+  const canExportMore = useCapability("usage-export-v1");
   const [exporting, setExporting] = useState(false);
-  const exportCsv = async () => {
+  const exportFile = async () => {
+    if (canExportMore) {
+      const label = harness ? (last?.harnesses?.find((h) => h.id === harness)?.label ?? harness) : "";
+      router.push({ pathname: "/settings/usage-export", params: { days: String(days), tab, ...(harness && { harness, harnessLabel: label }) } });
+      return;
+    }
     setExporting(true);
     await shareFrom(filter ? api.exportUsageText(days, filter) : api.exportUsageText(days), "Exported.");
     setExporting(false);
@@ -158,91 +371,60 @@ export default function Usage() {
   const totals = report?.totals;
   // The last report's harnesses stay while the next one loads, so the chips don't jump.
   const chips = harnessChips(report ?? last, harness);
+  const exportButton = (
+    <View style={{ gap: space.sm }}>
+      <Button title={canExportMore ? "Export…" : "Export CSV"} icon={Download} variant="secondary" loading={exporting} disabled={!canExport || !online || (tab !== "limits" && !totals?.turns)} onPress={() => void exportFile()} />
+      {!canExport && (
+        <T variant="footnote" color="muted" center>
+          Update the app on your computer
+        </T>
+      )}
+    </View>
+  );
 
   return (
     <Page title="Usage" onRefresh={online ? pull : undefined} refreshing={pulling}>
-      <Limits view={limits} />
-      <Segmented options={RANGES} value={range} onChange={setRange} />
-      {chips.length > 0 && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityLabel="Harness" contentContainerStyle={{ gap: space.sm }}>
-          {chips.map((chip) => (
-            <Chip key={chip.id || "all"} label={chip.label} selected={chip.id === harness} onPress={() => pick(chip.id)} />
-          ))}
-        </ScrollView>
-      )}
-      {!loaded ? (
-        <Loading />
-      ) : !report || !totals ? (
-        <EmptyState icon={ChartColumn} title="Couldn't load usage" action="Try again" onAction={() => setTries((n) => n + 1)} />
+      <TabMenu tab={tab} onChange={setTab} />
+      {tab === "limits" ? (
+        <>
+          <Limits view={limits} />
+          {canExportMore && exportButton}
+        </>
       ) : (
         <>
-          <View style={{ gap: space.md }}>
-            <View style={{ flexDirection: "row", gap: space.md }}>
-              <Metric label="Turns" value={compactNumber(totals.turns)} />
-              <Metric label="Cost" value={totals.priced > 0 ? formatMoney(totals.cost) : "—"} note={costNote(totals)} />
-            </View>
-            <View style={{ flexDirection: "row", gap: space.md }}>
-              <Metric label="Input tokens" value={tokens(totals.input)} note={totals.cacheRead > 0 ? "+ " + tokens(totals.cacheRead) + " from cache" : undefined} />
-              <Metric label="Output tokens" value={tokens(totals.output)} />
-            </View>
-            <View style={{ flexDirection: "row", gap: space.md }}>
-              <Metric label="Cache hit rate" value={cachePercent(totals.cacheHitRate) || "—"} note={cachePercent(totals.cacheHitRate) ? "Of all input" : undefined} />
-              <Metric label="Written to cache" value={typeof totals.cacheWrite === "number" ? tokens(totals.cacheWrite) : "—"} />
-            </View>
-          </View>
-
-          <View style={{ gap: space.md }}>
-            <Segmented options={MEASURES} value={measure} onChange={setMeasure} />
-            <Chart report={report} days={days} measure={measure} />
-          </View>
-
-          {report.byModel.length > 0 && (
-            <View>
-              <Label>By model</Label>
-              <Group>
-                {report.byModel.map((item) => (
-                  <Row key={item.model} title={item.model} subtitle={shareLine(item)} value={item.priced > 0 ? formatMoney(item.cost) : undefined} />
-                ))}
-              </Group>
-            </View>
+          <Segmented options={RANGES} value={range} onChange={setRange} />
+          {chips.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityLabel="Harness" contentContainerStyle={{ gap: space.sm }}>
+              {chips.map((chip) => (
+                <Chip key={chip.id || "all"} label={chip.label} selected={chip.id === harness} onPress={() => pick(chip.id)} />
+              ))}
+            </ScrollView>
           )}
-
-          {!!report.byHarness?.length && (
-            <View>
-              <Label>By harness</Label>
-              <Group>
-                {report.byHarness.map((item) => (
-                  <Row key={item.harness} title={item.label} subtitle={shareLine(item)} value={item.priced > 0 ? formatMoney(item.cost) : undefined} />
-                ))}
-              </Group>
-            </View>
+          {!loaded ? (
+            <Loading />
+          ) : !report || !totals ? (
+            <EmptyState icon={ChartColumn} title="Couldn't load usage" action="Try again" onAction={() => setTries((n) => n + 1)} />
+          ) : (
+            <>
+              {tab === "overview" && (
+                <>
+                  <Metrics report={report} />
+                  <View style={{ gap: space.md }}>
+                    <Segmented options={MEASURES} value={measure} onChange={setMeasure} />
+                    <Chart report={report} days={days} measure={measure} />
+                  </View>
+                  {(() => {
+                    const rows = compareRows(asReport(report), "harnesses");
+                    const column = COMPARE_COLUMNS.find((c) => c.id === "cache")!;
+                    return rows.length > 0 ? <Bars title="Cache hit rate by harness" bars={chartBars(rows, column.measure!, column.value)} /> : null;
+                  })()}
+                </>
+              )}
+              {(tab === "harnesses" || tab === "models" || tab === "bots") && <Breakdown report={report} grouping={tab} />}
+              {tab === "activity" && <Activity report={report} />}
+              {exportButton}
+            </>
           )}
-
-          {report.byBot.length > 0 && (
-            <View>
-              <Label>By bot</Label>
-              <Group>
-                {report.byBot.map((item) => (
-                  <Row
-                    key={item.botId}
-                    leading={<BotAvatar bot={bots.find((bot) => bot.id === item.botId) ?? { id: item.botId }} size={32} badge={false} />}
-                    title={item.name}
-                    subtitle={shareLine(item)}
-                    value={item.priced > 0 ? formatMoney(item.cost) : undefined}
-                  />
-                ))}
-              </Group>
-            </View>
-          )}
-
-          <View style={{ gap: space.sm }}>
-            <Button title="Export CSV" icon={Download} variant="secondary" loading={exporting} disabled={!canExport || !online || !totals.turns} onPress={() => void exportCsv()} />
-            {!canExport && (
-              <T variant="footnote" color="muted" center>
-                Update the app on your computer
-              </T>
-            )}
-          </View>
         </>
       )}
     </Page>
