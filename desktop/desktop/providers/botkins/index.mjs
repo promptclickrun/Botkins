@@ -15,6 +15,18 @@ const entry = fileURLToPath(new URL('./host/main.mjs',import.meta.url));
 export class BotkinsHarnessProvider extends SessionPool {
   constructor(options) { super({...options,store:'plans.json'}); this.options = options; }
   createSession(spec) { return new BotkinsHarnessSession(this,spec); }
+  /**
+   * Marketplace Pi packages run only in the harness host. Their identity, version and folder are
+   * part of the session spec, so a warm session restarts when one is switched on, off or updated.
+   * A sources-only or restricted turn gets none.
+   */
+  packagesFor(spec) {
+    const source = this.options.packages;
+    if (spec.sourcesOnly || !source) return [];
+    const active = source.active?.() ?? source.activePaths().map(path => ({name:path,version:'',path}));
+    return active.map(({name,version,path}) => ({name,version,path}));
+  }
+  openSession(spec) { return super.openSession({...spec,packages:this.packagesFor(spec)}); }
   async locate() {return entry;}
   async host() {return this.peer ?? (this.launching ??= this.launch().finally(()=>{this.launching=null;}));}
   async launch() {

@@ -9,6 +9,7 @@ const { loadRegistry } = await import('../capabilities/index.mjs');
 const { lifecycle } = await import('../capabilities/hooks.capability.mjs');
 const { mcpIdentity } = await import('../capabilities/mcp.capability.mjs');
 const { coding } = await import('../capabilities/core-tools.capability.mjs');
+const { packageOf, packagesFor } = await import('../capabilities/packages.capability.mjs');
 const pool = new SessionPool({dataDir:process.argv[2]});
 const handles = new Map();
 const testFaux = process.argv.includes('--test-faux');
@@ -26,12 +27,20 @@ pool.gateFor = s => {const hooks = lifecycle(s.ctx); return {sessionStart:hooks.
 pool.mcpFor = (spec,s) => {s.aliases = new Map(spec.aliases); return spec.servers;};
 
 // Test providers use only scripted data, never source text from IPC.
+// A user message ending in `faux-call <tool>` makes the scripted model call that tool once.
 async function faux(spec) {
-  const {createFauxCore,fauxAssistantMessage} = await import('@earendil-works/pi-ai');
+  const {createFauxCore,fauxAssistantMessage,fauxToolCall} = await import('@earendil-works/pi-ai');
+  const said = m => typeof m?.content === 'string' ? m.content : (m?.content ?? []).map(p => p.text ?? '').join('');
   for (const {name,config} of spec.inference.providers) {
     const f = createFauxCore({provider:name,models:[{id:'one'},{id:'two'}],tokensPerSecond:100000});
     Object.assign(config,{api:f.api,models:f.models,streamSimple:f.streamSimple});
-    f.setResponses(Array.from({length:100},() => (ctx,opts,state,model) => fauxAssistantMessage(JSON.stringify({provider:name,model:model.id,history:ctx.messages.length}))));
+    f.setResponses(Array.from({length:100},() => (ctx,opts,state,model) => {
+      const last = ctx.messages.at(-1), call = last?.role === 'user' && /(?:^|\n)faux-call (\S+)$/.exec(said(last));
+      if (call) return fauxAssistantMessage(fauxToolCall(call[1],{}));
+      return fauxAssistantMessage(JSON.stringify({provider:name,model:model.id,history:ctx.messages.length,
+        prompt:said(ctx.messages.findLast(m => m.role === 'user')),system:ctx.messages.filter(m => m.role === 'system').map(said).join('\n'),
+        ...(last?.role === 'toolResult' && {tool:said(last)})}));
+    }));
   }
 }
 async function handle(method,p) {
@@ -49,6 +58,8 @@ async function handle(method,p) {
       const identity = mcpIdentity(s,t);
       if (identity) return [[t.name,identity]];
       if (!spec.sourcesOnly && coding.includes(t.name)) return [[t.name,{native:true,source:t.sourceInfo?.source,path:t.sourceInfo?.path}]];
+      const pkg = packageOf(t.sourceInfo?.path,packagesFor(spec));
+      if (pkg) return [[t.name,{package:pkg.name,version:pkg.version}]];
       return [];
     });
     return {runtime:s.runtimeId,resumed:s.resumed,registry};

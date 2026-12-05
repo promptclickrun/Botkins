@@ -54,7 +54,9 @@ export function sessionEvent(session, event) {
     if (!turn.text && textOf(content)) session.emit("assistant.message_delta", { deltaContent: turn.text = textOf(content) });
     const error = session.scrubText(errorMessage);
     Object.assign(turn, { stopReason, error, thinking: null });
-    if (stopReason === "error" && !session.stopRequested) turn.pending.push(session.gate.errorOccurred(error));
+    if (stopReason === "error" && !session.stopRequested) turn.pending.push(Promise.resolve(session.gate.errorOccurred(error)).then(shown => {
+      if (typeof shown === "string" && shown) turn.displayError = shown;
+    }, () => {}));
     if (usage && !session.provider.registry) for (const e of usageEvents(usage,session)) session.emit(e.type,e.data);
   } else if (event.type === "tool_execution_start") toolRow(session, event.toolCallId, event.toolName, event.args);
   else if (event.type === "tool_execution_update" || event.type === "tool_execution_end") {

@@ -16,15 +16,8 @@ export function defineCapability(declaration) {
 export const shipped = Object.freeze(['core-tools', 'botkins-tools', 'skills', 'plan', 'dialogs', 'mcp', 'packages', 'hooks', 'images', 'usage', 'steering', 'compaction', 'prompt']);
 export async function loadRegistry(names = shipped) {
   if (names.some(name => !shipped.includes(name))) throw Error('Unknown capability');
-  const modules = await Promise.all(names.map(async name => {
-    const url = new URL(`./${name}.capability.mjs`,import.meta.url);
-    try { return (await import(url)).default; }
-    catch (error) {
-      if (['dialogs','packages'].includes(name) && error.code === 'ERR_MODULE_NOT_FOUND' && error.url === url.href) return null;
-      throw error;
-    }
-  }));
-  return createRegistry(modules.filter(Boolean));
+  const modules = await Promise.all(names.map(async name => (await import(new URL(`./${name}.capability.mjs`,import.meta.url))).default));
+  return createRegistry(modules);
 }
 
 export function createRegistry(modules) {

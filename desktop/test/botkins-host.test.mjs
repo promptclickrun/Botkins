@@ -58,3 +58,57 @@ test('cold plan reads check the folder',async t=>{
   const {provider,spec}=fixture(t);provider.sessions.set('chat',{folder:'other',plan:{rows:[{id:'private'}]}});
   assert.equal(await (await provider.openSession(spec)).todos(),null);
 });
+
+test('the turn shows main\'s scrubbed display error, not the host\'s own text',async t=>{
+  const {provider,spec}=fixture(t);
+  spec.pluginHooks={handlers:{onErrorOccurred:()=>{}}};
+  const a=await provider.openSession(spec);
+  const s=provider.live.get(spec.sessionId);
+  s.gate.errorOccurred=async()=>'Shown to the person';
+  // The faux model has no error path, so drive main's handler through the router as the host does.
+  let shown;
+  spec.pluginHooks.handlers.onUserPromptSubmitted=async()=>{shown=await provider.receive(provider.peer,'gate.errorOccurred',{id:s.id,lease:s.lease,turn:s.turn.lease,args:{message:'raw'}},new AbortController().signal);};
+  await a.send({prompt:'hi'});
+  assert.equal(shown,'Shown to the person');
+});
+
+test('mcp.auth answers only yes or no, for a configured server of this turn',async t=>{
+  const {provider,spec}=fixture(t);
+  const asked=[];let checked=false;
+  Object.assign(spec,{sourcesOnly:false,coding:false,mcpServers:{notes:{type:'http',url:'https://notes.invalid/mcp'}},
+    mcpAuth:async request=>(asked.push(request),{accessToken:'secret-token'})});
+  spec.pluginHooks={handlers:{onUserPromptSubmitted:async()=>{
+    const s=provider.live.get(spec.sessionId),call=args=>provider.receive(provider.peer,'mcp.auth',{id:s.id,lease:s.lease,turn:s.turn.lease,args},new AbortController().signal);
+    assert.deepEqual(await call({server:'notes',url:'https://notes.invalid/mcp'}),{authorized:true});
+    assert.deepEqual(await call({server:'notes',url:'https://elsewhere.invalid/mcp'}),{authorized:false});
+    assert.deepEqual(await call({server:'other',url:'https://notes.invalid/mcp'}),{authorized:false});
+    assert.ok(s.mcpSecrets.has('secret-token'));checked=true;
+  }}};
+  const a=await provider.openSession(spec);await a.send({prompt:'hi'});
+  assert.ok(checked);
+  assert.ok(asked.every(r=>r.server==='notes'&&r.url==='https://notes.invalid/mcp'));
+});
+
+test('a steer offered as the host dies is not admitted and is never replayed',async t=>{
+  const {provider,spec}=fixture(t);
+  const a=await provider.openSession({...spec,sourcesOnly:false,coding:true});
+  let deliver;const ready=Promise.withResolvers();
+  const running=a.send({prompt:'first'},0,fn=>{deliver=fn;ready.resolve();});
+  await ready.promise;
+  provider.child.kill('SIGKILL');
+  const admitted=await deliver({prompt:'must not run twice'}).catch(()=>false);
+  assert.equal(admitted,false);
+  await running.catch(e=>assert.equal(e.code,'BOTKINS_SESSION_LOST'));
+  const b=await provider.openSession({...spec,sourcesOnly:false,coding:true});
+  const reply=JSON.parse((await b.send({prompt:'next'})).text);
+  assert.equal(reply.prompt,'next');
+});
+
+test('a request from a dead host is refused after the restart',async t=>{
+  const {provider,spec}=fixture(t);
+  const a=await provider.openSession(spec);await a.send({prompt:'hi'});
+  const old=provider.peer,s=provider.live.get(spec.sessionId);
+  provider.child.kill('SIGKILL');
+  await new Promise(r=>setTimeout(r,200));
+  await assert.rejects(provider.receive(old,'dialog',{id:s.id,lease:s.lease,turn:'x',args:{method:'input',title:'Ask'}},new AbortController().signal),/Expired/);
+});

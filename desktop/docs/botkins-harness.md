@@ -39,7 +39,7 @@ Botkins process (main)                         Harness host process (one, long-l
 request/response with ids plus one-way events. Typed by a single `PROTOCOL` table so both sides
 validate every message. Main → host: `session.open|warm|send|steer|abort|close|release|delete|
 switchModel|setMode|compact|inventory|title|sideQuestion`. Host → main: `event` (Botkins session
-events), `call` (Botkins tool handler), `gate.before|after|prompt|...`, `dialog`, `mcp.auth`,
+events), `call` (Botkins tool handler), `gate.before|after|prompt|...`, `dialog` (answer: one of Pi's shapes), `mcp.auth` (answer: `{ authorized }`, never a token),
 `plan.set`. Large payloads (images, tool results) are capped and chunked as Pi's RPC is.
 
 ## Capability modules
@@ -70,6 +70,21 @@ Shipped modules: `core-tools` (Pi coding tools), `botkins-tools` (Botkins tools 
 calls, deferral), `skills`, `plan`, `dialogs` (select/input/editor/confirm/form/plan exit),
 `mcp`, `packages` (Marketplace Pi packages), `hooks` (plugin hook lifecycle), `images`,
 `usage`, `steering`, `compaction`, `prompt` (system prompt, no `.pi/SYSTEM.md`).
+
+**Dialogs** (`dialogs.capability.mjs`): the host binds the SDK's UI context for every session.
+Its select, input, editor, confirm and form become `dialog` requests to main, which runs the shared
+dialog core (`providers/dialog-core.mjs`, also used by the Pi harness) against `spec.handlers`:
+the same validation, secret and checkbox refusal, detached-editor handling and `spec.nativeDialogs`
+check as Pi. A confirm in plan mode is the plan-exit card. Each request is bound to the session
+lease and turn. The SDK signal, a steer, Stop, close, disposal and host loss cancel it, and a late
+answer never reaches the next turn. A helper, routine, task, panel or restricted turn refuses.
+
+**Marketplace Pi packages** (`packages.capability.mjs`): main passes the reviewed packages that are
+switched on (`PiPackages.active()`: name, version and folder) in the session spec, so they are part
+of the warm key. The host loads each folder as Pi's `-e` does. Their code runs only in the host. A
+sources-only or restricted turn gets none. The "/" menu lists only the commands, prompt templates
+and skills that really loaded, and only those expand when typed (`resolvePrompt`, as on Pi).
+Package tools have no trusted approval metadata, so the gate always asks for them.
 
 **Adding a feature:** a new tool family, event, hook, dialog kind or "/" entry is one new
 `*.capability.mjs` file plus its test. A new phone interaction, Link method or CLI command still

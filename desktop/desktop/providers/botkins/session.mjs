@@ -10,7 +10,7 @@ import { scrubText,scrubDetails } from './gate.mjs';
 import { closeMcp } from './mcp.mjs';
 import { Admission } from './capabilities/steering.capability.mjs';
 
-const facts = ['folder','coding','sourcesOnly','temporary','instructions','context','cacheRetention','inference','model','sessionId','established','hasReplies','nativeDialogs'];
+const facts = ['folder','coding','sourcesOnly','temporary','instructions','context','cacheRetention','inference','model','sessionId','established','hasReplies','nativeDialogs','packages'];
 const declarations = tools => (tools ?? []).map(({name,description,parameters,defer}) => ({name,description,parameters,defer}));
 
 // Owns workspace handlers, grant state and the current claim on a remote AgentSession.
@@ -22,7 +22,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     this.lease = randomUUID(); this.gate = provider.gateFor(this);
   }
   compatible(spec) {
-    return [...facts.filter(k => !['hasReplies','established','nativeDialogs'].includes(k)),'mcpServers','skills','plugins','packageSnapshot'].every(k => isDeepStrictEqual(spec[k],this.spec[k])) && isDeepStrictEqual(declarations(spec.tools),declarations(this.spec.tools));
+    return [...facts.filter(k => !['hasReplies','established','nativeDialogs'].includes(k)),'mcpServers','skills','plugins'].every(k => isDeepStrictEqual(spec[k],this.spec[k])) && isDeepStrictEqual(declarations(spec.tools),declarations(this.spec.tools));
   }
   async reopen(spec) { this.closed = false; this.spec = spec; this.model = {...spec.model}; this.lease = randomUUID(); this.opened = false; }
   on(handler) { this.listeners.add(handler); return () => this.listeners.delete(handler); }
@@ -42,7 +42,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     this.handlers = spec.handlers;
     this.gate.session = this.gateSession;
     const snapshot = Object.fromEntries(facts.map(k => [k,spec[k]]));
-    Object.assign(snapshot,{packageSnapshot:spec.packageSnapshot,tools:offered,skillList:skills.list,aliases:[...this.aliases ?? []],servers,unavailable:Object.keys(spec.sourcesOnly ? {} : spec.mcpServers ?? {}).filter(n => ![...this.mcpRecords?.values() ?? []].some(r => isDeepStrictEqual(r,spec.mcpServers[n]))),
+    Object.assign(snapshot,{tools:offered,skillList:skills.list,aliases:[...this.aliases ?? []],servers,unavailable:Object.keys(spec.sourcesOnly ? {} : spec.mcpServers ?? {}).filter(n => ![...this.mcpRecords?.values() ?? []].some(r => isDeepStrictEqual(r,spec.mcpServers[n]))),
       instructions:(spec.instructions ?? '') + (this.tools.has('update_plan') ? '\n\n'+PLAN_INSTRUCTIONS+'\n\n' : '') + skills.instructions,
       historyText:spec.hasReplies && typeof spec.history === 'function' ? transcriptContext(spec) : undefined});
     const result = await this.invoke('open',{spec:snapshot});
@@ -50,6 +50,8 @@ export class BotkinsHarnessSession extends ProviderSession {
     if (!spec.sourcesOnly) for (const [name,entry] of result.registry) {
       if (entry.server && this.mcpRecords?.has(entry.server) && typeof entry.tool === 'string') this.registry.set(name,{server:entry.server,tool:entry.tool});
       else if (coding.includes(name)) this.registry.set(name,{native:true,source:name === 'bash' ? 'sdk' : 'builtin',path:name === 'bash' ? '<sdk:bash>' : 'builtin:'+name});
+      // A package tool has no trusted approval metadata, so the gate always asks for it.
+      else if ((spec.packages ?? []).some(p => p.name === entry.package && p.version === entry.version) && !this.tools.has(name)) this.registry.set(name,{package:entry.package,version:entry.version,managed:true});
     }
      this.opened = true;
     if (this.mode) await this.invoke('setMode',{mode:this.mode});
@@ -65,7 +67,7 @@ export class BotkinsHarnessSession extends ProviderSession {
       this.ready = () => onReady?.(async next => {
         if (this.turn !== turn || this.stopRequested || turn.admission) return false;
         const buffer = turn.admission = new Admission();
-        this.gate.cancel(); this.spec.handlers?.cancelForSteer?.();
+        this.gate.cancel(); this.dialogs?.stop(); this.spec.handlers?.cancelForSteer?.();
         let accepted = false;
         try { accepted = await this.invoke('steer',{turn:turn.lease,message:next}); return accepted; }
         finally {setImmediate(() => {if (turn.admission === buffer) delete turn.admission; buffer.finish(accepted,e => this.emit(e.name,e.data));});}
@@ -74,7 +76,7 @@ export class BotkinsHarnessSession extends ProviderSession {
       return {text:scrubText(this,reply.text)};
     } catch(e) {e.message = scrubText(this,e.message); throw e;}
     finally {
-      this.gate.cancel(); turn.controller.abort(); this.turn = this.ready = null; this.sending = false; this.sendDone.resolve();
+      turn.ended = true; this.gate.cancel(); this.dialogs?.stop(); turn.controller.abort(); this.turn = this.ready = null; this.sending = false; this.sendDone.resolve();
       if (this.stale) await this.provider.releaseSession(this.id,{expected:this}); else this.provider.touch(this);
     }
   }
@@ -85,13 +87,13 @@ export class BotkinsHarnessSession extends ProviderSession {
     const data = scrubDetails(this,p.data);
     if (this.turn?.admission) this.turn.admission.push({...p,data}); else this.emit(p.name,data);
   }
-  async abort() { this.stopRequested = true; this.turn?.controller.abort(); this.gate.cancel(); if (this.opened) await this.invoke('abort'); }
+  async abort() { this.stopRequested = true; this.turn?.controller.abort(); this.gate.cancel(); this.dialogs?.stop(); if (this.opened) await this.invoke('abort'); }
   async close({discard=false} = {}) {
     this.closed = true; this.listeners.clear(); if (this.sending) await this.abort();
     if (discard || this.spec.temporary) await this.provider.releaseSession(this.id,{expected:this,busy:true});
     else if (this.opened) await this.invoke('close');
   }
-  async release(reason='user_exit') { await this.starting?.catch(()=>{}); if (this.opened) await this.invoke('release').catch(()=>{}); await this.gate.sessionEnd(reason); await closeMcp(this); }
+  async release(reason='user_exit') { this.dialogs?.stop(); await this.starting?.catch(()=>{}); if (this.opened) await this.invoke('release').catch(()=>{}); await this.gate.sessionEnd(reason); await closeMcp(this); }
   async switchModel(selection) { await this.warm(); await this.invoke('switchModel',{selection}); this.model = {...this.model,...selection}; }
   async currentModel() {return {model:this.model.model,reasoningEffort:this.model.reasoningEffort};}
   async setMode(mode) {this.mode = mode; if (this.opened) await this.invoke('setMode',{mode}); return true;}

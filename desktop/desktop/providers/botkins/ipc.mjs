@@ -8,11 +8,15 @@ const toolArgs = a => text(a.toolName) && text(a.toolCallId) && object(a.input);
 const result = x => object(x) && Array.isArray(x.content);
 const eventNames = new Set(['ready','assistant.message_delta','assistant.reasoning_delta','assistant.usage','session.usage_info','user.message','session.compaction_complete','tool.execution_start','tool.execution_partial_result','tool.execution_complete']);
 export const MAX_BYTES = 32 * 1024 * 1024;
+export const DIALOG_METHODS = new Set(['select','input','editor','confirm','form']);
+// A dialog answer has exactly one of Pi's shapes, so the host can't read anything else from it.
+export const dialogAnswer = x => object(x) && Object.keys(x).length === 1 && (x.cancelled === true || typeof x.value === 'string' || typeof x.confirmed === 'boolean' || object(x.data));
+const packages = x => x === undefined || (Array.isArray(x) && x.every(p => object(p) && text(p.name) && typeof p.version === 'string' && text(p.path)));
 
 // Each entry names the receiver and validates the request before dispatch.
 export const PROTOCOL = Object.freeze(Object.fromEntries([
   ['warm', 'host', p => object(p) && (!p.capabilities || Array.isArray(p.capabilities)), x => x === true],
-  ['session.open', 'host', p => session(p) && object(p.spec) && p.spec.sessionId === p.id && object(p.spec.model) && Array.isArray(p.spec.tools), x => object(x) && text(x.runtime) && Array.isArray(x.registry) && x.registry.every(r => Array.isArray(r) && text(r[0]) && object(r[1]))],
+  ['session.open', 'host', p => session(p) && object(p.spec) && p.spec.sessionId === p.id && object(p.spec.model) && Array.isArray(p.spec.tools) && packages(p.spec.packages), x => object(x) && text(x.runtime) && Array.isArray(x.registry) && x.registry.every(r => Array.isArray(r) && text(r[0]) && object(r[1]))],
   ...['warm','abort','close','release','delete','compact','inventory','title','sideQuestion'].map(k => ['session.' + k, 'host', session]),
   ...['send','steer'].map(k => ['session.' + k, 'host', p => turn(p) && message(p.message), k === 'send' ? x => object(x) && typeof x.text === 'string' : x => typeof x === 'boolean']),
   ['session.switchModel','host',p => session(p) && object(p.selection)], ['session.setMode','host',p => session(p) && text(p.mode)],
@@ -20,9 +24,12 @@ export const PROTOCOL = Object.freeze(Object.fromEntries([
   ...Object.entries({
     'gate.before': a => toolArgs(a) && (a.sourceInfo === undefined || object(a.sourceInfo)), 'gate.after': a => text(a.toolCallId) && text(a.toolName),
     'gate.prompt': a => typeof a.prompt === 'string', 'gate.sessionStart': a => typeof a.prompt === 'string',
-    'gate.agentStop': object, 'gate.errorOccurred': a => typeof a.message === 'string', dialog: object,
-    'mcp.auth': a => text(a.server) && text(a.url),
+    'gate.agentStop': object,
   }).map(([k,check]) => [k,'main',p => turn(p) && object(p.args) && check(p.args)]),
+  ['gate.errorOccurred','main',p => turn(p) && object(p.args) && typeof p.args.message === 'string',x => typeof x === 'string'],
+  ['dialog','main',p => turn(p) && object(p.args) && DIALOG_METHODS.has(p.args.method),dialogAnswer],
+  // The token stays in the main process: the host learns only whether the server is signed in.
+  ['mcp.auth','main',p => turn(p) && object(p.args) && text(p.args.server) && text(p.args.url),x => object(x) && Object.keys(x).length === 1 && typeof x.authorized === 'boolean'],
   ['event','main',p => session(p) && eventNames.has(p.name) && object(p.data)],
 ].map(([name,to,check,reply]) => [name,{to,check,reply:reply ?? (() => true)}])));
 

@@ -14,6 +14,8 @@ import { scrubText } from "../gate.mjs";
 import { cliEnv } from "../../cli.mjs";
 import { closeMcp, mcpTransportFactory } from "../mcp.mjs";
 import { sessionEvent, stopRows } from "../events.mjs";
+import { stopDialogs } from '../capabilities/dialogs.capability.mjs';
+import { addPackageChoices, isPackageCommand, packageOf, packagesFor, packageTools } from '../capabilities/packages.capability.mjs';
 
 const coding = ["read", "bash", "edit", "write", "grep", "find", "ls"];
 const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -47,7 +49,7 @@ export class BotkinsHarnessSession extends ProviderSession {
    */
   compatible(spec) {
     const sent = tools => (tools ?? []).map(({ name, description, parameters }) => ({ name, description: description ?? "", parameters: parameters ?? null }));
-    return ["folder", "sourcesOnly", "temporary", "coding", "skills", "instructions", "context", "cacheRetention", "inference", "mcpServers", "servers", "skillList", "packageSnapshot", "model"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
+    return ["folder", "sourcesOnly", "temporary", "coding", "skills", "instructions", "context", "cacheRetention", "inference", "mcpServers", "servers", "skillList", "packages", "model"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
       isDeepStrictEqual(sent(this.spec.tools), sent(spec.tools));
   }
 
@@ -170,10 +172,15 @@ export class BotkinsHarnessSession extends ProviderSession {
     // Pi's MCP extension spills oversized output before tool_result and exposes no spill option.
     if (hasServers) factories.push({ name: "mcp", factory: createMcpExtension({ createTransport: await mcpTransportFactory(), loadConfig: () => ({ servers: [], errors: [] }), logPath: join(agentDir, "mcp.log"),
       credentials: { forServer: () => ({ load: () => undefined, save() {}, withRefreshLock: fn => fn() }), tokens: () => undefined, remove: () => false } }) });
+    // Reviewed Marketplace packages load as Pi's `-e` sources do: their extensions, prompt templates
+    // and skills, and nothing of the person's own Pi setup or of the project's .pi folder.
+    const packages = packagesFor(spec);
     const resourceLoader = new DefaultResourceLoader({ cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noThemes: true,
+      additionalExtensionPaths: packages.map(p => p.path),
       systemPromptOverride: () => undefined, appendSystemPromptOverride: () => [], noPromptTemplates: true, noContextFiles: spec.sourcesOnly || !spec.coding, extensionFactories: factories });
     await resourceLoader.reload();
-    const [error] = resourceLoader.getExtensions().errors;
+    // A package that fails to load is left out, as Pi leaves out a broken `-e` extension. Botkins' own must load.
+    const error = resourceLoader.getExtensions().errors.find(e => !packageOf(e.path, packages));
     if (error) throw new Error("Botkins couldn't load its session extension: " + error.error);
     const customTools = [...this.tools.values()].map(tool => ({ ...tool, execute: (...args) => this.tools.get(tool.name).execute(...args) }));
     if (!spec.sourcesOnly) {
@@ -181,9 +188,12 @@ export class BotkinsHarnessSession extends ProviderSession {
       customTools.push(createBashToolDefinition(cwd, { spawnHook: ctx => ({ ...ctx, env: { ...env } }) }));
     }
     const { session } = await createAgentSession({ cwd, agentDir, modelRuntime: this.runtime, model: this.target(), thinkingLevel: level(this.model.reasoningEffort),
-      settingsManager, sessionManager, resourceLoader, noTools: "all", tools: [...(spec.sourcesOnly ? [] : coding), ...this.tools.keys(), ...(hasServers ? ["mcp__*"] : [])], customTools });
+      settingsManager, sessionManager, resourceLoader, noTools: "all", tools: [...(spec.sourcesOnly ? [] : coding), ...this.tools.keys(), ...(hasServers ? ["mcp__*"] : []), ...packageTools(resourceLoader, packages)], customTools });
     this.agentSession = session;
-    await session.bindExtensions(this.ctx?.binding ?? {});
+    // Capability modules may bind the SDK's UI context (dialogs). Their methods start from the SDK's own no-op UI.
+    const base = session.extensionRunner.getUIContext();
+    const bindings = this.ctx ? provider.registry.active(spec).map(m => m.binding?.(this.ctx, base)).filter(Boolean) : [];
+    await session.bindExtensions(Object.assign({}, ...bindings));
     session.subscribe(event => {
       const owner = provider.registry?.events.get(event.type);
       for (const mapped of owner?.fn(event,this.ctx) ?? []) this.emit(mapped.type,mapped.data);
@@ -220,7 +230,8 @@ export class BotkinsHarnessSession extends ProviderSession {
       let round = 0;
       this.emit("user.message", {});
       for (;;) {
-        await this.agentSession.prompt(prompt, { images, expandPromptTemplates: false, preflightResult: disposition => {
+        // Only a reviewed package's own command or template is expanded, as on Pi.
+        await this.agentSession.prompt(prompt, { images, expandPromptTemplates: isPackageCommand(this, prompt), preflightResult: disposition => {
           if (disposition !== "started" && disposition !== 'handled') return;
           admitting?.ack.resolve(true);
           admitting = null;
@@ -230,6 +241,7 @@ export class BotkinsHarnessSession extends ProviderSession {
             if (this.turn !== turn || turn.ended || this.stopRequested || replacement || !this.agentSession?.isStreaming) return false;
             const ack = Promise.withResolvers();
             replacement = { next, ack };
+            stopDialogs(this);
             this.gate.cancel?.();
             this.spec.handlers?.cancelForSteer?.();
             void this.agentSession.abort().catch(ack.reject);
@@ -258,6 +270,8 @@ export class BotkinsHarnessSession extends ProviderSession {
       this.lost = "";
       const text = turn.text.trim();
       if (!text && turn.stopReason === "error") {
+        // The main process's display error is scrubbed and carries Pi's extra-usage guidance.
+        if (turn.displayError) throw Error(turn.displayError);
         const said = this.scrubText(errorText(turn.error)) || "Botkins couldn't get an answer from the model.";
         throw Error(/out of extra usage/i.test(said) ? said + EXTRA_USAGE : said);
       }
@@ -268,6 +282,7 @@ export class BotkinsHarnessSession extends ProviderSession {
       admitting?.ack.resolve(false);
       replacement?.ack.resolve(false);
       if (this.turn) { this.turn.ended = true; stopRows(this); this.gate.cancel?.(); }
+      stopDialogs(this);
       this.turn = null;
       this.sending = false;
       this.sendDone.resolve();
@@ -276,7 +291,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     }
   }
 
-  async abort() { this.stopRequested = true; this.gate?.cancel?.(); await this.agentSession?.abort(); }
+  async abort() { this.stopRequested = true; stopDialogs(this); this.gate?.cancel?.(); await this.agentSession?.abort(); }
   async close({ discard = false } = {}) {
     this.closed = true;
     this.handlers.clear();
@@ -287,6 +302,7 @@ export class BotkinsHarnessSession extends ProviderSession {
 
   async release() { await this.starting?.catch(() => {}); await this.dispose(); }
   async dispose() {
+    stopDialogs(this);
     await this.gate?.sessionEnd?.();
     if (this.agentSession) {
       await this.agentSession.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
@@ -342,7 +358,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     });
     for (const name of this.spec.unavailable ?? []) servers.push({name,status:'unavailable',tools:[]});
     const native = this.ctx ? this.provider.registry.active(this.spec).flatMap(m => m.inventory?.(this.ctx) ?? []) : skillChoices(this.skills.list);
-    return buildInventory({ name: this.provider.name, tools: tools.filter(t => this.tools.has(t.name)), servers, native, compact: true });
+    return addPackageChoices(buildInventory({ name: this.provider.name, tools: tools.filter(t => this.tools.has(t.name)), servers, native, compact: true }), this);
   }
   resolvePrompt(prompt, run, chat, host) { return resolvePrompt(this, prompt, run, chat, host); }
 }
