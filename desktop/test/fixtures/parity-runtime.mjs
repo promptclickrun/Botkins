@@ -16,6 +16,8 @@ import { BotkinsHarnessProvider } from "../../desktop/providers/botkins/index.mj
 import { ToolBridge } from "../../desktop/providers/toolbridge.mjs";
 
 const model = "parity-local";
+// A second model for tests that move work off the parent's model (subagent_run's model override).
+const altModel = "parity-cheap";
 let inUse = false;
 
 function isRunnableFile(file, { allowScript = false } = {}) {
@@ -131,6 +133,8 @@ export async function withRuntime(harness, callback, { additionalHarnesses = [] 
   const home = join(root, "home"), dataDir = join(root, "data"), temp = join(root, "tmp");
   const requests = [];
   let active, ws, providers, server, failure;
+  // Inference that belongs to no scripted turn (a detached child, a late-result turn) goes here.
+  const ctx = { background: null };
   const bridge = new ToolBridge();
   inUse = true;
   try {
@@ -149,7 +153,7 @@ export async function withRuntime(harness, callback, { additionalHarnesses = [] 
 
     server = createServer(async (req, res) => {
       if (req.method === "GET" && req.url === "/v1/models") {
-        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: model }] }));
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: model }, { id: altModel }] }));
         return;
       }
       try {
@@ -160,8 +164,10 @@ export async function withRuntime(harness, callback, { additionalHarnesses = [] 
         const request = { model: body.model, messages: body.messages, tools: (body.tools ?? []).map(t => t.function), body };
         requests.push(request);
         if (failure) throw failure;
-        assert.equal(request.model, model);
+        assert.ok([model, altModel].includes(request.model), "unexpected model " + request.model);
         assert.ok(Array.isArray(request.messages), "No Chat Completions messages");
+        const aside = ctx.background ? await ctx.background(request) : undefined;
+        if (aside) { stream(res, requests.length, aside); return; }
         assert.ok(active, "Inference outside a scripted turn");
         assert.ok(requests.length - active.start <= 64, "Script did not finish after 64 model requests");
         const decision = await active.decide(request);
@@ -181,7 +187,7 @@ export async function withRuntime(harness, callback, { additionalHarnesses = [] 
     const origin = "http://127.0.0.1:" + server.address().port;
     Object.assign(env, { COPILOT_DEBUG_GITHUB_API_URL: origin, COPILOT_API_URL: origin });
     const owner = new KeyedProvider({ id: "openai-api", dataDir: join(dataDir, "keyed"), vault: () => null });
-    owner.configure({ baseUrl: origin + "/v1", api: "completions", models: [{ id: model, contextWindow: 200000, maxOutput: 4096 }] });
+    owner.configure({ baseUrl: origin + "/v1", api: "completions", models: [{ id: model, contextWindow: 200000, maxOutput: 4096 }, { id: altModel, contextWindow: 200000, maxOutput: 4096 }] });
     const runners = [harness, ...additionalHarnesses].map(id => id === "copilot" ? new CopilotProvider({
       baseDirectory: env.COPILOT_HOME, userHome: home, workingDirectory: home, keepWarmMs: 30 * 60 * 1000,
       github: () => ({ useLoggedInUser: false }),
@@ -210,7 +216,10 @@ export async function withRuntime(harness, callback, { additionalHarnesses = [] 
         active = null;
       }
     };
-    const result = await bounded(callback({ harness, ws, bot, chat, turn, requests, root, home, dataDir }), 300000, harness + " fixture");
+    Object.assign(ctx, { harness, ws, bot, chat, turn, requests, root, home, dataDir, providers, bridge, altModel: owner.id + "/" + altModel,
+      // A test that opens the data folder again (a restart) hands the new Workspace over for teardown.
+      adopt: (next) => { ws = next; ctx.ws = next; } });
+    const result = await bounded(callback(ctx), Number(process.env.PARITY_FIXTURE_MS) || 300000, harness + " fixture");
     if (failure) throw failure;
     return result;
   } finally {
