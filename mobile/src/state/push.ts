@@ -21,7 +21,7 @@ import { lookOf } from "@/data/botLook";
 import { type Pairing, pushKeyOf } from "@/link/client";
 import type { ActivityState, PushPrefs, RunSummary } from "@/link/types";
 import { activityView, LINGER_MS } from "./activity";
-import { ACTIVITY_MIN_INTERVAL_MS, ACTIVITY_QUIET_MS, createCoalescedPacer } from "./activityPace";
+import { ACTIVITY_MIN_INTERVAL_MS, ACTIVITY_QUIET_MS, activityMilestone, cardMarks, createCoalescedPacer } from "./activityPace";
 import { sendAnswers, startAnswers } from "./answers";
 import { ALL_CARD, cardOver } from "../../link-host/cards.mjs";
 import { botsWithWork, hasWork, MAX_CARDS, phoneCard } from "./cards";
@@ -487,6 +487,7 @@ async function syncActivities() {
 function forgetActivity(chatId: string) {
   shown.delete(chatId);
   drawn.delete(chatId);
+  marked.delete(chatId);
   over.delete(chatId);
   addresses.delete(chatId);
   told.delete(chatId);
@@ -495,16 +496,23 @@ function forgetActivity(chatId: string) {
 
 const same = (a: ActivityState | null | undefined, b: ActivityState) => !!a && a.phase === b.phase && a.label === b.label && a.steps === b.steps && a.startedAt === b.startedAt && a.finishedAt === b.finishedAt;
 
-async function followActivities() {
+/**
+ * Brings the cards up to date. While the app is in front iOS hides the Lock Screen card and the
+ * Dynamic Island, so only milestones go then (a card starts, a phase changes: needs you, done,
+ * failed). `leaving` is the one full update as the app leaves the foreground, so the card is right
+ * the moment it shows again.
+ */
+async function followActivities(leaving = false) {
   if (!Activities || !usePush.getState().wanted) return;
   const { parts, running, pairing } = useApp.getState();
   const prefs = pairing ? parts.phones?.[pairing.deviceId]?.push : undefined;
   // Before the computer has said what is going on, nothing is known: a card is left as it is.
   if (!prefs?.activities || !parts.live || !useApp.getState().synced) return;
   const mode = cardMode();
-  if (mode) return followCards(prefs.previews, mode);
+  if (mode) return followCards(prefs.previews, mode, leaving);
   const active = new Set(parts.live.active ?? []);
   const front = AppState.currentState === "active";
+  const quiet = front && !leaving;
   // A turn in the chat on screen gets a card; it goes on when the person leaves the app.
   const onScreen = chatOnScreen();
   if (front && onScreen && active.has(onScreen) && !shown.has(onScreen) && Activities.enabled()) {
@@ -536,6 +544,8 @@ async function followActivities() {
       }
     } else over.delete(chatId);
     if (same(shown.get(chatId), state)) continue;
+    // Nobody sees the card now: it changes for a milestone only, and in full when the app leaves.
+    if (quiet && !activityMilestone(shown.get(chatId), state)) continue;
     shown.set(chatId, state);
     count("liveActivityUpdates");
     void Activities.update(chatId, state).catch(() => {});
@@ -545,6 +555,7 @@ async function followActivities() {
 // ── One card for all Botkins ("activity-all-v1"), or one per Botkin ("activity-bots-v1") ──────────
 
 const drawn = new Map<string, string>(); // card key → what it last showed, as JSON
+const marked = new Map<string, string>(); // card key → its milestones when last drawn (cardMarks)
 
 /**
  * While the app is in front, the phone draws the cards itself (the computer holds back then, and
@@ -556,8 +567,10 @@ const drawn = new Map<string, string>(); // card key → what it last showed, as
  * once. Any other card (a chat's, or a Botkin's from before the card for all) is ended once its
  * turn is over, or at once when there is a card for all.
  */
-async function followCards(previews: boolean, mode: "all" | "bots") {
-  if (!Activities?.updateCard || !Activities.endCard || AppState.currentState !== "active") return;
+async function followCards(previews: boolean, mode: "all" | "bots", leaving = false) {
+  // In the background the computer draws the cards; the one exception is the full update as the app leaves.
+  if (!Activities?.updateCard || !Activities.endCard || (AppState.currentState !== "active" && !leaving)) return;
+  const quiet = AppState.currentState === "active" && !leaving;
   const state = useApp.getState();
   const known = { parts: state.parts, running: state.running, texts: state.texts };
   const host = state.pairing?.serverId ?? null;
@@ -573,6 +586,7 @@ async function followCards(previews: boolean, mode: "all" | "bots") {
       if (card && Activities.startAllCard) {
         shown.set(ALL_CARD, null);
         drawn.set(ALL_CARD, JSON.stringify([card.state, card.detail]));
+        marked.set(ALL_CARD, cardMarks(card.state));
         try {
           await Activities.startAllCard(JSON.stringify(card.state), card.detail && JSON.stringify(card.detail), host, card.relevance);
         } catch {
@@ -590,6 +604,7 @@ async function followCards(previews: boolean, mode: "all" | "bots") {
         const face = lookOf(bot);
         shown.set(key, null);
         drawn.set(key, JSON.stringify([card.state, card.detail]));
+        marked.set(key, cardMarks(card.state));
         try {
           await Activities.startCard({ botId, botName: bot.name, head: face.head, palette: face.palette, eyes: face.eyes ?? "oval", colors: face.colors ?? [] }, JSON.stringify(card.state), card.detail && JSON.stringify(card.detail), host, card.relevance);
         } catch {
@@ -625,7 +640,11 @@ async function followCards(previews: boolean, mode: "all" | "bots") {
       continue;
     }
     if (drawn.get(key) === text) continue;
+    // Nobody sees the card now: it changes for a milestone only, and in full when the app leaves.
+    const marks = cardMarks(card.state);
+    if (quiet && drawn.has(key) && marked.get(key) === marks) continue;
     drawn.set(key, text);
+    marked.set(key, marks);
     count("liveActivityUpdates");
     await Activities.updateCard(key, JSON.stringify(card.state), card.detail && JSON.stringify(card.detail), host, card.relevance).catch(() => {});
   }
@@ -812,7 +831,9 @@ export async function startPush() {
       void syncActivities();
       void sendAnswers();
     } else {
-      activityPacer.flushNow();
+      // The card shows again now: one full update, not just the milestones sent while in front.
+      activityPacer.cancel();
+      void followActivities(true);
     }
   });
   onChatOnScreen(() => {

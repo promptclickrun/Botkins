@@ -311,4 +311,52 @@ export function withComputer(previous: WidgetSnapshot | undefined, serverId: str
 }
 
 /** Whether two snapshots show the same thing (the time they were written aside). */
-export const sameSnapshot = (a: WidgetSnapshot | undefined, b: WidgetSnapshot) => !!a && JSON.stringify({ ...a, at: 0, computers: Object.fromEntries(Object.entries(a.computers).map(([id, c]) => [id, { ...c, at: 0 }])) }) === JSON.stringify({ ...b, at: 0, computers: Object.fromEntries(Object.entries(b.computers).map(([id, c]) => [id, { ...c, at: 0 }])) });
+export const sameSnapshot = (a: WidgetSnapshot | undefined, b: WidgetSnapshot) => !!a && changedKinds(widgetPrints(a), widgetPrints(b)).length === 0;
+
+/** The widget kinds the app reloads when what they show changes (targets/widgets). */
+export const WIDGET_KINDS = ["BotkinsBot", "BotkinsCrew", "BotkinsUsage", "BotkinsPanel"] as const;
+export type WidgetKind = (typeof WIDGET_KINDS)[number];
+/** What each widget kind reads from a snapshot, as one string per kind, without the times it was written. */
+export type WidgetPrints = Record<WidgetKind, string>;
+
+/**
+ * One print per widget kind. Each part of the snapshot is turned into JSON once, so comparing two
+ * snapshots costs about one JSON.stringify of the new one (the old prints are kept).
+ */
+export function widgetPrints(snapshot: WidgetSnapshot): WidgetPrints {
+  const head = (snapshot.inUse ?? "") + "|";
+  let bot = head;
+  let crew = head;
+  let usage = head;
+  let panel = head;
+  for (const id of Object.keys(snapshot.computers).sort()) {
+    const c = snapshot.computers[id]!;
+    const name = id + ":" + JSON.stringify(c.name);
+    const bots = JSON.stringify(c.bots);
+    const used = JSON.stringify(c.usage ?? null) + (c.usageAt ?? "");
+    // A Botkin's widget names its chats' models and can show its provider's limit.
+    bot += name + bots + JSON.stringify(c.chats) + JSON.stringify(c.models) + used + ";";
+    crew += name + bots + ";";
+    usage += name + used + ";";
+    panel += name + JSON.stringify(c.panels ?? null) + ";";
+  }
+  return { BotkinsBot: bot, BotkinsCrew: crew, BotkinsUsage: usage, BotkinsPanel: panel };
+}
+
+/** The widget kinds whose data differs between two sets of prints (all of them when there was none before). */
+export function changedKinds(before: WidgetPrints | undefined, after: WidgetPrints): WidgetKind[] {
+  return WIDGET_KINDS.filter((kind) => !before || before[kind] !== after[kind]);
+}
+
+/**
+ * What a write does: nothing when no kind changed; reload only the changed kinds that are installed
+ * (`installed` null: not known, reload every changed kind). With nothing installed to reload, the
+ * file is still written when the app is not in front (the Share sheet and Live Activities read it
+ * too), and skipped while it is.
+ */
+export function widgetWrite(changed: readonly WidgetKind[], installed: readonly string[] | null, front: boolean): { write: false } | { write: true; reload: WidgetKind[] } {
+  if (!changed.length) return { write: false };
+  const reload = installed ? changed.filter((kind) => installed.includes(kind)) : [...changed];
+  if (!reload.length && front) return { write: false };
+  return { write: true, reload };
+}
