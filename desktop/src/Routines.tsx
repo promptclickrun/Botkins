@@ -38,6 +38,7 @@ import {
   type TargetPersonOption,
 } from "./notifyTargets";
 import { WorkflowsView } from "./Workflows";
+import { canShowRuns, RoutineRuns } from "./RoutineRuns";
 import { canPickChannels, ChannelTargetsPicker, useChannelDestinations } from "./ChannelTargetsPicker";
 import "./routines.css";
 import "./workflows.css";
@@ -634,6 +635,9 @@ function RoutineDetail({
   const [copyTo, setCopyTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const runs = state.runs.filter((r) => r.chatId === chat.id && r.scheduleId === entry.id);
+  // Overview, or every run in full ("routine-runs-v1"). An older computer has only the short list on Overview.
+  const hasRunsTab = canShowRuns(state);
+  const [tab, setTab] = useState<"overview" | "runs">("overview");
   const targetView = useMemo(() => buildNotifyTargetView(state, chat.botId, phoneLink), [state, chat.botId, phoneLink]);
   const notifyNote =
     entry.deliver?.to !== "none" && (entry.notify === false || entry.notifyTargets)
@@ -654,7 +658,7 @@ function RoutineDetail({
   }
   const model = chat.model ?? state.settings.routineModel ?? bot?.model ?? state.settings.model;
   return (
-    <div className="page narrow work-page routines routine-detail">
+    <div className={"page work-page routines routine-detail " + (tab === "runs" && hasRunsTab ? "wide" : "narrow")}>
       <div className="work-back">
         <button type="button" className="link-button" onClick={back}>
           <ChevronLeft size={16} aria-hidden="true" />
@@ -684,6 +688,31 @@ function RoutineDetail({
           </button>
         </div>
       </header>
+      {hasRunsTab && (
+        <div className="routine-tabs">
+          <GlassSegmented
+            aria-label="Routine view"
+            value={tab}
+            onValueChange={(next) => setTab(next as "overview" | "runs")}
+            items={[
+              { value: "overview", label: "Overview" },
+              { value: "runs", label: runs.length ? "Runs · " + runs.length : "Runs" },
+            ]}
+          />
+        </div>
+      )}
+      {tab === "runs" && hasRunsTab ? (
+        <RoutineRuns
+          state={state}
+          chatId={chat.id}
+          scheduleId={entry.id}
+          running={!!item.running}
+          busy={busy}
+          openChat={() => actions.open(chat.id)}
+          runNow={() => act(() => api.runRoutine(chat.id))}
+        />
+      ) : (
+        <>
       <section className="page-section" aria-label="Schedule">
         <h2 className="group-label">Schedule</h2>
         <div className="group">
@@ -753,6 +782,7 @@ function RoutineDetail({
           </div>
         </section>
       )}
+      {!hasRunsTab && (
       <section className="page-section routine-group" aria-label="Runs">
         <h2 className="group-label">Runs · {runs.length}</h2>
         <div className="group">
@@ -790,6 +820,7 @@ function RoutineDetail({
           )}
         </div>
       </section>
+      )}
       <section className="page-section" aria-label="More">
         <div className="group">
           <button
@@ -864,6 +895,8 @@ function RoutineDetail({
           </button>
         </div>
       </section>
+        </>
+      )}
       {dialogs.node}
     </div>
   );

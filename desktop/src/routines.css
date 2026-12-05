@@ -748,3 +748,149 @@
   gap: 6px;
   flex-wrap: wrap;
 }
+
+/* ---- A routine's Runs tab (RoutineRuns.tsx, "routine-runs-v1") ---------------------------------- */
+.routine-tabs {
+  display: flex;
+  margin: -6px 0 -4px;
+}
+.routine-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.routine-runs-note {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.routine-runs-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--muted);
+}
+.routine-runs-split {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 820px) {
+  .routine-runs-split {
+    grid-template-columns: 1fr;
+  }
+}
+.routine-runs-list {
+  max-height: 70vh;
+  overflow-y: auto;
+}
+.routine-runs-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.routine-runs-row:hover {
+  background: var(--hover);
+}
+.routine-runs-row.active {
+  background: var(--accent-soft);
+}
+.routine-runs-row .row-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.routine-run-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.routine-run-dot.ok {
+  background: var(--success);
+}
+.routine-run-dot.failed {
+  background: var(--danger);
+}
+.routine-run-dot.warning {
+  background: var(--warning);
+}
+.routine-run-dot.working {
+  background: var(--info);
+}
+.routine-run-len {
+  flex: none;
+  color: var(--muted);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: calc(12px * var(--text-scale));
+  font-variant-numeric: tabular-nums;
+}
+.routine-run-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.routine-run-detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.routine-run-detail-title {
+  margin: 0 0 2px;
+  font-size: calc(15px * var(--text-scale));
+}
+.routine-run-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 4px 0 0;
+}
+.routine-run-tiles div {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  min-width: 0;
+}
+.routine-run-tiles dt {
+  color: var(--muted);
+  font-size: calc(11.5px * var(--text-scale));
+}
+.routine-run-tiles dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.routine-run-label {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: calc(11.5px * var(--text-scale));
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.routine-run-output,
+.routine-run-reply {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.routine-run-output {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.5;
+}

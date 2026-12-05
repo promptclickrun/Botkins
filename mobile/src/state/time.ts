@@ -27,6 +27,16 @@ export function dayBucket(time: number, now = Date.now()): "Today" | "Yesterday"
   return days <= 0 ? "Today" : days === 1 ? "Yesterday" : "Earlier";
 }
 
+/** When something happened: "Today 8:30 AM", "Yesterday 8:30 AM", "Fri 4:00 PM", "Nov 28, 9:00 AM". */
+export function past(time: number, now = Date.now()): string {
+  const days = daysApart(now, time);
+  const at = clock.format(time);
+  if (days === 0) return "Today " + at;
+  if (days === 1) return "Yesterday " + at;
+  if (days > 1 && days < 7) return weekday.format(time) + " " + at;
+  return monthDay.format(time) + ", " + at;
+}
+
 /** When something will happen: "Today 8:30 AM", "Tomorrow 8:30 AM", "Fri 4:00 PM", "Nov 28, 9:00 AM". */
 export function upcoming(time: number | null | undefined, now = Date.now()): string {
   if (!time) return "";

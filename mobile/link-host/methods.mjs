@@ -152,7 +152,7 @@ export const REMOTE_METHODS = new Set([
   // own sign-in or install command; the phone only names the provider.
   "providerSignInStart", "providerSignInRead", "providerSignInInput", "providerSignInCancel", "providerUseToken", "installProvider",
   // Routines and tasks
-  "createRoutine", "updateRoutine", "setRoutineEnabled", "deleteRoutine", "runRoutine", "duplicateRoutine",
+  "createRoutine", "updateRoutine", "setRoutineEnabled", "deleteRoutine", "runRoutine", "duplicateRoutine", "routineRuns", "routineRunDetail",
   "previewCadence", "changeSchedule",
   ...WORKFLOW_METHODS,
   // Channel Hooks ("channels-v1"): strictly owner-only.
@@ -571,6 +571,12 @@ export function remoteArgs(method, args, { deviceId, uploads } = {}) {
     return [cleanAvatar(args[0])];
   }
   if (method === "stopHelper" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the helper or command to stop.");
+  if (method === "routineRuns") {
+    if (args.length < 1 || args.length > 2 || !clean(args[0])) throw new Error("Choose a routine.");
+    const limit = args[1] === undefined ? [] : [Math.max(1, Math.min(500, Math.floor(Number(args[1])) || 500))];
+    return [args[0], ...limit];
+  }
+  if (method === "routineRunDetail" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the run to open.");
   if (method === "childWorkDetail" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the subagent or teammate to open.");
   if (method === "mainChat" && (args.length !== 1 || !clean(args[0]))) throw new Error("Choose a bot.");
   if (method === "botTools") {

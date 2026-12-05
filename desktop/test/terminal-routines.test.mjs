@@ -457,6 +457,28 @@ test("a script routine is shown whole before it is saved, and can take a follow-
   assert.equal((await botkins(["routines", "remove", saved.id, "--yes"])).exit, 0);
 });
 
+test("`routines runs --run` opens one run in full: how it ended, its length and the script's output", { skip }, async () => {
+  await client.call("bots.add", { name: "Ledger" });
+  const saved = (await botkins(["routines", "add", "Echo check", "--bot", "Ledger", "--cadence", "daily", "--at", "04:00", "--timezone", "UTC", "--script", "echo RUN-OUTPUT; exit 3", "--yes", "--json"])).json();
+  assert.equal((await botkins(["routines", "run", saved.id])).exit, 0);
+  let runs = [];
+  for (let i = 0; i < 100 && !(runs[0] && runs[0].status !== "Working"); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    runs = (await botkins(["routines", "runs", saved.id, "--json"])).json();
+  }
+  assert.equal(runs[0]?.status, "Needs you", "the script's exit code 3 fails the run");
+  const one = await botkins(["routines", "runs", saved.id, "--run", runs[0].id, "--json"]);
+  assert.equal(one.exit, 0, one.err);
+  const run = one.json();
+  assert.deepEqual([run.outcome, run.trigger, run.script.exitCode], ["failed", "manual", 3]);
+  assert.match(run.scriptOutput, /RUN-OUTPUT/);
+  assert.ok(Date.parse(run.finished) >= Date.parse(run.started));
+  assert.match((await botkins(["routines", "runs", saved.id, "--run", runs[0].id])).out, /^failed · Run now · .*\nScript exit code: 3[\s\S]*Script output:\n {4}RUN-OUTPUT/);
+  assert.match((await botkins(["routines", "runs", saved.id, "--run", "nope"])).err, /has no run nope/);
+  assert.match((await botkins(["routines", "runs", saved.id, "--run", runs[0].id, "--limit", "2"])).err, /--run or --limit, not both/);
+  assert.equal((await botkins(["routines", "remove", saved.id, "--yes"])).exit, 0);
+});
+
 test("`models --routines` needs a model it knows, and `none` clears the routines default", { skip }, async () => {
   assert.match((await botkins(["models", "--effort", "high"])).err, /--effort goes with --routines/);
   assert.match((await botkins(["models", "--routines", "nobody/nothing"])).err, /No connected provider offers nobody\/nothing/);

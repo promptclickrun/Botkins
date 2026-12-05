@@ -38,6 +38,20 @@ const at = (time, zone) => {
   }
 };
 const zoneLine = (zone) => "Time zone: " + safe(zone);
+/** One run in full, as `routines runs --run` prints it. */
+const runText = (run) => {
+  const seconds = run.finished ? Math.round((Date.parse(run.finished) - Date.parse(run.started)) / 1000) : null;
+  const block = (title, body) => (body ? ["", title + ":", ...String(body).split(/\r?\n/).map((line) => "    " + safe(line))] : []);
+  return [
+    safe(run.outcome) + " · " + (run.trigger === "manual" ? "Run now" : "Scheduled") + " · " + ago(run.started) + (seconds === null ? "" : " · " + seconds + " s"),
+    ...(run.model ? ["Model: " + safe(run.model) + (run.tokens ? " · " + run.tokens.toLocaleString("en-US") + " tokens" : "")] : []),
+    ...(run.script ? ["Script exit code: " + (run.script.exitCode ?? "none") + (run.script.timedOut ? " (timed out)" : "")] : []),
+    ...(run.delivery ? ["Sent to: " + safe(run.delivery)] : []),
+    ...(run.detail ? [safe(run.detail)] : []),
+    ...block("Script output", run.scriptOutput),
+    ...block("Reply", run.reply),
+  ].join("\n");
+};
 /** A routine as a word for a command: its id when its name cannot be written as one. */
 const word = (name) => shellWord(name, "<its id>");
 
@@ -248,11 +262,15 @@ export const routinesCommands = {
       },
       runs: {
         summary: "List a routine's latest runs: how each ended and what it said",
-        usage: "botkins routines runs <routine> [--limit <n>]",
-        options: { limit: { type: "string", value: "n", about: "How many runs, 1 to 50 (10)" } },
+        usage: "botkins routines runs <routine> [--limit <n>] [--run <id>]",
+        options: { limit: { type: "string", value: "n", about: "How many runs, 1 to 50 (10)" }, run: { type: "string", value: "id", about: "Show this one run in full: its length, model, tokens, script output and reply" } },
         details: "Newest first. A run that its script ended with {\"wakeAgent\": false} is `silent`. In a routine's own script, `botkins routines runs \"$BOTKINS_ROUTINE_ID\" --json` reads its earlier runs.",
         async run(context) {
           const ref = one(context, "Name the routine (its name or id).");
+          if (context.options.run !== undefined) {
+            if (context.options.limit !== undefined) throw usage("Use --run or --limit, not both.");
+            return context.print(await context.client.call("routines.runDetail", ref, context.options.run), runText);
+          }
           const limit = context.options.limit === undefined ? undefined : Number(context.options.limit);
           if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 50)) throw usage("--limit is a whole number from 1 to 50.");
           context.print(await context.client.call("routines.runs", ref, ...(limit === undefined ? [] : [limit])), (list) =>

@@ -316,6 +316,8 @@ for (const name of [
   "setRoutineEnabled",
   "deleteRoutine",
   "runRoutine",
+  "routineRuns",
+  "routineRunDetail",
   "duplicateRoutine",
   "previewCadence",
   "changeSchedule",
