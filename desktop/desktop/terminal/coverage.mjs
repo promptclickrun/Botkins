@@ -124,6 +124,8 @@ export const WORKSPACE = {
   "link.chats.setSection": cmd("chats sections set"),
   // ── Routines ──
   runRoutine: cmd("routines run"),
+  routineRuns: cmd("routines runs"),
+  routineRunDetail: cmd("routines runs"),
   setRoutineEnabled: cmd("routines pause"),
   createRoutine: cmd("routines add"),
   updateRoutine: cmd("routines edit"),
@@ -909,7 +911,7 @@ export const READS = ["interactions.list", "skills.review", "chat.scriptCommand"
 export const MORE_READS = {
   bots: ["bots.flags", "bots.proactive", "bots.memory", "bots.learning", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
   chats: ["chats.list", "chats.get", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
-  routines: ["routines.get", "routines.runs", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "github.status", "github.installUrl"],
+  routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "github.status", "github.installUrl"],
   projects: ["projects.list", "projects.get", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.get", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
   wiki: ["wiki.tree", "wiki.find", "wiki.page", "wiki.search", "wiki.history", "wiki.version", "wiki.exportPlan"],
   prefs: ["preferences.get", "preferences.harnesses", "usage.report", "usage.export", "cache.info", "workspace.stats", "macTools.status"],

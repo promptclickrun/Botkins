@@ -4,6 +4,7 @@ import type { ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/share
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
 type LinkProtonCall<K extends keyof ProtonCalls> = (...args: Parameters<ProtonCalls[K]>) => Awaited<ReturnType<ProtonCalls[K]>>;
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "../../../desktop/src/shared/askCard";
+import type { RoutineRunDetail, RoutineRunList } from "../../../desktop/src/shared/routineRuns";
 
 export type SkillUpload = { filename: string; data: string; replace?: string[] };
 export type SkillImportResult = { added: string[]; conflicts: string[] };
@@ -3163,6 +3164,10 @@ export type Calls = {
   deleteRoutine(id: string): void;
   runRoutine(id: string): void;
   duplicateRoutine(id: string, botId: string): string;
+  /** A routine's runs, newest first, for its Runs tab; null when the chat holds no routine ("routine-runs-v1"). */
+  routineRuns(id: string, limit?: number): RoutineRunList | null;
+  /** One of its runs in full: the script's output and the reply. */
+  routineRunDetail(id: string, runId: string): RoutineRunDetail | null;
   previewCadence(cadence: Cadence, timezone?: string): { nextAt: number | null; summary: string; timezone: string };
   saveTask(task: TaskInput): string;
   moveTask(id: string, status: TaskStatus | "archived", options?: { note?: string }): void;

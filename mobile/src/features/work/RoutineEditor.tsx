@@ -12,6 +12,8 @@ import { routineDefault } from "@/state/models";
 import { useApp } from "@/state/store";
 import { Badge, EmptyState, Field, Group, IconTile, Label, Loading, ProviderIcon, radius, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { holdRoutineModel } from "./routineModel";
+import { RoutineRunsTab } from "./RoutineRuns";
+import { ROUTINE_RUNS_CAP } from "./runsModel";
 import { ChannelTargets, useChannelDestinations } from "./ChannelTargets";
 import { canPickChannels, channelsToSave } from "./channelNotify";
 import { BotChips, routineName } from "./bits";
@@ -146,6 +148,9 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   const canDelete = useCan("today", "delete");
   const [draft, setDraft] = useState<Draft>(() => draftOf(routine, botId ?? (shownBots.length === 1 ? shownBots[0].id : null), capabilities));
   const [saving, setSaving] = useState(false);
+  // A saved routine shows its runs on a second tab ("routine-runs-v1"); an older computer has none.
+  const hasRuns = !!routine && !!capabilities?.includes(ROUTINE_RUNS_CAP);
+  const [tab, setTab] = useState<"edit" | "runs">("edit");
   const set = (patch: Partial<Draft>) => setDraft((last) => ({ ...last, ...patch }));
   // An older computer keeps every result in the routine's own chat.
   const canDeliver = !!capabilities?.includes(DELIVERY);
@@ -256,7 +261,21 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   };
 
   return (
-    <Sheet title={routine ? "Routine" : "New routine"} action={routine ? "Save" : "Create"} onAction={() => void save()} actionDisabled={!ready} actionLoading={saving}>
+    <Sheet title={routine ? "Routine" : "New routine"} action={tab === "runs" ? undefined : routine ? "Save" : "Create"} onAction={() => void save()} actionDisabled={!ready} actionLoading={saving}>
+      {hasRuns && (
+        <Segmented
+          options={[
+            { value: "edit", label: "Routine" },
+            { value: "runs", label: "Runs" },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+      )}
+      {tab === "runs" && routine ? (
+        <RoutineRunsTab chatId={routine.id} />
+      ) : (
+        <>
       {!routine && (
         <View>
           <Label>Bot</Label>
@@ -510,6 +529,8 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
           <Row leading={<IconTile icon={MessageCircle} color={colors.info} />} title="Open chat" chevron onPress={openChat} />
           {canDelete && <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title="Delete routine" tone="danger" onPress={remove} />}
         </Group>
+      )}
+        </>
       )}
     </Sheet>
   );

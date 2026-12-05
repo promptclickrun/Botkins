@@ -10,6 +10,7 @@
 import { nextTime } from "../panels.mjs";
 import { sameNotifyChannels } from "../channels/types.mjs";
 import { compileCadence, deleteAfterRunField, deliveryField, describeCadence, notifyField, slowEnough } from "../routines.mjs";
+import { routineRunDetail } from "../link/routine-runs.mjs";
 import { ControlError } from "./socket.mjs";
 import { invocationOf, needsScriptYes } from "./script-yes.mjs";
 
@@ -318,6 +319,13 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
             ...(typeof reply === "string" && reply && { reply: reply.slice(0, 2000) }),
           };
         });
+    },
+    /** One run of a routine in full, as its Runs tab opens it: how it ended, its length, model and tokens, the script's output and the reply. */
+    "routines.runDetail": ([ref, runId]) => {
+      const { chat } = routine(ref);
+      const found = routineRunDetail(state(), chat.id, text(runId, 200, "a run's id"), (run, step) => workspace.sqlite?.readStepPayload(run, step) ?? null);
+      if (!found) throw new ControlError("This routine has no run " + runId + ". See `botkins routines runs`.", "NOT_FOUND");
+      return { ...found, started: iso(found.started), ...(found.finished && { finished: iso(found.finished) }) };
     },
     /**
      * What a routine will be, before anything is saved. `ref` is null for a new routine, whose `data` is

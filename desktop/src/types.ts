@@ -1,4 +1,5 @@
 import type { ChildWorkRow, ChildWorkStepView } from "./shared/childWork";
+import type { RoutineRunDetail, RoutineRunList } from "./shared/routineRuns";
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "./shared/askCard";
 import type { Calls, ScreenFrame, ScreenInfo, ScreenInput } from "../desktop/remote/client/types";
 import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/client";
@@ -2666,6 +2667,10 @@ declare global {
       deleteRoutine(id: string): Promise<void>;
       runRoutine(id: string): Promise<void>;
       duplicateRoutine(id: string, botId: string): Promise<string>;
+      /** A routine's runs, newest first, for its Runs tab; null when the chat holds no routine ("routine-runs-v1"). */
+      routineRuns?(id: string, limit?: number): Promise<RoutineRunList | null>;
+      /** One of its runs in full: the script's output and the reply. */
+      routineRunDetail?(id: string, runId: string): Promise<RoutineRunDetail | null>;
       previewCadence(cadence: Cadence, timezone?: string): Promise<{ nextAt: number; summary: string; timezone: string }>;
       changeSchedule(chatId: string, id: number, action: "pause" | "resume" | "delete"): Promise<void>;
       testNotification(): Promise<void>;

@@ -68,6 +68,8 @@
     "relay.mjs",
     "routine-chat.d.mts",
     "routine-chat.mjs",
+    "routine-runs.d.mts",
+    "routine-runs.mjs",
     "run-step-delta.mjs",
     "server.mjs",
     "session-todos.ts",

@@ -131,6 +131,8 @@ const POLICY = {
   setRoutineEnabled: ["today", "manage"],
   deleteRoutine: ["today", "delete"],
   runRoutine: ["today", "use"],
+  routineRuns: ["today", "view"],
+  routineRunDetail: ["today", "view"],
   duplicateRoutine: ["today", "create"],
   previewCadence: ["today", "use"],
   changeSchedule: ["today", "manage"],
@@ -606,7 +608,7 @@ const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "r
 /** What only the person who started a chat (or the owner) may do to it; someone invited may not. */
 const CREATOR_METHODS = new Set(["changeMainFork", "renameChat", "regenerateChatTitle", "deleteChat", "setChatProject", "changeSchedule", "setModel", "clearApprovals", "compact", "link.team.inviteToChat"]);
 /** A routine is its chat: these take the routine's (chat's) id first ("routine-owner-v1"). */
-const ROUTINE_METHODS = new Set(["updateRoutine", "setRoutineEnabled", "deleteRoutine", "runRoutine", "duplicateRoutine"]);
+const ROUTINE_METHODS = new Set(["updateRoutine", "setRoutineEnabled", "deleteRoutine", "runRoutine", "duplicateRoutine", "routineRuns", "routineRunDetail"]);
 
 /** The owner as a person in a chat, beside the members' ids. */
 export const OWNER = "owner";
