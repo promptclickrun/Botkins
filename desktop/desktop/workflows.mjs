@@ -84,6 +84,15 @@ const ACTIVE_STATUSES = new Set(["running", "waiting_approval"]);
 const FINAL_STEP_STATUSES = new Set(["completed", "failed", "skipped", "rejected"]);
 const GOAL_CATEGORIES = ["health", "relationships", "finance", "career", "interests", "productivity", "other"];
 
+/**
+ * The next updatedAt for a workflow: now, but always later than its last one. A bot's approved
+ * change is refused when updatedAt moved while the card waited (Workflows.update), so two
+ * changes in the same millisecond must still differ.
+ */
+function nextUpdatedAt(wf, now = Date.now()) {
+  return Math.max(now, (Number(wf?.updatedAt) || 0) + 1);
+}
+
 function clampStr(v, max = 200) {
   return typeof v === "string" ? v.trim().slice(0, max) : "";
 }
@@ -1660,7 +1669,7 @@ export class Workflows {
       description: patch?.description !== undefined ? clampStr(patch.description, 500) : wf.description,
       nodes: graph.nodes,
       edges: graph.edges,
-      updatedAt: Date.now(),
+      updatedAt: nextUpdatedAt(wf),
     };
 
     const check = validateWorkflow(candidate, { strictFields });
@@ -1750,7 +1759,7 @@ export class Workflows {
     node.config.routeId ||= randomBytes(16).toString("hex");
     node.config.authMode = authMode;
     this.ensureWebhookSecrets(wf);
-    wf.updatedAt = Date.now();
+    wf.updatedAt = nextUpdatedAt(wf);
     this.ws.save();
     return {
       ok: true,
@@ -1782,7 +1791,7 @@ export class Workflows {
       owner: "workflow:" + wf.id,
     });
     node.config.hasSecret = true;
-    wf.updatedAt = Date.now();
+    wf.updatedAt = nextUpdatedAt(wf);
     this.ws.save();
     return { ok: true, routeId: node.config.routeId, hasSecret: true };
   }
@@ -1806,7 +1815,7 @@ export class Workflows {
       owner: "workflow:" + wf.id,
     });
     node.config.hasSecret = true;
-    wf.updatedAt = Date.now();
+    wf.updatedAt = nextUpdatedAt(wf);
     this.ws.save();
     return { routeId: node.config.routeId, secret };
   }
@@ -1816,7 +1825,7 @@ export class Workflows {
     const wf = this.get(id);
     wf.enabled = false;
     wf.pausedAt = Date.now();
-    wf.updatedAt = wf.pausedAt;
+    wf.updatedAt = nextUpdatedAt(wf, wf.pausedAt);
     this.ws.save();
     this.notifyGithubReposChanged();
     return sanitizeWorkflow(wf);
@@ -1825,7 +1834,7 @@ export class Workflows {
   applyResume(wf, now = Date.now()) {
     wf.enabled = true;
     wf.pausedAt = null;
-    wf.updatedAt = now;
+    wf.updatedAt = nextUpdatedAt(wf, now);
     // Skip any schedule occurrences missed while paused by advancing nextAt past `now`.
     for (const node of wf.nodes) {
       if (node.kind === "trigger" && node.triggerKind === "schedule" && node.config?.cron) {
