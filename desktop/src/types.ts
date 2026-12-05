@@ -6,7 +6,8 @@ import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/c
 import type { SpaceContent, SpaceNotify, SpaceShareInput, SpaceStart, SpaceSummary } from "./spaces";
 import type { HotMessage } from "./hotState";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
-export type SkillUpload = { filename: string; data: string; replace?: string[] };
+/** `hostId`: the computer in use when it was picked; the upload goes there or nowhere (desktop/remote-dialogs.mjs). */
+export type SkillUpload = { filename: string; data: string; replace?: string[]; hostId?: string };
 export type SkillImportResult = { added: string[]; conflicts: string[] };
 export type CatalogSkill = { id: string; source: string; skillId: string; name: string; installs: number; available: boolean; installed?: string };
 /** Where a featured skill comes from: its repository at a pinned commit, its license and who wrote it. */
@@ -2325,6 +2326,8 @@ declare global {
       /** Asks for a folder: a skill is copied in; a folder of skills or a plugin is linked. null when cancelled. */
       /** A plugin folder is installed as a plugin, switched off (`id`, `enabled: false`); it is never linked as a folder of skills. */
       addSkillFolder(): Promise<{ kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean } | null>;
+      /** The same, for a folder chosen with the folder browser on the computer in use (another computer has no dialog here). */
+      addSkillFolderAt(path: string): Promise<{ kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean } | null>;
       removeSkillFolder(id: string): Promise<void>;
       revealSkill(name: string): Promise<void>;
       /** Which skills (names) and MCP servers (ids) one bot leaves out. */

@@ -2,11 +2,16 @@
 // is at this computer, so the dialog opens here; the file's text goes over the Link by the call a phone
 // uses for the same thing, and what comes back is saved here. Nothing of either computer's disk is read
 // by the other: only the text of the one file the person chose.
+//
+// Each call is bound to the computer in use when it starts (remotehosts.mjs `bind`). If the window moves
+// to another computer, or the session reconnects, while the dialog is open, the call stops: the chosen
+// file is not read, and nothing is sent to either computer.
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { pickedSkill } from "./link/skill-import.mjs";
 
 const MAX_IMPORT = 2 * 1024 * 1024;
+export const SWITCHED = "You switched computers, so nothing was sent. Try again.";
 
 /** Reads a chosen file as text, refusing one too big to send. */
 async function chosenText(path) {
@@ -15,65 +20,73 @@ async function chosenText(path) {
   if (info.size > MAX_IMPORT) throw new Error("That file is too big to import (2 MB at most).");
   return readFile(path, "utf8");
 }
-/** Saves a file the other computer laid out ({ name, text } or { name, base64 }) where the person says. */
-async function saveAnswer(dialogs, file, options) {
-  const target = await dialogs.save({ ...options, defaultPath: join(options.folder ?? "", safe(file?.name) || options.fallback) });
-  if (!target) return null;
-  await writeFile(target, typeof file?.text === "string" ? file.text : Buffer.from(String(file?.base64 ?? ""), "base64"));
-  return target;
-}
 const safe = (name) => (typeof name === "string" ? name.replace(/[\\/:*?"<>|\0-\x1f]+/g, " ").trim().slice(0, 120) : "");
 
 /**
- * The dialog calls, each `(args) => answer` in the window's shape. `call(name, args)` reaches the
- * computer in use; `dialogs` and `documents` are this computer's.
+ * The dialog calls, each `(args) => answer` in the window's shape. `bind()` holds the computer in use:
+ * `{ call(name, args), still() }`. `dialogs` and `documents` are this computer's.
  */
-export function remoteDialogs({ call, dialogs, documents }) {
-  return {
-    workflowExport: async ([id]) => {
-      const text = await call("workflowExportText", [id]);
+export function remoteDialogs({ bind, dialogs, documents, pdf = null }) {
+  /** Opens a file and reads it, for the bound computer: stops if the window moved on while the dialog was open. */
+  async function chooseFile(bound, options) {
+    const paths = await dialogs.open({ ...options, properties: ["openFile"] });
+    if (!paths?.[0]) return null;
+    if (!bound.still()) throw new Error(SWITCHED);
+    return paths[0];
+  }
+  /** Saves a file the computer laid out ({ name, text } or { name, base64 }) where the person says. */
+  async function saveAnswer(file, options) {
+    const target = await dialogs.save({ ...options, defaultPath: join(documents(), safe(file?.name) || options.fallback) });
+    if (!target) return null;
+    await writeFile(target, typeof file?.text === "string" ? file.text : Buffer.from(String(file?.base64 ?? ""), "base64"));
+    return target;
+  }
+  const calls = {
+    workflowExport: async (bound, [id]) => {
+      const text = await bound.call("workflowExportText", [id]);
       let name = "workflow";
       try {
         name = JSON.parse(text)?.workflow?.name || name;
       } catch {}
-      const saved = await saveAnswer(dialogs, { name: safe(name) + ".botkins-workflow.json", text }, { title: "Export workflow", folder: documents(), fallback: "workflow.botkins-workflow.json", filters: [{ name: "Botkins Workflow", extensions: ["json"] }] });
-      return !!saved;
+      return !!(await saveAnswer({ name: safe(name) + ".botkins-workflow.json", text }, { title: "Export workflow", fallback: "workflow.botkins-workflow.json", filters: [{ name: "Botkins Workflow", extensions: ["json"] }] }));
     },
-    workflowImport: async () => {
-      const paths = await dialogs.open({ title: "Import workflow", properties: ["openFile"], filters: [{ name: "Botkins Workflow", extensions: ["json"] }] });
-      if (!paths?.[0]) return null;
-      return call("workflowImportText", [await chosenText(paths[0])]);
+    workflowImport: async (bound) => {
+      const path = await chooseFile(bound, { title: "Import workflow", filters: [{ name: "Botkins Workflow", extensions: ["json"] }] });
+      return path ? bound.call("workflowImportText", [await chosenText(path)]) : null;
     },
-    exportTemplate: async ([target]) => {
-      const file = await call("exportTemplateText", [target ?? {}]);
-      return !!(await saveAnswer(dialogs, file, { title: "Export bot template", folder: documents(), fallback: "template.json", filters: [{ name: "Bot template", extensions: ["json"] }] }));
+    exportTemplate: async (bound, [target]) => {
+      const file = await bound.call("exportTemplateText", [target ?? {}]);
+      return !!(await saveAnswer(file, { title: "Export bot template", fallback: "template.json", filters: [{ name: "Bot template", extensions: ["json"] }] }));
     },
-    importTemplate: async () => {
-      const paths = await dialogs.open({ title: "Import a bot template", properties: ["openFile"], filters: [{ name: "Bot template", extensions: ["json"] }] });
-      if (!paths?.[0]) return null;
-      return call("importTemplateText", [{ name: basename(paths[0]), text: await chosenText(paths[0]) }]);
+    importTemplate: async (bound) => {
+      const path = await chooseFile(bound, { title: "Import a bot template", filters: [{ name: "Bot template", extensions: ["json"] }] });
+      return path ? bound.call("importTemplateText", [{ name: basename(path), text: await chosenText(path) }]) : null;
     },
-    exportUsage: async ([days]) => {
-      const file = await call("exportUsageText", [days]);
-      return !!(await saveAnswer(dialogs, file, { title: "Export usage", folder: documents(), fallback: "botkins-usage.csv", filters: [{ name: "CSV", extensions: ["csv"] }] }));
+    exportUsage: async (bound, [days]) => {
+      const file = await bound.call("exportUsageText", [days]);
+      return !!(await saveAnswer(file, { title: "Export usage", fallback: "botkins-usage.csv", filters: [{ name: "CSV", extensions: ["csv"] }] }));
     },
-    // The other computer lays out the export from its own pages (a phone never sends the document itself).
-    exportWiki: async ([request]) => {
+    // The computer lays out the export from its own pages (a phone never sends the document itself).
+    // A PDF is printed here from the HTML the computer laid out: a computer with no screen of its own (a server)
+    // can lay out HTML but has nothing to print a PDF with.
+    exportWiki: async (bound, [request]) => {
       const given = request && typeof request === "object" ? request : {};
       const paths = Array.isArray(given.paths) ? given.paths : [];
-      const file = await call("exportWikiFile", [{ format: given.format, paths, ...(typeof given.title === "string" && { title: given.title }), ...(given.everything === true && { everything: true }) }]);
+      const printHere = given.format === "pdf" && typeof pdf === "function";
+      const asked = await bound.call("exportWikiFile", [{ format: printHere ? "html" : given.format, paths, ...(typeof given.title === "string" && { title: given.title }), ...(given.everything === true && { everything: true }) }]);
+      const file = printHere ? { name: String(asked?.name ?? "Wiki export.html").replace(/\.html$/i, ".pdf"), base64: Buffer.from(await pdf(String(asked?.text ?? ""))).toString("base64") } : asked;
       const kinds = { zip: ["Zip archive", "zip"], html: ["Web page", "html"], pdf: ["PDF", "pdf"] }[given.format] ?? ["File", "*"];
-      return saveAnswer(dialogs, file, { title: "Export wiki", folder: documents(), fallback: "Wiki export." + kinds[1], filters: [{ name: kinds[0], extensions: [kinds[1]] }] });
+      return saveAnswer(file, { title: "Export wiki", fallback: "Wiki export." + kinds[1], filters: [{ name: kinds[0], extensions: [kinds[1]] }] });
     },
-    importMcpServerFile: async () => {
-      const paths = await dialogs.open({ title: "Import MCP servers", properties: ["openFile"], filters: [{ name: "MCP configuration", extensions: ["json"] }] });
-      if (!paths?.[0]) return null;
-      return call("importMcpServers", [(await chosenText(paths[0])).slice(0, 1_000_000)]);
+    importMcpServerFile: async (bound) => {
+      const path = await chooseFile(bound, { title: "Import MCP servers", filters: [{ name: "MCP configuration", extensions: ["json"] }] });
+      return path ? bound.call("importMcpServers", [(await chosenText(path)).slice(0, 1_000_000)]) : null;
     },
-    // The file is read here; the window then sends it with "skills.upload", which is remote-allowed.
-    pickSkillUpload: async () => {
-      const paths = await dialogs.open({ title: "Upload skill", properties: ["openFile"], filters: [{ name: "Skills", extensions: ["md", "zip"] }] });
-      return paths?.length ? pickedSkill(paths[0]) : null;
+    // A skill file is read here and uploaded, with its replace step, to the same computer (uploadSkill below).
+    pickSkillUpload: async (bound) => {
+      const path = await chooseFile(bound, { title: "Upload skill", filters: [{ name: "Skills", extensions: ["md", "zip"] }] });
+      return path ? { ...pickedSkill(path), hostId: bound.hostId } : null;
     },
   };
+  return Object.fromEntries(Object.entries(calls).map(([name, run]) => [name, (args) => run(bind(), args ?? [])]));
 }

@@ -19,8 +19,7 @@ import { copyArtifact, safeFileName } from "./artifact-download.mjs";
 import { ArtifactMedia } from "./artifact-media.mjs";
 import { downloadedFaces } from "./downloaded-faces.mjs";
 import { HERE, RemoteHosts, SYNCED_SETTINGS, splitPreferences } from "./remotehosts.mjs";
-import { DIALOG_CALLS } from "./owner-calls.mjs";
-import { remoteDialogs } from "./remote-dialogs.mjs";
+import { remoteWindow } from "./remote-window.mjs";
 import { askable, eachHost, fleetHosts, LOCAL_FLEET_ID, updateTargets } from "./fleet.mjs";
 import { qrPath } from "./link/index.mjs";
 import {
@@ -422,6 +421,8 @@ else
       changed: () => push(),
       onEvent: (event) => runtime?.notifier?.consider(event),
       log: (line) => console.error(line),
+      // What this computer does itself for speech, for a window on another computer's chats ("This computer" dictation).
+      localDevice: () => ({ stt: runtime?.deviceStt?.() === true }),
     });
     // The app opens on the computer it was on when it was closed: this one, or a paired one.
     remote.resume();
@@ -1192,7 +1193,8 @@ else
       return undefined;
     };
 
-    const dialogCalls = remoteDialogs({ call: (name, args) => remote.call(name, args), dialogs: host.dialogs, documents: () => host.paths.documents() });
+    // What this computer answers itself while another computer is in use: file dialogs, live voice, a picked skill file.
+    const remoteHere = remoteWindow({ remote, host, local: (name, args) => handlers[name](...asPerson(name, args)) });
     for (const [name, fn] of Object.entries(handlers))
       ipcMain.handle(name, async (event, ...args) => {
         if (
@@ -1202,8 +1204,8 @@ else
           throw new Error("Unknown window");
         // While another computer is in use, the window's calls go there. Calls about this window
         // itself stay here; synced settings update both local and remote hosts.
-        // A file dialog while another computer is in use opens here; the file's text goes over the Link (owner-calls.mjs).
-        if (remote.inUse() && Object.hasOwn(DIALOG_CALLS, name)) return dialogCalls[name](args);
+        const here = await remoteHere.call(name, args);
+        if (here.handled) return here.value;
         if (remote.inUse() && !HERE.has(name)) {
           if (name === "previewLiveVoice") {
             const opts = args[0] && typeof args[0] === "object" ? args[0] : {};

@@ -1976,6 +1976,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     linkBackend,
     listening,
     handlers,
+    /** Whether this computer can start its own system dictation (a window on another computer's chat uses it too). */
+    deviceStt: () => voiceDesk.deviceStt,
     phone,
     notifier,
     updates,

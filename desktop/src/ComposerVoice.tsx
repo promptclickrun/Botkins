@@ -164,6 +164,9 @@ export function useComposerVoice({
       const provider = effectiveLive(settings.live, botVoice?.live).provider;
       if (!provider) return setNote({ text: "Choose a live voice in Settings › Voice.", settings: true });
       if (!settings.ready) return setNote({ text: settings.problem || "Voice isn't ready yet.", error: true });
+      // A Codex live call runs inside the computer that holds the chat; from another computer's window it can't reach this microphone.
+      if (provider === "codex" && (await api.remoteHosts()).using)
+        return setNote({ text: "ChatGPT live voice works on the computer itself. Choose another live voice in Settings › Voice to talk from here.", settings: true });
       if (provider === "codex" && !settings.providers.codex.signedIn)
         return setNote({ text: "Sign in to ChatGPT in Settings › Model providers to use its live voice.", settings: true });
       // A key that isn't there yet is asked for here, before a chat is made or the microphone opens.

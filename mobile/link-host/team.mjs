@@ -1232,14 +1232,32 @@ const BROWSER_ALLOWED_METHODS = new Set([
 
 /**
  * Calls only an owner's own phone or computer makes, never a gadget, though a gadget is the owner's too: the
- * computer's node host, its tool vault, its phone access, relay and screen ("node-remote-v1", "owner-host-v1").
+ * computer's credentials and grants, its node host, its tool vault, its phone access, relay and screen
+ * ("credentials-v1", "node-remote-v1", "owner-host-v1"). Checked in `authorize`, which the link runs on every call.
  */
 export const OWNER_DEVICE_ONLY = new Set([
+  // Saved credentials, password managers, Proton Pass, standing credential grants and their audit, and the tool
+  // servers' credentials: a gadget's own calls never need them (gadget/docs/contract.md), and a gadget's key sits
+  // in its flash memory, so these stay with the owner's phone or computer.
+  "link.credentials.save", "link.credentials.remove", "link.credentials.check", "link.credentials.managers",
+  "link.credentials.unlock", "link.credentials.lock", "link.credentials.vaults", "link.credentials.items", "link.credentials.item",
+  "link.credentials.link", "link.credentials.copy", "link.credentials.grants", "link.credentials.setGrant",
+  "link.credentials.revokeGrant", "link.credentials.audit", "link.credentials.protonPassInstallPlan",
+  "link.credentials.protonPassInstall", "link.credentials.protonPassSignInStart", "link.credentials.protonPassSignInRead",
+  "link.credentials.protonPassSignInInput", "link.credentials.protonPassSignInCancel", "link.credentials.protonPassDisconnect",
+  "credentials", "removeCredential", "workflowCredentialChoices",
   "nodeStatus", "nodeSetup", "nodeRename", "nodePause", "nodeSetWholeComputer", "nodeSetExecMode",
   "nodeAddAllowlistRule", "nodeRemoveAllowlistRule", "nodeAuditLog", "nodeShareProject", "nodeRevokeGrant", "nodeDisconnect",
   "nodeConvertInspect", "nodeConvertPlan", "nodeConvertRun", "nodeConvertStatus", "nodeConvertUndo", "resetVault",
   "link.host.status", "link.host.setRelay", "link.host.resetRelay", "link.host.setScreen",
 ]);
+
+/** Whether a saved credential's reference ({ "$credential": id }) is anywhere in what was sent. */
+function namesCredential(value, depth = 0) {
+  if (depth > 32 || value === null || typeof value !== "object") return false;
+  if (!Array.isArray(value) && Object.hasOwn(value, "$credential")) return true;
+  return Object.values(value).some((inner) => namesCredential(inner, depth + 1));
+}
 
 /** One member's refusal sentence, or "" when the call may proceed. */
 export function authorize(principal, team, method, args = [], lookups = {}) {
@@ -1253,6 +1271,10 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
       return "Open the Teamwork request on the owner's computer or paired phone.";
     // What an owner's own phone or computer may do for the computer itself, a gadget may not.
     if (OWNER_DEVICE_ONLY.has(method)) return "Do that from your phone or computer.";
+    // A gadget never names a saved credential (an MCP server's header, a provider token, an answer filled from the vault).
+    if (namesCredential(args)) return "Do that from your phone or computer.";
+    // It may approve a credential's use once, as it answers any approval; a standing grant is made on a phone or computer.
+    if (method === "respond" && lookup("request", args[0], lookups)?.credentialGrant && ["today", "remember"].includes(args[1]?.action)) return "Approve this once here, or open it on your phone or computer to allow it for longer.";
   }
   if (principal?.kind === "owner") return "";
   if (principal?.kind !== "member") return "Only a paired owner or team member can do that.";

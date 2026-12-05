@@ -18,7 +18,7 @@ import { LinkHost } from "../desktop/link/index.mjs";
 import { authorize, OWNER_DEVICE_ONLY, TEAM_METHODS } from "../desktop/link/team.mjs";
 import { OWNER_REMOTE_METHODS, REMOTE_METHODS, nodeArgs } from "../desktop/link/methods.mjs";
 import { drivers } from "../desktop/link/managers.mjs";
-import { DIALOG_CALLS, LOCAL_ONLY, OWNER_CALLS, SHARED_CALLS, ownerArgs, ownerRoute } from "../desktop/owner-calls.mjs";
+import { DIALOG_CALLS, LIVE_CALLS, LOCAL_ONLY, OWNER_CALLS, SHARED_CALLS, ownerArgs, ownerRoute } from "../desktop/owner-calls.mjs";
 import { HERE, REMOTE_HOSTS, RemoteHosts } from "../desktop/remotehosts.mjs";
 import { trialToolDirs } from "../desktop/savedcredentials.mjs";
 import * as lib from "../desktop/remote/link-client.mjs";
@@ -60,7 +60,7 @@ test("every call the window makes is sent to the computer in use, opens its dial
   for (const [name, where] of windowCalls()) {
     if (!bridge.has(name)) continue; // `api.label` in keyedProviders.ts, an editor's own `api.markdownUpdated`, …
     const sent = name.startsWith("link.") || REMOTE_METHODS.has(name) || !!ownerRoute(name) || ANSWERED_HERE.includes(name);
-    const here = HERE.has(name) || Object.hasOwn(LOCAL_ONLY, name) || Object.hasOwn(DIALOG_CALLS, name);
+    const here = HERE.has(name) || Object.hasOwn(LOCAL_ONLY, name) || Object.hasOwn(DIALOG_CALLS, name) || Object.hasOwn(LIVE_CALLS, name);
     if (!sent && !here) missing.push(name + " (" + where + ")");
   }
   assert.deepEqual(missing, [], "send each to the computer in use (desktop/owner-calls.mjs) or list it in LOCAL_ONLY with its reason");
@@ -133,12 +133,55 @@ function bwTool(t) {
   return { dir, log: () => readFileSync(join(state, "bw.log"), "utf8") };
 }
 
+/**
+ * Proton Pass, standing in for its pinned CLI and sign-in (the link's setup driver: status, run, and the setup calls).
+ * Installs, asks which vaults to share, then answers items with a value that must never leave the computer.
+ */
+class StandInProton {
+  state = "missing";
+  jobs = new Map();
+  vaults = [{ id: "v-personal", name: "Personal", suggested: true }];
+  status() {
+    return { id: "protonpass", name: "Proton Pass", state: this.state, setup: true, install: { url: "https://proton.me/pass/download" }, ...(this.state !== "missing" && { version: "1.0.0", source: "managed" }) };
+  }
+  record() {
+    return undefined;
+  }
+  run(makeArgs, vaultId) {
+    const args = makeArgs(vaultId);
+    if (!this.shared) throw new Error("Not shared with Botkins.");
+    if (args[0] === "vault") return JSON.stringify(this.shared);
+    const item = { id: "item-1", title: "Example service", username: "demo" };
+    if (args[1] === "list") return JSON.stringify({ items: [item], folders: [] });
+    if (args.some((arg) => arg.startsWith("--field="))) return "demo-value";
+    return JSON.stringify({ ...item, password: "demo-value" });
+  }
+  call(method, input = {}) {
+    if (method === "protonPassInstallPlan") return { version: "1.0.0", url: "https://proton.me/download/pass-cli", sha256: "a".repeat(64), sizeBytes: 1, destination: "/stand-in" };
+    if (method === "protonPassInstall" || method === "protonPassSignInStart") {
+      const session = "s-" + this.jobs.size;
+      const kind = method === "protonPassInstall" ? "install" : "sign-in";
+      this.jobs.set(session, { kind, events: kind === "install" ? [] : [{ type: "choose-vaults", vaults: this.vaults }], done: kind === "install" });
+      this.state = kind === "install" ? "signed-out" : "signing-in";
+      return { session };
+    }
+    const job = this.jobs.get(input.session);
+    if (method === "protonPassSignInRead") return { events: job.events.slice(input.after ?? 0), done: job.done, next: job.events.length };
+    if (method === "protonPassSignInInput") {
+      this.shared = this.vaults.filter((vault) => input.vaultIds.includes(vault.id));
+      this.state = "ready";
+      job.done = true;
+      return {};
+    }
+    return {};
+  }
+}
+
 /** A computer with a real link, its phone link on, a Proton Pass that is set up for show, and a stand-in Bitwarden. */
 async function host(t) {
   const listeners = new Set();
   const ws = new Workspace(tempDir(t), fakeClient().client, () => listeners.forEach((fn) => fn()));
-  const { MockBackend } = await import("../../mobile/link-host/mock-backend.mjs");
-  const demo = new MockBackend({ proton: true });
+  const demo = { protonDemo: new StandInProton() };
   const link = new LinkHost({
     dir: join(tempDir(t), "link"),
     port: 0,

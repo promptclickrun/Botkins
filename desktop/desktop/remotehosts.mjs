@@ -66,6 +66,8 @@ export const HERE = new Set([
   // Copies the file here from whichever computer holds it, then opens this computer's share menu.
   "artifactShare",
   "openSignIn",
+  // System dictation types into this window, on this computer, whichever computer the chat is on.
+  "startDictation",
   "remoteHosts",
   "remoteScreen",
   "pairRemoteHost",
@@ -250,8 +252,18 @@ export class RemoteHosts {
    * @param options.device   { name, platform } as the host will list this app.
    * @param options.changed  Called when what the window shows changed: a host's state, or which host is in use.
    */
-  constructor({ file = null, protect = null, persistProfileKeys = true, lib, fetch = globalThis.fetch, WebSocket = globalThis.WebSocket, device, changed = () => {}, onEvent = () => {}, log = () => {} }) {
-    Object.assign(this, { file, protect, lib, fetch, WebSocket, device, changed, onEvent, log });
+  constructor({ file = null, protect = null, persistProfileKeys = true, lib, fetch = globalThis.fetch, WebSocket = globalThis.WebSocket, device, changed = () => {}, onEvent = () => {}, log = () => {}, localDevice = () => ({ stt: false }) }) {
+    Object.assign(this, { file, protect, lib, fetch, WebSocket, device, onEvent, log, localDevice });
+    // Who else hears that the state changed (remote-live.mjs waits for a bot's reply this way).
+    this.listeners = new Set();
+    this.changed = () => {
+      changed();
+      for (const fn of this.listeners) {
+        try {
+          fn();
+        } catch {}
+      }
+    };
     this.persistProfileKeys = persistProfileKeys && typeof protect?.wrap === "function" && typeof protect?.unwrap === "function";
     this.hosts = [];
     this.current = null;
@@ -1013,6 +1025,33 @@ export class RemoteHosts {
     this.watching = next;
     this.client?.watch(next);
   }
+  /** Calls `fn` whenever the state of the computer in use changes; gives back a way to stop. */
+  onChange(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+  /**
+   * The chat of the computer in use as this window follows it, for a live voice's `ask_bot`: its bot, whether a
+   * turn runs or waits on the person, and its loaded messages. Null when it isn't there.
+   */
+  chatView(chatId) {
+    const state = this.snapshot();
+    const chat = state.chats.find((item) => item.id === chatId);
+    if (!chat) return null;
+    // `live.active` names the chats with a turn under way; a queued message is a turn still to come.
+    const busy = (this.parts.live?.active ?? []).includes(chatId) || (state.queued?.[chatId]?.length ?? 0) > 0;
+    const asking = state.requests.some((request) => request.chatId === chatId);
+    return { botId: chat.botId ?? chat.botIds?.[0] ?? null, busy, asking, messages: chat.messages ?? [] };
+  }
+  /** The live voice a bot of the computer in use speaks with: its own, else the shared one (what that computer's `link.voice.live` picks). */
+  liveProvider(botId) {
+    const own = cleanBotVoice((this.parts.bots ?? []).find((bot) => bot.id === botId)?.voice)?.live?.provider;
+    return own || this.parts.voice?.live?.provider || null;
+  }
+  /** Follows one more chat in detail, keeping the ones followed now. */
+  follow(chatId) {
+    if (!this.watching.includes(chatId)) this.watch([chatId, ...this.watching]);
+  }
   wake() {
     if (this.unified) {
       for (const slot of this.pool.values()) slot.client.wake();
@@ -1080,6 +1119,26 @@ export class RemoteHosts {
     if (!this.client || !this.current) throw new Error("No other computer is in use.");
     return this.callHost(this.current, name, args);
   }
+  /**
+   * The computer in use now, held for work that waits on the person (a file dialog, a confirmation): `call`
+   * sends to that computer and its session only, and refuses once the window has moved to another computer
+   * or reconnected, so what the person chose for one computer never reaches another.
+   */
+  bind() {
+    const hostId = this.current;
+    const client = this.client;
+    if (!client || !hostId) throw new Error("No other computer is in use.");
+    const name = this.find(hostId).name;
+    const still = () => this.current === hostId && this.client === client;
+    return {
+      hostId,
+      still,
+      call: (method, args) => {
+        if (!still()) throw new Error("You switched computers, so nothing was sent to " + name + ". Try again.");
+        return this.callHost(hostId, method, args);
+      },
+    };
+  }
   /** Calls a method on a specific connected remote host (either in the unified pool or `this.current`). */
   async callHost(hostId, name, args = []) {
     const host = this.find(hostId);
@@ -1105,7 +1164,8 @@ export class RemoteHosts {
     if (name === "voiceSettings") {
       const voice = parts.voice;
       if (!voice) throw new Error(host.name + " doesn't share its voice settings with this person.");
-      return { ...voice, ready: true, device: { stt: true, tts: true } };
+      // "This computer" for speech means the computer the person is at: this one's dictation and voice (`localDevice`).
+      return { ...voice, ready: true, device: { stt: this.localDevice?.().stt === true, tts: true } };
     }
     if (name === "speak") {
       const [text, options = {}] = args;

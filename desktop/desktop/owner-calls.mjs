@@ -131,6 +131,12 @@ export const DIALOG_CALLS = {
 };
 
 /**
+ * Live voice in another computer's chat: run in this computer's main process (desktop/remote-live.mjs) with that
+ * computer's `link.voice.live`, `recordVoiceLine`, `send` and `link.voice.endLive`, as a phone does.
+ */
+export const LIVE_CALLS = { startLiveVoice: "link.voice.live", liveVoiceTranscript: "recordVoiceLine", liveVoiceTool: "send", endLiveVoice: "link.voice.endLive" };
+
+/**
  * What stays on this computer whichever computer is shown, and why. Each is either about this window
  * itself, about this computer's own hardware or screen, or opens something on this computer's screen.
  * A call listed here is never sent; `HERE` in remotehosts.mjs and this list together are what the
@@ -174,11 +180,6 @@ export const LOCAL_ONLY = {
   pickPluginFolder: "a folder dialog on this computer; on another computer the folder browser picks one there",
   addSkillFolder: "a folder dialog on this computer; on another computer the folder browser picks one there (addSkillFolderAt)",
   // This computer's microphone, speaker and permissions.
-  startDictation: "this computer's own system dictation",
-  startLiveVoice: "a live call runs this computer's voice session; a live call into another computer's chat is not built yet (see the PR)",
-  liveVoiceTranscript: "this window's live call transcript",
-  liveVoiceTool: "this window's live call asks its bot on this computer",
-  endLiveVoice: "this window's live call",
   requestScreenPermission: "asks this computer's system for a permission, shown on this computer's screen",
   allowLocalNetwork: "opens this computer's System Settings; the other computer's network is set there",
   grantMacTool: "asks this Mac's system for a permission; iMessage and Mail tools read this Mac",
