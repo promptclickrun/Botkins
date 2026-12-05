@@ -90,6 +90,10 @@ function refreshUnifiedStatus() {
     unifiedHosts: buildUnifiedHostsStatus(kept.list, primaryId, usePrefs.getState().excludedUnifiedHosts, pool),
   });
 }
+/** A key that belongs to one chat, run or reply and goes to the store as is, outside the merged lists. */
+function isScopedOnlyKey(key: string): boolean {
+  return key.startsWith("chat:") || key.startsWith("run:") || key.startsWith("reasoning:") || key.startsWith("text:");
+}
 function pushMergedUnifiedParts(extra?: Record<string, unknown>) {
   if (!pool.size) return;
   const primaryId = currentOf(kept)?.serverId ?? null;
@@ -278,19 +282,27 @@ function followUnified() {
         const name = (incoming.meta as { name?: string } | undefined)?.name || entry.parts.meta?.name || entry.pairing.name || "Computer";
         const scoped = scopePartsForHost(incoming, pairing.serverId, name, primaryId);
         const extra: Record<string, unknown> = {};
+        let listed = false;
         for (const [k, v] of Object.entries(scoped)) {
-          if (k.startsWith("chat:") || k.startsWith("run:") || k.startsWith("reasoning:") || k.startsWith("text:")) {
+          if (isScopedOnlyKey(k)) {
             extra[k] = v;
           } else {
             (entry.parts as Record<string, unknown>)[k] = v;
+            listed = true;
           }
+        }
+        // Words, a watched chat or a watched run of one computer: push just those, as one computer
+        // would, so the text pacing holds. The merged lists change only with this host's lists.
+        if (!listed && entry.synced && Object.keys(extra).length) {
+          partsBatcher.push(extra);
+          return;
         }
         entry.synced = true;
         refreshUnifiedStatus();
         pushMergedUnifiedParts(extra);
       },
       onState: (link) => {
-        if (pool.get(pairing.serverId) !== entry) return;
+        if (pool.get(pairing.serverId) !== entry || entry.link === link) return;
         entry.link = link;
         if (link === "online") nearbyPace.reset();
         refreshUnifiedStatus();
