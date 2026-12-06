@@ -29,7 +29,7 @@ test("isPayloadTooLargeError detects HTTP 413 and request-too-large variants", (
   assert.equal(isPayloadTooLargeError(null), false);
 });
 
-test("Copilot sessionOptions enables infiniteSessions with 70% background and 80% exhaustion thresholds", () => {
+test("Copilot sessionOptions enables infiniteSessions with 50% default (or configured) background and +10% exhaustion thresholds", () => {
   const opts = sessionOptions(
     {
       model: { model: "claude-opus-4.5" },
@@ -41,6 +41,25 @@ test("Copilot sessionOptions enables infiniteSessions with 70% background and 80
     { handlers: null },
   );
   assert.deepEqual(opts.state, {
+    infiniteSessions: {
+      enabled: true,
+      backgroundCompactionThreshold: 0.5,
+      bufferExhaustionThreshold: 0.6,
+    },
+  });
+
+  const custom = sessionOptions(
+    {
+      model: { model: "claude-opus-4.5" },
+      folder: "/tmp",
+      approval: "ask",
+      instructions: "Test",
+      tools: [],
+      compaction: { triggerPercent: 70, keepPercent: 20 },
+    },
+    { handlers: null },
+  );
+  assert.deepEqual(custom.state, {
     infiniteSessions: {
       enabled: true,
       backgroundCompactionThreshold: 0.7,
