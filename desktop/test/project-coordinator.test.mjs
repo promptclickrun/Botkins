@@ -89,15 +89,24 @@ test("setting a coordinator needs a bot with access, and its chat answers by def
   const chat = ws.chat(chatId);
   assert.equal(chat.messages.at(-1).botId, "scout");
   assert.deepEqual(chat.messages[0].agent, { botId: "scout" }, "the message records who it went to");
-  // The coordinator gets its playbook, and its thinking level when no model is picked.
+  // The coordinator gets its playbook, its three project tools, and its thinking level when no model is picked.
   const config = log.configs.get(memberSessionId(chat, "scout"));
   assert.match(config.systemMessage.content, /You are this project's Coordinator/);
   assert.match(config.systemMessage.content, /Intake/);
   assert.equal(config.inference?.reasoningEffort, "high");
-  // A bot that isn't the coordinator gets no playbook in the same chat.
+  const scoutToolNames = new Set((config.tools?.definitions ?? []).map((tool) => tool.name));
+  for (const name of ["thread_start", "brief_update", "thread_status"]) {
+    assert.ok(scoutToolNames.has(name), `coordinator session in project chat must expose ${name}`);
+  }
+  // A bot that isn't the coordinator gets no playbook and no coordinator tools in the same chat.
   for (const bot of ws.state.bots) bot.access = { all: true, projects: [] };
   await ws.send(chatId, "Pip?", { agent: { botId: "pip" } });
-  assert.doesNotMatch(log.configs.get(memberSessionId(chat, "pip")).systemMessage.content, /project's Coordinator/);
+  const pipConfig = log.configs.get(memberSessionId(chat, "pip"));
+  assert.doesNotMatch(pipConfig.systemMessage.content, /project's Coordinator/);
+  const pipToolNames = new Set((pipConfig.tools?.definitions ?? []).map((tool) => tool.name));
+  for (const name of ["thread_start", "brief_update", "thread_status"]) {
+    assert.ok(!pipToolNames.has(name), `non-coordinator session in project chat must not expose ${name}`);
+  }
   assert.equal(log.sent.length, 2);
   // Clearing it takes the role away.
   assert.equal(ws.coordinator.set(id, null), null);
