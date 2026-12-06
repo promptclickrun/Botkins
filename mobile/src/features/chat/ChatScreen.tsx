@@ -50,7 +50,7 @@ import { continuingKeys } from "./chatSides";
 import { openChat as openChatRoute } from "./navigate";
 import { regenerateTitle, regenerateTitleAction, useCanRegenerateTitle } from "./titleActions";
 import { ChatFindBar } from "./ChatFindBar";
-import { closeChatFind, findMatches, openChatFind, useChatFind } from "./find";
+import { clampMatch, closeChatFind, followMatch, findMatches, openChatFind, useChatFind } from "./find";
 import { Composer, type ModelPill, type SendOptions } from "./Composer";
 import { ChangesView } from "./Changes";
 import { ContextMeter } from "./ContextMeter";
@@ -731,13 +731,19 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   const findAt = useChatFind((state) => state.at);
   const found = useMemo(() => findMatches(data, findQuery), [data, findQuery]);
   useEffect(() => {
-    if (useChatFind.getState().count !== found.length) useChatFind.setState({ count: found.length });
-  }, [found.length]);
-  const foundKey = found[Math.min(findAt, found.length - 1)];
+    const now = useChatFind.getState();
+    if (now.chatId !== chatId) return;
+    const at = clampMatch(found.length, now.at);
+    if (now.count !== found.length || now.at !== at) useChatFind.setState({ count: found.length, at });
+  }, [found.length, chatId]);
+  const foundKey = found[clampMatch(found.length, findAt)];
   // Only a new match moves the list: rows that change while a reply streams don't pull it back.
+  // No match forgets the last one, so the same match found again scrolls and flashes again (followMatch).
   const shownMatch = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!foundKey || shownMatch.current === foundKey) return;
+    const next = followMatch(shownMatch.current, foundKey);
+    shownMatch.current = next.shown;
+    if (!next.move || !foundKey) return;
     const idx = data.findIndex((item) => item.key === foundKey);
     if (idx < 0) return;
     clearTimeout(retry.current);
@@ -746,7 +752,6 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
     viewPosition.current = 0.5;
     viewOffset.current = 0;
     viewport.flashHighlight(foundKey);
-    shownMatch.current = foundKey;
     list.current?.scrollToIndex({ index: idx, viewPosition: 0.5, animated: !still });
   }, [foundKey, data, latest, setPosition, viewport, list, still]);
   // Leaving the chat closes its find bar.

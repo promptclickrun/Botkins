@@ -1762,7 +1762,7 @@ function App() {
         )}
       </main>
       {paletteSource && (
-        <CommandPalette open={palette} close={() => setPalette(false)} source={paletteSource} bots={state.bots} pick={pickFromPalette} startThread={canChat ? paletteThread : () => {}} />
+        <CommandPalette open={palette} close={() => setPalette(false)} source={paletteSource} bots={state.bots} pick={pickFromPalette} startThread={canChat ? paletteThread : undefined} />
       )}
       <dialog
         ref={dialog}

@@ -427,3 +427,18 @@ test("groupGalleryParts groups 2+ consecutive visual items into a gallery while 
   ]);
   assert.deepEqual(allVisual.map((x) => x.id), ["i1", "v1"]);
 });
+
+test("All › Files opens without a bot id: the page picks one and never waits on an empty id", async () => {
+  const { artifactsBot } = await import("../src/features/artifacts/logic");
+  const bots = [{ id: "p" }, { id: "h", hidden: true }, { id: "b" }];
+  assert.equal(artifactsBot({ given: "x", bots }), "x", "a bot's page keeps its bot");
+  assert.equal(artifactsBot({ bots }), "p", "no bot given: the primary");
+  assert.equal(artifactsBot({ home: "b", bots }), "b", "the first tab's bot");
+  assert.equal(artifactsBot({ home: "h", bots }), "p", "never a hidden one");
+  assert.equal(artifactsBot({ home: "gone", picked: "b", bots }), "b", "a bot picked on the page wins");
+  assert.equal(artifactsBot({ picked: "gone", bots }), "p");
+  assert.equal(artifactsBot({ bots: [] }), "", "no bots: an empty state, not a spinner");
+  // The route All › Files opens takes no bot.
+  const { PLACES } = await import("../src/features/all/places");
+  assert.equal(PLACES.find((place) => place.id === "files")?.route, "/artifacts");
+});

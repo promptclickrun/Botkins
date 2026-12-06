@@ -35,3 +35,23 @@ test("the bar belongs to one chat at a time and starts empty", () => {
   closeChatFind();
   assert.equal(useChatFind.getState().chatId, null);
 });
+
+test("a shrinking list of matches keeps the shown one in range", async () => {
+  const { clampMatch } = await import("../src/features/chat/find");
+  assert.equal(clampMatch(5, 3), 3);
+  assert.equal(clampMatch(2, 3), 1, "fewer matches: the last one");
+  assert.equal(clampMatch(0, 3), 0, "none: back to the start");
+  assert.equal(clampMatch(4, -1), 0);
+});
+
+test("reopening find and matching the same message scrolls to it again", async () => {
+  const { followMatch } = await import("../src/features/chat/find");
+  let shown: string | undefined;
+  const moves: string[] = [];
+  for (const key of ["m3", "m3", undefined, "m3", "m1"]) {
+    const next = followMatch(shown, key);
+    shown = next.shown;
+    if (next.move) moves.push(key!);
+  }
+  assert.deepEqual(moves, ["m3", "m3", "m1"], "a repeat doesn't move; after no match the same one moves again");
+});

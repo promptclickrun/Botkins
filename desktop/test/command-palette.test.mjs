@@ -79,3 +79,11 @@ test("a message's snippet keeps the words around the match", () => {
   assert.ok(cut.length <= 62);
   assert.equal(snippet("short text", "text"), "short text");
 });
+
+test("a person who may not chat gets no quick thread: \"@\" only searches", () => {
+  assert.equal(quickThread("@glory fix the build", bots, false), undefined);
+  const items = paletteResults("@glory fix", source, false);
+  assert.ok(!items.some((i) => i.title.startsWith("@")), "no \"@bot\" rows to start a thread");
+  assert.deepEqual(paletteResults("@gl", source, false).map((i) => i.key), ["bot:g"], "the name is searched like any query");
+  assert.deepEqual(paletteResults("@", source, false).map((i) => i.kind).filter((k) => k === "bot"), []);
+});

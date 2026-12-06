@@ -29,6 +29,21 @@ export function stepMatch(count: number, at: number, dir: 1 | -1): number {
   return (((at + dir) % count) + count) % count;
 }
 
+/** The match shown once the list of matches changes: the same place while it is still there, else the last one; 0 with none. */
+export function clampMatch(count: number, at: number): number {
+  return count <= 0 ? 0 : Math.max(0, Math.min(at, count - 1));
+}
+
+/**
+ * Whether the list moves to `key`, given the match it showed last (`shown`), and what to remember.
+ * The same match again doesn't move it (a streaming reply changes rows, not the match). No match
+ * (find closed, the words cleared, nothing found) forgets the last, so finding it again moves again.
+ */
+export function followMatch(shown: string | undefined, key: string | undefined): { move: boolean; shown: string | undefined } {
+  if (!key) return { move: false, shown: undefined };
+  return { move: shown !== key, shown: key };
+}
+
 /** "3 of 12", "No matches", or nothing before a word is typed. */
 export function findLabel(count: number, at: number, query: string): string {
   if (!query.trim()) return "";

@@ -67,7 +67,8 @@ export function snippet(text: string, query: string, width = 80): string {
  * A quick thread typed as "@name prompt": the bot whose name starts with `name` (an exact name wins),
  * and the prompt. Undefined while there is no prompt yet or no such bot, so the list keeps searching.
  */
-export function quickThread(query: string, bots: PaletteSource["bots"]): { botId: string; botName: string; prompt: string } | undefined {
+export function quickThread(query: string, bots: PaletteSource["bots"], canStart = true): { botId: string; botName: string; prompt: string } | undefined {
+  if (!canStart) return undefined;
   const m = /^@(\S+)\s+([\s\S]*\S)\s*$/.exec(query.trimStart());
   if (!m) return undefined;
   const name = norm(m[1]!);
@@ -97,9 +98,9 @@ const ranked = <T>(list: T[], score: (item: T) => number, limit: number): T[] =>
 
 /**
  * What a query finds, in the palette's order. An empty query offers the places and the latest
- * threads. A query that starts with "@" offers bots for a quick thread instead.
+ * threads. A query that starts with "@" offers bots for a quick thread instead, when `canStart`.
  */
-export function paletteResults(query: string, source: PaletteSource): PaletteItem[] {
+export function paletteResults(query: string, source: PaletteSource, canStart = true): PaletteItem[] {
   const q = query.trim();
   const botName = new Map(source.bots.map((bot) => [bot.id, bot.name]));
   const live = source.chats.filter((chat) => !chat.archived).sort((a, b) => b.time - a.time);
@@ -116,7 +117,8 @@ export function paletteResults(query: string, source: PaletteSource): PaletteIte
       ...source.places.map((place): PaletteItem => ({ key: "place:" + place.id, kind: "place", title: place.title, target: place.id })),
     ];
   }
-  if (q.startsWith("@")) return mentionBots(q, source.bots);
+  // "@" starts a thread; a person who may not chat searches the bots by name instead.
+  if (q.startsWith("@")) return canStart ? mentionBots(q, source.bots) : paletteResults(q.slice(1), source, false);
 
   const bots = ranked(source.bots.filter((bot) => !bot.hidden), (bot) => Math.max(matchScore(bot.name, q), matchScore(bot.role ?? "", q) && 1), LIMIT.bot).map(
     (bot): PaletteItem => ({ key: "bot:" + bot.id, kind: "bot", title: bot.name, detail: bot.role || undefined, target: bot.id }),

@@ -7,19 +7,24 @@ import { useState } from "react";
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Artifact } from "@/link/types";
-import { useBot, useCapability, useOnline } from "@/state/hooks";
+import { useBot, useBots, useCapability, useOnline } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
-import { BackdropLayer, Chip, EmptyState, Group, LinkBanner, Loading, space, T, useTheme } from "@/ui";
+import { BackdropLayer, BotAvatar, Chip, EmptyState, Group, LinkBanner, Loading, space, T, useTheme } from "@/ui";
 import { ArtifactRow } from "./ArtifactBits";
 import { useArtifactList } from "./data";
-import { type Filter, FILTERS } from "./logic";
+import { artifactsBot, type Filter, FILTERS } from "./logic";
 
 // The rows' text starts after the 40-point picture and the gap beside it.
 const LINE_INSET = 40 + space.md;
 
 export default function ArtifactList() {
   const params = useLocalSearchParams<{ botId?: string; folder?: string; title?: string }>();
-  const botId = params.botId ?? "";
+  // All › Files opens without a bot: it shows the first tab's bot, and a row of bots to pick another.
+  const bots = useBots();
+  const homeBot = usePrefs((prefs) => prefs.homeBot);
+  const [picked, setPicked] = useState<string>();
+  const botId = artifactsBot({ given: params.botId, picked, home: homeBot, bots });
+  const choosing = !params.botId && !params.folder && bots.filter((each) => !each.hidden).length > 1;
   const folder = params.folder || undefined;
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
@@ -46,6 +51,13 @@ export default function ArtifactList() {
         )}
       </View>
       <LinkBanner />
+      {choosing && (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }} accessibilityRole="tablist" accessibilityLabel="Bots">
+          {bots.filter((each) => !each.hidden).map((each) => (
+            <Chip key={each.id} label={each.name} leading={<BotAvatar bot={each} size={18} badge={false} />} selected={each.id === botId} onPress={() => setPicked(each.id)} />
+          ))}
+        </View>
+      )}
       {can && !folder && (
         <View style={{ flexDirection: "row", gap: space.sm }} accessibilityRole="tablist">
           {FILTERS.map((each) => (
@@ -58,6 +70,8 @@ export default function ArtifactList() {
 
   const empty = !can ? (
     <EmptyState icon={Package} title="Update the app on your computer" />
+  ) : !botId ? (
+    <EmptyState icon={Package} title="No bots yet" />
   ) : !list.loaded ? (
     online ? <Loading /> : <EmptyState icon={Package} title="Can't reach your computer" />
   ) : list.error && list.items.length === 0 ? (

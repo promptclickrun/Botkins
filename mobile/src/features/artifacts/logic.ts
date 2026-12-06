@@ -385,3 +385,17 @@ export class PathResolver {
     this.scheduled = false;
   }
 }
+
+// ---- Which bot's artifacts a page shows
+
+/**
+ * The bot a list is for. A bot's page passes its own (`given`); All › Files passes none, and then it
+ * is the one picked on the page, else the first tab's bot, else the primary (the first shown). A
+ * hidden or unknown bot is never chosen; "" when there is no bot at all.
+ */
+export function artifactsBot(input: { given?: string; picked?: string; home?: string | null; bots: readonly { id: string; hidden?: boolean }[] }): string {
+  if (input.given) return input.given;
+  const shown = input.bots.filter((bot) => !bot.hidden);
+  for (const id of [input.picked, input.home]) if (id && shown.some((bot) => bot.id === id)) return id;
+  return shown[0]?.id ?? "";
+}

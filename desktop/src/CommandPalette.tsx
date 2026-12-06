@@ -32,8 +32,8 @@ export default function CommandPalette({
   bots: Bot[];
   /** Opens what was picked; the palette closes first. */
   pick: (item: PaletteItem) => void;
-  /** "@bot prompt": a new thread with that bot, the prompt sent. */
-  startThread: (botId: string, prompt: string) => void;
+  /** "@bot prompt": a new thread with that bot, the prompt sent. Left out for a person who may not chat: "@" then only searches. */
+  startThread?: (botId: string, prompt: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -51,8 +51,9 @@ export default function CommandPalette({
     } else if (!open && d.open) d.close();
   }, [open]);
 
-  const quick = useMemo(() => quickThread(query, source.bots), [query, source.bots]);
-  const items = useMemo(() => paletteResults(query, source), [query, source]);
+  const canStart = !!startThread;
+  const quick = useMemo(() => quickThread(query, source.bots, canStart), [query, source.bots, canStart]);
+  const items = useMemo(() => paletteResults(query, source, canStart), [query, source, canStart]);
   // The quick thread is the first row while it is typed; Enter runs it.
   const rows = quick ? 1 + items.length : items.length;
   const at = Math.min(active, Math.max(0, rows - 1));
@@ -63,13 +64,13 @@ export default function CommandPalette({
   function run(index: number) {
     if (quick && index === 0) {
       close();
-      startThread(quick.botId, quick.prompt);
+      startThread?.(quick.botId, quick.prompt);
       return;
     }
     const item = items[index - (quick ? 1 : 0)];
     if (!item) return;
     // A bot picked while "@name" is typed fills in the name, ready for the message.
-    if (item.kind === "bot" && query.trimStart().startsWith("@")) {
+    if (canStart && item.kind === "bot" && query.trimStart().startsWith("@")) {
       const bot = source.bots.find((b) => b.id === item.target);
       if (bot) {
         setQuery("@" + bot.name.replace(/\s+/g, "") + " ");
@@ -98,7 +99,7 @@ export default function CommandPalette({
         <input
           ref={field}
           value={query}
-          placeholder="Search, or @bot to start a thread"
+          placeholder={canStart ? "Search, or @bot to start a thread" : "Search"}
           aria-label="Search bots, threads, messages, projects and settings"
           role="combobox"
           aria-expanded="true"
@@ -160,7 +161,7 @@ export default function CommandPalette({
             </li>
           );
         })}
-        {!rows && <li className="palette-empty" role="presentation">{query.trimStart().startsWith("@") ? "No bot by that name" : "Nothing found"}</li>}
+        {!rows && <li className="palette-empty" role="presentation">{canStart && query.trimStart().startsWith("@") ? "No bot by that name" : "Nothing found"}</li>}
       </ul>
     </dialog>
   );
