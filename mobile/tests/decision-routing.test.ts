@@ -69,6 +69,38 @@ test("routeMobileCall routes testProjectRouting solely by projectId, never inspe
     hostId: "hostB",
     args: ["decision", null, { provider: "foundry", model: "Decision-1.1" }],
   });
+
+  // P0 regression: when Settings is pinned to hostB and hostB leaves the pool (only hostA remains),
+  // routeMobileCall MUST keep hostId="hostB" (NEVER falling back to hostA) so link.ts rejects offline with zero calls to hostA.
+  const pinnedBOffline = { primaryId: "hostA", poolIds: ["hostA"], settingsHostId: "hostB" };
+  assert.deepEqual(routeMobileCall("decisionModels", [], pinnedBOffline), { kind: "single", hostId: "hostB", args: [] });
+  assert.deepEqual(routeMobileCall("providerConfigure", ["foundry", { endpoint: "https://host-b.services.ai.azure.com" }], pinnedBOffline), {
+    kind: "single",
+    hostId: "hostB",
+    args: ["foundry", { endpoint: "https://host-b.services.ai.azure.com" }],
+  });
+  assert.deepEqual(routeMobileCall("setModel", ["decision", null, { provider: "foundry", model: "Decision-1.1" }], pinnedBOffline), {
+    kind: "single",
+    hostId: "hostB",
+    args: ["decision", null, { provider: "foundry", model: "Decision-1.1" }],
+  });
+  // Even if args accidentally contain a scoped ID pointing to hostA, providerConfigure stays pinned to hostB.
+  assert.deepEqual(
+    routeMobileCall("providerConfigure", ["foundry", { name: idForHost("hostA", "x", "hostB"), endpoint: "https://host-b.services.ai.azure.com" }], pinnedBOffline),
+    {
+      kind: "single",
+      hostId: "hostB",
+      args: ["foundry", { name: idForHost("hostA", "x", "hostB"), endpoint: "https://host-b.services.ai.azure.com" }],
+    },
+  );
+  // Only when settingsHostId is unset (null) do these Settings calls use primaryId.
+  const unsetPin = { primaryId: "hostA", poolIds: ["hostA"], settingsHostId: null };
+  assert.deepEqual(routeMobileCall("decisionModels", [], unsetPin), { kind: "single", hostId: "hostA", args: [] });
+  assert.deepEqual(routeMobileCall("providerConfigure", ["foundry", { endpoint: "https://host-a.services.ai.azure.com" }], unsetPin), {
+    kind: "single",
+    hostId: "hostA",
+    args: ["foundry", { endpoint: "https://host-a.services.ai.azure.com" }],
+  });
 });
 
 test("the demo: a Decision model, a project's routing and Test routing over the link", async (t) => {

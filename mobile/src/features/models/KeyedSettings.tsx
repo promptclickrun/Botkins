@@ -9,7 +9,9 @@ import { useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import type { KeyedProvider, ProviderStatus } from "@/link/types";
 import { refresh } from "@/state/hooks";
-import { api } from "@/state/link";
+import { api, callHost } from "@/state/link";
+import { usePrefs } from "@/state/prefs";
+import { useApp } from "@/state/store";
 import { Button, Field, Group, haptic, IconButton, IconTile, Label, radius, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
 import { API_CHOICES, configFromForm, EFFORT_CHOICES, formChanged, formFromConfig, formProblems, hasProblems, type KeyedForm, keyedParts, keyedWords, keyPage, MODEL_API_CHOICES, type ModelRow, newRow } from "./keyed";
 
@@ -57,9 +59,15 @@ export function KeyedKey({ provider, keyed }: { provider: ProviderStatus; keyed:
   );
 }
 
-/** The settings besides the key; Save sends them whole (providerConfigure). */
+/** The settings besides the key; Save sends them whole (providerConfigure) strictly to the host that supplied this form. */
 export function KeyedSettings({ provider, keyed }: { provider: ProviderStatus; keyed: KeyedProvider }) {
   const { colors } = useTheme();
+  const unified = useApp((s) => s.unified);
+  const currentHostId = useApp((s) => s.pairing?.serverId ?? null);
+  const settingsHostPref = usePrefs((s) => s.settingsHost);
+  // Capture the exact host that supplied this form at mount so a later disconnect or host switch
+  // can never submit one computer's endpoint onto another computer's retained API key.
+  const [boundHostId] = useState<string | null>(() => (unified ? (settingsHostPref ?? currentHostId) : currentHostId));
   const parts = keyedParts(keyed);
   const words = keyedWords(provider.id, keyed);
   const [form, setForm] = useState<KeyedForm>(() => formFromConfig(keyed.config));
@@ -87,7 +95,12 @@ export function KeyedSettings({ provider, keyed }: { provider: ProviderStatus; k
     setSaving(true);
     setProblem(undefined);
     try {
-      await api.providerConfigure(provider.id, configFromForm(keyed, form));
+      const payload = configFromForm(keyed, form);
+      if (unified && boundHostId) {
+        await callHost(boundHostId, "providerConfigure", provider.id, payload);
+      } else {
+        await api.providerConfigure(provider.id, payload);
+      }
       haptic.success();
       await refresh("providers");
     } catch (error) {

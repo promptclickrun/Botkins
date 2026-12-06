@@ -6,8 +6,10 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, Project, RoutingTest } from "@/link/types";
 import { useCapability, usePart } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { api, attempt, callHost } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
+import { useApp } from "@/state/store";
+import { parseScopedId } from "@/state/unified";
 import { Button, Field, Group, Label, Row, space, T, useTheme } from "@/ui";
 import { decisionModelName, routingReason, routingSummary, SENSITIVITY_OPTIONS, type CoordinatorRouting } from "./coordinator";
 
@@ -24,21 +26,31 @@ export const parseDecisionMenuKey = (v: string): DecisionModel | null => {
   return model ? ({ provider, model } as DecisionModel) : null;
 };
 
-/** The decision models the active settings host's switched-on keyed providers offer. */
-function useDecisionModels(on: boolean) {
+/**
+ * The decision models offered by either a specific host (e.g. the host owning a project) or the active settings host.
+ * Never falls back to another computer when an explicit host is offline.
+ */
+function useDecisionModels(on: boolean, explicitHostId?: string | null) {
+  const unified = useApp((s) => s.unified);
   const settingsHost = usePrefs((s) => s.settingsHost);
+  const primaryHost = useApp((s) => s.pairing?.serverId ?? null);
+  const targetHost = explicitHostId !== undefined ? explicitHostId : settingsHost;
   const [list, setList] = useState<DecisionModelEntry[] | null>(null);
   useEffect(() => {
     if (!on) return;
     let live = true;
-    api.decisionModels().then(
+    const req =
+      unified && explicitHostId
+        ? callHost<DecisionModelEntry[]>(explicitHostId, "decisionModels")
+        : api.decisionModels();
+    req.then(
       (l) => live && setList(l),
       () => live && setList([]),
     );
     return () => {
       live = false;
     };
-  }, [on, settingsHost]);
+  }, [on, unified, targetHost, primaryHost, explicitHostId]);
   return list;
 }
 
@@ -110,7 +122,9 @@ export function DecisionModelRows({ canManage }: { canManage: boolean }) {
 export function CoordinatorRoutingSection({ project, current, save, busy }: { project: Project; current: CoordinatorSetting; save: (next: CoordinatorSetting) => Promise<void>; busy: boolean }) {
   const on = useCapability("decision-routing-v1");
   const settings = usePart("settings");
-  const list = useDecisionModels(on);
+  const primaryHost = useApp((s) => s.pairing?.serverId ?? null);
+  const projectHost = parseScopedId(project.id)?.hostId ?? primaryHost;
+  const list = useDecisionModels(on, projectHost);
   if (!on) return null;
   const routing = current.routing ?? {};
   const global = settings?.decisionModel;

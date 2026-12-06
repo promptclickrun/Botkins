@@ -1182,9 +1182,12 @@ export function routeMobileCall(
     if (calls.length === 1) return { kind: "single", hostId: calls[0]!.hostId, args: calls[0]!.args };
   }
 
-  // `setModel("decision", null, choice)` is a host-level Settings call and must follow `settingsHostId` in Unified mode.
-  if (method === "setModel" && args[0] === "decision") {
-    const target = ctx.settingsHostId && ctx.poolIds.includes(ctx.settingsHostId) ? ctx.settingsHostId : ctx.primaryId;
+  // Host-level Settings calls that carry provider endpoints or select the workspace-wide decision model:
+  // route directly to the pinned `settingsHostId` BEFORE inspecting args, and NEVER fall back to `primaryId`
+  // when a pinned host is absent from `poolIds` (so `link.ts` rejects offline instead of writing host B's
+  // endpoint/selection onto host A). Use `primaryId` ONLY when `settingsHostId` is unset (null).
+  if (method === "decisionModels" || method === "providerConfigure" || (method === "setModel" && args[0] === "decision")) {
+    const target = ctx.settingsHostId ?? ctx.primaryId;
     return { kind: "single", hostId: target, args };
   }
 
