@@ -2,7 +2,7 @@ import { saveChatDisplay } from "./chatDisplay";
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Check } from "lucide-react";
 import { Button, Slider } from "glisse";
-import type { Preferences as Values, Appearance, HarnessStatus, TaskLimits } from "./types";
+import type { Preferences as Values, Appearance, BackdropId, HarnessStatus, TaskLimits } from "./types";
 import { BackdropPreview } from "./Backdrop";
 import { GlassSegmented, tabWidthCss } from "./GlisseUI";
 import { ProviderInstall } from "./ProviderSetup";
@@ -257,6 +257,31 @@ function ThemePane({ colors, half }: { colors: ThemeColors; half: "light" | "dar
   );
 }
 
+/**
+ * The top of Settings › Appearance: a short chat drawn in the chosen theme, backdrop, bubbles, font
+ * and text size, so every choice below shows here as it is made. It draws from the page's own
+ * styles, so it changes with them. Nothing in it moves.
+ */
+function AppearanceStudio({ backdrop, agentMessages, agentBubble, textSize }: { backdrop: BackdropId; agentMessages: "canvas" | "bubbles"; agentBubble: string; textSize: string }) {
+  const custom = agentMessages === "bubbles" && agentBubble !== "theme";
+  return (
+    <section className="appearance-studio" aria-label="Preview">
+      <div className="studio-stage" aria-hidden="true">
+        <BackdropPreview id={backdrop} />
+        <div className="studio-chat">
+          <div className={"agent-msg-preview" + (agentMessages === "bubbles" ? " is-bubble" : "") + (custom ? " is-custom" : "")} style={custom ? { background: agentBubble, color: inkOn(agentBubble) } : undefined}>
+            Your calendar is clear after 3 PM. Want me to book the call then?
+          </div>
+          <article className="user">Yes, and remind me at 2:45.</article>
+        </div>
+      </div>
+      <small className="studio-caption">
+        {BACKDROPS.find((b) => b.id === backdrop)?.name} · {agentMessages === "bubbles" ? "Bubbles" : "Canvas"} · {textSize} text
+      </small>
+    </section>
+  );
+}
+
 /** Settings › Appearance: the theme for light and dark, contrast, font, text size, chat bubbles and what a conversation shows. */
 export function AppearanceSettings({ settings, change, fail }: Props) {
   const a = settings.appearance;
@@ -312,6 +337,7 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
   const pick = (id: string) => void update(separate && picking === "dark" ? { darkColorTheme: id } : { colorTheme: id });
   return (
     <>
+      <AppearanceStudio backdrop={backdropOf(a.backdrop)} agentMessages={agentMessages} agentBubble={agentBubble} textSize={TEXT_SIZES.find((size) => size.id === a.textSize)?.name ?? "Default"} />
       <Group title="Theme">
         <div className="set-row">
           <div className="set-label">

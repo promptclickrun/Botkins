@@ -416,6 +416,7 @@ export default function Appearance() {
   const paired = !!useSettings();
   const member = useMember();
   const fixed = { maxFontSizeMultiplier: 1 } as const;
+  const backdropName = BACKDROPS.find((choice) => choice.id === backdrop)?.name ?? "Clean";
   const [hexDraft, setHexDraft] = useState(agentBubbleColor === "theme" ? "" : agentBubbleColor.toUpperCase());
 
   useEffect(() => {
@@ -435,6 +436,14 @@ export default function Appearance() {
 
   return (
     <Page title="Appearance" quietLink>
+      {/* The live preview: every choice below shows here as it is made. */}
+      <View style={{ gap: space.xs }}>
+        <TextPreview />
+        <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"], paddingHorizontal: space.xs }} accessibilityLabel={"Preview: " + backdropName + " backdrop, " + (agentMessages === "bubbles" ? "bubbles" : "canvas") + ", text size " + textSize}>
+          {backdropName + " · " + (agentMessages === "bubbles" ? "Bubbles" : "Canvas") + " · " + textSize + " pt"}
+        </T>
+      </View>
+
       <View>
         <Label>Mode</Label>
         <View style={{ flexDirection: "row", gap: space.md }} accessibilityRole="radiogroup">
@@ -474,7 +483,6 @@ export default function Appearance() {
 
       <View style={{ gap: space.md }}>
         <Label style={{ marginBottom: 0 }}>Text</Label>
-        <TextPreview />
         <Group>
           <FontMenu />
         </Group>

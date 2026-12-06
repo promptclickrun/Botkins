@@ -8,8 +8,11 @@ import { Fold } from "../../modules/botkins-fold";
 import { usePageRoot } from "./pageRoot";
 import { IPAD_TAB_HEIGHT, iPadTabBottom, type NativeFoldState, shapeOf } from "./shape";
 
-/** The room a bottom tab bar takes. */
-export const TAB_BAR_ROOM = Platform.select({ ios: 64, default: 96 });
+/**
+ * The room a bottom tab bar takes over the bottom inset, which callers add themselves. Android's is
+ * Material 3's navigation bar (80dp); with edge-to-edge it pads itself by the same inset.
+ */
+export const TAB_BAR_ROOM = Platform.select({ ios: 64, default: 80 });
 
 // Named like a hook so the React Compiler treats it as one (see AGENTS.md).
 const useFoldState = create<{ native: NativeFoldState | null }>(() => ({ native: null }));
