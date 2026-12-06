@@ -3431,7 +3431,10 @@ export class Workspace {
       const choice = this.state.settings.compactionModel ?? this.effectiveModel(chat);
       const { provider, hosted } = await this.runnerFor(choice);
       if (task.stopped || this.closing) return false;
-      folder = mkdtempSync(join(tmpdir(), "botkins-compact-"));
+      // On the data folder's disk, never the temporary folder; removed below, and swept on start.
+      const checks = join(this.dir, "scratch", "checks");
+      mkdirSync(checks, { recursive: true, mode: 0o700 });
+      folder = mkdtempSync(join(checks, "botkins-compact-"));
       session = await provider.openSession({
         sessionId: "compact-resume-" + randomUUID(),
         established: false,
