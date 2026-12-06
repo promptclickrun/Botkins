@@ -804,3 +804,29 @@ test("`providers list` shows what a key provider is missing", async () => {
   assert.match(shown.out, /openrouter\s+OpenRouter\s+off/);
   assert.match(shown.out, /sk-or-/);
 });
+
+// ---- Decision models ("decision-routing-v1") ----
+
+test("decision models are listed by output_modalities=decisions and never join a chat picker", async () => {
+  const seen = [];
+  const fetch = async (url) => {
+    seen.push(String(url));
+    if (String(url).includes("output_modalities=decisions"))
+      return json({ data: [{ id: "microsoft/microsoft-decision-1.1", name: "Microsoft: Decision 1.1", architecture: { output_modalities: ["decisions"] }, pricing: { prompt: "0.000000042" }, supported_parameters: [] }, { id: "chat/model", architecture: { output_modalities: ["text"] } }] });
+    return json({ data: [
+      { id: "anthropic/claude", name: "Claude", architecture: { output_modalities: ["text"] }, supported_parameters: ["tools"] },
+      // A decision model that a listing ever marks as tool-capable still stays out of chat.
+      { id: "typesafe/jev-1.14", name: "Jev", architecture: { output_modalities: ["decisions"] }, supported_parameters: ["tools"] },
+    ] });
+  };
+  const { provider } = make("openrouter", { key: KEY, fetch });
+  const chat = await provider.models();
+  assert.deepEqual(chat.map((m) => m.id), ["anthropic/claude"]);
+  const decisions = await provider.decisionModels();
+  assert.deepEqual(decisions.map((m) => m.id), ["microsoft/microsoft-decision-1.1"]);
+  assert.ok(Math.abs(decisions[0].price - 0.042) < 1e-9, "USD per million prompt tokens");
+  assert.ok(seen.some((u) => u.endsWith("/models?output_modalities=decisions")));
+  // Foundry and an OpenAI endpoint offer their configured models named like decision models.
+  const { provider: foundry } = make("foundry", { key: KEY, config: { endpoint: "https://res.services.ai.azure.com", models: [{ id: "Microsoft-Decision-1.1" }, { id: "gpt-6" }] } });
+  assert.deepEqual((await foundry.decisionModels()).map((m) => m.id), ["Microsoft-Decision-1.1"]);
+});

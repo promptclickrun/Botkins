@@ -244,6 +244,8 @@ for (const name of [
   "projectBrief",
   "setProjectBrief",
   "projectThreadStatus",
+  "decisionModels",
+  "testProjectRouting",
   "startProjectThread",
   "projectJobSetup",
   "approveJobSetup",

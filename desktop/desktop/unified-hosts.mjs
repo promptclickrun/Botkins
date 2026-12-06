@@ -839,6 +839,9 @@ export function rescopeResult(name, hostId, result) {
   if (name === "taskPipelines" && Array.isArray(result)) return result.map((p) => (p && typeof p === "object" && hasText(p.id) ? { ...p, id: scopePipelineId(p.id, s), ...(hasText(p.projectId) && { projectId: s(p.projectId) }) } : p));
   if (name === "saveTaskPipeline" && result && typeof result === "object" && hasText(result.id)) return { ...result, id: scopePipelineId(result.id, s), ...(hasText(result.projectId) && { projectId: s(result.projectId) }) };
   if (name === "setProjectCoordinator" && result && typeof result === "object" && hasText(result.botId)) return { ...result, botId: s(result.botId) };
+  // Test routing ("decision-routing-v1"): the chosen bot and each option name bots of that computer.
+  if (name === "testProjectRouting" && result && typeof result === "object" && hasText(result.botId))
+    return { ...result, botId: s(result.botId), ...(Array.isArray(result.options) && { options: result.options.map((o) => (o && hasText(o.botId) ? { ...o, botId: s(o.botId) } : o)) }) };
   if (name === "projectThreadStatus" && result && typeof result === "object") {
     return {
       ...result,

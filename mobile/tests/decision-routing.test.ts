@@ -1,0 +1,60 @@
+// Decision-model routing on the phone ("decision-routing-v1"): the link carries its calls for the owner alone, the
+// shared trace words match the computer's, and the demo computer sets a Decision model, a project's routing and
+// answers Test routing over a real pairing.
+import assert from "node:assert/strict";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { LinkHost } from "../link-host/index.mjs";
+import { decisionArgs, REMOTE_METHODS } from "../link-host/methods.mjs";
+import { MockBackend } from "../link-host/mock-backend.mjs";
+import { TEAM_METHODS } from "../link-host/team.mjs";
+import { routedLabel, routingSummary } from "../src/features/projects/coordinator";
+import { type FetchLike, LinkClient, pair } from "../src/link/client";
+import type { Bot, CoordinatorSetting, DecisionModelEntry, Project, RoutingTest } from "../src/link/types";
+
+const folders: string[] = [];
+after(() => folders.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+const real: FetchLike = (url, init) => fetch(url, init as RequestInit) as ReturnType<FetchLike>;
+
+test("the link carries the decision calls for the owner alone, cut to their shape", () => {
+  for (const method of ["decisionModels", "testProjectRouting"]) {
+    assert.ok(REMOTE_METHODS.has(method), method);
+    assert.equal((TEAM_METHODS as Record<string, string>)[method], "owner", method);
+  }
+  assert.deepEqual(decisionArgs("testProjectRouting", ["p", "hi", { provider: "openrouter", model: "a/b", x: 1 }]), ["p", "hi", { provider: "openrouter", model: "a/b" }]);
+});
+
+test("the trace reads the same on the phone", () => {
+  assert.equal(routedLabel({ botId: "g", model: "microsoft/microsoft-decision-1.1", confidence: 0.94, specialist: true, reason: "confident" }, () => "Glory"), "Routed to Glory · microsoft-decision-1.1 · 94%");
+  assert.match(routingSummary({ model: "off" }, null), /^Off for this project/);
+});
+
+test("the demo: a Decision model, a project's routing and Test routing over the link", async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "botkins-decisions-")));
+  folders.push(dir);
+  const backend = new MockBackend({ speed: 0.01 });
+  const link = new LinkHost({ dir, backend, port: 0, extraHosts: ["127.0.0.1"], relay: false });
+  await link.setEnabled(true);
+  const paired = await pair(real, { hosts: ["127.0.0.1:" + link.port], code: link.startPairing().code }, { name: "Owner phone", platform: "ios" });
+  const client = new LinkClient(paired, { fetch: real, onParts() {}, onState() {} });
+  t.after(async () => {
+    client.stop();
+    await link.stop();
+  });
+  assert.ok(backend.capabilities.includes("decision-routing-v1"));
+  const models = await client.call<DecisionModelEntry[]>("decisionModels");
+  assert.ok(models.some((m) => m.model === "microsoft/microsoft-decision-1.1"));
+  await client.call("setModel", "decision", null, { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" });
+  assert.deepEqual(backend.state.settings.decisionModel, { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" });
+  const project = backend.state.projects[0] as Project;
+  const [first] = (backend.state.bots as Bot[]).filter((b) => !b.hidden);
+  const saved = await client.call<CoordinatorSetting>("setProjectCoordinator", project.id, { botId: first.id, routing: { sensitivity: "balanced", gateWakes: true } });
+  assert.deepEqual(saved.routing, { sensitivity: "balanced", gateWakes: true });
+  const result = await client.call<RoutingTest>("testProjectRouting", project.id, "write the release notes");
+  assert.equal(result.threshold, 0.75);
+  assert.ok(result.options.length > 1 && result.options.some((o) => o.coordinator));
+  await client.call("setModel", "decision", null, null);
+  assert.equal(backend.state.settings.decisionModel, undefined);
+});

@@ -374,24 +374,56 @@ export const projectsCommands = {
       },
       coordinator: {
         summary: "Show or set the bot that coordinates a project",
-        usage: "botkins projects coordinator <project> [--bot <bot>] [--model <model>] [--thinking <level>] [--clear]",
+        usage: "botkins projects coordinator <project> [--bot <bot>] [--model <model>] [--thinking <level>] [--decision <provider/model|inherit|off>] [--sensitivity <conservative|balanced>] [--gate-wakes <on|off>] [--clear]",
         options: {
           bot: { type: "string", value: "bot", about: "The bot that wears the Coordinator role (name or id). It must have access to the project" },
           model: { type: "string", value: "model", about: "The model it answers with in the project chat (an id from `botkins models`). Without it, the bot's own" },
           thinking: { type: "string", value: "level", about: "Its thinking level: low, medium, high or xhigh. Without it, the model's default" },
           clear: { type: "boolean", about: "Take the coordinator away" },
+          decision: { type: "string", value: "provider/model", about: "The decision model that routes un-addressed messages to a specialist: provider/model, inherit (the Decision model in `botkins models`) or off" },
+          sensitivity: { type: "string", value: "level", about: "How sure the decision model must be to skip the coordinator: conservative (85%, the default) or balanced (75%)" },
+          "gate-wakes": { type: "string", value: "on|off", about: "Let the decision model skip waking the coordinator for result cards that need nothing" },
         },
-        details: "The coordinator answers in the project chat when no other agent is picked. It follows a fixed playbook and gets three tools there: thread_start (opens a thread for a bot, in a worktree or as a chat), brief_update (keeps the project Brief) and thread_status. A thread or task that finishes posts a result card in the project chat and wakes it. It asks you only when a guardrail requires it, when the project's goal would change, or before a step that can't be undone.",
+        details: "Routing with a decision model is off unless you set a Decision model (here, or with `botkins models --decision`). With it on, a message that names no bot goes to the specialist the decision model picks when it is sure enough and no planning is needed, else to the coordinator. Test it with `botkins projects route`. The coordinator answers in the project chat when no other agent is picked. It follows a fixed playbook and gets three tools there: thread_start (opens a thread for a bot, in a worktree or as a chat), brief_update (keeps the project Brief) and thread_status. A thread or task that finishes posts a result card in the project chat and wakes it. It asks you only when a guardrail requires it, when the project's goal would change, or before a step that can't be undone.",
         async run(context) {
           const ref = one(context, "Name the project (its name or id).");
           const o = context.options;
           if (o.clear && (o.bot !== undefined || o.model !== undefined || o.thinking !== undefined)) throw usage("Give --clear alone, or --bot with its options.");
           if (o.bot === undefined && (o.model !== undefined || o.thinking !== undefined)) throw usage("Name the bot with --bot too.");
-          const options = o.clear ? { clear: true } : o.bot !== undefined ? { bot: o.bot, ...(o.model !== undefined && { model: o.model }), ...(o.thinking !== undefined && { thinking: o.thinking }) } : undefined;
+          const routing = { ...(o.decision !== undefined && { decision: o.decision }), ...(o.sensitivity !== undefined && { sensitivity: o.sensitivity }), ...(o["gate-wakes"] !== undefined && { gateWakes: o["gate-wakes"] }) };
+          if (o.clear && Object.keys(routing).length) throw usage("Give --clear alone.");
+          const options = o.clear ? { clear: true } : o.bot !== undefined || Object.keys(routing).length ? { ...(o.bot !== undefined && { bot: o.bot }), ...(o.model !== undefined && { model: o.model }), ...(o.thinking !== undefined && { thinking: o.thinking }), ...routing } : undefined;
+          const routed = (r) => {
+            const x = r.coordinator?.routing;
+            if (!x) return "";
+            const model = x.model === "off" ? "routing off" : x.model ? "routes with " + safe(x.model.provider + "/" + x.model.model) : "routes with the Decision model";
+            return " It " + model + (x.sensitivity ? ", " + x.sensitivity : "") + (x.gateWakes ? ", and gates result-card wakes" : "") + ".";
+          };
           context.print(await context.client.call("projects.coordinator", ref, options), (r) =>
             r.coordinator
-              ? safe(r.coordinator.bot.name ?? r.coordinator.bot.id) + " coordinates " + safe(r.project.name) + (r.coordinator.model ? ", on " + safe(r.coordinator.model) : "") + (r.coordinator.thinking ? ", thinking " + r.coordinator.thinking : "") + "."
+              ? safe(r.coordinator.bot.name ?? r.coordinator.bot.id) + " coordinates " + safe(r.project.name) + (r.coordinator.model ? ", on " + safe(r.coordinator.model) : "") + (r.coordinator.thinking ? ", thinking " + r.coordinator.thinking : "") + "." + routed(r)
               : safe(r.project.name) + " has no coordinator. Set one with `botkins projects coordinator " + word(r.project.name, "<the project>") + " --bot <bot>`.",
+          );
+        },
+      },
+      route: {
+        summary: "Test how a project's decision model routes a sample message",
+        usage: "botkins projects route <project> <message> [--decision <provider/model>]",
+        arguments: [{ name: "project", required: true }, { name: "message", required: true }],
+        options: {
+          decision: { type: "string", value: "provider/model", about: "Try this decision model instead of the project's" },
+        },
+        details: "Asks the decision model which bot should answer the message and prints each bot's probability, the chosen bot and why. Nothing is sent and no bot answers. One decision request is made on your provider key.",
+        async run(context) {
+          if (context.args.length < 2) throw usage("Give the project and a sample message.");
+          const [ref, ...words] = context.args;
+          const r = await context.client.call("projects.route", ref, words.join(" "), context.options.decision);
+          context.print(r, (x) =>
+            [
+              "Routed to " + safe(x.bot) + (x.specialist ? "" : " (coordinator: " + x.reason + ")") + " · " + safe(x.model) + " · " + Math.round((x.options.find((o) => o.botId === x.botId)?.probability ?? 0) * 100) + "% · " + x.latencyMs + " ms" + (Number.isFinite(x.cost) ? " · $" + x.cost.toFixed(6) : ""),
+              "Needs planning: " + Math.round(x.planning * 100) + "%. Threshold: " + Math.round(x.threshold * 100) + "%.",
+              table(["BOT", "PROBABILITY"], x.options.map((o) => [safe(o.name) + (o.coordinator ? " (coordinator)" : ""), o.percent + "%"])),
+            ].join("\n"),
           );
         },
       },

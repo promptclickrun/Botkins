@@ -95,6 +95,9 @@ const POLICY = {
   projectChat: "owner",
   // A project's Coordinator, Brief and threads ("project-coordinator-v1"): projects are the owner's.
   setProjectCoordinator: "owner",
+  // Decision-model routing ("decision-routing-v1"): the decision models to pick from and Test routing (which spends the owner's key).
+  decisionModels: "owner",
+  testProjectRouting: "owner",
   projectBrief: "owner",
   setProjectBrief: "owner",
   projectThreadStatus: "owner",

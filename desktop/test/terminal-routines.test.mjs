@@ -496,6 +496,17 @@ test("`models --subagents` needs a model it knows, and `none` clears the subagen
   assert.match(cleared.out, /Subagents have no default model of their own/);
 });
 
+test("`models --decision` is off until set, needs a switched-on provider, and `none` turns it off", { skip }, async () => {
+  const off = await botkins(["models", "--decision", "none"]);
+  assert.equal(off.exit, 0, off.err);
+  assert.match(off.out, /No Decision model is set: project messages go to the coordinator, as before\./);
+  assert.match((await botkins(["models", "--decision", "openrouter/microsoft/microsoft-decision-1.1"])).err, /Switch on and set up openrouter/);
+  assert.match((await botkins(["models", "--decision", "copilot/x"])).err, /OpenRouter, Azure Foundry or an OpenAI endpoint/);
+  assert.match((await botkins(["models", "--decision", "nothing"])).err, /provider\/model/);
+  const listed = await botkins(["models", "decisions"]);
+  assert.equal(listed.exit, 0, listed.err);
+});
+
 test("`models --compaction` needs a model it knows, and `none` clears the compaction default", { skip }, async () => {
   assert.match((await botkins(["models", "--compaction", "none", "--subagents", "none"])).err, /one at a time/);
   assert.match((await botkins(["models", "--compaction", "nobody/nothing"])).err, /No connected provider offers nobody\/nothing/);

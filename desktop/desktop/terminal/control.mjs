@@ -594,6 +594,23 @@ export function controlApi(service) {
       else if (ref !== undefined) await workspace.setModel("subagents", null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
       return state().settings.subagentModel ?? null;
     },
+    /**
+     * The Decision model ("decision-routing-v1", desktop/decisions.mjs): `ref` "provider/model" sets it, null clears it,
+     * nothing reads it. `sensitivity` "conservative" or "balanced" sets how sure it must be. Off unless set.
+     */
+    "models.decision": async ([ref, sensitivity]) => {
+      if (ref === null || ref === "") await workspace.setModel("decision", null, null);
+      else if (ref !== undefined) {
+        const at = String(ref).indexOf("/");
+        if (at < 1) throw new ControlError("Name the decision model as provider/model, like openrouter/microsoft/microsoft-decision-1.1.", "BAD_ARGUMENT");
+        await workspace.setModel("decision", null, { provider: String(ref).slice(0, at), model: String(ref).slice(at + 1) });
+      }
+      if (sensitivity !== undefined && sensitivity !== null) workspace.setPreferences({ decisionSensitivity: String(sensitivity) });
+      const s = state().settings;
+      return { model: s.decisionModel ?? null, sensitivity: s.decisionSensitivity ?? "conservative" };
+    },
+    /** The decision models the switched-on keyed providers offer. */
+    "models.decisions": async () => workspace.decisionModels(),
     /** The Default compaction model: `ref` sets it (with a thinking level, `effort`), null clears it, nothing reads it. */
     "models.compaction": async ([ref, effort]) => {
       if (ref === null || ref === "") await workspace.setModel("compaction", null, null);
