@@ -4629,6 +4629,15 @@ export class Workspace {
         run.silent = true;
         run.noOutput = true;
       }
+      // A coordinator wake that replied (with text or UI) reveals the hidden run so notifications,
+      // unread state, and any A2UI surfaces follow through; a silent or empty wake stays hidden.
+      if (run.reaction && !run.noOutput && !run.revealed) {
+        const replied = chat.messages.some((m) => m.runId === run.id && m.role === "assistant") || hasPendingRunA2uiSurfaces(run);
+        if (replied) {
+          run.revealed = true;
+          delete run.notify;
+        }
+      }
       run.status = failures.length === order.length ? "Needs you" : "Completed";
       if (run.status === "Needs you") run.ending = failureEnding;
     } finally {
@@ -4662,7 +4671,7 @@ export class Workspace {
       // Only a turn's end sets this, never its start: the Threads list orders idle chats by it.
       chat.completedAt = run.finished;
       settleQuietRun(run);
-      if (run.status !== "Stopped" && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
+      if (run.status !== "Stopped" && !hiddenRun(run) && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
       if (this.active.get(chat.id) === task) this.active.delete(chat.id);
       for (const item of this.queues.get(chat.id) ?? []) delete item.steerFailed;

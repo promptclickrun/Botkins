@@ -235,6 +235,14 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
         ...(hasText(msg?.botId) && { botId: s(msg.botId) }),
         ...(hasText(msg?.runId) && { runId: s(msg.runId) }),
         ...(msg?.actionCard && { actionCard: scopeActionCard(msg.actionCard, s) }),
+        ...(msg?.projectCard && {
+          projectCard: {
+            ...msg.projectCard,
+            ...(hasText(msg.projectCard.chatId) && { chatId: s(msg.projectCard.chatId) }),
+            ...(hasText(msg.projectCard.taskId) && { taskId: s(msg.projectCard.taskId) }),
+            ...(hasText(msg.projectCard.botId) && { botId: s(msg.projectCard.botId) }),
+          },
+        }),
       })),
     }),
     ...meta,
@@ -292,6 +300,12 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
   const projects = (Array.isArray(snap.projects) ? snap.projects : []).map((project) => ({
     ...project,
     id: s(project.id),
+    ...(project.coordinator && typeof project.coordinator === "object" && hasText(project.coordinator.botId) && {
+      coordinator: { ...project.coordinator, botId: s(project.coordinator.botId) },
+    }),
+    ...(project.brief && typeof project.brief === "object" && hasText(project.brief.updatedBy) && project.brief.updatedBy !== "person" && {
+      brief: { ...project.brief, updatedBy: s(project.brief.updatedBy) },
+    }),
     ...(Array.isArray(project.todos) && {
       todos: project.todos.map((todo) => ({ ...todo, ...(hasText(todo?.id) && { id: s(todo.id) }) })),
     }),

@@ -321,12 +321,59 @@ test("a workspace file keeps a project's coordinator and Brief when it is read",
   const dir = mkdtempSync(join(tmpdir(), "botkins-coordinator-file-"));
   try {
     const file = join(dir, "workspace.json");
-    const project = { id: "p", name: "Site", folders: [], todos: [], lastUsed: 1, createdAt: 1, coordinator: { botId: "pip", thinking: "high" }, brief: { text: "# Goals", updatedAt: 2, updatedBy: "pip" } };
+    const project = { id: "p", name: "Site", folders: [], todos: [], lastUsed: 1, createdAt: 1, jobSetup: { hash: "abc" }, coordinator: { botId: "pip", thinking: "high" }, brief: { text: "# Goals", updatedAt: 2, updatedBy: "pip" } };
     writeFileSync(file, JSON.stringify({ bots: [], chats: [], projects: [project] }));
     const state = readWorkspace(file, { dryRun: true });
     assert.deepEqual(state.projects[0].coordinator, project.coordinator);
     assert.deepEqual(state.projects[0].brief, project.brief);
+    assert.deepEqual(state.projects[0].jobSetup, project.jobSetup);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a coordinator wake that replies reveals the hidden run; a silent one stays hidden", async (t) => {
+  const { ws } = setup(t, (prompt) => (prompt.includes("result cards") ? "Thread finished cleanly. Ready to bring in." : null));
+  const id = ws.projects.create({ name: "Site" });
+  ws.coordinator.set(id, { botId: "pip" });
+  const projectChatId = ws.projects.projectChat(id);
+  await ws.coordinator.startThread(id, { botId: "scout", prompt: "Fix footer", where: "chat" }, { by: "coordinator" });
+  await settle(ws);
+  const run = ws.state.runs.find((r) => r.chatId === projectChatId && r.coordinatorWake);
+  assert.ok(run, "coordinator wake run exists");
+  assert.equal(run.revealed, true, "replied wake is revealed");
+  assert.equal(run.notify, undefined, "replied wake clears suppressed notify");
+  assert.equal(ws.chat(projectChatId).unread, true, "replied wake marks project chat unread");
+});
+
+test("unified-hosts scopes coordinator, brief updatedBy and message projectCard ids", async () => {
+  const { scopeRemoteSnapshot, scopeId } = await import("../desktop/unified-hosts.mjs");
+  const snap = {
+    bots: [{ id: "pip", name: "Pip" }],
+    projects: [{ id: "p1", name: "Site", coordinator: { botId: "pip", thinking: "high" }, brief: { text: "Hi", updatedAt: 1, updatedBy: "pip" } }],
+    chats: [
+      {
+        id: "c1",
+        botId: "pip",
+        projectId: "p1",
+        projectChat: true,
+        messages: [
+          { id: "m1", role: "assistant", text: "Card", time: 1, projectCard: { kind: "thread", state: "finished", title: "Fix", chatId: "tchat", taskId: "task1", botId: "pip" } },
+        ],
+      },
+    ],
+    runs: [],
+    requests: [],
+    tasks: [],
+    panels: [],
+    board: [],
+    sections: [],
+  };
+  const scoped = scopeRemoteSnapshot(snap, { hostId: "h1", hostName: "Mac" });
+  assert.equal(scoped.projects[0].coordinator.botId, scopeId("h1", "pip"));
+  assert.equal(scoped.projects[0].brief.updatedBy, scopeId("h1", "pip"));
+  const card = scoped.chats[0].messages[0].projectCard;
+  assert.equal(card.chatId, scopeId("h1", "tchat"));
+  assert.equal(card.taskId, scopeId("h1", "task1"));
+  assert.equal(card.botId, scopeId("h1", "pip"));
 });
