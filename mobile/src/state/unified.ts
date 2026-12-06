@@ -876,6 +876,8 @@ const SETTINGS_HOST_METHODS = new Set([
   "deleteCredential",
   "models",
   "decisionModels",
+  "routerStatus",
+  "setRouter",
   "providers",
   "providerConfigure",
   "skills",
@@ -1201,11 +1203,17 @@ export function routeMobileCall(
     if (calls.length === 1) return { kind: "single", hostId: calls[0]!.hostId, args: calls[0]!.args };
   }
 
-  // Host-level Settings calls that carry provider endpoints or select the workspace-wide decision model:
+  // Host-level Settings calls that carry provider endpoints or select host-wide model/router defaults:
   // route directly to the pinned `settingsHostId` BEFORE inspecting args, and NEVER fall back to `primaryId`
   // when a pinned host is absent from `poolIds` (so `link.ts` rejects offline instead of writing host B's
   // endpoint/selection onto host A). Use `primaryId` ONLY when `settingsHostId` is unset (null).
-  if (method === "decisionModels" || method === "providerConfigure" || (method === "setModel" && args[0] === "decision")) {
+  if (
+    method === "decisionModels" ||
+    method === "routerStatus" ||
+    method === "setRouter" ||
+    method === "providerConfigure" ||
+    (method === "setModel" && args[0] !== "chat" && args[0] !== "bot")
+  ) {
     const target = ctx.settingsHostId ?? ctx.primaryId;
     return { kind: "single", hostId: target, args };
   }

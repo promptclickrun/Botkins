@@ -67,6 +67,7 @@ import { NativeBrowserSection } from "./AccessSettings";
 import { memberTeam, teamCan } from "./teamAccess";
 import { UpdateHost } from "./UpdateHost";
 import { botViewFor, pageFor, pagesOf, parentOf, SECTION_TEXT, sectionFor, type BotView, type SectionId } from "./settingsLayout";
+import { hasModelRouter, RouterRow, RouterSettings } from "./RouterSettings";
 import { GROUPS } from "./settingsLayout";
 import "./settings.css";
 
@@ -120,6 +121,7 @@ const ICONS: Record<SectionId, LucideIcon> = {
   account: Boxes,
   advanced: SlidersHorizontal,
   harness: SlidersHorizontal,
+  router: SlidersHorizontal,
   experimental: FlaskConical,
   feedback: Bug,
   about: Info,
@@ -180,7 +182,7 @@ export default function Settings({
     if (item.id === "team" && state.remote?.using && (state.remote.using.member || !state.remote.using.capabilities?.includes("teams-v1"))) return false;
     if (item.id === "node" && state.remote?.using && (state.remote.using.member || !state.remote.using.capabilities?.includes("node-remote-v1"))) return false;
     // Advanced is the computer's own plumbing: a member never changes it.
-    if ((item.id === "advanced" || item.id === "harness") && memberHost) return false;
+    if ((item.id === "advanced" || item.id === "harness" || item.id === "router") && memberHost) return false;
     // A computer reached over the link may be older than this window: it says so in its capabilities.
     if (item.id === "experimental" && state.remote?.using && !state.remote.using.capabilities?.includes("proactive-agent-v2")) return false;
     if (!memberHost) return true;
@@ -451,6 +453,11 @@ export default function Settings({
                 </Group>
               )}
               {failover && <ModelHolds holds={state.modelHolds ?? []} models={modelCatalog.models} canClear={!memberHost} fail={fail} />}
+              {hasModelRouter(state) && !memberHost && (
+                <Group>
+                  <RouterRow state={state} open={() => setSection("router")} />
+                </Group>
+              )}
               {hasDecisionRouting(state) && !memberHost && (
                 <Group title="Decision model" footer="Off unless you pick one. A small classifier that reads a project chat message that names no bot and sends it straight to the right specialist when it is sure, instead of spending a full Coordinator turn on routing. Each project can override it under Coordinator.">
                   <DecisionModelSetting state={state} fail={fail} />
@@ -471,6 +478,7 @@ export default function Settings({
           )}
           {/* Advanced › Runtime: what runs the bots' turns, how tools load, the prompt cache, the
               built-in browser and Claude artifacts. Kept whole here, out of General. */}
+          {section === "router" && hasModelRouter(state) && !memberHost && <RouterSettings state={state} fail={fail} openDecision={() => setSection("general")} />}
           {section === "harness" && (
             <>
               <HarnessSettings

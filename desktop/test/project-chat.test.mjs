@@ -2,7 +2,7 @@
 // model, for each message (desktop/projects.mjs, desktop/groups.mjs, Workspace.send's `agent`).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
@@ -239,7 +239,7 @@ test("project chats allow file mentions while ordinary group chats still refuse 
   const pipSession = memberSessionId(ws.chat(id), "pip");
   const pipAtts = log.attachments.find(([s]) => s === pipSession)[1];
   assert.equal(pipAtts.length, 1);
-  assert.equal(pipAtts[0].path, readme);
+  assert.equal(realpathSync(pipAtts[0].path), realpathSync(readme));
 
   // Ordinary multi-bot group chats still reject attachments.
   const groupId = ws.createGroupChat(["pip", "scout"]);

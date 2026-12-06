@@ -177,6 +177,8 @@ export class Interactions {
           .digest("hex")
       : null;
     const mode = this.ws.effectiveApproval ? this.ws.effectiveApproval(chat) : (chat.approval ?? this.ws.state.settings.approval);
+    // A Botkins Router reviewer (desktop/router.mjs) reads and reports: anything else is refused, never asked.
+    if (chat.readOnlyWorker && (!request.readOnly || request.sandboxEscape)) return { allow: false };
     if (
       !request.managed &&
       (mode === "all" ||

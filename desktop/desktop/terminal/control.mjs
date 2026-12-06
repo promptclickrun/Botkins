@@ -131,6 +131,8 @@ export function controlApi(service) {
   /** A model as `provider/id`, looked up in the catalog. */
   const selection = async (ref) => {
     const wanted = text(ref, 300, "a model, as provider/model (see `botkins models`)");
+    // Botkins Router ("model-router-v1"): "router" names the virtual model; its level is the thinking level (--effort).
+    if (wanted === "router" || wanted === "botkins-router/router") return { model: "router", provider: "botkins-router" };
     const catalog = await workspace.models();
     const slash = wanted.indexOf("/");
     const found = catalog.find((model) => model.provider + "/" + model.id === wanted) ?? catalog.find((model) => model.id === wanted) ?? (slash > 0 ? catalog.find((model) => model.provider === wanted.slice(0, slash) && model.name.toLowerCase() === wanted.slice(slash + 1).toLowerCase()) : null);
@@ -572,8 +574,8 @@ export function controlApi(service) {
       await workspace.setModel(scope, id, undefined, speed === "inherit" ? null : speed);
       return { scope, id, speed };
     },
-    "models.default": async ([ref]) => {
-      if (ref !== undefined) await workspace.setModel("global", null, await selection(ref));
+    "models.default": async ([ref, effort]) => {
+      if (ref !== undefined) await workspace.setModel("global", null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
       return state().settings.model ?? null;
     },
     /** The Default routines model: `ref` sets it (with a thinking level, `effort`), null clears it, nothing reads it. */
@@ -581,7 +583,9 @@ export function controlApi(service) {
       const chat = workspace.chat(String(id));
       const model = ref === "inherit" ? null : { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) };
       await workspace.setModel("chat", chat.id, model);
-      return workspace.effectiveModel(chat);
+      // A Botkins Router choice is shown as itself, not the pool model it runs on now.
+      const chosen = workspace.chosenModel(chat);
+      return chosen?.provider === "botkins-router" ? chosen : workspace.effectiveModel(chat);
     },
     "models.routines": async ([ref, effort]) => {
       if (ref === null || ref === "") await workspace.setModel("routines", null, null);
@@ -624,6 +628,39 @@ export function controlApi(service) {
       if (ref === null || ref === "") await workspace.setModel(scope, owner?.id ?? null, null);
       else if (ref !== undefined) await workspace.setModel(scope, owner?.id ?? null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
       return (owner ? state().bots.find((b) => b.id === owner.id)?.backupModel : state().settings.backupModel) ?? null;
+    },
+    /**
+     * Botkins Router ("model-router-v1", desktop/router.mjs): with no patch, its settings, pool and the models it can
+     * use; with one ({ enabled?, preferPlan?, add?: [ref], remove?: [ref], tier?: { ref: tier } }) it changes them.
+     */
+    "models.router": async ([patch]) => {
+      if (patch == null) return workspace.routerStatus();
+      if (typeof patch !== "object" || Array.isArray(patch)) throw new ControlError("Give the Router change as an object.", "BAD_ARGUMENT");
+      const current = state().settings.router ?? { enabled: false, pool: [], preferPlan: false };
+      // Copies: nothing in the live setting changes until setRouter has checked the whole change.
+      let pool = (current.pool ?? []).map((e) => ({ ...e }));
+      const key = (e) => e.provider + "/" + e.model;
+      for (const ref of patch.add ?? []) {
+        const found = await selection(ref);
+        if (found.provider === "botkins-router") throw new ControlError("Botkins Router can't be in its own pool.", "BAD_ARGUMENT");
+        if (!pool.some((e) => key(e) === key(found))) pool.push({ provider: found.provider, model: found.model, ...(found.source && { source: found.source }) });
+      }
+      for (const ref of patch.remove ?? []) {
+        const before = pool.length;
+        pool = pool.filter((e) => key(e) !== ref && e.model !== ref);
+        if (pool.length === before) throw new ControlError(ref + " isn't in the Router pool.", "NOT_FOUND");
+      }
+      for (const [ref, tier] of Object.entries(patch.tier ?? {})) {
+        const entry = pool.find((e) => key(e) === ref || e.model === ref);
+        if (!entry) throw new ControlError(ref + " isn't in the Router pool. Add it with --add first.", "NOT_FOUND");
+        entry.tier = String(tier);
+      }
+      const change = { ...(patch.add || patch.remove || patch.tier ? { pool } : {}), ...(patch.enabled !== undefined && { enabled: patch.enabled === true }), ...(patch.preferPlan !== undefined && { preferPlan: patch.preferPlan === true }) };
+      try {
+        return await workspace.setRouter(change);
+      } catch (error) {
+        throw new ControlError(error.message, "BAD_ARGUMENT");
+      }
     },
     /** Models and providers on hold for a quota or a sign-out. */
     "models.holds": async () => workspace.modelHolds(),

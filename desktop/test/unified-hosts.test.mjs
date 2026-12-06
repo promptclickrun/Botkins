@@ -710,6 +710,25 @@ test("routeUnifiedCall routes simulators.* by chatId without stripping args[0].h
   for (const method of ["saveUsageExport", "exportUsage", "exportUsageText", "exportUsageFile"]) {
     assert.equal(routeUnifiedCall(method, [], { settingsHost: "srv-linux" }).kind, "local");
   }
+
+  // Host-level router & provider calls route strictly by settingsHost BEFORE scanning args, so a scoped-looking
+  // catalog model ID in setRouter can never redirect the write to another computer.
+  assert.deepEqual(
+    routeUnifiedCall("setRouter", [{ pool: [{ provider: "copilot", model: "srv-other::gpt-5", tier: "frontier" }] }], { settingsHost: "srv-linux" }),
+    {
+      kind: "remote",
+      hostId: "srv-linux",
+      name: "setRouter",
+      args: [{ pool: [{ provider: "copilot", model: "srv-other::gpt-5", tier: "frontier" }] }],
+    },
+  );
+  assert.deepEqual(
+    routeUnifiedCall("setRouter", [{ pool: [{ provider: "copilot", model: "srv-other::gpt-5", tier: "frontier" }] }], { settingsHost: "local" }),
+    {
+      kind: "local",
+      args: [{ pool: [{ provider: "copilot", model: "srv-other::gpt-5", tier: "frontier" }] }],
+    },
+  );
 });
 
 test("unified desktop usage export fetches from bound settingsHost and fails without writing when disconnected", async (t) => {

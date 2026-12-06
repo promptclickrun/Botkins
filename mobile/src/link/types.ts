@@ -1,5 +1,6 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
+import type { RouterSetting, RouterStatus, RouterTrace } from "../../../desktop/src/shared/modelRouter";
 import type { ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
@@ -366,6 +367,8 @@ export type Message = {
   agent?: { botId: string; model?: ModelChoice };
   /** In a project chat: who a decision model routed this message to, and how sure it was ("decision-routing-v1"). */
   routed?: RoutedTrace;
+  /** Botkins Router ("model-router-v1"): how this reply was made (pattern, models, estimated saving). */
+  router?: RouterTrace;
   reactions?: { actor: string; emoji: string }[];
   clientMessageId?: string;
   /** One utterance in live voice, identified across partials and the final transcript. */
@@ -1786,6 +1789,8 @@ export type Preferences = {
   /** The Decision model ("decision-routing-v1"): routes project messages that name no bot. Off when unset. */
   decisionModel?: DecisionModel;
   decisionSensitivity?: DecisionSensitivity;
+  /** Botkins Router ("model-router-v1"): off unless turned on, with its pool. */
+  router?: RouterSetting;
   /** The Default compaction model ("compaction-models-v1"): compact-on-resume uses it before falling back to the chat's model. */
   compactionModel?: ModelChoice;
   /** The Backup model ("model-failover-v1"): a turn goes on with it when its model reaches a usage limit or its provider signs out. */
@@ -2039,6 +2044,7 @@ export type UsageExportRequest = { days: number; harness?: string; range?: { fro
  * "project-artifacts-v1" (artifacts attached to a project: `Project.artifacts` and three calls).
  * "project-chat-v1" (a project's own chat: `projectChat`, `ChatSummary.projectChat` and `lastAgent`, and `send`'s `agent`: the agent, and its model, per message).
  * "project-coordinator-v1" (a project's Coordinator and Brief: `Project.coordinator` and `brief`, `ChatSummary.thread`, `Message.projectCard`, and five calls).
+ * "model-router-v1" (Botkins Router: a virtual model `{ provider: "botkins-router", model: "router", reasoningEffort: lite|balanced|ultra }` for chats, bots and defaults; `Settings.router`, `Message.router`, `routerStatus` and `setRouter`),
  * "decision-routing-v1" (a Decision model routes un-addressed project-chat messages: `Settings.decisionModel`, `CoordinatorSetting.routing`, `Message.routed`, `setModel("decision")`, `decisionModels` and `testProjectRouting`).
  * "sync-push-v1" (sealed sync updates on an open relay request),
  * "sync-stream-v1" (sealed follow updates on one streamed direct HTTP response with x-botkins-stream: frames-v1),
@@ -3275,6 +3281,9 @@ export type Calls = {
   setProjectCoordinator(projectId: string, coordinator: CoordinatorSetting | null): CoordinatorSetting | null;
   /** Decision-model routing ("decision-routing-v1", owner only): the decision models to pick from, and Test routing (sends nothing). */
   decisionModels(): DecisionModelEntry[];
+  /** Botkins Router ("model-router-v1", owner only): its settings and pool, and changing them. */
+  routerStatus(): RouterStatus;
+  setRouter(patch: Partial<RouterSetting>): RouterStatus;
   testProjectRouting(projectId: string, message: string, model?: DecisionModel): RoutingTest;
   projectBrief(projectId: string): ProjectBrief;
   /** Replaces the project's Brief ("" empties it). */

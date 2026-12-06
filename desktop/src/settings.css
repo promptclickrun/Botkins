@@ -2207,3 +2207,35 @@ button.set-row.set-row-link:focus-visible {
 .set-advanced-browser {
   margin-bottom: 16px;
 }
+
+/* Settings › Botkins Router ("model-router-v1"): the pool, grouped by provider, a role per model. */
+.router-provider + .router-provider {
+  border-top: 1px solid var(--line);
+}
+.router-provider-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px 4px;
+  font: 600 12px/16px var(--font-body);
+  color: var(--muted);
+}
+.router-provider-head small {
+  margin-left: auto;
+  font-weight: 400;
+}
+.router-model {
+  gap: 12px;
+}
+.router-model.off {
+  opacity: 0.6;
+}
+.router-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}

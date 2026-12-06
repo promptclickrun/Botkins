@@ -63,6 +63,8 @@ async function resolveSubagentModel(ws, spec) {
     available.find((m) => (m.source ? `${m.source}/${m.id}`.toLowerCase() === lower : false)) ??
     available.find((m) => m.id.toLowerCase() === lower) ??
     available.find((m) => m.name?.toLowerCase() === lower);
+  // "router" (or "Botkins Router"): a pool model, as a routed chat would run it (desktop/router.mjs).
+  if (match?.provider === "botkins-router") return ws.router?.resolve({ ...match, model: "router", provider: "botkins-router" }) ?? undefined;
   if (!match) {
     const sample = available
       .slice(0, 12)
@@ -93,7 +95,10 @@ export class Subagents {
 
   /** The Default subagents model when it is set and still offered, else undefined (the parent chat's model). */
   async defaultModel() {
-    const chosen = this.ws.state.settings.subagentModel;
+    let chosen = this.ws.state.settings.subagentModel;
+    if (!chosen?.model) return undefined;
+    // A Botkins Router default runs on a pool model (desktop/router.mjs).
+    if (chosen.provider === "botkins-router") chosen = this.ws.router?.resolve(chosen) ?? null;
     if (!chosen?.model) return undefined;
     try {
       return validateSelection(await this.ws.models(), chosen);
@@ -305,6 +310,42 @@ export class Subagents {
     return JSON.stringify(isBatch ? { results } : results[0]);
   }
 
+  /**
+   * One bounded worker of the Botkins Router (desktop/router.mjs): a child on `spec.modelOverride` with `spec.body` as
+   * its whole context, shown in Activity like any subagent, waited for within the child-work limit. Resolves its
+   * summary ({ status, reply?, error? }); never throws for a failed child.
+   */
+  async runWorker(chat, bot, run, task, spec) {
+    this._assertActive(chat, run, task);
+    const handle = this._spawn(chat, bot, run, task, this._bucket(run), {
+      body: String(spec.body ?? "").slice(0, TASK_MAX),
+      label: cleanLine(spec.label, LABEL_MAX) || "Router worker",
+      modelOverride: spec.modelOverride,
+      readonly: spec.readonly === true,
+      enforceReadonly: spec.readonly === true,
+      routerWorker: spec.routerWorker === true,
+      expecting: optionalText(spec.expecting),
+      constraints: optionalText(spec.constraints),
+    });
+    // The parent's Stop (and a forced end) stops this worker with it: it is part of the parent's turn.
+    const link = { abort: () => (this.ws.childWork.stop(chat.id, handle.id), handle.abort()) };
+    (task.helpers ??= new Set()).add(link);
+    try {
+      await bounded(handle.promise, this.ws.childWork.waitMs, () => null);
+    } finally {
+      task.helpers.delete(link);
+    }
+    const summary = this._summary(handle);
+    // The router uses the result itself in this turn: it is never delivered to the chat again.
+    if (handle.status !== "Running") this.ws.childWork.acknowledge(chat, handle.id, true);
+    else {
+      // Past the limit: stopped, so its late result never starts a turn of its own.
+      this.ws.childWork.stop(chat.id, handle.id);
+      await handle.abort();
+    }
+    return summary;
+  }
+
   _spawn(chat, bot, run, task, bucket, spec) {
     const id = "sub-" + randomUUID().slice(0, 12);
     const started = Date.now();
@@ -343,6 +384,9 @@ export class Subagents {
     const agent = run.agents.find((a) => a.id === id);
     Object.assign(agent, { childWork: true, stoppable: true, model: record.model ?? modelName(this.ws.effectiveModel(chat)) });
     task = this.ws.childWork.begin(chat, run, task, id, "Subagent", spec.label);
+    // Mark the actual child task before openSession so workspace.policyFor() & sessionTools() enforce read-only
+    // tool filtering (both direct tools and deferred tool_call) on real Critique reviewers.
+    if (spec.enforceReadonly) task.readOnlyWorker = true;
     this.ws.notify();
 
     const execute = async () => {
@@ -352,7 +396,10 @@ export class Subagents {
         sessionId: `${chat.sessionId ?? chat.id}-sub-${id}`,
         botId: bot.id,
         title: `${chat.title || "Chat"} · ${spec.label}`,
-        approval: chat.approval,
+        // Whose chat it is: a child works for the same people as its parent (Workspace.turnPeople), never as the owner by default.
+        ...(chat.createdBy && { createdBy: chat.createdBy }),
+        // A Botkins Router reviewer is held to reads by its approval level, not only told to ("ask" stays "ask").
+        approval: spec.enforceReadonly && this.ws.effectiveApproval(chat) !== "ask" ? "read" : chat.approval,
         ...(chat.channel && { channel: chat.channel }),
         messages: [],
         projectId: chat.projectId,
@@ -365,12 +412,18 @@ export class Subagents {
         temporary: true,
         established: false,
         extraInstructions: this.childInstructions(bot),
-        get approvals() {
-          return chat.approvals;
-        },
-        set approvals(value) {
-          chat.approvals = value;
-        },
+        // A Botkins Router reviewer keeps its own, empty approval memory: nothing the chat said "always allow" to
+        // reaches it, and nothing it is allowed outlives it.
+        ...(spec.enforceReadonly
+          ? { approvals: undefined, readOnlyWorker: true }
+          : {
+              get approvals() {
+                return chat.approvals;
+              },
+              set approvals(value) {
+                chat.approvals = value;
+              },
+            }),
       };
 
       let session, off, rootEventId;
@@ -394,14 +447,18 @@ export class Subagents {
           }
         });
 
-        const whose = this.ws.speakerLine(chat, run, task, { helping: true });
+        // Router workers cross to a secondary pool provider: keep real author/participants on `task` for local
+        // authorization, but send a role-only preamble and scrub the fully assembled prompt before `session.send`.
+        const whose = spec.routerWorker ? "[Helping a user request in this chat]" : this.ws.speakerLine(chat, run, task, { helping: true });
         // The parent turn's plugins hear the child start, once, before its first message, and what
         // they add goes before that message (a Copilot `task` child: test/subagent-hooks-probe-live.mjs).
         const hook = (name, input) => this._hook(task, chat.id, name, { ...this._identity(record, run), ...input });
         const started = await hook("onSubagentStart", {});
         if (over()) throw new Error("Subagent stopped.");
         const extra = typeof started?.additionalContext === "string" && started.additionalContext.trim() ? started.additionalContext.trim() + "\n\n" : "";
-        let { text } = await session.send({ prompt: extra + (whose ? whose + "\n" : "") + this.childTask(spec) });
+        const rawPrompt = extra + (whose ? whose + "\n" : "") + this.childTask(spec);
+        const prompt = spec.routerWorker ? this.ws.scrubOutput(rawPrompt) : rawPrompt;
+        let { text } = await session.send({ prompt });
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
         if (!text) throw new Error("Subagent returned an empty reply.");
         // subagentStop once, when the child has answered (not when it failed or was stopped). A

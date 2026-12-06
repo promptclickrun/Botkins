@@ -2,6 +2,8 @@ import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from ".
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
+import type { RouterSetting, RouterStatus, RouterTrace } from "./shared/modelRouter";
+export type { RouterSetting, RouterStatus, RouterTrace } from "./shared/modelRouter";
 import type { ChildWorkRow, ChildWorkStepView } from "./shared/childWork";
 import type { RoutineRunDetail, RoutineRunList } from "./shared/routineRuns";
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "./shared/askCard";
@@ -321,6 +323,8 @@ export type Message = {
   agent?: MessageAgent;
   /** In a project chat: who a decision model routed this message to, and how sure it was ("decision-routing-v1"). */
   routed?: RoutedTrace;
+  /** Botkins Router ("model-router-v1"): the pattern, models and estimated saving of a routed reply. */
+  router?: RouterTrace;
   reactions?: { actor: string; emoji: string }[];
   clientMessageId?: string;
   voiceId?: string;
@@ -2210,6 +2214,9 @@ declare global {
       projectThreadStatus?(projectId: string): Promise<unknown>;
       /** Decision-model routing ("decision-routing-v1"): the decision models to pick from, and Test routing. */
       decisionModels?(): Promise<DecisionModelEntry[]>;
+      /** Botkins Router ("model-router-v1"): its settings and pool, and changing them. */
+      routerStatus?(): Promise<RouterStatus>;
+      setRouter?(patch: Partial<RouterSetting>): Promise<RouterStatus>;
       testProjectRouting?(projectId: string, message: string, model?: DecisionModel): Promise<RoutingTest>;
       startProjectThread?(projectId: string, options: { botId: string; prompt: string; where?: "worktree" | "checkout" | "chat"; title?: string }): Promise<{ chatId: string; where: string; branch?: string }>;
       /** Jobs (desktop/jobs.mjs): where a project's jobs start, and the setup commands of its repository. */
@@ -3848,6 +3855,8 @@ export type Preferences = {
   /** The Decision model ("decision-routing-v1"): routes project messages that name no bot. Off when unset. */
   decisionModel?: DecisionModel;
   decisionSensitivity?: DecisionSensitivity;
+  /** Botkins Router ("model-router-v1"): off unless turned on, with its pool. */
+  router?: RouterSetting;
   /** The Default compaction model ("compaction-models-v1"): compact-on-resume uses it before falling back to the chat's model. */
   compactionModel?: ModelChoice;
   /** The Backup model ("model-failover-v1"): a turn goes on with it when its model reaches a usage limit or its provider signs out. */

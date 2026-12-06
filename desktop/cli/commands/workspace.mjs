@@ -560,7 +560,7 @@ export const workspace = {
   },
   models: {
     summary: "List the models the signed-in providers offer",
-    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--compaction <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--decision <provider/model|none> [--sensitivity <conservative|balanced>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]] | botkins models decisions",
+    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--compaction <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--decision <provider/model|none> [--sensitivity <conservative|balanced>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]] | botkins models decisions | botkins models router [--on | --off] [--add <provider/model>]... [--remove <provider/model>]... [--tier <provider/model>=<fast|balanced|frontier|reviewer>]... [--prefer-plan <yes|no>]",
     options: {
       model: { type: "string", value: "provider/model|inherit", about: "Set the model of the chat named by --chat" },
       speed: { type: "string", value: "mode", about: "Set fast mode. Fast and Ultrafast use your plan allowance much faster" },
@@ -574,13 +574,39 @@ export const workspace = {
       effort: { type: "string", value: "level", about: "With --routines, --subagents, --compaction or --backup: the thinking level, such as low or high" },
       decision: { type: "string", value: "provider/model", about: "Make this the Decision model: a project with a coordinator routes messages that name no bot with it (off unless set). \"none\" clears it. See `botkins models decisions`" },
       sensitivity: { type: "string", value: "level", about: "With --decision: how sure it must be to skip the coordinator, conservative (85%) or balanced (75%)" },
+      on: { type: "boolean", about: "With router: turn Botkins Router on (it needs a pool model; pair it with a Decision model)" },
+      off: { type: "boolean", about: "With router: turn Botkins Router off. Every chat, bot and default that chose it goes back to a real model" },
+      add: { type: "string", multiple: true, value: "provider/model", about: "With router: add this model to the Router pool (repeat for more)" },
+      remove: { type: "string", multiple: true, value: "provider/model", about: "With router: take this model out of the Router pool" },
+      tier: { type: "string", multiple: true, value: "provider/model=role", about: "With router: give a pool model its role: fast, balanced, frontier or reviewer" },
+      "prefer-plan": { type: "string", value: "yes|no", about: "With router: on a tie, prefer models your plan or a local runtime includes over metered API models" },
       clear: { type: "string", value: "hold", about: "With holds: end this hold early (its HOLD from `botkins models holds`), so the next turn tries that model again" },
       yes: { type: "boolean", about: "With holds --clear: don't ask first" },
     },
     details: "A routine uses its own model, else the Default routines model, else its bot's model, else the default model. A subagent uses the model its bot names, else the Default subagents model, else its parent chat's model. Compact-on-resume uses the Default compaction model, else the chat's model. A Backup model is used only when one is set and it can do what the turn uses (its files, MCP servers, browser and computer control, pictures); see `botkins models holds`.",
     async run(context) {
       const o = context.options;
-      if (context.args.length && !["holds", "decisions"].includes(context.args[0])) throw usage("`botkins models` takes options, `holds` or `decisions`.");
+      if (context.args.length && !["holds", "decisions", "router"].includes(context.args[0])) throw usage("`botkins models` takes options, `holds`, `decisions` or `router`.");
+      if (context.args[0] !== "router" && (o.on || o.off || o.add || o.remove || o.tier || o["prefer-plan"] !== undefined)) throw usage("--on, --off, --add, --remove, --tier and --prefer-plan go with `botkins models router`.");
+      if (context.args[0] === "router") {
+        if (o.on && o.off) throw usage("Choose --on or --off.");
+        if (o["prefer-plan"] !== undefined && !["yes", "no"].includes(o["prefer-plan"])) throw usage("--prefer-plan is yes or no.");
+        const tier = {};
+        for (const each of o.tier ?? []) {
+          const at = each.lastIndexOf("=");
+          if (at < 1 || !["fast", "balanced", "frontier", "reviewer"].includes(each.slice(at + 1))) throw usage("Give --tier as provider/model=fast, balanced, frontier or reviewer.");
+          tier[each.slice(0, at)] = each.slice(at + 1);
+        }
+        const patch = { ...(o.on && { enabled: true }), ...(o.off && { enabled: false }), ...(o.add?.length && { add: o.add }), ...(o.remove?.length && { remove: o.remove }), ...(Object.keys(tier).length && { tier }), ...(o["prefer-plan"] !== undefined && { preferPlan: o["prefer-plan"] === "yes" }) };
+        return void context.print(await context.client.call("models.router", Object.keys(patch).length ? patch : null), (r) =>
+          [
+            "Botkins Router is " + (r.enabled ? "on" : "off") + (r.ready ? "" : r.enabled ? " (no pool models yet)" : "") + ". Levels: lite, balanced, ultra (choose with --default router --effort <level>, or --chat <id> --model router --effort <level>).",
+            r.decisionModel ? "Decision model: " + r.decisionModel.provider + "/" + r.decisionModel.model + "." : "No Decision model: routed turns stay on their sticky model. Set one with --decision.",
+            "Prefer plan models on a tie: " + (r.preferPlan ? "yes" : "no") + ".",
+            r.pool.length ? table(["POOL MODEL", "ROLE"], r.pool.map((e) => [e.provider + "/" + e.model, e.tier])) : "The pool is empty. Add models with --add <provider/model>.",
+          ].join("\n"),
+        );
+      }
       if (context.args[0] === "decisions")
         return void context.print(await context.client.call("models.decisions"), (list) =>
           list.length ? table(["DECISION MODEL", "NAME", "PROVIDER"], list.map((m) => [m.provider + "/" + m.model, m.name, m.providerName])) : "No decision models. Switch on OpenRouter, Azure Foundry or an OpenAI endpoint in `botkins providers list`.");
@@ -602,7 +628,7 @@ export const workspace = {
       }
       if (o.model !== undefined) {
         if (!o.chat || o.bot || o.speed || o.default || o.routines || o.subagents || o.compaction || o.backup !== undefined || (o.model === "inherit" && o.effort)) throw usage("Choose --chat and --model, with an optional --effort for a model.");
-        return void context.print(await context.client.call("models.chat", o.chat, o.model, o.effort), m => "Chat model: " + (m.provider ? m.provider + "/" : "") + m.model + ".");
+        return void context.print(await context.client.call("models.chat", o.chat, o.model, o.effort), m => "Chat model: " + (m.provider === "botkins-router" ? "Botkins Router (" + (m.reasoningEffort ?? "balanced") + ")" : (m.provider ? m.provider + "/" : "") + m.model) + ".");
       }
       if (o.speed !== undefined) {
         if (o.default || o.routines || o.subagents || o.compaction || o.backup !== undefined || o.effort || (o.bot && o.chat)) throw usage("Set speed separately, for one scope at a time.");
@@ -621,7 +647,7 @@ export const workspace = {
       }
       if (o.bot || o.chat) throw usage("--bot and --chat go with --speed or --backup.");
       if ([o.routines, o.subagents, o.compaction].filter((v) => v !== undefined).length > 1) throw usage("Set the routines, subagents, and compaction defaults one at a time.");
-      if (o.effort !== undefined && o.routines === undefined && o.subagents === undefined && o.compaction === undefined) throw usage("--effort goes with --routines, --subagents or --compaction <provider/model>.");
+      if (o.effort !== undefined && o.routines === undefined && o.subagents === undefined && o.compaction === undefined && o.default !== "router" && o.default !== "botkins-router/router") throw usage("--effort goes with --routines, --subagents or --compaction <provider/model> (or --default router for a Botkins Router level).");
       if (o.compaction !== undefined) {
         const cleared = o.compaction === "none";
         if (cleared && o.effort !== undefined) throw usage("--effort goes with a model, not with none.");
@@ -643,7 +669,7 @@ export const workspace = {
           model ? "The Default routines model is " + (model.provider ? model.provider + "/" : "") + model.model + (model.reasoningEffort ? " · " + model.reasoningEffort : "") + "." : "Routines have no default model of their own: they use their bot's model, else the default model.",
         );
       }
-      if (o.default !== undefined) return void context.print(await context.client.call("models.default", o.default), (model) => "The default model is " + (model.provider ? model.provider + "/" : "") + model.model + ".");
+      if (o.default !== undefined) return void context.print(await context.client.call("models.default", o.default, o.effort), (model) => "The default model is " + (model.provider === "botkins-router" ? "Botkins Router (" + (model.reasoningEffort ?? "balanced") + ")" : (model.provider ? model.provider + "/" : "") + model.model) + ".");
       context.print(await context.client.call("models"), (models) => (models.length ? table(["MODEL", "NAME", "PROVIDER", ""], models.map((model) => [model.ref, model.name, model.providerName + (model.group ? " › " + model.group : ""), [model.recommended && "recommended", !model.available && "unavailable"].filter(Boolean).join(", ")])) : "No provider is signed in, so there are no models. See `botkins providers list`."));
     },
   },

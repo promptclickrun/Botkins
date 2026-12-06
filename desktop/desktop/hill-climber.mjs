@@ -635,7 +635,8 @@ export class HillClimber {
   async retroSession(botId, plan) {
     const ws = this.ws;
     const bot = ws.bot(botId);
-    const choice = bot.model ?? ws.state.settings.model;
+    const chosen = bot.model ?? ws.state.settings.model;
+    const choice = chosen?.provider === "botkins-router" ? ws.router?.resolve(chosen) ?? chosen : chosen;
     let model = choice;
     try {
       model = cheapModel(choice, await ws.models());

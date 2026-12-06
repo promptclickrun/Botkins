@@ -1,6 +1,7 @@
 // One row of the chat: a person's bubble, a bot's reply on the canvas, its work line, cards and suggested replies,
 // and the line for a turn that ended without finishing. Which rows there are, in which order, is turn.ts.
 import { routedLabel } from "@/features/projects/coordinator";
+import { routerLabel } from "@/features/models/modelRouter";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { BookOpen, Check, CheckSquare, ChevronDown, ChevronRight, CircleAlert, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, Layers, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
@@ -932,6 +933,12 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
           </CardHold>
         ))}
       <Reactions message={message} />
+      {/* Botkins Router ("model-router-v1"): one quiet line on how this reply was made. */}
+      {!!message.router && (
+        <T variant="footnote" color="muted" numberOfLines={2} accessibilityLabel={"How this reply was made: " + routerLabel(message.router)}>
+          {routerLabel(message.router)}
+        </T>
+      )}
       {end && run && <UsageLine chatId={chatId} run={run as CostRun} />}
       {/* A proactive alert: what the bot offers to do, and "Not now". */}
       {!!message.alert && !!speaker && <AlertActions botId={speaker} alert={message.alert} chatId={chatId} />}

@@ -80,6 +80,8 @@ export type DecisionSide = {
   /** Frontier turns the decision model let Botkins skip. */
   avoided: number;
   routingSavedTokens: number;
+  /** Tokens served by a cheaper non-frontier model via Botkins Router (distinct from avoided turns). */
+  routingRoutedTokens?: number;
   /** Estimated USD saved: only from avoided turns with a known price (`savedPriced`); `savedUnpriced` had none. */
   routingSavedUsd: number;
   savedPriced: number;
@@ -88,8 +90,8 @@ export type DecisionSide = {
 };
 export type DecisionSummary = DecisionSide & {
   estimated: true;
-  bySurface: { coordinator: DecisionSide; workflow: DecisionSide };
-  byKind: Partial<Record<"route" | "wake" | "workflow" | "test", DecisionSide>>;
+  bySurface: { coordinator: DecisionSide; workflow: DecisionSide; router?: DecisionSide };
+  byKind: Partial<Record<"route" | "wake" | "workflow" | "router" | "test", DecisionSide>>;
 };
 
 /** Tokens in short: "940", "12.4k", "1.2M". */
@@ -110,6 +112,10 @@ export function decisionMetrics(report: Report) {
     { id: "decision-calls", label: "Decision calls", value: count(d.calls), note: (d.apiPriced ? usd(d.apiCost) : "–") + " API price · " + shortTokens(d.input + d.output) + " tokens" },
     { id: "decision-coordinator", label: "Coordinator routing", value: savedUsd(d.bySurface.coordinator), note: sideNote(d.bySurface.coordinator) },
     { id: "decision-workflow", label: "Workflow gates", value: savedUsd(d.bySurface.workflow), note: sideNote(d.bySurface.workflow) },
+    // Botkins Router ("model-router-v1"): routed turns and what they saved against the frontier pool model.
+    ...(d.bySurface.router?.calls
+      ? [{ id: "decision-router", label: "Botkins Router", value: savedUsd(d.bySurface.router), note: d.bySurface.router.calls + (d.bySurface.router.calls === 1 ? " routed turn" : " routed turns") + " · " + shortTokens(d.bySurface.router.routingRoutedTokens ?? d.bySurface.router.routingSavedTokens) + " tokens served by cheaper models" }]
+      : []),
   ];
 }
 
@@ -678,6 +684,7 @@ function mergeDecisionSide(list: (DecisionSide | undefined)[]): DecisionSide {
     priced: 0,
     avoided: 0,
     routingSavedTokens: 0,
+    routingRoutedTokens: 0,
     routingSavedUsd: 0,
     savedPriced: 0,
     savedUnpriced: 0,
@@ -695,6 +702,7 @@ function mergeDecisionSide(list: (DecisionSide | undefined)[]): DecisionSide {
     out.priced += s.priced || 0;
     out.avoided += s.avoided || 0;
     out.routingSavedTokens += s.routingSavedTokens || 0;
+    out.routingRoutedTokens = (out.routingRoutedTokens || 0) + (s.routingRoutedTokens || 0);
     out.routingSavedUsd += s.routingSavedUsd || 0;
     out.savedPriced += s.savedPriced || 0;
     out.savedUnpriced += s.savedUnpriced || 0;
@@ -722,7 +730,7 @@ function mergeDecisions(list: (DecisionSummary | null | undefined)[]): DecisionS
   if (!present.length) return undefined;
   const base = mergeDecisionSide(present);
   const byKind: DecisionSummary["byKind"] = {};
-  for (const k of ["route", "wake", "workflow", "test"] as const) {
+  for (const k of ["route", "wake", "workflow", "router", "test"] as const) {
     const merged = mergeDecisionSide(present.map((d) => d.byKind?.[k]));
     if (merged.calls > 0) byKind[k] = merged;
   }
@@ -732,6 +740,7 @@ function mergeDecisions(list: (DecisionSummary | null | undefined)[]): DecisionS
     bySurface: {
       coordinator: mergeDecisionSide(present.map((d) => d.bySurface?.coordinator)),
       workflow: mergeDecisionSide(present.map((d) => d.bySurface?.workflow)),
+      router: mergeDecisionSide(present.map((d) => d.bySurface?.router)),
     },
     byKind,
   };

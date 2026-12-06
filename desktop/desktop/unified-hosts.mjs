@@ -952,6 +952,10 @@ const HOST_SCOPED_CALLS = new Set([
   "providers",
   "setProviderEnabled",
   "providerConfigure",
+  // Botkins Router ("model-router-v1"): the settings computer's own pool and providers.
+  "routerStatus",
+  "setRouter",
+  "decisionModels",
   "providerServices",
   "providerSignInStart",
   "providerSignInRead",
@@ -1335,7 +1339,7 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
     return { kind: "remote", hostId: targetHost, name, args: [unscopeId(projectId), message, ...(model !== undefined ? [model] : [])] };
   }
 
-  // `setModel(scope, id, ...)` -> when scope is "bot" or "chat", route by `id`; when "default", route to settingsHost.
+  // `setModel(scope, id, ...)` -> when scope is "bot" or "chat", route by `id`; host-wide defaults route to settingsHost.
   if (name === "setModel") {
     const [scope, id] = args;
     if ((scope === "bot" || scope === "chat") && hasText(id)) {
@@ -1344,6 +1348,15 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
       return { kind: "remote", hostId: targetHost, name, args: unscopeValueForHost(args, targetHost) };
     }
     if (settingsHost && settingsHost !== LOCAL_HOST_ID) {
+      return { kind: "remote", hostId: settingsHost, name, args };
+    }
+    return { kind: "local", args };
+  }
+
+  // Host-level router & provider configuration calls route strictly by `settingsHost` BEFORE scanning args,
+  // so a catalog model ID or provider payload can never redirect the call to another host.
+  if (name === "routerStatus" || name === "setRouter" || name === "decisionModels" || name === "providerConfigure") {
+    if (hasText(settingsHost) && settingsHost !== LOCAL_HOST_ID) {
       return { kind: "remote", hostId: settingsHost, name, args };
     }
     return { kind: "local", args };

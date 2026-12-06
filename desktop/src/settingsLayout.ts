@@ -37,7 +37,8 @@ export type SectionId =
   | "this"
   | "tools"
   | "advanced"
-  | "harness";
+  | "harness"
+  | "router";
 
 /** The views of a bot's page that older callers opened in Settings ("Capabilities", "Bot", "Memory"…). */
 export type BotView = "profile" | "model" | "tools" | "capabilities" | "memory";
@@ -63,6 +64,8 @@ export const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
   tools: ["skills", "mcp", "marketplace"],
   appearance: ["appearance", "sidebar"],
   advanced: ["harness", "node"],
+  // Botkins Router ("model-router-v1") sits one step under the default models.
+  general: ["general", "router"],
   about: ["about", "feedback"],
 };
 
@@ -77,6 +80,8 @@ export const TAB_LABELS: Partial<Record<SectionId, string>> = {
   appearance: "Appearance",
   sidebar: "Side menu",
   harness: "Runtime",
+  general: "Default models",
+  router: "Botkins Router",
   about: "About",
   feedback: "Send feedback",
 };
@@ -115,6 +120,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
     about: "Harness, tool loading, prompt cache, built-in browser and Claude artifacts.",
     words: "harness botkins pi omp copilot sdk provider cli codex claude code opencode tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
   },
+  router: { label: "Botkins Router", about: "Pick the cheapest model and pattern for each turn from a pool of your models.", words: "router botkins router fusion pool lite balanced ultra cascade critique cheapest model tier frontier reviewer decision" },
   experimental: { label: "Experimental", about: "Early features in preview.", words: "proactive beta" },
   feedback: { label: "Send feedback", about: "Report a bug or request a feature.", words: "bug feature issue report diagnostics" },
   about: { label: "About", about: "Version, updates, privacy, and feedback.", words: "version update electron chromium platform privacy telemetry analytics usage diagnostics object id device id" },
@@ -220,6 +226,9 @@ export function sectionFor(tab: string): SectionId {
     "claude artifacts": "harness",
     "built-in browser": "harness",
     advanced: "harness",
+    router: "router",
+    "botkins router": "router",
+    "model router": "router",
   };
   if (legacy[key]) return legacy[key];
   const match = (Object.keys(SECTION_TEXT) as SectionId[]).find((id) => id === key || SECTION_TEXT[id].label.toLowerCase() === key);
