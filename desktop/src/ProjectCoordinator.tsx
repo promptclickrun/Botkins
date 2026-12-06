@@ -7,6 +7,7 @@ import { BotAvatar } from "./Avatar";
 import { canUseProject } from "./access";
 import { useModelCatalog } from "./providers";
 import { RichText } from "./RichText";
+import { CoordinatorRoutingSettings, hasDecisionRouting } from "./DecisionRouting";
 import { briefByline, coordinatorSummary, THINKING_LEVELS, thinkingLabel, type CoordinatorSetting } from "./shared/projectCoordinator";
 import type { Project, State } from "./types";
 import "./jobs.css";
@@ -47,7 +48,7 @@ export function CoordinatorSettings({ state, project }: { state: State; project:
           None
         </button>
         {bots.map((b) => (
-          <button key={b.id} type="button" role="radio" aria-checked={current?.botId === b.id} className="job-bot" disabled={busy} onClick={() => void save({ botId: b.id })}>
+          <button key={b.id} type="button" role="radio" aria-checked={current?.botId === b.id} className="job-bot" disabled={busy} onClick={() => void save({ botId: b.id, ...(current?.routing && { routing: current.routing }) })}>
             <BotAvatar bot={b} size={20} badge={false} />
             {b.name}
           </button>
@@ -92,6 +93,7 @@ export function CoordinatorSettings({ state, project }: { state: State; project:
           </label>
         </div>
       )}
+      {current && hasDecisionRouting(state) && <CoordinatorRoutingSettings state={state} project={project} current={current} save={save} busy={busy} />}
       {error && (
         <p className="field-error" role="alert">
           {error}

@@ -1140,6 +1140,25 @@ export function routeMobileCall(
     if (calls.length === 1) return { kind: "single", hostId: calls[0]!.hostId, args: calls[0]!.args };
   }
 
+  // `testProjectRouting(projectId, message, model?)` -> route solely by projectId, never inspecting free-text `message`.
+  // If projectId is scoped to a host not in the pool, fail before any RPC rather than falling back to primaryId.
+  if (method === "testProjectRouting") {
+    const [projectId, message, model] = args;
+    const parsed = typeof projectId === "string" ? parseScopedId(projectId) : null;
+    if (parsed) {
+      return {
+        kind: "single",
+        hostId: parsed.hostId,
+        args: [parsed.rawId, message, ...(model !== undefined ? [model] : [])],
+      };
+    }
+    return {
+      kind: "single",
+      hostId: ctx.primaryId,
+      args: [projectId, message, ...(model !== undefined ? [model] : [])],
+    };
+  }
+
   const scopedHost = findHostInValue(args);
   if (scopedHost && ctx.poolIds.includes(scopedHost)) {
     return {

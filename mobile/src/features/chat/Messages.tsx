@@ -1,5 +1,6 @@
 // One row of the chat: a person's bubble, a bot's reply on the canvas, its work line, cards and suggested replies,
 // and the line for a turn that ended without finishing. Which rows there are, in which order, is turn.ts.
+import { routedLabel } from "@/features/projects/coordinator";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { BookOpen, Check, CheckSquare, ChevronDown, ChevronRight, CircleAlert, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, Layers, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
@@ -432,11 +433,12 @@ function BubbleHighlightRing({ seq, style }: { seq: number; style: ViewStyle }) 
  * left, on the first of their messages in a row.
  */
 /** Above the person's message in a project chat: who it went to, and the model when one was picked for it ("project-chat-v1"). */
-function AgentCaption({ agent, bots }: { agent: NonNullable<Message["agent"]>; bots: Map<string, Bot> }) {
+function AgentCaption({ agent, routed, bots }: { agent: NonNullable<Message["agent"]>; routed?: Message["routed"]; bots: Map<string, Bot> }) {
   const models = useModels();
   return (
     <T variant="footnote" color="muted" numberOfLines={1}>
-      {agentCaption(agent, [...bots.values()], models)}
+      {/* Routed by a decision model ("decision-routing-v1"): "Routed to Glory · microsoft-decision-1.1 · 94%". */}
+      {routed ? routedLabel(routed, (id) => bots.get(id)?.name) : agentCaption(agent, [...bots.values()], models)}
     </T>
   );
 }
@@ -467,7 +469,7 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
   const above = message.quote || message.answer?.title;
   const column = (
     <View style={left ? { flex: 1, minWidth: 0, alignItems: end, gap: 4 } : { alignItems: end, gap: 4, paddingLeft: "16%" }}>
-      {!!agentBots && !!message.agent && <AgentCaption agent={message.agent} bots={agentBots} />}
+      {!!agentBots && !!message.agent && <AgentCaption agent={message.agent} routed={message.routed} bots={agentBots} />}
       {left && first && !!speaker && (
         <T variant="footnote" weight="500" numberOfLines={1} style={{ color: accentOf(person?.id ?? authorOf(message), dark) }}>
           {speaker}

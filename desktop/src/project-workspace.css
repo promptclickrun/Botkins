@@ -475,6 +475,89 @@
   gap: 6px;
 }
 
+/* Decision-model routing ("decision-routing-v1"): the Coordinator's Routing section and Test routing. */
+.coordinator-routing {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.coordinator-routing .pw-subhead {
+  margin: 0;
+  font: 600 13px/18px var(--font-body);
+  color: var(--ink);
+}
+.coordinator-routing .check-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font: 400 13px/18px var(--font-body);
+}
+.coordinator-routing .check-row small {
+  display: block;
+}
+.routing-test {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.routing-test-row {
+  display: flex;
+  gap: 8px;
+}
+.routing-test-row .record-input {
+  flex: 1;
+  min-width: 0;
+}
+.routing-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.routing-bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.routing-bars li {
+  display: grid;
+  grid-template-columns: minmax(80px, 160px) 1fr 40px;
+  gap: 8px;
+  align-items: center;
+  font: 400 12px/16px var(--font-body);
+  color: var(--muted);
+}
+.routing-bars li.chosen {
+  color: var(--ink);
+  font-weight: 600;
+}
+.routing-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.routing-bar span {
+  display: block;
+  height: 100%;
+  background: var(--muted);
+}
+.routing-bars li.chosen .routing-bar span {
+  background: var(--accent, var(--info));
+}
+.routing-pct {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 /* A result card in a project chat: a thread or a task of the project, and how it went. */
 .project-result-card {
   align-self: stretch;

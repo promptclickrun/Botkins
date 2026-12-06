@@ -1555,6 +1555,8 @@ export class MockBackend {
     if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off") this.capabilities.push("project-chat-v1");
     // "project-coordinator-v1": a project's Coordinator, Brief, threads and result cards. BOTKINS_DEV_COORDINATOR=off is an older computer.
     if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off" && process.env.BOTKINS_DEV_COORDINATOR !== "off") this.capabilities.push("project-coordinator-v1");
+    // "decision-routing-v1": a Decision model routes project messages that name no bot. BOTKINS_DEV_DECISIONS=off is an older computer.
+    if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off" && process.env.BOTKINS_DEV_COORDINATOR !== "off" && process.env.BOTKINS_DEV_DECISIONS !== "off") this.capabilities.push("decision-routing-v1");
     // "task-pipelines-v1": stages and gates for tasks bound to a project's or an Epic's pipeline. BOTKINS_DEV_PIPELINES=off is an older computer.
     if (process.env.BOTKINS_DEV_PIPELINES !== "off") this.capabilities.push(TASK_PIPELINES_CAPABILITY, TASK_FACTORY_CAPABILITY);
     if (this.timeline) this.capabilities.push("turn-timeline-v1");
@@ -3706,6 +3708,9 @@ export class MockBackend {
       } else if (scope === "compaction") {
         if (value) this.state.settings.compactionModel = value;
         else delete this.state.settings.compactionModel;
+      } else if (scope === "decision") {
+        if (value) this.state.settings.decisionModel = { provider: value.provider, model: value.model };
+        else delete this.state.settings.decisionModel;
       } else {
         const target = scope === "bot" ? this.bot(id) : this.chat(id);
         if (value) target.model = value;
@@ -4511,9 +4516,32 @@ export class MockBackend {
       else {
         const bot = this.bot(coordinator.botId);
         if (this.state.settings?.access?.allBots === false && !bot.access?.all && !bot.access?.projects?.includes(id)) throw new Error(bot.name + " doesn't have access to the project “" + project.name + "”.");
-        project.coordinator = { botId: bot.id, ...(coordinator.model && { model: coordinator.model }), ...(coordinator.thinking && { thinking: coordinator.thinking }) };
+        project.coordinator = { botId: bot.id, ...(coordinator.model && { model: coordinator.model }), ...(coordinator.thinking && { thinking: coordinator.thinking }), ...(coordinator.routing && { routing: coordinator.routing }) };
       }
       return project.coordinator ?? null;
+    },
+    // "decision-routing-v1": made-up decision models, and Test routing that leans on bot roles found in the message.
+    decisionModels() {
+      return [
+        { provider: "openrouter", model: "microsoft/microsoft-decision-1.1", name: "Microsoft: Decision 1.1", providerName: "OpenRouter" },
+        { provider: "openrouter", model: "typesafe/jev-1.14", name: "Typesafe: Jev 1.14", providerName: "OpenRouter" },
+      ];
+    },
+    testProjectRouting(id, message) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project?.coordinator) throw new Error("Set this project's coordinator first.");
+      const model = (project.coordinator.routing?.model !== "off" && project.coordinator.routing?.model) || this.state.settings.decisionModel;
+      if (!model) throw new Error("Choose a decision model first.");
+      const bots = this.state.bots.filter((b) => !b.hidden);
+      const words = String(message).toLowerCase();
+      const scored = bots.map((b) => ({ b, s: b.id === project.coordinator.botId ? 1 : 0.2 + (String(b.role ?? "").toLowerCase().split(/\W+/).filter((w) => w.length > 3 && words.includes(w)).length * 2) }));
+      const total = scored.reduce((n, x) => n + x.s, 0);
+      const options = scored.map(({ b, s }) => ({ botId: b.id, name: b.name, coordinator: b.id === project.coordinator.botId, probability: s / total, percent: Math.round((s / total) * 100) })).sort((a, c) => c.probability - a.probability);
+      const top = options[0];
+      const threshold = (project.coordinator.routing?.sensitivity ?? this.state.settings.decisionSensitivity) === "balanced" ? 0.75 : 0.85;
+      const specialist = !top.coordinator && top.probability >= threshold;
+      const coordinator = options.find((o) => o.coordinator);
+      return { model: model.model, provider: model.provider, threshold, botId: specialist ? top.botId : coordinator.botId, bot: specialist ? top.name : coordinator.name, specialist, reason: specialist ? "confident" : top.coordinator ? "coordinator" : "low-confidence", planning: 0.2, latencyMs: 312, inputTokens: 240, options };
     },
     projectBrief(id) {
       const project = this.state.projects.find((p) => p.id === id);

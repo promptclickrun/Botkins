@@ -1,3 +1,4 @@
+import { DecisionModelRows } from "@/features/projects/DecisionRouting";
 import { type Href, router } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
@@ -110,6 +111,7 @@ export default function Providers() {
             onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "compaction" } }) : undefined}
           />
         )}
+        <DecisionModelRows canManage={canManage} />
         {settings?.autoCompactPercent !== undefined && (
           canManageSettings && online ? (
             <ChoiceMenu

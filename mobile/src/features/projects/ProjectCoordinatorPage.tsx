@@ -13,6 +13,7 @@ import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { BotAvatar, EmptyState, Field, Group, Label, Loading, Markdown, Page, Row, space, T, useTheme } from "@/ui";
 import { BarButton } from "./ProjectPage";
+import { CoordinatorRoutingSection } from "./DecisionRouting";
 import { briefByline, coordinatorSummary, THINKING_LEVELS, thinkingLabel, type CoordinatorSetting } from "./coordinator";
 import { findPipeline, SOFTWARE_PIPELINE_ID } from "@/features/work/pipelines";
 import { PipelineChips } from "@/features/work/TaskPipeline";
@@ -68,7 +69,7 @@ export function CoordinatorContent({ project }: { project: Project }) {
                 subtitle={bot.role || undefined}
                 trailing={current?.botId === bot.id ? check : undefined}
                 disabled={busy}
-                onPress={() => void save({ botId: bot.id })}
+                onPress={() => void save({ botId: bot.id, ...(current?.routing && { routing: current.routing }) })}
               />
             ))}
           </Group>
@@ -100,6 +101,7 @@ export function CoordinatorContent({ project }: { project: Project }) {
             </Group>
           </View>
         )}
+        {current && <CoordinatorRoutingSection project={project} current={current} save={save} busy={busy} />}
         <ProjectPipelineSection project={project} />
         <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
           The coordinator answers in the project chat when you pick no other agent. It starts threads, files tasks, keeps the Brief, and reports back. It asks you before anything that can't be undone, such as a merge or a push.

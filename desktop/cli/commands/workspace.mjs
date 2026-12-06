@@ -560,7 +560,7 @@ export const workspace = {
   },
   models: {
     summary: "List the models the signed-in providers offer",
-    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--compaction <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]]",
+    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--compaction <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--decision <provider/model|none> [--sensitivity <conservative|balanced>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]] | botkins models decisions",
     options: {
       model: { type: "string", value: "provider/model|inherit", about: "Set the model of the chat named by --chat" },
       speed: { type: "string", value: "mode", about: "Set fast mode. Fast and Ultrafast use your plan allowance much faster" },
@@ -572,13 +572,25 @@ export const workspace = {
       compaction: { type: "string", value: "provider/model", about: "Make this the Default compaction model: compact-on-resume uses it to summarize idle chats. \"none\" clears it" },
       backup: { type: "string", value: "provider/model", about: "Make this the Backup model: a turn goes on with it when its own model reaches a usage limit or its provider signs out. With --bot, that bot's own backup. \"none\" clears it" },
       effort: { type: "string", value: "level", about: "With --routines, --subagents, --compaction or --backup: the thinking level, such as low or high" },
+      decision: { type: "string", value: "provider/model", about: "Make this the Decision model: a project with a coordinator routes messages that name no bot with it (off unless set). \"none\" clears it. See `botkins models decisions`" },
+      sensitivity: { type: "string", value: "level", about: "With --decision: how sure it must be to skip the coordinator, conservative (85%) or balanced (75%)" },
       clear: { type: "string", value: "hold", about: "With holds: end this hold early (its HOLD from `botkins models holds`), so the next turn tries that model again" },
       yes: { type: "boolean", about: "With holds --clear: don't ask first" },
     },
     details: "A routine uses its own model, else the Default routines model, else its bot's model, else the default model. A subagent uses the model its bot names, else the Default subagents model, else its parent chat's model. Compact-on-resume uses the Default compaction model, else the chat's model. A Backup model is used only when one is set and it can do what the turn uses (its files, MCP servers, browser and computer control, pictures); see `botkins models holds`.",
     async run(context) {
       const o = context.options;
-      if (context.args.length && context.args[0] !== "holds") throw usage("`botkins models` takes options, or `holds`.");
+      if (context.args.length && !["holds", "decisions"].includes(context.args[0])) throw usage("`botkins models` takes options, `holds` or `decisions`.");
+      if (context.args[0] === "decisions")
+        return void context.print(await context.client.call("models.decisions"), (list) =>
+          list.length ? table(["DECISION MODEL", "NAME", "PROVIDER"], list.map((m) => [m.provider + "/" + m.model, m.name, m.providerName])) : "No decision models. Switch on OpenRouter, Azure Foundry or an OpenAI endpoint in `botkins providers list`.");
+      if (o.decision !== undefined || o.sensitivity !== undefined) {
+        // --sensitivity alone keeps the model (an undefined ref reads it).
+        const cleared = o.decision === "none";
+        return void context.print(await context.client.call("models.decision", cleared ? null : o.decision, o.sensitivity), (r) =>
+          r.model ? "The Decision model is " + r.model.provider + "/" + r.model.model + " (" + r.sensitivity + "). Projects with a coordinator route with it." : "No Decision model is set: project messages go to the coordinator, as before.",
+        );
+      }
       if (context.args[0] !== "holds" && (o.clear !== undefined || o.yes)) throw usage("--clear and --yes go with `botkins models holds`.");
       if (context.args[0] === "holds") {
         if (o.clear !== undefined) {
