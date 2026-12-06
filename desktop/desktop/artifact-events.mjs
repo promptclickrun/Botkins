@@ -187,6 +187,13 @@ export class ArtifactEvents {
       const writing = message.interim && message.role === "assistant" && this.ws.state.runs.some((run) => run.id === message.runId && run.status === "Working");
       if (writing) done = Math.min(done, index);
       const botIds = message.botId ? [message.botId] : message.role === "user" ? chat.botIds ?? [chat.botId] : [chat.botId];
+      // For a project's own chat, auto-attach each new file/media message to the project's
+      // Files/Artifacts list once (deduplicated by artifact id and path).
+      const projectAttachBotId = chat.projectChat && chat.projectId ? (message.agent?.botId ?? message.botId ?? botIds[0]) : null;
+      const attachToProject = (recorded) => {
+        if (!recorded || !projectAttachBotId) return;
+        this.ws.projects?.addArtifact(chat.projectId, recorded.id, { silent: true, dedupePath: true });
+      };
       if (message.role === "assistant" && message.text && /media:|!\[/i.test(message.text)) {
         const normalized = normalizeMedia(message.text, this.folder(chat, botIds[0]));
         if (normalized !== message.text) {
@@ -196,7 +203,10 @@ export class ArtifactEvents {
       }
       for (const botId of botIds) {
         const context = { botId, chatId: chat.id, messageIndex: index, time: message.time ?? this.ws.state.runs.find((r) => r.id === message.runId)?.time ?? chat.time ?? 0 };
-        for (const file of message.attachments ?? []) this.ws.artifacts.record(file.path, { ...context, source: message.role === "user" ? "upload" : "media" });
+        for (const file of message.attachments ?? []) {
+          const recorded = this.ws.artifacts.record(file.path, { ...context, source: message.role === "user" ? "upload" : "media" });
+          if (recorded && botId === projectAttachBotId) attachToProject(recorded);
+        }
         if (message.role !== "assistant" || !message.text?.includes("MEDIA:")) continue;
         const roots = this.roots(chat, botId);
         for (const { path, media } of findPathSpans(message.text)) {
@@ -209,7 +219,8 @@ export class ArtifactEvents {
           // arbitrary host files.
           const anywhere = ownerChat;
           if (file && file.kind !== "folder" && (anywhere || roots.some((root) => contained(root, file.path)) || this.ws.artifacts.rows.some((r) => r.botId === botId && r.path === file.path && r.identity === file.identity))) {
-            this.ws.artifacts.record(file.path, { ...context, source: "media" });
+            const recorded = this.ws.artifacts.record(file.path, { ...context, source: "media" });
+            if (recorded && botId === projectAttachBotId) attachToProject(recorded);
           }
         }
       }

@@ -290,16 +290,30 @@ export class Projects {
    * Attaches an artifact to a project: a list on the project, newest first. It changes nothing
    * about the artifact and gives a bot nothing new. One that is already there moves to the
    * front. Returns the project's list as it is afterwards.
+   *
+   * When `silent` is true (auto-attaching while `Workspace.save` is already indexing messages),
+   * updates `p.artifacts` in place without re-entering `ws.save()` and without throwing at the cap.
    */
-  addArtifact(projectId, artifactId) {
-    const p = this.get(projectId);
+  addArtifact(projectId, artifactId, { silent = false, dedupePath = false } = {}) {
+    const p = silent ? this.all.find((item) => item.id === projectId) : this.get(projectId);
+    if (!p) return [];
     const found = typeof artifactId === "string" ? this.ws.artifacts.entry(artifactId) : null;
-    if (!found) throw new Error("This artifact no longer exists.");
+    if (!found) {
+      if (silent) return [...(p.artifacts ?? [])];
+      throw new Error("This artifact no longer exists.");
+    }
     const id = found.artifact.id;
-    const rest = this.attached(p).filter((other) => other !== id);
-    if (rest.length >= MAX_PROJECT_ARTIFACTS) throw new Error("A project holds up to " + MAX_PROJECT_ARTIFACTS + " artifacts. Remove one first.");
+    const samePath = dedupePath && found.artifact.path
+      ? new Set(this.ws.artifacts.rows.filter((r) => r.path === found.artifact.path).map((r) => r.id))
+      : null;
+    const rest = this.attached(p).filter((other) => other !== id && !(samePath?.has(other)));
+    if (rest.length >= MAX_PROJECT_ARTIFACTS) {
+      if (silent) return [...(p.artifacts ?? [])];
+      throw new Error("A project holds up to " + MAX_PROJECT_ARTIFACTS + " artifacts. Remove one first.");
+    }
+    if (p.artifacts?.[0] === id && p.artifacts.length === rest.length + 1) return [...p.artifacts];
     p.artifacts = [id, ...rest];
-    this.ws.save();
+    if (!silent) this.ws.save();
     return [...p.artifacts];
   }
   /** Takes an artifact off a project. One that is not attached is no error. Returns the list afterwards. */

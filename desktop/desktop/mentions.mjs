@@ -60,10 +60,23 @@ export class Mentions {
   }
   /** The folders whose files a chat may mention: each bot's own folder, and a coding chat's project folder. */
   roots(chat) {
-    if (isGroup(chat)) return [];
-    const roots = [{ path: join(this.ws.dir, "files", chat.botId), where: "Bot files" }];
+    if (isGroup(chat) && !chat.projectChat) return [];
+    const seen = new Set();
+    const roots = [];
+    const add = (path, where) => {
+      if (!path || seen.has(path)) return;
+      seen.add(path);
+      roots.push({ path, where });
+    };
+    if (chat.projectChat) {
+      for (const botId of chat.botIds ?? [chat.botId]) add(join(this.ws.dir, "files", botId), "Bot files");
+      const project = this.ws.projects.projectOf(chat);
+      for (const folder of project?.folders ?? (project?.folder ? [project.folder] : [])) add(folder, "Project folder");
+      return roots;
+    }
+    add(join(this.ws.dir, "files", chat.botId), "Bot files");
     const folder = this.ws.projects.folderFor(chat);
-    if (folder) roots.push({ path: folder, where: "Project folder" });
+    if (folder) add(folder, "Project folder");
     return roots;
   }
   /**
@@ -224,7 +237,7 @@ export class Mentions {
         list.push({ kind: "wiki", path: page.path, label: page.label });
         parts.push(page.text);
       } else if (m?.kind === "file") {
-        if (isGroup(chat)) throw new Error("Group chats take text only. Mention files in a chat with one bot.");
+        if (isGroup(chat) && !chat.projectChat) throw new Error("Group chats take text only. Mention files in a chat with one bot.");
         let real;
         try {
           real = realpathSync(String(m.path));

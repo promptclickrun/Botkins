@@ -1066,7 +1066,7 @@ function App() {
         botName={isGroupChat ? "The group" : (agent ?? target).name}
         botLook={(agent ?? target).look}
         botVoice={(agent ?? target).voice}
-        textOnly={!!projectChat}
+        noVoice={!!projectChat}
         agent={projectChat ? (
           <AgentPicker
             bots={projectAgents(state!.projects?.find((p) => p.id === projectChat.projectId))}

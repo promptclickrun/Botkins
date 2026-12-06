@@ -1486,7 +1486,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                       holdMessageModel(nextAgent?.model ?? null, (picked) => pickAgent(chatId, { botId: agentBot.id, model: picked ?? undefined }));
                       router.push({ pathname: "/chat/model", params: { scope: "message", id: agentBot.id } });
                     } : undefined}
-                    textOnly={projectChat ? "The project chat takes text only. Send files in a thread." : undefined}
+                    allowFiles={projectChat}
                     inputRef={input}
                     keyboardProgress={keyboard.progress}
                   />}

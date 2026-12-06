@@ -2,7 +2,7 @@
 // model, for each message (desktop/projects.mjs, desktop/groups.mjs, Workspace.send's `agent`).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
@@ -19,7 +19,7 @@ const models = [
 function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-project-chat-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const log = { sent: [], configs: new Map(), created: [] };
+  const log = { sent: [], attachments: [], configs: new Map(), created: [] };
   let ws;
   const make = (id, config) => {
     log.configs.set(id, config);
@@ -31,8 +31,9 @@ function setup(t) {
       emit: (event) => handlers.forEach((fn) => fn(event)),
       abort: async () => {},
       disconnect: async () => {},
-      async send({ prompt }) {
+      async send({ prompt, attachments }) {
         log.sent.push([id, prompt]);
+        log.attachments.push([id, attachments ?? []]);
         const messageId = id + ":" + log.sent.length;
         const name = ws.state.bots.find((b) => id.endsWith("-" + b.id))?.name ?? "Someone";
         session.emit({ type: "user.message", id: messageId, data: { messageId } });
@@ -50,7 +51,7 @@ function setup(t) {
     listModels: async () => models,
   });
   ws = new Workspace(join(dir, "data"), client, () => {});
-  return { ws, log };
+  return { ws, log, dir };
 }
 
 test("a project has one chat of its own, made once, that is a group with no folder", (t) => {
@@ -157,4 +158,93 @@ test("a team member can only pick an agent their role may use in a project chat"
   const lookups = { chat: () => ({ id: "pc", botId: "b1", projectChat: true, createdBy: "owner" }), bot: (id) => ({ id }) };
   assert.equal(authorize(ana, team, "send", ["pc", "hi", { agent: { botId: "b1" } }], lookups), "");
   assert.match(authorize(ana, team, "send", ["pc", "hi", { agent: { botId: "b2" } }], lookups), /isn't available/);
+});
+
+test("project chats accept attachments, pass them to answering agents, and add them to project artifacts", async (t) => {
+  const { ws, log, dir } = setup(t);
+  const project = { id: ws.projects.create({ name: "Site" }) };
+  const id = ws.projects.projectChat(project.id, "pip");
+  const spec = join(dir, "spec.md");
+  const mockup = join(dir, "mockup.png");
+  writeFileSync(spec, "# Launch Spec\n");
+  writeFileSync(mockup, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+
+  // 1. Send with an attachment to Pip.
+  await ws.send(id, "Review this spec", {
+    agent: { botId: "pip" },
+    attachments: [{ name: "spec.md", path: spec }],
+  });
+  const chat = ws.chat(id);
+  assert.equal(chat.messages[0].attachments?.length, 1);
+  assert.equal(chat.messages[0].attachments[0].path, spec);
+
+  // Pip's session receives both the prompt mentioning the attachment and the SDK attachment itself.
+  const pipSession = memberSessionId(chat, "pip");
+  const pipPrompt = log.sent.find(([s]) => s === pipSession)[1];
+  assert.match(pipPrompt, /\[Attached: spec\.md \(/);
+  const pipAtts = log.attachments.find(([s]) => s === pipSession)[1];
+  assert.equal(pipAtts.length, 1);
+  assert.equal(pipAtts[0].path, spec);
+
+  // The attachment is automatically recorded and added to the project's Files/Artifacts list.
+  let projectArts = ws.projects.artifacts(project.id).items;
+  assert.equal(projectArts.length, 1);
+  assert.equal(projectArts[0].name, "spec.md");
+  assert.equal(projectArts[0].source, "upload");
+
+  // 2. Next message goes to Scout with a second attachment. Scout catches up on both unseen attachments.
+  await ws.send(id, "Check this mockup too", {
+    agent: { botId: "scout" },
+    attachments: [{ name: "mockup.png", path: mockup }],
+  });
+  const scoutSession = memberSessionId(chat, "scout");
+  const scoutAtts = log.attachments.find(([s]) => s === scoutSession)[1];
+  assert.deepEqual(
+    scoutAtts.map((a) => a.path).sort(),
+    [mockup, spec].sort(),
+    "Scout sees both the earlier unseen attachment and the new one",
+  );
+  // Both attachments appear once each in the project's Artifacts section (newest first), without duplicates.
+  projectArts = ws.projects.artifacts(project.id).items;
+  assert.deepEqual(
+    projectArts.map((a) => a.name),
+    ["mockup.png", "spec.md"],
+  );
+
+  // Re-sending the same file doesn't create duplicate entries in the project's Artifacts list.
+  await ws.send(id, "Look at spec again", {
+    agent: { botId: "pip" },
+    attachments: [{ name: "spec.md", path: spec }],
+  });
+  projectArts = ws.projects.artifacts(project.id).items;
+  assert.deepEqual(
+    projectArts.map((a) => a.name),
+    ["spec.md", "mockup.png"],
+  );
+});
+
+test("project chats allow file mentions while ordinary group chats still refuse attachments", async (t) => {
+  const { ws, log, dir } = setup(t);
+  const folder = join(dir, "repo");
+  mkdirSync(folder, { recursive: true });
+  const readme = join(folder, "README.md");
+  writeFileSync(readme, "Hello project");
+  const projectId = ws.projects.create({ name: "Repo", folder });
+  const id = ws.projects.projectChat(projectId, "pip");
+
+  await ws.send(id, "Summarize #README.md", {
+    agent: { botId: "pip" },
+    mentions: [{ kind: "file", path: readme }],
+  });
+  const pipSession = memberSessionId(ws.chat(id), "pip");
+  const pipAtts = log.attachments.find(([s]) => s === pipSession)[1];
+  assert.equal(pipAtts.length, 1);
+  assert.equal(pipAtts[0].path, readme);
+
+  // Ordinary multi-bot group chats still reject attachments.
+  const groupId = ws.createGroupChat(["pip", "scout"]);
+  assert.throws(
+    () => ws.send(groupId, "Here", { attachments: [{ name: "README.md", path: readme }] }),
+    /Group chats take text only/,
+  );
 });
