@@ -764,6 +764,10 @@ export const CHANGES = {
   "tasks.edit": (args, value) => value?.title ?? args?.[0],
   "tasks.move": (args, value) => value?.title ?? args?.[0],
   "tasks.review": (args, value) => value?.title ?? args?.[0],
+  // A saved task filter ("task-factory-v1") is in the log by its name, never its conditions.
+  "tasks.filterSave": (args, value) => value?.name ?? args?.[0]?.name,
+  "tasks.filterRename": (args, value) => value?.name ?? args?.[0],
+  "tasks.filterRemove": (args, value) => value?.name ?? args?.[0],
   // A pipeline change is in the log by its task, project or pipeline name: never a note.
   "tasks.stage": (args, value) => value?.title ?? args?.[0],
   "tasks.gate": (args, value) => value?.title ?? args?.[0],
@@ -953,7 +957,7 @@ export const MORE_READS = {
   bots: ["bots.flags", "bots.proactive", "bots.memory", "bots.learning", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
   chats: ["chats.list", "chats.get", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
   routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "workflows.pipelines", "github.status", "github.installUrl"],
-  projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
+  projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.stats", "tasks.filters", "tasks.filterApply", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
   wiki: ["wiki.tree", "wiki.find", "wiki.page", "wiki.search", "wiki.history", "wiki.version", "wiki.exportPlan"],
   prefs: ["preferences.get", "preferences.harnesses", "usage.report", "usage.export", "usage.turns", "usage.chat", "usage.prices", "cache.info", "workspace.stats", "macTools.status"],
   credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel"],

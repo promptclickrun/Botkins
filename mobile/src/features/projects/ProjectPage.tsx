@@ -53,6 +53,7 @@ import {
 import { PROJECT_COLORS, projectColor } from "./colors";
 import { buildProjectIndex, folderLabel, type ProjectIndexKey, type ProjectIndexRow } from "./logic";
 import { PROJECT_CHAT } from "./projectChat";
+import { ProjectFactory } from "./ProjectFactory";
 
 export default function ProjectPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -303,6 +304,7 @@ export function ProjectIndex({ project }: { project: Project }) {
     () => (allTasks ?? []).filter((t) => t.projectId === project.id && t.status !== "archived"),
     [allTasks, project.id],
   );
+  const factoryOn = useCapability("task-factory-v1");
   const projectEpics = useMemo(() => projectTasks.filter((t) => t.kind === "epic"), [projectTasks]);
   const projectWorkerTasks = useMemo(() => projectTasks.filter((t) => t.kind !== "epic"), [projectTasks]);
 
@@ -496,6 +498,8 @@ export function ProjectIndex({ project }: { project: Project }) {
                   />
                 </View>
               </View>
+              {/* Throughput, cycle time per stage and stuck tasks ("task-factory-v1"). */}
+              {projectWorkerTasks.length > 0 && factoryOn && <ProjectFactory project={project} tasks={projectWorkerTasks} />}
               {projectTasks.length > 0 ? (
                 <Group inset={inset}>
                   {projectEpics.map((ep) => {

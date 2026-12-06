@@ -6,6 +6,9 @@ import { BotAvatar } from "./Avatar";
 import { chatActiveStatus, folderLabel } from "./projectLogic";
 import { projectThreads, taskCounts, type ProjectThread } from "./projectWorkspaceLogic";
 import { BriefCard, hasCoordinator } from "./ProjectCoordinator";
+import { FactorySummary } from "./TaskFactory";
+import { findPipeline } from "./shared/taskPipelines";
+import type { TaskFilter } from "./shared/taskFactory";
 import { THREAD_FILTERS, type ThreadFilter } from "./shared/projectCoordinator";
 import type { Bot, Chat, Project, State } from "./types";
 import "./project-workspace.css";
@@ -35,7 +38,8 @@ export default function ProjectWorkspace({
   newThread?: () => void;
   /** The project's full page, at one of its sections. */
   details: (section?: ProjectDetailsSection) => void;
-  openTasks: () => void;
+  /** The Tasks board for this project; with a task, that task's drawer; with a filter, filtered to it. */
+  openTasks: (taskId?: string, filter?: TaskFilter) => void;
 }) {
   const [filter, setFilter] = useState<ThreadFilter>("all");
   const { own, groups, counts: shown } = projectThreads(state, project.id, filter);
@@ -43,6 +47,9 @@ export default function ProjectWorkspace({
   const coordinator = coordinated && project.coordinator ? state.bots.find((b) => b.id === project.coordinator!.botId) : undefined;
   const counts = taskCounts(state.tasks ?? [], project.id);
   const artifacts = project.artifacts?.length ?? 0;
+  // Throughput, cycle time per stage and stuck tasks ("task-factory-v1"), in the project's pipeline's stage order.
+  const projectTasks = (state.tasks ?? []).filter((t) => t.projectId === project.id);
+  const pipeline = findPipeline(state.workflows, project.defaultPipelineId);
   return (
     <div className="chat-with-list project-workspace">
       <nav className="pw-threads" aria-label={"Threads in " + project.name}>
@@ -102,7 +109,7 @@ export default function ProjectWorkspace({
         <ContextCard icon={<Settings2 size={16} strokeWidth={2.2} />} title="About" open={() => details("overview")}>
           <p className={project.description ? "pw-text" : "pw-text pw-muted"}>{project.description || "Add a description so every agent knows what this project is for."}</p>
         </ContextCard>
-        <ContextCard icon={<KanbanSquare size={16} strokeWidth={2.2} />} title="Board" open={openTasks}>
+        <ContextCard icon={<KanbanSquare size={16} strokeWidth={2.2} />} title="Board" open={() => openTasks()}>
           {counts.total ? (
             <ul className="pw-counts">
               {counts.lanes.map(([lane, n]) => (
@@ -113,6 +120,14 @@ export default function ProjectWorkspace({
             </ul>
           ) : (
             <p className="pw-text pw-muted">No tasks yet.</p>
+          )}
+          {counts.total > 0 && (
+            <FactorySummary
+              tasks={projectTasks}
+              stageOrder={pipeline?.stages ?? []}
+              openTask={(t) => openTasks(t.id)}
+              showStuck={() => openTasks(undefined, { project: project.id, stuck: true })}
+            />
           )}
         </ContextCard>
         {project.folder && (

@@ -1,8 +1,9 @@
 // Every task (the route `/work/tasks`): full 4-view parity with Desktop (Board | List | Epics | Inbox),
-// unified project switcher + quick filters, Actor role badges (bots + people), reviewer actions, and Epic child tree.
-import { router } from "expo-router";
+// unified project switcher + saved filters and swimlanes ("task-factory-v1"), Actor role badges (bots + people), reviewer actions, and Epic child tree.
+import { router, useLocalSearchParams } from "expo-router";
 import {
   AlertTriangle,
+  Bookmark,
   Calendar,
   Check,
   ChevronDown,
@@ -10,18 +11,20 @@ import {
   CircleDashed,
   Layers,
   MessageCircle,
+  Pencil,
   Plus,
   RotateCcw,
   SlidersHorizontal,
+  Trash2,
   User,
 } from "lucide-react-native";
-import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { Fragment, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import type { Bot, BotTask, TaskActor } from "@/link/types";
 import { useBots, useCapability, useMember, usePart, useReady, useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { usePrefs } from "@/state/prefs";
+import { setPrefs, usePrefs } from "@/state/prefs";
 import {
   Badge,
   BotAvatar,
@@ -42,6 +45,7 @@ import {
   T,
   Tap,
   tint,
+  useTextPrompt,
   useTheme,
 } from "@/ui";
 import { PRIORITY_LABEL, STAGE_TONE, STATUS_LABEL, STATUS_TONE } from "./bits";
@@ -54,16 +58,15 @@ import {
   effectiveAssignee,
   effectiveOrchestrator,
   effectiveReviewers,
-  matchesQuickFilter,
   PRIORITY_ORDER,
   reviewProgress,
   STATUS_ORDER,
   taskShortKey,
   type PersonOption,
-  type TaskQuickFilter,
   type TasksViewMode,
 } from "./taskViews";
 import { openTask, TaskRow } from "./Work";
+import { allFilters, isEmptyFilter, matchesTaskFilter, NO_LANE, presetActive, removeFilter, renameFilter, saveFilter, scopeOf, SWIMLANE_MODES, swimlanesOf, withPreset, type SavedTaskFilter, type TaskFilter } from "./factory";
 
 let lastStage: TaskStage | null = null;
 let lastMode: TasksViewMode = "board";
@@ -76,14 +79,6 @@ const VIEW_MODES: readonly { value: TasksViewMode; label: string }[] = [
   { value: "inbox", label: "Inbox" },
 ];
 
-const QUICK_FILTERS: readonly { id: TaskQuickFilter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "mine", label: "Mine" },
-  { id: "review", label: "Review" },
-  { id: "blocked", label: "Blocked" },
-  { id: "high", label: "High+" },
-  { id: "unassigned", label: "Unassigned" },
-];
 
 const openNew = (params?: { kind?: "task" | "epic"; projectId?: string; parentId?: string }) =>
   router.push({ pathname: "/task/[id]", params: { id: "new", ...(params ?? {}) } });
@@ -225,7 +220,13 @@ export default function TasksPage() {
   const [mode, setMode] = useState<TasksViewMode>(lastMode);
   const [projectFilter, setProjectFilter] = useState<string>("");
   const [epicFilter, setEpicFilter] = useState<string>("");
-  const [quickFilter, setQuickFilter] = useState<TaskQuickFilter>("all");
+  // The conditions in force beyond project and epic ("task-factory-v1"), and the saved filters (synced with the computer).
+  const [conditions, setConditions] = useState<TaskFilter>({});
+  const savedFilters = usePrefs((prefs) => prefs.taskFilters);
+  const swimlanes = usePrefs((prefs) => prefs.taskSwimlanes);
+  const canSaveFilters = useCapability("task-factory-v1");
+  const prompt = useTextPrompt();
+  const params = useLocalSearchParams<{ project?: string; stuck?: string; view?: string }>();
   const [showDoneEpics, setShowDoneEpics] = useState(false);
   const [epicsExpanded, setEpicsExpanded] = useState(true);
   const [expandedEpicIds, setExpandedEpicIds] = useState<Record<string, boolean>>({});
@@ -234,6 +235,12 @@ export default function TasksPage() {
     lastMode = next;
     setMode(next);
   };
+  useEffect(() => {
+    // Opened from a project's Board summary: that project, maybe only its stuck tasks.
+    if (params.project) setProjectFilter(params.project);
+    if (params.stuck === "1") setConditions({ stuck: true });
+    if (params.view === "board" || params.view === "list") switchMode(params.view);
+  }, [params.project, params.stuck, params.view]);
 
   const matchesProject = (task: BotTask) => {
     if (!projectFilter) return true;
@@ -257,9 +264,9 @@ export default function TasksPage() {
           task.kind !== "epic" &&
           matchesProject(task) &&
           (!epicFilter || task.parentId === epicFilter) &&
-          matchesQuickFilter(task, quickFilter, currentPersonId, epicMap),
+          matchesTaskFilter(task, conditions, { me: currentPersonId, reviewersOf: (t) => effectiveReviewers(t as BotTask, t.parentId ? epicMap.get(t.parentId) : undefined) }),
       ),
-    [activeAll, projectFilter, epicFilter, quickFilter, currentPersonId, epicMap],
+    [activeAll, projectFilter, epicFilter, conditions, currentPersonId, epicMap],
   );
 
   const inboxItems = useMemo(
@@ -303,6 +310,60 @@ export default function TasksPage() {
       ),
     [filteredTasks],
   );
+
+  // The filter in force as one saved-filter value (project, epic and conditions), and the person's presets.
+  const currentFilter: TaskFilter = {
+    ...(projectFilter && { project: projectFilter === "__none" ? NO_LANE : projectFilter }),
+    ...(epicFilter && { epic: epicFilter }),
+    ...conditions,
+  };
+  const presets = allFilters(savedFilters);
+  const activePreset = presets.find((f) => presetActive(currentFilter, f.filter));
+  const applyPreset = (next: TaskFilter) => {
+    const { project, epic, ...rest } = next;
+    setProjectFilter(project ? (project === NO_LANE ? "__none" : project) : "");
+    setEpicFilter(epic && epic !== NO_LANE ? epic : "");
+    setConditions(rest);
+  };
+  const ownFilters = presets.filter((f) => !f.builtin);
+  const savePreset = () =>
+    prompt.ask({ title: "Save filter", message: "Name this filter. It syncs to your computer and other phones.", confirm: "Save", max: 40, onSubmit: (name) => setPrefs({ taskFilters: saveFilter(ownFilters, name, currentFilter) }) });
+  const renamePreset = (f: SavedTaskFilter) =>
+    prompt.ask({ title: "Rename filter", value: f.name, confirm: "Rename", max: 40, onSubmit: (name) => setPrefs({ taskFilters: renameFilter(ownFilters, f.id, name) }) });
+  const deletePreset = (f: SavedTaskFilter) =>
+    Alert.alert("Delete " + f.name + "?", "The tasks stay. Only the saved filter goes, on every device.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: () => setPrefs({ taskFilters: removeFilter(ownFilters, f.id) }) },
+    ]);
+  // Swimlanes ("task-factory-v1"): the Board's list in rows by epic, assignee or priority.
+  const swimRows = (list: BotTask[]) =>
+    swimlanesOf(list, swimlanes, { epicTitle: (id) => epicMap.get(id)?.title, actorName: (a) => actorDisplayName(a, allBots, people) });
+  const [foldedRows, setFoldedRows] = useState<Record<string, boolean>>({});
+  const laneRows = (list: BotTask[], row: (task: BotTask) => ReactNode, inset: number) =>
+    swimlanes === "none" ? (
+      <Group inset={inset}>{list.map(row)}</Group>
+    ) : (
+      <View style={{ gap: space.md }}>
+        {swimRows(list).map((r) => {
+          const folded = !!foldedRows[swimlanes + ":" + r.key];
+          return (
+            <View key={r.key} style={{ gap: space.xs }}>
+              <Tap
+                onPress={() => setFoldedRows((prev) => ({ ...prev, [swimlanes + ":" + r.key]: !folded }))}
+                feel="select"
+                accessibilityRole="button"
+                accessibilityState={{ expanded: !folded }}
+                style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+              >
+                {folded ? <ChevronRight size={15} color={colors.muted} /> : <ChevronDown size={15} color={colors.muted} />}
+                <Label style={{ marginBottom: 0 }}>{r.label + " · " + r.tasks.length}</Label>
+              </Tap>
+              {!folded && <Group inset={inset}>{(r.tasks as BotTask[]).map(row)}</Group>}
+            </View>
+          );
+        })}
+      </View>
+    );
 
   const botOf = (task: BotTask) => {
     const assignee = effectiveAssignee(task);
@@ -390,7 +451,7 @@ export default function TasksPage() {
             </ScrollView>
           )}
 
-          {/* Quick filter chips for Board & List */}
+          {/* Saved filters for Board & List ("task-factory-v1"): All, the built-in presets, the person's own, Save */}
           {(mode === "board" || mode === "list") && (
             <ScrollView
               horizontal
@@ -398,11 +459,41 @@ export default function TasksPage() {
               style={{ marginHorizontal: -space.xl }}
               contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
             >
-              {QUICK_FILTERS.map((f) => (
-                <Chip key={f.id} label={f.label} selected={quickFilter === f.id} onPress={() => setQuickFilter(f.id)} />
+              <Chip label="All" selected={isEmptyFilter(conditions)} onPress={() => setConditions({})} />
+              {presets.map((f) => (
+                <Chip
+                  key={f.id}
+                  label={f.name}
+                  icon={f.builtin ? undefined : Bookmark}
+                  selected={activePreset?.id === f.id}
+                  onPress={() => applyPreset(activePreset?.id === f.id ? scopeOf(currentFilter) : withPreset(currentFilter, f.filter))}
+                />
+              ))}
+              {activePreset && !activePreset.builtin && canSaveFilters && (
+                <>
+                  <Chip label="Rename" icon={Pencil} onPress={() => renamePreset(activePreset)} />
+                  <Chip label="Delete" icon={Trash2} onPress={() => deletePreset(activePreset)} />
+                </>
+              )}
+              {!activePreset && !isEmptyFilter(conditions) && canSaveFilters && <Chip label="Save filter" icon={Bookmark} onPress={savePreset} />}
+            </ScrollView>
+          )}
+          {mode === "board" && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ marginHorizontal: -space.xl }}
+              contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm, alignItems: "center" }}
+            >
+              <T variant="caption" weight="600" color="muted">
+                Swimlanes
+              </T>
+              {SWIMLANE_MODES.map((m) => (
+                <Chip key={m.id} label={m.label} selected={swimlanes === m.id} onPress={() => setPrefs({ taskSwimlanes: m.id })} />
               ))}
             </ScrollView>
           )}
+          {prompt.node}
 
           {/* BOARD VIEW */}
           {mode === "board" && (
@@ -523,8 +614,9 @@ export default function TasksPage() {
                       {lane.id === "done" ? "Finished work lands here." : "Nothing at " + lane.name + ". Gate: " + lane.gateLabel + "."}
                     </T>
                   ) : (
-                    <Group inset={space.lg + 40 + space.md}>
-                      {lane.tasks.map((task) =>
+                    laneRows(
+                      lane.tasks,
+                      (task) =>
                         task.gate ? (
                           <NeedCard key={task.id} task={task} bots={bots} people={people} canReviewApi={canReviewApi} />
                         ) : (
@@ -533,11 +625,11 @@ export default function TasksPage() {
                             task={task}
                             bot={botOf(task)}
                             projectName={task.projectId ? projectMap.get(task.projectId)?.name : undefined}
-                            epicTitle={!epicFilter && task.parentId ? epicMap.get(task.parentId)?.title : undefined}
+                            epicTitle={!epicFilter && task.parentId && swimlanes !== "epic" ? epicMap.get(task.parentId)?.title : undefined}
                           />
                         ),
-                      )}
-                    </Group>
+                      space.lg + 40 + space.md,
+                    )
                   )}
                 </>
               ) : (
@@ -548,14 +640,11 @@ export default function TasksPage() {
                   {STAGES.find((item) => item.id === deferredStage)!.empty}
                 </T>
               ) : deferredStage === "reviewing" ? (
-                <Group inset={0}>
-                  {shown.map((task) => (
-                    <NeedCard key={task.id} task={task} bots={bots} people={people} canReviewApi={canReviewApi} />
-                  ))}
-                </Group>
+                laneRows(shown, (task) => <NeedCard key={task.id} task={task} bots={bots} people={people} canReviewApi={canReviewApi} />, 0)
               ) : (
-                <Group inset={space.lg + 40 + space.md}>
-                  {shown.map((task) => (
+                laneRows(
+                  shown,
+                  (task) => (
                     <TaskRow
                       key={task.id}
                       task={task}
@@ -563,10 +652,11 @@ export default function TasksPage() {
                       reviewer={task.reviewerBotId ? bots.get(task.reviewerBotId) : undefined}
                       orchestrator={task.orchestratorBotId ? bots.get(task.orchestratorBotId) : undefined}
                       projectName={task.projectId ? projectMap.get(task.projectId)?.name : undefined}
-                      epicTitle={!epicFilter && task.parentId ? epicMap.get(task.parentId)?.title : undefined}
+                      epicTitle={!epicFilter && task.parentId && swimlanes !== "epic" ? epicMap.get(task.parentId)?.title : undefined}
                     />
-                  ))}
-                </Group>
+                  ),
+                  space.lg + 40 + space.md,
+                )
               )}
               {remaining > 0 && (
                 <Button title={`Show more (${remaining} left)`} variant="secondary" onPress={() => setStageLimit((n) => n + STAGE_PAGE_SIZE)} />

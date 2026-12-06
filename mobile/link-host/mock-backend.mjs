@@ -30,6 +30,7 @@ import { setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP } from "./settings-sync.mjs";
+import { TASK_FACTORY_CAPABILITY, taskFiltersField } from "./task-factory.mjs";
 
 const now = () => Date.now();
 
@@ -526,6 +527,7 @@ export function seed() {
       chatDisplay: { ...DEFAULT_CHAT_DISPLAY },
       carouselOrder: [],
       chatChipOrder: [],
+      taskFilters: [],
       teamwork: true,
       // Bots learn from the owner's corrections and their own failures (the desktop's desktop/hill-climber.mjs).
       selfImprovement: true,
@@ -1553,7 +1555,7 @@ export class MockBackend {
     // "project-coordinator-v1": a project's Coordinator, Brief, threads and result cards. BOTKINS_DEV_COORDINATOR=off is an older computer.
     if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off" && process.env.BOTKINS_DEV_COORDINATOR !== "off") this.capabilities.push("project-coordinator-v1");
     // "task-pipelines-v1": stages and gates for tasks bound to a project's or an Epic's pipeline. BOTKINS_DEV_PIPELINES=off is an older computer.
-    if (process.env.BOTKINS_DEV_PIPELINES !== "off") this.capabilities.push(TASK_PIPELINES_CAPABILITY);
+    if (process.env.BOTKINS_DEV_PIPELINES !== "off") this.capabilities.push(TASK_PIPELINES_CAPABILITY, TASK_FACTORY_CAPABILITY);
     if (this.timeline) this.capabilities.push("turn-timeline-v1");
     // "bot-voice-v1": a bot may have a voice of its own. BOTKINS_DEV_BOT_VOICE=off is an older computer.
     this.botVoice = process.env.BOTKINS_DEV_BOT_VOICE !== "off";
@@ -2785,6 +2787,9 @@ export class MockBackend {
       }
       if (rest.chatChipOrder !== undefined) {
         rest.chatChipOrder = chatChipOrderField(rest.chatChipOrder);
+      }
+      if (rest.taskFilters !== undefined) {
+        rest.taskFilters = taskFiltersField(rest.taskFilters);
       }
       if (rest.background) {
         const next = { ...settings.background, ...rest.background };

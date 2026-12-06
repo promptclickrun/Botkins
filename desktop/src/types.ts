@@ -3865,6 +3865,8 @@ export type Preferences = {
   carouselOrder?: string[];
   /** Synced order of the chips over the Threads list ("all", "unread", "running", "archived", "section:<id>"); the leftmost is the view Threads opens on. */
   chatChipOrder?: string[];
+  /** The person's saved task filters ("task-factory-v1"), synced across the window and phones. */
+  taskFilters?: import("./shared/taskFactory").SavedTaskFilter[];
   /** Model used by headless Claude Code artifact sub-runs. */
   claudeArtifactModel?: "haiku" | "sonnet" | "opus";
   /**
