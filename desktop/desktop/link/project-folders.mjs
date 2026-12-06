@@ -8,6 +8,8 @@ export function folderFor(project, chat) {
   };
   // A job in its own worktree works there until it is brought in or its worktree removed (desktop/jobs.mjs).
   if (chat?.job?.where === "worktree" && chat.job.state === "open" && exists(chat.job.path)) return chat.job.path;
+  // A later stage of a task pipeline works in the task's worktree thread (desktop/pipelines.mjs, `chat.worktree`).
+  if (chat?.worktree?.path && exists(chat.worktree.path)) return chat.worktree.path;
   if (project?.folders?.includes(chat?.folder) && exists(chat.folder)) return chat.folder;
   return exists(project?.folder) ? project.folder : null;
 }

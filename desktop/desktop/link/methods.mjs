@@ -80,6 +80,8 @@ export const MCP_APP_METHODS = ["mcpApps.view", "mcpApps.callTool", "mcpApps.rea
 /** A project's jobs ("project-jobs-v1"; desktop/jobs.mjs), the owner's alone (team.mjs). `jobArgs` cuts each to its shape. */
 /** A project's Coordinator, Brief and threads ("project-coordinator-v1"; desktop/coordinator.mjs), the owner's alone (team.mjs). `coordinatorArgs` cuts each to its shape. */
 export const COORDINATOR_METHODS = ["setProjectCoordinator", "projectBrief", "setProjectBrief", "projectThreadStatus", "startProjectThread"];
+/** Task pipelines ("task-pipelines-v1"; desktop/pipelines.mjs). Reading, moving a task's stage and deciding a gate are a person's on a task they may act on (team.mjs); the rest the owner's. `pipelineArgs` cuts each to its shape. */
+export const PIPELINE_METHODS = ["taskPipelines", "saveTaskPipeline", "deleteTaskPipeline", "setProjectPipeline", "setTaskPipeline", "moveTaskStage", "taskStageGate"];
 export const JOB_METHODS = new Set(["projectJobSetup", "approveJobSetup", "startProjectJob", "projectJobStatus", "bringInJob", "catchUpJob", "removeJobWorktree", "startJobTurn"]);
 export const CLAUDE_ARTIFACT_METHODS = ["claudeArtifacts.status", "claudeArtifacts.setModel", "claudeArtifacts.setBotApproval", "claudeArtifacts.revokeBotApproval"];
 /** Live iOS Simulator and Android Emulator host/node calls ("simulators-v1", desktop/simulators.mjs). Owner-only. */
@@ -181,6 +183,8 @@ export const REMOTE_METHODS = new Set([
   ...JOB_METHODS,
   // A project's Coordinator, Brief and threads ("project-coordinator-v1").
   ...COORDINATOR_METHODS,
+  // Task pipelines ("task-pipelines-v1").
+  ...PIPELINE_METHODS,
   // Wiki
   "wikiTree", "wikiPage", "saveWikiPage", "createWikiPage", "createWikiPageFor", "createWikiFolder", "moveWiki",
   "deleteWiki", "searchWiki", "wikiHistory", "wikiVersion", "restoreWikiVersion", "wikiExportPlan", "exportWikiFile",
@@ -932,7 +936,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
       return next;
     }
   }
-  return fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /** The calls of "marketplace-v2-v1", cut to their shape: a listing id, or a review's token and the choices made in it. */
@@ -1208,6 +1212,45 @@ export function coordinatorArgs(method, args) {
   if (o.where !== undefined && !["worktree", "checkout", "chat"].includes(o.where)) throw new Error("Choose worktree, checkout or chat.");
   if (o.title !== undefined && !text(o.title, 200)) throw new Error("A title is 200 characters at most.");
   return [project, { botId: o.botId, prompt: o.prompt, ...(o.where && { where: o.where }), ...(o.title && { title: o.title }) }];
+}
+
+/**
+ * Task pipelines ("task-pipelines-v1"), cut to their shape: ids as plain strings, a gate's decision, a note, and of a
+ * pipeline only its name, description, project and stages (each stage's own fields are checked by the computer).
+ */
+export function pipelineArgs(method, args) {
+  if (!PIPELINE_METHODS.includes(method)) return null;
+  const id = (value, what) => {
+    if (typeof value !== "string" || !value || value.length > 200 || value.includes("\0")) throw new Error("Unknown " + what);
+    return value;
+  };
+  const optId = (value, what) => (value === null || value === undefined || value === "" ? null : id(value, what));
+  const note = (value) => {
+    if (value === undefined || value === null) return "";
+    if (typeof value !== "string" || value.length > 4000) throw new Error("A note is 4,000 characters at most.");
+    return value;
+  };
+  if (method === "taskPipelines") return [optId(args[0], "project")];
+  if (method === "deleteTaskPipeline") return [id(args[0], "pipeline")];
+  if (method === "setProjectPipeline") return [id(args[0], "project"), optId(args[1], "pipeline")];
+  if (method === "setTaskPipeline") return [id(args[0], "task"), optId(args[1], "pipeline")];
+  if (method === "moveTaskStage") return [id(args[0], "task"), id(args[1], "stage"), note(args[2])];
+  if (method === "taskStageGate") {
+    if (!["approve", "send_back", "ship"].includes(args[1])) throw new Error("Use approve, send_back or ship.");
+    return [id(args[0], "task"), args[1], note(args[2])];
+  }
+  const p = args[0];
+  if (!p || typeof p !== "object" || Array.isArray(p)) throw new Error("Give the pipeline a name and its stages.");
+  if (typeof p.name !== "string" || !p.name.trim() || p.name.length > 80) throw new Error("Give the pipeline a name (80 characters at most).");
+  if (!Array.isArray(p.stages) || !p.stages.length || p.stages.length > 12) throw new Error("A pipeline has 1 to 12 stages.");
+  if (JSON.stringify(p.stages).length > 120_000) throw new Error("These stages are too long.");
+  return [{
+    ...(p.id !== undefined && p.id !== null && { id: id(p.id, "pipeline") }),
+    name: p.name,
+    ...(typeof p.description === "string" && { description: p.description.slice(0, 500) }),
+    ...(p.projectId !== undefined && { projectId: optId(p.projectId, "project") }),
+    stages: p.stages,
+  }];
 }
 
 /**

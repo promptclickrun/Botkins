@@ -569,6 +569,8 @@ export class Tasks {
     parentId,
     dependsOn,
     attachments,
+    pipelineId,
+    verifier,
   }, createdBy = "person") {
     if (botId != null) this.ws.bot(botId);
     if (orchestratorBotId != null) this.ws.bot(orchestratorBotId);
@@ -585,6 +587,9 @@ export class Tasks {
     if (review !== undefined && !REVIEW_MODES.includes(review)) throw new Error("Use person, creator, bot or auto for review.");
     if (kind !== undefined && !KINDS.includes(kind)) throw new Error("Use task or epic for kind.");
     const checkedAttachments = attachments !== undefined ? validateAttachments(attachments) : undefined;
+    // Who runs a pipeline's Verify stage when it names no bot ("task-pipelines-v1"): a bot or a person.
+    const checkedVerifier = verifier !== undefined ? this.checkActor(verifier, "verifier") : undefined;
+    if (pipelineId !== undefined && pipelineId !== null && this.ws.pipelines) this.ws.pipelines.get(pipelineId);
     const now = Date.now();
     if (id) {
       const task = this.get(id);
@@ -623,6 +628,10 @@ export class Tasks {
         else delete task.targetDate;
       }
       if (task.kind === undefined) delete task.kind;
+      if (checkedVerifier !== undefined) {
+        if (checkedVerifier) task.verifier = checkedVerifier;
+        else delete task.verifier;
+      }
       if (checkedOrchestrator !== undefined) {
         if (checkedOrchestrator === null) {
           delete task.orchestrator;
@@ -683,6 +692,8 @@ export class Tasks {
       }
       this.tie(task, links, createdBy);
       this.syncBackToProjectTodo(task);
+      // A change of pipeline (an Epic's binding, or a task entering or leaving one) goes through the engine.
+      if (pipelineId !== undefined && this.ws.pipelines && (pipelineId ?? null) !== (task.pipelineId ?? null)) this.ws.pipelines.setTask(task.id, pipelineId, createdBy);
       if (status) {
         this.move(id, status, { by: createdBy });
       } else if (task.status === "review" && (orchestratorBotId !== undefined || checkedOrchestrator !== undefined || checkedReviewers !== undefined || review !== undefined)) {
@@ -756,6 +767,8 @@ export class Tasks {
       ...(reviewRule && { reviewRule }),
       ...(checkedTargetDate && { targetDate: checkedTargetDate }),
       ...(checkedAttachments?.length && { attachments: checkedAttachments }),
+      ...(checkedVerifier && { verifier: checkedVerifier }),
+      ...(effectiveKind === "epic" && pipelineId && { pipelineId }),
       createdAt: now,
       updatedAt: now,
     };
@@ -769,8 +782,13 @@ export class Tasks {
     }
     this.tie(task, links, createdBy);
     this.all.unshift(task);
+    // A task under a project or an Epic bound to a pipeline joins it at its first stage ("task-pipelines-v1").
+    // An explicit `pipelineId` (null for none) wins over the binding.
+    if (effectiveKind !== "epic") this.ws.pipelines?.adopt(task, { explicit: pipelineId });
     this.ws.save();
     this.ws.events?.emit("task.created", { task, from: null, to: task.status });
+    // A Ready task in a pipeline runs its first stage's entry action (a run waits for the dispatcher).
+    if (task.status === "ready" && this.ws.pipelines?.owns(task)) this.ws.pipelines.activate(task, this.ws.pipelines.stageOfTask(task), { by: createdBy });
     return task.id;
   }
   /**
@@ -787,6 +805,11 @@ export class Tasks {
     if (!canLeaveWorking && !allowedTransition(from, status)) throw new Error("Cannot move a task from " + from + " to " + status + ".");
     const note = noteField(options?.note);
     const by = options?.by ?? "person";
+    // A task in a pipeline moves through its stages; a lane move is turned into what it means there.
+    if (this.ws.pipelines?.owns(task) && from !== status) {
+      if (canLeaveWorking) delete task.stoppedAt;
+      return this.ws.pipelines.laneMove(task, status, { by, note });
+    }
     const now = Date.now();
     task.status = status;
     delete task.stoppedAt;
@@ -839,6 +862,10 @@ export class Tasks {
     }
     if (task.status !== "review") {
       throw new Error("Only tasks in Review can receive a review decision.");
+    }
+    // A pipeline gate decides it (review stage, approval, or a person's work).
+    if (this.ws.pipelines?.owns(task) && task.gate) {
+      return this.ws.pipelines.decide(id, decision === "approved" ? "approve" : "send_back", { actor, note }).then(() => this.get(id));
     }
     const reviewer = this.checkActor(actor, "reviewer");
     const cleanNote = noteField(note);
@@ -1057,8 +1084,15 @@ export class Tasks {
   start(id) {
     const task = this.get(id);
     if (task.kind === "epic") throw new Error("Epics organize child tasks rather than running directly. Start its child tasks instead.");
-    if (!task.botId) throw new Error("Give the task to a bot first.");
     if (task.status === "working") return;
+    // A pipeline stage runs in its own chat or the task's worktree thread, with its own bot (desktop/pipelines.mjs).
+    if (this.ws.pipelines?.owns(task)) {
+      if (task.gate) throw new Error("This task waits at its " + (this.ws.pipelines.stageName(task) ?? "stage") + " gate.");
+      const run = this.ws.pipelines.runStage(task);
+      run.catch((error) => console.error("Task:", error.message));
+      return run;
+    }
+    if (!task.botId) throw new Error("Give the task to a bot first.");
     if (this.ws.closing) throw new Error("Botkins is closing");
     // Reuse the task's chat unless it is gone or busy with something else; then start a fresh one.
     const reuse = Boolean(task.chatId && this.ws.state.chats.some((c) => c.id === task.chatId && c.botId === task.botId) && !this.ws.active.has(task.chatId));
@@ -1314,6 +1348,8 @@ export class Tasks {
     const from = task.status;
     const now = Date.now();
     run.chatTaskId = task.id;
+    // The person picked the work up in the stage's chat: a gate that waited is decided again when this turn ends.
+    if (this.ws.pipelines?.owns(task)) delete task.gate;
     delete task.stoppedAt;
     delete task.problem;
     delete task.pendingNote;
@@ -1365,6 +1401,7 @@ export class Tasks {
     const taskId = run.taskId || run.chatTaskId;
     const task = taskId ? this.all.find((t) => t.id === taskId) : null;
     if (!task || task.status !== "working") return;
+    if (this.ws.pipelines?.handlesRun(task, run)) return this.ws.pipelines.runFinished(task, run);
     if (task.runId && task.runId !== run.id && task.chatId && this.ws.active?.has(task.chatId)) return;
     const from = task.status;
     const chat = this.ws.state.chats.find((c) => c.id === run.chatId);
@@ -1434,27 +1471,31 @@ export class Tasks {
     }
     const { tasksMax, tasksPerBot } = taskLimits(this.ws.state.settings);
     const running = this.all.filter((t) => t.status === "working" && !this.isStoppedIdle(t));
+    // The bot a task runs on: its assignee, or a pipeline stage's own bot (the orchestrator for a Spec, a verifier).
+    const runner = (t) => (this.ws.pipelines?.owns(t) ? this.ws.pipelines.dispatchBot(t) ?? (t.stageRun?.botId ?? null) : t.botId);
     const perBot = new Map();
-    for (const t of running) perBot.set(t.botId, (perBot.get(t.botId) ?? 0) + 1);
+    for (const t of running) perBot.set(runner(t), (perBot.get(runner(t)) ?? 0) + 1);
     // Most urgent first; among equals, the oldest (new tasks are added at the front of the list).
     const rank = (t) => PRIORITIES.indexOf(t.priority);
     const ready = this.all
       // Epics organize child tasks; only regular tasks with a bot are dispatched.
       // A task that waits on others stays Ready until each of them is Done (see `links` at the top).
-      .filter((t) => t.kind !== "epic" && t.status === "ready" && t.botId && !(t.chatId && this.ws.active.has(t.chatId)) && !this.waitingOn(t).length)
+      .filter((t) => t.kind !== "epic" && t.status === "ready" && runner(t) && !(t.chatId && this.ws.active.has(t.chatId)) && !this.waitingOn(t).length)
       .sort((a, b) => rank(b) - rank(a) || this.all.indexOf(b) - this.all.indexOf(a));
     let count = running.length;
     for (const next of ready) {
       if (count >= tasksMax || this.ws.closing) break;
-      if ((perBot.get(next.botId) ?? 0) >= tasksPerBot) continue;
+      const botId = runner(next);
+      if ((perBot.get(botId) ?? 0) >= tasksPerBot) continue;
       try {
         this.start(next.id);
       } catch (error) {
         console.error("Task:", error.message);
         continue;
       }
-      if (next.status !== "working") continue;
-      perBot.set(next.botId, (perBot.get(next.botId) ?? 0) + 1);
+      // A pipeline stage starts asynchronously (a worktree may be made first): count it as started.
+      if (next.status !== "working" && !this.ws.pipelines?.owns(next)) continue;
+      perBot.set(botId, (perBot.get(botId) ?? 0) + 1);
       count++;
     }
   }
@@ -1608,6 +1649,9 @@ export class Tasks {
         result: t.result,
         problem: t.problem,
         ...(t.history?.length && { history: t.history.slice(-10) }),
+        // Its pipeline, stage and open gate ("task-pipelines-v1"), or an Epic's bound pipeline.
+        ...(this.ws.pipelines?.summary(t) ?? {}),
+        ...(t.kind === "epic" && t.pipelineId && { pipeline: this.ws.pipelines?.find(t.pipelineId)?.name ?? t.pipelineId }),
       };
     };
     /** The tasks a bot names to tie one to: its own, ones it made, or ones it orchestrates/reviews. */
@@ -1628,7 +1672,10 @@ export class Tasks {
       parent: { type: "string", description: "The id of the Epic or parent task that this one rolls under. An empty string takes it away." },
       project: { type: "string", description: "Project name or id to associate this task or Epic with. An empty string clears it." },
       attachments: { type: "array", items: string, maxItems: MAX_ATTACHMENTS, description: "Optional full paths to existing files (such as plans or specs) to attach to this task or Epic (up to " + MAX_ATTACHMENTS + "). An empty list clears them." },
+      pipeline: { type: "string", description: "A task pipeline by name or id (such as \"Software\": Spec, Build in a git worktree, Review, Verify, Ship). On an Epic, its new child tasks move through it; on a task, it moves through it from the first stage. Left out, a task follows its Epic's or project's pipeline, if any. \"none\" uses the plain lanes." },
+      verifier: actorParamSchema("Bot or person who runs a pipeline's Verify stage (defaults to the assignee)."),
     };
+    const pipelineRef = (ref, projectId) => (ref === undefined || !this.ws.pipelines ? undefined : this.ws.pipelines.byRef(ref, projectId ?? null));
     return [
       tool(
         "task_create",
@@ -1654,7 +1701,7 @@ export class Tasks {
         },
         ["title"],
         async (rawArgs, call) => {
-          const { title, details, kind, bot: name, assignee, priority, status, review, orchestrator, reviewer, reviewers, review_rule: reviewRule, target_date: targetDate, project, attachments } = rawArgs;
+          const { title, details, kind, bot: name, assignee, priority, status, review, orchestrator, reviewer, reviewers, review_rule: reviewRule, target_date: targetDate, project, attachments, pipeline, verifier } = rawArgs;
           const tied = tiesFrom(rawArgs);
           if (created >= PER_TURN) throw new Error("Create at most ten tasks per reply.");
           if (this.all.filter((t) => !["done", "archived"].includes(t.status)).length >= MAX_OPEN)
@@ -1705,6 +1752,8 @@ export class Tasks {
               createdChatId: chat.id,
               ...(projectId !== undefined && { projectId }),
               ...(attachments !== undefined && { attachments }),
+              ...(pipeline !== undefined && { pipelineId: pipelineRef(pipeline, projectId) }),
+              ...(verifier !== undefined && { verifier: actorByRef(verifier, "verifier") }),
               ...tied,
             },
             bot.id,
@@ -1772,10 +1821,11 @@ export class Tasks {
           review_rule: { type: "string", enum: REVIEW_RULES, description: "\"all\" (default) or \"any\"." },
           target_date: { type: "string", description: "Target date (YYYY-MM-DD) or empty string to clear." },
           note: { type: "string", description: "Feedback or reason for moving the task (used when sending work back to ready or reopening)." },
+          stage: { type: "string", description: "Move a task in a pipeline to this stage (its name or id, or \"done\"). At a gate you review, prefer status done (approve) or ready with a note (send back)." },
           ...ties,
         },
         ["id"],
-        async ({ id, title, details, kind, priority, status, bot: botRef, assignee, review, orchestrator, reviewer, reviewers, review_rule: reviewRule, target_date: targetDate, project, note, depends_on: waits, parent, attachments }) => {
+        async ({ id, title, details, kind, priority, status, bot: botRef, assignee, review, orchestrator, reviewer, reviewers, review_rule: reviewRule, target_date: targetDate, project, note, depends_on: waits, parent, attachments, pipeline, verifier, stage }) => {
           const t = this.get(id);
           if (!this.canManage(bot, t)) throw new Error("You can only change your own tasks, or tasks you created or orchestrate.");
           const orchRef = orchestrator !== undefined ? orchestrator : (reviewers === undefined ? reviewer : undefined);
@@ -1918,7 +1968,24 @@ export class Tasks {
             this.tie(t, this.links(t.id, t.botId, { ...tiesFrom({ depends_on: waits, parent }), ...(nextProjectId !== undefined && { projectId: nextProjectId }) }), bot.id);
             t.updatedAt = Date.now();
           }
-          if (status && t.id !== run.taskId) {
+          if (verifier !== undefined && t.id !== run.taskId) {
+            const v = verifier === "" || verifier === null ? null : actorByRef(verifier, "verifier");
+            if (v) t.verifier = v;
+            else delete t.verifier;
+          }
+          if (pipeline !== undefined && t.id !== run.taskId) this.ws.pipelines?.setTask(t.id, pipelineRef(pipeline, t.projectId), bot.id);
+          if (stage !== undefined && t.id !== run.taskId) {
+            const p = this.ws.pipelines?.pipelineOf(t);
+            if (!p) throw new Error("That task isn't in a pipeline.");
+            const wanted = String(stage).trim().toLowerCase();
+            const found = wanted === "done" ? { id: "done" } : p.stages.find((s) => s.id === wanted || s.name.toLowerCase() === wanted);
+            if (!found) throw new Error("Its pipeline has no stage “" + stage + "”. Stages: " + p.stages.map((s) => s.name).join(", ") + ", done.");
+            this.ws.pipelines.moveTo(t.id, found.id, { by: bot.id, note: note ?? "" });
+          }
+          if (status && t.id !== run.taskId && this.ws.pipelines?.owns(t) && t.gate) {
+            // A gate this bot reviews: done approves, ready (or later) sends it back with the note.
+            await this.ws.pipelines.decide(t.id, status === "done" ? "approve" : "send_back", { actor: { kind: "bot", id: bot.id }, note: note ?? "" });
+          } else if (status && t.id !== run.taskId) {
             const epic = this.ancestorEpic(t);
             const proj = t.projectId ? this.ws.state.projects?.find((p) => p.id === t.projectId) ?? null : null;
             const configured = taskReviewers(t, { epic, project: proj, isBot: (bId) => this.ws.state.bots.some((b) => b.id === bId) });

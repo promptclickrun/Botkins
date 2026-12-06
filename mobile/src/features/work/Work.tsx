@@ -22,6 +22,7 @@ import { buildNotifyTargetView } from "./notifyTargets";
 import { workflowGithubRevokedLabel } from "@/features/workflows/github";
 import { cronLabel, scheduleLabel } from "./cron";
 import { dayWord, projectProgress, taskCounts, tasksIn, type TaskView, upNext } from "./overview";
+import { findPipeline, stageChip } from "./pipelines";
 
 export const openTask = (id: string) => router.push({ pathname: "/task/[id]", params: { id } });
 const openRoutine = (id: string) => router.push({ pathname: "/routine/[id]", params: { id } });
@@ -279,9 +280,14 @@ export function TaskRow({
   orchestrator?: Bot;
 }) {
   const { colors } = useTheme();
-  const subtitle = taskSubtitle(task, bot, reviewer, { projectName, epicTitle, orchestrator });
+  const workflows = useWorkflows();
+  const chip = task.pipelineId ? stageChip(task, findPipeline(workflows, task.pipelineId)) : null;
+  const subtitle = taskSubtitle(task, bot, reviewer, { projectName, epicTitle, orchestrator, ...(chip && { stage: chip.label }) });
   const action =
-    task.status === "review" ? (
+    task.status === "review" && task.gate ? (
+      // A pipeline gate: approving passes it ("task-pipelines-v1"); the detail page has send back.
+      <Button title={task.gate.reason === "bring_in" ? "Bring in" : "Approve"} variant="ghost" size="sm" onPress={() => void attempt(api.taskStageGate(task.id, "approve"), "Approved")} accessibilityLabel={"Approve " + task.title} />
+    ) : task.status === "review" ? (
       <Button title="Approve" variant="ghost" size="sm" onPress={() => void attempt(api.moveTask(task.id, "done"), "Approved")} accessibilityLabel={"Approve " + task.title} />
     ) : task.status === "done" ? (
       <Button title="Reopen" variant="ghost" size="sm" onPress={() => void attempt(api.moveTask(task.id, "ready"), "Reopened")} accessibilityLabel={"Reopen " + task.title} />

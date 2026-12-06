@@ -41,7 +41,7 @@ const THINKING = ["low", "medium", "high", "xhigh"];
 export const COORDINATOR_PLAYBOOK = [
   "You are this project's Coordinator. The person talks to you here by default. Run this loop on every message and every result card:",
   "1. Intake: decide whether the message needs an answer, a thread, or tracked work.",
-  "2. Plan: break tracked work into an epic and tasks (task_create, kind \"epic\" for the epic), each with a bot, an orchestrator and review.",
+  "2. Plan: break tracked work into an epic and tasks (task_create, kind \"epic\" for the epic), each with a bot, an orchestrator and review. For code work, give the epic (or the task) a pipeline, such as \"Software\": Spec, Build in its own git worktree, Review, Verify, Ship.",
   "3. Dispatch: start threads (thread_start) and file tasks, picking bots by their role and their access to this project.",
   "4. Track: on each result card, accept the work, start follow-up work, or send it back with a note.",
   "5. Brief: record decisions, changed goals and conventions in the project Brief (brief_update). Keep it short and current; remove facts that no longer hold.",
@@ -239,7 +239,7 @@ export class Coordinator {
    * commands are not approved yet asks the person first when `ask` is given (a coordinator's turn), else refuses.
    * Returns { chatId, where, branch? }.
    */
-  async startThread(projectId, { botId, prompt, where = "worktree", title } = {}, { by = "person", ask, author, wake } = {}) {
+  async startThread(projectId, { botId, prompt, where = "worktree", title } = {}, { by = "person", ask, author, wake, turn } = {}) {
     const project = this.ws.projects.get(projectId);
     if (typeof prompt !== "string" || !prompt.trim() || prompt.length > MAX_PROMPT) throw new Error("Give the thread a prompt (up to 32,000 characters).");
     if (!["worktree", "checkout", "chat"].includes(where)) throw new Error("Choose worktree, checkout or chat.");
@@ -275,7 +275,7 @@ export class Coordinator {
           await this.ws.jobs.approveSetup(project.id, undefined, info.hash);
         }
       }
-      [chatId] = await this.ws.jobs.start(project.id, { botIds: [bot.id], prompt, where }, author);
+      [chatId] = await this.ws.jobs.start(project.id, { botIds: [bot.id], prompt, where, ...(title?.trim() && { topic: title.trim() }), ...(turn && { turn }) }, author);
       const chat = this.ws.chat(chatId);
       if (title?.trim()) chat.title = clip(title.trim(), 80);
       chat.thread = { by, startedAt: Date.now(), ...(wake && { depth: wake.depth }) };
@@ -357,6 +357,9 @@ export class Coordinator {
       ...(task.chatId && { chatId: task.chatId }),
       state: to === "done" ? "done" : to === "review" ? "review" : "blocked",
       summary: clip((to === "blocked" ? task.problem : task.result) || "", RESULT_SHOWN),
+      // A task in a pipeline says which stage it reached, and a gate that waits on a person says so ("task-pipelines-v1").
+      ...(this.ws.pipelines?.stageName(task) && { stage: this.ws.pipelines.stageName(task) }),
+      ...(task.gate?.waitingOn?.some((a) => a.kind === "person") && to === "review" && { needsYou: true }),
     };
     this.postCard(project, card);
     // A task the coordinator reviews already wakes it in the task's review chat (desktop/tasks.mjs): no second wake.
@@ -489,6 +492,6 @@ export function cardText(card, botName) {
       ? card.state === "started"
         ? "Thread started: " + card.title + (who ? " (" + who + ")" : "") + (card.branch ? " on " + card.branch : "")
         : "Thread " + card.state + ": " + card.title + (who ? " (" + who + ")" : "")
-      : (card.kind === "epic" ? "Epic " : "Task ") + (card.state === "review" ? "ready for review" : card.state) + ": " + card.title + (who ? " (" + who + ")" : "");
+      : (card.kind === "epic" ? "Epic " : "Task ") + (card.state === "review" ? (card.needsYou ? "waiting for you" : "ready for review") : card.state) + (card.stage ? " at " + card.stage : "") + ": " + card.title + (who ? " (" + who + ")" : "");
   return head + (card.summary ? "\n" + card.summary : "");
 }

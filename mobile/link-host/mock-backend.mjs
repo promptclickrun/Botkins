@@ -21,6 +21,7 @@ import { currentBotBundle, templateBundle, templateFileBundle, templateForReader
 import { hasAction, roleOfMember } from "./team.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
 import { ROUTINE_RUNS, routineRunDetail, routineRuns } from "./routine-runs.mjs";
+import { TASK_PIPELINES_CAPABILITY, findPipeline, nextStage, normalizeStages, pipelineIdOf, pipelinesFor, sendBackStage } from "./task-pipelines.mjs";
 import { proactiveChats, proactivePatch, proactiveSees, proactiveStart } from "./proactive-rules.mjs";
 import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, visibleChat } from "./main-chat.mjs";
 import { Failure } from "./tools.mjs";
@@ -1551,6 +1552,8 @@ export class MockBackend {
     if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off") this.capabilities.push("project-chat-v1");
     // "project-coordinator-v1": a project's Coordinator, Brief, threads and result cards. BOTKINS_DEV_COORDINATOR=off is an older computer.
     if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off" && process.env.BOTKINS_DEV_COORDINATOR !== "off") this.capabilities.push("project-coordinator-v1");
+    // "task-pipelines-v1": stages and gates for tasks bound to a project's or an Epic's pipeline. BOTKINS_DEV_PIPELINES=off is an older computer.
+    if (process.env.BOTKINS_DEV_PIPELINES !== "off") this.capabilities.push(TASK_PIPELINES_CAPABILITY);
     if (this.timeline) this.capabilities.push("turn-timeline-v1");
     // "bot-voice-v1": a bot may have a voice of its own. BOTKINS_DEV_BOT_VOICE=off is an older computer.
     this.botVoice = process.env.BOTKINS_DEV_BOT_VOICE !== "off";
@@ -1807,6 +1810,30 @@ export class MockBackend {
   info() {
     return { app: "botkins", version: this.updates?.current ?? "0.8.0-demo", platform: process.platform };
   }
+  /** A demo task joins its Epic's or project's pipeline ("task-pipelines-v1"); `explicit` (null for none) wins. */
+  demoAdopt(task, explicit) {
+    const id = explicit !== undefined ? explicit : pipelineIdOf(task, { tasks: this.state.tasks, projects: this.state.projects });
+    const pipeline = id && findPipeline(this.state.workflows ?? [], id);
+    if (!pipeline) return;
+    task.pipelineId = pipeline.id;
+    this.demoEnter(task, pipeline.stages[0]);
+  }
+  /** The demo's stage entry: a run stage shows as working, a gate that waits on a person as review. Nothing runs. */
+  demoEnter(task, stage, note = "") {
+    const ts = now();
+    task.stageId = stage.id;
+    task.stageHistory = [...(task.stageHistory ?? []), { stageId: stage.id, name: stage.name, enteredAt: ts, by: "person", byName: "Person", ...(note && { note }) }].slice(-50);
+    delete task.gate;
+    const waits = stage.exitGate.kind !== "auto" && stage.entryAction.kind !== "run";
+    if (task.status !== "later") task.status = waits || stage.exitGate.kind === "person_approval" ? "review" : stage.mappedStatus === "done" ? "done" : "ready";
+    if (task.status === "review") task.gate = { stageId: stage.id, kind: stage.exitGate.kind, waitingOn: [{ kind: "person", id: "owner" }], since: ts, reason: stage.entryAction.kind === "review" ? "review" : stage.entryAction.kind === "ship" ? "bring_in" : stage.exitGate.kind };
+    task.updatedAt = ts;
+  }
+  demoClose(task, outcome, note = "") {
+    const open = [...(task.stageHistory ?? [])].reverse().find((h) => h.stageId === task.stageId && !h.exitedAt);
+    if (open) Object.assign(open, { exitedAt: now(), outcome, by: "person", byName: this.caller?.name || "Person", ...(note && { note }) });
+  }
+
   snapshot() {
     // The script commands, by name, where the link's team rule reads them (state.skills.scripts, as the computer keeps them with their hashes).
     const scripts = Object.fromEntries(this.skillList.filter((skill) => skill.command === "script").map((skill) => [skill.name, "demo"]));
@@ -3891,10 +3918,92 @@ export class MockBackend {
         priority: data.priority ?? "normal",
         status: data.status ?? "later",
         createdBy: "person",
+        ...(data.projectId && { projectId: data.projectId }),
+        ...(data.parentId && { parentId: data.parentId }),
+        ...(data.kind === "epic" && data.pipelineId && { pipelineId: data.pipelineId }),
         createdAt: now(),
         updatedAt: now(),
       };
       this.state.tasks.unshift(task);
+      // "task-pipelines-v1": a task under a bound project or Epic joins its pipeline at the first stage.
+      if (task.kind !== "epic") this.demoAdopt(task, data.pipelineId);
+      return task.id;
+    },
+    taskPipelines(projectId) {
+      return pipelinesFor(this.state.workflows ?? [], projectId ?? null);
+    },
+    saveTaskPipeline(data) {
+      const stages = normalizeStages(data?.stages, { strict: true });
+      this.state.workflows ??= [];
+      const existing = data.id && this.state.workflows.find((w) => w.id === data.id);
+      const wf = existing ?? { id: randomUUID(), enabled: true, nodes: [], edges: [], createdAt: now() };
+      Object.assign(wf, { name: text(data.name, 80, "name"), description: data.description ?? "", mode: "pipeline", stages, ...(data.projectId ? { projectId: data.projectId } : {}), updatedAt: now() });
+      if (!existing) this.state.workflows.unshift(wf);
+      return wf;
+    },
+    deleteTaskPipeline(id) {
+      if (String(id).startsWith("builtin:")) throw new Error("A built-in pipeline can't be removed.");
+      this.state.workflows = (this.state.workflows ?? []).filter((w) => w.id !== id);
+      for (const p of this.state.projects) if (p.defaultPipelineId === id) delete p.defaultPipelineId;
+      for (const t of this.state.tasks) if (t.pipelineId === id) { delete t.pipelineId; delete t.stageId; delete t.gate; }
+    },
+    setProjectPipeline(projectId, pipelineId) {
+      const project = this.state.projects.find((p) => p.id === projectId);
+      if (!project) throw new Error("This project no longer exists.");
+      if (pipelineId) {
+        if (!findPipeline(this.state.workflows ?? [], pipelineId)) throw new Error("This pipeline no longer exists.");
+        project.defaultPipelineId = pipelineId;
+      } else delete project.defaultPipelineId;
+      return project.defaultPipelineId ?? null;
+    },
+    setTaskPipeline(taskId, pipelineId) {
+      const task = this.state.tasks.find((t) => t.id === taskId);
+      if (!task) throw new Error("This task no longer exists.");
+      if (task.kind === "epic") {
+        if (pipelineId) task.pipelineId = pipelineId;
+        else delete task.pipelineId;
+        return task.id;
+      }
+      if (!pipelineId) {
+        delete task.pipelineId;
+        delete task.stageId;
+        delete task.gate;
+        return task.id;
+      }
+      task.pipelineId = pipelineId;
+      this.demoEnter(task, findPipeline(this.state.workflows ?? [], pipelineId).stages[0]);
+      return task.id;
+    },
+    moveTaskStage(taskId, stageId, note = "") {
+      const task = this.state.tasks.find((t) => t.id === taskId);
+      const pipeline = task && findPipeline(this.state.workflows ?? [], task.pipelineId);
+      if (!pipeline) throw new Error("This task isn't in a pipeline.");
+      this.demoClose(task, "moved", note);
+      if (stageId === "done") {
+        delete task.gate;
+        task.status = "done";
+      } else this.demoEnter(task, pipeline.stages.find((s) => s.id === stageId) ?? pipeline.stages[0], note);
+      return task.id;
+    },
+    taskStageGate(taskId, decision, note = "") {
+      const task = this.state.tasks.find((t) => t.id === taskId);
+      const pipeline = task && findPipeline(this.state.workflows ?? [], task.pipelineId);
+      const stage = pipeline?.stages.find((s) => s.id === task.stageId);
+      if (!stage || !task.gate) throw new Error("This task isn't waiting at a gate.");
+      if (decision === "send_back") {
+        const back = sendBackStage(pipeline, stage.id) ?? stage;
+        this.demoClose(task, "sent_back", note || "Changes requested.");
+        task.pendingNote = { text: note || "Changes requested.", by: "person", byName: this.caller?.name || "Person", from: "review", at: now() };
+        this.demoEnter(task, back);
+        return task.id;
+      }
+      this.demoClose(task, "passed", note);
+      const next = nextStage(pipeline, stage.id);
+      if (next) this.demoEnter(task, next);
+      else {
+        delete task.gate;
+        task.status = "done";
+      }
       return task.id;
     },
     moveTask(id, status, options = {}) {

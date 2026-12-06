@@ -638,4 +638,22 @@ A project can have a Coordinator: a built-in role that any bot with access to th
 - **Result cards.** A thread posts a message with `projectCard: { kind: "thread", state: "started" | "finished" | "failed", chatId, title, botId, where?, branch?, summary?, by }` in the project chat when it starts and when its first turn ends (and when a later one fails). A project's task posts `{ kind: "task" | "epic", state: "done" | "review" | "blocked", taskId, chatId?, title, botId?, summary? }`. Its `text` says the same in words, for search and notifications. Draw it as a card that opens the thread or the task.
 - **Threads.** A chat a thread started carries `thread: { by: "person" | "coordinator" }` in its summary. The Threads rail filters on it: All, Mine, Coordinator, and Tasks (the chats of the project's tasks and epics).
 - **Wakes.** A result card wakes the coordinator with a hidden turn in the project chat (a `run` with `reaction: true` that shows only if it replies). Wakes are capped per project, and a chain of wakes that start threads stops after a few levels.
+
+### Task pipelines ("task-pipelines-v1")
+
+A workflow in pipeline mode (`mode: "pipeline"`, `stages[]`, optional `projectId`) moves the tasks bound to it through its stages. A project binds one with `defaultPipelineId`, an Epic with `pipelineId`; a new task under either gets `task.pipelineId` and enters the first stage. The built-in `builtin:software` pipeline is the same on every computer: Spec (the orchestrator writes criteria; a person approves), Build (the assignee in the task's git worktree thread), Review (all reviewers), Verify (the verifier ends with `Verdict: pass` or `fail`), Ship (Bring in; merged). A task with no pipeline keeps the six lanes.
+
+A stage is `{ id, name, mappedStatus, entryAction: { kind: "none" | "run" | "review" | "ship", actor?, where?, prompt? }, exitGate: { kind: "auto" | "person_approval" | "reviewers_all" | "reviewers_any" | "checks_pass" | "merged", sendBackTo? } }`. A task keeps a true `status` (`ready` while it waits for its stage's bot, `working`, `review` while a gate waits, `blocked`, `done`), so an older app still shows it in a lane. It also carries `stageId`, `stageHistory[]` (`{ stageId, name, enteredAt, exitedAt?, by, byName, outcome?, note? }`), `gate` (`{ stageId, kind, waitingOn: Actor[], since, reason? }`), and after a worktree stage `threadChatId` and `branch`. A gate that waits on a person puts the task in that person's Inbox.
+
+| Call | Answer |
+| --- | --- |
+| `taskPipelines(projectId?)` | The pipelines a project can bind: the built-in ones, then the computer's (a project's own only for it) |
+| `saveTaskPipeline({ id?, name, description?, projectId?, stages })` | The pipeline as saved. A built-in id saves a copy. The owner's |
+| `deleteTaskPipeline(id)` | Nothing. Bound projects and Epics fall back to none; its tasks keep their history on the plain lanes. The owner's |
+| `setProjectPipeline(projectId, pipelineId \| null)` | The project's `defaultPipelineId`, or null. The owner's |
+| `setTaskPipeline(taskId, pipelineId \| null)` | The task's id. A task enters the first stage (or leaves); an Epic binds its new child tasks. The owner's |
+| `moveTaskStage(taskId, stageId \| "done", note?)` | The task's id. The stage's entry action runs. A member may on a task they have a role on |
+| `taskStageGate(taskId, "approve" \| "send_back" \| "ship", note?)` | The task's id. `send_back` returns it to an earlier stage with the note; a Bring in gate brings the branch in. A member may when the gate waits on them |
+
+- **Result cards.** A task card in the project chat names its `stage` and sets `needsYou: true` when its gate waits on a person.
 - **Jobs.** With the coordinator, the New jobs composer is retired: work starts from the project chat. The jobs calls stay for worktree threads, Bring in and Catch up.

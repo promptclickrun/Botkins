@@ -1,3 +1,5 @@
+import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 import type { CoordinatorSetting, ProjectBrief, ProjectCard } from "./shared/projectCoordinator";
 export type { CoordinatorSetting, ProjectBrief, ProjectCard } from "./shared/projectCoordinator";
 import type { ChildWorkRow, ChildWorkStepView } from "./shared/childWork";
@@ -912,6 +914,11 @@ export interface Workflow {
   updatedAt: number;
   /** Set when GitHub ended the binding this workflow's GitHub trigger rides on. */
   githubRevoked?: { installationId: number; accountLogin: string; reason: "removed" | "suspended" };
+  /** The project it is scoped to: its task triggers hear only that project's tasks ("task-pipelines-v1"). */
+  projectId?: string;
+  /** A task pipeline: an ordered list of stages instead of a graph of steps. */
+  mode?: "graph" | "pipeline";
+  stages?: PipelineStage[];
 }
 
 export interface WorkflowInput {
@@ -2220,6 +2227,14 @@ declare global {
       saveTask(data: TaskInput): Promise<string>;
       moveTask(id: string, status: TaskStatus | "archived", options?: { note?: string }): Promise<void>;
       reviewTask(id: string, decision: "approved" | "changes_requested", note?: string): Promise<BotTask>;
+      /** Task pipelines ("task-pipelines-v1"). */
+      taskPipelines?(projectId?: string | null): Promise<TaskPipeline[]>;
+      saveTaskPipeline?(pipeline: { id?: string; name: string; description?: string; projectId?: string | null; stages: PipelineStage[] }): Promise<TaskPipeline>;
+      deleteTaskPipeline?(id: string): Promise<void>;
+      setProjectPipeline?(projectId: string, pipelineId: string | null): Promise<string | null>;
+      setTaskPipeline?(taskId: string, pipelineId: string | null): Promise<string>;
+      moveTaskStage?(taskId: string, stageId: string, note?: string): Promise<string>;
+      taskStageGate?(taskId: string, decision: "approve" | "send_back" | "ship", note?: string): Promise<string>;
       taskNotes(id: string): Promise<TaskWorkingNote[]>;
       startTask(id: string): Promise<void>;
       deleteTask(id: string): Promise<void>;
@@ -4135,6 +4150,8 @@ export type Project = {
   coordinator?: CoordinatorSetting;
   /** The project's living Brief: goals, decisions and conventions. */
   brief?: ProjectBrief;
+  /** The task pipeline new tasks in the project move through ("task-pipelines-v1"). */
+  defaultPipelineId?: string;
   folders?: string[];
   mode?: ChatMode;
   id: string;
@@ -4316,6 +4333,17 @@ export type BotTask = {
   problem?: string;
   pendingNote?: { text: string; by: string; byName?: string; from: TaskStatus | "archived"; at: number };
   history?: TaskHistoryEntry[];
+  /** Its task pipeline ("task-pipelines-v1"): a pipeline's id, or on an Epic the pipeline its new child tasks follow. */
+  pipelineId?: string;
+  /** The pipeline stage it is in, every stage it entered, and what an open gate waits on. */
+  stageId?: string;
+  stageHistory?: StageHistoryEntry[];
+  gate?: TaskGate;
+  /** The worktree thread a pipeline's Build stage made for it, and that thread's branch. */
+  threadChatId?: string;
+  branch?: string;
+  mergedSha?: string;
+  verifier?: TaskActor;
 };
 export type TaskInput = {
   id?: string;
@@ -4336,6 +4364,8 @@ export type TaskInput = {
   status?: "later" | "ready";
   review?: TaskReviewMode;
   attachments?: Attachment[];
+  pipelineId?: string | null;
+  verifier?: TaskActor | null;
 };
 
 export type LinkPreview = { url: string; title: string; description: string; site: string; image?: string };

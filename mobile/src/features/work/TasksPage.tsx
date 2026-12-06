@@ -19,7 +19,7 @@ import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from
 import { ScrollView, StyleSheet, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import type { Bot, BotTask, TaskActor } from "@/link/types";
-import { useBots, useCapability, useMember, usePart, useReady } from "@/state/hooks";
+import { useBots, useCapability, useMember, usePart, useReady, useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import {
@@ -44,7 +44,8 @@ import {
   tint,
   useTheme,
 } from "@/ui";
-import { PRIORITY_LABEL, STATUS_LABEL, STATUS_TONE } from "./bits";
+import { PRIORITY_LABEL, STAGE_TONE, STATUS_LABEL, STATUS_TONE } from "./bits";
+import { boardPipelineId, findPipeline, gateActions, pipelineLanes, stageChip, type TaskPipeline } from "./pipelines";
 import { firstStage, partitionEpics, pipeline, STAGES, type TaskStage } from "./overview";
 import {
   actorDisplayName,
@@ -118,10 +119,12 @@ function NeedCard({
   const rev = reviewProgress(task);
   const said = review ? task.result : task.problem;
 
+  const gate = task.gate ? gateActions(task) : null;
   const approve = async () => {
     if (busy) return;
     setBusy("approve");
-    await attempt<unknown>(canReviewApi ? api.reviewTask(task.id, "approved") : api.moveTask(task.id, "done"), "Approved");
+    // A pipeline gate ("task-pipelines-v1") is passed with taskStageGate; a plain review as before.
+    await attempt<unknown>(task.gate ? api.taskStageGate(task.id, "approve") : canReviewApi ? api.reviewTask(task.id, "approved") : api.moveTask(task.id, "done"), "Approved");
     setBusy(null);
   };
   const move = async (to: "done" | "ready", label: string) => {
@@ -150,7 +153,9 @@ function NeedCard({
             {[
               taskShortKey(task),
               actorDisplayName(assignee, [...bots.values()], people),
-              review && rev.reviewers.length > 1
+              review && gate
+                ? gate.approve === "Approve" ? "Waiting at its gate" : gate.prompt.split(".")[0]
+                : review && rev.reviewers.length > 1
                 ? `Review ${rev.approved.length}/${rev.reviewers.length}`
                 : review
                   ? "Ready for review"
@@ -171,8 +176,8 @@ function NeedCard({
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space.sm }}>
         {review ? (
           <>
-            <Button title="Request changes" variant="secondary" size="sm" disabled={!!busy} onPress={() => openTask(task.id)} />
-            <Button title="Approve" size="sm" loading={busy === "approve"} disabled={!!busy} onPress={() => void approve()} />
+            <Button title={gate?.sendBack ?? "Request changes"} variant="secondary" size="sm" disabled={!!busy} onPress={() => openTask(task.id)} />
+            <Button title={gate?.approve ?? "Approve"} size="sm" loading={busy === "approve"} disabled={!!busy} onPress={() => void approve()} />
           </>
         ) : task.status === "blocked" ? (
           <>
@@ -265,6 +270,18 @@ export default function TasksPage() {
   const epicRollups = useMemo(() => buildEpicRollups(activeAll, shownEpics), [activeAll, shownEpics]);
 
   const { needs, stages } = useMemo(() => pipeline(filteredTasks, currentPersonId), [filteredTasks, currentPersonId]);
+  // The Board follows the picked Epic's or project's pipeline ("task-pipelines-v1"): its stages, in order, then Done.
+  const workflows = useWorkflows();
+  const boardPipeline = findPipeline(
+    workflows,
+    boardPipelineId({ epic: epicFilter ? epicMap.get(epicFilter) : null, project: projectFilter && projectFilter !== "__none" ? projectMap.get(projectFilter) : null }),
+  );
+  const lanes = useMemo(
+    () => (boardPipeline ? pipelineLanes(boardPipeline, filteredTasks.filter((t) => t.pipelineId === boardPipeline.id)) ?? [] : []),
+    [boardPipeline, filteredTasks],
+  );
+  const [laneChosen, chooseLane] = useState<string | null>(null);
+  const lane = lanes.find((l) => l.id === laneChosen) ?? lanes.find((l) => l.tasks.length && l.id !== "done") ?? lanes[0];
   const [chosen, choose] = useState<TaskStage | null>(lastStage);
   const stage = chosen ?? firstStage(stages);
   const deferredStage = useDeferredValue(stage);
@@ -498,6 +515,33 @@ export default function TasksPage() {
                 </View>
               )}
 
+              {boardPipeline && lane ? (
+                <>
+                  <PipelineStrip pipeline={boardPipeline} lanes={lanes} lane={lane.id} onPick={chooseLane} />
+                  {lane.tasks.length === 0 ? (
+                    <T variant="callout" color="muted" center style={{ paddingVertical: space.xl }}>
+                      {lane.id === "done" ? "Finished work lands here." : "Nothing at " + lane.name + ". Gate: " + lane.gateLabel + "."}
+                    </T>
+                  ) : (
+                    <Group inset={space.lg + 40 + space.md}>
+                      {lane.tasks.map((task) =>
+                        task.gate ? (
+                          <NeedCard key={task.id} task={task} bots={bots} people={people} canReviewApi={canReviewApi} />
+                        ) : (
+                          <TaskRow
+                            key={task.id}
+                            task={task}
+                            bot={botOf(task)}
+                            projectName={task.projectId ? projectMap.get(task.projectId)?.name : undefined}
+                            epicTitle={!epicFilter && task.parentId ? epicMap.get(task.parentId)?.title : undefined}
+                          />
+                        ),
+                      )}
+                    </Group>
+                  )}
+                </>
+              ) : (
+              <>
               <StageStrip stages={stages} stage={stage} onPick={pick} />
               {allShown.length === 0 ? (
                 <T variant="callout" color="muted" center style={{ paddingVertical: space.xl }}>
@@ -526,6 +570,8 @@ export default function TasksPage() {
               )}
               {remaining > 0 && (
                 <Button title={`Show more (${remaining} left)`} variant="secondary" onPress={() => setStageLimit((n) => n + STAGE_PAGE_SIZE)} />
+              )}
+              </>
               )}
             </>
           )}
@@ -561,7 +607,7 @@ export default function TasksPage() {
                         title={task.title}
                         subtitle={sub}
                         subtitleLines={2}
-                        trailing={<Badge label={STATUS_LABEL[task.status]} tone={STATUS_TONE[task.status]} />}
+                        trailing={<TaskBadge task={task} workflows={workflows} />}
                         chevron
                         onPress={() => openTask(task.id)}
                       />
@@ -647,6 +693,7 @@ export default function TasksPage() {
                                 counts.review ? `${counts.review} review` : null,
                                 counts.blocked ? `${counts.blocked} blocked` : null,
                                 orch ? `Orch: ${actorDisplayName(orch, allBots, people)}` : null,
+                                epic.pipelineId ? (findPipeline(workflows, epic.pipelineId)?.name ?? "Pipeline") + " pipeline" : null,
                                 proj ? proj.name : null,
                               ]
                                 .filter(Boolean)
@@ -693,7 +740,7 @@ export default function TasksPage() {
                                     ]
                                       .filter(Boolean)
                                       .join(" · ")}
-                                    trailing={<Badge label={STATUS_LABEL[child.status]} tone={STATUS_TONE[child.status]} />}
+                                    trailing={<TaskBadge task={child} workflows={workflows} />}
                                     chevron
                                     onPress={() => openTask(child.id)}
                                   />
@@ -804,6 +851,69 @@ function StageStrip({ stages, stage, onPick }: { stages: Record<TaskStage, unkno
           </Fragment>
         );
       })}
+    </View>
+  );
+}
+
+/** A task's status badge, or its pipeline stage chip when it is in one ("task-pipelines-v1"). */
+function TaskBadge({ task, workflows }: { task: BotTask; workflows: readonly { id: string; name: string; mode?: string; stages?: TaskPipeline["stages"] }[] }) {
+  const chip = task.pipelineId ? stageChip(task, findPipeline(workflows, task.pipelineId)) : null;
+  if (chip) return <Badge label={chip.label} tone={STAGE_TONE[chip.tone]} />;
+  return <Badge label={STATUS_LABEL[task.status]} tone={STATUS_TONE[task.status]} />;
+}
+
+/** A pipeline's stages as the Board's strip, each its count over its name; the chosen one is filled. */
+function PipelineStrip({ pipeline, lanes, lane, onPick }: { pipeline: TaskPipeline; lanes: { id: string; name: string; gateLabel: string; tasks: unknown[] }[]; lane: string; onPick: (id: string) => void }) {
+  const { colors, dark } = useTheme();
+  const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
+  const idleBg = hasBackdrop ? tint(colors.surface, dark ? 0.56 : 0.78) : colors.surface;
+  const idleBorder = hasBackdrop ? tint(colors.line, 0.75) : colors.line;
+  return (
+    <View style={{ gap: space.xs }}>
+      <T variant="caption" weight="600" color="muted">
+        {pipeline.name + " pipeline"}
+      </T>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -space.xl }} contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.xs }}>
+        <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: space.xs }}>
+          {lanes.map((item) => {
+            const on = item.id === lane;
+            const count = item.tasks.length;
+            return (
+              <Tap
+                key={item.id}
+                onPress={() => onPick(item.id)}
+                feel="select"
+                sink={0.95}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: on }}
+                accessibilityLabel={item.name + ", " + count + (item.gateLabel ? ". Gate: " + item.gateLabel : "")}
+              >
+                <View
+                  style={{
+                    minWidth: 76,
+                    height: 62,
+                    paddingHorizontal: space.sm,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 1,
+                    borderRadius: radius.lg,
+                    backgroundColor: on ? colors.accent : idleBg,
+                    borderWidth: on ? 0 : StyleSheet.hairlineWidth,
+                    borderColor: on ? "transparent" : idleBorder,
+                  }}
+                >
+                  <T variant="title3" weight="700" color={on ? "onAccent" : count ? "ink" : "faint"}>
+                    {String(count)}
+                  </T>
+                  <T variant="caption" weight={on ? "700" : "600"} color={on ? "onAccent" : "muted"} numberOfLines={1}>
+                    {item.name}
+                  </T>
+                </View>
+              </Tap>
+            );
+          })}
+        </View>
+      </ScrollView>
     </View>
   );
 }

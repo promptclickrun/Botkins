@@ -1,0 +1,490 @@
+// Task pipelines ("task-pipelines-v1", desktop/pipelines.mjs and link/task-pipelines.mjs): stages and gates for tasks
+// bound to a project's or an Epic's pipeline, the built-in Software pipeline end to end in a real git repository (Spec,
+// a person's approval, Build in a worktree thread, Review with two reviewers and a send-back, Verify, Ship by Bring
+// in), workflow task outputs, stage history kept across a restart, and tasks with no pipeline left exactly as before.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Workspace } from "./starter.mjs";
+import {
+  SOFTWARE_PIPELINE,
+  SOFTWARE_PIPELINE_ID,
+  findPipeline,
+  gateLabel,
+  normalizeStages,
+  pipelineIdOf,
+  pipelineLanes,
+  sendBackStage,
+  stageOf,
+  stageProgress,
+  verdictOf,
+} from "../desktop/link/task-pipelines.mjs";
+import { taskNeedsSpecificPerson } from "../desktop/link/task-roles.mjs";
+import { pipelineArgs } from "../desktop/link/methods.mjs";
+import { authorize, defaultTeam } from "../desktop/link/team.mjs";
+import { validateWorkflow } from "../desktop/workflow-fields.mjs";
+
+const models = [{ id: "auto", name: "Auto" }];
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+async function settle(ws, rounds = 40) {
+  for (let i = 0; i < rounds; i++) {
+    await tick();
+    await Promise.all([...ws.active.values()].map((task) => task.done?.catch(() => {})));
+  }
+}
+/** Waits (real time: git runs in the background) until `check()` holds, settling turns between looks. */
+async function waitFor(ws, check, what, ms = 20_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (check()) return;
+    ws.tasks.tick();
+    await settle(ws, 3);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.fail("Timed out waiting: " + what);
+}
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", HOME: cwd } }).trim();
+
+/** A workspace with a fake model client. `reply(prompt, chatId)` answers (default "Done."). `onSend` runs before the answer. */
+function setup(t, { reply = () => null, onSend } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-pipelines-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = { sent: [] };
+  let ws;
+  const make = (id) => {
+    const handlers = new Set();
+    const session = {
+      sessionId: id,
+      rpc: { model: { switchTo: async (args) => ({ modelId: args.modelId }) } },
+      on: (fn) => (handlers.add(fn), () => handlers.delete(fn)),
+      emit: (event) => handlers.forEach((fn) => fn(event)),
+      abort: async () => {},
+      disconnect: async () => {},
+      async send({ prompt }) {
+        const chatId = ws.state.chats.find((c) => id.includes(c.id))?.id ?? id;
+        log.sent.push({ session: id, chatId, prompt });
+        await onSend?.(prompt, chatId);
+        const messageId = id + ":" + log.sent.length;
+        session.emit({ type: "user.message", id: messageId, data: { messageId } });
+        session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: reply(prompt, chatId) ?? "Done." } });
+        session.emit({ type: "session.idle", data: { mode: "interactive" } });
+        return messageId;
+      },
+    };
+    return session;
+  };
+  const client = async () => ({
+    createSession: async (config) => make(config.sessionId),
+    resumeSession: async (sid) => make(sid),
+    deleteSession: async () => {},
+    listModels: async () => models,
+  });
+  ws = new Workspace(join(dir, "data"), client, () => {});
+  return { ws, log, dir };
+}
+
+/** A git repository on main with one commit. */
+function repo(dir) {
+  const path = join(dir, "repo");
+  mkdirSync(path, { recursive: true });
+  git(path, "init", "-q", "-b", "main");
+  git(path, "config", "user.name", "Test");
+  git(path, "config", "user.email", "test@example.com");
+  git(path, "config", "commit.gpgsign", "false");
+  writeFileSync(join(path, "README.md"), "hello\n");
+  git(path, "add", "-A");
+  git(path, "commit", "-q", "-m", "first");
+  return path;
+}
+
+const bots = (ws) => ws.state.bots.map((b) => b.id);
+
+// ── Shared rules ────────────────────────────────────────────────────────────────────────────
+
+test("the Software pipeline and the shared stage rules", () => {
+  assert.deepEqual(SOFTWARE_PIPELINE.stages.map((s) => s.name), ["Spec", "Build", "Review", "Verify", "Ship"]);
+  assert.deepEqual(SOFTWARE_PIPELINE.stages.map((s) => s.mappedStatus), ["working", "working", "review", "review", "review"]);
+  assert.deepEqual(SOFTWARE_PIPELINE.stages.map((s) => s.exitGate.kind), ["person_approval", "auto", "reviewers_all", "checks_pass", "merged"]);
+  assert.equal(SOFTWARE_PIPELINE.stages[1].entryAction.where, "worktree");
+  assert.equal(findPipeline([], SOFTWARE_PIPELINE_ID), SOFTWARE_PIPELINE);
+  assert.equal(sendBackStage(SOFTWARE_PIPELINE, "review").id, "build");
+  assert.equal(sendBackStage(SOFTWARE_PIPELINE, "spec"), null);
+  assert.equal(verdictOf("All good.\nVerdict: pass"), "pass");
+  assert.equal(verdictOf("verdict: FAILED - tests"), "fail");
+  assert.equal(verdictOf("no verdict here"), null);
+  assert.equal(gateLabel({ kind: "reviewers_all" }), "All reviewers approve");
+  // Stages are checked: names, unique ids, send-backs only to earlier stages.
+  assert.throws(() => normalizeStages([], { strict: true }), /at least one stage/);
+  assert.throws(() => normalizeStages([{ name: "A", mappedStatus: "working", exitGate: { kind: "auto", sendBackTo: "b" } }, { name: "B", mappedStatus: "review" }], { strict: true }), /earlier stage/);
+  const stages = normalizeStages([{ name: "Plan", mappedStatus: "working" }, { name: "Plan", mappedStatus: "review", exitGate: "person_approval" }]);
+  assert.deepEqual(stages.map((s) => s.id), ["plan", "plan-2"]);
+  assert.equal(stages[1].exitGate.kind, "person_approval");
+  assert.throws(() => normalizeStages([{ name: "X", mappedStatus: "nowhere" }], { strict: true }), /lane/);
+  // Which pipeline a task follows: its own, its Epic's, else its project's.
+  const tasks = [{ id: "e", kind: "epic", pipelineId: "p-epic" }, { id: "t", parentId: "e", projectId: "pr" }, { id: "u", projectId: "pr" }, { id: "v" }];
+  const projects = [{ id: "pr", defaultPipelineId: "p-proj" }];
+  assert.equal(pipelineIdOf(tasks[1], { tasks, projects }), "p-epic");
+  assert.equal(pipelineIdOf(tasks[2], { tasks, projects }), "p-proj");
+  assert.equal(pipelineIdOf(tasks[3], { tasks, projects }), null);
+  assert.equal(pipelineIdOf({ id: "w", pipelineId: "own", projectId: "pr" }, { tasks, projects }), "own");
+  // Board lanes from the pipeline's stages, Done last.
+  const lanes = pipelineLanes(SOFTWARE_PIPELINE, [
+    { id: "a", status: "ready", stageId: "build" },
+    { id: "b", status: "review", stageId: "review" },
+    { id: "c", status: "done", stageId: "ship" },
+    { id: "d", kind: "epic", status: "ready" },
+  ]);
+  assert.deepEqual(lanes.map((l) => l.name), ["Spec", "Build", "Review", "Verify", "Ship", "Done"]);
+  assert.deepEqual(lanes.map((l) => l.tasks.map((x) => x.id)), [[], ["a"], ["b"], [], [], ["c"]]);
+  assert.equal(pipelineLanes(null, []), null, "no pipeline: the six lanes stay");
+  // A task's stage without stageId falls back to its lane.
+  assert.equal(stageOf({ id: "x", status: "review" }, SOFTWARE_PIPELINE).id, "review");
+  const strip = stageProgress({ id: "x", status: "review", stageId: "review", gate: { stageId: "review" }, stageHistory: [{ stageId: "spec", name: "Spec", enteredAt: 1, exitedAt: 2, outcome: "passed" }, { stageId: "review", name: "Review", enteredAt: 5 }] }, SOFTWARE_PIPELINE, 10);
+  assert.deepEqual(strip.map((s) => s.state), ["done", "done", "waiting", "upcoming", "upcoming"]);
+  assert.equal(strip[2].forMs, 5);
+});
+
+test("validateWorkflow accepts a pipeline with no steps and checks task outputs", () => {
+  assert.equal(validateWorkflow({ mode: "pipeline", stages: SOFTWARE_PIPELINE.stages, nodes: [], edges: [] }).valid, true);
+  assert.equal(validateWorkflow({ mode: "pipeline", stages: [], nodes: [], edges: [] }).valid, false);
+  const wf = (config) => ({ nodes: [{ id: "t", kind: "trigger", triggerKind: "manual", config: {} }, { id: "o", kind: "output", config: { destination: "task", ...config } }], edges: [{ from: "t", to: "o" }] });
+  assert.equal(validateWorkflow(wf({ action: "create", title: "Fix {{trigger.title}}" })).valid, true);
+  assert.match(validateWorkflow(wf({ action: "create" })).errors.join(" "), /needs a title/);
+  assert.match(validateWorkflow(wf({ action: "move", taskId: "{{id}}" })).errors.join(" "), /lane or a stage/);
+  assert.match(validateWorkflow(wf({ action: "note", taskId: "x" })).errors.join(" "), /note's text/);
+  assert.match(validateWorkflow(wf({ action: "explode" })).errors.join(" "), /Unknown task action/);
+});
+
+test("the link cuts pipeline calls to their shape, and members act only on their own gates", () => {
+  assert.deepEqual(pipelineArgs("taskStageGate", ["t1", "approve", "ok", "extra"]), ["t1", "approve", "ok"]);
+  assert.throws(() => pipelineArgs("taskStageGate", ["t1", "merge"]), /approve, send_back or ship/);
+  assert.deepEqual(pipelineArgs("setProjectPipeline", ["p1", ""]), ["p1", null]);
+  assert.deepEqual(pipelineArgs("taskPipelines", [undefined]), [null]);
+  assert.throws(() => pipelineArgs("saveTaskPipeline", [{ name: "x", stages: [] }]), /1 to 12 stages/);
+  assert.deepEqual(pipelineArgs("saveTaskPipeline", [{ name: "Mine", stages: [{ name: "A" }], evil: 1 }]), [{ name: "Mine", stages: [{ name: "A" }] }]);
+  assert.equal(pipelineArgs("listChats", []), null);
+  const team = defaultTeam();
+  team.members.push({ id: "m_1", name: "Ada", groupId: "g_everyone", joinedAt: 1 });
+  const principal = { kind: "member", memberId: "m_1", name: "Ada", groupId: "g_everyone" };
+  const gated = { id: "t", status: "review", gate: { kind: "person_approval", waitingOn: [{ kind: "person", id: "m_1" }] } };
+  const other = { id: "u", status: "review", gate: { kind: "person_approval", waitingOn: [{ kind: "person", id: "owner" }] } };
+  const lookups = { task: (id) => [gated, other].find((x) => x.id === id) };
+  assert.equal(authorize(principal, team, "taskStageGate", ["t", "approve"], lookups), "");
+  assert.notEqual(authorize(principal, team, "taskStageGate", ["u", "approve"], lookups), "");
+  assert.notEqual(authorize(principal, team, "saveTaskPipeline", [{}], lookups), "", "making pipelines is the owner's");
+  assert.equal(taskNeedsSpecificPerson(gated, "m_1"), true, "a gate that waits on a member is in their Inbox");
+  assert.equal(taskNeedsSpecificPerson(gated, "owner"), false);
+});
+
+// ── Backward compatibility ──────────────────────────────────────────────────────────────────
+
+test("a task with no pipeline keeps the six lanes exactly as before", async (t) => {
+  const { ws } = setup(t);
+  const [botId] = bots(ws);
+  const projectId = ws.projects.create({ name: "Plain" });
+  const id = ws.tasks.save({ title: "Write notes", botId, status: "ready", review: "person", projectId });
+  const task = ws.tasks.get(id);
+  assert.equal(task.pipelineId, undefined);
+  assert.equal(task.stageId, undefined);
+  ws.tasks.tick();
+  await settle(ws);
+  assert.equal(task.status, "review", "it finishes to Review for the person, as before");
+  assert.equal(task.stageHistory, undefined);
+  ws.tasks.move(id, "done");
+  assert.equal(task.status, "done");
+});
+
+// ── The Software pipeline end to end ───────────────────────────────────────────────────────
+
+test("Software pipeline: Spec, approval, Build in a worktree, Review with send-back, Verify, Ship", async (t) => {
+  let verdicts = ["Verdict: pass"];
+  const { ws, log, dir } = setup(t, {
+    reply: (prompt) => {
+      if (prompt.includes("Stage 1 of 5: Spec")) return "- [ ] The greeting says hi";
+      if (prompt.includes("Stage 4 of 5: Verify")) return "Ran the tests.\n" + verdicts.shift();
+      if (prompt.includes("Stage 2 of 5: Build")) return "Built it.";
+      return null;
+    },
+    onSend: async (prompt, chatId) => {
+      // The builder writes and commits in its worktree.
+      if (!prompt.includes("Stage 2 of 5: Build")) return;
+      const chat = ws.state.chats.find((c) => c.id === chatId);
+      if (!chat?.job?.path) return;
+      writeFileSync(join(chat.job.path, "hello.txt"), "hi " + Date.now() + "\n");
+      git(chat.job.path, "add", "-A");
+      git(chat.job.path, "commit", "-q", "-m", "build");
+    },
+  });
+  const [builder, reviewerA, reviewerB] = bots(ws);
+  assert.ok(reviewerB, "the starter has three bots");
+  const folder = repo(dir);
+  const projectId = ws.projects.create({ name: "App", folder });
+  // Bind the Software pipeline to the project; a new task joins it at Spec.
+  assert.equal(ws.pipelines.setProject(projectId, SOFTWARE_PIPELINE_ID), SOFTWARE_PIPELINE_ID);
+  const id = ws.tasks.save({
+    title: "Say hi",
+    body: "Add a greeting.",
+    assignee: { kind: "bot", id: builder },
+    orchestrator: { kind: "bot", id: builder },
+    reviewers: [{ kind: "bot", id: reviewerA }, { kind: "person", id: "owner" }],
+    status: "ready",
+    projectId,
+  });
+  const task = ws.tasks.get(id);
+  assert.equal(task.pipelineId, SOFTWARE_PIPELINE_ID);
+  assert.equal(task.stageId, "spec");
+  assert.equal(task.status, "ready");
+
+  // Spec: the orchestrator writes criteria; the gate waits for a person.
+  ws.tasks.tick();
+  await settle(ws);
+  assert.equal(task.stageId, "spec");
+  assert.equal(task.status, "review");
+  assert.equal(task.gate.kind, "person_approval");
+  assert.deepEqual(task.gate.waitingOn, [{ kind: "person", id: "owner" }]);
+  assert.match(task.stageResults.spec, /greeting says hi/);
+  assert.equal(taskNeedsSpecificPerson(task, "owner"), true, "the gate is in the owner's Inbox");
+  const card = ws.state.chats.find((c) => c.projectChat)?.messages.findLast((m) => m.projectCard?.taskId === id);
+  assert.ok(!card || card.projectCard.stage === "Spec", "a project card names the stage when the project chat exists");
+
+  // The person approves: Build starts in a git worktree thread linked to the task.
+  await ws.pipelines.decide(id, "approve", { actor: { kind: "person", id: "owner" } });
+  assert.equal(task.stageId, "build");
+  assert.equal(task.status, "ready");
+  await waitFor(ws, () => task.stageId === "review", "Build to finish");
+  assert.ok(task.threadChatId, "the task has a worktree thread");
+  const thread = ws.chat(task.threadChatId);
+  assert.equal(thread.job.where, "worktree");
+  assert.equal(thread.job.taskId, id);
+  assert.equal(task.branch, thread.job.branch);
+  assert.match(task.branch, /say-hi/, "the branch is named after the task");
+  assert.ok(existsSync(join(thread.job.path, "hello.txt")), "the build committed in the worktree");
+  assert.ok(log.sent.some((s) => s.prompt.includes("The greeting says hi") && s.prompt.includes("Stage 2 of 5: Build")), "Build reads the Spec's criteria");
+
+  // Review: two reviewers (a bot and the owner), all must approve.
+  assert.equal(task.stageId, "review");
+  assert.equal(task.status, "review");
+  assert.equal(task.gate.kind, "reviewers_all");
+  assert.equal(task.gate.waitingOn.length, 2);
+  // The bot reviewer approves through task_update (status done).
+  await ws.pipelines.decide(id, "approve", { actor: { kind: "bot", id: reviewerA } });
+  assert.equal(task.stageId, "review", "one of two approvals keeps it in Review");
+  // The owner sends it back to Build with a note.
+  await ws.pipelines.decide(id, "send_back", { actor: { kind: "person", id: "owner" }, note: "Say hello instead." });
+  assert.equal(task.stageId, "build");
+  assert.equal(task.pendingNote.text, "Say hello instead.");
+  const reviewEntry = task.stageHistory.findLast((h) => h.stageId === "review");
+  assert.equal(reviewEntry.outcome, "sent_back");
+  // Build runs again in the same worktree thread, with the feedback.
+  const threadBefore = task.threadChatId;
+  await waitFor(ws, () => task.stageId === "review", "the second Build");
+  assert.equal(task.threadChatId, threadBefore, "the same worktree thread continues");
+  assert.ok(log.sent.some((s) => s.chatId === threadBefore && s.prompt.includes("Say hello instead.")), "the builder sees the note");
+  // Both approve this time.
+  await ws.pipelines.decide(id, "approve", { actor: { kind: "bot", id: reviewerA } });
+  await ws.pipelines.decide(id, "approve", { actor: { kind: "person", id: "owner" } });
+
+  // Verify: the verifier (the assignee here) works in the same worktree; a pass moves on.
+  assert.equal(task.stageId, "verify");
+  await waitFor(ws, () => task.stageId === "ship", "Verify to pass");
+
+  // Ship: Bring in waits for a person (it can't be undone); bringing in passes the gate and finishes the task.
+  assert.equal(task.status, "review");
+  assert.equal(task.gate.reason, "bring_in");
+  await ws.pipelines.decide(id, "approve", { actor: { kind: "person", id: "owner" } });
+  assert.equal(task.status, "done");
+  assert.ok(task.mergedSha, "the merge commit is kept");
+  assert.equal(git(folder, "show", "HEAD:hello.txt").startsWith("hi"), true, "the work is on main");
+  assert.deepEqual(
+    task.stageHistory.map((h) => [h.stageId, h.outcome]),
+    [["spec", "passed"], ["build", "passed"], ["review", "sent_back"], ["build", "passed"], ["review", "passed"], ["verify", "passed"], ["ship", "passed"]],
+  );
+  assert.ok(task.stageHistory.every((h) => h.enteredAt && h.exitedAt && h.byName));
+
+  // The stage history and the binding survive a restart (desktop/workspace-file.mjs keeps the project field).
+  ws.close();
+  const again = new Workspace(join(dir, "data"), async () => ({ listModels: async () => models }), () => {});
+  t.after(() => again.close());
+  assert.equal(again.state.projects.find((p) => p.id === projectId).defaultPipelineId, SOFTWARE_PIPELINE_ID);
+  const reread = again.state.tasks.find((x) => x.id === id);
+  assert.equal(reread.stageHistory.length, 7);
+  assert.equal(reread.pipelineId, SOFTWARE_PIPELINE_ID);
+  assert.equal(reread.branch, task.branch);
+});
+
+test("a failed verify sends the task back to Build with the verifier's reply", async (t) => {
+  const { ws } = setup(t, { reply: (prompt) => (prompt.includes("Verify") && prompt.includes("Stage 2 of 3") ? "Tests broke.\nVerdict: fail" : null) });
+  const [builder] = bots(ws);
+  const pipeline = ws.pipelines.save({
+    name: "Small",
+    stages: [
+      { name: "Build", mappedStatus: "working", entryAction: { kind: "run", actor: "assignee" }, exitGate: { kind: "auto" } },
+      { name: "Verify", mappedStatus: "review", entryAction: { kind: "run", actor: "verifier", prompt: "Verify." }, exitGate: { kind: "checks_pass" } },
+      { name: "Approve", mappedStatus: "review", exitGate: { kind: "person_approval" } },
+    ],
+  });
+  assert.equal(pipeline.mode, "pipeline");
+  const id = ws.tasks.save({ title: "Tidy", botId: builder, status: "ready", pipelineId: pipeline.id });
+  const task = ws.tasks.get(id);
+  ws.tasks.tick();
+  for (let i = 0; i < 40 && !(task.stageId === "build" && task.stageHistory.length > 2); i++) {
+    await settle(ws, 5);
+    ws.tasks.tick();
+  }
+  const verify = task.stageHistory.find((h) => h.stageId === "verify");
+  assert.equal(verify.outcome, "sent_back");
+  assert.match(verify.note, /Tests broke/);
+  assert.equal(task.stageId, "build");
+});
+
+// ── Binding, moves and bot tools ────────────────────────────────────────────────────────────
+
+test("an Epic's pipeline wins over the project's, and moves keep the stage history", async (t) => {
+  const { ws } = setup(t);
+  const [botId] = bots(ws);
+  const projectId = ws.projects.create({ name: "Mixed" });
+  const mine = ws.pipelines.save({ name: "Two step", projectId, stages: [{ name: "Do", mappedStatus: "working", entryAction: { kind: "run" } }, { name: "Check", mappedStatus: "review", exitGate: { kind: "person_approval" } }] });
+  ws.pipelines.setProject(projectId, mine.id);
+  const epicId = ws.tasks.save({ title: "Epic", kind: "epic", projectId, pipelineId: SOFTWARE_PIPELINE_ID });
+  const child = ws.tasks.get(ws.tasks.save({ title: "Child", botId, parentId: epicId, projectId }));
+  const loose = ws.tasks.get(ws.tasks.save({ title: "Loose", botId, projectId }));
+  assert.equal(child.pipelineId, SOFTWARE_PIPELINE_ID);
+  assert.equal(loose.pipelineId, mine.id);
+  assert.equal(loose.status, "later", "a task in Later waits in its first stage");
+  // A drag to a stage runs its entry action.
+  ws.pipelines.moveTo(loose.id, "check", { note: "Skip ahead" });
+  assert.equal(loose.stageId, "check");
+  assert.equal(loose.status, "later", "Later stays parked");
+  ws.tasks.move(loose.id, "ready");
+  assert.equal(loose.status, "review");
+  assert.equal(loose.gate.kind, "person_approval");
+  // A lane move to Done from a gate is an approval.
+  await ws.tasks.move(loose.id, "done");
+  assert.equal(loose.status, "done");
+  assert.deepEqual(loose.stageHistory.map((h) => h.outcome), ["moved", "passed"]);
+  // Leaving the pipeline keeps the history and goes back to plain lanes.
+  ws.pipelines.setTask(child.id, null);
+  assert.equal(child.pipelineId, undefined);
+  assert.equal(child.stageHistory.at(-1).outcome, "moved");
+  // A project pipeline that is removed leaves its tasks on the plain lanes.
+  const again = ws.tasks.get(ws.tasks.save({ title: "Again", botId, projectId }));
+  ws.pipelines.remove(mine.id);
+  assert.equal(again.pipelineId, undefined);
+  assert.equal(ws.state.projects.find((p) => p.id === projectId).defaultPipelineId, undefined);
+  assert.throws(() => ws.pipelines.remove(SOFTWARE_PIPELINE_ID), /built-in/);
+});
+
+test("bots attach a pipeline with task_create, and a person-assigned stage waits in their Inbox", async (t) => {
+  const { ws } = setup(t);
+  const [botId] = bots(ws);
+  const bot = ws.state.bots[0];
+  const chatId = ws.createChat(botId, "Plan");
+  const chat = ws.chat(chatId);
+  const run = { id: "r1", chatId };
+  const turn = { run, chat };
+  ws.active.set(chatId, turn);
+  t.after(() => ws.active.delete(chatId));
+  const tools = Object.fromEntries(ws.tasks.tools(bot, chat, run, turn).map((tool) => [tool.name, tool]));
+  assert.ok(tools.task_create.parameters.properties.pipeline, "task_create takes a pipeline");
+  const epic = JSON.parse(await tools.task_create.handler({ title: "Ship v2", kind: "epic", pipeline: "Software" }, {}));
+  assert.equal(epic.pipeline, "Software");
+  const made = JSON.parse(await tools.task_create.handler({ title: "Design", parent: epic.id, assignee: "owner", status: "ready" }, {}));
+  assert.equal(made.pipeline, "Software");
+  assert.equal(made.stage, "Spec");
+  const task = ws.tasks.get(made.id);
+  // The Spec's orchestrator is the epic's bot; with a person assignee and no orchestrator the person would get it.
+  assert.equal(task.stageId, "spec");
+  await assert.rejects(() => tools.task_create.handler({ title: "Bad", pipeline: "Nope" }, {}), /No pipeline/);
+  // Move a task by stage name with task_update.
+  const moved = JSON.parse(await tools.task_update.handler({ id: made.id, stage: "Review" }, {}));
+  assert.equal(moved.stage, "Review");
+});
+
+// ── Workflow task outputs ───────────────────────────────────────────────────────────────────
+
+test("workflow task outputs create, move, assign and note tasks, scoped to the workflow's project", async (t) => {
+  const { ws } = setup(t);
+  const [botA, botB] = bots(ws);
+  const projectId = ws.projects.create({ name: "Ops" });
+  const otherProject = ws.projects.create({ name: "Other" });
+  const wf = ws.workflows.create({
+    name: "Triage",
+    projectId,
+    nodes: [
+      { id: "t", kind: "trigger", triggerKind: "manual", config: {} },
+      { id: "c", kind: "output", config: { destination: "task", action: "create", title: "Look at {{topic}}", template: "From the workflow.", assignee: botA, status: "later" } },
+      { id: "a", kind: "output", config: { destination: "task", action: "assign", taskId: "{{taskId}}", assignee: botB, reviewers: ["owner"] } },
+      { id: "m", kind: "output", config: { destination: "task", action: "move", taskId: "{{taskId}}", status: "ready" } },
+      { id: "n", kind: "output", config: { destination: "task", action: "note", taskId: "{{taskId}}", template: "Filed by triage.", noteKind: "finding" } },
+    ],
+    edges: [{ from: "t", to: "c" }, { from: "c", to: "a" }, { from: "a", to: "m" }, { from: "m", to: "n" }],
+  });
+  assert.equal(wf.projectId, projectId);
+  const started = ws.workflows.runManual(wf.id, { inputs: { topic: "the logs" } });
+  const done = await ws.workflows.waitForRun(started.id);
+  const run = ws.workflows.getRun(started.id);
+  assert.equal(run.status, "completed", JSON.stringify([run.error, ...Object.values(run.steps).map((s) => s.error).filter(Boolean)]));
+  const made = ws.state.tasks.find((x) => x.title === "Look at the logs");
+  assert.ok(made);
+  assert.equal(made.projectId, projectId, "a scoped workflow makes its tasks in its project");
+  assert.equal(made.createdBy, "workflow:" + wf.id);
+  assert.equal(made.botId, botB);
+  assert.deepEqual(made.reviewers, [{ kind: "person", id: "owner" }]);
+  assert.ok(["ready", "working", "review"].includes(made.status));
+  assert.equal(ws.notes.list.find((n) => n.taskId === made.id)?.text, "Filed by triage.");
+  // A scoped workflow refuses to touch another project's task.
+  const foreign = ws.tasks.save({ title: "Foreign", projectId: otherProject });
+  const mover = ws.workflows.create({
+    name: "Mover",
+    projectId,
+    nodes: [{ id: "t", kind: "trigger", triggerKind: "manual", config: {} }, { id: "m", kind: "output", config: { destination: "task", action: "move", taskId: foreign, status: "done" } }],
+    edges: [{ from: "t", to: "m" }],
+  });
+  const failed = await ws.workflows.waitForRun(ws.workflows.runManual(mover.id).id);
+  assert.equal(failed.status, "failed");
+  assert.equal(ws.tasks.get(foreign).status, "later");
+  // A project-scoped task trigger hears only that project's tasks.
+  const watcher = ws.workflows.create({
+    name: "Watcher",
+    projectId,
+    nodes: [{ id: "t", kind: "trigger", triggerKind: "task", config: { event: "created" } }, { id: "o", kind: "output", config: { destination: "feed", template: "{{title}}" } }],
+    edges: [{ from: "t", to: "o" }],
+  });
+  const before = ws.state.workflowRuns.filter((r) => r.workflowId === watcher.id).length;
+  ws.tasks.save({ title: "Elsewhere", projectId: otherProject });
+  ws.tasks.save({ title: "Here", projectId });
+  await settle(ws);
+  assert.equal(ws.state.workflowRuns.filter((r) => r.workflowId === watcher.id).length, before + 1);
+});
+
+test("a pipeline is a workflow in pipeline mode, listed with the built-in one", (t) => {
+  const { ws } = setup(t);
+  const projectId = ws.projects.create({ name: "Lib" });
+  const saved = ws.pipelines.save({ name: "Docs", projectId, stages: [{ name: "Draft", mappedStatus: "working" }, { name: "Edit", mappedStatus: "review", exitGate: { kind: "person_approval" } }] });
+  const wf = ws.state.workflows.find((w) => w.id === saved.id);
+  assert.equal(wf.mode, "pipeline");
+  assert.equal(wf.projectId, projectId);
+  assert.deepEqual(ws.pipelines.list(projectId).map((p) => p.name), ["Software", "Docs"]);
+  assert.deepEqual(ws.pipelines.list(ws.projects.create({ name: "Other" })).map((p) => p.name), ["Software"], "a project's own pipeline is listed only for it");
+  const edited = ws.pipelines.save({ id: saved.id, name: "Docs 2", projectId, stages: [{ name: "Draft", mappedStatus: "working" }] });
+  assert.equal(edited.name, "Docs 2");
+  assert.equal(ws.state.workflows.find((w) => w.id === saved.id).stages.length, 1);
+  const copy = ws.pipelines.save({ ...SOFTWARE_PIPELINE, name: "My Software" });
+  assert.notEqual(copy.id, SOFTWARE_PIPELINE_ID, "saving the built-in one makes a copy");
+  assert.throws(() => ws.pipelines.save({ name: "Bad", stages: [] }), /at least one stage/);
+});
+
+test("the window's shared pipeline rules (src/shared/taskPipelines.ts) match the computer's", async () => {
+  const shared = await import("../src/shared/taskPipelines.ts");
+  assert.deepEqual(shared.SOFTWARE_PIPELINE, JSON.parse(JSON.stringify(SOFTWARE_PIPELINE)));
+  const task = { id: "t", status: "review", stageId: "verify", gate: { stageId: "verify", kind: "checks_pass", waitingOn: [{ kind: "person", id: "owner" }], since: 1, reason: "verdict" }, stageHistory: [{ stageId: "verify", name: "Verify", enteredAt: 1 }] };
+  assert.deepEqual(shared.stageProgress(task, shared.SOFTWARE_PIPELINE, 9), stageProgress(task, SOFTWARE_PIPELINE, 9));
+  const tasks = [{ id: "a", status: "ready", stageId: "build" }, { id: "b", status: "done" }];
+  assert.deepEqual(shared.pipelineLanes(shared.SOFTWARE_PIPELINE, tasks), pipelineLanes(SOFTWARE_PIPELINE, tasks));
+  assert.equal(shared.gateLabel({ kind: "merged" }), gateLabel({ kind: "merged" }));
+  assert.deepEqual(shared.findPipeline([{ id: "w", name: "W", mode: "pipeline", stages: [] }], "w")?.id, "w");
+  assert.equal(shared.gateActions(task)?.approve, "Checks passed");
+});

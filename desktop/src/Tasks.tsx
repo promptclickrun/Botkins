@@ -43,6 +43,7 @@ import {
   type TaskQuickFilter,
   type TasksViewMode,
 } from "./shared/taskViews";
+import { boardPipelineId, findPipeline, gateBadge, pipelineLanes, stageChip } from "./shared/taskPipelines";
 import "./tasks.css";
 
 const api = window.botkins;
@@ -323,6 +324,12 @@ export default function TasksPage({
   };
 
   const activeEpic = epicFilter ? epicMap.get(epicFilter) : undefined;
+  // The Board's lanes come from a pipeline ("task-pipelines-v1") when the picked Epic or project is bound to one.
+  const boardPipeline = findPipeline(
+    state.workflows,
+    boardPipelineId({ epic: activeEpic, project: projectFilter && projectFilter !== "__none" ? projectMap.get(projectFilter) : null }),
+  );
+  const pipelineOfTask = (t: BotTask) => (t.pipelineId ? findPipeline(state.workflows, t.pipelineId) : null);
 
   const boardCard = (t: BotTask) => {
     const assignee = effectiveAssignee(t);
@@ -358,6 +365,11 @@ export default function TasksPage({
                 {parentEpic.title}
               </span>
             )}
+            {!boardPipeline && (() => {
+              const chip = stageChip(t, pipelineOfTask(t));
+              return chip ? <span className={"task-stage-chip tone-" + chip.tone}>{chip.label}</span> : null;
+            })()}
+            {boardPipeline && t.gate && <span className={"task-stage-chip tone-" + (t.gate.waitingOn.some((a) => a.kind === "person") ? "warning" : "accent")}>{gateBadge(t.gate.kind)}</span>}
           </span>
           <span className="task-tile-title">{t.title}</span>
           <span className="task-meta">
@@ -405,9 +417,9 @@ export default function TasksPage({
               type="button"
               className="btn soft small"
               aria-label={"Approve " + t.title}
-              onClick={() => void act(() => (api.reviewTask ? api.reviewTask(t.id, "approved") : api.moveTask(t.id, "done")))}
+              onClick={() => void act(() => (t.gate && api.taskStageGate ? api.taskStageGate(t.id, "approve") : api.reviewTask ? api.reviewTask(t.id, "approved") : api.moveTask(t.id, "done")))}
             >
-              Approve
+              {t.gate?.reason === "bring_in" ? "Bring in" : "Approve"}
             </button>
           </div>
         ) : null}
@@ -657,6 +669,45 @@ export default function TasksPage({
             </section>
           )}
 
+          {boardPipeline && (
+            <div className="task-board pipeline" role="list" aria-label={"Tasks by " + boardPipeline.name + " stage"}>
+              {(pipelineLanes(boardPipeline, visibleTasks.filter((t) => t.pipelineId === boardPipeline.id || (t.status === "done" && !t.pipelineId))) ?? []).map((lane, index, all) => {
+                const items = [...lane.tasks].sort((a, b) => (lane.id === "done" ? b.updatedAt - a.updatedAt : PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || b.updatedAt - a.updatedAt));
+                return (
+                  <section
+                    key={lane.id}
+                    role="listitem"
+                    className={"task-col stage-" + lane.mappedStatus + (dragged ? " drop" : "")}
+                    aria-label={lane.name + ", " + items.length}
+                    onDragOver={(e) => dragged && e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragged && api.moveTaskStage) void act(() => api.moveTaskStage!(dragged, lane.id));
+                      setDragged("");
+                    }}
+                  >
+                    <header className="task-col-head">
+                      <span className="task-col-count">{items.length}</span>
+                      <strong>{lane.name}</strong>
+                      {lane.id !== "done" && <span className="task-gate-badge" title={"Gate: " + lane.gateLabel}>{gateBadge(lane.gate)}</span>}
+                      {index < all.length - 1 && <ChevronRight size={14} className="task-col-next" aria-hidden="true" />}
+                    </header>
+                    <div className="task-col-cards">
+                      <Folded rows={items.map(boardCard)} limit={lane.id === "done" ? 4 : 12} />
+                      {!items.length && <p className="task-col-empty">{dragged ? "Drop here" : lane.id === "done" ? "Finished work lands here." : lane.gateLabel + "."}</p>}
+                      {index === 0 && (
+                        <button type="button" className="task-col-add" onClick={() => openNew({ status: "ready", kind: "task" })}>
+                          <Plus size={14} aria-hidden="true" />
+                          Add task
+                        </button>
+                      )}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          )}
+          {!boardPipeline && (
           <div className="task-board" role="list" aria-label="Tasks by stage">
             {counted.map((lane, index) => {
               const droppable = ["later", "ready", "done"].includes(lane.status);
@@ -697,6 +748,7 @@ export default function TasksPage({
               );
             })}
           </div>
+          )}
         </>
       )}
 
@@ -893,7 +945,24 @@ export default function TasksPage({
                           )}
                         </td>
                         <td className="col-stage">
-                          {running ? (
+                          {pipelineOfTask(t) && t.stageId ? (
+                            // A task in a pipeline: its stage, picked from the pipeline's own stages.
+                            running ? (
+                              <span className="task-stage-chip tone-accent">{stageChip(t, pipelineOfTask(t))?.label}</span>
+                            ) : (
+                              <select
+                                className={"tasks-inline-select status-" + t.status}
+                                aria-label={"Stage for " + t.title}
+                                value={t.status === "done" ? "done" : t.stageId}
+                                onChange={(e) => api.moveTaskStage && void act(() => api.moveTaskStage!(t.id, e.target.value))}
+                              >
+                                {pipelineOfTask(t)!.stages.map((st) => (
+                                  <option key={st.id} value={st.id}>{st.name}</option>
+                                ))}
+                                <option value="done">Done</option>
+                              </select>
+                            )
+                          ) : running ? (
                             <span className="task-status-pill status-working">working</span>
                           ) : (
                             <select

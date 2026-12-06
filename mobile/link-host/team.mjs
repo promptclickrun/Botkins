@@ -178,6 +178,15 @@ const POLICY = {
   moveTask: ["today", "view"],
   reviewTask: ["today", "view"],
   taskNotes: ["today", "view"],
+  // Task pipelines ("task-pipelines-v1"): reading them, moving a task's stage and deciding its gate are a person's on a
+  // task they may act on (checked below); making, removing and binding pipelines are the owner's.
+  taskPipelines: ["today", "view"],
+  moveTaskStage: ["today", "view"],
+  taskStageGate: ["today", "view"],
+  saveTaskPipeline: "owner",
+  deleteTaskPipeline: "owner",
+  setProjectPipeline: "owner",
+  setTaskPipeline: "owner",
   startTask: "owner",
   deleteTask: "owner",
   refreshPanel: ["today", "use"],
@@ -1344,7 +1353,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     if (!visible(role, routine.botId)) return "That bot isn't available to your team role.";
   }
   // Task actor roles ("task-roles-v1"): a team member may act on or inspect notes of a task where they are assigned, a reviewer, or the orchestrator.
-  if (method === "moveTask" || method === "reviewTask" || method === "taskNotes") {
+  if (method === "moveTask" || method === "reviewTask" || method === "taskNotes" || method === "moveTaskStage" || method === "taskStageGate") {
     const targetTask = typeof args[0] === "string" ? lookup("task", args[0], lookups) : null;
     if (!targetTask || !memberCanAccessTask(targetTask, principal.memberId)) {
       return "Only the owner or a person assigned to or reviewing this task can do that.";

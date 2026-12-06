@@ -151,6 +151,7 @@ import { Board } from "./board.mjs";
 import { Projects } from "./projects.mjs";
 import { Jobs } from "./jobs.mjs";
 import { Coordinator, COORDINATOR_WAKE_NOTE } from "./coordinator.mjs";
+import { Pipelines } from "./pipelines.mjs";
 import {
   catchUp,
   createGroupChat,
@@ -634,6 +635,8 @@ export class Workspace {
     this.jobs = new Jobs(this);
     // A project's Coordinator: its role, Brief, tools and result cards (desktop/coordinator.mjs).
     this.coordinator = new Coordinator(this);
+    // Task pipelines ("task-pipelines-v1"): stages and gates for tasks bound to a project's or an Epic's pipeline.
+    this.pipelines = new Pipelines(this);
     this.artifacts = new Artifacts(this);
     this.artifactEvents = new ArtifactEvents(this);
     // Per run: the stops being tried (Workspace.stopHelper) and the function that reads a turn's events.

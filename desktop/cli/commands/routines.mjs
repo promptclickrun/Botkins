@@ -494,6 +494,38 @@ export const routinesCommands = {
           );
         },
       },
+      pipelines: {
+        summary: "List the task pipelines: the built-in Software pipeline and your own",
+        usage: "botkins workflows pipelines [--project <project id>]",
+        options: { project: { type: "string", value: "project id", about: "Only the pipelines this project can bind" } },
+        details: "A task pipeline is a workflow of stages. Bind one to a project (`botkins projects pipeline`) or an epic (`botkins tasks pipeline`), and the tasks under it move through its stages, each with an entry action and a gate.",
+        async run(context) {
+          context.print(await context.client.call("workflows.pipelines", context.options.project ?? null), (list) =>
+            table(["NAME", "STAGES", "ID"], list.map((p) => [safe(p.name) + (p.builtin ? " (built in)" : ""), p.stages.map((s) => safe(s.name)).join(" → "), p.id])),
+          );
+        },
+      },
+      "pipeline-save": {
+        summary: "Create or change a task pipeline from a JSON file",
+        usage: "botkins workflows pipeline-save <file>",
+        details: "The file is { id?, name, description?, projectId?, stages: [{ name, mappedStatus, entryAction: { kind, actor?, where?, prompt? }, exitGate: { kind, sendBackTo? } }] }. mappedStatus is later, ready, working, review or done. entryAction.kind is none, run, review or ship. exitGate.kind is auto, person_approval, reviewers_all, reviewers_any, checks_pass or merged. Saving a built-in pipeline's id makes a copy of your own.",
+        async run(context) {
+          const raw = await textFrom(context, one(context, "Give a JSON file (or - for stdin)."), "pipeline file");
+          const saved = await context.client.call("workflows.pipelineSave", JSON.parse(raw));
+          context.print(saved, (p) => "Saved the pipeline " + safe(p.name) + " (" + p.id + "): " + p.stages.map((s) => safe(s.name)).join(" → ") + ".");
+        },
+      },
+      "pipeline-delete": {
+        summary: "Delete a task pipeline",
+        usage: "botkins workflows pipeline-delete <id> [--yes]",
+        options: YES,
+        details: "Projects and epics bound to it fall back to none. Its tasks keep their stage history and move on the plain lanes.",
+        async run(context) {
+          const id = one(context, "Give the pipeline's id.");
+          if (!(await confirm(context, "Delete pipeline " + id + "?"))) return EXIT.failed;
+          context.print(await context.client.call("workflows.pipelineDelete", id), () => "Deleted the pipeline.");
+        },
+      },
       add: {
         summary: "Create a workflow from a JSON definition file",
         usage: "botkins workflows add <file>",
