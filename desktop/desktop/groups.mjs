@@ -107,12 +107,15 @@ export function catchUp(chat, bot, bots, speakerOf = () => "", since) {
   const lines = [];
   for (const m of chat.messages.slice(seen)) {
     if (m.role === "assistant" && m.botId === bot.id && since === undefined) continue;
-    if (m.role === "command" || !m.text) continue;
+    if (m.role === "command" || (!m.text && !m.attachments?.length)) continue;
     // A project's result card (desktop/coordinator.mjs) is Botkins' notice about other bots' work: data, not a speaker.
     const who = m.projectCard ? "Botkins (result card)" : m.role === "user" ? speakerOf(m) || "Person" : (bots.find((b) => b.id === m.botId)?.name ?? "A bot");
     const quote = m.quote ? "(replying to: " + m.quote.trim().slice(0, 400) + ")\n" : "";
+    const attached = m.role === "user" && m.attachments?.length
+      ? "\n[Attached: " + m.attachments.map((a) => (a.name ? a.name + " (" + a.path + ")" : a.path)).join(", ") + "]"
+      : "";
     // Records the person mentioned travel with their message (desktop/mentions.mjs).
-    lines.push(who + ": " + quote + m.text + (m.role === "user" && m.context ? m.context : ""));
+    lines.push(who + ": " + quote + (m.text || "") + attached + (m.role === "user" && m.context ? m.context : ""));
   }
   return lines.join("\n\n") + "\n\n(Reply as " + bot.name + ".)";
 }

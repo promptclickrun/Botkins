@@ -299,6 +299,7 @@ export function Composer({
   model,
   agent,
   onModel,
+  allowFiles,
   textOnly,
   inputRef,
   keyboardProgress,
@@ -327,6 +328,8 @@ export function Composer({
   agent?: ReactNode;
   /** In a project chat: the model is picked for the next message, not saved on the chat. */
   onModel?: () => void;
+  /** Allows attaching files even when `group` is true (a project's own chat). */
+  allowFiles?: boolean;
   /** Why files can't be sent here, when the chat takes text only. */
   textOnly?: string;
   inputRef: RefObject<ComponentRef<typeof TextInput> | null>;
@@ -637,7 +640,7 @@ export function Composer({
     const run = id === "library" ? pickPhotos : id === "camera" ? takePhoto : pickFiles;
     run().catch((error: unknown) => showToast(error instanceof Error ? error.message : "Couldn't open that.", "error"));
   };
-  const attachBlocked = textOnly ? textOnly : group ? "Group chats take text only." : !canUpload ? "Your computer can't take files yet. Update Botkins there." : null;
+  const attachBlocked = textOnly ? textOnly : group && !allowFiles ? "Group chats take text only." : !canUpload ? "Your computer can't take files yet. Update Botkins there." : null;
 
   // --- Send
   const uploading = files.some((file) => file.status === "uploading");

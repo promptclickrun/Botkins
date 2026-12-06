@@ -86,7 +86,9 @@ type Props = {
   startChat?: () => Promise<string>;
   /** In a project chat: the picker of the agent the next message goes to, beside the model ("project-chat-v1"). */
   agent?: ReactNode;
-  /** Text only, with no files to attach (a project chat, like a group). */
+  /** Disable Live Voice / Talk in this composer (e.g. a project chat, which routes each turn per message). */
+  noVoice?: boolean;
+  /** Text only, with no files to attach. */
   textOnly?: boolean;
 };
 
@@ -128,6 +130,7 @@ export default function Composer({
   botVoice,
   startChat,
   agent,
+  noVoice,
   textOnly,
 }: Props) {
   const [focused, focus] = useState(false);
@@ -243,7 +246,7 @@ export default function Composer({
   }, [listId, mentionAt, mentioning]);
   const quote = reply?.quote || "";
   // Dictation and Live Voice (src/ComposerVoice.tsx).
-  const voice = useComposerVoice({ selection, chatId, bot: members?.length || textOnly ? undefined : { id: botId, look: botLook }, botName, botVoice, draft, change, input, startChat });
+  const voice = useComposerVoice({ selection, chatId, bot: members?.length || textOnly || noVoice ? undefined : { id: botId, look: botLook }, botName, botVoice, draft, change, input, startChat });
   // Enter guides an active reply. Queue explicitly saves a separate turn.
   const hasContent = !!draft.trim() || !!command || mentions.length > 0 || refs.length > 0;
   const ready = hasContent || files.length > 0;

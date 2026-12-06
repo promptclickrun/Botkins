@@ -82,7 +82,7 @@ try {
   await expect(page.locator(".message-agent")).toHaveText(["To Pip", "To Scout"]);
   const chip = page.getByRole("button", { name: "Agent for this message: Scout" });
   await expect(chip).toBeVisible();
-  await expect(page.getByRole("button", { name: "Attach files" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Attach files" })).toBeVisible();
   await shot("project-chat");
 
   // 2. The agent chip lists the bots that may use the project; a pick sticks to the next message.

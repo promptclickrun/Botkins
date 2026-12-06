@@ -1484,8 +1484,8 @@ export class Workspace {
     const bot = this.state.bots.find((b) => b.id === chat.botId);
     // A chat in a project refuses new turns when one of its bots lost access (desktop/access.mjs).
     this.access.assertChat(chat, this.projects.botsOf(chat));
-    // Group chats are text only, and keep their members' names as the title.
-    if (isGroup(chat) && attachments.length)
+    // Group chats are text only (except a project's own chat), and keep their members' names as the title.
+    if (isGroup(chat) && !chat.projectChat && attachments.length)
       throw new Error("Group chats take text only. Send files in a chat with one bot.");
     // "#" projects, wiki pages and files become text and attachments for the model (desktop/mentions.mjs).
     const refs = this.mentions.resolve(chat, rawMentions, author);
@@ -1702,7 +1702,7 @@ export class Workspace {
     if (typeof text === "string" && PAIR_COMMAND.test(text.trim())) return this.runPairCommand(chat.id, text, options);
     const { delivery, ...messageOptions } = options;
     if (!this.active.has(chat.id)) return this.send(chat.id, text, messageOptions);
-    if (isGroup(chat) && options.attachments?.length)
+    if (isGroup(chat) && !chat.projectChat && options.attachments?.length)
       throw new Error("Group chats take text only. Send files in a chat with one bot.");
     const item = {
       id: randomUUID(),
@@ -3427,11 +3427,12 @@ export class Workspace {
     if (task && run && !chat.helper) {
       // What this turn really uses, for a backup model to match (desktop/providers/failover.mjs).
       const message = chat.messages?.find((m) => m.role === "user" && m.runId === run.id);
+      const turnAttachments = message?.attachments ?? task.attachments ?? task.message?.attachments;
       task.turnNeeds = turnNeeds({
         tools: current,
         mcpServers: [...Object.keys(mcpServers), ...alwaysMcpServers, ...deferredMcpServers],
         files: true,
-        images: hasImages(message?.attachments ?? task.message?.attachments),
+        images: hasImages(turnAttachments),
       });
       // A model on hold (a quota, a sign-out) isn't asked again before its hold ends when a backup can stand in.
       if (!previous) await this.holdGate(bot, choice, task);
@@ -4932,6 +4933,33 @@ export class Workspace {
       return {};
     }
   }
+  /**
+   * Collects attachments from unseen project-chat messages plus this turn's `task.attachments`
+   * (including mentioned files), skipping missing files from older turns and deduplicating by path.
+   */
+  unseenProjectAttachments(chat, bot, task, since) {
+    const seen = typeof since === "number" ? since : (chat.members?.[bot.id]?.seen ?? 0);
+    const out = [];
+    const paths = new Set();
+    const add = (file) => {
+      if (!file?.path || paths.has(file.path)) return;
+      try {
+        const [checked] = validateAttachments([file]);
+        if (checked) {
+          paths.add(checked.path);
+          out.push(checked);
+        }
+      } catch {
+        // Older attachment may have been moved or removed since it was sent.
+      }
+    };
+    for (const m of chat.messages.slice(seen)) {
+      if (m.role !== "user" || !m.attachments?.length) continue;
+      for (const file of m.attachments) add(file);
+    }
+    for (const file of task.attachments ?? []) add(file);
+    return out;
+  }
   /** One member's reply inside a group turn. Returns its text. */
   async memberTurn(chat, bot, members, run, task) {
     chat.members ??= {};
@@ -5079,8 +5107,15 @@ export class Workspace {
       // When this harness has seen fewer turns than `member.seen`, pass `memberSeenBefore` so it
       // receives the member's own prior replies on other harnesses too. When it is up to date with
       // `member.seen`, omit `since` so catchUp preserves its standard filter.
-      const catchUpText = catchUp(chat, bot, this.state.bots, this.speakerNamer(chat), memberSeenBefore < (member.seen ?? 0) ? memberSeenBefore : undefined) + (run.coordinatorWake ? COORDINATOR_WAKE_NOTE : "");
-      const { text } = await this.sendTurn(session, run, task, bot, { prompt: catchUpText + handoff });
+      const unseenFrom = memberSeenBefore < (member.seen ?? 0) ? memberSeenBefore : undefined;
+      const catchUpText = catchUp(chat, bot, this.state.bots, this.speakerNamer(chat), unseenFrom) + (run.coordinatorWake ? COORDINATOR_WAKE_NOTE : "");
+      // In a project chat, unseen user attachments (including the current turn's) ride along as
+      // real session attachments so the answering agent sees images and files directly.
+      const attachments = chat.projectChat ? this.unseenProjectAttachments(chat, bot, task, unseenFrom) : undefined;
+      const { text } = await this.sendTurn(session, run, task, bot, {
+        prompt: catchUpText + handoff,
+        ...(attachments?.length && { attachments }),
+      });
       if (task.stopped) return "";
       if (!text && task.reactedBy !== bot.id && !botSteps(run.steps).length && !task.stream?.trim()) throw new Error(bot.name + " finished without a reply.");
       if (memberProviderId && member.sessions?.[memberProviderId]) {

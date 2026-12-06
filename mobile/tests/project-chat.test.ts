@@ -118,4 +118,16 @@ test("the demo: one chat per project, the picked agent answers and joins, and th
   for (let i = 0; i < 200 && !own().messages.some((m) => m.role === "assistant" && !("interim" in m)); i++) await new Promise((r) => setTimeout(r, 25));
   const reply = own().messages.find((m) => m.role === "assistant");
   assert.equal(reply?.botId, second.id);
+
+  // Sending a file in the project chat stores the attachment and surfaces it in the project's artifacts.
+  const uploaded = await client.call<{ name: string; path: string }>("link.upload", { name: "brief.txt", data: Buffer.from("Launch brief").toString("base64") });
+  await client.call("send", id, "Check the brief", {
+    agent: { botId: first.id },
+    attachments: [{ name: uploaded.name, path: uploaded.path }],
+  });
+  const attachedMsg = [...own().messages].reverse().find((m) => m.role === "user") as { attachments?: { name: string; path: string }[] } | undefined;
+  assert.equal(attachedMsg?.attachments?.length, 1);
+  assert.equal(attachedMsg?.attachments?.[0]?.name, "brief.txt");
+  const { items } = await client.call<{ items: { name: string; path: string }[] }>("projectArtifacts", project.id);
+  assert.ok(items.some((item) => item.name === "brief.txt" && item.path === uploaded.path), "project chat attachment becomes a project artifact");
 });

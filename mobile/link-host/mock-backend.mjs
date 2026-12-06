@@ -3429,9 +3429,34 @@ export class MockBackend {
       }
       const scheduled = this.scheduled;
       this.scheduled = null;
+      const attachments = Array.isArray(options?.attachments)
+        ? options.attachments
+            .filter((a) => a && typeof a.path === "string" && a.path)
+            .map((a) => ({ name: typeof a.name === "string" && a.name ? a.name : a.path.split(/[\\/]/).pop() || "file", path: a.path, kind: a.kind === "directory" ? "directory" : "file" }))
+        : [];
       const run = { id: "run-" + randomUUID().slice(0, 8), chatId: id, title: scheduled?.name ?? prompt.slice(0, 80), time: now(), status: "Working", detail: "", ...(options?.notify === false && { notify: false }), ...(scheduled?.deliver?.to === "none" && { noOutput: true }), ...(scheduled && { trigger: "scheduled", scheduleId: scheduled.id }) };
       this.state.runs.unshift(run);
-      addUserMessage(chat, { role: "user", text: prompt, ...tag, ...(agent && { agent }), runId: run.id, time: now(), ...(options?.author && { author: options.author }), ...(typeof options?.quote === "string" && options.quote && { quote: options.quote }) }, options?.voiceId);
+      addUserMessage(chat, { role: "user", text: prompt, ...tag, ...(agent && { agent }), runId: run.id, time: now(), ...(options?.author && { author: options.author }), ...(attachments.length && { attachments }), ...(typeof options?.quote === "string" && options.quote && { quote: options.quote }) }, options?.voiceId);
+      if (attachments.length) {
+        const botId = agent?.botId ?? chat.botId;
+        const messageIndex = chat.messages.length - 1;
+        const project = chat.projectChat && chat.projectId ? this.state.projects.find((p) => p.id === chat.projectId) : null;
+        for (const file of attachments) {
+          let entry = this.artifacts.find((item) => item.item.path === file.path && item.item.botId === botId);
+          if (!entry) {
+            const ext = file.name.toLowerCase();
+            const kind = /\.(png|jpe?g|gif|webp|heic)$/.test(ext) ? "image" : /\.(mp4|mov|webm)$/.test(ext) ? "video" : /\.(mp3|m4a|wav)$/.test(ext) ? "audio" : "document";
+            const item = { id: "art-" + randomUUID().slice(0, 8), botId, chatId: chat.id, chatTitle: chat.title, messageIndex, source: "upload", name: file.name, path: file.path, kind, mime: kind === "image" ? "image/png" : "application/octet-stream", size: 1024, time: now() };
+            entry = { item, data: Buffer.from("demo attachment: " + file.name) };
+            this.artifacts.unshift(entry);
+            this.state.artifacts.revision++;
+          }
+          if (project) {
+            const rest = (project.artifacts ?? []).filter((held) => held !== entry.item.id);
+            if (rest.length < 200) project.artifacts = [entry.item.id, ...rest];
+          }
+        }
+      }
       const first = chat.title === "New chat";
       if (first) chat.title = prompt.slice(0, 40);
       chat.time = now();
