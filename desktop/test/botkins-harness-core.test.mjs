@@ -320,7 +320,9 @@ test("bash runs in workdir, takes a description, and the prompt steers off cd pr
   assert.match(prompt, /Use read, grep, find and ls/);
   assert.doesNotMatch(prompt, /Execute bash commands \(ls, grep, find, etc\.\)/);
   const bash = session.agentSession.getToolDefinition("bash");
-  assert.deepEqual(Object.keys(bash.parameters.properties).sort(), ["command", "description", "timeout", "workdir"]);
+  assert.deepEqual(Object.keys(bash.parameters.properties).sort(), ["command", "description", "maxBytes", "timeout", "workdir"]);
+  const readTool = session.agentSession.getToolDefinition("read");
+  assert.deepEqual(Object.keys(readTool.parameters.properties).sort(), ["limit", "maxBytes", "offset", "path"]);
 });
 
 test("closed session proxy rejects async methods instead of throwing synchronously (e.g. post-turn todos read after stale release)", async t => {

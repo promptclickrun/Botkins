@@ -78,7 +78,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     this.agentSession = result.runtime; this.resumed = result.resumed; this.registry = new Map();
     if (!spec.sourcesOnly) for (const [name,entry] of result.registry) {
       if (entry.server && this.mcpRecords?.has(entry.server) && typeof entry.tool === 'string') this.registry.set(name,{server:entry.server,tool:entry.tool});
-      else if (coding.includes(name)) this.registry.set(name,{native:true,source:name === 'bash' ? 'sdk' : 'builtin',path:name === 'bash' ? '<sdk:bash>' : 'builtin:'+name});
+      else if (coding.includes(name)) this.registry.set(name,{native:true,source:name === 'bash' || name === 'read' ? 'sdk' : 'builtin',path:name === 'bash' || name === 'read' ? `<sdk:${name}>` : 'builtin:'+name});
       // A package tool has no trusted approval metadata, so the gate always asks for it.
       else if ((spec.packages ?? []).some(p => p.name === entry.package && p.version === entry.version) && !this.tools.has(name)) this.registry.set(name,{package:entry.package,version:entry.version,managed:true});
     }
