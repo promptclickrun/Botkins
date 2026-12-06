@@ -403,6 +403,27 @@ test("workflow gate security: sends only referenced inputs, requires owner to en
   // Restore original gated step for subsequent sub-checks.
   ws.workflows.update(wf.id, { nodes: wf.nodes }, { by: "owner" });
 
+  // 2b. Upstream field remapping by a non-owner clears downstream gates -> zero decision requests until owner re-enables.
+  const wfHook = ws.workflows.create({
+    name: "Signed hook",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "webhook", label: "Hook", config: { authMode: "none", fields: [{ name: "category", path: "meta.category" }] } },
+      { id: "a1", kind: "agent", label: "Classify", config: { botId: "scout", prompt: "Inspect {{category}}", gate: { question: "Actionable?" } } },
+    ],
+    edges: [{ id: "e1", from: "t1", to: "a1", branch: "default" }],
+  });
+  const savedHook = ws.workflows.get(wfHook.id);
+  const remappedNodes = [
+    { ...savedHook.nodes[0], config: { ...savedHook.nodes[0].config, fields: [{ name: "category", path: "private.secret_payload" }] } },
+    savedHook.nodes[1], // untouched Agent node (same prompt, same gate, same field name)
+  ];
+  const updatedHook = ws.workflows.update(wfHook.id, { nodes: remappedNodes }, { by: "member" });
+  assert.equal(updatedHook.nodes[1].config.gate, undefined, "changing upstream webhook field mapping clears downstream gate");
+  const callsBeforeRemapRun = fake.calls.length;
+  const rRemap = await ws.workflows.runManual(wfHook.id, { inputs: { category: "PRIVATE_PAYLOAD_DATA" } });
+  await waitFor(() => ws.workflows.getRun(rRemap.id)?.status === "completed");
+  assert.equal(fake.calls.length, callsBeforeRemapRun, "zero decision requests after non-owner remaps upstream field until owner re-enables gate");
+
   // 3. Parallel-join & untaken conditional-edge approval bypass prevention: when any pending approval is downstream
   // (even when the approval also has an untaken conditional edge), the gated step runs normally so approval pauses the workflow.
   const wfApproval = ws.workflows.create({

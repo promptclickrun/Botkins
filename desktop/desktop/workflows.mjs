@@ -1439,7 +1439,7 @@ export class Workflows {
   }
 
   /** Normalizes incoming workflow nodes & edges and compiles schedule triggers. */
-  normalizeGraph(rawNodes, rawEdges, existingNodes = [], { by = "owner" } = {}) {
+  normalizeGraph(rawNodes, rawEdges, existingNodes = [], { by = "owner", existingEdges = [] } = {}) {
     const prevById = new Map(existingNodes.map((n) => [n.id, n]));
     const bots = this.ws.state.bots ?? [];
     const pendingWebhookSecrets = new Map();
@@ -1637,6 +1637,68 @@ export class Workflows {
         branch: clampStr(e.branch, 32) || "default",
       }));
 
+    // If a non-owner changed any upstream node's input/field bindings or graph wiring feeding a gated Agent step,
+    // clear that step's decision gate so upstream field remapping (e.g. webhook field path changes) cannot silently
+    // redirect private data into an owner-approved gate until the owner explicitly re-enables it.
+    if (by !== "owner" && existingNodes.length) {
+      const upstreamSignature = (node) => {
+        if (!node) return null;
+        if (node.kind === "trigger") {
+          const { secretRef: _s, hasSecret: _h, routeId: _r, ...cfg } = node.config ?? {};
+          return JSON.stringify({ kind: node.kind, triggerKind: node.triggerKind, cfg });
+        }
+        if (node.kind === "agent" || node.kind === "model") {
+          return JSON.stringify({
+            kind: node.kind,
+            prompt: node.config?.prompt ?? "",
+            outputKey: node.config?.outputKey ?? "",
+            fields: node.config?.fields ?? null,
+            botId: node.config?.botId ?? "",
+          });
+        }
+        if (node.kind === "condition") return JSON.stringify({ kind: node.kind, cfg: node.config ?? {} });
+        return null;
+      };
+      const prevEdgesKey = (existingEdges) =>
+        (Array.isArray(existingEdges) ? existingEdges : [])
+          .map((e) => `${e.from}->${e.to}:${e.branch || "default"}`)
+          .sort()
+          .join("|");
+      const changedUpstream = new Set();
+      for (const node of nodes) {
+        const prev = prevById.get(node.id);
+        if (!prev || upstreamSignature(prev) !== upstreamSignature(node)) changedUpstream.add(node.id);
+      }
+      const prevEdgesSig = prevEdgesKey(existingEdges);
+      const nextEdgesSig = prevEdgesKey(edges);
+      const outgoing = new Map();
+      for (const e of edges) {
+        if (!outgoing.has(e.from)) outgoing.set(e.from, []);
+        outgoing.get(e.from).push(e.to);
+      }
+      const affected = new Set();
+      if (prevEdgesSig !== nextEdgesSig) {
+        for (const n of nodes) if (n.kind === "agent" && n.config?.gate) affected.add(n.id);
+      } else {
+        const queue = [...changedUpstream];
+        const visited = new Set(queue);
+        while (queue.length) {
+          const cur = queue.shift();
+          for (const nextId of outgoing.get(cur) ?? []) {
+            if (visited.has(nextId)) continue;
+            visited.add(nextId);
+            affected.add(nextId);
+            queue.push(nextId);
+          }
+        }
+      }
+      for (const node of nodes) {
+        if (node.kind === "agent" && node.config?.gate && affected.has(node.id)) {
+          delete node.config.gate;
+        }
+      }
+    }
+
     autoLayoutNodes(nodes, edges);
     return { nodes, edges, pendingWebhookSecrets };
   }
@@ -1721,7 +1783,7 @@ export class Workflows {
 
     const graph =
       patch?.nodes !== undefined || patch?.edges !== undefined
-        ? this.normalizeGraph(patch.nodes ?? wf.nodes, patch.edges ?? wf.edges, wf.nodes, { by })
+        ? this.normalizeGraph(patch.nodes ?? wf.nodes, patch.edges ?? wf.edges, wf.nodes, { by, existingEdges: wf.edges })
         : { nodes: wf.nodes, edges: wf.edges, pendingWebhookSecrets: new Map() };
 
     const candidate = {
