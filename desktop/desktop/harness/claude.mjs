@@ -45,6 +45,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { describe, disk, isWriteFailure } from "../disk-health.mjs";
 import { ClaudeRelay } from "./claude-relay.mjs";
 import { extractToolReferences, isAnthropicToolSearch, isSearchToolName, isServerTool } from "./claude-defer.mjs";
 import { createInterface } from "node:readline";
@@ -603,13 +604,13 @@ export class ClaudePool {
     return createHash("sha256").update(JSON.stringify([file, cwd, Object.entries(env ?? {}).sort()])).digest("hex");
   }
   /** Starts runs until `size` wait, for `model` (the model the next request is most likely to name). */
-  ensure({ file, env, cwd, model }) {
+  ensure({ file, env, cwd, model, tmp }) {
     if (!file || typeof model !== "string" || !model || this.size < 1) return;
     const key = this.keyOf({ file, env, cwd });
     // A different program or sign-in environment: the runs that wait were started for another.
     if (key !== this.key) this.stop();
     this.key = key;
-    this.last = { file, env, cwd, model };
+    this.last = { file, env, cwd, model, tmp };
     this.touch();
     while (this.waiting.length < this.size) {
       let child;
@@ -617,7 +618,8 @@ export class ClaudePool {
       let runId = null;
       try {
         mkdirSync(cwd, { recursive: true });
-        this.logs ??= mkdtempSync(join(tmpdir(), "botkins-claude-logs-"));
+        if (tmp) mkdirSync(tmp, { recursive: true, mode: 0o700 });
+        this.logs ??= mkdtempSync(join(tmp ?? tmpdir(), "botkins-claude-logs-"));
         logFile = join(this.logs, ++this.started + ".log");
         const spawnEnv = runEnvironment(env);
         if (this.relay?.baseUrl) {
@@ -628,6 +630,7 @@ export class ClaudePool {
         child = this.launch(file, cliArgs({ model, logFile }), { cwd, env: spawnEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
       } catch (error) {
         if (runId) this.relay?.release(runId);
+        if (isWriteFailure(error)) disk.report(error, (tmp ?? tmpdir()) + "/", { from: "Claude Code runs" });
         this.log("harness: a waiting Claude Code run didn't start: " + (error?.message ?? error));
         return;
       }
@@ -909,7 +912,7 @@ function failure(code, detail) {
  * @param options.relay    A ClaudeRelay (optional; pass false to bypass relay, or omit to use an ephemeral relay on cold runs).
  * Throws PlanError. A failure after the reply began is thrown too; the caller decides how to tell the runtime.
  */
-export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, handoverMs = HANDOVER_MS }) {
+export async function claudeTurn(body, { file, fastMode, env, cwd, tmp, bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, handoverMs = HANDOVER_MS }) {
   if (!file) throw new PlanError(503, "api_error", "Claude Code isn't installed. Install it from https://code.claude.com/docs/en/setup, then sign in under Settings › Model providers.");
   if (typeof body?.model !== "string" || !body.model) throw new PlanError(400, "invalid_request_error", "No model was named.");
   const names = toolNames(body.tools);
@@ -926,7 +929,7 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
   const extra = extraBody(body, tools, serverTools);
   const maxTokens = Number.isInteger(body.max_tokens) && body.max_tokens > 0 ? body.max_tokens : 0;
   const effort = body.output_config?.effort;
-  const where = { file, env, cwd };
+  const where = { file, env, cwd, tmp };
   const shape = pool ? outline({ system, model: body.model, effort, maxTokens, extra, fastMode, turns }) : null;
   // The tool server's address for this request, opened when a run has to be told of it. A run
   // that was told the request ahead of time was given its own.
@@ -1003,11 +1006,21 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
         ownRelay = true;
         await activeRelay.start();
       }
-      dir = mkdtempSync(join(tmpdir(), "botkins-claude-"));
-      writeFileSync(join(dir, "system.md"), system, { mode: 0o600 });
-      // The tool server's address and its one-time secret travel in a file, not on the command line.
-      writeFileSync(join(dir, "mcp.json"), JSON.stringify({ mcpServers: endpoint ? { [TOOL_SERVER]: { type: "http", url: endpoint.url, headers: endpoint.headers } } : {} }), { mode: 0o600 });
-      writeFileSync(join(dir, "settings.json"), JSON.stringify({ ...(fastMode && { fastMode: true }), env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extra) } }), { mode: 0o600 });
+      // On the data folder's disk when the caller names a folder: a temporary folder in memory fills up.
+      const base = tmp ?? tmpdir();
+      try {
+        if (tmp) mkdirSync(tmp, { recursive: true, mode: 0o700 });
+        dir = mkdtempSync(join(base, "botkins-claude-"));
+        writeFileSync(join(dir, "system.md"), system, { mode: 0o600 });
+        // The tool server's address and its one-time secret travel in a file, not on the command line.
+        writeFileSync(join(dir, "mcp.json"), JSON.stringify({ mcpServers: endpoint ? { [TOOL_SERVER]: { type: "http", url: endpoint.url, headers: endpoint.headers } } : {} }), { mode: 0o600 });
+        writeFileSync(join(dir, "settings.json"), JSON.stringify({ ...(fastMode && { fastMode: true }), env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extra) } }), { mode: 0o600 });
+      } catch (error) {
+        // A full disk or quota is said plainly: libuv names a full quota only "UNKNOWN: unknown error, write".
+        const problem = isWriteFailure(error) && disk.report(error, base + "/", { from: "Claude Code runs" });
+        if (problem) throw new PlanError(507, "api_error", describe(problem));
+        throw error;
+      }
       const args = cliArgs({ model: body.model, systemFile: join(dir, "system.md"), mcpFile: join(dir, "mcp.json"), settingsFile: join(dir, "settings.json"), sessionId: sessionIdFor(system, turns[0]) });
       const environment = runEnvironment(env);
       if (activeRelay?.baseUrl) {

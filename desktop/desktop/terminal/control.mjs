@@ -327,6 +327,8 @@ export function controlApi(service) {
         vault: { locked: workspace.vault.locked === true, entries: workspace.vault.list().length },
         nodeHost: workspace.nodeHost.view(),
         update: runtime.updates?.status() ?? { status: "unavailable" },
+        // Folders Botkins couldn't write to lately, because a disk or quota was full (desktop/disk-health.mjs).
+        disk: runtime.diskProblems?.() ?? [],
       };
     },
     "logs.read": ([options = {}], { signal }) => {

@@ -198,7 +198,7 @@ export class Harness {
         keyed: (id) => this.providers.byId.get(id)?.connection?.() ?? null,
         copilot: () => this.host?.relay?.() ?? null,
         opencode: () => this.opencodeRelay(),
-        claude: claude && (async () => ({ file: await claude.locate(), env: await claude.env(), cwd: join(dir, "harness", "claude"), bridge, report: (modelUsage) => claude.noteLimits?.(modelUsage) })),
+        claude: claude && (async () => ({ file: await claude.locate(), env: await claude.env(), cwd: join(dir, "harness", "claude"), tmp: join(dir, "harness", "claude-tmp"), bridge, report: (modelUsage) => claude.noteLimits?.(modelUsage) })),
         log: (line) => console.error(line),
       });
   }

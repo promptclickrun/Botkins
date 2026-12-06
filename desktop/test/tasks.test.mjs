@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
@@ -1254,3 +1254,24 @@ test("tasks and epics accept details past 8,000 characters up to MAX_TASK_DETAIL
   );
 });
 
+
+test("a task's brief names its scratch folder on the data folder, and Done removes it", (t) => {
+  const { ws, tasks, pip } = setup(t);
+  const id = tasks.save({ title: "Clone and build", botId: pip });
+  const task = tasks.get(id);
+  const folder = tasks.scratchFolder(task);
+  assert.equal(folder, join(ws.dir, "scratch", "tasks", id));
+  const brief = tasks.prompt(task);
+  assert.match(brief, new RegExp("Scratch folder: " + folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\. .*not in /tmp"));
+  writeFileSync(join(folder, "clone.txt"), "x");
+  tasks.move(id, "done");
+  assert.ok(!existsSync(folder));
+  assert.equal(tasks.scratchFolder({ id: "../escape" }), null);
+});
+
+test("every bot is told to keep scratch work off /tmp", (t) => {
+  const { ws } = setup(t);
+  const bot = ws.state.bots[0];
+  const chat = ws.chat(ws.state.chats.find((c) => c.botId === bot.id)?.id ?? ws.state.chats[0].id);
+  assert.match(JSON.stringify(ws.instructionParts(chat, bot).fixed), /scratch work \(clones, worktrees, builds, downloads\) use .*scratch.*not \/tmp/);
+});

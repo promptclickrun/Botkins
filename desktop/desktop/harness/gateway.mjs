@@ -117,7 +117,7 @@ export class Gateway {
     try {
       const run = await this.claude();
       await this.relay?.start();
-      this.pool.ensure({ file: run.file, env: run.env, cwd: run.cwd, model });
+      this.pool.ensure({ file: run.file, env: run.env, cwd: run.cwd, tmp: run.tmp, model });
     } catch (error) {
       this.log("gateway: " + (error?.message ?? error));
     }

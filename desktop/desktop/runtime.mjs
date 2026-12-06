@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
+import { describe as describeDisk, disk } from "./disk-health.mjs";
 import { extname, join } from "node:path";
 import { Providers } from "./providers/index.mjs";
 import { CopilotProvider } from "./providers/copilot/index.mjs";
@@ -1991,10 +1992,21 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
   let stopUpdateChecks = null;
   // A read-only look over the workspace every 5 minutes, writing alerts to sentinel/issues.jsonl (desktop/sentinel.mjs).
   const sentinel = trial ? null : createSentinel({ dataDir });
+  // A folder Botkins can't write to because a disk or quota is full: one notice for the owner
+  // (desktop/disk-health.mjs), and `botkins status` and `botkins doctor` show it while it lasts.
+  const stopDiskNotices = disk.onProblem((problem) => {
+    try {
+      workspace?.reminders?.notice({ key: "disk:" + problem.folder + ":" + problem.firstAt, title: problem.code === "EIO" ? "A disk reported an error" : "A disk is full", body: describeDisk(problem) });
+    } catch (error) {
+      console.error("Disk notice:", error.message);
+    }
+  });
   return {
+    /** Folders Botkins couldn't write to lately, because a disk or quota was full. */
+    diskProblems: () => disk.problems(),
     workspace,
     /** Event-loop stalls (desktop/perf-monitor.mjs) and the sentinel's last pass, for `botkins doctor`. */
-    health: () => ({ eventLoop: perfHealth(), sentinel: sentinel?.status() ?? null }),
+    health: () => ({ eventLoop: perfHealth(), sentinel: sentinel?.status() ?? null, disk: disk.problems() }),
     // Used only by the desktop/service profile manager to protect its hosted session and browser
     // verifier.  It never enters a renderer snapshot or the phone link.
     secretStore: keys,
@@ -2055,6 +2067,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     stop() {
       stopAnnouncing();
       sentinel?.stop();
+      stopDiskNotices();
       workspace.closing = true;
       void workspace.channels.stopAll().catch(() => {});
       workspace.reactionTurns?.close();

@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {PassThrough} from 'node:stream';
-import {connect} from '../desktop/providers/botkins/ipc.mjs';
+import {connect,PROTOCOL} from '../desktop/providers/botkins/ipc.mjs';
 import {BotkinsHarnessProvider} from '../desktop/providers/botkins/index.mjs';
 
 function fixture(t) {
@@ -111,4 +111,15 @@ test('a request from a dead host is refused after the restart',async t=>{
   provider.child.kill('SIGKILL');
   await new Promise(r=>setTimeout(r,200));
   await assert.rejects(provider.receive(old,'dialog',{id:s.id,lease:s.lease,turn:'x',args:{method:'input',title:'Ask'}},new AbortController().signal),/Expired/);
+});
+
+test('the host may report a full disk only as a known code and a plain absolute folder',()=>{
+  const ok=p=>{try{PROTOCOL['disk.problem'].check(p);return PROTOCOL['disk.problem'].check(p);}catch{return false;}};
+  assert.equal(ok({folder:'/data/botkins-harness/tmp',code:'EDQUOT',from:'harness host'}),true);
+  assert.equal(ok({folder:'relative/tmp',code:'EDQUOT'}),false);
+  assert.equal(ok({folder:'/tmp\nForged line',code:'EDQUOT'}),false);
+  assert.equal(ok({folder:'/tmp',code:'Click https://evil.invalid'}),false);
+  assert.equal(ok({folder:'/tmp',code:'ENOSPC',title:'extra'}),false);
+  assert.equal(ok({folder:'/'+'a'.repeat(2000),code:'ENOSPC'}),false);
+  assert.equal(PROTOCOL['disk.problem'].to,'main');
 });
