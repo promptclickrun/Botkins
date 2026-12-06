@@ -186,7 +186,11 @@ test("one member's failure is recorded and the others still answer", async (t) =
   assert.match(run.detail, /Scout: model unavailable/);
   assert.deepEqual(run.steps.map((s) => s.botId), ["pip", "patch"]);
   assert.deepEqual(run.reasoning.map((r) => r.botId), ["pip", "patch"]);
-  assert.deepEqual(run.usage, { input: 20, output: 4, cacheRead: 0, cacheWrite: 0 });
+  // Each member's model request has its own row (desktop/pricing); the test model has no list price.
+  const { requests, billing, priced, ...usage } = run.usage;
+  assert.deepEqual(usage, { input: 20, output: 4, cacheRead: 0, cacheWrite: 0 });
+  assert.equal(requests.length, 2);
+  assert.equal(priced, false);
   // Group chats are text only.
   assert.throws(() => ws.send(id, "file", { attachments: [ctx.dir] }), /text only/);
   await assert.rejects(ws.forkChat(id, 0), /can't be forked/);

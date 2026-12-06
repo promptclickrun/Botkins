@@ -7,9 +7,15 @@ const n = (v?: number) => (v ?? 0).toLocaleString();
 const money = (v: number) => (v > 0 && v < 0.01 ? "<$0.01" : "$" + (v >= 100 ? v.toFixed(0) : v.toFixed(2)));
 const credits = (v: number) =>
   v > 0 && v < 0.01 ? "<0.01" : v >= 100 ? Math.round(v).toLocaleString() : v.toLocaleString(undefined, { maximumFractionDigits: v >= 1 ? 1 : 2 });
+// USD really charged, as desktop/usage.mjs runCost reads it: none for a plan or a local model, nor
+// for the credits a plan's turn recorded before billing kinds (Copilot charged none).
+const unbilled = (r: Run) => {
+  const u = r.usage;
+  return u?.billing === "plan" || u?.billing === "local" || (!u?.billing && Number.isFinite(u?.aiCredits) && !!r.model?.provider && r.model.provider !== "copilot");
+};
 const runUsdCost = (r: Run) => {
   const u = r.usage;
-  if (!Number.isFinite(u?.cost)) return null;
+  if (!Number.isFinite(u?.cost) || unbilled(r)) return null;
   const copilot = r.model?.provider === "copilot" || r.model?.harness === "copilot";
   if (copilot && !Number.isFinite(u?.aiCredits)) return null;
   return u!.cost!;
@@ -87,7 +93,7 @@ export default function ContextDetails({
         cacheRead: t.cacheRead + (r.usage!.cacheRead || 0),
         cost: t.cost + (usd ?? 0),
         priced: t.priced + (usd !== null ? 1 : 0),
-        aiCredits: t.aiCredits + (Number.isFinite(r.usage!.aiCredits) ? r.usage!.aiCredits! : 0),
+        aiCredits: t.aiCredits + (Number.isFinite(r.usage!.aiCredits) && !unbilled(r) ? r.usage!.aiCredits! : 0),
       };
     },
     { input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0, aiCredits: 0 },
