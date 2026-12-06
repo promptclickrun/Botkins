@@ -96,6 +96,7 @@ const uiStub = {
   T: "T",
   Tap: "Tap",
   space,
+  tint: (hex: string) => hex,
   useTheme: () => theme,
 };
 const artifactBitsStub = {
@@ -107,12 +108,15 @@ const artifactDataStub = {
 
 const { Aside, UpdateBody } = phoneModule("../src/features/chat/Aside", {
   "react-native": native,
+  "react-native-svg": { __esModule: true, default: "Svg", Circle: "Circle", Path: "Path" },
   "@/state/chatPrefs": prefs,
   "@/ui": uiStub,
   "@/ui/Shimmer": { Shimmer: "Shimmer" },
+  "@/ui/useMotion": { useMotion: () => false },
   "@/features/artifacts/data": artifactDataStub,
   "@/features/artifacts/ArtifactBits": artifactBitsStub,
   "./bits": { plainPreview: (s: string) => s },
+  "./useElapsedClock": { useElapsedClock: () => 0 },
   "./WorkRows": { FACE: 18 },
 });
 
