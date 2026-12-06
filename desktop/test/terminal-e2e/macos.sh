@@ -103,7 +103,7 @@ echo "pid $before (killed) → ${now:-not running}"
 
 step "Stopped on purpose, it leaves at once and stays stopped; started, it comes back"
 before=$(pid_of)
-run service stop
+run service stop --yes
 for _ in $(seq 1 10); do kill -0 "$before" 2>/dev/null || break; sleep 1; done
 if kill -0 "$before" 2>/dev/null; then fail "The service's process was still there 10 seconds after it was stopped."; fi
 echo "pid $before is gone"

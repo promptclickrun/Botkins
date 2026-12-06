@@ -709,6 +709,7 @@ export const CHANGES = {
   "chats.retry": (args, value) => value?.id,
   "chats.unqueue": (args, value) => value?.id,
   "chats.sendNow": (args, value) => value?.id,
+  "chats.stop": (args, value) => value?.id,
   "chats.stopHelper": (args, value) => value?.id,
   "workers.stop": (args, value) => value?.id,
   "chats.sections.add": (args, value) => value?.name,

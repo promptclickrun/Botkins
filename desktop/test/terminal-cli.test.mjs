@@ -615,3 +615,49 @@ test("github CLI reads positional args from context.args and passes flat argumen
     assert.deepEqual(service.calls.at(-1), expectedCall, argv.join(" "));
   }
 });
+
+test("botkins stop and service stop/restart/uninstall reject positional args and refuse to run from a bot shell", async () => {
+  const service = fakeService({ stop: { stopped: true }, "chats.stop": (ref) => ({ id: ref, title: "Demo", stopped: true }) });
+
+  // Passing a chat ID to `botkins stop <chatId>` must NOT stop the service; it fails with usage pointing to `botkins chats stop`.
+  const stray = await botkins(["stop", "640adaa0-7ac0-4f59-be9e-0a25be9542cb"], { service });
+  assert.equal(stray.exit, EXIT.usage);
+  assert.match(stray.err, /botkins chats stop/);
+  assert.equal(service.calls.length, 0, "daemon stop RPC must never fire when extra args are passed");
+
+  // Running `botkins stop` from inside a bot shell (BOTKINS_BOT_SHELL=1) is refused even with no args or --yes.
+  const fromBot = await botkins(["stop"], { service, env: { BOTKINS_BOT_SHELL: "1" } });
+  assert.equal(fromBot.exit, EXIT.failed);
+  assert.match(fromBot.err, /A bot cannot stop the Botkins service/);
+  assert.equal(service.calls.length, 0, "daemon stop RPC must never fire from a bot shell");
+
+  const fromBotYes = await botkins(["stop", "--yes"], { service, env: { BOTKINS_BOT_SHELL: "1" } });
+  assert.equal(fromBotYes.exit, EXIT.failed);
+  assert.equal(service.calls.length, 0);
+
+  // `botkins service stop|restart|uninstall` also refuse from a bot shell and reject stray args.
+  for (const sub of ["stop", "restart", "uninstall"]) {
+    const botRes = await botkins(["service", sub, "--yes"], { service, env: { BOTKINS_BOT_SHELL: "1" } });
+    assert.equal(botRes.exit, EXIT.failed, `service ${sub} from bot shell`);
+    assert.match(botRes.err, /A bot cannot/);
+    const argRes = await botkins(["service", sub, "some-chat-id"], { service });
+    assert.equal(argRes.exit, EXIT.usage, `service ${sub} with stray arg`);
+  }
+
+  // Non-interactive `botkins stop` without --yes refuses instead of silently killing the daemon (even outside a bot shell).
+  const noYes = await botkins(["stop"], { service });
+  assert.equal(noYes.exit, EXIT.usage);
+  assert.match(noYes.err, /--yes/);
+  assert.equal(service.calls.length, 0);
+
+  // Real non-bot `botkins stop --yes` with no args works for scripts/operators.
+  const okStop = await botkins(["stop", "--yes"], { service });
+  assert.equal(okStop.exit, EXIT.ok);
+  assert.deepEqual(service.calls, [["stop"]]);
+
+  // And `botkins chats stop <chat>` stops only the chat turn.
+  const chatStop = await botkins(["chats", "stop", "c-123"], { service });
+  assert.equal(chatStop.exit, EXIT.ok);
+  assert.match(chatStop.out, /Stopped Demo\./);
+  assert.deepEqual(service.calls.at(-1), ["chats.stop", "c-123"]);
+});

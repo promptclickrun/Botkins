@@ -510,6 +510,17 @@ export const chatsCommands = {
           context.print(await context.client.call("chats.unqueue", ...context.args), (done) => "Took the message out of the line of " + named(done) + ".");
         },
       },
+      stop: {
+        summary: "Stop a chat's active turn (without stopping the Botkins service)",
+        usage: "botkins chats stop <chat>",
+        async run(context) {
+          const [ref] = context.args;
+          if (!ref) throw usage(CHAT);
+          if (context.args.length > 1) throw usage("`botkins chats stop` takes one chat id or title.");
+          const done = await context.client.call("chats.stop", ref);
+          context.print(done, done.stopped ? "Stopped " + safe(done.title) + "." : safe(done.title) + " is not running.");
+        },
+      },
       "stop-helper": {
         summary: "Stop one helper or background command of a turn that works",
         usage: "botkins chats stop-helper <chat> [<id>]",

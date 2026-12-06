@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../../desktop/terminal/config.mjs";
 import { serviceManager } from "../../desktop/terminal/manager.mjs";
-import { launchedByApp } from "../../desktop/terminal/reach.mjs";
+import { inBotShell, launchedByApp } from "../../desktop/terminal/reach.mjs";
 import { installLayout, notRootOwned, notRootOwnedWords } from "../../desktop/terminal/update-install.mjs";
-import { CliError, duration, EXIT, table } from "../output.mjs";
+import { CliError, duration, EXIT, table, usage } from "../output.mjs";
 
 const MIN_NODE = [22, 12];
 const WANTED_NODE = 24;
@@ -298,9 +298,27 @@ export const service = {
   },
   stop: {
     summary: "Stop a service started by hand with `botkins serve`",
-    usage: "botkins stop",
-    details: "A service installed with `botkins service install` is stopped with `botkins service stop`, so its service manager doesn't start it again.",
+    usage: "botkins stop [--yes]",
+    options: { yes: { type: "boolean", short: "y", about: "Don't ask first" } },
+    details:
+      "Stops the entire Botkins host service (not a chat or worker). A service installed with `botkins service install` is stopped with `botkins service stop`, so its service manager doesn't start it again. To stop a running chat turn, use `botkins chats stop <chat>`. To stop a subagent or teammate worker, use `botkins workers stop <id>`.",
     async run(context) {
+      if (context.args.length) {
+        throw usage(
+          "`botkins stop` stops the entire Botkins service and takes no arguments. To stop a chat turn, run `botkins chats stop <chat>`. To stop a worker, run `botkins workers stop <id>`.",
+        );
+      }
+      if (inBotShell(context.env)) {
+        throw new CliError(
+          "A bot cannot stop the Botkins service it is running in. To stop a chat turn, run `botkins chats stop <chat>`; to stop a worker, run `botkins workers stop <id>`.",
+          EXIT.failed,
+          "BOT_SHELL_FORBIDDEN",
+        );
+      }
+      if (!context.options.yes) {
+        const { confirm } = await import("./input.mjs");
+        if (!(await confirm(context, "Stop the Botkins service?"))) return EXIT.failed;
+      }
       context.print(await context.client.call("stop"), "Botkins is stopping.");
     },
   },

@@ -83,7 +83,7 @@ export const commandNames = (choices) =>
 // What a script is not handed from Botkins' own environment: anything that looks like a secret, and every BOTKINS_ value
 // but the two that say where Botkins is (a script may run `botkins`). The person's login shell still reads their own profile.
 const SECRET_NAME = /(^|_)(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|COOKIE|BEARER|AUTH(ORIZATION)?|PRIVATE_?KEY|API_?KEY|ACCESS_?KEY|SECRET_?KEY|SIGNING_?KEY|ENCRYPTION_?KEY|SESSION_?KEY|KEYCHAIN)S?($|_)|^NPM_CONFIG__AUTH$|_KEY$/i;
-const KEEP_BOTKINS = new Set(["BOTKINS_SOCKET", "BOTKINS_DATA_DIR"]);
+const KEEP_BOTKINS = new Set(["BOTKINS_SOCKET", "BOTKINS_DATA_DIR", "BOTKINS_BOT_SHELL"]);
 // A path to the person's ssh agent is not a key (a script that runs git over ssh needs it).
 const KEEP_NAMES = new Set(["SSH_AUTH_SOCK"]);
 export function scrubbedEnvironment(env = process.env) {
