@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Gateway } from "../desktop/harness/gateway.mjs";
 import { COPILOT_CONNECTIONS, HARNESSES, Harness, PI_PLANS, PLANS, piModel } from "../desktop/harness/index.mjs";
-import { COPILOT_ENDPOINTS, copilotHeaders, initiator } from "../desktop/harness/copilot.mjs";
+import { COPILOT_ENDPOINTS, choiceSchema, copilotHeaders, initiator } from "../desktop/harness/copilot.mjs";
 import { CONTINUE, OpenCodeRelay, RELAY_AGENT, completion, relayNames, transcript, usageOf } from "../desktop/harness/opencode.mjs";
 import { CopilotRelay, LENT_FOR_MS, LENT_HEADERS, copilotApi } from "../desktop/providers/copilot/relay.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
@@ -385,6 +385,62 @@ test("the gateway drops tool-schema formats Copilot refuses, such as Home Assist
   const clean = { model: "m", input: [], tools: [body.tools[1]] };
   await ask("/copilot/responses", clean);
   assert.equal(seen[3].body, JSON.stringify(clean), "a request with nothing to drop goes on as it was written");
+});
+
+// WorkIQ's `retrieve` and `ask` (its read-only tools, which a Proactive sweep lists directly) cut down:
+// a nullable object with `required` beside an anyOf of branches that have no type. Gemini on
+// Copilot's Chat Completions API refused every request that listed it ("400 invalid request body").
+const workiqCapabilities = {
+  type: ["array", "null"],
+  description: "Optional capability allow-list.",
+  items: {
+    type: ["object", "null"],
+    required: ["name"],
+    anyOf: [
+      { properties: { name: { const: "People" }, include_related_content: { type: ["boolean", "null"] } } },
+      { properties: { name: { const: "Email" }, folders: { type: ["array", "null"], items: { type: ["object", "null"], properties: { folder_id: { type: ["string", "null"] } }, required: ["folder_id"] } } } },
+    ],
+  },
+};
+
+test("choiceSchema puts an anyOf's siblings and a missing type into each branch, the shape Gemini takes", () => {
+  const before = JSON.stringify(workiqCapabilities);
+  const out = choiceSchema(workiqCapabilities);
+  assert.equal(JSON.stringify(workiqCapabilities), before, "the schema given is not changed");
+  assert.deepEqual(Object.keys(out.items), ["anyOf"], "nothing but the choice stays beside it");
+  assert.deepEqual(out.items.anyOf[0], {
+    properties: { name: { const: "People" }, include_related_content: { type: ["boolean", "null"] } },
+    type: ["object", "null"],
+    required: ["name"],
+  });
+  assert.deepEqual(out.items.anyOf[1].required, ["name"]);
+  assert.equal(out.description, workiqCapabilities.description, "a description stays where it was");
+  // A sibling's properties and required merge with a branch's own; the branch's own win.
+  const merged = choiceSchema({ type: "object", properties: { a: { type: "string" }, b: { type: "string" } }, required: ["a"], oneOf: [{ properties: { b: { type: "integer" } }, required: ["b"] }, { type: "null" }] });
+  assert.deepEqual(merged.oneOf[0], { type: "object", properties: { a: { type: "string" }, b: { type: "integer" } }, required: ["a", "b"] });
+  assert.deepEqual(merged.oneOf[1], { type: "null", properties: { a: { type: "string" }, b: { type: "string" } }, required: ["a"] }, "a typed branch keeps its own type");
+  // An anyOf alone with untyped object branches gets their type.
+  assert.deepEqual(choiceSchema({ anyOf: [{ properties: { x: {} } }, { items: {} }] }), { anyOf: [{ properties: { x: {} }, type: "object" }, { items: {}, type: "array" }] });
+  // Schemas Gemini already takes come back as the same objects.
+  for (const fine of [{ anyOf: [{ type: "string" }, { type: "integer" }] }, { description: "d", default: null, anyOf: [{ type: "string" }, { type: "null" }] }, { type: "object", properties: { x: { type: "string" } } }]) {
+    assert.equal(choiceSchema(fine), fine);
+  }
+  // `const` and `enum` hold values: an object there is never read as a schema.
+  const data = { type: "object", properties: { pick: { const: { anyOf: [1], type: "x" } } } };
+  assert.equal(choiceSchema(data), data);
+});
+
+test("the gateway gives Gemini's Chat Completions tools anyOf in the shape it takes, and leaves the other APIs' alone", async (t) => {
+  const { ask, seen } = await copilotGateway(t, { answer: () => sse([]) });
+  const parameters = { type: "object", properties: { query: { type: "string" }, capabilities: workiqCapabilities }, required: ["query"] };
+  const chat = { model: "gemini-4-neon", messages: [], tools: [{ type: "function", function: { name: "WorkIQ__retrieve", parameters } }] };
+  await ask("/copilot/chat/completions", chat);
+  const items = JSON.parse(seen[0].body).tools[0].function.parameters.properties.capabilities.items;
+  assert.deepEqual(Object.keys(items), ["anyOf"]);
+  assert.ok(items.anyOf.every((branch) => branch.required?.includes("name") && branch.type), "each branch carries the type and required");
+  const responses = { model: "gpt-6.2-sol", input: [], tools: [{ type: "function", name: "WorkIQ__retrieve", parameters }] };
+  await ask("/copilot/responses", responses);
+  assert.equal(seen[1].body, JSON.stringify(responses), "the Responses API takes the schema as it was written");
 });
 
 test("Copilot's refusal goes back with its status, and with the sign-in hidden should it appear", async (t) => {
