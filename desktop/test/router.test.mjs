@@ -397,3 +397,42 @@ test("/model router and subagent_run model \"router\" work like any model", asyn
   assert.deepEqual(ws.chat(chat.id).model, routerChoice("ultra"));
   assert.equal(ws.effectiveModel(ws.chat(chat.id)).provider, "copilot", "everything that runs the chat sees a real model");
 });
+
+test("guards: Plan mode keeps the parent alone, secrets never reach the decision model, members can't make it a default", async (t) => {
+  const { ws, log, calls } = setup(t, { answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }) });
+  ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
+  await ws.setRouter({ enabled: true, pool });
+  const chat = { id: ws.createChat("pip") };
+  await ws.setModel("chat", chat.id, routerChoice("balanced"));
+  ws.chat(chat.id).mode = "plan";
+  ws.activeSecrets = () => ["hunter2-SECRET-xyz"];
+  await ws.send(chat.id, "fix the race; the token is hunter2-SECRET-xyz");
+  await settle(ws);
+  assert.ok(!log.sent.some((s) => /Subagent:/.test(s.prompt)), "no worker in Plan mode");
+  assert.equal(ws.state.runs[0].router.held, "plan-mode");
+  assert.ok(calls.length >= 1 && !JSON.stringify(calls).includes("hunter2-SECRET-xyz"), "the secret was scrubbed before the decision call");
+  const team = { roles: [{ id: "r", name: "Mgr", perms: { agents: ["view", "chat", "manage"] }, bots: "all" }], groups: [{ id: "g", roleId: "r" }], members: [{ id: "m", name: "Ana", groupId: "g" }], chats: {}, views: {} };
+  const ana = { kind: "member", memberId: "m", name: "Ana", groupId: "g" };
+  for (const scope of ["global", "routines", "subagents"]) assert.match(authorize(ana, team, "setModel", [scope, null, routerChoice("lite")], {}), /owner/, scope);
+});
+
+test("a router worker works for the chat's maker, and a reviewer is held to reads", async (t) => {
+  const { ws } = setup(t, { answer: answerOf({ fast: 0.2, balanced: 0.7, frontier: 0.1 }) });
+  const chatId = ws.createChat("pip");
+  const chat = ws.chat(chatId);
+  chat.createdBy = "m1";
+  chat.approval = "all";
+  let view;
+  ws.openSession = async (v) => {
+    view = v;
+    throw new Error("stop here");
+  };
+  const run = { id: "r1", chatId, agents: [], steps: [], status: "Working" };
+  const task = { run, helpers: new Set() };
+  ws.active.set(chatId, task);
+  ws.state.runs.unshift(run);
+  await ws.subagents.runWorker(chat, ws.bot("pip"), run, task, { body: "review", label: "Review 1", readonly: true, modelOverride: { provider: "copilot", model: "mid-1" } });
+  assert.equal(view.createdBy, "m1");
+  assert.equal(view.approval, "read");
+  assert.equal(task.helpers.size, 0, "the stop link is gone once the worker ends");
+});

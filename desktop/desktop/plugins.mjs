@@ -764,6 +764,10 @@ export class Plugins {
    * that fires after its turn (a child that ends later) asks first. An update under the same id is
    * another revision, and its predecessor's hooks then run no more. `plugins` is [{ id, revision }].
    */
+  /** Whether any plugin runs for this bot (Botkins Router keeps such a turn on its parent, where the plugin's hooks run). */
+  hasFor(botId) {
+    return this.records.some((r) => scoped(r, botId));
+  }
   authorizes(botId, plugins) {
     if (!Array.isArray(plugins) || !plugins.length) return false;
     return plugins.every((held) => {

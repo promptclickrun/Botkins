@@ -322,10 +322,18 @@ export class Subagents {
       label: cleanLine(spec.label, LABEL_MAX) || "Router worker",
       modelOverride: spec.modelOverride,
       readonly: spec.readonly === true,
+      enforceReadonly: spec.readonly === true,
       expecting: optionalText(spec.expecting),
       constraints: optionalText(spec.constraints),
     });
-    await bounded(handle.promise, this.ws.childWork.waitMs, () => null);
+    // The parent's Stop (and a forced end) stops this worker with it: it is part of the parent's turn.
+    const link = { abort: () => (this.ws.childWork.stop(chat.id, handle.id), handle.abort()) };
+    (task.helpers ??= new Set()).add(link);
+    try {
+      await bounded(handle.promise, this.ws.childWork.waitMs, () => null);
+    } finally {
+      task.helpers.delete(link);
+    }
     const summary = this._summary(handle);
     // The router uses the result itself in this turn: it is never delivered to the chat again.
     if (handle.status !== "Running") this.ws.childWork.acknowledge(chat, handle.id, true);
@@ -384,7 +392,10 @@ export class Subagents {
         sessionId: `${chat.sessionId ?? chat.id}-sub-${id}`,
         botId: bot.id,
         title: `${chat.title || "Chat"} · ${spec.label}`,
-        approval: chat.approval,
+        // Whose chat it is: a child works for the same people as its parent (Workspace.turnPeople), never as the owner by default.
+        ...(chat.createdBy && { createdBy: chat.createdBy }),
+        // A Botkins Router reviewer is held to reads by its approval level, not only told to ("ask" stays "ask").
+        approval: spec.enforceReadonly && this.ws.effectiveApproval(chat) !== "ask" ? "read" : chat.approval,
         ...(chat.channel && { channel: chat.channel }),
         messages: [],
         projectId: chat.projectId,

@@ -508,7 +508,7 @@ export class Router {
     const endpoint = this.ws.coordinator?.decisionEndpoint?.(model);
     if (!endpoint) return { fallback: "decision-unavailable" };
     try {
-      const state = routerState({ level, message: prompt, recent: this.recent(chat, extra.runId), attachments: extra.attachments ?? 0, project: extra.project });
+      const state = routerState({ level, message: this.scrub(prompt), recent: this.recent(chat, extra.runId).map((m) => ({ ...m, text: this.scrub(m.text) })), attachments: extra.attachments ?? 0, project: extra.project });
       const result = await this.decide({ endpoint, model: model.model, state, questions: ROUTER_QUESTIONS, ...(this.ws.coordinator?.fetch && { fetch: this.ws.coordinator.fetch }) });
       return { scores: scoresOf(result.answers), decision: { provider: model.provider, model: model.model, input: result.usage.input, output: result.usage.output ?? 0, ...(Number.isFinite(result.usage.cost) && { cost: result.usage.cost }), latencyMs: result.latencyMs } };
     } catch (error) {
@@ -521,7 +521,7 @@ export class Router {
     const endpoint = model?.model && this.ws.coordinator?.decisionEndpoint?.(model);
     if (!endpoint) return null;
     try {
-      const result = await this.decide({ endpoint, model: model.model, state: { message: clip(prompt, MAX_MESSAGE), draft: clipBlock(draft, MAX_DRAFT) }, questions: ACCEPT_QUESTIONS, ...(this.ws.coordinator?.fetch && { fetch: this.ws.coordinator.fetch }) });
+      const result = await this.decide({ endpoint, model: model.model, state: { message: clip(this.scrub(prompt), MAX_MESSAGE), draft: clipBlock(this.scrub(draft), MAX_DRAFT) }, questions: ACCEPT_QUESTIONS, ...(this.ws.coordinator?.fetch && { fetch: this.ws.coordinator.fetch }) });
       spend.input += result.usage.input || 0;
       spend.output += result.usage.output || 0;
       if (Number.isFinite(result.usage.cost)) spend.cost = (spend.cost ?? 0) + result.usage.cost;
@@ -529,6 +529,10 @@ export class Router {
     } catch {
       return null;
     }
+  }
+  /** Text bound for the decision model, with every known host secret taken out first (before any clipping). */
+  scrub(text) {
+    return typeof text === "string" ? this.ws.scrubOutput?.(text) ?? text : "";
   }
   /** The few recent lines of a chat a decision or a worker reads (never the current run's). */
   recent(chat, runId) {
@@ -590,8 +594,17 @@ export class Router {
       record.reason = chosen.reason;
       record.pattern = "single";
       if (chosen.pattern === "single") return;
-      // A turn that is a command, a recovery or a script never runs workers.
+      // Workers only where they can't do less than the parent would (else the parent alone answers, and says why):
+      // never for a command, a recovery or a script; never in Plan mode (a worker can't hold to a plan); never when a
+      // plugin runs for the bot (its hooks are set up by the parent's session); never when the request is longer than a
+      // worker is given (a constraint at its end could be cut off).
       if (task.recovering || task.typedScript || /^\//.test(prompt.trim())) return;
+      const held = chat.mode === "plan" ? "plan-mode" : this.ws.plugins?.hasFor?.(bot.id) ? "plugins" : prompt.length > MAX_MESSAGE ? "long-request" : null;
+      if (held) {
+        record.held = held;
+        record.reason = held;
+        return;
+      }
       const ctx = workerContext({ message: prompt, recent: this.recent(chat, run.id), attachments });
       const hard = (scores.reasoning ?? 0) >= 0.6 || (scores.debugging ?? 0) >= 0.6;
       const run1 = (c, body, label, readonly = false) => this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard })), body, label, readonly, tier: c.tier }, record);
