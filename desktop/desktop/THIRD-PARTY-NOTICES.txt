@@ -6,6 +6,12 @@ The DejaVu Serif font includes the Bitstream Vera license.
 The font licenses follow the software notices.
 
 The provider icons include artwork from T3 Code. Each provider owns its marks.
+The usage pricing rules in pricing/index.mjs are adapted from T3 Code's usage pricing
+(apps/server/src/usage/usagePricing.ts). Both use the T3 Code license below.
+
+The model prices in pricing/prices.json, and the ones refreshed into the data folder, come from
+LiteLLM's model_prices_and_context_window.json (github.com/BerriAI/litellm), MIT License,
+Copyright (c) 2023 Berri AI. The license text is the same as T3 Code's below, with that notice.
 
 MIT License
 

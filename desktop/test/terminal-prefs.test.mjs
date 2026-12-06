@@ -333,7 +333,7 @@ test("usage: the report as text and JSON, and the export to standard output or a
   // The export: the CSV on standard output, as JSON, or in a file that only the owner reads.
   const csv = await botkins(["usage", "export", "--days", "7"]);
   assert.equal(csv.exit, 0, csv.err);
-  assert.match(csv.out, /^time,date,bot,chat,title,status,trigger,model,input_tokens,output_tokens,cache_read_tokens,cost,duration_ms,provider,cache_write_tokens,harness\n/);
+  assert.match(csv.out, /^time,date,bot,chat,title,status,trigger,model,input_tokens,output_tokens,cache_read_tokens,cost,duration_ms,provider,cache_write_tokens,harness,billing,api_cost,speed\n/);
   assert.equal(csv.out.trim().split("\n").length, 4);
   assert.match(csv.out, /'=SUM\(A1\)/, "a title that is a formula is guarded");
   const wrapped = (await botkins(["usage", "export", "--days", "7", "--json"])).json();
