@@ -379,22 +379,26 @@ export function routerLabel(trace, name = (m) => m) {
  * The saving of a routed turn, estimated against running the frontier reference model throughout: every request of
  * the run that went to another model, priced at the frontier model's list price, less its own price, less the
  * decision calls. `requests` are run.usage.requests rows ({ model, input, output, cacheRead, cacheWrite, cost }).
- * Returns { savedTokens, savedUsd, frontier } (savedUsd null when the frontier model or a request has no price).
+ *
+ * Returns `{ routedTokens, savedTokens, savedUsd, frontier }`:
+ * - `routedTokens`: tokens actually served by a cheaper (non-frontier) model (distinct from avoided turns).
+ * - `savedTokens`: 0 for model-router turns (work was shifted to a cheaper model, not skipped).
+ * - `savedUsd`: null whenever the frontier model, any non-frontier request, OR any decision call has no known price.
  */
 export function routerSaving(requests, frontier, { decisionCost = 0, price = pricer() } = {}) {
-  if (!frontier?.model) return { savedTokens: 0, savedUsd: null, frontier: null };
-  let savedTokens = 0;
+  if (!frontier?.model) return { routedTokens: 0, savedTokens: 0, savedUsd: null, frontier: null };
+  let routedTokens = 0;
   let savedUsd = 0;
-  let priced = true;
+  let priced = Number.isFinite(decisionCost);
   for (const row of requests ?? []) {
     if (!row || row.model === frontier.model) continue;
-    savedTokens += (row.input || 0) + (row.output || 0) + (row.cacheRead || 0) + (row.cacheWrite || 0);
+    routedTokens += (row.input || 0) + (row.output || 0) + (row.cacheRead || 0) + (row.cacheWrite || 0);
     const would = price.cost({ model: frontier.model, input: row.input || 0, output: row.output || 0, cacheRead: row.cacheRead || 0, cacheWrite: row.cacheWrite || 0 });
     if (!Number.isFinite(would) || !Number.isFinite(row.cost)) priced = false;
     else savedUsd += would - row.cost;
   }
-  const usd = priced ? Math.max(0, Math.round((savedUsd - (Number.isFinite(decisionCost) ? decisionCost : 0)) * 1e9) / 1e9) : null;
-  return { savedTokens, savedUsd: usd, frontier: frontier.model };
+  const usd = priced ? Math.max(0, Math.round((savedUsd - decisionCost) * 1e9) / 1e9) : null;
+  return { routedTokens, savedTokens: 0, savedUsd: usd, frontier: frontier.model };
 }
 
 // ── The router ────────────────────────────────────────────────────────────────────────────────────
@@ -408,6 +412,7 @@ export class Router {
   constructor(ws, { decide: decider = decide } = {}) {
     this.ws = ws;
     this.decide = decider;
+    this.setQueue = Promise.resolve();
   }
   get settings() {
     return this.ws.state.settings.router ?? null;
@@ -452,30 +457,45 @@ export class Router {
     return { ...router, decisionModel: settings.decisionModel ?? null, ready: routerReady(settings), levels: ROUTER_LEVELS, models };
   }
   /**
-   * Changes the router setting. A patch of { enabled?, pool?, preferPlan? }. The pool's models must be in the catalog
-   * (never a decision-only model). Turning the router off moves every place that chose it to its sticky or first pool
-   * model, so nothing runs through the router once it is off.
+   * Changes the router setting. A patch of { enabled?, pool?, preferPlan? }. Serialized and rebased on the latest
+   * settings after awaiting the model catalog so an older pool edit can never overwrite a newer Off/On toggle.
+   * Turning the router off moves every place that chose it to its sticky or first pool model.
    */
-  async set(patch) {
+  set(patch) {
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) fail("Botkins Router settings are an object.");
-    const current = routerField(this.ws.state.settings.router);
-    const next = routerField({ ...current, ...patch });
-    if (patch.pool !== undefined) {
-      const catalog = await this.ws.models();
-      for (const e of next.pool) {
-        const offered = catalog.find((m) => m.id === e.model && m.provider === e.provider);
-        if (!offered) fail(e.provider + "/" + e.model + " isn't offered by a switched-on provider.");
-        if (decisionOnly(offered)) fail(offered.name + " is a decision model: it can't answer a chat.");
+    const run = this.setQueue.then(async () => {
+      // Validate requested pool models up front (async catalog read happens before committing).
+      let validatedPool;
+      if (patch.pool !== undefined) {
+        const candidate = routerField({ ...routerField(this.ws.state.settings.router), pool: patch.pool });
+        const catalog = await this.ws.models();
+        for (const e of candidate.pool) {
+          const offered = catalog.find((m) => m.id === e.model && m.provider === e.provider);
+          if (!offered) fail(e.provider + "/" + e.model + " isn't offered by a switched-on provider.");
+          if (decisionOnly(offered)) fail(offered.name + " is a decision model: it can't answer a chat.");
+        }
+        validatedPool = candidate.pool;
       }
-    }
-    if (next.enabled && !next.pool.length) fail("Choose at least one model for the Botkins Router pool first.");
-    // Off: every scope that chose the router gets a real model, from the pool as it was (it may be emptied too).
-    if (!next.enabled) this.release(current);
-    this.ws.state.settings.router = next;
-    if (next.enabled) this.dropStale();
-    this.ws.clearCatalogs?.();
-    this.ws.save();
-    return this.status();
+      // Re-read latest settings after any await so only explicitly patched fields change.
+      const latest = routerField(this.ws.state.settings.router);
+      const merged = {
+        ...latest,
+        ...(patch.enabled !== undefined && { enabled: patch.enabled }),
+        ...(patch.preferPlan !== undefined && { preferPlan: patch.preferPlan }),
+        ...(validatedPool !== undefined && { pool: validatedPool }),
+      };
+      const next = routerField(merged);
+      if (next.enabled && !next.pool.length) fail("Choose at least one model for the Botkins Router pool first.");
+      // Off: every scope that chose the router gets a real model, from the pool as it was (it may be emptied too).
+      if (!next.enabled) this.release(latest);
+      this.ws.state.settings.router = next;
+      if (next.enabled) this.dropStale();
+      this.ws.clearCatalogs?.();
+      this.ws.save();
+      return this.status();
+    });
+    this.setQueue = run.catch(() => {});
+    return run;
   }
   /** Every scope that chose the router gets a real model again (the router was switched off). */
   release(router = this.settings) {
@@ -514,7 +534,15 @@ export class Router {
     const endpoint = this.ws.coordinator?.decisionEndpoint?.(model);
     if (!endpoint) return { fallback: "decision-unavailable" };
     try {
-      const state = routerState({ level, message: this.scrub(prompt), recent: this.recent(chat, extra.runId).map((m) => ({ ...m, text: this.scrub(m.text) })), attachments: extra.attachments ?? 0, project: extra.project });
+      // Scrub every text field (message, recent lines, project name) before clipping; use role labels ("User"/"Assistant")
+      // instead of raw person names so personal/speaker metadata never crosses to an external classifier.
+      const state = routerState({
+        level,
+        message: this.scrub(prompt),
+        recent: this.recent(chat, extra.runId, { roleOnly: true }).map((m) => ({ from: m.from, text: this.scrub(m.text) })),
+        attachments: extra.attachments ?? 0,
+        project: extra.project ? this.scrub(extra.project) : undefined,
+      });
       const result = await this.decide({ endpoint, model: model.model, state, questions: ROUTER_QUESTIONS, ...(this.ws.coordinator?.fetch && { fetch: this.ws.coordinator.fetch }) });
       return { scores: scoresOf(result.answers), decision: { provider: model.provider, model: model.model, input: result.usage.input, output: result.usage.output ?? 0, ...(Number.isFinite(result.usage.cost) && { cost: result.usage.cost }), latencyMs: result.latencyMs } };
     } catch (error) {
@@ -531,21 +559,25 @@ export class Router {
       spend.input += result.usage.input || 0;
       spend.output += result.usage.output || 0;
       if (Number.isFinite(result.usage.cost)) spend.cost = (spend.cost ?? 0) + result.usage.cost;
+      else spend.unpriced = true;
       return { accept: result.answers.accept.p >= (LEVELS[level] ?? LEVELS.balanced).accept, p: Math.round(result.answers.accept.p * 1000) / 1000 };
     } catch {
       return null;
     }
   }
-  /** Text bound for the decision model, with every known host secret taken out first (before any clipping). */
+  /** Text bound for the decision model or a secondary pool worker, with every known host secret redacted first (before clipping). */
   scrub(text) {
     return typeof text === "string" ? this.ws.scrubOutput?.(text) ?? text : "";
   }
   /** The few recent lines of a chat a decision or a worker reads (never the current run's). */
-  recent(chat, runId) {
+  recent(chat, runId, { roleOnly = false } = {}) {
     return (chat.messages ?? [])
       .filter((m) => (m.role === "user" || m.role === "assistant") && !m.interim && m.runId !== runId && typeof m.text === "string" && m.text.trim())
       .slice(-MAX_RECENT)
-      .map((m) => ({ from: m.role === "user" ? m.author?.name ?? "Person" : "Assistant", text: m.text }));
+      .map((m) => ({
+        from: m.role === "user" ? (roleOnly ? "User" : this.scrub(m.author?.name ?? "Person")) : "Assistant",
+        text: m.text,
+      }));
   }
 
   /**
@@ -617,15 +649,19 @@ export class Router {
         record.reason = held;
         return;
       }
-      const ctx = workerContext({ message: prompt, recent: this.recent(chat, run.id), attachments });
+      // Scrub prompt and recent lines before constructing worker context so a known vault secret in chat history
+      // never crosses to a secondary pool provider (Cascade drafter/escalator or Critique reviewers).
+      const scrubbedPrompt = this.scrub(prompt);
+      const scrubbedRecent = this.recent(chat, run.id, { roleOnly: true }).map((m) => ({ from: m.from, text: this.scrub(m.text) }));
+      const ctx = workerContext({ message: scrubbedPrompt, recent: scrubbedRecent, attachments });
       const hard = (scores.reasoning ?? 0) >= 0.6 || (scores.debugging ?? 0) >= 0.6;
-      const run1 = (c, body, label, readonly = false) => (live() ? this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard })), body, label, readonly, tier: c.tier }, record) : Promise.resolve(null));
+      const run1 = (c, body, label, readonly = false) => (live() ? this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard })), body: this.scrub(body), label, readonly, tier: c.tier }, record) : Promise.resolve(null));
       run1.live = live;
       let result = null;
-      if (chosen.pattern === "critique") result = await this.critique(router, env, { needs, chosen, ctx, prompt, level, run1, record });
-      if (result === null && chosen.pattern !== "single") result = await this.cascade(router, env, { needs, chosen, ctx, prompt, level, parentTier, run1, record });
+      if (chosen.pattern === "critique") result = await this.critique(router, env, { needs, chosen, ctx, prompt: scrubbedPrompt, level, run1, record });
+      if (result === null && chosen.pattern !== "single") result = await this.cascade(router, env, { needs, chosen, ctx, prompt: scrubbedPrompt, level, parentTier, run1, record });
       if (!live() || !result) return;
-      task.context = (task.context || "") + parentNote({ pattern: record.pattern, result, models: record.workers.map((w) => w.model) });
+      task.context = (task.context || "") + parentNote({ pattern: record.pattern, result: this.scrub(result), models: record.workers.map((w) => w.model) });
     } catch (error) {
       record.fallback ??= "router-error";
       console.error("Botkins Router:", error?.message ?? error);
@@ -656,6 +692,7 @@ export class Router {
     let draft = null;
     if (drafter && drafter.tier !== strong?.tier) {
       draft = await run1(drafter, draftTask(ctx), "Draft");
+      if (draft) draft = this.scrub(draft);
       if (draft && run1.live()) {
         const verdict = await this.judge(prompt, draft, level, record.spend);
         record.judge = verdict ? { accepted: verdict.accept, p: verdict.p } : { accepted: false, error: true };
@@ -676,11 +713,12 @@ export class Router {
       return null;
     }
     record.pattern = "critique";
-    const draft = await run1(drafter, draftTask(ctx), "Draft");
+    const rawDraft = await run1(drafter, draftTask(ctx), "Draft");
+    const draft = rawDraft ? this.scrub(rawDraft) : null;
     if (!draft || !run1.live()) return draft ?? null;
     const reviews = await Promise.all(team.map((r, i) => run1(r, reviewTask(ctx, draft), "Review " + (i + 1), true)));
     const feedback = reviews
-      .map((text, i) => (text ? `Reviewer ${i + 1} (${team[i].offered.name ?? team[i].entry.model}):\n${clipBlock(text, MAX_FEEDBACK)}` : null))
+      .map((text, i) => (text ? `Reviewer ${i + 1} (${team[i].offered.name ?? team[i].entry.model}):\n${clipBlock(this.scrub(text), MAX_FEEDBACK)}` : null))
       .filter(Boolean);
     if (!feedback.length || feedback.every((f) => /No problems\.?\s*$/i.test(f)) || !run1.live()) return draft;
     return (await run1(drafter, reviseTask(ctx, draft, feedback.join("\n\n")), "Revise")) ?? draft;
@@ -695,17 +733,23 @@ export class Router {
     if (!r) return;
     try {
       const frontier = (this.settings?.pool ?? []).find((e) => e.tier === "frontier") ?? null;
-      const decisionApi = this.ws.decisionApiCost?.({ model: r.decisionModel?.model, input: r.spend.input, output: r.spend.output, reported: r.spend.cost }) ?? 0;
-      const saving = routerSaving(run.usage?.requests, frontier, { decisionCost: decisionApi ?? 0 });
+      // Preserve null when any decision call ran without a known API price (never coerce unknown decision spend to $0).
+      const hasDecisionSpend = !!r.decisionModel && (r.spend.input > 0 || r.spend.output > 0);
+      const rawDecisionApi = hasDecisionSpend
+        ? this.ws.decisionApiCost?.({ model: r.decisionModel?.model, input: r.spend.input, output: r.spend.output, reported: r.spend.cost })
+        : 0;
+      const decisionCost = hasDecisionSpend ? (Number.isFinite(rawDecisionApi) && !r.spend.unpriced ? rawDecisionApi : null) : 0;
+      const saving = routerSaving(run.usage?.requests, frontier, { decisionCost });
+      r.routedTokens = saving.routedTokens;
       r.savedTokens = saving.savedTokens;
       r.savedUsd = saving.savedUsd;
       const trace = routerTrace({ ...r, decision: r.decisionModel ? { model: r.decisionModel.model, ...(r.decision?.latencyMs !== undefined && { latencyMs: r.decision.latencyMs }) } : undefined });
       const reply = chat.messages.findLast?.((m) => m.role === "assistant" && m.runId === run.id && !m.interim);
       if (reply) reply.router = trace;
-      if (r.decisionModel || saving.savedTokens) {
+      if (r.decisionModel || saving.routedTokens) {
         this.ws.recordDecisionUsage?.(
           { provider: r.decisionModel?.provider, model: r.decisionModel?.model, kind: "router", input: r.spend.input, output: r.spend.output, ...(Number.isFinite(r.spend.cost) && { cost: r.spend.cost }), latencyMs: r.decision?.latencyMs, botId: run.agent?.botId ?? chat.botId, ...(chat.projectId && { projectId: chat.projectId }) },
-          { saving: { savedTokens: saving.savedTokens, savedUsd: saving.savedUsd, model: saving.frontier, pattern: r.pattern } },
+          { saving: { routedTokens: saving.routedTokens, savedTokens: saving.savedTokens, savedUsd: saving.savedUsd, model: saving.frontier, pattern: r.pattern } },
         );
       }
     } catch (error) {

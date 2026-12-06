@@ -1430,7 +1430,18 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   if (((method === "skills.upload" && args[0]?.replace?.length) || (method === "skillsCatalog.install" && args[1]?.length)) && !hasAction(role.perms, "skills", "manage")) return "Your team role cannot replace skills.";
   if (method === "setModel" && args[0] === "decision") return "Only the owner can choose a decision model.";
   // Botkins Router ("model-router-v1") spends the owner's whole pool: a member may choose it for a chat or a bot they can see, never as a host default.
-  if (method === "setModel" && args[2]?.provider === "botkins-router" && args[0] !== "chat" && args[0] !== "bot") return "Only the owner can make Botkins Router a default.";
+  // Canonicalize both `{ provider: "botkins-router", model: "router" }` and the provider-less alias `"router"` / `{ model: "router" }`.
+  if (
+    method === "setModel" &&
+    args[0] !== "chat" &&
+    args[0] !== "bot" &&
+    (args[2] === "router" ||
+      args[2] === "botkins-router/router" ||
+      args[2]?.provider === "botkins-router" ||
+      (!args[2]?.provider && args[2]?.model === "router"))
+  ) {
+    return "Only the owner can make Botkins Router a default.";
+  }
   if (method === "setPreferences") {
     const patch = args[0];
     if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some((field) => !MEMBER_PREFERENCE_FIELDS.includes(field))) return "Your team role can change display preferences only.";

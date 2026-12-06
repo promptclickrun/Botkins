@@ -80,6 +80,8 @@ export type DecisionSide = {
   /** Frontier turns the decision model let Botkins skip. */
   avoided: number;
   routingSavedTokens: number;
+  /** Tokens served by a cheaper non-frontier model via Botkins Router (distinct from avoided turns). */
+  routingRoutedTokens?: number;
   /** Estimated USD saved: only from avoided turns with a known price (`savedPriced`); `savedUnpriced` had none. */
   routingSavedUsd: number;
   savedPriced: number;
@@ -112,7 +114,7 @@ export function decisionMetrics(report: Report) {
     { id: "decision-workflow", label: "Workflow gates", value: savedUsd(d.bySurface.workflow), note: sideNote(d.bySurface.workflow) },
     // Botkins Router ("model-router-v1"): routed turns and what they saved against the frontier pool model.
     ...(d.bySurface.router?.calls
-      ? [{ id: "decision-router", label: "Botkins Router", value: savedUsd(d.bySurface.router), note: d.bySurface.router.calls + (d.bySurface.router.calls === 1 ? " routed turn" : " routed turns") + " · " + shortTokens(d.bySurface.router.routingSavedTokens) + " tokens not run on the frontier model" }]
+      ? [{ id: "decision-router", label: "Botkins Router", value: savedUsd(d.bySurface.router), note: d.bySurface.router.calls + (d.bySurface.router.calls === 1 ? " routed turn" : " routed turns") + " · " + shortTokens(d.bySurface.router.routingRoutedTokens ?? d.bySurface.router.routingSavedTokens) + " tokens served by cheaper models" }]
       : []),
   ];
 }
@@ -682,6 +684,7 @@ function mergeDecisionSide(list: (DecisionSide | undefined)[]): DecisionSide {
     priced: 0,
     avoided: 0,
     routingSavedTokens: 0,
+    routingRoutedTokens: 0,
     routingSavedUsd: 0,
     savedPriced: 0,
     savedUnpriced: 0,
@@ -699,6 +702,7 @@ function mergeDecisionSide(list: (DecisionSide | undefined)[]): DecisionSide {
     out.priced += s.priced || 0;
     out.avoided += s.avoided || 0;
     out.routingSavedTokens += s.routingSavedTokens || 0;
+    out.routingRoutedTokens = (out.routingRoutedTokens || 0) + (s.routingRoutedTokens || 0);
     out.routingSavedUsd += s.routingSavedUsd || 0;
     out.savedPriced += s.savedPriced || 0;
     out.savedUnpriced += s.savedUnpriced || 0;

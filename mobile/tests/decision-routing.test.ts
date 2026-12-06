@@ -84,6 +84,27 @@ test("routeMobileCall routes testProjectRouting solely by projectId, never inspe
     hostId: "hostB",
     args: ["decision", null, { provider: "foundry", model: "Decision-1.1" }],
   });
+  // Host-wide setModel scopes (global, routines, subagents, backup, compaction) from ModelPicker must also honor pinned hostB without falling back to hostA.
+  for (const scope of ["global", "routines", "subagents", "backup", "compaction"]) {
+    assert.deepEqual(
+      routeMobileCall("setModel", [scope, null, { provider: "botkins-router", model: "router", reasoningEffort: "balanced" }], pinnedBOffline),
+      {
+        kind: "single",
+        hostId: "hostB",
+        args: [scope, null, { provider: "botkins-router", model: "router", reasoningEffort: "balanced" }],
+      },
+      scope,
+    );
+  }
+  assert.deepEqual(routeMobileCall("routerStatus", [], pinnedBOffline), { kind: "single", hostId: "hostB", args: [] });
+  assert.deepEqual(
+    routeMobileCall("setRouter", [{ enabled: true, pool: [{ provider: "copilot", model: idForHost("hostA", "m", "hostB"), tier: "frontier" }] }], pinnedBOffline),
+    {
+      kind: "single",
+      hostId: "hostB",
+      args: [{ enabled: true, pool: [{ provider: "copilot", model: idForHost("hostA", "m", "hostB"), tier: "frontier" }] }],
+    },
+  );
   // Even if args accidentally contain a scoped ID pointing to hostA, providerConfigure stays pinned to hostB.
   assert.deepEqual(
     routeMobileCall("providerConfigure", ["foundry", { name: idForHost("hostA", "x", "hostB"), endpoint: "https://host-b.services.ai.azure.com" }], pinnedBOffline),

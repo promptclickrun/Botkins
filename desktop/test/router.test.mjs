@@ -152,15 +152,20 @@ test("the sticky parent holds across turns and breaks only at a natural boundary
 test("the saving is every cheaper request priced at the frontier model, less the decision calls", () => {
   const rows = [{ model: "mid-1", input: 10_000, output: 1000, cost: price.cost({ model: "mid-1", input: 10_000, output: 1000 }) }];
   const s = routerSaving(rows, { model: "big-1" }, { decisionCost: 0.0001, price });
-  assert.equal(s.savedTokens, 11_000);
+  assert.equal(s.routedTokens, 11_000);
+  assert.equal(s.savedTokens, 0);
   assert.equal(s.savedUsd, Math.round((0.15 + 0.075 - 0.03 - 0.015 - 0.0001) * 1e9) / 1e9);
   assert.equal(routerSaving([{ model: "nope", input: 1, cost: null }], { model: "big-1" }, { price }).savedUsd, null, "unpriced: unknown, never $0");
   assert.equal(routerSaving(rows, null, { price }).savedUsd, null, "no frontier model in the pool: nothing to compare");
-  const call = decisionCall({ provider: "openrouter", model: "d", kind: "router", input: 200 }, { saving: { savedTokens: 11_000, savedUsd: 0.18, model: "big-1", pattern: "cascade" }, price });
+  const call = decisionCall({ provider: "openrouter", model: "d", kind: "router", input: 200 }, { saving: { routedTokens: 11_000, savedTokens: 0, savedUsd: 0.18, model: "big-1", pattern: "cascade" }, price });
   assert.equal(call.surface, "router");
   assert.equal(call.savedUsd, 0.18);
+  assert.equal(call.routedTokens, 11_000);
+  assert.equal(call.savedTokens, 0);
   const summary = decisionSummary([call]);
   assert.equal(summary.bySurface.router.routingSavedUsd, 0.18);
+  assert.equal(summary.bySurface.router.routingRoutedTokens, 11_000);
+  assert.equal(summary.bySurface.router.routingSavedTokens, 0);
   assert.match(routerLabel({ level: "balanced", pattern: "cascade", parent: { model: "mid-1" }, workers: [{ model: "big-1", reasoningEffort: "high" }], savedUsd: 0.18 }), /Cascade · mid-1 → big-1 high · saved ~\$0\.18/);
 });
 
@@ -473,4 +478,128 @@ test("a reviewer can't write, even where the chat says always allow", async (t) 
   assert.equal(write.allow, false);
   const read = await ws.interactions.permission(view, { run: {} }, { kind: "read", readOnly: true, label: "Read file" });
   assert.equal(read.allow, true);
+});
+
+test("Sentinel P0: provider-less router alias is blocked for non-owner workspace defaults in Link team auth", () => {
+  const team = { roles: [{ id: "r", name: "Mgr", perms: { agents: ["view", "chat", "manage"] }, bots: "all" }], groups: [{ id: "g", roleId: "r" }], members: [{ id: "m", name: "Ana", groupId: "g" }], chats: {}, views: {} };
+  const ana = { kind: "member", memberId: "m", name: "Ana", groupId: "g" };
+  for (const scope of ["global", "routines", "subagents"]) {
+    for (const choice of [routerChoice("lite"), { model: "router", reasoningEffort: "lite" }, { model: "router" }, "router", "botkins-router/router"]) {
+      assert.match(authorize(ana, team, "setModel", [scope, null, choice], {}), /owner/, `${scope} with ${JSON.stringify(choice)}`);
+    }
+  }
+});
+
+test("Sentinel P0: secrets in recent messages and project names are scrubbed from classifier, worker, and reviewer prompts", async (t) => {
+  const { ws, log, calls } = setup(t, { answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }, { complexity: 0.9, code: 0.9, reasoning: 0.8 }) });
+  ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
+  await ws.setRouter({
+    enabled: true,
+    pool: [
+      { provider: "copilot", model: "small-1", tier: "reviewer" },
+      { provider: "copilot", model: "mid-1", tier: "balanced" },
+      { provider: "copilot", model: "big-1", tier: "frontier" },
+    ],
+  });
+  const secret = "sk-LIVE-SYNTHETIC-SECRET-998877";
+  const projSecret = "proj-SECRET-445566";
+  ws.activeSecrets = () => [secret, projSecret];
+  const proj = ws.projects.create({ name: "Alpha " + projSecret });
+  const chatId = ws.createChat("pip");
+  const chat = ws.chat(chatId);
+  chat.projectId = proj.id;
+  chat.messages.push({ role: "user", text: "earlier token was " + secret, author: { name: "Alice PrivateName" } });
+  await ws.setModel("chat", chatId, routerChoice("ultra"));
+  await ws.send(chatId, "redesign the storage layer and check the earlier token " + secret);
+  await settle(ws);
+  assert.ok(calls.length >= 1, "classifier ran");
+  const classifierDump = JSON.stringify(calls);
+  assert.equal(classifierDump.includes(secret), false, "secret never reaches classifier");
+  assert.equal(classifierDump.includes(projSecret), false, "project secret never reaches classifier");
+  assert.equal(classifierDump.includes("Alice PrivateName"), false, "speaker name never reaches classifier");
+  const workerPrompts = log.sent.filter((s) => /Subagent:/.test(s.prompt));
+  assert.ok(workerPrompts.length >= 3, "drafter and reviewers ran");
+  for (const w of workerPrompts) {
+    assert.equal(w.prompt.includes(secret), false, "secret never reaches worker/reviewer: " + w.model);
+    assert.equal(w.prompt.includes("Alice PrivateName"), false, "speaker name never reaches worker/reviewer");
+  }
+});
+
+test("Sentinel P0: readOnlyWorker policy denies project mutation tools (todo_add / todo_update) even when permission is skipped", async (t) => {
+  const { ws } = setup(t, {});
+  const proj = ws.projects.create({ name: "Disposable Project" });
+  const chatId = ws.createChat("pip");
+  const chat = ws.chat(chatId);
+  chat.projectId = proj.id;
+  chat.approval = "all";
+  const bot = ws.bot("pip");
+  const run = { id: "r-ro", chatId, agents: [], steps: [], status: "Working" };
+  const roTask = { run, readOnlyWorker: true };
+  assert.equal(ws.policyFor(bot, chat, run, roTask, "todo_add"), "denied");
+  assert.equal(ws.policyFor(bot, chat, run, roTask, "todo_update"), "denied");
+  assert.equal(ws.policyFor(bot, chat, run, roTask, "task_create"), "denied");
+  assert.equal(ws.policyFor(bot, chat, run, roTask, "memory_save"), "denied");
+  assert.notEqual(ws.policyFor(bot, chat, run, roTask, "todo_list"), "denied");
+  assert.notEqual(ws.policyFor(bot, chat, run, roTask, "project_info"), "denied");
+  // Verify the built toolset for a readOnlyWorker omits todo_add / todo_update completely,
+  // AND invoking deferred tool_call("todo_add", ...) is blocked at invocation time too.
+  const built = ws.sessionTools(bot, chat, run, roTask);
+  const names = new Set(built.map((tool) => tool.name));
+  assert.equal(names.has("todo_add"), false, "reviewer toolset omits todo_add");
+  assert.equal(names.has("todo_update"), false, "reviewer toolset omits todo_update");
+  const toolCall = built.find((tool) => tool.name === "tool_call");
+  if (toolCall) {
+    const blocked = await toolCall.handler({ name: "todo_add", args: { text: "Injected todo from draft" } });
+    assert.match(JSON.stringify(blocked), /denied|not available|not found|unknown|refused|read-only/i);
+  }
+  assert.equal(proj.todos?.length ?? 0, 0, "disposable project todos remain unchanged");
+});
+
+test("Sentinel P1: an in-flight pool edit cannot undo a newer Router Off toggle", async (t) => {
+  const { ws } = setup(t, {});
+  await ws.setRouter({ enabled: true, pool });
+  let releaseModels;
+  const origModels = ws.models.bind(ws);
+  let blockedOnce = false;
+  ws.models = async () => {
+    if (!blockedOnce) {
+      blockedOnce = true;
+      await new Promise((r) => (releaseModels = r));
+    }
+    return origModels();
+  };
+  const poolEdit = ws.setRouter({ pool: [{ provider: "copilot", model: "mid-1", tier: "balanced" }] });
+  await tick();
+  const offEdit = ws.setRouter({ enabled: false });
+  releaseModels();
+  await Promise.all([poolEdit, offEdit]);
+  assert.equal(ws.state.settings.router.enabled, false, "newer Off toggle stays false after older pool edit settles");
+});
+
+test("Sentinel P1: unpriced decision call preserves null USD saving and separates routed tokens from avoided tokens", async (t) => {
+  // Direct routerSaving unit check: null decisionCost must never turn into $0.
+  const unpriced = routerSaving(
+    [{ model: "small-1", input: 10000, output: 1000, cost: 0.01 }],
+    { provider: "copilot", model: "big-1" },
+    { decisionCost: null, price: { cost: ({ model }) => (model === "big-1" ? 0.76 : 0.01) } },
+  );
+  assert.equal(unpriced.savedUsd, null, "unpriced decision cost preserves null savedUsd");
+  assert.equal(unpriced.routedTokens, 11000, "routedTokens tracks tokens served by cheaper model");
+  assert.equal(unpriced.savedTokens, 0, "savedTokens is 0 because work was shifted, not avoided");
+
+  // End-to-end settle() check with an unpriced synthetic decision model.
+  const { ws } = setup(t, {});
+  await ws.setRouter({ enabled: true, pool });
+  const chatId = ws.createChat("pip");
+  const run = {
+    id: "r-unpriced",
+    chatId,
+    router: { level: "balanced", pattern: "single", decisionModel: { provider: "foundry", model: "unpriced-custom-decider" }, spend: { input: 300, output: 0 } },
+    usage: { requests: [{ model: "small-1", input: 10000, output: 1000, cost: 0.01 }] },
+  };
+  ws.decisionApiCost = () => null;
+  ws.router.settle(ws.chat(chatId), run);
+  assert.equal(run.router.savedUsd, null, "settle preserves null savedUsd when decision call has no known price");
+  assert.equal(run.router.routedTokens, 11000);
+  assert.equal(run.router.savedTokens, 0);
 });

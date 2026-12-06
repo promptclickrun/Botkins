@@ -140,8 +140,20 @@ export function decisionCall(entry, { avoided = null, saving = null, now = Date.
     call.savedUsd = savedUsd;
   } else if (saving) {
     // A routed turn's saving, already net of the router's own calls (router.mjs routerSaving).
-    call.avoided = { tokens: Math.max(0, Math.round(saving.savedTokens || 0)), apiCost: null, basis: "router", samples: 0, ...(saving.model && { model: clip(saving.model, 128) }), ...(saving.pattern && { pattern: clip(saving.pattern, 12) }) };
-    call.savedTokens = call.avoided.tokens;
+    // `routedTokens` (tokens served by a cheaper model) is tracked separately from `savedTokens` (avoided turns).
+    const routedTokens = Math.max(0, Math.round(saving.routedTokens || 0));
+    const avoidedTokens = Math.max(0, Math.round(saving.savedTokens || 0));
+    call.avoided = {
+      tokens: avoidedTokens,
+      routedTokens,
+      apiCost: null,
+      basis: "router",
+      samples: 0,
+      ...(saving.model && { model: clip(saving.model, 128) }),
+      ...(saving.pattern && { pattern: clip(saving.pattern, 12) }),
+    };
+    call.routedTokens = routedTokens;
+    call.savedTokens = avoidedTokens;
     call.savedUsd = finite(saving.savedUsd) ? Math.max(0, round(saving.savedUsd)) : null;
   }
   return call;
@@ -173,7 +185,7 @@ export function markAvoided(state, callId, avoided) {
 }
 
 // ── Reports ──────────────────────────────────────────────────────────────────────────────────────
-const blankSide = () => ({ calls: 0, input: 0, output: 0, apiCost: 0, apiPriced: 0, cost: 0, priced: 0, avoided: 0, routingSavedTokens: 0, routingSavedUsd: 0, savedPriced: 0, savedUnpriced: 0, billing: {} });
+const blankSide = () => ({ calls: 0, input: 0, output: 0, apiCost: 0, apiPriced: 0, cost: 0, priced: 0, avoided: 0, routingSavedTokens: 0, routingRoutedTokens: 0, routingSavedUsd: 0, savedPriced: 0, savedUnpriced: 0, billing: {} });
 function addCall(total, call) {
   total.calls++;
   total.input += call.input || 0;
@@ -200,6 +212,7 @@ function addCall(total, call) {
   if (call.avoided) {
     total.avoided++;
     total.routingSavedTokens += Math.max(0, call.savedTokens || 0);
+    total.routingRoutedTokens += Math.max(0, call.routedTokens ?? call.avoided.routedTokens ?? 0);
     if (finite(call.savedUsd)) {
       total.routingSavedUsd = round(total.routingSavedUsd + Math.max(0, call.savedUsd));
       total.savedPriced++;

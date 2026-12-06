@@ -1,9 +1,11 @@
 // Models › Botkins Router ("model-router-v1", desktop/desktop/router.mjs) on the phone: the toggle, the Decision model it
 // pairs with, plan-first on ties, and the pool grouped by provider with each model's role. Owner only.
 import { MenuView } from "@react-native-menu/menu";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useCan, useCapability, useOnline, usePart } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { api, attempt, callHost } from "@/state/link";
+import { useApp } from "@/state/store";
+import { activeSettingsHostId, shouldCommitHostList } from "@/state/unified";
 import { EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, space, T } from "@/ui";
 import { changePool, LEVEL_TEXT, poolGroups, ROUTER_LEVELS, ROUTER_TIERS, routerSetupNote, TIER_TEXT, type RouterModel, type RouterSetting, type RouterStatus, type RouterTier } from "./modelRouter";
 
@@ -14,19 +16,49 @@ export default function Router() {
   const canManage = useCan("settings", "manage");
   const online = useOnline();
   const settings = usePart("settings");
-  const [status, setStatus] = useState<RouterStatus>();
+  const unified = useApp((s) => s.unified);
+  const primaryHostId = useApp((s) => s.pairing?.serverId ?? null);
+  const settingsHost = useApp((s) => s.settingsHostId);
+  const targetHostId = activeSettingsHostId({ unified, settingsHost, primaryHostId });
+  const targetHostRef = useRef<string | null>(targetHostId);
+  targetHostRef.current = targetHostId;
+  const loadSeqRef = useRef(0);
+  // Keep status tagged with the exact host that supplied it, so a pool save never sends host A's pool to host B.
+  const [loaded, setLoaded] = useState<{ hostId: string | null; status: RouterStatus }>();
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => {
-    if (on && canManage && online) void attempt(api.routerStatus()).then((s) => s && setStatus(s));
-  }, [on, canManage, online]);
-  useEffect(load, [load, settings?.router, settings?.decisionModel]);
+    if (!on || !canManage || !online) return;
+    const reqHost = targetHostId;
+    const seq = ++loadSeqRef.current;
+    const req = unified && reqHost ? callHost<RouterStatus>(reqHost, "routerStatus") : api.routerStatus();
+    void attempt(req).then((s) => {
+      if (!s) return;
+      if (!shouldCommitHostList({ requestHostId: reqHost, currentHostId: targetHostRef.current, requestSeq: seq, latestSeq: loadSeqRef.current })) return;
+      setLoaded({ hostId: reqHost, status: s });
+    });
+  }, [on, canManage, online, unified, targetHostId]);
+  useEffect(() => {
+    setLoaded((cur) => (cur && cur.hostId === targetHostId ? cur : undefined));
+    load();
+  }, [load, targetHostId, settings?.router, settings?.decisionModel]);
+  const status = loaded && loaded.hostId === targetHostId ? loaded.status : undefined;
+  const boundHostId = loaded && loaded.hostId === targetHostId ? loaded.hostId : null;
   if (!on) return <Page title="Botkins Router"><EmptyState title="Update Botkins on your computer to use Botkins Router" /></Page>;
   if (!canManage) return <Page title="Botkins Router"><EmptyState title="The computer's owner sets up Botkins Router" /></Page>;
   if (!status) return <Page title="Botkins Router"><Loading /></Page>;
   const save = async (patch: Partial<RouterSetting>) => {
     setBusy(true);
-    const next = await attempt(api.setRouter(patch));
-    if (next) setStatus(next);
+    const reqHost = boundHostId;
+    const seq = ++loadSeqRef.current;
+    const req = unified
+      ? reqHost
+        ? callHost<RouterStatus>(reqHost, "setRouter", patch)
+        : Promise.reject(new Error("Computer changed while loading. Reopen this page and try again."))
+      : api.setRouter(patch);
+    const next = await attempt(req);
+    if (next && shouldCommitHostList({ requestHostId: reqHost, currentHostId: targetHostRef.current, requestSeq: seq, latestSeq: loadSeqRef.current })) {
+      setLoaded({ hostId: reqHost, status: next });
+    }
     setBusy(false);
   };
   const change = (m: RouterModel, c: { inPool?: boolean; tier?: RouterTier }) => {
