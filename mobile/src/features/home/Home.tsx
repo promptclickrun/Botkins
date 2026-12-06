@@ -71,7 +71,7 @@ function TopBot({ bot, size, width }: { bot: Bot; size: number; width?: `${numbe
   );
 }
 
-function NeedsYou({ request, bot }: { request: AgentRequest; bot?: Bot }) {
+export function NeedsYou({ request, bot }: { request: AgentRequest; bot?: Bot }) {
   const unified = useApp((s) => s.unified);
   const host = unified ? request.hostName || bot?.hostName : undefined;
   const isNode = isNodeJobRequest(request);

@@ -124,3 +124,10 @@ export function chatDockRoom(input: { bottom: number; tabRoom: number; pane: boo
   if (!input.pane) return Math.max(0, input.bottom - input.pad);
   return input.bottom + (input.nativeTabInset ? 0 : input.tabRoom);
 }
+
+/**
+ * The space the message box keeps under itself. Over a tab bar it is 4 points: the bar is its own
+ * edge, and every point goes to the chat (Guardrail 3). On a page it is `pad`, which chatDockRoom
+ * already takes out of the home indicator's room, so the box rests just clear of the indicator.
+ */
+export const dockGap = (pane: boolean, pad: number) => (pane ? Math.min(4, pad) : pad);

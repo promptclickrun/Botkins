@@ -109,6 +109,20 @@ export const TUCK = {
 /** Lift the expanded faces and buttons into the space above the row, up to the screen edge. */
 export const rowLift = (top: number) => Math.min(12, top);
 
+/**
+ * The gap between the safe area's top and the row, kept as small as is safe (Guardrail 3, more chat
+ * on screen). The safe area already clears the Dynamic Island (59 pt) and the notch (47 to 50 pt);
+ * a status bar with nothing in it (Android, 24 to 48 pt; an iPhone on its side, 0) needs 2 pt so a
+ * face's ring never touches the clock. A window with no top inset at all (a page in a sheet, iPad
+ * Split View) keeps 4 pt so the row is not flush with the edge.
+ */
+export function rowTopGap(top: number): number {
+  return top <= 0 ? 4 : 2;
+}
+
+/** Where the row begins: the safe area's top, and the gap. */
+export const rowTop = (top: number) => top + rowTopGap(top);
+
 export type FrostSpan = {
   /** Strong blur reaches from the screen's edge to this many points in. */
   whole: number;

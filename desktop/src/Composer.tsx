@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { focusRequestOnArrowUp } from "./shared/composerStack";
 import { ArrowUp, Square, BrainCircuit, ChevronDown, Plus, X, File, Folder, Quote, Sparkles, SquareSlash, Wrench } from "lucide-react";
 import { Button, Glass } from "glisse";
 import {
@@ -527,6 +528,13 @@ export default function Composer({
           onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
+            // ArrowUp from an empty box (no text and no chips) goes to the request waiting over it, to answer it from the keyboard (shared/composerStack.ts).
+            const request = e.currentTarget.closest(".composewrap")?.querySelector<HTMLElement>(".request-panel button:not([disabled])");
+            if (focusRequestOnArrowUp({ key: e.key, empty: !draft.trim() && !command && !mentions.length && !refs.length, menuOpen: !!(show || mentioning || visible), request: !!request, modifiers: e.shiftKey || e.altKey || e.metaKey || e.ctrlKey })) {
+              e.preventDefault();
+              request!.focus();
+              return;
+            }
             // Backspace at the very start takes the last chip off the rail.
             if (
               (command || mentions.length || refs.length) &&

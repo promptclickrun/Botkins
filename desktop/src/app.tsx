@@ -25,6 +25,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import CommandPalette from "./CommandPalette";
+import { NeedsYou } from "./NeedsYou";
 import type { PaletteItem, PaletteSource } from "./shared/commandPalette";
 import { MOD, menuPlaces, placeLabel, placeOrder, type Arranged, type Place } from "./places";
 import { PlaceIcon } from "./PlaceIcon";
@@ -1397,6 +1398,8 @@ function App() {
             <Plus size={19} />
           </button>
         )}
+        {/* What bots wait on the person for, at the top: inline Allow and Deny for an ordinary approval (NeedsYou.tsx). */}
+        {canChat && <NeedsYou requests={state.requests ?? []} bots={state.bots} open={(id) => open(id)} fail={fail} />}
         <MenuPlaces
           rows={menuRows}
           sidebar={state.settings.sidebar}

@@ -5,7 +5,7 @@
 // actions. The phone's own bar takes no drag, so "On your bar" is where the bar is arranged.
 // The plain logic is places.ts and grid.ts.
 import { type Href, router, useScrollToTop } from "expo-router";
-import { Activity, ChartColumn, Clock, FolderClosed, Images, Layers, LibraryBig, ListChecks, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
+import { Activity, ChartColumn, Search as SearchIcon, Clock, FolderClosed, Images, Layers, LibraryBig, ListChecks, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { changedSpaces, isChatsPageUnread } from "@/features/chat/unread";
 import type { BoardScroll } from "@/features/home/BotBoard";
 import { SettingsButton } from "@/features/home/Home";
+import { openSearch } from "@/features/home/Search";
 import { useSpaces, useSpacesOn } from "@/features/spaces/data";
 import { taskCounts } from "@/features/work/overview";
 import { useBots, useCan, useChats, useMember, usePart, useRoutines } from "@/state/hooks";
@@ -177,6 +178,15 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
           </View>
         </View>
         <LinkBanner />
+        {/* Search, and "@bot" to start a thread (features/home/Search.tsx). */}
+        <Tap onPress={openSearch} feel="select" accessibilityRole="search" accessibilityLabel="Search, or @bot to start a thread">
+          <Glass style={{ flexDirection: "row", alignItems: "center", gap: space.sm, height: 44, paddingHorizontal: space.md, borderRadius: 22, overflow: "hidden" }}>
+            <SearchIcon size={17} color={colors.muted} strokeWidth={2.3} />
+            <T variant="callout" color="faint" numberOfLines={1}>
+              Search, or @bot to start a thread
+            </T>
+          </Glass>
+        </Tap>
         {children}
       </Animated.ScrollView>
     </View>

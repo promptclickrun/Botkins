@@ -1,4 +1,5 @@
-import { WorkerStrip } from "./workers";
+import { useWorkingCount, WorkerStrip } from "./workers";
+import { ComposerSlot } from "./ComposerSlot";
 import { randomUUID } from "expo-crypto";
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
@@ -23,9 +24,9 @@ import { agentFor, holdMessageModel, messageAgent, projectAgents, projectChatSta
 import { type ChatView, chatContext, pendingSends, showToast, useApp } from "@/state/store";
 import { usePrefs } from "@/state/prefs";
 import { useTurnMarks } from "@/state/turnMarks";
-import { frostOf, frostUnder, rowFaceSize, STRIP, TUCK } from "@/features/home/strip";
+import { frostOf, frostUnder, rowFaceSize, rowTop, STRIP, TUCK } from "@/features/home/strip";
 import { contextPercent, contextTone } from "./contextMath";
-import { chatDockRoom } from "@/ui/shape";
+import { chatDockRoom, dockGap } from "@/ui/shape";
 import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, space, T, Tap, tint, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { speakText, stopSpeech } from "@/features/voice/tts";
 import { endTalk, TalkBar, useTalk } from "../voice/api";
@@ -933,6 +934,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const requests = useMemo(() => liveRequests?.filter((request) => request.chatId === chatId) ?? [], [liveRequests, chatId]);
   const queued = useApp((state) => state.parts.live?.queued[chatId]);
   const steerable = useApp((state) => !!state.parts.live?.steerable?.[chatId]);
+  const workerCount = useWorkingCount(chatId);
   const working = streaming || !!turnRun;
   // With the island (Steps or Thinking Open) the capsule shows only while the island is scrolled out of view.
   const [viewport] = useState(createChatViewport);
@@ -1302,7 +1304,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const [frostDock, setFrostDock] = useState(0);
   const topBar = paneId ? paneBar : 0;
   const tucked = useStore(viewport.latest.controls, state => !!bar && state.tucked);
-  const frost = frostOf(insets.top + space.xs, rowFaceSize(screenWidth, screenHeight));
+  const frost = frostOf(rowTop(insets.top), rowFaceSize(screenWidth, screenHeight));
   const topFrost = tucked ? frost.tucked : frost.expanded;
   const threadsButton = onList && <ThreadsToggleButton onList={onList} listShown={listShown} />;
 
@@ -1339,7 +1341,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     // The first tab's bar has no fill and no edge of its own: the page shows through to the top of the
     // screen, as on every other tab, and the chat fades out under it (the Fade below).
     // The first tab's bar is no panel: a touch between its parts is the chat's (and all of it is, with the row tucked away).
-    <View pointerEvents={bar ? "box-none" : "auto"} onLayout={(event) => setPaneBar(Math.round(event.nativeEvent.layout.height))} style={[{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: insets.top + space.xs, paddingBottom: space.xs }, !bar && { backgroundColor: colors.canvas, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }]}>
+    <View pointerEvents={bar ? "box-none" : "auto"} onLayout={(event) => setPaneBar(Math.round(event.nativeEvent.layout.height))} style={[{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: bar ? rowTop(insets.top) : insets.top + space.xs, paddingBottom: space.xs }, !bar && { backgroundColor: colors.canvas, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }]}>
       {bar ? (
         // The first tab draws the whole bar: its row of bots is the chat's title there.
         bar({ menu, tucked, onOpen: viewport.latest.openCarousel })
@@ -1416,24 +1418,30 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         )}
         {/* A touch on the message box or anything beside it ends a text selection in the chat. */}
         <View onLayout={(event) => setDock(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingTop: space.xs, gap: space.xs }} onTouchStart={endSelecting}>
-          {canChat && requests.length > 0 && (
-            <View style={{ paddingHorizontal: space.md }}>
-              <RequestPanel key={requests[0].id} request={requests[0]} bot={bots.get(requests[0].botId) ?? bot} maxHeight={requestRoom} count={requests.length} />
-            </View>
-          )}
-          {side && (
-            <View style={{ paddingHorizontal: space.md }}>
-              <SideAnswer side={side} onDismiss={() => setSide(null)} />
-            </View>
-          )}
-          {canChat && !!queued?.length && <Queued chatId={chatId} items={queued} steerable={steerable} working={working} />}
-          <View onLayout={(event) => setFrostDock(Math.round(event.nativeEvent.layout.height))} style={{ gap: space.xs, paddingBottom: space.sm }}>
+          {/* One calm card over the message box: the request first, else the side answer or the queue; the rest as a line each (ComposerSlot). */}
+          <ComposerSlot
+            counts={{ requests: canChat ? requests.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: canChat && !chat.hostDispatch ? workerCount : 0 }}
+            parts={{
+              request: canChat && requests[0] ? (
+                <View style={{ paddingHorizontal: space.md }}>
+                  <RequestPanel key={requests[0].id} request={requests[0]} bot={bots.get(requests[0].botId) ?? bot} maxHeight={requestRoom} count={requests.length} />
+                </View>
+              ) : undefined,
+              side: side ? (
+                <View style={{ paddingHorizontal: space.md }}>
+                  <SideAnswer side={side} onDismiss={() => setSide(null)} />
+                </View>
+              ) : undefined,
+              queue: canChat && queued?.length ? <Queued chatId={chatId} items={queued} steerable={steerable} working={working} /> : undefined,
+              workers: <View style={{ paddingHorizontal: space.md }}><WorkerStrip chatId={chatId} bots={allBots} /></View>,
+            }}
+          />
+          <View onLayout={(event) => setFrostDock(Math.round(event.nativeEvent.layout.height))} style={{ gap: space.xs, paddingBottom: dockGap(!!paneId, space.sm) }}>
             {canChat && showCapsule && <StatusCapsule chatId={chatId} bot={bot} group={group} bots={bots} run={turnRun} />}
             {canChat && chat.hostDispatch ? (
               working && <View style={{ paddingHorizontal: space.md }}><Button title="Stop request" variant="secondary" onPress={() => void attempt(api.stop(chatId))} /></View>
             ) : canChat ? (
               <View hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
-                <WorkerStrip chatId={chatId} bots={allBots} />
                 <TalkBar chatId={chatId} />
                 <VoiceDock chatId={chatId} hero={!!bar} />
                 {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
