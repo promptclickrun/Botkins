@@ -1105,7 +1105,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     return pendingSends.send(chatId, bubble, () => api.send(chatId, message, {
       ...sent, ...(withIds && { clientMessageId }), delivery: "steer", ...(agent && { agent }),
     }), legacy).then(
-      () => true,
+      () => {
+        // A model picked in a project chat is for that one message: the next goes to the agent's default.
+        if (agent?.model) pickAgent(chatId, { model: undefined });
+        return true;
+      },
       (error: unknown) => {
         // The computer can take a message and its answer still be lost on the way back. Then the
         // message is in the chat (or waiting its turn), and putting the draft back would show it twice.
