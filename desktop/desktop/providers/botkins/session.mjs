@@ -24,7 +24,34 @@ export class BotkinsHarnessSession extends ProviderSession {
   compatible(spec) {
     return [...facts.filter(k => !['hasReplies','established','nativeDialogs'].includes(k)),'mcpServers','skills','plugins'].every(k => isDeepStrictEqual(spec[k],this.spec[k])) && isDeepStrictEqual(declarations(spec.tools),declarations(this.spec.tools));
   }
-  async reopen(spec) { this.closed = false; this.spec = spec; this.model = {...spec.model}; this.lease = randomUUID(); this.opened = false; }
+  async reopen(spec) {
+    const prevLease = this.opened ? this.lease : null;
+    const prevPeer = this.peer;
+    this.closed = false; this.spec = spec; this.model = {...spec.model}; this.lease = randomUUID();
+    this.handlers = spec.handlers;
+    // Fast-path reopen: when the session is already open on the current host and compatible()
+    // already verified that folder/model/tools/skills/mcp/inference/instructions/context match,
+    // refresh local tool handlers and rebind the host lease without re-scanning skills,
+    // re-projecting MCP servers, or shipping the full snapshot over IPC.
+    if (prevLease && prevPeer && this.provider.peer === prevPeer && this.skills && this.offeredTools) {
+      const {tools} = await this.provider.toolsFor(spec, {session:this, skills:this.skills, plan:this});
+      this.tools = new Map(tools.map(t => [t.name,t]));
+      this.gateSession ??= Object.create(this);
+      this.gateSession.spec = {...spec, tools:this.offeredTools};
+      this.gate.session = this.gateSession;
+      try {
+        const res = await this.peer.request('session.reopen', { id:this.id, lease:this.lease, previousLease:prevLease, nativeDialogs:!!spec.nativeDialogs });
+        if (res.reopened) {
+          this.opened = true;
+          if (this.mode) await this.invoke('setMode',{mode:this.mode});
+          return;
+        }
+      } catch {
+        // Fall through to full open() on the next warm()/send().
+      }
+    }
+    this.opened = false;
+  }
   on(handler) { this.listeners.add(handler); return () => this.listeners.delete(handler); }
   emit(type,data) { for (const fn of this.listeners) fn({type,data}); }
   invoke(method, params = {}) { return this.peer.request('session.'+method,{id:this.id,lease:this.lease,...params}); }
@@ -33,9 +60,11 @@ export class BotkinsHarnessSession extends ProviderSession {
     const {provider,spec} = this;
     this.peer = await provider.host();
     const skills = spec.sourcesOnly ? {list:[],instructions:'',tools:[]} : skillSupport(spec);
+    this.skills = skills;
     const {tools} = await provider.toolsFor(spec,{session:this,skills,plan:this});
     this.tools = new Map(tools.map(t => [t.name,t]));
     const offered = tools.map(({name,label,parameters,description}) => ({name,label,parameters,description,family: name === 'update_plan' ? 'plan' : name === 'skill_read' ? 'skills' : 'botkins-tools'}));
+    this.offeredTools = offered;
     const servers = await provider.mcpFor(spec,this);
     this.gateSession ??= Object.create(this);
     this.gateSession.spec = {...spec,tools:offered};

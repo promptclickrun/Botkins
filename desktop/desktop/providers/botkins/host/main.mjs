@@ -82,6 +82,16 @@ async function faux(spec) {
 async function handle(method,p) {
   if (method === 'warm') {pool.registry = await loadRegistry(p.capabilities); sdk ??= await import('@earendil-works/pi-coding-agent'); return true;}
   if (method === 'session.delete') {handles.delete(p.id); return pool.deleteSession(p.id);}
+  if (method === 'session.reopen') {
+    const s = pool.live.get(p.id);
+    if (!s || s.lease !== p.previousLease || !s.agentSession || s.sending) return { reopened: false };
+    const handle = await pool.openSession({ ...s.spec, nativeDialogs: p.nativeDialogs });
+    const current = pool.live.get(p.id);
+    if (current !== s) { await handle.close().catch(() => {}); return { reopened: false }; }
+    s.lease = p.lease; handles.set(p.id, handle);
+    handle.on(({type,data}) => peer.event({id:s.id,lease:s.lease,turn:s.turnLease,name:type,data}));
+    return { reopened: true };
+  }
   if (method === 'session.open') {
     const spec = p.spec;
     if (spec.history) {const messages=spec.history; spec.history=()=>messages;}

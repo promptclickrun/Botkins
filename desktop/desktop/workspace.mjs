@@ -4836,7 +4836,7 @@ export class Workspace {
           run.recovery.eventId = event.id;
           this.save();
         }
-        if ((type === "assistant.message_delta" || type === "assistant.reasoning_delta") && !agentId) task.clock?.mark("firstToken");
+        if ((type === "assistant.message_delta" || type === "assistant.reasoning_delta" || type === "tool.execution_start") && !agentId) task.clock?.mark("firstToken");
         if (type === "assistant.message_delta") {
           if (agentId) return;
           this.streamDelta(run, task, data);
@@ -5101,8 +5101,8 @@ export class Workspace {
           }
         }
         this.artifactEvents.tool(chat, bot.id, run, event);
-        if ((event.type === "assistant.message_delta" || event.type === "assistant.reasoning_delta") && !event.agentId && task.sentAt && run.firstTokenMs === undefined) {
-          // The first text or thought of the run's first send: what a person waits for.
+        if ((event.type === "assistant.message_delta" || event.type === "assistant.reasoning_delta" || event.type === "tool.execution_start") && !event.agentId && task.sentAt && run.firstTokenMs === undefined) {
+          // The first text, thought, or tool call of the run's first send: what a person waits for.
           run.firstTokenMs = Date.now() - task.sentAt;
           task.clock?.mark("firstToken");
         }

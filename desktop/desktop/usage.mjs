@@ -21,7 +21,7 @@ export function dayKey(t, timeZone) {
 const blank = () => ({ turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, aiCredits: 0, priced: 0, apiCost: 0, apiPriced: 0, cacheHitRate: null, billing: {}, fastTurns: 0, fastApiCost: 0, longContext: 0, longContextCost: 0, cacheSaved: 0, unpriced: 0 });
 const blankBilling = () => ({ turns: 0, apiCost: 0, apiPriced: 0, cost: 0, priced: 0, aiCredits: 0 });
 // How a turn went, for the comparisons: its time start to finish and to its first token, its tools and how it ended.
-const blankPerformance = () => ({ medianMs: null, firstTokenMs: null, toolsPerTurn: null, finished: 0, failed: 0, stopped: 0, interrupted: 0 });
+const blankPerformance = () => ({ medianMs: null, firstTokenMs: null, firstTokenSamples: 0, toolsPerTurn: null, finished: 0, failed: 0, stopped: 0, interrupted: 0 });
 /** How a finished turn ended: "failed", "stopped", "interrupted" or "finished". */
 export function outcomeOf(run) {
   if (run.ending === "failed" || run.ending === "timed-out") return "failed";
@@ -61,7 +61,12 @@ function measure(total, run) {
 function settle(total) {
   const samples = total[SAMPLES];
   if (!samples) return total;
-  Object.assign(total.performance, { medianMs: median(samples.ms), firstTokenMs: median(samples.first), toolsPerTurn: samples.counted ? samples.tools / samples.counted : null });
+  Object.assign(total.performance, {
+    medianMs: median(samples.ms),
+    firstTokenMs: median(samples.first),
+    firstTokenSamples: samples.first.length,
+    toolsPerTurn: samples.counted ? samples.tools / samples.counted : null,
+  });
   return total;
 }
 /** A run's cost in USD, or null when it has none or is a legacy Copilot multiplier value. */

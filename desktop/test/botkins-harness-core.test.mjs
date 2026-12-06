@@ -60,6 +60,8 @@ test("a tool denied by the gate produces a failure without running", async t => 
   assert.equal(executed, 0);
   assert.equal(events.filter(event => event.type === "tool.execution_start").length, 1);
   assert.equal(events.find(event => event.type === "tool.execution_complete").data.success, false);
+  // Tool-only first model response still records firstTokenMs at toolcall_start.
+  assert.ok(events.find(event => event.type === "assistant.usage").data.firstTokenMs >= 0);
 });
 
 test("a local stdio MCP tool reaches the gate with its registry identity", async t => {

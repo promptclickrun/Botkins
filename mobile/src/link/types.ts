@@ -1883,7 +1883,7 @@ export type ArtifactPage = { items: Artifact[]; nextCursor: string | null };
 export type ArtifactChunk = { artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null };
 /** `cacheHitRate`: read from cache ÷ (uncached input + read + written), null when no run counts it. Both cache fields are absent from an older computer. */
 /** How the turns of a usage row went. Absent from an older computer. */
-export type UsagePerformance = { medianMs: number | null; firstTokenMs: number | null; toolsPerTurn: number | null; finished: number; failed: number; stopped: number; interrupted: number };
+export type UsagePerformance = { medianMs: number | null; firstTokenMs: number | null; firstTokenSamples?: number; toolsPerTurn: number | null; finished: number; failed: number; stopped: number; interrupted: number };
 export type UsageTotals = { turns: number; input: number; output: number; cacheRead: number; cacheWrite?: number; cost: number; aiCredits?: number; priced: number; cacheHitRate?: number | null; performance?: UsagePerformance } & Partial<Pick<import("../features/usage/view").Totals, "apiCost" | "apiPriced" | "billing" | "fastTurns" | "fastApiCost" | "longContext" | "longContextCost" | "cacheSaved" | "unpriced">>;
 export type UsageReport = {
   days: number;

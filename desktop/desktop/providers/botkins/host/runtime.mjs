@@ -59,11 +59,11 @@ export class BotkinsHarnessSession extends ProviderSession {
   }
 
   async reopen(spec) {
-    await this.switchModel(spec.model);
+    if (!isDeepStrictEqual(this.model, spec.model)) await this.switchModel(spec.model);
     this.spec = spec;
     this.closed = false;
     this.mode = "interactive";
-    if (this.agentSession) await this.loadTools();
+    if (this.agentSession && !this.tools?.size) await this.loadTools();
   }
 
   on(handler) { this.handlers.add(handler); return () => this.handlers.delete(handler); }

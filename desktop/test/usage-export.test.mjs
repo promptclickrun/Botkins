@@ -37,17 +37,17 @@ test("how a turn ended and what started it", () => {
 
 test("each row says how its turns went: typical time, first token, tools and endings", () => {
   const all = report();
-  assert.deepEqual(all.totals.performance, { medianMs: 30_000, firstTokenMs: 1200, toolsPerTurn: 1, finished: 2, failed: 1, stopped: 1, interrupted: 0 });
+  assert.deepEqual(all.totals.performance, { medianMs: 30_000, firstTokenMs: 1200, firstTokenSamples: 2, toolsPerTurn: 1, finished: 2, failed: 1, stopped: 1, interrupted: 0 });
   const botkins = all.byHarness.find((row) => row.harness === "botkins");
-  assert.deepEqual([botkins.performance.medianMs, botkins.performance.firstTokenMs, botkins.performance.toolsPerTurn], [40_000, 1200, 1]);
+  assert.deepEqual([botkins.performance.medianMs, botkins.performance.firstTokenMs, botkins.performance.firstTokenSamples, botkins.performance.toolsPerTurn], [40_000, 1200, 2, 1]);
   const codex = all.byHarness.find((row) => row.harness === "codex");
-  assert.deepEqual([codex.performance.firstTokenMs, codex.performance.toolsPerTurn, codex.performance.failed], [null, null, 1], "nothing recorded is null, never a guess");
+  assert.deepEqual([codex.performance.firstTokenMs, codex.performance.firstTokenSamples, codex.performance.toolsPerTurn, codex.performance.failed], [null, 0, null, 1], "nothing recorded is null, never a guess");
   assert.deepEqual(all.bySource.map((s) => [s.source, s.turns]), [["chat", 1], ["routine", 1], ["task", 1], ["workflow", 1]]);
   assert.equal(all.byHour.length, 24);
   assert.equal(all.byHour[14].turns, 4, "started at 14:00 UTC");
   assert.deepEqual(all.byDay.at(-1).harnessTokens, { botkins: 220, codex: 220 });
   const none = usageReport({ ...state, runs: [] }, { days: 7, now, timeZone: "UTC" });
-  assert.deepEqual(none.totals.performance, { medianMs: null, firstTokenMs: null, toolsPerTurn: null, finished: 0, failed: 0, stopped: 0, interrupted: 0 });
+  assert.deepEqual(none.totals.performance, { medianMs: null, firstTokenMs: null, firstTokenSamples: 0, toolsPerTurn: null, finished: 0, failed: 0, stopped: 0, interrupted: 0 });
 });
 
 const tools = (extra = {}) => ({
