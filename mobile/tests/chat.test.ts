@@ -2,7 +2,7 @@
 // reads in the text, a Today card as message text, teammates, dictation, the context window's
 // parts, the replies' totals, and a model's facts. Run by `npm test` (tsx).
 import assert from "node:assert/strict";
-import { createChatViewport, latestMessageKeys } from "../src/features/chat/scroll";
+import { createChatViewport, FOLLOW_LATEST_SLOP, latestMessageKeys, restingDockHeight, shouldResumeLatest } from "../src/features/chat/scroll";
 import { test } from "node:test";
 import type { BoardItem, Bot, ModelInfo, RunSummary } from "../src/link/types";
 import { applyCommandOption, arrived, boardMessage, boardQuote, composeSlashPrompt, findSlashSubcommand, findTrigger, joinDictation, matchCommandOptions, mentionKey, queuedActionLabel, resolveCommandOptions, stripTrigger, teammates, toDraftCommand, toInput, waitingCopies, withBoardQuote } from "../src/features/chat/compose";
@@ -316,4 +316,28 @@ test("activity and screen rows are visible only while this chat's list shows the
   chat.onViewableItemsChanged({ viewableItems: [{ key: "older" }] });
   assert.equal(chat.rows.getState().has("status"), false);
   assert.equal(chat.rows.getState().has("screen"), false);
+});
+
+test("scrolling back toward the bottom waits for momentum to settle before resuming latest", () => {
+  // Mid-coast with momentum toward 0 must wait for onMomentumScrollEnd instead of snapping early.
+  assert.equal(shouldResumeLatest({ position: "history", offset: 164, coasting: true }), false);
+  assert.equal(shouldResumeLatest({ position: "history", offset: 30, coasting: true }), false);
+  // Once overscrolled past 0 or settled within slop, resume following latest without a jump.
+  assert.equal(shouldResumeLatest({ position: "history", offset: 0, coasting: true }), true);
+  assert.equal(shouldResumeLatest({ position: "history", offset: -12, coasting: true }), true);
+  assert.equal(shouldResumeLatest({ position: "history", offset: 0, coasting: false }), true);
+  assert.equal(shouldResumeLatest({ position: "history", offset: FOLLOW_LATEST_SLOP, coasting: false }), true);
+  assert.equal(shouldResumeLatest({ position: "history", offset: FOLLOW_LATEST_SLOP + 1, coasting: false }), false);
+  assert.equal(shouldResumeLatest({ position: "latest", offset: 0, coasting: false }), false);
+  assert.equal(shouldResumeLatest({ position: "completion", offset: 0, coasting: false }), false);
+});
+
+test("restingDockHeight keeps the list inset stable without the scroll-up status line", () => {
+  assert.equal(restingDockHeight({ composerDock: 0, slotDock: 0, hasSlot: false, pad: 4 }), 0);
+  // Normal composer without slot: paddingTop + composerDock (independent of StatusCapsule above it).
+  assert.equal(restingDockHeight({ composerDock: 52, slotDock: 0, hasSlot: false, pad: 4 }), 56);
+  // Stale slotDock is ignored once the slot is closed.
+  assert.equal(restingDockHeight({ composerDock: 52, slotDock: 100, hasSlot: false, pad: 4 }), 56);
+  // Active request/queue slot adds its measured height plus inter-item gap.
+  assert.equal(restingDockHeight({ composerDock: 52, slotDock: 100, hasSlot: true, pad: 4 }), 160);
 });
