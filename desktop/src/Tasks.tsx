@@ -469,6 +469,8 @@ export default function TasksPage({
       orchestrator: effectiveOrchestrator(fresh),
       reviewers: effectiveReviewers(fresh, fresh.parentId ? epicMap.get(fresh.parentId) : undefined),
       reviewRule: fresh.reviewRule,
+      targetDate: fresh.targetDate ?? null,
+      attachments: fresh.attachments,
       projectId: fresh.projectId ?? null,
       parentId: patch.parentId,
       priority: fresh.priority,

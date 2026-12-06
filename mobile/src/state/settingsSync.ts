@@ -268,9 +268,10 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
     const host = cleanSavedFilters(settings.taskFilters);
     const json = JSON.stringify(host);
     if (json !== lastTaskFiltersJson) {
+      const firstSync = lastTaskFiltersJson === "";
       lastTaskFiltersJson = json;
       const mine = usePrefs.getState().taskFilters;
-      if (!host.length && mine.length) pushSyncedPreferences({ taskFilters: mine });
+      if (firstSync && !host.length && mine.length) pushSyncedPreferences({ taskFilters: mine });
       else if (json !== JSON.stringify(mine)) {
         applyingRemote = true;
         try {
