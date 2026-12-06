@@ -83,9 +83,73 @@ function cleanSchema(schema) {
   return out;
 }
 
+// Keywords that only describe a schema. They may stay beside an anyOf or a oneOf; every other one
+// is pushed into its branches (choiceSchema).
+const NOTES = new Set(["description", "title", "default", "examples", "example", "$schema", "$id", "$comment", "deprecated", "readOnly", "writeOnly"]);
+
+/** The type a branch without one has, from what it holds, or undefined when it says too little. */
+function impliedType(schema) {
+  if (schema.properties || schema.required || schema.additionalProperties !== undefined) return "object";
+  if (schema.items || schema.prefixItems) return "array";
+  return undefined;
+}
+
+/**
+ * A schema whose anyOf and oneOf Gemini takes. Through Copilot's Chat Completions API it refuses
+ * the whole request ("400 invalid request body") when an anyOf or a oneOf has a sibling such as
+ * `type` or `required`, or an object branch with no `type`. WorkIQ's `ask` and `retrieve` have
+ * both (an object type, `required` and an anyOf of untyped branches). The siblings go into each
+ * branch, which means the same thing ({ A, anyOf: [B, C] } is anyOf: [A and B, A and C]), and a
+ * branch with no type gets the one its keywords imply. The same object comes back when nothing
+ * needed it.
+ */
+export function choiceSchema(schema) {
+  if (Array.isArray(schema)) {
+    let changed = false;
+    const out = schema.map((item) => {
+      const next = choiceSchema(item);
+      if (next !== item) changed = true;
+      return next;
+    });
+    return changed ? out : schema;
+  }
+  if (!schema || typeof schema !== "object") return schema;
+  let out = schema;
+  for (const [key, value] of Object.entries(schema)) {
+    if (DATA_KEYWORDS.has(key) || !value || typeof value !== "object") continue;
+    const next = choiceSchema(value);
+    if (next !== value) {
+      if (out === schema) out = { ...schema };
+      out[key] = next;
+    }
+  }
+  const choice = Array.isArray(out.anyOf) ? "anyOf" : Array.isArray(out.oneOf) ? "oneOf" : null;
+  if (!choice) return out;
+  const shared = Object.entries(out).filter(([key]) => key !== choice && !NOTES.has(key));
+  const untyped = out[choice].some((branch) => branch && typeof branch === "object" && branch.type === undefined && impliedType(branch));
+  if (!shared.length && !untyped) return out;
+  const kept = Object.fromEntries(Object.entries(out).filter(([key]) => key === choice || NOTES.has(key)));
+  kept[choice] = out[choice].map((branch) => {
+    if (!branch || typeof branch !== "object" || Array.isArray(branch)) return branch;
+    const merged = { ...branch };
+    for (const [key, value] of shared) {
+      if (key === "properties" && merged.properties) merged.properties = { ...value, ...merged.properties };
+      else if (key === "required" && Array.isArray(merged.required)) merged.required = [...new Set([...value, ...merged.required])];
+      else if (!(key in merged)) merged[key] = value;
+    }
+    if (merged.type === undefined) {
+      const type = impliedType(merged);
+      if (type) merged.type = type;
+    }
+    return merged;
+  });
+  return kept;
+}
+
 /**
  * The request's text with its tools' schemas cleaned (cleanSchema), for each API's tool shape, or
- * the text as it came when no schema needed it.
+ * the text as it came when no schema needed it. Chat Completions, the API Copilot serves Gemini
+ * on, also gets its anyOf and oneOf in the shape Gemini takes (choiceSchema).
  */
 export function copilotBody(api, body, text) {
   if (!Array.isArray(body?.tools)) return text;
@@ -97,7 +161,7 @@ export function copilotBody(api, body, text) {
       return next === tool.input_schema ? tool : ((changed = true), { ...tool, input_schema: next });
     }
     if (api === "completions" && tool.function?.parameters) {
-      const next = cleanSchema(tool.function.parameters);
+      const next = choiceSchema(cleanSchema(tool.function.parameters));
       return next === tool.function.parameters ? tool : ((changed = true), { ...tool, function: { ...tool.function, parameters: next } });
     }
     if (api === "responses" && tool.parameters) {
