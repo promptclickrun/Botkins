@@ -217,11 +217,11 @@ export class BotkinsHarnessSession extends ProviderSession {
     // A package that fails to load is left out, as Pi leaves out a broken `-e` extension. Botkins' own must load.
     const error = resourceLoader.getExtensions().errors.find(e => !packageOf(e.path, packages));
     if (error) throw new Error("Botkins couldn't load its session extension: " + error.error);
-    const customTools = [...this.tools.values()].map(tool => ({ ...tool, execute: (...args) => this.tools.get(tool.name).execute(...args) }));
+    const customTools = [...this.tools.values()].map(tool => this.cancellable({ ...tool, execute: (...args) => this.tools.get(tool.name).execute(...args) }));
     if (!spec.sourcesOnly) {
       const env = await cliEnv({}, provider.env);
-      customTools.push(harnessShell(createBashToolDefinition(cwd, { spawnHook: ctx => ({ ...ctx, env: { ...env } }) }), cwd));
-      customTools.push(harnessRead(createReadToolDefinition(cwd)));
+      customTools.push(this.cancellable(harnessShell(createBashToolDefinition(cwd, { spawnHook: ctx => ({ ...ctx, env: { ...env } }) }), cwd)));
+      customTools.push(this.cancellable(harnessRead(createReadToolDefinition(cwd))));
     }
     const { session } = await createAgentSession({ cwd, agentDir, modelRuntime: this.runtime, model: initialModel, thinkingLevel: level(this.model.reasoningEffort),
       settingsManager, sessionManager, resourceLoader, noTools: "all", tools: [...(spec.sourcesOnly ? [] : coding), ...this.tools.keys(), ...(hasServers ? ["mcp__*"] : []), ...packageTools(resourceLoader, packages)], customTools });
@@ -260,7 +260,7 @@ export class BotkinsHarnessSession extends ProviderSession {
       const hooked = await this.gate.prompt(message.prompt);
       if (hooked.block || this.stopRequested || this.closed) return { text: "" };
       // The model meter's settings for this turn (capabilities/meter.capability.mjs) ride on the message, not the session.
-      const turn = this.turn = { startedAt, lease:crypto.randomUUID(), toolRegistry:new Map(), rows: new Map(), text: "", pending: [], ...(message.meter && { meterSpec: message.meter }) };
+      const turn = this.turn = { startedAt, lease:crypto.randomUUID(), toolRegistry:new Map(), rows: new Map(), calls: new Map(), text: "", pending: [], ...(message.meter && { meterSpec: message.meter }) };
       if (timeoutMs > 0) timer = setTimeout(() => { timedOut = true; void this.abort(); }, timeoutMs);
       let prompt = [this.lost, this.mode === "plan" && "Plan mode: do not change any file. Work out a plan, show it, and ask before carrying it out.", started,
         withFiles({ ...message, prompt: hooked.prompt })].filter(Boolean).join("\n\n");
@@ -333,6 +333,39 @@ export class BotkinsHarnessSession extends ProviderSession {
   }
 
   async abort() { this.stopRequested = true; stopDialogs(this); this.gate?.cancel?.(); await this.agentSession?.abort(); }
+
+  /**
+   * Gives each call of `tool` its own stop, so cancelTool can end that one call and the turn goes
+   * on. The call's signal also follows the turn's, so Stop still ends it as before.
+   */
+  cancellable(tool) {
+    return { ...tool, execute: async (id, input, signal, onUpdate, ctx) => {
+      const calls = this.turn?.calls;
+      if (!calls) return tool.execute(id, input, signal, onUpdate, ctx);
+      const call = { controller: new AbortController(), cancelled: Promise.withResolvers() };
+      const follow = () => call.controller.abort(signal.reason);
+      if (signal?.aborted) follow(); else signal?.addEventListener("abort", follow, { once: true });
+      calls.set(id, call);
+      try {
+        // A tool that ignores its signal still ends here: the model gets the reason now.
+        return await Promise.race([tool.execute(id, input, call.controller.signal, onUpdate, ctx), call.cancelled.promise]);
+      } finally {
+        signal?.removeEventListener("abort", follow);
+        calls.delete(id);
+      }
+    } };
+  }
+
+  /** Ends one running call as a failed call that says `reason`. False when no such call runs now. */
+  async cancelTool(id, reason) {
+    const call = this.turn?.calls?.get(id);
+    if (!call) return false;
+    this.turn.calls.delete(id);
+    call.cancelled.reject(new Error(reason));
+    call.controller.abort(new Error(reason));
+    return true;
+  }
+
   async close({ discard = false } = {}) {
     this.closed = true;
     this.handlers.clear();
