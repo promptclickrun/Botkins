@@ -49,7 +49,8 @@ export default function ContextSheet() {
   const recent = usePart("runs");
   const live = usePart("live");
   // The chat's run part is also its newest turn when that ended without a reply: only a working one is running.
-  const running = useApp((state) => state.running[chatId]?.status === "Working");
+  const activeRun = useApp((state) => state.running[chatId]);
+  const running = activeRun?.status === "Working";
   const settings = useSettings();
   const models = useModels();
   const providers = useProviders();
@@ -67,7 +68,7 @@ export default function ContextSheet() {
   const context = held && held.limit > 0 ? held : undefined;
   const choice = effectiveModel(settings, bot, chat);
   const model = models ? findModel(models, choice, defaultProviderOf(providers)) : undefined;
-  const runs = chatRuns(chatId, recent, view?.runs);
+  const runs = chatRuns(chatId, recent, view?.runs, activeRun);
   const colorOf = (tone: Tone) => (tone === "faint" ? colors.lineStrong : colors[tone]);
 
   const mine = !chat || myPlace(chat, myself(meta)) === "manages";
@@ -195,11 +196,12 @@ const SPLIT = [
  */
 function CostSection({ runs }: { runs: CostRun[] }) {
   const { colors } = useTheme();
-  const cost = chatCost(runs);
+  const cost = chatCost(runs, { includeWorking: true });
   const [picked, setPicked] = useState<number | null>(null);
   if (!cost.turns) return null;
   const kind = cost.billing ?? "unknown";
   const shown = picked !== null ? cost.points[picked] : null;
+  const live = cost.latest?.status === "Working";
   const tone = (t: (typeof SPLIT)[number]["tone"]) => (t === "ink" ? colors.ink : colors[t]);
   return (
     <View style={{ gap: space.md }}>
@@ -208,7 +210,7 @@ function CostSection({ runs }: { runs: CostRun[] }) {
         {kind === "mixed" ? <Badge label="Mixed billing" /> : <Badge label={BILLING_LABELS[kind]} tone={BILLING_TONES[kind]} />}
       </View>
       <View style={{ flexDirection: "row", gap: space.sm }}>
-        <Tile label="This turn" value={usd(cost.latestApi)} note={deltaText(cost.delta)} />
+        <Tile label={live ? "This turn (so far)" : "This turn"} value={usd(cost.latestApi)} note={deltaText(cost.delta)} />
         <Tile label="This chat" value={cost.apiPriced ? usd(cost.apiCost) : "–"} note={cost.turns + (cost.turns === 1 ? " turn" : " turns")} />
       </View>
       {cost.billing === "mixed" && (

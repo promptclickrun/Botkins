@@ -43,6 +43,7 @@ test("the host's parts become the state the window reads", () => {
       { id: "c2", botId: "pip", title: "Two", time: 4, count: 9 },
     ],
     "chat:c1": { id: "c1", from: 0, total: 2, messages: [{ role: "user", text: "Hi", runId: "r1" }, { role: "assistant", text: "Hello", runId: "r1" }], runs: [{ id: "r1", chatId: "c1", status: "Completed", steps: [{ name: "search" }] }], todos: [{ text: "x" }] },
+    "context:c1": { current: 5000, limit: 200000, updatedAt: 1234 },
     "run:c2": { id: "r9", chatId: "c2", status: "Working", steps: [] },
     runs: [{ id: "r1", chatId: "c1", status: "Completed" }, { id: "r0", chatId: "c2", status: "Completed" }],
     live: { streams: { c2: "Wor" }, intents: { c2: "Thinking" }, thinking: {}, speakers: {}, queued: {}, requests: [{ id: "q", kind: "permission" }], active: ["c2"] },
@@ -58,6 +59,7 @@ test("the host's parts become the state the window reads", () => {
   );
   assert.deepEqual(state.chats.map((chat) => [chat.id, chat.messages.length, chat.loaded, chat.count]), [["c1", 2, { from: 0, total: 2 }, 2], ["c2", 0, null, 9]], "messages are there for a chat that is followed; the rest are listed");
   assert.deepEqual(state.chats[0].todos, [{ text: "x" }]);
+  assert.deepEqual(state.chats[0].context, { current: 5000, limit: 200000, updatedAt: 1234 });
   assert.deepEqual(state.runs.map((run) => [run.id, run.status, !!run.steps]), [["r1", "Completed", true], ["r0", "Completed", false], ["r9", "Working", true]], "a followed chat's runs come with their steps, and its running turn is among them");
   assert.deepEqual([state.streams, state.intents, state.requests], [{ c2: "Wor" }, { c2: "Thinking" }, [{ id: "q", kind: "permission" }]]);
   assert.deepEqual([state.tasks, state.mcpServers, state.wiki, state.providers], [[{ id: "t" }], [{ id: "m" }], { revision: 7 }, { revision: 3 }]);

@@ -24,7 +24,10 @@ test("the phone's panel math is the computer's: one module, re-exported", () => 
   assert.equal(viaContextMath, chatCost);
   const runs = [run("a", 1, u()), run("b", 2, u({ apiCost: 0.2, speed: "fast" })), run("old", 0, { input: 10, output: 1 }), run("live", 3, u(), "Working")];
   const cost = chatCost(runs);
-  assert.equal(cost.turns, 3, "the working turn is left out");
+  assert.equal(cost.turns, 3, "the working turn is left out by default");
+  const liveCost = chatCost(runs, { includeWorking: true });
+  assert.equal(liveCost.turns, 4, "includeWorking includes the active turn's live usage");
+  assert.equal(liveCost.latest?.id, "live");
   assert.equal(cost.billing, "mixed");
   assert.equal(Math.round(cost.apiCost * 100) / 100, 0.3);
   assert.equal(cost.apiPriced, 2);

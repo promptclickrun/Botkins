@@ -237,6 +237,14 @@ test("costMeter: chat totals by billing kind, delta, sparkline, split, saved; ol
   assert.equal(old.apiPriced, 0);
   assert.equal(old.latestApi, null);
   assert.equal(usd(old.latestApi), "–");
+  // includeWorking includes an in-progress turn that already has usage (so the context panel mirrors Main chat on a brand-new thread mid-turn).
+  const liveOnly = [state.runs.find((r) => r.id === "live")];
+  assert.equal(chatCost(liveOnly).turns, 0);
+  const withLive = chatCost(liveOnly, { includeWorking: true });
+  assert.equal(withLive.turns, 1);
+  assert.equal(withLive.apiPriced, 1);
+  assert.equal(withLive.apiCost, 0.1);
+  assert.equal(withLive.latest?.id, "live");
 });
 
 test("costMeter: the line under a reply, by billing kind and setting", () => {

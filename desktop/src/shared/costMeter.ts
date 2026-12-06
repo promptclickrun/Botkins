@@ -114,9 +114,9 @@ export type ChatCost = {
 
 const round = (v: number) => Math.round(v * 1e9) / 1e9;
 
-/** A chat's turns, totalled as the context panel and /cost show them. `runs` in any order; turns still working and ones without usage are left out. */
-export function chatCost(runs: CostRun[], { limit = 40 }: { limit?: number } = {}): ChatCost {
-  const used = runs.filter((run) => run.usage && run.status !== "Working").slice().sort((a, b) => a.time - b.time);
+/** A chat's turns, totalled as the context panel and /cost show them. `runs` in any order; turns without usage are left out, and turns still working are left out unless `includeWorking` is set. */
+export function chatCost(runs: CostRun[], { limit = 40, includeWorking = false }: { limit?: number; includeWorking?: boolean } = {}): ChatCost {
+  const used = runs.filter((run) => run.usage && (includeWorking || run.status !== "Working")).slice().sort((a, b) => a.time - b.time);
   const kinds = new Map<Billing, KindTotal>();
   const out = { apiCost: 0, apiPriced: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, saved: 0, savedKnown: false };
   const measured = { input: 0, cacheRead: 0, cacheWrite: 0, any: false };

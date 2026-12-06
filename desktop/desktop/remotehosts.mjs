@@ -149,8 +149,10 @@ export function snapshotOf(parts, own = {}) {
     for (const run of detail?.runs ?? []) detailed.set(run.id, run);
     const running = parts["run:" + summary.id];
     if (running?.id) detailed.set(running.id, running);
+    const contextPart = parts["context:" + summary.id];
     return {
       ...summary,
+      ...(contextPart && { context: contextPart }),
       messages: detail?.messages ?? [],
       // Where the loaded page starts and how many messages the chat has in all.
       ...(detail ? { loaded: { from: detail.from ?? 0, total: detail.total ?? detail.messages?.length ?? 0 } } : { loaded: null }),
