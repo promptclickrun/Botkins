@@ -1,3 +1,5 @@
+import type { CoordinatorSetting, ProjectBrief, ProjectCard } from "./shared/projectCoordinator";
+export type { CoordinatorSetting, ProjectBrief, ProjectCard } from "./shared/projectCoordinator";
 import type { ChildWorkRow, ChildWorkStepView } from "./shared/childWork";
 import type { RoutineRunDetail, RoutineRunList } from "./shared/routineRuns";
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "./shared/askCard";
@@ -310,6 +312,8 @@ export type ChatExportOptions = { format?: ChatExportFormat; fork?: string; incl
 /** The agent a person picked for one message in a project chat, and the model for it ("project-chat-v1"). */
 export type MessageAgent = { botId: string; model?: ModelChoice };
 export type Message = {
+  /** In a project chat: a result card about a thread or a task of the project ("project-coordinator-v1"). */
+  projectCard?: ProjectCard;
   /** In a project chat: the agent (and model) the person handed this message to. */
   agent?: MessageAgent;
   reactions?: { actor: string; emoji: string }[];
@@ -504,6 +508,8 @@ export type Chat = {
   projectChat?: boolean;
   /** In a project chat: the agent of the person's last message there, who answers the next one by default. */
   lastAgent?: string;
+  /** A project thread: who started it, the person or the project's coordinator ("project-coordinator-v1"). */
+  thread?: { by: "person" | "coordinator" };
   hostDispatch?: true;
   main?: boolean;
   activeFork?: string;
@@ -2181,6 +2187,11 @@ declare global {
       startProjectChat(botIds: string[], projectId: string, mode?: ChatMode, folder?: string | null): Promise<string>;
       /** A project's own chat, made the first time ("project-chat-v1"). `botId` is the agent it starts with. Returns its id. */
       projectChat?(projectId: string, botId?: string): Promise<string>;
+      setProjectCoordinator?(projectId: string, coordinator: CoordinatorSetting | null): Promise<CoordinatorSetting | null>;
+      projectBrief?(projectId: string): Promise<ProjectBrief>;
+      setProjectBrief?(projectId: string, text: string): Promise<ProjectBrief>;
+      projectThreadStatus?(projectId: string): Promise<unknown>;
+      startProjectThread?(projectId: string, options: { botId: string; prompt: string; where?: "worktree" | "checkout" | "chat"; title?: string }): Promise<{ chatId: string; where: string; branch?: string }>;
       /** Jobs (desktop/jobs.mjs): where a project's jobs start, and the setup commands of its repository. */
       projectJobSetup(projectId: string, folder?: string): Promise<JobSetup>;
       /** The person saw the setup commands (`hash` is from projectJobSetup) and said yes. */
@@ -4120,6 +4131,10 @@ export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: 
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
 /** A project workspace. With a folder, its chats are coding chats with modes and Changes. */
 export type Project = {
+  /** The bot wearing the project's Coordinator role, and its model and thinking ("project-coordinator-v1"). */
+  coordinator?: CoordinatorSetting;
+  /** The project's living Brief: goals, decisions and conventions. */
+  brief?: ProjectBrief;
   folders?: string[];
   mode?: ChatMode;
   id: string;

@@ -370,6 +370,78 @@ export const projectsCommands = {
           context.print(talked, (result) => (words.length ? "Sent to " + safe(result.agent?.name ?? "the agent") + " in the chat of " : "The chat of ") + safe(result.project.name) + ": " + result.chatId + ".");
         },
       },
+      coordinator: {
+        summary: "Show or set the bot that coordinates a project",
+        usage: "botkins projects coordinator <project> [--bot <bot>] [--model <model>] [--thinking <level>] [--clear]",
+        options: {
+          bot: { type: "string", value: "bot", about: "The bot that wears the Coordinator role (name or id). It must have access to the project" },
+          model: { type: "string", value: "model", about: "The model it answers with in the project chat (an id from `botkins models`). Without it, the bot's own" },
+          thinking: { type: "string", value: "level", about: "Its thinking level: low, medium, high or xhigh. Without it, the model's default" },
+          clear: { type: "boolean", about: "Take the coordinator away" },
+        },
+        details: "The coordinator answers in the project chat when no other agent is picked. It follows a fixed playbook and gets three tools there: thread_start (opens a thread for a bot, in a worktree or as a chat), brief_update (keeps the project Brief) and thread_status. A thread or task that finishes posts a result card in the project chat and wakes it. It asks you only when a guardrail requires it, when the project's goal would change, or before a step that can't be undone.",
+        async run(context) {
+          const ref = one(context, "Name the project (its name or id).");
+          const o = context.options;
+          if (o.clear && (o.bot !== undefined || o.model !== undefined || o.thinking !== undefined)) throw usage("Give --clear alone, or --bot with its options.");
+          if (o.bot === undefined && (o.model !== undefined || o.thinking !== undefined)) throw usage("Name the bot with --bot too.");
+          const options = o.clear ? { clear: true } : o.bot !== undefined ? { bot: o.bot, ...(o.model !== undefined && { model: o.model }), ...(o.thinking !== undefined && { thinking: o.thinking }) } : undefined;
+          context.print(await context.client.call("projects.coordinator", ref, options), (r) =>
+            r.coordinator
+              ? safe(r.coordinator.bot.name ?? r.coordinator.bot.id) + " coordinates " + safe(r.project.name) + (r.coordinator.model ? ", on " + safe(r.coordinator.model) : "") + (r.coordinator.thinking ? ", thinking " + r.coordinator.thinking : "") + "."
+              : safe(r.project.name) + " has no coordinator. Set one with `botkins projects coordinator " + word(r.project.name, "<the project>") + " --bot <bot>`.",
+          );
+        },
+      },
+      brief: {
+        summary: "Show or replace a project's Brief",
+        usage: "botkins projects brief <project> [--text <text>] [--text-file <path>] [--clear]",
+        options: { text: { type: "string", value: "text", about: "The whole new Brief (Markdown, 20,000 characters at most)" }, "text-file": { type: "string", value: "path", about: "The new Brief from a file (- is standard input)" }, clear: { type: "boolean", about: "Empty the Brief" } },
+        details: "The Brief is the project's living context: goals, decisions and conventions. You and the project's coordinator both keep it; every agent in the project chat reads it.",
+        async run(context) {
+          const ref = one(context, "Name the project (its name or id).");
+          const text = await longText(context, "text", "brief");
+          if (context.options.clear && text !== undefined) throw usage("Give --clear or a new text, not both.");
+          const options = context.options.clear ? { text: "" } : text !== undefined ? { text } : undefined;
+          context.print(await context.client.call("projects.brief", ref, options), (b) =>
+            options ? (b.text ? "Saved the Brief of " + safe(b.project.name) + "." : "The Brief of " + safe(b.project.name) + " is empty now.") : b.text ? safeLines(b.text) + (b.updatedAt ? "\n\n(updated " + ago(b.updatedAt) + ")" : "") : safe(b.project.name) + " has no Brief yet.",
+          );
+        },
+      },
+      "thread-status": {
+        summary: "Show where every thread and task of a project stands",
+        usage: "botkins projects thread-status <project>",
+        async run(context) {
+          const ref = one(context, "Name the project (its name or id).");
+          context.print(await context.client.call("projects.threadStatus", ref), (r) =>
+            [
+              r.threads.length ? table(["THREAD", "BOT", "KIND", "STATE", "BRANCH", "ID"], r.threads.map((t) => [safe(t.title ?? ""), safe(t.bot ?? ""), t.kind + (t.startedBy === "coordinator" ? " (coordinator)" : ""), t.state, safe(t.branch ?? ""), t.chatId])) : "No threads yet.",
+              r.tasks.length ? table(["TASK", "KIND", "STATUS", "BOT", "ID"], r.tasks.map((t) => [safe(t.title), t.kind, t.status, safe(t.bot ?? ""), t.id])) : "No tasks yet.",
+            ].join("\n\n"),
+          );
+        },
+      },
+      "thread-start": {
+        summary: "Open a thread in a project for one bot, and send it a prompt",
+        usage: "botkins projects thread-start <project> --bot <bot> [<prompt>…] [--file <path>] [--where <where>] [--title <text>]",
+        options: {
+          bot: { type: "string", value: "bot", about: "The bot that works on it (name or id)" },
+          where: { type: "string", value: "where", about: "worktree (its own git branch and folder; the default when the project has a folder), checkout, or chat (no folder)" },
+          title: { type: "string", value: "text", about: "A short title for the thread" },
+          file: { type: "string", value: "path", about: "The prompt from a file (- is standard input)" },
+        },
+        details: "A thread is a chat in the project that starts with your prompt. A result card is posted in the project chat when it finishes, and the project's coordinator reads it. A worktree's setup commands from .botkins/worktrees.json must be allowed first: `botkins jobs setup <project>` shows them and `botkins jobs allow-setup` allows them.",
+        async run(context) {
+          const [ref, ...words] = context.args;
+          if (!ref) throw usage("Name the project (its name or id).");
+          if (!context.options.bot) throw usage("Name the bot with --bot <bot>.");
+          if (words.length && context.options.file !== undefined) throw usage("Give the prompt as words or with --file, not both.");
+          const prompt = context.options.file !== undefined ? await textFrom(context, context.options.file, "prompt file") : words.join(" ");
+          if (!prompt.trim()) throw usage("Give the prompt.");
+          const options = { bot: context.options.bot, prompt, ...(context.options.where !== undefined && { where: context.options.where }), ...(context.options.title !== undefined && { title: context.options.title }) };
+          context.print(await context.client.call("projects.threadStart", ref, options), (r) => "Started a thread for " + safe(r.bot.name) + " in " + safe(r.project.name) + (r.branch ? " on " + safe(r.branch) : "") + ": " + r.chatId + ".");
+        },
+      },
       chat: {
         summary: "Open a chat in a project for one bot, or for a group of bots",
         usage: "botkins projects chat <project> --bot <bot>… [--folder <path>] [--mode <mode>] [--yes]",

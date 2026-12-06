@@ -375,6 +375,42 @@ export function projectsApi({ workspace, handlers, bot }) {
       return { chatId, project: named(found), after: before, ...(agent && { agent: { id: agent.id, name: agent.name } }) };
     },
 
+    // ── The Coordinator (desktop/coordinator.mjs): a bot wearing the role, the Brief, and threads ──
+    /** A project's coordinator: { bot?, model?, thinking? }. With `options` { bot: name or id, model?, thinking? } it sets it; { clear: true } takes it away. */
+    "projects.coordinator"([ref, options]) {
+      const found = project(ref);
+      if (options?.clear) handlers.setProjectCoordinator(found.id, null);
+      else if (options?.bot !== undefined) {
+        const chosen = bot(options.bot);
+        const model = options.model !== undefined ? { model: text(options.model, 200, "the model") } : undefined;
+        handlers.setProjectCoordinator(found.id, { botId: chosen.id, ...(model && { model }), ...(options.thinking !== undefined && { thinking: oneOf(["low", "medium", "high", "xhigh"], options.thinking, "A thinking level") }) });
+      }
+      const c = project(found.id).coordinator;
+      const who = c && state().bots.find((entry) => entry.id === c.botId);
+      return { project: named(found), coordinator: c ? { bot: who ? { id: who.id, name: who.name } : { id: c.botId, name: null }, ...(c.model && { model: c.model.model }), ...(c.thinking && { thinking: c.thinking }) } : null };
+    },
+    /** A project's Brief. With `options.text` it replaces it ("" clears it). */
+    "projects.brief"([ref, options]) {
+      const found = project(ref);
+      const brief = options?.text !== undefined ? handlers.setProjectBrief(found.id, typeof options.text === "string" && options.text.length <= 20000 ? options.text : (() => { throw new ControlError("Give the brief as text of up to 20,000 characters.", "BAD_ARGUMENT"); })()) : handlers.projectBrief(found.id);
+      return { project: named(found), ...brief };
+    },
+    /** Where every thread and task of a project stands. */
+    "projects.threadStatus"([ref]) {
+      return handlers.projectThreadStatus(project(ref).id);
+    },
+    /**
+     * Opens a thread in a project: `options` { bot, prompt, where?: "worktree" | "checkout" | "chat", title? }. A worktree's setup
+     * commands must be allowed first (`botkins jobs allow-setup`), as for a job.
+     */
+    async "projects.threadStart"([ref, options = {}]) {
+      const found = project(ref);
+      const chosen = bot(options.bot);
+      const where = options.where === undefined ? undefined : oneOf(["worktree", "checkout", "chat"], options.where, "Where");
+      const started = await handlers.startProjectThread(found.id, { botId: chosen.id, prompt: text(options.prompt, 32000, "the prompt"), ...(where && { where }), ...(options.title !== undefined && { title: text(options.title, 200, "the title") }) });
+      return { project: named(found), bot: { id: chosen.id, name: chosen.name }, ...started };
+    },
+
     // ── Jobs (desktop/jobs.mjs): a prompt per bot, each in a chat and a git worktree of its own ──
     /** A project's jobs, newest first. */
     "jobs.list"([ref]) {

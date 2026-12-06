@@ -20,7 +20,7 @@ import { api, attempt, loadEarlier, reactToMessage } from "@/state/link";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { effectiveModel, effortLabel, findModel, modelName } from "@/state/models";
 import { AgentChip } from "@/features/projects/AgentChip";
-import { agentFor, holdMessageModel, messageAgent, projectAgents, projectChatStatus, useAgentPicks } from "@/features/projects/projectChat";
+import { agentFor, coordinatorModel, holdMessageModel, messageAgent, projectAgents, projectChatStatus, useAgentPicks } from "@/features/projects/projectChat";
 import { type ChatView, chatContext, pendingSends, showToast, useApp } from "@/state/store";
 import { usePrefs } from "@/state/prefs";
 import { useTurnMarks } from "@/state/turnMarks";
@@ -1053,9 +1053,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const agents = useMemo(() => projectAgents(allBots, settings, chatProject), [allBots, settings, chatProject]);
   const agentPick = useAgentPicks((state) => state.picks[chatId]);
   const pickAgent = useAgentPicks((state) => state.pick);
-  const agentBot = projectChat && chat ? agentFor(chat, agents, agentPick?.botId) : undefined;
+  // The project's coordinator answers by default ("project-coordinator-v1"), on its own model and thinking.
+  const coordinatorOn = useCapability("project-coordinator-v1");
+  const coordinator = coordinatorOn ? chatProject?.coordinator : undefined;
+  const agentBot = projectChat && chat ? agentFor(chat, agents, agentPick?.botId, coordinator?.botId) : undefined;
   const nextAgent = projectChat ? messageAgent(agentBot?.id, agentPick) : undefined;
-  const choice = projectChat ? (nextAgent?.model ?? effectiveModel(settings, agentBot)) : effectiveModel(settings, bot, chat);
+  const choice = projectChat ? (nextAgent?.model ?? coordinatorModel(coordinator, agentBot?.id, effectiveModel(settings, agentBot)) ?? effectiveModel(settings, agentBot)) : effectiveModel(settings, bot, chat);
   const info = models ? findModel(models, choice) : undefined;
   const model: ModelPill = {
     provider: choice?.provider ?? info?.provider,
@@ -1465,7 +1468,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                   working={working}
                   placeholder={projectChat ? "Message the project…" : "Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}
                   model={model}
-                  agent={projectChat ? <AgentChip agents={agents} value={agentBot} pick={(botId) => pickAgent(chatId, { botId, model: undefined })} /> : undefined}
+                  agent={projectChat ? <AgentChip agents={agents} value={agentBot} coordinatorId={coordinator?.botId} pick={(botId) => pickAgent(chatId, { botId, model: undefined })} /> : undefined}
                   onModel={projectChat && agentBot ? () => {
                     holdMessageModel(nextAgent?.model ?? null, (picked) => pickAgent(chatId, { botId: agentBot.id, model: picked ?? undefined }));
                     router.push({ pathname: "/chat/model", params: { scope: "message", id: agentBot.id } });

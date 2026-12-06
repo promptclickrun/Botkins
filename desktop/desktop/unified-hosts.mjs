@@ -802,6 +802,17 @@ export function rescopeResult(name, hostId, result) {
   if (name === "workflowImportText" && result && typeof result === "object" && result.workflow) {
     return { ...result, workflow: scopeWorkflow(result.workflow, s, { hostId }) };
   }
+  if (name === "startProjectThread" && result && typeof result === "object" && hasText(result.chatId)) return { ...result, chatId: s(result.chatId) };
+  if (name === "setProjectCoordinator" && result && typeof result === "object" && hasText(result.botId)) return { ...result, botId: s(result.botId) };
+  if (name === "projectThreadStatus" && result && typeof result === "object") {
+    return {
+      ...result,
+      ...(result.project && { project: { ...result.project, id: s(result.project.id) } }),
+      ...(result.coordinator && { coordinator: { ...result.coordinator, botId: s(result.coordinator.botId) } }),
+      threads: (result.threads ?? []).map((t) => ({ ...t, chatId: s(t.chatId), ...(hasText(t.botId) && { botId: s(t.botId) }), ...(hasText(t.taskId) && { taskId: s(t.taskId) }), ...(hasText(t.epicId) && { epicId: s(t.epicId) }) })),
+      tasks: (result.tasks ?? []).map((t) => ({ ...t, id: s(t.id), ...(hasText(t.chatId) && { chatId: s(t.chatId) }), ...(hasText(t.parentId) && { parentId: s(t.parentId) }) })),
+    };
+  }
   if (name === "startProjectJob" && Array.isArray(result)) {
     return result.map((id) => (typeof id === "string" ? s(id) : id));
   }

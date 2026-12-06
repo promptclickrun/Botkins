@@ -1549,6 +1549,8 @@ export class MockBackend {
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
     // "project-chat-v1": a project's own chat, the agent and model picked per message. BOTKINS_DEV_PROJECT_CHAT=off is an older computer.
     if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off") this.capabilities.push("project-chat-v1");
+    // "project-coordinator-v1": a project's Coordinator, Brief, threads and result cards. BOTKINS_DEV_COORDINATOR=off is an older computer.
+    if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off" && process.env.BOTKINS_DEV_COORDINATOR !== "off") this.capabilities.push("project-coordinator-v1");
     if (this.timeline) this.capabilities.push("turn-timeline-v1");
     // "bot-voice-v1": a bot may have a voice of its own. BOTKINS_DEV_BOT_VOICE=off is an older computer.
     this.botVoice = process.env.BOTKINS_DEV_BOT_VOICE !== "off";
@@ -2171,6 +2173,16 @@ export class MockBackend {
     const space = this.spaceRecords.find((item) => item.id === spaceId);
     if (space) Object.assign(space, { rev: space.rev + 1, updatedAt: now() });
   }
+  /** Posts a result card in a project's own chat ("project-coordinator-v1"), as the computer's coordinator does. */
+  projectCard(project, card) {
+    const chat = this.state.chats.find((c) => c.projectChat && c.projectId === project.id);
+    if (!chat) return;
+    const who = card.botId ? this.state.bots.find((b) => b.id === card.botId)?.name : "";
+    const head = card.kind === "thread" ? (card.state === "started" ? "Thread started: " : "Thread " + card.state + ": ") : "Task " + card.state + ": ";
+    chat.messages.push({ role: "assistant", text: head + card.title + (who ? " (" + who + ")" : "") + (card.summary ? "\n" + card.summary : ""), time: now(), projectCard: { ...card, at: now() } });
+    chat.time = now();
+    this.changed();
+  }
   bot(id) {
     const bot = this.state.bots.find((b) => b.id === id);
     if (!bot) throw new Error("This bot no longer exists.");
@@ -2639,9 +2651,15 @@ export class MockBackend {
     const finished = now();
     if (turn.stopped) Object.assign(run, { status: "Stopped", finished });
     else Object.assign(run, { status: "Completed", finished, summary: "Worked for " + Math.max(1, Math.round((finished - run.time) / 1000)) + "s · " + (run.steps?.length ?? 0) + " step", usage: { input: 1800, output: 240 } });
-    if (said) chat.messages.push({ role: "assistant", text: said, runId: run.id, time: finished });
+    if (said) chat.messages.push({ role: "assistant", text: said, runId: run.id, time: finished, ...(chat.projectChat && chat.lastAgent && { botId: chat.lastAgent }) });
     chat.time = finished;
     if (!isRoutineChat(chat)) chat.unread = true;
+    // "project-coordinator-v1": a thread's first result is a card in its project's chat.
+    if (chat.thread && !chat.thread.reportedAt && run.status === "Completed" && !this.state.queued[id]?.length) {
+      chat.thread.reportedAt = finished;
+      const project = this.state.projects.find((p) => p.id === chat.projectId);
+      if (project) this.projectCard(project, { kind: "thread", state: "finished", chatId: chat.id, title: chat.title, botId: chat.botId, ...(chat.job && { where: chat.job.where, ...(chat.job.branch && { branch: chat.job.branch }) }), summary: (said || "").slice(0, 1200), by: chat.thread.by });
+    }
     // Auto-summarize, as the desktop does it: every few completed turns a chat the person didn't name gets a new title.
     const every = this.state.settings.autoSummarize;
     if (run.status === "Completed" && every && !chat.main && !chat.titleSet && (chat.titleTurns = (chat.titleTurns ?? 0) + 1) >= every) {
@@ -3348,7 +3366,10 @@ export class MockBackend {
       const chat = this.chat(id);
       const prompt = text(value, 32000, "message");
       // "project-chat-v1": the agent the person picked answers, and joins the chat the first time.
-      const agent = chat.projectChat && options?.agent ? { botId: this.bot(options.agent.botId).id, ...(options.agent.model && { model: options.agent.model }) } : undefined;
+      // "project-coordinator-v1": with no agent picked, the project's coordinator answers.
+      const coordinatorId = chat.projectChat && !options?.agent ? this.state.projects.find((p) => p.id === chat.projectId)?.coordinator?.botId : undefined;
+      const picked = options?.agent ?? (coordinatorId && { botId: coordinatorId });
+      const agent = chat.projectChat && picked ? { botId: this.bot(picked.botId).id, ...(picked.model && { model: picked.model }) } : undefined;
       if (agent) {
         if (!chat.botIds.includes(agent.botId)) chat.botIds.push(agent.botId);
         chat.lastAgent = agent.botId;
@@ -4353,12 +4374,68 @@ export class MockBackend {
         delete found.archived;
         return found.id;
       }
-      const first = botId ? this.bot(botId) : this.state.bots.find((b) => !b.hidden);
+      const first = botId ? this.bot(botId) : this.state.bots.find((b) => b.id === project.coordinator?.botId && !b.hidden) ?? this.state.bots.find((b) => !b.hidden);
       if (!first) throw new Error("No bot can use this project yet. Give a bot access to it first.");
       const chat = { id: "chat-" + randomUUID().slice(0, 8), projectChat: true, projectId: project.id, botId: first.id, botIds: [first.id], title: project.name, time: now(), mode: "default", messages: [] };
       this.state.chats.unshift(chat);
       project.lastUsed = now();
       return chat.id;
+    },
+    // "project-coordinator-v1": the coordinator setting, the Brief, threads and their result cards, made up.
+    // A thread is a chat in the project (or a job, for a worktree) whose finished turn posts a card in the project chat.
+    setProjectCoordinator(id, coordinator) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("This project no longer exists.");
+      if (!coordinator) delete project.coordinator;
+      else {
+        const bot = this.bot(coordinator.botId);
+        if (this.state.settings?.access?.allBots === false && !bot.access?.all && !bot.access?.projects?.includes(id)) throw new Error(bot.name + " doesn't have access to the project “" + project.name + "”.");
+        project.coordinator = { botId: bot.id, ...(coordinator.model && { model: coordinator.model }), ...(coordinator.thinking && { thinking: coordinator.thinking }) };
+      }
+      return project.coordinator ?? null;
+    },
+    projectBrief(id) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("This project no longer exists.");
+      return project.brief ? { ...project.brief } : { text: "" };
+    },
+    setProjectBrief(id, value) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("This project no longer exists.");
+      if (typeof value !== "string" || value.length > 20000) throw new Error("A brief holds up to 20,000 characters.");
+      if (value.trim()) project.brief = { text: value.trim(), updatedAt: now(), updatedBy: "person" };
+      else delete project.brief;
+      return project.brief ? { ...project.brief } : { text: "" };
+    },
+    projectThreadStatus(id) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("This project no longer exists.");
+      const name = (botId) => this.state.bots.find((b) => b.id === botId)?.name ?? null;
+      const threads = this.state.chats
+        .filter((c) => c.projectId === id && !c.projectChat && !c.archived)
+        .map((c) => ({ chatId: c.id, title: c.title, bot: name(c.botId), botId: c.botId, kind: c.job ? "job" : "chat", state: this.turns.has(c.id) ? "working" : c.messages.length ? "done" : "idle", ...(c.thread && { startedBy: c.thread.by }), ...(c.job?.branch && { branch: c.job.branch }), updatedAt: c.time }));
+      const tasks = (this.state.tasks ?? []).filter((t) => t.projectId === id && t.status !== "archived").map((t) => ({ id: t.id, title: t.title, kind: t.kind ?? "task", status: t.status, bot: name(t.botId) }));
+      return { project: { id, name: project.name }, coordinator: project.coordinator ? { ...project.coordinator, name: name(project.coordinator.botId) } : null, threads, tasks };
+    },
+    startProjectThread(id, options = {}) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("This project no longer exists.");
+      const prompt = text(options?.prompt, 32000, "prompt");
+      const where = options.where ?? (project.folder ? "worktree" : "chat");
+      let chatId;
+      if (where === "chat") {
+        chatId = this.handlers.startProjectChat.call(this, [options.botId], id);
+        const chat = this.chat(chatId);
+        chat.title = (options.title || prompt.split("\n")[0]).slice(0, 80);
+        chat.thread = { by: "person" };
+        this.handlers.send.call(this, chatId, prompt);
+      } else {
+        [chatId] = this.handlers.startProjectJob.call(this, id, { botIds: [options.botId], prompt, where });
+        this.chat(chatId).thread = { by: "person" };
+      }
+      const chat = this.chat(chatId);
+      this.projectCard(project, { kind: "thread", state: "started", chatId, title: chat.title, botId: chat.botId, where, ...(chat.job?.branch && { branch: chat.job.branch }), by: "person" });
+      return { chatId, where, ...(chat.job?.branch && { branch: chat.job.branch }) };
     },
     // "project-jobs-v1": jobs, made up (no git runs and nothing on disk is touched). A job is a chat with `job`;
     // its worktree's changes come from MADE_UP_JOB_FILES once its turn ended, and a prompt that says "conflict" or
