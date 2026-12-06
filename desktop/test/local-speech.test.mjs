@@ -269,7 +269,7 @@ test("voice.mjs hands a local recognizer a 16 kHz mono WAV, whatever WAV it was 
   }
 });
 
-test("dictation set to the computer's own falls back to an installed local speech model, and refuses with none", async () => {
+test("dictation set to the computer's own falls back to an installed local speech model only when opted in, and refuses with none", async () => {
   const dir = temp();
   try {
     let models = [{ id: "stt-x", name: "X", kind: "stt", installed: true }];
@@ -277,9 +277,10 @@ test("dictation set to the computer's own falls back to an installed local speec
     const voice = new Voice({ dir, adapter: () => ({ local }) });
     voice.set({ stt: { provider: "device" } });
     const wav = Buffer.from(encodeWav(new Float32Array(16000).map((_, i) => Math.sin(i / 5) * 0.5), 16000));
-    assert.deepEqual(await voice.transcribe({ audio: wav, format: "wav" }), { text: "heard" });
+    await assert.rejects(voice.transcribe({ audio: wav, format: "wav" }), /does its own speech/);
+    assert.deepEqual(await voice.transcribe({ audio: wav, format: "wav", fallbackLocal: true }), { text: "heard" });
     models = [];
-    await assert.rejects(voice.transcribe({ audio: wav, format: "wav" }));
+    await assert.rejects(voice.transcribe({ audio: wav, format: "wav", fallbackLocal: true }), /does its own speech/);
     voice.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

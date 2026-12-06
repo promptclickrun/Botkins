@@ -171,7 +171,7 @@ export class VoiceDesk {
     if (bytes.byteLength > MAX_AUDIO) throw new Failure("That recording is over 25 MB.");
     if (!FORMATS.includes(format)) throw new Failure("That recording's format isn't supported.");
     const audio = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const { text } = await this.voice.transcribe({ audio, format, ...(typeof language === "string" && language && { language }) });
+    const { text } = await this.voice.transcribe({ audio, format, fallbackLocal: true, ...(typeof language === "string" && language && { language }) });
     return { text: String(text ?? "").trim() };
   }
 

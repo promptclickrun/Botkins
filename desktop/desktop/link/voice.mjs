@@ -849,10 +849,11 @@ export class Voice {
   // ── Speech to text ──────────────────────────────────────────────────────────────────────────
 
   /** audio: Buffer; format: wav, m4a, mp3 or webm. Returns { text }; a WAV with no speech in it is { text: "" } without asking the provider. */
-  async transcribe({ audio, format, language } = {}) {
+  async transcribe({ audio, format, language, fallbackLocal = false } = {}) {
     const { provider: chosen, model: chosenModel, language: chosenLanguage } = this.data.stt;
-    // The computer's own dictation can't take a recording. With a speech model installed here, that model writes it out instead.
-    const viaLocal = chosen === "device" && this.localSttReady();
+    // The computer's own dictation can't take a recording; desktop callers on platforms without built-in
+    // dictation opt into `fallbackLocal` so an installed local speech model writes it out instead.
+    const viaLocal = chosen === "device" && fallbackLocal && this.localSttReady();
     if (chosen === "device" && !viaLocal) throw new Failure(DEVICE);
     const provider = viaLocal ? "local" : chosen;
     const model = viaLocal ? null : chosenModel;
