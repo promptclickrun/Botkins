@@ -153,7 +153,8 @@ import { Projects } from "./projects.mjs";
 import { Jobs } from "./jobs.mjs";
 import { Coordinator, COORDINATOR_WAKE_NOTE } from "./coordinator.mjs";
 import { decisionModelField, routedTrace, writeDecisionLog } from "./decisions.mjs";
-import { avoidedTurn, decisionCall, markAvoided, storeDecisionCall } from "./decision-savings.mjs";
+import { avoidedTurn, decisionApiCost, decisionCall, markAvoided, storeDecisionCall } from "./decision-savings.mjs";
+import { Router, isRouterChoice, routerChoice, routerReady, ROUTER_SCOPES } from "./router.mjs";
 import { Pipelines } from "./pipelines.mjs";
 import {
   catchUp,
@@ -617,6 +618,8 @@ export class Workspace {
     this.memory = new Memory(this);
     this.teamwork = new Teamwork(this);
     this.subagents = new Subagents(this);
+    // Botkins Router ("model-router-v1", desktop/router.mjs): opt-in, nothing runs unless it is chosen.
+    this.router = new Router(this);
     this.childWork = new ChildWork(this);
     this.mentions = new Mentions(this);
     // Auto-summarize: a chat is named from its first message, then again every few turns (desktop/summaries.mjs).
@@ -1051,7 +1054,11 @@ export class Workspace {
   }
   /** The models of every provider that is on and connected, in one list. Each entry names its provider. */
   models() {
-    return this.providers.models();
+    return this.providers.models().then((catalog) => (routerReady(this.state.settings) ? [...catalog, this.routerEntry()] : catalog));
+  }
+  /** The Botkins Router as a catalog entry ("model-router-v1"): last, never recommended, its levels as its efforts. */
+  routerEntry() {
+    return { id: "router", name: "Botkins Router", provider: "botkins-router", providerName: "Botkins", available: true, virtual: true, efforts: ["lite", "balanced", "ultra"], defaultEffort: "balanced", tools: true, description: "Picks the cheapest model and pattern for each turn from your Router pool." };
   }
   /** Every model provider as Settings shows it (desktop/providers Providers.statuses). */
   async providerStatuses(refresh = false) {
@@ -1095,6 +1102,8 @@ export class Workspace {
    */
   async adoptDefaultModel(statuses) {
     if (this.state.settings.modelUnset) return this.firstDefaultModel(statuses);
+    // The Botkins Router picks among its pool's switched-on providers itself.
+    if (isRouterChoice(this.state.settings.model) && routerReady(this.state.settings)) return false;
     const current = this.providers.for(this.state.settings.model);
     const status = statuses.find((s) => s.id === current.id);
     if (!status || status.starting || status.error || (status.enabled && status.connected)) return false;
@@ -1152,12 +1161,34 @@ export class Workspace {
    * The model a chat's turn uses: the chat's own, then for a routine's chat the Default routines
    * model, then the bot's own, then the default model.
    */
+  /**
+   * The model a chat runs on. A Botkins Router choice (desktop/router.mjs) is the chat's sticky router model, so every
+   * provider, harness and session sees a real model; chosenModel is what the person picked.
+   */
   effectiveModel(chat) {
-    const routine = !!this.state.settings.routineModel && !!chat.schedules?.some((entry) => entry.routine);
+    const chosen = this.chosenModel(chat);
+    const model = isRouterChoice(chosen) ? this.router.resolve(chosen, chat) ?? chosen : chosen;
     const bot = this.bot(chat.botId);
-    const model = chat.model ?? (routine ? this.state.settings.routineModel : undefined) ?? bot.model ?? this.state.settings.model;
     const fastMode = chat.fastMode ?? bot.fastMode ?? this.state.settings.fastMode;
     return fastMode ? { ...model, fastMode } : model;
+  }
+  /** The model choice a chat names (its own, its routine's default, its bot's, else the default), before the router resolves it. */
+  chosenModel(chat) {
+    const routine = !!this.state.settings.routineModel && !!chat.schedules?.some((entry) => entry.routine);
+    const bot = this.bot(chat.botId);
+    return chat.model ?? (routine ? this.state.settings.routineModel : undefined) ?? bot.model ?? this.state.settings.model;
+  }
+  /** The Botkins Router's settings and pool as Settings shows them ("model-router-v1"). */
+  routerStatus() {
+    return this.router.status();
+  }
+  /** Changes the Botkins Router's settings: { enabled?, pool?, preferPlan? }. */
+  setRouter(patch) {
+    return this.router.set(patch);
+  }
+  /** A decision call's API price (desktop/decision-savings.mjs), for the router's saving. */
+  decisionApiCost(entry) {
+    return entry?.model ? decisionApiCost(entry) : 0;
   }
   /**
    * Sets a model choice. `scope` is "global" (the default model), "routines" (the Default routines
@@ -1179,8 +1210,15 @@ export class Workspace {
     }
     if (fastMode !== undefined && (Object.hasOwn(defaults, scope) || (fastMode !== null && !["off", "fast", "ultrafast"].includes(fastMode))))
       throw new Error("Unknown fast mode or scope");
+    // Botkins Router ("model-router-v1"): a virtual model, chosen with its level, only while it is on with a pool.
+    // Never a backup, compaction or decision model.
+    const routed = isRouterChoice(value);
+    if (routed) {
+      if (!ROUTER_SCOPES.includes(scope)) throw new Error("Botkins Router can't be the " + (scope === "botBackup" ? "backup" : scope) + " model.");
+      if (!routerReady(this.state.settings)) throw new Error("Turn on Botkins Router and choose its models in Settings › Models first.");
+    }
     // Validate before changing either setting. Three-argument callers only change the model.
-    const selection = value == null ? null : validateSelection(await this.models(), value);
+    const selection = value == null ? null : routed ? routerChoice(value.reasoningEffort ?? "balanced") : validateSelection(await this.models(), value);
     if (scope === "botBackup") {
       if (fastMode !== undefined) throw new Error("Unknown fast mode or scope");
       const bot = this.bot(id);
@@ -1219,6 +1257,13 @@ export class Workspace {
     this.save();
   }
   async applyModelCommand(session, chat, value) {
+    // /model router: the chat routes from its next turn, which picks its sticky model (desktop/router.mjs).
+    if (isRouterChoice(value) || (value?.model === "router" && !value.provider && routerReady(this.state.settings))) {
+      if (!routerReady(this.state.settings)) throw new Error("Turn on Botkins Router and choose its models in Settings › Models first.");
+      chat.model = routerChoice(value.reasoningEffort ?? "balanced");
+      this.clearCatalogs();
+      return;
+    }
     const selection = validateSelection(await this.models(), value);
     // A model that another program runs starts a new session there on the next turn (see openSession).
     const via = this.harness.via(selection);
@@ -3816,6 +3861,11 @@ export class Workspace {
         choice = { model: trimmed };
       }
     }
+    // A Botkins Router choice runs on a real pool model (desktop/router.mjs); with none to run on, it says so.
+    if (isRouterChoice(choice)) {
+      choice = this.router.resolve(choice);
+      if (!choice) throw new Error("Botkins Router has no model to run on. Choose its models in Settings › Models, or pick another model for this chat.");
+    }
     // Whether the default harness's program is here decides which harness runs, while nobody chose one.
     await this.harness.checkPrograms();
     via ??= this.harness.via(choice);
@@ -3881,7 +3931,7 @@ export class Workspace {
       // Whether the default harness's program is here: Settings then shows the one that runs.
       await this.harness.checkPrograms();
       this.notify();
-      const { provider } = await this.runnerFor(this.state.settings.model);
+      const { provider } = await this.runnerFor(this.router.resolve(this.state.settings.model));
       await provider.warm();
     } catch {
       // The turn reports whatever is wrong.
@@ -4180,6 +4230,10 @@ export class Workspace {
   }
   async turn(chat, bot, prompt, run, task) {
     if (run.routePending) await this.routeTurn(chat, prompt, run, task);
+    // Botkins Router (desktop/router.mjs): only for a one-bot chat that chose it, with the router on. A retry, a
+    // recovery, a reaction, a proactive check or a script keeps the route it has.
+    if (!isGroup(chat) && !task.recovering && !run.router && !run.reaction && !run.recovery?.proactiveCheck && !task.typedScript && this.router.active(this.chosenModel(chat)))
+      await this.router.prepare(chat, bot, typeof prompt === "string" ? prompt : "", run, task);
     await this.locked(chat.id, () =>
       isGroup(chat)
         ? this.executeGroupTurn(chat, prompt, run, task)
@@ -4245,9 +4299,10 @@ export class Workspace {
    * `state.decisionCalls` with its API price and, when `avoided` is given, the estimated saving
    * (desktop/decision-savings.mjs). Returns the record's id.
    */
-  recordDecisionUsage(entry, { avoided } = {}) {
-    writeDecisionLog(join(this.dir, "spans"), entry);
-    const call = storeDecisionCall(this.state, decisionCall(entry, { avoided }));
+  recordDecisionUsage(entry, { avoided, saving } = {}) {
+    // A routed turn with no decision call (it failed open) keeps only its saving, never a log line.
+    if (entry.model) writeDecisionLog(join(this.dir, "spans"), entry);
+    const call = storeDecisionCall(this.state, decisionCall(entry, { avoided, saving }));
     this.save(false);
     return call.id;
   }
@@ -4264,7 +4319,8 @@ export class Workspace {
    */
   avoidedTurn(botId, match) {
     const bot = this.state.bots.find((b) => b.id === botId);
-    const model = bot?.model ?? this.state.settings.model;
+    const chosen = bot?.model ?? this.state.settings.model;
+    const model = isRouterChoice(chosen) ? this.router.resolve(chosen) : chosen;
     return avoidedTurn(this.state.runs, { match, model: model?.model, provider: model?.provider });
   }
 
@@ -4372,6 +4428,7 @@ export class Workspace {
     }
     if (run.recovery?.commandStarted && !run.recovery.input) return false;
     const configured = [bot.model, this.state.settings.model, this.state.settings.routineModel, this.state.settings.subagentModel, bot.backupModel, this.state.settings.backupModel]
+      .map((choice) => (isRouterChoice(choice) ? this.router.resolve(choice, chat) : choice))
       // A model on hold for a quota or a sign-out would only fail again (desktop/providers/failover.mjs).
       .filter((choice) => !choice?.model || !this.holds.heldFor(this.withProvider(choice)));
     const fallback = filterFallback(from, configured, catalog,
@@ -5577,6 +5634,11 @@ export class Workspace {
       if (run.status === "Needs you") run.ending ??= "failed";
       // A turn that went well ends its model's quota hold and its provider's sign-out (failover.mjs).
       if (run.status === "Completed" && task.route?.choice) this.holds.succeeded(this.withProvider(task.route.choice));
+      // A routed turn's trace and its estimated saving (desktop/router.mjs).
+      if (run.router && !run.router.settled && (run.status === "Completed" || run.status === "Needs you")) {
+        this.router.settle(chat, run);
+        run.router.settled = true;
+      }
       if (this.keepsMoving(chat, run, check, routine) && !run.noOutput) this.settlePlan(run);
       if (check && proposals && run.status === "Working") {
         run.status = "Completed";

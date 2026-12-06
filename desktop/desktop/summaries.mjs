@@ -183,7 +183,8 @@ export class Summaries {
   async ask(bot, prompt, timeout) {
     const ws = this.ws;
     const settings = ws.state.settings;
-    const choice = settings.routineModel ?? bot.model ?? settings.model;
+    const chosen = settings.routineModel ?? bot.model ?? settings.model;
+    const choice = chosen?.provider === "botkins-router" ? ws.router?.resolve(chosen) ?? chosen : chosen;
     const { provider, hosted } = await ws.runnerFor(choice);
     // An empty folder of its own: the session has no files to read.
     const folder = join(ws.dir, "files", "summaries");

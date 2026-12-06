@@ -498,7 +498,8 @@ export class Teamwork {
     const prompt = (whose ? whose + "\n" : "") + "Message from " + bot.name + " (" + bot.role + "):\n" + content;
     const parent = task;
     task = this.ws.childWork.begin(chat, run, parent, entry.id, "Teammate", helper.name);
-    const model = remote ? undefined : helper.model ?? this.ws.state.settings.model;
+    const chosen = remote ? undefined : helper.model ?? this.ws.state.settings.model;
+    const model = chosen?.provider === "botkins-router" ? this.ws.router?.resolve(chosen) : chosen;
     const agent = { id: entry.id, childWork: true, name: helper.name, prompt: body, started: entry.started, status: "Running", stoppable: true, ...(model?.model && { model: (model.provider ? model.provider + "/" : "") + model.model }) };
     (run.agents ??= []).push(agent);
     const work = async () => {

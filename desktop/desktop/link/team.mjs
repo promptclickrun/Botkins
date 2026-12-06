@@ -100,6 +100,9 @@ const POLICY = {
   // Decision-model routing ("decision-routing-v1"): the decision models to pick from and Test routing (which spends the owner's key).
   decisionModels: "owner",
   testProjectRouting: "owner",
+  // Botkins Router ("model-router-v1"): its pool spends the owner's providers.
+  routerStatus: "owner",
+  setRouter: "owner",
   projectBrief: "owner",
   setProjectBrief: "owner",
   projectThreadStatus: "owner",

@@ -952,6 +952,10 @@ const HOST_SCOPED_CALLS = new Set([
   "providers",
   "setProviderEnabled",
   "providerConfigure",
+  // Botkins Router ("model-router-v1"): the settings computer's own pool and providers.
+  "routerStatus",
+  "setRouter",
+  "decisionModels",
   "providerServices",
   "providerSignInStart",
   "providerSignInRead",

@@ -738,7 +738,9 @@ function resolveOutputA2ui(a2uiCfg, context, wf, run, bot, targetChat, ws) {
 export async function resolveWorkflowModelSelection(ws, requestedModel) {
   const settings = ws?.state?.settings ?? {};
   const fallbackBot = ws?.state?.bots?.find((b) => b.primary) ?? ws?.state?.bots?.[0];
-  const raw = requestedModel || settings.routineModel || fallbackBot?.model || settings.model;
+  let raw = requestedModel || settings.routineModel || fallbackBot?.model || settings.model;
+  // A Botkins Router choice runs on a pool model (desktop/router.mjs).
+  if (raw?.provider === "botkins-router") raw = ws?.router?.resolve?.(raw) ?? null;
   if (!raw) return null;
 
   const catalog = typeof ws?.models === "function" ? await ws.models().catch(() => []) : [];

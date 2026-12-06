@@ -63,6 +63,8 @@ async function resolveSubagentModel(ws, spec) {
     available.find((m) => (m.source ? `${m.source}/${m.id}`.toLowerCase() === lower : false)) ??
     available.find((m) => m.id.toLowerCase() === lower) ??
     available.find((m) => m.name?.toLowerCase() === lower);
+  // "router" (or "Botkins Router"): a pool model, as a routed chat would run it (desktop/router.mjs).
+  if (match?.provider === "botkins-router") return ws.router?.resolve({ ...match, model: "router", provider: "botkins-router" }) ?? undefined;
   if (!match) {
     const sample = available
       .slice(0, 12)
@@ -93,7 +95,10 @@ export class Subagents {
 
   /** The Default subagents model when it is set and still offered, else undefined (the parent chat's model). */
   async defaultModel() {
-    const chosen = this.ws.state.settings.subagentModel;
+    let chosen = this.ws.state.settings.subagentModel;
+    if (!chosen?.model) return undefined;
+    // A Botkins Router default runs on a pool model (desktop/router.mjs).
+    if (chosen.provider === "botkins-router") chosen = this.ws.router?.resolve(chosen) ?? null;
     if (!chosen?.model) return undefined;
     try {
       return validateSelection(await this.ws.models(), chosen);
@@ -303,6 +308,33 @@ export class Subagents {
     await bounded(Promise.all(handles.map((h) => h.promise)), this.ws.childWork.waitMs, () => null);
     const results = handles.map((h) => this.report(run, h));
     return JSON.stringify(isBatch ? { results } : results[0]);
+  }
+
+  /**
+   * One bounded worker of the Botkins Router (desktop/router.mjs): a child on `spec.modelOverride` with `spec.body` as
+   * its whole context, shown in Activity like any subagent, waited for within the child-work limit. Resolves its
+   * summary ({ status, reply?, error? }); never throws for a failed child.
+   */
+  async runWorker(chat, bot, run, task, spec) {
+    this._assertActive(chat, run, task);
+    const handle = this._spawn(chat, bot, run, task, this._bucket(run), {
+      body: String(spec.body ?? "").slice(0, TASK_MAX),
+      label: cleanLine(spec.label, LABEL_MAX) || "Router worker",
+      modelOverride: spec.modelOverride,
+      readonly: spec.readonly === true,
+      expecting: optionalText(spec.expecting),
+      constraints: optionalText(spec.constraints),
+    });
+    await bounded(handle.promise, this.ws.childWork.waitMs, () => null);
+    const summary = this._summary(handle);
+    // The router uses the result itself in this turn: it is never delivered to the chat again.
+    if (handle.status !== "Running") this.ws.childWork.acknowledge(chat, handle.id, true);
+    else {
+      // Past the limit: stopped, so its late result never starts a turn of its own.
+      this.ws.childWork.stop(chat.id, handle.id);
+      await handle.abort();
+    }
+    return summary;
   }
 
   _spawn(chat, bot, run, task, bucket, spec) {

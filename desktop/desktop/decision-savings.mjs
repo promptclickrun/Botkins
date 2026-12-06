@@ -7,6 +7,8 @@
 //             triage turn is avoided.
 //   wake      wake gating skipped a Coordinator wake for result cards that needed nothing.
 //   workflow  a Workflow Agent step's decision gate (node.config.gate) skipped the step's agent turn.
+//   router    Botkins Router (desktop/router.mjs): one routed turn's decision calls, and its saving against running
+//             the frontier pool model throughout (every request that went to a cheaper model, at both prices).
 //   test      Test routing: a call with a cost and no saving.
 //
 // Every call is kept in `state.decisionCalls` (newest last, at most MAX_CALLS and MAX_AGE_DAYS) with its real
@@ -22,9 +24,9 @@ export const DECISION_SAVINGS = "decision-savings-v1";
 export const MAX_CALLS = 5000;
 export const MAX_AGE_DAYS = 120;
 /** What a call was for. */
-export const DECISION_KINDS = ["route", "wake", "workflow", "test"];
-/** Where a call happened: the Project Coordinator (route, wake, test) or a Workflow (workflow). */
-export const surfaceOf = (kind) => (kind === "workflow" ? "workflow" : "coordinator");
+export const DECISION_KINDS = ["route", "wake", "workflow", "router", "test"];
+/** Where a call happened: the Project Coordinator (route, wake, test), a Workflow (workflow) or Botkins Router (router). */
+export const surfaceOf = (kind) => (kind === "workflow" ? "workflow" : kind === "router" ? "router" : "coordinator");
 /**
  * A conservative turn of a model with no observed turns yet: a small prompt and a short reply, under what a real
  * Coordinator triage or agent turn reads (system prompt, tools, history). Documented so the estimate can be checked.
@@ -99,7 +101,7 @@ const clip = (s, n) => (typeof s === "string" ? s.slice(0, n) : undefined);
  * { provider, model, kind, input, output?, cost? (provider-reported USD), latencyMs, projectId?, workflowId?, nodeId?,
  * botId? }. Returns the record (not yet stored).
  */
-export function decisionCall(entry, { avoided = null, now = Date.now(), price = pricer() } = {}) {
+export function decisionCall(entry, { avoided = null, saving = null, now = Date.now(), price = pricer() } = {}) {
   const kind = DECISION_KINDS.includes(entry.kind) ? entry.kind : "test";
   const input = Math.max(0, Math.round(Number(entry.input) || 0));
   const output = Math.max(0, Math.round(Number(entry.output) || 0));
@@ -136,6 +138,11 @@ export function decisionCall(entry, { avoided = null, now = Date.now(), price = 
     };
     call.savedTokens = savedTokens;
     call.savedUsd = savedUsd;
+  } else if (saving) {
+    // A routed turn's saving, already net of the router's own calls (router.mjs routerSaving).
+    call.avoided = { tokens: Math.max(0, Math.round(saving.savedTokens || 0)), apiCost: null, basis: "router", samples: 0, ...(saving.model && { model: clip(saving.model, 128) }), ...(saving.pattern && { pattern: clip(saving.pattern, 12) }) };
+    call.savedTokens = call.avoided.tokens;
+    call.savedUsd = finite(saving.savedUsd) ? Math.max(0, round(saving.savedUsd)) : null;
   }
   return call;
 }
@@ -213,11 +220,11 @@ export function decisionCallsBetween(state, from, to, { billing, botId } = {}) {
 export function decisionSummary(calls) {
   if (!calls.length) return null;
   const totals = blankSide();
-  const bySurface = { coordinator: blankSide(), workflow: blankSide() };
+  const bySurface = { coordinator: blankSide(), workflow: blankSide(), router: blankSide() };
   const byKind = {};
   for (const call of calls) {
     addCall(totals, call);
-    addCall(bySurface[call.surface === "workflow" ? "workflow" : "coordinator"], call);
+    addCall(bySurface[call.surface === "workflow" || call.surface === "router" ? call.surface : "coordinator"], call);
     addCall((byKind[call.kind] ??= blankSide()), call);
   }
   return { estimated: true, ...totals, bySurface, byKind };

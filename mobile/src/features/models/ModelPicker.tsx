@@ -162,7 +162,9 @@ function Picker() {
   const [speedEdit, setSpeedEdit] = useState<FastMode | null>();
   const speed = speedEdit === undefined ? savedSpeed : speedEdit;
   const effectiveSpeed = speed ?? (scope === "global" ? "off" : inheritedSpeed);
-  const models = useModels();
+  const catalog = useModels();
+  // Botkins Router ("model-router-v1") is a model choice for chats, bots and the defaults, never a backup or compaction model.
+  const models = useMemo(() => (["backup", "botBackup", "compaction"].includes(scope) ? catalog?.filter((m) => m.provider !== "botkins-router") : catalog), [catalog, scope]);
   const providers = useProviders();
   const defaultProvider = defaultProviderOf(providers);
 

@@ -146,6 +146,8 @@ function reveal(list: HTMLElement | null, el: HTMLElement | null) {
     list.scrollTop = el.offsetTop + el.offsetHeight - list.clientHeight;
 }
 
+/** The scopes Botkins Router can be chosen for (desktop/router.mjs ROUTER_SCOPES), and a held routine's or message's own choice. */
+const ROUTER_SCOPES: string[] = ["global", "bot", "chat", "routines", "subagents", "routine", "message"];
 /** What the choice of no model of its own is called, by scope. */
 const INHERIT_LABELS = {
   routines: "Use the global default",
@@ -200,7 +202,8 @@ export default function ModelPicker({
   // What is left of each provider's plan, for the line under its name.
   const { usage } = useProviderUsage();
   const now = useNow();
-  const models = catalog.models;
+  // Botkins Router ("model-router-v1") is a model choice for chats, bots and the defaults, never a backup or compaction model.
+  const models = ROUTER_SCOPES.includes(scope) ? catalog.models : catalog.models.filter((m) => m.provider !== "botkins-router");
   const fallback = providers?.find((p) => p.default)?.id;
   const [draft, setDraft] = useState<ModelChoice | undefined>(value);
   const [dirty, setDirty] = useState(false);

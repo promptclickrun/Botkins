@@ -198,6 +198,8 @@ export function chatsApi({ workspace, handlers, bot }) {
             text: message.text ?? "",
             ...(message.time && { time: new Date(message.time).toISOString() }),
             ...(tools.length && { tools }),
+            // Botkins Router ("model-router-v1"): how the reply was made.
+            ...(message.router && { router: message.router }),
             interim: message.interim,
           };
         })

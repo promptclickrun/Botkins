@@ -88,8 +88,8 @@ export type DecisionSide = {
 };
 export type DecisionSummary = DecisionSide & {
   estimated: true;
-  bySurface: { coordinator: DecisionSide; workflow: DecisionSide };
-  byKind: Partial<Record<"route" | "wake" | "workflow" | "test", DecisionSide>>;
+  bySurface: { coordinator: DecisionSide; workflow: DecisionSide; router?: DecisionSide };
+  byKind: Partial<Record<"route" | "wake" | "workflow" | "router" | "test", DecisionSide>>;
 };
 
 /** Tokens in short: "940", "12.4k", "1.2M". */
@@ -110,6 +110,10 @@ export function decisionMetrics(report: Report) {
     { id: "decision-calls", label: "Decision calls", value: count(d.calls), note: (d.apiPriced ? usd(d.apiCost) : "–") + " API price · " + shortTokens(d.input + d.output) + " tokens" },
     { id: "decision-coordinator", label: "Coordinator routing", value: savedUsd(d.bySurface.coordinator), note: sideNote(d.bySurface.coordinator) },
     { id: "decision-workflow", label: "Workflow gates", value: savedUsd(d.bySurface.workflow), note: sideNote(d.bySurface.workflow) },
+    // Botkins Router ("model-router-v1"): routed turns and what they saved against the frontier pool model.
+    ...(d.bySurface.router?.calls
+      ? [{ id: "decision-router", label: "Botkins Router", value: savedUsd(d.bySurface.router), note: d.bySurface.router.calls + (d.bySurface.router.calls === 1 ? " routed turn" : " routed turns") + " · " + shortTokens(d.bySurface.router.routingSavedTokens) + " tokens not run on the frontier model" }]
+      : []),
   ];
 }
 
@@ -722,7 +726,7 @@ function mergeDecisions(list: (DecisionSummary | null | undefined)[]): DecisionS
   if (!present.length) return undefined;
   const base = mergeDecisionSide(present);
   const byKind: DecisionSummary["byKind"] = {};
-  for (const k of ["route", "wake", "workflow", "test"] as const) {
+  for (const k of ["route", "wake", "workflow", "router", "test"] as const) {
     const merged = mergeDecisionSide(present.map((d) => d.byKind?.[k]));
     if (merged.calls > 0) byKind[k] = merged;
   }
@@ -732,6 +736,7 @@ function mergeDecisions(list: (DecisionSummary | null | undefined)[]): DecisionS
     bySurface: {
       coordinator: mergeDecisionSide(present.map((d) => d.bySurface?.coordinator)),
       workflow: mergeDecisionSide(present.map((d) => d.bySurface?.workflow)),
+      router: mergeDecisionSide(present.map((d) => d.bySurface?.router)),
     },
     byKind,
   };

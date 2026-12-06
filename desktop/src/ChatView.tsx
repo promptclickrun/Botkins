@@ -1,4 +1,5 @@
 import { routedLabel } from "./shared/projectCoordinator";
+import { routerDetail, routerLabel } from "./shared/modelRouter";
 import AlertActions, { hasProactiveTeam } from "./AlertActions";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
 import WorkflowActionCard from "./WorkflowActionCard";
@@ -2165,6 +2166,12 @@ function ChatViewBody({
                     )}
                       {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
                       <Reactions state={state} message={m} botId={chat.botId} />
+                      {/* Botkins Router ("model-router-v1"): one quiet line on how this reply was made. */}
+                      {m.role === "assistant" && m.router && (
+                        <small className="message-router" title={routerDetail(m.router) || undefined}>
+                          {routerLabel(m.router, (id) => modelLabel({ model: id }, models, defaultProvider))}
+                        </small>
+                      )}
                       {usageUnder(m, i)}
                       {actions(m, i)}
                     </>}

@@ -1,4 +1,5 @@
 import { DecisionModelRows } from "@/features/projects/DecisionRouting";
+import { RouterEntryRow } from "./Router";
 import { type Href, router } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
@@ -112,6 +113,7 @@ export default function Providers() {
           />
         )}
         <DecisionModelRows canManage={canManage} />
+        {canManageSettings && <RouterEntryRow onPress={() => router.push("/models/router" as Href)} />}
         {settings?.autoCompactPercent !== undefined && (
           canManageSettings && online ? (
             <ChoiceMenu

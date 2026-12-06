@@ -683,3 +683,11 @@
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
+/* Under a reply made by Botkins Router ("model-router-v1"): the pattern, models and saving, in one quiet line. */
+.message-router {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font: 400 12px/16px var(--font-body);
+}
+

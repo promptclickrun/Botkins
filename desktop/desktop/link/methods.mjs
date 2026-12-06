@@ -82,6 +82,8 @@ export const MCP_APP_METHODS = ["mcpApps.view", "mcpApps.callTool", "mcpApps.rea
 export const COORDINATOR_METHODS = ["setProjectCoordinator", "projectBrief", "setProjectBrief", "projectThreadStatus", "startProjectThread"];
 /** Decision-model routing ("decision-routing-v1"; desktop/decisions.mjs), the owner's alone (team.mjs): the decision models to pick from, and Test routing. */
 export const DECISION_METHODS = ["decisionModels", "testProjectRouting"];
+/** Botkins Router ("model-router-v1"; desktop/router.mjs), the owner's alone (team.mjs): its settings and pool, and changing them. `routerArgs` cuts each to its shape. */
+export const ROUTER_METHODS = ["routerStatus", "setRouter"];
 /** Task pipelines ("task-pipelines-v1"; desktop/pipelines.mjs). Reading, moving a task's stage and deciding a gate are a person's on a task they may act on (team.mjs); the rest the owner's. `pipelineArgs` cuts each to its shape. */
 export const PIPELINE_METHODS = ["taskPipelines", "saveTaskPipeline", "deleteTaskPipeline", "setProjectPipeline", "setTaskPipeline", "moveTaskStage", "taskStageGate"];
 export const JOB_METHODS = new Set(["projectJobSetup", "approveJobSetup", "startProjectJob", "projectJobStatus", "bringInJob", "catchUpJob", "removeJobWorktree", "startJobTurn"]);
@@ -205,6 +207,8 @@ export const REMOTE_METHODS = new Set([
   ...COORDINATOR_METHODS,
   // Decision-model routing ("decision-routing-v1").
   ...DECISION_METHODS,
+  // Botkins Router ("model-router-v1").
+  ...ROUTER_METHODS,
   // Task pipelines ("task-pipelines-v1").
   ...PIPELINE_METHODS,
   // Wiki
@@ -984,7 +988,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
       return next;
     }
   }
-  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /**
@@ -1361,6 +1365,26 @@ export function decisionArgs(method, args) {
   return [project, args[1], ...(args[2] != null ? [decisionModelArg(args[2])] : [])];
 }
 
+const ROUTER_TIERS = ["fast", "balanced", "frontier", "reviewer"];
+/** Botkins Router calls ("model-router-v1"), cut to their shape: none, or a patch of { enabled?, pool?, preferPlan? }. The computer checks the rest. */
+export function routerArgs(method, args) {
+  if (!ROUTER_METHODS.includes(method)) return null;
+  if (method === "routerStatus") return [];
+  const p = args[0];
+  if (!p || typeof p !== "object" || Array.isArray(p) || Object.keys(p).some((k) => !["enabled", "pool", "preferPlan"].includes(k))) throw new Error("Choose Botkins Router settings.");
+  if (p.enabled !== undefined && typeof p.enabled !== "boolean") throw new Error("Turn Botkins Router on or off.");
+  if (p.preferPlan !== undefined && typeof p.preferPlan !== "boolean") throw new Error("Choose whether to prefer plan models.");
+  const out = { ...(p.enabled !== undefined && { enabled: p.enabled }), ...(p.preferPlan !== undefined && { preferPlan: p.preferPlan }) };
+  if (p.pool !== undefined) {
+    if (!Array.isArray(p.pool) || p.pool.length > 48) throw new Error("Choose up to 48 Router models.");
+    out.pool = p.pool.map((e) => {
+      if (!e || typeof e !== "object" || typeof e.provider !== "string" || !/^[\w.-]{1,64}$/.test(e.provider) || typeof e.model !== "string" || !e.model || e.model.length > 200 || e.model.includes("\0") || (e.tier !== undefined && !ROUTER_TIERS.includes(e.tier)) || (e.source !== undefined && (typeof e.source !== "string" || e.source.length > 64)))
+        throw new Error("Choose a Router model and its role.");
+      return { provider: e.provider, model: e.model, ...(e.source && { source: e.source }), ...(e.tier && { tier: e.tier }) };
+    });
+  }
+  return [out];
+}
 /**
  * Task pipelines ("task-pipelines-v1"), cut to their shape: ids as plain strings, a gate's decision, a note, and of a
  * pipeline only its name, description, project and stages (each stage's own fields are checked by the computer).

@@ -559,7 +559,9 @@ export function decisionLine(d) {
   return (
     "Decision routing: " + d.calls + (d.calls === 1 ? " call" : " calls") + " at " + apiText(d.apiPriced ? d.apiCost : null) + " API price; " +
     d.avoided + (d.avoided === 1 ? " turn" : " turns") + " avoided, an estimated " + short(d.routingSavedTokens) + " tokens and " + saved + " saved" +
-    (d.savedUnpriced ? " (" + d.savedUnpriced + " unpriced)" : "") + "."
+    (d.savedUnpriced ? " (" + d.savedUnpriced + " unpriced)" : "") + "." +
+    // Botkins Router ("model-router-v1"): routed turns, saved against the frontier pool model.
+    (d.bySurface?.router?.calls ? " Botkins Router: " + d.bySurface.router.calls + (d.bySurface.router.calls === 1 ? " routed turn" : " routed turns") + ", an estimated " + (d.bySurface.router.savedPriced ? usdText(d.bySurface.router.routingSavedUsd) : "–") + " saved." : "")
   );
 }
 
