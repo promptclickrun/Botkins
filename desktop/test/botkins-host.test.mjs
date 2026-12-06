@@ -21,7 +21,7 @@ test('same model id switches connections and a stale claim cannot stop the reope
   await a.switchModel({source:'beta',model:'one'});
   assert.equal(JSON.parse((await a.send({prompt:'hi'})).text).provider,'beta');
   await a.close();const b=await provider.openSession(spec);
-  await a.abort(); await a.close({discard:true});assert.throws(()=>a.send({prompt:'no'}),/no longer open/);
+  await a.abort(); await a.close({discard:true});await assert.rejects(()=>a.send({prompt:'no'}),/no longer open/);
   assert.equal(JSON.parse((await b.send({prompt:'hi'})).text).provider,'alpha');
   assert.equal(provider.child.pid,pid);
 });
