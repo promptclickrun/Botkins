@@ -542,6 +542,10 @@ The first available news goes immediately. Subsequent frames coalesce changes at
 
 A new follow or sync replaces the session's follow. On rest, stop or departure for a direct connection the client sends a best-effort `link.unfollow` with no arguments. Waking first proves the path with a short-deadline `link.sync` and `wait: 0`. Closing either socket, reseating, ending the session or stopping the host releases the follow. The host deduplicates replayed requests and caches only final answers.
 
+### Direct follow stream (`sync-stream-v1`)
+
+A client on a direct (LAN/tailnet) route that receives `sync-stream-v1` in `meta` and has a streaming `fetch` may call `link.follow` with header `x-botkins-stream: frames-v1`. The host responds immediately with `200` and `content-type: application/x-botkins-frames`, streaming frames of `[kind u8][length u32 BE][bytes]`: `0x07` carries the exact same sealed follow part (`[counter u64][sealed news]`, nonces, AAD, heartbeats, and 4-minute renewal) as `sync-push-v1`, and `0x02` carries `[status u16 BE][sealed answer]` and ends the stream. Text-only updates are paced at 250 ms across direct and relay routes. If the response is not `application/x-botkins-frames`, has no readable body, carries no parts, or stalls past the 40-second deadline, the client falls back to `link.sync` long-polling for five minutes before retrying the stream. Older hosts and clients continue to long-poll.
+
 ## Upgrades
 
 - `link.json` is version 1 and has not changed shape. A device paired before `kind` existed gets its kind from its platform when the file is read. No device has to pair again.

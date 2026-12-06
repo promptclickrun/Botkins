@@ -1902,6 +1902,7 @@ export type UsageExportRequest = { days: number; harness?: string; tab: "overvie
  * "project-jobs-v1" (a project's jobs: a prompt per bot, each in its own chat and git worktree; `ChatSummary.job` and eight calls),
  * "project-artifacts-v1" (artifacts attached to a project: `Project.artifacts` and three calls).
  * "sync-push-v1" (sealed sync updates on an open relay request),
+ * "sync-stream-v1" (sealed follow updates on one streamed direct HTTP response with x-botkins-stream: frames-v1),
  * "stream-appends-v1" (boolean indicators and cursor-based text), "text-chunks-v1" (word chunks), and
  * "text-watch-v1" (restrict text to the conversations that display replies).
  * "run-summary-deltas-v1" (incremental visible run summaries with runSummaries: "delta").

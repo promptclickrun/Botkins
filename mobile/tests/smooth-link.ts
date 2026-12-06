@@ -14,7 +14,12 @@ import { applyParts, forgetComputer, useApp } from "../src/state/store";
 
 export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-export async function setup(t: TestContext, relay = false, options: Partial<LinkOptions> = {}) {
+/**
+ * `stream`: the phone can read a direct follow's stream ("sync-stream-v1"); off is a phone from before.
+ * `both`: the pairing has the direct address first and a relay entry after it, and each request goes the
+ * way its URL says (`wire.directDown` makes the direct address refuse).
+ */
+export async function setup(t: TestContext, relay = false, options: Partial<LinkOptions> = {}, { stream = true, both = false } = {}) {
   forgetComputer();
   useApp.setState({ parts: {}, texts: {}, chats: {}, running: {}, synced: false });
   const backend = new MockBackend();
@@ -24,8 +29,9 @@ export async function setup(t: TestContext, relay = false, options: Partial<Link
   const host = "127.0.0.1:" + link.port;
   const paired = await pair(fetch, { hosts: [host], code: link.startPairing().code }, { name: "phone", platform: "ios" });
   if (relay) paired.hosts = [makeRelayHost("a".repeat(43), "localhost")];
+  else if (both) paired.hosts = [host, makeRelayHost("a".repeat(43), "localhost")];
 
-  const wire = { dead: false, attempts: 0, syncs: 0, pushes: 0, pages: 0, sentBytes: 0, receivedBytes: 0 };
+  const wire = { dead: false, directDown: false, stall: false, attempts: 0, requests: 0, follows: 0, syncs: 0, pushes: 0, pages: 0, sentBytes: 0, receivedBytes: 0 };
   const additions: { from: number; add: string }[] = [];
   const news = link.news.bind(link);
   link.news = (...args) => {
@@ -40,7 +46,8 @@ export async function setup(t: TestContext, relay = false, options: Partial<Link
   };
   const sync = link.sync.bind(link);
   link.sync = (...args) => {
-    wire.syncs++;
+    if (args[4]) wire.follows++;
+    else wire.syncs++;
     return sync(...args);
   };
   // Pass sealed bytes straight to the host's transport entry point. Only the network is a stand-in.
@@ -49,6 +56,9 @@ export async function setup(t: TestContext, relay = false, options: Partial<Link
       wire.attempts++;
       return new Promise(() => {}); // A suspended transport can ignore even an abort.
     }
+    const viaRelay = relay || url.includes("relay!");
+    if (wire.directDown && !viaRelay) throw new TypeError("fetch failed");
+    wire.requests++;
     const signal = init?.signal;
     const gone = new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true }));
     const onPart = init?.onPart;
@@ -56,8 +66,8 @@ export async function setup(t: TestContext, relay = false, options: Partial<Link
     wire.sentBytes += body.length;
     const answer = await link.serve({
       route: url.slice(url.lastIndexOf("/") + 1), session: init?.headers?.["x-botkins-session"],
-      body, from: host, gone, via: relay ? "relay" : "http",
-      ...(onPart && { push: { closed: signal, ready: () => true, send: (part: Uint8Array) => { wire.pushes++; wire.receivedBytes += part.length; onPart(part); } } }),
+      body, from: host, gone, via: viaRelay ? "relay" : "http",
+      ...(onPart && { push: { closed: signal, ready: () => !wire.stall, send: (part: Uint8Array) => { wire.pushes++; wire.receivedBytes += part.length; onPart(part); } } }),
     });
     wire.receivedBytes += answer.body.length;
     return new Response(new Uint8Array(answer.body), { status: answer.status });
@@ -67,7 +77,7 @@ export async function setup(t: TestContext, relay = false, options: Partial<Link
   const batch = createPartsBatcher(applyParts);
   const states: string[] = [];
   const client = new LinkClient(paired, {
-    fetch: Object.assign(transport, { supportsPush: relay }), probeMs: 60_000,
+    fetch: Object.assign(transport, { supportsPush: relay || both, supportsStream: stream }), probeMs: 60_000,
     streamAppends: true, separateThinking: true, lightSteps: true, runStepDeltas: true, runSummaryDeltas: true,
     onState: (state) => states.push(state),
     onParts(parts) {
