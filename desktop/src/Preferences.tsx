@@ -37,6 +37,43 @@ const HARNESS_HELP: Record<HarnessId, string> = {
 const TOOL_TIMEOUT_CHOICES = [0, 5, 10, 15, 30, 60, 120];
 const toolTimeoutLabel = (minutes: number) => (minutes ? minutes + (minutes === 1 ? " minute" : " minutes") : "Off");
 
+const COMPACT_RESUME_CHOICES = [0, 30, 60, 120, 240];
+const compactResumeLabel = (minutes: number) => {
+  if (!minutes) return "Off";
+  if (minutes === 60) return "60 minutes (default)";
+  if (minutes % 60 === 0) return minutes / 60 + (minutes === 60 ? " hour" : " hours");
+  return minutes + " minutes";
+};
+
+/** Settings › General: Compact on resume idle window, shown under Models alongside Default compaction model. */
+export function CompactOnResumeSettings({ settings, change, fail }: Props) {
+  const value = settings.compactOnResumeMinutes ?? 60;
+  const choices = COMPACT_RESUME_CHOICES.includes(value)
+    ? COMPACT_RESUME_CHOICES
+    : [...COMPACT_RESUME_CHOICES, value].sort((a, b) => a - b);
+  return (
+    <Row
+      label="Compact on resume"
+      help="Compacts a large chat before your next message after sitting idle this long. Small chats are skipped."
+    >
+      {(id, d) => (
+        <select
+          id={id}
+          aria-describedby={d}
+          value={value}
+          onChange={(e) => void change({ compactOnResumeMinutes: Number(e.target.value) }).catch(fail)}
+        >
+          {choices.map((minutes) => (
+            <option key={minutes} value={minutes}>
+              {compactResumeLabel(minutes)}
+            </option>
+          ))}
+        </select>
+      )}
+    </Row>
+  );
+}
+
 const TOOL_LOADING_CHOICES: { id: NonNullable<Values["toolLoading"]>; name: string }[] = [
   { id: "always", name: "Always" },
   { id: "deferred", name: "Deferred" },
