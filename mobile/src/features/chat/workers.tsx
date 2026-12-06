@@ -72,6 +72,12 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots }: { rows:
 });
 
 /** "Out working": the chat's workers that still work, above its message box. A tap opens one. */
+/** How many helpers are still out working for a chat: the slot over the message box counts them (ComposerSlot). */
+export function useWorkingCount(chatId: string): number {
+  const list = useChildWork();
+  return workersOf(list, chatId).filter(isWorking).length;
+}
+
 export function WorkerStrip({ chatId, bots }: { chatId: string; bots: readonly Bot[] }) {
   const list = useChildWork();
   const rows = workersOf(list, chatId);

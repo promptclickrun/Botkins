@@ -144,3 +144,32 @@ test("landscape keeps the bot row, its voice anchor and frost compact", () => {
   assert.equal(rowFaceSize(390, 844), STRIP.face);
   assert.equal(rowFaceSize(834, 1210), STRIP.face);
 });
+
+test("the row sits as close to the top as is safe on every phone, and the message box close to the bottom", async () => {
+  const { rowTop, rowTopGap } = await import("../src/features/home/strip");
+  const { dockGap } = await import("../src/ui/shape");
+  // The safe area already clears the Dynamic Island (59), the notch (47), an Android status bar (24, 48).
+  for (const top of [59, 62, 47, 50, 24, 48]) {
+    assert.equal(rowTop(top), top + 2, "2 points under the safe area at " + top);
+    assert.ok(rowTop(top) > top, "never into the island, notch or status bar at " + top);
+    assert.ok(rowTop(top) < top + 4, "tighter than before (top + 4) at " + top);
+  }
+  // No top inset (a sheet, iPad Split View, an iPhone on its side): not flush with the edge.
+  assert.equal(rowTopGap(0), 4);
+  assert.equal(rowTop(0), 4);
+  // The raised faces still fit under the safe area: the lift is never more than the room above the row.
+  for (const top of [0, 24, 47, 59]) assert.ok(rowTop(top) - Math.min(12, rowTop(top)) >= 0);
+  // The frost follows the row's real top.
+  assert.equal(frostOf(rowTop(59)).expanded.whole, rowTop(59) - 12 + STRIP.face / 2);
+
+  // Bottom: 4 points over a tab bar (the system's bar is the edge), the old 8 on a page, which
+  // chatDockRoom takes out of the home indicator's room.
+  assert.equal(dockGap(true, 8), 4);
+  assert.equal(dockGap(false, 8), 8);
+  // Home indicator (34), Android gesture bar (24), 3-button bar (48), none (0): never under the edge.
+  for (const bottom of [34, 24, 48, 0]) {
+    const room = chatDockRoom({ bottom, tabRoom: 64, pane: false, nativeTabInset: true, pad: 8 });
+    assert.ok(room + dockGap(false, 8) >= bottom, "clear of the bottom inset at " + bottom);
+    assert.ok(room + dockGap(false, 8) >= Math.max(8, bottom), "keeps at least 8 points of air at " + bottom);
+  }
+});

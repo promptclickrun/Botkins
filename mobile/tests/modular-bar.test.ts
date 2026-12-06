@@ -150,8 +150,8 @@ const { TileGrid } = phoneModule("../src/features/all/TileGrid", {
   "react-native-worklets": { scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }, "@/ui": ui,
 });
 const All = phoneModule("../src/features/all/All", {
-  "expo-router": { useScrollToTop() {}, router: { navigate: (to: string) => void went.push(to) } }, "lucide-react-native": {}, "react-native": native, "react-native-reanimated": animated,
-  "react-native-safe-area-context": safeArea, "@/features/home/Home": { SettingsButton: "SettingsButton" },
+  "expo-router": { useScrollToTop() {}, router: { navigate: (to: string) => void went.push(to) } }, "lucide-react-native": { Search: "SearchIcon" }, "react-native": native, "react-native-reanimated": animated,
+  "react-native-safe-area-context": safeArea, "@/features/home/Home": { SettingsButton: "SettingsButton" }, "@/features/home/Search": { openSearch() {} },
   "@/features/spaces/data": { useSpaces: () => [], useSpacesOn: () => true }, "@/state/hooks": hooks, "@/state/prefs": prefs, "@/ui": ui,
   "./open": { openPlace: (id: string) => opened.push(id) }, "./TileGrid": { TileGrid },
 }).default;
@@ -341,6 +341,7 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
     "./Home": { __esModule: true, default: "HomeBoard" },
     // One computer: the wait for a unified view's saved bot never applies (tests/launch-smooth.test.ts).
     "@/state/useLaunchTiming": { useHomeBotWait: () => false },
+    "./Drawer": { openDrawer: () => opened.push("drawer") },
   }).default;
   usePrefs.setState({ ...START });
   const meta = { capabilities: ["main-chat-v1"] };
@@ -380,7 +381,8 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   const pill = row.findAllByType("Tap").find((tap) => /show your bots$/.test(tap.props.accessibilityLabel ?? ""))!;
   assert.equal(pill.props.accessibilityLabel, "Pip, show your bots");
   row.findByType("IconButton").props.onPress();
-  assert.deepEqual(opened.splice(0), ["other than carousel"], "the row's first button opens the first tab's other look: the list of bots");
+  assert.equal(row.findByType("IconButton").props.label, "Menu");
+  assert.deepEqual(opened.splice(0), ["drawer"], "the row's first button opens the drawer, where Home (the list of bots), Settings and the computer are");
 
   // Reading back up the chat, the chat screen tucks the row away: the row and its buttons take no
   // touches and are not read out, the small pill does both, and a tap on it asks for the row back.

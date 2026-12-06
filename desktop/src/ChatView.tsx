@@ -2290,7 +2290,13 @@ function ChatViewBody({
             botInfo={state.bots.find((b) => b.id === requests[0].botId) ?? bot}
           />
         )}
-        {side && (
+        {/* One slot over the box (shared/composerStack.ts): while a request waits, the side answer folds to a line. */}
+        {side && requests[0] && (
+          <div className="stack-foot">
+            <span className="stack-line">Side answer</span>
+          </div>
+        )}
+        {side && !requests[0] && (
           <section className="side-answer" aria-label="Side answer">
             <div>
               <strong>Side question</strong>

@@ -49,6 +49,7 @@ import type { MessageMenuActions } from "./messageMenu";
 import { reminderExcerpt, type ReminderWhen } from "./messageReminder";
 import { formatAsPlainText, formatForIMessage, shareableMarkdown, type CopyFormat } from "./messageExport";
 import { openMessageMenu } from "./messageMenuOpen";
+import { SwipeMessage } from "./SwipeMessage";
 export type { Item };
 
 /** What a held message's drawer can do beyond copying, selecting and reading: react, quote it in a reply, set a reminder, fork the chat from it, mark the chat unread, and pin the message. */
@@ -364,6 +365,23 @@ function Cards({
 function Reactions({ message }: { message: Message }) {
   if (!message.reactions?.length) return null;
   return <T variant="callout">{message.reactions.map(r => r.emoji).join(" ")}</T>;
+}
+
+/**
+ * A bubble that swipes: right replies (the same as Reply in its menu), left shows its time. With
+ * timestamps on, the time is already there, so only the reply swipe is left; with no reply either,
+ * the bubble is drawn as it is.
+ */
+function SwipeRow({ message, actions, timestamps, children }: { message: Message; actions?: MessageActions; timestamps: boolean; children: ReactNode }) {
+  const format = useContext(MessageTimestamp);
+  const onReply = actions && message.text?.trim() ? () => actions.onReply(message.text) : undefined;
+  const time = timestamps ? undefined : message.time;
+  if (!onReply && !time) return <>{children}</>;
+  return (
+    <SwipeMessage onReply={onReply} time={time} format={format}>
+      {children}
+    </SwipeMessage>
+  );
 }
 
 function Stamp({ time, align }: { time?: number; align: "flex-start" | "flex-end" }) {
@@ -846,7 +864,11 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     const side = sideOf(message, me);
     const author = authorOf(message);
     const person = side === "left" ? (people.get(author) ?? { id: author, name: personTag(message, undefined, me, people) }) : undefined;
-    return <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} agentBots={chat?.projectChat ? bots : undefined} />;
+    return (
+      <SwipeRow message={message} actions={actions} timestamps={timestamps}>
+        <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} agentBots={chat?.projectChat ? bots : undefined} />
+      </SwipeRow>
+    );
   }
   if (message.role === "command") {
     const hasSurfaces = !!message.a2uiSurfaces?.length;
@@ -887,7 +909,9 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       ) : message.voiceCaption ? (
         <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} />
       ) : message.textFromCards && message.a2uiSurfaces?.length ? null : (
-        <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={links.parts} />
+        <SwipeRow message={message} actions={actions} timestamps={timestamps}>
+          <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={links.parts} />
+        </SwipeRow>
       )}
       {!!message.a2uiSurfaces?.length &&
         message.a2uiSurfaces.map((surface) => (
