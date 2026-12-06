@@ -385,9 +385,11 @@ export default function VoiceSettings({ state }: { state: State }) {
     s.stt.provider === "device"
       ? s.device.stt
         ? "Uses the Mac's own dictation. If nothing happens, switch Dictation on in System Settings › Keyboard."
-        : platform === "win32"
-          ? "Botkins can't start Windows dictation. Press Windows key + H, or choose a speech service here."
-          : "This computer has no built-in dictation. Choose a speech service here."
+        : s.providers.local.models.some((m) => m.kind === "stt" && m.installed)
+          ? "This computer has no dictation Botkins can start, so the speech model installed here writes it out."
+          : platform === "win32"
+            ? "Botkins can't start Windows dictation. Install a speech model under Local models to dictate in Botkins, or press Windows key + H."
+            : "This computer has no built-in dictation. Install a speech model under Local models, or choose a speech service here."
       : s.stt.provider === "local"
         ? LOCAL_NOTE
         : keyNote(s, s.stt.provider, "stt") || "Your recording goes to " + (STT.find((p) => p.id === s.stt.provider)?.name ?? "it") + " to be written out.";

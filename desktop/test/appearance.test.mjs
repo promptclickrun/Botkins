@@ -227,6 +227,8 @@ test("appearance backdrop defaults to clean, accepts the four backdrops, and rej
   // A face is offered where the system has it: SF Rounded and Avenir Next are the Mac's.
   assert.deepEqual(catalog.fonts.filter((f) => f.id === "botkins" || f.windows).map((f) => f.windowsName ?? f.name), ["Segoe UI", "Botkins", "Georgia", "Lora", "Cascadia Mono"]);
   assert.deepEqual(catalog.fonts.filter((f) => f.id === "botkins" || f.mac).map((f) => f.name), ["San Francisco", "Botkins", "SF Rounded", "Avenir Next", "Georgia", "Lora", "SF Mono"]);
+  // Linux has a branch of its own: the desktop's sans, the kit, Lora (shipped) and a monospace.
+  assert.deepEqual(catalog.fonts.filter((f) => f.id === "botkins" || f.linux).map((f) => f.linuxName ?? f.name), ["System", "Botkins", "Lora", "Monospace"]);
   // Lora ships with the app, in the weights the app uses.
   for (const file of ["Lora-Regular.ttf", "Lora-Italic.ttf", "Lora-SemiBold.ttf", "Lora-Bold.ttf", "Lora-LICENSE.txt"]) assert.ok(existsSync(new URL("../src/fonts/" + file, import.meta.url)), file);
   const styles = readFileSync(new URL("../src/tokens.css", import.meta.url), "utf8");

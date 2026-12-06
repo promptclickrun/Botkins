@@ -92,24 +92,26 @@ export function isUsualMenu(sidebar: Arranged | undefined, spaces: boolean): boo
 
 // ---- Fonts and text sizes on the computer (desktop desktop/themes.json, src/themes.ts) ----
 
-/** The fonts the computer's app offers, in its menu order. `windowsName` is shown on Windows; a face Windows lacks has `windows: false`. */
-const DESKTOP_FONTS: { id: string; name: string; windowsName?: string; windows: boolean }[] = [
-  { id: "system", name: "San Francisco", windowsName: "Segoe UI", windows: true },
-  { id: "botkins", name: "Botkins", windows: true },
-  { id: "rounded", name: "SF Rounded", windows: false },
-  { id: "avenir", name: "Avenir Next", windows: false },
-  { id: "georgia", name: "Georgia", windows: true },
-  { id: "lora", name: "Lora", windows: true },
-  { id: "mono", name: "SF Mono", windowsName: "Cascadia Mono", windows: true },
+/** The fonts the computer's app offers, in its menu order, with the name and whether each system has the face. */
+const DESKTOP_FONTS: { id: string; name: string; windowsName?: string; linuxName?: string; windows: boolean; linux: boolean }[] = [
+  { id: "system", name: "San Francisco", windowsName: "Segoe UI", linuxName: "System", windows: true, linux: true },
+  { id: "botkins", name: "Botkins", windows: true, linux: true },
+  { id: "rounded", name: "SF Rounded", windows: false, linux: false },
+  { id: "avenir", name: "Avenir Next", windows: false, linux: false },
+  { id: "georgia", name: "Georgia", windows: true, linux: false },
+  { id: "lora", name: "Lora", windows: true, linux: true },
+  { id: "mono", name: "SF Mono", windowsName: "Cascadia Mono", linuxName: "Monospace", windows: true, linux: true },
 ];
 export const DESKTOP_DEFAULT_FONT = "system";
 
 const onWindows = (platform: string | undefined) => platform === "win32" || /windows/i.test(platform ?? "");
+const onLinux = (platform: string | undefined) => platform === "linux" || /linux/i.test(platform ?? "");
 
 /** The fonts the computer can show, with the names its own menu uses. */
 export function desktopFonts(platform: string | undefined): { id: string; name: string }[] {
   const windows = onWindows(platform);
-  return DESKTOP_FONTS.filter((font) => !windows || font.windows).map((font) => ({ id: font.id, name: (windows && font.windowsName) || font.name }));
+  const linux = !windows && onLinux(platform);
+  return DESKTOP_FONTS.filter((font) => (windows ? font.windows : linux ? font.linux : true)).map((font) => ({ id: font.id, name: (windows && font.windowsName) || (linux && font.linuxName) || font.name }));
 }
 
 /** The font the computer draws for a choice: the choice, or its system face when it lacks that one. */

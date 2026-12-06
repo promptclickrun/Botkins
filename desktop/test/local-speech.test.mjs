@@ -269,6 +269,23 @@ test("voice.mjs hands a local recognizer a 16 kHz mono WAV, whatever WAV it was 
   }
 });
 
+test("dictation set to the computer's own falls back to an installed local speech model, and refuses with none", async () => {
+  const dir = temp();
+  try {
+    let models = [{ id: "stt-x", name: "X", kind: "stt", installed: true }];
+    const local = { models: () => models, transcribe: async () => ({ text: "heard" }), synthesize: async () => ({ audio: Buffer.alloc(0) }) };
+    const voice = new Voice({ dir, adapter: () => ({ local }) });
+    voice.set({ stt: { provider: "device" } });
+    const wav = Buffer.from(encodeWav(new Float32Array(16000).map((_, i) => Math.sin(i / 5) * 0.5), 16000));
+    assert.deepEqual(await voice.transcribe({ audio: wav, format: "wav" }), { text: "heard" });
+    models = [];
+    await assert.rejects(voice.transcribe({ audio: wav, format: "wav" }));
+    voice.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the pinned sherpa-onnx archives cover the five desktop targets without text to speech", () => {
   assert.deepEqual(Object.keys(SHERPA_ASSETS).sort(), ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-x64"]);
   assert.equal(sherpaAsset("win32", "arm64"), null);
