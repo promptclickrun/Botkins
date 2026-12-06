@@ -5,7 +5,7 @@ import type { ModelHold } from "@/link/types";
 import { useCapability, useMember, useModels } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { Button, EmptyState, Group, Loading, Page, ProviderIcon, Row, space, T } from "@/ui";
-import { holdLine, holdTitle } from "./holds";
+import { holdLine, holdTitle } from "./holdWords";
 
 /**
  * Models › On hold ("model-failover-v1"): models that reached a usage limit and providers that

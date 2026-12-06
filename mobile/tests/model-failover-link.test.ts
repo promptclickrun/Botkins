@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { REMOTE_METHODS } from "../link-host/methods.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { authorize } from "../link-host/team.mjs";
-import { heldStatus, holdLine, holdTitle } from "../src/features/models/holds";
+import { heldStatus, holdLine, holdTitle } from "../src/features/models/holdWords";
 
 test("a phone may read holds and set backups; only the owner ends a hold early", () => {
   for (const method of ["modelHolds", "clearModelHold", "setModel"]) assert.equal(REMOTE_METHODS.has(method), true, method);
