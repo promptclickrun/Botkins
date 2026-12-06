@@ -424,6 +424,39 @@ test("workflow gate security: sends only referenced inputs, requires owner to en
   await waitFor(() => ws.workflows.getRun(rRemap.id)?.status === "completed");
   assert.equal(fake.calls.length, callsBeforeRemapRun, "zero decision requests after non-owner remaps upstream field until owner re-enables gate");
 
+  // 2c. Remapping an upstream approval node's noteField by a non-owner clears the gate -> zero decision requests until owner re-enables.
+  const wfApNote = ws.workflows.create({
+    name: "Approval note remap",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "manual", label: "Manual", config: {} },
+      { id: "ap", kind: "approval", label: "Review", config: { message: "Check", noteField: "reviewer_comment" } },
+      { id: "a1", kind: "agent", label: "Classify", config: { botId: "scout", prompt: "Inspect {{category}}", gate: { question: "Actionable?" } } },
+    ],
+    edges: [
+      { id: "e1", from: "t1", to: "ap", branch: "default" },
+      { id: "e2", from: "ap", to: "a1", branch: "approved" },
+    ],
+  });
+  const savedAp = ws.workflows.get(wfApNote.id);
+  const updatedAp = ws.workflows.update(
+    wfApNote.id,
+    {
+      nodes: [
+        savedAp.nodes[0],
+        { ...savedAp.nodes[1], config: { ...savedAp.nodes[1].config, noteField: "category" } },
+        savedAp.nodes[2],
+      ],
+    },
+    { by: "member" },
+  );
+  assert.equal(updatedAp.nodes[2].config.gate, undefined, "changing approval noteField clears gate");
+  const callsBeforeApRun = fake.calls.length;
+  const rAp = await ws.workflows.runManual(wfApNote.id, { inputs: { category: "ok" } });
+  await waitFor(() => ws.workflows.getRun(rAp.id)?.status === "waiting_approval");
+  await ws.workflows.respondApproval(rAp.id, "ap", "approved", "PRIVATE_REVIEWER_NOTE");
+  await waitFor(() => ws.workflows.getRun(rAp.id)?.status === "completed");
+  assert.equal(fake.calls.length, callsBeforeApRun, "zero decision requests after non-owner remaps approval noteField");
+
   // 3. Parallel-join & untaken conditional-edge approval bypass prevention: when any pending approval is downstream
   // (even when the approval also has an untaken conditional edge), the gated step runs normally so approval pauses the workflow.
   const wfApproval = ws.workflows.create({
