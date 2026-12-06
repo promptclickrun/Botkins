@@ -256,6 +256,9 @@ export class RemoteHosts {
     Object.assign(this, { file, protect, lib, fetch, WebSocket, device, onEvent, log, localDevice });
     // Who else hears that the state changed (remote-live.mjs waits for a bot's reply this way).
     this.listeners = new Set();
+    // Goes up whenever what the window shows changes to another computer, another connection to it, or the unified view
+    // ("selection"): an action a person began in one view is refused in another (remote-window.mjs).
+    this.selection = 0;
     this.changed = () => {
       changed();
       for (const fn of this.listeners) {
@@ -389,6 +392,7 @@ export class RemoteHosts {
       return this.unified;
     }
     this.unified = next;
+    this.selection++;
     if (next) {
       this.stop();
       this.current = null;
@@ -942,6 +946,7 @@ export class RemoteHosts {
   }
   stop() {
     const client = this.client;
+    if (client) this.selection++;
     const stoppingScreen = this.stopScreen();
     if (stoppingScreen) void stoppingScreen.finally(() => client?.stop());
     else client?.stop();
@@ -958,6 +963,7 @@ export class RemoteHosts {
       this.stopPool();
     }
     if (id === null || id === undefined || id === "") {
+      if (this.unified) this.selection++;
       this.stop();
       this.current = null;
       this.save();
@@ -972,6 +978,7 @@ export class RemoteHosts {
       return this.inUse();
     }
     this.stop();
+    this.selection++;
     this.current = host.id;
     this.state = "connecting";
     this.save();
@@ -1136,8 +1143,6 @@ export class RemoteHosts {
         if (still() && !this.watching.includes(chatId)) this.watch([chatId, ...this.watching]);
       },
       onChange: (fn) => this.onChange(fn),
-      /** That computer's chosen speech-to-text service, as this client was last sent it. */
-      sttProvider: () => parts()?.voice?.stt?.provider ?? null,
       liveProvider: (botId) => {
         const own = parts();
         if (!own) return null;

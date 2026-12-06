@@ -18,6 +18,8 @@ import { Failure } from "./tools.mjs";
 import { isSttWav, normalizeWav } from "./wav.mjs";
 import { stripCitationLinks } from "./voice-citations.mjs";
 
+/** A recording bound to one speech-to-text destination, which changed before it was sent. */
+export const STT_MOVED = "Speech to text changed in Settings › Voice while you spoke, so the recording wasn't sent. Try again.";
 export const STT_PROVIDERS = ["device", "openai", "azure", "elevenlabs", "custom", "local"];
 export const TTS_PROVIDERS = ["device", "openai", "azure", "elevenlabs", "gemini", "custom", "local"];
 export const LIVE_PROVIDERS = ["codex", "openai", "azure", "gemini", "elevenlabs"];
@@ -839,7 +841,41 @@ export class Voice {
   // ── Speech to text ──────────────────────────────────────────────────────────────────────────
 
   /** audio: Buffer; format: wav, m4a, mp3 or webm. Returns { text }; a WAV with no speech in it is { text: "" } without asking the provider. */
-  async transcribe({ audio, format, language } = {}) {
+  /**
+   * Where speech to text sends a recording now: the provider and the address it goes to ("local" for a model on this
+   * computer, "device" for the system's own dictation). A recording is bound to this when it starts ("stt-destination-v1"),
+   * and `transcribe` sends it only while this is still the same. No key or secret is in it.
+   */
+  sttDestination() {
+    const { provider, model } = this.data.stt;
+    const origin = (address) => {
+      try {
+        return new URL(address).origin;
+      } catch {
+        return "";
+      }
+    };
+    let target;
+    if (provider === "local" || provider === "device") target = provider;
+    else if (provider === "openai") target = origin(this.openaiBase());
+    else if (provider === "custom") target = origin(this.data.providers.custom.baseUrl ?? "");
+    else if (provider === "elevenlabs") target = origin(ELEVEN);
+    else if (provider === "azure") {
+      try {
+        target = this.data.providers.azure.kind === "openai" ? origin(this.azure("openai-stt", model).base) : origin(this.azure("speech").stt);
+      } catch {
+        target = "";
+      }
+    } else target = "";
+    return { provider: provider ?? null, target };
+  }
+
+  async transcribe({ audio, format, language, expect } = {}) {
+    // A recording bound to a destination goes only there: what is chosen now is compared with it before any adapter is picked.
+    if (expect !== undefined) {
+      const now = this.sttDestination();
+      if (!expect || typeof expect !== "object" || expect.provider !== now.provider || expect.target !== now.target) throw new Failure(STT_MOVED);
+    }
     const { provider, model, language: chosenLanguage } = this.data.stt;
     if (provider === "device") throw new Failure(DEVICE);
     if (!(audio instanceof Uint8Array) || !audio.length) throw new Failure("There is no audio to transcribe.");

@@ -535,6 +535,8 @@ export const LINK = {
   ...each("link.frame.chat link.frame.page", no("phone's own")),
   ...each("link.voice.endLive link.voice.key link.voice.live link.voice.options link.voice.previewLive link.voice.set link.voice.speak link.voice.transcribe", no("phone's own")),
   ...each("link.voice.models.list link.voice.models.plan link.voice.models.status", cmd("voice models list")),
+  // Where a recording would go: read by a window or phone when it starts recording ("stt-destination-v1").
+  "link.voice.sttDestination": no("phone's own"),
   "link.voice.models.install": cmd("voice models install"),
   "link.voice.models.cancel": cmd("voice models cancel"),
   "link.voice.models.remove": cmd("voice models remove"),

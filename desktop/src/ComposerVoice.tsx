@@ -34,6 +34,7 @@ export const talk = (chatId: string) => talkers.get(chatId)?.();
  * to leave its message box out, until the person asks to type.
  */
 export function useComposerVoice({
+  selection: shownSelection,
   chatId,
   bot,
   botName,
@@ -43,6 +44,8 @@ export function useComposerVoice({
   input,
   startChat,
 }: {
+  /** The window's view generation in the state it drew (state.remote.selection): a click is bound to the view it was made in. */
+  selection?: number;
   chatId?: string;
   /** The bot the voice dock shows. */
   bot?: BotAvatarProps["bot"];
@@ -114,6 +117,8 @@ export function useComposerVoice({
   async function dictate() {
     if (recorder) return finish();
     setNote(null);
+    // The view this click was made in, taken before anything is awaited: the recording is bound to it, or to nothing.
+    const selection = shownSelection;
     try {
       const settings = await api.voiceSettings();
       if (settings.stt.provider === "device") {
@@ -136,7 +141,7 @@ export function useComposerVoice({
       language.current = settings.stt.language;
       provider.current = settings.stt.provider;
       // Bound before the microphone opens: what is recorded is sent to the computer shown now, or nowhere.
-      dictation.current = (await api.beginDictation({ provider: settings.stt.provider })).handle;
+      dictation.current = (await api.beginDictation({ provider: settings.stt.provider, selection })).handle;
       const next = new Recorder();
       await next.start();
       setRecorder(next);
@@ -172,6 +177,8 @@ export function useComposerVoice({
 
   async function live() {
     setNote(null);
+    // The view this click was made in, taken before the settings are read or a chat is made.
+    const selection = shownSelection;
     try {
       const settings = await api.voiceSettings();
       // This bot's own live voice, when it has one, over the shared choice (the main process applies it to the call).
@@ -192,7 +199,7 @@ export function useComposerVoice({
       const id = chatId ?? (await startChat?.());
       if (!id) return;
       // The Azure resource the call must reach, from the same settings that chose the provider (checked again in the main process).
-      startLive(id, provider, botVoice?.working, provider === "azure" ? azureOriginOf(settings.providers.azure.endpoint) : undefined);
+      startLive(id, provider, botVoice?.working, provider === "azure" ? azureOriginOf(settings.providers.azure.endpoint) : undefined, selection);
     } catch (e) {
       setNote({ text: voiceError(e), error: true });
     }

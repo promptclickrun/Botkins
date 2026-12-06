@@ -2,7 +2,7 @@
 // is here: a file dialog (remote-dialogs.mjs), a live voice call (remote-live.mjs), and a skill file the person
 // picked, which goes to the computer it was picked for or nowhere. Returns `undefined` for any other call,
 // which then goes on as before (desktop/main.mjs).
-import { DIALOG_CALLS, ownerArgs } from "./owner-calls.mjs";
+import { DIALOG_CALLS, ownerArgs, updateHost } from "./owner-calls.mjs";
 import { remoteDialogs } from "./remote-dialogs.mjs";
 import { PENDING_GONE, SWITCHED, remoteLive } from "./remote-live.mjs";
 
@@ -32,8 +32,15 @@ export function remoteWindow({ remote, host, local }) {
   // computer is never started, ended or told about on another.
   const begunOn = new Map();
   const dictations = new Map();
+  /** The view the window saw when the person acted: refused once the window shows another computer or view. */
+  const sameView = (selection) => Number.isInteger(selection) && selection === remote.selection;
   async function answer(name, args) {
     const using = remote.inUse();
+    // A click on the microphone or Live voice belongs to the view it was made in: the first step names that view, and a
+    // switch in the time the window spent reading settings or making a chat refuses it before anything is bound or sent.
+    if ((name === "beginLiveVoice" && !sameView(args[1]?.selection)) || (name === "beginDictation" && !sameView(args[0]?.selection))) {
+      throw new Error(name === "beginLiveVoice" ? SWITCHED : DICTATION_SWITCHED);
+    }
     if (using && Object.hasOwn(DIALOG_CALLS, name)) return dialogs[name](args);
     // Before the window opens the microphone it binds the call: to the computer shown now, the chat and the chosen provider.
     if (name === "beginLiveVoice") {
@@ -48,19 +55,31 @@ export function remoteWindow({ remote, host, local }) {
     }
     // A recording is bound when it starts (beginDictation): sent to the computer shown then, with that computer's chosen
     // speech service, or nowhere. A switch in between means it is not sent at all.
+    // A recording is bound when it starts (beginDictation): to the computer shown then and to where that computer's speech
+    // to text sends it then (its provider and address, asked of the computer itself, never read from a cache). The send
+    // carries that destination, and the computer refuses it there, before any adapter is picked, if it changed.
     if (name === "beginDictation") {
-      const handle = (using ? "remote:" : "local:") + crypto.randomUUID();
-      const bound = using ? remote.bind() : null;
-      dictations.set(handle, { hostId: using?.id ?? LOCAL_LIVE, bound, provider: String(args[0]?.provider ?? "") });
-      if (bound) {
-        const stop = bound.onChange(() => {
-          if (!bound.still()) {
-            stop();
-            dictations.delete(handle);
-          }
-        });
-        dictations.get(handle).stop = stop;
+      const chosen = String(args[0]?.provider ?? "");
+      if (!using) {
+        const { handle, destination } = await local(name, []);
+        if (!destination || destination.provider !== chosen) throw new Error(DICTATION_SWITCHED);
+        dictations.set(handle, { hostId: LOCAL_LIVE, destination });
+        return { handle };
       }
+      const bound = remote.bind();
+      // A computer that can't hold a recording to its destination is not sent one ("stt-destination-v1").
+      if (!bound.capabilities.includes("stt-destination-v1")) throw new Error(updateHost(bound.name));
+      const destination = await bound.call("link.voice.sttDestination", []);
+      if (!bound.still()) throw new Error(DICTATION_SWITCHED);
+      if (!destination || destination.provider !== chosen) throw new Error(DICTATION_SWITCHED);
+      const handle = "remote:" + crypto.randomUUID();
+      const stop = bound.onChange(() => {
+        if (!bound.still()) {
+          stop();
+          dictations.delete(handle);
+        }
+      });
+      dictations.set(handle, { hostId: using.id, bound, destination, stop });
       return { handle };
     }
     if (name === "endDictation") {
@@ -76,13 +95,14 @@ export function remoteWindow({ remote, host, local }) {
       const values = args.slice(0, 3);
       if (entry.hostId === LOCAL_LIVE) {
         if (using) throw new Error(DICTATION_SWITCHED);
-        return local(name, values);
+        return local(name, [...values, { expect: entry.destination }]);
       }
       if (!entry.bound.still()) throw new Error(DICTATION_SWITCHED);
-      // The speech service there must still be the one chosen when the recording started.
-      if (entry.bound.sttProvider() !== entry.provider) throw new Error(DICTATION_SWITCHED);
-      return entry.bound.call("link.voice.transcribe", ownerArgs("transcribe", values));
+      const [request] = ownerArgs("transcribe", values);
+      return entry.bound.call("link.voice.transcribe", [{ ...request, expect: entry.destination }]);
     }
+    // A recording with no binding is never sent to another computer: the window always binds one first.
+    if (name === "transcribe" && using) throw new Error(DICTATION_SWITCHED);
     const handle = name === "startLiveVoice" ? args[1]?.handle : undefined;
     if (name === "startLiveVoice" && !args[1]?.prepare) {
       const where = begunOn.get(handle);

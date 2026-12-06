@@ -1623,6 +1623,8 @@ export type State = {
   /** Which computer's workspace this is: null for this one, else the paired computer in use. */
   remote?: {
     using: { id: string; name: string; state: "idle" | "connecting" | "online" | "offline" | "revoked"; route: "direct" | "relay" | null; version: string | null; capabilities: string[]; member?: true; team?: string } | null;
+    /** Goes up when the window moves to another computer or view; a voice action begun in one view is refused in another. */
+    selection?: number;
     /** True when operating all connected computers together in one view. */
     unified?: boolean;
     /** Saved user preference for operating all computers in one view. */
@@ -2678,7 +2680,7 @@ declare global {
       /** A recording from the microphone, as text (not for "This computer"). */
       transcribe(bytes: Uint8Array, format: "wav" | "m4a" | "mp3" | "webm", language?: string, options?: { handle?: string }): Promise<{ text: string }>;
       /** Binds a recording before the microphone opens: to the computer shown now (another computer's speech-to-text), and its provider. */
-      beginDictation(options: { provider: string }): Promise<{ handle: string }>;
+      beginDictation(options: { provider: string; selection?: number }): Promise<{ handle: string }>;
       /** Lets go of a recording's binding (cancelled). */
       endDictation(handle: string): Promise<void>;
       /** { device: true }: speak it with the page's own voices. Otherwise the audio, in parts. */
@@ -2709,7 +2711,7 @@ declare global {
        * Binds a live call before the microphone opens: on another computer, to that computer and connection, the chat and the
        * chosen provider (and Azure resource). Its handle goes with the start; a switch or End before then makes the start fail.
        */
-      beginLiveVoice(chatId: string, options: { provider: string; azureOrigin?: string }): Promise<{ handle: string }>;
+      beginLiveVoice(chatId: string, options: { provider: string; azureOrigin?: string; selection?: number }): Promise<{ handle: string }>;
       startLiveVoice(chatId: string, options?: { sdp?: string; prepare?: boolean; handle?: string }): Promise<DeskLiveSession>;
       /** Runs a tool the live voice called (ask_bot): resolves with the bot's reply, ready to speak. */
       liveVoiceTranscript(sessionId: string, text: string, final: boolean, options?: { item?: string; replace?: boolean; started?: boolean; role?: "user" | "assistant" }): Promise<void>;

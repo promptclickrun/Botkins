@@ -1580,7 +1580,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     setVoice: (patch) => voiceDesk.set(patch),
     setVoiceKey: (provider, key) => voiceDesk.setKey(provider, key),
     voiceOptions: (kind, provider, model) => voiceDesk.options(kind, provider, model),
-    transcribe: (bytes, format, language) => voiceDesk.transcribe(bytes, format, language),
+    // `options.expect` is the destination a recording was bound to (beginDictation); it is sent nowhere else.
+    transcribe: (bytes, format, language, options) => voiceDesk.transcribe(bytes, format, language, options && Object.hasOwn(options, "expect") ? options.expect : undefined),
     speak: (text, options) => voiceDesk.speak(text, options ?? {}),
     // Settings › Voice › Local models: the same calls a phone makes (link.voice.models.*).
     localVoiceModels: () => localSpeech.store.list(),
@@ -1612,7 +1613,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     // computer is in use). On this computer there is nothing to bind: the call stays here.
     beginLiveVoice: () => ({ handle: "local:" + crypto.randomUUID() }),
     // A recording on this computer has nothing to bind (desktop/remote-window.mjs binds one for another computer).
-    beginDictation: () => ({ handle: "local:" + crypto.randomUUID() }),
+    // A recording on this computer is bound to where its speech to text sends it now (desktop/remote-window.mjs keeps the binding).
+    beginDictation: () => ({ handle: "local:" + crypto.randomUUID(), destination: voiceDesk.sttDestination() }),
     endDictation: () => undefined,
     startLiveVoice: async (chatId, options) => {
       // A WebRTC session needs UDP to the provider: this window allows it only while one is open.

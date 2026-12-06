@@ -89,7 +89,6 @@ const BY_LINK = {
 const SHARED = {
   localVoiceModels: ["link.voice.models.list", "local-voice-models-v1"],
   previewLocalVoiceModel: ["link.voice.models.preview", "local-voice-models-v1"],
-  transcribe: ["link.voice.transcribe", "voice-v1"],
 };
 
 /** Window calls the other computer answers under the window's own name, owner only (link/methods.mjs OWNER_REMOTE_METHODS). */
@@ -135,7 +134,7 @@ export const DIALOG_CALLS = {
  * Live voice in another computer's chat: run in this computer's main process (desktop/remote-live.mjs) with that
  * computer's `link.voice.live`, `recordVoiceLine`, `send` and `link.voice.endLive`, as a phone does.
  */
-export const LIVE_CALLS = { beginDictation: "(binds the recording here)", endDictation: "(lets go of it)", beginLiveVoice: "(binds the call here)", startLiveVoice: "link.voice.live", liveVoiceTranscript: "recordVoiceLine", liveVoiceTool: "send", endLiveVoice: "link.voice.endLive" };
+export const LIVE_CALLS = { beginDictation: "(binds the recording here)", endDictation: "(lets go of it)", transcribe: "link.voice.transcribe (with its binding, remote-window.mjs)", beginLiveVoice: "(binds the call here)", startLiveVoice: "link.voice.live", liveVoiceTranscript: "recordVoiceLine", liveVoiceTool: "send", endLiveVoice: "link.voice.endLive" };
 
 /**
  * What stays on this computer whichever computer is shown, and why. Each is either about this window

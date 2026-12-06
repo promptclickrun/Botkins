@@ -365,6 +365,8 @@ const POLICY = {
   "link.voice.models.cancel": "owner",
   "link.voice.models.remove": "owner",
   "link.voice.transcribe": ["agents", "chat"],
+  // Where a recording would go ("stt-destination-v1"): a provider name and an address, no key. As transcribe.
+  "link.voice.sttDestination": ["agents", "chat"],
   "link.voice.speak": ["agents", "chat"],
   "link.voice.live": ["agents", "chat"],
   "link.voice.endLive": ["agents", "chat"],

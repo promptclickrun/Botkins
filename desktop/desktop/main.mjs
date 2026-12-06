@@ -160,6 +160,7 @@ const appSnapshot = () => {
           ...remote.unifiedHostsStatus(),
         ],
         hosts: remote.list(),
+        selection: remote.selection,
       },
       ...(profile && { profile: profile.status({ existing: !!workspace?.state?.bots?.length || !!workspace?.state?.chats?.length || !!workspace?.nodeHost?.enabled || !!remote?.list?.().length }) }),
     };
@@ -172,7 +173,7 @@ const appSnapshot = () => {
     ...(using ? remote.snapshot(workspace.state.settings) : withOwnerChatSections(ownerWindowView(withLocalHostMeta(workspace.snapshot()), link, adminMode?.get() === true), link)),
     ...(!using && link ? { team: link.team() } : {}),
     phones: { revision: runtime.phoneRevision() },
-    remote: { using, unified: false, unifiedEnabled: remote?.unifiedEnabled() ?? false, localName, localServerId, settingsHost: LOCAL_HOST_ID, unifiedHosts: [], hosts: remote?.list() ?? [] },
+    remote: { using, unified: false, unifiedEnabled: remote?.unifiedEnabled() ?? false, localName, localServerId, settingsHost: LOCAL_HOST_ID, unifiedHosts: [], hosts: remote?.list() ?? [], selection: remote?.selection ?? 0 },
     ...(profile && { profile: profile.status({ existing: !!workspace?.state?.bots?.length || !!workspace?.state?.chats?.length || !!workspace?.nodeHost?.enabled || !!remote?.list?.().length }) }),
   };
 };
@@ -730,7 +731,7 @@ else
         tellWatching();
       },
       // Other computers' Botkins this app uses (Settings › Computers and teams, the first launch and the switcher). A phone can't make these calls.
-      remoteHosts: () => ({ using: remote.inUse(), unified: remote.isUnified(), unifiedEnabled: remote.unifiedEnabled(), hosts: remote.list() }),
+      remoteHosts: () => ({ using: remote.inUse(), unified: remote.isUnified(), unifiedEnabled: remote.unifiedEnabled(), hosts: remote.list(), selection: remote.selection }),
       remoteScreen: (hostId, viewerId, operation, ...args) => {
         if (operation === "start" && hostId === runtime.link.status().serverId) throw new Error("This is the computer you are using. Choose This computer to manage screen sharing.");
         return remote.screenRequest(hostId, viewerId, operation, ...args);

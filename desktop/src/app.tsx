@@ -950,6 +950,7 @@ function App() {
       {strip.length > 0 && <WorkerStrip rows={strip} bots={state!.bots} open={openWorker} />}
       <Composer
         key={key}
+        selection={state!.remote?.selection}
         botId={target.id}
         chatId={key === "home" ? undefined : key}
         listPulls={key !== "home" && !!chat?.projectId && !memberHost && (!state?.remote?.using || state.remote.using.capabilities.includes("prs-v1"))}

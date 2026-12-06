@@ -620,13 +620,14 @@ export function useLive() {
   return useSyncExternalStore(live.subscribe, live.get);
 }
 /** Starts a live voice for a chat, ending one that was already on. `working` is the bot's own working sound level, if it set one. */
-export function startLive(chatId: string, provider: string, working?: WorkingLevel, azureOrigin?: string) {
+export function startLive(chatId: string, provider: string, working?: WorkingLevel, azureOrigin?: string, selection?: number) {
   call?.end();
   // The voice does the talking now: nothing else is read aloud over it.
   stopReading();
   void workingSound.stop();
   call = new LiveCall(chatId, provider, working);
   if (azureOrigin) call.azureOrigin = azureOrigin;
+  call.selection = selection;
   void call.start();
 }
 export function endLive() {
@@ -810,11 +811,13 @@ class LiveCall {
   private handle: string | null = null;
   /** Azure's resource for this call, from the settings the window read when it chose the provider. */
   azureOrigin?: string;
+  /** The window's view generation when the person clicked: the call is refused in any other view. */
+  selection?: number;
 
   async start() {
     try {
       // Bound first, to the computer shown now, this chat and this provider: a switch from here on ends the call.
-      this.handle = (await api.beginLiveVoice(this.state.chatId, { provider: this.state.provider, ...(this.azureOrigin && { azureOrigin: this.azureOrigin }) })).handle;
+      this.handle = (await api.beginLiveVoice(this.state.chatId, { provider: this.state.provider, ...(this.azureOrigin && { azureOrigin: this.azureOrigin }), ...(this.selection !== undefined && { selection: this.selection }) })).handle;
       if (this.ended) return this.stop();
       this.mic = await microphone();
       if (this.ended) return this.stop();
