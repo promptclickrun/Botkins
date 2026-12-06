@@ -705,5 +705,59 @@ test("routeUnifiedCall routes simulators.* by chatId without stripping args[0].h
       args: [{ hostId: "all" }],
     },
   );
+
+  // Desktop usage exports stay local so Electron's save dialog never forwards raw RPCs to a remote host.
+  for (const method of ["saveUsageExport", "exportUsage", "exportUsageText", "exportUsageFile"]) {
+    assert.equal(routeUnifiedCall(method, [], { settingsHost: "srv-linux" }).kind, "local");
+  }
+});
+
+test("unified desktop usage export fetches from bound settingsHost and fails without writing when disconnected", async (t) => {
+  const { remoteDialogs } = await import("../desktop/remote-dialogs.mjs");
+  const { mkdtempSync, readFileSync, existsSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "botkins-usage-export-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const remoteReports = {
+    "host-b": { name: "botkins-usage-host-b.csv", text: "host,turns\nhost-b,42\n" },
+  };
+  const fakePool = new Map([
+    [
+      "host-b",
+      {
+        host: { id: "host-b", name: "Mac Studio" },
+        client: {},
+        state: "online",
+        parts: { meta: { capabilities: ["usage-export-v1"] } },
+      },
+    ],
+  ]);
+  const fakeRemote = Object.create(RemoteHosts.prototype);
+  fakeRemote.pool = fakePool;
+  fakeRemote.hosts = [{ id: "host-b", name: "Mac Studio" }];
+  fakeRemote.callHost = async (hostId, method) => {
+    assert.equal(hostId, "host-b");
+    assert.equal(method, "exportUsageFile");
+    return remoteReports[hostId];
+  };
+  const outOk = join(dir, "ok.csv");
+  const outFail = join(dir, "fail.csv");
+  let nextPath = outOk;
+  const dialogs = remoteDialogs({
+    bind: () => fakeRemote.bindHost("host-b"),
+    dialogs: { save: async () => nextPath, open: async () => [] },
+    documents: () => dir,
+  });
+  // While host-b is online, saveUsageExport via bindHost("host-b") writes host-b's content (never host-a's).
+  const ok = await dialogs.saveUsageExport([{ days: 7, format: "csv" }]);
+  assert.equal(ok, true);
+  assert.equal(readFileSync(outOk, "utf8"), "host,turns\nhost-b,42\n");
+
+  // Once host-b disconnects, bindHost("host-b") rejects and writes nothing.
+  fakePool.get("host-b").state = "offline";
+  nextPath = outFail;
+  await assert.rejects(async () => dialogs.saveUsageExport([{ days: 7, format: "csv" }]), /not connected/i);
+  assert.equal(existsSync(outFail), false, "no file written when remote settingsHost is disconnected");
 });
 

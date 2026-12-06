@@ -879,7 +879,11 @@ const SETTINGS_HOST_METHODS = new Set([
   "skills",
   "harnesses",
   "providerUsage",
-  "usageReport",
+  "usage",
+  "usageTurns",
+  "usagePrices",
+  "exportUsageText",
+  "exportUsageFile",
   "link.push.setPrefs",
   "link.devices.list",
   "link.devices.rename",
@@ -961,6 +965,42 @@ export type MobileRouteResult =
   | { kind: "fanout"; calls: { hostId: string; args: unknown[] }[] };
 
 const SYNCED_PREFERENCE_KEYS = new Set(["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters", "usageViews"]);
+
+/**
+ * Pure policy decision for starring a primary computer in Unified mode:
+ * - Refuses excluded unified hosts before persisting anything.
+ * - Uses `settingsHost === null` to mean "follow primary" and preserves every explicitly pinned `settingsHost`
+ *   (including when the user explicitly selected the old primary computer).
+ */
+export function resolvePrimaryHostChange(input: {
+  nextPrimary: string | null;
+  knownIds: string[];
+  prevPrimary: string | null;
+  unifiedHosts: boolean;
+  excludedUnifiedHosts: string[];
+  settingsHost: string | null;
+}): {
+  accept: boolean;
+  primaryHost: string | null;
+  nextSettingsHost: string | null | undefined;
+} {
+  if (!input.nextPrimary) {
+    return { accept: true, primaryHost: null, nextSettingsHost: undefined };
+  }
+  if (!input.knownIds.includes(input.nextPrimary)) {
+    return { accept: false, primaryHost: input.prevPrimary, nextSettingsHost: undefined };
+  }
+  if (input.unifiedHosts && input.excludedUnifiedHosts.includes(input.nextPrimary)) {
+    return { accept: false, primaryHost: input.prevPrimary, nextSettingsHost: undefined };
+  }
+  // Never overwrite an explicit settingsHost pin (even if it equals prevPrimary).
+  // Leaving settingsHost as null naturally follows the new primary everywhere.
+  return {
+    accept: true,
+    primaryHost: input.nextPrimary,
+    nextSettingsHost: undefined,
+  };
+}
 
 export function routeMobileCall(
   method: string,

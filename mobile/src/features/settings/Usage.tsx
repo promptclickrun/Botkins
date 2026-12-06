@@ -1,13 +1,15 @@
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { Bookmark, CalendarRange, ChartColumn, ChevronDown, Download } from "lucide-react-native";
+import { Bookmark, CalendarRange, ChartColumn, ChevronDown, Download, Monitor } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import type { UsageReport } from "@/link/types";
 import { shareFrom } from "@/state/files";
 import { useBots, useCapability, useModels, useOnline, useSettings } from "@/state/hooks";
 import { BillingFigures, CostBreakdown, DecisionFigures, PriceChart } from "@/features/usage/Cost";
-import { api, attempt } from "@/state/link";
+import { api, attempt, callHost, loadUnifiedUsage } from "@/state/link";
+import { usePrefs } from "@/state/prefs";
+import { useApp } from "@/state/store";
 import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, useTextPrompt, useTheme } from "@/ui";
 import { Alert } from "react-native";
 import { useUsageRange } from "@/features/usage/rangeStore";
@@ -52,9 +54,10 @@ const RANGES: { value: Range; label: string }[] = [
   { value: "90", label: "90 days" },
 ];
 
-/** The harness and tab picked on Usage, kept while the app is open. */
+/** The harness, tab and host filter picked on Usage, kept while the app is open. */
 let pickedHarness = "";
 let pickedTab: UsageTab = "overview";
+let pickedHost: string = "all";
 
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const localToday = () => {
@@ -303,6 +306,80 @@ function Activity({ report }: { report: UsageReport }) {
   );
 }
 
+/** Calm host filter menu for Unified mode: defaults to All computers, or lets you filter to one computer. */
+function HostFilterMenu({
+  hosts,
+  value,
+  allowAll,
+  onChange,
+}: {
+  hosts: { id: string; name: string; online: boolean }[];
+  value: string;
+  allowAll: boolean;
+  onChange: (next: string) => void;
+}) {
+  const { colors } = useTheme();
+  const active = value === "all" && allowAll ? "All computers" : (hosts.find((h) => h.id === value)?.name ?? hosts[0]?.name ?? "Computer");
+  const actions = [
+    ...(allowAll
+      ? [
+          {
+            id: "all",
+            title: "All computers",
+            subtitle: `${hosts.length} in unified view`,
+            state: value === "all" ? ("on" as const) : ("off" as const),
+          },
+        ]
+      : []),
+    ...hosts.map((h) => ({
+      id: h.id,
+      title: h.name,
+      subtitle: h.online ? "Connected" : "Offline",
+      state: value === h.id ? ("on" as const) : ("off" as const),
+    })),
+  ];
+  return (
+    <MenuView
+      title="Computer"
+      actions={actions}
+      onPressAction={({ nativeEvent }) => {
+        const next = nativeEvent.event;
+        if (next === "all" || hosts.some((h) => h.id === next)) onChange(next);
+      }}
+      shouldOpenOnLongPress={false}
+    >
+      <View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={"Computer: " + active}
+        accessibilityHint="Opens a menu to view all computers together or filter to one"
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingVertical: space.sm,
+          paddingHorizontal: space.md,
+          borderRadius: 10,
+          backgroundColor: colors.surface,
+          borderWidth: 1,
+          borderColor: colors.line,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flex: 1 }}>
+          <Monitor size={15} color={colors.muted} />
+          <T variant="footnote" color="muted">
+            Computer
+          </T>
+          <T variant="footnote" weight="600" numberOfLines={1} style={{ flex: 1 }}>
+            {active}
+          </T>
+        </View>
+        <ChevronDown size={15} color={colors.muted} />
+      </View>
+    </MenuView>
+  );
+}
+
 /** Saved views: open one, save what is open now, or delete one (with a yes). Synced to every device. */
 function ViewsMenu({ views, onOpen, onSave, onDelete }: { views: UsageView[]; onOpen: (view: UsageView) => void; onSave: () => void; onDelete: (view: UsageView) => void }) {
   const { colors } = useTheme();
@@ -360,6 +437,31 @@ function TabMenu({ tab, onChange }: { tab: UsageTab; onChange: (tab: UsageTab) =
  */
 export default function Usage() {
   const online = useOnline();
+  const unified = useApp((s) => s.unified);
+  const storeUnifiedHosts = useApp((s) => s.unifiedHosts);
+  const settingsHostPref = usePrefs((s) => s.settingsHost);
+  const currentPairing = useApp((s) => s.pairing);
+  const unifiedHosts = unified
+    ? storeUnifiedHosts
+        .filter((h) => h.included)
+        .map((h) => ({ id: h.id, name: h.name || "Computer", online: h.state === "online" }))
+    : [];
+  const multiHost = unifiedHosts.length > 1;
+  const [hostFilter, setHostFilterState] = useState<string>(() => (pickedHost === "all" || unifiedHosts.some((h) => h.id === pickedHost) ? pickedHost : "all"));
+  const pickHost = (next: string) => {
+    pickedHost = next;
+    setHostFilterState(next);
+  };
+  // Keep hostFilter valid if computers are paired/removed/excluded while open.
+  const effectiveHostFilter = !multiHost ? "all" : hostFilter === "all" || unifiedHosts.some((h) => h.id === hostFilter) ? hostFilter : "all";
+  // Plans & limits are per-computer accounts; when "All computers" is active, target settingsHost or primary host.
+  const limitsHost = multiHost
+    ? effectiveHostFilter !== "all"
+      ? effectiveHostFilter
+      : unifiedHosts.some((h) => h.id === settingsHostPref)
+        ? settingsHostPref!
+        : (currentPairing?.serverId ?? unifiedHosts[0]?.id ?? null)
+    : undefined;
   const [range, setRange] = useState<Range>("7");
   const [group, setGroup] = useState<UsageGroup>("day");
   // The cost reports ("usage-cost-v2"): Today, groups and the FinOps sections. An older computer has none of them.
@@ -398,25 +500,48 @@ export default function Usage() {
     }
   };
   const [tries, setTries] = useState(0);
-  const [result, setResult] = useState<{ key: string; report?: UsageReport }>();
+  const [result, setResult] = useState<{ key: string; report?: UsageReport; failedHosts?: string[] }>();
   const [last, setLast] = useState<UsageReport>();
   const days = Number(range);
   const ranges = costReports ? RANGES : RANGES.filter((r) => r.value !== "1");
-  const key = (custom ? custom.from + "-" + custom.to : range) + ":" + harness + ":" + group + ":" + tries;
-  const limits = useProviderUsage();
+  const poolSig = multiHost ? unifiedHosts.map((h) => h.id + ":" + (h.online ? "1" : "0")).join(",") : (currentPairing?.serverId ?? "");
+  const key = (custom ? custom.from + "-" + custom.to : range) + ":" + harness + ":" + group + ":" + effectiveHostFilter + ":" + poolSig + ":" + tries;
+  const limits = useProviderUsage(limitsHost);
   const [pulling, setPulling] = useState(false);
   // The export menu ("usage-export-v1"); an older computer only hands over the CSV of every turn.
   const canExport = useCapability("files-v1");
   const canExportMore = useCapability("usage-export-v1");
   const [exporting, setExporting] = useState(false);
+  const exportHostId = multiHost
+    ? effectiveHostFilter !== "all"
+      ? effectiveHostFilter
+      : unifiedHosts.some((h) => h.id === settingsHostPref)
+        ? settingsHostPref!
+        : (currentPairing?.serverId ?? unifiedHosts[0]?.id)
+    : undefined;
+  const exportHostName = exportHostId ? unifiedHosts.find((h) => h.id === exportHostId)?.name : undefined;
   const exportFile = async () => {
     if (canExportMore) {
       const label = harness ? (last?.harnesses?.find((h) => h.id === harness)?.label ?? harness) : "";
-      router.push({ pathname: "/settings/usage-export", params: { days: String(days), tab, ...(harness && { harness, harnessLabel: label }), ...(custom && { from: String(custom.from), to: String(custom.to) }) } });
+      router.push({
+        pathname: "/settings/usage-export",
+        params: {
+          days: String(days),
+          tab,
+          ...(harness && { harness, harnessLabel: label }),
+          ...(custom && { from: String(custom.from), to: String(custom.to) }),
+          ...(exportHostId && { hostId: exportHostId, ...(exportHostName && { hostName: exportHostName }) }),
+        },
+      });
       return;
     }
     setExporting(true);
-    await shareFrom(filter ? api.exportUsageText(days, filter) : api.exportUsageText(days), "Exported.");
+    const req = exportHostId
+      ? callHost<import("@/link/types").SharedFile>(exportHostId, "exportUsageText", ...(filter ? [days, filter] : [days]))
+      : filter
+        ? api.exportUsageText(days, filter)
+        : api.exportUsageText(days);
+    await shareFrom(req, "Exported.");
     setExporting(false);
   };
   // Pulling down reads both again: the providers' limits and the report.
@@ -430,14 +555,15 @@ export default function Usage() {
   useEffect(() => {
     if (!online) return;
     let live = true;
-    // An older computer takes only the days, so the filter is sent only when one is picked.
-    void attempt(filter ? api.usage(days, filter) : api.usage(days)).then((report) => {
+    // In Unified mode with multiple computers, merge all connected hosts by default (or query the filtered host directly).
+    void attempt(loadUnifiedUsage(days, filter, effectiveHostFilter)).then((loadedUsage) => {
       if (!live) return;
+      const report = loadedUsage?.report;
       // A computer from before the harness filter answers for every harness: the choice goes.
       if (harness && report && !report.harnesses) pick("");
       // One from before custom ranges answers for the days: the range goes.
       if (custom && report && !report.range) setCustom(null);
-      setResult({ key, report });
+      setResult({ key, report, failedHosts: loadedUsage?.failedHosts });
       if (report) setLast(report);
     });
     return () => {
@@ -447,6 +573,7 @@ export default function Usage() {
 
   const loaded = result?.key === key ? result : undefined;
   const report = loaded?.report;
+  const failedHosts = loaded?.failedHosts ?? [];
   const totals = report?.totals;
   // The last report's harnesses stay while the next one loads, so the chips don't jump.
   const chips = harnessChips(report ?? last, harness);
@@ -487,6 +614,19 @@ export default function Usage() {
         />
       </View>
       {prompt.node}
+      {multiHost && (
+        <HostFilterMenu
+          hosts={unifiedHosts}
+          value={tab === "limits" ? (limitsHost ?? unifiedHosts[0]?.id ?? "all") : effectiveHostFilter}
+          allowAll={tab !== "limits"}
+          onChange={pickHost}
+        />
+      )}
+      {multiHost && tab !== "limits" && failedHosts.length > 0 && (
+        <T variant="footnote" color="muted">
+          Offline and omitted: {failedHosts.join(", ")}
+        </T>
+      )}
       {tab === "limits" ? (
         <>
           <Limits view={limits} />

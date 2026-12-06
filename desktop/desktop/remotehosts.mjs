@@ -1185,6 +1185,28 @@ export class RemoteHosts {
       },
     };
   }
+  /** Binds a specific connected pooled remote host (used by unified-mode remote dialogs like usage exports). */
+  bindHost(hostId) {
+    if (!hostId) throw new Error("No other computer is in use.");
+    const slot = this.pool.get(hostId);
+    if (!slot || !slot.client || slot.state !== "online") {
+      const name = this.hosts.find((h) => h.id === hostId)?.name ?? "That computer";
+      throw new Error(name + " is not connected right now.");
+    }
+    const client = slot.client;
+    const name = slot.host.name;
+    const still = () => this.pool.get(hostId)?.client === client && this.pool.get(hostId)?.state === "online";
+    return {
+      hostId,
+      name,
+      still,
+      capabilities: [...(slot.parts.meta?.capabilities ?? [])],
+      call: (method, args) => {
+        if (!still()) throw new Error(name + " disconnected, so nothing was saved. Try again.");
+        return this.callHost(hostId, method, args);
+      },
+    };
+  }
   /** Calls a method on a specific connected remote host (either in the unified pool or `this.current`). */
   async callHost(hostId, name, args = []) {
     const host = this.find(hostId);

@@ -2,6 +2,7 @@
 // RPC routing/fanout, result rescoping, and per-host status aggregation.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mergeUsageReports } from "../src/features/usage/view";
 import type { Parts } from "../src/link/types";
 import {
   buildUnifiedHostsStatus,
@@ -18,6 +19,7 @@ import {
   parseScopedId,
   rescopeMobileResult,
   resolveMergedSpaceTarget,
+  resolvePrimaryHostChange,
   routeMobileCall,
   scopeId,
   scopePartsForHost,
@@ -828,6 +830,207 @@ test("routeMobileCall routes simulators.* by chatId without stripping args[0].ho
       hostId: "host-linux",
       args: [{ hostId: "all" }],
     },
+  );
+});
+
+test("routeMobileCall routes usage, usageTurns, usagePrices, and exportUsage* to settingsHostId", () => {
+  const ctx = {
+    primaryId: "host-mac",
+    settingsHostId: "host-cloud",
+    poolIds: ["host-mac", "host-cloud"],
+  };
+  for (const method of ["usage", "usageTurns", "usagePrices", "exportUsageText", "exportUsageFile", "providerUsage"]) {
+    assert.deepEqual(routeMobileCall(method, [7], ctx), {
+      kind: "single",
+      hostId: "host-cloud",
+      args: [7],
+    });
+  }
+});
+
+test("mergeUsageReports combines multi-host Usage reports with billing separation, decision savings, and scoped bot IDs", () => {
+  const mkReport = (turns: number, input: number, output: number, apiCost: number, botName: string, model: string, decisionSavedTokens: number, decisionSavedUsd: number) => ({
+    days: 7,
+    totals: {
+      turns,
+      input,
+      output,
+      cacheRead: 500,
+      cacheWrite: 100,
+      cacheHitRate: 0.5,
+      cacheSaved: 0.05,
+      cost: apiCost,
+      priced: turns,
+      apiCost,
+      apiPriced: turns,
+      billing: {
+        api: { turns, apiCost, apiPriced: turns, cost: apiCost, priced: turns, aiCredits: 0 },
+      },
+      performance: {
+        medianMs: turns === 2 ? 1000 : 2000,
+        firstTokenMs: 400,
+        firstTokenSamples: turns,
+        toolsPerTurn: 1,
+        finished: turns,
+        failed: 0,
+        stopped: 0,
+        interrupted: 0,
+      },
+    },
+    byDay: [
+      {
+        date: "2026-12-06",
+        turns,
+        input,
+        output,
+        cacheRead: 500,
+        cost: apiCost,
+        priced: turns,
+        apiCost,
+        apiPriced: turns,
+        harnessTokens: { botkins: input + output },
+      },
+    ],
+    byModel: [{ model, provider: "anthropic", turns, input, output, cacheRead: 500, cost: apiCost, priced: turns, apiCost, apiPriced: turns }],
+    byBot: [{ botId: "bot-1", name: botName, turns, input, output, cacheRead: 500, cost: apiCost, priced: turns, apiCost, apiPriced: turns }],
+    byHarness: [{ harness: "botkins", label: "Botkins", turns, input, output, cacheRead: 500, cost: apiCost, priced: turns, apiCost, apiPriced: turns }],
+    bySource: [{ source: "chat", label: "Chat", turns, input, output, cacheRead: 500, cost: apiCost, priced: turns, apiCost, apiPriced: turns }],
+    byHour: [{ hour: 10, turns, tokens: input + output }],
+    harnesses: [{ id: "botkins", label: "Botkins" }],
+    decisions: {
+      estimated: true as const,
+      calls: 2,
+      input: 1000,
+      output: 0,
+      apiCost: 0.0001,
+      apiPriced: 2,
+      cost: 0.0001,
+      priced: 2,
+      avoided: 1,
+      routingSavedTokens: decisionSavedTokens,
+      routingSavedUsd: decisionSavedUsd,
+      savedPriced: 1,
+      savedUnpriced: 0,
+      bySurface: {
+        coordinator: { calls: 2, input: 1000, output: 0, apiCost: 0.0001, apiPriced: 2, cost: 0.0001, priced: 2, avoided: 1, routingSavedTokens: decisionSavedTokens, routingSavedUsd: decisionSavedUsd, savedPriced: 1, savedUnpriced: 0 },
+        workflow: { calls: 0, input: 0, output: 0, apiCost: 0, apiPriced: 0, cost: 0, priced: 0, avoided: 0, routingSavedTokens: 0, routingSavedUsd: 0, savedPriced: 0, savedUnpriced: 0 },
+      },
+      byKind: {},
+    },
+  });
+
+  const merged = mergeUsageReports([
+    {
+      hostId: "host-cloud",
+      hostName: "Botkins Cloud",
+      isPrimary: true,
+      report: mkReport(2, 4000, 1000, 0.2, "Alfie", "claude-opus", 6000, 0.05),
+      scopeId: (id) => scopeId("host-cloud", id),
+    },
+    {
+      hostId: "host-mac",
+      hostName: "Mac Studio",
+      isPrimary: false,
+      report: mkReport(4, 8000, 2000, 0.4, "Alfie", "claude-opus", 12000, 0.1),
+      scopeId: (id) => scopeId("host-mac", id),
+    },
+  ]);
+
+  assert.ok(merged);
+  assert.equal(merged.totals.turns, 6);
+  assert.equal(merged.totals.input, 12000);
+  assert.equal(merged.totals.output, 3000);
+  assert.equal(Math.round((merged.totals.apiCost ?? 0) * 100) / 100, 0.6);
+  assert.equal(merged.totals.billing?.api?.turns, 6);
+  // Weighted median duration: (2*1000 + 4*2000)/6 = 1667ms
+  assert.equal(merged.totals.performance?.medianMs, 1667);
+  // Same model merges into 1 row
+  assert.equal(merged.byModel.length, 1);
+  assert.equal(merged.byModel[0]!.turns, 6);
+  // Duplicate bot names across hosts stay distinct with host suffix & scoped secondary ID
+  assert.equal(merged.byBot.length, 2);
+  assert.equal(merged.byBot[0]!.botId, scopeId("host-mac", "bot-1"));
+  assert.equal(merged.byBot[0]!.name, "Alfie · Mac Studio");
+  assert.equal(merged.byBot[1]!.botId, "bot-1");
+  assert.equal(merged.byBot[1]!.name, "Alfie · Botkins Cloud");
+  // Day + hour + decision savings aggregate cleanly
+  assert.equal(merged.byDay.length, 1);
+  assert.equal(merged.byDay[0]!.turns, 6);
+  assert.equal(merged.byDay[0]!.harnessTokens?.botkins, 15000);
+  assert.equal(merged.byHour?.[10]?.turns, 6);
+  assert.equal(merged.decisions?.calls, 4);
+  assert.equal(merged.decisions?.routingSavedTokens, 18000);
+  assert.equal(Math.round((merged.decisions?.routingSavedUsd ?? 0) * 100) / 100, 0.15);
+});
+
+test("resolvePrimaryHostChange rejects excluded unified hosts before persisting and preserves explicit settingsHost pins", () => {
+  // Excluded host is rejected outright (neither primaryHost nor settingsHost changes).
+  assert.deepEqual(
+    resolvePrimaryHostChange({
+      nextPrimary: "host-excluded",
+      knownIds: ["host-mac", "host-cloud", "host-excluded"],
+      prevPrimary: "host-mac",
+      unifiedHosts: true,
+      excludedUnifiedHosts: ["host-excluded"],
+      settingsHost: "host-mac",
+    }),
+    { accept: false, primaryHost: "host-mac", nextSettingsHost: undefined },
+  );
+
+  // Explicit settingsHost pin to a third host is preserved when switching primary.
+  assert.deepEqual(
+    resolvePrimaryHostChange({
+      nextPrimary: "host-cloud",
+      knownIds: ["host-mac", "host-cloud", "host-linux"],
+      prevPrimary: "host-mac",
+      unifiedHosts: true,
+      excludedUnifiedHosts: [],
+      settingsHost: "host-linux",
+    }),
+    { accept: true, primaryHost: "host-cloud", nextSettingsHost: undefined },
+  );
+
+  // Explicit settingsHost pin to the OLD primary is STILL preserved when starring a new primary B.
+  assert.deepEqual(
+    resolvePrimaryHostChange({
+      nextPrimary: "host-cloud",
+      knownIds: ["host-mac", "host-cloud"],
+      prevPrimary: "host-mac",
+      unifiedHosts: true,
+      excludedUnifiedHosts: [],
+      settingsHost: "host-mac",
+    }),
+    { accept: true, primaryHost: "host-cloud", nextSettingsHost: undefined },
+  );
+  // With explicit pin to A preserved after starring B, settings RPCs stay on A:
+  assert.deepEqual(
+    routeMobileCall("saveMcpServer", [{ name: "test" }], {
+      primaryId: "host-cloud",
+      settingsHostId: "host-mac",
+      poolIds: ["host-mac", "host-cloud"],
+    }),
+    { kind: "single", hostId: "host-mac", args: [{ name: "test" }] },
+  );
+
+  // When settingsHost is unset (null = "follow primary"), starring B keeps settingsHost null so RPCs follow primary B:
+  assert.deepEqual(
+    resolvePrimaryHostChange({
+      nextPrimary: "host-cloud",
+      knownIds: ["host-mac", "host-cloud"],
+      prevPrimary: "host-mac",
+      unifiedHosts: true,
+      excludedUnifiedHosts: [],
+      settingsHost: null,
+    }),
+    { accept: true, primaryHost: "host-cloud", nextSettingsHost: undefined },
+  );
+  assert.deepEqual(
+    routeMobileCall("saveMcpServer", [{ name: "test" }], {
+      primaryId: "host-cloud",
+      settingsHostId: null,
+      poolIds: ["host-mac", "host-cloud"],
+    }),
+    { kind: "single", hostId: "host-cloud", args: [{ name: "test" }] },
   );
 });
 

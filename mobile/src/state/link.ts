@@ -29,7 +29,9 @@ import {
   parseScopedId,
   rescopeMobileResult,
   resolveMergedSpaceTarget,
+  resolvePrimaryHostChange,
   routeMobileCall,
+  scopeId,
   scopePartsForHost,
   unscopeId,
 } from "./unified";
@@ -853,6 +855,101 @@ export function setSettingsHost(serverId: string) {
     useApp.setState({ models: undefined, providers: undefined, skills: undefined });
     pushMergedUnifiedParts();
   }
+}
+
+/**
+ * Sets (or clears) the preferred primary computer and applies it immediately to the active session
+ * instead of waiting for the next app launch.
+ */
+export async function setPrimaryHost(serverId: string | null) {
+  const prefs = usePrefs.getState();
+  const prevPrimary = kept.current;
+  const plan = resolvePrimaryHostChange({
+    nextPrimary: serverId,
+    knownIds: kept.list.map((item) => item.serverId),
+    prevPrimary,
+    unifiedHosts: prefs.unifiedHosts,
+    excludedUnifiedHosts: prefs.excludedUnifiedHosts,
+    settingsHost: prefs.settingsHost,
+  });
+  if (!plan.accept) return;
+  setPrefs({ primaryHost: plan.primaryHost });
+  if (!plan.primaryHost) return;
+  if (prevPrimary !== plan.primaryHost) {
+    kept = using(kept, plan.primaryHost);
+    await saveIndex().catch(() => {});
+    if (plan.nextSettingsHost !== undefined) setPrefs({ settingsHost: plan.nextSettingsHost });
+    startOver();
+  } else if (plan.nextSettingsHost && prefs.settingsHost !== plan.nextSettingsHost) {
+    setSettingsHost(plan.nextSettingsHost);
+  }
+}
+
+/**
+ * Fetches a Usage report for either one specific computer (`hostId` set) or every connected computer in Unified mode
+ * (`hostId === "all"` or omitted when Unified mode has 2+ computers), merging them cleanly via `mergeUsageReports`.
+ */
+export async function loadUnifiedUsage(
+  days: number,
+  filter?: import("@/link/types").UsageFilter,
+  hostId?: string | "all",
+): Promise<{ report: import("@/link/types").UsageReport; failedHosts: string[]; hostCount: number }> {
+  const args = filter ? [days, filter] : [days];
+  const primaryId = currentOf(kept)?.serverId ?? [...pool.keys()][0];
+  // Always resolve an explicit named host first so an offline/missing computer never silently returns another computer's report.
+  if (hostId && hostId !== "all") {
+    if (pool.size > 0) {
+      const entry = pool.get(hostId);
+      if (!entry) throw new LinkError("offline", "That computer is offline.");
+      const raw = await entry.client.call<import("@/link/types").UsageReport>("usage", ...args);
+      const report =
+        hostId === primaryId
+          ? raw
+          : (await import("@/features/usage/view")).mergeUsageReports([
+              {
+                hostId,
+                hostName: entry.pairing.name,
+                isPrimary: false,
+                report: raw,
+                scopeId: (id) => scopeId(hostId, id),
+              },
+            ])!;
+      return { report, failedHosts: [], hostCount: 1 };
+    }
+    const activeId = useApp.getState().pairing?.serverId;
+    if (!client || activeId !== hostId) throw new LinkError("offline", "That computer is offline.");
+    const report = filter ? await api.usage(days, filter) : await api.usage(days);
+    return { report, failedHosts: [], hostCount: 1 };
+  }
+  // Non-unified or single-host ("all" / default): use the normal api.usage path directly.
+  if (pool.size <= 1) {
+    const report = filter ? await api.usage(days, filter) : await api.usage(days);
+    return { report, failedHosts: [], hostCount: 1 };
+  }
+  const entries = [...pool.values()];
+  const settled = await Promise.allSettled(
+    entries.map(async (entry) => ({
+      hostId: entry.pairing.serverId,
+      hostName: entry.pairing.name,
+      isPrimary: entry.pairing.serverId === primaryId,
+      report: await entry.client.call<import("@/link/types").UsageReport>("usage", ...args),
+      scopeId: (id: string) => scopeId(entry.pairing.serverId, id),
+    })),
+  );
+  const ok: import("@/features/usage/view").HostTaggedReport<import("@/link/types").UsageReport>[] = [];
+  const failedHosts: string[] = [];
+  for (let i = 0; i < settled.length; i++) {
+    const res = settled[i];
+    if (res.status === "fulfilled") ok.push(res.value);
+    else failedHosts.push(entries[i].pairing.name);
+  }
+  if (!ok.length) {
+    const firstErr = settled[0]?.status === "rejected" ? settled[0].reason : new LinkError("offline", "Couldn't reach any computer.");
+    throw firstErr;
+  }
+  const { mergeUsageReports } = await import("@/features/usage/view");
+  const report = mergeUsageReports(ok)!;
+  return { report, failedHosts, hostCount: ok.length };
 }
 
 /** The Shortcuts computer picker can open before the foreground app has booted. */

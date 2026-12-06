@@ -559,6 +559,7 @@ export default function Settings({
           {section === "voice" && <VoiceSettings state={state} />}
           {section === "usage" && (
             <Usage
+              key={state.remote?.unified ? (state.remote.settingsHost ?? "local") : (state.remote?.using?.id ?? "local")}
               runCount={runCount}
               costReports={!state.remote?.using || state.remote.using.capabilities.includes("usage-cost-v2")}
               views={preferences.usageViews ?? []}
