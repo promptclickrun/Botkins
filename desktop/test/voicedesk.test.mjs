@@ -488,8 +488,11 @@ test("a session the link started for a phone finds its chat, and is not taken fo
 });
 
 test("sessions that never said they ended are not kept for ever", () => {
-  const desk = new VoiceDesk({ voice: () => fakeVoice(), workspace: fakeWorkspace });
-  for (let i = 0; i < 80; i++) desk.noteSession("codex-" + i, { chatId: "chat-1" });
+  const chats = Array.from({ length: 80 }, (_, i) => ({ id: "chat-" + i, botId: "bot-1", messages: [] }));
+  const ws = fakeWorkspace();
+  ws.state.chats = chats;
+  const desk = new VoiceDesk({ voice: () => fakeVoice(), workspace: () => ws });
+  for (let i = 0; i < 80; i++) desk.noteSession("codex-" + i, { chatId: "chat-" + i });
   assert.equal(desk.sessions.size, 64);
   assert.ok(!desk.sessions.has("codex-0") && desk.sessions.has("codex-79"));
 });
@@ -891,5 +894,81 @@ test("VoiceDesk.previewLive passes bot override, converts audio to Uint8Array, a
   assert.equal(desk.hasOwnLive(), true);
   desk.endLive(live.id);
   assert.equal(desk.hasOwnLive(), false);
+});
+
+test("starting a second Codex live voice session on the same chat stops the first so transcripts and ask_bot cannot duplicate", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-codex-dedupe-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const peers = [];
+  const ws = fakeWorkspace({ reply: "Sunny and 70." });
+  const { recordVoiceLine } = await import("../desktop/link/voice-history.mjs");
+  ws.recordVoiceLine = (chatId, ...line) => recordVoiceLine(ws.chat(chatId), ...line);
+  let codex;
+  const desk = new VoiceDesk({
+    voice: () => voice,
+    workspace: () => ws,
+  });
+  codex = new CodexVoice({
+    provider: { status: async () => ({ installed: true, connected: true }) },
+    spawn: async () => (peers.push(fakeCodex()), peers.at(-1)),
+    onTool: (sessionId, name, args) => desk.liveTool(sessionId, name, args),
+    onSession: (id, about) => desk.noteSession(id, about),
+    onEvent: (id, e) => {
+      if (e.type === "transcript") desk.heard(id, e.text, e.final, e);
+    },
+  });
+  await codex.refresh();
+  const voice = new Voice({ dir, adapter: () => ({ codex }), fetch: async () => assert.fail("no network") });
+  t.after(() => voice.close?.());
+  voice.set({ live: { provider: "codex" } });
+
+  const first = await voice.live({ provider: "codex", sdp: "v=0 offer 1", tools: [ASK_BOT], about: { chatId: "chat-1", botId: "bot-1", botName: "Pip" } });
+  assert.equal(codex.sessions.has(first.id), true);
+  assert.equal(desk.sessions.has(first.id), true);
+
+  // A second start for the same chat (double-click, rapid reconnect, or unclosed stale session)
+  // must stop the first Codex session and drop its VoiceDesk mapping.
+  const second = await voice.live({ provider: "codex", sdp: "v=0 offer 2", tools: [ASK_BOT], about: { chatId: "chat-1", botId: "bot-1", botName: "Pip" } });
+  await peers[0].exited;
+  assert.equal(codex.sessions.has(first.id), false, "first Codex session stopped");
+  assert.equal(codex.sessions.has(second.id), true, "second Codex session stays active");
+  assert.equal(desk.sessions.has(first.id), false, "first VoiceDesk session forgotten");
+  assert.equal(desk.sessions.has(second.id), true, "second VoiceDesk session active");
+
+  // Any late transcript from the first session is ignored; only the active session records into the chat.
+  desk.heard(first.id, "Duplicate words", true, { role: "user" });
+  desk.heard(second.id, "What is the weather?", true, { role: "user" });
+  assert.deepEqual(ws.chat("chat-1").messages.map((m) => [m.role, m.text]), [["user", "What is the weather?"]]);
+
+  voice.endLive(second.id);
+  await peers[1].exited;
+});
+
+test("CodexVoice.live aborts cleanly when a newer session for the same chat replaces it mid-handshake", async () => {
+  const peers = [];
+  let releaseFirstConnect;
+  const firstConnecting = new Promise((resolve) => (releaseFirstConnect = resolve));
+  let calls = 0;
+  const codex = new CodexVoice({
+    provider: {},
+    spawn: async () => {
+      const idx = ++calls;
+      if (idx === 1) await firstConnecting;
+      const peer = fakeCodex();
+      peers.push(peer);
+      return peer;
+    },
+    onTool: async () => "ok",
+  });
+  const firstPromise = codex.live({ sdp: "v=0 offer 1", tools: [ASK_BOT], chatId: "chat-1", botName: "Pip" });
+  // Wait a microtask so session 1 is in mkdtemp/connect, then start session 2 on the same chat.
+  await new Promise((r) => setTimeout(r, 15));
+  const second = await codex.live({ sdp: "v=0 offer 2", tools: [ASK_BOT], chatId: "chat-1", botName: "Pip" });
+  releaseFirstConnect();
+  await assert.rejects(firstPromise, /replaced/);
+  assert.equal(codex.sessions.size, 1);
+  assert.equal(codex.sessions.has(second.id), true);
+  codex.end(second.id);
+  await Promise.all(peers.map((p) => p.exited));
 });
 

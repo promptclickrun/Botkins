@@ -20,7 +20,7 @@ import { api, attempt, loadEarlier, reactToMessage } from "@/state/link";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { effectiveModel, effortLabel, findModel, modelName } from "@/state/models";
 import { AgentChip } from "@/features/projects/AgentChip";
-import { agentFor, holdMessageModel, messageAgent, projectAgents, projectChatStatus, useAgentPicks } from "@/features/projects/projectChat";
+import { agentFor, coordinatorModel, holdMessageModel, messageAgent, projectAgents, projectChatStatus, useAgentPicks } from "@/features/projects/projectChat";
 import { type ChatView, chatContext, pendingSends, showToast, useApp } from "@/state/store";
 import { usePrefs } from "@/state/prefs";
 import { useTurnMarks } from "@/state/turnMarks";
@@ -35,7 +35,7 @@ import { GreetingPortrait, VoiceAvatarTransition } from "../voice/VoiceAvatarTra
 import { VoiceDock } from "../voice/VoiceDock";
 import { completions } from "./completion";
 import { useChatScreenState } from "./useChatScreenState";
-import { createChatViewport, latestMessageKeys } from "./scroll";
+import { type ChatPosition, createChatViewport, latestMessageKeys, restingDockHeight, shouldResumeLatest } from "./scroll";
 import { ScrollToLatest } from "./ScrollToLatest";
 import { ScrollTimeline } from "./ScrollTimeline";
 import type { MobileTimelineAnchor } from "./scrollTimelineModel";
@@ -394,9 +394,7 @@ function Hello({ chat, bot, bots, projects, settings, onPick }: { chat: ChatSumm
 
 /** How long the list must stay unchanged after a reply finishes before it is shown from its beginning. */
 const SETTLE_MS = 350;
-type ChatPosition = "latest" | "completion" | "history";
 const HOLD_POSITION = { minIndexForVisible: 0 };
-const FOLLOW_LATEST_SLOP = 48;
 const FOLLOW_LATEST = { minIndexForVisible: 0, autoscrollToTopThreshold: 80 };
 const VIEWABILITY = { viewAreaCoveragePercentThreshold: 0 };
 
@@ -502,7 +500,7 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
 });
 
 /** Keep text and legacy turn marks at the list that orders them with messages and steps. */
-function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bot, bots, at, pin, finishJump, list, position, setPosition, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport }: RowProps & {
+function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bot, bots, at, pin, finishJump, list, position, setPosition, resumeLatest, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport }: RowProps & {
   /** Which rows are on screen: the screen reads it too, to show the capsule only while the island is away. */
   viewport: ReturnType<typeof createChatViewport>;
   view: ChatView;
@@ -515,11 +513,14 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   list: RefObject<FlatList<Item> | null>;
   position: ChatPosition;
   setPosition: (position: ChatPosition) => void;
+  /** Re-engage following latest content after the person finishes scrolling back to the bottom, without forcing a scroll jump. */
+  resumeLatest: () => void;
   followLatest: (animated?: boolean) => void;
   emptyView?: ReactNode;
   /**
    * What floats over the list's ends: the see-through bar and banners at the top, the message box at
-   * the bottom. `bottom` includes the capsule when it is visible.
+   * the bottom. `dock` is the resting bottom inset (without the scroll-up-only status line);
+   * `bottom` includes the status line when visible so overlays clear it.
    */
   room: { top: number; dock: number; bottom: number };
 }) {
@@ -711,22 +712,22 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
     return () => { cancelled = true; clearTimeout(timer); };
   }, [view, runPart, data, completionPosition, onShow, inFront, position, turnLive, pending.length, chatId, still, list, latest, setPosition, followLatest]);
 
-  // A trailing live fold already reserves the capsule's place. All other tails, including
-  // optimistic messages and steps that arrive before the stream, need that room in the inset.
+  // The status line above the composer only appears while scrolled up into history, so the list's
+  // own bottom inset always tracks the resting dock (`room.dock`) and never shifts as it toggles.
   const hasStatusRow = !pending.length && data[0]?.kind === "fold" && data[0].live;
-  const listBottom = hasStatusRow ? room.dock : room.bottom;
+  const listBottom = room.dock;
   const lastPending = pending.at(-1)?.clientMessageId;
   const newest = useMemo(() => latestMessageKeys(data, lastPending), [data, lastPending]);
   useLayoutEffect(() => {
     // The list runs underneath the composer. Count only the padding above it and
     // the gaps between the newest message and any activity rows below it.
-    latest.track(newest, FADE_EDGE + listBottom - room.bottom + Math.max(0, newest.length - 1) * space.xl);
-  }, [latest, newest, listBottom, room.bottom]);
+    latest.track(newest, FADE_EDGE + Math.max(0, newest.length - 1) * space.xl);
+  }, [latest, newest]);
   // The live island as the newest row: the screen shows the capsule once it is scrolled under the message box.
   const islandNewest = hasStatusRow && data[0]?.kind === "fold" && !!data[0].island;
   useEffect(() => viewport.trackIsland(islandNewest), [viewport, islandNewest]);
-  const finishDrag = (offset: number) => {
-    if (position === "history" && offset <= FOLLOW_LATEST_SLOP) followLatest();
+  const finishDrag = (offset: number, coasting = false) => {
+    if (shouldResumeLatest({ position, offset, coasting })) resumeLatest();
   };
   // Find in chat (find.ts): the rows that hold the words, newest first, and the one shown.
   const findQuery = useChatFind((state) => (state.chatId === chatId ? state.query : ""));
@@ -804,8 +805,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
             const coasts = target ? Math.abs(target.y - y) > 0.5 : !!nativeEvent.velocity?.y;
             latest.endDrag(y, coasts);
             viewport.timeline.endDrag(coasts);
-            if (nativeEvent.targetContentOffset) finishDrag(nativeEvent.targetContentOffset.y);
-            else if (!nativeEvent.velocity?.y) finishDrag(nativeEvent.contentOffset.y);
+            finishDrag(y, coasts);
           }}
           onMomentumScrollBegin={() => {
             viewport.timeline.beginMomentum();
@@ -1009,11 +1009,14 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // An automatic completion jump lasts one turn. An intentional scroll into history lasts until
   // the person returns to the latest content or sends a message.
   const [position, setPosition] = useState<ChatPosition>("latest");
-  const followLatest = useCallback((animated = false) => {
+  const resumeLatest = useCallback(() => {
     viewport.latest.followLatest();
     setPosition("latest");
-    list.current?.scrollToOffset({ offset: 0, animated });
   }, [viewport]);
+  const followLatest = useCallback((animated = false) => {
+    resumeLatest();
+    list.current?.scrollToOffset({ offset: 0, animated });
+  }, [resumeLatest]);
   // Opening a chat wakes its bot up and marks it read.
   useEffect(() => {
     if (chatId) api.warmChat(chatId).catch(() => {});
@@ -1053,9 +1056,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const agents = useMemo(() => projectAgents(allBots, settings, chatProject), [allBots, settings, chatProject]);
   const agentPick = useAgentPicks((state) => state.picks[chatId]);
   const pickAgent = useAgentPicks((state) => state.pick);
-  const agentBot = projectChat && chat ? agentFor(chat, agents, agentPick?.botId) : undefined;
+  // The project's coordinator answers by default ("project-coordinator-v1"), on its own model and thinking.
+  const coordinatorOn = useCapability("project-coordinator-v1");
+  const coordinator = coordinatorOn ? chatProject?.coordinator : undefined;
+  const agentBot = projectChat && chat ? agentFor(chat, agents, agentPick?.botId, coordinator?.botId) : undefined;
   const nextAgent = projectChat ? messageAgent(agentBot?.id, agentPick) : undefined;
-  const choice = projectChat ? (nextAgent?.model ?? effectiveModel(settings, agentBot)) : effectiveModel(settings, bot, chat);
+  const choice = projectChat ? (nextAgent?.model ?? coordinatorModel(coordinator, agentBot?.id, effectiveModel(settings, agentBot)) ?? effectiveModel(settings, agentBot)) : effectiveModel(settings, bot, chat);
   const info = models ? findModel(models, choice) : undefined;
   const model: ModelPill = {
     provider: choice?.provider ?? info?.provider,
@@ -1304,6 +1310,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const [paneBar, setPaneBar] = useState(0);
   const [banners, setBanners] = useState(0);
   const [dock, setDock] = useState(0);
+  const [slotDock, setSlotDock] = useState(0);
+  const [composerDock, setComposerDock] = useState(0);
   const [frostDock, setFrostDock] = useState(0);
   const topBar = paneId ? paneBar : 0;
   const tucked = useStore(viewport.latest.controls, state => !!bar && state.tucked);
@@ -1375,7 +1383,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const project = projects?.find((item) => item.id === chat.projectId);
   const book = shape.pose === "book" && shape.fold && project?.folder && (!paneId || !!onList) ? shape.fold : null;
   const todoRoom = canChat && hasTodos ? CAPSULE + space.sm : 0;
-  const room = { top: topBar + banners, dock: dock + todoRoom, bottom: dock + todoRoom };
+  const slotCounts = { requests: canChat ? requests.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: canChat && !chat.hostDispatch ? workerCount : 0 };
+  const hasSlot = slotCounts.requests > 0 || slotCounts.side || slotCounts.queued > 0 || slotCounts.workers > 0;
+  const listDock = restingDockHeight({ composerDock, slotDock, hasSlot, pad: space.xs });
+  const room = { top: topBar + banners, dock: listDock + todoRoom, bottom: dock + todoRoom };
   const chatColumn = (
     <MessageLink.Provider value={showPulls ? openMessageLink : openLink}>
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
@@ -1392,10 +1403,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           <ChatPeopleLook chat={chat} bots={bots}>
             <ChatTimelineList
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots}
-              at={at} pin={destinationPin} finishJump={finishJump} list={list} position={position} setPosition={setPosition} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
+              at={at} pin={destinationPin} finishJump={finishJump} list={list} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
               room={room} viewport={viewport}
               emptyView={empty && (
-                <View style={{ flex: 1, paddingTop: room.top, paddingBottom: room.bottom }}>
+                <View style={{ flex: 1, paddingTop: room.top, paddingBottom: room.dock }}>
                   <Hello chat={chat} bot={bot} bots={bots} projects={projects} settings={settings} onPick={pick} />
                 </View>
               )}
@@ -1422,64 +1433,70 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         {/* A touch on the message box or anything beside it ends a text selection in the chat. */}
         <View onLayout={(event) => setDock(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingTop: space.xs, gap: space.xs }} onTouchStart={endSelecting}>
           {/* One calm card over the message box: the request first, else the side answer or the queue; the rest as a line each (ComposerSlot). */}
-          <ComposerSlot
-            counts={{ requests: canChat ? requests.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: canChat && !chat.hostDispatch ? workerCount : 0 }}
-            parts={{
-              request: canChat && requests[0] ? (
-                <View style={{ paddingHorizontal: space.md }}>
-                  <RequestPanel key={requests[0].id} request={requests[0]} bot={bots.get(requests[0].botId) ?? bot} maxHeight={requestRoom} count={requests.length} />
-                </View>
-              ) : undefined,
-              side: side ? (
-                <View style={{ paddingHorizontal: space.md }}>
-                  <SideAnswer side={side} onDismiss={() => setSide(null)} />
-                </View>
-              ) : undefined,
-              queue: canChat && queued?.length ? <Queued chatId={chatId} items={queued} steerable={steerable} working={working} /> : undefined,
-              workers: <View style={{ paddingHorizontal: space.md }}><WorkerStrip chatId={chatId} bots={allBots} /></View>,
-            }}
-          />
-          <View onLayout={(event) => setFrostDock(Math.round(event.nativeEvent.layout.height))} style={{ gap: space.xs, paddingBottom: dockGap(!!paneId, space.sm) }}>
+          {hasSlot && (
+            <View onLayout={(event) => setSlotDock(Math.round(event.nativeEvent.layout.height))}>
+              <ComposerSlot
+                counts={slotCounts}
+                parts={{
+                  request: canChat && requests[0] ? (
+                    <View style={{ paddingHorizontal: space.md }}>
+                      <RequestPanel key={requests[0].id} request={requests[0]} bot={bots.get(requests[0].botId) ?? bot} maxHeight={requestRoom} count={requests.length} />
+                    </View>
+                  ) : undefined,
+                  side: side ? (
+                    <View style={{ paddingHorizontal: space.md }}>
+                      <SideAnswer side={side} onDismiss={() => setSide(null)} />
+                    </View>
+                  ) : undefined,
+                  queue: canChat && queued?.length ? <Queued chatId={chatId} items={queued} steerable={steerable} working={working} /> : undefined,
+                  workers: <View style={{ paddingHorizontal: space.md }}><WorkerStrip chatId={chatId} bots={allBots} /></View>,
+                }}
+              />
+            </View>
+          )}
+          <View onLayout={(event) => setFrostDock(Math.round(event.nativeEvent.layout.height))} style={{ gap: space.xs }}>
             {canChat && showCapsule && <StatusCapsule chatId={chatId} bot={bot} group={group} bots={bots} run={turnRun} />}
-            {canChat && chat.hostDispatch ? (
-              working && <View style={{ paddingHorizontal: space.md }}><Button title="Stop request" variant="secondary" onPress={() => void attempt(api.stop(chatId))} /></View>
-            ) : canChat ? (
-              <View hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
-                <TalkBar chatId={chatId} />
-                <VoiceDock chatId={chatId} hero={!!bar} />
-                {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
-                {!docked && <Composer
-                  chatId={chatId}
-                  botId={chat.botId}
-                  group={group || projectChat}
-                  members={chat.botIds}
-                  bots={bots}
-                  pinned={pinned}
-                  onUnpin={unpin}
-                  quote={quote}
-                  onUnquote={() => setQuote("")}
-                  value={text}
-                  onChange={setText}
-                  onSend={(options, mentions) => send(text, options, true, mentions)}
-                  onStop={() => void attempt(api.stop(chatId))}
-                  working={working}
-                  placeholder={projectChat ? "Message the project…" : "Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}
-                  model={model}
-                  agent={projectChat ? <AgentChip agents={agents} value={agentBot} pick={(botId) => pickAgent(chatId, { botId, model: undefined })} /> : undefined}
-                  onModel={projectChat && agentBot ? () => {
-                    holdMessageModel(nextAgent?.model ?? null, (picked) => pickAgent(chatId, { botId: agentBot.id, model: picked ?? undefined }));
-                    router.push({ pathname: "/chat/model", params: { scope: "message", id: agentBot.id } });
-                  } : undefined}
-                  textOnly={projectChat ? "The project chat takes text only. Send files in a thread." : undefined}
-                  inputRef={input}
-                  keyboardProgress={keyboard.progress}
-                />}
-              </View>
-            ) : (
-              <T variant="footnote" color="muted" center style={{ paddingVertical: space.md }}>
-                You can view, not chat
-              </T>
-            )}
+            <View onLayout={(event) => setComposerDock(Math.round(event.nativeEvent.layout.height))} style={{ paddingBottom: dockGap(!!paneId, space.sm) }}>
+              {canChat && chat.hostDispatch ? (
+                working && <View style={{ paddingHorizontal: space.md }}><Button title="Stop request" variant="secondary" onPress={() => void attempt(api.stop(chatId))} /></View>
+              ) : canChat ? (
+                <View hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
+                  <TalkBar chatId={chatId} />
+                  <VoiceDock chatId={chatId} hero={!!bar} />
+                  {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
+                  {!docked && <Composer
+                    chatId={chatId}
+                    botId={chat.botId}
+                    group={group || projectChat}
+                    members={chat.botIds}
+                    bots={bots}
+                    pinned={pinned}
+                    onUnpin={unpin}
+                    quote={quote}
+                    onUnquote={() => setQuote("")}
+                    value={text}
+                    onChange={setText}
+                    onSend={(options, mentions) => send(text, options, true, mentions)}
+                    onStop={() => void attempt(api.stop(chatId))}
+                    working={working}
+                    placeholder={projectChat ? "Message the project…" : "Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}
+                    model={model}
+                    agent={projectChat ? <AgentChip agents={agents} value={agentBot} coordinatorId={coordinator?.botId} pick={(botId) => pickAgent(chatId, { botId, model: undefined })} /> : undefined}
+                    onModel={projectChat && agentBot ? () => {
+                      holdMessageModel(nextAgent?.model ?? null, (picked) => pickAgent(chatId, { botId: agentBot.id, model: picked ?? undefined }));
+                      router.push({ pathname: "/chat/model", params: { scope: "message", id: agentBot.id } });
+                    } : undefined}
+                    textOnly={projectChat ? "The project chat takes text only. Send files in a thread." : undefined}
+                    inputRef={input}
+                    keyboardProgress={keyboard.progress}
+                  />}
+                </View>
+              ) : (
+                <T variant="footnote" color="muted" center style={{ paddingVertical: space.md }}>
+                  You can view, not chat
+                </T>
+              )}
+            </View>
           </View>
         </View>
       </View>

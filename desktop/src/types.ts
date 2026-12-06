@@ -1,3 +1,7 @@
+import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+import type { CoordinatorSetting, ProjectBrief, ProjectCard } from "./shared/projectCoordinator";
+export type { CoordinatorSetting, ProjectBrief, ProjectCard } from "./shared/projectCoordinator";
 import type { ChildWorkRow, ChildWorkStepView } from "./shared/childWork";
 import type { RoutineRunDetail, RoutineRunList } from "./shared/routineRuns";
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "./shared/askCard";
@@ -310,6 +314,8 @@ export type ChatExportOptions = { format?: ChatExportFormat; fork?: string; incl
 /** The agent a person picked for one message in a project chat, and the model for it ("project-chat-v1"). */
 export type MessageAgent = { botId: string; model?: ModelChoice };
 export type Message = {
+  /** In a project chat: a result card about a thread or a task of the project ("project-coordinator-v1"). */
+  projectCard?: ProjectCard;
   /** In a project chat: the agent (and model) the person handed this message to. */
   agent?: MessageAgent;
   reactions?: { actor: string; emoji: string }[];
@@ -504,6 +510,8 @@ export type Chat = {
   projectChat?: boolean;
   /** In a project chat: the agent of the person's last message there, who answers the next one by default. */
   lastAgent?: string;
+  /** A project thread: who started it, the person or the project's coordinator ("project-coordinator-v1"). */
+  thread?: { by: "person" | "coordinator" };
   hostDispatch?: true;
   main?: boolean;
   activeFork?: string;
@@ -906,6 +914,11 @@ export interface Workflow {
   updatedAt: number;
   /** Set when GitHub ended the binding this workflow's GitHub trigger rides on. */
   githubRevoked?: { installationId: number; accountLogin: string; reason: "removed" | "suspended" };
+  /** The project it is scoped to: its task triggers hear only that project's tasks ("task-pipelines-v1"). */
+  projectId?: string;
+  /** A task pipeline: an ordered list of stages instead of a graph of steps. */
+  mode?: "graph" | "pipeline";
+  stages?: PipelineStage[];
 }
 
 export interface WorkflowInput {
@@ -2181,6 +2194,11 @@ declare global {
       startProjectChat(botIds: string[], projectId: string, mode?: ChatMode, folder?: string | null): Promise<string>;
       /** A project's own chat, made the first time ("project-chat-v1"). `botId` is the agent it starts with. Returns its id. */
       projectChat?(projectId: string, botId?: string): Promise<string>;
+      setProjectCoordinator?(projectId: string, coordinator: CoordinatorSetting | null): Promise<CoordinatorSetting | null>;
+      projectBrief?(projectId: string): Promise<ProjectBrief>;
+      setProjectBrief?(projectId: string, text: string): Promise<ProjectBrief>;
+      projectThreadStatus?(projectId: string): Promise<unknown>;
+      startProjectThread?(projectId: string, options: { botId: string; prompt: string; where?: "worktree" | "checkout" | "chat"; title?: string }): Promise<{ chatId: string; where: string; branch?: string }>;
       /** Jobs (desktop/jobs.mjs): where a project's jobs start, and the setup commands of its repository. */
       projectJobSetup(projectId: string, folder?: string): Promise<JobSetup>;
       /** The person saw the setup commands (`hash` is from projectJobSetup) and said yes. */
@@ -2209,6 +2227,14 @@ declare global {
       saveTask(data: TaskInput): Promise<string>;
       moveTask(id: string, status: TaskStatus | "archived", options?: { note?: string }): Promise<void>;
       reviewTask(id: string, decision: "approved" | "changes_requested", note?: string): Promise<BotTask>;
+      /** Task pipelines ("task-pipelines-v1"). */
+      taskPipelines?(projectId?: string | null): Promise<TaskPipeline[]>;
+      saveTaskPipeline?(pipeline: { id?: string; name: string; description?: string; projectId?: string | null; stages: PipelineStage[] }): Promise<TaskPipeline>;
+      deleteTaskPipeline?(id: string): Promise<void>;
+      setProjectPipeline?(projectId: string, pipelineId: string | null): Promise<string | null>;
+      setTaskPipeline?(taskId: string, pipelineId: string | null): Promise<string>;
+      moveTaskStage?(taskId: string, stageId: string, note?: string): Promise<string>;
+      taskStageGate?(taskId: string, decision: "approve" | "send_back" | "ship", note?: string): Promise<string>;
       taskNotes(id: string): Promise<TaskWorkingNote[]>;
       startTask(id: string): Promise<void>;
       deleteTask(id: string): Promise<void>;
@@ -3839,6 +3865,8 @@ export type Preferences = {
   carouselOrder?: string[];
   /** Synced order of the chips over the Threads list ("all", "unread", "running", "archived", "section:<id>"); the leftmost is the view Threads opens on. */
   chatChipOrder?: string[];
+  /** The person's saved task filters ("task-factory-v1"), synced across the window and phones. */
+  taskFilters?: import("./shared/taskFactory").SavedTaskFilter[];
   /** Model used by headless Claude Code artifact sub-runs. */
   claudeArtifactModel?: "haiku" | "sonnet" | "opus";
   /**
@@ -4120,6 +4148,12 @@ export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: 
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
 /** A project workspace. With a folder, its chats are coding chats with modes and Changes. */
 export type Project = {
+  /** The bot wearing the project's Coordinator role, and its model and thinking ("project-coordinator-v1"). */
+  coordinator?: CoordinatorSetting;
+  /** The project's living Brief: goals, decisions and conventions. */
+  brief?: ProjectBrief;
+  /** The task pipeline new tasks in the project move through ("task-pipelines-v1"). */
+  defaultPipelineId?: string;
   folders?: string[];
   mode?: ChatMode;
   id: string;
@@ -4301,6 +4335,17 @@ export type BotTask = {
   problem?: string;
   pendingNote?: { text: string; by: string; byName?: string; from: TaskStatus | "archived"; at: number };
   history?: TaskHistoryEntry[];
+  /** Its task pipeline ("task-pipelines-v1"): a pipeline's id, or on an Epic the pipeline its new child tasks follow. */
+  pipelineId?: string;
+  /** The pipeline stage it is in, every stage it entered, and what an open gate waits on. */
+  stageId?: string;
+  stageHistory?: StageHistoryEntry[];
+  gate?: TaskGate;
+  /** The worktree thread a pipeline's Build stage made for it, and that thread's branch. */
+  threadChatId?: string;
+  branch?: string;
+  mergedSha?: string;
+  verifier?: TaskActor;
 };
 export type TaskInput = {
   id?: string;
@@ -4321,6 +4366,8 @@ export type TaskInput = {
   status?: "later" | "ready";
   review?: TaskReviewMode;
   attachments?: Attachment[];
+  pipelineId?: string | null;
+  verifier?: TaskActor | null;
 };
 
 export type LinkPreview = { url: string; title: string; description: string; site: string; image?: string };

@@ -18,6 +18,8 @@ import {
   WORKFLOW_EXTERNAL_TRIGGER_KINDS,
   MAX_WORKFLOW_CREDENTIALS,
   OUTPUT_DESTINATIONS,
+  WORKFLOW_MODES,
+  WORKFLOW_TASK_ACTIONS,
   defaultNodeLabel,
   nodeOutputFields,
   resolveTemplate,
@@ -72,6 +74,8 @@ import {
   executeGithubOutputNode,
 } from "./workflow-github-output.mjs";
 import { exportWorkflow, parseImportedWorkflow } from "./workflow-port.mjs";
+import { normalizeStages } from "./link/task-pipelines.mjs";
+import { normalizeActor, normalizeActorList } from "./link/task-roles.mjs";
 
 const MAX_RUNS = 200;
 const MAX_WEBHOOK_BYTES = 64 * 1024;
@@ -1609,6 +1613,33 @@ export class Workflows {
     return { nodes, edges, pendingWebhookSecrets };
   }
 
+  /**
+   * A workflow's project scope and mode ("task-pipelines-v1"): `projectId` keeps its task triggers to that project's
+   * tasks (and lists it with the project); `mode: "pipeline"` with `stages` makes it a task pipeline. Fields left out
+   * of `data` stay as they are on `prev`.
+   */
+  scopeFields(data, prev) {
+    const out = {};
+    if (data?.projectId !== undefined) {
+      if (data.projectId === null || data.projectId === "") out.projectId = undefined;
+      else {
+        const project = (this.ws.state.projects ?? []).find((p) => p.id === data.projectId);
+        if (!project) throw new Error("This project no longer exists.");
+        out.projectId = project.id;
+      }
+    } else if (prev?.projectId) out.projectId = prev.projectId;
+    const mode = data?.mode !== undefined ? data.mode : prev?.mode;
+    if (mode !== undefined && mode !== null && !WORKFLOW_MODES.includes(mode)) throw new Error("Use graph or pipeline for a workflow's mode.");
+    if (mode === "pipeline") {
+      out.mode = "pipeline";
+      out.stages = data?.stages !== undefined ? normalizeStages(data.stages, { strict: true }) : prev?.stages ?? [];
+    } else {
+      out.mode = undefined;
+      out.stages = undefined;
+    }
+    return out;
+  }
+
   /** The workflow `create` would save, and its webhook secrets, without saving anything. */
   prepareCreate(data, { strictFields = false, by = "owner" } = {}) {
     const name = clampStr(data?.name, 80);
@@ -1623,10 +1654,12 @@ export class Workflows {
       pausedAt: data?.enabled === false ? now : null,
       nodes,
       edges,
+      ...this.scopeFields(data, null),
       createdAt: now,
       updatedAt: now,
     };
 
+    for (const key of ["projectId", "mode", "stages"]) if (wf[key] === undefined) delete wf[key];
     const check = validateWorkflow(wf, { strictFields });
     if (!check.valid) throw new Error(check.errors.join(" "));
     if (by === "bot") refuseBotSigningSecrets(null, wf, pendingWebhookSecrets);
@@ -1669,8 +1702,10 @@ export class Workflows {
       description: patch?.description !== undefined ? clampStr(patch.description, 500) : wf.description,
       nodes: graph.nodes,
       edges: graph.edges,
+      ...this.scopeFields(patch, wf),
       updatedAt: nextUpdatedAt(wf),
     };
+    for (const key of ["projectId", "mode", "stages"]) if (candidate[key] === undefined || candidate[key] === null) delete candidate[key];
 
     const check = validateWorkflow(candidate, { strictFields });
     if (!check.valid) throw new Error(check.errors.join(" "));
@@ -1695,6 +1730,10 @@ export class Workflows {
     wf.description = candidate.description;
     wf.nodes = candidate.nodes;
     wf.edges = candidate.edges;
+    for (const key of ["projectId", "mode", "stages"]) {
+      if (candidate[key] === undefined) delete wf[key];
+      else wf[key] = candidate[key];
+    }
     wf.updatedAt = candidate.updatedAt;
 
     this.ensureWebhookSecrets(wf);
@@ -2729,6 +2768,8 @@ export class Workflows {
         const wantedEvent = cfg.event || "status_changed";
         if (wantedEvent !== "any" && wantedEvent !== eventKind) continue;
         if (cfg.taskId && cfg.taskId !== task.id) continue;
+        // A workflow scoped to a project hears only that project's tasks ("task-pipelines-v1").
+        if (wf.projectId && task.projectId !== wf.projectId) continue;
         if (cfg.titleContains && !String(task.title || "").toLowerCase().includes(String(cfg.titleContains).toLowerCase())) continue;
         if (cfg.botId && cfg.botId !== task.botId) continue;
         if (!cfg.botId && cfg.botName && botName.toLowerCase() !== String(cfg.botName).toLowerCase()) continue;
@@ -2747,6 +2788,8 @@ export class Workflows {
           result: task.result ?? "",
           problem: task.problem ?? "",
           priority: task.priority ?? "normal",
+          projectId: task.projectId ?? "",
+          stage: this.ws.pipelines?.stageName(task) ?? "",
         });
       }
     }
@@ -3655,6 +3698,8 @@ export class Workflows {
     const cfg = node.config ?? {};
     const dest = OUTPUT_DESTINATIONS.includes(cfg.destination) ? cfg.destination : "chat";
 
+    if (dest === "task") return this.executeTaskOutput(wf, run, node);
+
     if (dest === "github") {
       const invokeModel = async (choicePrompt) => {
         const framed = frameExternalPrompt(choicePrompt, run);
@@ -3768,6 +3813,91 @@ export class Workflows {
     }
 
     throw new Error(`Unknown output destination "${dest}".`);
+  }
+
+  /**
+   * A Task output step ("task-pipelines-v1"): create a task, move one (to a lane, or to a stage of its pipeline),
+   * change its roles, or add a working note to it. Templates resolve against the run. A workflow scoped to a project
+   * acts only on that project's tasks and makes its tasks there. What the step makes is Botkins' own work, recorded as
+   * the workflow's: `createdBy` is "workflow:<id>".
+   */
+  executeTaskOutput(wf, run, node) {
+    const cfg = node.config ?? {};
+    const action = WORKFLOW_TASK_ACTIONS.includes(cfg.action) ? cfg.action : "create";
+    const r = (value, max = 4000) => (typeof value === "string" ? resolveTemplate(value, run.context).trim().slice(0, max) : "");
+    const tasks = this.ws.tasks;
+    const actor = (value) => {
+      if (value === undefined) return undefined;
+      if (value === null || value === "") return null;
+      const raw = typeof value === "string" ? r(value, 200) : value;
+      if (typeof raw === "string") {
+        const bot = (this.ws.state.bots ?? []).find((b) => b.id === raw || b.name.toLowerCase() === raw.toLowerCase());
+        if (bot) return { kind: "bot", id: bot.id };
+        if (raw === "owner" || raw === "person") return { kind: "person", id: "owner" };
+        const person = tasks.people().find((p) => p.id === raw || p.name.toLowerCase() === raw.toLowerCase());
+        if (person) return { kind: "person", id: person.id };
+        throw new Error(`No bot or person is called “${raw}”.`);
+      }
+      return normalizeActor(raw, { strict: true, label: "actor" });
+    };
+    const target = () => {
+      const id = r(cfg.taskId, 200);
+      const task = tasks.get(id);
+      if (wf.projectId && task.projectId !== wf.projectId) throw new Error("This workflow acts only on its project's tasks.");
+      return task;
+    };
+    if (action === "create") {
+      const projectId = wf.projectId ?? (r(cfg.projectId, 200) || undefined);
+      const parent = r(cfg.parentId, 200) || undefined;
+      const status = cfg.status === "ready" ? "ready" : "later";
+      const reviewers = Array.isArray(cfg.reviewers) ? normalizeActorList(cfg.reviewers.map(actor).filter(Boolean)) : undefined;
+      const assignee = actor(cfg.assignee);
+      const id = tasks.save(
+        {
+          title: r(cfg.title, 160) || wf.name,
+          body: r(cfg.template, 100_000),
+          ...(assignee && { assignee, botId: assignee.kind === "bot" ? assignee.id : null }),
+          ...(cfg.orchestrator !== undefined && { orchestrator: actor(cfg.orchestrator) }),
+          ...(reviewers && { reviewers }),
+          priority: ["low", "normal", "high", "urgent"].includes(cfg.priority) ? cfg.priority : "normal",
+          status,
+          ...(projectId && { projectId }),
+          ...(parent && { parentId: parent }),
+          ...(cfg.pipelineId !== undefined && { pipelineId: cfg.pipelineId || null }),
+        },
+        "workflow:" + wf.id,
+      );
+      return { outputs: { taskId: id }, summary: `Created task ${tasks.get(id).title}` };
+    }
+    const task = target();
+    if (action === "move") {
+      if (cfg.stageId && this.ws.pipelines?.pipelineOf(task)) {
+        this.ws.pipelines.moveTo(task.id, r(cfg.stageId, 80), { by: "system", note: r(cfg.note, 4000) });
+        return { outputs: { taskId: task.id }, summary: `Moved ${task.title} to ${this.ws.pipelines.stageName(task) ?? "Done"}` };
+      }
+      const status = r(cfg.status, 20);
+      tasks.move(task.id, status, { by: "system", note: r(cfg.note, 4000) });
+      return { outputs: { taskId: task.id }, summary: `Moved ${task.title} to ${status}` };
+    }
+    if (action === "assign") {
+      if (task.status === "working") throw new Error("That task is running. Assign it when it stops.");
+      const patch = {};
+      if (cfg.assignee !== undefined) patch.assignee = actor(cfg.assignee);
+      if (cfg.orchestrator !== undefined) patch.orchestrator = actor(cfg.orchestrator);
+      if (Array.isArray(cfg.reviewers)) patch.reviewers = normalizeActorList(cfg.reviewers.map(actor).filter(Boolean));
+      if (cfg.verifier !== undefined) patch.verifier = actor(cfg.verifier);
+      tasks.save({ id: task.id, title: task.title, body: task.body, priority: task.priority, ...patch }, "system");
+      return { outputs: { taskId: task.id }, summary: `Changed the roles of ${task.title}` };
+    }
+    // note
+    const text = r(cfg.template, 600);
+    if (!text) throw new Error("The note's text resolved to nothing.");
+    const kind = ["finding", "decision", "blocker", "handoff"].includes(cfg.noteKind) ? cfg.noteKind : "finding";
+    const bot = this.resolveBotForNode(node);
+    const project = task.projectId ? (this.ws.state.projects ?? []).find((p) => p.id === task.projectId) ?? null : null;
+    if (!this.ws.notes) throw new Error("Working notes aren't available.");
+    const { note } = this.ws.notes.add({ kind, text }, { bot, chat: null, run: { workflowRunId: run.id }, task, project });
+    return { outputs: { taskId: task.id, noteId: note?.id ?? "" }, summary: `Added a ${kind} note to ${task.title}` };
   }
 
   extractTurnReply(chat, run) {

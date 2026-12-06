@@ -180,7 +180,9 @@ export function isOrchestratorPerson(task, personId) {
 /** Whether a team member `memberId` has a direct role on `task` (assignee, reviewer, or orchestrator). */
 export function memberCanAccessTask(task, memberId, opts = {}) {
   if (!task || !memberId || memberId === "owner") return Boolean(memberId === "owner");
-  return isAssignedToPerson(task, memberId) || isReviewerPerson(task, memberId, opts) || isOrchestratorPerson(task, memberId);
+  return isAssignedToPerson(task, memberId) || isReviewerPerson(task, memberId, opts) || isOrchestratorPerson(task, memberId) ||
+    // A task pipeline's gate that waits on this member ("task-pipelines-v1").
+    (Array.isArray(task.gate?.waitingOn) && task.gate.waitingOn.some((a) => a?.kind === "person" && a.id === memberId));
 }
 
 /**
@@ -196,6 +198,11 @@ export function taskNeedsSpecificPerson(task, personId = "owner", opts = {}) {
     return memberCanAccessTask(task, personId, opts);
   }
   if (task.status === "review") {
+    // A task pipeline's gate names whom it waits on ("task-pipelines-v1"): an approval, a review, a Bring in.
+    if (Array.isArray(task.gate?.waitingOn)) {
+      if (task.gate.waitingOn.some((a) => a?.kind === "person" && a.id === personId)) return true;
+      if (task.gate.kind !== "reviewers_all" && task.gate.kind !== "reviewers_any") return false;
+    }
     const state = evaluateReviewState(task, opts);
     const hasPendingPerson = state.pending.some((r) => r.kind === "person" && r.id === personId);
     if (hasPendingPerson) return true;

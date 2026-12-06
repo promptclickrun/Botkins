@@ -34,15 +34,16 @@ import {
   effectiveOrchestrator,
   effectiveReviewers,
   extractPrUrl,
-  matchesQuickFilter,
   PRIORITY_ORDER,
   reviewProgress,
   STATUS_ORDER,
   taskShortKey,
   type PersonOption,
-  type TaskQuickFilter,
   type TasksViewMode,
 } from "./shared/taskViews";
+import { boardPipelineId, findPipeline, gateBadge, pipelineLanes, stageChip } from "./shared/taskPipelines";
+import { inSwimlane, matchesTaskFilter, NO_LANE, swimlanePatch, swimlanesOf, type TaskFilter } from "./shared/taskFactory";
+import { SavedFiltersBar, SwimlanePicker, useSwimlanes } from "./TaskFactory";
 import "./tasks.css";
 
 const api = window.botkins;
@@ -55,19 +56,11 @@ const lanes: { status: TaskStatus; label: string; hint: string }[] = [
   { status: "done", label: "Done", hint: "Nothing done yet" },
 ];
 
-const QUICK_FILTERS: { id: TaskQuickFilter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "mine", label: "Mine" },
-  { id: "review", label: "In review" },
-  { id: "blocked", label: "Blocked" },
-  { id: "high", label: "High / Urgent" },
-  { id: "unassigned", label: "Unassigned" },
-];
 
 const PRIORITIES: TaskPriority[] = ["low", "normal", "high", "urgent"];
 const MOVABLE_STATUSES: TaskStatus[] = ["later", "ready", "review", "blocked", "done"];
 
-export type TasksTarget = { taskId?: string; projectId?: string; view?: TasksViewMode; n: number };
+export type TasksTarget = { taskId?: string; projectId?: string; view?: TasksViewMode; filter?: TaskFilter; n: number };
 
 function encodeActor(actor: TaskActor | null | undefined): string {
   return actor ? `${actor.kind}:${actor.id}` : "";
@@ -114,7 +107,10 @@ export default function TasksPage({
   const [dragged, setDragged] = useState("");
   const [projectFilter, setProjectFilter] = useState<string>(""); // "" = all, "__none" = no project, else projectId
   const [epicFilter, setEpicFilter] = useState<string>("");
-  const [quickFilter, setQuickFilter] = useState<TaskQuickFilter>("all");
+  // The conditions in force beyond project and epic ("task-factory-v1"): assignee, reviewer, stage, priority, stuck, blocked.
+  const [conditions, setConditions] = useState<TaskFilter>({});
+  const [swimlanes, setSwimlanes] = useSwimlanes();
+  const [foldedLanes, setFoldedLanes] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [epicsStripOpen, setEpicsStripOpen] = useState(true);
   const [showDoneEpics, setShowDoneEpics] = useState(false);
@@ -159,14 +155,14 @@ export default function TasksPage({
       workerTasks.filter((t) => {
         if (!matchesProject(t)) return false;
         if (epicFilter && t.parentId !== epicFilter) return false;
-        if (!matchesQuickFilter(t, quickFilter, currentPersonId, epicMap)) return false;
+        if (!matchesTaskFilter(t, conditions, { me: currentPersonId, reviewersOf: (x) => effectiveReviewers(x as BotTask, x.parentId ? epicMap.get(x.parentId) : undefined) })) return false;
         if (queryLower) {
           const hay = `${taskShortKey(t)} ${t.title} ${t.body ?? ""}`.toLowerCase();
           if (!hay.includes(queryLower)) return false;
         }
         return true;
       }),
-    [workerTasks, projectFilter, epicFilter, quickFilter, currentPersonId, epicMap, queryLower],
+    [workerTasks, projectFilter, epicFilter, conditions, currentPersonId, epicMap, queryLower],
   );
 
   const inboxItems = useMemo(
@@ -192,6 +188,12 @@ export default function TasksPage({
       setEpicFilter("");
     }
     if (target.view) setView(target.view);
+    if (target.filter) {
+      const { project, epic, ...rest } = target.filter;
+      if (project) setProjectFilter(project === NO_LANE ? "__none" : project);
+      setEpicFilter(epic ?? "");
+      setConditions(rest);
+    }
     if (target.taskId) {
       const found = (state.tasks ?? []).find((t) => t.id === target.taskId);
       if (found) openTask(found);
@@ -323,6 +325,12 @@ export default function TasksPage({
   };
 
   const activeEpic = epicFilter ? epicMap.get(epicFilter) : undefined;
+  // The Board's lanes come from a pipeline ("task-pipelines-v1") when the picked Epic or project is bound to one.
+  const boardPipeline = findPipeline(
+    state.workflows,
+    boardPipelineId({ epic: activeEpic, project: projectFilter && projectFilter !== "__none" ? projectMap.get(projectFilter) : null }),
+  );
+  const pipelineOfTask = (t: BotTask) => (t.pipelineId ? findPipeline(state.workflows, t.pipelineId) : null);
 
   const boardCard = (t: BotTask) => {
     const assignee = effectiveAssignee(t);
@@ -358,6 +366,11 @@ export default function TasksPage({
                 {parentEpic.title}
               </span>
             )}
+            {!boardPipeline && (() => {
+              const chip = stageChip(t, pipelineOfTask(t));
+              return chip ? <span className={"task-stage-chip tone-" + chip.tone}>{chip.label}</span> : null;
+            })()}
+            {boardPipeline && t.gate && <span className={"task-stage-chip tone-" + (t.gate.waitingOn.some((a) => a.kind === "person") ? "warning" : "accent")}>{gateBadge(t.gate.kind)}</span>}
           </span>
           <span className="task-tile-title">{t.title}</span>
           <span className="task-meta">
@@ -405,15 +418,65 @@ export default function TasksPage({
               type="button"
               className="btn soft small"
               aria-label={"Approve " + t.title}
-              onClick={() => void act(() => (api.reviewTask ? api.reviewTask(t.id, "approved") : api.moveTask(t.id, "done")))}
+              onClick={() => void act(() => (t.gate && api.taskStageGate ? api.taskStageGate(t.id, "approve") : api.reviewTask ? api.reviewTask(t.id, "approved") : api.moveTask(t.id, "done")))}
             >
-              Approve
+              {t.gate?.reason === "bring_in" ? "Bring in" : "Approve"}
             </button>
           </div>
         ) : null}
       </article>
     );
   };
+
+  // The filter in force, as one saved-filter value: project, epic and the conditions.
+  const currentFilter: TaskFilter = {
+    ...(projectFilter && { project: projectFilter === "__none" ? NO_LANE : projectFilter }),
+    ...(epicFilter && { epic: epicFilter }),
+    ...conditions,
+  };
+  function applyFilter(next: TaskFilter) {
+    const { project, epic, ...rest } = next;
+    setProjectFilter(project ? (project === NO_LANE ? "__none" : project) : "");
+    setEpicFilter(epic && epic !== NO_LANE ? epic : "");
+    setConditions(rest);
+  }
+  const filterStages = boardPipeline ? boardPipeline.stages.map((st) => ({ id: st.id, name: st.name })) : [];
+
+  // Swimlanes ("task-factory-v1"): the Board's cards in rows by epic, assignee or priority, across every lane.
+  const swimRows = (list: BotTask[]) =>
+    swimlanesOf(list, swimlanes, {
+      epicTitle: (id) => epicMap.get(id)?.title,
+      actorName: (a) => actorDisplayName(a, state.bots, people),
+    });
+  /** A card dropped into a lane of a swimlane: its lane, and what the row says (priority, assignee or epic). */
+  async function dropInto(taskId: string, row: string, moveLane: () => Promise<unknown>) {
+    const t = taskMap.get(taskId);
+    if (!t) return;
+    await moveLane();
+    if (swimlanes === "none" || inSwimlane(t, swimlanes, row)) return;
+    const patch = swimlanePatch(swimlanes, row);
+    if (!patch) return;
+    const fresh = (state.tasks ?? []).find((x) => x.id === taskId) ?? t;
+    if ("priority" in patch) return inlinePatch(fresh, { priority: patch.priority });
+    if ("assignee" in patch) return inlinePatch(fresh, { assignee: patch.assignee });
+    await api.saveTask({
+      id: fresh.id,
+      kind: fresh.kind ?? "task",
+      title: fresh.title,
+      body: fresh.body,
+      assignee: effectiveAssignee(fresh),
+      botId: fresh.botId,
+      orchestrator: effectiveOrchestrator(fresh),
+      reviewers: effectiveReviewers(fresh, fresh.parentId ? epicMap.get(fresh.parentId) : undefined),
+      reviewRule: fresh.reviewRule,
+      targetDate: fresh.targetDate ?? null,
+      attachments: fresh.attachments,
+      projectId: fresh.projectId ?? null,
+      parentId: patch.parentId,
+      priority: fresh.priority,
+      review: fresh.review,
+    });
+  }
 
   const counted = lanes.map((lane) => ({
     ...lane,
@@ -505,20 +568,26 @@ export default function TasksPage({
         </div>
       </div>
 
-      {/* Saved / quick filter bar */}
+      {/* Saved filters ("task-factory-v1"): All, built-in presets, the person's own, the conditions, Save */}
       {view !== "inbox" && view !== "epics" && (
-        <div className="task-quick-filters" role="group" aria-label="Quick filters">
-          {QUICK_FILTERS.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              className={"task-filter-pill" + (quickFilter === f.id ? " active" : "")}
-              aria-pressed={quickFilter === f.id}
-              onClick={() => setQuickFilter(f.id)}
-            >
-              {f.label}
-            </button>
-          ))}
+        <div className="task-quick-filters">
+          <SavedFiltersBar
+            saved={state.settings.taskFilters}
+            value={currentFilter}
+            apply={applyFilter}
+            save={async (next) => {
+              try {
+                await api.setPreferences({ taskFilters: next });
+              } catch (e) {
+                fail(e);
+              }
+            }}
+            bots={state.bots}
+            people={people}
+            stages={filterStages}
+            projectName={(id) => (id === NO_LANE ? "No project" : projectMap.get(id)?.name ?? "a project")}
+            epicTitle={(id) => (id === NO_LANE ? "No epic" : epicMap.get(id)?.title ?? "an epic")}
+          />
           {activeEpic && (
             <span className="task-active-epic-chip">
               <Layers size={12} aria-hidden="true" />
@@ -528,6 +597,7 @@ export default function TasksPage({
               </button>
             </span>
           )}
+          {view === "board" && <SwimlanePicker value={swimlanes} pick={setSwimlanes} />}
         </div>
       )}
 
@@ -657,46 +727,114 @@ export default function TasksPage({
             </section>
           )}
 
-          <div className="task-board" role="list" aria-label="Tasks by stage">
-            {counted.map((lane, index) => {
-              const droppable = ["later", "ready", "done"].includes(lane.status);
-              const adds = lane.status === "later" || lane.status === "ready";
-              return (
-                <section
-                  key={lane.status}
-                  role="listitem"
-                  className={"task-col stage-" + lane.status + (dragged && droppable ? " drop" : "")}
-                  aria-label={lane.label + ", " + lane.items.length}
-                  onDragOver={(e) => droppable && dragged && e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (droppable && dragged) void act(() => api.moveTask(dragged, lane.status));
-                    setDragged("");
-                  }}
+          {/* One board per swimlane row ("task-factory-v1"); with no swimlanes, one board as before. */}
+          {swimRows(boardPipeline ? visibleTasks.filter((t) => t.pipelineId === boardPipeline.id || (t.status === "done" && !t.pipelineId)) : visibleTasks).map((row) => {
+            const folded = swimlanes !== "none" && !!foldedLanes[swimlanes + ":" + row.key];
+            const rowTasks = row.tasks as BotTask[];
+            const board = boardPipeline ? (
+              <div className="task-board pipeline" role="list" aria-label={"Tasks by " + boardPipeline.name + " stage" + (swimlanes !== "none" ? ", " + row.label : "")}>
+                {(pipelineLanes(boardPipeline, rowTasks) ?? []).map((lane, index, all) => {
+                  const items = [...lane.tasks].sort((a, b) => (lane.id === "done" ? b.updatedAt - a.updatedAt : PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || b.updatedAt - a.updatedAt));
+                  return (
+                    <section
+                      key={lane.id}
+                      role="listitem"
+                      className={"task-col stage-" + lane.mappedStatus + (dragged ? " drop" : "")}
+                      aria-label={lane.name + ", " + items.length}
+                      onDragOver={(e) => dragged && e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const id = dragged;
+                        if (id) void act(() => dropInto(id, row.key, () => (api.moveTaskStage && taskMap.get(id)?.stageId !== lane.id ? api.moveTaskStage(id, lane.id) : Promise.resolve())));
+                        setDragged("");
+                      }}
+                    >
+                      <header className="task-col-head">
+                        <span className="task-col-count">{items.length}</span>
+                        <strong>{lane.name}</strong>
+                        {lane.id !== "done" && <span className="task-gate-badge" title={"Gate: " + lane.gateLabel}>{gateBadge(lane.gate)}</span>}
+                        {index < all.length - 1 && <ChevronRight size={14} className="task-col-next" aria-hidden="true" />}
+                      </header>
+                      <div className="task-col-cards">
+                        <Folded rows={items.map(boardCard)} limit={lane.id === "done" ? 4 : 12} />
+                        {!items.length && <p className="task-col-empty">{dragged ? "Drop here" : lane.id === "done" ? "Finished work lands here." : lane.gateLabel + "."}</p>}
+                        {index === 0 && swimlanes === "none" && (
+                          <button type="button" className="task-col-add" onClick={() => openNew({ status: "ready", kind: "task" })}>
+                            <Plus size={14} aria-hidden="true" />
+                            Add task
+                          </button>
+                        )}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="task-board" role="list" aria-label={"Tasks by stage" + (swimlanes !== "none" ? ", " + row.label : "")}>
+                {counted.map((lane, index) => {
+                  const items = lane.items.filter((t) => rowTasks.includes(t));
+                  const droppable = ["later", "ready", "done"].includes(lane.status);
+                  // In a swimlane a card may also cross rows within its own lane (priority, assignee or epic).
+                  const takes = droppable || swimlanes !== "none";
+                  const adds = swimlanes === "none" && (lane.status === "later" || lane.status === "ready");
+                  return (
+                    <section
+                      key={lane.status}
+                      role="listitem"
+                      className={"task-col stage-" + lane.status + (dragged && takes ? " drop" : "")}
+                      aria-label={lane.label + ", " + items.length}
+                      onDragOver={(e) => takes && dragged && e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const id = dragged;
+                        const from = taskMap.get(id);
+                        if (id && from && (droppable || from.status === lane.status))
+                          void act(() => dropInto(id, row.key, () => (droppable && from.status !== lane.status ? api.moveTask(id, lane.status) : Promise.resolve())));
+                        setDragged("");
+                      }}
+                    >
+                      <header className="task-col-head">
+                        <span className="task-col-count">{items.length}</span>
+                        <strong>{lane.label}</strong>
+                        {index < counted.length - 1 && <ChevronRight size={14} className="task-col-next" aria-hidden="true" />}
+                      </header>
+                      <div className="task-col-cards">
+                        <Folded rows={items.map(boardCard)} limit={lane.status === "done" ? 4 : 12} />
+                        {!items.length && !adds && <p className="task-col-empty">{dragged && takes ? "Drop here" : swimlanes === "none" ? lane.hint : ""}</p>}
+                        {adds && (
+                          <button
+                            type="button"
+                            className="task-col-add"
+                            onClick={() => openNew({ status: lane.status as "later" | "ready", kind: "task" })}
+                          >
+                            <Plus size={14} aria-hidden="true" />
+                            Add task
+                          </button>
+                        )}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            );
+            if (swimlanes === "none") return <div key={row.key}>{board}</div>;
+            return (
+              <section key={row.key} className={"task-swimlane" + (folded ? " folded" : "")} aria-label={row.label}>
+                <button
+                  type="button"
+                  className="task-swimlane-head"
+                  aria-expanded={!folded}
+                  onClick={() => setFoldedLanes((prev) => ({ ...prev, [swimlanes + ":" + row.key]: !folded }))}
                 >
-                  <header className="task-col-head">
-                    <span className="task-col-count">{lane.items.length}</span>
-                    <strong>{lane.label}</strong>
-                    {index < counted.length - 1 && <ChevronRight size={14} className="task-col-next" aria-hidden="true" />}
-                  </header>
-                  <div className="task-col-cards">
-                    <Folded rows={lane.items.map(boardCard)} limit={lane.status === "done" ? 4 : 12} />
-                    {!lane.items.length && !adds && <p className="task-col-empty">{dragged && droppable ? "Drop here" : lane.hint}</p>}
-                    {adds && (
-                      <button
-                        type="button"
-                        className="task-col-add"
-                        onClick={() => openNew({ status: lane.status as "later" | "ready", kind: "task" })}
-                      >
-                        <Plus size={14} aria-hidden="true" />
-                        Add task
-                      </button>
-                    )}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
+                  {folded ? <ChevronRight size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+                  <strong>{row.label}</strong>
+                  <span className="task-col-count">{row.tasks.length}</span>
+                </button>
+                {!folded && board}
+              </section>
+            );
+          })}
+          {swimlanes !== "none" && visibleTasks.length === 0 && <p className="task-col-empty">No tasks match the current filters.</p>}
         </>
       )}
 
@@ -893,7 +1031,24 @@ export default function TasksPage({
                           )}
                         </td>
                         <td className="col-stage">
-                          {running ? (
+                          {pipelineOfTask(t) && t.stageId ? (
+                            // A task in a pipeline: its stage, picked from the pipeline's own stages.
+                            running ? (
+                              <span className="task-stage-chip tone-accent">{stageChip(t, pipelineOfTask(t))?.label}</span>
+                            ) : (
+                              <select
+                                className={"tasks-inline-select status-" + t.status}
+                                aria-label={"Stage for " + t.title}
+                                value={t.status === "done" ? "done" : t.stageId}
+                                onChange={(e) => api.moveTaskStage && void act(() => api.moveTaskStage!(t.id, e.target.value))}
+                              >
+                                {pipelineOfTask(t)!.stages.map((st) => (
+                                  <option key={st.id} value={st.id}>{st.name}</option>
+                                ))}
+                                <option value="done">Done</option>
+                              </select>
+                            )
+                          ) : running ? (
                             <span className="task-status-pill status-working">working</span>
                           ) : (
                             <select
@@ -1150,14 +1305,22 @@ export default function TasksPage({
                       {item.reason === "review" && (
                         <>
                           <button type="button" className="btn soft small" onClick={() => openTask(t, true)}>
-                            <RotateCcw size={13} aria-hidden="true" /> Request changes
+                            <RotateCcw size={13} aria-hidden="true" /> {t.gate ? "Send back" : "Request changes"}
                           </button>
                           <button
                             type="button"
                             className="btn primary small"
-                            onClick={() => void act(() => (api.reviewTask ? api.reviewTask(t.id, "approved") : api.moveTask(t.id, "done")))}
+                            onClick={() =>
+                              void act(() =>
+                                t.gate && api.taskStageGate
+                                  ? api.taskStageGate(t.id, "approve")
+                                  : api.reviewTask
+                                    ? api.reviewTask(t.id, "approved")
+                                    : api.moveTask(t.id, "done"),
+                              )
+                            }
                           >
-                            <Check size={13} aria-hidden="true" /> Approve
+                            <Check size={13} aria-hidden="true" /> {t.gate?.reason === "bring_in" ? "Bring in" : "Approve"}
                           </button>
                         </>
                       )}

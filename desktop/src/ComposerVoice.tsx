@@ -52,6 +52,7 @@ export function useComposerVoice({
   const [note, setNote] = useState<Note | null>(null);
   const language = useRef<string | undefined>(undefined);
   const provider = useRef<string | undefined>(undefined);
+  const startingLive = useRef(false);
   const liveState = useLive();
   // The dock's keyboard button puts the message box back while the call goes on. Each call starts docked.
   const [typing, setTyping] = useState(false);
@@ -160,6 +161,8 @@ export function useComposerVoice({
   }
 
   async function live() {
+    if (startingLive.current) return;
+    startingLive.current = true;
     setNote(null);
     try {
       const settings = await api.voiceSettings();
@@ -180,6 +183,8 @@ export function useComposerVoice({
       startLive(id, provider, botVoice?.working);
     } catch (e) {
       setNote({ text: voiceError(e), error: true });
+    } finally {
+      startingLive.current = false;
     }
   }
 

@@ -309,3 +309,391 @@
   font: 400 12px/16px var(--font-body);
   text-align: right;
 }
+
+/* The coordinator ("project-coordinator-v1"): who wears the role, the Threads filters, and the Brief. */
+.project-workspace .pw-coordinator {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 8px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted);
+  font: 400 13px/18px var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.pw-coordinator:hover,
+.pw-coordinator:focus-visible {
+  background: var(--hover);
+  color: var(--ink);
+}
+.pw-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 4px 4px;
+}
+.project-workspace .pw-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: var(--ink);
+  font: 500 12px/16px var(--font-body);
+  cursor: pointer;
+}
+.pw-filter[aria-checked="true"] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.pw-filter:hover,
+.pw-filter:focus-visible {
+  border-color: var(--line-strong);
+}
+.pw-filter-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.pw-thread-sub {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pw-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--hover);
+  font: 400 11px/16px var(--font-mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pw-by-coordinator {
+  flex: none;
+  color: var(--accent, var(--info));
+}
+.pw-status.positive {
+  background: var(--success-soft, var(--info-soft));
+  color: var(--success, var(--info));
+}
+.pw-status.negative {
+  background: var(--danger-soft, var(--warning-soft));
+  color: var(--danger, var(--warning));
+}
+.pw-status.accent {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.pw-status.neutral {
+  background: var(--hover);
+  color: var(--muted);
+}
+.pw-card-head.as-row {
+  cursor: default;
+}
+.pw-card-head h3 {
+  margin: 0;
+}
+.pw-icon.small {
+  width: 26px;
+  height: 26px;
+  color: var(--muted);
+}
+.pw-icon.small:hover,
+.pw-icon.small:focus-visible {
+  background: var(--hover);
+  color: var(--ink);
+}
+.pw-brief-text {
+  max-height: 320px;
+  overflow-y: auto;
+  font: 400 14px/20px var(--font-body);
+  color: var(--ink-2, var(--ink));
+}
+.pw-brief-text h1,
+.pw-brief-text h2,
+.pw-brief-text h3 {
+  margin: 8px 0 2px;
+  font: 600 14px/20px var(--font-body);
+}
+.pw-brief-text p,
+.pw-brief-text ul,
+.pw-brief-text ol {
+  margin: 0 0 6px;
+}
+.pw-brief-edit {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  color: var(--ink);
+  font: 400 13px/19px var(--font-mono);
+}
+.pw-brief-edit:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.pw-brief-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.pw-byline {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font: 400 12px/16px var(--font-body);
+}
+.composer-agent-mark {
+  flex: none;
+  color: var(--accent, var(--info));
+}
+.coordinator-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.coordinator-bots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A result card in a project chat: a thread or a task of the project, and how it went. */
+.project-result-card {
+  align-self: stretch;
+  max-width: 560px;
+  margin: 6px 0;
+}
+.project-result-card .prc-body {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+.project-result-card button.prc-body {
+  cursor: pointer;
+}
+.project-result-card button.prc-body:hover,
+.project-result-card button.prc-body:focus-visible {
+  border-color: var(--line-strong);
+}
+.prc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.prc-icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  color: var(--muted);
+}
+.prc-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font: 600 14px/20px var(--font-body);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.prc-badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 7px;
+  font: 600 12px/16px var(--font-body);
+}
+.prc-badge.positive {
+  background: var(--success-soft, var(--info-soft));
+  color: var(--success, var(--info));
+}
+.prc-badge.warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.prc-badge.negative {
+  background: var(--danger-soft, var(--warning-soft));
+  color: var(--danger, var(--warning));
+}
+.prc-badge.accent {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.prc-badge.neutral {
+  background: var(--hover);
+  color: var(--muted);
+}
+.prc-chevron {
+  flex: none;
+  color: var(--muted);
+}
+.prc-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--muted);
+  font: 400 12px/16px var(--font-body);
+}
+.prc-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: 400 11px/16px var(--font-mono);
+}
+.prc-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--ink-2, var(--ink));
+  font: 400 13px/19px var(--font-body);
+  white-space: pre-wrap;
+}
+.coordinator-bots .job-bot[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.project-result-card .prc-head,
+.project-result-card .prc-caption,
+.project-result-card .prc-summary {
+  justify-content: flex-start;
+  text-align: left;
+}
+.project-result-card .prc-body {
+  align-items: stretch;
+}
+
+/* The Board card's factory line ("task-factory-v1", TaskFactory.tsx FactorySummary). */
+.pw-factory {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.pw-cycle {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pw-cycle li {
+  display: grid;
+  grid-template-columns: minmax(56px, auto) 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font: 400 13px/18px var(--font-body);
+  color: var(--ink-2, var(--ink));
+}
+.pw-cycle-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--sunken, var(--hover));
+  overflow: hidden;
+}
+.pw-cycle-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.pw-cycle-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.pw-stuck {
+  display: grid;
+  gap: 4px;
+}
+.pw-stuck-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--warning-text, var(--warning));
+  font: 600 13px/18px var(--font-body);
+  cursor: pointer;
+}
+.pw-stuck-more {
+  margin-left: auto;
+  color: var(--accent-text, var(--accent));
+  font-weight: 500;
+}
+.pw-stuck-head:focus-visible,
+.pw-stuck li button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.pw-stuck ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pw-context .pw-stuck li button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  margin: 0 -6px;
+  width: calc(100% + 12px);
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm, 8px);
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.pw-stuck li button:hover {
+  background: var(--hover);
+}
+.pw-stuck-title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 13px/18px var(--font-body);
+}
+.pw-stuck-title,
+.pw-stuck-why {
+  display: block;
+  text-align: left;
+}
+.pw-stuck-why {
+  color: var(--muted);
+  font: 400 12px/16px var(--font-body);
+}
+.pw-stuck-why.blocked {
+  color: var(--danger-text, var(--danger));
+}

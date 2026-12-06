@@ -153,13 +153,22 @@ export class CodexVoice {
    */
   async live({ sdp, voice, instructions, tools = [], chatId, botId, botName, name, author }) {
     const id = "codex-" + randomUUID();
-    const session = { id, threadId: null, rpc: null, dir: null, ended: false };
+    const session = { id, threadId: null, rpc: null, dir: null, ended: false, chatId: chatId ?? null };
+    // One live Codex voice session per chat: starting a new one replaces any stale or in-flight
+    // session for the same chat so two app-server instances can never double-transcribe or race ask_bot.
+    if (chatId) {
+      for (const existing of [...this.sessions.values()]) {
+        if (!existing.preview && existing.chatId === chatId) void this.stop(existing);
+      }
+    }
     this.sessions.set(id, session);
     // Before anything is started: a tool call must find its chat as soon as the voice can speak.
     if (chatId) this.onSession(id, { chatId, botId, ...(author && { author }) });
     try {
       session.dir = await mkdtemp(join(tmpdir(), "botkins-voice-"));
+      if (session.ended) throw new Error("Codex voice session was replaced.");
       const rpc = (session.rpc = await this.connect());
+      if (session.ended) throw new Error("Codex voice session was replaced.");
       let answer;
       const answered = new Promise((resolve, reject) => (answer = { resolve, reject }));
       answered.catch(() => {});
@@ -263,6 +272,7 @@ export class CodexVoice {
       );
       const timer = setTimeout(() => answer.reject(new Error("Codex didn't answer in time.")), ANSWER_MS);
       const remote = await answered.finally(() => clearTimeout(timer));
+      if (session.ended) throw new Error("Codex voice session was replaced.");
       return { sdp: remote, id };
     } catch (error) {
       this.log("Codex voice: " + (error?.message ?? error));
@@ -384,7 +394,7 @@ export class CodexVoice {
     if (session) void this.stop(session);
   }
   async stop(session) {
-    if (session.ended) return;
+    const first = !session.ended;
     session.ended = true;
     if (session.watchdog) {
       clearTimeout(session.watchdog);
@@ -392,7 +402,10 @@ export class CodexVoice {
     }
     this.sessions.delete(session.id);
     const { rpc, threadId, dir } = session;
-    if (rpc && threadId) await rpc.request("thread/realtime/stop", { threadId }, 10_000).catch(() => {});
+    session.rpc = null;
+    session.threadId = null;
+    session.dir = null;
+    if (first && rpc && threadId) await rpc.request("thread/realtime/stop", { threadId }, 10_000).catch(() => {});
     await rpc?.close?.().catch(() => {});
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
   }

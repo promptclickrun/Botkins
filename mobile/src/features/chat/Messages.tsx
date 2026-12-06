@@ -33,6 +33,7 @@ import { WorkflowActionCard } from "./WorkflowActionCard";
 import { A2uiSurface } from "./A2uiSurface";
 import { readAloudText } from "./readAloudText";
 import { IncomingAgentRail } from "./AgentMessageRail";
+import { ProjectResultCard } from "@/features/projects/ProjectResultCard";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { useChatPeople } from "./ChatPeopleLook";
 import { authorOf, personTag, sideOf } from "./chatSides";
@@ -849,6 +850,8 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   // written (under the text in the person's own message). A reply still
   // being written is left alone until it ends, so half a path is never asked about.
   const links = useMessageLinks(chatId, message.text ?? "", message.role !== "command" && !(latest && run?.status === "Working"));
+  // A project's result card ("project-coordinator-v1"): Botkins' notice about a thread or a task, never a bot's reply.
+  if (message.projectCard) return <ProjectResultCard card={message.projectCard} bots={bots} onOpenChat={onOpenChat} />;
   if (message.role === "user") {
     if (isAgentMessage(message)) {
       return <IncomingAgentRail message={message} bots={bots} onOpenChat={onOpenChat} />;

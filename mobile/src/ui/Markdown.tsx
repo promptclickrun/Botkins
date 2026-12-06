@@ -174,7 +174,7 @@ function inline(tokens: Token[] | undefined, ctx: Ctx, key = "i"): ReactNode[] {
         return (
           <Text
             key={k}
-            style={[ctx.scale.mono, { fontSize: (ctx.base.fontSize ?? ctx.scale.callout.fontSize) - 2, lineHeight: undefined, backgroundColor: codeBg, color: codeFg }, linked && { textDecorationLine: "underline" }]}
+            style={[ctx.scale.mono, { fontStyle: "normal", fontSize: (ctx.base.fontSize ?? ctx.scale.callout.fontSize) - 2, lineHeight: undefined, backgroundColor: codeBg, color: codeFg }, linked && { textDecorationLine: "underline" }]}
             {...(linked && { onPress: () => ctx.paths?.open(code), accessibilityRole: "link" as const })}
           >
             {/* No-break spaces: an ordinary one is left behind as an empty box when the code wraps to the next line. */}
@@ -590,6 +590,8 @@ export type MarkdownProps = {
   text: string;
   /** The text color. Defaults to the theme's ink. */
   color?: string;
+  /** Italicize prose runs (used for older interim updates on the chat canvas). Inline code stays upright. */
+  italic?: boolean;
   /** "body" for chat messages, "small" for cards and panels. */
   size?: "body" | "small";
   /** Shows the text as written, without Markdown. */
@@ -609,7 +611,7 @@ export type MarkdownProps = {
 };
 
 /** Renders Markdown. Safe to re-render while a reply streams in. */
-export const Markdown = memo(function Markdown({ text, color, size = "body", plain, inline: inlineOnly, highlight, wrapCode, foldCode = true, paths, streaming = false }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, color, italic = false, size = "body", plain, inline: inlineOnly, highlight, wrapCode, foldCode = true, paths, streaming = false }: MarkdownProps) {
   const { colors, type: scale } = useTheme();
   const openLink = useContext(MessageLink);
   const hold = useContext(LinkHold);
@@ -618,7 +620,7 @@ export const Markdown = memo(function Markdown({ text, color, size = "body", pla
   const prefWrap = useChatPrefs((prefs) => prefs.wrapCode);
   const doHighlight = highlight ?? prefHighlight;
   const wrap = wrapCode ?? prefWrap;
-  const base = useMemo<TextStyle>(() => ({ ...(size === "small" ? scale.subhead : scale.callout), color: color ?? colors.ink }), [size, color, colors, scale]);
+  const base = useMemo<TextStyle>(() => ({ ...(size === "small" ? scale.subhead : scale.callout), color: color ?? colors.ink, ...(italic && { fontStyle: "italic" }) }), [size, color, italic, colors, scale]);
   const streamCache = useRef<MarkdownStreamCache | undefined>(undefined);
 
   const parsed = useMemo(() => {

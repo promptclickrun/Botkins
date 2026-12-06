@@ -233,6 +233,8 @@ export default function RootLayout() {
               <Stack.Screen name="projects/[id]/chats" />
               <Stack.Screen name="projects/[id]/todos" />
               <Stack.Screen name="projects/[id]/jobs" />
+              <Stack.Screen name="projects/[id]/coordinator" />
+              <Stack.Screen name="projects/[id]/brief" />
               <Stack.Screen name="projects/[id]/artifacts" />
               <Stack.Screen name="projects/[id]/spaces" />
               <Stack.Screen name="projects/[id]/access" />

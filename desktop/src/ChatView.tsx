@@ -71,6 +71,7 @@ import { finishedCrewLine, storyChapters, storySteps, type StoryUpdate } from ".
 import { QuoteContext } from "./Composer";
 import { MentionChips } from "./MentionMenu";
 import { AgentMessageRail, IncomingAgentRail } from "./AgentMessageRail";
+import { ProjectResultCard } from "./ProjectResultCard";
 import { answerReceiptLabel, buildTurnDispatches, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { isStepCoveredByRail } from "./activityModel";
 import RequestPanel from "./RequestPanel";
@@ -110,7 +111,7 @@ import { PersonBadge, useMentionDirectory, type ChatPerson } from "./PersonBadge
 import type { Bot, Chat, ChatMode, Message, Run, State } from "./types";
 import { closed, sessionTodos, TRANSFER_TODOS } from "../desktop/link/session-todos";
 import { CONTINUE_OPEN_STEPS, keptLine, openLine } from "./keep";
-import { chatDisplayEntries, isVoiceTranscriptInterim, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
+import { chatDisplayEntries, isVoiceTranscriptInterim, latestActiveInterimKey, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
 import { teamCan } from "./teamAccess";
 import { regenerateTitleItem, useMenu } from "./Pages";
 import {
@@ -1404,21 +1405,25 @@ function ChatViewBody({
     // Older hosts send the currently streaming thought before they publish timed reasoning.
     const orderedRun = live && !run.reasoning?.length && liveThinking?.trim()
       ? { ...run, reasoning: [{ id: "live", text: liveThinking, started: run.time }] } : run;
-    for (const event of orderedRunEvents(orderedRun, chat.messages, { includeReplies: group, includeHelperSteps: true })) {
+    const timelineEvents = orderedRunEvents(orderedRun, chat.messages, { includeReplies: group, includeHelperSteps: true });
+    const lastActiveInterimKey = latestActiveInterimKey(timelineEvents, live);
+    for (const event of timelineEvents) {
       if (event.kind === "interim" || event.kind === "reasoning") {
         const isReasoning = event.kind === "reasoning";
         const hasTextContent = !!event.value.text.trim();
         if (isReasoning && !hasTextContent) continue;
         if (!isReasoning && hasTextContent && showUpdates) receiptUpdates.push({ key: event.key, at: event.at, text: event.value.text });
         if (hasTextContent) {
+          const isLatestActiveInterim = !isReasoning && live && event.key === lastActiveInterimKey;
           const update = isReasoning
             ? <ReasoningUpdate text={event.value.text} />
-            : <InterimUpdate text={event.value.text} files={files} />;
+            : <InterimUpdate text={event.value.text} files={files} active={isLatestActiveInterim} />;
+          const settled = isReasoning ? update : <InterimUpdate text={event.value.text} files={files} active={false} />;
           events.push({
             kind: event.kind, at: event.at, order: event.order, key: event.key,
             body: isReasoning ? (showThinking && thinkingMode === "open" && !islandMode ? update : null) : (updateInChat({ live, showUpdates, showThinking, thinkingMode, islandMode }) ? update : null),
-            fold: isReasoning ? (showThinking && thinkingMode !== "hidden" ? update : null) : (showUpdates ? update : null),
-            details: update,
+            fold: isReasoning ? (showThinking && thinkingMode !== "hidden" ? update : null) : (showUpdates ? settled : null),
+            details: settled,
           });
         }
         if (!isReasoning) {
@@ -1774,6 +1779,7 @@ function ChatViewBody({
                 <ContextDetails
                   chat={chat}
                   runs={state.runs.filter((r) => r.chatId === chat.id)}
+                  fallbackModel={model}
                   busy={busy}
                   close={() => setContextOpen(false)}
                   compact={() => {
@@ -1937,7 +1943,9 @@ function ChatViewBody({
                   textFromCards: !payload.mediaText && payload.a2uiSurfaces.length > 0 ? true : undefined,
                 };
               }
-              return isAgentMessage(message) ? (
+              return message.projectCard ? (
+                <ProjectResultCard key={historic.from + i} id={`message-${chat.id}-${historic.from + i}`} card={message.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} />
+              ) : isAgentMessage(message) ? (
                 <IncomingAgentRail
                   key={historic.from + i}
                   id={`message-${chat.id}-${historic.from + i}`}
@@ -2028,7 +2036,9 @@ function ChatViewBody({
             return (
               <Fragment key={i}>
                 {(m.text || m.actionCard || !!m.a2uiSurfaces?.length || m.role !== "assistant") && (
-                  isAgentMessage(m) ? (
+                  m.projectCard ? (
+                    <ProjectResultCard id={`message-${chat.id}-${loadedFrom + i}`} card={m.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} />
+                  ) : isAgentMessage(m) ? (
                     <IncomingAgentRail
                       id={`message-${chat.id}-${loadedFrom + i}`}
                       message={m}

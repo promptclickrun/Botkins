@@ -121,6 +121,7 @@ async function handle(method,p) {
     case 'session.release': handles.delete(p.id); return pool.releaseSession(p.id);
     case 'session.switchModel': return h.switchModel(p.selection);
     case 'session.setMode': return h.setMode(p.mode);
+    case 'session.cancelTool': return h.cancelTool(p.toolCallId,p.reason);
     case 'session.sideQuestion': return h.sideQuestion(p.question);
     default: return h[method.slice(8)]();
   }

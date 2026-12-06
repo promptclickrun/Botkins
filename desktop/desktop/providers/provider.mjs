@@ -355,6 +355,14 @@ export class ProviderSession {
   async stopHelper(_id) {
     unsupported("stopping one helper");
   }
+  /**
+   * Ends one running tool call of the reply in progress as a failed call that says `reason`, and
+   * lets the model go on with that result. The workspace's tool time limit uses it. Resolves true
+   * when the call was found and ended; false when this backend can't, and the turn then ends.
+   */
+  async cancelTool(_id, _reason) {
+    return false;
+  }
   /** Ends this use of the session. The provider may keep it warm for the next turn. */
   async close() {}
   /** { model, reasoningEffort } the session is really using, or null. */

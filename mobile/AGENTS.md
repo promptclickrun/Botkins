@@ -474,6 +474,7 @@ Dictation, reading replies aloud and live voice, in `src/features/voice/`. `link
 | `BOTKINS_DEV_BOT_VOICE` | `off` leaves `bot-voice-v1` out, as an older computer would: a bot's page says "Update the app on your computer" on its Voice row. |
 | `BOTKINS_DEV_AGENTS` | `off` leaves `agent-templates-v1` out, as an older computer would: Marketplace › Agents says to update the app on the computer. |
 | `BOTKINS_DEV_JOBS` | `off` leaves `project-jobs-v1` out, as a computer from before jobs: a project's page has no Jobs. |
+| `BOTKINS_DEV_COORDINATOR` | `off` leaves `project-coordinator-v1` out, as a computer from before the coordinator: no Brief or Coordinator rows, and the Jobs composer stays. |
 | `BOTKINS_DEV_PROJECT_CHAT` | `off` leaves `project-chat-v1` out, as a computer from before project chats: a project's page keeps New chat and Start job. |
 | `BOTKINS_DEV_PLUGINS` | `off` leaves `plugins-v1` and the `plugins` part out, as an older computer would. `old` keeps `plugins-v1` and leaves `plugin-starts-v1` out: descriptions in the old shape with no mark. `held` starts as after the computer's update: plugins with a note, still on (a folder that was linked for its skills, one not shown whole before), and one whose copy needs an update. |
 

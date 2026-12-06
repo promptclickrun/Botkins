@@ -10,6 +10,15 @@
 
 export const LOCAL_HOST_ID = "local";
 export const SCOPED_PREFIX = "rh~";
+
+/**
+ * The computer Settings applies to in the unified view: the chosen remote while it is still in the view
+ * (`remotes` are `unifiedEntries()` rows, each `{ host: { id }, snapshot }`), else this computer.
+ */
+export function activeSettingsHostId(chosen, remotes = []) {
+  if (typeof chosen !== "string" || !chosen || chosen === LOCAL_HOST_ID) return LOCAL_HOST_ID;
+  return remotes.some((entry) => entry?.host?.id === chosen) ? chosen : LOCAL_HOST_ID;
+}
 export const MERGED_BUILTIN_PREFIX = "unified~builtin~";
 const MERGEABLE_BUILTINS = new Set(["today", "feed", "ideas", "goals"]);
 
@@ -120,11 +129,15 @@ function scopeChannel(conn, s, meta) {
   };
 }
 
+/** A pipeline's id on another host: a built-in pipeline ("builtin:…") is the same on every host, a workflow's is scoped. */
+const scopePipelineId = (id, s) => (String(id).startsWith("builtin:") ? id : s(id));
+
 function scopeWorkflow(wf, s, meta) {
   if (!wf || typeof wf !== "object") return wf;
   return {
     ...wf,
     id: s(wf.id),
+    ...(hasText(wf.projectId) && { projectId: s(wf.projectId) }),
     ...(Array.isArray(wf.nodes) && {
       nodes: wf.nodes.map((node) => {
         if (!node || typeof node !== "object" || !node.config || typeof node.config !== "object") return node;
@@ -235,6 +248,14 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
         ...(hasText(msg?.botId) && { botId: s(msg.botId) }),
         ...(hasText(msg?.runId) && { runId: s(msg.runId) }),
         ...(msg?.actionCard && { actionCard: scopeActionCard(msg.actionCard, s) }),
+        ...(msg?.projectCard && {
+          projectCard: {
+            ...msg.projectCard,
+            ...(hasText(msg.projectCard.chatId) && { chatId: s(msg.projectCard.chatId) }),
+            ...(hasText(msg.projectCard.taskId) && { taskId: s(msg.projectCard.taskId) }),
+            ...(hasText(msg.projectCard.botId) && { botId: s(msg.projectCard.botId) }),
+          },
+        }),
       })),
     }),
     ...meta,
@@ -274,6 +295,9 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
     // What a task is tied to names other tasks of the same host (desktop/tasks.mjs, `links`).
     ...(hasText(task.parentId) && { parentId: s(task.parentId) }),
     ...(Array.isArray(task.dependsOn) && { dependsOn: task.dependsOn.map(s) }),
+    // Its pipeline (a workflow of the same host; a built-in one is the same everywhere) and worktree thread ("task-pipelines-v1").
+    ...(hasText(task.pipelineId) && { pipelineId: scopePipelineId(task.pipelineId, s) }),
+    ...(hasText(task.threadChatId) && { threadChatId: s(task.threadChatId) }),
     ...meta,
   }));
 
@@ -292,6 +316,13 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
   const projects = (Array.isArray(snap.projects) ? snap.projects : []).map((project) => ({
     ...project,
     id: s(project.id),
+    ...(project.coordinator && typeof project.coordinator === "object" && hasText(project.coordinator.botId) && {
+      coordinator: { ...project.coordinator, botId: s(project.coordinator.botId) },
+    }),
+    ...(hasText(project.defaultPipelineId) && { defaultPipelineId: scopePipelineId(project.defaultPipelineId, s) }),
+    ...(project.brief && typeof project.brief === "object" && hasText(project.brief.updatedBy) && project.brief.updatedBy !== "person" && {
+      brief: { ...project.brief, updatedBy: s(project.brief.updatedBy) },
+    }),
     ...(Array.isArray(project.todos) && {
       todos: project.todos.map((todo) => ({ ...todo, ...(hasText(todo?.id) && { id: s(todo.id) }) })),
     }),
@@ -801,6 +832,21 @@ export function rescopeResult(name, hostId, result) {
   }
   if (name === "workflowImportText" && result && typeof result === "object" && result.workflow) {
     return { ...result, workflow: scopeWorkflow(result.workflow, s, { hostId }) };
+  }
+  if (name === "startProjectThread" && result && typeof result === "object" && hasText(result.chatId)) return { ...result, chatId: s(result.chatId) };
+  if ((name === "setTaskPipeline" || name === "moveTaskStage" || name === "taskStageGate") && hasText(result)) return s(result);
+  if (name === "setProjectPipeline" && hasText(result)) return scopePipelineId(result, s);
+  if (name === "taskPipelines" && Array.isArray(result)) return result.map((p) => (p && typeof p === "object" && hasText(p.id) ? { ...p, id: scopePipelineId(p.id, s), ...(hasText(p.projectId) && { projectId: s(p.projectId) }) } : p));
+  if (name === "saveTaskPipeline" && result && typeof result === "object" && hasText(result.id)) return { ...result, id: scopePipelineId(result.id, s), ...(hasText(result.projectId) && { projectId: s(result.projectId) }) };
+  if (name === "setProjectCoordinator" && result && typeof result === "object" && hasText(result.botId)) return { ...result, botId: s(result.botId) };
+  if (name === "projectThreadStatus" && result && typeof result === "object") {
+    return {
+      ...result,
+      ...(result.project && { project: { ...result.project, id: s(result.project.id) } }),
+      ...(result.coordinator && { coordinator: { ...result.coordinator, botId: s(result.coordinator.botId) } }),
+      threads: (result.threads ?? []).map((t) => ({ ...t, chatId: s(t.chatId), ...(hasText(t.botId) && { botId: s(t.botId) }), ...(hasText(t.taskId) && { taskId: s(t.taskId) }), ...(hasText(t.epicId) && { epicId: s(t.epicId) }) })),
+      tasks: (result.tasks ?? []).map((t) => ({ ...t, id: s(t.id), ...(hasText(t.chatId) && { chatId: s(t.chatId) }), ...(hasText(t.parentId) && { parentId: s(t.parentId) }) })),
+    };
   }
   if (name === "startProjectJob" && Array.isArray(result)) {
     return result.map((id) => (typeof id === "string" ? s(id) : id));

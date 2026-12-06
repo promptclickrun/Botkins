@@ -51,7 +51,7 @@ import LoadingGrid from "./LoadingGrid";
 import { ActivityPage } from "./Work";
 import { WORK_TABS, WorkBack, type WorkNav, type WorkTab } from "./WorkBar";
 import RoutinesPage from "./Routines";
-import TasksPage from "./Tasks";
+import TasksPage, { type TasksTarget } from "./Tasks";
 import Usage from "./Usage";
 import { HostBanner, HostSwitcher, HostUnreachable } from "./RemoteHosts";
 import BotForm from "./BotForm";
@@ -71,6 +71,8 @@ import RequestPanel from "./RequestPanel";
 import { ProfileMigrationPrompt, useMigrationPrompt } from "./ProfileSettings";
 import type { Attachment, BoardItem, Bot, Chat, MarketAgentTemplate, MentionInput, Message, MessageAgent, ModelChoice, Project, State } from "./types";
 import ProjectWorkspace, { AgentPicker } from "./ProjectWorkspace";
+import { hasCoordinator } from "./ProjectCoordinator";
+import { nextAgent } from "./shared/projectCoordinator";
 import { canUseProject } from "./access";
 import { mentionKey, type DraftMention } from "./MentionMenu";
 import { refKey, RECORDS_ONLY_TEXT, withRail, type RailRef } from "./shared/composerRail";
@@ -401,7 +403,7 @@ function App() {
   // Where Projects opens; `n` remounts the page for each visit (src/Projects.tsx).
   const [projectTarget, setProjectTarget] = useState<ProjectsTarget>({ n: 0 });
   // Where Tasks opens: an optional task/epic id or project filter (src/Tasks.tsx).
-  const [taskTarget, setTaskTarget] = useState<{ taskId?: string; projectId?: string; n: number }>({ n: 0 });
+  const [taskTarget, setTaskTarget] = useState<TasksTarget>({ n: 0 });
   // Where the Wiki opens: a page's path, or its home (src/Wiki.tsx).
   const [wikiTarget, setWikiTarget] = useState<WikiTarget>({ n: 0 });
   // Set while a wiki page has unsaved changes: asks before the person leaves it.
@@ -658,10 +660,10 @@ function App() {
       setProjectTarget((t) => ({ ...target, n: t.n + 1 }));
     });
   }
-  function openTask(taskId?: string, projectId?: string) {
+  function openTask(taskId?: string, projectId?: string, filter?: TasksTarget["filter"]) {
     leave(() => {
       nav("Tasks");
-      setTaskTarget((t) => ({ taskId, projectId, n: t.n + 1 }));
+      setTaskTarget((t) => ({ taskId, projectId, ...(filter && { filter, view: "board" as const }), n: t.n + 1 }));
     });
   }
   function workPage(tab: WorkTab) {
@@ -987,10 +989,10 @@ function App() {
   function projectAgents(project: Project | undefined) {
     return project ? state!.bots.filter((b) => !b.hidden && canUseProject(state!, b, project)) : [];
   }
-  /** Who a project chat's next message goes to: the person's pick, else the last agent there, else its first bot. */
+  /** Who a project chat's next message goes to: the person's pick, else the project's coordinator, else the last agent there, else its first bot. */
   function agentOf(c: Chat) {
-    const bots = projectAgents(state!.projects?.find((p) => p.id === c.projectId));
-    return [agentPicks[c.id]?.botId, c.lastAgent, c.botId].map((id) => bots.find((b) => b.id === id)).find(Boolean) ?? bots[0];
+    const project = state!.projects?.find((p) => p.id === c.projectId);
+    return nextAgent(c, projectAgents(project), agentPicks[c.id]?.botId, hasCoordinator(state!) ? project?.coordinator?.botId : undefined);
   }
   function messageAgent(c: Chat): MessageAgent | undefined {
     const bot = agentOf(c);
@@ -1012,7 +1014,11 @@ function App() {
       (!state?.remote?.using || state.remote.using.capabilities.includes("chat-typing-v1"));
     const projectChat = key !== "home" && chat?.projectChat ? chat : undefined;
     const agent = projectChat ? agentOf(projectChat) : undefined;
-    const agentModel = projectChat ? (agentPicks[projectChat.id]?.model ?? chatDefault(state!.settings, undefined, agent)) : undefined;
+    // The coordinator answers on its own model and thinking when the person picks none (desktop/coordinator.mjs).
+    const coordinatorSetting = projectChat && hasCoordinator(state!) ? state!.projects?.find((p) => p.id === projectChat.projectId)?.coordinator : undefined;
+    const coordinatorBase = coordinatorSetting && agent && coordinatorSetting.botId === agent.id ? coordinatorSetting.model ?? (coordinatorSetting.thinking ? chatDefault(state!.settings, undefined, agent) : undefined) : undefined;
+    const coordinatorModel = coordinatorBase ? { ...coordinatorBase, ...(coordinatorSetting?.thinking && { reasoningEffort: coordinatorSetting.thinking }) } : undefined;
+    const agentModel = projectChat ? (agentPicks[projectChat.id]?.model ?? coordinatorModel ?? chatDefault(state!.settings, undefined, agent)) : undefined;
     const isGroupChat = !projectChat && key !== "home" && (chat?.botIds?.length ?? 0) > 1;
     const chatMembers = isGroupChat
       ? chat!.botIds!.map((id) => state!.bots.find((b) => b.id === id)!).filter(Boolean)
@@ -1060,6 +1066,7 @@ function App() {
           <AgentPicker
             bots={projectAgents(state!.projects?.find((p) => p.id === projectChat.projectId))}
             value={agent}
+            coordinatorId={state!.projects?.find((p) => p.id === projectChat.projectId)?.coordinator?.botId}
             pick={(botId) => setAgentPicks((prev) => ({ ...prev, [projectChat.id]: { ...prev[projectChat.id], botId, model: undefined } }))}
           />
         ) : undefined}
@@ -1522,7 +1529,7 @@ function App() {
             openProjectChat={() => void openProjectChat(workspaceProject.id).catch(fail)}
             newThread={canChat ? () => { setChatProject(workspaceProject.id); setModal("chat"); } : undefined}
             details={(section) => projects({ projectId: workspaceProject.id, details: section ?? "overview" })}
-            openTasks={() => openTask(undefined, workspaceProject.id)}
+            openTasks={(taskId, filter) => openTask(taskId, workspaceProject.id, filter)}
           >
           <ChatView
             paneAsDrawer
@@ -1557,7 +1564,7 @@ function App() {
               deferredChat.id,
               deferredChat.projectChat ? "Message the project…" : (deferredChat.botIds?.length ?? 0) > 1 ? "Message the group… Type @ to ask one bot" : "Message " + deferredBot.name + "…",
             ) : null}
-            openChat={open}
+            openChat={(id, index) => open(id, index, "Projects")}
             messageTarget={messageTarget?.chatId === deferredChat.id ? messageTarget : undefined}
             openProject={(projectId) => projects({ projectId })}
             openTask={(taskId) => openTask(taskId)}

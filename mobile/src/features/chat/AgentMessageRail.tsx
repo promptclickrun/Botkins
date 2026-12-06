@@ -5,7 +5,7 @@ import { memo, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import type { Bot, Message, Run, TeamAsk } from "@/link/types";
 import { useChats, usePart } from "@/state/hooks";
-import { BotAvatar, Markdown, space, T, Tap, useTheme } from "@/ui";
+import { BotAvatar, BreathDot, Markdown, space, T, Tap, useTheme } from "@/ui";
 import {
   askRowSummary,
   buildIncomingRail,
@@ -25,11 +25,6 @@ function clock(time?: number): string {
   } catch {
     return "";
   }
-}
-
-/** A still dot for a helper that is still working (no loop: see StatusCapsule's StatusDot). */
-function LiveDot({ color, size = 6 }: { color: string; size?: number }) {
-  return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color, opacity: 0.85 }} />;
 }
 
 function RailFace({ bot, remote, size = 18 }: { bot?: Bot; remote?: boolean; size?: number }) {
@@ -370,7 +365,7 @@ const DispatchSubSection = memo(function DispatchSubSection({
         ) : (
           <ChevronRight size={13} color={colors.muted} strokeWidth={2.2} />
         )}
-        {live && <LiveDot color={colors.accent} size={6} />}
+        {live && <BreathDot color={colors.accent} size={6} />}
         <T variant="footnote" weight="500" color="ink2" numberOfLines={1} style={styles.rowSummary}>
           {label}
         </T>
@@ -462,7 +457,7 @@ export const AgentMessageRail = memo(function AgentMessageRail({
           ) : (
             <ChevronRight size={13} color={colors.muted} strokeWidth={2.2} />
           )}
-          {model.live && <LiveDot color={colors.accent} size={6} />}
+          {model.live && <BreathDot color={colors.accent} size={6} />}
           <RailFace bot={singleBot} remote={isRemoteOnly} size={18} />
           <T variant="footnote" weight="600" color="ink" numberOfLines={1} style={styles.rowName}>
             {model.title}

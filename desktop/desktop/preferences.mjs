@@ -12,6 +12,7 @@ import {
   toolLoadingField,
 } from "./tool-defer.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY } from "./link/settings-sync.mjs";
+import { taskFiltersField } from "./link/task-factory.mjs";
 
 export { DEFAULT_TOOL_LOADING, TOOL_LOADING_VALUES, toolLoadingField };
 /** The model meter's choices (Settings › General › Advanced). */
@@ -309,6 +310,8 @@ export const defaultSettings = {
   carouselOrder: [],
   // Synced order of the chips over the Threads list ("all", "unread", "running", "archived", "section:<id>"); the leftmost is the view Threads opens on.
   chatChipOrder: [],
+  // The person's saved task filters ("task-factory-v1"), synced like the chip order.
+  taskFilters: [],
   // iMessage and Mail as bot tools, on a Mac only: "off", "read" or "interact" each (desktop/mactools.mjs).
   // Changed only by the app's own window (setMacTool), never by a phone.
   macTools: { imessage: "off", mail: "off" },
@@ -621,6 +624,9 @@ export function changeSettings(settings, patch) {
         break;
       case "chatChipOrder":
         next.chatChipOrder = chatChipOrderField(value);
+        break;
+      case "taskFilters":
+        next.taskFilters = taskFiltersField(value);
         break;
       case "claudeArtifactModel":
         if (!["haiku", "sonnet", "opus"].includes(value))

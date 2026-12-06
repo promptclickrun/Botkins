@@ -1491,3 +1491,298 @@
   gap: 6px;
 }
 
+
+/* ── Task pipelines ("task-pipelines-v1"): stage chips, gate badges, the stage strip and the stage editor ── */
+.task-stage-chip,
+.task-gate-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--muted);
+}
+.task-stage-chip.tone-accent { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-text); }
+.task-stage-chip.tone-warning { background: var(--warning-soft); color: var(--warning); }
+.task-stage-chip.tone-negative { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+.task-stage-chip.tone-positive { background: var(--success-soft, color-mix(in srgb, #10b981 11%, transparent)); color: var(--success, #15803d); }
+.task-col-head .task-gate-badge { margin-left: 4px; }
+.task-board.pipeline { grid-auto-flow: column; }
+
+.task-pipeline-panel {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.task-pipeline-head { display: flex; align-items: center; gap: 6px; }
+.task-branch-chip {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 12px/18px var(--mono, ui-monospace, monospace);
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.task-branch-chip:disabled { cursor: default; opacity: 0.7; }
+.task-stage-strip {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.task-stage-step {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border-top: 3px solid color-mix(in srgb, var(--text) 12%, transparent);
+  min-width: 0;
+}
+.task-stage-step .task-stage-name { font-weight: 600; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-stage-step small { color: var(--muted); font-size: 11px; }
+.task-stage-step .task-stage-dot { display: inline-flex; height: 14px; color: var(--muted); }
+.task-stage-step.done { border-top-color: var(--accent); }
+.task-stage-step.done .task-stage-dot { color: var(--accent-text); }
+.task-stage-step.current { border-top-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.task-stage-step.waiting { border-top-color: var(--warning); background: var(--warning-soft); }
+.task-stage-step.waiting .task-stage-dot { color: var(--warning); }
+.task-gate-box { display: grid; gap: 8px; }
+.task-gate-box p { margin: 0; }
+.task-gate-who { color: var(--muted); }
+.task-stage-history summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.task-stage-history summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.task-stage-history ul { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.task-stage-history li { display: grid; grid-template-columns: auto auto 1fr; gap: 2px 8px; align-items: baseline; font-size: 12px; }
+.task-stage-history li small { color: var(--muted); }
+.task-stage-history li p { grid-column: 1 / -1; margin: 0; color: var(--muted); white-space: pre-wrap; }
+.task-stage-outcome { font-size: 11px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--text) 7%, transparent); }
+.task-stage-outcome.passed { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.task-stage-outcome.sent_back,
+.task-stage-outcome.failed { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.task-stage-outcome.now { color: var(--warning); background: var(--warning-soft); }
+.task-pipeline-picker { display: grid; gap: 4px; }
+
+.pipeline-settings { display: grid; gap: 10px; }
+.pipeline-settings .actionrow { align-items: end; flex-wrap: wrap; }
+.pipeline-editor { display: grid; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.pipeline-editor-stages { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.pipeline-editor-stage {
+  display: grid;
+  grid-template-columns: 24px repeat(4, minmax(0, 1fr)) auto;
+  gap: 8px;
+  align-items: end;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+.pipeline-editor-stage .field.wide { grid-column: 2 / -2; }
+.pipeline-editor-index {
+  align-self: center;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-text);
+}
+.pipeline-editor-move { display: flex; gap: 2px; }
+.pipeline-editor .spacer { flex: 1; }
+
+/* ── Saved filters and swimlanes ("task-factory-v1", TaskFactory.tsx) ─────────────────────── */
+.task-saved-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.task-saved-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.task-saved-pill .task-filter-pill svg {
+  opacity: 0.75;
+}
+.task-saved-act {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.task-saved-act:hover,
+.task-saved-act:focus-visible {
+  background: var(--hover);
+  color: var(--ink);
+}
+.task-saved-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+}
+.task-saved-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.task-saved-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.task-saved-name input {
+  width: 160px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: calc(12.5px * var(--text-scale));
+}
+.task-filter-pill.small {
+  padding: 3px 9px;
+  font-size: calc(12px * var(--text-scale));
+}
+.task-filter-popover-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.task-filter-popover {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  left: 0;
+  display: grid;
+  gap: 12px;
+  width: 300px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius, var(--radius));
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+}
+.task-filter-field {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: calc(12.5px * var(--text-scale));
+  color: var(--ink-2);
+}
+.task-filter-field > span,
+.task-filter-field > legend {
+  padding: 0;
+  font-weight: 600;
+  color: var(--muted);
+  font-size: calc(11.5px * var(--text-scale));
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+.task-filter-field select {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--card);
+  color: var(--ink);
+}
+.task-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.task-filter-checks {
+  display: flex;
+  gap: 16px;
+  font-size: calc(13px * var(--text-scale));
+}
+.task-filter-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.task-filter-foot {
+  display: flex;
+  justify-content: space-between;
+}
+.task-swimlane-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: calc(12.5px * var(--text-scale));
+}
+.task-swimlane-pick select {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: calc(12.5px * var(--text-scale));
+}
+.task-swimlane {
+  margin-top: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.task-swimlane-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm, 8px);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: calc(13px * var(--text-scale));
+}
+.task-swimlane-head:hover,
+.task-swimlane-head:focus-visible {
+  background: var(--hover);
+}
+.task-swimlane .task-board {
+  margin-top: 4px;
+}
+.task-swimlane .task-col {
+  min-height: 72px;
+}
+
+/* A lane's name stays on one line, however narrow the lane (pipeline lanes carry a gate badge too). */
+.task-col-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-col-head .task-gate-badge {
+  flex: 0 0 auto;
+}

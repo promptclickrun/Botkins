@@ -24,6 +24,7 @@ import {
   Info,
   Rocket,
   Zap,
+  Sparkles,
 } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { Block } from "./Today";
@@ -42,6 +43,8 @@ import { CloneFields, projectCapability } from "./ProjectFolders";
 import { FolderBrowserSheet } from "./PluginsSettings";
 import ProjectSpaces from "./ProjectSpaces";
 import ProjectJobs from "./ProjectJobs";
+import { CoordinatorSettings, hasCoordinator } from "./ProjectCoordinator";
+import { ProjectPipelineSettings, hasPipelines } from "./TaskPipeline";
 import { jobStage, projectJobs } from "./jobs";
 import { hasSpaces } from "./spaces";
 import {
@@ -262,7 +265,7 @@ function NewProjectDialog({
   );
 }
 
-export type Section = "jobs" | "overview" | "tasks" | "chats" | "panels" | "todos" | "artifacts" | "access" | "changes";
+export type Section = "jobs" | "overview" | "coordinator" | "tasks" | "chats" | "panels" | "todos" | "artifacts" | "access" | "changes";
 
 function ProjectPage({
   state,
@@ -347,11 +350,14 @@ function ProjectPage({
   }, [repo]);
   // The same sections, in the same order and by the same names, as the phone app's project page.
   // Overview (the name, the description and the folder) and Changes are the computer's own.
+  // The coordinator ("project-coordinator-v1"): its setting is a section here, and it replaces the jobs composer.
+  const coordinated = !!openProjectChat && hasCoordinator(state);
   const working = projectJobs(state, project.id).filter((c) => ["working", "setting-up", "needs-you"].includes(jobStage(state, c))).length;
   const menu: [Section, string, typeof Info, string][] = [
     // With a project chat, the jobs box steps back: worktree jobs stay here until the coordinator starts them (phase 2).
     ...(openProjectChat ? [] : ([["jobs", "Jobs", Rocket, working ? String(working) : ""]] as [Section, string, typeof Info, string][])),
     ["overview", "Overview", Info, ""],
+    ...(coordinated ? ([["coordinator", "Coordinator", Sparkles, project.coordinator ? "On" : ""]] as [Section, string, typeof Info, string][]) : []),
     ["tasks", "Tasks & Epics", CheckSquare, projectTasks.length ? String(projectTasks.length) : ""],
     ["todos", "To-do", ListTodo, open ? String(open) : ""],
     ["chats", "Chats", MessagesSquare, chats.length ? String(chats.length) : ""],
@@ -359,7 +365,7 @@ function ProjectPage({
     ["panels", spaces ? "Spaces and panels" : "Panels", LayoutDashboard, panels.length + attached ? String(panels.length + attached) : ""],
     ["access", "Access", ShieldCheck, globalAccess(state) ? "All" : allowed + "/" + state.bots.length],
     ...(repo ? ([["changes", "Changes", GitCompareArrows, ""]] as [Section, string, typeof Info, string][]) : []),
-    ...(openProjectChat ? ([["jobs", "Worktree jobs", Rocket, working ? String(working) : ""]] as [Section, string, typeof Info, string][]) : []),
+    ...(openProjectChat ? ([["jobs", coordinated ? "Worktree threads" : "Worktree jobs", Rocket, working ? String(working) : ""]] as [Section, string, typeof Info, string][]) : []),
   ];
   return (
     <div className="project-page page-section">
@@ -394,7 +400,23 @@ function ProjectPage({
           ))}
         </nav>
         <div className="project-section">
-          {section === "jobs" && <ProjectJobs key={project.id} state={state} project={project} openChat={openChat} manageAccess={() => setSection("access")} fail={fail} />}
+          {section === "jobs" && <ProjectJobs key={project.id} state={state} project={project} openChat={openChat} manageAccess={() => setSection("access")} fail={fail} composer={!coordinated} />}
+          {section === "coordinator" && coordinated && (
+            <Card
+              title="Coordinator"
+              note="The coordinator answers in the project chat when you pick no other agent. It starts threads, files tasks, keeps the Brief, and reports back. It asks you before anything that can't be undone, such as a merge or a push."
+            >
+              <CoordinatorSettings state={state} project={project} />
+            </Card>
+          )}
+          {section === "coordinator" && hasPipelines(state) && (
+            <Card
+              title="Pipeline"
+              note="A pipeline moves each new task in this project through its stages, each with a gate: a person's approval, reviewers, checks, or a merge. An epic can pick its own."
+            >
+              <ProjectPipelineSettings state={state} project={project} fail={fail} />
+            </Card>
+          )}
           {section === "tasks" && <ProjectTasks state={state} project={project} openTask={openTask} fail={fail} />}
           {section === "overview" && (
             <Overview

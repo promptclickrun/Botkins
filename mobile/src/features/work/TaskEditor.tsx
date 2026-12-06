@@ -29,7 +29,7 @@ import type {
   TaskReviewRule,
   TaskWorkingNote,
 } from "@/link/types";
-import { useBots, useCapability, useMember, usePart } from "@/state/hooks";
+import { useBots, useCapability, useMember, usePart, useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { ago } from "@/state/time";
@@ -67,6 +67,8 @@ import {
   taskShortKey,
   type PersonOption,
 } from "./taskViews";
+import { findPipeline, pipelineIdOf } from "./pipelines";
+import { PipelineChips, TaskPipelinePanel } from "./TaskPipeline";
 
 const KINDS: { value: TaskKind; label: string }[] = [
   { value: "task", label: "Task" },
@@ -286,6 +288,11 @@ function Editor({
   );
   const [priority, setPriority] = useState<TaskPriority>(task?.priority ?? "normal");
   const [start, setStart] = useState<"later" | "ready">("ready");
+  // A new task's own pipeline (null: its Epic's or project's, if any), or an Epic's pipeline for its tasks ("task-pipelines-v1").
+  const [pipelineId, setPipelineId] = useState<string | null>(task?.pipelineId ?? null);
+  const canPipelines = useCapability("task-pipelines-v1");
+  const workflows = useWorkflows();
+  const taskPipeline = task?.pipelineId && task.stageId ? findPipeline(workflows, task.pipelineId) : null;
   const [saving, setSaving] = useState(false);
   const [notes, setNotes] = useState<TaskWorkingNote[]>([]);
 
@@ -404,6 +411,7 @@ function Editor({
       priority,
       review: isEpic ? undefined : derivedReview,
       attachments: readyAttachments,
+      ...(canPipelines && (isEpic || !task) && pipelineId !== (task?.pipelineId ?? null) ? { pipelineId } : {}),
     };
     const saved = await attempt(
       api.saveTask(task ? { id: task.id, ...fields } : { ...fields, status: isEpic ? "later" : start }),
@@ -440,7 +448,9 @@ function Editor({
         </View>
       )}
 
-      {task?.status === "review" && revState && revState.reviewers.length > 0 && (
+      {task && taskPipeline && <TaskPipelinePanel task={task} pipeline={taskPipeline} bots={bots} people={people} readOnly={readOnly} />}
+
+      {task?.status === "review" && revState && revState.reviewers.length > 0 && !task.gate && (
         <View style={{ padding: space.md, gap: space.xs, borderRadius: radius.md, backgroundColor: colors.sunken }}>
           <T variant="caption" weight="600" color="muted">
             {`Reviewers (${revState.rule === "any" ? "any one" : "all required"} · ${revState.approved.length}/${revState.reviewers.length} approved)`}
@@ -481,7 +491,7 @@ function Editor({
         </View>
       )}
 
-      {task && <StatusActions task={task} canReviewApi={canTaskRoles} />}
+      {task && !task.gate && <StatusActions task={task} canReviewApi={canTaskRoles} />}
 
       <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
         <Label>Type</Label>
@@ -622,6 +632,30 @@ function Editor({
               />
             ))}
           </ScrollView>
+        </View>
+      )}
+
+      {canPipelines && (isEpic || !task || !task.stageId) && (
+        <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
+          <Label>{isEpic ? "Pipeline for its tasks" : "Pipeline"}</Label>
+          <PipelineChips
+            projectId={projectId}
+            value={pipelineId}
+            disabled={locked}
+            none={
+              isEpic
+                ? "None"
+                : (() => {
+                    const inherited = findPipeline(workflows, pipelineIdOf({ id: "new", status: "later", parentId: parentId ?? undefined, projectId: projectId ?? undefined }, { tasks: allTasks, projects: allProjects }));
+                    return inherited ? "From " + (parentId ? "epic" : "project") + ": " + inherited.name : "None";
+                  })()
+            }
+            onChange={(id) => {
+              setPipelineId(id);
+              // A task already on the board enters or leaves its pipeline at once.
+              if (task && !isEpic) void attempt(api.setTaskPipeline(task.id, id), id ? "Moved into the pipeline" : "Left the pipeline");
+            }}
+          />
         </View>
       )}
 

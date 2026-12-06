@@ -125,6 +125,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     else if (this.opened) await this.invoke('close');
   }
   async release(reason='user_exit') { this.dialogs?.stop(); await this.starting?.catch(()=>{}); if (this.opened) await this.invoke('release').catch(()=>{}); await this.gate.sessionEnd(reason); await closeMcp(this); }
+  async cancelTool(id,reason) { return !!this.turn && this.opened && await this.invoke('cancelTool',{toolCallId:id,reason}); }
   async switchModel(selection) { await this.warm(); await this.invoke('switchModel',{selection}); this.model = {...this.model,...selection}; }
   async currentModel() {return {model:this.model.model,reasoningEffort:this.model.reasoningEffort};}
   async setMode(mode) {this.mode = mode; if (this.opened) await this.invoke('setMode',{mode}); return true;}

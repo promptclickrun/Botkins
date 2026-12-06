@@ -6,6 +6,7 @@ import { create } from "zustand";
 import { canUseProject } from "@/features/bots/projectAccess";
 import type { Bot, ChatSummary, Message, ModelChoice, ModelInfo, Preferences, Project } from "@/link/types";
 import { modelName } from "@/state/models";
+import { nextAgent, type CoordinatorSetting } from "./coordinator";
 
 export const PROJECT_CHAT = "project-chat-v1";
 
@@ -23,9 +24,22 @@ export function projectAgents<B extends Pick<Bot, "id" | "access" | "hidden">>(b
   return project ? bots.filter((bot) => !bot.hidden && canUseProject(settings, bot, project)) : [];
 }
 
-/** Who the next message goes to: the person's pick, else the last agent there, else the chat's first bot. */
-export function agentFor<B extends Pick<Bot, "id">>(chat: Pick<ChatSummary, "botId" | "lastAgent">, agents: B[], picked?: string): B | undefined {
-  return [picked, chat.lastAgent, chat.botId].map((id) => agents.find((bot) => bot.id === id)).find(Boolean) ?? agents[0];
+/**
+ * Who the next message goes to: the person's pick, else the project's coordinator ("project-coordinator-v1"), else the
+ * last agent there, else the chat's first bot.
+ */
+export function agentFor<B extends Pick<Bot, "id">>(chat: Pick<ChatSummary, "botId" | "lastAgent">, agents: B[], picked?: string, coordinatorId?: string): B | undefined {
+  return nextAgent(chat, agents, picked, coordinatorId);
+}
+
+/**
+ * The model the coordinator answers with when the person picks none: its own setting, with its thinking level on the
+ * bot's model when only thinking is set. Undefined when the agent is not the coordinator or nothing is set.
+ */
+export function coordinatorModel(setting: CoordinatorSetting | undefined, agentId: string | undefined, base: ModelChoice | undefined): ModelChoice | undefined {
+  if (!setting || setting.botId !== agentId) return undefined;
+  const model = setting.model ?? (setting.thinking ? base : undefined);
+  return model ? { ...model, ...(setting.thinking && { reasoningEffort: setting.thinking }) } : undefined;
 }
 
 /** What `send` carries in a project chat: the agent, and a model only when the person picked one. */

@@ -47,6 +47,9 @@ export type TaskViewTask = {
   result?: string;
   problem?: string;
   history?: { note?: string }[];
+  /** Pipeline gate metadata ("task-pipelines-v1"): when present on a review task, Inbox uses gate.waitingOn. */
+  gate?: { stageId: string; kind: string; waitingOn: TaskActor[]; since: number; reason?: string };
+  stageId?: string;
 };
 
 export type PersonOption = { id: string; name: string; avatar?: string };
@@ -230,6 +233,35 @@ export function buildTaskInbox<T extends TaskViewTask>(
     const epic = task.parentId && epicMap ? epicMap.get(task.parentId) : undefined;
     const assignee = effectiveAssignee(task);
     if (task.status === "review") {
+      if (Array.isArray(task.gate?.waitingOn)) {
+        const waitsOnMe = task.gate.waitingOn.some((a) => a.kind === "person" && a.id === personId);
+        const isReviewGate = task.gate.kind === "reviewers_all" || task.gate.kind === "reviewers_any";
+        if (waitsOnMe) {
+          const prog = isReviewGate ? reviewProgress(task, epic) : null;
+          const summary =
+            task.gate.reason === "bring_in"
+              ? "Ready to bring in"
+              : task.gate.reason === "setup"
+                ? "Worktree setup needs approval"
+                : task.gate.reason === "work"
+                  ? "Assigned to you"
+                  : prog && prog.reviewers.length > 1
+                    ? `Review requested (${prog.approved.length}/${prog.reviewers.length} approved)`
+                    : task.gate.kind === "person_approval"
+                      ? "Waiting for your approval"
+                      : "Ready for your review";
+          items.push({
+            id: "review:" + task.id,
+            reason: "review",
+            priority: task.priority,
+            updatedAt: task.updatedAt,
+            task,
+            summary,
+          });
+          continue;
+        }
+        if (!isReviewGate) continue;
+      }
       const prog = reviewProgress(task, epic);
       const pendingForMe = prog.pending.some((r) => r.kind === "person" && r.id === personId);
       const legacyOwner = personId === "owner" && !task.reviewerBotId && prog.reviewers.length === 0 && task.review !== "auto";

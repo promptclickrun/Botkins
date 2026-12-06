@@ -115,6 +115,7 @@ import {
   providersField,
 } from "./preferences.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./link/settings-sync.mjs";
+import { taskFiltersField } from "./link/task-factory.mjs";
 import { backgroundField } from "./startup.mjs";
 import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, Harness, harnessField } from "./harness/index.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
@@ -150,6 +151,8 @@ import { botVoiceField } from "./link/voice.mjs";
 import { Board } from "./board.mjs";
 import { Projects } from "./projects.mjs";
 import { Jobs } from "./jobs.mjs";
+import { Coordinator, COORDINATOR_WAKE_NOTE } from "./coordinator.mjs";
+import { Pipelines } from "./pipelines.mjs";
 import {
   catchUp,
   createGroupChat,
@@ -529,6 +532,11 @@ export class Workspace {
       this.state.settings.chatChipOrder = [];
     }
     try {
+      this.state.settings.taskFilters = taskFiltersField(this.state.settings.taskFilters);
+    } catch {
+      this.state.settings.taskFilters = [];
+    }
+    try {
       this.state.settings.workspacePrune = workspacePruneField(this.state.settings.workspacePrune);
     } catch {
       this.state.settings.workspacePrune = workspacePruneField();
@@ -631,6 +639,10 @@ export class Workspace {
     this.spaces = new Spaces(this);
     this.projects = new Projects(this);
     this.jobs = new Jobs(this);
+    // A project's Coordinator: its role, Brief, tools and result cards (desktop/coordinator.mjs).
+    this.coordinator = new Coordinator(this);
+    // Task pipelines ("task-pipelines-v1"): stages and gates for tasks bound to a project's or an Epic's pipeline.
+    this.pipelines = new Pipelines(this);
     this.artifacts = new Artifacts(this);
     this.artifactEvents = new ArtifactEvents(this);
     // Per run: the stops being tried (Workspace.stopHelper) and the function that reads a turn's events.
@@ -1428,7 +1440,9 @@ export class Workspace {
     // Reactions waiting for their turn are seen with this message's turn instead.
     this.reactionTurns?.forget(chatId);
     // A project's own chat: the agent the person picked for this message, and its model (desktop/projects.mjs).
-    const agent = chat.projectChat ? projectAgentChoice(rawAgent) : undefined;
+    // With none picked, the project's coordinator answers (desktop/coordinator.mjs).
+    const coordinatorId = chat.projectChat && !rawAgent ? this.coordinator.botOf(this.projects.projectOf(chat))?.id : undefined;
+    const agent = chat.projectChat ? projectAgentChoice(rawAgent ?? (coordinatorId && { botId: coordinatorId })) : undefined;
     if (agent) this.projects.projectAgent(chat, agent.botId);
     const bot = this.state.bots.find((b) => b.id === chat.botId);
     // A chat in a project refuses new turns when one of its bots lost access (desktop/access.mjs).
@@ -1569,7 +1583,7 @@ export class Workspace {
    * message from the person is added: the prompt is for the bot only. The turn stays hidden from
    * the apps until it really replies, and a [SILENT] answer leaves nothing at all.
    */
-  reactionTurn(chatId, prompt, { emoji, child } = {}) {
+  reactionTurn(chatId, prompt, { emoji, child, agent, coordinatorWake, title } = {}) {
     if (this.closing) throw new Error("Botkins is closing");
     const chat = this.state.chats.find((c) => c.id === chatId);
     if (!chat || this.active.has(chatId)) throw new Error("Chat unavailable or already working");
@@ -1580,6 +1594,11 @@ export class Workspace {
     const run = { id: randomUUID(), chatId, ...(chat.main && { forkId: chat.activeFork }), title: "Reaction" + (emoji ? " " + emoji : ""), time, status: "Working", detail: "", reaction: true, notify: false };
     // `childOf`: the run that started the child. A live voice that asked for that run says this reply too (desktop/voicedesk.mjs).
     if (child) Object.assign(run, { title: child.kind + " result", taskId: child.taskId, panelId: child.panelId, scheduleId: child.scheduleId, ...(child.runId && { childOf: child.runId }) });
+    // A project coordinator woken by result cards (desktop/coordinator.mjs): it answers in the project chat, as itself.
+    if (agent && chat.projectChat) {
+      this.projects.projectAgent(chat, agent.botId);
+      Object.assign(run, { agent: { botId: agent.botId }, ...(coordinatorWake && { coordinatorWake }), ...(title && { title }) });
+    }
     this.state.runs.unshift(run);
     return this.startTurn(chat, bot, { role: "user", text: prompt, runId: run.id, time, author: child?.author, also: child?.also }, run, false);
   }
@@ -2238,6 +2257,7 @@ export class Workspace {
     };
     const raw = [
       ...safe(() => this.projects.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
+      ...safe(() => this.coordinator.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => this.memory.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.wiki.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.notes.tools(probeBot, probeChat, probeRun, probeTask)),
@@ -2612,6 +2632,8 @@ export class Workspace {
     const records = [
       // The bot's project to-dos, its memory and the wiki (desktop/projects.mjs, memory.mjs, wiki.mjs).
       ...this.projects.tools(bot, chat, run, task),
+      // thread_start, brief_update and thread_status, for a bot wearing a project's Coordinator role (desktop/coordinator.mjs).
+      ...(access.member ? [] : this.coordinator.tools(bot, chat, run, task)),
       ...this.memory.tools(bot, chat, run, task),
       ...this.wiki.tools(bot, chat, run, task),
       // Working notes on the turn's task and project (desktop/notes.mjs). Tasks and projects are the owner's, so a member's turn has none.
@@ -4616,6 +4638,15 @@ export class Workspace {
         run.silent = true;
         run.noOutput = true;
       }
+      // A coordinator wake that replied (with text or UI) reveals the hidden run so notifications,
+      // unread state, and any A2UI surfaces follow through; a silent or empty wake stays hidden.
+      if (run.reaction && !run.noOutput && !run.revealed) {
+        const replied = chat.messages.some((m) => m.runId === run.id && m.role === "assistant") || hasPendingRunA2uiSurfaces(run);
+        if (replied) {
+          run.revealed = true;
+          delete run.notify;
+        }
+      }
       run.status = failures.length === order.length ? "Needs you" : "Completed";
       if (run.status === "Needs you") run.ending = failureEnding;
     } finally {
@@ -4649,7 +4680,7 @@ export class Workspace {
       // Only a turn's end sets this, never its start: the Threads list orders idle chats by it.
       chat.completedAt = run.finished;
       settleQuietRun(run);
-      if (run.status !== "Stopped" && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
+      if (run.status !== "Stopped" && !hiddenRun(run) && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
       if (this.active.get(chat.id) === task) this.active.delete(chat.id);
       for (const item of this.queues.get(chat.id) ?? []) delete item.steerFailed;
@@ -4762,6 +4793,19 @@ export class Workspace {
       delete task.replyFrom;
     }
   }
+  /** The model a project chat's member answers with: the one picked for this message, else the coordinator's setting. */
+  async projectModel(chat, bot, run) {
+    const picked = run.agent?.botId === bot.id ? run.agent.model : undefined;
+    const choice = picked ?? this.coordinator.defaultModel(this.projects.projectOf(chat), bot.id);
+    if (!choice) return {};
+    try {
+      return { model: validateSelection(await this.models(), choice) };
+    } catch (error) {
+      // A coordinator model that is gone falls back to the bot's own; one the person picked is an error.
+      if (picked) throw error;
+      return {};
+    }
+  }
   /** One member's reply inside a group turn. Returns its text. */
   async memberTurn(chat, bot, members, run, task) {
     chat.members ??= {};
@@ -4784,8 +4828,9 @@ export class Workspace {
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: chat.fastMode,
       // In a project chat, the model the person picked for this message (else the bot's own).
-      ...(chat.projectChat && run.agent?.botId === bot.id && run.agent.model && { model: validateSelection(await this.models(), run.agent.model) }),
-      groupInstructions: chat.projectChat ? projectChatInstructions(bot, members, this.projects.projectOf(chat)) : groupInstructions(bot, members),
+      // Else the coordinator's own model and thinking, when this bot coordinates the project (desktop/coordinator.mjs).
+      ...(chat.projectChat && await this.projectModel(chat, bot, run)),
+      groupInstructions: chat.projectChat ? projectChatInstructions(bot, members, this.projects.projectOf(chat)) + this.coordinator.instructions(bot, chat) : groupInstructions(bot, members),
       // The group's project gives each member its context and to-do tools, never a folder.
       projectId: chat.projectId,
       group: true,
@@ -4828,6 +4873,15 @@ export class Workspace {
       task.firstMember ??= { harness: task.route?.via ?? (task.route?.hosted ? "copilot" : session.providerId ?? null), model: task.route?.choice?.model ?? null, resumed: session.resumed ?? null };
       task.session = session;
       if (task.stopped) return "";
+      const current = await session.currentModel();
+      const chosen = task.route?.choice;
+      if (task.route?.hosted && chosen) {
+        run.model = { model: chosen.model, provider: this.providers.for(chosen).id, ...(current?.reasoningEffort && { reasoningEffort: current.reasoningEffort }), harness: task.route.via ?? "copilot" };
+      } else if (current) {
+        const provider = chosen ? this.providers.for(chosen).id : member.sessionProvider;
+        const harness = task.route?.runner ?? provider;
+        run.model = { ...current, ...(provider && { provider }), ...(harness && { harness }) };
+      }
       const handleMemberEvent = (event) => {
         const { type, data, agentId } = event;
         this.compacted(session, event);
@@ -4863,20 +4917,25 @@ export class Workspace {
           this.readSessionTodos(session, chat, run, task);
         } else if (type === "turn.timing") {
           if (!agentId) task.clock?.merge(data?.phases);
-        } else if (recordCanvas(run, null, task, event)) {
-          // Tag this member's reasoning, and show only its own while it thinks.
-          if (type.startsWith("assistant.reasoning")) {
-            const entry = run.reasoning?.find((r) => r.id === data?.reasoningId);
-            if (entry) entry.botId ??= bot.id;
-            task.thinking = reasoningPreview(run.reasoning ?? [], bot.id);
-          }
-          this.notify();
         } else {
-          recordActivity(run, event, () => this.notify({ kind: "tool-step", runId: run.id, stepId: data.toolCallId }), { scrubText: (text) => this.scrubOutput(text) });
-          const step = data?.toolCallId && run.steps?.find((s) => s.id === data.toolCallId);
-          if (step) {
-            step.botId ??= bot.id;
-            if (type === "tool.execution_start" || type === "tool.execution_complete") this.saveSoon(run);
+          if (type === "session.usage_info" && !agentId && data) {
+            task.lastUsageInfo = { event, selection: run.model ?? chosen };
+          }
+          if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey))) {
+            // Tag this member's reasoning, and show only its own while it thinks.
+            if (type.startsWith("assistant.reasoning")) {
+              const entry = run.reasoning?.find((r) => r.id === data?.reasoningId);
+              if (entry) entry.botId ??= bot.id;
+              task.thinking = reasoningPreview(run.reasoning ?? [], bot.id);
+            }
+            this.notify();
+          } else {
+            recordActivity(run, event, () => this.notify({ kind: "tool-step", runId: run.id, stepId: data.toolCallId }), { scrubText: (text) => this.scrubOutput(text) });
+            const step = data?.toolCallId && run.steps?.find((s) => s.id === data.toolCallId);
+            if (step) {
+              step.botId ??= bot.id;
+              if (type === "tool.execution_start" || type === "tool.execution_complete") this.saveSoon(run);
+            }
           }
         }
       };
@@ -4893,7 +4952,7 @@ export class Workspace {
       // When this harness has seen fewer turns than `member.seen`, pass `memberSeenBefore` so it
       // receives the member's own prior replies on other harnesses too. When it is up to date with
       // `member.seen`, omit `since` so catchUp preserves its standard filter.
-      const catchUpText = catchUp(chat, bot, this.state.bots, this.speakerNamer(chat), memberSeenBefore < (member.seen ?? 0) ? memberSeenBefore : undefined);
+      const catchUpText = catchUp(chat, bot, this.state.bots, this.speakerNamer(chat), memberSeenBefore < (member.seen ?? 0) ? memberSeenBefore : undefined) + (run.coordinatorWake ? COORDINATOR_WAKE_NOTE : "");
       const { text } = await this.sendTurn(session, run, task, bot, { prompt: catchUpText + handoff });
       if (task.stopped) return "";
       if (!text && task.reactedBy !== bot.id && !botSteps(run.steps).length && !task.stream?.trim()) throw new Error(bot.name + " finished without a reply.");
@@ -5602,7 +5661,8 @@ export class Workspace {
    * 1. Turn watchdog: a Working run with no live task/session behind it for `orphanGraceMs` (~60s)
    *    is ended as Interrupted so the person can Retry.
    * 2. Tool-call time limit: a Running step with no activity for `settings.toolCallTimeoutMinutes`
-   *    (when > 0) is marked Failed, its session aborted, and the turn ended with a clear error.
+   *    (when > 0) is marked Failed and only that call is ended (session.cancelTool): the model gets
+   *    the failure and the turn goes on. A harness that can't end one call has its turn ended.
    *    Steps waiting on the person (open approval/question/form) or actively making progress
    *    (output/progress/subagent/teammate updates) are never timed out.
    */
@@ -5656,21 +5716,43 @@ export class Workspace {
       if (openRequests.some((req) => req.chatId === chatId && !req.detached)) continue;
       const timedOut = this.findTimedOutStep(run, now, limitMs);
       if (!timedOut) continue;
-      const unit = limitMinutes === 1 ? "minute" : "minutes";
-      const stepMsg = `Took longer than ${limitMinutes} ${unit}`;
-      const label = timedOut.name || "A tool";
-      this.forceEndRun(chatId, run, {
-        status: "Needs you",
-        ending: "timed-out",
-        detail: `${label} took longer than ${limitMinutes} ${unit} without progress.`,
-        failedStep: timedOut,
-        stepError: stepMsg,
-      });
+      void this.timeOutStep(chatId, run, task, timedOut, limitMinutes);
     }
 
     for (const id of [...this.orphanSeen.keys()]) {
       if (!activeRunIds.has(id)) this.orphanSeen.delete(id);
     }
+  }
+
+  /**
+   * Ends a tool call that ran past the time limit. The harness ends that one call and tells the
+   * model why, so the turn goes on; only when it can't is the whole turn ended.
+   */
+  async timeOutStep(chatId, run, task, step, limitMinutes) {
+    if (step.timingOut) return;
+    step.timingOut = true;
+    const unit = limitMinutes === 1 ? "minute" : "minutes";
+    const stepError = `Took longer than ${limitMinutes} ${unit}`;
+    const label = step.name || "A tool";
+    const reason = `${label} was stopped: it ran for ${limitMinutes} ${unit} without any output or progress. If it was meant to take this long, run it in the background or with a timeout; otherwise find out why it hangs.`;
+    const cancelled = await Promise.resolve(task.session?.cancelTool?.(step.id, reason)).catch(() => false);
+    if (cancelled) {
+      // The harness's own report of the call's end comes next and keeps this status.
+      if (step.status === "Running") Object.assign(step, { status: "Failed", finished: Date.now(), output: step.output ? step.output + "\n" + stepError : stepError });
+      delete step.timingOut;
+      this.save();
+      this.notify({ kind: "tool-step", runId: run.id, stepId: step.id });
+      return;
+    }
+    delete step.timingOut;
+    if (step.status !== "Running" || this.active.get(chatId) !== task || task.run !== run) return;
+    this.forceEndRun(chatId, run, {
+      status: "Needs you",
+      ending: "timed-out",
+      detail: `${label} took longer than ${limitMinutes} ${unit} without progress.`,
+      failedStep: step,
+      stepError,
+    });
   }
 
   /** Returns the first Running step on `run` that has exceeded `limitMs` since last activity, or null. */

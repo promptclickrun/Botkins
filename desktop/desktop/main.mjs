@@ -22,6 +22,7 @@ import { HERE, RemoteHosts, SYNCED_SETTINGS, splitPreferences } from "./remoteho
 import { askable, eachHost, fleetHosts, LOCAL_FLEET_ID, updateTargets } from "./fleet.mjs";
 import { qrPath } from "./link/index.mjs";
 import {
+  activeSettingsHostId,
   combineMergedDesktopSpaceContent,
   composeUnifiedDesktopState,
   hostOfId,
@@ -140,7 +141,9 @@ const appSnapshot = () => {
     const localView = withOwnerChatSections(ownerWindowView(withLocalHostMeta(workspace.snapshot()), link, adminMode?.get() === true), link);
     const remotes = remote.unifiedEntries(workspace.state.settings);
     const composed = composeUnifiedDesktopState(localView, { localName, remotes });
-    const activeSettingsHost = settingsHost !== LOCAL_HOST_ID && remotes.some((r) => r.hostId === settingsHost) ? settingsHost : LOCAL_HOST_ID;
+    // unifiedEntries() rows carry the host as `host.id`. Reading a `hostId` that isn't there always
+    // fell back to this computer, so choosing another one in "Applying to computer" never stuck.
+    const activeSettingsHost = activeSettingsHostId(settingsHost, remotes);
     const localBots = Array.isArray(localView.bots) ? localView.bots.length : 0;
     const localRequests = Array.isArray(localView.requests) ? localView.requests.length : 0;
     return {

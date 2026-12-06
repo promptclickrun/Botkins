@@ -336,3 +336,25 @@ test("closed session proxy rejects async methods instead of throwing synchronous
   assert.equal(settled.code, "BOTKINS_SESSION_CLOSED");
   assert.match(settled.message, /no longer open/);
 });
+
+test("cancelTool ends one hung call with its reason, kills the command, and the turn goes on", async t => {
+  const { session, spec, faux } = await fixture(t);
+  spec.sourcesOnly = false;
+  const events = [];
+  session.on(e => {
+    events.push(e);
+    // Fire-and-forget like workspace.mjs: a timer that lands after teardown must not fail the file.
+    if (e.type === "tool.execution_start") setTimeout(() => void session.cancelTool(e.data.toolCallId, "Stopped: no progress.").catch(() => {}), 50);
+  });
+  let told = "";
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 30; touch finished" }), { stopReason: "toolUse" }),
+    (context) => { told = JSON.stringify(context.messages.at(-1).content); return fauxAssistantMessage("Moved on"); },
+  ]);
+  const started = Date.now();
+  assert.deepEqual(await session.send({ prompt: "Go" }), { text: "Moved on" });
+  assert.ok(Date.now() - started < 10_000, "the turn didn't wait for the command");
+  assert.match(told, /Stopped: no progress\./);
+  assert.equal(events.find(e => e.type === "tool.execution_complete").data.success, false);
+  assert.equal(await session.cancelTool("nothing-running", "x"), false);
+});

@@ -885,7 +885,8 @@ class LiveCall {
       pc.addEventListener("icegatheringstatechange", () => pc.iceGatheringState === "complete" && (clearTimeout(timer), resolve()));
     });
     if (this.ended) return this.stop();
-    this.session = await api.startLiveVoice(this.state.chatId, { sdp: pc.localDescription!.sdp });
+    const session = await api.startLiveVoice(this.state.chatId, { sdp: pc.localDescription!.sdp });
+    this.session = session;
     if (this.ended) return this.stop();
     if (this.session.kind !== "webrtc") throw new Error("Live voice sent a reply Botkins can't read.");
     // A Codex session runs its tool calls and transcript in the main process, which tells the page.
@@ -1005,7 +1006,8 @@ class LiveCall {
   // ── The socket kinds: "openai-ws", "gemini-ws", "elevenlabs-ws" ──
 
   async socket() {
-    const session = (this.session = await api.startLiveVoice(this.state.chatId, {}));
+    const session = await api.startLiveVoice(this.state.chatId, {});
+    this.session = session;
     if (this.ended) return this.stop();
     this.player = new PcmPlayer(this.ctx!);
     this.player.onPlay = () => void workingSound.stop();
@@ -1328,9 +1330,10 @@ class LiveCall {
     this.ws = null;
     this.pc = null;
     this.mic = null;
-    if (this.session) void api.endLiveVoice(this.session.id).catch(() => {});
-    else if (this.state.provider === "codex" || speaksOpenAi(this.state.provider)) void api.endLiveVoice("").catch(() => {});
+    const endedSession = this.session;
     this.session = null;
+    if (endedSession) void api.endLiveVoice(endedSession.id).catch(() => {});
+    else if (call === this && (this.state.provider === "codex" || speaksOpenAi(this.state.provider))) void api.endLiveVoice("").catch(() => {});
   }
 }
 

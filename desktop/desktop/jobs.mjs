@@ -292,7 +292,7 @@ export class Jobs {
       const chatId = this.ws.projects.startChat([botId], projectId, options.mode, options.folder);
       const chat = this.ws.chat(chatId);
       chat.title = titleOf(prompt);
-      chat.job = { prompt, where, state: "open", createdAt: Date.now(), ...(folder && { folder }) };
+      chat.job = { prompt, where, state: "open", createdAt: Date.now(), ...(folder && { folder }), ...(typeof options.topic === "string" && options.topic.trim() && { topic: options.topic.trim().slice(0, 200) }) };
       if (where === "worktree") {
         try {
           await this.makeWorktree(chat, info, carry);
@@ -303,13 +303,14 @@ export class Jobs {
       }
       this.ws.save();
       ids.push(chatId);
-      if (chat.job.setup !== "failed") void this.begin(chat, author);
+      if (chat.job.setup !== "failed") void this.begin(chat, author, options.turn);
     }
     return ids;
   }
 
   async makeWorktree(chat, info, carry) {
-    let branch = branchFor(chat.job.prompt, info.branch);
+    // A thread with a title (a task's) names its branch after it, not after the first words of a long prompt.
+    let branch = branchFor(chat.job.topic ?? chat.job.prompt, info.branch);
     if ((await git(info.root, ["show-ref", "--verify", "--quiet", "refs/heads/" + branch], { allowFail: true })) !== null) branch += "-" + chat.id.replace(/-/g, "").slice(0, 6);
     if ((await git(info.root, ["check-ref-format", "--branch", branch], { allowFail: true })) === null) branch = "botkins/job-" + chat.id.replace(/-/g, "").slice(0, 8);
     const path = join(this.ws.dir, "worktrees", chat.id);
@@ -321,7 +322,7 @@ export class Jobs {
   }
 
   /** Runs the setup in the job's worktree, then sends its prompt. A setup that fails stops there: the page offers "Start anyway". */
-  async begin(chat, author) {
+  async begin(chat, author, turn) {
     const job = chat.job;
     if (job.where === "worktree" && job.setup === "waiting") {
       job.setup = "running";
@@ -337,7 +338,7 @@ export class Jobs {
     // never into the person's checkout, which is where a job without its worktree would work.
     if (job.state !== "open" || !this.ws.state.chats.includes(chat)) return;
     if (job.where === "worktree" && !existsSync(job.path ?? "")) return;
-    this.send(chat, author);
+    this.send(chat, author, turn);
   }
   /** Runs a job's setup commands in its worktree. False when one failed (the page offers "Start anyway"). */
   async runSetup(job) {
@@ -364,9 +365,10 @@ export class Jobs {
     }
     return true;
   }
-  send(chat, author) {
+  /** Sends the job's prompt. `context` is a task pipeline's turn (taskId, pipelineStageId, title) when a stage started it. */
+  send(chat, author, context) {
     try {
-      const turn = this.ws.submit(chat.id, chat.job.prompt, { delivery: "queue", ...(author && { author }) });
+      const turn = this.ws.submit(chat.id, chat.job.prompt, { delivery: "queue", ...(context && typeof context === "object" && context), ...(author && { author }) });
       turn?.catch?.((error) => console.error("Job turn:", error?.message ?? error));
     } catch (error) {
       console.error("Job turn:", error?.message ?? error);
@@ -471,6 +473,8 @@ export class Jobs {
     job.state = "brought-in";
     job.broughtAt = Date.now();
     this.ws.save();
+    // A task pipeline's Ship gate waits on this (desktop/pipelines.mjs).
+    this.ws.events?.emit("job.broughtIn", { chat });
     return { ok: true, commit: job.mergedSha };
   }
 
