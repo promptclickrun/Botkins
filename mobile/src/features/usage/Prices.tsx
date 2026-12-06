@@ -35,6 +35,10 @@ export default function Prices() {
     setBusy(true);
     await attempt(api.setPreferences({ pricing: { overrides: Object.fromEntries(next.map(({ model, ...prices }) => [model, prices])) } }), "Saved");
     await load();
+    if (found?.model) {
+      const updated = await attempt(api.usagePrices(found.model));
+      if (updated) setFound(updated);
+    }
     setBusy(false);
   };
   const add = async () => {

@@ -87,6 +87,7 @@ export function PriceChart({ report }: { report: UsageReport }) {
 
 /** Bots and models with their API price, the most expensive chats, the tips, and Prices one level down. */
 export function CostBreakdown({ report, modelName }: { report: UsageReport; modelName: (id: string, provider?: string) => string }) {
+  const { colors } = useTheme();
   const bots = botCostRows(asReport(report));
   const models = modelCostRows(asReport(report), modelName);
   const chats = report.topChats ?? [];
@@ -140,7 +141,7 @@ export function CostBreakdown({ report, modelName }: { report: UsageReport; mode
         {tips.length ? (
           tips.map((tip, i) => (
             <Card key={tip.kind + i} style={{ flexDirection: "row", gap: space.sm, padding: space.md }}>
-              <Lightbulb size={16} strokeWidth={2.2} />
+              <Lightbulb size={16} strokeWidth={2.2} color={colors.warning} />
               <T variant="subhead" style={{ flex: 1 }}>
                 <T variant="subhead" weight="600">
                   {TIP_TITLES[tip.kind] + " "}
@@ -156,7 +157,7 @@ export function CostBreakdown({ report, modelName }: { report: UsageReport; mode
         )}
       </View>
       <Group>
-        <Row title="Prices" subtitle="Where prices come from, and your overrides" leading={<Tag size={18} strokeWidth={2.2} />} chevron onPress={() => router.push("/settings/usage-prices")} />
+        <Row title="Prices" subtitle="Where prices come from, and your overrides" leading={<Tag size={18} strokeWidth={2.2} color={colors.muted} />} chevron onPress={() => router.push("/settings/usage-prices")} />
       </Group>
       <T variant="footnote" color="muted">
         API price uses each provider's public list price, with its fast-mode and long-context rates. Plans are billed by subscription, so for them this is what the work would cost on the API, not what you paid. A model with no known price shows –, never $0.

@@ -186,6 +186,17 @@ test("usage_report: who counts as the owner, its family and that it's read-only"
   assert.equal(ownerTurn(chat, { id: "r", taskId: "t" }, {}), false, "a task");
   assert.equal(ownerTurn({ ...chat, channel: { kind: "slack" } }, { id: "r" }, {}), false, "a channel");
   assert.equal(ownerTurn({ ...chat, helper: true }, { id: "r" }, {}), false, "a helper");
+  assert.equal(ownerTurn(chat, { id: "r" }, {}, { chatPeople: () => ({ invited: ["m1"] }) }), false, "shared owner chat");
+  assert.throws(
+    () => usageAnswer(state, { bot: state.bots[0], chat: state.chats[0], run: { id: "r" }, owner: false, external: true }, { scope: "bot" }),
+    /owner's own chat/,
+    "external caller cannot read bot-wide report with private chats",
+  );
+  assert.throws(
+    () => usageAnswer(state, { bot: state.bots[0], chat: state.chats[0], run: { id: "r" }, owner: false, external: true }, { scope: "chat", chatId: "a2" }),
+    /owner's own chat/,
+    "external caller cannot read another chat of same bot",
+  );
   assert.equal(familyForTool("usage_report"), "usage");
   const [tool] = usageTools({ state, closing: false }, state.bots[0], state.chats[0], { id: "r" }, {});
   assert.equal(tool.name, "usage_report");

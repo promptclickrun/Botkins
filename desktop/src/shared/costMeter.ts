@@ -83,7 +83,7 @@ export const turnCacheRate = (u: CostUsage) => (Number.isFinite(u.cacheWrite) &&
 
 // ── A chat ────────────────────────────────────────────────────────────────────────────────────
 export type KindTotal = { billing: Billing; turns: number; apiCost: number; apiPriced: number; charged: number; chargedTurns: number; aiCredits: number };
-export type SparkPoint = { id: string; time: number; apiCost: number | null; share: number; fast: boolean; current: boolean; tokensIn: number; tokensOut: number; billing: Billing };
+export type SparkPoint = { id: string; time: number; turn: number; apiCost: number | null; share: number; fast: boolean; current: boolean; tokensIn: number; tokensOut: number; billing: Billing };
 export type ChatCost = {
   /** Finished turns that report usage, oldest first. */
   turns: number;
@@ -167,6 +167,7 @@ export function chatCost(runs: CostRun[], { limit = 40 }: { limit?: number } = {
   const priced = used.map(apiCostOf).filter((v): v is number => v !== null);
   const average = priced.length > 1 ? priced.reduce((a, b) => a + b, 0) / priced.length : null;
   const tail = used.slice(-limit);
+  const offset = used.length - tail.length;
   const peak = Math.max(0, ...tail.map((run) => apiCostOf(run) ?? 0));
   const byBilling = [...kinds.values()].slice().sort((a, b) => BILLING_ORDER.indexOf(a.billing) - BILLING_ORDER.indexOf(b.billing));
   return {
@@ -186,11 +187,12 @@ export function chatCost(runs: CostRun[], { limit = 40 }: { limit?: number } = {
     latest,
     latestApi,
     delta: average && latestApi !== null ? Math.round((latestApi / average - 1) * 1e6) / 1e6 + 0 : null,
-    points: tail.map((run) => {
+    points: tail.map((run, i) => {
       const api = apiCostOf(run);
       return {
         id: run.id,
         time: run.time,
+        turn: offset + i + 1,
         apiCost: api,
         share: peak > 0 && api !== null ? api / peak : 0,
         fast: !!run.usage?.speed,
@@ -211,7 +213,7 @@ export function deltaText(delta: number | null) {
 }
 /** A sparkline point's tooltip: its tokens and price, ⚡ for fast mode. */
 export function pointText(point: SparkPoint, index: number) {
-  return "Turn " + (index + 1) + (point.fast ? " ⚡" : "") + ": " + tokensShort(point.tokensIn) + " in · " + tokensShort(point.tokensOut) + " out · " + usd(point.apiCost) + " API";
+  return "Turn " + (point.turn ?? index + 1) + (point.fast ? " ⚡" : "") + ": " + tokensShort(point.tokensIn) + " in · " + tokensShort(point.tokensOut) + " out · " + usd(point.apiCost) + " API";
 }
 /** The footnote under the cost, by billing kind. */
 export function billingNote(billing: ChatCost["billing"]) {

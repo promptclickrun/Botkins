@@ -15,17 +15,24 @@ import { turnLive } from "./child-work.mjs";
 
 export const USAGE_SCOPES = ["turn", "chat", "bot", "workspace"];
 
-/** Whether a turn is the owner's own, in a chat of theirs. */
-export function ownerTurn(chat, run, task) {
+/** Whether a turn is the owner's own, in a private chat of theirs (no invited members). */
+export function ownerTurn(chat, run, task, ws) {
   const message = [...(chat?.messages ?? [])].reverse().find((m) => m.role === "user");
-  return botWritten(chat, run, task?.author ? { author: task.author } : message, run?.recovery?.proactiveCheck) === null;
+  if (botWritten(chat, run, task?.author ? { author: task.author } : message, run?.recovery?.proactiveCheck) !== null) return false;
+  if (ws && chat?.id && ws.chatPeople(chat.id).invited.length > 0) return false;
+  return true;
+}
+
+/** Whether a non-owner chat (member, shared, or channel) is talking in this turn. */
+function externalTurn(chat, task) {
+  return !!(task?.author?.memberId || chat?.createdBy || chat?.channel);
 }
 
 /**
  * The report for one call. `state` is the workspace's; `bot`, `chat`, `run` the turn's; `owner`
  * whether the turn is the owner's own. Throws a sentence when the call is refused or wrong.
  */
-export function usageAnswer(state, { bot, chat, run, owner }, args = {}, { now = Date.now(), timeZone } = {}) {
+export function usageAnswer(state, { bot, chat, run, owner, external = false }, args = {}, { now = Date.now(), timeZone } = {}) {
   const scope = args.scope ?? "chat";
   if (!USAGE_SCOPES.includes(scope)) throw new Error("scope is turn, chat, bot or workspace.");
   const days = args.days ?? 30;
@@ -38,14 +45,14 @@ export function usageAnswer(state, { bot, chat, run, owner }, args = {}, { now =
   }
   if (scope === "bot") {
     const botId = args.botId ?? bot.id;
-    if (botId !== bot.id && !owner) throw new Error("Another bot's usage can be read only in the owner's own chat.");
+    if ((botId !== bot.id || external) && !owner) throw new Error("Another bot's usage can be read only in the owner's own chat.");
     if (!state.bots.some((b) => b.id === botId)) throw new Error("There is no bot with that id.");
     return { scope, botId, report: usageReport(state, { days, now, timeZone, group, botId }) };
   }
   const chatId = args.chatId ?? chat.id;
   const target = state.chats.find((c) => c.id === chatId);
   if (!target) throw new Error("There is no chat with that id.");
-  if (chatId !== chat.id && target.botId !== bot.id && !owner) throw new Error("Another bot's chat can be read only in the owner's own chat.");
+  if (chatId !== chat.id && (external || target.botId !== bot.id) && !owner) throw new Error("Another bot's chat can be read only in the owner's own chat.");
   if (scope === "turn") {
     const turns = usageTurns(state, { chatId, limit: 1 });
     // This turn is still working: the one the bot can price is the chat's newest finished turn.
@@ -75,7 +82,9 @@ export function usageTools(ws, bot, chat, run, task) {
       },
       handler: (args) => {
         if (task?.stopped || ws.closing || !turnLive(ws, chat, task)) throw new Error("This turn is no longer active");
-        return JSON.stringify(usageAnswer(ws.state, { bot, chat, run, owner: ownerTurn(chat, run, task) }, args ?? {}, { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+        const owner = ownerTurn(chat, run, task, ws);
+        const external = externalTurn(chat, task) || ws.chatPeople(chat.id).invited.length > 0;
+        return JSON.stringify(usageAnswer(ws.state, { bot, chat, run, owner, external }, args ?? {}, { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
       },
     }),
   ];

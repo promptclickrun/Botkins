@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { defineCapability } from './index.mjs';
-import { Pricer, shippedTable } from '../../../pricing/index.mjs';
+import { Pricer, parseRateTable, shippedTable } from '../../../pricing/index.mjs';
 
 // The model meter (Botkins harness only): after each tool round the model reads one line about the
 // turn at the end of the newest tool result it is sent:
@@ -80,12 +82,21 @@ export function withMeter(messages, lines, line) {
 }
 
 const pricers = new Map();
+function tableFrom(pricesDir) {
+  if (pricesDir) {
+    try {
+      const parsed = parseRateTable(JSON.parse(readFileSync(join(pricesDir, 'prices.json'), 'utf8')));
+      if (parsed.size) return parsed;
+    } catch {}
+  }
+  return shippedTable();
+}
 /** The API price of one request, with the person's overrides; null when unpriced. */
-function priceOf(request, overrides) {
-  const key = JSON.stringify(overrides ?? {});
+function priceOf(request, overrides, pricesDir) {
+  const key = (pricesDir ?? '') + '\n' + JSON.stringify(overrides ?? {});
   if (!pricers.has(key)) {
     if (pricers.size > 8) pricers.clear();
-    pricers.set(key, new Pricer({ table: shippedTable(), overrides }));
+    pricers.set(key, new Pricer({ table: tableFrom(pricesDir), overrides }));
   }
   return pricers.get(key).cost(request);
 }
@@ -102,10 +113,24 @@ export function meterHooks(pi, session) {
     m.cacheRead += u.cacheRead || 0;
     m.cacheWrite += u.cacheWrite || 0;
     m.output += u.output || 0;
-    const cost = priceOf({ model: session.model?.model, resolvedModel: event.message.responseModel, input: u.input || 0, output: u.output || 0, cacheRead: u.cacheRead || 0, cacheWrite: u.cacheWrite || 0, cacheWrite1h: u.cacheWrite1h || 0 }, turn.meterSpec?.overrides);
+    const spec = turn.meterSpec;
+    const cost = priceOf(
+      {
+        model: session.model?.model,
+        resolvedModel: event.message.responseModel,
+        input: u.input || 0,
+        output: u.output || 0,
+        cacheRead: u.cacheRead || 0,
+        cacheWrite: u.cacheWrite || 0,
+        cacheWrite1h: u.cacheWrite1h || 0,
+        ...(spec?.speed && { speed: spec.speed }),
+      },
+      spec?.overrides,
+      spec?.pricesDir,
+    );
     if (cost === null) m.priced = false;
     else m.apiCost += cost;
-    const limit = session.agentSession?.model?.contextWindow;
+    const limit = spec?.contextLimit || session.agentSession?.model?.contextWindow;
     if (limit) m.context = { current: u.contextTokens ?? (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0), limit };
   });
   pi.on('context', event => {

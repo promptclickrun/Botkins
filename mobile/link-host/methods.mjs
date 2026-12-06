@@ -622,7 +622,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
     return [cleanAvatar(args[0])];
   }
   if (method === "usage") {
-    if (args.length < 1 || args.length > 2 || !Number.isInteger(args[0])) throw new Error("Choose 7, 30 or 90 days.");
+    if (args.length < 1 || args.length > 2 || !Number.isInteger(args[0])) throw new Error("Choose 1, 7, 30 or 90 days.");
     // Only a harness (or nothing, or anything that isn't options) is the old shape; an object with
     // the cost reports' keys is theirs ("usage-cost-v2"). An empty object is refused, as before.
     const options = args[1];

@@ -764,7 +764,7 @@ export default function Settings({
           {section === "channels" && <ChannelsSettings state={state} />}
           {section === "github" && <GithubSettings state={state} />}
           {section === "voice" && <VoiceSettings state={state} />}
-          {section === "usage" && <Usage runCount={runCount} />}
+          {section === "usage" && <Usage runCount={runCount} costReports={!state.remote?.using || state.remote.using.capabilities.includes("usage-cost-v2")} />}
           {section === "storage" && (
             <StorageSettings
               settings={preferences}

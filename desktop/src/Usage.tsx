@@ -499,6 +499,7 @@ function Prices({ back, fail }: { back: () => void; fail: (e: unknown) => void }
     try {
       await api.setPreferences({ pricing: { overrides: Object.fromEntries(next.map(({ model: id, ...prices }) => [id, prices])) } });
       await load();
+      if (found?.model) setFound(await api.usagePrices!(found.model));
     } catch (e) {
       fail(e);
     } finally {
@@ -703,7 +704,7 @@ function ExportDialog({ days, harness, tab, close, done }: { days: number; harne
  * Usage in tabs: Overview, a comparison of harnesses, models and bots, Activity, and the providers'
  * plans and limits. The range and a harness picked above narrow every tab, and the export.
  */
-export default function Usage({ runCount }: { runCount: number }) {
+export default function Usage({ runCount, costReports: hostCostReports = true }: { runCount: number; costReports?: boolean }) {
   const [days, setDays] = useState(30);
   const [group, setGroup] = useState<UsageGroup>("day");
   const [prices, setPrices] = useState(false);
@@ -714,7 +715,7 @@ export default function Usage({ runCount }: { runCount: number }) {
   const [note, setNote] = useState("");
   const [exporting, setExporting] = useState(false);
   // A computer from before the cost reports takes only a harness, and only 7, 30 or 90 days.
-  const costReports = typeof api.usagePrices === "function";
+  const costReports = hostCostReports && typeof api.usagePrices === "function";
   const filter: UsageFilter | undefined = harness || (costReports && group !== "day") ? { ...(harness && { harness }), ...(costReports && group !== "day" && { group }) } : undefined;
   const pick = (id: string) => {
     pickedHarness = id;
@@ -722,6 +723,7 @@ export default function Usage({ runCount }: { runCount: number }) {
   };
   const setTab = (next: UsageTab) => {
     pickedTab = next;
+    setPrices(false);
     setTabState(next);
   };
   useEffect(() => {
@@ -811,7 +813,13 @@ export default function Usage({ runCount }: { runCount: number }) {
       {tab === "limits" && canExport && (
         <div className="usage-top usage-limits-export">
           <span />
-          <button type="button" className="btn small" onClick={() => setExporting(true)}>
+          <button
+            type="button"
+            className="btn small"
+            disabled={days === 1}
+            title={days === 1 ? "Exports cover 7, 30 or 90 days" : undefined}
+            onClick={() => setExporting(true)}
+          >
             <Download size={14} />
             Export
           </button>

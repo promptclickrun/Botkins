@@ -1397,7 +1397,7 @@ export class Workspace {
     const chat = this.state.chats.find((c) => c.id === chatId);
     if (chat?.main && MAIN_RESET.test(prompt.trim())) return this.changeMainFork(chat.id, "reset", undefined, undefined, author?.memberId ?? "owner");
     if (chat && RELOAD_TOOLS.test(prompt.trim())) return this.reloadTools(chat.id);
-    if (chat && COST_COMMAND.test(prompt.trim())) return this.costCommand(chat.id, prompt);
+    if (chat && COST_COMMAND.test(prompt.trim())) return this.costCommand(chat.id, prompt, { ...context, author, allowScript, from, proactiveCheck });
     if (chat && PAIR_COMMAND.test(prompt.trim())) {
       return this.runPairCommand(chat.id, prompt, {
         ...context,
@@ -1627,7 +1627,7 @@ export class Workspace {
     if (chat.main && typeof text === "string" && MAIN_RESET.test(text.trim()))
       return this.changeMainFork(chat.id, "reset", undefined, undefined, options.author?.memberId ?? "owner");
     if (typeof text === "string" && RELOAD_TOOLS.test(text.trim())) return this.reloadTools(chat.id);
-    if (typeof text === "string" && COST_COMMAND.test(text.trim())) return this.costCommand(chat.id, text);
+    if (typeof text === "string" && COST_COMMAND.test(text.trim())) return this.costCommand(chat.id, text, options);
     if (typeof text === "string" && PAIR_COMMAND.test(text.trim())) return this.runPairCommand(chat.id, text, options);
     const { delivery, ...messageOptions } = options;
     if (!this.active.has(chat.id)) return this.send(chat.id, text, messageOptions);
@@ -3889,15 +3889,29 @@ export class Workspace {
    * the workspace (desktop/usage.mjs costText). Answered at once as a command message, with no model
    * turn, also while a reply is being written. The text is the usage report's, never counted again.
    */
-  costCommand(chatId, text) {
+  async costCommand(chatId, text, options = {}) {
     const chat = this.chat(chatId);
     const form = COST_COMMAND.exec(String(text).trim())?.[1] ?? "";
+    const workspaceForm = /^(?:day|today|week|month)$/i.test(form.trim());
     const active = this.active.get(chat.id)?.run;
+    const isPrivateOwner =
+      !options.author?.memberId &&
+      !options.from &&
+      !options.proactiveCheck &&
+      !chat.createdBy &&
+      !chat.channel &&
+      !chat.helper &&
+      !chat.hostDispatch &&
+      this.chatPeople(chat.id).invited.length === 0;
     let answer;
-    try {
-      answer = costText(this.state, { chatId: chat.id, runId: active?.id, form, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
-    } catch (error) {
-      answer = error.message;
+    if (workspaceForm && !isPrivateOwner) {
+      answer = "Workspace totals can be read only by the host owner in a private chat.";
+    } else {
+      try {
+        answer = costText(this.state, { chatId: chat.id, runId: active?.id, form, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      } catch (error) {
+        answer = error.message;
+      }
     }
     // One command message, as /reload-tools leaves: no user message, so a model never sees it in the chat's history.
     chat.messages.push({ role: "command", plain: true, time: Date.now(), text: answer });
@@ -4463,7 +4477,8 @@ export class Workspace {
     const setting = this.state.settings.modelMeter ?? "auto";
     if (setting === "off") return { on: false };
     const selection = run.model ?? this.effectiveModel(chat);
-    if (!meterOn(setting, this.providers.known(selection))) return { on: false };
+    const known = this.providers.known(selection);
+    if (!meterOn(setting, known)) return { on: false };
     let chatApi = 0;
     let chatPriced = true;
     for (const each of this.state.runs) {
@@ -4473,7 +4488,17 @@ export class Workspace {
       else chatApi += api;
     }
     const overrides = this.state.settings.pricing?.overrides;
-    return { on: true, chatApi: Math.round(chatApi * 1e9) / 1e9, chatPriced, ...(overrides && Object.keys(overrides).length && { overrides }) };
+    const contextLimit = meterLimit(known);
+    const speed = selection?.speed;
+    return {
+      on: true,
+      chatApi: Math.round(chatApi * 1e9) / 1e9,
+      chatPriced,
+      ...(speed && { speed }),
+      ...(contextLimit && { contextLimit }),
+      ...(this.prices?.dir && { pricesDir: this.prices.dir }),
+      ...(overrides && Object.keys(overrides).length && { overrides }),
+    };
   }
   /**
    * A coding chat in Plan mode runs in Copilot's plan mode: the agent plans and asks before it

@@ -373,15 +373,23 @@ export function prefsApi({ workspace, handlers }) {
     /** Sets a model's price override, USD per 1M tokens: [model, { input, output, cacheRead?, cacheWrite? }]. */
     async "usage.prices.set"([model, prices]) {
       if (typeof model !== "string" || !model.trim()) throw bad("Name the model.");
-      const overrides = { ...(workspace.state.settings.pricing?.overrides ?? {}), [model.trim()]: prices };
+      const target = model.trim();
+      const lower = target.toLowerCase();
+      const overrides = Object.fromEntries(
+        Object.entries(workspace.state.settings.pricing?.overrides ?? {}).filter(([k]) => k.toLowerCase() !== lower),
+      );
+      overrides[target] = prices;
       await handlers.setPreferences({ pricing: { overrides } });
-      return handlers.usagePrices(model.trim());
+      return handlers.usagePrices(target);
     },
     /** Takes a model's override away: [model]. */
     async "usage.prices.unset"([model]) {
+      if (typeof model !== "string" || !model.trim()) throw bad("There is no price override for that model.", "NOT_FOUND");
       const overrides = { ...(workspace.state.settings.pricing?.overrides ?? {}) };
-      if (typeof model !== "string" || !Object.hasOwn(overrides, model)) throw bad("There is no price override for that model.", "NOT_FOUND");
-      delete overrides[model];
+      const target = model.trim();
+      const match = Object.hasOwn(overrides, target) ? target : Object.keys(overrides).find((k) => k.toLowerCase() === target.toLowerCase());
+      if (!match) throw bad("There is no price override for that model.", "NOT_FOUND");
+      delete overrides[match];
       await handlers.setPreferences({ pricing: { overrides } });
       return handlers.usagePrices();
     },

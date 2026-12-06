@@ -483,7 +483,7 @@ function ChatViewBody({
     const last = new Map<string, number>();
     if (!usageLine) return last;
     chat.messages.forEach((message, index) => {
-      if (message.role === "assistant" && !message.interim && message.runId) last.set(message.runId, index);
+      if (message.role === "assistant" && !message.interim && !isSilentMessage(message) && message.runId) last.set(message.runId, index);
     });
     return last;
   }, [usageLine, chat.messages]);

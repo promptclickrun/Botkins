@@ -228,12 +228,14 @@ export const GROUPS: { id: UsageGroup; label: string }[] = [
   { id: "month", label: "By month" },
 ];
 export const BILLING_NAMES: Record<BillingKind, string> = { plan: "Plan", api: "API", credits: "Credits", local: "Local", unknown: "Not recorded" };
-/** USD at the precision the cost figures use: "$0.082", "$1.94", "$212". */
-export const usd = (n: number) => (n < 0.1 ? "$" + n.toFixed(3) : n < 100 ? "$" + n.toFixed(2) : "$" + Math.round(n).toLocaleString("en-US"));
+/** USD at the precision the cost figures use: "<$0.001", "$0.082", "$1.94", "$212". */
+export const usd = (n: number) => (n > 0 && n < 0.001 ? "<$0.001" : n < 0.1 ? "$" + n.toFixed(3) : n < 100 ? "$" + n.toFixed(2) : "$" + Math.round(n).toLocaleString("en-US"));
 export const apiPrice = (t: Totals) => (t.apiPriced ? usd(t.apiCost ?? 0) : "–");
 export const apiPerTurn = (t: Totals) => (t.apiPriced ? usd((t.apiCost ?? 0) / t.apiPriced) : "–");
 /** Whether a report has the cost reports (a computer from before has none of it). */
 export const hasCost = (report: Report) => typeof report.totals.apiCost === "number" && !!report.totals.billing;
+
+const credits = (n: number) => (n >= 100 ? count(n) : String(Math.round(n * 10) / 10));
 
 /**
  * The five billing figures at the top of Overview, each kind apart: the API price of all turns, what
@@ -249,7 +251,7 @@ export function billingMetrics(report: Report) {
   return [
     { id: "api", label: "API price of all turns", value: apiPrice(t), note: t.apiPriced && t.apiPriced < t.turns ? count(t.apiPriced) + " of " + count(t.turns) + " turns priced" : "At list price, whoever paid" },
     { id: "keys", label: "Billed on API keys", value: b.api?.priced ? usd(b.api.cost) : "–", note: providers("api") || (b.api?.turns ? count(b.api.turns) + " turns" : "None") },
-    { id: "credits", label: "Copilot credits", value: b.credits?.aiCredits ? count(b.credits.aiCredits) : "–", note: b.credits?.priced ? usd(b.credits.cost) : "None" },
+    { id: "credits", label: "Copilot credits", value: b.credits?.aiCredits ? credits(b.credits.aiCredits) : "–", note: b.credits?.priced ? usd(b.credits.cost) : "None" },
     { id: "plans", label: "Covered by plans", value: b.plan?.apiPriced ? usd(b.plan.apiCost) : "–", note: providers("plan") || (b.plan?.turns ? "At API price" : "None") },
     { id: "cache", label: "Cache hit rate", value: rate(t), note: t.cacheSaved ? "saved " + usd(t.cacheSaved) : "Of all input" },
   ];
@@ -265,7 +267,7 @@ export function groupBars(report: Report) {
     const api = row.apiCost ?? 0;
     const tokensAll = row.input + row.cacheRead + (row.cacheWrite ?? 0) + row.output;
     const outShare = tokensAll ? row.output / tokensAll : 0;
-    return { key: row.key, label: groupLabel(row.key, report.group ?? "day"), share: peak ? api / peak : 0, outShare, text: usd(api), turns: row.turns, priced: row.apiPriced ?? 0, billing: row.billing ?? {} };
+    return { key: row.key, label: groupLabel(row.key, report.group ?? "day"), share: peak ? api / peak : 0, outShare, text: row.apiPriced ? usd(api) : "–", turns: row.turns, priced: row.apiPriced ?? 0, billing: row.billing ?? {} };
   });
 }
 /** A group's name: "Dec 5", "Week of Nov 30", "Dec 2026". */
