@@ -191,8 +191,12 @@ test("routine_create with a script shows the whole script in a card and saves it
   assert.equal(only.followUp, false);
   await assert.rejects(async () => yes.tools.get("routine_create").handler({ name: "Empty", cadence: "daily", time: "08:00" }), /instructions, or a script/);
   await assert.rejects(async () => yes.tools.get("routine_create").handler({ name: "Odd", instructions: "Hi.", followUp: true, cadence: "daily", time: "08:00" }), /followUp needs a script/);
-  // The 15-minute floor holds for a custom cron.
-  await assert.rejects(async () => yes.tools.get("routine_create").handler({ ...WATCH, name: "Fast", cron: "*/5 * * * *" }), /more often than every 15 minutes/);
+  // Every-minute and every-5-minute custom crons are allowed; malformed crons are still rejected.
+  const everyFive = JSON.parse(await yes.tools.get("routine_create").handler({ ...WATCH, name: "Fast", cron: "*/5 * * * *" }));
+  assert.equal(everyFive.cadence, "Custom · */5 * * * *");
+  const everyMin = JSON.parse(await yes.tools.get("routine_create").handler({ ...WATCH, name: "Every minute", cron: "* * * * *" }));
+  assert.equal(everyMin.cadence, "Custom · * * * * *");
+  await assert.rejects(async () => yes.tools.get("routine_create").handler({ ...WATCH, name: "SubMinute", cron: "* * * * * *" }), /more often than every minute/);
   yes.done();
 
   // routine_update: adding or changing a script asks; a change of deliver alone does not.

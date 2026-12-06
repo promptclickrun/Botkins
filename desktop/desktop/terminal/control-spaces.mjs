@@ -16,11 +16,11 @@
 //    prompt, so they need the mark `{ agreed: true }` as the last argument: the caller showed what goes and
 //    got a yes. So does `panel.routine.remove`, `panel.noteRemove`, and `card.act` with the action delete.
 //  - A panel's routine runs a bot on a schedule with nobody watching. A schedule that runs more often than
-//    the app's own limit for a bot's routine (`slowEnough`: 15 minutes) needs the mark `{ fastSchedule: true }`,
+//    the fast-schedule warning threshold (`FAST_SCHEDULE_WARN_MS`: 15 minutes) needs the mark `{ fastSchedule: true }`,
 //    as `routines.add` does. `panel.routine.review` says what a routine will be before it is saved.
 //  - `panel.new`, `space.ask`, `panel.ask` and `panel.refresh` start a turn of a bot's model.
 import { nextTime } from "../panels.mjs";
-import { compileCadence, slowEnough } from "../routines.mjs";
+import { compileCadence, FAST_SCHEDULE_WARN_MS, slowEnough } from "../routines.mjs";
 import { STARTS } from "../spaces.mjs";
 import { DOWN_REASONS, GOAL_CATEGORIES, BOARD_KINDS } from "../board.mjs";
 import { meaning } from "./control-routines.mjs";
@@ -61,9 +61,9 @@ const series = (cron, zone, first, count) => {
   while (out.length < count) out.push(nextTime(cron, zone, out.at(-1)));
   return out;
 };
-/** How often a repeating schedule runs at its fastest, in whole minutes, when it runs more often than a bot's own routine tool allows (the app's `slowEnough`); else null. */
+/** How often a repeating schedule runs at its fastest, in whole minutes, when it runs more often than the fast-schedule warning threshold (`FAST_SCHEDULE_WARN_MS`, 15 minutes); else null. */
 const fastEvery = (cron, zone, now) => {
-  if (!cron || slowEnough(cron)) return null;
+  if (!cron || slowEnough(cron, FAST_SCHEDULE_WARN_MS)) return null;
   const times = series(cron, zone, nextTime(cron, zone, now), 21);
   return Math.max(1, Math.round(Math.min(...times.slice(1).map((time, index) => time - times[index])) / 60_000));
 };
