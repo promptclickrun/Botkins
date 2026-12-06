@@ -104,6 +104,9 @@ import {
   clarificationMessage,
   compactOnResumeField,
   COMPACT_ON_RESUME_DEFAULT,
+  AUTO_COMPACT_PERCENT_DEFAULT,
+  COMPACT_KEEP_PERCENT_DEFAULT,
+  resolveCompactionPercents,
   sidebarField,
   toolCallTimeoutField,
   TOOL_CALL_TIMEOUT_DEFAULT,
@@ -539,6 +542,14 @@ export class Workspace {
       this.state.settings.compactOnResumeMinutes = compactOnResumeField(this.state.settings.compactOnResumeMinutes);
     } catch {
       this.state.settings.compactOnResumeMinutes = COMPACT_ON_RESUME_DEFAULT;
+    }
+    try {
+      const comp = resolveCompactionPercents(this.state.settings);
+      this.state.settings.autoCompactPercent = comp.autoCompactPercent;
+      this.state.settings.compactKeepPercent = comp.compactKeepPercent;
+    } catch {
+      this.state.settings.autoCompactPercent = AUTO_COMPACT_PERCENT_DEFAULT;
+      this.state.settings.compactKeepPercent = COMPACT_KEEP_PERCENT_DEFAULT;
     }
     // Migrate existing installs to Always unless Deferred was explicitly chosen, and remove legacy per-model overrides.
     this.state.settings.toolLoading = toolLoadingField(this.state.settings.toolLoading);
@@ -3372,6 +3383,11 @@ export class Workspace {
       approval: this.effectiveApproval(chat),
       // How long a provider that can choose keeps the prompt cache (Settings › General › Keep prompt cache longer).
       cacheRetention: this.state.settings.longPromptCache === false ? "short" : "long",
+      // Auto-compaction threshold (% of context window, default 50%) and retention floor (% kept verbatim, default 20%).
+      compaction: {
+        triggerPercent: this.state.settings.autoCompactPercent ?? AUTO_COMPACT_PERCENT_DEFAULT,
+        keepPercent: this.state.settings.compactKeepPercent ?? COMPACT_KEEP_PERCENT_DEFAULT,
+      },
       // The same on every turn of the session; what changed since is told in the turn's message (tellSession).
       instructions: prompt.instructions,
       // The bot's memory, kept apart from the instructions, as the session began with it.

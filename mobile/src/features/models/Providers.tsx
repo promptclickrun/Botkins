@@ -13,6 +13,16 @@ const compactResumeOption = (minutes: number) => ({
   value: String(minutes),
   label: !minutes ? "Off" : minutes === 60 ? "60 minutes (default)" : minutes % 60 === 0 ? `${minutes / 60} hours` : `${minutes} minutes`,
 });
+const AUTO_COMPACT_CHOICES = [30, 40, 50, 60, 70, 80, 90];
+const autoCompactOption = (pct: number) => ({
+  value: String(pct),
+  label: pct === 50 ? "50% (default)" : `${pct}%`,
+});
+const COMPACT_KEEP_CHOICES = [10, 15, 20, 25, 30, 40];
+const compactKeepOption = (pct: number) => ({
+  value: String(pct),
+  label: pct === 20 ? "20% (default)" : `${pct}%`,
+});
 
 /** The computer's default model and the providers models come from. */
 export default function Providers() {
@@ -39,6 +49,18 @@ export default function Providers() {
     ? COMPACT_RESUME_CHOICES
     : [...COMPACT_RESUME_CHOICES, compactMinutes].sort((a, b) => a - b)
   ).map(compactResumeOption);
+  const autoCompactPct = settings?.autoCompactPercent ?? 50;
+  const autoCompactOptions = (AUTO_COMPACT_CHOICES.includes(autoCompactPct)
+    ? AUTO_COMPACT_CHOICES
+    : [...AUTO_COMPACT_CHOICES, autoCompactPct].sort((a, b) => a - b)
+  ).map(autoCompactOption);
+  const compactKeepPct = settings?.compactKeepPercent ?? 20;
+  const maxKeep = Math.min(50, autoCompactPct - 10);
+  const keepBase = COMPACT_KEEP_CHOICES.filter((p) => p <= maxKeep);
+  const compactKeepOptions = (keepBase.includes(compactKeepPct)
+    ? keepBase
+    : [...keepBase, compactKeepPct].sort((a, b) => a - b)
+  ).map(compactKeepOption);
   // The Backup model and what is on hold, on a computer that has them ("model-failover-v1").
   const failover = !!usePart("meta")?.capabilities?.includes("model-failover-v1");
   const backup = describeChoice(settings?.backupModel, models, defaultProviderOf(providers));
@@ -87,6 +109,40 @@ export default function Providers() {
             chevron={canManage}
             onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "compaction" } }) : undefined}
           />
+        )}
+        {settings?.autoCompactPercent !== undefined && (
+          canManageSettings && online ? (
+            <ChoiceMenu
+              title="Auto-compact at"
+              subtitle="Context share that triggers compaction"
+              value={String(autoCompactPct)}
+              options={autoCompactOptions}
+              onChange={(pct) => void attempt(api.setPreferences({ autoCompactPercent: Number(pct) }))}
+            />
+          ) : (
+            <Row
+              title="Auto-compact at"
+              subtitle={canManageSettings ? "Change it when your computer is back" : "The computer's owner changes it"}
+              value={autoCompactOption(autoCompactPct).label}
+            />
+          )
+        )}
+        {settings?.compactKeepPercent !== undefined && (
+          canManageSettings && online ? (
+            <ChoiceMenu
+              title="Compaction retention floor"
+              subtitle="Newest context kept verbatim"
+              value={String(compactKeepPct)}
+              options={compactKeepOptions}
+              onChange={(pct) => void attempt(api.setPreferences({ compactKeepPercent: Number(pct) }))}
+            />
+          ) : (
+            <Row
+              title="Compaction retention floor"
+              subtitle={canManageSettings ? "Change it when your computer is back" : "The computer's owner changes it"}
+              value={compactKeepOption(compactKeepPct).label}
+            />
+          )
         )}
         {compactionModels && settings?.compactOnResumeMinutes !== undefined && (
           canManageSettings && online ? (

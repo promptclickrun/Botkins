@@ -45,32 +45,88 @@ const compactResumeLabel = (minutes: number) => {
   return minutes + " minutes";
 };
 
-/** Settings › General: Compact on resume idle window, shown under Models alongside Default compaction model. */
+const AUTO_COMPACT_CHOICES = [30, 40, 50, 60, 70, 80, 90];
+const autoCompactLabel = (pct: number) => (pct === 50 ? "50% (default)" : pct + "%");
+
+const COMPACT_KEEP_CHOICES = [10, 15, 20, 25, 30, 40];
+const compactKeepLabel = (pct: number) => (pct === 20 ? "20% (default)" : pct + "%");
+
+/** Settings › General: Compact on resume + auto-compaction trigger & retention floor, shown under Models alongside Default compaction model. */
 export function CompactOnResumeSettings({ settings, change, fail }: Props) {
   const value = settings.compactOnResumeMinutes ?? 60;
   const choices = COMPACT_RESUME_CHOICES.includes(value)
     ? COMPACT_RESUME_CHOICES
     : [...COMPACT_RESUME_CHOICES, value].sort((a, b) => a - b);
+  const triggerPct = settings.autoCompactPercent ?? 50;
+  const triggerChoices = AUTO_COMPACT_CHOICES.includes(triggerPct)
+    ? AUTO_COMPACT_CHOICES
+    : [...AUTO_COMPACT_CHOICES, triggerPct].sort((a, b) => a - b);
+  const keepPct = settings.compactKeepPercent ?? 20;
+  const maxKeep = Math.min(50, triggerPct - 10);
+  const keepChoicesBase = COMPACT_KEEP_CHOICES.filter((p) => p <= maxKeep);
+  const keepChoices = keepChoicesBase.includes(keepPct)
+    ? keepChoicesBase
+    : [...keepChoicesBase, keepPct].sort((a, b) => a - b);
   return (
-    <Row
-      label="Compact on resume"
-      help="Compacts a large chat before your next message after sitting idle this long. Small chats are skipped."
-    >
-      {(id, d) => (
-        <select
-          id={id}
-          aria-describedby={d}
-          value={value}
-          onChange={(e) => void change({ compactOnResumeMinutes: Number(e.target.value) }).catch(fail)}
-        >
-          {choices.map((minutes) => (
-            <option key={minutes} value={minutes}>
-              {compactResumeLabel(minutes)}
-            </option>
-          ))}
-        </select>
-      )}
-    </Row>
+    <>
+      <Row
+        label="Auto-compact at"
+        help="Starts auto-compaction once a chat reaches this share of the model's context window."
+      >
+        {(id, d) => (
+          <select
+            id={id}
+            aria-describedby={d}
+            value={triggerPct}
+            onChange={(e) => void change({ autoCompactPercent: Number(e.target.value) }).catch(fail)}
+          >
+            {triggerChoices.map((pct) => (
+              <option key={pct} value={pct}>
+                {autoCompactLabel(pct)}
+              </option>
+            ))}
+          </select>
+        )}
+      </Row>
+      <Row
+        label="Compaction retention floor"
+        help="Minimum share of the context window kept verbatim from the newest turns when compacting."
+      >
+        {(id, d) => (
+          <select
+            id={id}
+            aria-describedby={d}
+            value={keepPct}
+            onChange={(e) => void change({ compactKeepPercent: Number(e.target.value) }).catch(fail)}
+          >
+            {keepChoices.map((pct) => (
+              <option key={pct} value={pct}>
+                {compactKeepLabel(pct)}
+              </option>
+            ))}
+          </select>
+        )}
+      </Row>
+      <Row
+        label="Compact on resume"
+        help="Compacts a large chat before your next message after sitting idle this long. Small chats are skipped."
+      >
+        {(id, d) => (
+          <select
+            id={id}
+            aria-describedby={d}
+            value={value}
+            onChange={(e) => void change({ compactOnResumeMinutes: Number(e.target.value) }).catch(fail)}
+          >
+            {choices.map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {compactResumeLabel(minutes)}
+              </option>
+            ))}
+          </select>
+        )}
+      </Row>
+    </>
   );
 }
 

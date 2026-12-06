@@ -55,6 +55,8 @@ const KEYS = [
   ["longPromptCache", "on | off", "Keep a chat's prompt cache for about an hour where the provider supports it"],
   ["toolCallTimeoutMinutes", "off | 1 to 240", "Stop a tool that runs longer than this many minutes without progress"],
   ["compactOnResumeMinutes", "off | 5 to 1440", "Compact a large chat on resume after being idle this many minutes (uses the Default compaction model)"],
+  ["autoCompactPercent", "25 to 95", "Context window percentage that triggers auto-compaction (default 50)"],
+  ["compactKeepPercent", "5 to 50", "Context window percentage kept verbatim as the compaction retention floor (default 20)"],
   ["autoSummarize", "off | 5 to 30", "Turns between a chat's summaries into a new title, on the Default routines model"],
   ["tasksMax", "1 to 16 | default", "Task Board tasks that run at once on this computer (default: $BOTKINS_TASKS_MAX, else 2)"],
   ["tasksPerBot", "1 to 8 | default", "Task Board tasks that one bot runs at once, each in its own chat (default: $BOTKINS_TASKS_PER_BOT, else 1)"],

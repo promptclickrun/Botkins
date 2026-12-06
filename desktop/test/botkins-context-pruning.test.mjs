@@ -6,11 +6,19 @@ import { join } from "node:path";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { createBashToolDefinition, createReadToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
-  AUTO_COMPACT_MAX_TRIGGER_TOKENS,
+  AUTO_COMPACT_DEFAULT_KEEP_PCT,
+  AUTO_COMPACT_DEFAULT_TRIGGER_PCT,
   CLEARED_MARKER,
   compactionSettingsForWindow,
+  microCompactionOptionsForWindow,
   planMicroCompaction,
 } from "../desktop/providers/botkins/micro-compaction.mjs";
+import {
+  AUTO_COMPACT_PERCENT_DEFAULT,
+  changeSettings,
+  COMPACT_KEEP_PERCENT_DEFAULT,
+  defaultSettings,
+} from "../desktop/preferences.mjs";
 import {
   BASH_DEFAULT_MAX_BYTES,
   BASH_DEFAULT_MAX_LINES,
@@ -39,16 +47,50 @@ function makeToolPair(id, name, args, resultText) {
   ];
 }
 
-test("compactionSettingsForWindow caps 1M-window auto-compaction trigger around 280k and preserves small windows", () => {
+test("compactionSettingsForWindow defaults to 50% trigger / 20% retention floor and honors custom user percentages", () => {
+  assert.equal(AUTO_COMPACT_DEFAULT_TRIGGER_PCT, 50);
+  assert.equal(AUTO_COMPACT_DEFAULT_KEEP_PCT, 20);
+
+  // Default 50% trigger, 20% retention floor on 1M window.
   const big = compactionSettingsForWindow(1_000_000);
-  assert.equal(1_000_000 - big.reserveTokens, AUTO_COMPACT_MAX_TRIGGER_TOKENS);
-  assert.ok(big.keepRecentTokens >= 20_000);
+  assert.equal(1_000_000 - big.reserveTokens, 500_000);
+  assert.equal(big.keepRecentTokens, 200_000);
 
-  const gemini = compactionSettingsForWindow(983_040);
-  assert.equal(983_040 - gemini.reserveTokens, AUTO_COMPACT_MAX_TRIGGER_TOKENS);
+  // Custom 65% trigger, 25% floor on 200k window.
+  const custom = compactionSettingsForWindow(200_000, { triggerPercent: 65, keepPercent: 25 });
+  assert.equal(200_000 - custom.reserveTokens, 130_000);
+  assert.equal(custom.keepRecentTokens, 50_000);
 
-  const small = compactionSettingsForWindow(64_000);
+  // Small window respects 16,384 reserve floor.
+  const small = compactionSettingsForWindow(64_000, { triggerPercent: 90, keepPercent: 20 });
   assert.equal(small.reserveTokens, 16_384);
+  assert.equal(small.keepRecentTokens, 12_800);
+
+  // Micro-compaction options scale with window and trigger/keep percents.
+  const micro = microCompactionOptionsForWindow(1_000_000, { triggerPercent: 50, keepPercent: 20 });
+  assert.ok(micro.triggerTokens > 150_000 && micro.triggerTokens < 500_000);
+  assert.ok(micro.targetTokens >= 100_000 && micro.targetTokens < micro.triggerTokens);
+});
+
+test("autoCompactPercent and compactKeepPercent preferences validate range and maintain >=10% gap", () => {
+  assert.equal(defaultSettings.autoCompactPercent, AUTO_COMPACT_PERCENT_DEFAULT);
+  assert.equal(defaultSettings.compactKeepPercent, COMPACT_KEEP_PERCENT_DEFAULT);
+  assert.equal(defaultSettings.autoCompactPercent, 50);
+  assert.equal(defaultSettings.compactKeepPercent, 20);
+
+  const raised = changeSettings(defaultSettings, { autoCompactPercent: 70, compactKeepPercent: 30 });
+  assert.equal(raised.autoCompactPercent, 70);
+  assert.equal(raised.compactKeepPercent, 30);
+
+  // Lowering trigger below keep+10 automatically clamps keep down to trigger-10.
+  const lowered = changeSettings(raised, { autoCompactPercent: 35 });
+  assert.equal(lowered.autoCompactPercent, 35);
+  assert.equal(lowered.compactKeepPercent, 25);
+
+  // Raising keep within 10% of current trigger throws cleanly.
+  assert.throws(() => changeSettings(lowered, { compactKeepPercent: 30 }), /at least 10% below/);
+  assert.throws(() => changeSettings(defaultSettings, { autoCompactPercent: 10 }), /25% to 95%/);
+  assert.throws(() => changeSettings(defaultSettings, { compactKeepPercent: 60 }), /5% to 50%/);
 });
 
 test("planMicroCompaction does nothing while cache is warm and under triggerTokens (preserves prompt cache)", () => {
@@ -239,23 +281,25 @@ test("BotkinsHarnessSession executes live micro-compaction context_edit sweeps a
     coding: true,
     model: { model: "one", source: "offline" },
     cacheRetention: "short",
+    compaction: { triggerPercent: 40, keepPercent: 15 },
     inference: { providers: [{ name: "offline", config: { baseUrl: "https://invalid.invalid", apiKey: "test", api: faux.api, models: faux.models, streamSimple: faux.streamSimple } }] },
   };
   const session = await provider.openSession(spec);
   await session.warm();
 
-  // Verify auto-compaction threshold was scaled down from 984k to 280k on 1M model.
+  // Verify user's custom 40% trigger / 15% retention floor applied on the 1M model.
   const compactCfg = session.agentSession.settingsManager.getCompactionSettings(session.agentSession.model);
-  assert.equal(1_000_000 - compactCfg.reserveTokens, AUTO_COMPACT_MAX_TRIGGER_TOKENS);
+  assert.equal(1_000_000 - compactCfg.reserveTokens, 400_000);
+  assert.equal(compactCfg.keepRecentTokens, 150_000);
 
   // Verify read tool is wrapped with our 20 KB default cap and maxBytes parameter.
   const readDef = session.agentSession.getToolDefinition("read");
   assert.ok(readDef.parameters.properties.maxBytes);
 
-  // Drive a real tool loop reading 12 files (each 48 KB via maxBytes=50 KB, total > 570 KB = ~165k estimated tokens)
-  // including duplicate reads of f0.txt, so micro-compaction fires via Pi's native turn_end boundary and commits context_edit!
+  // Drive a real tool loop reading 15 files (each 48 KB via maxBytes=50 KB, total ~720 KB = ~205k estimated tokens,
+  // crossing the 200k micro-compaction trigger derived from 40% of 1M) including duplicate reads of f0.txt.
   const responses = [];
-  const readOrder = [0, 0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3];
+  const readOrder = [0, 0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6];
   for (let i = 0; i < readOrder.length; i++) {
     const filePath = files[readOrder[i]];
     const line = `FILE_${readOrder[i]}_${i}: ${"x".repeat(90)}\n`;

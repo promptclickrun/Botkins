@@ -53,22 +53,50 @@ export const MICRO_COMPACT_DEFAULTS = Object.freeze({
   minTurnsBetweenWarmSweeps: 12,
 });
 
-/** Auto-compaction ceiling so 1M-window models compact cleanly before context quality degrades. */
-export const AUTO_COMPACT_MAX_TRIGGER_TOKENS = 280_000;
-export const AUTO_COMPACT_KEEP_RECENT_TOKENS = 32_000;
+/** Auto-compaction defaults (% of context window): trigger at 50%, retain a 20% floor verbatim. */
+export const AUTO_COMPACT_DEFAULT_TRIGGER_PCT = 50;
+export const AUTO_COMPACT_DEFAULT_KEEP_PCT = 20;
 
 export const CLEARED_MARKER = "[Micro-compacted ";
 
-/** Computes a safe `reserveTokens` so auto-compaction triggers by ~280k on 1M models and never shrinks small windows below 16k reserve. */
-export function compactionSettingsForWindow(contextWindow) {
+/**
+ * Computes Pi `SettingsManager` compaction settings for a model's context window from the user's
+ * percentage preferences (`triggerPercent`, default 50%; `keepPercent`, default 20%).
+ *
+ * Pi triggers auto-compaction when `contextTokens > contextWindow - reserveTokens`, and preserves
+ * `keepRecentTokens` of recent conversation verbatim before summarizing older turns.
+ */
+export function compactionSettingsForWindow(contextWindow, { triggerPercent = AUTO_COMPACT_DEFAULT_TRIGGER_PCT, keepPercent = AUTO_COMPACT_DEFAULT_KEEP_PCT } = {}) {
   const defaultReserve = 16_384;
+  const triggerPct = Number.isFinite(triggerPercent) ? Math.max(25, Math.min(95, triggerPercent)) : AUTO_COMPACT_DEFAULT_TRIGGER_PCT;
+  const keepPct = Number.isFinite(keepPercent) ? Math.max(5, Math.min(triggerPct - 10, keepPercent)) : AUTO_COMPACT_DEFAULT_KEEP_PCT;
   if (!Number.isFinite(contextWindow) || contextWindow <= 0) {
     return { enabled: true, reserveTokens: defaultReserve, keepRecentTokens: 20_000 };
   }
-  const desiredTrigger = Math.min(Math.floor(contextWindow * 0.8), AUTO_COMPACT_MAX_TRIGGER_TOKENS);
+  const desiredTrigger = Math.max(16_384, Math.floor((contextWindow * triggerPct) / 100));
   const reserveTokens = Math.max(defaultReserve, contextWindow - desiredTrigger);
-  const keepRecentTokens = Math.min(AUTO_COMPACT_KEEP_RECENT_TOKENS, Math.max(12_000, Math.floor(desiredTrigger * 0.15)));
+  const keepRecentTokens = Math.max(4_000, Math.min(desiredTrigger - 4_000, Math.floor((contextWindow * keepPct) / 100)));
   return { enabled: true, reserveTokens, keepRecentTokens };
+}
+
+/**
+ * Derives cache-safe micro-compaction token bounds for a model window and user compaction percentages.
+ * Micro-compaction starts pruning stale tool outputs slightly before full auto-compaction (~70% of
+ * the trigger point) and aims down toward the user's retention floor so routine tool loops shed
+ * bloat before needing a full LLM summary.
+ */
+export function microCompactionOptionsForWindow(contextWindow, { triggerPercent = AUTO_COMPACT_DEFAULT_TRIGGER_PCT, keepPercent = AUTO_COMPACT_DEFAULT_KEEP_PCT } = {}) {
+  if (!Number.isFinite(contextWindow) || contextWindow <= 0) return {};
+  const triggerPct = Number.isFinite(triggerPercent) ? Math.max(25, Math.min(95, triggerPercent)) : AUTO_COMPACT_DEFAULT_TRIGGER_PCT;
+  const keepPct = Number.isFinite(keepPercent) ? Math.max(5, Math.min(triggerPct - 10, keepPercent)) : AUTO_COMPACT_DEFAULT_KEEP_PCT;
+  const autoTrigger = Math.floor((contextWindow * triggerPct) / 100);
+  const floorTokens = Math.floor((contextWindow * keepPct) / 100);
+  // Start micro-compaction at 70% of the auto-compaction trigger (capped at 160k on 1M windows
+  // when trigger is 50%, or scales cleanly up/down with the user's chosen threshold).
+  const triggerTokens = Math.max(32_000, Math.min(Math.floor(autoTrigger * 0.7), Math.max(160_000, Math.floor(autoTrigger * 0.5))));
+  const targetTokens = Math.max(16_000, Math.min(triggerTokens - 16_000, Math.max(floorTokens, Math.floor(triggerTokens * 0.55))));
+  const minSavingsTokens = Math.max(8_000, Math.min(20_000, Math.floor((triggerTokens - targetTokens) * 0.35)));
+  return { triggerTokens, targetTokens, minSavingsTokens };
 }
 
 function textLengthOfContent(content) {
