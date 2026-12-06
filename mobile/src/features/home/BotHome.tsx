@@ -35,6 +35,7 @@ import { applyPlan, DRAG } from "./drag";
 import { centreFor, driftSpeed, landingSlot, placeOf, ROW_DRAG, rowPlan, slotAfterMove } from "./rowDrag";
 import { edgeRoom, faceScale, faceShown, indexAt, offsetOf, pillWords, rowFaceSize, rowLift, STRIP, TUCK } from "./strip";
 import { useHeldOrder } from "./useHeldOrder";
+import { useHomeBotWait } from "@/state/useLaunchTiming";
 
 const stay = () => {};
 /** How long a tapped bot takes to reach the middle before its chat opens, if the row doesn't say it has stopped. */
@@ -610,7 +611,10 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
     [unified, bots, effectiveOrder, savedOrder, held.shown, host],
   );
   const unread = useMemo(() => unreadBotIds(chats), [chats]);
-  const bot = pickHomeBot(shown, saved);
+  // Unified view: the saved bot's computer may sync after a faster one. Wait a moment for it rather
+  // than open the first bot's chat and jump (waitingForHomeBot).
+  const waitHome = useHomeBotWait(shown);
+  const bot = waitHome ? undefined : pickHomeBot(shown, saved);
   const botId = bot?.id;
   const want = botId && canChat ? homeChat(chats, botId, main, person) : undefined;
   const chatId = want && "id" in want ? want.id : undefined;
@@ -630,7 +634,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
     });
   }, [botId, make, online]);
 
-  if (!synced)
+  if (!synced || waitHome)
     return (
       <Waiting>
         <Loading />

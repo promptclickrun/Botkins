@@ -51,6 +51,27 @@ export function pickHomeBot<B extends Listed>(shown: readonly B[], saved: string
   return shown.find((bot) => bot.id === saved) ?? shown[0];
 }
 
+/** How long the first tab waits for the saved bot's computer before it shows the first bot instead. */
+export const HOME_BOT_WAIT_MS = 2500;
+
+/**
+ * Whether the first tab should wait for the saved bot instead of falling back to the first one. Only
+ * in unified view, where a fast computer can sync before the one that holds the saved bot: without
+ * the wait the tab opens the wrong bot's chat and then jumps. It waits while an included computer is
+ * still connecting, for HOME_BOT_WAIT_MS at most.
+ */
+export function waitingForHomeBot({ saved, shown, unified, unifiedHosts, elapsedMs }: {
+  saved: string | null | undefined;
+  shown: readonly { id: string }[];
+  unified: boolean;
+  unifiedHosts: readonly { included: boolean; state: string }[];
+  elapsedMs: number;
+}): boolean {
+  if (!saved || !unified || elapsedMs >= HOME_BOT_WAIT_MS) return false;
+  if (shown.some((bot) => bot.id === saved)) return false;
+  return unifiedHosts.some((host) => host.included && host.state === "connecting");
+}
+
 /**
  * The chat the tab shows for a bot: its Main chat where the computer has one for each bot and
  * person, otherwise its latest chat. `make` says what to do when there is none yet: a Main chat is
