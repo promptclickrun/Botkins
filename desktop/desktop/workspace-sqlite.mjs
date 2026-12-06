@@ -2395,7 +2395,7 @@ export class SqliteWorkspaceStore {
    * Prune step payloads or delete runs directly in SQLite (used when coordinating with
    * workspace pruning on SQLite-backed workspaces).
    */
-  pruneRunsSql({ trimRunIds = [], deleteRunIds = [] } = {}) {
+  pruneRunsSql({ trimRunIds = [], deleteRunIds = [], runs = null } = {}) {
     if (this.closed) return { trimmed: 0, deleted: 0 };
     let trimmed = 0;
     let deleted = 0;
@@ -2410,6 +2410,11 @@ export class SqliteWorkspaceStore {
           tracker.stepsRef = null;
           tracker.stepSnaps.clear();
         }
+        // With the trimmed run itself, its rows are brought up to date here, in this short
+        // transaction, so the next full save finds nothing left to write for it.
+        const run = runs?.get(runId);
+        const key = this._runSortKey?.get(runId);
+        if (run && key !== undefined) this._syncRun(run, runId, key, false);
       }
       for (const runId of deleteRunIds) {
         const res = this._stmt.deleteRun.run(runId);

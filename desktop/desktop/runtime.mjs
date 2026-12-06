@@ -126,6 +126,8 @@ import { chatSectionHandlers, withOwnerChatSections } from "./chat-sections-ipc.
 import { phoneSignIns } from "./phone-signin.mjs";
 import { LocalSpeech } from "./speech/local-speech.mjs";
 import { perfHealth, startPerfMonitor } from "./perf-monitor.mjs";
+import { describeWorkspace, startStallWatch, tracked } from "./stall-watch.mjs";
+import { AUTO_PRUNE_DELAY_MS, whenIdle } from "./workspace-prune.mjs";
 import { createSentinel } from "./sentinel.mjs";
 
 /**
@@ -673,7 +675,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     usagePrices: (model) => priceInfo(model, pricer(), workspace.state.settings.pricing?.overrides),
     // What the person did with a chat's side pane: chose a tab, closed or pinned a panel, closed or opened the pane (docs/SIDE_PANE.md).
     sidePane: (chatId, action, panelId) => workspace.sidepane.act(String(chatId), String(action), panelId == null ? null : String(panelId)),
-    "artifacts.list": (query) => workspace.artifacts.list(query),
+    // Stats every indexed file of the bot: on a large index this can hold the loop for a second or more.
+    "artifacts.list": (query) => tracked("artifacts.list", () => workspace.artifacts.list(query)),
     "artifacts.read": (id, options) => workspace.artifacts.read(id, options),
     "artifacts.resolve": (query) => workspace.artifacts.resolve(query),
     "artifacts.thumbnail": (id, options) => workspace.artifacts.thumbnail(id, options, host.images),
@@ -2078,6 +2081,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
   };
   let checking = [];
   let stopUpdateChecks = null;
+  let stopStallWatch = null;
   // A read-only look over the workspace every 5 minutes, writing alerts to sentinel/issues.jsonl (desktop/sentinel.mjs).
   const sentinel = trial ? null : createSentinel({ dataDir });
   // A folder Botkins can't write to because a disk or quota is full: one notice for the owner
@@ -2129,6 +2133,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
      */
     begin() {
       startPerfMonitor();
+      // A stall of 2 s or more names what was running in the local log (never in telemetry).
+      stopStallWatch ??= startStallWatch({ describe: () => describeWorkspace(workspace) });
       telemetry.record("host.started");
       telemetry.record("app.opened", { coldStart: true });
       workspace.events.on("turn", ({ chat, run }) => telemetry.turn(chat, run));
@@ -2145,13 +2151,19 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
         const warmCatalog = () => void workspace.plugins.catalog.warm().catch(() => {});
         checking.push(setTimeout(warmCatalog, 2000), setInterval(warmCatalog, 60 * 60 * 1000));
       }
-      // Automatic workspace pruning: when enabled in settings.workspacePrune, runs shortly after
-      // startup and once every 24 hours.
+      // Automatic workspace pruning: when enabled in settings.workspacePrune, runs a few minutes
+      // after startup at the first moment no turn is running, and once every 24 hours the same way.
+      // Turns a restart resumed, and the first messages after an update, go first.
+      let pruning = false;
       const autoPrune = () => {
-        if (!workspace.state?.settings?.workspacePrune?.auto) return;
-        void workspace.runAutoPrune().catch((error) => console.error("Auto-prune workspace:", error.message));
+        if (pruning || !workspace.state?.settings?.workspacePrune?.auto) return;
+        pruning = true;
+        void whenIdle(workspace)
+          .then((go) => (go && workspace.state?.settings?.workspacePrune?.auto ? workspace.runAutoPrune() : null))
+          .catch((error) => console.error("Auto-prune workspace:", error.message))
+          .finally(() => (pruning = false));
       };
-      checking.push(setTimeout(autoPrune, 5000), setInterval(autoPrune, 24 * 60 * 60 * 1000));
+      checking.push(setTimeout(autoPrune, AUTO_PRUNE_DELAY_MS), setInterval(autoPrune, 24 * 60 * 60 * 1000));
       if (host.packaged && !trial && updates) {
         stopUpdateChecks = scheduleUpdateChecks(updates, { power: host.power });
       }
@@ -2174,6 +2186,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       updates?.stopAuto?.();
       stopUpdateChecks?.();
       stopUpdateChecks = null;
+      stopStallWatch?.();
+      stopStallWatch = null;
       // A routine's script stops with Botkins; its run is ended when Botkins opens again.
       routines.stopScripts();
       closeWorkspaceSocket?.();
