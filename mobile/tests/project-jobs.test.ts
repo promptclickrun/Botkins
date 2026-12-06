@@ -195,4 +195,21 @@ test("the Tasks page is a pipeline: Needs you apart, then Later › Ready › Wo
   assert.deepEqual(hidden.shown.map((e) => e.id), ["e-open"]);
   const shown = partitionEpics(epics, true);
   assert.deepEqual(shown.shown.map((e) => e.id), ["e-open", "e-done"]);
+
+  // Mixed bot + person reviewers surface in Needs you while the person's review is pending,
+  // and move to Reviewing once the person has approved and only the bot reviewer remains.
+  const mixedPending = task("mixed-pending", "review", {
+    reviewerBotId: "mira",
+    reviewers: [{ kind: "bot", id: "mira" }, { kind: "person", id: "owner" }],
+    reviewRule: "all",
+  });
+  const mixedOwnerApproved = task("mixed-approved", "review", {
+    reviewerBotId: "mira",
+    reviewers: [{ kind: "bot", id: "mira" }, { kind: "person", id: "owner" }],
+    reviewRule: "all",
+    reviewDecisions: { "person:owner": { decision: "approved", at: 10 } },
+  });
+  const mixedResult = pipeline([mixedPending, mixedOwnerApproved], "owner");
+  assert.deepEqual(mixedResult.needs.map((t) => t.id), ["mixed-pending"]);
+  assert.deepEqual(mixedResult.stages.reviewing.map((t) => t.id), ["mixed-approved"]);
 });

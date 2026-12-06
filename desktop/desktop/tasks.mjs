@@ -658,6 +658,7 @@ export class Tasks {
       }
       if (checkedReviewers !== undefined) {
         task.reviewers = checkedReviewers;
+        if (!checkedReviewers.length && reviewRule === undefined) delete task.reviewRule;
         if (review === undefined && nextKind !== "epic") {
           const hasBot = checkedReviewers.some((r) => r.kind === "bot");
           const hasPerson = checkedReviewers.some((r) => r.kind === "person");
@@ -869,7 +870,10 @@ export class Tasks {
       this.move(id, "done", { by: byRef, note: cleanNote || (state.reviewers.length > 1 ? `Approved (${state.approved.length}/${state.reviewers.length}).` : "Approved.") });
       return this.get(id);
     }
-    // Partial approval: task stays in Review; update legacy reviewerBotId to next pending bot reviewer if any.
+    // Partial approval: task stays in Review; clear any stale queued reviews for previous reviewer
+    // and hand off to the next pending bot reviewer if one changed/exists.
+    const prevReviewerBotId = task.reviewerBotId ?? null;
+    this.clearPendingReviews(task.id);
     const nextBotReviewer = state.pending.find((r) => r.kind === "bot");
     if (nextBotReviewer) task.reviewerBotId = nextBotReviewer.id;
     else delete task.reviewerBotId;
@@ -880,6 +884,9 @@ export class Tasks {
     });
     task.updatedAt = now;
     this.ws.save();
+    if (nextBotReviewer && nextBotReviewer.id !== prevReviewerBotId) {
+      this.notifyCreator(task, { autoAccepted: false, reply: task.result ?? "" });
+    }
     return task;
   }
   /** Working notes attached to a task, for the desktop/mobile Task Drawer. */
@@ -916,6 +923,13 @@ export class Tasks {
     this.clearPendingReviews(task.id);
     this.clearScratch(task);
     this.ws.state.tasks = this.all.filter((t) => t !== task);
+    // Keep folded project.todos in sync so deleting a folded task does not resurrect it on next restart.
+    if (task.todoId && task.projectId) {
+      const project = this.ws.state.projects?.find((p) => p.id === task.projectId);
+      if (project && Array.isArray(project.todos)) {
+        project.todos = project.todos.filter((item) => item.id !== task.todoId);
+      }
+    }
     // Nothing waits on a task that is gone, or is a part of it.
     for (const other of this.all) {
       if (other.parentId === task.id) delete other.parentId;
@@ -1366,12 +1380,13 @@ export class Tasks {
       delete task.stoppedAt;
       delete task.reviewDecisions;
       const resultText = reply != null ? reply.slice(0, 4000) : (run.chatTaskId ? (task.result ?? "") : "");
-      if (mode === "auto" && hasAutoRecipient) {
+      const zeroExplicitReviewers = Array.isArray(task.reviewers) && task.reviewers.length === 0;
+      if (mode === "auto" || zeroExplicitReviewers) {
         nextStatus = "done";
         Object.assign(task, { status: "done", result: resultText });
         delete task.reviewerBotId;
         this.recordHistory(task, from, "done", { by: "system", note: "Auto-accepted.", at: now });
-        notifyOpts = { autoAccepted: true, reply: resultText };
+        if (hasAutoRecipient) notifyOpts = { autoAccepted: true, reply: resultText };
       } else if (resolvedReviewer) {
         nextStatus = "review";
         Object.assign(task, { status: "review", result: resultText, reviewerBotId: resolvedReviewer });
@@ -1872,6 +1887,7 @@ export class Tasks {
             }
             if (nextReviewers !== undefined) {
               t.reviewers = nextReviewers;
+              if (!nextReviewers.length && reviewRule === undefined) delete t.reviewRule;
               if (review === undefined && t.kind !== "epic") {
                 const hasBot = nextReviewers.some((r) => r.kind === "bot");
                 const hasPerson = nextReviewers.some((r) => r.kind === "person");
@@ -1881,7 +1897,8 @@ export class Tasks {
               }
             }
             if (reviewRule !== undefined) {
-              if (REVIEW_RULES.includes(reviewRule)) t.reviewRule = reviewRule;
+              if (reviewRule === null || reviewRule === "") delete t.reviewRule;
+              else if (REVIEW_RULES.includes(reviewRule)) t.reviewRule = reviewRule;
             }
             if (!status && t.status === "review" && (nextOrchestrator !== undefined || nextReviewers !== undefined || review !== undefined)) {
               const nextReviewer = this.resolveOrchestratorBotId(t);

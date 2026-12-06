@@ -215,8 +215,12 @@ export function WorkNeeds({
           <button type="button" className="row-main work-needs-open" onClick={() => openTask(t)}>
             <span className="row-title">{t.title}</span>
             <span className={"row-sub" + (t.status === "blocked" ? " work-problem" : "")}>
-              {(b?.name ?? "Anyone") + " · "}
-              {t.status === "blocked" ? "Stuck" + (t.problem ? " · " + t.problem : "") : "Task ready for review"}
+              {(b?.name ?? (t.assignee?.kind === "person" ? "You" : "Anyone")) + " · "}
+              {t.status === "blocked"
+                ? "Stuck" + (t.problem ? " · " + t.problem : "")
+                : t.status === "review"
+                  ? "Task ready for review"
+                  : "Assigned to you"}
             </span>
           </button>
           {t.status === "review" ? (

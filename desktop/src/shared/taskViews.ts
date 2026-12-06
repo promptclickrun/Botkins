@@ -1,16 +1,53 @@
 // Shared pure logic for Task Actor roles, Inbox aggregation, Epics roll-up, and List/Board filtering.
 // Platform-neutral: imported by desktop (`src/`) and mobile (`src/features/work/taskViews.ts`).
-
-import type {
-  Bot,
-  BotTask,
-  TaskActor,
-  TaskPriority,
-  TaskReviewRule,
-  TaskStatus,
-} from "../types";
+// Keep zero imports from outside `src/shared/` so mobile typechecks cleanly without `desktop/node_modules`.
 
 export type TasksViewMode = "board" | "list" | "epics" | "inbox";
+
+export type TaskActorKind = "bot" | "person";
+export type TaskActor = { kind: TaskActorKind; id: string };
+export type TaskReviewRule = "all" | "any";
+export type TaskPriority = "low" | "normal" | "high" | "urgent";
+export type TaskStatus = "later" | "ready" | "working" | "review" | "blocked" | "done";
+export type TaskReviewMode = "person" | "creator" | "auto" | "bot";
+
+export type TaskReviewDecision = {
+  decision: "approved" | "changes_requested";
+  note?: string;
+  at: number;
+  byName?: string;
+};
+
+export type TaskViewTask = {
+  id: string;
+  kind?: "task" | "epic";
+  title: string;
+  body?: string;
+  botId: string | null;
+  assignee?: TaskActor;
+  orchestrator?: TaskActor;
+  reviewers?: TaskActor[];
+  reviewRule?: TaskReviewRule;
+  reviewDecisions?: Record<string, TaskReviewDecision>;
+  targetDate?: string;
+  priority: TaskPriority;
+  status: TaskStatus | "archived";
+  createdBy: string;
+  createdByPerson?: string;
+  review?: TaskReviewMode;
+  orchestratorBotId?: string;
+  reviewerBotId?: string;
+  orchestrationChatId?: string;
+  reviewChatId?: string;
+  projectId?: string;
+  parentId?: string;
+  dependsOn?: string[];
+  updatedAt: number;
+  chatId?: string;
+  result?: string;
+  problem?: string;
+  history?: { note?: string }[];
+};
 
 export type PersonOption = { id: string; name: string; avatar?: string };
 
@@ -44,28 +81,28 @@ export function sameActor(a?: TaskActor | null, b?: TaskActor | null): boolean {
   return a.kind === b.kind && a.id === b.id;
 }
 
-export function taskShortKey(task: Pick<BotTask, "id" | "kind">): string {
+export function taskShortKey(task: Pick<TaskViewTask, "id" | "kind">): string {
   const prefix = task.kind === "epic" ? "E" : "T";
   const clean = String(task.id ?? "").replace(/[^a-zA-Z0-9]/g, "").slice(0, 4).toUpperCase();
   return `${prefix}-${clean || "0000"}`;
 }
 
-export function effectiveAssignee(task: Pick<BotTask, "kind" | "assignee" | "botId">): TaskActor | null {
+export function effectiveAssignee(task: Pick<TaskViewTask, "kind" | "assignee" | "botId">): TaskActor | null {
   if (task.kind === "epic") return null;
   if (task.assignee) return task.assignee;
   if (task.botId) return { kind: "bot", id: task.botId };
   return null;
 }
 
-export function effectiveOrchestrator(task: Pick<BotTask, "orchestrator" | "orchestratorBotId">): TaskActor | null {
+export function effectiveOrchestrator(task: Pick<TaskViewTask, "orchestrator" | "orchestratorBotId">): TaskActor | null {
   if (task.orchestrator) return task.orchestrator;
   if (task.orchestratorBotId) return { kind: "bot", id: task.orchestratorBotId };
   return null;
 }
 
 export function effectiveReviewers(
-  task: Pick<BotTask, "kind" | "reviewers" | "reviewerBotId" | "review" | "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson">,
-  epic?: Pick<BotTask, "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson"> | null,
+  task: Pick<TaskViewTask, "kind" | "reviewers" | "reviewerBotId" | "review" | "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson">,
+  epic?: Pick<TaskViewTask, "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson"> | null,
 ): TaskActor[] {
   if (task.kind === "epic") return [];
   if (Array.isArray(task.reviewers)) return task.reviewers;
@@ -86,13 +123,13 @@ export function effectiveReviewers(
   return [{ kind: "person", id: fallbackPerson === "person" ? "owner" : fallbackPerson }];
 }
 
-export function effectiveReviewRule(task: Pick<BotTask, "reviewRule">): TaskReviewRule {
+export function effectiveReviewRule(task: Pick<TaskViewTask, "reviewRule">): TaskReviewRule {
   return task.reviewRule === "any" ? "any" : "all";
 }
 
-export function reviewProgress(
-  task: BotTask,
-  epic?: BotTask | null,
+export function reviewProgress<T extends Pick<TaskViewTask, "kind" | "reviewers" | "reviewerBotId" | "review" | "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson" | "reviewRule" | "reviewDecisions">>(
+  task: T,
+  epic?: Pick<TaskViewTask, "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson"> | null,
 ): {
   reviewers: TaskActor[];
   rule: TaskReviewRule;
@@ -117,7 +154,7 @@ export function reviewProgress(
 
 export function actorDisplayName(
   actor: TaskActor | null | undefined,
-  bots: readonly Pick<Bot, "id" | "name">[],
+  bots: readonly { id: string; name: string }[],
   people: readonly PersonOption[],
 ): string {
   if (!actor) return "Unassigned";
@@ -130,7 +167,7 @@ export function actorDisplayName(
   return people.find((p) => p.id === actor.id)?.name ?? actor.id;
 }
 
-export function extractPrUrl(task: Pick<BotTask, "body" | "result" | "history">): string | null {
+export function extractPrUrl(task: Pick<TaskViewTask, "body" | "result" | "history">): string | null {
   const text = [task.result, task.body, ...(task.history ?? []).map((h) => h.note ?? "")].filter(Boolean).join("\n");
   const match = /https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/i.exec(text);
   return match ? match[0] : null;
@@ -138,12 +175,12 @@ export function extractPrUrl(task: Pick<BotTask, "body" | "result" | "history">)
 
 export type InboxReason = "review" | "assigned" | "blocked" | "request";
 
-export type TaskInboxItem = {
+export type TaskInboxItem<T extends TaskViewTask = TaskViewTask> = {
   id: string;
   reason: InboxReason;
   priority: TaskPriority;
   updatedAt: number;
-  task?: BotTask;
+  task?: T;
   requestId?: string;
   requestTitle?: string;
   requestChatId?: string;
@@ -154,17 +191,17 @@ export type TaskInboxItem = {
 /**
  * Builds the unified "Needs you" Inbox for `personId` ("owner" or member id):
  * - Pending reviews where `personId` is a pending reviewer (or owner on legacy human review)
- * - Human-assigned tasks (`assignee.kind === "person" && assignee.id === personId`) in ready/working
+ * - Human-assigned tasks (`assignee.kind === "person" && assignee.id === personId`) in later/ready/working
  * - Blocked tasks
  * - Pending approval/question requests tied to task chats (or all pending requests for owner)
  */
-export function buildTaskInbox(
-  tasks: readonly BotTask[],
+export function buildTaskInbox<T extends TaskViewTask>(
+  tasks: readonly T[],
   personId: string,
   requests: readonly { id: string; title: string; chatId: string; botId: string; at?: number }[] = [],
-  epicMap?: ReadonlyMap<string, BotTask>,
-): TaskInboxItem[] {
-  const items: TaskInboxItem[] = [];
+  epicMap?: ReadonlyMap<string, T>,
+): TaskInboxItem<T>[] {
+  const items: TaskInboxItem<T>[] = [];
   const taskChatIds = new Set<string>();
   for (const t of tasks) {
     if (t.chatId) taskChatIds.add(t.chatId);
@@ -248,16 +285,16 @@ export function buildTaskInbox(
   );
 }
 
-export type EpicRollup = {
-  epic: BotTask;
-  children: BotTask[];
+export type EpicRollup<T extends TaskViewTask = TaskViewTask> = {
+  epic: T;
+  children: T[];
   counts: { total: number; done: number; working: number; review: number; blocked: number; ready: number; later: number };
   percent: number;
-  blockers: BotTask[];
+  blockers: T[];
 };
 
-export function buildEpicRollups(tasks: readonly BotTask[], epics: readonly BotTask[]): EpicRollup[] {
-  const byParent = new Map<string, BotTask[]>();
+export function buildEpicRollups<T extends TaskViewTask>(tasks: readonly T[], epics: readonly T[]): EpicRollup<T>[] {
+  const byParent = new Map<string, T[]>();
   for (const t of tasks) {
     if (t.status === "archived" || t.kind === "epic" || !t.parentId) continue;
     const list = byParent.get(t.parentId) ?? [];
@@ -267,7 +304,7 @@ export function buildEpicRollups(tasks: readonly BotTask[], epics: readonly BotT
   return epics.map((epic) => {
     const children = byParent.get(epic.id) ?? [];
     const counts = { total: children.length, done: 0, working: 0, review: 0, blocked: 0, ready: 0, later: 0 };
-    const blockers: BotTask[] = [];
+    const blockers: T[] = [];
     for (const child of children) {
       if (child.status in counts) counts[child.status as keyof typeof counts]++;
       if (child.status === "blocked") blockers.push(child);
@@ -277,11 +314,11 @@ export function buildEpicRollups(tasks: readonly BotTask[], epics: readonly BotT
   });
 }
 
-export function matchesQuickFilter(
-  task: BotTask,
+export function matchesQuickFilter<T extends TaskViewTask>(
+  task: T,
   filter: TaskQuickFilter,
   personId: string,
-  epicMap?: ReadonlyMap<string, BotTask>,
+  epicMap?: ReadonlyMap<string, T>,
 ): boolean {
   if (filter === "all") return true;
   if (filter === "unassigned") return !effectiveAssignee(task);

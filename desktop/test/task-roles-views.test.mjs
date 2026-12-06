@@ -361,3 +361,103 @@ test("shared taskViews helpers compute keys, PR links, epic roll-ups, inbox, and
   assert.equal(matchesQuickFilter(child1, "high", "owner"), true);
   assert.equal(actorKey({ kind: "person", id: "owner" }), "person:owner");
 });
+
+test("multi-bot reviewer handoff notifies the next pending bot reviewer and clears stale queued reviews", async (t) => {
+  const { ws, tasks, pip, scout } = setup(t);
+  const third = ws.state.bots[2].id;
+  const settle = () => Promise.all([...ws.locks.values()].map((p) => p.catch(() => {})));
+
+  const notified = [];
+  ws.events.on("task.creatorNotified", (ev) => notified.push({ taskId: ev.task.id, chatId: ev.chatId, mode: ev.mode }));
+
+  const id = tasks.save({
+    title: "Dual bot review",
+    assignee: { kind: "bot", id: third },
+    reviewers: [{ kind: "bot", id: pip }, { kind: "bot", id: scout }],
+    reviewRule: "all",
+    status: "ready",
+  });
+  tasks.tick();
+  await settle();
+  await settle();
+
+  const afterFinish = tasks.get(id);
+  assert.equal(afterFinish.status, "review");
+  assert.equal(afterFinish.reviewerBotId, pip, "first bot reviewer starts");
+  assert.equal(notified.length, 1);
+
+  // Inject a stale queued review for pip to verify review() clears it before waking scout.
+  const staleChatId = ws.createChat(pip, "Stale");
+  ws.queues.set(staleChatId, [{ id: "q-stale", taskReviewId: id, text: "stale", attachments: [] }]);
+
+  // First bot reviewer approves -> should clear stale queue, advance reviewerBotId to scout, and notify scout.
+  tasks.review(id, "approved", { actor: { kind: "bot", id: pip }, note: "Pip LGTM" });
+  await settle();
+  const afterPip = tasks.get(id);
+  assert.equal(afterPip.status, "review");
+  assert.equal(afterPip.reviewerBotId, scout, "hands off to second bot reviewer");
+  assert.equal(ws.queues.has(staleChatId), false, "stale queued review cleared");
+  assert.equal(notified.length, 2, "second bot reviewer was woken up");
+  assert.equal(ws.chat(notified[1].chatId).botId, scout);
+
+  // Second bot reviewer approves -> moves to done.
+  tasks.review(id, "approved", { actor: { kind: "bot", id: scout }, note: "Scout LGTM" });
+  assert.equal(tasks.get(id).status, "done");
+
+  // Mixed bot + person reviewers with reviewRule: "all"
+  const mixedId = tasks.save({
+    title: "Mixed review",
+    assignee: { kind: "bot", id: third },
+    reviewers: [{ kind: "person", id: "owner" }, { kind: "bot", id: scout }],
+    reviewRule: "all",
+    status: "ready",
+  });
+  tasks.move(mixedId, "review");
+  const beforeMixedNotified = notified.length;
+  tasks.review(mixedId, "approved", { actor: { kind: "person", id: "owner" } });
+  await settle();
+  assert.equal(tasks.get(mixedId).status, "review");
+  assert.equal(tasks.get(mixedId).reviewerBotId, scout);
+  assert.equal(notified.length, beforeMixedNotified + 1, "notifies pending bot reviewer after person approves");
+  tasks.review(mixedId, "approved", { actor: { kind: "bot", id: scout } });
+  assert.equal(tasks.get(mixedId).status, "done");
+});
+
+test("zero-reviewer (auto-accept) owner task with no orchestrator moves directly to Done on completion", async (t) => {
+  const { ws, tasks, pip } = setup(t);
+  const settle = () => Promise.all([...ws.locks.values()].map((p) => p.catch(() => {})));
+  const notified = [];
+  ws.events.on("task.creatorNotified", (ev) => notified.push(ev));
+
+  // Created by person with no orchestrator, explicit reviewers: []
+  const idEmpty = tasks.save({
+    title: "Auto-accept empty reviewers",
+    assignee: { kind: "bot", id: pip },
+    reviewers: [],
+    status: "ready",
+  });
+  tasks.tick();
+  await settle();
+  assert.equal(tasks.get(idEmpty).status, "done", "moves straight to done without orchestrator");
+  assert.equal(notified.length, 0, "does not fail or notify when there is no bot orchestrator/creator");
+
+  // Created by person with review: "auto" and no orchestrator
+  const idAuto = tasks.save({
+    title: "Auto-accept mode",
+    botId: pip,
+    review: "auto",
+    status: "ready",
+  });
+  tasks.tick();
+  await settle();
+  assert.equal(tasks.get(idAuto).status, "done", "review: auto moves straight to done for owner tasks");
+
+  // Deleting a folded project to-do task also removes the project to-do so it doesn't resurrect on restart.
+  const projId = ws.projects.create({ name: "Cleanup" });
+  const todo = ws.projects.addTodo(projId, "Remove me");
+  const folded = tasks.all.find((x) => x.todoId === todo.id);
+  assert.ok(folded);
+  tasks.remove(folded.id);
+  assert.equal(ws.projects.get(projId).todos.some((x) => x.id === todo.id), false);
+  assert.equal(tasks.migrateProjectTodos(), 0);
+});

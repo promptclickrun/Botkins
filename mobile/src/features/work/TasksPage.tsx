@@ -264,7 +264,7 @@ export default function TasksPage() {
 
   const epicRollups = useMemo(() => buildEpicRollups(activeAll, shownEpics), [activeAll, shownEpics]);
 
-  const { needs, stages } = useMemo(() => pipeline(filteredTasks), [filteredTasks]);
+  const { needs, stages } = useMemo(() => pipeline(filteredTasks, currentPersonId), [filteredTasks, currentPersonId]);
   const [chosen, choose] = useState<TaskStage | null>(lastStage);
   const stage = chosen ?? firstStage(stages);
   const deferredStage = useDeferredValue(stage);
