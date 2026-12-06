@@ -1181,6 +1181,13 @@ export class Voice {
     const model = resolved.model;
     const who = voice ?? resolved.voice;
     const prompt = instructions ?? "";
+    // Only one active non-preview live session per chat: end any earlier session for the same chat
+    // so an orphaned or restarted Codex session cannot run in parallel and duplicate transcripts/responses.
+    if (about?.chatId) {
+      for (const [oldId, old] of [...this.sessions.entries()]) {
+        if (!old.preview && old.chatId === about.chatId) this.endLive(oldId);
+      }
+    }
     let session;
     if (choice === "codex") session = await this.liveCodex({ sdp, voice: who, instructions: prompt, tools: list, about });
     else if (choice === "openai") session = await this.liveOpenai({ sdp, model: model ?? DEFAULTS.openai.live, voice: who ?? DEFAULTS.openai.liveVoice, instructions: prompt, tools: list });

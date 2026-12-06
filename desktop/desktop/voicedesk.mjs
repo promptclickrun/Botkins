@@ -303,6 +303,10 @@ export class VoiceDesk {
   noteSession(sessionId, { chatId, author } = {}) {
     const id = String(sessionId ?? "");
     if (!id || typeof chatId !== "string" || !this.workspaceOf().state.chats.some((chat) => chat.id === chatId)) return false;
+    // One live session per chat: drop any previous session mapped to this chat before recording the new one.
+    for (const [oldId, old] of [...this.sessions.entries()]) {
+      if (oldId !== id && old.chatId === chatId) this.forget(oldId);
+    }
     // The window's own session is one that is being started here, for this chat, right now.
     this.sessions.set(id, { chatId, author, own: !author && (this.starting ?? 0) > 0 && chatId === this.startingChat });
     // A session that ended without saying so is not kept for ever.
