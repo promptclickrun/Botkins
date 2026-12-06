@@ -67,7 +67,8 @@ import { ProfileMigrationPrompt, useMigrationPrompt } from "./ProfileSettings";
 import type { Attachment, BoardItem, Bot, Chat, MarketAgentTemplate, MentionInput, Message, MessageAgent, ModelChoice, Project, State } from "./types";
 import ProjectWorkspace, { AgentPicker } from "./ProjectWorkspace";
 import { canUseProject } from "./access";
-import { tokenOf, type DraftMention } from "./MentionMenu";
+import { mentionKey, type DraftMention } from "./MentionMenu";
+import { refKey, RECORDS_ONLY_TEXT, withRail, type RailRef } from "./shared/composerRail";
 import { teammatesForBot } from "./composerAutocomplete";
 import { composeSlashPrompt, type DraftCommand } from "./slashCommand";
 import { applyAppearance, startAppearance } from "./appearance";
@@ -404,6 +405,8 @@ function App() {
   const [agentPicks, setAgentPicks] = useState<Record<string, { botId?: string; model?: ModelChoice }>>({});
   // Records picked with "@" and "#" stay with their draft (src/MentionMenu.tsx).
   const [draftMentions, setDraftMentions] = useState<Record<string, DraftMention[]>>({});
+  // People, bots and pull requests picked there sit on the rail too; they join the text when sent (src/shared/composerRail.ts).
+  const [draftRefs, setDraftRefs] = useState<Record<string, RailRef[]>>({});
   // Slash commands, skills, and tools picked with "/" stay attached to the composer rail (src/slashCommand.ts).
   const [draftCommands, setDraftCommands] = useState<Record<string, DraftCommand | null>>({});
   const [sending, setSending] = useState(false);
@@ -678,7 +681,7 @@ function App() {
     const mention: DraftMention | undefined = item && { kind: "board", id: item.id, label: item.title };
     if (send) await api.send(id, text, mention && { mentions: [{ kind: "board", id: mention.id }] });
     else {
-      setDrafts((prev) => ({ ...prev, [id]: mention ? tokenOf(mention) + " " + text : text }));
+      setDrafts((prev) => ({ ...prev, [id]: text }));
       if (mention) setDraftMentions((prev) => ({ ...prev, [id]: [mention] }));
     }
   }
@@ -686,7 +689,7 @@ function App() {
   async function wikiChat(text: string, wikiPage?: { path: string; title: string }) {
     const id = await newChat(state!.bots[0].id);
     const mention: DraftMention | undefined = wikiPage && { kind: "wiki", path: wikiPage.path, label: wikiPage.title };
-    setDrafts((prev) => ({ ...prev, [id]: mention ? tokenOf(mention) + " " + text : text }));
+    setDrafts((prev) => ({ ...prev, [id]: text }));
     if (mention) setDraftMentions((prev) => ({ ...prev, [id]: [mention] }));
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composewrap textarea[role=combobox]")?.focus());
   }
@@ -806,8 +809,8 @@ function App() {
   }
   async function send(key: string, options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" }, onDispatch?: () => void) {
     const fileCount = options?.attachments?.length ?? 0;
-    const rawPrompt = composeSlashPrompt(drafts[key] || "", draftCommands[key]);
-    const prompt = rawPrompt || (fileCount === 1 ? "See the attached file." : fileCount > 1 ? "See the attached files." : "");
+    const rawPrompt = withRail(composeSlashPrompt(drafts[key] || "", draftCommands[key]), draftRefs[key]);
+    const prompt = rawPrompt || (fileCount === 1 ? "See the attached file." : fileCount > 1 ? "See the attached files." : draftMentions[key]?.length ? RECORDS_ONLY_TEXT : "");
     if (!prompt || prompt === "/" || sending) return;
     setSending(true);
     try {
@@ -891,6 +894,7 @@ function App() {
       const savedDraft = drafts[key];
       const savedCommand = draftCommands[key] ?? null;
       const savedMentions = draftMentions[key];
+      const savedRefs = draftRefs[key];
       clear();
       onDispatch?.();
       try {
@@ -900,7 +904,10 @@ function App() {
         setDrafts(prev => ({ ...prev, [key]: [savedDraft, prev[key]].filter(Boolean).join("\n") }));
         if (savedCommand) setDraftCommands(prev => ({ ...prev, [key]: prev[key] ?? savedCommand }));
         if (savedMentions?.length) setDraftMentions(prev => ({
-          ...prev, [key]: [...savedMentions, ...(prev[key] ?? []).filter(m => !savedMentions.some(old => tokenOf(old) === tokenOf(m)))],
+          ...prev, [key]: [...savedMentions, ...(prev[key] ?? []).filter(m => !savedMentions.some(old => mentionKey(old) === mentionKey(m)))],
+        }));
+        if (savedRefs?.length) setDraftRefs(prev => ({
+          ...prev, [key]: [...savedRefs, ...(prev[key] ?? []).filter(r => !savedRefs.some(old => refKey(old) === refKey(r)))],
         }));
         throw error;
       }
@@ -921,6 +928,7 @@ function App() {
       const id = await mainChat(state!.bots[0].id);
       setDrafts((prev) => ({ ...prev, [id]: prev.home || "", home: "" }));
       setDraftMentions((prev) => ({ ...prev, [id]: prev.home ?? [], home: [] }));
+      setDraftRefs((prev) => ({ ...prev, [id]: prev.home ?? [], home: [] }));
       setDraftCommands((prev) => ({ ...prev, [id]: prev.home ?? null, home: null }));
     }
     setModal("model");
@@ -999,6 +1007,8 @@ function App() {
         change={(value) => setDrafts((prev) => ({ ...prev, [key]: value }))}
         mentions={draftMentions[key]}
         setMentions={(list) => setDraftMentions((prev) => ({ ...prev, [key]: list }))}
+        refs={draftRefs[key]}
+        setRefs={(list) => setDraftRefs((prev) => ({ ...prev, [key]: list }))}
         command={draftCommands[key] ?? null}
         setCommand={(cmd) => setDraftCommands((prev) => ({ ...prev, [key]: cmd }))}
         send={(options, onDispatch) => send(key, options, onDispatch)}

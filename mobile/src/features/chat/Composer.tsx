@@ -4,7 +4,7 @@
 // caret open a list of suggestions above it.
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { ArrowUp, AudioLines, BookOpen, CheckSquare, CircleAlert, FileText, FolderKanban, ImageIcon, Layers, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, SquareSlash, Target, Wrench, X } from "lucide-react-native";
+import { ArrowUp, AudioLines, BookOpen, CheckSquare, CircleAlert, FileText, FolderKanban, GitPullRequest, ImageIcon, Layers, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, SquareSlash, Target, User, Users, Wrench, X } from "lucide-react-native";
 import { type ComponentRef, type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from "react";
 import { Alert, Linking, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Touchable } from "react-native-gesture-handler";
@@ -17,12 +17,12 @@ import { chatMentionPeople, myPlace, myself } from "./people";
 import { drafts, keepDraft } from "./split";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
-import { draftPulls } from "@/link/pr-reference";
 import { MessageLink } from "@/ui/LinkHold";
-import { Chip, Glass, haptic, ProviderIcon, radius, space, T, Tap, useTheme } from "@/ui";
+import { Glass, haptic, ProviderIcon, radius, space, T, Tap, useTheme } from "@/ui";
 import { endTalk, startChatVoice, useLiveVoiceReady, useTalk, useTalkReady } from "../voice/api";
 import { applyCommandOption, boardKindLabel, findSlashSubcommand, resolveCommandOptions, stripTrigger, teammates, toDraftCommand, toInput } from "./compose";
 import { documentPickerModule, imagePickerModule, NEEDS_UPDATE } from "./native";
+import { addRef, MAX_RAIL_REFS, type RailRef, refKey, refLabel } from "./rail";
 import {
   botOptions,
   type DraftCommand,
@@ -37,7 +37,6 @@ import {
   recordOptions,
   slashOptions,
   SuggestionList,
-  tokenOf,
   useCatalog,
   useMentionables,
   usePullRequests,
@@ -149,7 +148,7 @@ function ComposerSurface({ expansion, children }: { expansion: SharedValue<numbe
 }
 
 export type ModelPill = { provider?: string; name: string; effort?: string };
-export type SendOptions = { mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; /** A slash command or skill attached to the rail. */ command?: DraftCommand; /** A message being replied to (the chat screen adds it). */ quote?: string };
+export type SendOptions = { mentions?: MentionInput[]; /** People, bots and pull requests on the rail, joined to the text when sent. */ refs?: RailRef[]; attachments?: { name: string; path: string }[]; /** A slash command or skill attached to the rail. */ command?: DraftCommand; /** A message being replied to (the chat screen adds it). */ quote?: string };
 
 /** A thin ring that fills as a file goes up. */
 function ProgressRing({ progress, size = 18 }: { progress: number; size?: number }) {
@@ -176,18 +175,32 @@ function ProgressRing({ progress, size = 18 }: { progress: number; size?: number
   );
 }
 
-/** A small removable pill above the field: an attached command, a file going up, or a mentioned record. */
-function Pill({ icon, label, tone, onRemove, removeLabel }: { icon: ReactNode; label: string; tone?: "danger" | "accent"; onRemove: () => void; removeLabel: string }) {
+/**
+ * A small removable pill above the field: an attached command, a file going up, a mentioned record,
+ * or a person, bot or pull request the message goes to or links. `onPress` opens it (a pull request).
+ */
+function Pill({ icon, label, tone, onRemove, removeLabel, onPress }: { icon: ReactNode; label: string; tone?: "danger" | "accent"; onRemove: () => void; removeLabel: string; onPress?: () => void }) {
   const { colors } = useTheme();
   const bg = tone === "danger" ? colors.dangerSoft : tone === "accent" ? colors.accentSoft : colors.sunken;
   const textColor = tone === "danger" ? "danger" : tone === "accent" ? "accentText" : "ink2";
   const closeColor = tone === "accent" ? colors.accentText : colors.muted;
   return (
     <View style={{ height: 32, maxWidth: 220, flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 10, borderRadius: radius.pill, backgroundColor: bg }}>
-      {icon}
-      <T variant="footnote" weight="600" color={textColor} numberOfLines={1} style={{ flexShrink: 1 }}>
-        {label}
-      </T>
+      {onPress ? (
+        <Tap onPress={onPress} feel="select" sink={0.95} accessibilityRole="link" accessibilityLabel={"Open " + label} style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
+          {icon}
+          <T variant="footnote" weight="600" color={textColor} numberOfLines={1} style={{ flexShrink: 1 }}>
+            {label}
+          </T>
+        </Tap>
+      ) : (
+        <>
+          {icon}
+          <T variant="footnote" weight="600" color={textColor} numberOfLines={1} style={{ flexShrink: 1 }}>
+            {label}
+          </T>
+        </>
+      )}
       <Tap onPress={onRemove} feel="select" sink={0.9} hitSlop={{ top: 6, bottom: 6, right: 6 }} accessibilityLabel={removeLabel} style={{ width: 30, height: 32, alignItems: "center", justifyContent: "center" }}>
         <X size={14} color={closeColor} strokeWidth={2.4} />
       </Tap>
@@ -353,10 +366,11 @@ export function Composer({
   const [command, setCommand] = useState<DraftCommand | null>(null);
   // Carried over when the chat moves between the pane and its own page (folding the phone).
   const [mentions, setMentions] = useState<DraftMention[]>(() => drafts.get(chatId)?.mentions ?? []);
+  const [refs, setRefs] = useState<RailRef[]>(() => drafts.get(chatId)?.refs ?? []);
   const [files, setFiles] = useState<Attachment[]>(() => drafts.get(chatId)?.files ?? []);
   useEffect(() => {
-    keepDraft(chatId, { mentions, files: files.filter((file) => file.status === "done") });
-  }, [chatId, mentions, files]);
+    keepDraft(chatId, { mentions, refs, files: files.filter((file) => file.status === "done") });
+  }, [chatId, mentions, refs, files]);
   const removed = useRef(new Set<string>());
   const placeCaret = useRef<number | null>(null);
   const typingRef = useRef({ active: false, lastSent: 0 });
@@ -518,6 +532,7 @@ export function Composer({
       replace(next.text, next.caret);
       return;
     }
+    // A pick goes on the rail; the typed "@query" or "#query" leaves the field.
     const mention = option.mention;
     if (mention && !mentions.some((m) => mentionKey(m) === mentionKey(mention))) {
       if (mentions.length >= MAX_MENTIONS) {
@@ -526,22 +541,20 @@ export function Composer({
       }
       setMentions([...mentions, mention]);
     }
-    const text = (mention ? tokenOf(mention) : (option.insert ?? "")) + " ";
-    const rest = value.slice(trigger.end).replace(/^ /, "");
-    replace(value.slice(0, trigger.start) + text + rest, trigger.start + text.length);
+    if (option.ref) {
+      const list = addRef(refs, option.ref);
+      if (!list) {
+        showToast("Add up to " + MAX_RAIL_REFS + " people, bots or pull requests to one message.", "error");
+        return;
+      }
+      setRefs(list);
+    }
+    const next = stripTrigger(value, trigger.start, trigger.end);
+    replace(next.text, next.caret);
   };
 
-  // A mention whose "@label" left the text goes with it.
-  const liveMentions = mentions.filter((mention) => value.includes(tokenOf(mention)));
-  const removeMention = (mention: DraftMention) => {
-    setMentions(mentions.filter((m) => m !== mention));
-    const token = tokenOf(mention);
-    const at = value.indexOf(token);
-    if (at >= 0) {
-      const end = at + token.length + (value[at + token.length] === " " ? 1 : 0);
-      replace(value.slice(0, at) + value.slice(end), at);
-    }
-  };
+  const removeMention = (mention: DraftMention) => setMentions(mentions.filter((m) => m !== mention));
+  const removeRef = (ref: RailRef) => setRefs(refs.filter((r) => refKey(r) !== refKey(ref)));
 
   // --- Files
   const update = (key: string, patch: Partial<Attachment>) => setFiles((list) => list.map((file) => (file.key === key ? { ...file, ...patch } : file)));
@@ -621,7 +634,7 @@ export function Composer({
   // --- Send
   const uploading = files.some((file) => file.status === "uploading");
   const ready = files.filter((file) => file.status === "done" && file.path);
-  const empty = !value.trim() && !command && ready.length === 0 && !pinned;
+  const empty = !value.trim() && !command && ready.length === 0 && !pinned && mentions.length === 0 && refs.length === 0;
   // The main button: Stop while a turn is under way and nothing is written, Live voice when nothing
   // is written and the computer can talk, else Send.
   const stop = working && empty && files.length === 0;
@@ -637,26 +650,29 @@ export function Composer({
     if (empty || uploading) return;
     stopTyping();
     const sentCommand = command;
-    const sentMentions = liveMentions;
+    const sentMentions = mentions;
+    const sentRefs = refs;
     const sentFiles = files;
     setCommand(null);
     setMentions([]);
+    setRefs([]);
     setFiles([]);
     const ok = await onSend({
       ...(sentCommand ? { command: sentCommand } : {}),
       ...(sentMentions.length ? { mentions: sentMentions.map(toInput) } : {}),
+      ...(sentRefs.length ? { refs: sentRefs } : {}),
       ...(ready.length ? { attachments: ready.map((file) => ({ name: file.name, path: file.path! })) } : {}),
     }, sentMentions);
     if (!ok) {
       setCommand((current) => current ?? sentCommand);
       setMentions(current => [...sentMentions, ...current.filter(m => !sentMentions.some(old => mentionKey(old) === mentionKey(m)))]);
+      setRefs(current => [...sentRefs, ...current.filter(r => !sentRefs.some(old => refKey(old) === refKey(r)))]);
       setFiles(current => [...sentFiles, ...current.filter(f => !sentFiles.some(old => old.key === f.key))]);
     }
   };
 
-  const references = draftPulls(value);
   const openMessageLink = useContext(MessageLink);
-  const chips = !!command || liveMentions.length > 0 || files.length > 0 || references.length > 0;
+  const chips = !!command || mentions.length > 0 || files.length > 0 || refs.length > 0;
   const mainLabel = stop ? "Stop" : endVoice ? "End voice" : voice ? (liveReady ? "Live voice" : "Talk") : uploading ? "Send, waiting for files" : working ? "Send, it waits its turn" : "Send";
   const plus = (
     <View accessible accessibilityRole="button" accessibilityLabel="Attach" style={{ width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" }}>
@@ -712,8 +728,17 @@ export function Composer({
                 }
               />
             ))}
-            {references.map(({ url, label }) => <Chip key={url} label={label} onPress={() => openMessageLink(url)} />)}
-            {liveMentions.map((mention) => (
+            {refs.map((ref) => (
+              <Pill
+                key={refKey(ref)}
+                label={refLabel(ref)}
+                icon={ref.kind === "pr" ? <GitPullRequest size={15} color={colors.muted} strokeWidth={2.2} /> : ref.kind === "person" ? <User size={15} color={colors.muted} strokeWidth={2.2} /> : <Users size={15} color={colors.muted} strokeWidth={2.2} />}
+                removeLabel={"Remove " + refLabel(ref)}
+                onRemove={() => removeRef(ref)}
+                {...(ref.kind === "pr" && { onPress: () => openMessageLink(ref.url) })}
+              />
+            ))}
+            {mentions.map((mention) => (
               <Pill key={mentionKey(mention)} label={mention.label} icon={mentionIcon(mention, colors.muted)} removeLabel={"Remove " + mention.label} onRemove={() => removeMention(mention)} />
             ))}
           </ScrollView>

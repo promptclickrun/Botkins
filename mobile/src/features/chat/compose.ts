@@ -22,16 +22,14 @@ export function findTrigger(text: string, caret: number): Trigger | null {
 }
 
 /**
- * A record picked with "#" or "@": a project, task/epic, wiki page or file. It reads "#label" in the text, as
- * on the desktop (in a group chat "@name" addresses a bot, so a record never reads like one), and
- * is sent as a MentionInput.
+ * A record picked with "#" or "@": a project, task/epic, wiki page or file. It sits on the rail as a
+ * chip, never in the text, and is sent as a MentionInput that the computer turns into context.
  */
 export type DraftMention =
   | { kind: "project"; id: string; label: string }
   | { kind: "task"; id: string; label: string; taskKind?: "task" | "epic" }
   | { kind: "file" | "wiki"; path: string; label: string };
 export const MAX_MENTIONS = 12;
-export const tokenOf = (mention: DraftMention) => "#" + mention.label;
 export const mentionKey = (mention: DraftMention) => mention.kind + ":" + ("id" in mention ? mention.id : mention.path);
 export const toInput = (mention: DraftMention): MentionInput =>
   "path" in mention ? { kind: mention.kind, path: mention.path } : { kind: mention.kind, id: mention.id };

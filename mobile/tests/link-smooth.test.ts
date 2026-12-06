@@ -5,11 +5,12 @@ import { useApp } from "../src/state/store";
 import { setup, settle } from "./smooth-link";
 
 for (const relay of [false, true]) {
-  const route = relay ? "pushed relay updates" : "direct syncs";
+  const route = relay ? "pushed relay updates" : "pushed direct updates";
   test("three bots on other chats produce ten " + route + " during ten seconds on Home", async (t) => {
     const { wire, start, advance, step, runs } = await setup(t, relay);
     await start();
-    const deliveries = () => relay ? wire.pushes : wire.syncs;
+    // Both routes follow on one channel now ("sync-stream-v1" on a direct address).
+    const deliveries = () => wire.pushes + wire.syncs;
     const before = deliveries();
     let updates = 0;
     const stop = useApp.subscribe(() => updates++);

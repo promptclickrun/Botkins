@@ -13,6 +13,7 @@ import { nativeCipher } from "../../modules/botkins-cipher";
 import type { PairTarget } from "@/link/pairing";
 import type { ProfileHost } from "@/link/profile";
 import { relayFetch } from "@/link/relay";
+import { streamFetch } from "@/link/stream";
 import type { A2uiActionPayload, A2uiFunctionRpcPayload, A2uiPatchDataPayload, Calls, ChatDetail, Parts, ScreenFrame, ScreenInput } from "@/link/types";
 import { textMode, useChatPrefs } from "./chatPrefs";
 import { loadPrefs, setPrefs, usePrefs } from "./prefs";
@@ -46,7 +47,8 @@ let kept: Kept = NO_COMPUTERS;
 const saveIndex = () => keep(INDEX_KEY, indexOf(kept));
 const savePairing = (pairing: Pairing) => keep(pairingKey(pairing.serverId), JSON.stringify(pairing));
 // Requests for the computer's relay entry go over a relay socket; everything else is a plain fetch.
-const fetcher = relayFetch(expoFetch as unknown as FetchLike);
+// Relay entries go over the relay's socket; a direct follow is read as a stream of frames ("sync-stream-v1").
+const fetcher = Object.assign(relayFetch(streamFetch(expoFetch as unknown as FetchLike)), { supportsStream: true as const });
 
 setRandomSource((length) => Crypto.getRandomBytes(length));
 // Link messages are sealed and opened in native code when this build has it (chosen once, here).
