@@ -7,6 +7,7 @@ import ProviderLimits from "./ProviderLimits";
 import {
   apiPrice,
   billingMetrics,
+  decisionMetrics,
   botCostRows,
   checkOverride,
   GROUPS,
@@ -332,6 +333,26 @@ function BillingMetrics({ report }: { report: UsageReport }) {
   );
 }
 
+/** Decision routing ("decision-savings-v1"): estimated savings, its calls, and the Coordinator and Workflows apart. Nothing without calls. */
+function DecisionMetrics({ report }: { report: UsageReport }) {
+  const items = decisionMetrics(asReport(report));
+  if (!items.length) return null;
+  return (
+    <section className="usage-decisions" aria-label="Decision routing, estimated savings">
+      <h3>Decision routing · estimated savings</h3>
+      <div className="usage-totals">
+        {items.map((m) => (
+          <div className="metric" key={m.id}>
+            <small>{m.label}</small>
+            <strong>{m.value}</strong>
+            {m.note && <small>{m.note}</small>}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 /** API price by day, week or month: input and cache under output, each bar's tooltip with its billing kinds. */
 function PriceChart({ report }: { report: UsageReport }) {
   const bars = groupBars(asReport(report));
@@ -626,6 +647,7 @@ function Overview({ report, days, openPrices }: { report: UsageReport; days: num
     <>
       {cost && <BillingMetrics report={report} />}
       <Metrics report={report} />
+      <DecisionMetrics report={report} />
       {cost && <PriceChart report={report} />}
       {cost && <CostBreakdown report={report} />}
       {cost && openPrices && (

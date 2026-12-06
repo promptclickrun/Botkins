@@ -236,9 +236,9 @@ test("the cache hit rate counts only turns recorded the current way, and the exp
   assert.equal(report.byModel.find((row) => row.model === "m").cacheHitRate, 1750 / 2000);
   assert.equal(cacheHitRate({ input: 0, cacheRead: 0, cacheWrite: 0 }), null);
   const csv = usageCsv(state, { days: 7, now, timeZone: "UTC" }).trim().split("\n");
-  assert.match(csv[0], /,provider,cache_write_tokens,harness,billing,api_cost,speed$/);
-  assert.match(csv[2], /,100,unknown,,,$/);
-  assert.match(csv[1], /,,unknown,,,$/, "an old turn has no cache write count");
+  assert.match(csv[0], /,provider,cache_write_tokens,harness,billing,api_cost,speed,decision_kind,estimated_saved_tokens,estimated_saved_usd$/);
+  assert.match(csv[2], /,100,unknown,,,,,,$/);
+  assert.match(csv[1], /,,unknown,,,,,,$/, "an old turn has no cache write count");
 });
 
 test("usage totals and CSV count Copilot AI-credit USD costs and exclude legacy Copilot multipliers", () => {

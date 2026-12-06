@@ -68,7 +68,7 @@ export function usageTools(ws, bot, chat, run, task) {
     defineTool("usage_report", {
       family: "usage",
       description:
-        "Read what turns cost at API list price, with tokens, cache hit rate, billing kind (plan, api, credits, local) and fast mode. scope: turn (this chat's newest finished turn), chat (a chat's totals and last 20 turns), bot (a bot's report over days), workspace (every bot; only in the owner's own chat). Read-only. Billing kinds are never added together; a model with no known price has apiCost null.",
+        "Read what turns cost at API list price, with tokens, cache hit rate, billing kind (plan, api, credits, local) and fast mode. scope: turn (this chat's newest finished turn), chat (a chat's totals and last 20 turns), bot (a bot's report over days), workspace (every bot; only in the owner's own chat). Read-only. Billing kinds are never added together; a model with no known price has apiCost null. bot and workspace reports include `decisions` when the Decision model ran: its calls, their API price, and the estimated tokens and USD saved (routingSavedTokens, routingSavedUsd) by Coordinator routing, skipped wakes and Workflow step gates.",
       parameters: {
         type: "object",
         properties: {

@@ -1217,6 +1217,13 @@ function AskEditor({
             toggled={cfg.quiet === true}
             onToggle={(quiet) => setConfig({ quiet: quiet ? true : undefined })}
           />
+          <Row
+            title="Decision gate"
+            subtitle="Before the turn, the Decision model may skip this step when it's sure the inputs need nothing. Needs a Decision model in Settings."
+            subtitleLines={3}
+            toggled={!!cfg.gate}
+            onToggle={(on) => setConfig({ gate: on ? {} : undefined })}
+          />
         </Group>
       )}
       <View style={{ gap: space.sm }}>

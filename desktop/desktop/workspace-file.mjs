@@ -12,6 +12,7 @@ const workspaceFields = new Set([
   "toolPolicies", "toolUsage",
   "workflows", "workflowRuns", "workflowWebhookSeen", "workflowGithubActions", "workflowGithubCursors", "workflowGithubDeliveries", "workflowGithubRuns", "workflowGithubSeen",
   "githubAgent",
+  "decisionCalls", // "decision-savings-v1" (desktop/decision-savings.mjs)
 ]);
 const projectFields = new Set([
   "id", "name", "description", "folder", "color", "todos", "artifacts", "lastUsed", "createdAt",

@@ -22,6 +22,7 @@ import {
   WORKFLOW_TASK_ACTIONS,
   defaultNodeLabel,
   nodeOutputFields,
+  parseTemplateTokens,
   resolveTemplate,
   parseNeedsYou,
   frameExternalPrompt,
@@ -76,6 +77,10 @@ import {
 import { exportWorkflow, parseImportedWorkflow } from "./workflow-port.mjs";
 import { normalizeStages } from "./link/task-pipelines.mjs";
 import { normalizeActor, normalizeActorList } from "./link/task-roles.mjs";
+import { gateField, gateQuestions, gateState } from "./decisions.mjs";
+
+/** A gated step is skipped only when the decision model is at least this sure it needs nothing. */
+export const GATE_SKIP = 0.85;
 
 const MAX_RUNS = 200;
 const MAX_WEBHOOK_BYTES = 64 * 1024;
@@ -1434,7 +1439,7 @@ export class Workflows {
   }
 
   /** Normalizes incoming workflow nodes & edges and compiles schedule triggers. */
-  normalizeGraph(rawNodes, rawEdges, existingNodes = [], { by = "owner" } = {}) {
+  normalizeGraph(rawNodes, rawEdges, existingNodes = [], { by = "owner", existingEdges = [] } = {}) {
     const prevById = new Map(existingNodes.map((n) => [n.id, n]));
     const bots = this.ws.state.bots ?? [];
     const pendingWebhookSecrets = new Map();
@@ -1543,6 +1548,29 @@ export class Workflows {
         // Quiet ("don't notify") is stored only when on: absent means the step notifies as before.
         if (cfg.quiet === true) node.config.quiet = true;
         else delete node.config.quiet;
+        // The decision gate ("decision-savings-v1") is stored only when on: absent means the step always runs.
+        // Only the computer's owner may turn on, modify, or widen the prompt/input scope of a decision gate
+        // (it sends selected step inputs to the decision provider).
+        const prevGate = prev?.kind === "agent" ? gateField(prev.config?.gate) : null;
+        const prevPrompt = prev?.kind === "agent" ? String(prev.config?.prompt ?? "") : "";
+        const nextPrompt = String(cfg.prompt ?? "");
+        const prevFields = new Set(parseTemplateTokens(prevPrompt).map((t) => t.name));
+        const nextFields = parseTemplateTokens(nextPrompt).map((t) => t.name);
+        const promptChanged = prevPrompt !== nextPrompt;
+        const fieldsWidened = nextFields.some((f) => !prevFields.has(f));
+        if (by === "bot" && cfg.gate === undefined && prevGate) {
+          // If a bot edits an already-gated step's prompt or widens its fields, disable the gate until the owner re-enables it.
+          if (promptChanged || fieldsWidened) delete node.config.gate;
+          else node.config.gate = prevGate;
+        } else {
+          const gate = gateField(cfg.gate);
+          const sameGate = JSON.stringify(prevGate) === JSON.stringify(gate);
+          if (by !== "owner" && gate && (!sameGate || promptChanged || fieldsWidened)) {
+            throw new Error("Only the computer's owner can enable or edit a workflow step's decision gate or its gated prompt.");
+          }
+          if (gate) node.config.gate = gate;
+          else delete node.config.gate;
+        }
         if (by === "bot") {
           const before = prev?.kind === "agent" ? cleanWorkflowCredentials(prev.config?.credentials) : [];
           const beforeExternal = before.length > 0 && prev.config?.allowExternalCredentials === true;
@@ -1608,6 +1636,30 @@ export class Workflows {
         to: e.to,
         branch: clampStr(e.branch, 32) || "default",
       }));
+
+    // If a non-owner changed the ordered normalized graph behavior (node order, IDs, kinds, configs, or edges —
+    // excluding only layout positions and labels) while any gated step exists, clear every decision gate until
+    // the owner explicitly re-enables it.
+    if (by !== "owner" && existingNodes.length) {
+      const nodeSignature = (node) => {
+        const { secretRef: _s, hasSecret: _h, routeId: _r, ...cfg } = node?.config ?? {};
+        return { id: node?.id ?? "", kind: node?.kind ?? "", triggerKind: node?.triggerKind ?? null, cfg };
+      };
+      const graphSignature = (nodeList, edgeList) =>
+        JSON.stringify({
+          nodes: (Array.isArray(nodeList) ? nodeList : []).map(nodeSignature),
+          edges: (Array.isArray(edgeList) ? edgeList : [])
+            .map((e) => `${e.from}->${e.to}:${e.branch || "default"}`)
+            .sort(),
+        });
+      if (graphSignature(existingNodes, existingEdges) !== graphSignature(nodes, edges)) {
+        for (const node of nodes) {
+          if (node.kind === "agent" && node.config?.gate) {
+            delete node.config.gate;
+          }
+        }
+      }
+    }
 
     autoLayoutNodes(nodes, edges);
     return { nodes, edges, pendingWebhookSecrets };
@@ -1693,7 +1745,7 @@ export class Workflows {
 
     const graph =
       patch?.nodes !== undefined || patch?.edges !== undefined
-        ? this.normalizeGraph(patch.nodes ?? wf.nodes, patch.edges ?? wf.edges, wf.nodes, { by })
+        ? this.normalizeGraph(patch.nodes ?? wf.nodes, patch.edges ?? wf.edges, wf.nodes, { by, existingEdges: wf.edges })
         : { nodes: wf.nodes, edges: wf.edges, pendingWebhookSecrets: new Map() };
 
     const candidate = {
@@ -3376,6 +3428,15 @@ export class Workflows {
             return;
           }
 
+          if (outcome?.skipped) {
+            // A decision gate skipped the step: the steps that only it leads to are skipped with it.
+            step.status = "skipped";
+            step.finishedAt = Date.now();
+            if (outcome.summary) step.summary = outcome.summary;
+            if (outcome.gate) step.gate = outcome.gate;
+            this.ws.save();
+            continue;
+          }
           step.status = "completed";
           step.finishedAt = Date.now();
           if (outcome?.branch) step.branch = outcome.branch;
@@ -3464,6 +3525,83 @@ export class Workflows {
     return primary;
   }
 
+  /**
+   * Returns true if any pending human `approval` node is reachable downstream from `startNodeId` in the workflow graph.
+   * Conservatively disallows model skips upstream of a pending approval so untaken conditional edges or parallel joins
+   * can never skip or bypass a human approval gate.
+   */
+  skipWouldBypassApproval(wf, run, startNodeId) {
+    const outgoing = new Map();
+    for (const e of wf.edges) {
+      if (!outgoing.has(e.from)) outgoing.set(e.from, []);
+      outgoing.get(e.from).push(e.to);
+    }
+    const seen = new Set([startNodeId]);
+    const queue = [startNodeId];
+    while (queue.length) {
+      const cur = queue.shift();
+      for (const nextId of outgoing.get(cur) ?? []) {
+        if (seen.has(nextId)) continue;
+        seen.add(nextId);
+        const node = wf.nodes.find((n) => n.id === nextId);
+        if (!node) continue;
+        const st = run.steps[nextId];
+        if (node.kind === "approval" && st && st.status === "pending") return true;
+        queue.push(nextId);
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Builds only the explicitly referenced template inputs for a gated Agent step (never exporting unreferenced
+   * fields from `run.context`, such as raw webhook bodies or unrelated upstream/approval notes).
+   */
+  selectedGateInputs(node, context) {
+    const rawPrompt = typeof node.config?.prompt === "string" ? node.config.prompt : "";
+    const tokens = parseTemplateTokens(rawPrompt);
+    const out = {};
+    for (const { name } of tokens) {
+      const val = lookupField(context, name);
+      if (val !== undefined) out[name] = val;
+    }
+    return out;
+  }
+
+  /**
+   * An Agent step's decision gate ("decision-savings-v1"): with `node.config.gate` and a Decision model set, asks it
+   * whether the step needs to run. Returns { skipped, needs, model, latencyMs } (`skipped` when it is at least
+   * GATE_SKIP sure the step needs nothing), or null when there is no gate. A skip records the step's avoided agent
+   * turn as an estimated saving. Any failure runs the step.
+   */
+  async gateAgentStep(wf, run, node, bot, prompt) {
+    const gate = node.config?.gate;
+    const model = this.ws.state.settings?.decisionModel;
+    const coordinator = this.ws.coordinator;
+    if (!gate || !model?.model || typeof coordinator?.ask !== "function") return null;
+    // Never let a model skip bypass a pending human approval downstream.
+    if (this.skipWouldBypassApproval(wf, run, node.id)) return null;
+    const step = run.steps[node.id];
+    const startedAt = step?.startedAt ?? null;
+    try {
+      const inputs = this.selectedGateInputs(node, run.context);
+      const state = gateState({ workflow: wf.name, step: node.label, prompt, inputs });
+      const { answers, latencyMs, callId } = await coordinator.ask(model, state, gateQuestions(gate.question), { kind: "workflow", botId: bot.id, workflowId: wf.id, nodeId: node.id });
+      // If the run was cancelled or this step attempt is no longer active, discard the gate verdict.
+      if (run.status !== "running" || step?.status !== "running" || step?.startedAt !== startedAt) return null;
+      const needs = answers.needs_step.p;
+      const skipped = 1 - needs >= GATE_SKIP;
+      if (skipped && callId) {
+        // The step's agent turn is avoided: estimated from this step's recent turns, else a turn of the bot's model.
+        const avoided = this.ws.avoidedTurn?.(bot.id, (r) => r.workflowNodeId === node.id && this.ws.state.chats.find((c) => c.id === r.chatId)?.workflowId === wf.id);
+        if (avoided) this.ws.markDecisionAvoided?.(callId, avoided);
+      }
+      return { skipped, needs: Math.round(needs * 1000) / 1000, model: model.model, latencyMs };
+    } catch {
+      return null;
+    }
+  }
+
   /** Runs an Agent step by handing off to a Botkins bot via `ws.send(...)`; ends when its turn ends. */
   async executeAgentNode(wf, run, node) {
     const bot = this.resolveBotForNode(node);
@@ -3472,6 +3610,15 @@ export class Workflows {
     const stepPrompt = resolveTemplate(node.config?.prompt || "", run.context, { reader });
     if (!stepPrompt.trim()) throw new Error("Agent step prompt is empty.");
     const basePrompt = frameExternalPrompt(stepPrompt, run);
+    const step = run.steps[node.id];
+    const startedAt = step?.startedAt ?? null;
+    const gate = await this.gateAgentStep(wf, run, node, bot, stepPrompt);
+    // Recheck run and step liveness after awaiting classification so a cancelled run never launches a chat or agent turn.
+    if (run.status !== "running" || step?.status !== "running" || step?.startedAt !== startedAt) {
+      return { cancelled: true };
+    }
+    if (gate?.skipped) return { skipped: true, summary: "Skipped by the decision gate (" + Math.round(gate.needs * 100) + "% needed).", gate };
+    if (gate && run.steps[node.id]) run.steps[node.id].gate = gate;
 
     const workflowCredentials = cleanWorkflowCredentials(node.config?.credentials);
     if (workflowCredentials.length > 0 && isExternalRun && node.config?.allowExternalCredentials !== true) {
@@ -4030,7 +4177,7 @@ export class Workflows {
         config: {
           type: "object",
           description:
-            "Step config. Trigger(task): {event,toStatus,fromStatus,botName,taskId,titleContains}. Trigger(schedule): {cadence,time,days,cron,timezone}. Trigger(manual): {inputs}. Trigger(routine): {routineChatId,routineName,botId,onlyOnStatus}. Trigger(chat): {chatId,botId,mentionOnly,textContains}. Trigger(webhook): {authMode?:'standard'|'none'|'legacy',secret?,fields?:[{name,path?,type?}]}. Trigger(github): {repos,repo?,events,labels?,notBot?,firstTime?,titleContains?,baseBranch?,mentionHandles?,mentionHandle?,branch?,author?,pollMinutes?}. Events: issue.opened, issue.closed, issue.labeled, pr.opened, pr.updated, pr.reviewRequested, pr.reviewSubmitted, pr.checksFailed, pr.merged, comment, mention, assigned (legacy names migrated automatically). Trigger(channel): {channel,connection,conversation,sender,isDirect,mentionsBot,textContains}. Agent: {botName,botId,prompt,outputKey,outputFields,quiet?,credentials?,allowExternalCredentials?} (quiet:true = a finished turn sends no notification and leaves no unread mark; a failed turn still notifies; credentials:[{id,destinations}] with ids from find_saved_credentials and destinations as hosts like 'api.example.com' or https:// path prefixes; the owner approves a card before it is saved). Model: {model,prompt,outputKey,outputFields}. Condition: {expression,match,rules}. Approval: {message,noteField}. Output: {destination,chatId,botName,title,template,category,card,a2ui,action,repository,sameRepository,item,sameItem,body,labels,labelsFrom,assignees,reviewers,person,stateReason}. Destination 'github' supports actions: comment, label.add, label.remove, assign, review.request, review.approve, review.changes, close, reopen, issue.create. Optional card (chat destination only, {{field}} templates): {title,subtitle?,needsYou?,body?,fields?,link?,blocks?,dispatch?}. Optional a2ui (chat destination only, {{field}} templates in strings): array of A2UI v1.0 messages or {messages:[...],onAction?:'bot'|'resume'|'trigger',targetWorkflowId?,dispatch?}.",
+            "Step config. Trigger(task): {event,toStatus,fromStatus,botName,taskId,titleContains}. Trigger(schedule): {cadence,time,days,cron,timezone}. Trigger(manual): {inputs}. Trigger(routine): {routineChatId,routineName,botId,onlyOnStatus}. Trigger(chat): {chatId,botId,mentionOnly,textContains}. Trigger(webhook): {authMode?:'standard'|'none'|'legacy',secret?,fields?:[{name,path?,type?}]}. Trigger(github): {repos,repo?,events,labels?,notBot?,firstTime?,titleContains?,baseBranch?,mentionHandles?,mentionHandle?,branch?,author?,pollMinutes?}. Events: issue.opened, issue.closed, issue.labeled, pr.opened, pr.updated, pr.reviewRequested, pr.reviewSubmitted, pr.checksFailed, pr.merged, comment, mention, assigned (legacy names migrated automatically). Trigger(channel): {channel,connection,conversation,sender,isDirect,mentionsBot,textContains}. Agent: {botName,botId,prompt,outputKey,outputFields,quiet?,gate?,credentials?,allowExternalCredentials?} (gate:{question?} = before the turn, the computer's Decision model may skip the step when it is sure the inputs need nothing; quiet:true = a finished turn sends no notification and leaves no unread mark; a failed turn still notifies; credentials:[{id,destinations}] with ids from find_saved_credentials and destinations as hosts like 'api.example.com' or https:// path prefixes; the owner approves a card before it is saved). Model: {model,prompt,outputKey,outputFields}. Condition: {expression,match,rules}. Approval: {message,noteField}. Output: {destination,chatId,botName,title,template,category,card,a2ui,action,repository,sameRepository,item,sameItem,body,labels,labelsFrom,assignees,reviewers,person,stateReason}. Destination 'github' supports actions: comment, label.add, label.remove, assign, review.request, review.approve, review.changes, close, reopen, issue.create. Optional card (chat destination only, {{field}} templates): {title,subtitle?,needsYou?,body?,fields?,link?,blocks?,dispatch?}. Optional a2ui (chat destination only, {{field}} templates in strings): array of A2UI v1.0 messages or {messages:[...],onAction?:'bot'|'resume'|'trigger',targetWorkflowId?,dispatch?}.",
         },
       },
       required: ["id", "kind"],

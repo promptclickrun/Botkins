@@ -64,7 +64,54 @@ export type Report = {
   botId?: string;
   chatId?: string;
   billing?: BillingKind;
+  /** Decision-model calls and their estimated savings ("decision-savings-v1"). Absent with none, or from an older computer. */
+  decisions?: DecisionSummary | null;
 };
+
+/** One side of the decision-routing figures: calls, their spend at API price, and what they saved (estimated). */
+export type DecisionSide = {
+  calls: number;
+  input: number;
+  output: number;
+  apiCost: number;
+  apiPriced: number;
+  cost: number;
+  priced: number;
+  /** Frontier turns the decision model let Botkins skip. */
+  avoided: number;
+  routingSavedTokens: number;
+  /** Estimated USD saved: only from avoided turns with a known price (`savedPriced`); `savedUnpriced` had none. */
+  routingSavedUsd: number;
+  savedPriced: number;
+  savedUnpriced: number;
+  billing?: Partial<Record<BillingKind, { calls: number; apiCost: number; apiPriced: number; cost: number; priced: number }>>;
+};
+export type DecisionSummary = DecisionSide & {
+  estimated: true;
+  bySurface: { coordinator: DecisionSide; workflow: DecisionSide };
+  byKind: Partial<Record<"route" | "wake" | "workflow" | "test", DecisionSide>>;
+};
+
+/** Tokens in short: "940", "12.4k", "1.2M". */
+const shortTokens = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e5 ? 0 : 1).replace(/\.0$/, "") + "k" : String(Math.round(n)));
+/** A side's estimated USD saved, or "–" when none of its avoided turns had a price. */
+export const savedUsd = (side: DecisionSide) => (side.savedPriced ? usd(side.routingSavedUsd) : "–");
+const sideNote = (side: DecisionSide) => (side.calls ? side.avoided + " of " + side.calls + " calls skipped a turn · " + savedUsd(side) + " saved" : "None");
+
+/**
+ * Decision routing at a glance: what the decision model saved (estimated), what its calls cost, and the Coordinator
+ * and Workflows apart. Empty when the report has no decision calls.
+ */
+export function decisionMetrics(report: Report) {
+  const d = report.decisions;
+  if (!d || !d.calls) return [];
+  return [
+    { id: "decision-saved", label: "Est. saved by decision routing", value: savedUsd(d), note: shortTokens(d.routingSavedTokens) + " tokens · " + d.avoided + (d.avoided === 1 ? " turn" : " turns") + " avoided" + (d.savedUnpriced ? " · " + d.savedUnpriced + " unpriced" : "") },
+    { id: "decision-calls", label: "Decision calls", value: count(d.calls), note: (d.apiPriced ? usd(d.apiCost) : "–") + " API price · " + shortTokens(d.input + d.output) + " tokens" },
+    { id: "decision-coordinator", label: "Coordinator routing", value: savedUsd(d.bySurface.coordinator), note: sideNote(d.bySurface.coordinator) },
+    { id: "decision-workflow", label: "Workflow gates", value: savedUsd(d.bySurface.workflow), note: sideNote(d.bySurface.workflow) },
+  ];
+}
 
 /** The tabs of Usage, in order. The phone shows them as a menu. */
 export const USAGE_TABS = [

@@ -10,6 +10,7 @@
 // `cost` is USD. Earlier Copilot runs stored the SDK's non-USD model multiplier in `cost`, so
 // Copilot runs only count toward USD totals when recorded with `aiCredits` ($0.01 per credit).
 import { ACP_AGENTS } from "./providers/acp/agents.mjs";
+import { decisionSummary } from "./decision-savings.mjs";
 
 const DAY = 86400000;
 
@@ -353,6 +354,9 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
   const every = custom ? runsBetween(state, custom.from, custom.to) : usageRuns(state, days, now, timeZone);
   const botOfChat = new Map(state.chats.map((c) => [c.id, c.botId]));
   const runs = every.filter((run) => matches(run, filters, botOfChat));
+  // Decision-model calls and their estimated savings ("decision-savings-v1"): not turns, so kept apart from the
+  // totals. A harness or chat filter names turns only, so they leave the decision calls out.
+  const decisionCalls = filters.harness !== undefined || filters.chatId !== undefined ? [] : decisionCallsOf(state, { custom, days, now, timeZone, billing: filters.billing, botId: filters.botId });
   const totals = blank();
   const byGroup = new Map();
   const byChat = new Map();
@@ -446,9 +450,22 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
     byHarness: [...byHarness.values()].map(settle).sort(order),
     bySource: [...bySource.values()].sort((a, b) => b.turns - a.turns),
     byHour,
+    ...(decisionCalls.length && { decisions: decisionSummary(decisionCalls) }),
     ...(only !== undefined && { harness: only }),
     harnesses: [...new Set(every.map(harnessOf))].map((id) => ({ id, label: harnessLabel(id) })).sort((a, b) => a.label.localeCompare(b.label)),
   };
+}
+
+/** The decision calls of a report's range: a custom range, or the last `days` calendar days in `timeZone`. */
+function decisionCallsOf(state, { custom, days, now, timeZone, billing, botId }) {
+  const all = state.decisionCalls;
+  if (!Array.isArray(all) || !all.length) return [];
+  const keep = (c) => (billing === undefined || (c.billing || "unknown") === billing) && (botId === undefined || c.botId === botId);
+  if (custom) return all.filter((c) => c.at >= custom.from && c.at < custom.to && keep(c));
+  const keys = new Set();
+  for (let i = 0; i < days; i++) keys.add(dayKey(now - i * DAY, timeZone));
+  const earliest = now - (days + 1) * DAY;
+  return all.filter((c) => c.at >= earliest && c.at <= now && keys.has(dayKey(c.at, timeZone)) && keep(c));
 }
 
 function cell(v) {
@@ -536,6 +553,16 @@ const tokensLine = (t) => short(t.input + t.cacheRead + t.cacheWrite) + " in" + 
 const turnLine = (row) =>
   short(row.input + row.cacheRead + row.cacheWrite) + " in · " + short(row.output) + " out" + (row.cacheHitRate !== null ? " · " + pct(row.cacheHitRate) + " cached" : "") + " · " + apiText(row.apiCost) + " API" + (row.speed ? " ⚡" : "");
 
+/** Decision routing in one sentence: its calls, their API price, and the estimated saving. */
+export function decisionLine(d) {
+  const saved = d.savedPriced ? usdText(d.routingSavedUsd) : "–";
+  return (
+    "Decision routing: " + d.calls + (d.calls === 1 ? " call" : " calls") + " at " + apiText(d.apiPriced ? d.apiCost : null) + " API price; " +
+    d.avoided + (d.avoided === 1 ? " turn" : " turns") + " avoided, an estimated " + short(d.routingSavedTokens) + " tokens and " + saved + " saved" +
+    (d.savedUnpriced ? " (" + d.savedUnpriced + " unpriced)" : "") + "."
+  );
+}
+
 /**
  * What /cost answers, as plain text: `form` is "" (this turn and this chat), "turns" (the last 20
  * turns of the chat), or "day" | "week" | "month" (the workspace). `runId` is the turn to show as
@@ -554,6 +581,7 @@ export function costText(state, { chatId, runId, form = "", now = Date.now(), ti
       "API price of all turns: " + apiText(t.apiPriced ? t.apiCost : null) + (t.apiPriced < t.turns ? " (" + t.apiPriced + " of " + t.turns + " turns priced)" : "") + ".",
       "Tokens: " + tokensLine(t) + ".",
       ...(t.cacheSaved > 0 ? ["Saved by the cache: " + usdText(t.cacheSaved) + "."] : []),
+      ...(report.decisions ? [decisionLine(report.decisions)] : []),
       "By billing:",
       ...billingLines(t),
       ...(report.byBot.length ? ["Top bots: " + report.byBot.filter((b) => b.apiPriced).sort((a, b) => b.apiCost - a.apiCost).slice(0, 3).map((b) => b.name + " " + usdText(b.apiCost)).join(", ") + "."] : []),
@@ -588,7 +616,7 @@ export function usageCsv(state, { days = 30, now = Date.now(), timeZone, harness
   const custom = range === undefined || range === null ? null : rangeField(range, now);
   if (typeof custom === "string") throw new Error(custom);
   const chats = new Map(state.chats.map((c) => [c.id, c]));
-  const rows = [["time", "date", "bot", "chat", "title", "status", "trigger", "model", "input_tokens", "output_tokens", "cache_read_tokens", "cost", "duration_ms", "provider", "cache_write_tokens", "harness", "billing", "api_cost", "speed"]];
+  const rows = [["time", "date", "bot", "chat", "title", "status", "trigger", "model", "input_tokens", "output_tokens", "cache_read_tokens", "cost", "duration_ms", "provider", "cache_write_tokens", "harness", "billing", "api_cost", "speed", "decision_kind", "estimated_saved_tokens", "estimated_saved_usd"]];
   for (const run of (custom ? runsBetween(state, custom.from, custom.to) : usageRuns(state, days, now, timeZone)).toSorted((a, b) => a.time - b.time)) {
     if (only !== undefined && harnessOf(run) !== only) continue;
     const chat = chats.get(run.chatId);
@@ -613,7 +641,42 @@ export function usageCsv(state, { days = 30, now = Date.now(), timeZone, harness
       u.billing ?? "",
       runApiCost(run) ?? "",
       u.speed ?? "",
+      "",
+      "",
+      "",
     ]);
+  }
+  // Decision-model calls ("decision-savings-v1"), one row each after the turns: status "decision", the kind, and the
+  // estimated saving of the turn it let Botkins skip ("" when none, or when its price is unknown).
+  if (only === undefined) {
+    const from = custom ? custom.from : null;
+    const calls = custom ? (state.decisionCalls ?? []).filter((c) => c.at >= from && c.at < custom.to) : decisionCallsOf(state, { days, now, timeZone });
+    for (const c of calls.toSorted((a, b) => a.at - b.at)) {
+      rows.push([
+        new Date(c.at).toISOString(),
+        dayKey(c.at, timeZone),
+        state.bots.find((b) => b.id === c.botId)?.name ?? "",
+        "",
+        "Decision model · " + c.kind,
+        "decision",
+        c.surface ?? "",
+        c.model ?? "",
+        c.input ?? 0,
+        c.output ?? 0,
+        "",
+        Number.isFinite(c.cost) ? c.cost : "",
+        c.durationMs ?? "",
+        c.provider ?? "",
+        "",
+        "",
+        c.billing ?? "",
+        Number.isFinite(c.apiCost) ? c.apiCost : "",
+        "",
+        c.kind,
+        c.avoided ? c.savedTokens ?? 0 : "",
+        c.avoided && Number.isFinite(c.savedUsd) ? c.savedUsd : "",
+      ]);
+    }
   }
   return rows.map((r) => r.map(cell).join(",")).join("\n") + "\n";
 }

@@ -153,6 +153,7 @@ import { Projects } from "./projects.mjs";
 import { Jobs } from "./jobs.mjs";
 import { Coordinator, COORDINATOR_WAKE_NOTE } from "./coordinator.mjs";
 import { decisionModelField, routedTrace, writeDecisionLog } from "./decisions.mjs";
+import { avoidedTurn, decisionCall, markAvoided, storeDecisionCall } from "./decision-savings.mjs";
 import { Pipelines } from "./pipelines.mjs";
 import {
   catchUp,
@@ -939,6 +940,8 @@ export class Workspace {
       chats: this.state.chats.map(visibleChat),
       // The harness that runs turns: the default gives way while its program isn't here and nobody chose.
       settings: { ...this.state.settings, harness: this.harness.effective() },
+      // Decision-model calls are read through the usage reports (desktop/decision-savings.mjs), never sent whole.
+      decisionCalls: undefined,
       // Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first.
       modelHolds: this.holds.list(),
       // The Task Board's limits in force, and each one's value without the person's setting (desktop/task-limits.mjs).
@@ -4197,6 +4200,8 @@ export class Workspace {
         chat.lastAgent = found.botId;
         if (message) message.agent = { botId: found.botId };
         task.speaker = found.botId;
+        // The Coordinator's triage turn is avoided: record the estimated saving on the decision call.
+        this.coordinator.recordRouted(chat, found);
       } catch {
         // The bot lost access in between: the coordinator answers.
         run.routing = { ...found.routing, botId: run.agent?.botId, specialist: false, reason: "error" };
@@ -4225,9 +4230,32 @@ export class Workspace {
     if (!provider || typeof provider.connection !== "function" || !provider.connection()) throw new Error("Switch on and set up " + choice.provider + " in Settings › Model providers first.");
     return choice;
   }
-  /** One decision-model call, for the log of decision usage (desktop/decisions.mjs). */
-  recordDecisionUsage(entry) {
+  /**
+   * One decision-model call: a line in the log of decision usage (desktop/decisions.mjs) and a record in
+   * `state.decisionCalls` with its API price and, when `avoided` is given, the estimated saving
+   * (desktop/decision-savings.mjs). Returns the record's id.
+   */
+  recordDecisionUsage(entry, { avoided } = {}) {
     writeDecisionLog(join(this.dir, "spans"), entry);
+    const call = storeDecisionCall(this.state, decisionCall(entry, { avoided }));
+    this.save(false);
+    return call.id;
+  }
+  /** Adds the turn a decision call let Botkins skip to that call, once the verdict is known. */
+  markDecisionAvoided(callId, avoided) {
+    if (!callId || !avoided) return null;
+    const call = markAvoided(this.state, callId, avoided);
+    if (call) this.save(false);
+    return call;
+  }
+  /**
+   * The turn a decision avoided, estimated: the median of recent runs that `match` (their tokens and API price), else
+   * a conservative turn of `botId`'s model.
+   */
+  avoidedTurn(botId, match) {
+    const bot = this.state.bots.find((b) => b.id === botId);
+    const model = bot?.model ?? this.state.settings.model;
+    return avoidedTurn(this.state.runs, { match, model: model?.model, provider: model?.provider });
   }
 
   /**

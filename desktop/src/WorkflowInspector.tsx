@@ -2123,6 +2123,17 @@ export function WorkflowInspector({
                     </label>
                     <p className="wf-hint">No alert when this step finishes. You still hear if it fails.</p>
                   </div>
+                  <div className="wf-field-group">
+                    <label className="wf-check">
+                      <input
+                        type="checkbox"
+                        checked={!!node.config.gate}
+                        onChange={(e) => setConfig({ gate: e.target.checked ? {} : undefined })}
+                      />
+                      <span>Decision gate</span>
+                    </label>
+                    <p className="wf-hint">Before the turn, the Decision model may skip this step when it's sure the inputs need nothing. Needs a Decision model in Settings.</p>
+                  </div>
                 </>
               )}
 

@@ -316,6 +316,20 @@ test("usage: the report as text and JSON, and the export to standard output or a
   assert.deepEqual(narrowedCsv.out.trim().split("\n").slice(1).map((line) => line.split(",")[15]), ["claude"]);
   assert.equal((await botkins(["usage", "show", "--harness", "Not A Harness"])).exit === 0, false);
   workspace.state.runs.pop();
+  // Decision routing ("decision-savings-v1"): calls and estimated savings, Coordinator and Workflows apart, in text and JSON.
+  const at = Date.now() - 3600_000;
+  workspace.state.decisionCalls = [
+    { id: "d1", at, kind: "route", surface: "coordinator", provider: "openrouter", model: "decider", input: 240, output: 0, billing: "api", apiCost: 0.00002, priced: true, avoided: { tokens: 8000, apiCost: 0.03, basis: "observed" }, savedTokens: 7760, savedUsd: 0.02998 },
+    { id: "d2", at, kind: "workflow", surface: "workflow", provider: "openrouter", model: "decider", input: 300, output: 0, billing: "api", apiCost: null, priced: false, avoided: { tokens: 6300, apiCost: null, basis: "baseline" }, savedTokens: 6000, savedUsd: null },
+  ];
+  const decided = await botkins(["usage", "show", "--days", "7"]);
+  assert.match(decided.out, /Decision routing \(savings are estimated\): 2 calls at API price \$0\.000, 2 turns avoided, an estimated 13,760 tokens and \$0\.030 saved \(1 without a price\)\./);
+  assert.match(decided.out, /WHERE +CALLS +AVOIDED +EST\. TOKENS SAVED +EST\. USD SAVED +CALL API PRICE\nCoordinator +1 +1 +7,760 +\$0\.030 +\$0\.000\nWorkflows +1 +1 +6,000 +- +-/);
+  const decidedJson = (await botkins(["usage", "show", "--json"])).json();
+  assert.equal(decidedJson.decisions.estimated, true);
+  assert.equal(decidedJson.decisions.routingSavedTokens, 13_760);
+  assert.equal(decidedJson.decisions.bySurface.workflow.savedUnpriced, 1);
+  delete workspace.state.decisionCalls;
   // The Usage screen's export from the command line: a tab as CSV or HTML, or the full report.
   const tabCsv = await botkins(["usage", "export", "--days", "7", "--tab", "harnesses"]);
   assert.equal(tabCsv.exit, 0, tabCsv.err);
@@ -334,7 +348,7 @@ test("usage: the report as text and JSON, and the export to standard output or a
   // The export: the CSV on standard output, as JSON, or in a file that only the owner reads.
   const csv = await botkins(["usage", "export", "--days", "7"]);
   assert.equal(csv.exit, 0, csv.err);
-  assert.match(csv.out, /^time,date,bot,chat,title,status,trigger,model,input_tokens,output_tokens,cache_read_tokens,cost,duration_ms,provider,cache_write_tokens,harness,billing,api_cost,speed\n/);
+  assert.match(csv.out, /^time,date,bot,chat,title,status,trigger,model,input_tokens,output_tokens,cache_read_tokens,cost,duration_ms,provider,cache_write_tokens,harness,billing,api_cost,speed,decision_kind,estimated_saved_tokens,estimated_saved_usd\n/);
   assert.equal(csv.out.trim().split("\n").length, 4);
   assert.match(csv.out, /'=SUM\(A1\)/, "a title that is a formula is guarded");
   const wrapped = (await botkins(["usage", "export", "--days", "7", "--json"])).json();

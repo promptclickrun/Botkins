@@ -8,7 +8,7 @@ import { View } from "react-native";
 import type { UsageReport } from "@/link/types";
 import { Badge, Group, Label, Row, space, T, useTheme } from "@/ui";
 import { Card } from "../settings/shared";
-import { apiPrice, billingMetrics, botCostRows, count, groupBars, groupTitle, modelCostRows, type Report, TIP_TITLES } from "./view";
+import { apiPrice, billingMetrics, botCostRows, decisionMetrics, count, groupBars, groupTitle, modelCostRows, type Report, TIP_TITLES } from "./view";
 
 const asReport = (report: UsageReport) => report as unknown as Report;
 const KIND_TONE = { Plan: "info", API: "warning", Credits: "success" } as const;
@@ -40,6 +40,24 @@ export function BillingFigures({ report }: { report: UsageReport }) {
       {billingMetrics(asReport(report)).map((m) => (
         <Figure key={m.id} label={m.label} value={m.value} note={m.note} />
       ))}
+    </View>
+  );
+}
+
+/** Decision routing ("decision-savings-v1"): estimated savings, its calls, and the Coordinator and Workflows apart. Nothing without calls. */
+export function DecisionFigures({ report }: { report: UsageReport }) {
+  const items = decisionMetrics(asReport(report));
+  if (!items.length) return null;
+  return (
+    <View style={{ gap: space.sm }}>
+      <T variant="footnote" color="muted">
+        Decision routing · estimated savings
+      </T>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+        {items.map((m) => (
+          <Figure key={m.id} label={m.label} value={m.value} note={m.note} />
+        ))}
+      </View>
     </View>
   );
 }

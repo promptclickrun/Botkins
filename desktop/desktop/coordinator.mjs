@@ -469,15 +469,35 @@ export class Coordinator {
     return decisionEndpoint(model.provider, provider.connection());
   }
   /** Asks the decision model, and records the call as usage. Throws on any failure. */
-  async ask(model, state, questions, { projectId, kind }) {
+  async ask(model, state, questions, { projectId, kind, botId, workflowId, nodeId }) {
     const result = await decide({ endpoint: this.decisionEndpoint(model), model: model.model, state, questions, ...(this.fetch && { fetch: this.fetch }) });
-    this.recordUsage(model, result, { projectId, kind });
-    return result;
+    const callId = this.recordUsage(model, result, { projectId, kind, botId, workflowId, nodeId });
+    return { ...result, callId };
   }
-  /** A decision call's usage, kept with the computer's other model use (prompt tokens, no output, its cost). */
-  recordUsage(model, result, { projectId, kind }) {
+  /**
+   * A decision call's usage, kept with the computer's other model use (prompt tokens, no output, its API price) in
+   * `state.decisionCalls` (desktop/decision-savings.mjs). Returns the call's id, for its saving once the verdict is used.
+   */
+  recordUsage(model, result, { projectId, kind, botId, workflowId, nodeId }) {
     try {
-      this.ws.recordDecisionUsage?.({ provider: model.provider, model: model.model, input: result.usage.input, output: 0, ...(Number.isFinite(result.usage.cost) && { cost: result.usage.cost }), latencyMs: result.latencyMs, projectId, kind });
+      return this.ws.recordDecisionUsage?.({ provider: model.provider, model: model.model, input: result.usage.input, output: result.usage.output ?? 0, ...(Number.isFinite(result.usage.cost) && { cost: result.usage.cost }), latencyMs: result.latencyMs, projectId, kind, ...(botId && { botId }), ...(workflowId && { workflowId }), ...(nodeId && { nodeId }) }) ?? null;
+    } catch {
+      return null;
+    }
+  }
+  /**
+   * The Coordinator turn a decision let Botkins skip, estimated from this project chat's recent Coordinator turns of
+   * the same kind (a wake, or a triage turn), else a conservative turn of the Coordinator's model.
+   */
+  avoidedCoordinatorTurn(chat, coordinatorId, { wake = false } = {}) {
+    if (typeof this.ws.avoidedTurn !== "function") return null;
+    return this.ws.avoidedTurn(coordinatorId, (run) => run.chatId === chat.id && (run.agent?.botId ?? chat.botId) === coordinatorId && !!run.coordinatorWake === wake && !run.childOf);
+  }
+  /** Adds the avoided Coordinator turn to a routing call whose message went straight to a specialist. */
+  recordRouted(chat, found) {
+    if (!found?.callId || !found.routing?.specialist || !found.coordinatorId) return;
+    try {
+      this.ws.markDecisionAvoided?.(found.callId, this.avoidedCoordinatorTurn(chat, found.coordinatorId));
     } catch {}
   }
 
@@ -533,13 +553,15 @@ export class Coordinator {
     const base = { model: routing.model.model, provider: routing.model.provider, threshold: routing.threshold, at: Date.now() };
     try {
       const state = routingState({ project, bots, coordinator, recent: this.recent(chat, skipRunId), message });
-      const { answers, latencyMs, usage } = await this.ask(routing.model, state, routingQuestions({ bots, coordinator }), { projectId: project.id, kind: "route" });
+      const { answers, latencyMs, usage, callId } = await this.ask(routing.model, state, routingQuestions({ bots, coordinator }), { projectId: project.id, kind: "route", botId: coordinator.id });
       const verdict = routingVerdict(answers, { coordinatorId: coordinator.id, threshold: routing.threshold });
       // Recheck author permission before assigning a specialist (in case the team role changed while classifying).
       const finalVerdict = verdict.specialist && !this.authorCanUseBot(author, verdict.botId) ? { botId: coordinator.id, specialist: false, reason: "coordinator" } : verdict;
       const probabilities = Object.fromEntries(Object.entries(answers.agent.probabilities).map(([id, p]) => [id === "coordinator" ? coordinator.id : id, Math.round(p * 1000) / 1000]));
       return {
         botId: finalVerdict.botId,
+        coordinatorId: coordinator.id,
+        ...(callId && { callId }),
         routing: {
           ...base,
           botId: finalVerdict.botId,
@@ -570,7 +592,7 @@ export class Coordinator {
     const snapshotLen = chat.messages.length;
     const lastEvaluated = evaluatedMessages.at(-1);
     try {
-      const { answers, latencyMs } = await this.ask(routing.model, wakeState({ project, cards }), WAKE_QUESTIONS, { projectId: project.id, kind: "wake" });
+      const { answers, latencyMs, callId } = await this.ask(routing.model, wakeState({ project, cards }), WAKE_QUESTIONS, { projectId: project.id, kind: "wake", botId: coordinator?.id });
       const skip = 1 - answers.needs_coordinator.p >= WAKE_SKIP;
       // Recheck whether any new result cards arrived while the decision was in flight; never apply an old skip to new cards.
       const newerCards = chat.messages.slice(snapshotLen).filter((m) => m.projectCard).map((m) => m.projectCard);
@@ -581,6 +603,12 @@ export class Coordinator {
         return false;
       }
       if (lastEvaluated?.projectCard) lastEvaluated.projectCard.wake = { skipped: skip, needs: Math.round(answers.needs_coordinator.p * 1000) / 1000, model: routing.model.model, latencyMs };
+      // A skipped wake saves the Coordinator's wake turn, less the decision call (an estimate, never below 0).
+      if (skip && coordinator) {
+        try {
+          this.ws.markDecisionAvoided?.(callId, this.avoidedCoordinatorTurn(chat, coordinator.id, { wake: true }));
+        } catch {}
+      }
       this.ws.save();
       return skip;
     } catch {

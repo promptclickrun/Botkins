@@ -1896,7 +1896,7 @@ export type UsageReport = {
   /** The custom range the report covers, and whether its chart is by hour or by day. */
   range?: { from: number; to: number };
   bucket?: "hour" | "day";
-} & Pick<import("./shared/usageView").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing">;
+} & Pick<import("./shared/usageView").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing" | "decisions">;
 /** What a usage report or its export is narrowed to, and how its series is grouped ("usage-cost-v2"). */
 export type UsageFilter = { harness?: string; botId?: string; chatId?: string; billing?: import("./shared/usageView").BillingKind; group?: import("./shared/usageView").UsageGroup; /** A custom range ("usage-range-v1"): ms since 1970. */ range?: { from: number; to: number } };
 export type UsageExportRequest = import("./shared/usageView").UsageExportRequest;
