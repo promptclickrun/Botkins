@@ -201,6 +201,7 @@ import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-com
 import { ordered, turnClock, writeTiming } from "./turn-timing.mjs";
 import { backfillChatTimes } from "./chat-times.mjs";
 import { PriceRefresh } from "./pricing/refresh.mjs";
+import { backfillRunPrices } from "./pricing/backfill.mjs";
 import { costText, runApiCost } from "./usage.mjs";
 import { meterOn } from "./providers/botkins/capabilities/meter.capability.mjs";
 import { usageTools } from "./usage-tool.mjs";
@@ -707,6 +708,8 @@ export class Workspace {
     // once a day into the data folder, with the person's per-model overrides.
     this.prices = new PriceRefresh(dir, { fetch: options?.priceFetch ?? globalThis.fetch, log: (line) => console.error(line) });
     this.prices.apply(this.state.settings.pricing?.overrides);
+    // Runs from before pricing get their API price once (desktop/pricing/backfill.mjs).
+    backfillRunPrices(this.state.runs);
     if (options?.refreshPrices !== false && options?.watchdogIntervalMs !== 0) {
       const refresh = () => void this.prices.refresh();
       this.priceTimer = setInterval(refresh, 6 * 3_600_000);
