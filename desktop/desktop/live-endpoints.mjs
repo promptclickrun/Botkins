@@ -18,6 +18,16 @@ const HOSTS = {
 const KINDS = { openai: ["openai-ws"], azure: ["openai-ws"], gemini: ["gemini-ws"], elevenlabs: ["elevenlabs-ws"] };
 export const WRONG_PLACE = "The live voice's address isn't the voice provider's, so nothing was sent. Check Settings › Voice on that computer.";
 
+/** `address`'s origin when it is `scheme`, else null. */
+function originOf(address, scheme) {
+  try {
+    const url = new URL(String(address));
+    return url.protocol === scheme ? url.origin.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Whether `address` is a secure (`wss:` or `https:`) address of `provider`'s, with no user or password in it. */
 export function providerAddress(provider, address, scheme) {
   let url;
@@ -34,10 +44,16 @@ export function providerAddress(provider, address, scheme) {
  * itself, its kind fits that provider, and every address in it is that provider's. Throws WRONG_PLACE otherwise.
  * An OpenAI or Azure session must carry `calls`, the provider's own address for the offer.
  */
-export function checkSession(session, { webrtc = false } = {}) {
+export function checkSession(session, { webrtc = false, azureOrigin } = {}) {
   const provider = session?.provider;
   if (!Object.hasOwn(KINDS, provider) || !KINDS[provider].includes(session?.kind)) throw new Error(WRONG_PLACE);
   if (!providerAddress(provider, session.url, "wss:")) throw new Error(WRONG_PLACE);
+  // Azure: the person's own resource, the one chosen in Settings › Voice, and no other Azure resource.
+  if (provider === "azure") {
+    const chosen = originOf(azureOrigin, "https:");
+    if (!chosen || originOf(session.url, "wss:") !== chosen.replace(/^https:/, "wss:")) throw new Error(WRONG_PLACE);
+    if (webrtc && originOf(session.calls, "https:") !== chosen) throw new Error(WRONG_PLACE);
+  }
   if (session.kind === "openai-ws") {
     if (typeof session.token !== "string" || !session.token) throw new Error(WRONG_PLACE);
     if (webrtc && !providerAddress(provider, session.calls, "https:")) throw new Error(WRONG_PLACE);
@@ -50,8 +66,8 @@ export function checkSession(session, { webrtc = false } = {}) {
  * The WebRTC offer, sent by this computer to the provider's own address with the short-lived secret, and its
  * answer. `fetch` is this computer's own, so the TLS certificate is the provider's, not the other computer's.
  */
-export async function exchangeOffer(session, sdp, fetchImpl = globalThis.fetch) {
-  checkSession(session, { webrtc: true });
+export async function exchangeOffer(session, sdp, fetchImpl = globalThis.fetch, { azureOrigin } = {}) {
+  checkSession(session, { webrtc: true, azureOrigin });
   if (typeof sdp !== "string" || !sdp.startsWith("v=0") || sdp.length > 100_000) throw new Error("That connection offer isn't valid.");
   const form = new FormData();
   form.set("sdp", sdp);

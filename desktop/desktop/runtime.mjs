@@ -1608,6 +1608,12 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       }
     },
     startDictation: () => voiceDesk.startDictation(),
+    // Binds a live call before the window opens the microphone (desktop/remote-window.mjs answers it while another
+    // computer is in use). On this computer there is nothing to bind: the call stays here.
+    beginLiveVoice: () => ({ handle: "local:" + crypto.randomUUID() }),
+    // A recording on this computer has nothing to bind (desktop/remote-window.mjs binds one for another computer).
+    beginDictation: () => ({ handle: "local:" + crypto.randomUUID() }),
+    endDictation: () => undefined,
     startLiveVoice: async (chatId, options) => {
       // A WebRTC session needs UDP to the provider: this window allows it only while one is open.
       if (options?.prepare) return void host.window.peerToPeer(true);

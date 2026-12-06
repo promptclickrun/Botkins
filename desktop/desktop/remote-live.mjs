@@ -33,8 +33,24 @@ export const NEEDS_UPDATE = (name) => "Update " + name + " to talk with its bots
  * follow(chatId), onChange(fn), capabilities, liveProvider(botId) }`, every one about that computer and that client
  * only. `ended(sessionId, reason)` tells the window to close the call's microphone and connection.
  */
-export function remoteLive({ bind, ended = () => {}, fetch: fetchImpl = globalThis.fetch, timeoutMs = 10 * 60_000, settleMs = 800 }) {
+export const NOT_SELECTED = "The live voice that started isn't the one chosen in Settings › Voice, so nothing was sent. Try again.";
+export const PENDING_GONE = "That voice call was ended before it started. Try again.";
+
+export function remoteLive({ bind, ended = () => {}, fetch: fetchImpl = globalThis.fetch, timeoutMs = 10 * 60_000, settleMs = 800, newId = () => crypto.randomUUID() }) {
   const calls = new Map();
+  /**
+   * Calls the window asked for and that haven't got a session yet, by an opaque handle: each bound, before the
+   * microphone opens, to the computer and client shown then, the chat, and the provider the window chose (and for
+   * Azure the resource's origin). Only the newest is live: a new one, End, or a switch away ends the one before.
+   */
+  const pending = new Map();
+  function dropPending(handle, reason) {
+    const entry = pending.get(handle);
+    if (!entry) return;
+    pending.delete(handle);
+    entry.stopWatch();
+    if (reason) entry.reason = reason;
+  }
 
   /** One call, from start to end. */
   function open(bound, chatId) {
@@ -113,17 +129,42 @@ export function remoteLive({ bind, ended = () => {}, fetch: fetchImpl = globalTh
   }
 
   return {
-    /** The window's startLiveVoice(chatId, options) for another computer's chat. */
-    async start(chatId, options = {}) {
-      if (options.prepare) return undefined;
+    /**
+     * The window's beginLiveVoice(chatId, { provider, azureOrigin }), before it opens the microphone: binds the call to the
+     * computer and client shown now, that chat and the chosen provider, and gives back an opaque handle for its start.
+     */
+    begin(chatId, { provider, azureOrigin } = {}) {
       const bound = bind();
       if (!bound.capabilities.includes("live-endpoint-v1")) throw new Error(NEEDS_UPDATE(bound.name));
+      if (provider === "codex") throw new Error(CODEX_HERE);
+      if (!["openai", "azure", "gemini", "elevenlabs"].includes(provider)) throw new Error("Choose a live voice in Settings › Voice.");
       const now = bound.chat(chatId);
       if (!now) throw new Error("That chat is gone.");
       if (!now.botId) throw new Error("That chat's bot is gone.");
-      if (bound.liveProvider(now.botId) === "codex") throw new Error(CODEX_HERE);
-      // One call at a time from this window: a new one ends the one before.
+      // What that computer will start must be what the window chose (a bot's own live voice over the shared one).
+      if (bound.liveProvider(now.botId) !== provider) throw new Error(NOT_SELECTED);
+      // One call at a time from this window: a new one ends the ones before, started or not.
       for (const other of calls.values()) close(other, "A new voice call started.");
+      for (const handle of [...pending.keys()]) dropPending(handle, "A new voice call started.");
+      const handle = newId();
+      const entry = { bound, chatId, botId: now.botId, provider, ...(provider === "azure" && { azureOrigin: String(azureOrigin ?? "") }) };
+      entry.stopWatch = bound.onChange(() => {
+        if (!bound.still()) dropPending(handle, SWITCHED);
+      });
+      pending.set(handle, entry);
+      return { handle };
+    },
+    /** The window's startLiveVoice(chatId, options): `options.handle` from begin, and for WebRTC the offer. */
+    async start(chatId, options = {}) {
+      if (options.prepare) return undefined;
+      const entry = pending.get(options.handle);
+      if (!entry) throw new Error(PENDING_GONE);
+      dropPending(options.handle);
+      const { bound, provider } = entry;
+      if (!bound.still()) throw new Error(SWITCHED);
+      if (entry.chatId !== chatId) throw new Error(PENDING_GONE);
+      const now = bound.chat(chatId);
+      if (!now || now.botId !== entry.botId || bound.liveProvider(now.botId) !== provider) throw new Error(NOT_SELECTED);
       const call = open(bound, chatId);
       try {
         bound.follow(chatId);
@@ -139,9 +180,12 @@ export function remoteLive({ bind, ended = () => {}, fetch: fetchImpl = globalTh
         call.turns = new VoiceTurns(call.id);
         calls.set(call.id, call);
         const webrtc = typeof options.sdp === "string" && options.sdp.length > 0;
-        checkSession(session, { webrtc });
+        // The session is with the provider the window chose, checked against that choice and not against the reply
+        // itself; for Azure, at the chosen resource too. Then its addresses must be that provider's own.
+        if (session.provider !== provider) throw new Error(NOT_SELECTED);
+        checkSession(session, { webrtc, ...(entry.azureOrigin !== undefined && { azureOrigin: entry.azureOrigin }) });
         if (!webrtc) return { ...session };
-        const answered = await exchangeOffer(session, options.sdp, fetchImpl);
+        const answered = await exchangeOffer(session, options.sdp, fetchImpl, { azureOrigin: entry.azureOrigin });
         if (!live(call)) throw new Error(SWITCHED);
         return answered;
       } catch (error) {
@@ -191,6 +235,9 @@ export function remoteLive({ bind, ended = () => {}, fetch: fetchImpl = globalTh
     },
     /** The window's endLiveVoice. An empty id ends every call this window started. */
     async end(sessionId) {
+      // A call not started yet is ended by its handle, or with every call ("").
+      if (sessionId && pending.has(String(sessionId))) return dropPending(String(sessionId), "ended");
+      if (!sessionId) for (const handle of [...pending.keys()]) dropPending(handle, "ended");
       const ids = sessionId ? [String(sessionId)] : [...calls.keys()];
       for (const id of ids) {
         const call = calls.get(id);
@@ -198,7 +245,8 @@ export function remoteLive({ bind, ended = () => {}, fetch: fetchImpl = globalTh
       }
     },
     has: (sessionId) => calls.has(String(sessionId)),
-    /** How many calls are open (tests). */
+    /** How many calls are open, and not yet started (tests). */
     open: () => calls.size,
+    waiting: () => pending.size,
   };
 }

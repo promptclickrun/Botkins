@@ -2661,7 +2661,11 @@ declare global {
       /** For Azure, `model` is the model whose voices are wanted ("" is the standard voices); without it, the saved one. */
       voiceOptions(kind: "stt" | "tts" | "live", provider: string, model?: string): Promise<VoiceOptions>;
       /** A recording from the microphone, as text (not for "This computer"). */
-      transcribe(bytes: Uint8Array, format: "wav" | "m4a" | "mp3" | "webm", language?: string): Promise<{ text: string }>;
+      transcribe(bytes: Uint8Array, format: "wav" | "m4a" | "mp3" | "webm", language?: string, options?: { handle?: string }): Promise<{ text: string }>;
+      /** Binds a recording before the microphone opens: to the computer shown now (another computer's speech-to-text), and its provider. */
+      beginDictation(options: { provider: string }): Promise<{ handle: string }>;
+      /** Lets go of a recording's binding (cancelled). */
+      endDictation(handle: string): Promise<void>;
       /** { device: true }: speak it with the page's own voices. Otherwise the audio, in parts. */
       speak(text: string, options?: { voice?: string; speed?: number; botId?: string }): Promise<{ device: true } | { parts: { audio: Uint8Array; format: "mp3" | "wav" }[] }>;
       /** Settings › Voice › Local models (desktop/desktop/speech/). */
@@ -2686,7 +2690,12 @@ declare global {
       /** Starts the system's own dictation into the focused field (macOS). started is false where there is none. */
       startDictation(): Promise<{ started: boolean; platform: string }>;
       /** { prepare: true } readies this window for WebRTC, before the offer is made. */
-      startLiveVoice(chatId: string, options?: { sdp?: string; prepare?: boolean }): Promise<DeskLiveSession>;
+      /**
+       * Binds a live call before the microphone opens: on another computer, to that computer and connection, the chat and the
+       * chosen provider (and Azure resource). Its handle goes with the start; a switch or End before then makes the start fail.
+       */
+      beginLiveVoice(chatId: string, options: { provider: string; azureOrigin?: string }): Promise<{ handle: string }>;
+      startLiveVoice(chatId: string, options?: { sdp?: string; prepare?: boolean; handle?: string }): Promise<DeskLiveSession>;
       /** Runs a tool the live voice called (ask_bot): resolves with the bot's reply, ready to speak. */
       liveVoiceTranscript(sessionId: string, text: string, final: boolean, options?: { item?: string; replace?: boolean; started?: boolean; role?: "user" | "assistant" }): Promise<void>;
       liveVoiceTool(sessionId: string, name: string, args: Record<string, unknown>): Promise<string>;

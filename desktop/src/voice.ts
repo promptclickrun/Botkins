@@ -620,12 +620,13 @@ export function useLive() {
   return useSyncExternalStore(live.subscribe, live.get);
 }
 /** Starts a live voice for a chat, ending one that was already on. `working` is the bot's own working sound level, if it set one. */
-export function startLive(chatId: string, provider: string, working?: WorkingLevel) {
+export function startLive(chatId: string, provider: string, working?: WorkingLevel, azureOrigin?: string) {
   call?.end();
   // The voice does the talking now: nothing else is read aloud over it.
   stopReading();
   void workingSound.stop();
   call = new LiveCall(chatId, provider, working);
+  if (azureOrigin) call.azureOrigin = azureOrigin;
   void call.start();
 }
 export function endLive() {
@@ -805,8 +806,16 @@ class LiveCall {
     this.stop();
   }
 
+  /** The call's binding (beginLiveVoice): taken before the microphone opens, and sent with its start. */
+  private handle: string | null = null;
+  /** Azure's resource for this call, from the settings the window read when it chose the provider. */
+  azureOrigin?: string;
+
   async start() {
     try {
+      // Bound first, to the computer shown now, this chat and this provider: a switch from here on ends the call.
+      this.handle = (await api.beginLiveVoice(this.state.chatId, { provider: this.state.provider, ...(this.azureOrigin && { azureOrigin: this.azureOrigin }) })).handle;
+      if (this.ended) return this.stop();
       this.mic = await microphone();
       if (this.ended) return this.stop();
       this.ctx = new AudioContext();
@@ -885,7 +894,7 @@ class LiveCall {
       pc.addEventListener("icegatheringstatechange", () => pc.iceGatheringState === "complete" && (clearTimeout(timer), resolve()));
     });
     if (this.ended) return this.stop();
-    this.session = await api.startLiveVoice(this.state.chatId, { sdp: pc.localDescription!.sdp });
+    this.session = await api.startLiveVoice(this.state.chatId, { sdp: pc.localDescription!.sdp, handle: this.handle ?? undefined });
     if (this.ended) return this.stop();
     if (this.session.kind !== "webrtc") throw new Error("Live voice sent a reply Botkins can't read.");
     // A Codex session runs its tool calls and transcript in the main process, which tells the page.
@@ -1008,7 +1017,7 @@ class LiveCall {
   // ── The socket kinds: "openai-ws", "gemini-ws", "elevenlabs-ws" ──
 
   async socket() {
-    const session = (this.session = await api.startLiveVoice(this.state.chatId, {}));
+    const session = (this.session = await api.startLiveVoice(this.state.chatId, { handle: this.handle ?? undefined }));
     if (this.ended) return this.stop();
     this.player = new PcmPlayer(this.ctx!);
     this.player.onPlay = () => void workingSound.stop();
@@ -1330,7 +1339,10 @@ class LiveCall {
     this.pc = null;
     this.mic = null;
     if (this.session) void api.endLiveVoice(this.session.id).catch(() => {});
+    // Ended before it had a session: its binding goes, so a start still on its way is refused.
+    else if (this.handle) void api.endLiveVoice(this.handle).catch(() => {});
     else if (this.state.provider === "codex" || speaksOpenAi(this.state.provider)) void api.endLiveVoice("").catch(() => {});
+    this.handle = null;
     this.session = null;
   }
 }

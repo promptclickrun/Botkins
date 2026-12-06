@@ -135,7 +135,7 @@ export const DIALOG_CALLS = {
  * Live voice in another computer's chat: run in this computer's main process (desktop/remote-live.mjs) with that
  * computer's `link.voice.live`, `recordVoiceLine`, `send` and `link.voice.endLive`, as a phone does.
  */
-export const LIVE_CALLS = { startLiveVoice: "link.voice.live", liveVoiceTranscript: "recordVoiceLine", liveVoiceTool: "send", endLiveVoice: "link.voice.endLive" };
+export const LIVE_CALLS = { beginDictation: "(binds the recording here)", endDictation: "(lets go of it)", beginLiveVoice: "(binds the call here)", startLiveVoice: "link.voice.live", liveVoiceTranscript: "recordVoiceLine", liveVoiceTool: "send", endLiveVoice: "link.voice.endLive" };
 
 /**
  * What stays on this computer whichever computer is shown, and why. Each is either about this window

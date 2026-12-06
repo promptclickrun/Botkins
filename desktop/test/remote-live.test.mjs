@@ -12,7 +12,7 @@
 //   audio leaves, and the WebRTC offer goes from this computer to the provider's own address, never to the computer.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CODEX_HERE, NEEDS_UPDATE, SWITCHED, remoteLive } from "../desktop/remote-live.mjs";
+import { CODEX_HERE, NEEDS_UPDATE, NOT_SELECTED, PENDING_GONE, SWITCHED, remoteLive } from "../desktop/remote-live.mjs";
 import { WRONG_PLACE, checkSession, exchangeOffer, providerAddress } from "../desktop/live-endpoints.mjs";
 
 const SECRET_A = "SENTINEL-A-heron-forty-two";
@@ -75,13 +75,18 @@ function provider() {
   return { heard, say: (text) => heard.push(text), saw: (...secrets) => secrets.some((secret) => heard.some((text) => String(text).includes(secret))) };
 }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+/** As the window does it: bind the call (begin, before the microphone), then start it with its handle. */
+async function call(live, chat = CHAT, { provider = "gemini", sdp, azureOrigin } = {}) {
+  const { handle } = live.begin(chat, { provider, ...(azureOrigin && { azureOrigin }) });
+  return live.start(chat, { handle, ...(sdp && { sdp }) });
+}
 
 test("ask_bot answers with the reply to that request only: by its voice id and run, never an older or unrelated reply", { timeout: 15_000 }, async () => {
   const w = world();
   const ended = [];
   const live = remoteLive({ bind: w.bind, ended: (id, reason) => ended.push([id, reason]), settleMs: 5 });
   const p = provider();
-  const session = await live.start(CHAT);
+  const session = await call(live);
   const asked = live.tool(session.id, "ask_bot", { request: "What is the gate code?" });
   await tick();
   const [, [, , { voiceId }]] = w.hosts.A.sent.find(([m]) => m === "send");
@@ -110,7 +115,7 @@ test("a reply never comes from position: a page that rolled past the request lea
   const w = world();
   const live = remoteLive({ bind: w.bind, settleMs: 5, timeoutMs: 80 });
   const p = provider();
-  const session = await live.start(CHAT);
+  const session = await call(live);
   const asked = live.tool(session.id, "ask_bot", { request: "Anything new?" });
   await tick();
   // The chat's page now holds the last 60 messages only: the request scrolled out, and 60 bot lines followed.
@@ -128,7 +133,7 @@ test("a switch while ask_bot waits or while the reply settles ends the call: B's
     const ended = [];
     const live = remoteLive({ bind: w.bind, ended: (id, reason) => ended.push([id, reason]), settleMs: 50 });
     const p = provider();
-    const session = await live.start(CHAT);
+    const session = await call(live);
     const asked = live.tool(session.id, "ask_bot", { request: "Read me the note." });
     await tick();
     const [, [, , { voiceId }]] = w.hosts.A.sent.find(([m]) => m === "send");
@@ -161,7 +166,8 @@ test("a switch while the call starts: the session is ended on the computer that 
   let release;
   w.gates["link.voice.live"] = () => new Promise((resolve) => (release = resolve));
   const live = remoteLive({ bind: w.bind, settleMs: 5 });
-  const starting = live.start(CHAT);
+  const { handle: startingHandle } = live.begin(CHAT, { provider: "gemini" });
+  const starting = live.start(CHAT, { handle: startingHandle });
   await tick();
   w.switchTo("B");
   w.switchTo("A");
@@ -176,14 +182,14 @@ test("ending the call stops its wait, tells the computer, and a new call ends th
   const w = world();
   const ended = [];
   const live = remoteLive({ bind: w.bind, ended: (id, reason) => ended.push([id, reason]), settleMs: 5 });
-  const first = await live.start(CHAT);
+  const first = await call(live);
   const asked = live.tool(first.id, "ask_bot", { request: "Long job" });
   await tick();
   await live.end(first.id);
   assert.equal(await asked, SWITCHED, "the wait answers once, and stops");
   assert.deepEqual(w.hosts.A.ended, [first.id]);
-  const second = await live.start(CHAT);
-  await live.start(CHAT);
+  const second = await call(live);
+  await call(live);
   assert.deepEqual(w.hosts.A.ended.slice(1), [second.id], "the call before is ended there");
   assert.equal(live.open(), 1);
 });
@@ -191,9 +197,9 @@ test("ending the call stops its wait, tells the computer, and a new call ends th
 test("an older computer, or a ChatGPT (Codex) voice, is refused here before anything starts there", { timeout: 15_000 }, async () => {
   const w = world();
   const old = () => ({ ...w.bind(), capabilities: [] });
-  await assert.rejects(remoteLive({ bind: old }).start(CHAT), { message: NEEDS_UPDATE("Computer A") });
+  assert.throws(() => remoteLive({ bind: old }).begin(CHAT, { provider: "gemini" }), { message: NEEDS_UPDATE("Computer A") });
   w.hosts.A.provider = "codex";
-  await assert.rejects(remoteLive({ bind: w.bind }).start(CHAT), { message: CODEX_HERE });
+  assert.throws(() => remoteLive({ bind: w.bind }).begin(CHAT, { provider: "codex" }), { message: CODEX_HERE });
   assert.equal(w.hosts.A.sent.length, 0);
 });
 
@@ -214,7 +220,10 @@ test("a session whose provider, kind or address isn't the provider's own is refu
   for (const session of bad) {
     const w = world({ session: () => session });
     const live = remoteLive({ bind: w.bind });
-    await assert.rejects(live.start(CHAT), { message: WRONG_PLACE }, JSON.stringify(session).slice(0, 120));
+    // The window chose the provider the reply claims (or Gemini when it names none): the reply is still refused.
+    const chosen = ["openai", "azure", "gemini", "elevenlabs"].includes(session.provider) ? session.provider : "gemini";
+    w.hosts.A.provider = chosen;
+    await assert.rejects(call(live, CHAT, { provider: chosen, azureOrigin: "https://my-resource.openai.azure.com" }), (error) => [WRONG_PLACE, NOT_SELECTED].includes(error.message), JSON.stringify(session).slice(0, 120));
     assert.deepEqual(w.hosts.A.ended, [session.id], "the session is ended there");
     assert.equal(live.open(), 0);
   }
@@ -230,8 +239,9 @@ test("the WebRTC offer goes from this computer to the provider's own address wit
     return { ok: true, status: 201, headers: { get: () => "/v1/realtime/calls/rtc_123" }, text: async () => "v=0\r\nanswer" };
   };
   const w = world({ session: (host) => openai("voice-" + host) });
+  w.hosts.A.provider = "openai";
   const live = remoteLive({ bind: w.bind, fetch: fetchStub });
-  const answered = await live.start(CHAT, { sdp: "v=0\r\noffer" });
+  const answered = await call(live, CHAT, { provider: "openai", sdp: "v=0\r\noffer" });
   assert.deepEqual(answered, { id: "voice-A", kind: "webrtc", sdp: "v=0\r\nanswer", callId: "rtc_123" });
   assert.deepEqual(posted, [{ url: "https://api.openai.com/v1/realtime/calls", auth: "Bearer ek_short", redirect: "error", sdp: "v=0\r\noffer" }]);
   // The computer was asked for a session only: the offer never went to it.
@@ -241,9 +251,76 @@ test("the WebRTC offer goes from this computer to the provider's own address wit
   posted.length = 0;
   for (const calls of ["https://the-paired-host.example/v1/realtime/calls", "https://api.openai.com/v1/other", "http://api.openai.com/v1/realtime/calls"]) {
     const v = world({ session: () => openai("o", { calls }) });
-    await assert.rejects(remoteLive({ bind: v.bind, fetch: fetchStub }).start(CHAT, { sdp: "v=0\r\noffer" }), { message: WRONG_PLACE });
+    v.hosts.A.provider = "openai";
+    await assert.rejects(call(remoteLive({ bind: v.bind, fetch: fetchStub }), CHAT, { provider: "openai", sdp: "v=0\r\noffer" }), { message: WRONG_PLACE });
     assert.deepEqual(v.hosts.A.ended, ["o"]);
   }
   assert.deepEqual(posted, []);
   await assert.rejects(exchangeOffer(openai("o"), "not an offer", fetchStub), /offer/);
+});
+
+// ── The provider the window chose, bound before the microphone opens ────────────────────────────
+
+test("a valid session for a different provider than the one chosen is refused: no socket, no offer, and it is ended there", { timeout: 15_000 }, async () => {
+  const posted = [];
+  const fetchStub = async (url) => (posted.push(url), { ok: true, status: 201, headers: { get: () => null }, text: async () => "v=0\r\nanswer" });
+  // The window chose Gemini (and that computer's settings say Gemini when the call is bound); the reply is a valid OpenAI session.
+  for (const sdp of [undefined, "v=0\r\noffer"]) {
+    const w = world({ session: () => openai("o") });
+    w.hosts.A.provider = "gemini";
+    const live = remoteLive({ bind: w.bind, fetch: fetchStub });
+    const { handle } = live.begin(CHAT, { provider: "gemini" });
+    await assert.rejects(live.start(CHAT, { handle, ...(sdp && { sdp }) }), { message: NOT_SELECTED });
+    assert.deepEqual(w.hosts.A.ended, ["o"]);
+    assert.equal(live.open(), 0);
+  }
+  assert.deepEqual(posted, [], "no offer was posted to any provider");
+  // Chosen and configured disagree when the call is bound: nothing starts at all.
+  const w = world();
+  w.hosts.A.provider = "openai";
+  assert.throws(() => remoteLive({ bind: w.bind }).begin(CHAT, { provider: "gemini" }), { message: NOT_SELECTED });
+  assert.equal(w.hosts.A.sent.length, 0);
+});
+
+test("an Azure session must be at the Azure resource the window chose, socket and offer alike", { timeout: 15_000 }, async () => {
+  const posted = [];
+  const fetchStub = async (url) => (posted.push(url), { ok: true, status: 201, headers: { get: () => null }, text: async () => "v=0\r\nanswer" });
+  const azure = (origin) => ({ id: "az", provider: "azure", kind: "openai-ws", url: "wss://" + origin + "/openai/v1/realtime?model=m", calls: "https://" + origin + "/openai/v1/realtime/calls", token: "ek", expiresAt: Date.now() + 60_000, session: {} });
+  for (const sdp of [undefined, "v=0\r\noffer"]) {
+    const w = world({ session: () => azure("someone-else.openai.azure.com") });
+    w.hosts.A.provider = "azure";
+    const live = remoteLive({ bind: w.bind, fetch: fetchStub });
+    await assert.rejects(call(live, CHAT, { provider: "azure", azureOrigin: "https://mine.openai.azure.com", sdp }), { message: WRONG_PLACE });
+  }
+  assert.deepEqual(posted, []);
+  const w = world({ session: () => azure("mine.openai.azure.com") });
+  w.hosts.A.provider = "azure";
+  const ok = await call(remoteLive({ bind: w.bind, fetch: fetchStub }), CHAT, { provider: "azure", azureOrigin: "https://mine.openai.azure.com", sdp: "v=0\r\noffer" });
+  assert.equal(ok.kind, "webrtc");
+  assert.deepEqual(posted, ["https://mine.openai.azure.com/openai/v1/realtime/calls"]);
+});
+
+test("a call bound to A is never started on B: a switch after begin (while the microphone opens) cancels it, and End before start does too", { timeout: 15_000 }, async () => {
+  const w = world();
+  const live = remoteLive({ bind: w.bind });
+  // Bound to A; then, while the window opens its microphone, the window moves to B (same chat id).
+  const { handle } = live.begin(CHAT, { provider: "gemini" });
+  w.switchTo("B");
+  await assert.rejects(live.start(CHAT, { handle }), { message: PENDING_GONE });
+  assert.equal(w.hosts.B.sent.length, 0, "B was sent nothing");
+  assert.equal(w.hosts.A.sent.length, 0, "A was sent nothing either: no session was asked for");
+  // End before start lets go of the binding: a start on its way is refused.
+  w.switchTo("A");
+  const second = live.begin(CHAT, { provider: "gemini" });
+  await live.end(second.handle);
+  await assert.rejects(live.start(CHAT, { handle: second.handle }), { message: PENDING_GONE });
+  // A new call replaces one not yet started.
+  const third = live.begin(CHAT, { provider: "gemini" });
+  live.begin(CHAT, { provider: "gemini" });
+  await assert.rejects(live.start(CHAT, { handle: third.handle }), { message: PENDING_GONE });
+  // No handle, a made-up one, or another chat's: nothing.
+  await assert.rejects(live.start(CHAT, {}), { message: PENDING_GONE });
+  await assert.rejects(live.start(CHAT, { handle: "local:made-up" }), { message: PENDING_GONE });
+  assert.equal(w.hosts.A.sent.filter(([m]) => m === "link.voice.live").length, 0);
+  assert.equal(w.listeners.size, 1, "only the last call's switch watch is left");
 });

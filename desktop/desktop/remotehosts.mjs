@@ -1136,6 +1136,8 @@ export class RemoteHosts {
         if (still() && !this.watching.includes(chatId)) this.watch([chatId, ...this.watching]);
       },
       onChange: (fn) => this.onChange(fn),
+      /** That computer's chosen speech-to-text service, as this client was last sent it. */
+      sttProvider: () => parts()?.voice?.stt?.provider ?? null,
       liveProvider: (botId) => {
         const own = parts();
         if (!own) return null;

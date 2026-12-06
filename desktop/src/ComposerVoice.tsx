@@ -8,6 +8,14 @@ import LiveVoice, { Meter } from "./LiveVoice";
 import "./voice.css";
 
 const api = window.botkins;
+/** An Azure resource's origin (https://name.openai.azure.com), or undefined. */
+function azureOriginOf(endpoint: string | undefined) {
+  try {
+    return endpoint ? new URL(endpoint).origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
 const openVoiceSettings = () => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "Voice" }));
 
 type Note = { text: string; settings?: boolean; error?: boolean };
@@ -52,6 +60,8 @@ export function useComposerVoice({
   const [note, setNote] = useState<Note | null>(null);
   const language = useRef<string | undefined>(undefined);
   const provider = useRef<string | undefined>(undefined);
+  // The recording's binding (beginDictation): the computer it is sent to, or none once that computer is no longer shown.
+  const dictation = useRef<string | null>(null);
   const liveState = useLive();
   // The dock's keyboard button puts the message box back while the call goes on. Each call starts docked.
   const [typing, setTyping] = useState(false);
@@ -125,6 +135,8 @@ export function useComposerVoice({
       }
       language.current = settings.stt.language;
       provider.current = settings.stt.provider;
+      // Bound before the microphone opens: what is recorded is sent to the computer shown now, or nowhere.
+      dictation.current = (await api.beginDictation({ provider: settings.stt.provider })).handle;
       const next = new Recorder();
       await next.start();
       setRecorder(next);
@@ -142,7 +154,7 @@ export function useComposerVoice({
       // A model on this computer reads WAV only: the WebM recording is converted here first.
       const local = provider.current === "local";
       const bytes = local ? await toSttWav(recorded.bytes) : recorded.bytes;
-      const { text } = await api.transcribe(bytes, local ? "wav" : recorded.format, language.current);
+      const { text } = await api.transcribe(bytes, local ? "wav" : recorded.format, language.current, { handle: dictation.current ?? undefined });
       if (text) insert(text);
       else setNote({ text: "Nothing was heard. Try again, closer to the mic." });
     } catch (e) {
@@ -152,6 +164,8 @@ export function useComposerVoice({
     }
   }
   function cancel() {
+    if (dictation.current) void api.endDictation(dictation.current).catch(() => {});
+    dictation.current = null;
     recorder?.cancel();
     setRecorder(null);
   }
@@ -177,7 +191,8 @@ export function useComposerVoice({
       if (provider === "azure" && !settings.providers.azure.endpoint) return setNote({ text: "Live voice by Azure needs your resource's endpoint. Add it in Settings › Voice.", settings: true });
       const id = chatId ?? (await startChat?.());
       if (!id) return;
-      startLive(id, provider, botVoice?.working);
+      // The Azure resource the call must reach, from the same settings that chose the provider (checked again in the main process).
+      startLive(id, provider, botVoice?.working, provider === "azure" ? azureOriginOf(settings.providers.azure.endpoint) : undefined);
     } catch (e) {
       setNote({ text: voiceError(e), error: true });
     }
