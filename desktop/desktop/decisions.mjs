@@ -92,17 +92,32 @@ export function routingOf(project, settings) {
   return { model, sensitivity, threshold: SENSITIVITY[sensitivity] ?? SENSITIVITY[DEFAULT_SENSITIVITY], gateWakes: own?.gateWakes === true };
 }
 
-/** The address and headers a decision request goes to, from a keyed provider's connection. Null when it has none. */
+/** Whether a URL points at this computer alone (loopback HTTP is fine for local gateways; any other host must use HTTPS). */
+function isLoopbackHost(hostname) {
+  const host = String(hostname ?? "").toLowerCase().replace(/^\[|\]$/g, "");
+  return host === "localhost" || host === "::1" || host === "127.0.0.1" || host.startsWith("127.");
+}
+
+/** The address and headers a decision request goes to, from a keyed provider's connection. Null when it has none or is not HTTPS off-loopback. */
 export function decisionEndpoint(providerId, connection) {
   if (!connection?.baseUrl) return null;
-  if (providerId === "openrouter") return { url: OPENROUTER_BASE.replace(/\/api\/v1$/, "") + "/api/alpha/decisions", headers: connection.headers, secrets: connection.secrets };
-  if (providerId === "foundry") {
+  let url;
+  if (providerId === "openrouter") url = OPENROUTER_BASE.replace(/\/api\/v1$/, "") + "/api/alpha/decisions";
+  else if (providerId === "foundry") {
     const origin = new URL(connection.baseUrl).origin;
     const query = connection.query ? "?" + new URLSearchParams(connection.query) : "";
-    return { url: origin + "/providers/microsoft/v1/systemone" + query, headers: connection.headers, secrets: connection.secrets };
+    url = origin + "/providers/microsoft/v1/systemone" + query;
+  } else if (providerId === "openai-api") {
+    url = connection.baseUrl.replace(/\/+$/, "") + "/decisions";
+  } else return null;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
   }
-  if (providerId === "openai-api") return { url: connection.baseUrl.replace(/\/+$/, "") + "/decisions", headers: connection.headers, secrets: connection.secrets };
-  return null;
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopbackHost(parsed.hostname))) return null;
+  return { url, headers: connection.headers, secrets: connection.secrets };
 }
 
 /** Keeps the secrets out of a text that may be shown or logged. */
@@ -185,7 +200,8 @@ export async function decide({ endpoint, model, state, questions, fetch: fetcher
     output: Number.isFinite(u.output_tokens) ? u.output_tokens : 0,
     ...(Number.isFinite(u.cost) && { cost: u.cost }),
   };
-  return { answers, usage, latencyMs: Math.max(0, Math.round(now() - started)), model: typeof body.model === "string" ? body.model.slice(0, 200) : model };
+  // Always return the locally requested model ID, never arbitrary upstream free text that could echo a header or secret.
+  return { answers, usage, latencyMs: Math.max(0, Math.round(now() - started)), model };
 }
 
 /** The bounded state a routing decision reads: the project, its bots, the last few messages and the new one. */

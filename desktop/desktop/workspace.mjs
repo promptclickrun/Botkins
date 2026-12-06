@@ -1462,7 +1462,7 @@ export class Workspace {
     // Opted into a decision model ("decision-routing-v1", desktop/decisions.mjs): a message to nobody in particular may go
     // to a specialist instead. It is decided when the turn starts (turn), so sending stays instant. A picked agent, or an
     // @name of one of the project's bots in the text, skips it.
-    const routeAuto = !!coordinatorId && !context.reaction && !context.taskId && context.scheduleId == null && this.coordinator.wantsRoute(this.projects.projectOf(chat), prompt);
+    const routeAuto = !!coordinatorId && !context.reaction && !context.taskId && context.scheduleId == null && this.coordinator.wantsRoute(this.projects.projectOf(chat), prompt, author);
     const bot = this.state.bots.find((b) => b.id === chat.botId);
     // A chat in a project refuses new turns when one of its bots lost access (desktop/access.mjs).
     this.access.assertChat(chat, this.projects.botsOf(chat));
@@ -4172,7 +4172,7 @@ export class Workspace {
   async routeTurn(chat, prompt, run, task) {
     delete run.routePending;
     const project = this.projects.projectOf(chat);
-    const found = project && (await this.coordinator.route(project, chat, prompt, { skipRunId: run.id }).catch(() => null));
+    const found = project && (await this.coordinator.route(project, chat, prompt, { skipRunId: run.id, author: task.author }).catch(() => null));
     if (!found || task.stopped || this.closing) return;
     run.routing = found.routing;
     const message = chat.messages.find((m) => m.role === "user" && m.runId === run.id);

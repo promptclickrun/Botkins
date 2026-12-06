@@ -22,6 +22,7 @@ import {
 import { coordinatorField } from "../desktop/coordinator.mjs";
 import { decisionArgs, coordinatorArgs } from "../desktop/link/methods.mjs";
 import { authorize } from "../desktop/link/team.mjs";
+import { routeUnifiedCall, scopeId } from "../desktop/unified-hosts.mjs";
 import { routedLabel, routingSummary } from "../src/shared/projectCoordinator.ts";
 
 const KEY = "sk-or-secret-0123456789";
@@ -321,6 +322,103 @@ test("the Link cuts decision calls to their shape, and they are the owner's", ()
   const team = { roles: [{ id: "r", name: "Member", perms: { agents: ["view", "chat", "manage"], today: [], skills: [], mcp: [], plugins: [], settings: ["manage"] }, bots: "all" }], groups: [{ id: "g", roleId: "r" }], members: [{ id: "m", name: "Ana", groupId: "g" }], chats: {}, views: {} };
   const ana = { kind: "member", memberId: "m", name: "Ana", groupId: "g" };
   for (const method of ["decisionModels", "testProjectRouting"]) assert.notEqual(authorize(ana, team, method, ["p1", "x"], {}), "", method + " is refused to a member");
+  // P0: a member with agents.manage still cannot set the workspace-wide decision model.
+  assert.notEqual(authorize(ana, team, "setModel", ["decision", null, { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" }], {}), "", "setModel(decision) is owner-only");
+});
+
+test("security regressions: off-loopback HTTP rejected, disabled provider skipped, member bot visibility enforced, in-flight blocker wakes, testRoute sample-only & safe routing, no echoed upstream model", async (t) => {
+  // 1. Non-loopback HTTP is rejected; loopback HTTP is allowed.
+  assert.equal(decisionEndpoint("openai-api", { baseUrl: "http://192.168.1.50:8080/v1", headers: { authorization: "Bearer " + KEY }, secrets: [KEY] }), null);
+  assert.ok(decisionEndpoint("openai-api", { baseUrl: "http://127.0.0.1:8080/v1", headers: {}, secrets: [] }));
+  assert.ok(decisionEndpoint("openai-api", { baseUrl: "https://192.168.1.50:8080/v1", headers: { authorization: "Bearer " + KEY }, secrets: [KEY] }));
+
+  // 2. Upstream body.model cannot reflect secrets back as model / answeredBy.
+  const echoed = fakeFetch({ model: "leaked-" + KEY, answers: { agent: choice({ scout: 0.95, coordinator: 0.05 }), needs_planning: { type: "noul", noul: 0.1 } }, usage: { input_tokens: 100 } });
+  const dec = await decide({
+    endpoint: { url: "https://openrouter.ai/api/alpha/decisions", headers: { authorization: "Bearer " + KEY }, secrets: [KEY] },
+    model: "microsoft/microsoft-decision-1.1",
+    state: {},
+    questions: { agent: { type: "choice", instructions: "pick", criteria: { scout: "s", coordinator: "c" } }, needs_planning: { type: "noul", instructions: "plan" } },
+    fetch: echoed.fetch,
+  });
+  assert.equal(dec.model, "microsoft/microsoft-decision-1.1");
+
+  // 3. Disabled provider stops decision requests even when key remains in vault.
+  const { ws, id, chatId, log, fake } = routed(t, routeAnswer({ scout: 0.95, coordinator: 0.05 }));
+  // Restore real decisionEndpoint lookup and stub a disabled openrouter provider that still has a connection().
+  delete ws.coordinator.decisionEndpoint;
+  const origProviders = ws.providers;
+  const fakeOpenRouter = {
+    id: "openrouter",
+    connection: () => ({ baseUrl: "https://openrouter.ai/api/v1", headers: { authorization: "Bearer " + KEY }, secrets: [KEY] }),
+  };
+  let openRouterOn = false;
+  ws.providers = Object.assign(Object.create(origProviders), {
+    enabled: () => (openRouterOn ? [fakeOpenRouter, ...(origProviders.enabled?.() ?? [])] : origProviders.enabled?.().filter((p) => p.id !== "openrouter") ?? []),
+    get: (pid) => (pid === "openrouter" ? fakeOpenRouter : origProviders.get(pid)),
+    isEnabled: (p) => (p.id === "openrouter" ? openRouterOn : origProviders.isEnabled(p)),
+  });
+  assert.equal(ws.coordinator.decisionEndpoint({ provider: "openrouter", model: "microsoft/microsoft-decision-1.1" }), null);
+  await ws.send(chatId, "Should stay with coordinator when provider is off");
+  await settle(ws);
+  assert.equal(fake.calls.length, 0);
+  assert.equal(ws.chat(chatId).messages.at(-1).botId, "pip");
+  openRouterOn = true;
+  assert.ok(ws.coordinator.decisionEndpoint({ provider: "openrouter", model: "microsoft/microsoft-decision-1.1" }));
+  ws.providers = origProviders;
+  ws.coordinator.decisionEndpoint = () => ({ url: "https://openrouter.ai/api/alpha/decisions", headers: { authorization: "Bearer " + KEY }, secrets: [KEY] });
+
+  // 4. Member visibility: routing only offers bots the member's role can see.
+  ws.teamOf = () => ({
+    roles: [{ id: "r1", name: "Limited", perms: { agents: ["view", "chat"] }, bots: ["pip"] }],
+    groups: [{ id: "g1", roleId: "r1" }],
+    members: [{ id: "m1", name: "Member", groupId: "g1" }],
+    chats: {},
+    views: {},
+  });
+  await ws.send(chatId, "Scout should not be offered to this member", { author: { memberId: "m1", name: "Member" } });
+  await settle(ws);
+  assert.equal(fake.calls.length, 0, "no routable bots visible to m1 -> no decision call");
+  assert.equal(ws.chat(chatId).messages.at(-1).botId, "pip");
+  ws.teamOf = () => null;
+
+  // 5. testRoute is sample-only (no project brief or chat history exported) and routeCall routes strictly by projectId.
+  ws.coordinator.setBrief(id, "TOP SECRET BRIEF CONTENT", "person");
+  const preview = await ws.coordinator.testRoute(id, "Research competitors");
+  assert.equal(preview.answeredBy, "microsoft/microsoft-decision-1.1");
+  const lastTestBody = fake.calls.at(-1).body;
+  assert.equal(lastTestBody.state.project.brief, undefined);
+  assert.deepEqual(lastTestBody.state.recent, []);
+  const routedLocal = routeUnifiedCall("testProjectRouting", ["local-proj", scopeId("remoteHost", "entity123") + " look at this"], { settingsHost: "local" });
+  assert.equal(routedLocal.kind, "local");
+  const routedRemote = routeUnifiedCall("testProjectRouting", [scopeId("remoteHost", "proj9"), "plain sample"], { settingsHost: "local" });
+  assert.equal(routedRemote.kind, "remote");
+  assert.equal(routedRemote.hostId, "remoteHost");
+  assert.deepEqual(routedRemote.args, ["proj9", "plain sample"]);
+
+  // 6. Blocker arriving while a routine wake gate is in flight still wakes the coordinator and is not marked skipped.
+  let releaseGate;
+  const gateWait = new Promise((resolve) => (releaseGate = resolve));
+  ws.coordinator.set(id, { botId: "pip", routing: { gateWakes: true } });
+  ws.coordinator.wakes.set(id, []);
+  const project = ws.projects.get(id);
+  ws.coordinator.fetch = async (url, init) => {
+    await gateWait;
+    return { ok: true, status: 200, json: async () => ({ answers: { needs_coordinator: { type: "noul", noul: 0.02 } }, usage: { input_tokens: 80 } }) };
+  };
+  const wakesBefore = log.sent.length;
+  ws.coordinator.postCard(project, { kind: "thread", state: "finished", title: "routine tick", summary: "ok" });
+  ws.coordinator.wake(project, 0);
+  await tick();
+  // Blocker arrives mid-flight while routine tick is being classified.
+  ws.coordinator.postCard(project, { kind: "task", state: "blocked", title: "Production broken", summary: "blocker" });
+  ws.coordinator.wake(project, 0);
+  releaseGate();
+  await settle(ws);
+  assert.ok(log.sent.length > wakesBefore, "blocker arriving during in-flight gate still wakes coordinator");
+  const blockerCard = ws.chat(chatId).messages.filter((m) => m.projectCard).at(-1);
+  assert.equal(blockerCard.projectCard.title, "Production broken");
+  assert.equal(blockerCard.projectCard.wake, undefined, "blocker card is never stamped skipped by earlier verdict");
 });
 
 test("the trace and summary words", () => {

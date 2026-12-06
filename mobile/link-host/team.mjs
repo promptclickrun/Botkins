@@ -1388,6 +1388,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   // Overriding an uncertain GitHub write (githubUncertain) can double-post on GitHub, so only the owner may force it.
   if (method === "workflowRetryRun" && args[2]?.allowUncertainRetry === true) return "Only the owner can retry an uncertain GitHub action.";
   if (((method === "skills.upload" && args[0]?.replace?.length) || (method === "skillsCatalog.install" && args[1]?.length)) && !hasAction(role.perms, "skills", "manage")) return "Your team role cannot replace skills.";
+  if (method === "setModel" && args[0] === "decision") return "Only the owner can choose a decision model.";
   if (method === "setPreferences") {
     const patch = args[0];
     if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some((field) => !MEMBER_PREFERENCE_FIELDS.includes(field))) return "Your team role can change display preferences only.";

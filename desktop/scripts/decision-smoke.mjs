@@ -20,22 +20,22 @@ const key = vault.get(keyVaultId("openrouter")) ?? vault.get("terminal-provider-
 if (!key) throw new Error("No OpenRouter key in this vault.");
 const endpoint = decisionEndpoint("openrouter", { baseUrl: "https://openrouter.ai/api/v1", headers: { authorization: "Bearer " + key }, secrets: [key] });
 
-const project = { name: "Botkins", brief: { text: "Botkins: AI agents for life and work. Desktop (Electron), mobile (Expo) and a relay. Ship small PRs with tests; security reviews before merge." } };
-const coordinator = { id: "alfie", name: "Alfie", role: "Head of Orchestration" };
+const project = { name: "Demo Project", brief: { text: "Desktop, mobile, and backend relay app. Ship small PRs with tests; security reviews before merge." } };
+const coordinator = { id: "coord", name: "Coordinator", role: "Head of Orchestration" };
 const bots = [
-  { id: "glory", name: "Glory", role: "Coding partner: writes and fixes code, opens pull requests, runs tests." },
-  { id: "sentinel", name: "Sentinel", role: "Security and vulnerability reviewer calibrated for agentic apps." },
-  { id: "proof", name: "Proof", role: "Editor and proofreader that keeps your voice." },
-  { id: "bigbob", name: "Big Bob", role: "Code reviewer for diffs and pull requests: bugs, security, missing tests." },
-  { id: "chirp", name: "Chirp", role: "Writes social posts in your voice." },
+  { id: "coder", name: "Coder", role: "Coding partner: writes and fixes code, opens pull requests, runs tests." },
+  { id: "reviewer", name: "Security", role: "Security and vulnerability reviewer calibrated for agentic apps." },
+  { id: "editor", name: "Editor", role: "Editor and proofreader that keeps your voice." },
+  { id: "diff", name: "DiffCheck", role: "Code reviewer for diffs and pull requests: bugs, security, missing tests." },
+  { id: "social", name: "Social", role: "Writes social posts in your voice." },
 ];
 const cases = [
-  ["Fix the failing tsc error in desktop/src/Settings.tsx and open a PR", "glory"],
-  ["Audit the new relay auth flow for token leakage and prompt injection risks", "sentinel"],
-  ["Proofread this paragraph for the release notes: 'Botkins now route's messages faster then before.'", "proof"],
-  ["Plan the 0.18 release: split it into tasks for the team, sequence them, and track progress", "alfie"],
-  ["What's the status of everything in this project?", "alfie"],
-  ["Write three tweets announcing decision-model routing", "chirp"],
+  ["Fix the failing tsc error in desktop/src/Settings.tsx and open a PR", "coder"],
+  ["Audit the new relay auth flow for token leakage and prompt injection risks", "reviewer"],
+  ["Proofread this paragraph for the release notes: 'The app now route's messages faster then before.'", "editor"],
+  ["Plan the 0.18 release: split it into tasks for the team, sequence them, and track progress", "coord"],
+  ["What's the status of everything in this project?", "coord"],
+  ["Write three tweets announcing decision-model routing", "social"],
 ];
 const threshold = SENSITIVITY.conservative;
 const rows = [];
@@ -43,8 +43,8 @@ let correct = 0;
 for (const [message, expected] of cases) {
   const state = routingState({ project, bots, coordinator, recent: [{ from: "Person", text: "Morning team." }], message });
   const r = await decide({ endpoint, model: values.model, state, questions: routingQuestions({ bots, coordinator }) });
-  const verdict = routingVerdict(r.answers, { coordinatorId: "alfie", threshold });
-  const top = Object.entries(r.answers.agent.probabilities).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, p]) => (id === "coordinator" ? "alfie" : id) + " " + (p * 100).toFixed(1) + "%");
+  const verdict = routingVerdict(r.answers, { coordinatorId: "coord", threshold });
+  const top = Object.entries(r.answers.agent.probabilities).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, p]) => (id === "coordinator" ? "coord" : id) + " " + (p * 100).toFixed(1) + "%");
   const ok = verdict.botId === expected;
   if (ok) correct++;
   rows.push({ message: message.slice(0, 60), expected, routed: verdict.botId, reason: verdict.reason, planning: (r.answers.needs_planning.p * 100).toFixed(0) + "%", top: top.join(", "), latencyMs: r.latencyMs, tokens: r.usage.input, cost: r.usage.cost, ok });

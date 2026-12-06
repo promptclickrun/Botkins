@@ -1327,6 +1327,14 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
     return { kind: "remote", hostId: targetHost, name, args: unscopeValueForHost(nextArgs, targetHost) };
   }
 
+  // `testProjectRouting(projectId, message, model?)` -> route solely by projectId, never inspecting free-text `message`.
+  if (name === "testProjectRouting") {
+    const [projectId, message, model] = args;
+    const targetHost = hasText(projectId) ? hostOfId(projectId) : LOCAL_HOST_ID;
+    if (targetHost === LOCAL_HOST_ID) return { kind: "local", args };
+    return { kind: "remote", hostId: targetHost, name, args: [unscopeId(projectId), message, ...(model !== undefined ? [model] : [])] };
+  }
+
   // `setModel(scope, id, ...)` -> when scope is "bot" or "chat", route by `id`; when "default", route to settingsHost.
   if (name === "setModel") {
     const [scope, id] = args;

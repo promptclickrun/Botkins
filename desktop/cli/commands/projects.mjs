@@ -413,7 +413,7 @@ export const projectsCommands = {
         options: {
           decision: { type: "string", value: "provider/model", about: "Try this decision model instead of the project's" },
         },
-        details: "Asks the decision model which bot should answer the message and prints each bot's probability, the chosen bot and why. Nothing is sent and no bot answers. One decision request is made on your provider key.",
+        details: "Sends only the project name, bot roles, and your sample message (never the brief or chat history) to the decision model provider and prints each bot's probability, the chosen bot and why. No chat message is posted and no bot answers. One decision request is made on your provider key.",
         async run(context) {
           if (context.args.length < 2) throw usage("Give the project and a sample message.");
           const [ref, ...words] = context.args;
