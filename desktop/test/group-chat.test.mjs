@@ -371,3 +371,19 @@ test("a run records how long its first token took, from the first send, once", a
   // The first thought counts: it is what a person sees first.
   assert.ok(run.firstTokenMs >= 25 && run.firstTokenMs < 1000, "firstTokenMs " + run.firstTokenMs);
 });
+
+test("a tool-first turn records firstTokenMs when the first tool call starts, not after tool execution", async (t) => {
+  const { ws } = setup(t, async (_id, _options, session) => {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    session.emit({ type: "tool.execution_start", data: { toolCallId: "tc1", toolName: "bash", arguments: { command: "ls" } } });
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    session.emit({ type: "tool.execution_complete", data: { toolCallId: "tc1", success: true, result: { content: "ok" } } });
+    session.emit({ type: "assistant.message_delta", data: { deltaContent: "Done" } });
+    return { data: { content: "Done" } };
+  });
+  const id = ws.createChat("pip");
+  await ws.send(id, "List files");
+  const run = ws.state.runs.find((r) => r.chatId === id);
+  assert.equal(run.status, "Completed");
+  assert.ok(run.firstTokenMs >= 20 && run.firstTokenMs < 150, "expected firstTokenMs at tool start, got " + run.firstTokenMs);
+});

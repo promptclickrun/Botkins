@@ -35,6 +35,7 @@ export type TopChat = Totals & { chatId: string; title: string; botId: string; b
 export type Performance = {
   medianMs: number | null;
   firstTokenMs: number | null;
+  firstTokenSamples?: number;
   toolsPerTurn: number | null;
   finished: number;
   failed: number;
@@ -148,6 +149,14 @@ export function compareRows(report: Report, grouping: Grouping, modelName: (id: 
     return report.byModel.map((row) => ({ key: (row.provider ?? "") + "\n" + row.model, label: row.model === "auto" ? "Auto" : modelName(row.model, row.provider), color: brandColor(row.provider ?? "unknown"), mark: markOf(row.provider), totals: row }));
   return report.byBot.map((row) => ({ key: row.botId, label: row.name, color: quietColor(row.botId || row.name), totals: row }));
 }
+/** Formats a row's TTFT cell, tagging low-sample medians (n < 5) so single-turn outliers are obvious. */
+const firstTokenText = (t: Totals) => {
+  const ms = t.performance?.firstTokenMs;
+  if (ms == null) return "—";
+  const text = duration(ms);
+  const n = t.performance?.firstTokenSamples;
+  return typeof n === "number" && n > 0 && n < 5 ? `${text} (${n})` : text;
+};
 /** The columns of a comparison table, with how each reads a row. */
 export const COMPARE_COLUMNS: { id: string; label: string; value: (t: Totals) => string; measure?: (t: Totals) => number | null }[] = [
   { id: "turns", label: "Turns", value: (t) => count(t.turns), measure: (t) => t.turns },
@@ -156,7 +165,7 @@ export const COMPARE_COLUMNS: { id: string; label: string; value: (t: Totals) =>
   { id: "cost", label: "Cost", value: cost, measure: (t) => (t.priced ? t.cost : null) },
   { id: "perTurn", label: "Cost / turn", value: costPerTurn },
   { id: "typical", label: "Typical turn", value: (t) => duration(t.performance?.medianMs), measure: (t) => t.performance?.medianMs ?? null },
-  { id: "first", label: "First token", value: (t) => duration(t.performance?.firstTokenMs), measure: (t) => t.performance?.firstTokenMs ?? null },
+  { id: "first", label: "First token", value: firstTokenText, measure: (t) => t.performance?.firstTokenMs ?? null },
   { id: "tools", label: "Tools / turn", value: toolsPerTurn },
   { id: "clean", label: "Clean finish", value: cleanShare },
 ];
@@ -165,7 +174,7 @@ export const COMPARE_CHARTS = [
   { id: "tokens", title: "Tokens", note: "Input and output, all turns." },
   { id: "cache", title: "Cache hit rate", note: "Share of all input read from the prompt cache. Older turns without cache data are left out." },
   { id: "typical", title: "Typical turn", note: "Median time from start to finish." },
-  { id: "first", title: "Time to first token", note: "Median wait for the first word. Only newer turns record it." },
+  { id: "first", title: "Time to first token", note: "Median wait for the first text, thought, or tool call. Only newer turns record it." },
 ] as const;
 
 /** Bars for one chart: each row's value and how full its bar is, with rows that have no value left out. */
