@@ -96,3 +96,16 @@ test("sideColumnWidth defaults and clamps safely across viewport sizes", () => {
   assert.equal(clampSideColumnWidth(450, 760), 328);
   assert.equal(maxSideColumnWidth(500), SIDE_COL_MIN);
 });
+
+test("a side pane beside the chat folds the side column on a medium window, and gives it back", async () => {
+  const { autoCompactSide, SIDE_COL_AUTO_COMPACT_BELOW } = await import("../src/sideColumnWidth.ts");
+  assert.equal(autoCompactSide(true, 1190), true, "the usual window folds the column for the pane");
+  assert.equal(autoCompactSide(false, 1190), false, "pane closed: the column is back");
+  assert.equal(autoCompactSide(true, 1190, true), false, "asked for while the pane is open: it stays");
+  assert.equal(autoCompactSide(true, SIDE_COL_AUTO_COMPACT_BELOW), false, "a wide window fits all four");
+  assert.equal(autoCompactSide(true, Number.NaN), false);
+  // Folding only widens the chat, so it can never turn the pane into a drawer and back (no flip-flop).
+  const app = readFileSync(new URL("../src/app.tsx", import.meta.url), "utf8");
+  assert.match(app, /listShown=\{!collapsed && !compacted\}/);
+  assert.match(app, /onPaneBeside=\{setPaneBeside\}/);
+});

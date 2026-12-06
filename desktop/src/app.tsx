@@ -40,7 +40,7 @@ import { WindowState, type HotMessage } from "./hotState";
 import { BotsSection, ChatListColumn, ChatsPage, HomePage, type PageActions } from "./Pages";
 import { BotRow } from "./BotRow";
 import { FoldSide, SideColumn, WorkColumn, type SideColumnResize, type WorkPlace } from "./SideColumn";
-import { clampSideColumnWidth, maxSideColumnWidth } from "./sideColumnWidth";
+import { autoCompactSide, clampSideColumnWidth, maxSideColumnWidth } from "./sideColumnWidth";
 import { storageKey } from "./storage";
 import LoadingGrid from "./LoadingGrid";
 import { ActivityPage } from "./Work";
@@ -416,6 +416,13 @@ function App() {
   const collapsed = collapsedNow ?? !!state?.settings.sidebar?.collapsed;
   const collapsedRef = useRef(collapsed);
   collapsedRef.current = collapsed;
+  // The chat's side pane is open beside it, and whether the person kept the side column out while it is.
+  const [paneBeside, setPaneBeside] = useState(false);
+  const [sideKept, setSideKept] = useState(false);
+  useEffect(() => {
+    if (!paneBeside) setSideKept(false);
+  }, [paneBeside]);
+  const compactedRef = useRef(false);
   const toggleSidebarRef = useRef(() => {});
   toggleSidebarRef.current = () => {
     const next = !collapsedRef.current;
@@ -1233,7 +1240,8 @@ function App() {
     : "";
   // The worker open in the chat pane, while it is still in the list and its chat is the one open.
   const openWorkerRow = worker && state && page === "Chats" && worker.chatId === chatId && showsWorkers(state) ? state.childWork?.find((row) => row.id === worker.id && row.chatId === worker.chatId) : undefined;
-  const foldSide = () => toggleSidebarRef.current();
+  // Asked for while the column is folded for the pane: it comes back for as long as that pane stays open.
+  const foldSide = () => (compactedRef.current ? setSideKept(true) : toggleSidebarRef.current());
   const mainLens = page === "Home";
   // The column between the menu and the page: what it lists follows the place (src/SideColumn.tsx).
   // `what` is how the buttons that fold it away and bring it back name it.
@@ -1291,8 +1299,11 @@ function App() {
         ),
       }
     : null;
-  const sideShown = !collapsed && !!sideContent;
+  // A side pane open beside the chat folds the column to the rail on a medium window; it comes back when the pane closes.
+  const compacted = !collapsed && !!sideContent && autoCompactSide(paneBeside, viewportWidth, sideKept);
+  const sideShown = !collapsed && !!sideContent && !compacted;
   const sideWidth = clampSideColumnWidth(savedSideWidth, viewportWidth);
+  compactedRef.current = compacted;
   const sideResize: SideColumnResize = {
     width: sideWidth,
     maxWidth: maxSideColumnWidth(viewportWidth),
@@ -1496,8 +1507,9 @@ function App() {
         ) : deferredChat && deferredBot ? (
           <div className="chat-with-list">
           <ChatView
-            listShown={!collapsed}
+            listShown={!collapsed && !compacted}
             toggleList={foldSide}
+            onPaneBeside={setPaneBeside}
             listName={deferredPage === "Home" ? "your bots" : "threads"}
             row={
               deferredPage === "Home" && collapsed && canViewAgents && (deferredChat.botIds?.length ?? 0) <= 1 ? (
