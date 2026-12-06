@@ -1188,9 +1188,11 @@ function addsWorkflowChannels(workflow, nodes) {
   const saved = new Map((workflow?.nodes ?? []).map((node) => [node?.id, Array.isArray(node?.config?.channels) ? node.config.channels : []]));
   return nodes.some((node) => node?.kind === "output" && Array.isArray(node?.config?.channels) && node.config.channels.length && !onlyKeepsNotifyChannels(saved.get(node.id) ?? [], node.config.channels));
 }
-/** Whether `nodes` enable or change a workflow step's decision gate relative to the saved workflow. */
+/** Whether `nodes` enable, change, or widen the prompt/input scope of a workflow step's decision gate relative to the saved workflow. */
 function addsOrChangesWorkflowGate(workflow, nodes) {
   if (!Array.isArray(nodes)) return false;
+  const knownKinds = new Set(["trigger", "condition", "agent", "model", "approval", "output"]);
+  const effectiveKind = (node) => (knownKinds.has(node?.kind) ? node.kind : "agent");
   const norm = (g) => {
     if (g == null || g === false) return null;
     if (g === true) return "{}";
@@ -1200,11 +1202,21 @@ function addsOrChangesWorkflowGate(workflow, nodes) {
     }
     return "invalid";
   };
-  const saved = new Map((workflow?.nodes ?? []).map((node) => [node?.id, node?.kind === "agent" ? norm(node?.config?.gate) : null]));
+  const saved = new Map(
+    (workflow?.nodes ?? []).map((node) => [
+      node?.id,
+      effectiveKind(node) === "agent"
+        ? { gate: norm(node?.config?.gate), prompt: String(node?.config?.prompt ?? "") }
+        : { gate: null, prompt: "" },
+    ]),
+  );
   return nodes.some((node) => {
-    if (node?.kind !== "agent") return false;
+    if (effectiveKind(node) !== "agent") return false;
     const next = norm(node?.config?.gate);
-    return next !== null && next !== (saved.get(node.id) ?? null);
+    if (next === null) return false;
+    const prev = saved.get(node?.id);
+    const nextPrompt = String(node?.config?.prompt ?? "");
+    return !prev || next !== prev.gate || nextPrompt !== prev.prompt;
   });
 }
 /** Whether `nodes` contain any attached credentials or external-trigger credential opt-in. */

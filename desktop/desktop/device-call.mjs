@@ -119,6 +119,8 @@ export function deviceCall({ workspace, handlers, folders }) {
       if (name === "createRoutine") return workspace.panels.routines.createWithModel(checked[0] ?? {}, undefined, member.memberId);
       if (name === "updateRoutine") return workspace.panels.routines.updateWithModel(checked[0], checked[1] ?? {}, undefined, member.memberId);
       if (name === "duplicateRoutine") return workspace.panels.routines.duplicate(checked[0], checked[1], undefined, member.memberId);
+      if (name === "workflowCreate") return workspace.workflows.create(checked[0], { by: "member" });
+      if (name === "workflowUpdate") return workspace.workflows.update(checked[0], checked[1], { by: "member" });
     }
     if (Object.hasOwn(FOR_A_PERSON, name)) return handlers[name](...Array.from({ length: FOR_A_PERSON[name] }, (_, at) => checked[at]), member ? member.memberId : "owner");
     const result = await handlers[name](...callArgs);

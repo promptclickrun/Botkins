@@ -1549,15 +1549,24 @@ export class Workflows {
         if (cfg.quiet === true) node.config.quiet = true;
         else delete node.config.quiet;
         // The decision gate ("decision-savings-v1") is stored only when on: absent means the step always runs.
-        // Only the computer's owner may turn on or modify a decision gate (it sends selected step inputs to the decision provider).
+        // Only the computer's owner may turn on, modify, or widen the prompt/input scope of a decision gate
+        // (it sends selected step inputs to the decision provider).
         const prevGate = prev?.kind === "agent" ? gateField(prev.config?.gate) : null;
+        const prevPrompt = prev?.kind === "agent" ? String(prev.config?.prompt ?? "") : "";
+        const nextPrompt = String(cfg.prompt ?? "");
+        const prevFields = new Set(parseTemplateTokens(prevPrompt).map((t) => t.name));
+        const nextFields = parseTemplateTokens(nextPrompt).map((t) => t.name);
+        const promptChanged = prevPrompt !== nextPrompt;
+        const fieldsWidened = nextFields.some((f) => !prevFields.has(f));
         if (by === "bot" && cfg.gate === undefined && prevGate) {
-          node.config.gate = prevGate;
+          // If a bot edits an already-gated step's prompt or widens its fields, disable the gate until the owner re-enables it.
+          if (promptChanged || fieldsWidened) delete node.config.gate;
+          else node.config.gate = prevGate;
         } else {
           const gate = gateField(cfg.gate);
           const sameGate = JSON.stringify(prevGate) === JSON.stringify(gate);
-          if (by !== "owner" && gate && !sameGate) {
-            throw new Error("Only the computer's owner can enable or edit a workflow step's decision gate.");
+          if (by !== "owner" && gate && (!sameGate || promptChanged || fieldsWidened)) {
+            throw new Error("Only the computer's owner can enable or edit a workflow step's decision gate or its gated prompt.");
           }
           if (gate) node.config.gate = gate;
           else delete node.config.gate;
@@ -3493,36 +3502,28 @@ export class Workflows {
   }
 
   /**
-   * Returns true if skipping `startNodeId` could make any pending downstream approval node unreachable
-   * (so a decision-gate skip can never bypass a human approval prerequisite on a parallel join).
+   * Returns true if any pending human `approval` node is reachable downstream from `startNodeId` in the workflow graph.
+   * Conservatively disallows model skips upstream of a pending approval so untaken conditional edges or parallel joins
+   * can never skip or bypass a human approval gate.
    */
   skipWouldBypassApproval(wf, run, startNodeId) {
     const outgoing = new Map();
-    const incoming = new Map();
     for (const e of wf.edges) {
       if (!outgoing.has(e.from)) outgoing.set(e.from, []);
       outgoing.get(e.from).push(e.to);
-      if (!incoming.has(e.to)) incoming.set(e.to, []);
-      incoming.get(e.to).push(e.from);
     }
-    const dead = new Set([startNodeId]);
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const node of wf.nodes) {
-        if (dead.has(node.id)) continue;
-        const st = run.steps[node.id];
-        if (!st || st.status !== "pending") continue;
-        const inc = incoming.get(node.id) ?? [];
-        if (inc.length && inc.every((fromId) => {
-          if (dead.has(fromId)) return true;
-          const src = run.steps[fromId];
-          return !src || src.status === "skipped" || src.status === "failed" || src.status === "rejected";
-        })) {
-          if (node.kind === "approval") return true;
-          dead.add(node.id);
-          changed = true;
-        }
+    const seen = new Set([startNodeId]);
+    const queue = [startNodeId];
+    while (queue.length) {
+      const cur = queue.shift();
+      for (const nextId of outgoing.get(cur) ?? []) {
+        if (seen.has(nextId)) continue;
+        seen.add(nextId);
+        const node = wf.nodes.find((n) => n.id === nextId);
+        if (!node) continue;
+        const st = run.steps[nextId];
+        if (node.kind === "approval" && st && st.status === "pending") return true;
+        queue.push(nextId);
       }
     }
     return false;

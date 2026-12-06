@@ -388,17 +388,25 @@ test("workflow gate security: sends only referenced inputs, requires owner to en
   assert.ok(!serialized.includes("PRIVATE_RAW_BODY_TOKEN_XYZ"), "unreferenced raw body is absent from serialized request");
   assert.ok(!serialized.includes("DO_NOT_EXPORT_123"), "unreferenced secret note is absent from serialized request");
 
-  // 2. Non-owner cannot enable or modify a decision gate via Link or Workflows API.
+  // 2. Non-owner cannot enable, modify, or widen the prompt/input scope of a decision gate (including nodes whose missing/unknown kind defaults to agent).
   const team = { roles: [{ id: "r", name: "Mgr", perms: { today: ["view", "create", "manage", "use"], agents: ["view", "chat"] }, bots: "all" }], groups: [{ id: "g", roleId: "r" }], members: [{ id: "m", name: "Ana", groupId: "g" }], chats: {}, views: {} };
   const ana = { kind: "member", memberId: "m", name: "Ana", groupId: "g" };
   assert.notEqual(authorize(ana, team, "workflowCreate", [{ name: "X", nodes: [{ id: "a1", kind: "agent", config: { botId: "scout", prompt: "hi", gate: true } }] }], {}), "", "member cannot create gated workflow");
+  assert.notEqual(authorize(ana, team, "workflowCreate", [{ name: "DefaultKind", nodes: [{ id: "a1", config: { botId: "scout", prompt: "hi", gate: true } }] }], {}), "", "member cannot create gated workflow by omitting node.kind");
   assert.notEqual(authorize(ana, team, "workflowUpdate", [wf.id, { nodes: [{ id: "a1", kind: "agent", config: { botId: "scout", prompt: "hi", gate: { question: "changed" } } }] }], { workflow: { [wf.id]: wf } }), "", "member cannot edit workflow gate");
-  assert.throws(() => ws.workflows.create({ name: "S", nodes: [{ id: "t1", kind: "trigger", triggerKind: "manual", label: "M", config: {} }, { id: "a1", kind: "agent", label: "A", config: { botId: "scout", prompt: "hi", gate: true } }], edges: [{ id: "e1", from: "t1", to: "a1", branch: "default" }] }, { by: "socket" }), /owner/i);
+  assert.notEqual(authorize(ana, team, "workflowUpdate", [wf.id, { nodes: [{ id: "a1", kind: "agent", config: { botId: "scout", prompt: "Inspect {{event_type}} and {{body}}", gate: { question: "Actionable?" } } }] }], { workflow: { [wf.id]: wf } }), "", "member cannot widen prompt/fields of an already-gated step");
+  assert.throws(() => ws.workflows.create({ name: "S", nodes: [{ id: "t1", kind: "trigger", triggerKind: "manual", label: "M", config: {} }, { id: "a1", label: "A", config: { botId: "scout", prompt: "hi", gate: true } }], edges: [{ id: "e1", from: "t1", to: "a1", branch: "default" }] }, { by: "member" }), /owner/i);
+  assert.throws(() => ws.workflows.update(wf.id, { nodes: [wf.nodes[0], { ...wf.nodes[1], config: { ...wf.nodes[1].config, prompt: "Inspect {{event_type}} {{body}}" } }] }, { by: "member" }), /owner/i);
+  // Bot edit that widens a gated step's prompt while omitting `gate` disables the gate rather than widening egress.
+  const wfBotEdited = ws.workflows.update(wf.id, { nodes: [wf.nodes[0], { id: "a1", kind: "agent", label: "Triage", config: { botId: "scout", prompt: "Inspect {{event_type}} {{body}}" } }] }, { by: "bot" });
+  assert.equal(wfBotEdited.nodes[1].config.gate, undefined, "bot widening prompt clears gate until owner re-approves");
+  // Restore original gated step for subsequent sub-checks.
+  ws.workflows.update(wf.id, { nodes: wf.nodes }, { by: "owner" });
 
-  // 3. Parallel-join approval bypass prevention: when skipping a gated step would make a downstream approval unreachable,
-  // the gated step runs normally so the approval pauses the workflow instead of letting a parallel branch fire the write.
+  // 3. Parallel-join & untaken conditional-edge approval bypass prevention: when any pending approval is downstream
+  // (even when the approval also has an untaken conditional edge), the gated step runs normally so approval pauses the workflow.
   const wfApproval = ws.workflows.create({
-    name: "Guarded write",
+    name: "Guarded write with untaken branch",
     nodes: [
       { id: "t1", kind: "trigger", triggerKind: "manual", label: "Manual", config: {} },
       { id: "prep", kind: "condition", label: "Prep", config: { expression: "{{go}} == yes" } },
@@ -411,6 +419,7 @@ test("workflow gate security: sends only referenced inputs, requires owner to en
       { id: "e2", from: "t1", to: "a1", branch: "default" },
       { id: "e3", from: "a1", to: "ap", branch: "default" },
       { id: "e4", from: "prep", to: "out", branch: "yes" },
+      { id: "e4b", from: "prep", to: "ap", branch: "no" }, // untaken conditional edge into approval
       { id: "e5", from: "ap", to: "out", branch: "approved" },
     ],
   });
