@@ -25,7 +25,7 @@ function setup(t) {
       const emit = (event) => { for (const handler of script.handlers) handler(event); };
       emit({ type: "user.message", id, data: { messageId: id } });
       // A tool the bot calls before it answers, as the runtime would call it.
-      if (script.act) await script.act((name, args) => script.tools.find((t) => t.name === name).handler(args, { toolCallId: "t1" }));
+      if (script.act) await script.act((name, args) => script.tools.find((t) => t.name === name).handler(args, { toolCallId: "t1" }), emit);
       for (const piece of script.reply) {
         emit({ type: "assistant.message_delta", data: { messageId: id, deltaContent: piece } });
         if (script.hold) await script.hold();
@@ -241,4 +241,61 @@ test("streamed text is held back only while it can still be [SILENT]", () => {
   assert.deepEqual(mostUsed({ limits: [{ label: "a", percentRemaining: 30 }, { label: "b", percentUsed: 20 }, { label: "c", unlimited: true, percentUsed: 100 }] }), { percent: 70, label: "a" });
   assert.equal(mostUsed({ limits: [] }), null);
   assert.match(reactionPrompt([{ emoji: "👍", text: "x".repeat(900), latest: false }]), /an earlier message of yours: “x{599}…”/);
+});
+
+test("a child-result reaction turn reveals on tool use and is never silently aborted when the person writes", async (t) => {
+  const { ws, script, seen } = setup(t);
+  const { chat } = await greeted(ws);
+  let releaseTool;
+  let toolStarted;
+  const toolWait = new Promise((r) => (toolStarted = r));
+  script.act = async (_tool, emit) => {
+    emit({ type: "tool.execution_start", data: { toolCallId: "tc1", toolName: "bash", arguments: { command: "echo hi" } } });
+    toolStarted();
+    await new Promise((r) => (releaseTool = r));
+    emit({ type: "tool.execution_complete", data: { toolCallId: "tc1", success: true, result: { content: "hi" } } });
+  };
+  script.reply = ["Finished fixing the PR."];
+  const from = seen.length;
+  const childTurn = ws.reactionTurn(chat, "Teammate result data", { child: { kind: "Teammate", runId: ws.state.runs[0].id } });
+  await toolWait;
+  const childRun = ws.state.runs.find((r) => r.reaction && r.childOf);
+  assert.ok(childRun, "child-result run exists");
+  assert.equal(childRun.revealed, true, "revealed immediately when substantive tool work starts");
+  assert.ok(seen.slice(from).some((s) => s.runs.some((r) => r.id === childRun.id)), "visible in snapshots while running tools");
+
+  // Person sends a follow-up while the child-result turn is still running tools: it queues instead of aborting the turn.
+  script.act = null;
+  const queued = ws.submit(chat, "Any update?");
+  assert.equal(queued, null, "queued behind the active child-result turn");
+  assert.equal(ws.active.get(chat)?.stopped, false, "child-result turn was NOT silently aborted");
+
+  // Let the child-result turn finish, then the queued message runs next.
+  releaseTool();
+  await childTurn;
+  assert.equal(childRun.status, "Completed", "child-result turn completed instead of being Stopped");
+  for (let i = 0; i < 200 && ws.chat(chat).messages.filter((m) => m.role === "assistant").length < 3; i++) await wait(5);
+  assert.ok(ws.chat(chat).messages.some((m) => m.text === "Finished fixing the PR."));
+});
+
+test("a child-result turn is not silently aborted even before its first tool or text token arrives", async (t) => {
+  const { ws, script } = setup(t);
+  const { chat } = await greeted(ws);
+  let release;
+  script.hold = () => new Promise((r) => (release = r));
+  script.release = () => release?.();
+  script.reply = ["[SIL", "ENT]"];
+  const childTurn = ws.reactionTurn(chat, "Teammate result data", { child: { kind: "Teammate", runId: ws.state.runs[0].id } });
+  for (let i = 0; i < 100 && !release; i++) await wait(5);
+  assert.ok(release);
+  script.hold = null;
+  script.reply = ["Got your message."];
+  ws.submit(chat, "Checking in");
+  assert.equal(ws.active.get(chat)?.stopped, false, "childOf turn must not be stopped on submit");
+  release();
+  await childTurn;
+  const childRun = ws.state.runs.find((r) => r.reaction && r.childOf);
+  assert.equal(childRun.status, "Completed");
+  for (let i = 0; i < 200 && ws.chat(chat).messages.at(-1)?.text !== "Got your message."; i++) await wait(5);
+  assert.equal(ws.chat(chat).messages.at(-1).text, "Got your message.");
 });
