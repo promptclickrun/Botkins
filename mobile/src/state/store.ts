@@ -37,6 +37,8 @@ export type AppState = {
   unified: boolean;
   /** Per-computer status while unified mode is enabled. */
   unifiedHosts: UnifiedHostStatus[];
+  /** Active host-scoped Settings target (mirrors prefs.settingsHost so pure store consumers don't need to import expo-backed prefs). */
+  settingsHostId: string | null;
   link: LinkState;
   /** How the phone reaches the computer right now: null while there is no session. */
   route: LinkRoute | null;
@@ -60,10 +62,13 @@ export type AppState = {
    * "chat-summary-deltas-v1" ("context:<id>"). Read it through `chatContext`: an older computer has it in the row.
    */
   contexts: Record<string, ChatContext | undefined>;
-  /** Lists the computer is asked for (they aren't part of the synced state). */
+  /** Lists the computer is asked for (they aren't part of the synced state), paired with the host ID that supplied them. */
   models?: ModelInfo[];
+  modelsHostId?: string | null;
   providers?: ProviderStatus[];
+  providersHostId?: string | null;
   skills?: SkillInfo[];
+  skillsHostId?: string | null;
   toast: Toast | null;
 };
 
@@ -73,6 +78,7 @@ export const useApp = create<AppState>(() => ({
   pairings: [],
   unified: false,
   unifiedHosts: [],
+  settingsHostId: null,
   link: "connecting",
   route: null,
   synced: false,

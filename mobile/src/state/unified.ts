@@ -875,7 +875,9 @@ const SETTINGS_HOST_METHODS = new Set([
   "saveCredential",
   "deleteCredential",
   "models",
+  "decisionModels",
   "providers",
+  "providerConfigure",
   "skills",
   "harnesses",
   "providerUsage",
@@ -1000,6 +1002,25 @@ export function resolvePrimaryHostChange(input: {
     primaryHost: input.nextPrimary,
     nextSettingsHost: undefined,
   };
+}
+
+/** Pure host-bound cache guard: discards out-of-order responses that arrive after the active settings host changed. */
+export function shouldCommitHostList(input: {
+  requestHostId: string | null;
+  currentHostId: string | null;
+  requestSeq: number;
+  latestSeq: number;
+}): boolean {
+  return input.requestSeq === input.latestSeq && input.requestHostId === input.currentHostId;
+}
+
+/** Resolves the effective settings host ID for a host-scoped list (`models` / `providers` / `skills`). */
+export function activeSettingsHostId(input: {
+  unified: boolean;
+  settingsHost: string | null;
+  primaryHostId: string | null;
+}): string | null {
+  return input.unified ? (input.settingsHost ?? input.primaryHostId) : input.primaryHostId;
 }
 
 export function routeMobileCall(
@@ -1178,6 +1199,15 @@ export function routeMobileCall(
       .map(([hostId, list]) => ({ hostId, args: [list, ...args.slice(1)] }));
     if (calls.length > 1) return { kind: "fanout", calls };
     if (calls.length === 1) return { kind: "single", hostId: calls[0]!.hostId, args: calls[0]!.args };
+  }
+
+  // Host-level Settings calls that carry provider endpoints or select the workspace-wide decision model:
+  // route directly to the pinned `settingsHostId` BEFORE inspecting args, and NEVER fall back to `primaryId`
+  // when a pinned host is absent from `poolIds` (so `link.ts` rejects offline instead of writing host B's
+  // endpoint/selection onto host A). Use `primaryId` ONLY when `settingsHostId` is unset (null).
+  if (method === "decisionModels" || method === "providerConfigure" || (method === "setModel" && args[0] === "decision")) {
+    const target = ctx.settingsHostId ?? ctx.primaryId;
+    return { kind: "single", hostId: target, args };
   }
 
   // `testProjectRouting(projectId, message, model?)` -> route solely by projectId, never inspecting free-text `message`.

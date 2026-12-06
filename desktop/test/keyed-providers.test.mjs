@@ -47,3 +47,16 @@ test("Save is held back by a bad address or a model without its id", () => {
   assert.equal(problems.models[row.row], "Type the deployment name.");
   assert.equal(keyed.hasProblems(keyed.formProblems("openai-api", endpoint, keyed.formFromConfig({ baseUrl: "http://localhost/v1" }))), false);
 });
+
+test("Foundry models accept api: 'decisions' and drop thinking efforts for decision models", () => {
+  const form = keyed.formFromConfig({
+    endpoint: "https://n.services.ai.azure.com",
+    models: [{ id: "Decision-1.1", name: "Microsoft Decision 1.1", api: "decisions", efforts: ["high"] }],
+  });
+  assert.equal(form.models[0].api, "decisions");
+  assert.deepEqual(keyed.configFromForm(foundry, form), {
+    endpoint: "https://n.services.ai.azure.com",
+    models: [{ id: "Decision-1.1", name: "Microsoft Decision 1.1", api: "decisions" }],
+  });
+  assert.ok(keyed.MODEL_API_CHOICES.some((c) => c.value === "decisions"));
+});

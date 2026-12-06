@@ -2,28 +2,34 @@
 // endpoint. The plain logic behind their cards in Settings › Model providers, with the same choices
 // and words as the phone's page (mobile/src/features/models/keyed.ts, the source of this copy);
 // test/keyed-providers.test.mjs checks this file and compares the two when the phone's is beside it.
-import type { KeyApi, KeyedConfig, KeyedModel, KeyedProvider } from "./types";
+import type { KeyApi, KeyModelApi, KeyedConfig, KeyedModel, KeyedProvider } from "./types";
 // ---- Everything below this line is the same in both apps.
 
 /** The computer's capability for the configure fields. */
 export const KEYED_CAPABILITY = "keyed-providers-v1";
 
-/** The two ways to call a model, as people choose them. */
+/** The two ways to call a chat model at provider level. */
 export const API_CHOICES: { value: KeyApi; label: string }[] = [
   { value: "completions", label: "Chat Completions" },
   { value: "responses", label: "Responses" },
 ];
+/** Per-model API choices (Foundry deployments), including Decisions (System One). */
+export const MODEL_API_CHOICES: { value: KeyModelApi; label: string }[] = [
+  { value: "completions", label: "Chat Completions" },
+  { value: "responses", label: "Responses" },
+  { value: "decisions", label: "Decisions" },
+];
 /** The endpoint's API when none was saved. */
 export const DEFAULT_API: KeyApi = "responses";
 /** A new Foundry model row's API. */
-export const DEFAULT_MODEL_API: KeyApi = "completions";
+export const DEFAULT_MODEL_API: KeyModelApi = "completions";
 
 /** The thinking levels a manually configured keyed model can offer. */
 export const EFFORT_CHOICES = ["low", "medium", "high", "xhigh", "max"] as const;
 export const DEFAULT_EFFORTS = ["low", "medium", "high"] as const;
 
 /** One model row in the editor. `row` keeps the row's place while rows come and go. */
-export type ModelRow = { row: string; id: string; name: string; api: KeyApi; efforts: string[]; extra?: Pick<KeyedModel, "contextWindow" | "maxOutput"> };
+export type ModelRow = { row: string; id: string; name: string; api: KeyModelApi; efforts: string[]; extra?: Pick<KeyedModel, "contextWindow" | "maxOutput"> };
 export type KeyedForm = { name: string; endpoint: string; baseUrl: string; api: KeyApi; apiVersion: string; models: ModelRow[] };
 /** What is wrong with the form, by field; a model's problem is under its row. */
 export type FormProblems = { name?: string; endpoint?: string; baseUrl?: string; apiVersion?: string; models?: Record<string, string> };
@@ -96,7 +102,7 @@ export function keyedParts(keyed: Pick<KeyedProvider, "fields">) {
 
 let rows = 0;
 /** A new, empty model row. */
-export const newRow = (api: KeyApi = DEFAULT_MODEL_API): ModelRow => ({ row: "r" + ++rows, id: "", name: "", api, efforts: [] });
+export const newRow = (api: KeyModelApi = DEFAULT_MODEL_API): ModelRow => ({ row: "r" + ++rows, id: "", name: "", api, efforts: [] });
 
 /** The form as the computer's config has it. */
 export function formFromConfig(config: KeyedConfig | undefined): KeyedForm {
@@ -134,7 +140,7 @@ export function configFromForm(keyed: Pick<KeyedProvider, "fields">, form: Keyed
         id: r.id.trim(),
         ...(r.name.trim() && { name: r.name.trim() }),
         ...(parts.modelApi && { api: r.api }),
-        ...(r.efforts.length > 0 && { efforts: [...r.efforts] }),
+        ...(r.api !== "decisions" && r.efforts.length > 0 && { efforts: [...r.efforts] }),
         ...r.extra,
       }));
   return config;

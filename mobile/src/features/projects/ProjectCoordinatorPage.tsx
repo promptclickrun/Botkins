@@ -80,9 +80,11 @@ export function CoordinatorContent({ project }: { project: Project }) {
             <Group>
               <MenuView
                 title="Model"
-                actions={[{ id: "", title: "The bot's own model", state: !current.model ? "on" : "off" }, ...available.map((m) => ({ id: (m.provider ?? "") + "\u0000" + m.id, title: m.name, subtitle: m.providerName, state: current.model?.model === m.id && (!current.model.provider || current.model.provider === m.provider) ? ("on" as const) : ("off" as const) }))]}
+                actions={[{ id: "", title: "The bot's own model", state: !current.model ? "on" : "off" }, ...available.map((m) => ({ id: (m.provider ?? "") + "::" + m.id, title: m.name, subtitle: m.providerName, state: current.model?.model === m.id && (!current.model.provider || current.model.provider === m.provider) ? ("on" as const) : ("off" as const) }))]}
                 onPressAction={({ nativeEvent }) => {
-                  const [provider, id] = nativeEvent.event.split("\u0000");
+                  const sep = nativeEvent.event.indexOf("::");
+                  const provider = sep >= 0 ? nativeEvent.event.slice(0, sep) : "";
+                  const id = sep >= 0 ? nativeEvent.event.slice(sep + 2) : "";
                   const picked = available.find((m) => m.id === id && (m.provider ?? "") === provider);
                   void save({ ...current, model: picked ? { model: picked.id, ...(picked.provider && { provider: picked.provider }), ...(picked.source && { source: picked.source }) } : undefined, thinking: picked && current.thinking && !picked.efforts.includes(current.thinking) ? undefined : current.thinking });
                 }}

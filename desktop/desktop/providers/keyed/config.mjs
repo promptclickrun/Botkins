@@ -46,6 +46,8 @@ const MAX_TOKENS = 100_000_000;
 export const KEYED_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const MODEL_KEYS = ["id", "name", "api", "contextWindow", "maxOutput", "efforts"];
 const APIS = ["responses", "completions"];
+/** Model-level API modes include "decisions" for System One / Decisions models (Foundry `/providers/microsoft/v1/systemone` or OpenAI `/decisions`). */
+const MODEL_APIS = ["responses", "completions", "decisions"];
 
 const blank = (value) => value === undefined || value === null || value === "";
 const fail = (message) => {
@@ -118,7 +120,7 @@ function modelList(raw) {
       out.name = name;
     }
     if (!blank(entry.api)) {
-      if (!APIS.includes(entry.api)) fail('A model\'s api is "responses" or "completions".');
+      if (!MODEL_APIS.includes(entry.api)) fail('A model\'s api is "responses", "completions", or "decisions".');
       out.api = entry.api;
     }
     for (const key of ["contextWindow", "maxOutput"])

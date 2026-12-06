@@ -7,9 +7,10 @@ import { isWorkingState, STATE_META } from "@/ui/avatarEngine";
 import { IDLE_SLEEP_MS } from "../../link-host/avatar-activity.mjs";
 import type { Bot, ChatSchedule, ChatSummary, ModelInfo, ProviderStatus, Scope, SkillInfo, Workflow, WorkflowRun } from "@/link/types";
 import { byId } from "./byId";
-import { api, watchChat } from "./link";
+import { api, callHost, watchChat } from "./link";
 import { type ChatView, type PhoneParts, useApp } from "./store";
 import { can } from "./team";
+import { activeSettingsHostId, shouldCommitHostList } from "./unified";
 import { isReady } from "./bootCacheLogic";
 export { isReady };
 
@@ -118,28 +119,69 @@ export function useWatchedChat(chatId: string | undefined, showsReply = false): 
   return useApp((state) => (chatId ? state.chats[chatId] : undefined));
 }
 
-// Lists the computer is asked for. One request per list and revision, however many screens ask.
+// Lists the computer is asked for. Keyed by (list, host, revision) with per-list sequence guards so an out-of-order
+// response from a previous settings host is discarded and can never overwrite or bind to the newly selected host.
 const inFlight = new Map<string, Promise<void>>();
-function useAsked<T>(name: "models" | "providers" | "skills", revision: unknown, load: () => Promise<T>): T | undefined {
-  const value = useApp((state) => state[name]) as T | undefined;
+const askedSeq: Record<"models" | "providers" | "skills", number> = { models: 0, providers: 0, skills: 0 };
+
+function currentAskedHostId(): string | null {
+  const { unified, pairing, settingsHostId } = useApp.getState();
+  return activeSettingsHostId({
+    unified,
+    settingsHost: settingsHostId,
+    primaryHostId: pairing?.serverId ?? null,
+  });
+}
+
+function hostKeyOf(name: "models" | "providers" | "skills"): "modelsHostId" | "providersHostId" | "skillsHostId" {
+  return (name + "HostId") as "modelsHostId" | "providersHostId" | "skillsHostId";
+}
+
+function useAsked<T>(
+  name: "models" | "providers" | "skills",
+  revision: unknown,
+  loadForHost: (hostId: string | null, unified: boolean) => Promise<T>,
+): T | undefined {
+  const unified = useApp((state) => state.unified);
+  const primaryHostId = useApp((state) => state.pairing?.serverId ?? null);
+  const settingsHost = useApp((state) => state.settingsHostId);
+  const targetHostId = activeSettingsHostId({ unified, settingsHost, primaryHostId });
+  const value = useApp((state) => (state[hostKeyOf(name)] === targetHostId ? state[name] : undefined)) as T | undefined;
   const online = useOnline();
   useEffect(() => {
     if (!online) return;
-    const key = name + ":" + JSON.stringify(revision);
+    const key = name + ":" + (targetHostId ?? "") + ":" + JSON.stringify(revision);
     if (inFlight.has(key)) return;
+    const seq = ++askedSeq[name];
     inFlight.set(
       key,
-      load()
-        .then((result) => useApp.setState({ [name]: result }))
+      loadForHost(targetHostId, unified)
+        .then((result) => {
+          if (
+            !shouldCommitHostList({
+              requestHostId: targetHostId,
+              currentHostId: currentAskedHostId(),
+              requestSeq: seq,
+              latestSeq: askedSeq[name],
+            })
+          ) {
+            return;
+          }
+          useApp.setState({ [name]: result, [hostKeyOf(name)]: targetHostId });
+        })
         .catch(() => {})
         .finally(() => setTimeout(() => inFlight.delete(key), 1500)),
     );
-  }, [online, name, revision, load]);
+  }, [online, name, targetHostId, unified, revision, loadForHost]);
   return value;
 }
-const loadModels = () => api.models();
-const loadProviders = () => api.providers();
-const loadSkills = () => api.skills().then((result) => result.skills);
+
+const loadModels = (hostId: string | null, unified: boolean) =>
+  unified && hostId ? callHost<ModelInfo[]>(hostId, "models") : api.models();
+const loadProviders = (hostId: string | null, unified: boolean) =>
+  unified && hostId ? callHost<ProviderStatus[]>(hostId, "providers") : api.providers();
+const loadSkills = (hostId: string | null, unified: boolean) =>
+  (unified && hostId ? callHost<{ skills: SkillInfo[] }>(hostId, "skills") : api.skills()).then((result) => result.skills);
 
 export function useModels(): ModelInfo[] | undefined {
   const revision = useApp((state) => state.parts.revs?.providers);
@@ -149,16 +191,42 @@ export function useProviders(): ProviderStatus[] | undefined {
   const revision = useApp((state) => state.parts.revs?.providers);
   return useAsked("providers", revision, loadProviders);
 }
+/** The host ID that supplied the currently cached `useProviders()` list (used to bind provider writes to their source host). */
+export function useProvidersHostId(): string | null {
+  return useApp((state) => state.providersHostId ?? null);
+}
 export function useSkills(): SkillInfo[] | undefined {
   const revision = usePart("skills");
   return useAsked("skills", revision, loadSkills);
 }
 /** Asks the computer again for a list after the phone changed something behind it. */
-export async function refresh(name: "models" | "providers" | "skills") {
+export async function refresh(name: "models" | "providers" | "skills", explicitHostId?: string | null) {
+  const { unified } = useApp.getState();
+  const targetHostId = explicitHostId !== undefined ? explicitHostId : currentAskedHostId();
   try {
-    if (name === "models") useApp.setState({ models: await loadModels() });
-    else if (name === "providers") useApp.setState({ providers: await loadProviders(), models: await loadModels() });
-    else useApp.setState({ skills: await loadSkills() });
+    if (name === "models") {
+      const seq = ++askedSeq.models;
+      const models = await loadModels(targetHostId, unified);
+      if (shouldCommitHostList({ requestHostId: targetHostId, currentHostId: currentAskedHostId(), requestSeq: seq, latestSeq: askedSeq.models })) {
+        useApp.setState({ models, modelsHostId: targetHostId });
+      }
+    } else if (name === "providers") {
+      const pSeq = ++askedSeq.providers;
+      const mSeq = ++askedSeq.models;
+      const [providers, models] = await Promise.all([loadProviders(targetHostId, unified), loadModels(targetHostId, unified)]);
+      if (shouldCommitHostList({ requestHostId: targetHostId, currentHostId: currentAskedHostId(), requestSeq: pSeq, latestSeq: askedSeq.providers })) {
+        useApp.setState({ providers, providersHostId: targetHostId });
+      }
+      if (shouldCommitHostList({ requestHostId: targetHostId, currentHostId: currentAskedHostId(), requestSeq: mSeq, latestSeq: askedSeq.models })) {
+        useApp.setState({ models, modelsHostId: targetHostId });
+      }
+    } else {
+      const seq = ++askedSeq.skills;
+      const skills = await loadSkills(targetHostId, unified);
+      if (shouldCommitHostList({ requestHostId: targetHostId, currentHostId: currentAskedHostId(), requestSeq: seq, latestSeq: askedSeq.skills })) {
+        useApp.setState({ skills, skillsHostId: targetHostId });
+      }
+    }
   } catch {
     // The list on screen stays as it was.
   }

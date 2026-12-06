@@ -465,7 +465,7 @@ export const workspace = {
         details: [
           "What you give replaces that setting; the others stay as they are. The key is not set here: `botkins providers login <provider>` takes it from a hidden question or standard input.",
           "  openrouter  has no settings.",
-          "  foundry     --name (optional), --endpoint, --api-version (optional) and --model: the deployments of your Azure resource. A model speaks completions (Chat Completions) unless you give =responses.",
+          "  foundry     --name (optional), --endpoint, --api-version (optional) and --model: the deployments of your Azure resource. A model speaks completions (Chat Completions) unless you give =responses or =decisions.",
           "  openai-api  --name (optional), --base-url, --api, and --model for models the server's own list (GET /models) doesn't show or to declare thinking levels (--model-efforts).",
           "The provider is switched on when its key and settings are complete. `botkins providers list` says what is still missing.",
           "The key is sent to the address that is set. Changing the address while a key is kept asks first (with no terminal it needs --yes), and says where the key will go.",
@@ -504,7 +504,7 @@ export const workspace = {
               const at = entry.indexOf("=");
               const model = at < 0 ? entry : entry.slice(0, at);
               const api = at < 0 ? undefined : entry.slice(at + 1);
-              if (api !== undefined && !["responses", "completions"].includes(api)) throw usage("A model's api is responses or completions: --model " + shownText(model) + "=responses.");
+              if (api !== undefined && !["responses", "completions", "decisions"].includes(api)) throw usage("A model's api is responses, completions or decisions: --model " + shownText(model) + "=decisions.");
               return { id: model, ...(names.has(model) && { name: names.get(model) }), ...(effortsMap.has(model) && { efforts: effortsMap.get(model) }), ...(api && { api }) };
             });
             for (const name of names.keys()) if (!patch.models.some((model) => model.id === name)) throw usage("--model-name names " + shownText(name) + ", which no --model gives.");

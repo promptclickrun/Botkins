@@ -13,7 +13,7 @@ import { TEAM_METHODS } from "../link-host/team.mjs";
 import { routedLabel, routingSummary } from "../src/features/projects/coordinator";
 import { type FetchLike, LinkClient, pair } from "../src/link/client";
 import type { Bot, CoordinatorSetting, DecisionModelEntry, Project, RoutingTest } from "../src/link/types";
-import { idForHost, routeMobileCall } from "../src/state/unified";
+import { activeSettingsHostId, idForHost, routeMobileCall, shouldCommitHostList } from "../src/state/unified";
 
 const folders: string[] = [];
 after(() => folders.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -32,6 +32,16 @@ test("the trace reads the same on the phone", () => {
   assert.match(routingSummary({ model: "off" }, null), /^Off for this project/);
 });
 
+test("mobile decision menu keys never contain NUL bytes so UIMenu on iOS NewArch never truncates or collides models", () => {
+  const { readFileSync } = require("node:fs") as typeof import("node:fs");
+  const routingSrc = readFileSync(join(__dirname, "../src/features/projects/DecisionRouting.tsx"), "utf8");
+  const coordSrc = readFileSync(join(__dirname, "../src/features/projects/ProjectCoordinatorPage.tsx"), "utf8");
+  assert.equal(routingSrc.includes("\\u0000"), false, "DecisionRouting.tsx must not use NUL in MenuView action IDs");
+  assert.equal(coordSrc.includes("\\u0000"), false, "ProjectCoordinatorPage.tsx must not use NUL in MenuView action IDs");
+  assert.equal(routingSrc.includes("\u0000"), false, "DecisionRouting.tsx must not contain raw NUL bytes");
+  assert.equal(coordSrc.includes("\u0000"), false, "ProjectCoordinatorPage.tsx must not contain raw NUL bytes");
+});
+
 test("routeMobileCall routes testProjectRouting solely by projectId, never inspecting sample text", () => {
   const ctx = { primaryId: "hostA", poolIds: ["hostA", "hostB"], settingsHostId: "hostA" };
   const sampleWithScopedId = idForHost("hostB", "proj99", "hostA") + " look at this sample";
@@ -44,6 +54,104 @@ test("routeMobileCall routes testProjectRouting solely by projectId, never inspe
   const onlyA = { primaryId: "hostA", poolIds: ["hostA"], settingsHostId: "hostA" };
   const absentRouted = routeMobileCall("testProjectRouting", [remoteProjectId, "sensitive sample"], onlyA);
   assert.deepEqual(absentRouted, { kind: "single", hostId: "hostB", args: ["proj2", "sensitive sample"] });
+
+  // Unified mode: `decisionModels`, `providerConfigure`, and `setModel("decision", ...)` must all follow settingsHostId
+  // so Settings › Model providers targets the selected settings host instead of primaryId.
+  const pinnedB = { primaryId: "hostA", poolIds: ["hostA", "hostB"], settingsHostId: "hostB" };
+  assert.deepEqual(routeMobileCall("decisionModels", [], pinnedB), { kind: "single", hostId: "hostB", args: [] });
+  assert.deepEqual(routeMobileCall("providerConfigure", ["foundry", { endpoint: "https://example.services.ai.azure.com" }], pinnedB), {
+    kind: "single",
+    hostId: "hostB",
+    args: ["foundry", { endpoint: "https://example.services.ai.azure.com" }],
+  });
+  assert.deepEqual(routeMobileCall("setModel", ["decision", null, { provider: "foundry", model: "Decision-1.1" }], pinnedB), {
+    kind: "single",
+    hostId: "hostB",
+    args: ["decision", null, { provider: "foundry", model: "Decision-1.1" }],
+  });
+
+  // P0 regression: when Settings is pinned to hostB and hostB leaves the pool (only hostA remains),
+  // routeMobileCall MUST keep hostId="hostB" (NEVER falling back to hostA) so link.ts rejects offline with zero calls to hostA.
+  const pinnedBOffline = { primaryId: "hostA", poolIds: ["hostA"], settingsHostId: "hostB" };
+  assert.deepEqual(routeMobileCall("decisionModels", [], pinnedBOffline), { kind: "single", hostId: "hostB", args: [] });
+  assert.deepEqual(routeMobileCall("providerConfigure", ["foundry", { endpoint: "https://host-b.services.ai.azure.com" }], pinnedBOffline), {
+    kind: "single",
+    hostId: "hostB",
+    args: ["foundry", { endpoint: "https://host-b.services.ai.azure.com" }],
+  });
+  assert.deepEqual(routeMobileCall("setModel", ["decision", null, { provider: "foundry", model: "Decision-1.1" }], pinnedBOffline), {
+    kind: "single",
+    hostId: "hostB",
+    args: ["decision", null, { provider: "foundry", model: "Decision-1.1" }],
+  });
+  // Even if args accidentally contain a scoped ID pointing to hostA, providerConfigure stays pinned to hostB.
+  assert.deepEqual(
+    routeMobileCall("providerConfigure", ["foundry", { name: idForHost("hostA", "x", "hostB"), endpoint: "https://host-b.services.ai.azure.com" }], pinnedBOffline),
+    {
+      kind: "single",
+      hostId: "hostB",
+      args: ["foundry", { name: idForHost("hostA", "x", "hostB"), endpoint: "https://host-b.services.ai.azure.com" }],
+    },
+  );
+  // Only when settingsHostId is unset (null) do these Settings calls use primaryId.
+  const unsetPin = { primaryId: "hostA", poolIds: ["hostA"], settingsHostId: null };
+  assert.deepEqual(routeMobileCall("decisionModels", [], unsetPin), { kind: "single", hostId: "hostA", args: [] });
+  assert.deepEqual(routeMobileCall("providerConfigure", ["foundry", { endpoint: "https://host-a.services.ai.azure.com" }], unsetPin), {
+    kind: "single",
+    hostId: "hostA",
+    args: ["foundry", { endpoint: "https://host-a.services.ai.azure.com" }],
+  });
+});
+
+test("out-of-order provider read from hostA is discarded after switching settingsHost to hostB so hostB never receives hostA's endpoint", async () => {
+  // Simulate the exact race: Settings starts on hostA, fires providers(hostA), user switches settingsHost to hostB,
+  // then hostA's slow response resolves late.
+  let currentSettingsHost: string | null = "hostA";
+  let latestSeq = 0;
+  let storedProviders: { endpoint: string }[] | undefined;
+  let storedHostId: string | null = null;
+  const savedWrites: { hostId: string; endpoint: string }[] = [];
+
+  const currentHost = () => activeSettingsHostId({ unified: true, settingsHost: currentSettingsHost, primaryHostId: "hostA" });
+
+  let resolveA!: (rows: { endpoint: string }[]) => void;
+  const reqASeq = ++latestSeq;
+  const reqAHost = currentHost();
+  const reqAPromise = new Promise<{ endpoint: string }[]>((r) => (resolveA = r)).then((rows) => {
+    if (shouldCommitHostList({ requestHostId: reqAHost, currentHostId: currentHost(), requestSeq: reqASeq, latestSeq })) {
+      storedProviders = rows;
+      storedHostId = reqAHost;
+    }
+  });
+
+  // Switch to hostB before hostA answers: clears cache and increments sequence for hostB.
+  currentSettingsHost = "hostB";
+  storedProviders = undefined;
+  storedHostId = null;
+  const reqBSeq = ++latestSeq;
+  const reqBHost = currentHost();
+
+  // hostA's stale response arrives late: MUST be discarded.
+  resolveA([{ endpoint: "https://host-a.services.ai.azure.com" }]);
+  await reqAPromise;
+  assert.equal(storedProviders, undefined, "stale hostA response must not populate cache while on hostB");
+  assert.equal(storedHostId, null);
+
+  // hostB responds: populates cache tagged with sourceHostId="hostB", and Save writes only to storedHostId ("hostB") with hostB's endpoint.
+  if (shouldCommitHostList({ requestHostId: reqBHost, currentHostId: currentHost(), requestSeq: reqBSeq, latestSeq })) {
+    storedProviders = [{ endpoint: "https://host-b.services.ai.azure.com" }];
+    storedHostId = reqBHost;
+  }
+  assert.equal(storedHostId, "hostB");
+  if (storedHostId && storedProviders?.[0]) {
+    savedWrites.push({ hostId: storedHostId, endpoint: storedProviders[0].endpoint });
+  }
+  assert.deepEqual(savedWrites, [{ hostId: "hostB", endpoint: "https://host-b.services.ai.azure.com" }]);
+  assert.equal(
+    savedWrites.some((w) => w.hostId === "hostB" && w.endpoint.includes("host-a")),
+    false,
+    "hostB must never receive hostA's endpoint",
+  );
 });
 
 test("the demo: a Decision model, a project's routing and Test routing over the link", async (t) => {

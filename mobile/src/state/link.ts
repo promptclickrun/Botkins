@@ -619,6 +619,15 @@ async function startApp() {
   kept = startupComputers(kept, usePrefs.getState().primaryHost);
   const held = useApp.getState();
   const pairing = savedStorageLocked ? held.pairing : currentOf(kept);
+  // Keep store.settingsHostId in sync so hooks.ts never has to import expo-backed prefs.ts.
+  useApp.setState({ settingsHostId: usePrefs.getState().settingsHost ?? null });
+  if (typeof usePrefs.subscribe === "function") {
+    usePrefs.subscribe((state, prev) => {
+      if (state.settingsHost !== prev.settingsHost) {
+        useApp.setState({ settingsHostId: state.settingsHost });
+      }
+    });
+  }
   // The boot cache is drawn in the same update as `booted`, so the first frame after the splash
   // already shows the bots, the tab bar and the Home chat.
   const cached = !savedStorageLocked && pairing && !held.synced ? hydrateFromCache() : {};
@@ -851,8 +860,9 @@ export function setUnifiedHostIncluded(serverId: string, included: boolean) {
 /** Picks which computer host-scoped Settings apply to while unified mode is active. */
 export function setSettingsHost(serverId: string) {
   setPrefs({ settingsHost: serverId });
+  useApp.setState({ settingsHostId: serverId });
   if (pool.size > 0) {
-    useApp.setState({ models: undefined, providers: undefined, skills: undefined });
+    useApp.setState({ models: undefined, modelsHostId: null, providers: undefined, providersHostId: null, skills: undefined, skillsHostId: null });
     pushMergedUnifiedParts();
   }
 }

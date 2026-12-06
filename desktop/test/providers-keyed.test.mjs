@@ -255,6 +255,26 @@ test("OpenRouter's models are the ones that can call tools, with what it states 
   await assert.rejects(fresh.models(), /503/);
 });
 
+test("Foundry offers exactly the configured deployments, each in its own API, and keeps decision models out of chat models", async () => {
+  const { provider } = make("foundry", {
+    key: "k",
+    fetch: async () => assert.fail("Foundry's own model list is not used"),
+    config: {
+      endpoint: "https://n.openai.azure.com",
+      models: [
+        { id: "DeepSeek-V4-Pro", name: "DeepSeek V4 Pro", contextWindow: 128000, maxOutput: 16000 },
+        { id: "o-x", api: "responses" },
+        { id: "my-custom-router", name: "Custom Router", api: "decisions" },
+        { id: "Decision-1.1", name: "Microsoft Decision 1.1", api: "decisions" },
+      ],
+    },
+  });
+  const chatModels = await provider.models();
+  assert.deepEqual(chatModels.map((m) => m.id), ["DeepSeek-V4-Pro", "o-x"]);
+  const decisionModels = await provider.decisionModels();
+  assert.deepEqual(decisionModels.map((m) => m.id), ["my-custom-router", "Decision-1.1"]);
+});
+
 test("Foundry offers exactly the configured deployments, each in its own API", async () => {
   const { provider } = make("foundry", { key: "k", fetch: async () => assert.fail("Foundry's own model list is not used"), config: { endpoint: "https://n.openai.azure.com", models: [{ id: "DeepSeek-V4-Pro", name: "DeepSeek V4 Pro", contextWindow: 128000, maxOutput: 16000 }, { id: "o-x", api: "responses" }] } });
   const models = await provider.models();
