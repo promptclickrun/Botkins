@@ -279,6 +279,10 @@ export function copilotUsageData(data) {
     cacheRead: cacheReadTokens,
     cacheWrite: cacheWriteTokens,
     includesCache: true,
+    // The model that answered, when Copilot names one apart from the one asked for (pricing/index.mjs).
+    ...(typeof data.responseModel === "string" && data.responseModel && data.responseModel !== data.model && { resolvedModel: data.responseModel }),
+    // Credits are what GitHub charged for a request to its own models. A plan's request that the
+    // runtime sent through Botkins' gateway is the plan's, and canvas.mjs keeps no credits for it.
     ...(hasCredits && { cost: nanoAiu / NANO_AIU_PER_USD, aiCredits: nanoAiu / NANO_AIU_PER_CREDIT }),
   });
 }

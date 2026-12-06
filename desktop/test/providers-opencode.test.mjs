@@ -351,7 +351,7 @@ test("a turn creates a session in the bot's folder, streams the reply and its wo
   ]);
   assert.deepEqual(await session.todos(), { rows: [{ id: "1", title: "Look", status: "completed" }, { id: "2", title: "Answer", status: "in_progress" }], dependencies: [] });
   // OpenCode's tokens.input is the uncached input already; its cache writes are counted too.
-  assert.deepEqual(of("assistant.usage"), [{ inputTokens: 150, outputTokens: 35, cacheReadTokens: 400, cacheWriteTokens: 40, cost: 0.01, model: "google/gemini-pro" }]);
+  assert.deepEqual(of("assistant.usage"), [{ inputTokens: 150, outputTokens: 35, cacheReadTokens: 400, cacheWriteTokens: 40, cost: 0.01, model: "google/gemini-pro", requests: [{ inputTokens: 100, outputTokens: 25, cacheReadTokens: 300, cacheWriteTokens: 40, model: "google/gemini-pro" }, { inputTokens: 50, outputTokens: 10, cacheReadTokens: 100, cacheWriteTokens: 0, model: "google/gemini-pro" }] }]);
   assert.match(events.find((e) => e.type === "user.message").id, /^msg_/, "the message's id is the fork boundary");
   assert.deepEqual(provider.sessions.get("chat-1"), { ref: created.id });
   // When the session closes, its bridge leaves the folder.

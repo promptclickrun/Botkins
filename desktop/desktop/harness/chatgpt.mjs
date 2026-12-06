@@ -149,9 +149,11 @@ export function sessionOf(body) {
  * @param options.signIn   () => { token, account, expiresAt } (chatgptSignIn).
  * @param options.renew    async () => void: asks Codex to renew its token.
  * @param options.version  Botkins' version, for the request's own name.
+ * @param options.used     Told the service tier the request was finally sent with (undefined for
+ *                         standard), after a refused tier was dropped.
  * @returns the endpoint's answer (a fetch Response). Throws PlanError when there is no sign-in.
  */
-export async function chatgptTurn(body, { serviceTier, signIn = chatgptSignIn, renew = async () => {}, fetch: fetcher = globalThis.fetch, version = "", signal, url = CHATGPT_URL } = {}) {
+export async function chatgptTurn(body, { serviceTier, used = () => {}, signIn = chatgptSignIn, renew = async () => {}, fetch: fetcher = globalThis.fetch, version = "", signal, url = CHATGPT_URL } = {}) {
   // The conversation's cache key (Pi sends its session id) also names the session, as Codex's own
   // requests do: the endpoint sends a conversation's requests to where its prompt is cached.
   const session = sessionOf(body);
@@ -190,6 +192,10 @@ export async function chatgptTurn(body, { serviceTier, signIn = chatgptSignIn, r
   if (serviceTier && [400, 403, 422].includes(answer.status) && tierRejected(await answer.clone().text())) {
     await answer.body?.cancel().catch(() => {});
     answer = await send(auth);
+    // The plan refused the tier: this request runs, and is billed, at standard speed.
+    used(undefined);
+    return answer;
   }
+  used(serviceTier);
   return answer;
 }

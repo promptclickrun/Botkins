@@ -1096,6 +1096,14 @@ export type Usage = {
   aiCredits?: number;
   model?: string;
   durationMs?: number;
+  /** The turn's tokens at the provider's API list price, in USD (desktop/pricing). Absent from an older run. */
+  apiCost?: number;
+  /** False when a model request had no known price: the API price is then unknown, never $0. */
+  priced?: boolean;
+  /** Who paid: a subscription plan, a metered key, Copilot credits or a local model. Absent from an older run. */
+  billing?: "plan" | "api" | "credits" | "local";
+  /** The fastest speed tier a request of the turn really ran at. */
+  speed?: "fast" | "ultrafast";
 };
 export type ComputerScreenInfo = ScreenInfo & { video?: boolean; superKey?: boolean };
 export type ComputerScreenInput = ScreenInput | { type: "key"; key: string; modifiers: ("cmd" | "ctrl" | "alt" | "shift" | "super")[] };
@@ -1822,6 +1830,11 @@ export type UsageTotals = {
   aiCredits?: number;
   /** Turns that reported a cost. */
   priced: number;
+  /** The priced turns' tokens at API list price, in USD, and how many turns had one. Absent from an older computer. */
+  apiCost?: number;
+  apiPriced?: number;
+  /** The same totals by billing kind ("plan", "api", "credits", "local", "unknown" for older runs); never added into one spend. Absent from an older computer. */
+  billing?: Record<string, { turns: number; apiCost: number; apiPriced: number; cost: number; priced: number; aiCredits: number }>;
   /** Read from cache ÷ (uncached input + read + written), over runs that count it; null when none do, absent from an older computer. */
   cacheHitRate?: number | null;
   /** How the turns went: their typical time, first token, tools and how they ended. Absent from an older computer. */
