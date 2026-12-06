@@ -93,6 +93,8 @@ export async function startService({ paths, version, trial = false, reach = !tri
       dataDir: paths.dataDir,
       trial,
       pushed: bump,
+      // The config's `telemetry.enabled: false` keeps usage and diagnostics off for good (desktop/telemetry.mjs).
+      telemetryConfig: () => config,
       // For a container, whose own address no phone can reach: BOTKINS_PAIR_ADDRESS adds the
       // server's address for this start, and BOTKINS_LINK_PORT sets the port, which has to be the
       // one the container publishes (a phone uses the link's own port at every address).
@@ -185,6 +187,8 @@ export async function startService({ paths, version, trial = false, reach = !tri
     service.setConfig = async (next) => {
       const prior = config;
       config = saveConfig(paths.config, next);
+      // `telemetry.enabled: false` stops usage and diagnostics now: what waits is dropped and its timer stops.
+      runtime.telemetry?.recheck();
       await apply(config);
       if (prior.link.enabled !== config.link.enabled) profile.noteLocalLinkSetting(config.link.enabled === true);
       if (config.link.enabled === true && profile.token()) void profile.ensureLocalHost({ existing: !!runtime.workspace.state.bots.length || !!runtime.workspace.state.chats.length || !!runtime.workspace.nodeHost?.enabled }).catch((error) => log.error("Profile local host: " + error.message));

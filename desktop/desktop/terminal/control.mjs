@@ -980,6 +980,11 @@ export function controlApi(service) {
     // A bug report or feature request becomes a public issue on the Botkins repo (the window's sendFeedback).
     "feedback.send": ([report]) => handlers.sendFeedback(report),
 
+    // ── Usage and diagnostics ────────────────────────────────────────────────────────────────
+    // The switch, and this computer's Object and Device IDs (desktop/telemetry.mjs). Never sends a value anywhere.
+    "telemetry.status": () => handlers.telemetryStatus(),
+    "telemetry.set": ([on]) => handlers.setTelemetry(on === true),
+
     methods: () => ({ control: Object.keys(api).sort(), workspace: Object.keys(handlers).sort() }),
   };
   // Tools (MCP servers), skills, and a bot's tools, skills and access (desktop/terminal/control-tools.mjs).

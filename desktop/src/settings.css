@@ -1885,6 +1885,22 @@ p.phone-note {
   justify-content: flex-end;
   gap: 8px;
 }
+/* A random id (Object ID, Device ID) with its Copy button, in Settings › About. */
+.set-id {
+  font-family: var(--font-mono, ui-monospace, "SF Mono", monospace);
+  font-size: calc(12px * var(--text-scale));
+  user-select: all;
+  overflow-wrap: anywhere;
+  align-self: center;
+}
+/* A checkbox with its sentence, under a form (Send feedback's diagnostics). */
+.set-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  font-size: calc(13px * var(--text-scale));
+}
 
 /* ------------------------------------------------------------ storage */
 .storage-days-row {

@@ -48,6 +48,7 @@ test("an error nothing caught is kept and does not close the app; in development
   standIn("expo-application", {});
   standIn("expo-file-system", {});
   standIn("../src/state/store", { showToast() {} });
+  standIn("../src/state/telemetry", { recordCrash() {} });
   const { crashHandler } = load("../src/state/lastCrash");
   const kept: unknown[] = [];
   const passed: unknown[] = [];

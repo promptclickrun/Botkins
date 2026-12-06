@@ -69,6 +69,7 @@ import { CLAUDE_ARTIFACTS_CAPABILITY, CLAUDE_ARTIFACT_METHODS } from "./claude-a
 import { performSecureUse } from "./secure-input.mjs";
 import { CredentialGrants } from "./credential-grants.mjs";
 import { releasePage, scheduleUpdateChecks } from "./updates.mjs";
+import { TELEMETRY_CAPABILITY, Telemetry } from "./telemetry.mjs";
 import { COMPACTION_MODELS, Workspace } from "./workspace.mjs";
 import { NativeBrowserEngine } from "./browser/native-engine.mjs";
 import { BrowserRouter } from "./browser/router.mjs";
@@ -234,7 +235,11 @@ export const SPACE_CALLS = ["read", "create", "rename", "remove", "setProject", 
  */
 export const isSplitHost = (platform = process.platform, env = process.env) => platform === "linux" && !!env.BOTKINS_WORKSPACE_SOCKET;
 
-export async function createRuntime({ host, dataDir, trial = false, pushed = () => {}, link: linkOptions = {}, copilot: copilotOptions = {} }) {
+export async function createRuntime({ host, dataDir, trial = false, pushed = () => {}, link: linkOptions = {}, copilot: copilotOptions = {}, telemetryConfig = () => undefined }) {
+  // Usage and diagnostics (desktop/telemetry.mjs, docs/telemetry.md): the Object ID, this computer's Device ID,
+  // and the switch. A trial run keeps ids but never sends.
+  const telemetry = new Telemetry({ dataDir, source: host.headless ? "host" : "desktop", version: host.version, channel: host.packaged ? "release" : "dev", config: telemetryConfig, trial });
+  telemetry.watch();
   // The two-container host: this process is the workspace, and the public link is another container.
   const splitHost = isSplitHost();
   const display = host.displayStatus?.();
@@ -1476,10 +1481,17 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     setAppUpdateAuto: (on) => updating().setAuto(on),
     openAppRelease: () => host.shell.openExternal(releasePage),
     appInfo: () => host.info(),
+    // Usage and diagnostics ("telemetry-v1"): the switch, and the Object and Device IDs About shows.
+    telemetryStatus: () => telemetry.status(),
+    setTelemetry: (on, options) => telemetry.setEnabled(on === true, { by: options?.by === "phone" ? "phone" : "here" }),
     // A bug report or feature request from this window, signed by this computer's link (link.feedback.send).
     sendFeedback: (report) => {
       if (!link?.sendFeedback) throw new Error("Feedback isn't available on this computer.");
-      return link.sendFeedback({ ...report, app: "Botkins Desktop", version: host.info().version, platform: host.info().platform });
+      // Only attach diagnostics (version, OS, Object ID, Device ID) when the caller explicitly passed diagnostics === true,
+      // so legacy callers that never showed the checkbox cannot publish stable IDs without asking.
+      const diagnostics = report?.diagnostics === true;
+      telemetry.feature("feedback_sent");
+      return link.sendFeedback({ kind: report?.kind, title: report?.title, body: report?.body, diagnostics, ...(diagnostics && { app: host.headless ? "Botkins Terminal" : "Botkins Desktop", version: host.info().version, platform: host.info().platform, ...telemetry.ids() }) });
     },
     // Phone access (Settings › Phone, desktop/phonepage.mjs). Only this window may call these:
     // none is in REMOTE_METHODS (desktop/link/methods.mjs), so a phone can't pair other phones,
@@ -1756,6 +1768,16 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     },
     log: (line) => console.log(line),
   });
+  // Usage and diagnostics: a count each time one of these places is used, from the contract's fixed list. Never its arguments.
+  for (const [name, feature] of Object.entries({ send: "chat_sent", createChat: "chat_created", addBot: "bot_created", createRoutine: "routine_created", runRoutine: "routine_run", saveWikiPage: "wiki_edited", startLiveVoice: "voice_live", startPhonePairing: "phone_paired", exportChatText: "export_used", createTeamInvite: "team_invite" })) {
+    const call = handlers[name];
+    if (typeof call !== "function") continue;
+    handlers[name] = function (...args) {
+      telemetry.feature(feature);
+      return call.apply(this, args);
+    };
+  }
+
   const linkBackend = {
     // The phone shows this computer's app by this name.
     info: () => ({ app: "botkins", version: host.version, platform: process.platform }),
@@ -1763,7 +1785,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     // told whether there is a display to show at all (desktop/link/server.mjs, headless()).
     ...(host.headless && { headless: true, displayStatus: () => host.displayStatus() }),
     // What this app supports beyond the link's own calls, by the names the phone looks for.
-    capabilities: updates ? [...linkCapabilities(), APP_UPDATE] : linkCapabilities(),
+    capabilities: [...linkCapabilities(), ...(updates ? [APP_UPDATE] : []), TELEMETRY_CAPABILITY],
     // The person is looking at this window, and at that chat: a reply there needs no ping on a phone.
     attention: () => {
       const focused = host.window.focused();
@@ -2071,6 +2093,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     /** Folders Botkins couldn't write to lately, because a disk or quota was full. */
     diskProblems: () => disk.problems(),
     workspace,
+    telemetry,
     /** Event-loop stalls (desktop/perf-monitor.mjs) and the sentinel's last pass, for `botkins doctor`. */
     health: () => ({ eventLoop: perfHealth(), sentinel: sentinel?.status() ?? null, disk: disk.problems() }),
     // Used only by the desktop/service profile manager to protect its hosted session and browser
@@ -2106,6 +2129,9 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
      */
     begin() {
       startPerfMonitor();
+      telemetry.record("host.started");
+      telemetry.record("app.opened", { coldStart: true });
+      workspace.events.on("turn", ({ chat, run }) => telemetry.turn(chat, run));
       sentinel?.start();
       for (const turn of workspace.resumeActive()) turn.catch((error) => console.error("Resume chat:", error.message));
       timer = setInterval(tick, 5000);
@@ -2133,6 +2159,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     },
     /** Stops for good (the program is quitting). Resolves when the providers, the tools and the link have closed. */
     stop() {
+      // session.ended leaves on a clean quit, raced with a short cap (telemetry.close) so quitting never hangs on it.
+      const telemetryClosed = telemetry.close(1500).catch(() => {});
       stopAnnouncing();
       sentinel?.stop();
       stopDiskNotices();
@@ -2158,7 +2186,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       for (const timer of checking) clearTimeout(timer);
       voiceDesk.close();
       workspace.flushSave();
-      return Promise.allSettled([nativeBrowser.close(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close()]).then((results) => {
+      return Promise.allSettled([nativeBrowser.close(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close(), telemetryClosed]).then((results) => {
         // Turns that ended while everything stopped wrote with `save`; anything still waiting goes now.
         workspace.close();
         return results;

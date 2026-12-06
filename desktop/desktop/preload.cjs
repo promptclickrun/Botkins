@@ -518,6 +518,8 @@ for (const name of [
   "providerUseToken",
   "installProvider",
   "appInfo",
+  "telemetryStatus",
+  "setTelemetry",
   "sendFeedback",
   "appUpdateStatus",
   "checkAppUpdate",

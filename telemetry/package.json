@@ -1,0 +1,18 @@
+{
+  "license": "MIT",
+  "name": "botkins-telemetry",
+  "private": true,
+  "type": "module",
+  "description": "Allowlisted telemetry ingestion for Botkins. Checks batches at the edge against contracts/telemetry-v1.json and keeps only what passes.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "deploy": "wrangler deploy",
+    "deploy:dry-run": "wrangler deploy --dry-run"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251201.0",
+    "typescript": "^5.9.0",
+    "wrangler": "^4.100.0"
+  }
+}

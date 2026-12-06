@@ -1550,6 +1550,7 @@ export class MockBackend {
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
+    this.capabilities.push("telemetry-v1");
     // "project-chat-v1": a project's own chat, the agent and model picked per message. BOTKINS_DEV_PROJECT_CHAT=off is an older computer.
     if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off") this.capabilities.push("project-chat-v1");
     // "project-coordinator-v1": a project's Coordinator, Brief, threads and result cards. BOTKINS_DEV_COORDINATOR=off is an older computer.
@@ -2739,6 +2740,12 @@ export class MockBackend {
       return image ? { avatar: image } : {};
     },
     appInfo: () => ({ version: this.updates?.current ?? "0.8.0-demo", electron: "42", chrome: "148", platform: process.platform }),
+    // Usage and diagnostics ("telemetry-v1"): the demo's own fixed ids, and a switch that sends nothing anywhere.
+    telemetryStatus: () => ({ enabled: this.telemetryOn !== false, chosen: this.telemetryOn !== false, locked: null, objectId: "00000000-0000-4000-8000-000000000001", deviceId: "00000000-0000-4000-8000-000000000002", source: "desktop" }),
+    setTelemetry: (on) => {
+      this.telemetryOn = on === true;
+      return this.handlers.telemetryStatus();
+    },
     setPreferences(patch) {
       const { appearance, ...rest } = patch ?? {};
       if ("harness" in rest && !["copilot", "provider", "pi", "omp"].includes(rest.harness)) throw new Error("Choose a harness");

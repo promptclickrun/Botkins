@@ -848,6 +848,8 @@ const SETTINGS_HOST_METHODS = new Set([
   "checkAppUpdate",
   "installAppUpdate",
   "setAppUpdateAuto",
+  "telemetryStatus",
+  "setTelemetry",
   "setPreferences",
   "setAppearance",
   "setApproval",

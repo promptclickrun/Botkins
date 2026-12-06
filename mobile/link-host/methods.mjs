@@ -157,6 +157,8 @@ export const REMOTE_METHODS = new Set([
   // The computer's own updates ("app-update-v1"). Where a release comes from is fixed on the computer:
   // no call takes a version, an address or a channel (appUpdateArgs).
   "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto",
+  // Usage and diagnostics ("telemetry-v1"): the switch, and this computer's Object and Device IDs. The owner's only.
+  "telemetryStatus", "setTelemetry",
   // Bots
   "addBot", "updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
   "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botLearning", "setBotLearning",
@@ -653,6 +655,10 @@ function catalogArgs(method, args) {
  * path kept is the file's real one. Its mentions are cleaned to the shapes above.
  */
 export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
+  // Usage and diagnostics from a paired device always counts as the phone's choice, whatever it sends: a phone
+  // may turn it off, and back on only what a phone turned off (desktop/telemetry.mjs). Never "here".
+  if (method === "setTelemetry") return [args[0] === true, { by: "phone" }];
+  if (method === "telemetryStatus") return [];
   if (method === "markChatsRead") {
     if (args.length !== 1 || !Array.isArray(args[0]) || args[0].length > MAX_MARK_CHATS_READ || !args[0].every((id) => clean(id))) {
       throw new Error("Choose valid chats to mark as read.");
