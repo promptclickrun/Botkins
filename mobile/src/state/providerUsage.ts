@@ -7,7 +7,8 @@ import { onComputerChange } from "./store";
 import { cleanUsage } from "@/features/models/limits";
 import type { ProviderUsage } from "@/link/types";
 import { usePart } from "./hooks";
-import { api } from "./link";
+import { api, callHost } from "./link";
+import { usePrefs } from "./prefs";
 
 type State = {
   /** The last answer. Undefined until the first one arrives. */
@@ -26,21 +27,32 @@ onComputerChange(() => useUsageStore.setState({ loading: false }, true));
 /** An answer this fresh is not asked for again by a screen that opens. */
 const FRESH_MS = 60_000;
 let asking: Promise<void> | null = null;
+let loadedHost: string | null | undefined = undefined;
+let loadSeq = 0;
 
 /** Asks the computer. `refresh` has it read the providers again now, not answer from what it has. */
-export function loadProviderUsage(refresh = false): Promise<void> {
-  if (asking) return asking;
+export function loadProviderUsage(refresh = false, hostId?: string | null): Promise<void> {
+  if (asking && loadedHost === hostId && !refresh) return asking;
+  const seq = ++loadSeq;
+  loadedHost = hostId;
   useUsageStore.setState({ loading: true });
-  asking = api
-    .providerUsage(refresh ? { refresh: true } : undefined)
+  const req = hostId ? callHost<ProviderUsage[]>(hostId, "providerUsage", ...(refresh ? [{ refresh: true }] : [])) : api.providerUsage(refresh ? { refresh: true } : undefined);
+  const next = req
     .then(
-      (raw) => useUsageStore.setState({ items: cleanUsage(raw), fetchedAt: Date.now(), loading: false, error: undefined }),
-      (error: unknown) => useUsageStore.setState({ loading: false, error: error instanceof Error && error.message ? error.message : "Couldn't load the limits." }),
+      (raw) => {
+        if (seq !== loadSeq) return;
+        useUsageStore.setState({ items: cleanUsage(raw), fetchedAt: Date.now(), loading: false, error: undefined });
+      },
+      (error: unknown) => {
+        if (seq !== loadSeq) return;
+        useUsageStore.setState({ loading: false, error: error instanceof Error && error.message ? error.message : "Couldn't load the limits." });
+      },
     )
     .finally(() => {
-      asking = null;
+      if (asking === next) asking = null;
     });
-  return asking;
+  asking = next;
+  return next;
 }
 
 export type ProviderUsageView = State & {
@@ -52,16 +64,27 @@ export type ProviderUsageView = State & {
 };
 
 /** Each provider's plan and limits, asked for when a screen that shows them opens and the last answer is old. */
-export function useProviderUsage(): ProviderUsageView {
+export function useProviderUsage(hostId?: string | null): ProviderUsageView {
   const capabilities = usePart("meta")?.capabilities;
   const supported = capabilities ? capabilities.includes("provider-usage-v1") : undefined;
+  const settingsHost = usePrefs((s) => s.settingsHost);
+  const effectiveHost = hostId === undefined ? settingsHost : hostId;
   const state = useUsageStore();
   useEffect(() => {
     if (!supported) return;
     const { fetchedAt, loading } = useUsageStore.getState();
-    if (!loading && (!fetchedAt || Date.now() - fetchedAt > FRESH_MS)) void loadProviderUsage();
-  }, [supported]);
-  return { ...state, supported, refresh: () => loadProviderUsage(true), of: (provider) => state.items?.find((item) => item.provider === provider) };
+    const hostChanged = loadedHost !== effectiveHost;
+    if (hostChanged) useUsageStore.setState({ items: undefined, fetchedAt: undefined, error: undefined });
+    if (hostChanged || (!loading && (!fetchedAt || Date.now() - fetchedAt > FRESH_MS))) {
+      void loadProviderUsage(false, effectiveHost);
+    }
+  }, [supported, effectiveHost]);
+  return {
+    ...state,
+    supported,
+    refresh: () => loadProviderUsage(true, effectiveHost),
+    of: (provider) => state.items?.find((item) => item.provider === provider),
+  };
 }
 
 /** The last answer as it stands, outside a screen (the widgets' snapshot, src/state/widgets.ts). */

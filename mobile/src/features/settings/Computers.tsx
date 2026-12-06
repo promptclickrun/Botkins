@@ -10,7 +10,7 @@ import { Alert, View } from "react-native";
 import { moveComputer, orderedComputers } from "@/state/computers";
 import { installAll } from "@/state/fleet";
 import { usePart } from "@/state/hooks";
-import { setUnifiedHostIncluded, setUnifiedHosts } from "@/state/link";
+import { setPrimaryHost, setUnifiedHostIncluded, setUnifiedHosts } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { selectProfileHost, useProfile, useProfileHosts } from "@/state/profile";
 import { useApp } from "@/state/store";
@@ -141,7 +141,7 @@ export default function Computers() {
                     subtitle={id === primary ? "Primary host" : undefined}
                     trailing={
                       <View style={{ flexDirection: "row" }}>
-                        <IconButton icon={Star} label={(primary === id ? "Unset " : "Set ") + name + " as primary host"} disabled={!enrolled} color={primary === id ? colors.accentText : colors.muted} onPress={() => setPrefs({ primaryHost: primary === id ? null : id })} />
+                        <IconButton icon={Star} label={(primary === id ? "Unset " : "Set ") + name + " as primary host"} disabled={!enrolled} color={primary === id ? colors.accentText : colors.muted} onPress={() => void setPrimaryHost(primary === id ? null : id)} />
                         <IconButton icon={ArrowUp} label={"Move " + name + " up"} disabled={index === 0} onPress={() => setPrefs({ computerOrder: moveComputer(ids, index, -1) })} />
                         <IconButton icon={ArrowDown} label={"Move " + name + " down"} disabled={index === ids.length - 1} onPress={() => setPrefs({ computerOrder: moveComputer(ids, index, 1) })} />
                       </View>

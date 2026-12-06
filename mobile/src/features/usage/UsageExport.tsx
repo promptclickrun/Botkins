@@ -7,19 +7,20 @@ import { useState } from "react";
 import { View } from "react-native";
 import { shareFile } from "@/state/files";
 import { useCapability, useOnline } from "@/state/hooks";
-import { api } from "@/state/link";
+import { api, callHost } from "@/state/link";
 import { showToast } from "@/state/store";
 import { EmptyState, Group, Label, Row, Sheet, useTheme } from "@/ui";
 import { EXPORT_FORMATS, EXPORT_ORIENTATIONS, EXPORT_SCOPES, type ExportFormat, type ExportOrientation, type ExportScope, isUsageTab, rangeLabel, tabLabel } from "./view";
 
 export default function UsageExport() {
-  const params = useLocalSearchParams<{ days?: string; harness?: string; tab?: string; harnessLabel?: string; from?: string; to?: string }>();
+  const params = useLocalSearchParams<{ days?: string; harness?: string; tab?: string; harnessLabel?: string; from?: string; to?: string; hostId?: string }>();
   const { colors, dark } = useTheme();
   const can = useCapability("usage-export-v1");
   const online = useOnline();
   const days = [7, 30, 90].includes(Number(params.days)) ? Number(params.days) : 7;
   const tab = isUsageTab(params.tab) ? params.tab : "overview";
   const harness = params.harness || "";
+  const hostId = params.hostId || "";
   const range = params.from && params.to && Number.isFinite(Number(params.from)) && Number.isFinite(Number(params.to)) ? { from: Number(params.from), to: Number(params.to) } : undefined;
   const [scope, setScope] = useState<ExportScope>("view");
   const [format, setFormat] = useState<ExportFormat>("csv");
@@ -31,7 +32,10 @@ export default function UsageExport() {
   const go = async () => {
     setBusy(true);
     try {
-      const file = await api.exportUsageFile({ days, tab, scope, format, ...(range && { range }), ...(harness && scope === "view" && { harness }), ...(format !== "csv" && { orientation }), ...(dark && format !== "csv" && { dark: true }) });
+      const payload = { days, tab, scope, format, ...(range && { range }), ...(harness && scope === "view" && { harness }), ...(format !== "csv" && { orientation }), ...(dark && format !== "csv" && { dark: true }) };
+      const file = hostId
+        ? await callHost<import("@/link/types").SharedFile>(hostId, "exportUsageFile", payload)
+        : await api.exportUsageFile(payload);
       if (await shareFile(file)) {
         showToast("Exported.", "success");
         router.back();

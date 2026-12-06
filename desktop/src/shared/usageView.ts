@@ -527,3 +527,417 @@ export function bucketLabel(key: string) {
   }
   return dayLabel(key);
 }
+
+// ── Unified multi-host report merging ─────────────────────────────────────────────────────────
+const MERGE_BILLING_KINDS: BillingKind[] = ["plan", "api", "credits", "local", "unknown"];
+type BillingBucket = NonNullable<Totals["billing"]>[BillingKind];
+
+function mergeNumber(a: number | undefined, b: number | undefined): number {
+  return (Number(a) || 0) + (Number(b) || 0);
+}
+
+function mergePerformance(entries: { turns: number; perf?: Performance }[]): Performance | undefined {
+  const valid = entries.filter((e): e is { turns: number; perf: Performance } => !!e.perf);
+  if (!valid.length) return undefined;
+  let medianWeight = 0;
+  let medianWeighted = 0;
+  let firstTokenSamples = 0;
+  let firstTokenWeighted = 0;
+  let toolsWeight = 0;
+  let toolsWeighted = 0;
+  let finished = 0;
+  let failed = 0;
+  let stopped = 0;
+  let interrupted = 0;
+  for (const { turns, perf: p } of valid) {
+    const w = Math.max(1, (p.finished || 0) + (p.failed || 0) + (p.stopped || 0) + (p.interrupted || 0) || turns);
+    if (typeof p.medianMs === "number" && Number.isFinite(p.medianMs)) {
+      medianWeighted += p.medianMs * w;
+      medianWeight += w;
+    }
+    const fts = p.firstTokenSamples ?? (typeof p.firstTokenMs === "number" ? w : 0);
+    if (typeof p.firstTokenMs === "number" && Number.isFinite(p.firstTokenMs) && fts > 0) {
+      firstTokenWeighted += p.firstTokenMs * fts;
+      firstTokenSamples += fts;
+    }
+    if (typeof p.toolsPerTurn === "number" && Number.isFinite(p.toolsPerTurn)) {
+      toolsWeighted += p.toolsPerTurn * w;
+      toolsWeight += w;
+    }
+    finished += p.finished || 0;
+    failed += p.failed || 0;
+    stopped += p.stopped || 0;
+    interrupted += p.interrupted || 0;
+  }
+  return {
+    medianMs: medianWeight ? Math.round(medianWeighted / medianWeight) : null,
+    firstTokenMs: firstTokenSamples ? Math.round(firstTokenWeighted / firstTokenSamples) : null,
+    ...(firstTokenSamples ? { firstTokenSamples } : {}),
+    toolsPerTurn: toolsWeight ? Math.round((toolsWeighted / toolsWeight) * 10) / 10 : null,
+    finished,
+    failed,
+    stopped,
+    interrupted,
+  };
+}
+
+function mergeTotals(list: Totals[]): Totals {
+  let turns = 0;
+  let input = 0;
+  let output = 0;
+  let cacheRead = 0;
+  let cacheWrite = 0;
+  let cacheMeasuredIn = 0;
+  let cacheMeasuredRead = 0;
+  let cacheSaved = 0;
+  let cost = 0;
+  let priced = 0;
+  let apiCost = 0;
+  let apiPriced = 0;
+  let unpriced = 0;
+  let aiCredits = 0;
+  let fastTurns = 0;
+  let fastApiCost = 0;
+  let longContext = 0;
+  let longContextCost = 0;
+  let hasBilling = false;
+  const billing: Partial<Record<BillingKind, NonNullable<BillingBucket>>> = {};
+
+  for (const t of list) {
+    turns += t.turns || 0;
+    input += t.input || 0;
+    output += t.output || 0;
+    cacheRead += t.cacheRead || 0;
+    cacheWrite += t.cacheWrite || 0;
+    cacheSaved += t.cacheSaved || 0;
+    cost += t.cost || 0;
+    priced += t.priced || 0;
+    apiCost += t.apiCost || 0;
+    apiPriced += t.apiPriced || 0;
+    unpriced += t.unpriced || 0;
+    aiCredits += t.aiCredits || 0;
+    fastTurns += t.fastTurns || 0;
+    fastApiCost += t.fastApiCost || 0;
+    longContext += t.longContext || 0;
+    longContextCost += t.longContextCost || 0;
+    if (typeof t.cacheHitRate === "number" && Number.isFinite(t.cacheHitRate)) {
+      const denom = (t.input || 0) + (t.cacheRead || 0) + (t.cacheWrite || 0);
+      if (denom > 0) {
+        cacheMeasuredIn += denom;
+        cacheMeasuredRead += t.cacheHitRate * denom;
+      }
+    }
+    if (t.billing) {
+      hasBilling = true;
+      for (const kind of MERGE_BILLING_KINDS) {
+        const b = t.billing[kind];
+        if (!b) continue;
+        const cur = billing[kind] ?? { turns: 0, apiCost: 0, apiPriced: 0, cost: 0, priced: 0, aiCredits: 0 };
+        cur.turns += b.turns || 0;
+        cur.apiCost += b.apiCost || 0;
+        cur.apiPriced += b.apiPriced || 0;
+        cur.cost += b.cost || 0;
+        cur.priced += b.priced || 0;
+        cur.aiCredits += b.aiCredits || 0;
+        billing[kind] = cur;
+      }
+    }
+  }
+  const performance = mergePerformance(list.map((t) => ({ turns: t.turns || 0, perf: t.performance })));
+  return {
+    turns,
+    input,
+    output,
+    cacheRead,
+    ...(cacheWrite ? { cacheWrite } : {}),
+    cacheHitRate: cacheMeasuredIn > 0 ? cacheMeasuredRead / cacheMeasuredIn : null,
+    ...(cacheSaved ? { cacheSaved } : {}),
+    cost,
+    priced,
+    ...(apiPriced || apiCost ? { apiCost, apiPriced } : {}),
+    ...(unpriced ? { unpriced } : {}),
+    ...(aiCredits ? { aiCredits } : {}),
+    ...(fastTurns ? { fastTurns, fastApiCost } : {}),
+    ...(longContext ? { longContext, longContextCost } : {}),
+    ...(hasBilling ? { billing } : {}),
+    ...(performance ? { performance } : {}),
+  };
+}
+
+function mergeDecisionSide(list: (DecisionSide | undefined)[]): DecisionSide {
+  const out: DecisionSide = {
+    calls: 0,
+    input: 0,
+    output: 0,
+    apiCost: 0,
+    apiPriced: 0,
+    cost: 0,
+    priced: 0,
+    avoided: 0,
+    routingSavedTokens: 0,
+    routingSavedUsd: 0,
+    savedPriced: 0,
+    savedUnpriced: 0,
+  };
+  const billing: NonNullable<DecisionSide["billing"]> = {};
+  let hasBilling = false;
+  for (const s of list) {
+    if (!s) continue;
+    out.calls += s.calls || 0;
+    out.input += s.input || 0;
+    out.output += s.output || 0;
+    out.apiCost += s.apiCost || 0;
+    out.apiPriced += s.apiPriced || 0;
+    out.cost += s.cost || 0;
+    out.priced += s.priced || 0;
+    out.avoided += s.avoided || 0;
+    out.routingSavedTokens += s.routingSavedTokens || 0;
+    out.routingSavedUsd += s.routingSavedUsd || 0;
+    out.savedPriced += s.savedPriced || 0;
+    out.savedUnpriced += s.savedUnpriced || 0;
+    if (s.billing) {
+      hasBilling = true;
+      for (const kind of MERGE_BILLING_KINDS) {
+        const b = s.billing[kind];
+        if (!b) continue;
+        const cur = billing[kind] ?? { calls: 0, apiCost: 0, apiPriced: 0, cost: 0, priced: 0 };
+        cur.calls += b.calls || 0;
+        cur.apiCost += b.apiCost || 0;
+        cur.apiPriced += b.apiPriced || 0;
+        cur.cost += b.cost || 0;
+        cur.priced += b.priced || 0;
+        billing[kind] = cur;
+      }
+    }
+  }
+  if (hasBilling) out.billing = billing;
+  return out;
+}
+
+function mergeDecisions(list: (DecisionSummary | null | undefined)[]): DecisionSummary | undefined {
+  const present = list.filter((d): d is DecisionSummary => !!d && d.calls > 0);
+  if (!present.length) return undefined;
+  const base = mergeDecisionSide(present);
+  const byKind: DecisionSummary["byKind"] = {};
+  for (const k of ["route", "wake", "workflow", "test"] as const) {
+    const merged = mergeDecisionSide(present.map((d) => d.byKind?.[k]));
+    if (merged.calls > 0) byKind[k] = merged;
+  }
+  return {
+    ...base,
+    estimated: true,
+    bySurface: {
+      coordinator: mergeDecisionSide(present.map((d) => d.bySurface?.coordinator)),
+      workflow: mergeDecisionSide(present.map((d) => d.bySurface?.workflow)),
+    },
+    byKind,
+  };
+}
+
+export type HostTaggedReport<R extends Report = Report> = {
+  hostId: string;
+  hostName: string;
+  isPrimary?: boolean;
+  report: R;
+  /** Optional helper to scope bot/chat IDs for non-primary hosts so bot rows never collide across computers. */
+  scopeId?: (rawId: string) => string;
+};
+
+/**
+ * Combines Usage reports from multiple computers in Unified mode into one clean aggregate Report.
+ * Preserves billing-kind separation, weighted performance medians, decision savings, and per-host bot identity.
+ */
+export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>[]): R | undefined {
+  if (!entries.length) return undefined;
+  if (entries.length === 1) {
+    const only = entries[0];
+    if (!only.scopeId || only.isPrimary) return only.report;
+    const scope = only.scopeId;
+    return {
+      ...only.report,
+      byBot: only.report.byBot.map((b) => ({ ...b, botId: scope(b.botId) })),
+      ...(only.report.topChats && { topChats: only.report.topChats.map((c) => ({ ...c, chatId: scope(c.chatId), botId: scope(c.botId) })) }),
+    };
+  }
+  const first = entries[0].report;
+  const order = (a: Totals, b: Totals) => b.input + b.output - (a.input + a.output) || b.turns - a.turns;
+
+  // byDay
+  const dayMap = new Map<string, { totals: Totals[]; harnessTokens: Record<string, number> }>();
+  for (const { report } of entries) {
+    for (const d of report.byDay ?? []) {
+      const bucket = dayMap.get(d.date) ?? { totals: [], harnessTokens: {} };
+      bucket.totals.push(d);
+      if (d.harnessTokens) {
+        for (const [h, tok] of Object.entries(d.harnessTokens)) {
+          bucket.harnessTokens[h] = mergeNumber(bucket.harnessTokens[h], tok);
+        }
+      }
+      dayMap.set(d.date, bucket);
+    }
+  }
+  const byDay = [...dayMap.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([date, b]) => ({
+      date,
+      ...mergeTotals(b.totals),
+      ...(Object.keys(b.harnessTokens).length ? { harnessTokens: b.harnessTokens } : {}),
+    }));
+
+  // byGroup
+  const groupMap = new Map<string, Totals[]>();
+  for (const { report } of entries) {
+    for (const g of report.byGroup ?? []) {
+      const list = groupMap.get(g.key) ?? [];
+      list.push(g);
+      groupMap.set(g.key, list);
+    }
+  }
+  const byGroup = groupMap.size
+    ? [...groupMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([key, list]) => ({ key, ...mergeTotals(list) }))
+    : undefined;
+
+  // byModel (keyed by provider + model)
+  const modelMap = new Map<string, { model: string; provider?: string; rows: Totals[] }>();
+  for (const { report } of entries) {
+    for (const m of report.byModel ?? []) {
+      const key = (m.provider ?? "") + "\0" + m.model;
+      const cur = modelMap.get(key) ?? { model: m.model, ...(m.provider ? { provider: m.provider } : {}), rows: [] };
+      cur.rows.push(m);
+      modelMap.set(key, cur);
+    }
+  }
+  const byModel = [...modelMap.values()]
+    .map(({ model, provider, rows }) => ({ model, ...(provider ? { provider } : {}), ...mergeTotals(rows) }))
+    .sort(order);
+
+  // byBot (scoped by host so two bots with the same id/name on different hosts stay distinct; suffix name on collision)
+  const botNameHosts = new Map<string, Set<string>>();
+  for (const { hostId, report } of entries) {
+    for (const b of report.byBot ?? []) {
+      const key = b.name.toLowerCase();
+      const set = botNameHosts.get(key) ?? new Set<string>();
+      set.add(hostId);
+      botNameHosts.set(key, set);
+    }
+  }
+  const botMap = new Map<string, { botId: string; name: string; rows: Totals[] }>();
+  for (const { hostId, hostName, isPrimary, report, scopeId } of entries) {
+    for (const b of report.byBot ?? []) {
+      const scopedBotId = !isPrimary && scopeId ? scopeId(b.botId) : b.botId;
+      const dupName = (botNameHosts.get(b.name.toLowerCase())?.size ?? 0) > 1;
+      const displayName = dupName ? b.name + " · " + hostName : b.name;
+      const cur = botMap.get(scopedBotId) ?? { botId: scopedBotId, name: displayName, rows: [] };
+      cur.rows.push(b);
+      botMap.set(scopedBotId, cur);
+    }
+  }
+  const byBot = [...botMap.values()]
+    .map(({ botId, name, rows }) => ({ botId, name, ...mergeTotals(rows) }))
+    .sort(order);
+
+  // byHarness
+  const harnessMap = new Map<string, { harness: string; label: string; rows: Totals[] }>();
+  for (const { report } of entries) {
+    for (const h of report.byHarness ?? []) {
+      const cur = harnessMap.get(h.harness) ?? { harness: h.harness, label: h.label, rows: [] };
+      cur.rows.push(h);
+      harnessMap.set(h.harness, cur);
+    }
+  }
+  const byHarness = harnessMap.size
+    ? [...harnessMap.values()].map(({ harness, label, rows }) => ({ harness, label, ...mergeTotals(rows) })).sort(order)
+    : undefined;
+
+  // bySource
+  const sourceMap = new Map<string, { source: string; label: string; rows: Totals[] }>();
+  for (const { report } of entries) {
+    for (const s of report.bySource ?? []) {
+      const cur = sourceMap.get(s.source) ?? { source: s.source, label: s.label, rows: [] };
+      cur.rows.push(s);
+      sourceMap.set(s.source, cur);
+    }
+  }
+  const bySource = sourceMap.size
+    ? [...sourceMap.values()].map(({ source, label, rows }) => ({ source, label, ...mergeTotals(rows) })).sort((a, b) => b.turns - a.turns)
+    : undefined;
+
+  // byHour
+  let hasHour = false;
+  const byHour = Array.from({ length: 24 }, (_, hour) => ({ hour, turns: 0, tokens: 0 }));
+  for (const { report } of entries) {
+    if (!report.byHour?.length) continue;
+    hasHour = true;
+    for (const h of report.byHour) {
+      if (h.hour >= 0 && h.hour < 24) {
+        byHour[h.hour].turns += h.turns || 0;
+        byHour[h.hour].tokens += h.tokens || 0;
+      }
+    }
+  }
+
+  // harnesses picker options
+  const harnessesMap = new Map<string, string>();
+  let anyHarnesses = false;
+  for (const { report } of entries) {
+    if (!report.harnesses) continue;
+    anyHarnesses = true;
+    for (const h of report.harnesses) harnessesMap.set(h.id, h.label);
+  }
+  const harnesses = anyHarnesses
+    ? [...harnessesMap.entries()].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label))
+    : undefined;
+
+  // topChats (top 10 across all hosts by apiCost then turns)
+  const topChatsList: TopChat[] = [];
+  let anyTopChats = false;
+  for (const { hostName, isPrimary, report, scopeId } of entries) {
+    if (!report.topChats) continue;
+    anyTopChats = true;
+    for (const c of report.topChats) {
+      const dupBot = (botNameHosts.get(c.botName.toLowerCase())?.size ?? 0) > 1;
+      topChatsList.push({
+        ...c,
+        chatId: !isPrimary && scopeId ? scopeId(c.chatId) : c.chatId,
+        botId: !isPrimary && scopeId ? scopeId(c.botId) : c.botId,
+        botName: dupBot ? c.botName + " · " + hostName : c.botName,
+      });
+    }
+  }
+  const topChats = anyTopChats
+    ? topChatsList.sort((a, b) => (b.apiCost ?? 0) - (a.apiCost ?? 0) || b.turns - a.turns).slice(0, 10)
+    : undefined;
+
+  // tips (deduplicated by text, prefixed only when multi-host cache tip names a bot)
+  const seenTips = new Set<string>();
+  const tips: SavingTip[] = [];
+  let anyTips = false;
+  for (const { hostName, report } of entries) {
+    if (!report.tips) continue;
+    anyTips = true;
+    for (const tip of report.tips) {
+      const text = tip.kind === "cache" ? hostName + ": " + tip.text : tip.text;
+      if (seenTips.has(text)) continue;
+      seenTips.add(text);
+      tips.push({ ...tip, text });
+    }
+  }
+
+  const decisions = mergeDecisions(entries.map((e) => e.report.decisions));
+
+  return {
+    ...first,
+    totals: mergeTotals(entries.map((e) => e.report.totals)),
+    byDay,
+    ...(byGroup ? { byGroup } : {}),
+    byModel,
+    byBot,
+    ...(byHarness ? { byHarness } : {}),
+    ...(bySource ? { bySource } : {}),
+    ...(hasHour ? { byHour } : {}),
+    ...(harnesses ? { harnesses } : {}),
+    ...(topChats ? { topChats } : {}),
+    ...(anyTips ? { tips } : {}),
+    ...(decisions ? { decisions } : { decisions: undefined }),
+  };
+}
