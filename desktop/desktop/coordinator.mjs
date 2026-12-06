@@ -18,8 +18,23 @@
 // reads them. A thread reports its first result once (and any later failure), never each turn the person has there.
 import { randomUUID } from "node:crypto";
 import { assertProject, canUseProject } from "./access.mjs";
+import { roleOfMember, visible } from "./link/team.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { turnLive } from "./child-work.mjs";
+import {
+  DECISION_PROVIDERS,
+  WAKE_QUESTIONS,
+  WAKE_SKIP,
+  decide,
+  decisionEndpoint,
+  percent,
+  routingField,
+  routingOf,
+  routingQuestions,
+  routingState,
+  routingVerdict,
+  wakeState,
+} from "./decisions.mjs";
 
 export const PROJECT_COORDINATOR = "project-coordinator-v1";
 /** The calls a paired device needs before the capability means anything to it. */
@@ -51,7 +66,7 @@ export const COORDINATOR_PLAYBOOK = [
     "Batch your questions into one card (ask_person). Use thread_status before you report or plan, so you work from where things stand.",
 ].join("\n");
 
-/** A coordinator setting as saved, checked: { botId, model?, thinking? }, or null for none. */
+/** A coordinator setting as saved, checked: { botId, model?, thinking?, routing? }, or null for none. */
 export function coordinatorField(value) {
   if (value == null) return null;
   if (typeof value !== "object" || Array.isArray(value) || typeof value.botId !== "string" || !value.botId || value.botId.length > 256)
@@ -68,6 +83,9 @@ export function coordinatorField(value) {
     if (typeof value.thinking !== "string" || !THINKING.includes(value.thinking)) throw new Error("Choose low, medium, high or xhigh thinking, or none.");
     out.thinking = value.thinking;
   }
+  // Decision-model routing ("decision-routing-v1", desktop/decisions.mjs): off unless set here or in Settings.
+  const routing = routingField(value.routing);
+  if (routing) out.routing = routing;
   return out;
 }
 
@@ -110,6 +128,10 @@ export class Coordinator {
     this.wakes = new Map();
     /** Projects whose coordinator waits to be woken, with the depth of the work that asked. */
     this.pending = new Map();
+    /** For tests: the fetch decision requests go through. */
+    this.fetch = undefined;
+    /** Projects with a wake decision in flight, so a second card doesn't ask again. */
+    this.gating = new Set();
     ws.events?.on("turn", ({ chat, run }) => this.turnEnded(chat, run));
     ws.events?.on("task.status", ({ task, to }) => this.taskMoved(task, to));
   }
@@ -384,7 +406,7 @@ export class Coordinator {
     if (waiting === undefined) setImmediate(() => this.flush(project.id));
     return true;
   }
-  /** Sends a waiting wake when the project chat is free. */
+  /** Sends a waiting wake when the project chat is free; with wake gating on, a decision model may skip it first. */
   flush(projectId) {
     const depth = this.pending.get(projectId);
     if (depth === undefined || this.ws.closing) return;
@@ -396,6 +418,32 @@ export class Coordinator {
     if (this.ws.active.has(chat.id)) return;
     this.pending.delete(projectId);
     if (this.ws.queues?.get(chat.id)?.length) return;
+    const routing = routingOf(project, this.ws.state.settings);
+    if (routing?.gateWakes) {
+      // Keep the pending wake queued until the in-flight classification finishes, so a new blocker or review card
+      // arriving mid-flight is never dropped.
+      if (this.gating.has(projectId)) {
+        this.pending.set(projectId, Math.min(depth, this.pending.get(projectId) ?? depth));
+        return;
+      }
+      this.gating.add(projectId);
+      this.gateWake(project, chat, routing)
+        .then((skip) => {
+          this.gating.delete(projectId);
+          if (!skip) this.sendWake(project, chat, bot, depth);
+          else if (this.pending.has(projectId)) setImmediate(() => this.flush(projectId));
+        })
+        .catch(() => {
+          this.gating.delete(projectId);
+          this.sendWake(project, chat, bot, depth);
+        });
+      return;
+    }
+    this.sendWake(project, chat, bot, depth);
+  }
+  sendWake(project, chat, bot, depth) {
+    if (this.ws.closing || this.ws.active.has(chat.id) || this.ws.queues?.get(chat.id)?.length) return;
+    const projectId = project.id;
     const now = Date.now();
     const times = (this.wakes.get(projectId) ?? []).filter((t) => t > now - WAKE_WINDOW_MS);
     if (times.length >= WAKE_LIMIT) return;
@@ -407,6 +455,174 @@ export class Coordinator {
     } catch (error) {
       console.error("Coordinator wake:", error?.message ?? error);
     }
+  }
+
+  // ── Decision-model routing ("decision-routing-v1", desktop/decisions.mjs) ────────────────────────────────────────
+
+  /** The endpoint a decision model is reached at, only when its keyed provider is switched on (the key stays in the vault). */
+  decisionEndpoint(model) {
+    if (!DECISION_PROVIDERS.includes(model?.provider)) return null;
+    const enabled = this.ws.providers?.enabled?.();
+    const provider = Array.isArray(enabled) ? enabled.find((p) => p.id === model.provider) : this.ws.providers?.get?.(model.provider);
+    if (!provider || provider.id !== model.provider || typeof provider.connection !== "function") return null;
+    if (typeof this.ws.providers?.isEnabled === "function" && !this.ws.providers.isEnabled(provider)) return null;
+    return decisionEndpoint(model.provider, provider.connection());
+  }
+  /** Asks the decision model, and records the call as usage. Throws on any failure. */
+  async ask(model, state, questions, { projectId, kind }) {
+    const result = await decide({ endpoint: this.decisionEndpoint(model), model: model.model, state, questions, ...(this.fetch && { fetch: this.fetch }) });
+    this.recordUsage(model, result, { projectId, kind });
+    return result;
+  }
+  /** A decision call's usage, kept with the computer's other model use (prompt tokens, no output, its cost). */
+  recordUsage(model, result, { projectId, kind }) {
+    try {
+      this.ws.recordDecisionUsage?.({ provider: model.provider, model: model.model, input: result.usage.input, output: 0, ...(Number.isFinite(result.usage.cost) && { cost: result.usage.cost }), latencyMs: result.latencyMs, projectId, kind });
+    } catch {}
+  }
+
+  /** Whether an author (owner or team member) is allowed by their team role to use `botId`. */
+  authorCanUseBot(author, botId) {
+    const memberId = author?.memberId;
+    if (!memberId || memberId === "owner") return true;
+    const team = this.ws.teamOf?.();
+    if (!team) return false;
+    const role = roleOfMember(team, memberId);
+    return !!role && visible(role, botId);
+  }
+
+  /**
+   * Whether a message sent to nobody in particular should be routed: routing is on for the project and the text names
+   * none of its bots with an @ ("@Glory, ..." is the person picking, and costs no decision).
+   */
+  wantsRoute(project, text, author) {
+    if (!project || !routingOf(project, this.ws.state.settings)) return false;
+    const { coordinator, bots } = this.routable(project, author);
+    if (!coordinator || !bots.length) return false;
+    const lower = String(text ?? "").toLowerCase();
+    return ![coordinator, ...bots].some((b) => b.name && lower.includes("@" + b.name.toLowerCase()));
+  }
+
+  /** The bots a project chat may route to: visible, with project access, and allowed by the author's team role. */
+  routable(project, author) {
+    const rawCoordinator = this.botOf(project);
+    const coordinator = rawCoordinator && this.authorCanUseBot(author, rawCoordinator.id) ? rawCoordinator : null;
+    const bots = this.ws.state.bots.filter(
+      (b) => !b.hidden && b.id !== coordinator?.id && b.id !== rawCoordinator?.id && canUseProject(this.ws.state, b, project) && this.authorCanUseBot(author, b.id),
+    );
+    return { coordinator, bots };
+  }
+  /** The last few messages of a project chat, with who said each, for a routing decision's state. */
+  recent(chat, skipRunId) {
+    const name = (id) => this.ws.state.bots.find((b) => b.id === id)?.name ?? "A bot";
+    return (chat?.messages ?? [])
+      .filter((m) => m.text && !m.interim && m.role !== "command" && m.runId !== skipRunId)
+      .slice(-6)
+      .map((m) => ({ from: m.projectCard ? "Botkins (result card)" : m.role === "user" ? m.author?.name ?? "Person" : name(m.botId), text: m.text }));
+  }
+
+  /**
+   * Picks who answers a message sent to nobody in particular in a project chat, with the decision model. Returns
+   * `{ botId, routing }`: the specialist when it is a confident pick that needs no planning, else the coordinator;
+   * `routing` is what the trace shows. Null when routing is off or there is no coordinator (nothing changes then).
+   */
+  async route(project, chat, message, { skipRunId, author } = {}) {
+    const routing = routingOf(project, this.ws.state.settings);
+    const { coordinator, bots } = this.routable(project, author);
+    if (!routing || !coordinator || !bots.length) return null;
+    const base = { model: routing.model.model, provider: routing.model.provider, threshold: routing.threshold, at: Date.now() };
+    try {
+      const state = routingState({ project, bots, coordinator, recent: this.recent(chat, skipRunId), message });
+      const { answers, latencyMs, usage } = await this.ask(routing.model, state, routingQuestions({ bots, coordinator }), { projectId: project.id, kind: "route" });
+      const verdict = routingVerdict(answers, { coordinatorId: coordinator.id, threshold: routing.threshold });
+      // Recheck author permission before assigning a specialist (in case the team role changed while classifying).
+      const finalVerdict = verdict.specialist && !this.authorCanUseBot(author, verdict.botId) ? { botId: coordinator.id, specialist: false, reason: "coordinator" } : verdict;
+      const probabilities = Object.fromEntries(Object.entries(answers.agent.probabilities).map(([id, p]) => [id === "coordinator" ? coordinator.id : id, Math.round(p * 1000) / 1000]));
+      return {
+        botId: finalVerdict.botId,
+        routing: {
+          ...base,
+          botId: finalVerdict.botId,
+          specialist: finalVerdict.specialist,
+          reason: finalVerdict.reason,
+          confidence: Math.round((probabilities[finalVerdict.botId] ?? 0) * 1000) / 1000,
+          planning: Math.round(answers.needs_planning.p * 1000) / 1000,
+          probabilities,
+          latencyMs,
+          inputTokens: usage.input,
+        },
+      };
+    } catch (error) {
+      // Fail open: the coordinator answers, as it would with routing off.
+      return { botId: coordinator.id, routing: { ...base, botId: coordinator.id, specialist: false, reason: "error", error: String(error?.code ?? "DECISION_FAILED") } };
+    }
+  }
+
+  /** With wake gating on: true when the decision model is sure the unseen result cards need nothing from the coordinator. */
+  async gateWake(project, chat, routing) {
+    const coordinator = this.botOf(project);
+    const seen = chat.members?.[coordinator?.id]?.seen ?? 0;
+    const evaluatedMessages = chat.messages.slice(seen).filter((m) => m.projectCard);
+    const cards = evaluatedMessages.map((m) => m.projectCard);
+    if (!cards.length) return false;
+    // A failure, a blocker or a card that waits on the person always wakes it.
+    if (cards.some((c) => c.state === "failed" || c.state === "blocked" || c.needsYou)) return false;
+    const snapshotLen = chat.messages.length;
+    const lastEvaluated = evaluatedMessages.at(-1);
+    try {
+      const { answers, latencyMs } = await this.ask(routing.model, wakeState({ project, cards }), WAKE_QUESTIONS, { projectId: project.id, kind: "wake" });
+      const skip = 1 - answers.needs_coordinator.p >= WAKE_SKIP;
+      // Recheck whether any new result cards arrived while the decision was in flight; never apply an old skip to new cards.
+      const newerCards = chat.messages.slice(snapshotLen).filter((m) => m.projectCard).map((m) => m.projectCard);
+      if (newerCards.length) {
+        if (newerCards.some((c) => c.state === "failed" || c.state === "blocked" || c.needsYou)) return false;
+        // Re-evaluate newer cards on the next flush instead of skipping them blindly.
+        this.pending.set(project.id, this.pending.get(project.id) ?? 0);
+        return false;
+      }
+      if (lastEvaluated?.projectCard) lastEvaluated.projectCard.wake = { skipped: skip, needs: Math.round(answers.needs_coordinator.p * 1000) / 1000, model: routing.model.model, latencyMs };
+      this.ws.save();
+      return skip;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Test routing (Project › Coordinator, `botkins projects route`): what the decision model would do with a sample
+   * message, with every bot's probability. Sample-only by default (never exports the project's brief or chat history
+   * during a test preview). Nothing is sent in chat and no bot answers.
+   */
+  async testRoute(projectId, message, { model } = {}) {
+    const project = this.ws.projects.get(projectId);
+    if (typeof message !== "string" || !message.trim() || message.length > 4000) throw new Error("Write a sample message of up to 4,000 characters.");
+    const routing = routingOf(project, this.ws.state.settings);
+    const chosen = model ? routingOf({ coordinator: { routing: { model } } }, this.ws.state.settings) : routing;
+    if (!chosen) throw new Error("Choose a decision model first: Settings › Models › Decision model, or this project's Coordinator settings.");
+    const { coordinator, bots } = this.routable(project);
+    if (!coordinator) throw new Error("Set this project's coordinator first.");
+    if (!bots.length) throw new Error("Give another bot access to this project first: there is nobody to route to.");
+    const state = routingState({ project: { name: project.name }, bots, coordinator, recent: [], message });
+    const { answers, latencyMs, usage } = await this.ask(chosen.model, state, routingQuestions({ bots, coordinator }), { projectId: project.id, kind: "test" });
+    const verdict = routingVerdict(answers, { coordinatorId: coordinator.id, threshold: chosen.threshold });
+    const name = (id) => (id === "coordinator" ? coordinator.name : this.ws.state.bots.find((b) => b.id === id)?.name ?? id);
+    return {
+      model: chosen.model.model,
+      answeredBy: chosen.model.model,
+      provider: chosen.model.provider,
+      threshold: chosen.threshold,
+      botId: verdict.botId,
+      bot: name(verdict.botId),
+      specialist: verdict.specialist,
+      reason: verdict.reason,
+      planning: answers.needs_planning.p,
+      latencyMs,
+      inputTokens: usage.input,
+      ...(Number.isFinite(usage.cost) && { cost: usage.cost }),
+      options: Object.entries(answers.agent.probabilities)
+        .map(([id, p]) => ({ botId: id === "coordinator" ? coordinator.id : id, name: name(id), coordinator: id === "coordinator", probability: p, percent: percent(p) }))
+        .sort((a, b) => b.probability - a.probability),
+    };
   }
 
   /** thread_start, brief_update and thread_status, for a bot wearing the Coordinator role in its project chat. */

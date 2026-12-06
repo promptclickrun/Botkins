@@ -839,6 +839,9 @@ export function rescopeResult(name, hostId, result) {
   if (name === "taskPipelines" && Array.isArray(result)) return result.map((p) => (p && typeof p === "object" && hasText(p.id) ? { ...p, id: scopePipelineId(p.id, s), ...(hasText(p.projectId) && { projectId: s(p.projectId) }) } : p));
   if (name === "saveTaskPipeline" && result && typeof result === "object" && hasText(result.id)) return { ...result, id: scopePipelineId(result.id, s), ...(hasText(result.projectId) && { projectId: s(result.projectId) }) };
   if (name === "setProjectCoordinator" && result && typeof result === "object" && hasText(result.botId)) return { ...result, botId: s(result.botId) };
+  // Test routing ("decision-routing-v1"): the chosen bot and each option name bots of that computer.
+  if (name === "testProjectRouting" && result && typeof result === "object" && hasText(result.botId))
+    return { ...result, botId: s(result.botId), ...(Array.isArray(result.options) && { options: result.options.map((o) => (o && hasText(o.botId) ? { ...o, botId: s(o.botId) } : o)) }) };
   if (name === "projectThreadStatus" && result && typeof result === "object") {
     return {
       ...result,
@@ -1322,6 +1325,14 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
     const nextArgs = [rest, ...args.slice(1)];
     if (targetHost === LOCAL_HOST_ID) return { kind: "local", args: nextArgs };
     return { kind: "remote", hostId: targetHost, name, args: unscopeValueForHost(nextArgs, targetHost) };
+  }
+
+  // `testProjectRouting(projectId, message, model?)` -> route solely by projectId, never inspecting free-text `message`.
+  if (name === "testProjectRouting") {
+    const [projectId, message, model] = args;
+    const targetHost = hasText(projectId) ? hostOfId(projectId) : LOCAL_HOST_ID;
+    if (targetHost === LOCAL_HOST_ID) return { kind: "local", args };
+    return { kind: "remote", hostId: targetHost, name, args: [unscopeId(projectId), message, ...(model !== undefined ? [model] : [])] };
   }
 
   // `setModel(scope, id, ...)` -> when scope is "bot" or "chat", route by `id`; when "default", route to settingsHost.

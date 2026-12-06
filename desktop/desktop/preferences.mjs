@@ -591,6 +591,12 @@ export function changeSettings(settings, patch) {
         if (taskLimitField(key, value) === null) delete next[key];
         else next[key] = value;
         break;
+      case "decisionSensitivity":
+        // How sure a decision model must be to send a project message straight to a specialist (desktop/decisions.mjs).
+        if (value === null) delete next.decisionSensitivity;
+        else if (value === "conservative" || value === "balanced") next.decisionSensitivity = value;
+        else throw new Error("Choose conservative or balanced.");
+        break;
       case "tasksCreatorReviewExisting":
         if (typeof value !== "boolean") throw new Error("Choose on or off");
         next.tasksCreatorReviewExisting = value;

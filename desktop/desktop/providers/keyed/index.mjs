@@ -32,6 +32,12 @@ function chats(item) {
   return !(Number.isFinite(retired) && retired < Date.now());
 }
 
+/** An entry whose only output is decisions (OpenRouter's `architecture.output_modalities`, or a gateway's `output_modalities`). */
+function decisionOnly(item) {
+  const out = item?.architecture?.output_modalities ?? item?.output_modalities;
+  return Array.isArray(out) && out.length > 0 && out.every((m) => m === "decisions");
+}
+
 /**
  * The thinking levels a server's model list declares for a model, or [] when it says nothing.
  * Only an explicit declaration counts: a list of levels (`supported_reasoning_efforts`, as some
@@ -55,6 +61,8 @@ export { KEYED, KEYED_EFFORTS, KEYED_IDS, KEY_PATHS } from "./config.mjs";
 export const keyVaultId = (id) => "terminal-provider-" + id;
 
 const LIST_MS = 7000;
+/** A configured model that is a decision classifier, by its name (Microsoft-Decision-1.1, jev-1.14, systemone). */
+const DECISION_ID = /decision|systemone|system-one|(^|[/_-])jev([._-]|$)/i;
 /** OpenRouter's list is large and changes slowly. */
 const OPENROUTER_FRESH = 10 * 60_000;
 const MAX_LISTED = 500;
@@ -234,7 +242,8 @@ export class KeyedProvider extends ModelProvider {
     } catch (error) {
       throw new Error("Couldn't read the model list from " + new URL(config.baseUrl).host + ": " + (error?.cause?.code ?? error?.message ?? error));
     }
-    const items = (Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : []).filter((item) => typeof item === "string" || chats(item));
+    // A decision model (`output_modalities` naming decisions, "decision-routing-v1") never holds a chat: it is offered in the Decision model picker only.
+    const items = (Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : []).filter((item) => typeof item === "string" || (chats(item) && !decisionOnly(item)));
     const seen = new Map();
     for (const item of items) {
       const id = typeof item === "string" ? item : item?.id;
@@ -255,7 +264,7 @@ export class KeyedProvider extends ModelProvider {
       throw error;
     }
     const models = (Array.isArray(body?.data) ? body.data : [])
-      .filter((model) => typeof model?.id === "string" && model.id && Array.isArray(model.supported_parameters) && model.supported_parameters.includes("tools"))
+      .filter((model) => typeof model?.id === "string" && model.id && Array.isArray(model.supported_parameters) && model.supported_parameters.includes("tools") && !decisionOnly(model))
       .map((model) => {
         const reasoning = model.supported_parameters.includes("reasoning");
         const input = model.architecture?.input_modalities;
@@ -278,6 +287,34 @@ export class KeyedProvider extends ModelProvider {
       });
     this.listed = { time: Date.now(), models };
     return models;
+  }
+  /**
+   * The decision models ("decision-routing-v1", desktop/decisions.mjs) this provider offers: [{ id, name, price? }].
+   * OpenRouter lists them by `output_modalities=decisions`; they can't call tools, so its chat list (above) never has
+   * them. Foundry and an OpenAI endpoint have no such filter: their configured models whose id names a decision or
+   * System One model are offered, and the person can name any other in the picker.
+   */
+  async decisionModels() {
+    if (this.id === "openrouter") {
+      if (this.decisions && Date.now() - this.decisions.time < OPENROUTER_FRESH) return this.decisions.models;
+      let body;
+      try {
+        body = await this.json(OPENROUTER_BASE + "/models?output_modalities=decisions", {});
+      } catch (error) {
+        if (this.decisions) return this.decisions.models;
+        throw error;
+      }
+      const models = (Array.isArray(body?.data) ? body.data : [])
+        .filter((m) => typeof m?.id === "string" && m.id && Array.isArray(m.architecture?.output_modalities) && m.architecture.output_modalities.includes("decisions"))
+        .slice(0, MAX_LISTED)
+        .map((m) => {
+          const price = Number(m.pricing?.prompt);
+          return { id: m.id, name: typeof m.name === "string" && m.name.trim() ? m.name.trim() : m.id, ...(Number.isFinite(price) && { price: price * 1e6 }) };
+        });
+      this.decisions = { time: Date.now(), models };
+      return models;
+    }
+    return (this.config().models ?? []).filter((m) => DECISION_ID.test(m.id) || DECISION_ID.test(m.name ?? "")).map((m) => ({ id: m.id, name: m.name ?? m.id }));
   }
   async openSession() {
     throw new Error(

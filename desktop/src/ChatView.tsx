@@ -1,3 +1,4 @@
+import { routedLabel } from "./shared/projectCoordinator";
 import AlertActions, { hasProactiveTeam } from "./AlertActions";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
 import WorkflowActionCard from "./WorkflowActionCard";
@@ -416,6 +417,8 @@ function ChatViewBody({
   /** In a project chat, who a person's message went to, and on which model. */
   const agentCaption = (m: Message) => {
     if (!chat.projectChat || !m.agent) return null;
+    // Routed by a decision model ("decision-routing-v1"): "Routed to Glory · microsoft-decision-1.1 · 94%".
+    if (m.routed) return <small className="message-agent message-routed" title={m.routed.latencyMs !== undefined ? "Decided in " + m.routed.latencyMs + " ms" : undefined}>{routedLabel(m.routed, (id) => state.bots.find((b) => b.id === id)?.name)}</small>;
     const to = state.bots.find((b) => b.id === m.agent!.botId)?.name ?? "Removed bot";
     return <small className="message-agent">{"To " + to + (m.agent.model ? " · " + modelLabel(m.agent.model, models, defaultProvider) : "")}</small>;
   };

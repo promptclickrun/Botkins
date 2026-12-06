@@ -359,6 +359,16 @@ test("a project's coordinator, Brief, threads and their status from the command 
   const status = (await botkins(["projects", "thread-status", "Plain", "--json"])).json();
   assert.deepEqual(status.threads.map((entry) => [entry.chatId, entry.title, entry.kind]), [[started.json().chatId, "Survey", "chat"]]);
   assert.match((await botkins(["projects", "thread-start", "Plain", "--bot", "Nova", "--where", "worktree", "Fix"])).err, /project folder/);
+  // Decision-model routing ("decision-routing-v1"): off by default, set per project, and Test routing.
+  assert.doesNotMatch((await botkins(["projects", "coordinator", "Plain"])).out, /routes with/);
+  const routing = await botkins(["projects", "coordinator", "Plain", "--decision", "openrouter/typesafe/jev-1.14", "--sensitivity", "balanced", "--gate-wakes", "on", "--json"]);
+  assert.equal(routing.exit, 0, routing.err);
+  assert.deepEqual(routing.json().coordinator.routing, { model: { provider: "openrouter", model: "typesafe/jev-1.14" }, sensitivity: "balanced", gateWakes: true });
+  assert.equal(routing.json().coordinator.bot.name, "Nova", "routing keeps the coordinator");
+  assert.match((await botkins(["projects", "coordinator", "Plain"])).out, /It routes with openrouter\/typesafe\/jev-1\.14, balanced, and gates result-card wakes\./);
+  assert.deepEqual((await botkins(["projects", "coordinator", "Plain", "--decision", "off", "--gate-wakes", "off", "--json"])).json().coordinator.routing, { model: "off", sensitivity: "balanced" });
+  assert.equal((await botkins(["projects", "coordinator", "Plain", "--sensitivity", "wild"])).exit !== 0, true);
+  assert.match((await botkins(["projects", "route", "Plain", "fix the build"])).err, /no decision model|Choose a decision model first|nobody to route to/i, "routing is off for the project");
   assert.equal((await botkins(["projects", "coordinator", "Plain", "--clear", "--json"])).json().coordinator, null);
   const lines = await changes();
   assert.ok(lines.includes("projects.coordinator Plain") && lines.includes("projects.brief Plain") && lines.includes("projects.threadStart Plain"));

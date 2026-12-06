@@ -2,7 +2,32 @@
 // result card in the project chat, the Threads rail's filters, and the coordinator setting's summary. Plain logic
 // shared by the computer's window and the phone (mobile/src/features/projects/coordinator.ts re-exports it).
 
-export type CoordinatorSetting = { botId: string; model?: { model: string; provider?: string; source?: string }; thinking?: "low" | "medium" | "high" | "xhigh" };
+/** A decision model ("decision-routing-v1"): a classifier from a keyed provider. */
+export type DecisionModel = { provider: "openrouter" | "foundry" | "openai-api"; model: string };
+export type DecisionSensitivity = "conservative" | "balanced";
+/** A project's routing: a decision model of its own (or "off"; none inherits Settings), how sure it must be, and wake gating. */
+export type CoordinatorRouting = { model?: DecisionModel | "off"; sensitivity?: DecisionSensitivity; gateWakes?: boolean };
+export type CoordinatorSetting = { botId: string; model?: { model: string; provider?: string; source?: string }; thinking?: "low" | "medium" | "high" | "xhigh"; routing?: CoordinatorRouting };
+/** The routing trace on a person's message: who answers, by which decision model, how sure, and why. */
+export type RoutedTrace = { botId: string; model: string; confidence?: number; specialist: boolean; reason: string; latencyMs?: number };
+/** One option of a Test routing answer. */
+export type RoutingOption = { botId: string; name: string; coordinator: boolean; probability: number; percent: number };
+export type RoutingTest = {
+  model: string;
+  answeredBy?: string;
+  provider: string;
+  threshold: number;
+  botId: string;
+  bot: string;
+  specialist: boolean;
+  reason: string;
+  planning: number;
+  latencyMs: number;
+  inputTokens?: number;
+  cost?: number;
+  options: RoutingOption[];
+};
+export type DecisionModelEntry = { provider: DecisionModel["provider"]; model: string; name: string; providerName: string; price?: number };
 export type ProjectBrief = { text: string; updatedAt?: number; updatedBy?: string };
 export type ProjectCard = {
   kind: "thread" | "task" | "epic";
@@ -103,6 +128,42 @@ export function coordinatorSummary(setting: CoordinatorSetting | undefined | nul
   if (setting.model) parts.push(modelName ? modelName(setting.model.model) : setting.model.model);
   if (setting.thinking) parts.push(thinkingLabel(setting.thinking) + " thinking");
   return parts.join(" · ");
+}
+
+export const SENSITIVITY_OPTIONS: { id: DecisionSensitivity; label: string; detail: string }[] = [
+  { id: "conservative", label: "Conservative", detail: "A specialist answers only when the decision model is at least 85% sure." },
+  { id: "balanced", label: "Balanced", detail: "A specialist answers when the decision model is at least 75% sure." },
+];
+
+const REASONS: Record<string, string> = {
+  coordinator: "the coordinator was the best fit",
+  "low-confidence": "not sure enough",
+  "close-call": "too close to call",
+  "needs-planning": "needs planning",
+  error: "decision model unavailable",
+};
+/** Why a routed message went to the coordinator, in a few words. */
+export const routingReason = (reason: string) => REASONS[reason] ?? reason;
+
+/** The short name of a decision model: its last path part ("microsoft/microsoft-decision-1.1" is "microsoft-decision-1.1"). */
+export const decisionModelName = (model: string) => model.split("/").pop() || model;
+
+/** The trace under a routed message: "Routed to Glory · microsoft-decision-1.1 · 94%". */
+export function routedLabel(trace: RoutedTrace | undefined, botName: (id: string) => string | undefined): string {
+  if (!trace) return "";
+  const who = botName(trace.botId) ?? "the coordinator";
+  const pct = Number.isFinite(trace.confidence) ? Math.round((trace.confidence as number) * 100) + "%" : "";
+  if (trace.specialist) return ["Routed to " + who, decisionModelName(trace.model), pct].filter(Boolean).join(" · ");
+  return "Kept with " + who + " · " + routingReason(trace.reason) + (trace.reason !== "error" ? " · " + decisionModelName(trace.model) : "");
+}
+
+/** One line on how a project routes: off, inheriting Settings, or its own model, with its sensitivity and wake gating. */
+export function routingSummary(routing: CoordinatorRouting | undefined, global: DecisionModel | undefined | null): string {
+  if (routing?.model === "off") return "Off for this project. Messages that name no bot go to the coordinator.";
+  const model = routing?.model ?? global;
+  if (!model) return "Off. Messages that name no bot go to the coordinator.";
+  const sens = SENSITIVITY_OPTIONS.find((o) => o.id === (routing?.sensitivity ?? "conservative"))?.label ?? "Conservative";
+  return "On with " + decisionModelName(model.model) + (routing?.model ? "" : " (from Settings)") + " · " + sens + (routing?.gateWakes ? " · gates result-card wakes" : "");
 }
 
 /** The agent a project chat's next message goes to: the person's pick, else the coordinator, else the last agent, else its first bot. */

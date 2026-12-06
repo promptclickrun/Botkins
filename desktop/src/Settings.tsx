@@ -1,3 +1,4 @@
+import { DecisionModelSetting, hasDecisionRouting } from "./DecisionRouting";
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   Bell,
@@ -450,6 +451,11 @@ export default function Settings({
                 </Group>
               )}
               {failover && <ModelHolds holds={state.modelHolds ?? []} models={modelCatalog.models} canClear={!memberHost} fail={fail} />}
+              {hasDecisionRouting(state) && !memberHost && (
+                <Group title="Decision model" footer="Off unless you pick one. A small classifier that reads a project chat message that names no bot and sends it straight to the right specialist when it is sure, instead of spending a full Coordinator turn on routing. Each project can override it under Coordinator.">
+                  <DecisionModelSetting state={state} fail={fail} />
+                </Group>
+              )}
               {!memberHost && (
                 <Group>
                   <button type="button" className="set-row set-row-link" onClick={() => setSection("harness")}>

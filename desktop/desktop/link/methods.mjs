@@ -80,6 +80,8 @@ export const MCP_APP_METHODS = ["mcpApps.view", "mcpApps.callTool", "mcpApps.rea
 /** A project's jobs ("project-jobs-v1"; desktop/jobs.mjs), the owner's alone (team.mjs). `jobArgs` cuts each to its shape. */
 /** A project's Coordinator, Brief and threads ("project-coordinator-v1"; desktop/coordinator.mjs), the owner's alone (team.mjs). `coordinatorArgs` cuts each to its shape. */
 export const COORDINATOR_METHODS = ["setProjectCoordinator", "projectBrief", "setProjectBrief", "projectThreadStatus", "startProjectThread"];
+/** Decision-model routing ("decision-routing-v1"; desktop/decisions.mjs), the owner's alone (team.mjs): the decision models to pick from, and Test routing. */
+export const DECISION_METHODS = ["decisionModels", "testProjectRouting"];
 /** Task pipelines ("task-pipelines-v1"; desktop/pipelines.mjs). Reading, moving a task's stage and deciding a gate are a person's on a task they may act on (team.mjs); the rest the owner's. `pipelineArgs` cuts each to its shape. */
 export const PIPELINE_METHODS = ["taskPipelines", "saveTaskPipeline", "deleteTaskPipeline", "setProjectPipeline", "setTaskPipeline", "moveTaskStage", "taskStageGate"];
 export const JOB_METHODS = new Set(["projectJobSetup", "approveJobSetup", "startProjectJob", "projectJobStatus", "bringInJob", "catchUpJob", "removeJobWorktree", "startJobTurn"]);
@@ -201,6 +203,8 @@ export const REMOTE_METHODS = new Set([
   ...JOB_METHODS,
   // A project's Coordinator, Brief and threads ("project-coordinator-v1").
   ...COORDINATOR_METHODS,
+  // Decision-model routing ("decision-routing-v1").
+  ...DECISION_METHODS,
   // Task pipelines ("task-pipelines-v1").
   ...PIPELINE_METHODS,
   // Wiki
@@ -980,7 +984,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
       return next;
     }
   }
-  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /**
@@ -1324,7 +1328,7 @@ export function coordinatorArgs(method, args) {
     if (m != null && (typeof m !== "object" || Array.isArray(m) || !text(m.model, 200))) throw new Error("Choose a model for the coordinator, or none.");
     if (c.thinking != null && !["low", "medium", "high", "xhigh"].includes(c.thinking)) throw new Error("Choose low, medium, high or xhigh thinking, or none.");
     const keep = (key) => (text(m?.[key], 200) ? { [key]: m[key] } : {});
-    return [project, { botId: c.botId, ...(m && { model: { model: m.model, ...keep("provider"), ...keep("source") } }), ...(c.thinking && { thinking: c.thinking }) }];
+    return [project, { botId: c.botId, ...(m && { model: { model: m.model, ...keep("provider"), ...keep("source") } }), ...(c.thinking && { thinking: c.thinking }), ...(c.routing != null && { routing: routingArg(c.routing) }) }];
   }
   const o = args[1];
   if (!o || typeof o !== "object" || Array.isArray(o) || !text(o.botId, 256)) throw new Error("Choose the bot for this thread.");
@@ -1332,6 +1336,29 @@ export function coordinatorArgs(method, args) {
   if (o.where !== undefined && !["worktree", "checkout", "chat"].includes(o.where)) throw new Error("Choose worktree, checkout or chat.");
   if (o.title !== undefined && !text(o.title, 200)) throw new Error("A title is 200 characters at most.");
   return [project, { botId: o.botId, prompt: o.prompt, ...(o.where && { where: o.where }), ...(o.title && { title: o.title }) }];
+}
+
+/** A decision model as a paired device names it ("decision-routing-v1"): { provider, model }, cut to its shape. */
+function decisionModelArg(m) {
+  if (!m || typeof m !== "object" || Array.isArray(m) || !["openrouter", "foundry", "openai-api"].includes(m.provider) || typeof m.model !== "string" || !/^[\w.:/@+~-]{1,128}$/.test(m.model))
+    throw new Error("Choose a decision model, or none.");
+  return { provider: m.provider, model: m.model };
+}
+/** A project's routing setting ({ model?: model | "off", sensitivity?, gateWakes? }), cut to its shape; the computer checks the rest. */
+function routingArg(r) {
+  if (!r || typeof r !== "object" || Array.isArray(r)) throw new Error("Choose how this project routes messages.");
+  if (r.sensitivity != null && r.sensitivity !== "conservative" && r.sensitivity !== "balanced") throw new Error("Choose conservative or balanced.");
+  if (r.gateWakes != null && typeof r.gateWakes !== "boolean") throw new Error("Turn result-card wake gating on or off.");
+  return { ...(r.model === "off" ? { model: "off" } : r.model != null && { model: decisionModelArg(r.model) }), ...(r.sensitivity && { sensitivity: r.sensitivity }), ...(r.gateWakes === true && { gateWakes: true }) };
+}
+/** Decision-model calls ("decision-routing-v1"), cut to their shape: none, or a project, a sample message and an optional model. */
+export function decisionArgs(method, args) {
+  if (!DECISION_METHODS.includes(method)) return null;
+  if (method === "decisionModels") return [];
+  const project = args[0];
+  if (typeof project !== "string" || !project || project.length > 200 || project.includes("\0")) throw new Error("Unknown project");
+  if (typeof args[1] !== "string" || !args[1].trim() || args[1].length > 4000) throw new Error("Write a sample message of up to 4,000 characters.");
+  return [project, args[1], ...(args[2] != null ? [decisionModelArg(args[2])] : [])];
 }
 
 /**

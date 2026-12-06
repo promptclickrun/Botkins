@@ -419,11 +419,46 @@ export function projectsApi({ workspace, handlers, bot }) {
       else if (options?.bot !== undefined) {
         const chosen = bot(options.bot);
         const model = options.model !== undefined ? { model: text(options.model, 200, "the model") } : undefined;
-        handlers.setProjectCoordinator(found.id, { botId: chosen.id, ...(model && { model }), ...(options.thinking !== undefined && { thinking: oneOf(["low", "medium", "high", "xhigh"], options.thinking, "A thinking level") }) });
+        handlers.setProjectCoordinator(found.id, { botId: chosen.id, ...(model && { model }), ...(options.thinking !== undefined && { thinking: oneOf(["low", "medium", "high", "xhigh"], options.thinking, "A thinking level") }), ...(project(found.id).coordinator?.routing && { routing: project(found.id).coordinator.routing }) });
+      }
+      // Decision-model routing ("decision-routing-v1"): --decision provider/model|inherit|off, --sensitivity, --gate-wakes on|off.
+      if (options?.decision !== undefined || options?.sensitivity !== undefined || options?.gateWakes !== undefined) {
+        const current = project(found.id).coordinator;
+        if (!current) throw new ControlError("Set this project's coordinator first, with --bot.", "BAD_ARGUMENT");
+        const routing = { ...current.routing };
+        if (options.decision !== undefined) {
+          const ref = String(options.decision);
+          if (ref === "inherit") delete routing.model;
+          else if (ref === "off") routing.model = "off";
+          else {
+            const at = ref.indexOf("/");
+            if (at < 1) throw new ControlError("Name the decision model as provider/model, or inherit or off.", "BAD_ARGUMENT");
+            routing.model = { provider: ref.slice(0, at), model: ref.slice(at + 1) };
+          }
+        }
+        if (options.sensitivity !== undefined) routing.sensitivity = oneOf(["conservative", "balanced"], options.sensitivity, "A sensitivity");
+        if (options.gateWakes !== undefined) {
+          const on = oneOf(["on", "off"], options.gateWakes, "Wake gating");
+          if (on === "on") routing.gateWakes = true;
+          else delete routing.gateWakes;
+        }
+        const { routing: _old, ...rest } = current;
+        handlers.setProjectCoordinator(found.id, { ...rest, ...(Object.keys(routing).length && { routing }) });
       }
       const c = project(found.id).coordinator;
       const who = c && state().bots.find((entry) => entry.id === c.botId);
-      return { project: named(found), coordinator: c ? { bot: who ? { id: who.id, name: who.name } : { id: c.botId, name: null }, ...(c.model && { model: c.model.model }), ...(c.thinking && { thinking: c.thinking }) } : null };
+      return { project: named(found), coordinator: c ? { bot: who ? { id: who.id, name: who.name } : { id: c.botId, name: null }, ...(c.model && { model: c.model.model }), ...(c.thinking && { thinking: c.thinking }), ...(c.routing && { routing: c.routing }) } : null };
+    },
+    /** Test routing: what the project's decision model would do with a sample message. Sends nothing. */
+    async "projects.route"([ref, message, model]) {
+      const found = project(ref);
+      let choice;
+      if (model) {
+        const at = String(model).indexOf("/");
+        if (at < 1) throw new ControlError("Name the decision model as provider/model.", "BAD_ARGUMENT");
+        choice = { provider: String(model).slice(0, at), model: String(model).slice(at + 1) };
+      }
+      return handlers.testProjectRouting(found.id, text(message, 4000, "the sample message"), choice);
     },
     /** A project's Brief. With `options.text` it replaces it ("" clears it). */
     "projects.brief"([ref, options]) {

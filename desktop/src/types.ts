@@ -1,7 +1,7 @@
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
-import type { CoordinatorSetting, ProjectBrief, ProjectCard } from "./shared/projectCoordinator";
-export type { CoordinatorSetting, ProjectBrief, ProjectCard } from "./shared/projectCoordinator";
+import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
+export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
 import type { ChildWorkRow, ChildWorkStepView } from "./shared/childWork";
 import type { RoutineRunDetail, RoutineRunList } from "./shared/routineRuns";
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "./shared/askCard";
@@ -319,6 +319,8 @@ export type Message = {
   projectCard?: ProjectCard;
   /** In a project chat: the agent (and model) the person handed this message to. */
   agent?: MessageAgent;
+  /** In a project chat: who a decision model routed this message to, and how sure it was ("decision-routing-v1"). */
+  routed?: RoutedTrace;
   reactions?: { actor: string; emoji: string }[];
   clientMessageId?: string;
   voiceId?: string;
@@ -2042,6 +2044,8 @@ declare global {
         value: ModelChoice | null,
         fastMode?: FastMode | null,
       ): Promise<void>;
+      /** The Decision model ("decision-routing-v1"): a { provider, model } classifier, null to turn routing off. */
+      setModel(scope: "decision", id: null, value: DecisionModel | null): Promise<void>;
       /** Models and providers on hold for a quota or a sign-out ("model-failover-v1"). */
       modelHolds(): Promise<ModelHold[]>;
       /** Ends one hold early; answers the holds left. */
@@ -2204,6 +2208,9 @@ declare global {
       projectBrief?(projectId: string): Promise<ProjectBrief>;
       setProjectBrief?(projectId: string, text: string): Promise<ProjectBrief>;
       projectThreadStatus?(projectId: string): Promise<unknown>;
+      /** Decision-model routing ("decision-routing-v1"): the decision models to pick from, and Test routing. */
+      decisionModels?(): Promise<DecisionModelEntry[]>;
+      testProjectRouting?(projectId: string, message: string, model?: DecisionModel): Promise<RoutingTest>;
       startProjectThread?(projectId: string, options: { botId: string; prompt: string; where?: "worktree" | "checkout" | "chat"; title?: string }): Promise<{ chatId: string; where: string; branch?: string }>;
       /** Jobs (desktop/jobs.mjs): where a project's jobs start, and the setup commands of its repository. */
       projectJobSetup(projectId: string, folder?: string): Promise<JobSetup>;
@@ -3836,6 +3843,9 @@ export type Preferences = {
   routineModel?: ModelChoice;
   /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
   subagentModel?: ModelChoice;
+  /** The Decision model ("decision-routing-v1"): routes project messages that name no bot. Off when unset. */
+  decisionModel?: DecisionModel;
+  decisionSensitivity?: DecisionSensitivity;
   /** The Default compaction model ("compaction-models-v1"): compact-on-resume uses it before falling back to the chat's model. */
   compactionModel?: ModelChoice;
   /** The Backup model ("model-failover-v1"): a turn goes on with it when its model reaches a usage limit or its provider signs out. */

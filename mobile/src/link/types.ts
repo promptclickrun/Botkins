@@ -1,8 +1,8 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
 import type { ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
-import type { CoordinatorSetting, ProjectBrief, ProjectCard } from "../../../desktop/src/shared/projectCoordinator";
-export type { CoordinatorSetting, ProjectBrief, ProjectCard } from "../../../desktop/src/shared/projectCoordinator";
+import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
+export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
@@ -362,6 +362,8 @@ export type Message = {
   projectCard?: ProjectCard;
   /** In a project chat: the agent (and model) the person handed this message to ("project-chat-v1"). */
   agent?: { botId: string; model?: ModelChoice };
+  /** In a project chat: who a decision model routed this message to, and how sure it was ("decision-routing-v1"). */
+  routed?: RoutedTrace;
   reactions?: { actor: string; emoji: string }[];
   clientMessageId?: string;
   /** One utterance in live voice, identified across partials and the final transcript. */
@@ -1779,6 +1781,9 @@ export type Preferences = {
   routineModel?: ModelChoice;
   /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
   subagentModel?: ModelChoice;
+  /** The Decision model ("decision-routing-v1"): routes project messages that name no bot. Off when unset. */
+  decisionModel?: DecisionModel;
+  decisionSensitivity?: DecisionSensitivity;
   /** The Default compaction model ("compaction-models-v1"): compact-on-resume uses it before falling back to the chat's model. */
   compactionModel?: ModelChoice;
   /** The Backup model ("model-failover-v1"): a turn goes on with it when its model reaches a usage limit or its provider signs out. */
@@ -2032,6 +2037,7 @@ export type UsageExportRequest = { days: number; harness?: string; range?: { fro
  * "project-artifacts-v1" (artifacts attached to a project: `Project.artifacts` and three calls).
  * "project-chat-v1" (a project's own chat: `projectChat`, `ChatSummary.projectChat` and `lastAgent`, and `send`'s `agent`: the agent, and its model, per message).
  * "project-coordinator-v1" (a project's Coordinator and Brief: `Project.coordinator` and `brief`, `ChatSummary.thread`, `Message.projectCard`, and five calls).
+ * "decision-routing-v1" (a Decision model routes un-addressed project-chat messages: `Settings.decisionModel`, `CoordinatorSetting.routing`, `Message.routed`, `setModel("decision")`, `decisionModels` and `testProjectRouting`).
  * "sync-push-v1" (sealed sync updates on an open relay request),
  * "sync-stream-v1" (sealed follow updates on one streamed direct HTTP response with x-botkins-stream: frames-v1),
  * "stream-appends-v1" (boolean indicators and cursor-based text), "text-chunks-v1" (word chunks), and
@@ -3265,6 +3271,9 @@ export type Calls = {
   projectChat(projectId: string, botId?: string): string;
   /** A project's Coordinator ("project-coordinator-v1", owner only): the bot wearing the role, or null for none. */
   setProjectCoordinator(projectId: string, coordinator: CoordinatorSetting | null): CoordinatorSetting | null;
+  /** Decision-model routing ("decision-routing-v1", owner only): the decision models to pick from, and Test routing (sends nothing). */
+  decisionModels(): DecisionModelEntry[];
+  testProjectRouting(projectId: string, message: string, model?: DecisionModel): RoutingTest;
   projectBrief(projectId: string): ProjectBrief;
   /** Replaces the project's Brief ("" empties it). */
   setProjectBrief(projectId: string, text: string): ProjectBrief;
@@ -3304,7 +3313,7 @@ export type Calls = {
   clearApprovals(chatId?: string): void;
   models(): ModelInfo[];
   /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"), "backup" the Backup model and "botBackup" a bot's own ("model-failover-v1"); null clears them. */
-  setModel(scope: "global" | "routines" | "subagents" | "compaction" | "backup" | "botBackup" | "bot" | "chat", id: string | null, value: ModelChoice | null, fastMode?: FastMode | null): void;
+  setModel(scope: "global" | "routines" | "subagents" | "compaction" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
   /** Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first. */
   modelHolds(): ModelHold[];
   /** Ends one hold early, by its key (the owner's); answers the holds left. */
