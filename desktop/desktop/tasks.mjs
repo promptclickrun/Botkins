@@ -22,6 +22,7 @@ import { shownText } from "./shown-text.mjs";
 import { taskLimits } from "./task-limits.mjs";
 import { canUseProject, projectRefusal } from "./access.mjs";
 import { turnLive } from "./child-work.mjs";
+import { scopedChat } from "./scoped-chats.mjs";
 import {
   TASK_ROLES_CAPABILITY,
   REVIEW_RULES,
@@ -1166,39 +1167,31 @@ export class Tasks {
   }
   /**
    * Resolves the chat where an orchestrator/reviewer bot receives a task completion or failure notice.
-   * - Tasks under an Epic always use the Epic's dedicated orchestration chat so orchestration never blocks
-   *   behind the bot's main chat.
-   * - Standalone tasks use a dedicated review chat if the originating chat is missing, belongs to a different bot,
-   *   or is currently busy as the bot's main chat, a worker task chat, or with an explicit orchestratorBotId.
+   * Each bot keeps its own scoped chat for the work (desktop/scoped-chats.mjs), so a reviewer asked again
+   * after fixes, or an orchestrator getting the next result, picks up where it left off.
+   * - Tasks under an Epic use the bot's chat for that Epic. The orchestrator's one is the Epic's
+   *   `orchestrationChatId`; a reviewer's never replaces it.
+   * - Standalone tasks use the bot's chat for the task if the originating chat is missing, belongs to a different
+   *   bot, or is currently busy as the bot's main chat, a worker task chat, or with an explicit orchestratorBotId.
    */
   resolveReviewChat(task, reviewer) {
     const epic = this.ancestorEpic(task);
     if (epic) {
-      const existing = epic.orchestrationChatId && this.ws.state.chats.find((c) => c.id === epic.orchestrationChatId && c.botId === reviewer.id);
-      if (existing) {
-        if (task.reviewChatId !== existing.id) {
-          task.reviewChatId = existing.id;
-          this.ws.save();
-        }
-        return existing.id;
-      }
-      const chatId = this.ws.createChat(reviewer.id, "Epic · " + epic.title.slice(0, 70));
-      epic.orchestrationChatId = chatId;
-      task.reviewChatId = chatId;
+      const chat = scopedChat(this.ws, reviewer.id, { kind: "epic", id: epic.id }, epic.title, () => epic.orchestrationChatId);
+      if (epic.orchestratorBotId ? epic.orchestratorBotId === reviewer.id : !epic.orchestrationChatId) epic.orchestrationChatId = chat.id;
+      task.reviewChatId = chat.id;
       this.ws.save();
-      return chatId;
+      return chat.id;
     }
     const origin = task.createdChatId && this.ws.state.chats.find((c) => c.id === task.createdChatId && c.botId === reviewer.id);
     const originBusy = Boolean(origin && (this.ws.active.has(origin.id) || this.ws.queues?.get(origin.id)?.length));
     const originIsTaskChat = Boolean(origin && this.all.some((other) => other.chatId === origin.id));
     const needsDedicated = !origin || (originBusy && (origin.main === true || Boolean(task.orchestratorBotId) || originIsTaskChat));
     if (needsDedicated) {
-      const existing = task.reviewChatId && this.ws.state.chats.find((c) => c.id === task.reviewChatId && c.botId === reviewer.id);
-      if (existing) return existing.id;
-      const chatId = this.ws.createChat(reviewer.id, "Review · " + task.title.slice(0, 70));
-      task.reviewChatId = chatId;
+      const chat = scopedChat(this.ws, reviewer.id, { kind: "task", id: task.id }, task.title, () => task.reviewChatId);
+      task.reviewChatId = chat.id;
       this.ws.save();
-      return chatId;
+      return chat.id;
     }
     return origin.id;
   }
