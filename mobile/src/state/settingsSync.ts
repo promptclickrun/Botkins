@@ -1,6 +1,7 @@
 // Cross-device settings sync on mobile:
 // 1. Downloadable avatar faces referenced by bots (auto-install missing face-<sha256> IDs)
-// 2. Appearance (mode, lightTheme, darkTheme, backdrop, font, textSize + textSizePicked, agentMessages, agentBubbleColor, avatarAnimations)
+// 2. Appearance (mode, lightTheme, darkTheme, backdrop, font, textSize + textSizePicked, agentMessages, agentBubbleColor).
+//    Animations stays per device: the phone's switch never moves the computer's, nor the reverse.
 // 3. Menu layout / All-page arrangement (`bar`, `allOrder` <-> host `settings.sidebar`)
 // 4. Chat display (`steps`, `thinking`, `updates`, `foldFinishedSteps`, `completionPosition`, `botTap`, `richCards`, `markdown`, `highlight`, `wrapCode`, `timestamps`)
 // 5. Agent carousel order (single-host and unified cross-host canonical `<serverId>::<rawBotId>` refs)

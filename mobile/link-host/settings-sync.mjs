@@ -365,7 +365,8 @@ export function mobileTextSizeToDesktop(size) {
 
 /**
  * Converts host `settings.appearance` into a mobile `Prefs` patch.
- * Returns only the synced appearance fields.
+ * Returns only the synced appearance fields. Animations (`avatarAnimations`) is left out on purpose:
+ * each device keeps its own, so a phone can save battery while the computer still animates.
  */
 export function hostAppearanceToMobilePrefs(appearance) {
   if (!appearance || typeof appearance !== "object") return null;
@@ -396,9 +397,6 @@ export function hostAppearanceToMobilePrefs(appearance) {
   if (typeof appearance.agentBubble === "string" && (appearance.agentBubble === "theme" || /^#[0-9a-f]{6}$/i.test(appearance.agentBubble))) {
     patch.agentBubbleColor = appearance.agentBubble === "theme" ? "theme" : appearance.agentBubble.toLowerCase();
   }
-  if (typeof appearance.avatarAnimations === "boolean") {
-    patch.avatarAnimations = appearance.avatarAnimations;
-  }
   return Object.keys(patch).length ? patch : null;
 }
 
@@ -423,7 +421,6 @@ export function mobilePrefsToHostAppearance(patch, currentMobile = {}) {
   if (patch.textSize !== undefined) out.textSize = mobileTextSizeToDesktop(patch.textSize);
   if (patch.agentMessages !== undefined) out.agentMessages = patch.agentMessages;
   if (patch.agentBubbleColor !== undefined) out.agentBubble = patch.agentBubbleColor;
-  if (patch.avatarAnimations !== undefined) out.avatarAnimations = patch.avatarAnimations;
   return Object.keys(out).length ? out : null;
 }
 
