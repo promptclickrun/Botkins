@@ -683,7 +683,7 @@ export const projectsCommands = {
       },
       "filter-rename": {
         summary: "Rename a saved task filter",
-        usage: "botkins tasks filter-rename <filter> <new name>…",
+        usage: "botkins tasks filter-rename <filter> <name>…",
         arguments: [{ name: "filter", required: true }, { name: "name", required: true, many: true }],
         async run(context) {
           if (context.args.length < 2) throw usage("Name the filter, then its new name.");
