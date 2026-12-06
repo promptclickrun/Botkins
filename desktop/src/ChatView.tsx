@@ -92,6 +92,7 @@ import {
 import { ChatFind } from "./ChatFind";
 import { keptUnread } from "./unread";
 import ContextDetails from "./ContextDetails";
+import { chatLine, runningApi, type CostRun } from "./shared/costMeter";
 import { BotAvatar, activityLabel, botActivity, chatActivity, useOutcome } from "./Avatar";
 import type { ChatDetails } from "./ChatSide";
 import SidePane, { paneAction, useNarrow, usePaneAsk, type Inspect } from "./SidePane";
@@ -475,6 +476,24 @@ function ChatViewBody({
   const islandMode = !group && (stepsMode === "open" || (showThinking && thinkingMode === "open"));
   const chatRuns = state.runs.filter((r) => r.chatId === chat.id);
   const runs = new Map(chatRuns.map((r) => [r.id, r]));
+  // Settings › Chat › Show usage under replies (synced chatDisplay): a faint line under the last finished reply of each turn.
+  const usageLine = state.settings.chatDisplay?.usageLine === true ? (state.settings.chatDisplay.usageLineShows ?? "cost") : null;
+  const chatApiByRun = useMemo(() => (usageLine === "cost" ? runningApi(chatRuns as CostRun[]) : null), [usageLine, state.runs, chat.id]);
+  const lastReplyOfRun = useMemo(() => {
+    const last = new Map<string, number>();
+    if (!usageLine) return last;
+    chat.messages.forEach((message, index) => {
+      if (message.role === "assistant" && !message.interim && message.runId) last.set(message.runId, index);
+    });
+    return last;
+  }, [usageLine, chat.messages]);
+  const usageUnder = (m: Message, index: number) => {
+    if (!usageLine || m.role !== "assistant" || !m.runId || lastReplyOfRun.get(m.runId) !== index) return null;
+    const run = runs.get(m.runId);
+    const line = run ? chatLine(run as CostRun, usageLine, chatApiByRun?.get(run.id)) : null;
+    // Shown only: never part of the message, so it is not copied, exported, read aloud or sent to a model.
+    return line ? <small className="usage-line" aria-label={"Usage: " + line}>{line}</small> : null;
+  };
   const latest = chat.main ? chatRuns.find(run => run.forkId === chat.activeFork) : chatRuns[0];
   // A question whose turn went on without an answer waits behind the ones a turn is waiting on, and is not "waiting" for the turn.
   const requests = state.requests.filter((r) => r.chatId === chat.id).sort((a, b) => Number(!!a.detached) - Number(!!b.detached));
@@ -1384,6 +1403,7 @@ function ChatViewBody({
       )}
       {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
       <Reactions state={state} message={m} botId={chat.botId} />
+      {usageUnder(m, index)}
       {footer ?? actions(m, index)}
     </article>
   );
@@ -2161,6 +2181,7 @@ function ChatViewBody({
                     )}
                       {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
                       <Reactions state={state} message={m} botId={chat.botId} />
+                      {usageUnder(m, i)}
                       {actions(m, i)}
                     </>}
                   </article>

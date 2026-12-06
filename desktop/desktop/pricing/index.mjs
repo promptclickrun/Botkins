@@ -238,6 +238,21 @@ export class Pricer {
     const found = this.lookup(request.model, request.resolvedModel);
     return found ? round(requestCost(found.rate, request).total) : null;
   }
+  /**
+   * One request's cost by part, or null when unpriced: { input, cacheRead, cacheWrite, output,
+   * total, saved, tier }. `saved` is what its cached tokens would have cost more as plain input,
+   * and `tier` the context tier's threshold when its prompt went over one (null under every tier).
+   */
+  parts(request) {
+    const found = this.lookup(request.model, request.resolvedModel);
+    if (!found) return null;
+    const prompt = promptOf(request);
+    const parts = requestCost(found.rate, request);
+    const rates = ratesFor(found.rate, { speed: speedOf(request.speed), prompt });
+    const saved = Math.max(0, (request.cacheRead || 0) * (rates.input - rates.cacheRead));
+    const tier = found.rate.tiers.find((each) => prompt > each.threshold)?.threshold ?? null;
+    return { ...Object.fromEntries(Object.entries(parts).map(([key, value]) => [key, round(value)])), saved: round(saved), tier };
+  }
 }
 
 let shipped = null;
@@ -256,6 +271,34 @@ export function pricer() {
 /** Replaces the pricer (a refreshed table or changed overrides). */
 export function setPricer(next) {
   current = next;
+}
+
+const perMillion = (rate) => (rate === null || rate === undefined ? null : Math.round(rate * PER_MILLION * 1e6) / 1e6);
+/** A rate as people read it: USD per 1M tokens, with its fast and long-context forms when listed. */
+function ratesView(rate) {
+  const view = (r) => ({ input: perMillion(r.input), output: perMillion(r.output), cacheRead: perMillion(r.cacheRead), cacheWrite: perMillion(r.cacheWrite), cacheWrite1h: perMillion(r.cacheWrite1h) });
+  return {
+    ...view(rate),
+    ...(rate.fast && { fast: view(rate.fast) }),
+    ...(rate.ultrafast && { ultrafast: view(rate.ultrafast) }),
+    ...(rate.tiers?.length && { tiers: rate.tiers.map((tier) => ({ above: tier.threshold, ...view(tier.rate) })) }),
+  };
+}
+
+/**
+ * The Prices view (Usage › Prices, `botkins usage prices`): where the prices come from and when,
+ * the person's overrides, and with `model` the price that model is billed at (null when unpriced).
+ */
+export function priceInfo(model, price = pricer(), overrides = {}) {
+  const source = price.source ?? { kind: "shipped" };
+  const out = {
+    source: { kind: source.kind, name: source.kind === "litellm" ? "LiteLLM, refreshed daily" : "LiteLLM, shipped with Botkins", ...(source.fetchedAt && { fetchedAt: source.fetchedAt }) },
+    models: price.table?.size ?? 0,
+    overrides: Object.entries(overrides ?? {}).map(([id, prices]) => ({ model: id, ...prices })).sort((a, b) => a.model.localeCompare(b.model)),
+  };
+  if (model === undefined || model === null || model === "") return out;
+  const found = price.lookup(String(model));
+  return { ...out, model: String(model), price: found ? { key: found.key, override: !!found.override, ...ratesView(found.rate) } : null };
 }
 
 // ─── Billing ──────────────────────────────────────────────────────────────────
@@ -359,7 +402,11 @@ export function requestRow(data, price = pricer()) {
     ...(data.cacheWrite1hTokens > 0 && { cacheWrite1h: Math.min(data.cacheWrite1hTokens, data.cacheWriteTokens || 0) }),
     ...(speedOf(data.speed) && { speed: speedOf(data.speed) }),
   };
-  row.cost = price.cost({ ...row, model: data.model || model, resolvedModel: data.resolvedModel });
+  const parts = (price.parts ?? (() => undefined)).call(price, { ...row, model: data.model || model, resolvedModel: data.resolvedModel });
+  row.cost = parts === undefined ? price.cost({ ...row, model: data.model || model, resolvedModel: data.resolvedModel }) : (parts?.total ?? null);
+  // The split, the cache's saving and a long-context tier, for the run's totals only (addRequest):
+  // never kept on the row, so the rows stay compact.
+  if (parts) Object.defineProperty(row, "parts", { value: parts, enumerable: false });
   return row;
 }
 
@@ -384,4 +431,18 @@ export function addRequest(usage, row) {
     usage.priced ??= true;
   }
   if (row.speed) usage.speed = fasterSpeed(usage.speed, row.speed);
+  // Where the API price went (input, cache reads, cache writes, output), what the cache saved, and
+  // the requests a long-context tier billed: kept on the run so the phone, which never gets the
+  // rows, shows the same numbers (src/shared/costMeter.ts).
+  const parts = row.parts;
+  if (parts) {
+    const split = (usage.apiParts ??= { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
+    for (const key of ["input", "cacheRead", "cacheWrite", "output"]) split[key] = round(split[key] + parts[key]);
+    usage.cacheSaved = round((usage.cacheSaved || 0) + parts.saved);
+    if (parts.tier !== null) {
+      usage.longContext = (usage.longContext || 0) + 1;
+      usage.longContextCost = round((usage.longContextCost || 0) + parts.total);
+    }
+  }
+  usage.requestCount = (usage.requestCount || 0) + 1;
 }

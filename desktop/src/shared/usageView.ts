@@ -14,7 +14,23 @@ export type Totals = {
   priced: number;
   cacheHitRate?: number | null;
   performance?: Performance;
+  /** API list price of the priced turns, and how many were priced ("usage-cost-v2"; absent from an older computer). */
+  apiCost?: number;
+  apiPriced?: number;
+  /** Each billing kind apart: never added into one spend. */
+  billing?: Partial<Record<BillingKind, { turns: number; apiCost: number; apiPriced: number; cost: number; priced: number; aiCredits: number }>>;
+  fastTurns?: number;
+  fastApiCost?: number;
+  longContext?: number;
+  longContextCost?: number;
+  cacheSaved?: number;
+  unpriced?: number;
 };
+export type BillingKind = "plan" | "api" | "credits" | "local" | "unknown";
+export type UsageGroup = "day" | "week" | "month";
+/** A rule-based tip (desktop/usage.mjs savingTips): its kind and its sentence with the numbers. */
+export type SavingTip = { kind: "cache" | "fast" | "long" | "unpriced"; text: string; model?: string; botId?: string };
+export type TopChat = Totals & { chatId: string; title: string; botId: string; botName: string };
 /** How the turns of a row went. Older computers leave it out. */
 export type Performance = {
   medianMs: number | null;
@@ -36,6 +52,14 @@ export type Report = {
   byHour?: { hour: number; turns: number; tokens: number }[];
   harnesses?: { id: string; label: string }[];
   harness?: string;
+  /** "usage-cost-v2": the series by `group`, the ten most expensive chats and the tips. */
+  group?: UsageGroup;
+  byGroup?: (Totals & { key: string })[];
+  topChats?: TopChat[];
+  tips?: SavingTip[];
+  botId?: string;
+  chatId?: string;
+  billing?: BillingKind;
 };
 
 /** The tabs of Usage, in order. The phone shows them as a menu. */
@@ -188,6 +212,135 @@ export function overviewMetrics(report: Report) {
     { id: "typical", label: "Typical turn", value: duration(p?.medianMs), note: p ? "Median, start to finish" : "" },
     { id: "clean", label: "Finished cleanly", value: cleanShare(t), note: problems || (p ? "No failures" : "") },
   ];
+}
+
+// ── FinOps: API price, billing kinds, groups and prices ("usage-cost-v2") ──────────────────────
+/** The ranges Usage offers. Today is the cost reports' (an older computer has 7, 30 and 90). */
+export const RANGES = [
+  { days: 1, label: "Today" },
+  { days: 7, label: "7 days" },
+  { days: 30, label: "30 days" },
+  { days: 90, label: "90 days" },
+] as const;
+export const GROUPS: { id: UsageGroup; label: string }[] = [
+  { id: "day", label: "By day" },
+  { id: "week", label: "By week" },
+  { id: "month", label: "By month" },
+];
+export const BILLING_NAMES: Record<BillingKind, string> = { plan: "Plan", api: "API", credits: "Credits", local: "Local", unknown: "Not recorded" };
+/** USD at the precision the cost figures use: "$0.082", "$1.94", "$212". */
+export const usd = (n: number) => (n < 0.1 ? "$" + n.toFixed(3) : n < 100 ? "$" + n.toFixed(2) : "$" + Math.round(n).toLocaleString("en-US"));
+export const apiPrice = (t: Totals) => (t.apiPriced ? usd(t.apiCost ?? 0) : "–");
+export const apiPerTurn = (t: Totals) => (t.apiPriced ? usd((t.apiCost ?? 0) / t.apiPriced) : "–");
+/** Whether a report has the cost reports (a computer from before has none of it). */
+export const hasCost = (report: Report) => typeof report.totals.apiCost === "number" && !!report.totals.billing;
+
+/**
+ * The five billing figures at the top of Overview, each kind apart: the API price of all turns, what
+ * API keys billed, Copilot credits, what plans covered (at API price), and the cache with its saving.
+ */
+export function billingMetrics(report: Report) {
+  const t = report.totals;
+  const b = t.billing ?? {};
+  const providers = (kind: BillingKind) => {
+    const names = [...new Set(report.byModel.filter((row) => row.billing?.[kind]?.turns && row.provider).map((row) => row.provider as string))];
+    return names.slice(0, 2).map(providerName).join(", ");
+  };
+  return [
+    { id: "api", label: "API price of all turns", value: apiPrice(t), note: t.apiPriced && t.apiPriced < t.turns ? count(t.apiPriced) + " of " + count(t.turns) + " turns priced" : "At list price, whoever paid" },
+    { id: "keys", label: "Billed on API keys", value: b.api?.priced ? usd(b.api.cost) : "–", note: providers("api") || (b.api?.turns ? count(b.api.turns) + " turns" : "None") },
+    { id: "credits", label: "Copilot credits", value: b.credits?.aiCredits ? count(b.credits.aiCredits) : "–", note: b.credits?.priced ? usd(b.credits.cost) : "None" },
+    { id: "plans", label: "Covered by plans", value: b.plan?.apiPriced ? usd(b.plan.apiCost) : "–", note: providers("plan") || (b.plan?.turns ? "At API price" : "None") },
+    { id: "cache", label: "Cache hit rate", value: rate(t), note: t.cacheSaved ? "saved " + usd(t.cacheSaved) : "Of all input" },
+  ];
+}
+const PROVIDER_NAMES: Record<string, string> = { claude: "Claude", codex: "ChatGPT", copilot: "Copilot", openrouter: "OpenRouter", foundry: "Foundry", openai: "OpenAI", opencode: "OpenCode" };
+const providerName = (id: string) => PROVIDER_NAMES[id] ?? id;
+
+/** One bar per group, API price stacked as input-and-cache under output, by its share of all tokens. */
+export function groupBars(report: Report) {
+  const rows = report.byGroup ?? report.byDay.map((day) => ({ ...day, key: day.date }));
+  const peak = Math.max(0, ...rows.map((row) => row.apiCost ?? 0));
+  return rows.map((row) => {
+    const api = row.apiCost ?? 0;
+    const tokensAll = row.input + row.cacheRead + (row.cacheWrite ?? 0) + row.output;
+    const outShare = tokensAll ? row.output / tokensAll : 0;
+    return { key: row.key, label: groupLabel(row.key, report.group ?? "day"), share: peak ? api / peak : 0, outShare, text: usd(api), turns: row.turns, priced: row.apiPriced ?? 0, billing: row.billing ?? {} };
+  });
+}
+/** A group's name: "Dec 5", "Week of Nov 30", "Dec 2026". */
+export function groupLabel(key: string, group: UsageGroup) {
+  if (group === "month") return new Date(key + "-15T12:00:00Z").toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+  const day = dayLabel(key);
+  return group === "week" ? "Week of " + day : day;
+}
+/** A bar's tooltip: its turns, tokens and price, each billing kind apart. */
+export function groupTitle(bar: ReturnType<typeof groupBars>[number]) {
+  const kinds = (Object.entries(bar.billing) as [BillingKind, { turns: number; apiCost: number; apiPriced: number }][]).filter(([, k]) => k.turns).map(([kind, k]) => BILLING_NAMES[kind] + " " + (k.apiPriced ? usd(k.apiCost) : "–"));
+  return bar.label + ": " + bar.turns + (bar.turns === 1 ? " turn" : " turns") + ", " + bar.text + " API" + (kinds.length ? " (" + kinds.join(", ") + ")" : "");
+}
+
+/** Overview's second row beside the billing figures: their Cost and Cache hit rate are already there, so they go. */
+export const plainMetrics = (report: Report) => (hasCost(report) ? overviewMetrics(report).filter((m) => m.id !== "cost" && m.id !== "cache") : overviewMetrics(report));
+
+/** The bots at a glance: turns, API price per turn and in all, largest first. */
+export function botCostRows(report: Report) {
+  return report.byBot
+    .filter((row) => row.turns)
+    .slice()
+    .sort((a, b) => (b.apiCost ?? 0) - (a.apiCost ?? 0) || b.turns - a.turns)
+    .map((row) => ({ key: row.botId, label: row.name, color: quietColor(row.botId || row.name), turns: count(row.turns), perTurn: apiPerTurn(row), api: apiPrice(row), share: row.apiCost ?? 0 }));
+}
+/** The models at a glance: their billing kind, fast mode's share of turns and of price, cache, and API price. Unpriced models are one row. */
+export function modelCostRows(report: Report, modelName: (id: string, provider?: string) => string = (id) => id) {
+  const priced = report.byModel.filter((row) => row.apiPriced);
+  const unpriced = report.byModel.filter((row) => !row.apiPriced && row.turns);
+  const rows = priced
+    .slice()
+    .sort((a, b) => (b.apiCost ?? 0) - (a.apiCost ?? 0))
+    .map((row) => {
+      const kinds = (Object.keys(row.billing ?? {}) as BillingKind[]).filter((kind) => row.billing?.[kind]?.turns);
+      return {
+        key: (row.provider ?? "") + "\n" + row.model,
+        label: modelName(row.model, row.provider),
+        color: brandColor(row.provider ?? "unknown"),
+        mark: markOf(row.provider),
+        billing: kinds.length === 1 ? BILLING_NAMES[kinds[0]] : kinds.length ? "Mixed" : "",
+        fast: row.fastTurns ? percent(row.fastTurns / row.turns) + " · " + percent((row.fastApiCost ?? 0) / (row.apiCost || 1)) + " of price" : "–",
+        cache: rate(row),
+        api: apiPrice(row),
+        share: row.apiCost ?? 0,
+      };
+    });
+  return { rows, unpriced: unpriced.length };
+}
+export const TIP_TITLES: Record<SavingTip["kind"], string> = { cache: "Cache", fast: "Fast mode", long: "Long context", unpriced: "Unpriced models" };
+
+/** The Prices view ("usage-cost-v2"), as the computer sends it (desktop/pricing/index.mjs priceInfo). */
+export type Rates = { input: number | null; output: number | null; cacheRead: number | null; cacheWrite: number | null; cacheWrite1h?: number | null };
+export type PriceInfo = {
+  source: { kind: "shipped" | "litellm"; name: string; fetchedAt?: number };
+  models: number;
+  overrides: ({ model: string; input: number; output: number; cacheRead?: number; cacheWrite?: number })[];
+  model?: string;
+  price?: (Rates & { key: string; override: boolean; fast?: Rates; ultrafast?: Rates; tiers?: (Rates & { above: number })[] }) | null;
+};
+/** "$4 / $20 per 1M": a rate's input and output. */
+export const perMillion = (v: number | null | undefined) => (typeof v === "number" ? "$" + (v >= 1 ? Number(v.toFixed(2)) : Number(v.toFixed(4))) : "–");
+/** What the Prices view says of its source: "LiteLLM, refreshed daily · Dec 5". */
+export const priceSource = (info: PriceInfo) => info.source.name + (info.source.fetchedAt ? " · " + new Date(info.source.fetchedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "") + " · " + count(info.models) + " models";
+/** An override as a person types it: each a price per 1M tokens, input and output required. Null with a sentence when it can't be. */
+export function checkOverride(fields: { model: string; input: string; output: string; cacheRead?: string; cacheWrite?: string }): { model: string; prices: { input: number; output: number; cacheRead?: number; cacheWrite?: number } } | string {
+  const model = fields.model.trim();
+  if (!model || model.length > 200) return "Name the model, as a turn records it.";
+  const num = (v: string | undefined, name: string, required: boolean): number | undefined | string => {
+    if (v === undefined || v.trim() === "") return required ? "Give the " + name + " price per 1M tokens." : undefined;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 && n <= 100_000 ? n : "The " + name + " price is a number from 0 to 100000.";
+  };
+  const input = num(fields.input, "input", true), output = num(fields.output, "output", true), cacheRead = num(fields.cacheRead, "cache read", false), cacheWrite = num(fields.cacheWrite, "cache write", false);
+  for (const v of [input, output, cacheRead, cacheWrite]) if (typeof v === "string") return v;
+  return { model, prices: { input: input as number, output: output as number, ...(cacheRead !== undefined && { cacheRead: cacheRead as number }), ...(cacheWrite !== undefined && { cacheWrite: cacheWrite as number }) } };
 }
 
 // ── Exports ───────────────────────────────────────────────────────────────────────────────────

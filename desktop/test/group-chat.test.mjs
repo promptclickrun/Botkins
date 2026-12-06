@@ -188,7 +188,7 @@ test("one member's failure is recorded and the others still answer", async (t) =
   assert.deepEqual(run.reasoning.map((r) => r.botId), ["pip", "patch"]);
   // Each member's model request has its own row (desktop/pricing); the test model has no list price.
   const { requests, billing, priced, ...usage } = run.usage;
-  assert.deepEqual(usage, { input: 20, output: 4, cacheRead: 0, cacheWrite: 0 });
+  assert.deepEqual(usage, { input: 20, output: 4, cacheRead: 0, cacheWrite: 0, requestCount: 2 });
   assert.equal(requests.length, 2);
   assert.equal(priced, false);
   // Group chats are text only.

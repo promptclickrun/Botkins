@@ -83,6 +83,17 @@ const TOOL_LOADING_HELP: Record<NonNullable<Values["toolLoading"]>, string> = {
   deferred: "Loads extra tools only when a bot searches for them.",
 };
 
+const MODEL_METER_CHOICES: { id: NonNullable<Values["modelMeter"]>; name: string }[] = [
+  { id: "auto", name: "Auto" },
+  { id: "on", name: "On" },
+  { id: "off", name: "Off" },
+];
+const MODEL_METER_HELP: Record<NonNullable<Values["modelMeter"]>, string> = {
+  auto: "With the Botkins harness, frontier models see their context, tokens and API price after each tool round. You never see it.",
+  on: "With the Botkins harness, every model sees its context, tokens and API price after each tool round. You never see it.",
+  off: "Models don't see their own usage.",
+};
+
 /** Settings › General › Harness: one harness for every plan (the Copilot SDK), or each provider's own. */
 export function HarnessSettings({ settings, change, fail, setup = true, windows = false }: Props & { setup?: boolean; windows?: boolean }) {
   const harness = settings.harness ?? "botkins";
@@ -143,6 +154,17 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
           />
         </div>
       </div>
+      {settings.modelMeter !== undefined && (
+        <div className="set-row">
+          <div className="set-label">
+            <span className="set-name">Model meter</span>
+            <small>{MODEL_METER_HELP[settings.modelMeter]}</small>
+          </div>
+          <div className="set-control">
+            <Choices label="Model meter" value={settings.modelMeter} options={MODEL_METER_CHOICES} onChange={(modelMeter) => void change({ modelMeter }).catch(fail)} />
+          </div>
+        </div>
+      )}
       <SwitchRow
         label="Keep prompt cache longer"
         help="With Pi or OMP, keeps a chat's cache for an hour instead of five minutes where the provider allows it."
@@ -643,6 +665,28 @@ export function ChatDisplaySettings({ settings, change, chatMode, mainChats = tr
         checked={!!settings.showRoutineChats}
         onChange={(on) => void change({ showRoutineChats: on }).catch(fail)}
       />
+      <SwitchRow
+        label="Show usage under replies"
+        help="Tokens and cost of each turn, in small text below the reply. Never sent to the model or kept in exports."
+        checked={settings.chatDisplay?.usageLine === true}
+        onChange={(on) => void change({ chatDisplay: { usageLine: on } }).catch(fail)}
+      />
+      {settings.chatDisplay?.usageLine === true && (
+        <div className="set-row">
+          <div className="set-label">
+            <span className="set-name">Show</span>
+            <small>What the line includes</small>
+          </div>
+          <div className="set-control">
+            <Choices
+              label="Show"
+              value={settings.chatDisplay.usageLineShows ?? "cost"}
+              options={[{ id: "tokens", name: "Tokens" }, { id: "cost", name: "Tokens + cost" }]}
+              onChange={(usageLineShows) => void change({ chatDisplay: { usageLineShows } }).catch(fail)}
+            />
+          </div>
+        </div>
+      )}
       <Row label="Position after response completes">
         {(id) => <select className="completion-position" id={id} value={settings.completionPosition ?? "latest"} onChange={e => {
           const completionPosition = e.target.value === "beginning" ? "beginning" : "latest";

@@ -538,6 +538,8 @@ export function seed() {
       toolCallTimeoutMinutes: 15,
       compactOnResumeMinutes: 60,
       toolLoading: "always",
+      modelMeter: "auto",
+      pricing: { overrides: {} },
       providers: { copilot: { enabled: true }, codex: { enabled: true }, claude: { enabled: true }, opencode: { enabled: false }, openrouter: { enabled: false }, foundry: { enabled: false }, "openai-api": { enabled: false }, grok: { enabled: false } },
     },
   };
@@ -1536,7 +1538,7 @@ export class MockBackend {
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
     this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
-    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1");
+    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
     // "project-chat-v1": a project's own chat, the agent and model picked per message. BOTKINS_DEV_PROJECT_CHAT=off is an older computer.
@@ -2689,6 +2691,8 @@ export class MockBackend {
       if ("toolCallTimeoutMinutes" in rest && !(rest.toolCallTimeoutMinutes === 0 || (Number.isInteger(rest.toolCallTimeoutMinutes) && rest.toolCallTimeoutMinutes >= 1 && rest.toolCallTimeoutMinutes <= 240))) throw new Error("Choose off, or 1 to 240 minutes.");
       if ("compactOnResumeMinutes" in rest && !(rest.compactOnResumeMinutes === 0 || (Number.isInteger(rest.compactOnResumeMinutes) && rest.compactOnResumeMinutes >= 5 && rest.compactOnResumeMinutes <= 1440))) throw new Error("Choose off, or 5 to 1440 minutes.");
       if ("toolLoading" in rest && !["always", "deferred"].includes(rest.toolLoading)) throw new Error("Choose always or deferred for tool loading.");
+      if ("modelMeter" in rest && !["auto", "on", "off"].includes(rest.modelMeter)) throw new Error("Choose auto, on or off for the model meter.");
+      if ("pricing" in rest && (!rest.pricing || typeof rest.pricing !== "object" || Object.values(rest.pricing.overrides ?? {}).some((p) => !Number.isFinite(p?.input) || !Number.isFinite(p?.output)))) throw new Error("Invalid price overrides");
       if ("selfImprovementMaxChanges" in rest && !(Number.isInteger(rest.selfImprovementMaxChanges) && rest.selfImprovementMaxChanges >= 1 && rest.selfImprovementMaxChanges <= 10)) throw new Error("Changes per review is a whole number from 1 to 10.");
       if ("autoSummarize" in rest && !(rest.autoSummarize === 0 || (Number.isInteger(rest.autoSummarize) && rest.autoSummarize >= 5 && rest.autoSummarize <= 30))) throw new Error("Choose off, or every 5 to 30 turns.");
       if ("showThinking" in rest && typeof rest.showThinking !== "boolean") throw new Error("Choose whether to show thinking");
@@ -4488,22 +4492,35 @@ export class MockBackend {
       const sum = (key) => shown.reduce((total, row) => total + (row[key] ?? 0), 0);
       const turns = sum("turns");
       const share = turns / 184;
+      const group = filter?.group ?? "day";
+      const groups = group === "month" ? Math.max(1, Math.ceil(days / 30)) : group === "week" ? Math.max(1, Math.ceil(days / 7)) : days;
+      // The cost reports ("usage-cost-v2"), with the demo's own made-up numbers in desktop/usage.mjs's shape.
+      const kind = (turns, apiCost, extra = {}) => ({ turns, apiCost, apiPriced: turns, cost: 0, priced: 0, aiCredits: 0, ...extra });
+      const billing = { plan: kind(Math.round(144 * share), 183.14 * share), api: kind(Math.round(20 * share), 9.86 * share, { cost: 9.86 * share, priced: Math.round(20 * share) }), credits: kind(Math.round(20 * share), 19.4 * share, { cost: 19.4 * share, priced: Math.round(20 * share), aiCredits: Math.round(1940 * share) }) };
+      const cost = { apiCost: 212.4 * share, apiPriced: Math.round(184 * share), billing, fastTurns: Math.round(9 * share), fastApiCost: 16.8 * share, longContext: 3, longContextCost: 4.2, cacheSaved: 604 * share, unpriced: 2 };
       return {
         days,
+        group,
+        byGroup: Array.from({ length: groups }, (_, i) => ({ key: new Date(now() - (groups - 1 - i) * (group === "month" ? 30 : group === "week" ? 7 : 1) * 24 * HOUR).toISOString().slice(0, group === "month" ? 7 : 10), turns: 6, input: 40_000, output: 6000, cacheRead: 30_000, cacheWrite: 2000, cost: 0, priced: 0, apiCost: 2 + ((i * 7) % 5), apiPriced: 6, billing: { plan: kind(5, 1.6 + ((i * 7) % 5)), credits: kind(1, 0.4, { aiCredits: 40 }) } })),
+        topChats: this.state.chats.slice(0, 3).map((chat, i) => ({ chatId: chat.id, title: chat.title, botId: chat.botId, botName: this.state.bots.find((b) => b.id === chat.botId)?.name ?? "Deleted bot", turns: 61 - i * 20, input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0, apiCost: 24.3 - i * 7, apiPriced: 61 - i * 20 })),
+        tips: [
+          { kind: "cache", model: "Claude Fable 5.2", text: "Glory's turns on Claude Fable 5.2 cost 24% more per turn than Alfie's ($0.31 against $0.25). Its cache hit rate is 63%, against 92% for Alfie. Changing its folder, tools or instructions between turns resets the cache." },
+          { kind: "fast", model: "Claude Fable 5.2", text: "Fast mode made up 6% of Claude Fable 5.2 turns (9 of 148) and 13% of their API price ($16.80)." },
+        ],
         ...(filter?.harness && { harness: filter.harness }),
         harnesses: harnessRows.map((row) => ({ id: row.harness, label: row.label })),
         byHarness: shown,
-        totals: { turns, input: sum("input"), output: sum("output"), cacheRead: sum("cacheRead"), cacheWrite: sum("cacheWrite"), cost: sum("cost"), priced: sum("priced"), aiCredits: sum("aiCredits"), cacheHitRate: sum("cacheRead") / (sum("input") + sum("cacheRead") + sum("cacheWrite") || 1), performance: perf(34_000, 2_900, 3.3, Math.round(178 * share), Math.round(3 * share), Math.round(3 * share)) },
+        totals: { ...cost, turns, input: sum("input"), output: sum("output"), cacheRead: sum("cacheRead"), cacheWrite: sum("cacheWrite"), cost: sum("cost"), priced: sum("priced"), aiCredits: sum("aiCredits"), cacheHitRate: sum("cacheRead") / (sum("input") + sum("cacheRead") + sum("cacheWrite") || 1), performance: perf(34_000, 2_900, 3.3, Math.round(178 * share), Math.round(3 * share), Math.round(3 * share)) },
         byDay: Array.from({ length: days }, (_, i) => {
           const tokens = Object.fromEntries(shown.map((row, j) => [row.harness, Math.round((row.input + row.output) / days * (0.6 + ((i * (j + 3)) % 7) / 8))]));
           return { date: new Date(now() - (days - 1 - i) * 24 * HOUR).toISOString().slice(0, 10), turns: Math.round((6 + ((i * 7) % 11)) * share), input: Object.values(tokens).reduce((a, b) => a + b, 0), output: 6000, cacheRead: 30_000, cost: 0.7, priced: 6, harnessTokens: tokens };
         }),
         byModel: [
-          { model: "Claude Fable 5.2", provider: "claude", turns: 80, input: 230_000, output: 50_000, cacheRead: 3_100_000, cacheWrite: 140_000, cost: 8.1, priced: 80, cacheHitRate: 0.89, performance: perf(32_000, 2_600, 3.6, 78, 1, 1) },
-          { model: "GPT-5.5 Codex", provider: "codex", turns: 64, input: 210_000, output: 30_000, cacheRead: 1_900_000, cacheWrite: 30_000, cost: 4.3, priced: 40, cacheHitRate: 0.88, performance: perf(37_000, 3_900, 2.9, 62, 1, 1) },
-          { model: "Auto", provider: "copilot", turns: 20, input: 90_000, output: 8_000, cacheRead: 420_000, cost: 0, priced: 0, cacheHitRate: 0.82, performance: perf(46_000, null, 3.4, 19, 1, 0) },
+          { model: "Claude Fable 5.2", provider: "claude", turns: 80, input: 230_000, output: 50_000, cacheRead: 3_100_000, cacheWrite: 140_000, cost: 8.1, priced: 80, cacheHitRate: 0.89, performance: perf(32_000, 2_600, 3.6, 78, 1, 1), apiCost: 129.6, apiPriced: 80, fastTurns: 5, fastApiCost: 16.8, billing: { plan: kind(80, 129.6) } },
+          { model: "GPT-5.5 Codex", provider: "codex", turns: 64, input: 210_000, output: 30_000, cacheRead: 1_900_000, cacheWrite: 30_000, cost: 4.3, priced: 40, cacheHitRate: 0.88, performance: perf(37_000, 3_900, 2.9, 62, 1, 1), apiCost: 46.7, apiPriced: 64, billing: { plan: kind(64, 46.7) } },
+          { model: "Auto", provider: "copilot", turns: 20, input: 90_000, output: 8_000, cacheRead: 420_000, cost: 0, priced: 0, cacheHitRate: 0.82, performance: perf(46_000, null, 3.4, 19, 1, 0), apiCost: 19.4, apiPriced: 20, billing: { credits: kind(20, 19.4, { aiCredits: 1940 }) } },
         ].map((row) => ({ ...row, turns: Math.round(row.turns * share) })),
-        byBot: this.state.bots.map((bot, i) => ({ botId: bot.id, name: bot.name, turns: Math.round((60 - i * 11) * share), input: 300_000, output: 20_000, cacheRead: 1_100_000, cacheWrite: 20_000, cost: 3 - i * 0.5, priced: 30, cacheHitRate: 0.9 - i * 0.03, performance: perf(30_000 + i * 6_000, 2_500 + i * 400, 3 - i * 0.3, 55 - i * 10, i % 2, 1) })),
+        byBot: this.state.bots.map((bot, i) => ({ botId: bot.id, name: bot.name, turns: Math.round((60 - i * 11) * share), input: 300_000, output: 20_000, cacheRead: 1_100_000, cacheWrite: 20_000, cost: 3 - i * 0.5, priced: 30, cacheHitRate: 0.9 - i * 0.03, performance: perf(30_000 + i * 6_000, 2_500 + i * 400, 3 - i * 0.3, 55 - i * 10, i % 2, 1), apiCost: (60 - i * 11) * share * (0.25 - i * 0.04), apiPriced: Math.round((60 - i * 11) * share) })),
         bySource: [
           { source: "chat", label: "Chats", turns: Math.round(96 * share), input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0 },
           { source: "routine", label: "Routines", turns: Math.round(52 * share), input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0 },
@@ -4512,6 +4529,21 @@ export class MockBackend {
         ],
         byHour: Array.from({ length: 24 }, (_, hour) => ({ hour, turns: Math.round((hour >= 8 && hour <= 22 ? 4 + ((hour * 5) % 9) : hour === 3 ? 6 : 0) * share), tokens: 0 })),
       };
+    },
+    // The cost reports ("usage-cost-v2"): the ledger, one chat, and the Prices view, made up for the demo.
+    usageTurns: (options) => this.state.runs.filter((run) => run.usage && (!options?.chatId || run.chatId === options.chatId)).slice(0, options?.limit ?? 20).map((run) => ({ runId: run.id, chatId: run.chatId, time: run.time, model: run.usage.model ?? "claude-fable-5-2", harness: "botkins", billing: run.usage.billing ?? "plan", input: run.usage.input, output: run.usage.output, cacheRead: run.usage.cacheRead ?? 0, cacheWrite: run.usage.cacheWrite ?? 0, cacheHitRate: null, requests: null, apiCost: run.usage.apiCost ?? null, cost: null, durationMs: null })),
+    chatUsage: (chatId) => {
+      const chat = this.state.chats.find((c) => c.id === chatId);
+      if (!chat) throw new Error("There is no chat with that id.");
+      const turns = this.state.runs.filter((run) => run.chatId === chatId && run.usage);
+      return { chatId, title: chat.title, botId: chat.botId, botName: this.state.bots.find((b) => b.id === chat.botId)?.name ?? "Deleted bot", totals: { turns: turns.length, input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0 }, latest: null, turns: [] };
+    },
+    usagePrices: (model) => {
+      const overrides = Object.entries(this.state.settings.pricing?.overrides ?? {}).map(([id, prices]) => ({ model: id, ...prices }));
+      const known = { "claude-fable-5-2": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, "gpt-5.5-codex": { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25 } };
+      const own = overrides.find((row) => row.model === model);
+      const price = own ? { key: model, override: true, cacheRead: own.input, cacheWrite: own.input, ...own } : known[model] ? { key: model, override: false, ...known[model] } : null;
+      return { source: { kind: "litellm", name: "LiteLLM, refreshed daily", fetchedAt: now() - 3 * HOUR }, models: 4698, overrides, ...(model && { model, price }) };
     },
     // What the person does with a chat's side pane (the tabs a bot opened beside the chat).
     // Plugins ("plugins-v1", docs/plugins.md). Nothing here reaches the network.

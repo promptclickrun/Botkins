@@ -18,6 +18,8 @@ const COMPACT_SUMMARY_INSTRUCTIONS =
 const MAIN_RESET = /^\/(?:new|clear)\s*$/i;
 /** "/reload-tools" typed in any chat reconnects that chat's tools before anything is sent (Workspace.reloadTools). */
 const RELOAD_TOOLS = /^\/reload-tools\s*$/i;
+/** "/cost [turns|day|week|month]" is answered here from the usage reports, with no model turn, also during a reply (Workspace.costCommand). */
+const COST_COMMAND = /^\/cost(?:\s+(\S+))?\s*$/i;
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { findHumanMentions } from "./human-mentions.mjs";
 import { stripVTControlCharacters } from "node:util";
@@ -199,6 +201,9 @@ import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-com
 import { ordered, turnClock, writeTiming } from "./turn-timing.mjs";
 import { backfillChatTimes } from "./chat-times.mjs";
 import { PriceRefresh } from "./pricing/refresh.mjs";
+import { costText, runApiCost } from "./usage.mjs";
+import { meterOn } from "./providers/botkins/capabilities/meter.capability.mjs";
+import { usageTools } from "./usage-tool.mjs";
 
 // This identifier only correlates a local bubble with its echo. The host still owns every queue and run ID.
 const clientMessageTag = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(id) ? { clientMessageId: id } : {};
@@ -1392,6 +1397,7 @@ export class Workspace {
     const chat = this.state.chats.find((c) => c.id === chatId);
     if (chat?.main && MAIN_RESET.test(prompt.trim())) return this.changeMainFork(chat.id, "reset", undefined, undefined, author?.memberId ?? "owner");
     if (chat && RELOAD_TOOLS.test(prompt.trim())) return this.reloadTools(chat.id);
+    if (chat && COST_COMMAND.test(prompt.trim())) return this.costCommand(chat.id, prompt);
     if (chat && PAIR_COMMAND.test(prompt.trim())) {
       return this.runPairCommand(chat.id, prompt, {
         ...context,
@@ -1621,6 +1627,7 @@ export class Workspace {
     if (chat.main && typeof text === "string" && MAIN_RESET.test(text.trim()))
       return this.changeMainFork(chat.id, "reset", undefined, undefined, options.author?.memberId ?? "owner");
     if (typeof text === "string" && RELOAD_TOOLS.test(text.trim())) return this.reloadTools(chat.id);
+    if (typeof text === "string" && COST_COMMAND.test(text.trim())) return this.costCommand(chat.id, text);
     if (typeof text === "string" && PAIR_COMMAND.test(text.trim())) return this.runPairCommand(chat.id, text, options);
     const { delivery, ...messageOptions } = options;
     if (!this.active.has(chat.id)) return this.send(chat.id, text, messageOptions);
@@ -2222,6 +2229,7 @@ export class Workspace {
       ...safe(() => this.notes.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.sessionSearch.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.howTo.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => usageTools(this, probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => pluginTools(this, probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => scriptCommandTools(this, probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.secureInputs.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
@@ -2598,6 +2606,8 @@ export class Workspace {
       ...this.sessionSearch.tools(bot, chat, run, task),
       // How Botkins works, from its live FAQ (desktop/how-to-botkins.mjs). Read-only.
       ...this.howTo.tools(bot, chat, run, task),
+      // What turns cost at API price (desktop/usage-tool.mjs). Read-only; the workspace scope is the owner's own chat's.
+      ...usageTools(this, bot, chat, run, task),
       // Self-improvement (desktop/hill-climber.mjs): only in the owner's own turns.
       ...this.hillClimber.tools(bot, chat, run, task),
     ];
@@ -3874,6 +3884,27 @@ export class Workspace {
     this.save();
     return chat.id;
   }
+  /**
+   * Built-in `/cost`: this turn and this chat, `/cost turns` the last 20 turns, `/cost day|week|month`
+   * the workspace (desktop/usage.mjs costText). Answered at once as a command message, with no model
+   * turn, also while a reply is being written. The text is the usage report's, never counted again.
+   */
+  costCommand(chatId, text) {
+    const chat = this.chat(chatId);
+    const form = COST_COMMAND.exec(String(text).trim())?.[1] ?? "";
+    const active = this.active.get(chat.id)?.run;
+    let answer;
+    try {
+      answer = costText(this.state, { chatId: chat.id, runId: active?.id, form, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    } catch (error) {
+      answer = error.message;
+    }
+    // One command message, as /reload-tools leaves: no user message, so a model never sees it in the chat's history.
+    chat.messages.push({ role: "command", plain: true, time: Date.now(), text: answer });
+    chat.time = Date.now();
+    this.save();
+    return chat.id;
+  }
   /** Whether this person may run built-in `/pair` in `chat` (owner only, private interactive chat). */
   canRunPairInChat(chat, person = "owner") {
     if (person !== "owner" || !this.startPairing) return false;
@@ -4419,8 +4450,30 @@ export class Workspace {
     // Time to first token is measured from here, the same way on every harness (streamDelta).
     task.sentAt ??= Date.now();
     task.clock?.mark("sent", task.sentAt);
+    // The model meter rides with the turn on the Botkins harness alone (providers/botkins/capabilities/meter.capability.mjs).
+    const meter = session.providerId === "botkins" ? this.meterFor(chat, run) : null;
     // No time limit: the person stops a turn that runs too long, and a turn whose harness is gone ends by itself.
-    return session.send({ ...sent, ...(prompt !== input.prompt && { prompt }) }, undefined, onReady);
+    return session.send({ ...sent, ...(prompt !== input.prompt && { prompt }), ...(meter && { meter }) }, undefined, onReady);
+  }
+  /**
+   * The model meter for a turn (Settings › General › Model meter, `settings.modelMeter`): whether it
+   * is on for the turn's model, the chat's API price before the turn, and the person's price overrides.
+   */
+  meterFor(chat, run) {
+    const setting = this.state.settings.modelMeter ?? "auto";
+    if (setting === "off") return { on: false };
+    const selection = run.model ?? this.effectiveModel(chat);
+    if (!meterOn(setting, this.providers.known(selection))) return { on: false };
+    let chatApi = 0;
+    let chatPriced = true;
+    for (const each of this.state.runs) {
+      if (each.chatId !== chat.id || each.id === run.id || !each.usage || each.status === "Working") continue;
+      const api = runApiCost(each);
+      if (api === null) chatPriced = false;
+      else chatApi += api;
+    }
+    const overrides = this.state.settings.pricing?.overrides;
+    return { on: true, chatApi: Math.round(chatApi * 1e9) / 1e9, chatPriced, ...(overrides && Object.keys(overrides).length && { overrides }) };
   }
   /**
    * A coding chat in Plan mode runs in Copilot's plan mode: the agent plans and asks before it

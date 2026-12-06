@@ -1,6 +1,8 @@
 // What the context meter and the context sheet show, worked out from a chat's measurement and its
 // runs, as the desktop's panel does (src/ContextDetails.tsx). No React Native imports, so the tests
-// can run it.
+// can run it. The cost at API prices (layout B) is the computer's shared math: costMeter.ts, which
+// re-exports desktop/src/shared/costMeter.ts.
+export * from "./costMeter";
 import type { ChatContext, RunSummary, Usage } from "@/link/types";
 import { compactNumber } from "../../state/time";
 

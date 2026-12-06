@@ -348,6 +348,9 @@ export const WORKSPACE = {
   protonPassDisconnect: cmd("password-managers disconnect"),
   lockPasswordManager: cmd("password-managers lock"),
   usage: cmd("usage show"),
+  usageTurns: cmd("usage turns"),
+  chatUsage: cmd("usage chat"),
+  usagePrices: cmd("usage prices"),
   exportUsageText: cmd("usage export"),
   exportUsageFile: cmd("usage export"),
   usageExportHere: cmd("usage export"),
@@ -759,6 +762,9 @@ export const CHANGES = {
   // ── Preferences, usage, the cache and the Mac tools (control-prefs.mjs) ──
   // The key (a name in the list of preferences), never its value. The one exception is a switch that gives bots more room (`FIXED_WORDS`):
   // its new value is one of a few fixed words, so its line has it ("approval to all", "teamwork to on"). A failure has the key only.
+  // A price override: the model's id, never its prices.
+  "usage.prices.set": (args) => (typeof args?.[0] === "string" ? thingForLog(args[0]) : null),
+  "usage.prices.unset": (args) => (typeof args?.[0] === "string" ? thingForLog(args[0]) : null),
   "preferences.set": (args, value) => fixedWord(value?.key, value?.value) ?? value?.key ?? (typeof args?.[0] === "string" && /^[A-Za-z][A-Za-z.]{0,39}$/.test(args[0]) ? args[0] : null),
   "cache.clear": null,
   "browser.clearProfile": null,
@@ -923,7 +929,7 @@ export const MORE_READS = {
   routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "github.status", "github.installUrl"],
   projects: ["projects.list", "projects.get", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.get", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
   wiki: ["wiki.tree", "wiki.find", "wiki.page", "wiki.search", "wiki.history", "wiki.version", "wiki.exportPlan"],
-  prefs: ["preferences.get", "preferences.harnesses", "usage.report", "usage.export", "cache.info", "workspace.stats", "macTools.status"],
+  prefs: ["preferences.get", "preferences.harnesses", "usage.report", "usage.export", "usage.turns", "usage.chat", "usage.prices", "cache.info", "workspace.stats", "macTools.status"],
   credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel"],
   voice: ["voice.get", "voice.options", "voice.models.list"], // (`voice.options` can make the service ask a provider for its lists, with the saved key, at the address that the app saved: the call cannot choose it.)
   // (Spaces and panels)

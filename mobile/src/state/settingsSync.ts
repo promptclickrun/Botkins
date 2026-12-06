@@ -106,6 +106,8 @@ export function pushMobileChatPrefsPatch(patch: Partial<ChatPrefs>) {
   if (patch.highlight !== undefined) display.highlight = patch.highlight;
   if (patch.wrapCode !== undefined) display.wrapCode = patch.wrapCode;
   if (patch.timestamps !== undefined) display.timestamps = patch.timestamps;
+  if (patch.usageLine !== undefined) display.usageLine = patch.usageLine;
+  if (patch.usageLineShows !== undefined) display.usageLineShows = patch.usageLineShows;
   if (!Object.keys(display).length) return;
   const out: Parameters<typeof api.setPreferences>[0] = { chatDisplay: display };
   if (canWriteOwnerSettings() && patch.updates !== undefined) out.showUpdates = patch.updates;
@@ -274,6 +276,8 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
       if (typeof clean.highlight === "boolean" && cur.highlight !== clean.highlight) diff.highlight = clean.highlight;
       if (typeof clean.wrapCode === "boolean" && cur.wrapCode !== clean.wrapCode) diff.wrapCode = clean.wrapCode;
       if (typeof clean.timestamps === "boolean" && cur.timestamps !== clean.timestamps) diff.timestamps = clean.timestamps;
+      if (typeof clean.usageLine === "boolean" && cur.usageLine !== clean.usageLine) diff.usageLine = clean.usageLine;
+      if (clean.usageLineShows !== undefined && cur.usageLineShows !== clean.usageLineShows) diff.usageLineShows = clean.usageLineShows;
       if (Object.keys(diff).length) {
         applyingRemote = true;
         try {

@@ -1,10 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { BarChart3, Download, X } from "lucide-react";
+import { BarChart3, ChevronLeft, ChevronRight, Download, Lightbulb, Tag, Trash2, X } from "lucide-react";
 import type { UsageFilter, UsageReport } from "./types";
 import ProviderIcon from "./ProviderIcon";
 import { useModelCatalog, friendlyModel } from "./providers";
 import ProviderLimits from "./ProviderLimits";
 import {
+  apiPrice,
+  billingMetrics,
+  botCostRows,
+  checkOverride,
+  GROUPS,
+  groupBars,
+  groupTitle,
+  hasCost,
+  modelCostRows,
+  perMillion,
+  type PriceInfo,
+  priceSource,
+  RANGES as RANGE_CHOICES,
+  TIP_TITLES,
+  type UsageGroup,
   chartBars,
   COMPARE_CHARTS,
   COMPARE_COLUMNS,
@@ -20,7 +35,7 @@ import {
   harnessShares,
   hourLabel,
   outcomes,
-  overviewMetrics,
+  plainMetrics,
   quietColor,
   type Report,
   SOURCE_COLORS,
@@ -32,7 +47,8 @@ import "./routines.css";
 import "./usage.css";
 
 const api = window.botkins;
-const RANGES = [7, 30, 90];
+/** The ranges of a computer from before the cost reports: no Today. */
+const OLD_RANGES = [7, 30, 90];
 /** The harness and tab picked on Usage, kept while the app is open. */
 let pickedHarness = "";
 let pickedTab: UsageTab = "overview";
@@ -112,7 +128,7 @@ function DayChart({ report, days }: { report: UsageReport; days: number }) {
 function Metrics({ report }: { report: UsageReport }) {
   return (
     <div className="usage-totals">
-      {overviewMetrics(asReport(report)).map((m) => (
+      {plainMetrics(asReport(report)).map((m) => (
         <div className="metric" key={m.id}>
           <small>{m.label}</small>
           <strong>{m.value}</strong>
@@ -282,12 +298,326 @@ function Activity({ report }: { report: UsageReport }) {
   );
 }
 
-/** Overview: the five figures, tokens by day, and two harness comparisons at a glance. */
-function Overview({ report, days }: { report: UsageReport; days: number }) {
-  const rows = compareRows(asReport(report), "harnesses");
+/** The five billing figures: API price of all turns, billed on keys, Copilot credits, covered by plans, the cache. Never one spend. */
+function BillingMetrics({ report }: { report: UsageReport }) {
+  return (
+    <div className="usage-totals usage-billing">
+      {billingMetrics(asReport(report)).map((m) => (
+        <div className="metric" key={m.id}>
+          <small>{m.label}</small>
+          <strong>{m.value}</strong>
+          {m.note && <small>{m.note}</small>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** API price by day, week or month: input and cache under output, each bar's tooltip with its billing kinds. */
+function PriceChart({ report }: { report: UsageReport }) {
+  const bars = groupBars(asReport(report));
+  const group = report.group ?? "day";
+  const any = bars.some((b) => b.share > 0);
+  return (
+    <section className="usage-chart usage-card" aria-label={"API price by " + group}>
+      <h3>API price by {group}</h3>
+      {any ? (
+        <div className={"usage-bars d" + Math.min(90, bars.length)} role="img" aria-label={bars.map((b) => b.label + " " + b.text).join(", ")}>
+          {bars.map((b) => (
+            <span key={b.key} title={groupTitle(b)}>
+              <i className="cost" style={{ height: b.share * 100 + "%" }}>
+                <i style={{ height: b.outShare * 100 + "%" }} />
+              </i>
+            </span>
+          ))}
+        </div>
+      ) : (
+        <div className="empty">
+          <BarChart3 />
+          <small>{report.totals.turns ? "No turn in this range has a known price." : "No turns in this range."}</small>
+        </div>
+      )}
+      {any && (
+        <div className="usage-axis">
+          <small>{bars[0].label}</small>
+          <small className="usage-legend">
+            <i className="cost-in" /> Input and cache <i className="out" /> Output
+          </small>
+          <small>{bars.at(-1)!.label}</small>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Bots and models with their API price; the most expensive chats; the rule-based tips. */
+function CostBreakdown({ report }: { report: UsageReport }) {
+  const modelName = useModelName();
+  const bots = botCostRows(asReport(report));
+  const models = modelCostRows(asReport(report), modelName);
+  const chats = report.topChats ?? [];
+  const tips = report.tips ?? [];
+  const share = (rows: { share: number; color: string; key: string }[]) => {
+    const all = rows.reduce((sum, row) => sum + row.share, 0);
+    return all ? (
+      <div className="usage-stack" aria-hidden="true">
+        {rows.map((row) => (row.share ? <i key={row.key} style={{ width: (row.share / all) * 100 + "%", background: row.color }} /> : null))}
+      </div>
+    ) : null;
+  };
   return (
     <>
+      <div className="usage-grid">
+        <section className="usage-card">
+          <h3>By bot</h3>
+          {share(bots)}
+          <table className="usage-table">
+            <thead>
+              <tr>
+                <th>Bot</th>
+                <th>Turns</th>
+                <th>API / turn</th>
+                <th>API price</th>
+              </tr>
+            </thead>
+            <tbody>
+              {bots.map((row) => (
+                <tr key={row.key}>
+                  <td>
+                    <Who label={row.label} color={row.color} />
+                  </td>
+                  <td>{row.turns}</td>
+                  <td>{row.perTurn}</td>
+                  <td>{row.api}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+        <section className="usage-card">
+          <h3>By model</h3>
+          {share(models.rows)}
+          <table className="usage-table">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Fast mode</th>
+                <th>Cache</th>
+                <th>API price</th>
+              </tr>
+            </thead>
+            <tbody>
+              {models.rows.map((row) => (
+                <tr key={row.key}>
+                  <td>
+                    <Who label={row.label} mark={row.mark} color={row.color} />
+                    {row.billing && <span className={"usage-kind " + row.billing.toLowerCase()}>{row.billing}</span>}
+                  </td>
+                  <td>{row.fast}</td>
+                  <td>{row.cache}</td>
+                  <td>{row.api}</td>
+                </tr>
+              ))}
+              {models.unpriced > 0 && (
+                <tr>
+                  <td>{models.unpriced === 1 ? "1 unpriced model" : models.unpriced + " unpriced models"}</td>
+                  <td />
+                  <td />
+                  <td>–</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </section>
+      </div>
+      <div className="usage-grid">
+        <section className="usage-card">
+          <h3>Most expensive chats</h3>
+          {chats.length ? (
+            <table className="usage-table">
+              <thead>
+                <tr>
+                  <th>Chat</th>
+                  <th>Bot</th>
+                  <th>Turns</th>
+                  <th>API price</th>
+                </tr>
+              </thead>
+              <tbody>
+                {chats.map((row) => (
+                  <tr key={row.chatId}>
+                    <td className="usage-chat-title">{row.title}</td>
+                    <td>{row.botName}</td>
+                    <td>{count(row.turns)}</td>
+                    <td>{apiPrice(row)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <small className="usage-empty">No priced turns in this range.</small>
+          )}
+        </section>
+        <section className="usage-card">
+          <h3>Where to save</h3>
+          {tips.length ? (
+            <ul className="usage-tips">
+              {tips.map((tip, i) => (
+                <li key={tip.kind + i}>
+                  <Lightbulb size={14} aria-hidden="true" />
+                  <span>
+                    <strong>{TIP_TITLES[tip.kind]}</strong> {tip.text}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <small className="usage-empty">Nothing stands out in this range.</small>
+          )}
+        </section>
+      </div>
+      <p className="usage-note">
+        API price uses each provider's public list price, with its fast-mode and long-context rates. Plans are billed by subscription, so for them this is what the work would cost on the API, not what you paid. A model with no known price is counted in tokens and shows –, never $0.
+      </p>
+    </>
+  );
+}
+
+/** Usage › Prices, one level down: where the prices come from and when, and the person's overrides, each set and taken away. */
+function Prices({ back, fail }: { back: () => void; fail: (e: unknown) => void }) {
+  const [info, setInfo] = useState<PriceInfo>();
+  const [model, setModel] = useState("");
+  const [found, setFound] = useState<PriceInfo>();
+  const [form, setForm] = useState({ model: "", input: "", output: "", cacheRead: "", cacheWrite: "" });
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = () => api.usagePrices!().then(setInfo).catch(fail);
+  useEffect(() => void load(), []);
+  const overrides = (info?.overrides ?? []).filter((row) => row.model);
+  const save = async (next: PriceInfo["overrides"]) => {
+    setBusy(true);
+    try {
+      await api.setPreferences({ pricing: { overrides: Object.fromEntries(next.map(({ model: id, ...prices }) => [id, prices])) } });
+      await load();
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const add = async () => {
+    const checked = checkOverride(form);
+    if (typeof checked === "string") return setError(checked);
+    setError("");
+    await save([...overrides.filter((row) => row.model !== checked.model), { model: checked.model, ...checked.prices }]);
+    setForm({ model: "", input: "", output: "", cacheRead: "", cacheWrite: "" });
+  };
+  const remove = (id: string) => {
+    if (!window.confirm("Take away the price override for " + id + "? Its turns are priced from the price list again.")) return;
+    void save(overrides.filter((row) => row.model !== id));
+  };
+  return (
+    <div className="usage-prices">
+      <button type="button" className="btn small quiet usage-back" onClick={back}>
+        <ChevronLeft size={14} /> Usage
+      </button>
+      <section className="usage-card">
+        <h3>Price source</h3>
+        <p className="usage-source">{info ? priceSource(info) : "Loading…"}</p>
+        <form
+          className="usage-lookup"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (model.trim()) void api.usagePrices!(model.trim()).then(setFound).catch(fail);
+          }}
+        >
+          <input aria-label="Look up a model's price" placeholder="Look up a model, such as claude-opus-5-5" value={model} onChange={(e) => setModel(e.target.value)} />
+          <button type="submit" className="btn small">Look up</button>
+        </form>
+        {found?.model && (
+          <p className="usage-found" role="status">
+            {found.price
+              ? found.model + (found.price.override ? " (your override)" : " (as " + found.price.key + ")") + ": input " + perMillion(found.price.input) + ", output " + perMillion(found.price.output) + ", cache read " + perMillion(found.price.cacheRead) + ", cache write " + perMillion(found.price.cacheWrite) + " per 1M tokens" + (found.price.fast ? ". Fast mode: " + perMillion(found.price.fast.input) + " / " + perMillion(found.price.fast.output) : "") + (found.price.tiers?.length ? ". Above " + count(found.price.tiers[0].above) + " tokens: " + perMillion(found.price.tiers[0].input) + " / " + perMillion(found.price.tiers[0].output) : "") + "."
+              : found.model + " has no known price. Add an override below."}
+          </p>
+        )}
+      </section>
+      <section className="usage-card">
+        <h3>Your overrides</h3>
+        {overrides.length ? (
+          <table className="usage-table">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Input</th>
+                <th>Output</th>
+                <th>Cache read</th>
+                <th>Cache write</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {overrides.map((row) => (
+                <tr key={row.model}>
+                  <td>{row.model}</td>
+                  <td>{perMillion(row.input)}</td>
+                  <td>{perMillion(row.output)}</td>
+                  <td>{perMillion(row.cacheRead ?? row.input)}</td>
+                  <td>{perMillion(row.cacheWrite ?? row.input)}</td>
+                  <td>
+                    <button type="button" className="btn small quiet danger" disabled={busy} aria-label={"Remove the override for " + row.model} onClick={() => remove(row.model)}>
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <small className="usage-empty">No overrides. Every model is priced from the list.</small>
+        )}
+        <form
+          className="usage-override"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void add();
+          }}
+        >
+          <input aria-label="Model" placeholder="Model id" value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} />
+          {(["input", "output", "cacheRead", "cacheWrite"] as const).map((key) => (
+            <input key={key} aria-label={{ input: "Input", output: "Output", cacheRead: "Cache read", cacheWrite: "Cache write" }[key] + " per 1M tokens"} placeholder={{ input: "Input $", output: "Output $", cacheRead: "Cache read $", cacheWrite: "Cache write $" }[key]} inputMode="decimal" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+          ))}
+          <button type="submit" className="btn small primary" disabled={busy}>
+            {busy ? "Saving…" : "Set price"}
+          </button>
+        </form>
+        {error && <p role="alert">{error}</p>}
+        <small className="usage-note">USD per 1M tokens. Cache prices left empty follow the input price. An override applies to turns from now on.</small>
+      </section>
+    </div>
+  );
+}
+
+/** Overview: the five figures, tokens by day, and two harness comparisons at a glance. */
+function Overview({ report, days, openPrices }: { report: UsageReport; days: number; openPrices?: () => void }) {
+  const rows = compareRows(asReport(report), "harnesses");
+  const cost = hasCost(asReport(report));
+  return (
+    <>
+      {cost && <BillingMetrics report={report} />}
       <Metrics report={report} />
+      {cost && <PriceChart report={report} />}
+      {cost && <CostBreakdown report={report} />}
+      {cost && openPrices && (
+        <button type="button" className="usage-row-link" onClick={openPrices}>
+          <Tag size={15} aria-hidden="true" />
+          <span>
+            <strong>Prices</strong>
+            <small>Where prices come from, and your overrides</small>
+          </span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+      )}
       <DayChart report={report} days={days} />
       {rows.length > 0 && (
         <div className="usage-grid">
@@ -375,13 +705,17 @@ function ExportDialog({ days, harness, tab, close, done }: { days: number; harne
  */
 export default function Usage({ runCount }: { runCount: number }) {
   const [days, setDays] = useState(30);
+  const [group, setGroup] = useState<UsageGroup>("day");
+  const [prices, setPrices] = useState(false);
   const [harness, setHarness] = useState(pickedHarness);
   const [tab, setTabState] = useState<UsageTab>(pickedTab);
   const [report, setReport] = useState<UsageReport>();
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [exporting, setExporting] = useState(false);
-  const filter: UsageFilter | undefined = harness ? { harness } : undefined;
+  // A computer from before the cost reports takes only a harness, and only 7, 30 or 90 days.
+  const costReports = typeof api.usagePrices === "function";
+  const filter: UsageFilter | undefined = harness || (costReports && group !== "day") ? { ...(harness && { harness }), ...(costReports && group !== "day" && { group }) } : undefined;
   const pick = (id: string) => {
     pickedHarness = id;
     setHarness(id);
@@ -404,7 +738,7 @@ export default function Usage({ runCount }: { runCount: number }) {
     return () => {
       live = false;
     };
-  }, [days, harness, runCount]);
+  }, [days, harness, group, runCount]);
   const harnesses = harnessOptions(report, harness);
   // A computer from before the export menu only makes the old CSV.
   const canExport = typeof api.saveUsageExport === "function";
@@ -419,17 +753,28 @@ export default function Usage({ runCount }: { runCount: number }) {
       </div>
       {tab === "limits" ? (
         <ProviderLimits />
+      ) : prices && costReports ? (
+        <Prices back={() => setPrices(false)} fail={(e) => setError(String(e instanceof Error ? e.message : e))} />
       ) : (
         <>
           <div className="usage-top">
             <div className="usage-filters">
               <div className="chip-row usage-range" role="group" aria-label="Range">
-                {RANGES.map((d) => (
-                  <button type="button" className="chip" key={d} aria-pressed={days === d} onClick={() => setDays(d)}>
-                    {d} days
+                {(costReports ? RANGE_CHOICES : RANGE_CHOICES.filter((r) => OLD_RANGES.includes(r.days))).map((r) => (
+                  <button type="button" className="chip" key={r.days} aria-pressed={days === r.days} onClick={() => setDays(r.days)}>
+                    {r.label}
                   </button>
                 ))}
               </div>
+              {costReports && tab === "overview" && (
+                <div className="chip-row usage-group" role="group" aria-label="Group by">
+                  {GROUPS.map((g) => (
+                    <button type="button" className="chip" key={g.id} aria-pressed={group === g.id} onClick={() => setGroup(g.id)}>
+                      {g.label}
+                    </button>
+                  ))}
+                </div>
+              )}
               {report?.harnesses && (
                 <select className="usage-harness" aria-label="Harness" value={harness} onChange={(e) => pick(e.target.value)}>
                   <option value="">All harnesses</option>
@@ -444,7 +789,8 @@ export default function Usage({ runCount }: { runCount: number }) {
             <button
               type="button"
               className="btn small"
-              disabled={!report?.totals.turns}
+              disabled={!report?.totals.turns || days === 1}
+              title={days === 1 ? "Exports cover 7, 30 or 90 days" : undefined}
               onClick={() => (canExport ? setExporting(true) : void api.exportUsage(days, filter).then((saved) => setNote(saved ? "Exported." : "")).catch((e) => setError(String(e))))}
             >
               <Download size={14} />
@@ -455,7 +801,7 @@ export default function Usage({ runCount }: { runCount: number }) {
           {note && <small role="status">{note}</small>}
           {report && (
             <div role="tabpanel" aria-label={USAGE_TABS.find((t) => t.id === tab)!.label}>
-              {tab === "overview" && <Overview report={report} days={days} />}
+              {tab === "overview" && <Overview report={report} days={days} openPrices={costReports ? () => setPrices(true) : undefined} />}
               {(tab === "harnesses" || tab === "models" || tab === "bots") && <Breakdown report={report} grouping={tab} />}
               {tab === "activity" && <Activity report={report} />}
             </div>
