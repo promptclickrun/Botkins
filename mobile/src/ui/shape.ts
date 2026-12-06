@@ -35,6 +35,19 @@ export const iPadTabBottom = (safeBottom: number) => Math.max(6, safeBottom - 12
 export const WIDE_MIN = 640;
 /** And the least height: a phone on its side is wide enough but too short for a list beside a chat. */
 const TALL_MIN = 500;
+/** The narrowest window that gets the tablet layout (the floating bottom bar, the Threads split). */
+export const TABLET_MIN = 700;
+
+/**
+ * The tablet layout: every iPad, and any other window at least `TABLET_MIN` wide and `TALL_MIN`
+ * tall (an Android tablet, an opened foldable). An iPhone keeps its own: on its side it is too
+ * short, and the iPhone Duo has its rail (shapeOf), which the tablet bar would fight.
+ */
+export function isTablet(input: { width: number; height: number; ios: boolean; pad: boolean }): boolean {
+  if (input.pad) return true;
+  if (input.ios) return false;
+  return input.width >= TABLET_MIN && input.height >= TALL_MIN;
+}
 /** A side inset this big on one side only is the rail; the notch's inset in landscape is on both. */
 const RAIL_MIN = 44;
 

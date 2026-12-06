@@ -68,21 +68,23 @@ test("the clock and the receipt read as time and steps", () => {
   assert.equal(receiptLabel(undefined, 3), "3 steps");
 });
 
-test("Open is the default for Steps and Thinking unless the person picked", () => {
+test("Folded is the default for Steps and Thinking unless the person picked", () => {
   // The workspace defaults (foldTools and foldThinking on) are not a pick.
   assert.equal(defaultSettings.foldTools, true);
   assert.equal(defaultSettings.foldThinking, true);
   const fresh = settleChatDisplay({}, defaultSettings.showThinking);
-  assert.deepEqual([fresh.steps, fresh.thinking], ["open", "open"]);
-  // Steps: an unpicked Folded or Every was the old default.
-  assert.equal(settleChatDisplay({ steps: "folded" }).steps, "open");
-  assert.equal(settleChatDisplay({ steps: "every" }).steps, "open");
+  assert.deepEqual([fresh.steps, fresh.thinking], ["folded", "folded"]);
+  // Steps: an unpicked Open, Folded or Every was a default.
+  assert.equal(settleChatDisplay({ steps: "folded" }).steps, "folded");
+  assert.equal(settleChatDisplay({ steps: "every" }).steps, "folded");
+  assert.equal(settleChatDisplay({ steps: "open" }).steps, "folded");
+  assert.equal(settleChatDisplay({ steps: "open", stepsPicked: true }).steps, "open", "Open stays a choice");
   assert.equal(settleChatDisplay({ steps: "failed" }).steps, "failed");
   assert.equal(settleChatDisplay({ steps: "folded", stepsPicked: true }).steps, "folded");
   assert.equal(settleChatDisplay({ steps: "failed", stepsPicked: true }).steps, "failed");
-  // Thinking: an unpicked Folded was the old default; Open and Hidden were real choices.
-  assert.equal(settleChatDisplay({ thinking: "folded" }).thinking, "open");
-  assert.equal(settleChatDisplay({ thinking: "open" }).thinking, "open");
+  // Thinking: an unpicked Hidden stays; anything else unpicked was a default.
+  assert.equal(settleChatDisplay({ thinking: "folded" }).thinking, "folded");
+  assert.equal(settleChatDisplay({ thinking: "open" }).thinking, "folded");
   assert.equal(settleChatDisplay({ thinking: "hidden" }).thinking, "hidden");
   assert.equal(settleChatDisplay({ thinking: "folded", thinkingPicked: true }).thinking, "folded");
   // The workspace's explicit showThinking: false still hides it, until the person picks here.

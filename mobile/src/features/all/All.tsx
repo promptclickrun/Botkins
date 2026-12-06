@@ -1,11 +1,11 @@
-// All: the last tab, where every place in the app is a tile with one line of what is going on
+// All: the last tab, where every workspace place is a tile with one line of what is going on
 // there. "On your bar" holds the tabs a person keeps between their bot and All; "More" the rest;
 // "Hidden" what they put away. Hold a tile, then move, to put it in order, onto the bar or off it
 // (TileGrid.tsx); a still hold opens its menu with the same choices, and VoiceOver has them as
 // actions. The phone's own bar takes no drag, so "On your bar" is where the bar is arranged.
 // The plain logic is places.ts and grid.ts.
 import { type Href, router, useScrollToTop } from "expo-router";
-import { Activity, BookOpen, Boxes, ChartColumn, Clock, FolderClosed, Layers, LibraryBig, ListChecks, type LucideIcon, MessagesSquare, Settings, Store, Wrench, Zap } from "lucide-react-native";
+import { Activity, ChartColumn, Clock, FolderClosed, Images, Layers, LibraryBig, ListChecks, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
@@ -20,7 +20,7 @@ import { setPrefs, usePrefs } from "@/state/prefs";
 import { needsYou } from "@/state/sessionActivity";
 import { useApp } from "@/state/store";
 import { BAR_MAX } from "@/state/tabs";
-import { BackdropLayer, Glass, HoldMenu, IconTile, Label, LinkBanner, radius, space, T, Tap, tint, useShape, useTheme } from "@/ui";
+import { BackdropLayer, brand, Glass, HoldMenu, IconTile, Label, LinkBanner, radius, space, T, Tap, tint, useShape, useTheme } from "@/ui";
 import { countIn, type GridItem, type GridMetrics, moved, stepped } from "./grid";
 import { openPlace } from "./open";
 import { allItems, type AllState, CAPS, isPin, type PlaceId, placeLines, type PlaceLine, placesFor, placeTitle, savedFrom, type Zone, ZONE_TITLES } from "./places";
@@ -35,12 +35,24 @@ const ICONS: Record<PlaceId, LucideIcon> = {
   tasks: ListChecks,
   routines: Clock,
   activity: Activity,
-  models: Boxes,
-  tools: Wrench,
-  skills: BookOpen,
+  files: Images,
   wiki: LibraryBig,
   usage: ChartColumn,
-  settings: Settings,
+};
+
+/** Each place's badge color, so a tile is found at a glance. The Ink theme draws them all in ink (IconTile). */
+const COLORS: Record<PlaceId, string> = {
+  chats: brand.tide,
+  work: brand.honey,
+  spaces: brand.rose,
+  market: brand.clay,
+  projects: brand.fern,
+  tasks: brand.honey,
+  routines: brand.tide,
+  activity: brand.rose,
+  files: brand.clay,
+  wiki: brand.fern,
+  usage: brand.espresso,
 };
 
 const METRICS: GridMetrics = { columns: 2, gap: space.md, tile: 108, head: 26, section: space.lg };
@@ -82,7 +94,7 @@ function PlaceTile({ id, zone, line, choices, onChoice }: { id: PlaceId; zone: Z
       >
         <Ground>
           <View style={{ marginBottom: space.sm }}>
-            <IconTile icon={ICONS[id]} />
+            <IconTile icon={ICONS[id]} color={COLORS[id]} size={36} />
           </View>
           <T variant="headline" numberOfLines={1}>
             {title}
@@ -180,7 +192,6 @@ function useLines() {
   const spaces = useSpaces();
   const projects = usePart("projects");
   const routines = useRoutines();
-  const servers = usePart("mcp");
   const unread = useMemo(() => chats.filter(isChatsPageUnread).length, [chats]);
   const waiting = requests + useMemo(() => needsYou({ tasks }), [tasks]);
   const activeTasks = useMemo(() => taskCounts(tasks ?? []).active, [tasks]);
@@ -194,7 +205,6 @@ function useLines() {
     changedSpaces: changedSpaces(spaces).length,
     projects: projects?.length ?? 0,
     routines: routines.length,
-    toolsOn: servers?.filter((server) => server.enabled).length ?? 0,
   });
 }
 
@@ -205,10 +215,7 @@ export default function All() {
   const member = !!useMember();
   const spacesOn = useSpacesOn();
   const today = useCan("today", "view");
-  const models = useCan("agents", "view");
-  const tools = useCan("mcp", "view");
-  const skills = useCan("skills", "read");
-  const available = useMemo(() => placesFor({ member, spaces: spacesOn && today, today, models, tools, skills }), [member, spacesOn, today, models, tools, skills]);
+  const available = useMemo(() => placesFor({ member, spaces: spacesOn && today, today }), [member, spacesOn, today]);
   const lines = useLines();
   const scroll: BoardScroll = { ref: useAnimatedRef<Animated.ScrollView>(), offset: useSharedValue(0), max: useSharedValue(0), edges: useSharedValue({ top: 0, bottom: 0 }) };
   const [dragging, setDragging] = useState(false);

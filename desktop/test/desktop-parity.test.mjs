@@ -5,8 +5,8 @@ import { settleChatDisplay } from "../src/chatDisplay.ts";
 import { leftEmpty, newChatToReuse } from "../src/emptyChat.ts";
 import { commitInterim, finishReply } from "../desktop/transcript.mjs";
 
-test("old unpicked Steps defaults become Open and later explicit choices stay", () => {
-  assert.equal(settleChatDisplay({steps:"every"}, false).steps, "open");
+test("old unpicked Steps defaults become Folded and later explicit choices stay", () => {
+  assert.equal(settleChatDisplay({steps:"every"}, false).steps, "folded");
   assert.equal(settleChatDisplay({steps:"every"}, false).foldFinishedSteps, true);
   assert.equal(settleChatDisplay({steps:"hidden"}, true).steps, "folded");
   assert.equal(settleChatDisplay({}, false).thinking, "hidden");

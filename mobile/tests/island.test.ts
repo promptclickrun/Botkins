@@ -44,17 +44,18 @@ test("Open on Steps or on Thinking makes the island; Folded, Hidden and Failed o
 
 // ── Defaults and the migration ───────────────────────────────────────────────────────────────────
 
-test("Open is the default for both; a saved Thinking without the flag keeps only Open and Hidden", () => {
-  assert.equal(settleSteps({}), "show");
-  assert.equal(settleSteps({ steps: "folded" }), "show", "unpicked Folded was the old default");
+test("Folded is the default for both; a saved Thinking without the flag keeps only Hidden", () => {
+  assert.equal(settleSteps({}), "folded");
+  assert.equal(settleSteps({ steps: "show" }), "folded", "unpicked Open was the old default");
+  assert.equal(settleSteps({ steps: "show", stepsPicked: true }), "show", "Open stays a choice");
   assert.equal(settleSteps({ steps: "folded", stepsPicked: true }), "folded");
   assert.equal(settleSteps({ steps: "failed", stepsPicked: true }), "failed");
 
-  assert.equal(settleThinking({}), "show");
-  assert.equal(settleThinking({ thinking: "folded" }), "show", "Folded was the old default, not a pick");
+  assert.equal(settleThinking({}), "folded");
+  assert.equal(settleThinking({ thinking: "folded" }), "folded");
   assert.equal(settleThinking({ thinking: "hide" }), "hide", "Hidden was never a default: the person chose it");
-  assert.equal(settleThinking({ thinking: "show" }), "show");
-  assert.equal(settleThinking({ thinking: "nonsense" }), "show");
+  assert.equal(settleThinking({ thinking: "show" }), "folded", "unpicked Open was a default");
+  assert.equal(settleThinking({ thinking: "nonsense" }), "folded");
   assert.equal(settleThinking({ thinking: "folded", thinkingPicked: true }), "folded", "a pick made after the flag is kept");
   assert.equal(settleThinking({ thinking: "hide", thinkingPicked: true }), "hide");
   assert.equal(settleThinking({ thinking: "nonsense", thinkingPicked: true }), "show");
