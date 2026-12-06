@@ -6,8 +6,8 @@
 //
 // Linux reports a full quota as EDQUOT (errno 122). Node's libuv has no name for it, so it
 // arrives as code "UNKNOWN" or "Unknown system error -122" with errno -122.
-import { constants, statfsSync } from "node:fs";
-import { dirname } from "node:path";
+import { constants, readdirSync, rmSync, statSync, statfsSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const { ENOSPC = 28, EDQUOT = 122, EIO = 5 } = constants.os?.errno ?? {};
 const FULL = new Set(["ENOSPC", "EDQUOT"]);
@@ -153,4 +153,28 @@ export function guardWriteStream(stream, onFailure = () => {}) {
     return true;
   };
   return stream;
+}
+
+/** How long a leftover in a Botkins temporary folder is kept before a sweep removes it. */
+export const LEFTOVER_MS = 24 * 60 * 60_000;
+/**
+ * Removes what is in `dir` and was last changed more than `keepMs` ago: the leftovers of runs ended
+ * by a crash or a kill. Entries can be limited to names starting with `prefix`. Never throws.
+ */
+export function sweepOld(dir, { keepMs = LEFTOVER_MS, prefix = "", now = Date.now() } = {}) {
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (prefix && !name.startsWith(prefix)) continue;
+    try {
+      const path = join(dir, name);
+      if (now - statSync(path).mtimeMs > keepMs) rmSync(path, { recursive: true, force: true });
+    } catch {
+      // Gone already, or not ours to remove.
+    }
+  }
 }

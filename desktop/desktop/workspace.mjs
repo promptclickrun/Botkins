@@ -19,7 +19,6 @@ import {
   rmSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 import { Panels, textField } from "./panels.mjs";
@@ -165,6 +164,7 @@ import { taskLimits } from "./task-limits.mjs";
 import { Proactive } from "./proactive.mjs";
 import { HillClimber } from "./hill-climber.mjs";
 import { Reminders } from "./reminders.mjs";
+import { sweepOld } from "./disk-health.mjs";
 import { proposalsFrom } from "./proactive-learning.mjs";
 import { Templates } from "./templates.mjs";
 import { currentBotBundle, templateBundle } from "./link/template-bundle.mjs";
@@ -273,6 +273,9 @@ export class Workspace {
    */
   constructor(dir, providers, notify, options) {
     mkdirSync(dir, { recursive: true });
+    // Leftovers of background checks and Claude Code runs that a crash or a kill left behind.
+    sweepOld(join(dir, "scratch", "checks"));
+    sweepOld(join(dir, "harness", "claude-tmp"));
     // Every credential is kept in the vault (desktop/vault.mjs). `vaultKey` is the operating
     // system's secret storage for the vault's key; without it the key is a file in the data folder.
     this.vault = new Vault(dir, options?.vaultKey);
@@ -2897,7 +2900,10 @@ export class Workspace {
     if (check || summarize) {
       task.summarizing = summarize;
       const prefix = summarize ? "compact-" : "proactive-";
-      const folder = task.temporaryFolder = mkdtempSync(join(tmpdir(), "botkins-check-"));
+      // On the data folder's disk, never the temporary folder; removed when the turn ends, and swept on start.
+      const checks = join(this.dir, "scratch", "checks");
+      mkdirSync(checks, { recursive: true, mode: 0o700 });
+      const folder = task.temporaryFolder = mkdtempSync(join(checks, "botkins-check-"));
       return provider.openSession({
         sessionId: prefix + randomUUID(), established: false, hasReplies: false, temporary: true, sourcesOnly: true,
         folder, coding: false, model: hosted?.model ?? choice, ...(hosted && { inference: hosted.inference }),

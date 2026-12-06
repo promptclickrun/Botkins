@@ -12,7 +12,6 @@
 // (desktop/providers/toolbridge.mjs), as an MCP server named "botkins".
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
 import { StdioRpc, cliEnv, findBinary } from "../cli.mjs";
@@ -411,9 +410,10 @@ export class AcpProvider extends ModelProvider {
    */
   constructor({ id, name, description = "", command, args = [], signIn, install, dataDir, bridge, binary, spawn, version = "0" } = {}) {
     super();
+    if (typeof dataDir !== "string" || !dataDir) throw new Error((name || id) + " needs a dataDir: Botkins keeps harness data only in its data folder, never in the temporary folder.");
     Object.assign(this, { id, name, description, command, args, signInCommand: signIn, install, dataDir, bridge, binary, spawn, appVersion: version });
-    this.sessions = new SessionStore(dataDir && join(dataDir, "sessions.json"));
-    this.reported = new ReportedLimits(dataDir && join(dataDir, "model-limits.json"));
+    this.sessions = new SessionStore(join(dataDir, "sessions.json"));
+    this.reported = new ReportedLimits(join(dataDir, "model-limits.json"));
     this.open = new Map();
     // Sessions the running agent holds in memory: ACP session id → what it reported when it was opened.
     this.live = new Map();
@@ -510,7 +510,7 @@ export class AcpProvider extends ModelProvider {
   }
   /** A folder of the provider's own, for the session that only asks what the agent offers. */
   home() {
-    const dir = join(this.dataDir ?? join(tmpdir(), "botkins-" + this.id), "home");
+    const dir = join(this.dataDir, "home");
     mkdirSync(dir, { recursive: true });
     return dir;
   }

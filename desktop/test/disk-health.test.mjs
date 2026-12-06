@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs,{createWriteStream,existsSync,mkdtempSync,readdirSync,rmSync,utimesSync,writeFileSync} from 'node:fs';
+import fs,{createWriteStream,existsSync,mkdirSync,mkdtempSync,readdirSync,rmSync,utimesSync,writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {syncBuiltinESMExports} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {DiskHealth,describe,disk,failureCode,guardWriteStream,isDiskFull,isWriteFailure} from '../desktop/disk-health.mjs';
+import {DiskHealth,describe,disk,failureCode,guardWriteStream,isDiskFull,isWriteFailure,sweepOld} from '../desktop/disk-health.mjs';
+import {claudeTurn} from '../desktop/harness/claude.mjs';
 import {BotkinsHarnessProvider,hostTmp} from '../desktop/providers/botkins/index.mjs';
 import {Gateway} from '../desktop/harness/gateway.mjs';
 import {ToolBridge} from '../desktop/providers/toolbridge.mjs';
@@ -123,4 +126,35 @@ test('the gateway answers a full quota on its run files with a plain 507 and kee
   assert.ok(logged.every(l=>!/UNKNOWN/.test(l)));
   // The run's folder was removed, not left half-written.
   assert.deepEqual(readdirSync(tmp),[]);
+});
+
+test('a Claude Code run and a Pi session write nothing under os.tmpdir()',{skip:process.platform==='win32'&&'The Pi stand-in is a shell script.'},async t => {
+  const tmp=mkdtempSync(join(tmpdir(),'bk-no-tmp-'));
+  const data=mkdtempSync(join(tmpdir(),'bk-no-tmp-data-'));
+  t.after(()=>{rmSync(tmp,{recursive:true,force:true});rmSync(data,{recursive:true,force:true});});
+  const script=fileURLToPath(new URL('./fixtures/no-tmp-runs.mjs',import.meta.url));
+  const out=execFileSync(process.execPath,[script,data],{env:{...process.env,TMPDIR:tmp,TMP:tmp,TEMP:tmp},encoding:'utf8',timeout:120_000});
+  assert.equal(JSON.parse(out.trim().split('\n').at(-1)).pi,'echo: hello');
+  assert.deepEqual(readdirSync(tmp),[],'the temporary folder is left empty');
+  // Both stand-ins wrote their spill file, on the data folder's disk.
+  assert.equal(readdirSync(join(data,'harness','claude-tmp')).filter(n=>n.startsWith('fake-scratch-')).length,1);
+  assert.equal(readdirSync(join(data,'pi','tmp')).filter(n=>n.startsWith('fake-scratch-')).length,1);
+  assert.deepEqual(readdirSync(join(data,'harness','claude-tmp')).filter(n=>n.startsWith('botkins-claude-')),[],"the run's own folder is gone when it ends");
+});
+
+test("a Claude Code run's folder is removed when the run fails, and leftovers a day old are swept",async () => {
+  const dir=mkdtempSync(join(tmpdir(),'bk-claude-fail-'));
+  try {
+    const tmp=join(dir,'harness','claude-tmp');
+    const bridge=new ToolBridge();
+    // A program that can't start: the turn fails after the run's files are written.
+    await assert.rejects(claudeTurn({model:'m',system:'s',messages:[{role:'user',content:'hi'}]},{file:'claude',env:{PATH:process.env.PATH},cwd:join(dir,'harness','claude'),tmp,bridge,emit:()=>{},relay:false,
+      launch:()=>{throw Object.assign(Error('spawn claude ENOENT'),{code:'ENOENT'});}}));
+    await bridge.stop();
+    assert.deepEqual(readdirSync(tmp),[]);
+    mkdirSync(join(tmp,'botkins-claude-old'));mkdirSync(join(tmp,'botkins-claude-new'));
+    const day=new Date(Date.now()-25*60*60_000);utimesSync(join(tmp,'botkins-claude-old'),day,day);
+    sweepOld(tmp);
+    assert.deepEqual(readdirSync(tmp),['botkins-claude-new']);
+  } finally {rmSync(dir,{recursive:true,force:true});}
 });

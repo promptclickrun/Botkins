@@ -43,8 +43,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, disk, isWriteFailure } from "../disk-health.mjs";
 import { ClaudeRelay } from "./claude-relay.mjs";
 import { extractToolReferences, isAnthropicToolSearch, isSearchToolName, isServerTool } from "./claude-defer.mjs";
@@ -374,6 +373,11 @@ export function outline({ system, model, effort, maxTokens, extra, fastMode = fa
  * (see ClaudePool): the system prompt, the tool server and the extra request fields then arrive as
  * control messages on its input.
  */
+/**
+ * Where a run's own files (prompt, tool list, settings, startup log) go when the caller names no
+ * folder: beside the run's working folder, on the data folder's disk. Never os.tmpdir().
+ */
+export const runFiles = (cwd) => (typeof cwd === "string" && cwd ? join(dirname(cwd), "claude-tmp") : undefined);
 export function cliArgs({ model, systemFile, mcpFile, settingsFile, sessionId, logFile }) {
   return [
     "-p",
@@ -406,9 +410,14 @@ export function startedUp(log) {
 }
 
 /** A run's environment: the person's own, with Claude Code's extras off and the run named for Botkins. */
-export function runEnvironment(env) {
+export function runEnvironment(env, tmp) {
   const environment = { ...env, ...QUIET, ...CALLER };
   for (const name of DROPPED) delete environment[name];
+  // Claude Code keeps its own scratch (claude-<uid>/) in the temporary folder: on the data folder's disk instead.
+  if (tmp) {
+    environment.CLAUDE_CODE_TMPDIR = tmp;
+    for (const name of process.platform === "win32" ? ["TMP", "TEMP"] : ["TMPDIR"]) environment[name] = tmp;
+  }
   return environment;
 }
 
@@ -604,7 +613,7 @@ export class ClaudePool {
     return createHash("sha256").update(JSON.stringify([file, cwd, Object.entries(env ?? {}).sort()])).digest("hex");
   }
   /** Starts runs until `size` wait, for `model` (the model the next request is most likely to name). */
-  ensure({ file, env, cwd, model, tmp }) {
+  ensure({ file, env, cwd, model, tmp = runFiles(cwd) }) {
     if (!file || typeof model !== "string" || !model || this.size < 1) return;
     const key = this.keyOf({ file, env, cwd });
     // A different program or sign-in environment: the runs that wait were started for another.
@@ -618,10 +627,10 @@ export class ClaudePool {
       let runId = null;
       try {
         mkdirSync(cwd, { recursive: true });
-        if (tmp) mkdirSync(tmp, { recursive: true, mode: 0o700 });
-        this.logs ??= mkdtempSync(join(tmp ?? tmpdir(), "botkins-claude-logs-"));
+        mkdirSync(tmp, { recursive: true, mode: 0o700 });
+        this.logs ??= mkdtempSync(join(tmp, "botkins-claude-logs-"));
         logFile = join(this.logs, ++this.started + ".log");
-        const spawnEnv = runEnvironment(env);
+        const spawnEnv = runEnvironment(env, tmp);
         if (this.relay?.baseUrl) {
           const opened = this.relay.openRun(env?.ANTHROPIC_BASE_URL, env);
           runId = opened.runId;
@@ -630,7 +639,7 @@ export class ClaudePool {
         child = this.launch(file, cliArgs({ model, logFile }), { cwd, env: spawnEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
       } catch (error) {
         if (runId) this.relay?.release(runId);
-        if (isWriteFailure(error)) disk.report(error, (tmp ?? tmpdir()) + "/", { from: "Claude Code runs" });
+        if (isWriteFailure(error)) disk.report(error, tmp + "/", { from: "Claude Code runs" });
         this.log("harness: a waiting Claude Code run didn't start: " + (error?.message ?? error));
         return;
       }
@@ -912,7 +921,7 @@ function failure(code, detail) {
  * @param options.relay    A ClaudeRelay (optional; pass false to bypass relay, or omit to use an ephemeral relay on cold runs).
  * Throws PlanError. A failure after the reply began is thrown too; the caller decides how to tell the runtime.
  */
-export async function claudeTurn(body, { file, fastMode, env, cwd, tmp, bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, handoverMs = HANDOVER_MS }) {
+export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFiles(cwd), bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, handoverMs = HANDOVER_MS }) {
   if (!file) throw new PlanError(503, "api_error", "Claude Code isn't installed. Install it from https://code.claude.com/docs/en/setup, then sign in under Settings › Model providers.");
   if (typeof body?.model !== "string" || !body.model) throw new PlanError(400, "invalid_request_error", "No model was named.");
   const names = toolNames(body.tools);
@@ -1006,10 +1015,10 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, tmp, bridge, 
         ownRelay = true;
         await activeRelay.start();
       }
-      // On the data folder's disk when the caller names a folder: a temporary folder in memory fills up.
-      const base = tmp ?? tmpdir();
+      // On the data folder's disk, never the temporary folder (often memory with a per-user quota).
+      const base = tmp;
       try {
-        if (tmp) mkdirSync(tmp, { recursive: true, mode: 0o700 });
+        mkdirSync(tmp, { recursive: true, mode: 0o700 });
         dir = mkdtempSync(join(base, "botkins-claude-"));
         writeFileSync(join(dir, "system.md"), system, { mode: 0o600 });
         // The tool server's address and its one-time secret travel in a file, not on the command line.
@@ -1022,7 +1031,7 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, tmp, bridge, 
         throw error;
       }
       const args = cliArgs({ model: body.model, systemFile: join(dir, "system.md"), mcpFile: join(dir, "mcp.json"), settingsFile: join(dir, "settings.json"), sessionId: sessionIdFor(system, turns[0]) });
-      const environment = runEnvironment(env);
+      const environment = runEnvironment(env, tmp);
       if (activeRelay?.baseUrl) {
         const opened = activeRelay.openRun(env?.ANTHROPIC_BASE_URL, env);
         runId = opened.runId;
@@ -1141,13 +1150,14 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, tmp, bridge, 
       }
     }
   } finally {
+    // The run's files go first, whatever else fails below: they hold its prompt and its tool server's secret.
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 2 });
     read?.stop();
     if (stopOn) signal?.removeEventListener("abort", stopOn);
     child?.kill();
     endpoint?.close();
     if (runId) activeRelay?.release(runId);
     if (ownRelay) await activeRelay?.stop();
-    if (dir) rmSync(dir, { recursive: true, force: true });
     // However the request was answered, the runs that wait are topped up for the next one.
     pool?.ensure({ file, env, cwd, model: body.model });
   }

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -9,11 +9,10 @@ import { SessionPool } from './host/pool.mjs';
 import { BotkinsHarnessSession } from './session.mjs';
 import { loadRegistry } from './capabilities/index.mjs';
 import { connect } from './ipc.mjs';
-import { disk } from '../../disk-health.mjs';
+import { disk, sweepOld } from '../../disk-health.mjs';
 export { BotkinsHarnessSession };
 export const BOTKINS_ID = 'botkins';
 const entry = fileURLToPath(new URL('./host/main.mjs',import.meta.url));
-const TMP_KEEP_MS = 24 * 60 * 60_000;
 
 /**
  * The host's own temporary folder, on the data folder's disk: Pi spills long tool output there, and
@@ -23,14 +22,7 @@ const TMP_KEEP_MS = 24 * 60 * 60_000;
 export function hostTmp(dataDir, now = Date.now()) {
   const dir = join(dataDir, 'tmp');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (const name of readdirSync(dir)) {
-    try {
-      const path = join(dir, name);
-      if (now - statSync(path).mtimeMs > TMP_KEEP_MS) rmSync(path, { recursive: true, force: true });
-    } catch {
-      // Gone already, or not ours to remove.
-    }
-  }
+  sweepOld(dir, { now });
   return dir;
 }
 
