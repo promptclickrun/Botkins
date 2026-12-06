@@ -8,6 +8,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { withToolResponse } from "../tool-delivery.mjs";
 import { typedSchema } from "./provider.mjs";
+import { tracked } from "../stall-watch.mjs";
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY = 8_000_000;
@@ -253,7 +254,7 @@ export class ToolBridge {
         if (!tool) return ok({ content: content("This tool is not available right now."), isError: true });
         if (endpoint.idle) return ok({ content: content("No turn is running in this chat right now. Try again in a moment."), isError: true });
         try {
-          return ok({ content: content(await tool.handler(params.arguments ?? {})) });
+          return ok({ content: content(await tracked("tool:" + String(tool.name).slice(0, 60), () => tool.handler(params.arguments ?? {}))) });
         } catch (error) {
           return ok({ content: content(error?.message || "The tool failed."), isError: true });
         }

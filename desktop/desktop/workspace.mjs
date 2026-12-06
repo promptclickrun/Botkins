@@ -198,6 +198,7 @@ import { Templates } from "./templates.mjs";
 import { currentBotBundle, templateBundle } from "./link/template-bundle.mjs";
 import { readWorkspace, WorkspaceWriter } from "./workspace-file.mjs";
 import { computeWorkspaceStats, runWorkspacePrune, workspacePruneField } from "./workspace-prune.mjs";
+import { track } from "./stall-watch.mjs";
 import { migrateWorkspaceFile, SqliteWorkspaceStore, WORKSPACE_DB_FILENAME } from "./workspace-sqlite.mjs";
 import { Access } from "./access.mjs";
 import { SessionSearch } from "./session-search.mjs";
@@ -931,7 +932,12 @@ export class Workspace {
         : this.state;
     // The host's cross-host dispatches, its node jobs and grants, and the requests it sent are kept with the rest.
     const outgoing = this.teamwork?.outgoing.pending;
-    this.writer.save({ ...persisted, ...this.hostDispatch?.persisted(), ...this.nodeHost?.persisted(), ...this.claudeArtifacts?.persisted(), ...this.notes?.persisted(), ...(outgoing?.size && { outgoingDispatches: [...outgoing.values()] }) }, this.active);
+    const saved = track("workspace.save");
+    try {
+      this.writer.save({ ...persisted, ...this.hostDispatch?.persisted(), ...this.nodeHost?.persisted(), ...this.claudeArtifacts?.persisted(), ...this.notes?.persisted(), ...(outgoing?.size && { outgoingDispatches: [...outgoing.values()] }) }, this.active);
+    } finally {
+      saved();
+    }
     if (announce) this.notify();
   }
   snapshot() {
@@ -2186,11 +2192,14 @@ export class Workspace {
   pruneWorkspace(options = {}, extra) {
     return this.locked("__workspace__", () => runWorkspacePrune(this, options, extra));
   }
-  /** Runs an automatic prune if `settings.workspacePrune.auto` is enabled. */
+  /**
+   * Runs an automatic prune if `settings.workspacePrune.auto` is enabled. It never runs a full
+   * VACUUM ("light" compaction): that is for a prune a person asks for.
+   */
   async runAutoPrune(extra) {
     const pref = this.state?.settings?.workspacePrune;
     if (!pref?.auto || this.closing) return null;
-    return this.pruneWorkspace({ keepDays: pref.keepDays, mode: pref.mode, dryRun: false }, extra);
+    return this.pruneWorkspace({ keepDays: pref.keepDays, mode: pref.mode, dryRun: false }, { compact: "light", ...extra });
   }
   async locked(id, action) {
     const previous = this.locks.get(id) ?? Promise.resolve();

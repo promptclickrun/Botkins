@@ -3,9 +3,20 @@
 // Keeps workspace.json fast to save by trimming large per-step payloads (or deleting old runs)
 // outside a retention window while preserving protected/active runs and writing a gzip archive
 // before any mutation.
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
+//
+// A prune never holds the event loop for long: the scan yields every SLICE_MS, the archive is
+// streamed through gzip run by run, and only the final mutation (one SQL transaction and one save)
+// is synchronous. A full VACUUM rewrites the whole database on the main connection and blocks every
+// write for its length (a worker's own connection would still hold SQLite's single write lock), so
+// it runs only when a person asks for a prune and the free space is worth it. That VACUUM also turns
+// on incremental auto-vacuum, after which any prune hands space back in small slices.
+import { createWriteStream, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { performance } from "node:perf_hooks";
+import { pipeline } from "node:stream/promises";
+import { createGzip } from "node:zlib";
+import { once } from "node:events";
+import { track, tracked } from "./stall-watch.mjs";
 
 export const PRUNE_MODES = ["trim", "delete"];
 export const DEFAULT_KEEP_DAYS = 30;
@@ -15,6 +26,64 @@ export const MAX_KEEP_DAYS = 3650;
 export const MIN_KEEP_RUNS = 0;
 export const MAX_KEEP_RUNS = 100_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Longest stretch of prune work between two yields to the event loop. */
+export const SLICE_MS = 25;
+/** A person's prune runs a full VACUUM only when at least this much of the database is free... */
+export const VACUUM_MIN_FREE_BYTES = 64 * 1024 * 1024;
+/** ...and at least this share of it. */
+export const VACUUM_MIN_FREE_RATIO = 0.1;
+/** Pages handed back per incremental-vacuum slice (4 KiB pages: 8 MiB). */
+export const INCREMENTAL_VACUUM_PAGES = 2048;
+/** Runs trimmed or deleted per SQL transaction. */
+export const PRUNE_SQL_BATCH = 25;
+/** The automatic prune waits this long after the program is ready, and then for no turn to be running. */
+export const AUTO_PRUNE_DELAY_MS = 3 * 60 * 1000;
+export const AUTO_PRUNE_POLL_MS = 30 * 1000;
+/** After this long waiting for a quiet moment, the automatic prune runs anyway (it only yields now). */
+export const AUTO_PRUNE_MAX_WAIT_MS = 30 * 60 * 1000;
+
+const yieldLoop = () => new Promise((resolve) => setImmediate(resolve));
+
+/** True when no turn runs and no message waits: a quiet moment for maintenance. */
+export function workspaceIdle(ws) {
+  if (ws.active instanceof Map && ws.active.size > 0) return false;
+  if (ws.queues instanceof Map) {
+    for (const list of ws.queues.values()) if (Array.isArray(list) && list.length) return false;
+  }
+  if (ws.hostDispatch?.live instanceof Map && ws.hostDispatch.live.size > 0) return false;
+  return true;
+}
+
+/**
+ * Resolves true at the first check that finds `ws` idle, or once `maxWaitMs` has passed; false when
+ * the workspace is closing. Checks every `pollMs` on unref'd timers.
+ */
+export function whenIdle(ws, { pollMs = AUTO_PRUNE_POLL_MS, maxWaitMs = AUTO_PRUNE_MAX_WAIT_MS, now = () => Date.now(), timers = globalThis } = {}) {
+  const started = now();
+  return new Promise((resolve) => {
+    const check = () => {
+      if (ws.closing) return resolve(false);
+      if (workspaceIdle(ws) || now() - started >= maxWaitMs) return resolve(true);
+      const timer = timers.setTimeout(check, pollMs);
+      timer?.unref?.();
+    };
+    check();
+  });
+}
+
+/** Bytes of the workspace store on disk (plus WAL for SQLite), or null when there is no file. */
+function storeBytes(ws) {
+  if (!ws.file) return null;
+  try {
+    let bytes = statSync(ws.file).size;
+    if (ws.sqlite) {
+      try { bytes += statSync(ws.file + "-wal").size; } catch {}
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
 
 /** The default `settings.workspacePrune` preference: auto-prune is off by default. */
 export const defaultWorkspacePrune = Object.freeze({
@@ -402,9 +471,23 @@ function archiveStamp(now) {
  * When `dryRun` is false and at least one run is affected:
  * 1. Writes a gzip archive at `<dataDir>/archive/workspace-runs-<ts>.json.gz` BEFORE mutating state.
  * 2. Applies the mutation to `ws.state.runs` and performs a single `ws.save()`.
+ * 3. Hands freed space back to the disk (see `compactStore`).
+ *
+ * The scan and the archive yield to the event loop every SLICE_MS, so turns, the link and the
+ * phone keep moving while it runs. `compact`: "auto" (a person asked: a full VACUUM when worth it),
+ * "light" (the automatic prune: incremental only, never a full VACUUM).
  */
-export function runWorkspacePrune(ws, rawOptions = {}, { now = Date.now() } = {}) {
+export async function runWorkspacePrune(ws, rawOptions = {}, { now = Date.now(), compact = "auto" } = {}) {
   const { keepDays, keepRuns, mode, dryRun } = parsePruneOptions(rawOptions, ws.state?.settings?.workspacePrune);
+  const done = track(dryRun ? "prune.preview" : "prune");
+  try {
+    return await prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact });
+  } finally {
+    done();
+  }
+}
+
+async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact }) {
   const runs = Array.isArray(ws.state?.runs) ? ws.state.runs : [];
   const cutoff = now - keepDays * DAY_MS;
 
@@ -432,70 +515,66 @@ export function runWorkspacePrune(ws, rawOptions = {}, { now = Date.now() } = {}
     return { ...run, steps };
   };
 
-  // Measure beforeBytes accurately against the workspace file on disk (plus WAL for SQLite).
-  const beforeJson = JSON.stringify(ws.state);
-  let beforeBytes = Buffer.byteLength(beforeJson);
-  if (ws.file) {
-    try {
-      beforeBytes = statSync(ws.file).size;
-      if (ws.sqlite) {
-        try { beforeBytes += statSync(ws.file + "-wal").size; } catch {}
-      }
-    } catch {
-      // Fall back to serialized byte length.
+  // The store's size on disk. Only when there is no file is the state measured as JSON.
+  let beforeBytes = storeBytes(ws);
+  if (beforeBytes === null) beforeBytes = Buffer.byteLength(JSON.stringify(ws.state ?? {}));
+
+  // Decide which runs change, a slice at a time. Nothing is hydrated or serialized here: that is
+  // done per run while the archive streams out, so the whole set is never held in memory at once.
+  const plan = [];
+  let sliceStart = performance.now();
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i];
+    const id = run?.id;
+    if (Boolean(id) && !protectedIds.has(id) && !newestKeptIds.has(id) && runTimestamp(run) < cutoff) plan.push(i);
+    if (performance.now() - sliceStart > SLICE_MS) {
+      await yieldLoop();
+      sliceStart = performance.now();
     }
   }
 
-  const nextRuns = [];
-  const archived = [];
+  const nextRuns = runs.slice();
   const trimRunIds = [];
   const deleteRunIds = [];
+  const deleteIndexes = new Set();
   let trimmedCount = 0;
   let deletedCount = 0;
   let removedBytes = 0;
 
-  for (const run of runs) {
-    const id = run?.id;
-    const ts = runTimestamp(run);
-    const eligible =
-      Boolean(id) &&
-      !protectedIds.has(id) &&
-      !newestKeptIds.has(id) &&
-      ts < cutoff;
-
-    if (!eligible) {
-      nextRuns.push(run);
-      continue;
-    }
-
+  // One eligible run: what it becomes, and what goes in the archive (null: nothing to trim).
+  const step = (index) => {
+    const run = runs[index];
     const fullRun = hydrateForPrune(run);
     if (mode === "delete") {
-      archived.push(fullRun);
-      deleteRunIds.push(id);
+      deleteRunIds.push(run.id);
+      deleteIndexes.add(index);
       removedBytes += Buffer.byteLength(JSON.stringify(fullRun));
       deletedCount++;
-    } else {
-      const result = trimRun(fullRun);
-      if (result) {
-        nextRuns.push(result.trimmed);
-        archived.push(result.removed);
-        trimRunIds.push(id);
-        removedBytes += Math.max(0, Buffer.byteLength(JSON.stringify(fullRun)) - Buffer.byteLength(JSON.stringify(result.trimmed)));
-        trimmedCount++;
-      } else {
-        nextRuns.push(run);
-      }
+      return fullRun;
     }
-  }
+    const result = trimRun(fullRun);
+    if (!result) return null;
+    nextRuns[index] = result.trimmed;
+    trimRunIds.push(run.id);
+    removedBytes += Math.max(0, Buffer.byteLength(JSON.stringify(fullRun)) - Buffer.byteLength(JSON.stringify(result.trimmed)));
+    trimmedCount++;
+    return result.removed;
+  };
 
-  const affected = trimmedCount + deletedCount;
   const stamp = archiveStamp(now);
   const archiveDir = ws.dir ? join(ws.dir, "archive") : null;
-  const plannedArchivePath = affected > 0 && archiveDir ? join(archiveDir, `workspace-runs-${stamp}.json.gz`) : null;
 
-  let afterBytes = Math.max(0, beforeBytes - removedBytes);
-
-  if (dryRun || affected === 0) {
+  if (dryRun || !plan.length) {
+    sliceStart = performance.now();
+    for (const index of plan) {
+      step(index);
+      if (performance.now() - sliceStart > SLICE_MS) {
+        await yieldLoop();
+        sliceStart = performance.now();
+      }
+    }
+    const affected = trimmedCount + deletedCount;
+    const afterBytes = Math.max(0, beforeBytes - removedBytes);
     return {
       mode,
       keepDays,
@@ -507,56 +586,86 @@ export function runWorkspacePrune(ws, rawOptions = {}, { now = Date.now() } = {}
       trimmedCount,
       deletedCount,
       affectedCount: affected,
-      archivePath: dryRun ? plannedArchivePath : null,
+      archivePath: dryRun && affected > 0 && archiveDir ? join(archiveDir, `workspace-runs-${stamp}.json.gz`) : null,
     };
   }
 
-  // Write the gzip archive BEFORE mutating state.
+  // Write the gzip archive BEFORE mutating state, streamed: each run is serialized on its own and
+  // the loop yields between slices. Nothing in the workspace has changed until it is on disk.
   let archivePath = null;
+  let count = 0;
   if (archiveDir) {
     mkdirSync(archiveDir, { recursive: true, mode: 0o700 });
-    archivePath = join(archiveDir, `workspace-runs-${stamp}.json.gz`);
-    const payload = JSON.stringify({
-      version: 1,
-      createdAt: now,
-      mode,
-      keepDays,
-      keepRuns,
-      cutoff,
-      count: archived.length,
-      runs: archived,
-    });
-    writeFileSync(archivePath, gzipSync(Buffer.from(payload, "utf8")), { mode: 0o600 });
+    archivePath = freeArchivePath(archiveDir, stamp);
+    const header = JSON.stringify({ version: 1, createdAt: now, mode, keepDays, keepRuns, cutoff });
+    try {
+      count = await writeArchive(archivePath, header.slice(0, -1), plan, step);
+    } catch (error) {
+      try { rmSync(archivePath, { force: true }); } catch {}
+      throw error;
+    }
+    if (!count) {
+      // Every eligible run was already trimmed: no empty archive is left behind.
+      try { rmSync(archivePath, { force: true }); } catch {}
+      archivePath = null;
+    }
+  } else {
+    for (const index of plan) if (step(index)) count++;
   }
 
-  // Apply in one mutation and one save (coordinating with SQLite step blobs + VACUUM when on SQLite).
-  ws.state.runs = nextRuns;
-  if (ws.sqlite && !ws.sqlite.closed) {
-    ws.sqlite.pruneRunsSql({ trimRunIds, deleteRunIds });
+  const affected = trimmedCount + deletedCount;
+  if (!affected) {
+    return { mode, keepDays, keepRuns, dryRun: false, beforeBytes, afterBytes: beforeBytes, savedBytes: 0, trimmedCount, deletedCount, affectedCount: 0, archivePath: null };
   }
-  ws.save();
+
+  // Apply in one mutation and one save. Runs that started or changed while the archive streamed
+  // are kept as they are now: only the runs planned above are replaced or removed, by id.
+  const replaced = new Map();
+  for (const id of trimRunIds) {
+    const index = runs.findIndex((run) => run?.id === id);
+    if (index >= 0) replaced.set(id, nextRuns[index]);
+  }
+  const deleted = new Set(deleteRunIds);
+  const live = Array.isArray(ws.state?.runs) ? ws.state.runs : [];
+  const stillProtected = protectedRunIds(ws).protectedIds;
+  const appliedTrim = [];
+  const appliedDelete = [];
+  const result = [];
+  for (const run of live) {
+    const id = run?.id;
+    if (id && !stillProtected.has(id) && deleted.has(id)) {
+      appliedDelete.push(id);
+      continue;
+    }
+    if (id && !stillProtected.has(id) && replaced.has(id)) {
+      appliedTrim.push(id);
+      result.push(replaced.get(id));
+      continue;
+    }
+    result.push(run);
+  }
+  ws.state.runs = result;
+  // The store first, in short transactions with yields between (the archive already holds every
+  // payload), then one save of the new run list. A save that lands between two batches finds those
+  // runs trimmed or gone in memory and writes them that way.
   if (ws.sqlite && !ws.sqlite.closed) {
-    try {
-      ws.sqlite.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-      ws.sqlite.db.exec("VACUUM;");
-      ws.sqlite.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-    } catch {
-      // Best-effort compaction; freed pages remain reusable even if VACUUM is skipped.
+    const batches = [];
+    for (let i = 0; i < appliedTrim.length; i += PRUNE_SQL_BATCH) batches.push({ trimRunIds: appliedTrim.slice(i, i + PRUNE_SQL_BATCH), runs: replaced });
+    for (let i = 0; i < appliedDelete.length; i += PRUNE_SQL_BATCH) batches.push({ deleteRunIds: appliedDelete.slice(i, i + PRUNE_SQL_BATCH) });
+    for (const batch of batches) {
+      if (ws.sqlite.closed) break;
+      tracked("prune.sql", () => ws.sqlite.pruneRunsSql(batch));
+      await yieldLoop();
     }
   }
+  tracked("prune.save", () => ws.save());
 
-  if (ws.file) {
-    try {
-      let measured = statSync(ws.file).size;
-      if (ws.sqlite) {
-        try { measured += statSync(ws.file + "-wal").size; } catch {}
-      }
-      afterBytes = measured;
-    } catch {
-      // Keep estimate if file stat is unavailable.
-    }
-  }
-
+  const vacuum = await compactStore(ws, compact);
+  // When the file was not compacted, the freed pages stay in it for new writes to reuse: report
+  // the space freed inside the store (as the dry run does), not the unchanged file size.
+  const estimate = Math.max(0, beforeBytes - removedBytes);
+  const onDisk = vacuum && vacuum.kind !== "skipped" ? storeBytes(ws) : null;
+  const afterBytes = onDisk ?? estimate;
   return {
     mode,
     keepDays,
@@ -565,9 +674,99 @@ export function runWorkspacePrune(ws, rawOptions = {}, { now = Date.now() } = {}
     beforeBytes,
     afterBytes,
     savedBytes: Math.max(0, beforeBytes - afterBytes),
-    trimmedCount,
-    deletedCount,
-    affectedCount: affected,
+    trimmedCount: appliedTrim.length,
+    deletedCount: appliedDelete.length,
+    affectedCount: appliedTrim.length + appliedDelete.length,
     archivePath,
+    ...(vacuum && { vacuum }),
   };
+}
+
+/**
+ * Streams `{...header, "runs": [...], "count": n}` through gzip into `path` (mode 0600). `entry(index)`
+ * gives each archived run or null. Yields every SLICE_MS and waits on the stream when it is full.
+ */
+async function writeArchive(path, headerOpen, plan, entry) {
+  const gzip = createGzip();
+  // "wx": an archive already there is never overwritten (freeArchivePath picked an unused name).
+  const out = createWriteStream(path, { mode: 0o600, flags: "wx" });
+  const done = pipeline(gzip, out);
+  let count = 0;
+  const write = async (text) => {
+    if (!gzip.write(text)) await once(gzip, "drain");
+  };
+  try {
+    await write(headerOpen + ',"runs":[');
+    let sliceStart = performance.now();
+    for (const index of plan) {
+      const value = entry(index);
+      if (value) await write((count++ ? "," : "") + JSON.stringify(value));
+      if (performance.now() - sliceStart > SLICE_MS) {
+        await yieldLoop();
+        sliceStart = performance.now();
+      }
+    }
+    await write(`],"count":${count}}`);
+    gzip.end();
+    await done;
+  } catch (error) {
+    gzip.destroy(error);
+    await done.catch(() => {});
+    throw error;
+  }
+  return count;
+}
+
+/** `workspace-runs-<stamp>.json.gz`, or with `-2`, `-3`... when two prunes share a millisecond. */
+function freeArchivePath(dir, stamp) {
+  for (let n = 1; ; n++) {
+    const path = join(dir, `workspace-runs-${stamp}${n > 1 ? "-" + n : ""}.json.gz`);
+    if (!existsSync(path)) return path;
+  }
+}
+
+/**
+ * Hands the space a prune freed back to the disk without holding the event loop:
+ * - With incremental auto-vacuum on, a few thousand pages at a time, yielding between slices.
+ * - Otherwise, a full VACUUM only when `mode` is "auto" (a person asked) and at least
+ *   VACUUM_MIN_FREE_BYTES and VACUUM_MIN_FREE_RATIO of the file is free. That one VACUUM also turns
+ *   on incremental auto-vacuum, so later prunes never need another.
+ * - "light" (the automatic prune) never runs a full VACUUM: the freed pages are reused by new writes.
+ * Returns { kind: "incremental"|"full"|"skipped", freedBytes } or null without SQLite.
+ */
+export async function compactStore(ws, mode = "auto") {
+  const sqlite = ws.sqlite;
+  if (!sqlite || sqlite.closed) return null;
+  const db = sqlite.db;
+  const pragma = (name) => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() ?? {})[0] ?? 0);
+  try {
+    const pageSize = pragma("page_size") || 4096;
+    const free = pragma("freelist_count");
+    const freeBytes = free * pageSize;
+    const totalBytes = pragma("page_count") * pageSize;
+    if (pragma("auto_vacuum") === 2) {
+      let left = free;
+      while (left > 0 && !sqlite.closed) {
+        tracked("prune.incremental_vacuum", () => db.exec(`PRAGMA incremental_vacuum(${INCREMENTAL_VACUUM_PAGES});`));
+        const next = pragma("freelist_count");
+        if (next >= left) break;
+        left = next;
+        await yieldLoop();
+      }
+      if (!sqlite.closed) tracked("prune.checkpoint", () => db.exec("PRAGMA wal_checkpoint(PASSIVE);"));
+      return { kind: "incremental", freedBytes: (free - left) * pageSize };
+    }
+    const worth = freeBytes >= VACUUM_MIN_FREE_BYTES && totalBytes > 0 && freeBytes / totalBytes >= VACUUM_MIN_FREE_RATIO;
+    if (mode !== "auto" || !worth) return { kind: "skipped", freedBytes: 0 };
+    tracked("prune.vacuum", () => {
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+      db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
+      db.exec("VACUUM;");
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    });
+    return { kind: "full", freedBytes: freeBytes };
+  } catch {
+    // Best-effort compaction; freed pages remain reusable even if it is skipped.
+    return { kind: "skipped", freedBytes: 0 };
+  }
 }

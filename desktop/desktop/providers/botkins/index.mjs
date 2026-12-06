@@ -10,6 +10,7 @@ import { BotkinsHarnessSession } from './session.mjs';
 import { loadRegistry } from './capabilities/index.mjs';
 import { connect } from './ipc.mjs';
 import { disk, sweepOld } from '../../disk-health.mjs';
+import { tracked } from '../../stall-watch.mjs';
 export { BotkinsHarnessSession };
 export const BOTKINS_ID = 'botkins';
 const entry = fileURLToPath(new URL('./host/main.mjs',import.meta.url));
@@ -81,7 +82,8 @@ export class BotkinsHarnessProvider extends SessionPool {
     const args = {...p.args,sessionId:s.id,lease:p.turn};
     if (['call','plan.set','gate.before'].includes(method) && !s.tools.has(args.toolName) && !(method === 'gate.before' && s.registry.has(args.toolName))) throw Error('Tool unavailable in this turn.');
     signal.throwIfAborted();
-    return entry.fn(args,s,signal);
+    // A tool's name only (a fixed string from the registry), never its input: for the stall log.
+    return tracked(method === 'call' ? 'tool:' + String(args.toolName).slice(0,60) : method, () => entry.fn(args,s,signal));
   }
   async warm() {await this.host();}
   async deleteRemote(id) {await (await this.host()).request('session.delete',{id,lease:randomUUID()});}
