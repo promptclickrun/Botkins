@@ -1296,9 +1296,12 @@ export type UsageReport = {
   harnesses?: { id: string; label: string }[];
   /** The harness the report was narrowed to, when one was. */
   harness?: string;
+  /** The custom range the report covers, and whether its chart is by hour or by day. */
+  range?: { from: number; to: number };
+  bucket?: "hour" | "day";
 };
 /** What a usage report or its export is narrowed to. */
-export type UsageFilter = { harness?: string };
+export type UsageFilter = { harness?: string; /** A custom range ("usage-range-v1"): ms since 1970. */ range?: { from: number; to: number } };
 
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",

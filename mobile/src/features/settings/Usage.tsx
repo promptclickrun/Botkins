@@ -1,14 +1,16 @@
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { ChartColumn, ChevronDown, Download } from "lucide-react-native";
+import { Bookmark, CalendarRange, ChartColumn, ChevronDown, Download } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import type { UsageReport } from "@/link/types";
 import { shareFrom } from "@/state/files";
-import { useBots, useCapability, useModels, useOnline } from "@/state/hooks";
+import { useBots, useCapability, useModels, useOnline, useSettings } from "@/state/hooks";
 import { BillingFigures, CostBreakdown, PriceChart } from "@/features/usage/Cost";
 import { api, attempt } from "@/state/link";
-import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, useTheme } from "@/ui";
+import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, useTextPrompt, useTheme } from "@/ui";
+import { Alert } from "react-native";
+import { useUsageRange } from "@/features/usage/rangeStore";
 import { useProviderUsage } from "@/state/providerUsage";
 import {
   chartBars,
@@ -29,6 +31,14 @@ import {
   tabLabel,
   USAGE_TABS,
   type UsageTab,
+  bucketLabel,
+  newViewId,
+  QUICK_SPANS,
+  rangeLabel,
+  type UsageView,
+  type ViewRange,
+  viewRange,
+  viewRangeLabel,
 } from "@/features/usage/view";
 import { Limits } from "./Limits";
 import { harnessChips, tokens, type UsageDay, usageDays } from "./computer";
@@ -82,13 +92,19 @@ function Metric({ label, value, note }: { label: string; value: string; note?: s
 /** Turns or tokens per day. Tokens show input with output stacked on top, as on the computer. */
 function Chart({ report, days, measure }: { report: UsageReport; days: number; measure: Measure }) {
   const { colors } = useTheme();
-  const series = usageDays(report, days, localToday());
+  // A custom range comes in its own buckets, by hour or by day, as the computer made them.
+  const custom = !!report.range;
+  const series: (UsageDay & { label?: string })[] = custom
+    ? report.byDay.map((d, i) => ({ time: i, turns: d.turns, input: d.input, output: d.output, label: bucketLabel(d.date) }))
+    : usageDays(report, days, localToday());
+  const when = (day: UsageDay & { label?: string }) => day.label ?? shortDate.format(day.time);
+  days = custom ? series.length : days;
   const amount = (day: UsageDay) => (measure === "turns" ? day.turns : day.input + day.output);
   const max = Math.max(1, ...series.map(amount));
   const busiest = series.reduce((best, day) => (amount(day) > amount(best) ? day : best), series[0]);
   const unit = measure === "turns" ? " turns" : " tokens";
   const summary =
-    (measure === "turns" ? "Turns" : "Tokens") + " per day over " + days + " days. " + (amount(busiest) > 0 ? "Busiest: " + shortDate.format(busiest.time) + ", " + (measure === "turns" ? busiest.turns : tokens(amount(busiest))) + unit + "." : "Nothing yet.");
+    (measure === "turns" ? "Turns" : "Tokens") + " per day over " + days + " days. " + (amount(busiest) > 0 ? "Busiest: " + when(busiest) + ", " + (measure === "turns" ? busiest.turns : tokens(amount(busiest))) + unit + "." : "Nothing yet.");
   const corner = days > 30 ? 1 : days > 7 ? 3 : 6;
   return (
     <Card style={{ padding: space.lg, gap: space.sm }}>
@@ -105,7 +121,7 @@ function Chart({ report, days, measure }: { report: UsageReport; days: number; m
       </View>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         <T variant="caption" color="muted">
-          {shortDate.format(series[0].time)}
+          {when(series[0])}
         </T>
         {measure === "tokens" && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
@@ -120,7 +136,7 @@ function Chart({ report, days, measure }: { report: UsageReport; days: number; m
           </View>
         )}
         <T variant="caption" color="muted">
-          Today
+          {custom ? when(series[series.length - 1]) : "Today"}
         </T>
       </View>
     </Card>
@@ -287,6 +303,36 @@ function Activity({ report }: { report: UsageReport }) {
   );
 }
 
+/** Saved views: open one, save what is open now, or delete one (with a yes). Synced to every device. */
+function ViewsMenu({ views, onOpen, onSave, onDelete }: { views: UsageView[]; onOpen: (view: UsageView) => void; onSave: () => void; onDelete: (view: UsageView) => void }) {
+  const { colors } = useTheme();
+  return (
+    <MenuView
+      title="Saved views"
+      actions={[
+        ...views.map((v) => ({ id: "open:" + v.id, title: v.name, subtitle: [tabLabel(v.tab), viewRangeLabel(v.range), v.harness ?? "All harnesses"].join(" · ") })),
+        { id: "save", title: "Save this view…", image: "plus" },
+        ...(views.length ? [{ id: "delete", title: "Delete a view", image: "trash", attributes: { destructive: true }, subactions: views.map((v) => ({ id: "delete:" + v.id, title: v.name, attributes: { destructive: true } })) }] : []),
+      ]}
+      onPressAction={({ nativeEvent }) => {
+        const id = nativeEvent.event;
+        if (id === "save") return onSave();
+        const view = views.find((v) => id === "open:" + v.id || id === "delete:" + v.id);
+        if (!view) return;
+        if (id.startsWith("delete:")) onDelete(view);
+        else onOpen(view);
+      }}
+      shouldOpenOnLongPress={false}
+    >
+      <View accessible accessibilityRole="button" accessibilityLabel={"Saved views" + (views.length ? ", " + views.length : "")}>
+        <Card style={{ paddingVertical: space.md, paddingHorizontal: space.md, alignItems: "center", justifyContent: "center" }}>
+          <Bookmark size={19} color={colors.ink} strokeWidth={2.2} />
+        </Card>
+      </View>
+    </MenuView>
+  );
+}
+
 /** The tab menu: a button with the tab's name that opens the native menu of tabs. */
 function TabMenu({ tab, onChange }: { tab: UsageTab; onChange: (tab: UsageTab) => void }) {
   const { colors } = useTheme();
@@ -331,13 +377,32 @@ export default function Usage() {
     pickedTab = next;
     setTabState(next);
   };
+  // A custom range (picked on the range sheet) takes the place of the days.
+  const { range: custom, last: span, set: setCustom } = useUsageRange();
+  const canRange = useCapability("usage-range-v1");
   const grouped = costReports && group !== "day";
-  const filter = harness || grouped ? { ...(harness && { harness }), ...(grouped && { group }) } : undefined;
+  const filter = harness || custom || grouped ? { ...(harness && { harness }), ...(custom && { range: custom }), ...(grouped && { group }) } : undefined;
+  const settings = useSettings();
+  const views: UsageView[] = (settings?.usageViews as UsageView[] | undefined) ?? [];
+  const prompt = useTextPrompt();
+  const currentView: Omit<UsageView, "id" | "name"> = { tab, ...(harness && { harness }), range: custom ? (span ? { last: span } : custom) : ({ days: Number(range) } as ViewRange) };
+  const saveViews = (next: UsageView[]) => void attempt(api.setPreferences({ usageViews: next } as never));
+  const openView = (view: UsageView) => {
+    setTab(view.tab);
+    pick(view.harness ?? "");
+    const r = viewRange(view.range);
+    if (r) setCustom(r, "last" in view.range ? view.range.last : null);
+    else {
+      setCustom(null);
+      setRange(String((view.range as { days: number }).days) as Range);
+    }
+  };
   const [tries, setTries] = useState(0);
   const [result, setResult] = useState<{ key: string; report?: UsageReport }>();
   const [last, setLast] = useState<UsageReport>();
   const days = Number(range);
-  const key = range + ":" + harness + ":" + group + ":" + tries;
+  const ranges = costReports ? RANGES : RANGES.filter((r) => r.value !== "1");
+  const key = (custom ? custom.from + "-" + custom.to : range) + ":" + harness + ":" + group + ":" + tries;
   const limits = useProviderUsage();
   const [pulling, setPulling] = useState(false);
   // The export menu ("usage-export-v1"); an older computer only hands over the CSV of every turn.
@@ -347,7 +412,7 @@ export default function Usage() {
   const exportFile = async () => {
     if (canExportMore) {
       const label = harness ? (last?.harnesses?.find((h) => h.id === harness)?.label ?? harness) : "";
-      router.push({ pathname: "/settings/usage-export", params: { days: String(days), tab, ...(harness && { harness, harnessLabel: label }) } });
+      router.push({ pathname: "/settings/usage-export", params: { days: String(days), tab, ...(harness && { harness, harnessLabel: label }), ...(custom && { from: String(custom.from), to: String(custom.to) }) } });
       return;
     }
     setExporting(true);
@@ -370,6 +435,8 @@ export default function Usage() {
       if (!live) return;
       // A computer from before the harness filter answers for every harness: the choice goes.
       if (harness && report && !report.harnesses) pick("");
+      // One from before custom ranges answers for the days: the range goes.
+      if (custom && report && !report.range) setCustom(null);
       setResult({ key, report });
       if (report) setLast(report);
     });
@@ -396,7 +463,30 @@ export default function Usage() {
 
   return (
     <Page title="Usage" onRefresh={online ? pull : undefined} refreshing={pulling}>
-      <TabMenu tab={tab} onChange={setTab} />
+      <View style={{ flexDirection: "row", gap: space.sm, alignItems: "center" }}>
+        <View style={{ flex: 1 }}>
+          <TabMenu tab={tab} onChange={setTab} />
+        </View>
+        <ViewsMenu
+          views={views}
+          onOpen={openView}
+          onSave={() =>
+            prompt.ask({
+              title: "Save this view",
+              message: [tabLabel(tab), viewRangeLabel(currentView.range), harness || "All harnesses"].join(" · "),
+              confirm: "Save",
+              onSubmit: (name) => saveViews([...views, { id: newViewId(), name: name.slice(0, 60), ...currentView }]),
+            })
+          }
+          onDelete={(view) =>
+            Alert.alert("Delete \u201c" + view.name + "\u201d?", "This removes the saved view from all your devices.", [
+              { text: "Cancel", style: "cancel" },
+              { text: "Delete", style: "destructive", onPress: () => saveViews(views.filter((v) => v.id !== view.id)) },
+            ])
+          }
+        />
+      </View>
+      {prompt.node}
       {tab === "limits" ? (
         <>
           <Limits view={limits} />
@@ -404,7 +494,26 @@ export default function Usage() {
         </>
       ) : (
         <>
-          <Segmented options={costReports ? RANGES : RANGES.filter((r) => r.value !== "1")} value={range} onChange={setRange} />
+          <View style={{ gap: space.sm }}>
+            <Segmented
+              options={canRange ? [...ranges, { value: "custom" as Range, label: "Custom" }] : ranges}
+              value={custom ? ("custom" as Range) : range}
+              onChange={(next) => {
+                if (next === ("custom" as Range)) return router.push("/settings/usage-range");
+                setCustom(null);
+                setRange(next);
+              }}
+            />
+            {!!custom && (
+              <Row
+                leading={<CalendarRange size={18} />}
+                title={span ? "Last " + (QUICK_SPANS.find((q) => q.ms === span)?.label.replace(/^Last /, "") ?? rangeLabel(custom)) : rangeLabel(custom)}
+                subtitle="Custom range · tap to change"
+                chevron
+                onPress={() => router.push("/settings/usage-range")}
+              />
+            )}
+          </View>
           {costReports && tab === "overview" && <Segmented options={GROUPS.map((g) => ({ value: g.id, label: g.label }))} value={group} onChange={setGroup} />}
           {chips.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityLabel="Harness" contentContainerStyle={{ gap: space.sm }}>

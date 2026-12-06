@@ -11,7 +11,7 @@ import {
   TOOL_LOADING_VALUES,
   toolLoadingField,
 } from "./tool-defer.mjs";
-import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY } from "./link/settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, usageViewsField } from "./link/settings-sync.mjs";
 import { taskFiltersField } from "./link/task-factory.mjs";
 
 export { DEFAULT_TOOL_LOADING, TOOL_LOADING_VALUES, toolLoadingField };
@@ -308,6 +308,8 @@ export const defaultSettings = {
   chatDisplay: { ...DEFAULT_CHAT_DISPLAY },
   // Synced agent carousel order (bot IDs or canonical `<serverId>::<rawBotId>` refs for unified multi-host mode).
   carouselOrder: [],
+  // Synced saved views of the Usage screen: a name, tab, harness and range each (link/settings-sync.mjs usageViewsField).
+  usageViews: [],
   // Synced order of the chips over the Threads list ("all", "unread", "running", "archived", "section:<id>"); the leftmost is the view Threads opens on.
   chatChipOrder: [],
   // The person's saved task filters ("task-factory-v1"), synced like the chip order.
@@ -621,6 +623,9 @@ export function changeSettings(settings, patch) {
         break;
       case "carouselOrder":
         next.carouselOrder = carouselOrderField(value);
+        break;
+      case "usageViews":
+        next.usageViews = usageViewsField(value);
         break;
       case "chatChipOrder":
         next.chatChipOrder = chatChipOrderField(value);

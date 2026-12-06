@@ -20,7 +20,7 @@ import { TASK_LIMITS, taskLimits } from "../task-limits.mjs";
 import { BILLING_KINDS, USAGE_GROUPS, usageCsv } from "../usage.mjs";
 import { defaultWorkspacePrune, MAX_KEEP_DAYS, MIN_KEEP_DAYS, PRUNE_MODES, workspacePruneField } from "../workspace-prune.mjs";
 import { TOOL_LOADING_VALUES, toolLoadingField } from "../tool-defer.mjs";
-import { CHAT_BOT_TAPS, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, CHAT_USAGE_LINES, carouselOrderField, chatChipOrderField, chatDisplayField } from "../link/settings-sync.mjs";
+import { CHAT_BOT_TAPS, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, CHAT_USAGE_LINES, carouselOrderField, chatChipOrderField, chatDisplayField, usageViewsField } from "../link/settings-sync.mjs";
 import { ControlError } from "./socket.mjs";
 
 const bad = (message, code = "BAD_ARGUMENT") => new ControlError(message, code);
@@ -162,6 +162,7 @@ function wholeSettings(settings = {}) {
     sidebar: sidebarField(settings.sidebar),
     chatDisplay: chatDisplayField(settings.chatDisplay),
     carouselOrder: carouselOrderField(settings.carouselOrder),
+    usageViews: usageViewsField(settings.usageViews),
     chatChipOrder: chatChipOrderField(settings.chatChipOrder),
     proactive: { ...defaultProactive, ...settings.proactive },
     workspacePrune: workspacePruneField(settings.workspacePrune),

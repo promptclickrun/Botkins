@@ -160,7 +160,7 @@ export const REMOTE_LINK_NAMES = LINK_NAMES;
 /** Settings that belong only to this local computer, never synced to or from another host. */
 const OWN_SETTINGS = ["background", "onboarded"];
 /** Settings synced across devices: written to both the active host and local workspace when connected remotely. */
-export const SYNCED_SETTINGS = ["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters"];
+export const SYNCED_SETTINGS = ["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters", "usageViews"];
 
 /**
  * A settings change made while another computer is in use, in two: what applies to this computer

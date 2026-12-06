@@ -134,6 +134,39 @@ export function carouselOrderField(value) {
   return out;
 }
 
+// ── Usage views ─────────────────────────────────────────────────────────────────────────────────
+// The Usage screen's saved views, synced across the person's devices: a name, the tab, the harness,
+// and the range. A range is a preset ({ days: 7 | 30 | 90 }), a span back from now
+// ({ last: <ms> }, "the last 6 hours"), or fixed ({ from, to }, ms since 1970).
+
+export const MAX_USAGE_VIEWS = 30;
+const USAGE_TABS = ["overview", "harnesses", "models", "bots", "activity", "limits"];
+const USAGE_MAX_MS = 90 * 86_400_000;
+
+/** Validates the list of saved Usage views; throws a sentence for one that isn't right. */
+export function usageViewsField(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > MAX_USAGE_VIEWS) throw new Error("Keep " + MAX_USAGE_VIEWS + " saved usage views at most.");
+  const seen = new Set();
+  return value.map((view) => {
+    if (!view || typeof view !== "object" || Array.isArray(view)) throw new Error("A saved usage view isn't right.");
+    const id = typeof view.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(view.id) ? view.id : null;
+    const name = typeof view.name === "string" ? view.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 60) : "";
+    if (!id || seen.has(id)) throw new Error("A saved usage view needs its own id.");
+    if (!name) throw new Error("Give the view a name.");
+    seen.add(id);
+    const tab = USAGE_TABS.includes(view.tab) ? view.tab : "overview";
+    const harness = typeof view.harness === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(view.harness) ? view.harness : undefined;
+    const r = view.range;
+    let range;
+    if (r && [7, 30, 90].includes(r.days)) range = { days: r.days };
+    else if (r && Number.isFinite(r.last) && r.last >= 5 * 60_000 && r.last <= USAGE_MAX_MS) range = { last: Math.round(r.last) };
+    else if (r && Number.isFinite(r.from) && Number.isFinite(r.to) && r.to > r.from && r.to - r.from <= USAGE_MAX_MS + 3_600_000) range = { from: Math.floor(r.from), to: Math.floor(r.to) };
+    else throw new Error("Choose a range for the view.");
+    return { id, name, tab, ...(harness && { harness }), range };
+  });
+}
+
 export function cleanCarouselOrder(value) {
   if (!Array.isArray(value)) return [];
   const seen = new Set();

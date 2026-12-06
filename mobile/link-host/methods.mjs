@@ -285,8 +285,24 @@ const HARNESS_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** The harness of a usage call's options, or undefined for every harness. Anything but options is dropped, as before. */
 function usageHarness(options) {
   if (options === null || typeof options !== "object" || Array.isArray(options)) return undefined;
-  if (!only(options, ["harness"]) || typeof options.harness !== "string" || !HARNESS_ID.test(options.harness)) refuse("Choose a harness.");
+  if (options.harness === undefined) return undefined;
+  if (typeof options.harness !== "string" || !HARNESS_ID.test(options.harness)) refuse("Choose a harness.");
   return options.harness;
+}
+/** A custom range of a usage call ("usage-range-v1"): { from, to } in ms; the computer checks the span. */
+function usageRange(options) {
+  const range = options?.range;
+  if (range === undefined || range === null) return undefined;
+  if (typeof range !== "object" || Array.isArray(range) || !only(range, ["from", "to"]) || !Number.isFinite(range.from) || !Number.isFinite(range.to)) refuse("Choose a start and an end.");
+  return { from: range.from, to: range.to };
+}
+/** A usage call's options: only a harness and a range. */
+function usageOptions(options) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) return undefined;
+  if (Object.keys(options).some((key) => key !== "harness" && key !== "range") || !Object.keys(options).length) refuse("Choose a harness.");
+  const harness = usageHarness(options);
+  const range = usageRange(options);
+  return harness || range ? { ...(harness && { harness }), ...(range && { range }) } : undefined;
 }
 
 // The cost reports' options ("usage-cost-v2"). Any of them may be left out; an older phone sends only a harness.
@@ -298,8 +314,10 @@ const within = (object, keys) => Object.keys(object).every((key) => keys.include
 /** A usage report's options from a phone: { harness?, botId?, chatId?, billing?, group? }, each checked. */
 function usageReportOptions(options) {
   if (options === undefined || options === null) return undefined;
-  if (typeof options !== "object" || Array.isArray(options) || !within(options, ["harness", "botId", "chatId", "billing", "group"])) refuse("Choose what to report.");
+  if (typeof options !== "object" || Array.isArray(options) || !within(options, ["harness", "botId", "chatId", "billing", "group", "range"])) refuse("Choose what to report.");
   const out = {};
+  const range = usageRange(options);
+  if (range) out.range = range;
   if (options.harness !== undefined) {
     if (typeof options.harness !== "string" || !HARNESS_ID.test(options.harness)) refuse("Choose a harness.");
     out.harness = options.harness;
@@ -346,16 +364,17 @@ function fileArgs(method, args) {
     }
     case "exportUsageText": {
       if (!Number.isInteger(first) || first < 1 || first > MAX_DAYS) refuse("Choose a range to export.");
-      const harness = usageHarness(args[1]);
-      return harness ? [first, { harness }] : [first];
+      const options = usageOptions(args[1]);
+      return options ? [first, options] : [first];
     }
     case "exportUsageFile": {
       // The Usage screen's export ("usage-export-v1"): the computer checks the rest (usage-export.mjs).
-      if (!only(object, Object.keys(object).filter((key) => ["days", "harness", "tab", "scope", "format", "orientation", "dark"].includes(key))) || !Object.keys(object).length) refuse("Choose what to export.");
+      if (!only(object, Object.keys(object).filter((key) => ["days", "harness", "range", "tab", "scope", "format", "orientation", "dark"].includes(key))) || !Object.keys(object).length) refuse("Choose what to export.");
       if (![7, 30, 90].includes(object.days) || !["view", "full"].includes(object.scope) || !["csv", "png", "html"].includes(object.format) || typeof object.tab !== "string" || object.tab.length > 20) refuse("Choose what to export.");
       if (object.orientation !== undefined && !["portrait", "landscape"].includes(object.orientation)) refuse("Choose portrait or landscape.");
       const harness = object.harness === undefined || object.harness === null || object.harness === "" ? undefined : usageHarness({ harness: object.harness });
-      return [{ days: object.days, tab: object.tab, scope: object.scope, format: object.format, ...(harness && { harness }), ...(object.orientation && { orientation: object.orientation }), ...(object.dark === true && { dark: true }) }];
+      const range = usageRange(object);
+      return [{ days: object.days, tab: object.tab, scope: object.scope, format: object.format, ...(harness && { harness }), ...(range && { range }), ...(object.orientation && { orientation: object.orientation }), ...(object.dark === true && { dark: true }) }];
     }
     case "exportWikiFile": {
       if (!WIKI_FORMATS.includes(object.format)) refuse("Choose a format to export.");
@@ -648,10 +667,11 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
     return [cleanAvatar(args[0])];
   }
   if (method === "usage") {
-    if (args.length < 1 || args.length > 2 || !Number.isInteger(args[0])) throw new Error("Choose 1, 7, 30 or 90 days.");
+    if (args.length < 1 || args.length > 2 || !Number.isInteger(args[0])) throw new Error("Choose a number of days.");
     // Only a harness (or nothing, or anything that isn't options) is the old shape; an object with
     // the cost reports' keys is theirs ("usage-cost-v2"). An empty object is refused, as before.
     const options = args[1];
+    if (options && typeof options === "object" && !Array.isArray(options) && !Object.keys(options).length) refuse("Choose a harness.");
     const costShape = options && typeof options === "object" && !Array.isArray(options) && Object.keys(options).some((key) => key !== "harness");
     if (!costShape) {
       const harness = usageHarness(options);

@@ -1547,7 +1547,7 @@ export class MockBackend {
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
     this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
-    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
+    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
     // "project-chat-v1": a project's own chat, the agent and model picked per message. BOTKINS_DEV_PROJECT_CHAT=off is an older computer.
@@ -4752,18 +4752,29 @@ export class MockBackend {
         { harness: "copilot", label: "Copilot", turns: 20, input: 90_000, output: 8_000, cacheRead: 420_000, cacheWrite: 0, cost: 0, priced: 0, aiCredits: 46, cacheHitRate: 0.82, performance: perf(46_000, null, 3.4, 19, 1, 0) },
       ];
       const pick = (rows) => rows.filter((row) => !filter?.harness || row.harness === filter.harness);
-      const shown = pick(harnessRows);
+      // A custom range: hours for two days or less, else days, and fewer turns for a shorter span.
+      const range = filter?.range && Number.isFinite(filter.range.from) && Number.isFinite(filter.range.to) && filter.range.to > filter.range.from ? filter.range : null;
+      const spanShare = range ? Math.min(1, (range.to - range.from) / (7 * 24 * HOUR)) : 1;
+      const shown = pick(harnessRows).map((row) => (range ? { ...row, turns: Math.max(1, Math.round(row.turns * spanShare)), input: Math.round(row.input * spanShare), output: Math.round(row.output * spanShare), cacheRead: Math.round(row.cacheRead * spanShare), cost: row.cost * spanShare } : row));
       const sum = (key) => shown.reduce((total, row) => total + (row[key] ?? 0), 0);
       const turns = sum("turns");
       const share = turns / 184;
       const group = filter?.group ?? "day";
-      const groups = group === "month" ? Math.max(1, Math.ceil(days / 30)) : group === "week" ? Math.max(1, Math.ceil(days / 7)) : days;
+      const spanDays = range ? Math.max(1, Math.round((range.to - range.from) / (24 * HOUR))) : days;
+      const groups = group === "month" ? Math.max(1, Math.ceil(spanDays / 30)) : group === "week" ? Math.max(1, Math.ceil(spanDays / 7)) : spanDays;
       // The cost reports ("usage-cost-v2"), with the demo's own made-up numbers in desktop/usage.mjs's shape.
       const kind = (turns, apiCost, extra = {}) => ({ turns, apiCost, apiPriced: turns, cost: 0, priced: 0, aiCredits: 0, ...extra });
       const billing = { plan: kind(Math.round(144 * share), 183.14 * share), api: kind(Math.round(20 * share), 9.86 * share, { cost: 9.86 * share, priced: Math.round(20 * share) }), credits: kind(Math.round(20 * share), 19.4 * share, { cost: 19.4 * share, priced: Math.round(20 * share), aiCredits: Math.round(1940 * share) }) };
       const cost = { apiCost: 212.4 * share, apiPriced: Math.round(184 * share), billing, fastTurns: Math.round(9 * share), fastApiCost: 16.8 * share, longContext: 3, longContextCost: 4.2, cacheSaved: 604 * share, unpriced: 2 };
+      const hourly = range && range.to - range.from <= 2 * 24 * HOUR;
+      const bucketCount = range ? Math.max(1, Math.ceil((range.to - range.from) / (hourly ? HOUR : 24 * HOUR))) : days;
+      const bucketKey = (i) => {
+        const t = new Date((range ? range.from : now() - (days - 1) * 24 * HOUR) + i * (hourly ? HOUR : 24 * HOUR));
+        return hourly ? t.toISOString().slice(0, 13) + ":00" : t.toISOString().slice(0, 10);
+      };
       return {
-        days,
+        days: spanDays,
+        ...(range && { range: { from: range.from, to: range.to }, bucket: hourly ? "hour" : "day" }),
         group,
         byGroup: Array.from({ length: groups }, (_, i) => ({ key: new Date(now() - (groups - 1 - i) * (group === "month" ? 30 : group === "week" ? 7 : 1) * 24 * HOUR).toISOString().slice(0, group === "month" ? 7 : 10), turns: 6, input: 40_000, output: 6000, cacheRead: 30_000, cacheWrite: 2000, cost: 0, priced: 0, apiCost: 2 + ((i * 7) % 5), apiPriced: 6, billing: { plan: kind(5, 1.6 + ((i * 7) % 5)), credits: kind(1, 0.4, { aiCredits: 40 }) } })),
         topChats: this.state.chats.slice(0, 3).map((chat, i) => ({ chatId: chat.id, title: chat.title, botId: chat.botId, botName: this.state.bots.find((b) => b.id === chat.botId)?.name ?? "Deleted bot", turns: 61 - i * 20, input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0, apiCost: 24.3 - i * 7, apiPriced: 61 - i * 20 })),
@@ -4775,9 +4786,9 @@ export class MockBackend {
         harnesses: harnessRows.map((row) => ({ id: row.harness, label: row.label })),
         byHarness: shown,
         totals: { ...cost, turns, input: sum("input"), output: sum("output"), cacheRead: sum("cacheRead"), cacheWrite: sum("cacheWrite"), cost: sum("cost"), priced: sum("priced"), aiCredits: sum("aiCredits"), cacheHitRate: sum("cacheRead") / (sum("input") + sum("cacheRead") + sum("cacheWrite") || 1), performance: perf(34_000, 2_900, 3.3, Math.round(178 * share), Math.round(3 * share), Math.round(3 * share)) },
-        byDay: Array.from({ length: days }, (_, i) => {
-          const tokens = Object.fromEntries(shown.map((row, j) => [row.harness, Math.round((row.input + row.output) / days * (0.6 + ((i * (j + 3)) % 7) / 8))]));
-          return { date: new Date(now() - (days - 1 - i) * 24 * HOUR).toISOString().slice(0, 10), turns: Math.round((6 + ((i * 7) % 11)) * share), input: Object.values(tokens).reduce((a, b) => a + b, 0), output: 6000, cacheRead: 30_000, cost: 0.7, priced: 6, harnessTokens: tokens };
+        byDay: Array.from({ length: bucketCount }, (_, i) => {
+          const tokens = Object.fromEntries(shown.map((row, j) => [row.harness, Math.round((row.input + row.output) / bucketCount * (0.6 + ((i * (j + 3)) % 7) / 8))]));
+          return { date: bucketKey(i), turns: Math.max(0, Math.round((6 + ((i * 7) % 11)) * share * (range ? 7 / Math.max(1, bucketCount) : 1))), input: Object.values(tokens).reduce((a, b) => a + b, 0), output: 6000, cacheRead: 30_000, cost: 0.7, priced: 6, harnessTokens: tokens };
         }),
         byModel: [
           { model: "Claude Fable 5.2", provider: "claude", turns: 80, input: 230_000, output: 50_000, cacheRead: 3_100_000, cacheWrite: 140_000, cost: 8.1, priced: 80, cacheHitRate: 0.89, performance: perf(32_000, 2_600, 3.6, 78, 1, 1), apiCost: 129.6, apiPriced: 80, fastTurns: 5, fastApiCost: 16.8, billing: { plan: kind(80, 129.6) } },
