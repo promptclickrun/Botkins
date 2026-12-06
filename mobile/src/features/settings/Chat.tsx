@@ -15,6 +15,10 @@ import { brand, Group, IconTile, Label, Page, Row, space, T, useTheme } from "@/
 import { APPROVAL_SHORT } from "./Settings";
 
 // Open is the island (src/features/chat/islandModel.ts): one live window per running turn. The setting is "Steps", never "Tools".
+const USAGE_LINE: { value: ChatPrefs["usageLineShows"]; label: string }[] = [
+  { value: "tokens", label: "Tokens" },
+  { value: "cost", label: "Tokens + cost" },
+];
 const STEPS: { value: ChatPrefs["steps"]; label: string; subtitle: string }[] = [
   { value: "folded", label: "Folded", subtitle: "Steps stay in the working rail" },
   { value: "show", label: "Open", subtitle: "A live window of the newest steps" },
@@ -93,6 +97,9 @@ export default function Chat() {
           <Row title="Text streaming" subtitle="Show the reply as it's written" toggled={prefs.textStreaming} onToggle={(textStreaming) => setChatPrefs({ textStreaming })} />
           <Row title="Rich cards" subtitle="Charts, tables and suggested replies" toggled={prefs.richCards} onToggle={(richCards) => setChatPrefs({ richCards })} />
           <Row title="Timestamps" toggled={prefs.timestamps} onToggle={(timestamps) => setChatPrefs({ timestamps })} />
+          <Row title="Show usage under replies" subtitle="Tokens and cost of each turn, in small text below the reply" subtitleLines={2} toggled={prefs.usageLine} onToggle={(usageLine) => setChatPrefs({ usageLine })} />
+          {/* The second row appears only with the switch on, as on the computer. */}
+          {prefs.usageLine && <ChoiceMenu title="Show" subtitle="What the line includes" value={prefs.usageLineShows} options={USAGE_LINE} onChange={(usageLineShows) => setChatPrefs({ usageLineShows })} />}
         </Group>
       </View>
 

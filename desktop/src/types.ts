@@ -1875,9 +1875,9 @@ export type UsageReport = {
   harnesses?: { id: string; label: string }[];
   /** The harness the report was narrowed to, when one was. */
   harness?: string;
-};
-/** What a usage report or its export is narrowed to. */
-export type UsageFilter = { harness?: string };
+} & Pick<import("./shared/usageView").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing">;
+/** What a usage report or its export is narrowed to, and how its series is grouped ("usage-cost-v2"). */
+export type UsageFilter = { harness?: string; botId?: string; chatId?: string; billing?: import("./shared/usageView").BillingKind; group?: import("./shared/usageView").UsageGroup };
 export type UsageExportRequest = import("./shared/usageView").UsageExportRequest;
 /** One limit of a provider's plan, as the provider stated it (docs/PROVIDER_USAGE.md). */
 export type ProviderLimit = {
@@ -2765,6 +2765,8 @@ declare global {
       /** Says which chat is open in the window (null for none), so a phone isn't pinged for it. */
       viewing(chatId: string | null): Promise<void>;
       usage(days: number, filter?: UsageFilter): Promise<UsageReport>;
+      /** The Prices view ("usage-cost-v2"): the source and its date, the overrides, and with a model its price. */
+      usagePrices?(model?: string): Promise<import("./shared/usageView").PriceInfo>;
       /** What the person did with a chat's side pane (docs/SIDE_PANE.md): chose a tab (null: Details), closed or pinned a panel, closed or opened the pane. */
       sidePane(chatId: string, action: "select" | "remove" | "pin" | "unpin" | "closed" | "opened", panelId?: string | null): Promise<void>;
       /** The computers this app is paired to, and the one in use. */
@@ -3789,6 +3791,10 @@ export type Preferences = {
   showUpdates?: boolean;
   /** Show a card for the first web link in a reply. Private and local hosts are never fetched. */
   linkPreviews?: boolean;
+  /** The Botkins harness's model meter (providers/botkins/capabilities/meter.capability.mjs). Absent from an older computer. */
+  modelMeter?: "auto" | "on" | "off";
+  /** Per-model price overrides, USD per 1M tokens (desktop/pricing). */
+  pricing?: { overrides?: Record<string, { input: number; output: number; cacheRead?: number; cacheWrite?: number }> };
   /** Speak each new reply aloud in the open chat. */
   readAloud?: boolean;
   /** Show routine-owned chats in the chat list (off by default). */

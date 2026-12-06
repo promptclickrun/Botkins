@@ -10,8 +10,10 @@ import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withDelay
 import { captureViewToFile, exportMessagePdf, hasNativeExport } from "../../../modules/botkins-export";
 import type { Artifact, Bot, Message, Run, Step } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
-import { useChat, useModels, usePart } from "@/state/hooks";
+import { useChat, useModels, usePart, useWatchedChat } from "@/state/hooks";
 import { agentCaption } from "@/features/projects/projectChat";
+import { chatRuns } from "./contextMath";
+import { chatLine, type CostRun, runningApi } from "./costMeter";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { showToast } from "@/state/store";
@@ -925,6 +927,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
           </CardHold>
         ))}
       <Reactions message={message} />
+      {end && run && <UsageLine chatId={chatId} run={run as CostRun} />}
       {/* A proactive alert: what the bot offers to do, and "Not now". */}
       {!!message.alert && !!speaker && <AlertActions botId={speaker} alert={message.alert} chatId={chatId} />}
       <ReplyFooter
@@ -942,6 +945,29 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     </View>
   );
 });
+
+/**
+ * Settings › Chat › Show usage under replies: one faint caption under a turn's last reply, with its
+ * tokens (and cost). No motion. It is drawn here only: never part of the message, so it is not
+ * copied, exported, read aloud or sent to a model.
+ */
+function UsageLine({ chatId, run }: { chatId: string; run: CostRun }) {
+  const on = useChatPrefs((prefs) => prefs.usageLine);
+  const shows = useChatPrefs((prefs) => prefs.usageLineShows);
+  const recent = usePart("runs");
+  const view = useWatchedChat(chatId);
+  if (!on || run.status === "Working") return null;
+  const chatApi = shows === "cost" ? runningApi(chatRuns(chatId, recent, view?.runs) as CostRun[]).get(run.id) : undefined;
+  const line = chatLine(run, shows, chatApi);
+  if (!line) return null;
+  return (
+    <View accessible accessibilityLabel={"Usage: " + line} style={{ paddingTop: 2 }}>
+      <T variant="caption" weight="400" color="muted" numberOfLines={2} style={{ fontVariant: ["tabular-nums"] }} selectable={false}>
+        {line}
+      </T>
+    </View>
+  );
+}
 
 /** The quiet line in a run the computer gave more turns by itself: "↻ Kept going: 3 plan steps were open". */
 export function KeptNote({ line }: { line: string }) {

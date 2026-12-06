@@ -11,6 +11,7 @@ import { capImages } from "../../pi/extension-shared.mjs";
 import { botkinsHarnessPrompt } from "../prompt.mjs";
 import { harnessShell } from "../shell.mjs";
 import { timingHooks } from "../capabilities/timing.capability.mjs";
+import { meterHooks } from "../capabilities/meter.capability.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult } from "../../pi/plan.mjs";
 import { EXTRA_USAGE, errorText, parsePiMcpNotify } from "../../pi/index.mjs";
 import { scrubText } from "../gate.mjs";
@@ -94,6 +95,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     for (const [name, config] of Object.entries(this.servers)) pi.registerMcpServer(name, config);
     pi.on("before_agent_start", event => ({ systemPrompt: botkinsHarnessPrompt(event.systemPrompt, this.instructions) }));
     timingHooks(pi, this);
+    meterHooks(pi, this);
     pi.on("context", event => {
       const messages = capImages(event.messages);
       if (messages) return { messages };
@@ -228,7 +230,8 @@ export class BotkinsHarnessSession extends ProviderSession {
       this.sessionStarted = true;
       const hooked = await this.gate.prompt(message.prompt);
       if (hooked.block || this.stopRequested || this.closed) return { text: "" };
-      const turn = this.turn = { startedAt, lease:crypto.randomUUID(), toolRegistry:new Map(), rows: new Map(), text: "", pending: [] };
+      // The model meter's settings for this turn (capabilities/meter.capability.mjs) ride on the message, not the session.
+      const turn = this.turn = { startedAt, lease:crypto.randomUUID(), toolRegistry:new Map(), rows: new Map(), text: "", pending: [], ...(message.meter && { meterSpec: message.meter }) };
       if (timeoutMs > 0) timer = setTimeout(() => { timedOut = true; void this.abort(); }, timeoutMs);
       let prompt = [this.lost, this.mode === "plan" && "Plan mode: do not change any file. Work out a plan, show it, and ask before carrying it out.", started,
         withFiles({ ...message, prompt: hooked.prompt })].filter(Boolean).join("\n\n");

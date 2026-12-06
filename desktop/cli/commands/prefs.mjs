@@ -90,6 +90,8 @@ const KEYS = [
   ["chatDisplay.highlight", "on | off", "Syntax highlight code blocks"],
   ["chatDisplay.wrapCode", "on | off", "Wrap long lines in code blocks"],
   ["chatDisplay.timestamps", "on | off", "Show timestamps under messages"],
+  ["chatDisplay.usageLine", "on | off", "Show a faint line of tokens and cost under each finished reply"],
+  ["chatDisplay.usageLineShows", "tokens | cost", "What the usage line under a reply shows: tokens, or cost (tokens and cost)"],
   ["carouselOrder", "id,id | none", "Synced agent carousel order (bot IDs or hostId::botId refs)"],
   ["chatChipOrder", "chip,chip | none", "Synced Threads chip order; the leftmost is the default view (all, unread, running, archived, section:<id>)"],
   ["proactive.chatMode", "main | new", "Proactive signals: Main chat or New chat every time, for you on this computer"],
@@ -97,6 +99,7 @@ const KEYS = [
   ["workspacePrune.auto", "on | off", "Automatically prune old workspace runs at startup and once a day"],
   ["workspacePrune.keepDays", "1 to 3650", "Days of run history to keep before auto-pruning"],
   ["workspacePrune.mode", "trim | delete", "How auto-pruning compacts old runs: trim or delete"],
+  ["modelMeter", "auto | on | off", "The Botkins harness's model meter after each tool round: auto (on for frontier models, the default), on or off"],
   ["toolLoading", "always | deferred", "How tools load on a turn across every harness and model: always (default) or deferred (on-demand behind tool_search)"],
 ];
 /** The keys, for the help of `preferences set`. */
@@ -224,44 +227,160 @@ const preferences = {
 
 // ── Usage ───────────────────────────────────────────────────────────────────────────────────────
 const DAYS = { days: { type: "string", value: "7|30|90", about: "How many days to cover: 7, 30 or 90 (the default is 30)" } };
-const daysOf = (context) => {
+const REPORT_DAYS = { days: { type: "string", value: "1|7|30|90", about: "How many days to cover: 1 (today), 7, 30 or 90 (the default is 30)" } };
+const daysOf = (context, allowed = [7, 30, 90]) => {
   if (context.options.days === undefined) return undefined;
   const days = Number(context.options.days);
-  if (![7, 30, 90].includes(days)) throw usage("--days is 7, 30 or 90.");
+  if (!allowed.includes(days)) throw usage("--days is " + allowed.slice(0, -1).join(", ") + " or " + allowed.at(-1) + ".");
   return days;
 };
 const HARNESS = { harness: { type: "string", value: "id", about: "Count only the turns of one harness, by its id (botkins, copilot, pi, omp, claude, codex, opencode, unknown)" } };
 /** The arguments of a usage call: the days, then the harness when one is named. */
-const usageArgs = (context) => {
-  const days = daysOf(context);
+const usageArgs = (context, allowed) => {
+  const days = daysOf(context, allowed);
   const harness = context.options.harness;
   if (harness === undefined) return days === undefined ? [] : [days];
   if (typeof harness !== "string" || !harness.trim()) throw usage("--harness names a harness, such as botkins or claude.");
   return [days ?? 30, harness.trim().toLowerCase()];
 };
+const BILLINGS = ["plan", "api", "credits", "local", "unknown"];
+const FILTERS = {
+  group: { type: "string", value: "day|week|month", about: "Group the series by day (the default), week or month" },
+  bot: { type: "string", value: "id", about: "Count only one bot's turns, by its id" },
+  chat: { type: "string", value: "id", about: "Count only one chat's turns, by its id" },
+  billing: { type: "string", value: BILLINGS.join("|"), about: "Count only one kind of billing: a plan, an API key, Copilot credits, a local model, or turns from before it was recorded" },
+};
+/** The filters of `usage show`: { group?, botId?, chatId?, billing? }, or null for none. */
+const filtersOf = (context) => {
+  const { group, bot, chat, billing } = context.options;
+  if (group !== undefined && !["day", "week", "month"].includes(group)) throw usage("--group is day, week or month.");
+  if (billing !== undefined && !BILLINGS.includes(billing)) throw usage("--billing is " + BILLINGS.join(", ") + ".");
+  for (const [name, value] of [["bot", bot], ["chat", chat]]) if (value !== undefined && (typeof value !== "string" || !value.trim())) throw usage("--" + name + " names one by its id.");
+  const out = { ...(group && { group }), ...(bot && { botId: bot.trim() }), ...(chat && { chatId: chat.trim() }), ...(billing && { billing }) };
+  return Object.keys(out).length ? out : null;
+};
+const LABELS = { plan: "Plan", api: "API key", credits: "Copilot credits", local: "Local", unknown: "Not recorded" };
+/** USD as the cost line reads it: "$0.082", "$1.94", "$212". */
+const usd = (value) => (value === null || value === undefined ? "-" : value < 0.1 ? "$" + value.toFixed(3) : value < 100 ? "$" + value.toFixed(2) : "$" + Math.round(value));
+const apiPrice = (row) => (row.apiPriced ? usd(row.apiCost) : "-");
+/** Each billing kind of a total on its own line, never added together. */
+const billingText = (totals) =>
+  BILLINGS.filter((kind) => totals.billing?.[kind]?.turns).map((kind) => {
+    const k = totals.billing[kind];
+    const spend = kind === "credits" && k.aiCredits ? number(Math.round(k.aiCredits * 10) / 10) + " credits (" + usd(k.cost) + ")" : kind === "api" && k.priced ? usd(k.cost) + " billed" : "";
+    return "  " + LABELS[kind] + ": " + count(k.turns, "turn", "turns") + ", API price " + apiPrice(k) + (spend ? ", " + spend : "");
+  });
+const turnsTable = (rows) =>
+  table(["TIME", "CHAT", "MODEL", "BILLING", "IN", "OUT", "CACHED", "API PRICE"], rows.map((row) => [new Date(row.time).toISOString().slice(0, 16).replace("T", " "), safe(row.title ?? row.chatId), safe(row.model) + (row.speed ? " (fast)" : ""), LABELS[row.billing] ?? row.billing, number(row.input + row.cacheRead + row.cacheWrite), number(row.output), cached(row), usd(row.apiCost)]));
 const money = (value) => "$" + (value >= 100 ? value.toFixed(0) : value.toFixed(2));
 const cost = (row) => (row.priced ? money(row.cost) : "-");
 /** A cache hit rate as a whole percent, "-" when no turn counted one (or the computer is older). */
 const cached = (row) => (typeof row.cacheHitRate !== "number" ? "-" : row.cacheHitRate > 0 && row.cacheHitRate < 0.01 ? "<1%" : Math.round(row.cacheHitRate * 100) + "%");
 const usageText = (report) =>
   [
-    "The last " + report.days + " days" + (report.harness ? ", " + (report.harnesses?.find((item) => item.id === report.harness)?.label ?? safe(report.harness)) + " only" : "") + ": " + count(report.totals.turns, "turn", "turns") + ".",
+    (report.days === 1 ? "Today" : "The last " + report.days + " days") + (report.harness ? ", " + (report.harnesses?.find((item) => item.id === report.harness)?.label ?? safe(report.harness)) + " only" : "") + (report.botId ? ", bot " + safe(report.botId) : "") + (report.chatId ? ", chat " + safe(report.chatId) : "") + (report.billing ? ", " + (LABELS[report.billing] ?? report.billing) + " only" : "") + ": " + count(report.totals.turns, "turn", "turns") + ".",
+    ...(report.totals.billing ? ["API price of all turns " + apiPrice(report.totals) + (report.totals.apiPriced && report.totals.apiPriced < report.totals.turns ? " (priced for " + report.totals.apiPriced + " of the " + report.totals.turns + " turns)" : "") + ". By billing, never added together:", ...billingText(report.totals)] : []),
     "Tokens in " + number(report.totals.input) + ", out " + number(report.totals.output) + ", read from the cache " + number(report.totals.cacheRead) + (report.totals.cacheWrite ? ", written to the cache " + number(report.totals.cacheWrite) : "") + ". Cache hit rate " + cached(report.totals) + ". Cost " + cost(report.totals) + (report.totals.priced && report.totals.priced < report.totals.turns ? " (priced for " + report.totals.priced + " of the " + report.totals.turns + " turns)" : "") + ".",
     ...(report.byModel.length ? ["", "By model:", table(["MODEL", "PROVIDER", "TURNS", "IN", "OUT", "CACHED", "COST"], report.byModel.map((row) => [safe(row.model), safe(row.provider ?? ""), row.turns, number(row.input), number(row.output), cached(row), cost(row)]))] : []),
     ...(report.byHarness?.length ? ["", "By harness:", table(["HARNESS", "TURNS", "IN", "OUT", "CACHED", "COST"], report.byHarness.map((row) => [safe(row.label), row.turns, number(row.input), number(row.output), cached(row), cost(row)]))] : []),
-    ...(report.byBot.length ? ["", "By bot:", table(["BOT", "TURNS", "IN", "OUT", "CACHED", "COST"], report.byBot.map((row) => [safe(row.name), row.turns, number(row.input), number(row.output), cached(row), cost(row)]))] : []),
+    ...(report.byBot.length ? ["", "By bot:", table(["BOT", "TURNS", "IN", "OUT", "CACHED", "COST", "API PRICE", "API / TURN"], report.byBot.map((row) => [safe(row.name), row.turns, number(row.input), number(row.output), cached(row), cost(row), apiPrice(row), row.apiPriced ? usd(row.apiCost / row.apiPriced) : "-"]))] : []),
+    ...(report.byGroup?.length && report.group !== "day" ? ["", "By " + report.group + ":", table([report.group.toUpperCase(), "TURNS", "IN", "OUT", "API PRICE"], report.byGroup.map((row) => [row.key, row.turns, number(row.input), number(row.output), apiPrice(row)]))] : []),
+    ...(report.topChats?.length ? ["", "Most expensive chats:", table(["CHAT", "BOT", "TURNS", "API PRICE"], report.topChats.map((row) => [safe(row.title), safe(row.botName), row.turns, apiPrice(row)]))] : []),
+    ...(report.tips?.length ? ["", "Where to save:", ...report.tips.map((tip) => "- " + safe(tip.text))] : []),
   ].join("\n");
+const chatText = (chat) =>
+  [
+    safe(chat.title) + " (" + safe(chat.botName) + "): " + count(chat.totals.turns, "turn", "turns") + ", API price " + apiPrice(chat.totals) + ".",
+    ...billingText(chat.totals),
+    ...(chat.turns.length ? ["", turnsTable(chat.turns)] : []),
+  ].join("\n");
+const perMillion = (value) => (value === null || value === undefined ? "-" : "$" + value);
+const pricesText = (info) =>
+  [
+    "Prices: " + info.source.name + (info.source.fetchedAt ? ", fetched " + new Date(info.source.fetchedAt).toISOString().slice(0, 10) : "") + ", " + number(info.models) + " models. USD per 1M tokens.",
+    ...(info.model ? ["", info.price ? safe(info.model) + (info.price.override ? " (your override)" : " (as " + safe(info.price.key) + ")") + ": input " + perMillion(info.price.input) + ", output " + perMillion(info.price.output) + ", cache read " + perMillion(info.price.cacheRead) + ", cache write " + perMillion(info.price.cacheWrite) + (info.price.fast ? ". Fast: input " + perMillion(info.price.fast.input) + ", output " + perMillion(info.price.fast.output) : "") + (info.price.tiers?.length ? ". Long context above " + number(info.price.tiers[0].above) + " tokens: input " + perMillion(info.price.tiers[0].input) : "") + "." : safe(info.model) + " has no known price. Set one with `botkins usage prices set`."] : []),
+    "",
+    info.overrides.length ? table(["OVERRIDE", "INPUT", "OUTPUT", "CACHE READ", "CACHE WRITE"], info.overrides.map((row) => [safe(row.model), perMillion(row.input), perMillion(row.output), perMillion(row.cacheRead), perMillion(row.cacheWrite)])) : "No price overrides.",
+  ].join("\n");
+/** A price from an option, USD per 1M tokens. */
+const priceOption = (context, name, required) => {
+  const value = context.options[name];
+  if (value === undefined) {
+    if (required) throw usage("--" + name + " is the price per 1M tokens, in USD.");
+    return undefined;
+  }
+  const price = Number(value);
+  if (!Number.isFinite(price) || price < 0 || price > 100_000) throw usage("--" + name + " is a price from 0 to 100000 USD per 1M tokens.");
+  return price;
+};
 
 const usageGroup = {
   summary: "Show what the bots used, and export it as a CSV file",
   commands: {
     show: {
-      summary: "Turns, tokens and cost over 7, 30 or 90 days, by model, bot and harness",
-      usage: "botkins usage show [--days <7|30|90>] [--harness <id>]",
-      options: { ...DAYS, ...HARNESS },
-      details: "`--json` adds the numbers for each day. The plans and limits of the model providers are `botkins providers`.",
+      summary: "Turns, tokens, API price and spend by billing kind over today, 7, 30 or 90 days, by model, bot and harness",
+      usage: "botkins usage show [--days <1|7|30|90>] [--harness <id>] [--group <day|week|month>] [--bot <id>] [--chat <id>] [--billing <plan|api|credits|local|unknown>]",
+      options: { ...REPORT_DAYS, ...HARNESS, ...FILTERS },
+      details: "API price is each provider's public list price for the same tokens. Spend of different billing kinds is never added into one number. `--json` adds the numbers for each day and group, the most expensive chats and the tips. The plans and limits of the model providers are `botkins providers`.",
       async run(context) {
-        context.print(await context.client.call("usage.report", ...usageArgs(context)), usageText);
+        const args = usageArgs(context, [1, 7, 30, 90]);
+        const filters = filtersOf(context);
+        context.print(await context.client.call("usage.report", ...(filters ? [args[0] ?? 30, args[1] ?? null, filters] : args)), usageText);
+      },
+    },
+    turns: {
+      summary: "The per-turn ledger, newest first: tokens, cache hit rate and API price of each turn",
+      usage: "botkins usage turns [--chat <id>] [--bot <id>] [--limit <n>]",
+      options: { chat: FILTERS.chat, bot: FILTERS.bot, limit: { type: "string", value: "n", about: "How many turns, 1 to 500 (the default is 20)" } },
+      details: "A turn whose model has no known price shows - for its API price, never $0.",
+      async run(context) {
+        if (context.args.length) throw usage("This command takes no words. Use --chat to name a chat.");
+        const { chat, bot, limit } = context.options;
+        const n = limit === undefined ? undefined : Number(limit);
+        if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 500)) throw usage("--limit is a whole number from 1 to 500.");
+        const rows = await context.client.call("usage.turns", { ...(chat && { chatId: chat }), ...(bot && { botId: bot }), ...(n && { limit: n }) });
+        context.print(rows, (list) => (list.length ? turnsTable(list) : "No finished turns."));
+      },
+    },
+    chat: {
+      summary: "One chat's usage: its totals by billing kind and its last turns (what /cost shows)",
+      usage: "botkins usage chat <id> [--limit <n>]",
+      options: { limit: { type: "string", value: "n", about: "How many of its turns, 1 to 500 (the default is 20)" } },
+      async run(context) {
+        if (context.args.length !== 1) throw usage("Name the chat by its id (`botkins chats list` shows them).");
+        const n = context.options.limit === undefined ? undefined : Number(context.options.limit);
+        if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 500)) throw usage("--limit is a whole number from 1 to 500.");
+        context.print(await context.client.call("usage.chat", context.args[0], ...(n ? [{ limit: n }] : [])), chatText);
+      },
+    },
+    prices: {
+      summary: "Where the prices come from, your price overrides, and one model's price; set or unset an override",
+      usage: "botkins usage prices [<model>] | botkins usage prices set <model> --input <usd> --output <usd> [--cache-read <usd>] [--cache-write <usd>] | botkins usage prices unset <model> [--yes]",
+      options: {
+        input: { type: "string", value: "usd", about: "For set: the input price per 1M tokens" },
+        output: { type: "string", value: "usd", about: "For set: the output price per 1M tokens" },
+        "cache-read": { type: "string", value: "usd", about: "For set: the cache read price per 1M tokens (the default is the input price)" },
+        "cache-write": { type: "string", value: "usd", about: "For set: the cache write price per 1M tokens (the default is the input price)" },
+        ...YES,
+      },
+      details: "Prices are LiteLLM's public list prices, refreshed once a day. An override wins over them for that model id, as the turn recorded it, from the next turn on.",
+      async run(context) {
+        const [verb, model, ...extra] = context.args;
+        if (verb === "set") {
+          if (!model || extra.length) throw usage("Name one model: botkins usage prices set <model> --input <usd> --output <usd>.");
+          const prices = { input: priceOption(context, "input", true), output: priceOption(context, "output", true) };
+          const read = priceOption(context, "cache-read"), write = priceOption(context, "cache-write");
+          if (read !== undefined) prices.cacheRead = read;
+          if (write !== undefined) prices.cacheWrite = write;
+          return void context.print(await context.client.call("usage.prices.set", model, prices), pricesText);
+        }
+        if (verb === "unset") {
+          if (!model || extra.length) throw usage("Name one model: botkins usage prices unset <model>.");
+          if (!(await confirm(context, "Take away the price override for " + safe(model) + "?"))) return EXIT.failed;
+          return void context.print(await context.client.call("usage.prices.unset", model), pricesText);
+        }
+        if (context.args.length > 1) throw usage("Name one model, or none.");
+        context.print(await context.client.call("usage.prices", ...(verb ? [verb] : [])), pricesText);
       },
     },
     export: {

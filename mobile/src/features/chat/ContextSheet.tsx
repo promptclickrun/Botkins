@@ -4,7 +4,7 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { CircleHelp } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import type { Catalog } from "@/link/types";
 import { useBot, useChat, useModels, usePart, useProviders, useSettings, useWatchedChat } from "@/state/hooks";
 import { myPlace, myself } from "./people";
@@ -12,10 +12,10 @@ import { api, attempt } from "@/state/link";
 import { effectiveModel, findModel, modelName } from "@/state/models";
 import { chatContext, useApp } from "@/state/store";
 import { ago } from "@/state/time";
-import { Button, EmptyState, Group, Label, Loading, ProviderIcon, radius, Row, Sheet, space, T, useTheme } from "@/ui";
+import { Badge, Button, EmptyState, Group, Label, Loading, ProviderIcon, radius, Row, Sheet, space, T, useTheme } from "@/ui";
+import { BILLING_LABELS, BILLING_TONES, billingNote, chatCost, type CostRun, deltaText, kindRow, percentText, pointText, tokensShort, usd } from "./costMeter";
 import { defaultProviderOf } from "../models/shared";
-import { formatCredits, formatMoney } from "../settings/computer";
-import { chatRuns, contextParts, contextPercent, contextTone, type ContextPart, tokens, usageSummary } from "./contextMath";
+import { chatRuns, contextParts, contextPercent, contextTone, type ContextPart, tokens } from "./contextMath";
 
 type Tone = "info" | "warning" | "accent" | "faint";
 const PART_TONE: Record<ContextPart["key"], Tone> = { system: "info", tools: "warning", conversation: "accent", other: "faint" };
@@ -68,8 +68,6 @@ export default function ContextSheet() {
   const choice = effectiveModel(settings, bot, chat);
   const model = models ? findModel(models, choice, defaultProviderOf(providers)) : undefined;
   const runs = chatRuns(chatId, recent, view?.runs);
-  const usage = usageSummary(runs);
-  const replyModel = usage.latest?.model ? (models?.find((m) => m.id === usage.latest!.model)?.name ?? usage.latest.model) : undefined;
   const colorOf = (tone: Tone) => (tone === "faint" ? colors.lineStrong : colors[tone]);
 
   const mine = !chat || myPlace(chat, myself(meta)) === "manages";
@@ -146,28 +144,7 @@ export default function ContextSheet() {
         </View>
       )}
 
-      {usage.latest && (
-        <View>
-          <Label>{"Latest reply" + (replyModel ? " · " + replyModel : "")}</Label>
-          <Group>
-            <Row title="Input" value={tokens(usage.latest.input)} />
-            {usage.latest.cacheRead !== undefined && <Row title="Cached input" value={tokens(usage.latest.cacheRead)} />}
-            {usage.latest.cacheWrite !== undefined && <Row title="Written to cache" value={tokens(usage.latest.cacheWrite)} />}
-            <Row title="Output" value={tokens(usage.latest.output)} />
-          </Group>
-        </View>
-      )}
-      {usage.replies > 0 && (
-        <View>
-          <Label>{"This chat · " + usage.replies + (usage.replies === 1 ? " reply" : " replies")}</Label>
-          <Group>
-            <Row title="Input" value={tokens(usage.input)} />
-            <Row title="Output" value={tokens(usage.output)} />
-            {usage.priced > 0 && <Row title="Cost" value={formatMoney(usage.cost)} />}
-            {usage.aiCredits > 0 && <Row title="AI credits" value={formatCredits(usage.aiCredits)} />}
-          </Group>
-        </View>
-      )}
+      <CostSection runs={runs as CostRun[]} />
 
       {!!chat.botId && (
         <View>
@@ -201,6 +178,109 @@ export default function ContextSheet() {
         </View>
       )}
     </Sheet>
+  );
+}
+
+const SPLIT = [
+  { key: "input", label: "Input", tone: "info" },
+  { key: "cacheRead", label: "Cached", tone: "success" },
+  { key: "cacheWrite", label: "Cache write", tone: "warning" },
+  { key: "output", label: "Output", tone: "ink" },
+] as const;
+
+/**
+ * The chat's cost at API prices, layout B (as the computer's src/ContextDetails.tsx draws it, from
+ * the same src/shared/costMeter.ts): the billing badge, this turn and this chat, a sparkline of the
+ * turns (tap a bar for its numbers), where the cost went, the cache, and a footnote by billing kind.
+ */
+function CostSection({ runs }: { runs: CostRun[] }) {
+  const { colors } = useTheme();
+  const cost = chatCost(runs);
+  const [picked, setPicked] = useState<number | null>(null);
+  if (!cost.turns) return null;
+  const kind = cost.billing ?? "unknown";
+  const shown = picked !== null ? cost.points[picked] : null;
+  const tone = (t: (typeof SPLIT)[number]["tone"]) => (t === "ink" ? colors.ink : colors[t]);
+  return (
+    <View style={{ gap: space.md }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <Label>Cost at API prices</Label>
+        {kind === "mixed" ? <Badge label="Mixed billing" /> : <Badge label={BILLING_LABELS[kind]} tone={BILLING_TONES[kind]} />}
+      </View>
+      <View style={{ flexDirection: "row", gap: space.sm }}>
+        <Tile label="This turn" value={usd(cost.latestApi)} note={deltaText(cost.delta)} />
+        <Tile label="This chat" value={cost.apiPriced ? usd(cost.apiCost) : "–"} note={cost.turns + (cost.turns === 1 ? " turn" : " turns")} />
+      </View>
+      {cost.billing === "mixed" && (
+        <Group>
+          {cost.byBilling.map((k) => {
+            const row = kindRow(k);
+            return <Row key={k.billing} title={row.label} value={row.value} />;
+          })}
+        </Group>
+      )}
+      {cost.points.length > 1 && (
+        <View style={{ gap: space.xs }}>
+          <View accessibilityLabel={"API price per turn, last " + cost.points.length + " turns"} style={{ height: 44, flexDirection: "row", alignItems: "flex-end", gap: 3 }}>
+            {cost.points.map((point, i) => (
+              <Pressable
+                key={point.id}
+                accessibilityLabel={pointText(point, i)}
+                onPress={() => setPicked(picked === i ? null : i)}
+                hitSlop={{ top: 12, bottom: 4 }}
+                style={{ flex: 1, height: Math.max(6, point.share * 44), borderTopLeftRadius: 2, borderTopRightRadius: 2, backgroundColor: picked === i ? colors.accent : point.current ? colors.ink : point.apiCost === null ? colors.line : colors.lineStrong }}
+              />
+            ))}
+          </View>
+          <T variant="footnote" color="muted">
+            {shown ? pointText(shown, picked!) : "Per turn, this chat. Tap a bar for its numbers."}
+          </T>
+        </View>
+      )}
+      {cost.split && (
+        <View style={{ gap: space.xs }}>
+          <Label>{"Where this chat's cost went"}</Label>
+          <View accessible accessibilityLabel={SPLIT.map((p) => p.label + " " + Math.round(cost.split![p.key] * 100) + "%").join(", ")} style={{ height: 10, borderRadius: radius.pill, overflow: "hidden", flexDirection: "row", backgroundColor: colors.sunken }}>
+            {SPLIT.map((p) => (cost.split![p.key] > 0 ? <View key={p.key} style={{ width: cost.split![p.key] * 100 + "%", backgroundColor: tone(p.tone) }} /> : null))}
+          </View>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space.md, rowGap: 2 }}>
+            {SPLIT.map((p) => (
+              <View key={p.key} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <Swatch color={tone(p.tone)} />
+                <T variant="footnote" color="muted">
+                  {p.label + " " + Math.round(cost.split![p.key] * 100) + "%"}
+                </T>
+              </View>
+            ))}
+          </View>
+        </View>
+      )}
+      <Group>
+        <Row title="Tokens" value={tokensShort(cost.input + cost.cacheRead + cost.cacheWrite) + " in · " + tokensShort(cost.output) + " out"} />
+        {cost.cacheHitRate !== null && <Row title="Cache hit rate" value={percentText(cost.cacheHitRate)} />}
+        {cost.savedKnown && <Row title="Saved by the cache" value={usd(cost.saved)} />}
+      </Group>
+      <T variant="footnote" color="muted">
+        {billingNote(cost.billing)}
+      </T>
+    </View>
+  );
+}
+
+function Tile({ label, value, note }: { label: string; value: string; note?: string }) {
+  const { colors } = useTheme();
+  return (
+    <View accessible accessibilityLabel={label + ", " + value + (note ? ", " + note : "")} style={{ flex: 1, padding: space.md, borderRadius: radius.md, backgroundColor: colors.sunken, gap: 1 }}>
+      <T variant="footnote" color="muted">
+        {label}
+      </T>
+      <T variant="title3">{value}</T>
+      {!!note && (
+        <T variant="caption" color="muted" weight="400">
+          {note}
+        </T>
+      )}
+    </View>
   );
 }
 

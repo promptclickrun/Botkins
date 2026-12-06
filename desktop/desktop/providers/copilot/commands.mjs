@@ -40,6 +40,7 @@ export const desktopCommands = [
   ["pair", [], "Open a single-use device pairing code card.", "[minutes]"],
   ["search", [], "Search the messages in this conversation.", "<text>"],
   ["copy", [], "Copy the most recent assistant reply."],
+  ["cost", [], "Show what this turn and this chat cost at API prices, the last turns, or the workspace.", "[turns|day|week|month]"],
 ];
 
 // The runtime lists a skill's name and description only. Its subcommands (`argument-hint`,

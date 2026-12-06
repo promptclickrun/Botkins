@@ -18,6 +18,8 @@ export const CHAT_STEPS = ["open", "folded", "failed"];
 export const CHAT_THINKING = ["open", "folded", "hidden"];
 export const CHAT_COMPLETION_POSITIONS = ["latest", "beginning"];
 export const CHAT_BOT_TAPS = ["main", "latest", "new"];
+/** What the usage line under each reply shows (Settings › Chat › Show usage under replies). */
+export const CHAT_USAGE_LINES = ["tokens", "cost"];
 
 export const DEFAULT_CHAT_DISPLAY = Object.freeze({
   // Quiet turns (2026-12-05): one folded line per turn; Open, the live island, is a choice.
@@ -32,6 +34,9 @@ export const DEFAULT_CHAT_DISPLAY = Object.freeze({
   highlight: true,
   wrapCode: false,
   timestamps: false,
+  // The faint usage line under each finished reply: off by default; "tokens" or "cost" (tokens and cost).
+  usageLine: false,
+  usageLineShows: "cost",
 });
 
 /** Validates and merges a partial `settings.chatDisplay` patch against `current`. */
@@ -63,6 +68,10 @@ export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
         if (!CHAT_BOT_TAPS.includes(entry)) throw new Error("Choose main, latest, or new");
         next.botTap = entry;
         break;
+      case "usageLineShows":
+        if (!CHAT_USAGE_LINES.includes(entry)) throw new Error("Choose tokens or cost for the usage line");
+        next.usageLineShows = entry;
+        break;
       case "updates":
       case "foldFinishedSteps":
       case "richCards":
@@ -70,6 +79,7 @@ export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
       case "highlight":
       case "wrapCode":
       case "timestamps":
+      case "usageLine":
         if (typeof entry !== "boolean") throw new Error("Choose on or off for " + key);
         next[key] = entry;
         break;
@@ -94,7 +104,8 @@ export function cleanChatDisplay(value) {
   }
   if (CHAT_COMPLETION_POSITIONS.includes(value.completionPosition)) out.completionPosition = value.completionPosition;
   if (CHAT_BOT_TAPS.includes(value.botTap)) out.botTap = value.botTap;
-  for (const key of ["updates", "foldFinishedSteps", "richCards", "markdown", "highlight", "wrapCode", "timestamps"]) {
+  if (CHAT_USAGE_LINES.includes(value.usageLineShows)) out.usageLineShows = value.usageLineShows;
+  for (const key of ["updates", "foldFinishedSteps", "richCards", "markdown", "highlight", "wrapCode", "timestamps", "usageLine"]) {
     if (typeof value[key] === "boolean") out[key] = value[key];
   }
   return Object.keys(out).length ? out : null;

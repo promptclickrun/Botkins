@@ -196,3 +196,132 @@
   gap: 8px;
   margin-top: 4px;
 }
+
+/* ---- FinOps (Cost 4): billing figures, API price by group, bots and models with cost, tips, Prices ---- */
+.usage-billing {
+  margin-bottom: 14px;
+}
+.usage-group {
+  margin-left: 2px;
+}
+.usage-bars > span > i.cost {
+  background: var(--info);
+}
+.usage-kind {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--sunken);
+  color: var(--ink-2);
+}
+.usage-kind.plan {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.usage-kind.api {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.usage-kind.credits {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.usage-card > .usage-stack {
+  margin-bottom: 10px;
+}
+.usage-chat-title {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-tips {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.usage-tips li {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sunken);
+  color: var(--ink-2);
+  font-size: calc(13px * var(--text-scale));
+}
+.usage-tips li svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warning);
+}
+.usage-row-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 14px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+}
+.usage-row-link span {
+  display: grid;
+  flex: 1;
+}
+.usage-row-link small {
+  color: var(--muted);
+}
+.usage-row-link:focus-visible {
+  outline: 2px solid var(--ring);
+}
+@media (hover: hover) {
+  .usage-row-link:hover {
+    background: var(--hover);
+  }
+}
+.usage-back {
+  margin-bottom: 10px;
+}
+.usage-source,
+.usage-found {
+  margin: 0 0 10px;
+  color: var(--ink-2);
+}
+.usage-lookup,
+.usage-override {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.usage-lookup input,
+.usage-override input {
+  min-width: 0;
+  height: 32px;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  color: inherit;
+  font: inherit;
+}
+.usage-lookup input {
+  flex: 1 1 260px;
+}
+.usage-override input {
+  flex: 1 1 100px;
+}
+.usage-override input:first-child {
+  flex: 2 1 200px;
+}
+.usage-legend i.cost-in {
+  background: var(--info);
+}

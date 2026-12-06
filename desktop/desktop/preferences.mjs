@@ -14,6 +14,8 @@ import {
 import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY } from "./link/settings-sync.mjs";
 
 export { DEFAULT_TOOL_LOADING, TOOL_LOADING_VALUES, toolLoadingField };
+/** The model meter's choices (Settings › General › Advanced). */
+export const MODEL_METER_VALUES = ["auto", "on", "off"];
 
 // The app's themes, each in light and dark, and the fonts a person can read it in
 // (desktop/themes.json, written by scripts/build-themes.mjs; the same as the phone app's). The
@@ -282,6 +284,10 @@ export const defaultSettings = {
   workspacePrune: { ...defaultWorkspacePrune },
   // Global tool loading mode: "always" (default, send all allowed tools up front) or "deferred" (on-demand tools behind tool_search).
   toolLoading: DEFAULT_TOOL_LOADING,
+  // The Botkins harness's model meter: one line about the turn's context, tokens and API price at the end of
+  // the last tool result of each round (providers/botkins/capabilities/meter.capability.mjs). "auto" (the
+  // default) is on for frontier models (those with an xhigh or max thinking level), "on" or "off".
+  modelMeter: "auto",
   clarify: ["missing"],
   clarificationInstructions: "",
   notifications: {
@@ -562,6 +568,10 @@ export function changeSettings(settings, patch) {
         if (!["haiku", "sonnet", "opus"].includes(value))
           throw new Error("Choose haiku, sonnet, or opus for Claude artifacts.");
         next.claudeArtifactModel = value;
+        break;
+      case "modelMeter":
+        if (!MODEL_METER_VALUES.includes(value)) throw new Error("Choose auto, on or off for the model meter.");
+        next.modelMeter = value;
         break;
       case "toolLoading":
         if (!TOOL_LOADING_VALUES.includes(value))

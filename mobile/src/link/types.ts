@@ -1760,6 +1760,9 @@ export type Preferences = {
     highlight?: boolean;
     wrapCode?: boolean;
     timestamps?: boolean;
+    /** The usage line under each reply ("usage-cost-v2"): off by default. */
+    usageLine?: boolean;
+    usageLineShows?: "tokens" | "cost";
   };
   /** Synced agent carousel order ("sync-settings-v1"): bot IDs or canonical `serverId::botId` refs. */
   carouselOrder?: string[];
@@ -1791,6 +1794,10 @@ export type Preferences = {
   compactOnResumeMinutes?: number;
   /** How allowed tools load on each turn: "always" (default, all allowed tools up front) or "deferred" (on-demand tools behind tool_search). Missing on an older computer. */
   toolLoading?: "always" | "deferred";
+  /** The Botkins harness's model meter ("usage-cost-v2"): auto (frontier models), on or off. */
+  modelMeter?: "auto" | "on" | "off";
+  /** Per-model price overrides, USD per 1M tokens ("usage-cost-v2"). */
+  pricing?: { overrides?: Record<string, { input: number; output: number; cacheRead?: number; cacheWrite?: number }> };
   /** Tools that run in Botkins on a Mac, switched there only: iMessage and Mail. Missing on an older computer or one that isn't a Mac. */
   macTools?: { imessage?: DeviceLevel; mail?: DeviceLevel };
   /** Model used by headless Claude Code artifact sub-runs. */
@@ -1877,7 +1884,7 @@ export type ArtifactChunk = { artifact: Artifact; data: string; encoding: "base6
 /** `cacheHitRate`: read from cache ÷ (uncached input + read + written), null when no run counts it. Both cache fields are absent from an older computer. */
 /** How the turns of a usage row went. Absent from an older computer. */
 export type UsagePerformance = { medianMs: number | null; firstTokenMs: number | null; toolsPerTurn: number | null; finished: number; failed: number; stopped: number; interrupted: number };
-export type UsageTotals = { turns: number; input: number; output: number; cacheRead: number; cacheWrite?: number; cost: number; aiCredits?: number; priced: number; cacheHitRate?: number | null; performance?: UsagePerformance };
+export type UsageTotals = { turns: number; input: number; output: number; cacheRead: number; cacheWrite?: number; cost: number; aiCredits?: number; priced: number; cacheHitRate?: number | null; performance?: UsagePerformance } & Partial<Pick<import("../features/usage/view").Totals, "apiCost" | "apiPriced" | "billing" | "fastTurns" | "fastApiCost" | "longContext" | "longContextCost" | "cacheSaved" | "unpriced">>;
 export type UsageReport = {
   days: number;
   totals: UsageTotals;
@@ -1894,9 +1901,13 @@ export type UsageReport = {
   harnesses?: { id: string; label: string }[];
   /** The harness the report was narrowed to, when one was. */
   harness?: string;
-};
-/** What a usage report or its export is narrowed to. */
-export type UsageFilter = { harness?: string };
+} & Pick<import("../features/usage/view").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing">;
+/** What a usage report or its export is narrowed to, and its grouping ("usage-cost-v2": more than a harness). */
+export type UsageFilter = { harness?: string; botId?: string; chatId?: string; billing?: import("../features/usage/view").BillingKind; group?: import("../features/usage/view").UsageGroup };
+/** One turn of the ledger ("usage-cost-v2", desktop/usage.mjs turnRow). `apiCost` null is unpriced. */
+export type UsageTurn = { runId: string; chatId: string; title?: string; botId?: string; time: number; model: string; harness: string; billing: import("../features/usage/view").BillingKind; input: number; output: number; cacheRead: number; cacheWrite: number; cacheHitRate: number | null; requests: number | null; apiCost: number | null; cost: number | null; aiCredits?: number; speed?: "fast" | "ultrafast"; cacheSaved?: number; durationMs: number | null };
+/** One chat's usage ("usage-cost-v2"): the /cost data. */
+export type ChatUsage = { chatId: string; title: string; botId: string; botName: string; totals: UsageTotals; latest: UsageTurn | null; turns: UsageTurn[] };
 /** The Usage screen's export ("usage-export-v1"): this view or the full report, as CSV, PNG or HTML, portrait or landscape. */
 export type UsageExportRequest = { days: number; harness?: string; tab: "overview" | "harnesses" | "models" | "bots" | "activity" | "limits"; scope: "view" | "full"; format: "csv" | "png" | "html"; orientation?: "portrait" | "landscape"; dark?: boolean };
 
@@ -3350,6 +3361,12 @@ export type Calls = {
   updateTodo(projectId: string, todoId: string, patch: { text?: string; done?: boolean }): void;
   deleteTodo(projectId: string, todoId: string): void;
   usage(days: number, filter?: UsageFilter): UsageReport;
+  /** The per-turn ledger, newest first. Needs "usage-cost-v2". */
+  usageTurns(options?: { chatId?: string; botId?: string; limit?: number }): UsageTurn[];
+  /** One chat's usage, the /cost data. Needs "usage-cost-v2". */
+  chatUsage(chatId: string, options?: { limit?: number }): ChatUsage;
+  /** Where prices come from, the overrides, and with a model its price. Needs "usage-cost-v2". */
+  usagePrices(model?: string): import("../features/usage/view").PriceInfo;
   /** The usage table of 7, 30 or 90 days as the text of a .csv file. Needs "files-v1". */
   exportUsageText(days: number, filter?: UsageFilter): SharedFile;
   /** The Usage screen's export as a file. Needs "usage-export-v1". */

@@ -199,6 +199,7 @@ export default function Settings({
       ...patch,
       appearance: { ...p.appearance, ...patch.appearance },
       ...(p.proactive && patch.proactive && { proactive: { ...p.proactive, ...patch.proactive } }),
+      ...(patch.chatDisplay && { chatDisplay: { ...p.chatDisplay, ...patch.chatDisplay } }),
     }) as Preferences);
     try {
       await api.setPreferences(patch);
@@ -495,7 +496,7 @@ export default function Settings({
           )}
           {section === "sidebar" && <SidebarSettings settings={state.settings} spaces={hasSpaces(state)} fail={fail} />}
           {section === "chats" && <>
-            <ChatDisplaySettings settings={{ ...settings, showUpdates: preferences.showUpdates, showRoutineChats: preferences.showRoutineChats }} change={changePreferences} chatMode={state.proactive?.chatMode} mainChats={!state.remote?.using || state.remote.using.capabilities.includes("main-chat-v1")} fail={fail} />
+            <ChatDisplaySettings settings={{ ...settings, showUpdates: preferences.showUpdates, showRoutineChats: preferences.showRoutineChats, chatDisplay: preferences.chatDisplay }} change={changePreferences} chatMode={state.proactive?.chatMode} mainChats={!state.remote?.using || state.remote.using.capabilities.includes("main-chat-v1")} fail={fail} />
             {(!memberHost || teamCan(state, "settings", "manage")) && <>
               <SummarySettings settings={preferences} change={changePreferences} fail={fail} />
               <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />
@@ -550,7 +551,7 @@ export default function Settings({
           {section === "channels" && <ChannelsSettings state={state} />}
           {section === "github" && <GithubSettings state={state} />}
           {section === "voice" && <VoiceSettings state={state} />}
-          {section === "usage" && <Usage runCount={runCount} />}
+          {section === "usage" && <Usage runCount={runCount} costReports={!state.remote?.using || state.remote.using.capabilities.includes("usage-cost-v2")} />}
           {section === "storage" && (
             <StorageSettings
               settings={preferences}

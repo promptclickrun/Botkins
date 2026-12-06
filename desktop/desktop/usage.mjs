@@ -18,7 +18,7 @@ export function dayKey(t, timeZone) {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(t);
 }
 
-const blank = () => ({ turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, aiCredits: 0, priced: 0, apiCost: 0, apiPriced: 0, cacheHitRate: null, billing: {} });
+const blank = () => ({ turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, aiCredits: 0, priced: 0, apiCost: 0, apiPriced: 0, cacheHitRate: null, billing: {}, fastTurns: 0, fastApiCost: 0, longContext: 0, longContextCost: 0, cacheSaved: 0, unpriced: 0 });
 const blankBilling = () => ({ turns: 0, apiCost: 0, apiPriced: 0, cost: 0, priced: 0, aiCredits: 0 });
 // How a turn went, for the comparisons: its time start to finish and to its first token, its tools and how it ended.
 const blankPerformance = () => ({ medianMs: null, firstTokenMs: null, toolsPerTurn: null, finished: 0, failed: 0, stopped: 0, interrupted: 0 });
@@ -122,6 +122,18 @@ function add(total, run) {
     kind.priced++;
   }
   if (credits !== null) kind.aiCredits += credits;
+  // Fast mode, long-context tiers and what the cache saved, at API price (pricing/index.mjs addRequest).
+  if (u.speed) {
+    total.fastTurns++;
+    if (api !== null) total.fastApiCost = Math.round((total.fastApiCost + api) * 1e9) / 1e9;
+  }
+  if (u.longContext > 0) {
+    total.longContext += u.longContext;
+    total.longContextCost = Math.round((total.longContextCost + (Number(u.longContextCost) || 0)) * 1e9) / 1e9;
+  }
+  if (api !== null && Number.isFinite(u.cacheSaved)) total.cacheSaved = Math.round((total.cacheSaved + u.cacheSaved) * 1e9) / 1e9;
+  // A priced turn whose model has no price (a turn from before pricing is "not recorded", not unpriced).
+  if (u.priced === false) total.unpriced++;
   if (Number.isFinite(u.cacheWrite)) {
     const measured = (total[MEASURED] ??= { input: 0, cacheRead: 0, cacheWrite: 0 });
     measured.input += Number(u.input) || 0;
@@ -178,17 +190,120 @@ export function usageRuns(state, days, now = Date.now(), timeZone) {
   return state.runs.filter((r) => r.time >= earliest && r.time <= now && r.status !== "Working" && keys.has(dayKey(r.time, timeZone)));
 }
 
+// ── FinOps: ranges, groups, filters ─────────────────────────────────────────────────────────────
+/** The ranges a report can cover: today, or the last 7, 30 or 90 days. */
+export const USAGE_RANGES = [1, 7, 30, 90];
+/** How a report's series is grouped. */
+export const USAGE_GROUPS = ["day", "week", "month"];
+/** The billing kinds a report can be narrowed to. "unknown" is a turn from before billing kinds. */
+export const BILLING_KINDS = ["plan", "api", "credits", "local", "unknown"];
+
+const idFilter = (value, what) => {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || value.length > 200) throw new Error("Choose a " + what);
+  return value;
+};
+/** The narrowing of a report, checked: { harness?, botId?, chatId?, billing? }. */
+export function usageFilters({ harness, botId, chatId, billing } = {}) {
+  const out = {};
+  const h = harnessFilter(harness);
+  if (h !== undefined) out.harness = h;
+  const bot = idFilter(botId, "bot");
+  if (bot !== undefined) out.botId = bot;
+  const chat = idFilter(chatId, "chat");
+  if (chat !== undefined) out.chatId = chat;
+  if (billing !== undefined && billing !== null && billing !== "") {
+    if (!BILLING_KINDS.includes(billing)) throw new Error("Choose plan, api, credits, local or unknown billing");
+    out.billing = billing;
+  }
+  return out;
+}
+function matches(run, filters, botOf) {
+  if (filters.harness !== undefined && harnessOf(run) !== filters.harness) return false;
+  if (filters.chatId !== undefined && run.chatId !== filters.chatId) return false;
+  if (filters.botId !== undefined && (botOf.get(run.chatId) ?? "") !== filters.botId) return false;
+  if (filters.billing !== undefined && billingOfRun(run) !== filters.billing) return false;
+  return true;
+}
+
+/** The key of a day's week (its Monday, YYYY-MM-DD) or month (YYYY-MM). */
+export function groupKey(date, group) {
+  if (group === "month") return date.slice(0, 7);
+  if (group === "week") {
+    const t = Date.parse(date + "T12:00:00Z");
+    const weekday = (new Date(t).getUTCDay() + 6) % 7;
+    return new Date(t - weekday * DAY).toISOString().slice(0, 10);
+  }
+  return date;
+}
+
+const roundUsd = (v) => Math.round(v * 1e9) / 1e9;
+const pct = (rate) => Math.round(rate * 100) + "%";
+const usdText = (v) => (v < 0.1 ? "$" + v.toFixed(3) : v < 100 ? "$" + v.toFixed(2) : "$" + Math.round(v).toLocaleString("en-US"));
+
+/**
+ * "Where to save": tips from rules, never a model. Each names its numbers, in a steady order.
+ *   cache      two bots on the same model whose cache hit rates differ by 15 points or more
+ *   fast       fast mode's share of a model's turns and of their API price
+ *   long       requests that went over a long-context price tier
+ *   unpriced   turns of models with no known price
+ */
+export function savingTips({ byBotModel, byModel, totals }) {
+  const tips = [];
+  const models = new Map();
+  for (const row of byBotModel) {
+    if (row.cacheHitRate === null || row.turns < 3 || !row.apiPriced) continue;
+    (models.get(row.model) ?? models.set(row.model, []).get(row.model)).push(row);
+  }
+  for (const [model, rows] of [...models].sort((a, b) => a[0].localeCompare(b[0]))) {
+    if (rows.length < 2) continue;
+    const sorted = rows.toSorted((a, b) => b.cacheHitRate - a.cacheHitRate || a.name.localeCompare(b.name));
+    const best = sorted[0];
+    const worst = sorted.at(-1);
+    if (best.cacheHitRate - worst.cacheHitRate < 0.15) continue;
+    const perTurn = (row) => row.apiCost / row.apiPriced;
+    const more = perTurn(best) > 0 ? perTurn(worst) / perTurn(best) - 1 : 0;
+    tips.push({
+      kind: "cache",
+      model,
+      botId: worst.botId,
+      text:
+        worst.name + "'s turns on " + model + " cost " + (more > 0 ? pct(more) + " more" : "about the same") + " per turn than " + best.name + "'s (" + usdText(perTurn(worst)) + " against " + usdText(perTurn(best)) + "). " +
+        "Its cache hit rate is " + pct(worst.cacheHitRate) + ", against " + pct(best.cacheHitRate) + " for " + best.name + ". Changing its folder, tools or instructions between turns resets the cache.",
+    });
+  }
+  for (const row of byModel) {
+    if (!row.fastTurns || !row.turns) continue;
+    const priceShare = row.apiCost > 0 ? row.fastApiCost / row.apiCost : 0;
+    tips.push({ kind: "fast", model: row.model, text: "Fast mode made up " + pct(row.fastTurns / row.turns) + " of " + row.model + " turns (" + row.fastTurns + " of " + row.turns + ") and " + pct(priceShare) + " of their API price (" + usdText(row.fastApiCost) + ")." });
+  }
+  if (totals.longContext > 0)
+    tips.push({ kind: "long", text: totals.longContext + (totals.longContext === 1 ? " request went" : " requests went") + " over a long-context price tier, at " + usdText(totals.longContextCost) + " API price. Compacting a long chat sooner keeps its prompts under the tier." });
+  const unpriced = byModel.filter((row) => row.unpriced > 0);
+  if (unpriced.length) {
+    const turns = unpriced.reduce((sum, row) => sum + row.unpriced, 0);
+    tips.push({ kind: "unpriced", text: turns + (turns === 1 ? " turn" : " turns") + " of " + unpriced.length + (unpriced.length === 1 ? " model" : " models") + " (" + unpriced.map((row) => row.model).slice(0, 5).join(", ") + ") have no known price, so their API price is not counted. Set a price for each under Usage › Prices." });
+  }
+  return tips;
+}
+
 /**
  * Totals, a by-day series (oldest first, every day present), and by-model, by-bot and by-harness
  * rows (largest first). With `harness`, every one of them counts only that harness's turns;
  * `harnesses` names every harness of the range all the same, for the picker.
  */
-export function usageReport(state, { days = 30, now = Date.now(), timeZone, harness } = {}) {
-  if (![7, 30, 90].includes(days)) throw new Error("Choose 7, 30 or 90 days");
-  const only = harnessFilter(harness);
+export function usageReport(state, { days = 30, now = Date.now(), timeZone, harness, botId, chatId, billing, group = "day" } = {}) {
+  if (!USAGE_RANGES.includes(days)) throw new Error("Choose today, 7, 30 or 90 days");
+  if (!USAGE_GROUPS.includes(group)) throw new Error("Group by day, week or month");
+  const filters = usageFilters({ harness, botId, chatId, billing });
+  const only = filters.harness;
   const every = usageRuns(state, days, now, timeZone);
-  const runs = only === undefined ? every : every.filter((run) => harnessOf(run) === only);
+  const botOfChat = new Map(state.chats.map((c) => [c.id, c.botId]));
+  const runs = every.filter((run) => matches(run, filters, botOfChat));
   const totals = blank();
+  const byGroup = new Map();
+  const byChat = new Map();
+  const byBotModel = new Map();
   const byDay = new Map();
   const bySource = new Map();
   const byHour = Array.from({ length: 24 }, (_, hour) => ({ hour, turns: 0, tokens: 0 }));
@@ -203,6 +318,20 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
     measure(totals, run);
     const day = byDay.get(dayKey(run.time, timeZone));
     add(day, run);
+    const period = groupKey(day.date, group);
+    if (!byGroup.has(period)) byGroup.set(period, { key: period, ...blank() });
+    add(byGroup.get(period), run);
+    if (!byChat.has(run.chatId)) {
+      const chat = state.chats.find((c) => c.id === run.chatId);
+      byChat.set(run.chatId, { chatId: run.chatId, title: chat?.title || "Deleted chat", botId: chat?.botId ?? "", ...blank() });
+    }
+    add(byChat.get(run.chatId), run);
+    const pair = (botOfChat.get(run.chatId) ?? "") + "\n" + modelOf(run);
+    if (!byBotModel.has(pair)) {
+      const id = botOfChat.get(run.chatId) ?? "";
+      byBotModel.set(pair, { botId: id, name: state.bots.find((b) => b.id === id)?.name ?? "Deleted bot", model: modelOf(run), ...blank() });
+    }
+    add(byBotModel.get(pair), run);
     // Each day's tokens by harness, for the share-over-time chart.
     const tokens = (Number(run.usage?.input) || 0) + (Number(run.usage?.output) || 0);
     day.harnessTokens ??= {};
@@ -233,11 +362,29 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
   if (!runs.length) totals.performance = blankPerformance();
   settle(totals);
   const order = (a, b) => b.input + b.output - (a.input + a.output) || b.turns - a.turns;
+  // Every group of the range is there, oldest first, also one with no turns.
+  for (const day of byDay.values()) {
+    const period = groupKey(day.date, group);
+    if (!byGroup.has(period)) byGroup.set(period, { key: period, ...blank() });
+  }
+  const models = [...byModel.values()].map(settle).sort(order);
+  const chats = [...byChat.values()]
+    .filter((row) => row.apiPriced > 0)
+    .sort((a, b) => b.apiCost - a.apiCost || b.turns - a.turns)
+    .slice(0, 10)
+    .map((row) => ({ ...row, botName: state.bots.find((b) => b.id === row.botId)?.name ?? "Deleted bot" }));
   return {
     days,
+    group,
+    ...(filters.botId !== undefined && { botId: filters.botId }),
+    ...(filters.chatId !== undefined && { chatId: filters.chatId }),
+    ...(filters.billing !== undefined && { billing: filters.billing }),
+    byGroup: [...byGroup.values()].sort((a, b) => a.key.localeCompare(b.key)),
+    topChats: chats,
+    tips: savingTips({ byBotModel: [...byBotModel.values()], byModel: models, totals }),
     totals,
     byDay: [...byDay.values()],
-    byModel: [...byModel.values()].map(settle).sort(order),
+    byModel: models,
     byBot: [...byBot.values()].map(settle).sort(order),
     byHarness: [...byHarness.values()].map(settle).sort(order),
     bySource: [...bySource.values()].sort((a, b) => b.turns - a.turns),
@@ -252,6 +399,130 @@ function cell(v) {
   let s = String(v ?? "");
   if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
   return /[",\n\r']/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+// ── Turns and chats: the ledger behind /cost, the context panel and `botkins usage turns|chat` ──
+/** One turn as the ledger shows it. `apiCost` null is unpriced. */
+export function turnRow(run, state) {
+  const u = run.usage ?? {};
+  const chat = state?.chats.find((c) => c.id === run.chatId);
+  return {
+    runId: run.id,
+    chatId: run.chatId,
+    ...(chat && { title: chat.title, botId: chat.botId }),
+    time: run.time,
+    model: modelOf(run),
+    harness: harnessOf(run),
+    billing: billingOfRun(run),
+    input: Number(u.input) || 0,
+    output: Number(u.output) || 0,
+    cacheRead: Number(u.cacheRead) || 0,
+    cacheWrite: Number(u.cacheWrite) || 0,
+    cacheHitRate: Number.isFinite(u.cacheWrite) ? cacheHitRate(u) : null,
+    requests: Number(u.requestCount) || (Array.isArray(u.requests) ? u.requests.length : null),
+    apiCost: runApiCost(run),
+    cost: runCost(run),
+    ...(runCost(run) !== null && Number.isFinite(u.aiCredits) && { aiCredits: u.aiCredits }),
+    ...(u.speed && { speed: u.speed }),
+    ...(Number.isFinite(u.cacheSaved) && runApiCost(run) !== null && { cacheSaved: u.cacheSaved }),
+    durationMs: Number.isFinite(run.finished) && run.finished >= run.time ? run.finished - run.time : (u.durationMs ?? null),
+  };
+}
+
+/** The finished turns that report usage, newest first, of one chat or of every chat, at most `limit`. */
+export function usageTurns(state, { chatId, botId, limit = 20 } = {}) {
+  const filters = usageFilters({ chatId, botId });
+  const most = Math.max(1, Math.min(500, Math.floor(Number(limit)) || 20));
+  const botOfChat = new Map(state.chats.map((c) => [c.id, c.botId]));
+  return state.runs
+    .filter((run) => run.usage && run.status !== "Working" && matches(run, filters, botOfChat))
+    .toSorted((a, b) => b.time - a.time)
+    .slice(0, most)
+    .map((run) => turnRow(run, state));
+}
+
+/**
+ * One chat's usage: its totals (each billing kind apart, as `totals.billing`), its newest turn, and
+ * its turns newest first. Null for a chat that isn't there.
+ */
+export function chatUsage(state, chatId, { limit = 20 } = {}) {
+  const chat = state.chats.find((c) => c.id === chatId);
+  if (!chat) return null;
+  const runs = state.runs.filter((run) => run.chatId === chatId && run.usage && run.status !== "Working").toSorted((a, b) => b.time - a.time);
+  const totals = blank();
+  for (const run of runs) add(totals, run);
+  return {
+    chatId,
+    title: chat.title,
+    botId: chat.botId,
+    botName: state.bots.find((b) => b.id === chat.botId)?.name ?? "Deleted bot",
+    totals,
+    latest: runs[0] ? turnRow(runs[0], state) : null,
+    turns: runs.slice(0, Math.max(1, Math.min(500, Math.floor(Number(limit)) || 20))).map((run) => turnRow(run, state)),
+  };
+}
+
+// ── /cost: plain text from the reports above (never counted again) ─────────────────────────────
+const LABEL = { plan: "Plan", api: "API key", credits: "Copilot credits", local: "Local", unknown: "Not recorded" };
+const short = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2).replace(/\.?0+$/, "") + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e5 ? 0 : 1).replace(/\.0$/, "") + "k" : String(Math.round(n)));
+const apiText = (v) => (v === null || v === undefined ? "–" : usdText(v));
+const creditsWords = (v) => (Math.round(v * 10) / 10).toLocaleString("en-US") + " credits";
+/** Each billing kind of a total on its own line: what it was charged, or its API price. Never added together. */
+function billingLines(totals) {
+  return BILLING_KINDS.filter((kind) => totals.billing[kind]?.turns).map((kind) => {
+    const k = totals.billing[kind];
+    const spend = kind === "credits" && k.aiCredits ? creditsWords(k.aiCredits) + " (" + usdText(k.cost) + ")" : kind === "api" && k.priced ? usdText(k.cost) + " billed" : kind === "local" ? "nothing charged" : kind === "plan" ? "covered by the plan" : "";
+    return "  " + LABEL[kind] + ": " + k.turns + (k.turns === 1 ? " turn" : " turns") + " · " + apiText(k.apiPriced ? k.apiCost : null) + " API price" + (spend ? " · " + spend : "");
+  });
+}
+const tokensLine = (t) => short(t.input + t.cacheRead + t.cacheWrite) + " in" + (t.cacheHitRate !== null && t.cacheHitRate !== undefined ? " (" + pct(t.cacheHitRate) + " cached)" : "") + " · " + short(t.output) + " out";
+const turnLine = (row) =>
+  short(row.input + row.cacheRead + row.cacheWrite) + " in · " + short(row.output) + " out" + (row.cacheHitRate !== null ? " · " + pct(row.cacheHitRate) + " cached" : "") + " · " + apiText(row.apiCost) + " API" + (row.speed ? " ⚡" : "");
+
+/**
+ * What /cost answers, as plain text: `form` is "" (this turn and this chat), "turns" (the last 20
+ * turns of the chat), or "day" | "week" | "month" (the workspace). `runId` is the turn to show as
+ * "this turn" when it has usage (else the chat's newest finished one).
+ */
+export function costText(state, { chatId, runId, form = "", now = Date.now(), timeZone } = {}) {
+  const word = String(form ?? "").trim().toLowerCase();
+  if (word === "day" || word === "today" || word === "week" || word === "month") {
+    const days = word === "week" ? 7 : word === "month" ? 30 : 1;
+    const report = usageReport(state, { days, now, timeZone });
+    const t = report.totals;
+    const head = (days === 1 ? "Today" : "The last " + days + " days") + ", every chat: " + t.turns + (t.turns === 1 ? " turn" : " turns") + ".";
+    if (!t.turns) return head;
+    return [
+      head,
+      "API price of all turns: " + apiText(t.apiPriced ? t.apiCost : null) + (t.apiPriced < t.turns ? " (" + t.apiPriced + " of " + t.turns + " turns priced)" : "") + ".",
+      "Tokens: " + tokensLine(t) + ".",
+      ...(t.cacheSaved > 0 ? ["Saved by the cache: " + usdText(t.cacheSaved) + "."] : []),
+      "By billing:",
+      ...billingLines(t),
+      ...(report.byBot.length ? ["Top bots: " + report.byBot.filter((b) => b.apiPriced).sort((a, b) => b.apiCost - a.apiCost).slice(0, 3).map((b) => b.name + " " + usdText(b.apiCost)).join(", ") + "."] : []),
+    ].join("\n");
+  }
+  if (word && word !== "turns") throw new Error("Use /cost, /cost turns, or /cost day, week or month.");
+  const usage = chatUsage(state, chatId, { limit: 20 });
+  if (!usage || !usage.totals.turns) return "No finished turns in this chat yet, so there is nothing to price.";
+  if (word === "turns") {
+    const rows = usage.turns;
+    return [
+      "The last " + rows.length + (rows.length === 1 ? " turn" : " turns") + " of this chat, newest first:",
+      ...rows.map((row, i) => usage.totals.turns - i + ". " + row.model + " · " + LABEL[row.billing] + " · " + turnLine(row)),
+      ...(usage.totals.turns > rows.length ? ["Showing " + rows.length + " of " + usage.totals.turns + " turns. All of them are on the Usage page."] : []),
+    ].join("\n");
+  }
+  const run = state.runs.find((r) => r.id === runId && r.chatId === chatId && r.usage && r.status !== "Working");
+  const latest = run ? turnRow(run, state) : usage.latest;
+  const t = usage.totals;
+  return [
+    "This turn · " + latest.model + " · " + LABEL[latest.billing] + ": " + turnLine(latest) + (latest.requests ? " · " + latest.requests + (latest.requests === 1 ? " request" : " requests") : "") + ".",
+    "This chat · " + t.turns + (t.turns === 1 ? " turn" : " turns") + ": " + tokensLine(t) + " · " + apiText(t.apiPriced ? t.apiCost : null) + " API price" + (t.apiPriced && t.apiPriced < t.turns ? " (" + t.apiPriced + " of " + t.turns + " turns priced)" : "") + ".",
+    ...(t.cacheSaved > 0 ? ["Saved by the cache: " + usdText(t.cacheSaved) + "."] : []),
+    ...(Object.keys(t.billing).length > 1 ? ["By billing (never added together):", ...billingLines(t)] : billingLines(t).map((line) => "Billing:" + line.slice(1))),
+    "API price is the provider's public list price for the same tokens. A model with no known price shows –.",
+  ].join("\n");
 }
 
 /** One CSV row per turn in the range, of one harness with `harness`. Text cells are quoted and guarded against spreadsheet formulas. */

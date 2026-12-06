@@ -181,7 +181,7 @@ export const REMOTE_METHODS = new Set([
   "wikiTree", "wikiPage", "saveWikiPage", "createWikiPage", "createWikiPageFor", "createWikiFolder", "moveWiki",
   "deleteWiki", "searchWiki", "wikiHistory", "wikiVersion", "restoreWikiVersion", "wikiExportPlan", "exportWikiFile",
   // Usage and storage. "testNotification" shows a notification on the computer, which is what its button is for.
-  "usage", "exportUsageText", "exportUsageFile", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "workspaceStats", "workspacePrune", "providerUsage", "testNotification",
+  "usage", "usageTurns", "chatUsage", "usagePrices", "exportUsageText", "exportUsageFile", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "workspaceStats", "workspacePrune", "providerUsage", "testNotification",
   // The computer's folders, by name only, and the two calls that take one a person chose there
   "listFolders", "addProjectFolder", "addSkillFolderAt",
   // What a bot made or was given ("artifacts-v1"): the app keeps an index, and these read only what is in it
@@ -261,6 +261,37 @@ function usageHarness(options) {
   if (options === null || typeof options !== "object" || Array.isArray(options)) return undefined;
   if (!only(options, ["harness"]) || typeof options.harness !== "string" || !HARNESS_ID.test(options.harness)) refuse("Choose a harness.");
   return options.harness;
+}
+
+// The cost reports' options ("usage-cost-v2"). Any of them may be left out; an older phone sends only a harness.
+const USAGE_GROUPS = ["day", "week", "month"];
+const USAGE_BILLING = ["plan", "api", "credits", "local", "unknown"];
+const USAGE_ID = /^[\w.:-]{1,200}$/;
+/** Whether an object has no key but these (any of them may be left out). */
+const within = (object, keys) => Object.keys(object).every((key) => keys.includes(key));
+/** A usage report's options from a phone: { harness?, botId?, chatId?, billing?, group? }, each checked. */
+function usageReportOptions(options) {
+  if (options === undefined || options === null) return undefined;
+  if (typeof options !== "object" || Array.isArray(options) || !within(options, ["harness", "botId", "chatId", "billing", "group"])) refuse("Choose what to report.");
+  const out = {};
+  if (options.harness !== undefined) {
+    if (typeof options.harness !== "string" || !HARNESS_ID.test(options.harness)) refuse("Choose a harness.");
+    out.harness = options.harness;
+  }
+  for (const key of ["botId", "chatId"]) {
+    if (options[key] === undefined) continue;
+    if (typeof options[key] !== "string" || !USAGE_ID.test(options[key])) refuse(key === "botId" ? "Choose a bot." : "Choose a chat.");
+    out[key] = options[key];
+  }
+  if (options.billing !== undefined) {
+    if (!USAGE_BILLING.includes(options.billing)) refuse("Choose plan, api, credits, local or unknown billing.");
+    out.billing = options.billing;
+  }
+  if (options.group !== undefined) {
+    if (!USAGE_GROUPS.includes(options.group)) refuse("Group by day, week or month.");
+    out.group = options.group;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** The arguments of a call that stands in for a file or folder dialog, or null when `method` is not one. */
@@ -591,9 +622,37 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
     return [cleanAvatar(args[0])];
   }
   if (method === "usage") {
-    if (args.length < 1 || args.length > 2 || !Number.isInteger(args[0])) throw new Error("Choose 7, 30 or 90 days.");
-    const harness = usageHarness(args[1]);
-    return harness ? [args[0], { harness }] : [args[0]];
+    if (args.length < 1 || args.length > 2 || !Number.isInteger(args[0])) throw new Error("Choose 1, 7, 30 or 90 days.");
+    // Only a harness (or nothing, or anything that isn't options) is the old shape; an object with
+    // the cost reports' keys is theirs ("usage-cost-v2"). An empty object is refused, as before.
+    const options = args[1];
+    const costShape = options && typeof options === "object" && !Array.isArray(options) && Object.keys(options).some((key) => key !== "harness");
+    if (!costShape) {
+      const harness = usageHarness(options);
+      return harness ? [args[0], { harness }] : [args[0]];
+    }
+    const checked = usageReportOptions(options);
+    return checked ? [args[0], checked] : [args[0]];
+  }
+  if (method === "usageTurns") {
+    if (args.length > 1) refuse("Choose which turns to list.");
+    const options = args[0];
+    if (options === undefined || options === null) return [];
+    if (typeof options !== "object" || Array.isArray(options) || !within(options, ["chatId", "botId", "limit"])) refuse("Choose which turns to list.");
+    if (options.chatId !== undefined && (typeof options.chatId !== "string" || !USAGE_ID.test(options.chatId))) refuse("Choose a chat.");
+    if (options.botId !== undefined && (typeof options.botId !== "string" || !USAGE_ID.test(options.botId))) refuse("Choose a bot.");
+    if (options.limit !== undefined && (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 500)) refuse("Choose 1 to 500 turns.");
+    return [options];
+  }
+  if (method === "chatUsage") {
+    if (args.length < 1 || args.length > 2 || typeof args[0] !== "string" || !USAGE_ID.test(args[0])) refuse("Choose a chat.");
+    const limit = args[1]?.limit;
+    if (args[1] !== undefined && (typeof args[1] !== "object" || args[1] === null || !within(args[1], ["limit"]) || (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 500)))) refuse("Choose 1 to 500 turns.");
+    return limit === undefined ? [args[0]] : [args[0], { limit }];
+  }
+  if (method === "usagePrices") {
+    if (args.length > 1 || (args[0] !== undefined && args[0] !== null && (typeof args[0] !== "string" || args[0].length > 200))) refuse("Choose a model.");
+    return args[0] ? [args[0]] : [];
   }
   if (method === "stopHelper" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the helper or command to stop.");
   if (method === "routineRuns") {
