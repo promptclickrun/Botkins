@@ -1258,6 +1258,11 @@ else
         // selected target host for host-scoped Settings / creation calls), unscoping arguments and
         // rescoping the result seamlessly.
         if (remote.isUnified() && !HERE.has(name)) {
+          // Usage exports in unified mode: keep the OS save dialog local, but fetch the export file from
+          // the currently selected settingsHost (fail without writing if that remote computer is offline).
+          if ((name === "exportUsage" || name === "saveUsageExport") && settingsHost !== LOCAL_HOST_ID) {
+            return remoteHere.exportUsageForHost(settingsHost, name, args);
+          }
           if (name === "setPreferences") {
             const patch = args[0] && typeof args[0] === "object" ? args[0] : {};
             const syncedPatch = Object.fromEntries(Object.entries(patch).filter(([k]) => SYNCED_SETTINGS.includes(k)));

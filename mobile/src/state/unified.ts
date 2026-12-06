@@ -966,6 +966,41 @@ export type MobileRouteResult =
 
 const SYNCED_PREFERENCE_KEYS = new Set(["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters", "usageViews"]);
 
+/**
+ * Pure policy decision for starring a primary computer in Unified mode:
+ * - Refuses excluded unified hosts before persisting anything.
+ * - Preserves an explicit `settingsHost` pin to another computer; only moves `settingsHost` to the new primary
+ *   when it was unset or was already tracking the previous primary.
+ */
+export function resolvePrimaryHostChange(input: {
+  nextPrimary: string | null;
+  knownIds: string[];
+  prevPrimary: string | null;
+  unifiedHosts: boolean;
+  excludedUnifiedHosts: string[];
+  settingsHost: string | null;
+}): {
+  accept: boolean;
+  primaryHost: string | null;
+  nextSettingsHost: string | null | undefined;
+} {
+  if (!input.nextPrimary) {
+    return { accept: true, primaryHost: null, nextSettingsHost: undefined };
+  }
+  if (!input.knownIds.includes(input.nextPrimary)) {
+    return { accept: false, primaryHost: input.prevPrimary, nextSettingsHost: undefined };
+  }
+  if (input.unifiedHosts && input.excludedUnifiedHosts.includes(input.nextPrimary)) {
+    return { accept: false, primaryHost: input.prevPrimary, nextSettingsHost: undefined };
+  }
+  const followSettings = input.unifiedHosts && (!input.settingsHost || input.settingsHost === input.prevPrimary);
+  return {
+    accept: true,
+    primaryHost: input.nextPrimary,
+    nextSettingsHost: followSettings ? input.nextPrimary : undefined,
+  };
+}
+
 export function routeMobileCall(
   method: string,
   args: unknown[],

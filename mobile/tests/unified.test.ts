@@ -19,6 +19,7 @@ import {
   parseScopedId,
   rescopeMobileResult,
   resolveMergedSpaceTarget,
+  resolvePrimaryHostChange,
   routeMobileCall,
   scopeId,
   scopePartsForHost,
@@ -960,5 +961,46 @@ test("mergeUsageReports combines multi-host Usage reports with billing separatio
   assert.equal(merged.decisions?.calls, 4);
   assert.equal(merged.decisions?.routingSavedTokens, 18000);
   assert.equal(Math.round((merged.decisions?.routingSavedUsd ?? 0) * 100) / 100, 0.15);
+});
+
+test("resolvePrimaryHostChange rejects excluded unified hosts before persisting and preserves explicit settingsHost pins", () => {
+  // Excluded host is rejected outright (neither primaryHost nor settingsHost changes).
+  assert.deepEqual(
+    resolvePrimaryHostChange({
+      nextPrimary: "host-excluded",
+      knownIds: ["host-mac", "host-cloud", "host-excluded"],
+      prevPrimary: "host-mac",
+      unifiedHosts: true,
+      excludedUnifiedHosts: ["host-excluded"],
+      settingsHost: "host-mac",
+    }),
+    { accept: false, primaryHost: "host-mac", nextSettingsHost: undefined },
+  );
+
+  // Explicit settingsHost pin to a third host is preserved when switching primary.
+  assert.deepEqual(
+    resolvePrimaryHostChange({
+      nextPrimary: "host-cloud",
+      knownIds: ["host-mac", "host-cloud", "host-linux"],
+      prevPrimary: "host-mac",
+      unifiedHosts: true,
+      excludedUnifiedHosts: [],
+      settingsHost: "host-linux",
+    }),
+    { accept: true, primaryHost: "host-cloud", nextSettingsHost: undefined },
+  );
+
+  // When settingsHost was unset or tracked the old primary, it follows the new primary.
+  assert.deepEqual(
+    resolvePrimaryHostChange({
+      nextPrimary: "host-cloud",
+      knownIds: ["host-mac", "host-cloud"],
+      prevPrimary: "host-mac",
+      unifiedHosts: true,
+      excludedUnifiedHosts: [],
+      settingsHost: "host-mac",
+    }),
+    { accept: true, primaryHost: "host-cloud", nextSettingsHost: "host-cloud" },
+  );
 });
 

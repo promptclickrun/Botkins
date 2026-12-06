@@ -28,6 +28,9 @@ export function remoteWindow({ remote, host, local }) {
     fetch: host.fetch ?? globalThis.fetch,
   });
   const dialogs = remoteDialogs({ bind: () => remote.bind(), dialogs: host.dialogs, documents: () => host.paths.documents(), pdf: (html) => host.pdf(html) });
+  // Unified mode: usage export dialogs run locally on this computer while fetching the export from a specific pooled host.
+  const unifiedUsageDialogs = (hostId) =>
+    remoteDialogs({ bind: () => remote.bindHost(hostId), dialogs: host.dialogs, documents: () => host.paths.documents(), pdf: (html) => host.pdf(html) });
   // The computer each pending call was begun on: "local" for this one, else the computer's id. A call started on one
   // computer is never started, ended or told about on another.
   const begunOn = new Map();
@@ -154,6 +157,10 @@ export function remoteWindow({ remote, host, local }) {
     async call(name, args) {
       const value = await answer(name, args);
       return value === NOT_MINE ? { handled: false } : { handled: true, value };
+    },
+    /** Runs a usage export dialog locally while fetching the export payload from a specific unified remote host. */
+    async exportUsageForHost(hostId, name, args) {
+      return unifiedUsageDialogs(hostId)[name](args);
     },
   };
 }

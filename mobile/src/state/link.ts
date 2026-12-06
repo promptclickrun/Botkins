@@ -29,6 +29,7 @@ import {
   parseScopedId,
   rescopeMobileResult,
   resolveMergedSpaceTarget,
+  resolvePrimaryHostChange,
   routeMobileCall,
   scopeId,
   scopePartsForHost,
@@ -861,23 +862,26 @@ export function setSettingsHost(serverId: string) {
  * instead of waiting for the next app launch.
  */
 export async function setPrimaryHost(serverId: string | null) {
-  setPrefs({ primaryHost: serverId });
-  if (!serverId) return;
-  if (!kept.list.some((item) => item.serverId === serverId)) return;
-  // In unified mode, make sure the chosen primary host is actually included before making it primary.
-  if (usePrefs.getState().unifiedHosts && usePrefs.getState().excludedUnifiedHosts.includes(serverId)) {
-    return;
-  }
-  // Default settingsHost to the new primary so host-scoped screens follow the newly starred primary host.
-  if (kept.current !== serverId) {
-    kept = using(kept, serverId);
+  const prefs = usePrefs.getState();
+  const prevPrimary = kept.current;
+  const plan = resolvePrimaryHostChange({
+    nextPrimary: serverId,
+    knownIds: kept.list.map((item) => item.serverId),
+    prevPrimary,
+    unifiedHosts: prefs.unifiedHosts,
+    excludedUnifiedHosts: prefs.excludedUnifiedHosts,
+    settingsHost: prefs.settingsHost,
+  });
+  if (!plan.accept) return;
+  setPrefs({ primaryHost: plan.primaryHost });
+  if (!plan.primaryHost) return;
+  if (prevPrimary !== plan.primaryHost) {
+    kept = using(kept, plan.primaryHost);
     await saveIndex().catch(() => {});
-    if (usePrefs.getState().unifiedHosts) {
-      setPrefs({ settingsHost: serverId });
-    }
+    if (plan.nextSettingsHost !== undefined) setPrefs({ settingsHost: plan.nextSettingsHost });
     startOver();
-  } else if (usePrefs.getState().unifiedHosts && usePrefs.getState().settingsHost !== serverId) {
-    setSettingsHost(serverId);
+  } else if (plan.nextSettingsHost && prefs.settingsHost !== plan.nextSettingsHost) {
+    setSettingsHost(plan.nextSettingsHost);
   }
 }
 
@@ -891,28 +895,35 @@ export async function loadUnifiedUsage(
   hostId?: string | "all",
 ): Promise<{ report: import("@/link/types").UsageReport; failedHosts: string[]; hostCount: number }> {
   const args = filter ? [days, filter] : [days];
-  // Non-unified or single-host: use the normal api.usage path directly.
-  if (pool.size <= 1) {
+  const primaryId = currentOf(kept)?.serverId ?? [...pool.keys()][0];
+  // Always resolve an explicit named host first so an offline/missing computer never silently returns another computer's report.
+  if (hostId && hostId !== "all") {
+    if (pool.size > 0) {
+      const entry = pool.get(hostId);
+      if (!entry) throw new LinkError("offline", "That computer is offline.");
+      const raw = await entry.client.call<import("@/link/types").UsageReport>("usage", ...args);
+      const report =
+        hostId === primaryId
+          ? raw
+          : (await import("@/features/usage/view")).mergeUsageReports([
+              {
+                hostId,
+                hostName: entry.pairing.name,
+                isPrimary: false,
+                report: raw,
+                scopeId: (id) => scopeId(hostId, id),
+              },
+            ])!;
+      return { report, failedHosts: [], hostCount: 1 };
+    }
+    const activeId = useApp.getState().pairing?.serverId;
+    if (!client || activeId !== hostId) throw new LinkError("offline", "That computer is offline.");
     const report = filter ? await api.usage(days, filter) : await api.usage(days);
     return { report, failedHosts: [], hostCount: 1 };
   }
-  const primaryId = currentOf(kept)?.serverId ?? [...pool.keys()][0];
-  if (hostId && hostId !== "all") {
-    const entry = pool.get(hostId);
-    if (!entry) throw new LinkError("offline", "That computer is offline.");
-    const raw = await entry.client.call<import("@/link/types").UsageReport>("usage", ...args);
-    const report =
-      hostId === primaryId
-        ? raw
-        : (await import("@/features/usage/view")).mergeUsageReports([
-            {
-              hostId,
-              hostName: entry.pairing.name,
-              isPrimary: false,
-              report: raw,
-              scopeId: (id) => scopeId(hostId, id),
-            },
-          ])!;
+  // Non-unified or single-host ("all" / default): use the normal api.usage path directly.
+  if (pool.size <= 1) {
+    const report = filter ? await api.usage(days, filter) : await api.usage(days);
     return { report, failedHosts: [], hostCount: 1 };
   }
   const entries = [...pool.values()];
