@@ -37,6 +37,9 @@
     { "name": "GITHUB_IP", "namespace_id": "47617", "simple": { "limit": 120, "period": 60 } },
     { "name": "GITHUB_INSTALL", "namespace_id": "47618", "simple": { "limit": 240, "period": 60 } }
   ],
+  // Feedback outcomes (a fixed code and a status, nothing else) go to botkins-telemetry (telemetry/ at the repo's
+  // root) through its RPC-only TelemetryIngest entrypoint. Deploy botkins-telemetry first; without it, remove this.
+  "services": [{ "binding": "TELEMETRY", "service": "botkins-telemetry", "entrypoint": "TelemetryIngest" }],
   "durable_objects": {
     "bindings": [
       { "name": "ROOM", "class_name": "Room" },

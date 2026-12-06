@@ -166,7 +166,7 @@ async function handleSpace(request: Request, env: Env, limited: boolean, network
 }
 
 export default {
-  async fetch(request, env): Promise<Response> {
+  async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
     // One network (an IPv4 address, or an IPv6 /64) is one source for the limits and for `from`.
     const network = networkOf(request.headers.get("CF-Connecting-IP") ?? "local");
@@ -175,7 +175,7 @@ export default {
     // Push notifications: its own checks, in ./push.ts. It counts against the network limit first.
     if (url.pathname === "/v1/push") return handlePush(request, env, limited, network);
     // Bug reports and feature requests become GitHub issues: its own checks, in ./feedback.ts.
-    if (url.pathname === "/v1/feedback") return handleFeedback(request, env, limited, network);
+    if (url.pathname === "/v1/feedback") return handleFeedback(request, env, limited, network, fetch, (promise) => ctx.waitUntil(promise));
     // GitHub App webhooks ("Botkins Agent"): HMAC-verified, rate-limited, deduped, fanned out to bound & subscribed hosts.
     if (url.pathname === GITHUB_EVENTS_PATH) return handleGitHubWebhook(request, env, limited, network);
     // GitHub App installation OAuth setup callback ("Botkins Agent"): binds installation_id -> room.

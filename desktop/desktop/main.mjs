@@ -366,7 +366,18 @@ function openWindow() {
   });
   for (const change of ["show", "hide", "restore", "minimize"]) win.on(change, windowPush.visibilityChanged);
   win.on("show", syncTray);
-  win.webContents.on("render-process-gone", () => remote?.stopScreen());
+  win.webContents.on("render-process-gone", (_event, details) => {
+    remote?.stopScreen();
+    // Usage and diagnostics: the reason is one of Electron's fixed words ("crashed", "oom"…), never page text.
+    if (details?.reason && details.reason !== "clean-exit") runtime?.telemetry?.record("crash", { kind: "renderer", reason: String(details.reason).replace(/-/g, "_") });
+  });
+  // A window that stops answering for a few seconds (Electron's own "unresponsive" signal) counts as a hang.
+  let stuckSince = 0;
+  win.on("unresponsive", () => (stuckSince = Date.now()));
+  win.on("responsive", () => {
+    if (stuckSince) runtime?.telemetry?.record("hang", { kind: "renderer", durationMs: Math.min(Date.now() - stuckSince, 86_400_000) });
+    stuckSince = 0;
+  });
   win.on("hide", () => remote?.stopScreen());
   win.on("minimize", () => remote?.stopScreen());
   win.on("hide", syncTray);
@@ -433,6 +444,8 @@ else
     // Admin mode is each owner device's own. This window's choice is this computer's, off at first.
     adminMode = adminModeStore(join(dataDir, "window.json"));
     runtime = await createRuntime({ host, dataDir, trial, pushed: (change) => (push(change), control?.changed()) });
+    // Usage and diagnostics: how long from the process starting to the workspace being ready.
+    runtime.telemetry.record("perf.launch", { ms: Math.max(0, Math.min(Math.round(process.uptime() * 1000), 86_400_000)) });
     ({ workspace, link } = runtime);
     profile = new ProfileManager({
       file: join(dataDir, "profile.json"),

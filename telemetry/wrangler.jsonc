@@ -1,0 +1,21 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "botkins-telemetry",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-19",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "telemetry.botkins.app", "custom_domain": true }],
+  // Low sampling, and the code logs fixed codes only (never request data, addresses or exception text).
+  "observability": { "enabled": true, "head_sampling_rate": 0.1, "logs": { "invocation_logs": false } },
+  "limits": { "cpu_ms": 100 },
+  // Where accepted events go. Analytics Engine keeps data points for three months, then drops them.
+  // Remove this binding to accept and drop everything (the Worker keeps answering 202).
+  "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "botkins_telemetry_v1" }],
+  // Secret, set with `wrangler secret put IP_HASH_KEY`: the key for the per-network rate-limit hash.
+  // 60 batches a minute for one device, 600 for one network. The namespace ids are unique in the account.
+  "ratelimits": [
+    { "name": "RL_ID", "namespace_id": "47701", "simple": { "limit": 60, "period": 60 } },
+    { "name": "RL_NET", "namespace_id": "47702", "simple": { "limit": 600, "period": 60 } }
+  ]
+}
