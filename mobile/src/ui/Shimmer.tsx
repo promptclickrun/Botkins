@@ -6,15 +6,14 @@
 // the same distance so it stays over the first. The value is native from creation and stepped on
 // timers (shimmerSteps.ts): about four updates a second during a sweep, none in the rest between, and
 // no React render for any of them. React Native's Animated with the native driver, not Reanimated
-// (Design rule 9). It runs only while the screen is in view, the app is in front and the person
-// has not asked for less motion; otherwise `lit` is drawn still, as the line was before.
+// (Design rule 9). It runs only while useMotion says so (Animations on, Reduce Motion off, the screen
+// in view, the app in front); otherwise `lit` is drawn still, as the line was before.
 import MaskedViewClass from "@react-native-masked-view/masked-view";
-import { useIsFocused } from "expo-router";
 import { type ComponentType, type ReactElement, type ReactNode, useEffect, useId, useState } from "react";
-import { AccessibilityInfo, Animated, StyleSheet, useAnimatedValue, View, type ViewProps, type ViewStyle } from "react-native";
+import { Animated, StyleSheet, useAnimatedValue, View, type ViewProps, type ViewStyle } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import { useAppActive } from "@/state/useAppActive";
 import { startShimmerSteps } from "./shimmerSteps";
+import { useLoopLedger, useMotion } from "./useMotion";
 
 // The package's types build its class from React Native's old `NativeMethods` mixin, which React
 // Native 0.88's types no longer fit. Its props are these. (It ships natively already: expo-router
@@ -24,40 +23,20 @@ const MaskedView = MaskedViewClass as unknown as ComponentType<ViewProps & { mas
 /** The band's width, in points. */
 const BAND = 72;
 
-/** The phone's answer, kept for every line after the first, so a new line starts in the right state. */
-let reducedKnown: boolean | undefined;
-
-function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(reducedKnown ?? true);
-  useEffect(() => {
-    let first = true;
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => {
-      first = false;
-      reducedKnown = value;
-      setReduced(value);
-    });
-    void AccessibilityInfo.isReduceMotionEnabled().then((value) => {
-      reducedKnown = value;
-      if (first) setReduced(value);
-    }, () => {});
-    return () => subscription.remove();
-  }, []);
-  return reduced;
-}
-
 /**
  * `on`: the bot is on this line now. `children`: the line, drawn muted. `lit`: the same line in
  * ink, laid out exactly as `children`. Off, only `children` is drawn.
  */
 export function Shimmer({ on, children, lit, style }: { on: boolean; children: ReactNode; lit: ReactNode; style?: ViewStyle }) {
-  const reduced = useReducedMotion();
-  const focused = useIsFocused();
-  const front = useAppActive(on && focused && !reduced);
+  // Settings › Appearance › Animations, Reduce Motion, on show and the app in front (useMotion.ts).
+  const moving = useMotion(on);
+  const reduced = on && !moving;
   const [room, setRoom] = useState(0);
   const [width, setWidth] = useState(0);
   const progress = useAnimatedValue(0, { useNativeDriver: true });
   const mask = "shimmer-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const running = on && !reduced && front && focused && width > 0;
+  const running = moving && width > 0;
+  useLoopLedger("Shimmer", running, "steps");
 
   useEffect(() => {
     progress.setValue(0);
@@ -66,7 +45,7 @@ export function Shimmer({ on, children, lit, style }: { on: boolean; children: R
   }, [running, progress]);
 
   if (!on) return <View style={style}>{children}</View>;
-  // Less motion: the line in ink, still, as it was drawn before the shimmer.
+  // No motion: the line in ink, still, as it was drawn before the shimmer.
   if (reduced) return <View style={style}>{lit}</View>;
 
   const sweep = progress.interpolate({ inputRange: [0, 1], outputRange: [-BAND, width] });

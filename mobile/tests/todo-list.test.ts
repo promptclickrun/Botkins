@@ -1,8 +1,8 @@
 // Mobile TodoList and summarizeTodos tests:
 // - pure summary helper covering every status branch (single running, parallel running,
 //   single/multiple blocked or failed, mixed blocked+failed, all done, pending-only, empty)
-// - rendered TodoList rows: tint, bold text, NOW/BLOCKED/FAILED pills, a still CircleDot for
-//   in_progress (hidden from a11y, no animation), glass-backdrop tinting, and accessibility state/labels
+// - rendered TodoList rows: tint, bold text, NOW/BLOCKED/FAILED pills, a TurningRing for
+//   in_progress (stepped, see work-steps.test.ts), glass-backdrop tinting, and accessibility state/labels
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement as el } from "react";
@@ -150,7 +150,6 @@ function loadTodoList(opts: { backdrop?: () => string } = {}) {
       Ban: "Ban",
       Circle: "Circle",
       CircleCheck: "CircleCheck",
-      CircleDot: "CircleDot",
       CircleX: "CircleX",
     },
     "@/state/prefs": {
@@ -162,6 +161,7 @@ function loadTodoList(opts: { backdrop?: () => string } = {}) {
       space: { xs: 4, sm: 8, md: 12, lg: 16 },
       T: "T",
       tint: (hex: string, alpha: number) => `${hex}@${alpha}`,
+      TurningRing: "TurningRing",
       useTheme: () => ({ colors: TEST_COLORS, dark: false }),
     },
     "./activityModel": { summarizeTodos },
@@ -234,7 +234,7 @@ test("mobile TodoList renders highlight tint, bold text, status pills, and acces
   assert.equal(singleRows[0].props.style.backgroundColor, `${colors.accentSoft}@0.9`);
 });
 
-test("mobile TodoList marks each in_progress row with a still accent ring, with no animation at all", async () => {
+test("mobile TodoList marks each in_progress row with its own accent TurningRing", async () => {
   const { TodoList } = loadTodoList();
 
   const tree = await mount(
@@ -248,18 +248,9 @@ test("mobile TodoList marks each in_progress row with a still accent ring, with 
     }),
   );
 
-  // Two still CircleDot icons (size 20, accent), each in an a11y-hidden View: no spinner, no frame loop
-  // (battery review, 2026-12-05; the NOW pill already says which one is under way).
-  const icons = tree.root.root.findAllByType("CircleDot" as never);
-  assert.equal(icons.length, 2);
-  for (const icon of icons) {
-    assert.equal(icon.props.size, 20);
-    assert.equal(icon.props.color, TEST_COLORS.accent);
-    const wrapper = icon.parent!;
-    assert.equal(wrapper.type, "View");
-    assert.equal(wrapper.props.accessible, false);
-    assert.equal(wrapper.props.accessibilityElementsHidden, true);
-    assert.equal(wrapper.props.importantForAccessibility, "no-hide-descendants");
-  }
+  // One stepped ring per running row (ui/WorkMarks.tsx: 45° jumps, then a rest; still when useMotion says no).
+  const rings = tree.root.root.findAllByType("TurningRing" as never);
+  assert.equal(rings.length, 2);
+  for (const ring of rings) assert.equal(ring.props.color, TEST_COLORS.accent);
   await tree.unmount();
 });
