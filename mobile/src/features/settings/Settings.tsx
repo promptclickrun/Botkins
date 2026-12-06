@@ -1,9 +1,10 @@
-// Settings: one card for the computers this phone reaches (Settings › Computers, where each computer's
-// page holds its updates, screen, running, storage and devices), then "You", "Bots", "Connections",
-// "This phone", and last Usage, Experimental, Send feedback and About. With several computers joined,
-// "Settings for computer" picks which one the rest of Settings is for. A search at the top keeps the
-// rows whose words match (search.ts). Approvals are reached from Chat, and the harness from General,
-// as on the computer.
+// Settings, cleaned up as the owner laid it out (2026-12-05), in the Channels style: a search at the
+// top that finds any row in any group ("harness", "cache", "node", "mcp", "vault") and opens it at
+// once on Return; your account and the computers card; then the settings of this phone, "This phone",
+// kept apart from the settings that live on the computer, under the computer's own name ("Bots",
+// "Safety", "Connections"); and last Usage, Advanced (harness, tool loading, prompt cache, Claude
+// artifacts, built-in browser), Experimental, Send feedback and About. Rows carry a value or a
+// chevron and say no more than their name unless a line adds something.
 import { type Href, router } from "expo-router";
 import {
   AudioLines,
@@ -33,6 +34,8 @@ import {
   Wrench,
   X,
   Boxes,
+  ShieldCheck,
+  SlidersHorizontal,
 } from "lucide-react-native";
 import { type ReactNode, useState } from "react";
 import { Alert, Platform, ScrollView, TextInput, View } from "react-native";
@@ -52,14 +55,47 @@ import { useFleetHosts, useFleetUpdates } from "./useFleet";
 
 export const APPROVAL_SHORT: Record<Preferences["approval"], string> = { ask: "Always ask", read: "Reading", assisted: "Model decides", all: "Everything" };
 
+/** Where each row opens, for Return in the search. */
+export const ROW_ROUTES: Record<string, string> = {
+  profile: "/profile",
+  computers: "/settings/computers",
+  appearance: "/settings/appearance",
+  notifications: "/settings/notifications",
+  tabs: "/settings/tabs",
+  device: "/tools/device",
+  watch: "/settings/watch",
+  general: "/settings/general",
+  models: "/models",
+  chat: "/settings/chat",
+  teamwork: "/settings/teamwork",
+  voice: "/settings/voice",
+  team: "/settings/team",
+  approvals: "/settings/approvals",
+  access: "/settings/access",
+  credentials: "/credentials",
+  tools: "/tools",
+  skills: "/skills",
+  channels: "/settings/channels",
+  github: "/settings/github",
+  wiki: "/wiki",
+  usage: "/settings/usage",
+  advanced: "/settings/advanced",
+  experimental: "/settings/experimental",
+  feedback: "/settings/feedback",
+  about: "/settings/about",
+};
+
 /** A row of Settings: what search reads, and the row itself. */
 type Item = { key: string; title: string; subtitle?: string; words?: string; node: ReactNode };
 type Section = { key: string; label?: string; rows: Item[] };
 
 /** What a search for the computers' own settings finds: the fleet card, as a row. */
+/** What a search for Advanced finds: the runtime plumbing that lives there. */
+export const ADVANCED_WORDS = "advanced harness botkins pi omp copilot sdk provider cli codex claude code opencode tool loading deferred always on demand prompt cache keep longer tool timeout claude artifacts built-in browser native browser headless node host";
+
 export const COMPUTERS_WORDS = "computers hosts teams pair connect join switch unified update updates version storage cache background running startup control screen remote devices phones gadgets forget unpair";
 
-function SearchField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
+function SearchField({ value, onChange, onSubmit }: { value: string; onChange: (text: string) => void; onSubmit?: () => void }) {
   const { colors, dark, type, control } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const inner = (
@@ -74,6 +110,7 @@ function SearchField({ value, onChange }: { value: string; onChange: (text: stri
         selectionColor={colors.accent}
         autoCorrect={false}
         returnKeyType="search"
+        onSubmitEditing={onSubmit}
         maxFontSizeMultiplier={1.3}
         accessibilityLabel="Search settings"
         style={[type.callout, { flex: 1, color: colors.ink, paddingVertical: 0, height: control.field }]}
@@ -152,34 +189,49 @@ export default function Settings() {
   const requests = team && "requests" in team ? team.requests.length : 0;
   const chatSettings = permission("settings", "view") || (!!meta?.capabilities.includes("main-chat-v1") && permission("agents", "view"));
 
+  // The computer the rest of Settings is for, by its own name, so "This phone" and it never mix.
+  const computerName = (unified && includedHosts.length > 1 ? includedHosts.find((h) => h.id === activeSettingsHost)?.name : undefined) || meta?.name?.trim() || "Your computer";
   const sections: Section[] = [
     {
-      key: "you",
-      label: "You",
+      key: "phone",
+      label: "This phone",
       rows: [
-        row(
-          "profile",
-          "Profile",
-          <Row
-            leading={<IconTile icon={UserRound} color={brand.tide} />}
-            title="Profile"
-            subtitle={profile ? profile.email || profile.name : meta?.capabilities.includes("people-avatars-v1") ? "Your picture · your identity on other devices" : "Optional · use your identity on other devices"}
-            chevron
-            onPress={go("/profile")}
-          />,
-          { words: "botkins profile name picture photo account sign in" },
-        ),
-        row("appearance", "Appearance", <Row leading={<IconTile icon={SunMoon} color={brand.tide} />} title="Appearance" value={themeById(lightTheme).name + " · " + backdropById(backdrop).name} chevron onPress={go("/settings/appearance")} />, { words: "theme dark light mode color backdrop grid font text size" }),
-        row("notifications", "Notifications", <Row leading={<IconTile icon={Bell} color={brand.tide} />} title="Notifications" subtitle="Replies, requests, Live Activities" chevron onPress={go("/settings/notifications")} />, { subtitle: "Replies, requests, Live Activities", words: "alerts push quiet" }),
+        row("appearance", "Appearance", <Row leading={<IconTile icon={SunMoon} color={brand.tide} />} title="Appearance" value={themeById(lightTheme).name + " · " + backdropById(backdrop).name} chevron onPress={go("/settings/appearance")} />, { words: "theme dark light mode color backdrop grid font text size motion animations" }),
+        row("notifications", "Notifications", <Row leading={<IconTile icon={Bell} color={brand.tide} />} title="Notifications" chevron onPress={go("/settings/notifications")} />, { words: "alerts push quiet replies requests live activities" }),
+        row("tabs", "Tabs", <Row leading={<IconTile icon={PanelBottom} color={brand.tide} />} title="Tabs" chevron onPress={go("/settings/tabs")} />, { words: "tab bar order pin all" }),
+        row("device", "Device access", <Row leading={<IconTile icon={Smartphone} color={brand.tide} />} title="Device access" chevron onPress={go("/tools/device")} />, { words: "calendar contacts health location photos music mail" }),
+        ...(Platform.OS === "ios" ? [row("watch", "Apple Watch", <Row leading={<IconTile icon={Watch} color={brand.tide} />} title="Apple Watch" chevron onPress={go("/settings/watch")} />, { words: "watch watchos wrist voice primary agent bot session" })] : []),
+      ],
+    },
+    {
+      key: "bots",
+      label: computerName + " · Bots",
+      rows: [
+        ...(owner || permission("agents", "view")
+          ? [row("general", "General", <Row leading={<IconTile icon={Settings2} color={brand.fern} />} title="General" chevron onPress={go("/settings/general")} />, { words: "default model" })]
+          : []),
+        ...(permission("agents", "view") ? [row("models", "Model providers", <Row leading={<IconTile icon={Boxes} color={brand.fern} />} title="Model providers" value={count(signedIn, "signed in")} chevron onPress={go("/models")} />, { words: "models default sign in api key copilot chatgpt claude opencode openrouter limits subscription" })] : []),
+        ...(chatSettings
+          ? [
+              row(
+                "chat",
+                "Chat",
+                <Row leading={<IconTile icon={MessagesSquare} color={brand.fern} />} title="Chat" chevron onPress={go("/settings/chat")} />,
+                { words: "steps thinking rich cards markdown streaming bot tap typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar drawer width" },
+              ),
+            ]
+          : []),
+        ...(owner ? [row("teamwork", "Teamwork", <Row leading={<IconTile icon={UsersRound} color={brand.fern} />} title="Teamwork" value={settings ? (settings.teamwork !== false ? "On" : "Off") : undefined} chevron onPress={go("/settings/teamwork")} />, { words: "handoff delegate help other computer" })] : []),
+        ...(owner ? [row("voice", "Voice", <Row leading={<IconTile icon={AudioLines} color={brand.fern} />} title="Voice" chevron onPress={go("/settings/voice")} />, { words: "speech microphone speak dictation reading aloud live voice" })] : []),
         ...(owner && meta?.capabilities.includes("teams-v1")
           ? [
               row(
                 "team",
                 "Team",
                 <Row
-                  leading={<IconTile icon={Users} color={brand.tide} />}
+                  leading={<IconTile icon={Users} color={brand.fern} />}
                   title="Team"
-                  subtitle={team && "roles" in team ? team.name : undefined}
+                  value={team && "roles" in team ? team.name : undefined}
                   trailing={requests > 0 ? <Badge label={requests === 1 ? "1 request" : requests + " requests"} tone="warning" /> : undefined}
                   chevron
                   onPress={go("/settings/team")}
@@ -191,32 +243,20 @@ export default function Settings() {
       ],
     },
     {
-      key: "bots",
-      label: "Bots",
+      key: "safety",
+      label: "Safety",
       rows: [
-        ...(owner || permission("agents", "view")
-          ? [row("general", "General", <Row leading={<IconTile icon={Settings2} color={brand.fern} />} title="General" subtitle="Default model, harness, Claude artifacts" chevron onPress={go("/settings/general")} />, { subtitle: "Default model, harness, Claude artifacts", words: "model harness copilot claude artifacts grants codex pi omp" })]
-          : []),
-        ...(permission("agents", "view") ? [row("models", "Model providers", <Row leading={<IconTile icon={Boxes} color={brand.fern} />} title="Model providers" value={count(signedIn, "signed in")} chevron onPress={go("/models")} />, { words: "models default sign in api key copilot chatgpt claude opencode openrouter limits" })] : []),
-        ...(chatSettings
-          ? [
-              row(
-                "chat",
-                "Chat",
-                <Row leading={<IconTile icon={MessagesSquare} color={brand.fern} />} title="Chat" subtitle="Thinking, steps, approvals" value={owner && settings ? APPROVAL_SHORT[settings.approval] : undefined} chevron onPress={go("/settings/chat")} />,
-                { subtitle: "Thinking, steps, approvals", words: "approvals ask first allow permissions steps thinking rich cards markdown streaming bot tap typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar drawer width" },
-              ),
-            ]
-          : []),
-        ...(owner && !!settings?.access ? [row("access", "Access", <Row leading={<IconTile icon={FolderLock} color={brand.fern} />} title="Access" value={settings.access.allBots ? "Every project" : "By bot"} chevron onPress={go("/settings/access")} />, { words: "projects folders files permissions" })] : []),
-        ...(owner ? [row("teamwork", "Teamwork", <Row leading={<IconTile icon={UsersRound} color={brand.fern} />} title="Teamwork" value={settings ? (settings.teamwork !== false ? "On" : "Off") : undefined} chevron onPress={go("/settings/teamwork")} />, { words: "handoff delegate help other computer" })] : []),
-        ...(owner ? [row("voice", "Voice", <Row leading={<IconTile icon={AudioLines} color={brand.fern} />} title="Voice" subtitle="Dictation, reading aloud, live voice" chevron onPress={go("/settings/voice")} />, { subtitle: "Dictation, reading aloud, live voice", words: "speech microphone speak" })] : []),
+        ...(chatSettings ? [row("approvals", "Approvals", <Row leading={<IconTile icon={ShieldCheck} color={brand.honey} />} title="Approvals" value={owner && settings ? APPROVAL_SHORT[settings.approval] : undefined} chevron onPress={go("/settings/approvals")} />, { words: "approvals ask first allow permissions yolo tools" })] : []),
+        ...(owner && !!settings?.access ? [row("access", "Project access", <Row leading={<IconTile icon={FolderLock} color={brand.honey} />} title="Project access" value={settings.access.allBots ? "Every project" : "By bot"} chevron onPress={go("/settings/access")} />, { words: "access projects folders files permissions" })] : []),
+        ...(owner ? [row("credentials", "Credential Vault", <Row leading={<IconTile icon={KeyRound} color={brand.honey} />} title="Credential Vault" chevron onPress={go("/credentials")} />, { words: "credentials keys secrets passwords vault 1password bitwarden proton grants audit totp autofill" })] : []),
       ],
     },
     {
       key: "connections",
       label: "Connections",
       rows: [
+        ...(permission("mcp", "view") ? [row("tools", "Apps", <Row leading={<IconTile icon={Wrench} color={brand.clay} />} title="Apps" value={count(toolsOn, "on")} chevron onPress={go("/tools")} />, { words: "tools mcp servers apps" })] : []),
+        ...(permission("skills", "read") ? [row("skills", "Skills", <Row leading={<IconTile icon={BookOpen} color={brand.clay} />} title="Skills" value={count(skillsOn, "on")} chevron onPress={go("/skills")} />, { words: "skill scripts commands plugins" })] : []),
         ...(owner
           ? [
               row(
@@ -232,37 +272,25 @@ export default function Settings() {
                 />,
                 { words: "channel hooks slack telegram discord imessage pairing allowlist publish" },
               ),
-              row(
-                "github",
-                "GitHub",
-                <Row leading={<IconTile icon={GitBranch} color={brand.clay} />} title="GitHub" subtitle="Botkins Agent · @botkins-agent mentions" chevron onPress={go("/settings/github")} />,
-                { subtitle: "Botkins Agent · @botkins-agent mentions", words: "github app botkins-agent mention repo install webhook pull request issue" },
-              ),
+              row("github", "GitHub", <Row leading={<IconTile icon={GitBranch} color={brand.clay} />} title="GitHub" chevron onPress={go("/settings/github")} />, { words: "github app botkins-agent mention repo install webhook pull request issue" }),
             ]
           : []),
-        ...(permission("mcp", "view") ? [row("tools", "Tools", <Row leading={<IconTile icon={Wrench} color={brand.clay} />} title="Tools" value={count(toolsOn, "on")} chevron onPress={go("/tools")} />, { words: "mcp servers apps" })] : []),
-        ...(permission("skills", "read") ? [row("skills", "Skills", <Row leading={<IconTile icon={BookOpen} color={brand.clay} />} title="Skills" value={count(skillsOn, "on")} chevron onPress={go("/skills")} />, { words: "skill scripts commands plugins" })] : []),
-        ...(owner ? [row("credentials", "Credentials", <Row leading={<IconTile icon={KeyRound} color={brand.clay} />} title="Credentials" chevron onPress={go("/credentials")} />, { words: "keys secrets passwords vault 1password bitwarden proton grants audit totp autofill" })] : []),
         ...(owner ? [row("wiki", "Wiki", <Row leading={<IconTile icon={LibraryBig} color={brand.clay} />} title="Wiki" chevron onPress={go("/wiki")} />, { words: "pages notes knowledge" })] : []),
-      ],
-    },
-    {
-      key: "phone",
-      label: "This phone",
-      rows: [
-        row("tabs", "Tabs", <Row leading={<IconTile icon={PanelBottom} color={brand.rose} />} title="Tabs" chevron onPress={go("/settings/tabs")} />, { words: "tab bar order pin all" }),
-        row("device", "Device access", <Row leading={<IconTile icon={Smartphone} color={brand.rose} />} title="Device access" chevron onPress={go("/tools/device")} />, { words: "calendar contacts health location photos music mail" }),
-        ...(Platform.OS === "ios" ? [row("watch", "Apple Watch", <Row leading={<IconTile icon={Watch} color={brand.rose} />} title="Apple Watch" subtitle="Primary agent for voice" chevron onPress={go("/settings/watch")} />, { subtitle: "Primary agent for voice", words: "watch watchos wrist voice primary agent bot session" })] : []),
       ],
     },
     {
       key: "more",
       rows: [
         ...(owner ? [row("usage", "Usage", <Row leading={<IconTile icon={ChartColumn} color={colors.ink2} />} title="Usage" chevron onPress={go("/settings/usage")} />, { words: "tokens cost plans limits" })] : []),
+        ...(owner
+          ? [
+              row("advanced", "Advanced", <Row leading={<IconTile icon={SlidersHorizontal} color={colors.ink2} />} title="Advanced" chevron onPress={go("/settings/advanced")} />, { words: ADVANCED_WORDS }),
+            ]
+          : []),
         ...(owner && meta?.capabilities.includes("proactive-agent-v2")
           ? [row("experimental", "Experimental", <Row leading={<IconTile icon={FlaskConical} color={colors.ink2} />} title="Experimental" value={settings?.proactive?.enabled ? "Proactive agent on" : undefined} chevron onPress={go("/settings/experimental")} />, { words: "proactive beta" })]
           : []),
-        row("feedback", "Send feedback", <Row leading={<IconTile icon={Bug} color={colors.ink2} />} title="Send feedback" subtitle="Report a bug or ask for a feature" chevron onPress={go("/settings/feedback")} />, { subtitle: "Report a bug or ask for a feature", words: "bug issue" }),
+        row("feedback", "Send feedback", <Row leading={<IconTile icon={Bug} color={colors.ink2} />} title="Send feedback" chevron onPress={go("/settings/feedback")} />, { words: "bug issue report feature" }),
         row("about", "About", <Row leading={<IconTile icon={Info} color={colors.ink2} />} title="About" chevron onPress={go("/settings/about")} />, { words: "version update energy battery diagnostics" }),
       ],
     },
@@ -273,11 +301,48 @@ export default function Settings() {
     rows: [row("computers", "Computers", <Row leading={<IconTile icon={Layers} color={brand.fern} />} title="Computers" subtitle="Updates, running, storage, devices" chevron onPress={go("/settings/computers")} />, { subtitle: "Updates, running, storage, devices", words: COMPUTERS_WORDS })],
   };
   const searching = !!query.trim();
-  const found = findSettings(searching ? [computersRow, ...sections] : sections, query);
+  // You, as the account row at the top. A search finds it like the others.
+  const accountRow: Section = {
+    key: "account",
+    rows: [
+      row(
+        "profile",
+        "Profile",
+        <Row
+          leading={<IconTile icon={UserRound} color={brand.tide} />}
+          title={profile?.name || "Your profile"}
+          value={profile ? undefined : "Optional"}
+          chevron
+          onPress={go("/profile")}
+        />,
+        { words: "botkins profile account name picture photo sign in identity" },
+      ),
+    ],
+  };
+  const found = findSettings(searching ? [accountRow, computersRow, ...sections] : sections, query);
+  // Return in the search opens the first row it found, so "harness" takes one key to get there.
+  const openFirst = () => {
+    const first = found[0]?.rows[0];
+    if (!first) return;
+    const target = ROW_ROUTES[first.key];
+    if (target) router.push(target as Href);
+  };
 
   return (
     <Page title="Settings" keyboard>
-      <SearchField value={query} onChange={setQuery} />
+      <SearchField value={query} onChange={setQuery} onSubmit={openFirst} />
+      {!searching && (
+        <Group>
+          <Row
+            leading={<IconTile icon={UserRound} color={brand.tide} />}
+            title={profile?.name || "Your profile"}
+            subtitle={profile?.email || undefined}
+            value={profile ? undefined : "Optional"}
+            chevron
+            onPress={go("/profile")}
+          />
+        </Group>
+      )}
       {!searching && <ComputersCard />}
 
       {member && !searching && (

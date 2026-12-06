@@ -10,6 +10,7 @@ import { readAgentTemplate, supportsAgentTemplates } from "./MarketAgents";
 import { useMarketAgents } from "./marketCache";
 import { errorText } from "./SettingsRows";
 import { type Starter, starterById, STARTERS } from "../desktop/starters.mjs";
+import { suggestedNamesForStarter } from "./shared/starterPrompts";
 import "./agents.css";
 import "./settings.css";
 import "./botpage.css";
@@ -82,6 +83,8 @@ export default function BotForm({
   const bundle = market?.bundle ?? chosen?.bundle;
   const bundlesSupported = supportsTemplateBundles(remote);
   const canCreate = !busy && (!bundle || bundlesSupported);
+  const fromScratch = !starter && !market && !chosen && !agent;
+  const nameSuggestions = suggestedNamesForStarter(starterId);
   function useStarter(s: Starter) {
     setStarterId(s.id);
     setMarket(undefined);
@@ -247,6 +250,19 @@ export default function BotForm({
               onValueChange={setName}
             />
           </label>
+          <div className="botform-name-chips" role="group" aria-label="Suggested names">
+            {nameSuggestions.map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                className="botform-name-chip"
+                aria-pressed={name === suggestion}
+                onClick={() => setName(suggestion)}
+              >
+                {suggestion}
+              </button>
+            ))}
+          </div>
           <label>
             Role
             <Input
@@ -275,7 +291,7 @@ export default function BotForm({
           />
         </label>
         <label>
-          Instructions
+          {fromScratch ? "What should it help with?" : "Instructions"}
           <textarea
             name="instructions"
             placeholder="How should this bot help? What should it always or never do?"

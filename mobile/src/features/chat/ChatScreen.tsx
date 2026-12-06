@@ -7,7 +7,7 @@ import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, u
 import { ActivityIndicator, Alert, FlatList, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
-import Animated, { FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from "react-native-reanimated";
+import Animated, { FadeIn, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from "react-native-reanimated";
 import { useStore } from "zustand";
 import { ScrollViewMarker } from "react-native-screens/experimental";
 import { useShallow } from "zustand/react/shallow";
@@ -80,9 +80,9 @@ import { usePane } from "../pane/usePane";
 import { ScreenCard } from "../pane/ScreenCard";
 import { RequestPanel } from "./RequestPanel";
 import { readAloudText } from "./readAloudText";
+import { helloLine, starterPrompts } from "./starterPrompts";
 
 const EMPTY_CHAT: ChatView = { from: 0, total: 0, messages: [], runs: {} };
-const STARTERS = ["What can you do?", "Plan my day", "Summarize my week"];
 
 function TypingDot({ delay, color, reduced }: { delay: number; color: string; reduced: boolean }) {
   const pulse = useSharedValue(reduced ? 0.65 : 0.4);
@@ -364,20 +364,20 @@ function Hello({ chat, bot, bots, projects, settings, onPick }: { chat: ChatSumm
   const group = !!chat.botIds && chat.botIds.length > 1;
   return (
     <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{ flexGrow: 1, justifyContent: "center", alignItems: "center", padding: space.xl, gap: space.md }}>
-      <Animated.View entering={FadeIn.duration(260)} style={{ alignItems: "center", gap: space.md }}>
+      <Animated.View entering={FadeIn.duration(260).reduceMotion(ReduceMotion.System)} style={{ alignItems: "center", gap: space.md }}>
         <GreetingPortrait><BotAvatar bot={bot} size={96} state="idle" /></GreetingPortrait>
         <View style={{ alignItems: "center", gap: 2 }}>
           <T variant="title2" center>
             {group ? chat.title || "Group chat" : (bot?.name ?? chat.title)}
           </T>
-          {!group && !!bot?.role && (
+          {!group && (
             <T variant="subhead" color="muted" center numberOfLines={2}>
-              {bot.role}
+              {helloLine(bot)}
             </T>
           )}
         </View>
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.sm, marginTop: space.md }}>
-          {STARTERS.map((starter) => (
+          {starterPrompts(bot).map((starter) => (
             <Chip key={starter} label={starter} onPress={() => onPick(starter)} />
           ))}
         </View>

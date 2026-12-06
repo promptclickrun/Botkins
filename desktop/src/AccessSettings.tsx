@@ -298,7 +298,7 @@ export function ComputerUseSection({ enabled }: { enabled: boolean }) {
   );
 }
 
-/** Settings › Access: whether every bot can use every project, and if not, who can use what. */
+/** Settings › Safety › Permissions: computer use, simulators, and whether every bot can use every project, and if not, who can use what. */
 export default function AccessSettings({ state }: { state: State }) {
   const allId = useId();
   const everyone = globalAccess(state);
@@ -306,11 +306,7 @@ export default function AccessSettings({ state }: { state: State }) {
   return (
     <div className="access-settings">
       <ComputerUseSection enabled={state.settings.computerUse === true} />
-      <NativeBrowserSection
-        enabled={state.settings.nativeBrowser === true}
-        displayMode={state.settings.nativeBrowserDisplay ?? "auto"}
-        persist={state.settings.nativeBrowserPersist !== false}
-      />
+      {/* The built-in browser is under Settings › Advanced › Runtime (src/Settings.tsx). */}
       <DeviceSimulatorsSection
         enabled={state.settings.deviceSimulators === true}
         agentControl={state.settings.deviceSimulatorAgentControl === true}

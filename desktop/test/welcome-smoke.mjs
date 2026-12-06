@@ -206,8 +206,10 @@ try {
   for (const name of signIns) await expect(button(name)).not.toBeFocused();
   await expect(page.getByText(/recommended/i)).toHaveCount(0);
   await expect(button("Continue")).toHaveCount(0);
-  // Everything else waits under More providers.
-  await expect(row("opencode")).toBeHidden();
+  // Free and local models have their own plain choice; every other provider waits under More providers.
+  await expect(page.getByRole("heading", { name: "Use my AI subscription" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Start with free or local models" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Free or local providers", exact: true }).getByRole("listitem", { name: "OpenCode" })).toBeVisible();
   await shootBoth("welcome-none-connected");
 
   // A failed sign-in says why under its own row, for each of the three. Only GitHub Copilot's offers the Copilot plans.
@@ -266,12 +268,11 @@ try {
   await expect(button("Sign in with GitHub")).toBeEnabled();
   await shootBoth("welcome-one-connected");
 
-  // More providers: Add switches another one on. It stays there, in the open, with its own action and the focus.
-  await page.getByText("More providers", { exact: true }).click();
+  // Free or local: Add switches one on. It stays there, in the open, with its own action and the focus.
   await button("Add OpenCode").click();
   await expect(row("opencode")).toBeFocused();
   await expect(button("Add OpenCode")).toHaveCount(0);
-  await expect(page.getByRole("list", { name: "More providers", exact: true }).getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("list", { name: "Free or local providers", exact: true }).getByRole("listitem", { name: "OpenCode" })).toBeVisible();
   assert.equal((await rows().count()), 3, "the three main choices stay three");
   await shoot("welcome-more-providers");
 
@@ -312,16 +313,16 @@ try {
     "Team",
     "General",
     "Model providers",
-    "Bots & capabilities",
     "Chat",
-    "Access",
     "Teamwork",
     "Voice",
-    "Tools and skills",
+    "Permissions",
+    "Credential Vault",
+    "Apps & Skills",
     "Channels",
     "GitHub",
-    "Credentials",
     "Usage",
+    "Advanced",
     "Experimental",
     "About",
   ];
@@ -372,17 +373,11 @@ try {
       await size(w, h);
       for (const name of sections) {
         await tabs.getByRole("tab", { name, exact: true }).click();
-        if (name === "Bots & capabilities") {
-          for (const view of ["Model", "Profile", "Capabilities", "Memory"]) {
-            await dialog.getByRole("tab", { name: view, exact: true }).click();
-            await shoot("settings-bots-" + view.toLowerCase() + suffix);
-          }
-          await dialog.getByRole("tab", { name: "Model", exact: true }).click();
-        } else await shoot("settings-" + name.toLowerCase().replace(/[^a-z]+/g, "-") + suffix);
+        await shoot("settings-" + name.toLowerCase().replace(/[^a-z]+/g, "-") + suffix);
       }
     }
   await size(1190, 830);
-  // Old tab names still land in the right place: a chat's Bot settings opens Bots & capabilities.
+  // Old tab names still land in the right place: Bot settings now opens the bot's own page.
   await button("Close dialog").click();
   await expect(dialog).toHaveCount(0);
   // The sidebar's Models button opens Model providers.

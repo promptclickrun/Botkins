@@ -28,7 +28,8 @@ import { PlaceIcon } from "./PlaceIcon";
 import Composer from "./Composer";
 import Today from "./Today";
 import BoardPanel from "./Board";
-import Settings from "./Settings";
+import Settings, { openBotViewNext } from "./Settings";
+import { botViewFor } from "./settingsLayout";
 import MarketPage from "./MarketPage";
 import { warmMarketCache } from "./marketCache";
 import ModelPicker, { chatDefault, isRoutineChat, modelLabel } from "./ModelPicker";
@@ -323,6 +324,14 @@ function App() {
   const [setupId, setSetupId] = useState("");
   const [settingsBot, setSettingsBot] = useState("");
   function settings(tab: string, botId = "") {
+    // A bot's model, tools, apps and memory are on its own page now, not in Settings.
+    const view = botViewFor(tab);
+    const bot = view && (state?.bots.find((b) => b.id === botId) ?? state?.bots.find((b) => b.id === chat?.botId) ?? state?.bots[0]);
+    if (view && bot) {
+      openBotViewNext(view);
+      botPage(bot.id);
+      return;
+    }
     setSettingsTab(tab);
     setSettingsRevision((revision) => revision + 1);
     setSettingsBot(botId);
@@ -704,9 +713,21 @@ function App() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   useEffect(() => {
-    const show = (e: Event) => settingsRef.current((e as CustomEvent<string>).detail || "General");
+    // The detail is a tab name, or { tab, botId } to open a bot's page on that view ("Capabilities", "Memory").
+    const show = (e: Event) => {
+      const detail = (e as CustomEvent<string | { tab: string; botId?: string }>).detail;
+      if (detail && typeof detail === "object") settingsRef.current(detail.tab || "General", detail.botId);
+      else settingsRef.current(detail || "General");
+    };
     window.addEventListener("botkins-open-settings", show);
     return () => window.removeEventListener("botkins-open-settings", show);
+  }, []);
+  // The bot page's Knowledge › Wiki row opens the Wiki.
+  const wikiRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const show = () => wikiRef.current();
+    window.addEventListener("botkins-open-wiki", show);
+    return () => window.removeEventListener("botkins-open-wiki", show);
   }, []);
   useEffect(() => {
     const openJoin = (url: string) => {
@@ -1204,6 +1225,7 @@ function App() {
     if (b && canChat) botChat(b);
     else nav("Home");
   };
+  wikiRef.current = () => wiki();
   const goPlace = (p: Place | "All") =>
     p === "Home" ? goMain() : p === "Work" ? openWork() : p === "Wiki" ? wiki() : p === "Projects" ? projects() : p === "Routines" ? routines() : p === "Spaces" ? nav("AllSpaces") : nav(p);
   const arrange = (next: Arranged, said: string) => {

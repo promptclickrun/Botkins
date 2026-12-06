@@ -1,14 +1,15 @@
-import { router, useLocalSearchParams } from "expo-router";
-import { Plus } from "lucide-react-native";
+import { router, useLocalSearchParams, type Href } from "expo-router";
+import { Plus, SlidersHorizontal } from "lucide-react-native";
 import { View } from "react-native";
-import { useBot, usePart, useSkills } from "@/state/hooks";
+import { useBot, useCapability, usePart, useSkills } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { EmptyState, Group, IconTile, Label, Loading, Page, Row } from "@/ui";
+import { brand, EmptyState, Group, IconTile, Label, Loading, Page, Row } from "@/ui";
 import { botSkills } from "@/features/skills/shared";
+import { TOOL_POLICY_CAPABILITY } from "./BotTools";
 
 const toggle = (list: string[] | undefined, item: string, on: boolean) => (on ? (list ?? []).filter((entry) => entry !== item) : [...(list ?? []).filter((entry) => entry !== item), item]);
 
-/** Which skills and tools one bot may use. */
+/** Which apps and skills one bot may use. */
 export default function Capabilities() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const bot = useBot(id);
@@ -16,15 +17,16 @@ export default function Capabilities() {
   const offForAll = usePart("skills")?.disabled;
   const skills = all && botSkills(all, bot, offForAll);
   const servers = usePart("mcp");
+  const toolPolicySupported = useCapability(TOOL_POLICY_CAPABILITY);
 
   if (!bot)
     return (
-      <Page title="Skills & tools">
+      <Page title="Apps & Skills">
         <EmptyState title="This bot is gone" />
       </Page>
     );
   return (
-    <Page title="Skills & tools" caption={bot.name}>
+    <Page title="Apps & Skills" caption={bot.name}>
       <View>
         <Label>Skills</Label>
         {!skills ? (
@@ -52,7 +54,7 @@ export default function Capabilities() {
         )}
       </View>
       <View>
-        <Label>Tools</Label>
+        <Label>Apps</Label>
         <Group>
           {(servers ?? []).map((server) => {
             const everyone = !server.enabled;
@@ -68,9 +70,20 @@ export default function Capabilities() {
               />
             );
           })}
-          {(servers ?? []).length === 0 && <Row leading={<IconTile icon={Plus} />} title="Add a tool" tone="accent" chevron onPress={() => router.push("/tools")} />}
+          {(servers ?? []).length === 0 && <Row leading={<IconTile icon={Plus} />} title="Add an app" tone="accent" chevron onPress={() => router.push("/tools")} />}
         </Group>
       </View>
+      {toolPolicySupported && (
+        <Group>
+          <Row
+            leading={<IconTile icon={SlidersHorizontal} color={brand.tide} />}
+            title="Tool loading"
+            subtitle="Always, on demand or off"
+            chevron
+            onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/tools") as Href)}
+          />
+        </Group>
+      )}
     </Page>
   );
 }

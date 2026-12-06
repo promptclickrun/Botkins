@@ -1,42 +1,50 @@
-// The three starter bots (desktop/starters.mjs): the owner's pick of 2026-11-24, the same on the phone.
+// Starter bots (desktop/starters.mjs): six everyday presets plus Money manager, mirrored on the phone.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
-import { STARTERS, starterById } from "../desktop/starters.mjs";
+import { EVERYDAY_STARTERS, STARTERS, starterById } from "../desktop/starters.mjs";
 import { headIds, originalHeadIds } from "../desktop/link/botkin-heads.mjs";
 
-test("the starters are Chief of Staff, Coding partner and Money manager, in that order", () => {
-  assert.deepEqual(STARTERS.map((s) => [s.name, s.summary]), [
-    ["Chief of Staff", "Plans the day, keeps track of what's open, follows up."],
-    ["Coding partner", "Reads and changes code, runs tests, opens pull requests."],
-    ["Money manager", "Tracks spending and bills, budgets, flags anything unusual."],
-  ]);
+test("the everyday starters are the six presets in order, with Money manager kept as the seventh", () => {
+  assert.deepEqual(
+    EVERYDAY_STARTERS.map((s) => s.name),
+    ["Chief of Staff", "Trip Planner", "Inbox Helper", "Writing Partner", "Home Manager", "Coding Partner"],
+  );
+  assert.deepEqual(
+    STARTERS.map((s) => s.id),
+    ["chief-of-staff", "trip-planner", "inbox-helper", "writing-partner", "home-manager", "coding-partner", "money-manager"],
+  );
+  assert.equal(STARTERS.find((s) => s.id === "money-manager")?.everyday, undefined);
   for (const s of STARTERS) {
     assert.equal(s.role, s.name, "the default name is the role itself");
     assert.ok(s.name.length <= 48 && s.role.length <= 90 && s.summary.length <= 240);
     assert.ok(s.instructions.length > 200 && s.instructions.length < 1200, s.id + ": a short paragraph");
     assert.ok(!s.instructions.includes("\n"), s.id + ": one paragraph");
   }
+  assert.equal(starterById("trip-planner")?.name, "Trip Planner");
   assert.equal(starterById("money-manager")?.name, "Money manager");
   assert.equal(starterById("nope"), undefined);
 });
 
-test("each starter wears one of the ten newer characters", () => {
+test("each starter wears a distinct one of the ten newer characters, keeping drip/mallow/pebble on the original three", () => {
   const newer = headIds.filter((id) => !originalHeadIds.includes(id));
   assert.deepEqual(newer.sort(), ["brim", "clover", "drip", "dune", "gloop", "mallow", "orbit", "pebble", "ripple", "wisp"]);
-  assert.deepEqual(STARTERS.map((s) => s.look.head), ["drip", "mallow", "pebble"]);
+  assert.equal(starterById("chief-of-staff")?.look.head, "drip");
+  assert.equal(starterById("coding-partner")?.look.head, "mallow");
+  assert.equal(starterById("money-manager")?.look.head, "pebble");
+  const heads = STARTERS.map((s) => s.look.head);
+  assert.equal(new Set(heads).size, STARTERS.length, "each starter wears a distinct newer head");
   for (const s of STARTERS) assert.ok(newer.includes(s.look.head), s.id);
 });
 
-test("Chief of Staff and Money manager suggest the Proactive agent", () => {
-  assert.deepEqual(STARTERS.map((s) => [s.id, s.suggestProactive === true]), [
-    ["chief-of-staff", true],
-    ["coding-partner", false],
-    ["money-manager", true],
-  ]);
+test("Chief of Staff, Inbox Helper and Money manager suggest the Proactive agent", () => {
+  assert.deepEqual(
+    STARTERS.filter((s) => s.suggestProactive).map((s) => s.id),
+    ["chief-of-staff", "inbox-helper", "money-manager"],
+  );
 });
 
 test("a bot made from a starter keeps which one, and the Proactive suggestion", (t) => {
