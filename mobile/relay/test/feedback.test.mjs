@@ -57,6 +57,20 @@ describe("reports", () => {
     assert.match(issue.body, /Version: 0\.17\.16/);
     assert.deepEqual(issueFor(parseReport(report({ kind: "feature" })), "website").labels, ["enhancement", "from-website"]);
   });
+  it("lists the diagnostics when sent, and only random v4 ids", () => {
+    const ids = { objectId: "3f2b8c1e-9d4a-4e6b-8a1c-5d7e9f0a1b2c", deviceId: "7a1d5c2e-0b3f-4c8d-9e6a-2f4b6d8a0c1e" };
+    const issue = issueFor(parseReport(report(ids)), "app");
+    assert.match(issue.body, /Object ID: `3f2b8c1e-9d4a-4e6b-8a1c-5d7e9f0a1b2c`/);
+    assert.match(issue.body, /Device ID: `7a1d5c2e-0b3f-4c8d-9e6a-2f4b6d8a0c1e`/);
+    assert.match(issue.body, /Platform: iOS 26\.1/);
+    const odd = parseReport(report({ objectId: "colt@example.com", deviceId: "7A1D5C2E-0B3F-4C8D-9E6A-2F4B6D8A0C1E" }));
+    assert.equal(odd.objectId, undefined);
+    assert.equal(odd.deviceId, undefined);
+  });
+  it("has no diagnostics section when the person left them out", () => {
+    const issue = issueFor(parseReport(JSON.stringify({ kind: "bug", title: "Chat list jumps", body: "Opening a chat scrolls the list to the top." })), "app");
+    assert.doesNotMatch(issue.body, /---|Version|Platform|Object ID|Device ID/);
+  });
   it("signs a GitHub App JWT that verifies with the app's public key", async () => {
     const jwt = await appJwt("5925905", APP_PEM, 1_800_000_000_000);
     const [h, p, sig] = jwt.split(".");

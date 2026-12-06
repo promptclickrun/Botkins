@@ -11,8 +11,10 @@
 //                     computer (link.feedback.send), so the key never leaves it.
 //   from the website  { v: 1, turnstile, report }        a Cloudflare Turnstile token, checked with Cloudflare.
 //
-// `report` is the JSON text of { kind, title, body, app?, platform?, version? }. The issue says where
-// it came from and what the sender chose to write; the relay adds nothing else (no address, no key).
+// `report` is the JSON text of { kind, title, body, app?, platform?, version?, objectId?, deviceId? }. The app
+// fields and the two random ids come only when the person left "You agree to include app analytics for
+// diagnostics" checked (the default). The issue says where it came from and what the sender chose to send;
+// the relay adds nothing else (no address, no key).
 // Logs hold the outcome only. Without the app's settings or the repo the route answers 503 feedback_off.
 //
 // This file loads in Node as well (no Cloudflare imports), so the helpers have unit tests.
@@ -28,7 +30,7 @@ export const MAX_SKEW = 300;
 export const KINDS = ["bug", "feature"] as const;
 export type Kind = (typeof KINDS)[number];
 export type Source = "app" | "website";
-export type Report = { kind: Kind; title: string; body: string; app?: string; platform?: string; version?: string };
+export type Report = { kind: Kind; title: string; body: string; app?: string; platform?: string; version?: string; objectId?: string; deviceId?: string };
 
 const SITE_ORIGINS = new Set(["https://botkins.app", "https://www.botkins.app"]);
 const TURNSTILE_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -51,6 +53,11 @@ function label(value: unknown): string | undefined {
   return /^[A-Za-z0-9 ._()+-]{1,40}$/.test(text) ? text : undefined;
 }
 
+/** A random UUIDv4 (an Object ID or a Device ID), lower case, or undefined. */
+function uuid(value: unknown): string | undefined {
+  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value) ? value : undefined;
+}
+
 /** The report in `text`, or null when it is not a good one. */
 export function parseReport(text: string): Report | null {
   let value: unknown;
@@ -71,7 +78,9 @@ export function parseReport(text: string): Report | null {
   const app = label(value.app);
   const platform = label(value.platform);
   const version = label(value.version);
-  return { kind, title, body, ...(app && { app }), ...(platform && { platform }), ...(version && { version }) };
+  const objectId = uuid(value.objectId);
+  const deviceId = uuid(value.deviceId);
+  return { kind, title, body, ...(app && { app }), ...(platform && { platform }), ...(version && { version }), ...(objectId && { objectId }), ...(deviceId && { deviceId }) };
 }
 
 /**
@@ -85,6 +94,8 @@ export function issueFor(report: Report, source: Source): { title: string; body:
     report.app && "App: " + report.app,
     report.version && "Version: " + report.version,
     report.platform && "Platform: " + report.platform,
+    report.objectId && "Object ID: `" + report.objectId + "`",
+    report.deviceId && "Device ID: `" + report.deviceId + "`",
   ].filter(Boolean);
   const body = [
     "_" + (report.kind === "bug" ? "Bug report" : "Feature request") + " sent from " + where + "._",
@@ -114,7 +125,15 @@ export type FeedbackEnv = {
   FEEDBACK_REPO?: string;
   REQUESTS: RateLimit;
   FEEDBACK: RateLimit;
+  /** botkins-telemetry's TelemetryIngest entrypoint, by service binding. Without it nothing is sent. */
+  TELEMETRY?: { relay(events: unknown[]): Promise<unknown> };
 };
+
+/** Tells botkins-telemetry how a report went: a fixed code and the status, never its text or who sent it. */
+function told(env: Pick<FeedbackEnv, "TELEMETRY">, result: string, source: Source | undefined, status?: number): void {
+  if (!env.TELEMETRY) return;
+  void env.TELEMETRY.relay([{ name: "feedback.sent", t: Date.now(), p: { result, ...(source && { source }), ...(typeof status === "number" && { status }) } }]).catch(() => {});
+}
 
 /** Owner and name of the repo, or null when the setting is missing or malformed. */
 export function repoOf(env: Pick<FeedbackEnv, "FEEDBACK_REPO">): string | null {
@@ -250,10 +269,12 @@ export async function handleFeedback(request: Request, env: FeedbackEnv, limited
     if (response.status === 401) forgetInstallationToken();
     if (!response.ok) {
       console.log(JSON.stringify({ event: "feedback", source, status: response.status }));
+      told(env, "github_failed", source, response.status);
       return fail("github_failed", 502);
     }
     const created = (await response.json()) as { number?: number; html_url?: string };
     console.log(JSON.stringify({ event: "feedback", source, status: 201 }));
+    told(env, "created", source, 201);
     return Response.json({ number: created.number, url: created.html_url }, { status: 201, headers: { "cache-control": "no-store", ...cors } });
   } catch {
     console.log(JSON.stringify({ event: "feedback", source, status: "unreachable" }));

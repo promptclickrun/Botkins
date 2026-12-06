@@ -1297,8 +1297,9 @@ export class LinkHost extends EventEmitter {
   /**
    * Sends one bug report or feature request to the relay's feedback route, signed with this computer's
    * relay key (the relay opens the GitHub issue; this computer never holds a GitHub token). The report
-   * holds only what the person wrote and the app, version and platform they sent with it. Answers
-   * `{ number, url }` for the issue.
+   * holds only what the person wrote and, when they left "You agree to include app analytics for
+   * diagnostics" checked (`diagnostics`, the default), the app, version, platform, Object ID and Device ID
+   * they sent with it. Unchecked, none of those go. Answers `{ number, url }` for the issue.
    */
   async sendFeedback(input) {
     const kind = input?.kind === "feature" ? "feature" : input?.kind === "bug" ? "bug" : null;
@@ -1308,7 +1309,9 @@ export class LinkHost extends EventEmitter {
     if (title.length < 4 || title.length > 120) throw new Failure("Give it a title of 4 to 120 characters.");
     if (body.length < 4 || body.length > 8000) throw new Failure("Describe it in 4 to 8,000 characters.");
     const label = (value) => (typeof value === "string" && /^[A-Za-z0-9 ._()+-]{1,40}$/.test(value.trim()) ? value.trim() : undefined);
-    const report = JSON.stringify({ kind, title, body, app: label(input.app), version: label(input.version), platform: label(input.platform) });
+    const uuid = (value) => (typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value) ? value : undefined);
+    const diagnostics = input?.diagnostics !== false;
+    const report = JSON.stringify(diagnostics ? { kind, title, body, app: label(input.app), version: label(input.version), platform: label(input.platform), objectId: uuid(input.objectId), deviceId: uuid(input.deviceId) } : { kind, title, body });
     const key = this.store.relayKey();
     const time = Math.floor(Date.now() / 1000);
     const request = JSON.stringify({ v: 1, key: key.publicKey, time, sig: signWithRelayKey(key, "botkins-feedback-v1:" + time + ":" + report), report });

@@ -1,18 +1,22 @@
 import * as Application from "expo-application";
 import Constants from "expo-constants";
+import { Check } from "lucide-react-native";
 import { useState } from "react";
 import { Linking, Platform, View } from "react-native";
 import { useOnline, usePart } from "@/state/hooks";
 import { api } from "@/state/link";
 import { showToast } from "@/state/store";
-import { Button, Field, Group, Page, Row, Segmented, space, T } from "@/ui";
+import { feature, useTelemetry } from "@/state/telemetry";
+import { Button, Field, Group, Page, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
 
 type Kind = "bug" | "feature";
 
 /**
  * Settings › Send feedback: a bug report or a feature request, sent through the computer in use
  * ("feedback-v1"), which signs it and the relay opens an issue on the public Botkins repo. Only what
- * the person writes goes, with the app's version and platform. Nothing from chats, logs or names.
+ * the person writes goes and, with "You agree to include app analytics for diagnostics" checked (the
+ * default), the app's version, the platform, the Object ID and this phone's Device ID. Unchecked, none of
+ * those four go. Nothing from chats, logs or names.
  */
 export default function Feedback() {
   const meta = usePart("meta");
@@ -23,6 +27,9 @@ export default function Feedback() {
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<{ number: number; url: string } | null>(null);
+  const [diagnostics, setDiagnostics] = useState(true);
+  const ids = useTelemetry();
+  const { colors } = useTheme();
 
   const version = Application.nativeApplicationVersion ?? Constants.expoConfig?.version ?? "";
   const build = Application.nativeBuildVersion;
@@ -35,10 +42,16 @@ export default function Feedback() {
         kind,
         title: title.trim(),
         body: body.trim(),
-        app: Platform.OS === "ios" ? "Botkins iOS" : "Botkins Android",
-        version: build && build !== version ? version + " (" + build + ")" : version,
-        platform: (Platform.OS === "ios" ? "iOS " : "Android ") + String(Platform.Version),
+        diagnostics,
+        ...(diagnostics && {
+          app: Platform.OS === "ios" ? "Botkins iOS" : "Botkins Android",
+          version: build && build !== version ? version + " (" + build + ")" : version,
+          platform: (Platform.OS === "ios" ? "iOS " : "Android ") + String(Platform.Version),
+          ...(ids.objectId && { objectId: ids.objectId }),
+          ...(ids.deviceId && { deviceId: ids.deviceId }),
+        }),
       });
+      feature("feedback_sent");
       setSent(answer);
       setTitle("");
       setBody("");
@@ -84,8 +97,36 @@ export default function Feedback() {
           maxLength={8000}
           area
         />
+        <Tap
+          onPress={() => setDiagnostics((on) => !on)}
+          feel="select"
+          sink={1}
+          hitSlop={0}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: diagnostics }}
+          accessibilityLabel="You agree to include app analytics for diagnostics"
+          style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 44 }}
+        >
+          <View
+            style={{
+              width: 22,
+              height: 22,
+              borderRadius: 6,
+              borderWidth: 2,
+              borderColor: diagnostics ? colors.accent : colors.lineStrong,
+              backgroundColor: diagnostics ? colors.accent : "transparent",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            {diagnostics && <Check size={14} color={colors.surface} strokeWidth={3} />}
+          </View>
+          <T variant="callout" style={{ flex: 1 }}>You agree to include app analytics for diagnostics</T>
+        </Tap>
         <T variant="footnote" color="muted">
-          Posts a public GitHub issue with this text, the app version ({version || "unknown"}) and your platform. Leave out anything private.
+          {diagnostics
+            ? "Posts a public GitHub issue with this text, the app version (" + (version || "unknown") + "), your platform, your Object ID and this phone's Device ID. Leave out anything private."
+            : "Posts a public GitHub issue with this text only. Leave out anything private."}
         </T>
         {!supported && !!meta && <T variant="footnote" color="danger">Update Botkins on your computer to send feedback from here.</T>}
         {!online && <T variant="footnote" color="danger">Connect to your computer to send feedback.</T>}

@@ -35,6 +35,8 @@ const POLICY = {
   checkAppUpdate: "owner",
   installAppUpdate: "owner",
   setAppUpdateAuto: "owner",
+  telemetryStatus: "owner",
+  setTelemetry: "owner",
   addBot: ["agents", "create"],
   updateBot: ["agents", "manage"],
   // Hiding, pinning and ordering bots is each person's own view (memberView below): it needs no more than seeing them.

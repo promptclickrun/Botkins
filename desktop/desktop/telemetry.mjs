@@ -1,0 +1,318 @@
+// Usage and diagnostics from this computer (the desktop app or the terminal host) to telemetry.botkins.app.
+// What may be sent is contracts/telemetry-v1.json; the Worker in telemetry/ drops anything else. See docs/telemetry.md.
+//
+// Ids, in <data>/telemetry.json, readable by this user only:
+//   objectId   the person's Object ID: a random UUIDv4, one per workspace. Never derived from an account,
+//              an email, the OS user, a serial number or the link's keys.
+//   deviceId   this install's Device ID: a random UUIDv4, independent of the link's device ids and keys.
+//   enabled    the person's choice (Settings, the phone, `botkins telemetry on|off`). On by default.
+//
+// Off, for good, when any of these says so: the saved choice, BOTKINS_TELEMETRY=0, DO_NOT_TRACK=1, or the
+// terminal host's config (`telemetry.enabled: false`). The environment and the config win over the phone:
+// a phone that turns telemetry on can't turn on a host its owner switched off there.
+//
+// Sending never blocks anything: events wait in a small queue in memory (at most MAX_QUEUE; the oldest go
+// first), a batch leaves every FLUSH_MS or when BATCH_SIZE are waiting, and a failure backs off up to
+// MAX_BACKOFF_MS. Turning it off drops what is queued at once and sends nothing more.
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { arch as osArch, release } from "node:os";
+import { dirname, join } from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
+import { writeAtomic } from "./atomic-write.mjs";
+
+export const TELEMETRY_URL = "https://telemetry.botkins.app/v1/batch";
+export const TELEMETRY_CAPABILITY = "telemetry-v1";
+export const BATCH_SIZE = 50;
+export const MAX_QUEUE = 500;
+export const FLUSH_MS = 60_000;
+export const MAX_BACKOFF_MS = 30 * 60_000;
+const SEND_TIMEOUT_MS = 10_000;
+const HANG_MS = 2_000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const CODE = /^[a-z0-9_]{1,64}$/;
+const VERSION = /^[0-9]{1,4}(\.[0-9]{1,4}){0,3}$/;
+
+/** The harnesses the Worker may hear by name. Any other becomes "custom". */
+export const KNOWN_HARNESSES = new Set(["botkins", "copilot", "claude", "codex", "opencode", "pi", "omp", "gemini", "goose", "keyed", "acp", "hermes", "openclaw"]);
+
+/** Why telemetry is off and can't be turned on from the app or a phone, or null. */
+export function lockedOff(env = process.env, config = undefined) {
+  if (/^(1|true|yes)$/i.test(String(env.DO_NOT_TRACK ?? "").trim())) return "DO_NOT_TRACK";
+  if (/^(0|false|no|off)$/i.test(String(env.BOTKINS_TELEMETRY ?? "").trim())) return "BOTKINS_TELEMETRY";
+  if (config?.telemetry?.enabled === false) return "config";
+  return null;
+}
+
+const versionOf = (value) => {
+  const m = /^(\d{1,4}(?:\.\d{1,4}){0,3})/.exec(String(value ?? ""));
+  return m && VERSION.test(m[1]) ? m[1] : undefined;
+};
+const osOf = (platform) => ({ darwin: "macos", win32: "windows", linux: "linux" })[platform] ?? "other";
+const archOf = (value) => (value === "arm64" || value === "x64" ? value : "other");
+
+/** A code for an error: its `code` when it reads as one (ENOSPC → enospc), else its constructor's name, else "unknown". Never its message. */
+export function errorCode(error) {
+  const raw = typeof error?.code === "string" ? error.code : typeof error?.name === "string" ? error.name : "";
+  const code = raw.toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 64);
+  return CODE.test(code) ? code : "unknown";
+}
+
+/** The harness as the Worker may hear it. */
+export const harnessName = (value) => {
+  const id = String(value ?? "").toLowerCase();
+  return KNOWN_HARNESSES.has(id) ? id : id.startsWith("acp") ? "acp" : id ? "custom" : undefined;
+};
+
+/** A run's kind, from the same rule turn-timing uses. */
+export const runKind = (run, group) => (run.scheduleId != null ? "routine" : run.taskId ? "task" : run.panelId ? "panel" : run.workflowRunId ? "workflow" : group ? "group" : "chat");
+
+/** How a run ended, in the contract's words. */
+export const runOutcome = (run) => (run.status === "Completed" ? "ok" : run.status === "Stopped" ? "stopped" : run.status === "Interrupted" ? "interrupted" : "failed");
+
+export class Telemetry {
+  /**
+   * @param options.dataDir   Where telemetry.json lives.
+   * @param options.source    "desktop" or "host".
+   * @param options.version   The app's version.
+   * @param options.channel   "dev" or "release".
+   * @param options.env       The environment (BOTKINS_TELEMETRY, DO_NOT_TRACK, BOTKINS_TELEMETRY_URL).
+   * @param options.config    () → the terminal host's config, for `telemetry.enabled`.
+   * @param options.fetch     The network. Tests pass their own.
+   * @param options.trial     A trial run (its own data folder) never sends.
+   */
+  constructor({ dataDir, source, version, channel = "release", env = process.env, config = () => undefined, fetch = (url, init) => globalThis.fetch(url, init), trial = false, platform = process.platform, now = () => Date.now(), timers = { setTimeout, clearTimeout } } = {}) {
+    this.file = join(dataDir, "telemetry.json");
+    this.source = source === "host" ? "host" : "desktop";
+    this.env = env;
+    this.config = config;
+    this.fetch = fetch;
+    this.trial = trial;
+    this.now = now;
+    this.timers = timers;
+    this.url = typeof env.BOTKINS_TELEMETRY_URL === "string" && /^https?:\/\/[^\s]+$/.test(env.BOTKINS_TELEMETRY_URL) ? env.BOTKINS_TELEMETRY_URL : TELEMETRY_URL;
+    this.queue = [];
+    this.backoff = 0;
+    this.timer = null;
+    this.sending = null;
+    this.session = randomUUID();
+    this.startedAt = now();
+    this.context = {
+      ...(versionOf(version) && { appVersion: versionOf(version) }),
+      os: osOf(platform),
+      ...(versionOf(release()) && { osVersion: versionOf(release()) }),
+      arch: archOf(osArch()),
+      deviceClass: this.source === "host" ? "server" : "desktop",
+      channel: channel === "dev" ? "dev" : "release",
+    };
+    this.state = this.read();
+  }
+
+  read() {
+    let saved = {};
+    try {
+      if (existsSync(this.file)) saved = JSON.parse(readFileSync(this.file, "utf8"));
+    } catch {
+      saved = {};
+    }
+    const state = {
+      objectId: UUID.test(saved.objectId) ? saved.objectId : randomUUID(),
+      deviceId: UUID.test(saved.deviceId) ? saved.deviceId : randomUUID(),
+      enabled: saved.enabled !== false,
+      ...(saved.enabled === false && typeof saved.offBy === "string" && { offBy: saved.offBy }),
+    };
+    if (state.objectId !== saved.objectId || state.deviceId !== saved.deviceId) this.save(state);
+    return state;
+  }
+
+  save(state = this.state) {
+    try {
+      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
+      writeAtomic(this.file, JSON.stringify(state, null, 2) + "\n");
+    } catch {
+      // A folder that can't be written keeps the ids for this run only.
+    }
+  }
+
+  /** Why it is off for good, or null. */
+  locked() {
+    let config;
+    try {
+      config = this.config();
+    } catch {
+      config = undefined;
+    }
+    return lockedOff(this.env, config);
+  }
+
+  /** Whether events are recorded and sent now. */
+  active() {
+    return !this.trial && this.state.enabled && !this.locked();
+  }
+
+  /** What Settings, About, the phone and `botkins telemetry status` show. */
+  status() {
+    const locked = this.locked();
+    return {
+      enabled: this.state.enabled && !locked,
+      chosen: this.state.enabled,
+      locked: locked ?? null,
+      objectId: this.state.objectId,
+      deviceId: this.state.deviceId,
+      source: this.source,
+      ...(this.trial && { trial: true }),
+    };
+  }
+
+  /** The ids, for About and `botkins ids`. */
+  ids() {
+    return { objectId: this.state.objectId, deviceId: this.state.deviceId };
+  }
+
+  /**
+   * The person's choice. `by` is "phone" when a paired phone asked: a phone may turn it off, and may turn
+   * it back on only if a phone turned it off (never over a choice made here or a lock).
+   */
+  setEnabled(on, { by = "here" } = {}) {
+    const want = on === true;
+    if (want && by === "phone" && !this.state.enabled && this.state.offBy && this.state.offBy !== "phone") return this.status();
+    if (want === this.state.enabled) return this.status();
+    if (!want) {
+      // Off is off at once: what waits is dropped, and the off event itself is not sent.
+      this.queue = [];
+      this.clearTimer();
+      this.state = { ...this.state, enabled: false, offBy: by === "phone" ? "phone" : "here" };
+    } else {
+      const { offBy: _, ...rest } = this.state;
+      this.state = { ...rest, enabled: true };
+    }
+    this.save();
+    if (want) this.record("telemetry.toggled", { enabled: true });
+    return this.status();
+  }
+
+  /** Queues one event. Unknown names are left for the Worker to drop; nothing here throws. */
+  record(name, props = {}) {
+    if (!this.active()) return;
+    try {
+      const p = {};
+      for (const [key, value] of Object.entries(props ?? {})) if (value !== undefined && value !== null) p[key] = value;
+      this.queue.push({ name, t: this.now(), p });
+      if (this.queue.length > MAX_QUEUE) this.queue.splice(0, this.queue.length - MAX_QUEUE);
+      if (this.queue.length >= BATCH_SIZE) void this.flush();
+      else this.schedule();
+    } catch {
+      // Telemetry never breaks the app.
+    }
+  }
+
+  /** A named place in the app was used (the contract's fixed list of features). */
+  feature(feature) {
+    this.record("feature.used", { feature });
+  }
+
+  error(error, stage) {
+    this.record("error", { code: errorCode(error), ...(stage && CODE.test(stage) && { stage }) });
+  }
+
+  /** A finished turn: only its timings, counts, outcome, harness and kind. */
+  turn(chat, run) {
+    if (!run || run.reaction || run.noOutput) return;
+    const steps = Array.isArray(run.steps) ? run.steps.filter((step) => step && step.name !== "Botkins") : [];
+    const started = typeof run.time === "number" ? run.time : undefined;
+    const finished = typeof run.finished === "number" ? run.finished : this.now();
+    this.record("turn.completed", {
+      ...(started !== undefined && finished >= started && { durationMs: Math.min(finished - started, 86_400_000) }),
+      ...(Number.isInteger(run.firstTokenMs) && run.firstTokenMs >= 0 && { firstTokenMs: Math.min(run.firstTokenMs, 86_400_000) }),
+      toolCalls: Math.min(steps.length, 100_000),
+      toolFailures: Math.min(steps.filter((step) => step.status === "Failed" || step.status === "Error").length, 100_000),
+      outcome: runOutcome(run),
+      harness: harnessName(run.model?.harness ?? chat?.sessionProvider),
+      kind: runKind(run, Array.isArray(chat?.members) && chat.members.length > 1),
+    });
+  }
+
+  schedule(ms = FLUSH_MS) {
+    if (this.timer || !this.queue.length) return;
+    this.timer = this.timers.setTimeout(() => {
+      this.timer = null;
+      void this.flush();
+    }, Math.max(ms, this.backoff));
+    this.timer?.unref?.();
+  }
+
+  clearTimer() {
+    if (this.timer) this.timers.clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  /** Sends what waits, one batch. Never throws. */
+  async flush() {
+    if (this.sending) return this.sending;
+    this.clearTimer();
+    if (!this.active()) {
+      this.queue = [];
+      return;
+    }
+    if (!this.queue.length) return;
+    const events = this.queue.splice(0, BATCH_SIZE);
+    const body = JSON.stringify({ version: 1, source: this.source, object: this.state.objectId, device: this.state.deviceId, session: this.session, context: this.context, events });
+    this.sending = (async () => {
+      let ok = false;
+      let retry = true;
+      try {
+        const response = await this.fetch(this.url, { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
+        await response.body?.cancel?.().catch?.(() => {});
+        ok = response.status === 202 || response.ok;
+        // A batch the Worker refused as malformed will never pass: it is dropped, not retried.
+        if (response.status === 400 || response.status === 413 || response.status === 415) retry = false;
+      } catch {
+        ok = false;
+      }
+      if (ok || !retry) this.backoff = 0;
+      else {
+        this.backoff = Math.min(this.backoff ? this.backoff * 2 : FLUSH_MS, MAX_BACKOFF_MS);
+        // Put them back in front, if it is still on and there is room.
+        if (this.active()) this.queue = [...events, ...this.queue].slice(-MAX_QUEUE);
+      }
+    })().finally(() => {
+      this.sending = null;
+      if (this.queue.length) this.schedule(this.queue.length >= BATCH_SIZE ? 0 : FLUSH_MS);
+    });
+    return this.sending;
+  }
+
+  /**
+   * Starts listening for what goes wrong in this process: uncaught errors and rejections (as codes) and
+   * event-loop stalls of HANG_MS or more. `process` is passed so tests can use their own.
+   */
+  watch(proc = process) {
+    if (this.watching) return;
+    this.watching = true;
+    proc.on?.("uncaughtExceptionMonitor", (error) => this.record("crash", { kind: this.source === "host" ? "host" : "main", reason: errorCode(error) }));
+    proc.on?.("unhandledRejection", (error) => this.error(error, "unhandled_rejection"));
+    try {
+      const histogram = monitorEventLoopDelay({ resolution: 50 });
+      histogram.enable();
+      const check = setInterval(() => {
+        const worst = Math.round(histogram.max / 1e6);
+        histogram.reset();
+        if (worst >= HANG_MS) this.record("hang", { kind: "event_loop", durationMs: Math.min(worst, 86_400_000) });
+      }, 10_000);
+      check.unref?.();
+      this.stopWatch = () => {
+        clearInterval(check);
+        histogram.disable();
+      };
+    } catch {
+      // No event-loop monitor here.
+    }
+  }
+
+  /** The app is closing: say how long it was open and send what waits (bounded by the send's own timeout). */
+  async close() {
+    this.stopWatch?.();
+    this.record("session.ended", { durationMs: Math.min(this.now() - this.startedAt, 86_400_000) });
+    await this.flush().catch(() => {});
+  }
+}

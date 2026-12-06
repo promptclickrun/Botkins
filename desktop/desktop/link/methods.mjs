@@ -155,6 +155,8 @@ export const REMOTE_METHODS = new Set([
   // The computer's own updates ("app-update-v1"). Where a release comes from is fixed on the computer:
   // no call takes a version, an address or a channel (appUpdateArgs).
   "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto",
+  // Usage and diagnostics ("telemetry-v1"): the switch, and this computer's Object and Device IDs. The owner's only.
+  "telemetryStatus", "setTelemetry",
   // Bots
   "addBot", "updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
   "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botLearning", "setBotLearning",

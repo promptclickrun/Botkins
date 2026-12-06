@@ -3184,10 +3184,17 @@ export type MarketRecipeUninstallResult = {
   removed: boolean;
 };
 
+/** Usage and diagnostics on a computer (desktop/telemetry.mjs). `locked` names what keeps it off for good. */
+export type TelemetryStatus = { enabled: boolean; chosen: boolean; locked: "DO_NOT_TRACK" | "BOTKINS_TELEMETRY" | "config" | null; objectId: string; deviceId: string; source: "desktop" | "host"; trial?: boolean };
+
 /** The desktop's calls a phone may make (link-host/methods.mjs), with their arguments and answers. */
 export type Calls = {
   setPreferences(patch: Partial<Omit<Preferences, "model" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
   appInfo(): { version: string; electron: string; chrome: string; platform: string };
+  // ---- Usage and diagnostics ("telemetry-v1"; the owner's devices only).
+  telemetryStatus(): TelemetryStatus;
+  /** `by: "phone"` may turn it off, and back on only if a phone turned it off. A computer locked off stays off. */
+  setTelemetry(on: boolean, options?: { by?: "phone" }): TelemetryStatus;
   // ---- The computer's own updates ("app-update-v1"; the owner's devices only). None takes a version or an address.
   appUpdateStatus(): AppUpdate;
   checkAppUpdate(): AppUpdate;
@@ -3773,7 +3780,8 @@ export type Calls = {
   /** Sends one notification to this phone, to see that it arrives. */
   "link.push.test"(): void;
   /** A bug report or feature request becomes an issue on the Botkins repo ("feedback-v1"). */
-  "link.feedback.send"(report: { kind: "bug" | "feature"; title: string; body: string; app?: string; version?: string; platform?: string }): { number: number; url: string };
+  /** With `diagnostics` (default true) the issue lists app, version, platform, Object ID and Device ID; false sends none of them. */
+  "link.feedback.send"(report: { kind: "bug" | "feature"; title: string; body: string; app?: string; version?: string; platform?: string; diagnostics?: boolean; objectId?: string; deviceId?: string }): { number: number; url: string };
   // ---- Device access ("device-v1")
   /** What bots may use on this phone. The phone holds the switches; the computer offers bots the matching tools. */
   "link.device.sources"(sources: DeviceSources): void;

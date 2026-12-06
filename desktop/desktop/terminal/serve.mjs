@@ -93,6 +93,8 @@ export async function startService({ paths, version, trial = false, reach = !tri
       dataDir: paths.dataDir,
       trial,
       pushed: bump,
+      // The config's `telemetry.enabled: false` keeps usage and diagnostics off for good (desktop/telemetry.mjs).
+      telemetryConfig: () => config,
       // For a container, whose own address no phone can reach: BOTKINS_PAIR_ADDRESS adds the
       // server's address for this start, and BOTKINS_LINK_PORT sets the port, which has to be the
       // one the container publishes (a phone uses the link's own port at every address).

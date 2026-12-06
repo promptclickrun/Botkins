@@ -32,6 +32,8 @@ interface Env {
   GITHUB_ALLOW_USER_TOKEN_AUTH?: string;
   /** The website form's Turnstile secret. Website reports are refused without it. */
   TURNSTILE_SECRET?: string;
+  /** Service binding to botkins-telemetry (entrypoint TelemetryIngest). Optional: without it the relay sends no events. */
+  TELEMETRY?: { relay(events: unknown[]): Promise<unknown> };
   /** Tests only: replaces both Apple hosts, and adds an `x-botkins-apns-env` header. Unset in wrangler.jsonc. */
   APNS_HOST?: string;
   /** Tests only: replaces `https://api.github.com` for GitHub API calls. Unset in wrangler.jsonc. */
