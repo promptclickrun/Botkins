@@ -320,3 +320,15 @@ test("bash runs in workdir, takes a description, and the prompt steers off cd pr
   const bash = session.agentSession.getToolDefinition("bash");
   assert.deepEqual(Object.keys(bash.parameters.properties).sort(), ["command", "description", "timeout", "workdir"]);
 });
+
+test("closed session proxy rejects async methods instead of throwing synchronously (e.g. post-turn todos read after stale release)", async t => {
+  const { session, provider, spec, faux } = await fixture(t);
+  faux.setResponses([fauxAssistantMessage("All done")]);
+  await session.send({ prompt: "Do work" });
+  await provider.releaseSession(spec.sessionId);
+  // Post-turn callers like readSessionTodos use .catch() on session.todos(); it must reject, not throw synchronously.
+  const settled = await session.todos().catch(err => err);
+  assert.ok(settled instanceof Error);
+  assert.equal(settled.code, "BOTKINS_SESSION_CLOSED");
+  assert.match(settled.message, /no longer open/);
+});

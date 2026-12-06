@@ -4642,7 +4642,12 @@ export class Workspace {
   async readSessionTodos(session, chat, run, task) {
     const read = (task.todoRead ?? 0) + 1;
     task.todoRead = read;
-    const result = await session.todos().catch(() => null);
+    let result = null;
+    try {
+      result = await session.todos();
+    } catch {
+      return;
+    }
     if (!result || read !== task.todoRead) return;
     run.todos = mapTodos(result);
     // A late read still belongs in its turn's activity, but the latest turn owns the rail.
@@ -4656,7 +4661,12 @@ export class Workspace {
     const todos = chat.todos ?? this.state.runs.find(run => run.chatId === chat.id && run.todos)?.todos;
     if (!todos?.some(todo => !["done", "cancelled", "failed"].includes(todo.status))) return "";
     const snapshot = JSON.stringify(todos);
-    const existing = await session.todos().catch(() => null);
+    let existing = null;
+    try {
+      existing = await session.todos();
+    } catch {
+      existing = null;
+    }
     if (existing && JSON.stringify(mapTodos(existing)) === snapshot) return "";
     // Once per live session and checklist: a session that can't take the rows back (its harness has no
     // checklist tool, or the tool dropped out) would otherwise get the same rows with every message.
