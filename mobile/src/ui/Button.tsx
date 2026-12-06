@@ -42,7 +42,7 @@ export function Button({ title, onPress, variant = "primary", size = "md", icon:
     <>
       {loading ? <ActivityIndicator color={look.fg} /> : Icon ? <Icon size={size === "sm" ? 16 : 19} color={look.fg} strokeWidth={2.2} /> : null}
       {!loading && (
-        <T variant={text} weight="600" color={look.fg} numberOfLines={1}>
+        <T variant={text} weight="600" color={look.fg} numberOfLines={1} style={{ flexShrink: 1 }}>
           {title}
         </T>
       )}
@@ -58,7 +58,7 @@ export function Button({ title, onPress, variant = "primary", size = "md", icon:
         accessibilityLabel={accessibilityLabel ?? title}
         accessibilityState={{ disabled: !!disabled, busy: !!loading }}
         hitSlop={slopFor(height)}
-        style={[wide ? { alignSelf: "stretch" } : { alignSelf: "flex-start" }, style]}
+        style={[wide ? { alignSelf: "stretch" } : { alignSelf: "flex-start", maxWidth: "100%", flexShrink: 1 }, style]}
       >
         <Glass
           interactive
@@ -104,7 +104,7 @@ export function Button({ title, onPress, variant = "primary", size = "md", icon:
             borderColor: dark ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.34)",
           }),
         },
-        wide ? { alignSelf: "stretch" } : { alignSelf: "flex-start" },
+        wide ? { alignSelf: "stretch" } : { alignSelf: "flex-start", maxWidth: "100%", flexShrink: 1 },
         style,
       ]}
     >
