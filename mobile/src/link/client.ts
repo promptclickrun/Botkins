@@ -1047,13 +1047,18 @@ export class LinkClient {
   private retryRunSync(): never {
     // A part of this poll or pushed frame was lost. Replay everything in this batch from a fresh
     // baseline, including any text cursor or reasoning already expanded before the failure.
+    this.dropBaselines();
+    throw new Retry();
+  }
+
+  /** Forget every version and delta base, so the next sync asks for a whole snapshot. */
+  private dropBaselines() {
     this.have = {};
     this.runBases.clear();
     this.summaryBase = undefined;
     this.chatBase = undefined;
     this.texts.clear();
     this.reasonings.clear();
-    throw new Retry();
   }
 
   private expandRunSummaries(parts: Record<string, unknown>, versions: Record<string, number>) {
@@ -1303,8 +1308,15 @@ export class LinkClient {
             if (this.options.streamAppends) this.expandText(news.parts, watching.slice(0, 4), requestText);
             if (this.options.streamAppends) this.expandReasoning(news.parts);
             if (requestReasoning && text !== "whole") this.publishThinkingPreviews(news.parts, watching);
+            // The versions count as held only once the app has taken the parts. If applying them fails, the
+            // next sync starts from nothing, so the computer sends a whole snapshot instead of the next deltas.
+            try {
+              this.options.onParts(news.parts);
+            } catch (error) {
+              this.dropBaselines();
+              throw error;
+            }
             this.have = news.v;
-            this.options.onParts(news.parts);
           }
           this.options.onSync?.();
         };
