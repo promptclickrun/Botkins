@@ -6,6 +6,7 @@
 // Logs contain only event kinds, counts and close codes or fixed reasons.
 
 import { PendingRequests } from "./pending.ts";
+import { RoomFlow, WEDGED_CLOSE, WEDGED_REASON } from "./flow.ts";
 import { DurableObject } from "cloudflare:workers";
 import { HOST_GROUP_LENGTH, HOST_PROTOCOL, HOST_PROTOCOL_V3, PHONE_PROTOCOL, hex, hostProof, hostProofV3, networkOf, sha256, unhex } from "./pure.ts";
 import { handleFeedback } from "./feedback.ts";
@@ -1545,6 +1546,19 @@ export class Room extends DurableObject<Env> {
   private savedRecovery?: RecoveryState | null;
   private savedRoomName?: string | null;
   private holdTimer?: ReturnType<typeof setTimeout>;
+  private pumpTimer?: ReturnType<typeof setTimeout>;
+  /** Backpressure, wedged peers and heavy-session throttling for this room's outbound frames (src/flow.ts). */
+  private readonly flow = new RoomFlow<WebSocket>({
+    buffered: (ws) => (typeof ws.bufferedAmount === "number" ? ws.bufferedAmount : 0),
+    write: (ws, data) => (typeof data === "string" ? sendText(ws, data) : send(ws, data)),
+    // Closed outside the send that found it, so a pump or a drain is never cut off halfway.
+    wedged: (ws) => {
+      setTimeout(() => void this.ctx.blockConcurrencyWhile(async () => {
+        await this.end(ws, WEDGED_CLOSE, WEDGED_REASON);
+        await this.scheduleAlarm();
+      }), 0);
+    },
+  });
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -1565,7 +1579,7 @@ export class Room extends DurableObject<Env> {
     const frameText = await request.text();
     const host = this.activeHost();
     if (!host) return new Response(null, { status: 204 });
-    return sendText(host, frameText) ? new Response(null, { status: 202 }) : new Response(null, { status: 204 });
+    return this.sendText(host, frameText) ? new Response(null, { status: 202 }) : new Response(null, { status: 204 });
   }
 
   private async roomName(): Promise<string | null> {
@@ -1645,7 +1659,7 @@ export class Room extends DurableObject<Env> {
       if (version === "v3") {
         if (replayPending) {
           for (const ids of recovery?.phones ?? []) {
-            if (!this.open("c:" + ids.slice(0, 16)).length) send(server, prefixed(unhex(ids), Uint8Array.of(NOTICE_PHONE_CLOSED)));
+            if (!this.open("c:" + ids.slice(0, 16)).length) this.send(server, prefixed(unhex(ids), Uint8Array.of(NOTICE_PHONE_CLOSED)));
           }
           this.drainPending(server, true);
         }
@@ -1680,6 +1694,7 @@ export class Room extends DurableObject<Env> {
 
   webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void | Promise<void> {
     this.expirePending();
+    if (this.flow.busy) this.flow.pump(Date.now());
     if (ws.readyState !== OPEN) return;
     if (typeof message === "string") {
       // "ping" never gets here (auto-response). Only a host's signed github-subscribe JSON control message is handled.
@@ -1724,15 +1739,15 @@ export class Room extends DurableObject<Env> {
         const hadPending = this.pending.length > 0;
         const phoneSide = phone?.deserializeAttachment() as PhoneAttachment | undefined;
         const accepted = this.pending.accept(conn, readU32(bytes, 9), phoneSide?.ids);
-        send(ws, prefixed(unhex(accepted.ids), prefixed(Uint8Array.of(NOTICE_ANSWER_ACCEPTED), bytes.subarray(9, 13))));
+        this.send(ws, prefixed(unhex(accepted.ids), prefixed(Uint8Array.of(NOTICE_ANSWER_ACCEPTED), bytes.subarray(9, 13))));
         if (accepted.duplicate) return;
         // A view of the same bytes: the 8 are stripped without a copy.
-        if (phone) send(phone, bytes.subarray(8));
+        if (phone) this.send(phone, bytes.subarray(8), true);
         if (hadPending && !this.pending.length) return this.scheduleAlarm();
         return;
       }
       // A view of the same bytes: the 8 are stripped without a copy.
-      if (phone) send(phone, bytes.subarray(8));
+      if (phone) this.send(phone, bytes.subarray(8), true);
     }
   }
 
@@ -1743,7 +1758,7 @@ export class Room extends DurableObject<Env> {
     try {
       parsed = JSON.parse(message);
     } catch {
-      sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: "bad_json" }));
+      this.sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: "bad_json" }));
       return;
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
@@ -1755,12 +1770,12 @@ export class Room extends DurableObject<Env> {
       const checked = await verifyGitHubTokenRequest(rec, room);
       const requestId = typeof rec.requestId === "string" ? rec.requestId : "";
       if (!checked.ok) {
-        sendText(ws, JSON.stringify({ type: "github-token-result", requestId, ok: false, error: checked.error }));
+        this.sendText(ws, JSON.stringify({ type: "github-token-result", requestId, ok: false, error: checked.error }));
         return;
       }
       const app = agentAppOf(this.env);
       if (!app) {
-        sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: "app_not_configured" }));
+        this.sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: "app_not_configured" }));
         return;
       }
       await recheckRepoAccess(this.env, checked.repo, { room });
@@ -1772,12 +1787,12 @@ export class Room extends DurableObject<Env> {
         }),
       );
       if (!resolveRes.ok) {
-        sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: "router_error" }));
+        this.sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: "router_error" }));
         return;
       }
       const { installationId, canWrite } = (await resolveRes.json()) as { installationId?: number | null; canWrite?: boolean };
       if (!installationId) {
-        sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: "not_bound" }));
+        this.sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: "not_bound" }));
         return;
       }
       const effectivePermissions = clampPermissionsForRepoAccess(checked.permissions, Boolean(canWrite));
@@ -1786,7 +1801,7 @@ export class Room extends DurableObject<Env> {
       });
       if (!minted.ok) {
         log("github_token", { status: minted.status, error: minted.error });
-        sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: minted.error }));
+        this.sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: minted.error }));
         // The mint says the installation is gone or suspended (a webhook may have been missed). Unbind it
         // everywhere only once GitHub confirms that for this app, so a wrong app id or key unbinds nothing.
         if (minted.error === "installation_gone" || minted.error === "installation_suspended") {
@@ -1798,7 +1813,7 @@ export class Room extends DurableObject<Env> {
         return;
       }
       log("github_token", { status: 201 });
-      sendText(
+      this.sendText(
         ws,
         JSON.stringify({
           type: "github-token-result",
@@ -1818,7 +1833,7 @@ export class Room extends DurableObject<Env> {
       const checked = await verifyGitHubClaimRequest(rec, room);
       const requestId = typeof rec.requestId === "string" ? rec.requestId : "";
       if (!checked.ok) {
-        sendText(ws, JSON.stringify({ type: "github-claim-result", requestId, ok: false, claimed: false, error: checked.error }));
+        this.sendText(ws, JSON.stringify({ type: "github-claim-result", requestId, ok: false, claimed: false, error: checked.error }));
         return;
       }
       const claimRes = await router.fetch(
@@ -1829,11 +1844,11 @@ export class Room extends DurableObject<Env> {
         }),
       );
       if (!claimRes.ok) {
-        sendText(ws, JSON.stringify({ type: "github-claim-result", requestId: checked.requestId, ok: false, claimed: false, error: "router_error" }));
+        this.sendText(ws, JSON.stringify({ type: "github-claim-result", requestId: checked.requestId, ok: false, claimed: false, error: "router_error" }));
         return;
       }
       const data = (await claimRes.json()) as { claimed?: boolean };
-      sendText(ws, JSON.stringify({ type: "github-claim-result", requestId: checked.requestId, ok: true, claimed: data.claimed === true }));
+      this.sendText(ws, JSON.stringify({ type: "github-claim-result", requestId: checked.requestId, ok: true, claimed: data.claimed === true }));
       return;
     }
 
@@ -1841,7 +1856,7 @@ export class Room extends DurableObject<Env> {
       const checked = await verifyGitHubInstallationsListRequest(rec, room);
       const requestId = typeof rec.requestId === "string" ? rec.requestId : "";
       if (!checked.ok) {
-        sendText(ws, JSON.stringify({ type: "github-installations-result", requestId, ok: false, error: checked.error }));
+        this.sendText(ws, JSON.stringify({ type: "github-installations-result", requestId, ok: false, error: checked.error }));
         return;
       }
       const listRes = await router.fetch(
@@ -1852,12 +1867,12 @@ export class Room extends DurableObject<Env> {
         }),
       );
       if (!listRes.ok) {
-        sendText(ws, JSON.stringify({ type: "github-installations-result", requestId: checked.requestId, ok: false, error: "router_error" }));
+        this.sendText(ws, JSON.stringify({ type: "github-installations-result", requestId: checked.requestId, ok: false, error: "router_error" }));
         return;
       }
       const data = (await listRes.json()) as { installations?: unknown[] };
       const appSlug = agentAppOf(this.env)?.appSlug || this.env.GITHUB_AGENT_APP_SLUG || GITHUB_AGENT_SLUG_DEFAULT;
-      sendText(
+      this.sendText(
         ws,
         JSON.stringify({
           type: "github-installations-result",
@@ -1874,7 +1889,7 @@ export class Room extends DurableObject<Env> {
       const checked = await verifyGitHubUnbindRequest(rec, room);
       const requestId = typeof rec.requestId === "string" ? rec.requestId : "";
       if (!checked.ok) {
-        sendText(ws, JSON.stringify({ type: "github-unbind-result", requestId, ok: false, error: checked.error }));
+        this.sendText(ws, JSON.stringify({ type: "github-unbind-result", requestId, ok: false, error: checked.error }));
         return;
       }
       const unbindRes = await router.fetch(
@@ -1885,11 +1900,11 @@ export class Room extends DurableObject<Env> {
         }),
       );
       if (!unbindRes.ok) {
-        sendText(ws, JSON.stringify({ type: "github-unbind-result", requestId: checked.requestId, ok: false, error: "router_error" }));
+        this.sendText(ws, JSON.stringify({ type: "github-unbind-result", requestId: checked.requestId, ok: false, error: "router_error" }));
         return;
       }
       const data = (await unbindRes.json()) as { installations?: unknown[] };
-      sendText(ws, JSON.stringify({ type: "github-unbind-result", requestId: checked.requestId, ok: true, installations: data.installations ?? [] }));
+      this.sendText(ws, JSON.stringify({ type: "github-unbind-result", requestId: checked.requestId, ok: true, installations: data.installations ?? [] }));
       return;
     }
 
@@ -1897,7 +1912,7 @@ export class Room extends DurableObject<Env> {
 
     const checked = await verifyGitHubSubscribe(message, room);
     if (!checked.ok) {
-      sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: checked.error }));
+      this.sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: checked.error }));
       return;
     }
 
@@ -1910,7 +1925,7 @@ export class Room extends DurableObject<Env> {
       }),
     );
     if (!boundRes.ok) {
-      sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: "router_error" }));
+      this.sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: "router_error" }));
       return;
     }
     const boundData = (await boundRes.json()) as { allowed?: string[]; denied?: string[] };
@@ -1955,7 +1970,7 @@ export class Room extends DurableObject<Env> {
       }),
     );
     if (res.ok) {
-      sendText(
+      this.sendText(
         ws,
         JSON.stringify({
           type: "github-subscribed",
@@ -1967,7 +1982,7 @@ export class Room extends DurableObject<Env> {
         }),
       );
     } else {
-      sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: "router_error" }));
+      this.sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: "router_error" }));
     }
   }
 
@@ -1987,7 +2002,7 @@ export class Room extends DurableObject<Env> {
     const host = this.activeHost();
     if (!host) return this.holdOrRefuse(ws, side.ids, bytes);
     if ((host.deserializeAttachment() as HostAttachment).version !== "v3") {
-      send(host, prefixed(side.ids, bytes));
+      this.send(host, prefixed(side.ids, bytes), true);
       return;
     }
     if (bytes.length < 5 || bytes[0] !== REQUEST) return;
@@ -1996,7 +2011,7 @@ export class Room extends DurableObject<Env> {
     if (pending) {
       this.drainPending(host);
       if (!hadPending) return this.scheduleAlarm();
-    } else send(ws, prefixed(Uint8Array.of(NOTICE_OFFLINE), bytes.subarray(1, 5)));
+    } else this.send(ws, prefixed(Uint8Array.of(NOTICE_OFFLINE), bytes.subarray(1, 5)));
   }
 
   private async holdOrRefuse(ws: WebSocket, ids: Uint8Array, bytes: Uint8Array): Promise<void> {
@@ -2010,7 +2025,7 @@ export class Room extends DurableObject<Env> {
     if (recovery && recovery.until > Date.now() && this.pending.add(ids, bytes)) {
       this.holdUntil(recovery.until);
     } else {
-      send(ws, prefixed(Uint8Array.of(NOTICE_OFFLINE), bytes.subarray(1, 5)));
+      this.send(ws, prefixed(Uint8Array.of(NOTICE_OFFLINE), bytes.subarray(1, 5)));
     }
   }
 
@@ -2025,6 +2040,7 @@ export class Room extends DurableObject<Env> {
     await this.ended(ws);
     if (side?.kind === "host" && !side.closing && !side.notified) await this.hostEnded(side);
     await this.scheduleAlarm();
+    this.resetFlowIfIdle();
     // Complete the handshake only if we did not already initiate a close. Repeating ws.close()
     // on a server-closed hibernated socket keeps the object from hibernating until TCP timeout.
     if (!side?.closing) {
@@ -2048,6 +2064,7 @@ export class Room extends DurableObject<Env> {
     await this.ended(ws);
     if (side?.kind === "host" && !side.closing && !side.notified) await this.hostEnded(side);
     await this.scheduleAlarm();
+    this.resetFlowIfIdle();
     if (!side?.closing) {
       try {
         ws.close();
@@ -2293,17 +2310,17 @@ export class Room extends DurableObject<Env> {
 
   private failPending(notify = true): void {
     this.pending.clear(true);
-    if (notify) for (const phone of this.open("phone")) send(phone, Uint8Array.of(NOTICE_HOST_CLOSED));
+    if (notify) for (const phone of this.open("phone")) this.send(phone, Uint8Array.of(NOTICE_HOST_CLOSED));
   }
 
   private drainPending(host: WebSocket, replay = false): void {
-    this.pending.drain(item => send(host, prefixed(unhex(item.ids), item.body)), replay);
+    this.pending.drain(item => this.send(host, prefixed(unhex(item.ids), item.body), true), replay);
   }
 
   private expirePending(): void {
     this.pending.expire(Date.now(), item => {
       const phone = this.open("c:" + item.ids.slice(0, 16))[0];
-      if (phone) send(phone, prefixed(Uint8Array.of(NOTICE_OFFLINE), u32Bytes(item.requestId)));
+      if (phone) this.send(phone, prefixed(Uint8Array.of(NOTICE_OFFLINE), u32Bytes(item.requestId)));
     });
     if (!this.pending.length) this.releaseHold();
   }
@@ -2355,6 +2372,7 @@ export class Room extends DurableObject<Env> {
 
   /** Tells the other side, once, that a socket is gone: the computer about a phone, every phone about the computer. */
   private async ended(ws: WebSocket): Promise<void> {
+    this.flow.forget(ws);
     const side = ws.deserializeAttachment() as Attachment | null;
     if (!side || side.notified) return;
     ws.serializeAttachment({ ...side, notified: true } satisfies Attachment);
@@ -2362,7 +2380,7 @@ export class Room extends DurableObject<Env> {
       this.pending.drop(side.ids);
       if (!this.pending.length) this.releaseHold();
       const host = this.activeHost();
-      if (host) send(host, prefixed(side.ids, Uint8Array.of(NOTICE_PHONE_CLOSED)));
+      if (host) this.send(host, prefixed(side.ids, Uint8Array.of(NOTICE_PHONE_CLOSED)));
       else {
         const seat = await this.seatedV3();
         if (seat) await this.beginRecovery(seat.group, side.ids);
@@ -2370,9 +2388,48 @@ export class Room extends DurableObject<Env> {
     } else if (side.version !== "v3") {
       // What the phones still wait for will not be answered; they can try again at once. A v3
       // standby is already a usable seat, so its active peer disappearing is intentionally silent.
-      for (const phone of this.open("phone")) if (phone !== ws) send(phone, Uint8Array.of(NOTICE_HOST_CLOSED));
+      for (const phone of this.open("phone")) if (phone !== ws) this.send(phone, Uint8Array.of(NOTICE_HOST_CLOSED));
       if (!this.open("host").length) await this.clearGitHubSubscriptions();
     }
+  }
+
+  /**
+   * Every frame the room sends goes through the flow: in order, held while the peer is congested,
+   * and throttled while the session is heavy. `metered` marks forwarded traffic (requests and
+   * answers); the room's own notices keep their place in line but don't count toward the window.
+   */
+  private send(ws: WebSocket, data: Uint8Array, metered = false): boolean {
+    if (ws.readyState !== OPEN) return false;
+    const taken = this.flow.send(ws, data, Date.now(), metered);
+    this.armPump();
+    return taken;
+  }
+
+  private sendText(ws: WebSocket, data: string): boolean {
+    if (ws.readyState !== OPEN) return false;
+    const taken = this.flow.send(ws, data, Date.now(), false);
+    this.armPump();
+    return taken;
+  }
+
+  private armPump(): void {
+    if (this.pumpTimer !== undefined) return;
+    const now = Date.now();
+    const next = this.flow.nextPump(now);
+    if (next === null) return;
+    this.pumpTimer = setTimeout(() => {
+      this.pumpTimer = undefined;
+      this.flow.pump(Date.now());
+      this.armPump();
+    }, Math.max(1, next - now));
+  }
+
+  /** A session is over when the room has no computer and no phone left: nothing of its flow is kept. */
+  private resetFlowIfIdle(): void {
+    if (this.open("host").length || this.open("phone").length) return;
+    this.flow.reset();
+    if (this.pumpTimer !== undefined) clearTimeout(this.pumpTimer);
+    this.pumpTimer = undefined;
   }
 
   /** Closes a socket from this side. The reason is always one of our own fixed words. */

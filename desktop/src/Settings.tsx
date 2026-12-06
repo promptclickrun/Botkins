@@ -37,6 +37,8 @@ import { Button, Input } from "glisse";
 import { GlassTabBar } from "./GlisseUI";
 import type { AppUpdate, AppInfo, Bot, Catalog, MarketAgentTemplate, Preferences, State, NotificationSettings } from "./types";
 import ModelPicker from "./ModelPicker";
+import ModelHolds from "./ModelHolds";
+import { useModelCatalog } from "./providers";
 import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, CompactOnResumeSettings, BackgroundSettings, HarnessSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
 import Usage from "./Usage";
 import FleetSettings from "./FleetSettings";
@@ -274,6 +276,9 @@ export default function Settings({
   const subagentModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("subagent-models-v1");
   // Compaction has its own default and compact-on-resume window from "compaction-models-v1".
   const compactionModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("compaction-models-v1");
+  // A Backup model, and the holds it covers, from "model-failover-v1".
+  const failover = !state.remote?.using || !!state.remote.using.capabilities?.includes("model-failover-v1");
+  const modelCatalog = useModelCatalog();
   const sections = SECTIONS.filter((item) => {
     if (item.id === "team" && state.remote?.using) return false;
     if (item.id === "node" && state.remote?.using) return false;
@@ -555,6 +560,14 @@ export default function Settings({
                   <CompactOnResumeSettings settings={preferences} change={changePreferences} fail={fail} />
                 </Group>
               )}
+              {failover && (
+                <Group title="Backup model" footer="When a model reaches its usage limit or its provider signs out, the turn goes on with this one, also in routines, tasks and workflows. It is used only when it can do what the turn needs: its files, tools, browser and computer control, and pictures. With none set, the turn ends and says why.">
+                  <div className="set-row stacked set-picker">
+                    <ModelPicker scope="backup" id={null} value={settings.backupModel} bot={bots[0]} openProviders={() => setSection("account")} />
+                  </div>
+                </Group>
+              )}
+              {failover && <ModelHolds holds={state.modelHolds ?? []} models={modelCatalog.models} canClear={!memberHost} fail={fail} />}
               <HarnessSettings
                 settings={preferences}
                 change={changePreferences}
@@ -616,6 +629,7 @@ export default function Settings({
                 />
               </div>
               {view === "model" && (
+                <>
                 <Group title="Default model">
                   <div className="set-row stacked set-picker">
                     <ModelPicker
@@ -630,6 +644,14 @@ export default function Settings({
                     />
                   </div>
                 </Group>
+                {failover && (
+                  <Group title="Backup model" footer="This bot's own backup, used before the Backup model in Settings › General when its model can't answer.">
+                    <div className="set-row stacked set-picker">
+                      <ModelPicker key={id + "-backup"} scope="botBackup" id={id} value={bot.backupModel} inherited={settings.backupModel} bot={bot} openProviders={() => setSection("account")} />
+                    </div>
+                  </Group>
+                )}
+                </>
               )}
               {view === "profile" && (
                 <BotProfileForm key={id} bot={bot} busy={busy} act={act} done={() => setMessage("Bot updated.")} />

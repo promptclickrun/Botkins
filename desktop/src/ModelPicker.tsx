@@ -151,6 +151,8 @@ const INHERIT_LABELS = {
   routines: "Use the global default",
   subagents: "Use the parent chat's model",
   compaction: "Use the chat's model",
+  backup: "No backup model",
+  botBackup: "Use the Backup model in Settings",
   bot: "Use the global default",
   chat: "Use the bot's default",
   routine: "Use the routines default",
@@ -177,7 +179,7 @@ export default function ModelPicker({
   openProviders,
 }: {
   /** "message": the model for one message in a project chat, held like a routine's and given by `onChange`. */
-  scope: "global" | "routines" | "subagents" | "compaction" | "bot" | "chat" | "routine" | "message";
+  scope: "global" | "routines" | "subagents" | "compaction" | "backup" | "botBackup" | "bot" | "chat" | "routine" | "message";
   id: string | null;
   value?: ModelChoice;
   inherited?: ModelChoice;
@@ -487,7 +489,9 @@ export default function ModelPicker({
                       ? "Whichever model the chat that starts it runs on"
                       : scope === "compaction"
                         ? "Whichever model the chat runs on"
-                        : "Not set"}
+                        : scope === "backup"
+                          ? "A turn whose model can't answer ends and says why"
+                          : "Not set"}
                 </small>
               </span>
             </div>
@@ -703,7 +707,7 @@ export default function ModelPicker({
                     const next = fastFlip(
                       effectiveSpeed,
                       speedSettings.inherited,
-                      scope === "routine" || scope === "subagents" || scope === "compaction" || scope === "message" ? "routines" : scope,
+                      scope === "routine" || scope === "subagents" || scope === "compaction" || scope === "message" || scope === "backup" || scope === "botBackup" ? "routines" : scope,
                       preferredFast,
                     );
                     setSpeedEdit(next);

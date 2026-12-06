@@ -1535,7 +1535,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1");
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
@@ -3603,13 +3603,19 @@ export class MockBackend {
       return PROVIDERS.filter((p) => keyed || !KEYED[p.id]).map((p) => keyedStatus(this, p, { ...this.signIns.status(p, capable), enabled: !!this.state.settings.providers[p.id]?.enabled, ...(capable && KEYED[p.id] && { signInWays: { guided: false, token: true } }) }));
     },
     setModel(scope, id, value, fastMode) {
-      if (fastMode !== undefined && !["routines", "subagents", "compaction"].includes(scope)) {
+      if (fastMode !== undefined && !["routines", "subagents", "compaction", "backup", "botBackup"].includes(scope)) {
         const target = scope === "global" ? this.state.settings : scope === "bot" ? this.bot(id) : this.chat(id);
         if (fastMode === null) delete target.fastMode;
         else target.fastMode = fastMode;
       }
       if (scope === "global") this.state.settings.model = value ?? { model: "auto" };
-      else if (scope === "routines") {
+      else if (scope === "backup") {
+        if (value) this.state.settings.backupModel = value;
+        else delete this.state.settings.backupModel;
+      } else if (scope === "botBackup") {
+        if (value) this.bot(id).backupModel = value;
+        else delete this.bot(id).backupModel;
+      } else if (scope === "routines") {
         if (value) this.state.settings.routineModel = value;
         else delete this.state.settings.routineModel;
       } else if (scope === "subagents") {
@@ -3623,6 +3629,17 @@ export class MockBackend {
         if (value) target.model = value;
         else delete target.model;
       }
+    },
+    /** The demo's holds ("model-failover-v1"): one quota hold, to show the screen. */
+    modelHolds() {
+      this.state.modelHolds ??= [{ kind: "quota", key: "model:copilot/gpt-5", provider: "copilot", model: "gpt-5", since: Date.now(), until: Date.now() + 6 * 60 * 60 * 1000, strikes: 1, reason: "429 Too Many Requests" }];
+      return this.state.modelHolds;
+    },
+    clearModelHold(key) {
+      const before = this.handlers.modelHolds.call(this);
+      if (!before.some((hold) => hold.key === key)) throw new Error("There is no hold " + key + ".");
+      this.state.modelHolds = before.filter((hold) => hold.key !== key);
+      return this.state.modelHolds;
     },
     setProviderEnabled(id, enabled) {
       const next = { ...this.state.settings.providers, [id]: { enabled: !!enabled } };
