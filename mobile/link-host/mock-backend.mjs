@@ -1539,6 +1539,8 @@ export class MockBackend {
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1");
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
+    // "project-chat-v1": a project's own chat, the agent and model picked per message. BOTKINS_DEV_PROJECT_CHAT=off is an older computer.
+    if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off") this.capabilities.push("project-chat-v1");
     if (this.timeline) this.capabilities.push("turn-timeline-v1");
     // "bot-voice-v1": a bot may have a voice of its own. BOTKINS_DEV_BOT_VOICE=off is an older computer.
     this.botVoice = process.env.BOTKINS_DEV_BOT_VOICE !== "off";
@@ -3293,6 +3295,7 @@ export class MockBackend {
     setChatProject(chatId, projectId, mode, folder) {
       const chat = this.chat(chatId);
       if (this.turns.has(chatId)) throw new Error("Wait for the reply to finish before changing the project.");
+      if (chat.projectChat) throw new Error("A project's own chat stays in its project.");
       const project = projectId && this.state.projects.find((p) => p.id === projectId);
       if (projectId && !project) throw new Error("This project no longer exists.");
       if (chat.botIds?.length > 1 && project?.folder) throw new Error("Group chats are text only, so they can't use a project with a folder.");
@@ -3322,6 +3325,12 @@ export class MockBackend {
     send(id, value, options) {
       const chat = this.chat(id);
       const prompt = text(value, 32000, "message");
+      // "project-chat-v1": the agent the person picked answers, and joins the chat the first time.
+      const agent = chat.projectChat && options?.agent ? { botId: this.bot(options.agent.botId).id, ...(options.agent.model && { model: options.agent.model }) } : undefined;
+      if (agent) {
+        if (!chat.botIds.includes(agent.botId)) chat.botIds.push(agent.botId);
+        chat.lastAgent = agent.botId;
+      }
       const clientMessageId = options?.clientMessageId;
       const tag = typeof clientMessageId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(clientMessageId) ? { clientMessageId } : {};
       if (this.turns.has(id)) {
@@ -3338,7 +3347,7 @@ export class MockBackend {
       this.scheduled = null;
       const run = { id: "run-" + randomUUID().slice(0, 8), chatId: id, title: scheduled?.name ?? prompt.slice(0, 80), time: now(), status: "Working", detail: "", ...(options?.notify === false && { notify: false }), ...(scheduled?.deliver?.to === "none" && { noOutput: true }), ...(scheduled && { trigger: "scheduled", scheduleId: scheduled.id }) };
       this.state.runs.unshift(run);
-      addUserMessage(chat, { role: "user", text: prompt, ...tag, runId: run.id, time: now(), ...(options?.author && { author: options.author }), ...(typeof options?.quote === "string" && options.quote && { quote: options.quote }) }, options?.voiceId);
+      addUserMessage(chat, { role: "user", text: prompt, ...tag, ...(agent && { agent }), runId: run.id, time: now(), ...(options?.author && { author: options.author }), ...(typeof options?.quote === "string" && options.quote && { quote: options.quote }) }, options?.voiceId);
       const first = chat.title === "New chat";
       if (first) chat.title = prompt.slice(0, 40);
       chat.time = now();
@@ -3357,7 +3366,14 @@ export class MockBackend {
         if (spaceId) this.touch(spaceId);
         this.state.panels.push({ ...(spaceId && { spaceId }), ...(chat.createdBy && { createdBy: chat.createdBy }), id: "panel-" + randomUUID().slice(0, 8), key: randomUUID().slice(0, 8), botId: chat.botId, chatId: id, title: clip(what.split("\n")[0], 40), hidden: false, size: "small", revision: 1, updatedAt: now(), routine: null, blocks: [{ type: "markdown", text: "A made-up panel for: " + what }], asks: ["Add last week's numbers", "Make it a chart"] });
       }
-      this.turn(chat, run, prompt).catch((error) => console.error(error));
+      // In a project chat the picked agent answers: the demo's turn writes as the chat's bot, so it is that bot for the turn.
+      const speaker = agent ? chat.lastAgent : undefined;
+      if (speaker) chat.botId = speaker;
+      this.turn(chat, run, prompt).then(() => {
+        if (!speaker) return;
+        for (const message of chat.messages) if (message.runId === run.id && message.role === "assistant" && !message.botId) message.botId = speaker;
+        this.changed();
+      }).catch((error) => console.error(error));
     },
     // One subagent or teammate worker in full ("child-work-v1").
     childWorkDetail(chatId, id) {
@@ -4234,6 +4250,22 @@ export class MockBackend {
       project.lastUsed = now();
       return chat.id;
     },
+    // "project-chat-v1": a project's own chat, made once (the computer's `projects.projectChat`). A group underneath, with no folder.
+    projectChat(projectId, botId) {
+      const project = this.state.projects.find((p) => p.id === projectId);
+      if (!project) throw new Error("This project no longer exists.");
+      const found = this.state.chats.find((c) => c.projectChat && c.projectId === project.id);
+      if (found) {
+        delete found.archived;
+        return found.id;
+      }
+      const first = botId ? this.bot(botId) : this.state.bots.find((b) => !b.hidden);
+      if (!first) throw new Error("No bot can use this project yet. Give a bot access to it first.");
+      const chat = { id: "chat-" + randomUUID().slice(0, 8), projectChat: true, projectId: project.id, botId: first.id, botIds: [first.id], title: project.name, time: now(), mode: "default", messages: [] };
+      this.state.chats.unshift(chat);
+      project.lastUsed = now();
+      return chat.id;
+    },
     // "project-jobs-v1": jobs, made up (no git runs and nothing on disk is touched). A job is a chat with `job`;
     // its worktree's changes come from MADE_UP_JOB_FILES once its turn ended, and a prompt that says "conflict" or
     // "clash" clashes with main until the bot caught up. The setup list needs a yes, as the real one does.
@@ -4343,7 +4375,12 @@ export class MockBackend {
     removeProject(id) {
       const chats = this.state.chats.filter((chat) => chat.projectId === id);
       if (chats.some((c) => this.turns.has(c.id))) throw new Error("Wait for the reply to finish.");
-      for (const chat of chats) this.handlers.setChatProject.call(this, chat.id, null);
+      for (const chat of chats) {
+        // A project's own chat stays, as an ordinary chat ("project-chat-v1").
+        delete chat.projectChat;
+        delete chat.lastAgent;
+        this.handlers.setChatProject.call(this, chat.id, null);
+      }
       this.state.projects = this.state.projects.filter((p) => p.id !== id);
     },
     // "project-artifacts-v1": a project keeps a list of artifact ids, newest attached first.

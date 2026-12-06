@@ -8,6 +8,7 @@ import { useBot, useBots, useCan, useChat, useModels, usePart, useProviders, use
 import { api, attempt } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { chooseModel, effectiveModel, effortLabel, findModel, groupModels, type ModelGroup, modelKey, routineDefault } from "@/state/models";
+import { heldMessageModel } from "@/features/projects/projectChat";
 import { heldRoutineModel } from "@/features/work/routineModel";
 import { useProviderUsage } from "@/state/providerUsage";
 import { Badge, EmptyState, Group, haptic, IconButton, Label, Loading, ProviderIcon, radius, Row, Sheet, space, T, Tap, useTheme } from "@/ui";
@@ -19,8 +20,8 @@ import { moreAccessibilityLabel, moreLabel, pageGroups, pageMatches } from "./pa
 import { defaultProviderOf, describeChoice } from "./shared";
 
 type Section = ModelGroup["sections"][number];
-type Scope = "global" | "routines" | "subagents" | "compaction" | "bot" | "chat" | "routine";
-const SCOPES = ["routines", "subagents", "compaction", "bot", "chat", "routine"] as const;
+type Scope = "global" | "routines" | "subagents" | "compaction" | "bot" | "chat" | "routine" | "message";
+const SCOPES = ["routines", "subagents", "compaction", "bot", "chat", "routine", "message"] as const;
 const same = (a: ModelChoice | null | undefined, b: ModelChoice | null | undefined) =>
   (a ?? null) === (b ?? null) || (!!a && !!b && a.model === b.model && (a.provider ?? "") === (b.provider ?? "") && (a.reasoningEffort ?? "") === (b.reasoningEffort ?? ""));
 
@@ -127,7 +128,7 @@ function MoreRow({ rest, providerName, onPress }: { rest: number; providerName?:
 
 /**
  * Picks the model and thinking level for the computer, its routines ("routines": the Default
- * routines model), a bot, a chat, or a routine being edited ("routine": the choice goes back to the
+ * routines model), a bot, a chat, a project chat's next message ("message": handed back to the composer; `id` is the agent), or a routine being edited ("routine": the choice goes back to the
  * editor, which saves it with the routine; `id` is the routine's bot).
  */
 export default function ModelPicker() {
@@ -137,7 +138,9 @@ export default function ModelPicker() {
   const canCreateRoutine = useCan("today", "create");
   const canChangeRoutine = useCan("today", "manage");
   const canRoutine = canCreateRoutine || canChangeRoutine;
-  if (!(params.scope === "routine" ? canRoutine : canManage)) return <Sheet title="Model"><EmptyState title="Your team role can't change models" /></Sheet>;
+  // A project chat's next message ("message", `id` is its agent): whoever may chat there picks it.
+  const canChat = useCan("agents", "chat");
+  if (!(params.scope === "routine" ? canRoutine : params.scope === "message" ? canChat : canManage)) return <Sheet title="Model"><EmptyState title="Your team role can't change models" /></Sheet>;
   return <Picker />;
 }
 
@@ -145,11 +148,11 @@ function Picker() {
   const params = useLocalSearchParams<{ scope?: string; id?: string }>();
   const scope: Scope = SCOPES.find((name) => name === params.scope) ?? "global";
   const chat = useChat(scope === "chat" ? params.id : undefined);
-  const bot = useBot(scope === "bot" || scope === "routine" ? params.id : chat?.botId);
+  const bot = useBot(scope === "bot" || scope === "routine" || scope === "message" ? params.id : chat?.botId);
   // The face on the thinking slider: this chat's or page's bot, otherwise the person's first one.
   const first = useBots()[0];
   const face = bot ?? first;
-  const held = scope === "routine" ? heldRoutineModel() : null;
+  const held = scope === "routine" ? heldRoutineModel() : scope === "message" ? heldMessageModel() : null;
   const { colors } = useTheme();
   const settings = useSettings();
   const speedAllowed = !!usePart("meta")?.capabilities?.includes("fast-mode-v1") && ["chat", "bot", "global"].includes(scope);
@@ -164,18 +167,20 @@ function Picker() {
   const defaultProvider = defaultProviderOf(providers);
 
   const saved =
-    (scope === "global" ? settings?.model : scope === "routines" ? settings?.routineModel : scope === "subagents" ? settings?.subagentModel : scope === "compaction" ? settings?.compactionModel : scope === "bot" ? bot?.model : scope === "routine" ? held?.value : chat?.model) ?? null;
+    (scope === "global" ? settings?.model : scope === "routines" ? settings?.routineModel : scope === "subagents" ? settings?.subagentModel : scope === "compaction" ? settings?.compactionModel : scope === "bot" ? bot?.model : scope === "routine" || scope === "message" ? held?.value : chat?.model) ?? null;
   const routineChat = !!chat?.schedules?.some((entry) => entry.routine);
   const inherited =
     scope === "chat"
       ? effectiveModel(settings, bot, chat ? { ...chat, model: undefined } : undefined)
       : scope === "routine"
         ? routineDefault(settings, bot)
+        : scope === "message"
+          ? effectiveModel(settings, bot)
         : scope === "bot" || scope === "routines"
           ? settings?.model
           : undefined;
   // What "no model of its own" is called here.
-  const inheritTitle = scope === "routines" ? "Use the global default" : scope === "subagents" ? "Use the parent chat's model" : scope === "compaction" ? "Use the chat's model" : scope === "routine" || routineChat ? "Use the routines default" : "Use default";
+  const inheritTitle = scope === "message" ? "Use the agent's default" : scope === "routines" ? "Use the global default" : scope === "subagents" ? "Use the parent chat's model" : scope === "compaction" ? "Use the chat's model" : scope === "routine" || routineChat ? "Use the routines default" : "Use default";
   const [choice, setChoice] = useState<ModelChoice | null>(saved);
   const [query, setQuery] = useState("");
   // How many pages of models each provider shows, and a search's matches: one each when the
@@ -227,7 +232,7 @@ function Picker() {
 
   const pick = (model: ModelInfo) => setChoice(chooseModel(model, choice?.reasoningEffort));
   const save = async () => {
-    if (scope === "routine") {
+    if (scope === "routine" || scope === "message") {
       held?.set(choice);
       router.back();
       return;
@@ -305,7 +310,7 @@ function Picker() {
   ) : null;
 
   return (
-    <Sheet title="Model" action={scope === "routine" ? "Done" : "Save"} onAction={() => void save()} actionDisabled={(same(choice, saved) && (speed ?? null) === (savedSpeed ?? null)) || (scope === "global" && !choice)} actionLoading={busy} footer={footer}>
+    <Sheet title="Model" action={scope === "routine" || scope === "message" ? "Done" : "Save"} onAction={() => void save()} actionDisabled={(same(choice, saved) && (speed ?? null) === (savedSpeed ?? null)) || (scope === "global" && !choice)} actionLoading={busy} footer={footer}>
       {!models ? (
         <Loading />
       ) : models.length === 0 ? (
