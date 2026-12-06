@@ -24,6 +24,8 @@ export function chatDisplayField(value?: Record<string, unknown> | null, current
 export function cleanChatDisplay(value: unknown): Partial<SyncedChatDisplay> | null;
 export function carouselOrderField(value?: unknown): string[];
 export function cleanCarouselOrder(value: unknown): string[];
+export function chatChipOrderField(value?: unknown): string[];
+export function cleanChatChipOrder(value: unknown): string[];
 export function canonicalBotRef(serverId: string | null | undefined, rawBotId: string): string;
 export function applyCanonicalCarouselOrder<T>(
   items: T[],

@@ -137,8 +137,11 @@ function openHostSocket(base, identity) {
 }
 
 /** Fake GitHub OAuth + REST API server that records token mint bodies to prove single-repo scoping. */
-async function startFakeGitHubAppServer({ appId, clientId, clientSecret, codes, installations }) {
+async function startFakeGitHubAppServer({ appId, clientId, clientSecret, codes, installations, appSlug = "botkins-agent" }) {
   const mintedRequests = [];
+  /** `${repo}:${login}` for each collaborator permission check, in order. */
+  const permissionRequests = [];
+  const isJwt = (bearer) => bearer.split(".").length === 3;
   const server = createServer((req, res) => {
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
@@ -223,6 +226,60 @@ async function startFakeGitHubAppServer({ appId, clientId, clientSecret, codes, 
         return;
       }
 
+      // The app itself and one installation, as the App JWT sees them (to confirm an ended installation).
+      if (req.method === "GET" && url.pathname === "/app") {
+        if (!isJwt(bearer)) {
+          res.writeHead(401, { "content-type": "application/json" });
+          res.end(JSON.stringify({ message: "Bad JWT" }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ id: Number(appId), slug: appSlug }));
+        return;
+      }
+      const instMatch = /^\/app\/installations\/(\d+)$/.exec(url.pathname);
+      if (req.method === "GET" && instMatch) {
+        const inst = installations[Number(instMatch[1])];
+        if (!isJwt(bearer) || !inst || inst.mint === "gone") {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end(JSON.stringify({ message: "Not Found" }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ id: inst.id, suspended_at: inst.mint === "suspended" ? "2026-12-05T00:00:00Z" : null }));
+        return;
+      }
+
+      // A collaborator's permission on a repo, read with an installation token. `inst.access[login]`
+      // overrides what the user's OAuth code says; an unknown login answers 404.
+      const permMatch = /^\/repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/.exec(url.pathname);
+      if (req.method === "GET" && permMatch) {
+        const repo = decodeURIComponent(permMatch[1]).toLowerCase();
+        const login = decodeURIComponent(permMatch[2]);
+        permissionRequests.push(`${repo}:${login}`);
+        if (!bearer.startsWith("ghs_SECRET_MINTED_")) {
+          res.writeHead(401, { "content-type": "application/json" });
+          res.end(JSON.stringify({ message: "Bad credentials" }));
+          return;
+        }
+        const inst = Object.values(installations).find((i) => i.repos.includes(repo));
+        let perms = inst?.access?.[`${repo}:${login}`];
+        if (perms === undefined) {
+          const code = Object.values(codes).find((c) => c.login === login && inst && c.installationIds.includes(inst.id));
+          const entry = (code?.reposByInstallation?.[inst?.id] ?? []).find((e) => (typeof e === "string" ? e : e.full_name) === repo);
+          perms = entry ? (typeof entry === "string" ? { pull: true, push: true, admin: false } : entry.permissions) : null;
+        }
+        if (!perms) {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end(JSON.stringify({ message: "Not Found" }));
+          return;
+        }
+        const level = perms.admin ? "admin" : perms.push ? "write" : perms.pull ? "read" : "none";
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ permission: level, user: { login, permissions: { ...perms } } }));
+        return;
+      }
+
       // Mint installation access token (requires RS256 App JWT)
       const mintMatch = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(url.pathname);
       if (req.method === "POST" && mintMatch) {
@@ -234,7 +291,7 @@ async function startFakeGitHubAppServer({ appId, clientId, clientSecret, codes, 
           return;
         }
         // GitHub answers an uninstalled installation with 404, a suspended one with 403 naming the suspension.
-        if (inst.mint === "gone") {
+        if (inst.mint === "gone" || inst.mint === "gone-unconfirmed") {
           res.writeHead(404, { "content-type": "application/json" });
           res.end(JSON.stringify({ message: "Not Found" }));
           return;
@@ -268,6 +325,7 @@ async function startFakeGitHubAppServer({ appId, clientId, clientSecret, codes, 
   return {
     base: `http://127.0.0.1:${port}`,
     mintedRequests,
+    permissionRequests,
     close: () => server.close(),
   };
 }
@@ -295,11 +353,23 @@ const FAKE_CODES = {
   code_dora_inst4: {
     userToken: "ghu_DORA",
     login: "dora",
-    installationIds: [4004, 5005, 6006],
+    installationIds: [4004, 5005, 6006, 7007],
     reposByInstallation: {
       4004: [{ full_name: "gone/app", permissions: { pull: true, push: true, admin: true } }],
       5005: [{ full_name: "paused/app", permissions: { pull: true, push: true, admin: true } }],
       6006: [{ full_name: "hook/app", permissions: { pull: true, push: true, admin: true } }],
+      7007: [{ full_name: "wrongkey/app", permissions: { pull: true, push: true, admin: true } }],
+    },
+  },
+  code_erin_inst8: {
+    userToken: "ghu_ERIN",
+    login: "erin",
+    installationIds: [8008],
+    reposByInstallation: {
+      8008: [
+        { full_name: "downer/app", permissions: { pull: true, push: true, admin: false } },
+        { full_name: "downer/docs", permissions: { pull: true, push: true, admin: false } },
+      ],
     },
   },
   code_alice_inst1: {
@@ -392,6 +462,8 @@ const FAKE_INSTALLATIONS = {
   4004: { id: 4004, accountLogin: "gone", accountType: "Organization", repositorySelection: "selected", repos: ["gone/app"] },
   5005: { id: 5005, accountLogin: "paused", accountType: "Organization", repositorySelection: "selected", repos: ["paused/app"] },
   6006: { id: 6006, accountLogin: "hook", accountType: "Organization", repositorySelection: "selected", repos: ["hook/app"] },
+  7007: { id: 7007, accountLogin: "wrongkey", accountType: "Organization", repositorySelection: "selected", repos: ["wrongkey/app"] },
+  8008: { id: 8008, accountLogin: "downer", accountType: "Organization", repositorySelection: "selected", repos: ["downer/app", "downer/docs"] },
   1001: { id: 1001, accountLogin: "acme", accountType: "Organization", repositorySelection: "selected", repos: ["acme/app", "acme/docs"] },
   2002: { id: 2002, accountLogin: "beta", accountType: "Organization", repositorySelection: "selected", repos: ["beta/secret"] },
   3001: { id: 3001, accountLogin: "orgsel", accountType: "Organization", repositorySelection: "selected", repos: ["orgsel/public-one", "orgsel/private-secret"] },
@@ -1044,6 +1116,99 @@ function runRevocationSuite(name, getTarget) {
   });
 }
 
+/** A mint 404 that GitHub does not confirm (a wrong app id or key) unbinds nothing. */
+function runUnconfirmedGoneSuite(name, getTarget) {
+  describe(`An unconfirmed 404 at mint on ${name}`, () => {
+    it("keeps the binding when GET /app/installations/{id} still shows the installation", async () => {
+      const { base } = getTarget();
+      const host = await makeHostIdentity();
+      const conn = await openHostSocket(base, host);
+      try {
+        assert.equal((await fetch(`${base}${GITHUB_SETUP_PATH}?installation_id=7007&code=code_dora_inst4&state=${encodeURIComponent(host.setupState())}`)).status, 200);
+        assert.deepEqual((await conn.nextMessage()).installations.map((i) => i.installationId), [7007]);
+        FAKE_INSTALLATIONS[7007].mint = "gone-unconfirmed";
+        conn.ws.send(host.tokenFrame("wrongkey/app"));
+        assert.equal((await conn.nextMessage()).error, "installation_gone");
+        conn.ws.send(host.listInstallationsFrame());
+        const listed = await conn.nextMessage();
+        assert.equal(listed.type, "github-installations-result", "no unbind push came first");
+        assert.deepEqual(listed.installations.map((i) => i.installationId), [7007]);
+        delete FAKE_INSTALLATIONS[7007].mint;
+        conn.ws.send(host.tokenFrame("wrongkey/app"));
+        assert.equal((await conn.nextMessage()).ok, true);
+      } finally {
+        delete FAKE_INSTALLATIONS[7007].mint;
+        await conn.close();
+      }
+    });
+  });
+}
+
+/**
+ * With no expiry, the binder's access is checked again with GitHub (every time here: the window is 0).
+ * A write -> read downgrade clamps tokens; a read -> none removal drops the repo and then the binding.
+ */
+function runAccessRecheckSuite(name, getTarget) {
+  describe(`Binder access re-check on ${name}`, () => {
+    it("writes a downgrade back, drops a repo the binder lost, and unbinds when no repo is left", async () => {
+      const { base, fakeGitHub } = getTarget();
+      const host = await makeHostIdentity();
+      const conn = await openHostSocket(base, host);
+      try {
+        assert.equal((await fetch(`${base}${GITHUB_SETUP_PATH}?installation_id=8008&code=code_erin_inst8&state=${encodeURIComponent(host.setupState())}`)).status, 200);
+        const bound = await conn.nextMessage();
+        assert.deepEqual(bound.installations[0].repos, ["downer/app", "downer/docs"]);
+
+        // Unchanged access: a token with write, after a check with GitHub, and no push to the host.
+        const checksBefore = fakeGitHub.permissionRequests.length;
+        conn.ws.send(host.tokenFrame("downer/app"));
+        const first = await conn.nextMessage();
+        assert.equal(first.type, "github-token-result");
+        assert.equal(first.ok, true);
+        assert.equal(first.permissions.issues, "write");
+        assert.deepEqual(fakeGitHub.permissionRequests.slice(checksBefore), ["downer/app:erin"]);
+
+        // Write -> read: the token is clamped to read, and the host hears the new permissions first.
+        FAKE_INSTALLATIONS[8008].access = { "downer/app:erin": { pull: true, push: false, admin: false } };
+        conn.ws.send(host.tokenFrame("downer/app"));
+        const lowered = await conn.nextMessage();
+        assert.equal(lowered.type, "github-installations");
+        assert.deepEqual(lowered.installations[0].repoPermissions.find((r) => r.fullName === "downer/app"), { fullName: "downer/app", pull: true, push: false, admin: false });
+        const readOnly = await conn.nextMessage();
+        assert.equal(readOnly.ok, true);
+        assert.equal(readOnly.permissions.issues, "read");
+        assert.equal(readOnly.permissions.pull_requests, "read");
+
+        // Read -> none on a subscribed repo: the event is checked first, the repo leaves, nothing is delivered.
+        conn.ws.send(host.subscribeFrame(["downer/app", "downer/docs"]));
+        assert.deepEqual((await conn.nextMessage()).allowed, ["downer/app", "downer/docs"]);
+        FAKE_INSTALLATIONS[8008].access["downer/docs:erin"] = null;
+        const body = issuePayload("downer/docs", 8008, 801);
+        const res = await fetch(`${base}${GITHUB_EVENTS_PATH}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-github-event": "issue_comment", "x-github-delivery": `recheck-801-${name.length}`, "x-hub-signature-256": hmacHeader(WEBHOOK_SECRET, body) },
+          body,
+        });
+        assert.equal(res.status, 204, "a private event is not delivered to a binder who lost the repo");
+        const dropped = await conn.nextMessage();
+        assert.equal(dropped.type, "github-installations");
+        assert.deepEqual(dropped.installations[0].repos, ["downer/app"]);
+        conn.ws.send(host.tokenFrame("downer/docs"));
+        assert.equal((await conn.nextMessage()).error, "not_bound");
+
+        // The last repo goes too: the binding is unbound.
+        FAKE_INSTALLATIONS[8008].access["downer/app:erin"] = null;
+        conn.ws.send(host.tokenFrame("downer/app"));
+        assert.deepEqual((await conn.nextMessage()).installations, []);
+        assert.equal((await conn.nextMessage()).error, "not_bound");
+      } finally {
+        delete FAKE_INSTALLATIONS[8008].access;
+        await conn.close();
+      }
+    });
+  });
+}
+
 // ---- Cloudflare Worker (wrangler dev) target ---------------------------------------------------
 
 const instances = [];
@@ -1099,6 +1264,8 @@ async function startDev(vars) {
 
 let workerFakeGh;
 let workerDev;
+/** A second Worker that checks binder access on every token and delivery. */
+let workerRecheckDev;
 
 before(async () => {
   workerFakeGh = await startFakeGitHubAppServer({
@@ -1119,6 +1286,18 @@ before(async () => {
     GITHUB_API_BASE: workerFakeGh.base,
     GITHUB_WEB_BASE: workerFakeGh.base,
   });
+  workerRecheckDev = await startDev({
+    RATE_LIMITS: "off",
+    GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET,
+    GITHUB_AGENT_APP_ID: APP_ID,
+    GITHUB_AGENT_APP_SLUG: "botkins-agent",
+    GITHUB_AGENT_APP_KEY: APP_PEM,
+    GITHUB_AGENT_CLIENT_ID: CLIENT_ID,
+    GITHUB_AGENT_CLIENT_SECRET: CLIENT_SECRET,
+    GITHUB_API_BASE: workerFakeGh.base,
+    GITHUB_WEB_BASE: workerFakeGh.base,
+    GITHUB_ACCESS_RECHECK_MS: "0",
+  });
 });
 
 after(() => {
@@ -1133,6 +1312,8 @@ runRelayProductSuite("Cloudflare Worker (wrangler dev)", () => ({
 }));
 
 runRevocationSuite("Cloudflare Worker (wrangler dev)", () => ({ base: workerDev.base }));
+runUnconfirmedGoneSuite("Cloudflare Worker (wrangler dev)", () => ({ base: workerDev.base }));
+runAccessRecheckSuite("Cloudflare Worker (wrangler dev)", () => ({ base: workerRecheckDev.base, fakeGitHub: workerFakeGh }));
 
 // ---- Self-hosted Node relay target -------------------------------------------------------------
 
@@ -1143,8 +1324,12 @@ let nodeOldServer;
 let nodeOldBase;
 let nodeDir;
 let nodeOldDir;
+let nodeRecheckServer;
+let nodeRecheckBase;
 /** A host whose binding was saved 30 days ago with a 7-day `expiresAt` (the old format). */
 let oldHost;
+/** The same, for a binder who has since lost access to the repo. */
+let staleHost;
 let nodeLogs = "";
 const origLog = console.log;
 
@@ -1153,6 +1338,7 @@ describe("Node relay setup & teardown", () => {
     nodeDir = mkdtempSync(path.join(tmpdir(), "botkins-node-gh-agent-"));
     nodeOldDir = mkdtempSync(path.join(tmpdir(), "botkins-node-gh-agent-old-"));
     oldHost = await makeHostIdentity();
+    staleHost = await makeHostIdentity();
     const day = 24 * 60 * 60 * 1000;
     writeFileSync(
       path.join(nodeOldDir, "github-bindings.json"),
@@ -1160,6 +1346,7 @@ describe("Node relay setup & teardown", () => {
         installations: [{ installationId: 1001, accountLogin: "acme", accountType: "Organization", installerLogin: "alice", repositorySelection: "selected", repos: ["acme/app"], suspended: false, updatedAt: Date.now() - 30 * day }],
         roomBindings: {
           [oldHost.room]: [{ installationId: 1001, installerLogin: "alice", boundAt: Date.now() - 30 * day, expiresAt: Date.now() - 23 * day, repoPermissions: [{ fullName: "acme/app", pull: true, push: true, admin: false }] }],
+          [staleHost.room]: [{ installationId: 1001, installerLogin: "zed", boundAt: Date.now() - 30 * day, expiresAt: Date.now() - 23 * day, repoPermissions: [{ fullName: "acme/app", pull: true, push: true, admin: false }] }],
         },
       }),
     );
@@ -1203,6 +1390,21 @@ describe("Node relay setup & teardown", () => {
     });
     await new Promise((res) => nodeOldServer.listen(0, "127.0.0.1", res));
     nodeOldBase = `http://127.0.0.1:${nodeOldServer.address().port}`;
+
+    nodeRecheckServer = createRelay({
+      limits: false,
+      githubWebhookSecret: WEBHOOK_SECRET,
+      githubAgentAppId: APP_ID,
+      githubAgentAppSlug: "botkins-agent",
+      githubAgentAppKey: APP_PEM,
+      githubAgentClientId: CLIENT_ID,
+      githubAgentClientSecret: CLIENT_SECRET,
+      githubApiBase: nodeFakeGh.base,
+      githubWebBase: nodeFakeGh.base,
+      githubAccessRecheckMs: 0,
+    });
+    await new Promise((res) => nodeRecheckServer.listen(0, "127.0.0.1", res));
+    nodeRecheckBase = `http://127.0.0.1:${nodeRecheckServer.address().port}`;
   });
 
   after(() => {
@@ -1211,6 +1413,8 @@ describe("Node relay setup & teardown", () => {
     nodeServer?.close();
     nodeOldServer?.closeAllConnections?.();
     nodeOldServer?.close();
+    nodeRecheckServer?.closeAllConnections?.();
+    nodeRecheckServer?.close();
     nodeFakeGh?.close();
     rmSync(nodeDir, { recursive: true, force: true });
     rmSync(nodeOldDir, { recursive: true, force: true });
@@ -1223,9 +1427,11 @@ describe("Node relay setup & teardown", () => {
   }));
 
   runRevocationSuite("Self-hosted Node relay (node/server.mjs)", () => ({ base: nodeBase }));
+  runUnconfirmedGoneSuite("Self-hosted Node relay (node/server.mjs)", () => ({ base: nodeBase }));
+  runAccessRecheckSuite("Self-hosted Node relay (node/server.mjs)", () => ({ base: nodeRecheckBase, fakeGitHub: nodeFakeGh }));
 
   describe("A binding older than 7 days on Self-hosted Node relay (node/server.mjs)", () => {
-    it("saved with a past expiresAt, it lists, subscribes, mints and delivers with no reinstall", async () => {
+    it("saved with a past expiresAt, it is checked with GitHub once, then lists, subscribes, mints and delivers with no reinstall", async () => {
       const conn = await openHostSocket(nodeOldBase, oldHost);
       try {
         conn.ws.send(oldHost.listInstallationsFrame());
@@ -1234,8 +1440,19 @@ describe("Node relay setup & teardown", () => {
         assert.equal(listed.installations[0].expired, undefined);
         conn.ws.send(oldHost.subscribeFrame(["acme/app"]));
         assert.deepEqual((await conn.nextMessage()).allowed, ["acme/app"]);
+        // Never checked since it was saved: the first token checks alice's access with GitHub, which now
+        // reads admin (the saved row said push only), so the host hears the new permissions first.
+        const checksBefore = nodeFakeGh.permissionRequests.length;
+        conn.ws.send(oldHost.tokenFrame("acme/app"));
+        const rechecked = await conn.nextMessage();
+        assert.equal(rechecked.type, "github-installations");
+        assert.deepEqual(rechecked.installations[0].repoPermissions, [{ fullName: "acme/app", pull: true, push: true, admin: true }]);
+        assert.equal((await conn.nextMessage()).ok, true);
+        assert.deepEqual(nodeFakeGh.permissionRequests.slice(checksBefore), ["acme/app:alice"]);
+        // Checked now: the next token asks GitHub nothing.
         conn.ws.send(oldHost.tokenFrame("acme/app"));
         assert.equal((await conn.nextMessage()).ok, true);
+        assert.equal(nodeFakeGh.permissionRequests.length, checksBefore + 1);
         const body = issuePayload("acme/app", 1001, 701);
         const res = await fetch(`${nodeOldBase}${GITHUB_EVENTS_PATH}`, {
           method: "POST",
@@ -1246,6 +1463,19 @@ describe("Node relay setup & teardown", () => {
         const frame = await conn.nextMessage();
         assert.equal(frame.type, "github-delivery");
         assert.equal(frame.repository, "acme/app");
+      } finally {
+        await conn.close();
+      }
+    });
+
+    it("saved for a binder who has since lost the repo, it does not come back", async () => {
+      const conn = await openHostSocket(nodeOldBase, staleHost);
+      try {
+        conn.ws.send(staleHost.tokenFrame("acme/app"));
+        assert.deepEqual((await conn.nextMessage()).installations, []);
+        assert.equal((await conn.nextMessage()).error, "not_bound");
+        conn.ws.send(staleHost.subscribeFrame(["acme/app"]));
+        assert.deepEqual((await conn.nextMessage()).allowed, []);
       } finally {
         await conn.close();
       }

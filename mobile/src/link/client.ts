@@ -8,6 +8,7 @@ import type { PairTarget } from "./pairing";
 import type { ProfileHost } from "./profile";
 import { normalizeCode } from "./pairing";
 import { isRelayHost } from "./relay";
+import { StreamUnavailable } from "./stream";
 import { sha256 } from "@noble/hashes/sha2.js";
 import type { ChatSummary, ReasoningDelta, ReasoningView, Run, RunSummary, Step } from "./types";
 
@@ -555,6 +556,8 @@ export type LinkOptions = {
   textStreaming?(route: LinkRoute): boolean | TextMode;
 };
 
+/** After a direct stream failed, how long the phone polls before it tries one again. */
+const STREAM_RETRY_MS = 5 * 60_000;
 /** How a reply's text is followed: as it is written, in whole words now and then, or whole when it ends. */
 export type TextMode = "live" | "chunks" | "whole";
 
@@ -584,6 +587,10 @@ export class LinkClient {
   private sentMode: TextMode = "live";
   private sentText: TextMode = "live";
   private supportsPush = false;
+  /** Whether the computer streams a follow on a direct address ("sync-stream-v1"), once it has said. */
+  private supportsStream = false;
+  /** Until when a direct follow is not tried: a stream that could not open or went silent polls instead. */
+  private streamOffUntil = 0;
   private pushSession: Session | null = null;
   /** Whether the computer sends text in chunks ("text-chunks-v1"), once it has said. */
   private supportsChunks: boolean | undefined;
@@ -904,6 +911,7 @@ export class LinkClient {
         this.chatBase = undefined;
         this.runBases.clear();
         this.supportsPush = false;
+        this.supportsStream = false;
         this.supportsChunks = undefined;
         this.have = {};
         this.reasonings.clear();
@@ -1256,8 +1264,15 @@ export class LinkClient {
         const requestChatDeltas = this.options.chatSummaryDeltas && this.supportsChatDeltas !== false;
         const requestStepDeltas = this.options.runStepDeltas && this.options.lightSteps && this.supportsStepDeltas !== false;
         if (poll.signal.aborted) continue;
-        const push = !quick && routeOf(session) === "relay" && this.supportsPush &&
-          "supportsPush" in this.options.fetch && this.options.fetch.supportsPush === true;
+        // Pushed parts on one channel: the relay's socket, or on a direct address a streamed answer
+        // ("sync-stream-v1"). A wake's quick check always polls, and so does a direct path whose stream failed.
+        const transport = this.options.fetch as { supportsPush?: boolean; supportsStream?: boolean };
+        const route = routeOf(session);
+        const push = !quick && (route === "relay"
+          ? this.supportsPush && transport.supportsPush === true
+          : this.supportsStream && transport.supportsStream === true && Date.now() >= this.streamOffUntil);
+        const streaming = push && route === "direct";
+        let streamed = false;
         const accept = (news: SyncNews) => {
           if (this.lifetime !== lifetime || poll.signal.aborted) return;
           failures = 0;
@@ -1275,6 +1290,7 @@ export class LinkClient {
             const meta = news.parts.meta as { capabilities?: string[] } | undefined;
             if (meta) {
               this.supportsPush = meta.capabilities?.includes("sync-push-v1") === true;
+              this.supportsStream = meta.capabilities?.includes("sync-stream-v1") === true;
               this.supportsTextWatch = meta.capabilities?.includes("text-watch-v1") === true;
               this.supportsChunks = meta.capabilities?.includes("text-chunks-v1") === true;
               this.supportsStepDeltas = meta.capabilities?.includes("run-step-deltas-v1") === true;
@@ -1305,7 +1321,22 @@ export class LinkClient {
             if (timeout <= 0) throw new Error("The wake check expired");
           }
           news = await this.request<SyncNews>(push ? "link.follow" : "link.sync", [args],
-            timeout, poll.signal, session, push ? accept : undefined);
+            timeout, poll.signal, session, push ? (part) => {
+              streamed = true;
+              accept(part);
+            } : undefined);
+        } catch (error) {
+          // A direct stream that could not open, carried nothing, or went silent past its deadline (it
+          // stalled; the computer sends at least a heartbeat every 25 s): something on the way won't
+          // stream. Poll on this path for a while. A stream that worked and then broke is a lost
+          // connection, handled below like any other.
+          const stalled = error instanceof Error && error.name === "AbortError";
+          if (streaming && !poll.signal.aborted && !(error instanceof Retry) && (error instanceof StreamUnavailable || !streamed || stalled)) {
+            this.streamOffUntil = Date.now() + STREAM_RETRY_MS;
+            if (this.pushSession === session) this.pushSession = null;
+            if (error instanceof StreamUnavailable) throw new Retry();
+          }
+          throw error;
         } finally {
           pollLedger.release();
         }

@@ -114,7 +114,9 @@ for (const busy of [false, true]) {
     let renders = 0;
     const screen = await mount(el(Profiler, { id: "home", onRender: () => { renders++; } }, el(Home)));
     t.after(screen.unmount);
-    const before = wire.syncs;
+    // A direct phone follows on one stream ("sync-stream-v1"): count what arrives, polled or pushed.
+    const deliveries = () => wire.syncs + wire.pushes;
+    const before = deliveries();
     let stores = 0;
     t.after(useApp.subscribe(() => stores++));
     renders = scans = 0;
@@ -124,10 +126,10 @@ for (const busy of [false, true]) {
       await act(() => advance(busy ? 100 : 1000));
     }
     const stats = timers.snapshot();
-    t.diagnostic(JSON.stringify({ seconds: busy ? 10 : 100, syncs: wire.syncs - before, stores, renders, scans, timers: stats }));
+    t.diagnostic(JSON.stringify({ seconds: busy ? 10 : 100, deliveries: deliveries() - before, requests: wire.requests, stores, renders, scans, timers: stats }));
     assert.equal(renders, 0);
     assert.equal(stores, busy ? 10 : 0);
-    assert.equal(wire.syncs - before, busy ? 10 : 4);
+    assert.equal(deliveries() - before, busy ? 10 : 4);
     assert.equal(scans, 0, "the pinned rows skip the activity scan when only step counts changed");
     assert.deepEqual(stats.active, ["link/client.ts"]);
     assert.deepEqual(stats.fired, {});

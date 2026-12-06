@@ -1,6 +1,7 @@
 // The chips over the Chats list. Hold one, then move, to put it in its place (the drag of
 // src/features/spaces/sortable.tsx, side by side); VoiceOver has Move left and Move right. The leftmost
-// chip is the one the Chats screen opens on. The order is this phone's (`prefs.chatChipOrder`).
+// chip is the one the Chats screen opens on. The order is `prefs.chatChipOrder`, synced with the
+// computer as `settings.chatChipOrder` so the desktop app has the same one.
 import { type ReactNode, useMemo, useState } from "react";
 import { useWindowDimensions } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
@@ -13,7 +14,7 @@ import { type ChatChip, type ChatFilter, withChipAt, withChipMoved } from "./sec
 // The row has one group. Its heading is only where the row starts, so a chip can be dropped first.
 const START: SortItem = { key: "head", kind: "head", zone: "chips" };
 
-export function ChatChips({ chips, picked, onPick, trailing }: { chips: ChatChip[]; picked: ChatFilter; onPick: (value: ChatFilter) => void; trailing?: ReactNode }) {
+export function ChatChips({ chips, picked, onPick, trailing, saved }: { chips: ChatChip[]; picked: ChatFilter; onPick: (value: ChatFilter) => void; trailing?: ReactNode; /** The saved order, so chips this screen doesn't show keep their place. */ saved?: readonly string[] }) {
   const { width } = useWindowDimensions();
   const view = useSharedValue(0);
   const content = useSharedValue(0);
@@ -37,7 +38,7 @@ export function ChatChips({ chips, picked, onPick, trailing }: { chips: ChatChip
     across: true,
     build: () => [START, ...chips.map((chip): SortItem => ({ key: chip.value, kind: "row", zone: "chips" }))],
     scroll,
-    onDrop: (key, _zone, index) => setPrefs({ chatChipOrder: withChipAt(chips, key as ChatFilter, index) }),
+    onDrop: (key, _zone, index) => setPrefs({ chatChipOrder: withChipAt(chips, key as ChatFilter, index, saved) }),
     onDragging: setLifted,
   });
   return (
@@ -66,8 +67,8 @@ export function ChatChips({ chips, picked, onPick, trailing }: { chips: ChatChip
           const chip = item.kind === "row" ? chips.find((one) => one.value === item.key) : undefined;
           if (!chip) return <SortCell key={item.key} item={item} look="chip" />;
           const at = chips.indexOf(chip);
-          const left = withChipMoved(chips, chip.value, -1);
-          const right = withChipMoved(chips, chip.value, 1);
+          const left = withChipMoved(chips, chip.value, -1, saved);
+          const right = withChipMoved(chips, chip.value, 1, saved);
           const label = chip.count ? chip.label + " · " + chip.count : chip.label;
           return (
             <SortCell key={item.key} item={item} look="chip" style={{ paddingRight: space.sm }}>

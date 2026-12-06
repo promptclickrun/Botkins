@@ -11,7 +11,7 @@
 //    person gives the mark itself.
 import { MAX_CHANGES } from "../hill-climber.mjs";
 import { backgroundField } from "../startup.mjs";
-import { AGENT_MESSAGE_MODES, appearanceField, BACKDROPS, clarificationPrompts, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
+import { AGENT_MESSAGE_MODES, appearanceField, BACKDROPS, clarificationPrompts, COMPACT_ON_RESUME_MAX, COMPACT_ON_RESUME_MIN, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
 import { HARNESSES } from "../harness/index.mjs";
 import { AUTO_SUMMARIZE_MAX, AUTO_SUMMARIZE_MIN } from "../summaries.mjs";
 import { MAC_LEVELS, MAC_TOOLS } from "../mactools.mjs";
@@ -20,7 +20,7 @@ import { TASK_LIMITS, taskLimits } from "../task-limits.mjs";
 import { usageCsv } from "../usage.mjs";
 import { defaultWorkspacePrune, MAX_KEEP_DAYS, MIN_KEEP_DAYS, PRUNE_MODES, workspacePruneField } from "../workspace-prune.mjs";
 import { TOOL_LOADING_VALUES, toolLoadingField } from "../tool-defer.mjs";
-import { CHAT_BOT_TAPS, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, carouselOrderField, chatDisplayField } from "../link/settings-sync.mjs";
+import { CHAT_BOT_TAPS, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, carouselOrderField, chatChipOrderField, chatDisplayField } from "../link/settings-sync.mjs";
 import { ControlError } from "./socket.mjs";
 
 const bad = (message, code = "BAD_ARGUMENT") => new ControlError(message, code);
@@ -67,6 +67,7 @@ export const PREFERENCES = {
   selfImprovementMaxChanges: { type: "count", min: 1, max: 10, about: "Changes one self-improvement review may make, for bots without their own number (`botkins bots learning <bot> --max-changes`): 1 to 10, or default (3)" },
   longPromptCache: switches("Keep a chat's prompt cache for about an hour where the provider supports it"),
   toolCallTimeoutMinutes: { type: "minutes", min: 1, max: TOOL_CALL_TIMEOUT_MAX, about: "Stop a tool that runs longer than this many minutes without progress: off, or 1 to " + TOOL_CALL_TIMEOUT_MAX },
+  compactOnResumeMinutes: { type: "minutes", min: COMPACT_ON_RESUME_MIN, max: COMPACT_ON_RESUME_MAX, about: "Compact a large chat on resume after being idle this many minutes (uses the Default compaction model): off, or " + COMPACT_ON_RESUME_MIN + " to " + COMPACT_ON_RESUME_MAX },
   autoSummarize: { type: "turns", about: "Turns between a chat's summaries into a new title, on the Default routines model: off, or 5 to 30" },
   tasksMax: { type: "count", min: TASK_LIMITS.tasksMax.min, max: TASK_LIMITS.tasksMax.max, about: "Task Board tasks that run at once on this computer (default: $BOTKINS_TASKS_MAX, else " + TASK_LIMITS.tasksMax.fallback + ")" },
   tasksPerBot: { type: "count", min: TASK_LIMITS.tasksPerBot.min, max: TASK_LIMITS.tasksPerBot.max, about: "Task Board tasks that one bot runs at once, each in its own chat (default: $BOTKINS_TASKS_PER_BOT, else " + TASK_LIMITS.tasksPerBot.fallback + ")" },
@@ -103,6 +104,7 @@ export const PREFERENCES = {
   "chatDisplay.wrapCode": switches("Wrap long lines in code blocks"),
   "chatDisplay.timestamps": switches("Show timestamps under messages"),
   carouselOrder: { type: "ids", about: "Synced agent carousel order (bot IDs or hostId::botId refs), comma-separated or none" },
+  chatChipOrder: { type: "ids", about: "Synced Threads chip order, leftmost is the default view (all, unread, running, archived, section:<id>), comma-separated or none" },
   "proactive.chatMode": choice(["main", "new"], "Where your proactive chat alerts land: Main chat or New chat every time"),
   "proactive.enabled": switches("Experimental: the computer's switch for the Proactive agent (each bot's own is `botkins bots proactive`)"),
   "workspacePrune.auto": switches("Automatically prune old workspace runs at startup and once a day"),
@@ -155,6 +157,7 @@ function wholeSettings(settings = {}) {
     sidebar: sidebarField(settings.sidebar),
     chatDisplay: chatDisplayField(settings.chatDisplay),
     carouselOrder: carouselOrderField(settings.carouselOrder),
+    chatChipOrder: chatChipOrderField(settings.chatChipOrder),
     proactive: { ...defaultProactive, ...settings.proactive },
     workspacePrune: workspacePruneField(settings.workspacePrune),
     toolLoading: toolLoadingField(settings.toolLoading),
@@ -225,7 +228,7 @@ function parsePreference(key, spec, value) {
     }
     case "minutes": {
       const word = typeof value === "string" ? value.trim().toLowerCase() : value;
-      const minutes = OFF.includes(word) ? 0 : typeof word === "number" ? word : /^\d{1,3}$/.test(word) ? Number(word) : NaN;
+      const minutes = OFF.includes(word) ? 0 : typeof word === "number" ? word : /^\d{1,4}$/.test(word) ? Number(word) : NaN;
       if (minutes !== 0 && !(Number.isInteger(minutes) && minutes >= spec.min && minutes <= spec.max)) throw refuse("off, or " + spec.min + " to " + spec.max + " minutes");
       return minutes;
     }

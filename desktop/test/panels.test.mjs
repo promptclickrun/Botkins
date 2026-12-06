@@ -141,7 +141,10 @@ test("Botkins 0.1 data is retained on migration and cache clearing", (t) => {
   ws.clearCatalogs();
   const saved = open().state.chats.filter(c => !c.main);
   assert.equal(saved.length, 1);
-  const { sessions, ...rest } = saved[0];
+  // createdAt and completedAt are filled once from the chat's own times (desktop/chat-times.mjs).
+  const { sessions, createdAt, completedAt, ...rest } = saved[0];
   assert.deepEqual(rest, old.chats[0]);
+  assert.equal(createdAt, old.chats[0].time);
+  assert.equal(completedAt, old.chats[0].time);
   assert.deepEqual(sessions, { copilot: { through: 1 } });
 });

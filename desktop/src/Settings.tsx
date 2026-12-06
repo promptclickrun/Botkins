@@ -37,7 +37,7 @@ import { Button, Input } from "glisse";
 import { GlassTabBar } from "./GlisseUI";
 import type { AppUpdate, AppInfo, Bot, Catalog, MarketAgentTemplate, Preferences, State, NotificationSettings } from "./types";
 import ModelPicker from "./ModelPicker";
-import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, BackgroundSettings, HarnessSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
+import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, CompactOnResumeSettings, BackgroundSettings, HarnessSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
 import Usage from "./Usage";
 import FleetSettings from "./FleetSettings";
 import AccessSettings from "./AccessSettings";
@@ -273,6 +273,8 @@ export default function Settings({
   const routineModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("routine-models-v1");
   // Subagents have their own default from "subagent-models-v1".
   const subagentModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("subagent-models-v1");
+  // Compaction has its own default and compact-on-resume window from "compaction-models-v1".
+  const compactionModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("compaction-models-v1");
   const sections = SECTIONS.filter((item) => {
     // An owner's own device does everything the other computer's window does (owner-calls.mjs); an older computer says so in its capabilities.
     if (item.id === "team" && state.remote?.using && (state.remote.using.member || !state.remote.using.capabilities?.includes("teams-v1"))) return false;
@@ -545,6 +547,14 @@ export default function Settings({
                   <div className="set-row stacked set-picker">
                     <ModelPicker scope="subagents" id={null} value={settings.subagentModel} bot={bots[0]} openProviders={() => setSection("account")} />
                   </div>
+                </Group>
+              )}
+              {compactionModels && (
+                <Group title="Default compaction model" footer="Compact on resume uses this model to summarize a large idle chat before your next turn. With none set, it uses the chat's model.">
+                  <div className="set-row stacked set-picker">
+                    <ModelPicker scope="compaction" id={null} value={settings.compactionModel} bot={bots[0]} openProviders={() => setSection("account")} />
+                  </div>
+                  <CompactOnResumeSettings settings={preferences} change={changePreferences} fail={fail} />
                 </Group>
               )}
               <HarnessSettings

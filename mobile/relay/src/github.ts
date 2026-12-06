@@ -851,6 +851,112 @@ export async function mintSingleRepoInstallationToken(
   }
 }
 
+/**
+ * How often a room's per-repo access is checked again against GitHub, before a token is minted or an
+ * event is delivered for that repo. A binding has no expiry, so this is what keeps a binder's lowered
+ * or lost access from outliving them. `raw` is a test-only override (milliseconds, 0 checks every time).
+ */
+export const GITHUB_ACCESS_RECHECK_MS = 24 * 60 * 60 * 1000;
+
+export function accessRecheckMsOf(raw: unknown): number {
+  const text = typeof raw === "string" ? raw.trim() : typeof raw === "number" ? String(raw) : "";
+  if (!/^\d{1,12}$/.test(text)) return GITHUB_ACCESS_RECHECK_MS;
+  return Number(text);
+}
+
+/**
+ * Asks GitHub whether an installation really ended, after a token mint answered 404 or 403. First
+ * `GET /app` must name this app (so a wrong app id or key can never read as "every installation is
+ * gone"), then `GET /app/installations/{id}` answers 404 (gone) or shows `suspended_at`.
+ */
+export async function confirmInstallationEnded(
+  app: Pick<GitHubAgentAppConfig, "appId" | "appSlug" | "privateKey">,
+  installationId: number,
+  options: { fetch?: typeof fetch; apiBase?: string; nowMs?: number } = {},
+): Promise<"gone" | "suspended" | "active" | "unknown"> {
+  const jwt = await appJwt(app.appId, app.privateKey, options.nowMs ?? Date.now());
+  if (!jwt) return "unknown";
+  const fetcher = options.fetch ?? globalThis.fetch;
+  const apiBase = (options.apiBase || GITHUB_API_BASE_DEFAULT).replace(/\/+$/, "");
+  try {
+    const appRes = await fetcher(`${apiBase}/app`, {
+      method: "GET",
+      headers: githubApiHeaders(`Bearer ${jwt}`),
+      signal: AbortSignal.timeout(GITHUB_OAUTH_TIMEOUT_MS),
+    });
+    if (!appRes.ok) return "unknown";
+    const appBody = (await appRes.json().catch(() => null)) as { slug?: unknown } | null;
+    if (typeof appBody?.slug !== "string" || appBody.slug.toLowerCase() !== app.appSlug.toLowerCase()) return "unknown";
+    const res = await fetcher(`${apiBase}/app/installations/${installationId}`, {
+      method: "GET",
+      headers: githubApiHeaders(`Bearer ${jwt}`),
+      signal: AbortSignal.timeout(GITHUB_OAUTH_TIMEOUT_MS),
+    });
+    if (res.status === 404) return "gone";
+    if (!res.ok) return "unknown";
+    const body = (await res.json().catch(() => null)) as { suspended_at?: unknown } | null;
+    if (!body) return "unknown";
+    return body.suspended_at ? "suspended" : "active";
+  } catch {
+    return "unknown";
+  }
+}
+
+export type GitHubBinderAccessCheck =
+  | { kind: "access"; pull: boolean; push: boolean; admin: boolean }
+  | { kind: "installation_gone" }
+  | { kind: "installation_suspended" }
+  | { kind: "unknown"; error: string };
+
+/**
+ * Checks again, with no action from the person, what the user who bound a room (`login`) may do on
+ * one repo now: a `metadata: read` installation token scoped to that repo reads
+ * `GET /repos/{repo}/collaborators/{login}/permission`. A repo that left the installation, or a user
+ * GitHub no longer knows, reads as no access. A gone or suspended installation is confirmed with
+ * `confirmInstallationEnded` first. Anything else (GitHub down, a timeout) is `unknown`, and the
+ * caller keeps what it had and asks again next time.
+ */
+export async function checkBinderRepoAccess(
+  app: Pick<GitHubAgentAppConfig, "appId" | "appSlug" | "privateKey">,
+  installationId: number,
+  repoFullName: string,
+  login: string,
+  options: { fetch?: typeof fetch; apiBase?: string; nowMs?: number } = {},
+): Promise<GitHubBinderAccessCheck> {
+  const cleanLogin = login.trim();
+  if (!/^[A-Za-z0-9-]{1,39}$/.test(cleanLogin)) return { kind: "unknown", error: "bad_login" };
+  const minted = await mintSingleRepoInstallationToken(app, installationId, repoFullName, { metadata: "read" }, options);
+  if (!minted.ok) {
+    if (minted.error === "repo_not_in_installation") return { kind: "access", pull: false, push: false, admin: false };
+    if (minted.error === "installation_gone" || minted.error === "installation_suspended") {
+      const confirmed = await confirmInstallationEnded(app, installationId, options);
+      if (confirmed === "gone") return { kind: "installation_gone" };
+      if (confirmed === "suspended") return { kind: "installation_suspended" };
+    }
+    return { kind: "unknown", error: minted.error };
+  }
+  const fetcher = options.fetch ?? globalThis.fetch;
+  const apiBase = (options.apiBase || GITHUB_API_BASE_DEFAULT).replace(/\/+$/, "");
+  try {
+    const res = await fetcher(
+      `${apiBase}/repos/${repoFullName.trim().toLowerCase()}/collaborators/${encodeURIComponent(cleanLogin)}/permission`,
+      { method: "GET", headers: githubApiHeaders(`Bearer ${minted.token}`), signal: AbortSignal.timeout(GITHUB_OAUTH_TIMEOUT_MS) },
+    );
+    if (res.status === 404) return { kind: "access", pull: false, push: false, admin: false };
+    if (!res.ok) return { kind: "unknown", error: `permission_${res.status}` };
+    const body = (await res.json().catch(() => null)) as { permission?: unknown; user?: { permissions?: unknown } } | null;
+    if (!body) return { kind: "unknown", error: "permission_invalid" };
+    const p = body.user?.permissions && typeof body.user.permissions === "object" ? (body.user.permissions as Record<string, unknown>) : null;
+    const level = typeof body.permission === "string" ? body.permission : "";
+    const admin = p ? p.admin === true : level === "admin";
+    const push = admin || (p ? p.push === true || p.maintain === true : level === "write");
+    const pull = push || (p ? p.pull === true || p.triage === true : level === "read");
+    return { kind: "access", pull, push, admin };
+  } catch {
+    return { kind: "unknown", error: "github_unreachable" };
+  }
+}
+
 /** Fetches the full repo list for an installation using the App JWT (used on `installation.created` when selection=all). */
 export async function fetchInstallationRepos(
   app: Pick<GitHubAgentAppConfig, "appId" | "privateKey">,

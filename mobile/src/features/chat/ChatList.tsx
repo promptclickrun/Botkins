@@ -29,6 +29,7 @@ import { messagePinKey, pinnedMessageRows } from "./messagePins";
 import { useMessagePins } from "./useMessagePins";
 import { ChatChips } from "./ChatChips";
 import { chatChips, type ChatFilter, chatsForFilter, runningChatIds } from "./sections";
+import { orderThreads } from "./threadsOrder";
 import { chatsPageUnreadChats, isChatsPageArchived, isChatsPageChat } from "./unread";
 
 // Let the UI thread reveal the placeholder rows while JS is busy preparing the section's rows. It
@@ -201,7 +202,7 @@ const ChatListResults = memo(function ChatListResults({
       archivedHere: (picked.startsWith("section:") ? chatsForFilter(archived, picked, sections, unreadIds, runningIds) : archived).filter(matches),
     };
   }, [conversations, archived, bots, needle, picked, sections, unreadIds, runningIds]);
-  const pinned = useMemo(() => shown.filter((chat) => chat.pinned).sort((a, b) => b.time - a.time), [shown]);
+  const pinned = useMemo(() => orderThreads(shown.filter((chat) => chat.pinned), runningIds), [shown, runningIds]);
   const { forChat, setPin } = useMessagePins();
   const pins = useMemo(() => pinnedMessageRows(chatsForFilter(chats, picked, sections, unreadIds, runningIds), bots, needle, forChat),
     [chats, picked, sections, unreadIds, runningIds, bots, needle, forChat]);
@@ -238,7 +239,7 @@ const ChatListResults = memo(function ChatListResults({
           </T>
         </View>
       ) : (
-        <ChatBoard chats={shown} archived={old} sections={sections} bots={bots} searching={!!needle} scroll={scroll} onDragging={onDragging} flat batchKey={`${picked}:${needle}:${showArchived ? 1 : 0}`} />
+        <ChatBoard chats={shown} archived={old} sections={sections} bots={bots} searching={!!needle} scroll={scroll} onDragging={onDragging} flat active={runningIds} batchKey={`${picked}:${needle}:${showArchived ? 1 : 0}`} />
       )}
       {archivedHere.length > 0 && (
         <Group>
@@ -439,6 +440,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
               <ChatChips
                 chips={chips}
                 picked={picked}
+                saved={chipOrder}
                 onPick={onPickFilter}
                 trailing={
                   <View style={{ flexDirection: "row", gap: space.sm, paddingRight: space.sm }}>

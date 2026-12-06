@@ -4,7 +4,22 @@ import { storageKey } from "./storage";
 import { HostChip } from "./RemoteHosts";
 import { useBotDrag } from "./useBotDrag";
 import { useChatDrag } from "./useChatDrag";
-import { chatGroups, chatsPageUnreadChats, hasChatSections, isVisibleInChatList, movedSection, type ChatGroup } from "./chatSections";
+import {
+  activeChatIds,
+  chatChips,
+  chatGroups,
+  chatsPageUnreadChats,
+  chipOrderMoved,
+  chipOrderWith,
+  hasChatSections,
+  isVisibleInChatList,
+  movedSection,
+  shownChip,
+  type ChatChip,
+  type ChatFilter,
+  type ChatGroup,
+} from "./chatSections";
+import { useSectionForm } from "./ChatSectionEditor";
 import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 import {
   memo,
@@ -59,7 +74,7 @@ import {
 import { Button, Input, SearchField } from "glisse";
 import { BotAvatar, activityLabel, botActivity, chatActivity } from "./Avatar";
 import Skeleton from "./Skeleton";
-import type { Bot, Chat, Section, State } from "./types";
+import type { Bot, Chat, ChatSection, Section, State } from "./types";
 import { memberTeam, teamCan } from "./teamAccess";
 import { CHAT_EXPORT_FORMATS, canExportChat, exportChat } from "./chatExport";
 import { skipReason, skippedLine, splitBulkSelection, toggleSelected, type SkipReason } from "./chatSelection";
@@ -396,6 +411,9 @@ const run = (actions: PageActions, p: Promise<unknown>) => void p.catch(actions.
 /** A call about chat sections: the computer's sentence is shown as it comes, without the window's wrapping. */
 const runSection = (actions: PageActions, p: Promise<unknown>) =>
   void p.catch((e: unknown) => actions.fail((e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, "")));
+/** The computer's sentence for a failed section call, without the window's wrapping. */
+const sectionFail = (actions: PageActions | undefined) => (e: unknown) =>
+  actions?.fail((e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, ""));
 
 /** Whether the computer in use keeps a Main chat for each bot (every current one does). */
 export const keepsMainChats = (state: State) => !state.remote?.using || state.remote.using.capabilities.includes("main-chat-v1");
@@ -1061,8 +1079,20 @@ export function SidebarBots({ state, actions, compact, selectedBotId }: { state:
 
 /* ----------------------------------------------------------------- chats */
 
+/** Asks before a section is deleted. Its chats stay. */
+const confirmSectionDelete = (ask: AskFn) => async (section: ChatSection) =>
+  !!(await ask({
+    title: "Delete “" + section.name + "”?",
+    body: "Its chats stay. They move out of the section.",
+    confirm: "Delete section",
+    danger: true,
+  }));
+
+/** Opens the section form: a new section (with a chat to file in it), or one to edit. */
+type OpenSection = ReturnType<typeof useSectionForm>["open"];
+
 /** A chat's "Move to section": each of the person's sections, None, then New section… ("chat-sections-v1"). */
-function chatSectionItem(state: State, chat: Chat, actions: PageActions, ask: AskFn): MenuItem {
+function chatSectionItem(state: State, chat: Chat, actions: PageActions, openSection: OpenSection): MenuItem {
   const sections = state.chatSections ?? [];
   const put = (sectionId: string | null) => runSection(actions, api()["link.chats.setSection"](chat.id, sectionId));
   return {
@@ -1079,28 +1109,14 @@ function chatSectionItem(state: State, chat: Chat, actions: PageActions, ask: As
       {
         label: "New section…",
         icon: FolderPlus,
-        run: () =>
-          runSection(
-            actions,
-            (async () => {
-              const name = await ask({
-                title: "New section",
-                body: chat.title + " moves into it.",
-                confirm: "Create section",
-                field: { label: "Section name", value: "", max: 40 },
-              });
-              if (!name) return;
-              const id = await api()["link.chats.addSection"](name);
-              await api()["link.chats.setSection"](chat.id, id);
-            })(),
-          ),
+        run: () => openSection({ chatId: chat.id, note: chat.title + " moves into it." }),
       },
     ],
   };
 }
 
-/** A section's menu on the Chats page: Rename…, Move up, Move down, Delete section…. */
-function chatSectionMenuItems(state: State, section: Section, actions: PageActions, ask: AskFn): MenuItem[] {
+/** A section's menu on the Chats page: Edit section…, Move up, Move down, Delete section…. */
+function chatSectionMenuItems(state: State, section: ChatSection, actions: PageActions, ask: AskFn, openSection: OpenSection): MenuItem[] {
   const sections = state.chatSections ?? [];
   const order = (by: -1 | 1) => movedSection(sections, section.id, by);
   const move = (by: -1 | 1) => {
@@ -1109,20 +1125,9 @@ function chatSectionMenuItems(state: State, section: Section, actions: PageActio
   };
   return [
     {
-      label: "Rename…",
+      label: "Edit section…",
       icon: Pencil,
-      run: () =>
-        runSection(
-          actions,
-          (async () => {
-            const name = await ask({
-              title: "Rename section",
-              confirm: "Rename",
-              field: { label: "Section name", value: section.name, max: 40 },
-            });
-            if (name && name !== section.name) await api()["link.chats.renameSection"](section.id, name);
-          })(),
-        ),
+      run: () => openSection({ section }),
     },
     { label: "Move up", icon: ArrowUp, disabled: !order(-1), run: () => move(-1) },
     { label: "Move down", icon: ArrowDown, disabled: !order(1), run: () => move(1) },
@@ -1135,13 +1140,7 @@ function chatSectionMenuItems(state: State, section: Section, actions: PageActio
         runSection(
           actions,
           (async () => {
-            const ok = await ask({
-              title: "Delete “" + section.name + "”?",
-              body: "Its chats stay. They move out of the section.",
-              confirm: "Delete section",
-              danger: true,
-            });
-            if (ok) await api()["link.chats.deleteSection"](section.id);
+            if (await confirmSectionDelete(ask)(section)) await api()["link.chats.deleteSection"](section.id);
           })(),
         ),
     },
@@ -1176,7 +1175,7 @@ export function exportChatItem(state: State, chat: Chat, fail: (error: unknown) 
   };
 }
 
-function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskFn): MenuItem[] {
+function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskFn, openSection: OpenSection): MenuItem[] {
   const titleItem = regenerateTitleItem(state, chat, actions.fail);
   const exportItem = exportChatItem(state, chat, actions.fail);
   const common: MenuItem[] = [
@@ -1186,7 +1185,7 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
       run: () => run(actions, api().setChatFlags(chat.id, { pinned: !chat.pinned })),
     },
     // Only when the computer in use keeps sections; without them the menu is as before.
-    ...(hasChatSections(state) ? [chatSectionItem(state, chat, actions, ask)] : []),
+    ...(hasChatSections(state) ? [chatSectionItem(state, chat, actions, openSection)] : []),
     ...(!isRoutineChat(chat)
       ? [
           {
@@ -1309,6 +1308,7 @@ export const ChatRow = memo(function ChatRow({
       : chat.messages.find((message) => message.author?.memberId === chat.createdBy)?.author?.name;
   const menu = useMenu();
   const dialogs = useAsk();
+  const sectionForm = useSectionForm(state, sectionFail(actions), confirmSectionDelete(dialogs.ask));
   if (!b) return null;
   const canChat = teamCan(state, "agents", "chat");
   const unread = !!chat.unread && !isRoutineChat(chat);
@@ -1316,7 +1316,7 @@ export const ChatRow = memo(function ChatRow({
   const controls = canChat || canMarkRead ? actions : undefined;
   const items = (): MenuItem[] =>
     canChat
-      ? chatMenuItems(state, chat, controls!, dialogs.ask)
+      ? chatMenuItems(state, chat, controls!, dialogs.ask, sectionForm.open)
       : [
           {
             label: "Mark read",
@@ -1414,6 +1414,7 @@ export const ChatRow = memo(function ChatRow({
       </button>
       {menu.node}
       {dialogs.node}
+      {sectionForm.node}
     </div>
   );
 });
@@ -1645,39 +1646,114 @@ export function HomePage({
 /** The sections folded in the chat lists, kept while the app is open (not saved). */
 const foldedChatSections = new Set<string>();
 
-type ChatFilterName = "All" | "Unread" | "Archived";
+/** The chips over a chat list, in the person's order, and the one shown: the picked one while it exists, else the leftmost. */
+function useChatChips(state: State, picked: ChatFilter | null, selectedChatId?: string) {
+  const showRoutineChats = !!state.settings.showRoutineChats;
+  const sections = hasChatSections(state) ? state.chatSections ?? [] : undefined;
+  const active = useMemo(() => activeChatIds(state), [state.streams, state.runs]);
+  const unread = chatsPageUnreadChats(state.chats).length;
+  const archived = state.chats.filter((c) => c.archived && isVisibleInChatList(c, { showRoutineChats, selectedChatId })).length;
+  const running = state.chats.filter((c) => !c.archived && active.has(c.id)).length;
+  const order = state.settings.chatChipOrder;
+  const chips = useMemo(() => chatChips(sections, { unread, running, archived }, order), [sections, unread, running, archived, order]);
+  return { chips, shown: shownChip(chips, picked), active };
+}
 
-/** The All / Unread / Archived chips plus the "Show routine chats" toggle over a chat list. */
+/** Saves the chip order; the leftmost chip is the view Threads opens on. */
+const saveChipOrder = (actions: PageActions, order: string[] | null) => {
+  if (order) run(actions, api().setPreferences({ chatChipOrder: order }));
+};
+
+/**
+ * The chips over a chat list (All, Running, Unread, Archived and each section) plus the "Show
+ * routine chats" toggle. Drag a chip to put it in order; the leftmost is the view Threads opens on.
+ * Each chip's menu, and Alt+Left / Alt+Right, move it without a mouse, and "Make default view" puts
+ * it first. The order is synced through the computer, so the phone has the same one.
+ */
 function ChatFilterChips({
   state,
   actions,
+  chips,
   filter,
   setFilter,
-  selectedChatId,
 }: {
   state: State;
   actions: PageActions;
-  filter: ChatFilterName;
-  setFilter: (f: ChatFilterName) => void;
-  selectedChatId?: string;
+  chips: ChatChip[];
+  filter: ChatFilter;
+  setFilter: (f: ChatFilter) => void;
 }) {
   const showRoutineChats = !!state.settings.showRoutineChats;
-  const unread = chatsPageUnreadChats(state.chats).length;
-  const archived = state.chats.filter((c) => c.archived && isVisibleInChatList(c, { showRoutineChats, selectedChatId })).length;
   const hasRoutines = state.chats.some((c) => isRoutineChat(c));
+  const saved = state.settings.chatChipOrder;
+  const menu = useMenu();
+  const [dragged, setDragged] = useState<ChatFilter | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const [said, setSaid] = useState("");
+  const moveTo = (value: ChatFilter, index: number) => {
+    const label = chips.find((chip) => chip.value === value)?.label ?? "";
+    setSaid(index === 0 ? label + " is now the default view." : label + " moved to place " + (index + 1) + ".");
+    saveChipOrder(actions, chipOrderWith(chips, value, index, saved));
+  };
+  const moveBy = (value: ChatFilter, by: -1 | 1) => {
+    const at = chips.findIndex((chip) => chip.value === value);
+    if (chipOrderMoved(chips, value, by, saved)) moveTo(value, at + by);
+  };
+  const chipMenu = (e: ReactMouseEvent<HTMLElement>, chip: ChatChip, at: number) =>
+    menu.show(e, chip.label, [
+      { label: "Make default view", icon: Star, disabled: at === 0, run: () => moveTo(chip.value, 0) },
+      { label: "Move left", icon: ChevronLeft, disabled: at === 0, run: () => moveBy(chip.value, -1) },
+      { label: "Move right", icon: ChevronRight, disabled: at === chips.length - 1, run: () => moveBy(chip.value, 1) },
+    ]);
+  const end = () => {
+    setDragged(null);
+    setOver(null);
+  };
   return (
     <div className="chip-row chat-filters" role="group" aria-label="Show chats">
-      {(
-        [
-          ["All", "All"],
-          ["Unread", unread ? "Unread · " + unread : "Unread"],
-          ["Archived", archived ? "Archived · " + archived : "Archived"],
-        ] as const
-      ).map(([f, label]) => (
-        <button key={f} className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
-          {label}
-        </button>
-      ))}
+      {chips.map((chip, at) => {
+        const label = chip.count ? chip.label + " · " + chip.count : chip.label;
+        const target = over === at && dragged !== null && dragged !== chip.value;
+        return (
+          <button
+            key={chip.value}
+            className={"chip chat-chip" + (dragged === chip.value ? " dragging" : "") + (target ? " drop-target" : "")}
+            aria-pressed={filter === chip.value}
+            aria-label={label + (at === 0 ? ", default view" : "")}
+            aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+            title={at === 0 ? "Default view. Drag to reorder." : "Drag to reorder. The leftmost chip is the default view."}
+            draggable={chips.length > 1}
+            onClick={() => setFilter(chip.value)}
+            onContextMenu={(e) => chipMenu(e, chip, at)}
+            onKeyDown={(e) => {
+              if (!e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+              e.preventDefault();
+              moveBy(chip.value, e.key === "ArrowLeft" ? -1 : 1);
+            }}
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", chip.value);
+              setDragged(chip.value);
+            }}
+            onDragOver={(e) => {
+              if (dragged === null) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              if (over !== at) setOver(at);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              // Dropped on a chip, the dragged one takes its place.
+              if (dragged !== null && dragged !== chip.value) moveTo(dragged, at);
+              end();
+            }}
+            onDragEnd={end}
+          >
+            {at === 0 && chips.length > 1 && <Star size={11} className="chat-chip-default" aria-hidden="true" />}
+            {label}
+          </button>
+        );
+      })}
       {(hasRoutines || showRoutineChats) && (
         <button
           className="chip"
@@ -1687,23 +1763,11 @@ function ChatFilterChips({
           Show routine chats
         </button>
       )}
+      <span className="chat-chips-said" aria-live="polite">
+        {said}
+      </span>
+      {menu.node}
     </div>
-  );
-}
-
-/** Makes a new chat section, from the Chats page header ("chat-sections-v1"). */
-function newChatSection(actions: PageActions, ask: AskFn) {
-  runSection(
-    actions,
-    (async () => {
-      const name = await ask({
-        title: "New section",
-        body: "Group chats into a section. Move chats in from their ⋯ menu, or drag them.",
-        confirm: "Create section",
-        field: { label: "Section name", value: "", max: 40 },
-      });
-      if (name) await api()["link.chats.addSection"](name);
-    })(),
   );
 }
 
@@ -1717,13 +1781,16 @@ const ChatList = memo(function ChatList({
   actions,
   query,
   filter,
+  active,
   selectedChatId,
   workers,
 }: {
   state: State;
   actions: PageActions;
   query: string;
-  filter: ChatFilterName;
+  filter: ChatFilter;
+  /** The chats with a turn under way: first in each group. */
+  active: ReadonlySet<string>;
   selectedChatId?: string;
   workers?: WorkerLinks;
 }) {
@@ -1732,6 +1799,7 @@ const ChatList = memo(function ChatList({
   const byChat = useMemo(() => (workers && showsWorkers(state) ? workersByChat(state.childWork) : undefined), [workers, state]);
   const menu = useMenu();
   const dialogs = useAsk();
+  const sectionForm = useSectionForm(state, sectionFail(actions), confirmSectionDelete(dialogs.ask));
   const drag = useChatDrag(state.chats, (e) => runSection(actions, Promise.reject(e)));
   const showRoutineChats = !!state.settings.showRoutineChats;
   const chats = state.chats;
@@ -1739,12 +1807,12 @@ const ChatList = memo(function ChatList({
   const sections = hasChatSections(state) ? state.chatSections ?? [] : undefined;
   const botNames = useMemo(() => new Map(state.bots.map((b) => [b.id, b.name])), [state.bots]);
   const groups = useMemo(
-    () => chatGroups({ chats, sections, query, filter, showRoutineChats, selectedChatId, botName: (c) => botNames.get(c.botId) }),
-    [chats, sections, query, filter, showRoutineChats, selectedChatId, botNames],
+    () => chatGroups({ chats, sections, active, query, filter, showRoutineChats, selectedChatId, botName: (c) => botNames.get(c.botId) }),
+    [chats, sections, active, query, filter, showRoutineChats, selectedChatId, botNames],
   );
   const matched = groups.some((group) => group.chats.length);
   // A chat is dragged into a section only where its menu could move it there.
-  const movable = !!sections && filter !== "Archived" && teamCan(state, "agents", "chat");
+  const movable = !!sections && filter !== "archived" && teamCan(state, "agents", "chat");
   // Shift+Click picks chats for a bulk Archive or Delete (src/chatSelection.ts).
   const canPick = teamCan(state, "agents", "chat");
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
@@ -1820,7 +1888,7 @@ const ChatList = memo(function ChatList({
     const { section } = group;
     // While searching, a folded section opens, so its matches show.
     const open = !!query || !folded.has(section.id);
-    const sectionMenu = (e: ReactMouseEvent<HTMLElement>) => menu.show(e, section.name, chatSectionMenuItems(state, section, actions, dialogs.ask));
+    const sectionMenu = (e: ReactMouseEvent<HTMLElement>) => menu.show(e, section.name, chatSectionMenuItems(state, section, actions, dialogs.ask, sectionForm.open));
     return (
       <div
         {...(movable ? drag.place(section.id) : {})}
@@ -1864,9 +1932,9 @@ const ChatList = memo(function ChatList({
             {skipped && <small>{skipped}</small>}
           </span>
           <span className="spacer" />
-          <button className="btn quiet" disabled={!bulk.targets.length} onClick={() => bulkRun(filter === "Archived" ? "restore" : "archive")}>
-            {filter === "Archived" ? <ArchiveRestore size={15} /> : <Archive size={15} />}
-            {filter === "Archived" ? "Restore" : "Archive"}
+          <button className="btn quiet" disabled={!bulk.targets.length} onClick={() => bulkRun(filter === "archived" ? "restore" : "archive")}>
+            {filter === "archived" ? <ArchiveRestore size={15} /> : <Archive size={15} />}
+            {filter === "archived" ? "Restore" : "Archive"}
           </button>
           <button className="btn quiet danger" disabled={!bulk.targets.length} onClick={() => bulkRun("delete")}>
             <Trash2 size={15} />
@@ -1905,10 +1973,14 @@ const ChatList = memo(function ChatList({
         <p className="group-foot bots-none">
           {query
             ? "No matching chats."
-            : filter === "Unread"
+            : filter === "unread"
               ? "You're all caught up."
-              : filter === "Archived"
+              : filter === "running"
+                ? "No chats are working right now."
+                : filter === "archived"
                 ? "No archived chats."
+                : filter.startsWith("section:")
+                ? "No chats here yet."
                 : !showRoutineChats && chats.some((c) => !c.archived && isRoutineChat(c))
                   ? "Routine chats are hidden."
                   : "No chats. Restore one from Archived."}
@@ -1916,6 +1988,7 @@ const ChatList = memo(function ChatList({
       )}
       {menu.node}
       {dialogs.node}
+      {sectionForm.node}
     </>
   );
 });
@@ -1935,11 +2008,14 @@ export function ChatsPage({
   /** Subagents and teammates show under their chat and open as threads ("child-work-v1"). */
   workers?: WorkerLinks;
 }) {
-  const [filter, setFilter] = useState<ChatFilterName>("All");
+  // Null until the person picks a chip: Threads opens on the leftmost one.
+  const [picked, setFilter] = useState<ChatFilter | null>(null);
+  const { chips, shown: filter, active } = useChatChips(state, picked);
   const deferredFilter = useDeferredValue(filter);
   const deferredQuery = useDeferredValue(query);
   const pending = deferredFilter !== filter || deferredQuery !== query;
   const dialogs = useAsk();
+  const sectionForm = useSectionForm(state, sectionFail(actions), confirmSectionDelete(dialogs.ask));
   const unread = chatsPageUnreadChats(state.chats).length;
   const canChat = teamCan(state, "agents", "chat");
   return (
@@ -1950,7 +2026,7 @@ export function ChatsPage({
         </div>
         <div className="page-actions">
           {hasChatSections(state) && canChat && (
-            <button className="btn quiet" onClick={() => newChatSection(actions, dialogs.ask)}>
+            <button className="btn quiet" onClick={() => sectionForm.open()}>
               <FolderPlus size={15} />
               New section
             </button>
@@ -1979,14 +2055,15 @@ export function ChatsPage({
           value={query}
           onValueChange={setQuery}
         />
-        <ChatFilterChips state={state} actions={actions} filter={filter} setFilter={setFilter} />
+        <ChatFilterChips state={state} actions={actions} chips={chips} filter={filter} setFilter={setFilter} />
       </div>
       {pending ? (
         <Skeleton rows={8} label="Loading" />
       ) : (
-        <ChatList state={state} actions={actions} query={deferredQuery} filter={deferredFilter} workers={workers} />
+        <ChatList state={state} actions={actions} query={deferredQuery} filter={deferredFilter} active={active} workers={workers} />
       )}
       {dialogs.node}
+      {sectionForm.node}
     </div>
   );
 }
@@ -2013,11 +2090,13 @@ export function ChatListColumn({
   fold?: ReactNode;
 }) {
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<ChatFilterName>("All");
+  const [picked, setFilter] = useState<ChatFilter | null>(null);
+  const { chips, shown: filter, active } = useChatChips(state, picked, selectedChatId);
   const deferredFilter = useDeferredValue(filter);
   const deferredQuery = useDeferredValue(query);
   const pending = deferredFilter !== filter || deferredQuery !== query;
   const dialogs = useAsk();
+  const sectionForm = useSectionForm(state, sectionFail(actions), confirmSectionDelete(dialogs.ask));
   const unread = chatsPageUnreadChats(state.chats).length;
   const canChat = teamCan(state, "agents", "chat");
   return (
@@ -2027,7 +2106,7 @@ export function ChatListColumn({
           <h2>Threads</h2>
           {fold}
           {hasChatSections(state) && canChat && (
-            <button className="icon-btn" aria-label="New section" title="New section" onClick={() => newChatSection(actions, dialogs.ask)}>
+            <button className="icon-btn" aria-label="New section" title="New section" onClick={() => sectionForm.open()}>
               <FolderPlus size={16} />
             </button>
           )}
@@ -2050,16 +2129,17 @@ export function ChatListColumn({
           value={query}
           onValueChange={setQuery}
         />
-        <ChatFilterChips state={state} actions={actions} filter={filter} setFilter={setFilter} selectedChatId={selectedChatId} />
+        <ChatFilterChips state={state} actions={actions} chips={chips} filter={filter} setFilter={setFilter} />
       </div>
       <div className="chatlist-scroll">
         {pending ? (
           <Skeleton rows={8} label="Loading" />
         ) : (
-          <ChatList state={state} actions={actions} query={deferredQuery} filter={deferredFilter} selectedChatId={selectedChatId} workers={workers} />
+          <ChatList state={state} actions={actions} query={deferredQuery} filter={deferredFilter} active={active} selectedChatId={selectedChatId} workers={workers} />
         )}
       </div>
       {dialogs.node}
+      {sectionForm.node}
     </section>
   );
 }
