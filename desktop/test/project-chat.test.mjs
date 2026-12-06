@@ -143,3 +143,18 @@ test("projectAgentChoice keeps only an agent id and a model choice", () => {
   assert.throws(() => projectAgentChoice({ botId: "" }));
   assert.throws(() => projectAgentChoice({ botId: "pip", model: "m" }));
 });
+
+test("a team member can only pick an agent their role may use in a project chat", async () => {
+  const { authorize } = await import("../desktop/link/team.mjs");
+  const team = {
+    roles: [{ id: "r", name: "Member", perms: { agents: ["view", "chat"], today: [], skills: [], mcp: [], plugins: [], settings: [] }, bots: ["b1"] }],
+    groups: [{ id: "g", name: "Group", roleId: "r" }],
+    members: [{ id: "m_a", name: "Ana", groupId: "g" }],
+    chats: { pc: ["m_a"] },
+    views: {},
+  };
+  const ana = { kind: "member", memberId: "m_a", name: "Ana", groupId: "g" };
+  const lookups = { chat: () => ({ id: "pc", botId: "b1", projectChat: true, createdBy: "owner" }), bot: (id) => ({ id }) };
+  assert.equal(authorize(ana, team, "send", ["pc", "hi", { agent: { botId: "b1" } }], lookups), "");
+  assert.match(authorize(ana, team, "send", ["pc", "hi", { agent: { botId: "b2" } }], lookups), /isn't available/);
+});

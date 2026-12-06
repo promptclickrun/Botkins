@@ -827,7 +827,12 @@ export type ChatSummary = {
   /** The people invited to it ("team-people-v1"): "owner" or a member's id. The owner and the chat's people get it. */
   invited?: string[];
   title: string;
+  /** The chat's last change. */
   time: number;
+  /** When the chat was made; never changes. An older computer leaves it out, and `time` stands in. */
+  createdAt?: number;
+  /** When the chat's last turn ended; set only as a turn ends. An older computer leaves it out, and `time` stands in. */
+  completedAt?: number;
   pinned?: boolean;
   archived?: boolean;
   unread?: boolean;
@@ -1675,6 +1680,8 @@ export type Preferences = {
   routineModel?: ModelChoice;
   /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
   subagentModel?: ModelChoice;
+  /** The Default compaction model ("compaction-models-v1"): compact-on-resume uses it before falling back to the chat's model. */
+  compactionModel?: ModelChoice;
   appearance: Appearance;
   /** Off by default: lets bots in owner chats inspect and click native apps on this computer via CUA driver. */
   computerUse?: boolean;
@@ -1723,6 +1730,8 @@ export type Preferences = {
   };
   /** Synced agent carousel order ("sync-settings-v1"): bot IDs or canonical `serverId::botId` refs. */
   carouselOrder?: string[];
+  /** Synced order of the chips over Threads ("sync-settings-v1"): "all", "unread", "running", "archived", "section:<id>". The leftmost is the view Threads opens on. */
+  chatChipOrder?: string[];
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures. Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;
@@ -1745,6 +1754,8 @@ export type Preferences = {
   longPromptCache?: boolean;
   /** Stop a tool that runs longer than this many minutes without progress (default 15, 0 = off). Missing on an older computer. */
   toolCallTimeoutMinutes?: number;
+  /** Idle window in minutes before resuming a large chat compacts its prior context with the compaction model (default 60, 0 = off). Missing on an older computer. */
+  compactOnResumeMinutes?: number;
   /** How allowed tools load on each turn: "always" (default, all allowed tools up front) or "deferred" (on-demand tools behind tool_search). Missing on an older computer. */
   toolLoading?: "always" | "deferred";
   /** Tools that run in Botkins on a Mac, switched there only: iMessage and Mail. Missing on an older computer or one that isn't a Mac. */
@@ -3148,8 +3159,8 @@ export type Calls = {
   respond(requestId: string, answer: RequestAnswer): void;
   clearApprovals(chatId?: string): void;
   models(): ModelInfo[];
-  /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"); null clears them. */
-  setModel(scope: "global" | "routines" | "subagents" | "bot" | "chat", id: string | null, value: ModelChoice | null, fastMode?: FastMode | null): void;
+  /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"); null clears them. */
+  setModel(scope: "global" | "routines" | "subagents" | "compaction" | "bot" | "chat", id: string | null, value: ModelChoice | null, fastMode?: FastMode | null): void;
   providers(refresh?: boolean): ProviderStatus[];
   /** The program harnesses (Pi and OMP): installed, version, and how to install. Unknown on an older computer. */
   harnesses(): HarnessStatus[];

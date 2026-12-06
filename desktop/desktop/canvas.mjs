@@ -249,6 +249,69 @@ export function forkTranscript(messages, botName, cap = 30000) {
   return transcript;
 }
 
+/**
+ * Extracts a compact list of touched file paths and key tool outcomes from a run's steps so
+ * coding chats keep track of what files were read/edited/run across compaction without dumping raw tool outputs.
+ */
+function runWorkMetadata(run) {
+  if (!run?.steps?.length) return "";
+  const files = new Set();
+  const cmds = [];
+  for (const step of run.steps) {
+    const kind = step.source ? "tool" : toolKind(step.name);
+    const label = typeof step.label === "string" ? step.label.trim() : "";
+    if (kind === "read" || kind === "write" || kind === "edit") {
+      let path = "";
+      if (typeof step.input === "string") {
+        const m = /"(?:path|file_path|filename)"\s*:\s*"([^"\n]{1,220})"/.exec(step.input);
+        if (m) path = m[1];
+      }
+      if (!path && label && label !== step.name && !/\s{2,}/.test(label)) path = label.slice(0, 180);
+      if (path) files.add(`${kind}: ${path}`);
+    } else if (kind === "command" && label && cmds.length < 6) {
+      const status = step.status === "Failed" ? " (failed)" : "";
+      cmds.push(label.slice(0, 120) + status);
+    }
+  }
+  const parts = [];
+  if (files.size) parts.push("files: " + [...files].slice(0, 16).join(", "));
+  if (cmds.length) parts.push("commands: " + cmds.join("; "));
+  return parts.length ? "[work: " + parts.join(" | ") + "]" : "";
+}
+
+/**
+ * Incremental transcript for compaction: chains off any existing `chat.compacted.text`, reads only
+ * messages from `chat.compacted.through` up to `end`, lifts the cap to 120k chars, and attaches
+ * compact file/command metadata from matching `runs` so coding context survives rollover.
+ */
+export function compactionTranscript(chat, botName, { end = chat.messages?.length ?? 0, runs = [], cap = 120_000 } = {}) {
+  const summary = chat.compacted && chat.compacted.through <= end ? chat.compacted : null;
+  const start = summary?.through ?? 0;
+  const messages = (chat.messages ?? []).slice(start, end);
+  const runById = new Map();
+  for (const r of runs ?? []) if (r?.id) runById.set(r.id, r);
+  const seenRuns = new Set();
+  const lines = [];
+  for (const m of messages) {
+    if (!m.text?.trim()) continue;
+    const who = m.role === "user" ? "User" : m.role === "command" ? "Command" : botName;
+    let text = m.text.trim();
+    if (m.quote) text = "(replying to: " + m.quote.trim().slice(0, 400) + ")\n" + text;
+    if (m.attachments?.length) text += "\n[attached: " + m.attachments.map((a) => a.name).join(", ") + "]";
+    if (m.role === "assistant" && m.runId && !seenRuns.has(m.runId)) {
+      seenRuns.add(m.runId);
+      const meta = runWorkMetadata(runById.get(m.runId));
+      if (meta) text += "\n" + meta;
+    }
+    lines.push(who + ": " + text);
+  }
+  const prior = summary?.text?.trim() ? "Previous summary:\n" + summary.text.trim() : "";
+  const tailBudget = prior ? Math.max(16_000, cap - prior.length - 4) : cap;
+  let tail = lines.join("\n\n");
+  if (tail.length > tailBudget) tail = "…" + tail.slice(-tailBudget);
+  return [prior, tail].filter(Boolean).join("\n\n");
+}
+
 /** Context carried into a fresh main-chat session. A fork made before compaction still uses that earlier history. */
 export function mainTranscript(chat, botName, end = chat.messages.length) {
   const summary = chat.compacted && chat.compacted.through <= end ? chat.compacted : null;

@@ -36,6 +36,8 @@ interface Env {
   APNS_HOST?: string;
   /** Tests only: replaces `https://api.github.com` for GitHub API calls. Unset in wrangler.jsonc. */
   GITHUB_API_BASE?: string;
+  /** Tests only: how old (ms) a binder's repo access may be before it is checked again with GitHub, in place of 24 hours. Unset in wrangler.jsonc. */
+  GITHUB_ACCESS_RECHECK_MS?: string;
   /** Tests only: replaces `https://github.com` for OAuth code exchange. Unset in wrangler.jsonc. */
   GITHUB_WEB_BASE?: string;
 }

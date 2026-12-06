@@ -205,7 +205,13 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
   }));
 
   const chatSections = Array.isArray(snap.chatSections)
-    ? snap.chatSections.map((section) => ({ ...section, id: s(section.id), ...meta }))
+    ? snap.chatSections.map((section) => ({
+        ...section,
+        id: s(section.id),
+        // A section's agent rule names that computer's bots, scoped like the bots themselves.
+        ...(Array.isArray(section.filters?.botIds) && { filters: { ...section.filters, botIds: section.filters.botIds.map(s) } }),
+        ...meta,
+      }))
     : undefined;
 
   const chats = (Array.isArray(snap.chats) ? snap.chats : []).map((chat) => ({
@@ -215,6 +221,7 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
     ...(Array.isArray(chat.botIds) && { botIds: chat.botIds.map(s) }),
     ...(hasText(chat.projectId) && { projectId: s(chat.projectId) }),
     ...(hasText(chat.sectionId) && { sectionId: s(chat.sectionId) }),
+    ...(Array.isArray(chat.matchedSectionIds) && { matchedSectionIds: chat.matchedSectionIds.map(s) }),
     ...(hasText(chat.forkedFrom) && { forkedFrom: s(chat.forkedFrom) }),
     ...(Array.isArray(chat.schedules) && {
       schedules: chat.schedules.map((sched) => ({

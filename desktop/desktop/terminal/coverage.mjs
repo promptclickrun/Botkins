@@ -572,6 +572,7 @@ export const CHANGES = {
   "models.speed": ([scope, id]) => id ?? scope,
   "models.routines": null,
   "models.subagents": null,
+  "models.compaction": null,
   "models.chat": 0,
   "chat.main": (args, value) => value?.chatId,
   "routines.run": 0,

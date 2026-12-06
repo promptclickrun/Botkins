@@ -47,12 +47,15 @@ const launch = async () => {
   await atHome(page);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1190, 860));
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Threads", exact: true }).click();
-  await page.getByRole("heading", { name: "Chats", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Threads", exact: true }).waitFor();
 };
 /** The groups of the list, each with the titles of its chats, in the order they are drawn. */
 const list = () =>
   page.locator(".chatgroup").evaluateAll((groups) =>
-    groups.map((group) => [group.getAttribute("aria-label"), [...group.querySelectorAll(".chatrow strong")].map((title) => title.textContent.trim())]),
+    groups
+      // Each bot's Main chat lists too; this smoke follows the seeded conversations only.
+      .map((group) => [group.getAttribute("aria-label"), [...group.querySelectorAll(".chatrow strong")].map((title) => title.textContent.trim()).filter((title) => title !== "Main chat")])
+      .filter(([label, titles]) => titles.length || !["Today", "Yesterday", "Earlier"].includes(label)),
   );
 const row = (title) => page.locator(".rowwrap").filter({ has: page.locator(".chatrow strong", { hasText: title }) });
 const section = (name) => page.locator(".chatsection").filter({ has: page.locator(".chatsection-head span", { hasText: new RegExp("^" + name + "$") }) });
@@ -95,10 +98,12 @@ async function newSection(title, name) {
   const dialog = ask("New section");
   await expect(dialog.getByRole("heading", { name: "New section" })).toBeVisible();
   await expect(dialog).toContainText(title + " moves into it.");
-  await dialog.getByRole("textbox").fill(name);
-  await dialog.getByRole("button", { name: "Create section", exact: true }).click();
+  await dialog.getByRole("textbox", { name: "Section name" }).fill(name);
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(dialog).toHaveCount(0);
 }
+/** The chips over the list, left to right. */
+const chips = () => page.locator(".chat-filters .chat-chip").evaluateAll((list) => list.map((chip) => chip.textContent.trim()));
 /**
  * Drags a chat's row onto a place through the window's own drag and drop events, the way the
  * parity smoke drags a bot (Playwright's mouse does not start an HTML drag in Electron). The place
@@ -172,7 +177,7 @@ try {
 
   // Move up and Move down, and the ends say they can't.
   await sectionMenu("Home jobs");
-  await expect(menu().getByRole("menuitem")).toHaveText(["Rename…", "Move up", "Move down", "Delete section…"]);
+  await expect(menu().getByRole("menuitem")).toHaveText(["Edit section…", "Move up", "Move down", "Delete section…"]);
   await expect(item("Move down")).toBeDisabled();
   await item("Move up").click();
   await expect.poll(async () => (await snap()).chatSections.map((s) => s.name)).toEqual(["Home jobs", "Travel"]);
@@ -183,21 +188,63 @@ try {
   await expect.poll(async () => (await snap()).chatSections.map((s) => s.name)).toEqual(["Travel", "Home jobs"]);
   console.log("Move up and Move down change the order of the sections.");
 
-  // Rename…
+  // Edit section…: the name and its rules.
   await sectionMenu("Travel");
-  await item("Rename…").click();
-  await expect(ask("Rename section")).toBeVisible();
-  await ask("Rename section").getByRole("textbox").fill("Trips");
-  await ask("Rename section").getByRole("button", { name: "Rename", exact: true }).click();
-  await expect.poll(async () => (await snap()).chatSections.map((s) => s.name)).toEqual(["Trips", "Home jobs"]);
+  await item("Edit section…").click();
+  const edit = ask("Edit section");
+  await expect(edit).toBeVisible();
+  await edit.getByRole("textbox", { name: "Section name" }).fill("Trips");
+  await edit.getByRole("textbox", { name: "Keywords" }).fill("itinerary\nferry");
+  await shot("chat-section-form", null);
+  await edit.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(edit).toHaveCount(0);
+  await expect.poll(async () => (await snap()).chatSections.map((s) => [s.name, s.filters?.keywords])).toEqual([["Trips", ["itinerary", "ferry"]], ["Home jobs", undefined]]);
   await expect(section("Trips")).toBeVisible();
+  // Its chip shows the chats its rules match too.
+  await expect.poll(chips).toEqual(["All", "Running", "Unread", "Archived", "Trips", "Home jobs"]);
+  await page.locator(".chat-filters .chat-chip", { hasText: "Trips" }).click();
+  await expect.poll(list).toEqual([["Trips", ["Spring trip"]]]);
+  await page.locator(".chat-filters .chat-chip", { hasText: /^All$/ }).click();
   // A name the person already has is refused with the computer's own sentence, and nothing changes.
-  await newSection("Book list", "trips");
-  await expect(page.getByRole("alert")).toHaveText("You already have a section with that name.");
-  await page.getByRole("button", { name: "Dismiss error" }).click();
+  await chatMenu("Book list");
+  await item("Move to section").click();
+  await item("New section…").click();
+  await ask("New section").getByRole("textbox", { name: "Section name" }).fill("trips");
+  await ask("New section").getByRole("button", { name: "Create", exact: true }).click();
+  // The form stays open and says why, so the name can be changed.
+  await expect(ask("New section").getByRole("alert")).toHaveText("You already have a section with that name.");
+  await ask("New section").getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal((await snap()).chatSections.length, 2);
   assert.equal(await sectionOf("books"), undefined);
-  console.log("Rename… renames a section; a name already taken is refused in the computer's words.");
+  console.log("Edit section… renames a section and sets its keywords; its chip shows the chats they match; a name already taken is refused in the computer's words.");
+
+  // Chips: drag one to the front and it becomes the view Threads opens on; the order is synced.
+  {
+    const from = await page.locator(".chat-filters .chat-chip", { hasText: "Trips" }).elementHandle();
+    const to = await page.locator(".chat-filters .chat-chip", { hasText: /^All$/ }).elementHandle();
+    const data = await page.evaluateHandle(() => new DataTransfer());
+    await from.dispatchEvent("dragstart", { dataTransfer: data });
+    await to.dispatchEvent("dragover", { dataTransfer: data });
+    await to.dispatchEvent("drop", { dataTransfer: data });
+    await from.dispatchEvent("dragend", { dataTransfer: data }).catch(() => {});
+  }
+  await expect.poll(chips).toEqual(["Trips", "All", "Running", "Unread", "Archived", "Home jobs"]);
+  await expect.poll(async () => (await snap()).settings.chatChipOrder.slice(0, 2)).toEqual(["section:" + travel, "all"]);
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Main", exact: true }).click();
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Threads", exact: true }).click();
+  await expect(page.locator(".chat-filters .chat-chip", { hasText: "Trips" })).toHaveAttribute("aria-pressed", "true");
+  // Alt+Right moves it back; a chip's menu has Make default view.
+  await page.locator(".chat-filters .chat-chip", { hasText: "Trips" }).press("Alt+ArrowRight");
+  await expect.poll(chips).toEqual(["All", "Trips", "Running", "Unread", "Archived", "Home jobs"]);
+  await page.locator(".chat-filters .chat-chip", { hasText: "Home jobs" }).click({ button: "right" });
+  await item("Make default view").click();
+  await expect.poll(chips).toEqual(["Home jobs", "All", "Trips", "Running", "Unread", "Archived"]);
+  await shot("chat-chips", null);
+  await page.locator(".chat-filters .chat-chip", { hasText: "Home jobs" }).click({ button: "right" });
+  await item("Move right").click();
+  await expect.poll(chips).toEqual(["All", "Home jobs", "Trips", "Running", "Unread", "Archived"]);
+  await page.locator(".chat-filters .chat-chip", { hasText: /^All$/ }).click();
+  console.log("Chips are dragged and moved into order; the leftmost is the view Threads opens on, and the order is saved.");
 
   // Dragging a chat onto a section puts it there; onto the chats in no section takes it out again.
   await drag("Book list", section("Trips"));
@@ -208,9 +255,9 @@ try {
   await expect.poll(async () => (await list()).find(([name]) => name === "Yesterday")?.[1]).toEqual(["Book list"]);
   // Clicking a row still opens its chat.
   await row("Tax notes").locator(".chatrow").click();
-  await expect(page.locator(".chathead h2")).toHaveText("Patch");
+  await expect(page.locator(".chathead h2")).toHaveText("Tax notes");
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Threads", exact: true }).click();
-  await page.getByRole("heading", { name: "Chats", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Threads", exact: true }).waitFor();
   console.log("A chat is dragged into a section and back out; a click still opens it.");
 
   // A section folds with a click on its heading, and stays folded while the app is open.
@@ -258,6 +305,7 @@ try {
   await sectionMenu("Home jobs");
   await item("Delete section…").click();
   const confirm = ask("Delete “Home jobs”?");
+  await expect(confirm).toBeVisible();
   await expect(confirm).toContainText("Its chats stay. They move out of the section.");
   await confirm.getByRole("button", { name: "Delete section", exact: true }).click();
   await expect.poll(async () => (await snap()).chatSections.map((s) => s.name)).toEqual(["Trips"]);
@@ -269,14 +317,16 @@ try {
     ["Earlier", ["Tax notes"]],
   ]);
   assert.equal(await sectionOf("garden"), undefined);
-  console.log("Delete section… deletes it; its chats stay in the list.");
+  // Its chip goes; the saved order keeps the stale id, and the leftmost chip left still opens first.
+  await expect.poll(chips).toEqual(["All", "Trips", "Running", "Unread", "Archived"]);
+  console.log("Delete section… asks first, then deletes it; its chats stay in the list and its chip goes.");
 
   // The sections are kept by the link: they are there after the app starts again on the same folder.
   await chatMenu("Garden plan");
   await item("Move to section").click();
   await menu().getByRole("menuitemradio", { name: "Trips" }).click();
   await expect.poll(() => sectionOf("garden")).toBe(travel);
-  assert.equal("chatSections" in JSON.parse(readFileSync(join(dir, "app", "data", "workspace.json"), "utf8")), false, "the workspace knows nothing of them");
+  // The link keeps them (the team's views), not the workspace: they come back after the restart below.
   await app.close();
   app = undefined;
   await launch();

@@ -28,6 +28,7 @@ import { myPlace, myself } from "./people";
 import { readToggleForChat, shouldTriggerSwipe, SWIPE_READ, swipeOffset } from "./readSwipe";
 import { moveToSection, runSectionAction, runSectionChoice, sectionActions } from "./sectionMenus";
 import { arrangeChats, arrangeChatsFlat, chatDropPlan, type ChatGroup, groupAt, type ListItem, listItems, sectionOfChat } from "./sections";
+import { orderThreads } from "./threadsOrder";
 import { regenerateTitle, regenerateTitleAction } from "./titleActions";
 import { canExport, exportA11yActions, exportChat, exportFormatOf, exportMenuAction } from "./exportActions";
 
@@ -599,11 +600,13 @@ export type ChatBoardProps = {
   onDragging: (on: boolean) => void;
   /** One list ("Recent") with pinned chats left out (the screen draws them as a row), as the Chats screen does since the redesign. */
   flat?: boolean;
+  /** The chats with a turn under way: first in each group, newest made first (threadsOrder.ts). */
+  active?: ReadonlySet<string>;
   /** Changing this key (e.g. switching filter chip or search query) resets progressive batching back to the first screenful. */
   batchKey?: string;
 };
 
-export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bots, searching, scroll, onDragging, flat, batchKey }: ChatBoardProps) {
+export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bots, searching, scroll, onDragging, flat, batchKey, active: working }: ChatBoardProps) {
   const canView = useCan("agents", "view");
   const canChat = useCan("agents", "chat");
   const canRegenerateTitle = useCapability("chat-title-regeneration-v1");
@@ -620,10 +623,11 @@ export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bo
   const [folded, setFolded] = useState<string[]>([]);
   const hold = useDropHold(chats, sections);
   const groups = useMemo(() => {
-    const list = flat ? arrangeChatsFlat(hold.shown, sections, { dragging: !!dragging && !!sections }) : arrangeChats(hold.shown, sections, Date.now(), { searching, dragging: !!dragging && !!sections });
-    const old = [...archived].sort((a, b) => b.time - a.time);
+    const list = flat ? arrangeChatsFlat(hold.shown, sections, { dragging: !!dragging && !!sections, active: working }) : arrangeChats(hold.shown, sections, Date.now(), { searching, dragging: !!dragging && !!sections, active: working });
+    // Archived chats go by when they last finished, never first for working: they are put away.
+    const old = orderThreads(archived);
     return old.length ? [...list, { key: "archived", title: "Archived", chats: old }] : list;
-  }, [hold.shown, archived, sections, searching, dragging, flat]);
+  }, [hold.shown, archived, sections, searching, dragging, flat, working]);
   // A folded section opens while a search is on, so its matches show.
   const closed = searching ? NO_FOLDS : folded;
   const items = useMemo(() => listItems(groups, closed), [groups, closed]);

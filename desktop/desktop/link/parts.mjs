@@ -43,6 +43,10 @@ function chatSummary(chat) {
     ...(chat.createdBy && { createdBy: chat.createdBy }),
     title: chat.title,
     time: chat.time,
+    // When the chat was made, and when its last turn ended: the Threads list's order (active chats
+    // newest made first, the rest by when they last finished). An older computer sends neither.
+    ...(Number.isFinite(chat.createdAt) && { createdAt: chat.createdAt }),
+    ...(Number.isFinite(chat.completedAt) && { completedAt: chat.completedAt }),
     ...(chat.pinned && { pinned: true }),
     ...(chat.archived && { archived: true }),
     ...(chat.unread && !isRoutineChat(chat) && { unread: true }),

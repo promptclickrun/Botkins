@@ -1,0 +1,8 @@
+{
+  "name": "botkins-cipher",
+  "version": "1.0.0",
+  "description": "ChaCha20-Poly1305 for the link in native code (CryptoKit, javax.crypto).",
+  "license": "MIT",
+  "private": true,
+  "main": "index.ts"
+}

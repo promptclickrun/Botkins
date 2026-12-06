@@ -44,6 +44,9 @@ import {
   mintSingleRepoInstallationToken,
   normalizeRepoPermissions,
   verifyGitHubClaimRequest,
+  accessRecheckMsOf,
+  checkBinderRepoAccess,
+  confirmInstallationEnded,
   verifyGitHubInstallationsListRequest,
   verifyGitHubInstallationOAuth,
   verifyGitHubSetupState,
@@ -378,8 +381,15 @@ class GitHubBindings {
             // A saved `expiresAt` (from when bindings expired after 7 days) is ignored: old bindings work again.
             const boundAt = Number(entry.boundAt) || Date.now();
             const repoMap = new Map();
+            // `checkedAt` 0 (every binding saved before it existed) means never checked: such a repo is
+            // checked again with GitHub before its first token or delivery.
+            const checkedAtByRepo = new Map();
+            for (const raw of Array.isArray(entry.repoPermissions) ? entry.repoPermissions : []) {
+              const name = String(raw?.fullName ?? raw?.full_name ?? "").trim().toLowerCase();
+              if (name) checkedAtByRepo.set(name, Number(raw.checkedAt) || 0);
+            }
             for (const rp of normalizeRepoPermissions(entry.repoPermissions ?? [])) {
-              repoMap.set(rp.fullName, { pull: rp.pull, push: rp.push, admin: rp.admin });
+              repoMap.set(rp.fullName, { pull: rp.pull, push: rp.push, admin: rp.admin, checkedAt: checkedAtByRepo.get(rp.fullName) ?? 0 });
             }
             if (!this.roomBindings.has(room)) this.roomBindings.set(room, new Map());
             this.roomBindings.get(room).set(id, {
@@ -441,9 +451,10 @@ class GitHubBindings {
       updatedAt: Number(inst.updatedAt) || now,
     });
 
+    // OAuth just confirmed these permissions, so they count as checked now.
     const repoMap = new Map();
     for (const rp of normalizedPerms) {
-      repoMap.set(rp.fullName, { pull: rp.pull, push: rp.push, admin: rp.admin });
+      repoMap.set(rp.fullName, { pull: rp.pull, push: rp.push, admin: rp.admin, checkedAt: now });
     }
     if (!this.roomBindings.has(room)) this.roomBindings.set(room, new Map());
     this.roomBindings.get(room).set(id, {
@@ -454,6 +465,43 @@ class GitHubBindings {
     if (!this.instToRooms.has(id)) this.instToRooms.set(id, new Set());
     this.instToRooms.get(id).add(room);
     this.save();
+  }
+  /** The bindings whose binder's access to `repoLower` was last checked before `dueBefore`: one room's, or every room in `roomNames` bound through `installationId`. */
+  accessDue(repoLower, dueBefore, { room, installationId, roomNames } = {}) {
+    const out = [];
+    const consider = (roomName, id) => {
+      const inst = this.installations.get(id);
+      const binding = this.roomBindings.get(roomName)?.get(id);
+      const perms = binding?.repos.get(repoLower);
+      if (!inst || inst.suspended || !perms) return;
+      if ((perms.checkedAt || 0) > dueBefore) return;
+      out.push({ room: roomName, installationId: id, login: binding.installerLogin || inst.installerLogin });
+    };
+    if (room) {
+      for (const id of this.roomBindings.get(room)?.keys() ?? []) consider(room, id);
+    } else if (installationId) {
+      for (const roomName of roomNames ?? []) consider(roomName, installationId);
+    }
+    return out.slice(0, 20);
+  }
+  /** Writes back what GitHub says the binder may do on `repoLower` now. Never widens the room's repo set. Returns `{ changed, removed }`. */
+  applyAccessResult(room, installationId, repoLower, access, now = Date.now()) {
+    const binding = this.roomBindings.get(room)?.get(installationId);
+    const current = binding?.repos.get(repoLower);
+    if (!current) return { changed: false, removed: false };
+    const admin = access.admin === true;
+    const push = admin || access.push === true;
+    const pull = push || access.pull === true;
+    if (!pull) {
+      binding.repos.delete(repoLower);
+      if (binding.repos.size === 0) this.unbind(room, installationId);
+      else this.save();
+      return { changed: true, removed: true };
+    }
+    const changed = Boolean(current.push) !== push || Boolean(current.admin) !== admin || !current.pull;
+    binding.repos.set(repoLower, { pull: true, push, admin, checkedAt: now });
+    this.save();
+    return { changed, removed: false };
   }
   unbind(room, installationId) {
     this.roomBindings.get(room)?.delete(installationId);
@@ -494,7 +542,7 @@ class GitHubBindings {
     return out;
   }
   /** True only when the room has an active binding for `installationId` whose per-room repo set includes `repoLower`. */
-  isRoomBoundToInstallationRepo(room, installationId, repoLower, now = Date.now()) {
+  isRoomBoundToInstallationRepo(room, installationId, repoLower) {
     const inst = this.installations.get(installationId);
     if (!inst || inst.suspended) return false;
     const binding = this.roomBindings.get(room)?.get(installationId);
@@ -503,7 +551,7 @@ class GitHubBindings {
     return Boolean(perms?.pull);
   }
   /** Resolves `{ installationId, canWrite }` strictly from this room's verified repo set (never installation_repos or "all"). */
-  resolveForRepo(room, repoLower, now = Date.now()) {
+  resolveForRepo(room, repoLower) {
     const map = this.roomBindings.get(room);
     if (!map) return null;
     const ids = [...map.keys()].sort((a, b) => a - b);
@@ -570,7 +618,7 @@ class GitHubBindings {
     }
     return affectedRooms;
   }
-  applyMembershipEvent(ev, now = Date.now()) {
+  applyMembershipEvent(ev) {
     const isRemoval =
       (ev.event === "organization" && ev.action === "member_removed") ||
       (ev.event === "membership" && ev.action === "removed");
@@ -626,6 +674,7 @@ export function createRelay({
   githubAllowUserTokenAuth,
   githubApiBase,
   githubWebBase,
+  githubAccessRecheckMs: githubAccessRecheckMsOpt,
   fetch = globalThis.fetch,
 } = {}) {
   const invites = new Invites(dataDir ? join(dataDir, "invites.json") : null);
@@ -723,6 +772,46 @@ export function createRelay({
         installations: githubBindings.listForRoom(roomName),
       }),
     );
+  };
+  const githubAccessRecheckMs = accessRecheckMsOf(githubAccessRecheckMsOpt ?? process.env.GITHUB_ACCESS_RECHECK_MS);
+  /** Unbinds an installation GitHub ended everywhere, as the webhook would, and tells the bound hosts. */
+  const revokeGithubInstallation = (installationId, action) => {
+    const affected = githubBindings.applyEvent({ event: "installation", action, installationId });
+    for (const roomName of affected) {
+      pruneRoomUnboundSubs(roomName);
+      pushInstallationsToRoom(roomName);
+    }
+    log("github_installation_revoked", { action, rooms: affected.length });
+  };
+  /**
+   * Checks the binder's access to `repo` again with GitHub for each binding that is due: one room's
+   * before a token, or every subscribed room's before a delivery. Same rules as the Worker's `recheckRepoAccess`.
+   */
+  const recheckGithubRepoAccess = async (repo, target) => {
+    if (!githubAgentApp) return;
+    const apiBase = githubApiBase || process.env.GITHUB_API_BASE || undefined;
+    const roomNames = target.installationId ? [...(githubSubsByRepo.get(repo)?.keys() ?? [])] : undefined;
+    const due = githubBindings.accessDue(repo, Date.now() - githubAccessRecheckMs, { ...target, roomNames });
+    const ended = new Set();
+    for (const entry of due) {
+      if (ended.has(entry.installationId)) continue;
+      const result = await checkBinderRepoAccess(githubAgentApp, entry.installationId, repo, entry.login, { fetch, apiBase });
+      if (result.kind === "installation_gone" || result.kind === "installation_suspended") {
+        ended.add(entry.installationId);
+        revokeGithubInstallation(entry.installationId, result.kind === "installation_gone" ? "deleted" : "suspend");
+        continue;
+      }
+      if (result.kind !== "access") {
+        log("github_access_check", { error: result.error });
+        continue;
+      }
+      const outcome = githubBindings.applyAccessResult(entry.room, entry.installationId, repo, result);
+      if (outcome.changed) {
+        pruneRoomUnboundSubs(entry.room);
+        pushInstallationsToRoom(entry.room);
+        log("github_access_changed", { removed: outcome.removed ? 1 : 0 });
+      }
+    }
   };
   const sweeper = setInterval(() => (invites.sweep(), spaces.sweep(), sweepGithub()), WINDOW_MS);
   sweeper.unref();
@@ -927,6 +1016,7 @@ export function createRelay({
           send(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: "app_not_configured" }));
           return;
         }
+        await recheckGithubRepoAccess(checked.repo, { room: this.name });
         const access = githubBindings.resolveForRepo(this.name, checked.repo);
         if (!access) {
           send(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: "not_bound" }));
@@ -946,16 +1036,13 @@ export function createRelay({
         if (!minted.ok) {
           log("github_token", { status: minted.status, error: minted.error });
           send(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: minted.error }));
-          // GitHub says the installation is gone or suspended (a webhook may have been missed): unbind it
-          // everywhere, as the webhook would have, and tell every bound host.
+          // The mint says the installation is gone or suspended (a webhook may have been missed). Unbind it
+          // everywhere only once GitHub confirms that for this app, so a wrong app id or key unbinds nothing.
           if (minted.error === "installation_gone" || minted.error === "installation_suspended") {
-            const action = minted.error === "installation_gone" ? "deleted" : "suspend";
-            const affected = githubBindings.applyEvent({ event: "installation", action, installationId: access.installationId });
-            for (const roomName of affected) {
-              pruneRoomUnboundSubs(roomName);
-              pushInstallationsToRoom(roomName);
+            const confirmed = await confirmInstallationEnded(githubAgentApp, access.installationId, { fetch, apiBase });
+            if (confirmed === "gone" || confirmed === "suspended") {
+              revokeGithubInstallation(access.installationId, confirmed === "gone" ? "deleted" : "suspend");
             }
-            log("github_installation_revoked", { action, rooms: affected.length });
           }
           return;
         }
@@ -1487,7 +1574,7 @@ export function createRelay({
     }
 
     if (checked.kind === "membership") {
-      const affectedRooms = githubBindings.applyMembershipEvent(checked, now);
+      const affectedRooms = githubBindings.applyMembershipEvent(checked);
       for (const roomName of affectedRooms) {
         pruneRoomUnboundSubs(roomName);
         pushInstallationsToRoom(roomName);
@@ -1496,6 +1583,9 @@ export function createRelay({
       return Response.json({ ok: true }, { status: 202, headers: { "cache-control": "no-store" } });
     }
 
+    if (checked.installationId !== null) {
+      await recheckGithubRepoAccess(checked.repositoryLower, { installationId: checked.installationId });
+    }
     const targets = githubSubsByRepo.get(checked.repositoryLower);
     if (!targets || !targets.size) {
       log("github_delivery", { event: checked.event, status: 204, delivered: 0 });
@@ -1509,7 +1599,7 @@ export function createRelay({
       if (until <= now) continue;
       const boundOk =
         checked.installationId !== null &&
-        githubBindings.isRoomBoundToInstallationRepo(roomName, checked.installationId, checked.repositoryLower, now);
+        githubBindings.isRoomBoundToInstallationRepo(roomName, checked.installationId, checked.repositoryLower);
       if (!boundOk && !legacyUserTokenMode) continue;
       eligibleCount++;
       const host = rooms.get(roomName)?.activeHost();

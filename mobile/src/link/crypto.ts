@@ -1,6 +1,8 @@
 // Cryptography for the Botkins link on the phone, in plain JavaScript (@noble): X25519 key
 // agreement, HKDF-SHA256 and ChaCha20-Poly1305. The desktop does the same with Node's crypto
 // (link-host/crypto.mjs); tests/link.test.ts checks the two against each other.
+// The phone app may hand in a native ChaCha20-Poly1305 (modules/botkins-cipher) once at start with
+// setCipher(); without one (tests, the desktop's copy, an older build) @noble does the work.
 import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { x25519 } from "@noble/curves/ed25519.js";
 import { hkdf as nobleHkdf } from "@noble/hashes/hkdf.js";
@@ -103,10 +105,33 @@ export function agree(secretKey: Uint8Array, theirPublic: Uint8Array): Uint8Arra
 
 export const hkdf = (secret: Uint8Array, salt: Uint8Array, info: string, length = 32) => nobleHkdf(sha256, secret, salt, utf8(info), length);
 
+/** ChaCha20-Poly1305 as the link uses it: the ciphertext followed by its 16-byte tag. */
+export type Cipher = {
+  seal(key: Uint8Array, nonce: Uint8Array, plaintext: Uint8Array, aad: string): Uint8Array;
+  open(key: Uint8Array, nonce: Uint8Array, sealed: Uint8Array, aad: string): Uint8Array;
+  /** open() and then UTF-8 to text. */
+  openText(key: Uint8Array, nonce: Uint8Array, sealed: Uint8Array, aad: string): string;
+};
+
+export const jsCipher: Cipher = {
+  seal: (key, nonce, plaintext, aad) => chacha20poly1305(key, nonce, utf8(aad)).encrypt(plaintext),
+  open: (key, nonce, sealed, aad) => chacha20poly1305(key, nonce, utf8(aad)).decrypt(sealed),
+  openText: (key, nonce, sealed, aad) => fromUtf8(chacha20poly1305(key, nonce, utf8(aad)).decrypt(sealed)),
+};
+
+let cipher = jsCipher;
+/** The phone app hands in its native cipher once at start, before anything is sealed. */
+export function setCipher(next: Cipher | null) {
+  cipher = next ?? jsCipher;
+}
+export const cipherName = () => (cipher === jsCipher ? "js" : "native");
+
 /** ChaCha20-Poly1305: the ciphertext followed by its 16-byte tag. */
-export const seal = (key: Uint8Array, nonce: Uint8Array, plaintext: Uint8Array, aad: string) => chacha20poly1305(key, nonce, utf8(aad)).encrypt(plaintext);
+export const seal = (key: Uint8Array, nonce: Uint8Array, plaintext: Uint8Array, aad: string) => cipher.seal(key, nonce, plaintext, aad);
 /** Opens what seal() made. Throws when the key, nonce, text or aad isn't the same. */
-export const open = (key: Uint8Array, nonce: Uint8Array, sealed: Uint8Array, aad: string) => chacha20poly1305(key, nonce, utf8(aad)).decrypt(sealed);
+export const open = (key: Uint8Array, nonce: Uint8Array, sealed: Uint8Array, aad: string) => cipher.open(key, nonce, sealed, aad);
+/** open() and UTF-8 to text in one step: a native cipher does both without a JS loop. */
+export const openText = (key: Uint8Array, nonce: Uint8Array, sealed: Uint8Array, aad: string) => cipher.openText(key, nonce, sealed, aad);
 
 /** A sealed box with a random nonce in front, for the one-off pairing and session messages. */
 export function box(key: Uint8Array, value: unknown, aad: string): string {
@@ -116,7 +141,7 @@ export function box(key: Uint8Array, value: unknown, aad: string): string {
 export function unbox<T>(key: Uint8Array, text: string, aad: string): T {
   const bytes = unb64u(text);
   if (bytes.length < 28) throw new Error("Too short");
-  return JSON.parse(fromUtf8(open(key, bytes.subarray(0, 12), bytes.subarray(12), aad))) as T;
+  return JSON.parse(openText(key, bytes.subarray(0, 12), bytes.subarray(12), aad)) as T;
 }
 
 /** The nonce of message `seq` in a session: four zero bytes, then the number, big-endian. */
