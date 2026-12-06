@@ -320,6 +320,8 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
     "@/features/chat/navigate": { openChat() {} }, "@/state/hooks": hooks, "@/state/prefs": prefs, "@/ui": ui,
     "@/state/link": { api: { mainChat: async (id: string) => void asked.push(id), createChat: async () => "x" }, attempt: (call: Promise<unknown>) => call },
     "./Home": { __esModule: true, default: "HomeBoard" },
+    // One computer: the wait for a unified view's saved bot never applies (tests/launch-smooth.test.ts).
+    "@/state/useLaunchTiming": { useHomeBotWait: () => false },
   }).default;
   usePrefs.setState({ ...START });
   const meta = { capabilities: ["main-chat-v1"] };
