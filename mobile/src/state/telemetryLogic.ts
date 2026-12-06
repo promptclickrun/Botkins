@@ -124,3 +124,72 @@ export function metricKitEvents(json: string, now: number): TelemetryEvent[] {
   }
   return out;
 }
+
+/**
+ * The phone's send queue: batches, backoff, and the off switch. Plain logic with its own fetch and timers so tests
+ * can hold a request open. `epoch` goes up on every off; a batch in flight then that fails later is never put back,
+ * even if sharing was turned on again meanwhile. Nothing here recalls a request that already arrived.
+ */
+export class Sender {
+  queue: TelemetryEvent[] = [];
+  backoff = 0;
+  epoch = 0;
+  private timer: unknown = null;
+  private sending = false;
+  constructor(
+    private readonly io: {
+      enabled: () => boolean;
+      body: (events: TelemetryEvent[]) => string;
+      fetch: (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ status: number; ok: boolean }>;
+      setTimeout: (fn: () => void, ms: number) => unknown;
+      clearTimeout: (id: unknown) => void;
+    },
+  ) {}
+
+  push(event: TelemetryEvent): void {
+    if (!this.io.enabled()) return;
+    this.queue = pushed(this.queue, event);
+    if (this.queue.length >= BATCH_SIZE) void this.flush();
+    else this.schedule();
+  }
+
+  schedule(ms = FLUSH_MS): void {
+    if (this.timer || !this.queue.length) return;
+    this.timer = this.io.setTimeout(() => {
+      this.timer = null;
+      void this.flush();
+    }, Math.max(ms, this.backoff));
+  }
+
+  /** Sharing went off: drop what waits, stop the timer, void any retry of a batch on its way. */
+  discard(): void {
+    this.queue = [];
+    if (this.timer) this.io.clearTimeout(this.timer);
+    this.timer = null;
+    this.epoch += 1;
+    this.backoff = 0;
+  }
+
+  async flush(): Promise<void> {
+    if (this.sending) return;
+    if (this.timer) this.io.clearTimeout(this.timer);
+    this.timer = null;
+    if (!this.io.enabled()) return this.discard();
+    if (!this.queue.length) return;
+    const events = this.queue.slice(0, BATCH_SIZE);
+    this.queue = this.queue.slice(events.length);
+    const epoch = this.epoch;
+    this.sending = true;
+    try {
+      const response = await this.io.fetch(TELEMETRY_URL, { method: "POST", headers: { "content-type": "application/json" }, body: this.io.body(events) });
+      if (response.status === 202 || response.ok || response.status === 400 || response.status === 413 || response.status === 415) this.backoff = 0;
+      else throw new Error("retry");
+    } catch {
+      this.backoff = nextBackoff(this.backoff);
+      if (this.io.enabled() && this.epoch === epoch) this.queue = [...events, ...this.queue].slice(-MAX_QUEUE);
+    } finally {
+      this.sending = false;
+      if (this.queue.length) this.schedule();
+    }
+  }
+}

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { batchOf, clampMs, contextFor, errorCode, keptFrom, MAX_QUEUE, metricKitEvents, nextBackoff, pushed, type TelemetryEvent, uuidFrom, versionOf } from "../src/state/telemetryLogic";
+import { batchOf, clampMs, Sender, contextFor, errorCode, keptFrom, MAX_QUEUE, metricKitEvents, nextBackoff, pushed, type TelemetryEvent, uuidFrom, versionOf } from "../src/state/telemetryLogic";
 import { validateBatch } from "../../telemetry/src/validate.ts";
 import { REMOTE_METHODS, remoteArgs } from "../link-host/methods.mjs";
 import { authorize } from "../link-host/team.mjs";
@@ -110,4 +110,61 @@ test("About awaits each owned computer's answer and skips member pairings", () =
   assert.match(source, /Promise\.allSettled/);
   assert.match(source, /!pairing\.member/);
   assert.doesNotMatch(source, /"setTelemetry", on, \{ by/);
+});
+
+test("a gadget can't read the computer's ids or flip its switch; an owner phone or computer can", () => {
+  const team = { roles: [], groups: [], members: [] };
+  for (const name of ["telemetryStatus", "setTelemetry"]) {
+    assert.match(authorize({ kind: "owner" }, team, name, [], { gadget: true }), /phone or computer/, name);
+    assert.equal(authorize({ kind: "owner" }, team, name, []), "", name);
+  }
+});
+
+/** A Sender whose requests the test answers by hand, one at a time. */
+function heldSender() {
+  let on = true;
+  const requests: { events: TelemetryEvent[]; answer: (status: number) => void; fail: () => void }[] = [];
+  const sender = new Sender({
+    enabled: () => on,
+    body: (events) => JSON.stringify(events),
+    fetch: (_url, init) =>
+      new Promise((resolve, reject) => {
+        requests.push({ events: JSON.parse(init.body), answer: (status) => resolve({ status, ok: status < 300 }), fail: () => reject(new Error("offline")) });
+      }),
+    setTimeout: () => ({}),
+    clearTimeout: () => {},
+  });
+  return { sender, requests, set: (value: boolean) => (on = value) };
+}
+const event = (name: string): TelemetryEvent => ({ name, t: 1, p: {} });
+
+test("phone: a batch that fails after off-then-on never comes back, and new events still send", async () => {
+  for (const failure of ["status", "throw"] as const) {
+    const { sender, requests, set } = heldSender();
+    sender.push(event("old"));
+    const inFlight = sender.flush();
+    assert.equal(requests.length, 1);
+    set(false);
+    sender.discard();
+    set(true);
+    sender.push(event("new"));
+    failure === "status" ? requests[0]!.answer(503) : requests[0]!.fail();
+    await inFlight;
+    assert.deepEqual(sender.queue.map((e) => e.name), ["new"]);
+    const next = sender.flush();
+    requests[1]!.answer(202);
+    await next;
+    assert.deepEqual(requests[1]!.events.map((e) => e.name), ["new"]);
+    assert.equal(sender.queue.length, 0);
+  }
+});
+
+test("phone: a failure with sharing on the whole time is still retried", async () => {
+  const { sender, requests } = heldSender();
+  sender.push(event("kept"));
+  const inFlight = sender.flush();
+  requests[0]!.answer(503);
+  await inFlight;
+  assert.deepEqual(sender.queue.map((e) => e.name), ["kept"]);
+  assert.ok(sender.backoff > 0);
 });

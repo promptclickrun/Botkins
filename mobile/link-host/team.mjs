@@ -1294,6 +1294,9 @@ export const OWNER_DEVICE_ONLY = new Set([
   "nodeAddAllowlistRule", "nodeRemoveAllowlistRule", "nodeAuditLog", "nodeShareProject", "nodeRevokeGrant", "nodeDisconnect",
   "nodeConvertInspect", "nodeConvertPlan", "nodeConvertRun", "nodeConvertStatus", "nodeConvertUndo", "resetVault",
   "link.host.status", "link.host.setRelay", "link.host.resetRelay", "link.host.setScreen",
+  // Usage and diagnostics: the computer's Object and Device IDs, and the switch. A gadget neither reads the ids nor
+  // undoes a phone's off.
+  "telemetryStatus", "setTelemetry",
 ]);
 
 /** Whether a saved credential's reference ({ "$credential": id }) is anywhere in what was sent. */
