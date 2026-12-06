@@ -647,7 +647,7 @@ export const workspace = {
       }
       if (o.bot || o.chat) throw usage("--bot and --chat go with --speed or --backup.");
       if ([o.routines, o.subagents, o.compaction].filter((v) => v !== undefined).length > 1) throw usage("Set the routines, subagents, and compaction defaults one at a time.");
-      if (o.effort !== undefined && o.routines === undefined && o.subagents === undefined && o.compaction === undefined && o.default !== "router") throw usage("--effort goes with --routines, --subagents, --compaction <provider/model>, or --default router.");
+      if (o.effort !== undefined && o.routines === undefined && o.subagents === undefined && o.compaction === undefined && o.default !== "router" && o.default !== "botkins-router/router") throw usage("--effort goes with --routines, --subagents or --compaction <provider/model> (or --default router for a Botkins Router level).");
       if (o.compaction !== undefined) {
         const cleared = o.compaction === "none";
         if (cleared && o.effort !== undefined) throw usage("--effort goes with a model, not with none.");

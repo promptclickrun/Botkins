@@ -637,7 +637,8 @@ export function controlApi(service) {
       if (patch == null) return workspace.routerStatus();
       if (typeof patch !== "object" || Array.isArray(patch)) throw new ControlError("Give the Router change as an object.", "BAD_ARGUMENT");
       const current = state().settings.router ?? { enabled: false, pool: [], preferPlan: false };
-      let pool = [...(current.pool ?? [])];
+      // Copies: nothing in the live setting changes until setRouter has checked the whole change.
+      let pool = (current.pool ?? []).map((e) => ({ ...e }));
       const key = (e) => e.provider + "/" + e.model;
       for (const ref of patch.add ?? []) {
         const found = await selection(ref);

@@ -436,3 +436,41 @@ test("a router worker works for the chat's maker, and a reviewer is held to read
   assert.equal(view.approval, "read");
   assert.equal(task.helpers.size, 0, "the stop link is gone once the worker ends");
 });
+
+test("turning the router off while a turn is scoring starts no worker, and emptying the pool as it goes off leaves no virtual default", async (t) => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const { ws, log } = setup(t, { answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }) });
+  ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
+  await ws.setRouter({ enabled: true, pool });
+  const chatId = ws.createChat("pip");
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  ws.chat(chatId).router = { choice: { provider: "copilot", model: "mid-1" }, tier: "balanced", level: "balanced", boundary: 0 };
+  const score = ws.router.score.bind(ws.router);
+  ws.router.score = async (...args) => (await gate, score(...args));
+  void ws.send(chatId, "fix the scheduler race");
+  for (let i = 0; i < 5; i++) await tick();
+  await ws.setRouter({ enabled: false });
+  release();
+  await settle(ws);
+  assert.ok(!log.sent.some((s) => /Subagent:/.test(s.prompt)), "no worker after the router went off");
+  assert.equal(isRouterChoice(ws.chat(chatId).model), false);
+
+  await ws.setRouter({ enabled: true, pool });
+  await ws.setModel("global", null, routerChoice("lite"));
+  await ws.setRouter({ enabled: false, pool: [] });
+  assert.equal(isRouterChoice(ws.state.settings.model), false, "the default is a real model again");
+  assert.equal(ws.state.settings.model.model, "small-1", "the old pool's model was used");
+});
+
+test("a reviewer can't write, even where the chat says always allow", async (t) => {
+  const { ws } = setup(t, {});
+  const chatId = ws.createChat("pip");
+  const chat = ws.chat(chatId);
+  chat.approval = "all";
+  const view = { ...chat, id: chatId, approval: "read", readOnlyWorker: true, approvals: undefined };
+  const write = await ws.interactions.permission(view, { run: {} }, { kind: "write", readOnly: false, label: "Edit file" });
+  assert.equal(write.allow, false);
+  const read = await ws.interactions.permission(view, { run: {} }, { kind: "read", readOnly: true, label: "Read file" });
+  assert.equal(read.allow, true);
+});

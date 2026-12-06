@@ -408,12 +408,18 @@ export class Subagents {
         temporary: true,
         established: false,
         extraInstructions: this.childInstructions(bot),
-        get approvals() {
-          return chat.approvals;
-        },
-        set approvals(value) {
-          chat.approvals = value;
-        },
+        // A Botkins Router reviewer keeps its own, empty approval memory: nothing the chat said "always allow" to
+        // reaches it, and nothing it is allowed outlives it.
+        ...(spec.enforceReadonly
+          ? { approvals: undefined, readOnlyWorker: true }
+          : {
+              get approvals() {
+                return chat.approvals;
+              },
+              set approvals(value) {
+                chat.approvals = value;
+              },
+            }),
       };
 
       let session, off, rootEventId;

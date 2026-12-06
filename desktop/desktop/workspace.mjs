@@ -1108,7 +1108,7 @@ export class Workspace {
     const status = statuses.find((s) => s.id === current.id);
     if (!status || status.starting || status.error || (status.enabled && status.connected)) return false;
     if (!statuses.some((s) => s.enabled && s.connected)) return false;
-    const catalog = (await this.models().catch(() => [])).filter((m) => m.available);
+    const catalog = (await this.providers.models().catch(() => [])).filter((m) => m.available);
     const pick = catalog.find((m) => m.recommended) ?? catalog[0];
     if (!pick) return false;
     this.state.settings.model = { model: pick.id, provider: pick.provider, ...(pick.source && { source: pick.source }) };
@@ -1129,7 +1129,7 @@ export class Workspace {
     // One that is still starting, and comes earlier in the alphabet, may be the one to choose:
     // its answer is waited for, so the choice doesn't depend on which tool is quickest.
     if (on.some((s) => s.starting && byName(s, connected[0]) < 0)) return false;
-    const catalog = (await this.models().catch(() => [])).filter((m) => m.available !== false);
+    const catalog = (await this.providers.models().catch(() => [])).filter((m) => m.available !== false);
     for (const status of connected) {
       const models = catalog.filter((m) => m.provider === status.id);
       const pick = models.find((m) => m.recommended) ?? models[0];
@@ -1212,6 +1212,8 @@ export class Workspace {
       throw new Error("Unknown fast mode or scope");
     // Botkins Router ("model-router-v1"): a virtual model, chosen with its level, only while it is on with a pool.
     // Never a backup, compaction or decision model.
+    // "router" with no provider is the virtual model too, when the router is on (no real model has that id and provider).
+    if (value?.model === "router" && !value.provider && routerReady(this.state.settings)) value = { ...value, provider: "botkins-router" };
     const routed = isRouterChoice(value);
     if (routed) {
       if (!ROUTER_SCOPES.includes(scope)) throw new Error("Botkins Router can't be the " + (scope === "botBackup" ? "backup" : scope) + " model.");
@@ -4980,7 +4982,13 @@ export class Workspace {
   /** The model a project chat's member answers with: the one picked for this message, else the coordinator's setting. */
   async projectModel(chat, bot, run) {
     const picked = run.agent?.botId === bot.id ? run.agent.model : undefined;
-    const choice = picked ?? this.coordinator.defaultModel(this.projects.projectOf(chat), bot.id);
+    let choice = picked ?? this.coordinator.defaultModel(this.projects.projectOf(chat), bot.id);
+    // A routed bot's coordinator thinking level applies to the model the router runs it on (desktop/router.mjs).
+    if (isRouterChoice(choice)) {
+      const real = this.router.resolve({ ...choice, reasoningEffort: undefined }, chat);
+      const effort = ["lite", "balanced", "ultra"].includes(choice.reasoningEffort) ? undefined : choice.reasoningEffort;
+      choice = real ? { ...real, ...(effort && { reasoningEffort: effort }) } : null;
+    }
     if (!choice) return {};
     try {
       return { model: validateSelection(await this.models(), choice) };

@@ -288,9 +288,10 @@ export function stickyBreak(chat, level, router, env, needs) {
   if (provider && !env.providers.isEnabled(provider)) return "off";
   // A turn that needs what the sticky model can't do (a picture on a text-only model) is a boundary too: the chat
   // never loses a feature by being routed.
-  if (needs && env.catalog?.length) {
+  if (env.catalog?.length) {
     const offered = env.catalog.find((m) => m.id === s.choice.model && m.provider === s.choice.provider);
-    if (offered && !capabilityParity(needs, offered, provider ?? {}).ok) return "capability";
+    if (!offered || offered.available === false) return "missing";
+    if (needs && !capabilityParity(needs, offered, provider ?? {}).ok) return "capability";
   }
   return null;
 }
@@ -468,30 +469,35 @@ export class Router {
       }
     }
     if (next.enabled && !next.pool.length) fail("Choose at least one model for the Botkins Router pool first.");
+    // Off: every scope that chose the router gets a real model, from the pool as it was (it may be emptied too).
+    if (!next.enabled) this.release(current);
     this.ws.state.settings.router = next;
-    if (!next.enabled) this.release();
-    else this.dropStale();
+    if (next.enabled) this.dropStale();
     this.ws.clearCatalogs?.();
     this.ws.save();
     return this.status();
   }
   /** Every scope that chose the router gets a real model again (the router was switched off). */
-  release() {
+  release(router = this.settings) {
     const s = this.ws.state.settings;
-    const real = (choice, chat) => {
-      const found = fallbackChoice(this.settings, levelOf(choice), { chat, providers: this.ws.providers, holds: this.ws.holds });
-      return found ?? null;
-    };
+    const real = (choice, chat) => fallbackChoice(router, levelOf(choice), { chat, providers: this.ws.providers, holds: this.ws.holds }) ?? null;
     for (const key of ["model", "routineModel", "subagentModel"]) {
       if (!isRouterChoice(s[key])) continue;
       const found = real(s[key]);
       if (found) s[key] = found;
-      else if (key === "model") s.modelUnset = true;
-      else delete s[key];
+      else if (key === "model") {
+        // No pool model to fall back on: the starting default, picked again from the switched-on providers.
+        s.model = { model: "auto" };
+        s.modelUnset = true;
+      } else delete s[key];
     }
+    // Anything that should never have held it (a backup, compaction or Plan model) is cleared too.
+    for (const key of ["backupModel", "compactionModel"]) if (isRouterChoice(s[key])) delete s[key];
+    for (const bot of this.ws.state.bots) if (isRouterChoice(bot.backupModel)) delete bot.backupModel;
     for (const bot of this.ws.state.bots) if (isRouterChoice(bot.model)) { const f = real(bot.model); if (f) bot.model = f; else delete bot.model; }
     for (const chat of this.ws.state.chats) {
       if (isRouterChoice(chat.model)) { const f = real(chat.model, chat); if (f) chat.model = f; else delete chat.model; }
+      if (chat.planModel === ROUTER_MODEL) delete chat.planModel;
       delete chat.router;
     }
   }
@@ -550,10 +556,14 @@ export class Router {
   async prepare(chat, bot, prompt, run, task) {
     const level = levelOf(this.ws.chosenModel(chat));
     const router = this.settings;
-    const record = (run.router = { level, at: Date.now(), workers: [], spend: { input: 0, output: 0 } });
+    // A whole trace from the start: any early end still says what ran (the parent alone) and why.
+    const record = (run.router = { level, at: Date.now(), pattern: "single", workers: [], spend: { input: 0, output: 0 } });
+    // Still this turn's, with the same router settings and the same choice: else nothing more starts.
+    const live = () => !task.stopped && !task.ended && !this.ws.closing && this.ws.active.get(chat.id) === task && this.settings === router && routerReady(this.ws.state.settings) && isRouterChoice(this.ws.chosenModel(chat));
     try {
-      const catalog = await this.ws.models().catch(() => []);
-      const env = this.env(catalog);
+      const catalog = await this.ws.models().catch(() => null);
+      if (!live()) return void (record.reason = "superseded");
+      const env = this.env(catalog ?? []);
       const message = chat.messages.find((m) => m.role === "user" && m.runId === run.id);
       const attachments = message?.attachments ?? task.attachments ?? [];
       // What the turn uses, so every model it runs on (the parent and each worker) can do it: pictures need vision.
@@ -562,7 +572,6 @@ export class Router {
       const needs = turnNeeds({ tools: ["*"], files: true, images: hasImages(attachments) });
       task.routerNeeds = needs;
       const scored = await this.score(chat, prompt, level, { runId: run.id, attachments: message?.attachments?.length ?? 0, project: this.ws.projects?.projectOf?.(chat)?.name });
-      if (task.stopped || this.ws.closing) return;
       if (scored.decision) {
         record.decisionModel = { provider: scored.decision.provider, model: scored.decision.model };
         record.spend.input += scored.decision.input;
@@ -573,6 +582,7 @@ export class Router {
       if (scored.fallback) record.fallback = scored.fallback;
       const scores = scored.scores ?? null;
       if (scores) record.scores = scores;
+      if (!live()) return void (record.reason = "superseded");
 
       // The parent: kept while it holds, picked again only at a natural boundary.
       const broke = stickyBreak(chat, level, router, env, needs);
@@ -586,6 +596,8 @@ export class Router {
           record.boundary = broke;
         } else {
           record.fallback ??= "no-pool-model";
+          // A sticky model this turn can't use (a picture on a text-only model, or gone) is never kept.
+          if (["capability", "pool", "held", "off", "missing"].includes(broke)) delete chat.router;
         }
       }
       record.parent = chat.router?.choice ?? this.resolve(this.ws.chosenModel(chat), chat);
@@ -598,7 +610,7 @@ export class Router {
       // never for a command, a recovery or a script; never in Plan mode (a worker can't hold to a plan); never when a
       // plugin runs for the bot (its hooks are set up by the parent's session); never when the request is longer than a
       // worker is given (a constraint at its end could be cut off).
-      if (task.recovering || task.typedScript || /^\//.test(prompt.trim())) return;
+      if (task.recovering || task.typedScript || /^\//.test(prompt.trim())) return void (record.reason = "command");
       const held = chat.mode === "plan" ? "plan-mode" : this.ws.plugins?.hasFor?.(bot.id) ? "plugins" : prompt.length > MAX_MESSAGE ? "long-request" : null;
       if (held) {
         record.held = held;
@@ -607,17 +619,24 @@ export class Router {
       }
       const ctx = workerContext({ message: prompt, recent: this.recent(chat, run.id), attachments });
       const hard = (scores.reasoning ?? 0) >= 0.6 || (scores.debugging ?? 0) >= 0.6;
-      const run1 = (c, body, label, readonly = false) => this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard })), body, label, readonly, tier: c.tier }, record);
+      const run1 = (c, body, label, readonly = false) => (live() ? this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard })), body, label, readonly, tier: c.tier }, record) : Promise.resolve(null));
+      run1.live = live;
       let result = null;
       if (chosen.pattern === "critique") result = await this.critique(router, env, { needs, chosen, ctx, prompt, level, run1, record });
       if (result === null && chosen.pattern !== "single") result = await this.cascade(router, env, { needs, chosen, ctx, prompt, level, parentTier, run1, record });
-      if (task.stopped || this.ws.closing || !result) return;
+      if (!live() || !result) return;
       task.context = (task.context || "") + parentNote({ pattern: record.pattern, result, models: record.workers.map((w) => w.model) });
     } catch (error) {
       record.fallback ??= "router-error";
       console.error("Botkins Router:", error?.message ?? error);
     } finally {
-      this.ws.save();
+      record.parent ??= this.resolve(this.ws.chosenModel(chat), chat) ?? undefined;
+      try {
+        this.ws.save();
+      } catch (error) {
+        // The turn goes on: what the router noted is saved with the turn's own next save.
+        console.error("Botkins Router save:", error?.message ?? error);
+      }
     }
   }
   /** One worker, on a pool model, through the subagent pipeline. Returns its reply text, or null when it failed. */
@@ -637,13 +656,13 @@ export class Router {
     let draft = null;
     if (drafter && drafter.tier !== strong?.tier) {
       draft = await run1(drafter, draftTask(ctx), "Draft");
-      if (draft) {
+      if (draft && run1.live()) {
         const verdict = await this.judge(prompt, draft, level, record.spend);
         record.judge = verdict ? { accepted: verdict.accept, p: verdict.p } : { accepted: false, error: true };
         if (verdict?.accept) return draft;
       }
     }
-    if (!strong) return draft;
+    if (!strong || !run1.live()) return draft;
     const final = await run1(strong, draft ? escalateTask(ctx, draft) : draftTask(ctx), draft ? "Escalate" : "Frontier");
     return final ?? draft;
   }
@@ -658,12 +677,12 @@ export class Router {
     }
     record.pattern = "critique";
     const draft = await run1(drafter, draftTask(ctx), "Draft");
-    if (!draft) return null;
+    if (!draft || !run1.live()) return draft ?? null;
     const reviews = await Promise.all(team.map((r, i) => run1(r, reviewTask(ctx, draft), "Review " + (i + 1), true)));
     const feedback = reviews
       .map((text, i) => (text ? `Reviewer ${i + 1} (${team[i].offered.name ?? team[i].entry.model}):\n${clipBlock(text, MAX_FEEDBACK)}` : null))
       .filter(Boolean);
-    if (!feedback.length || feedback.every((f) => /No problems\.?\s*$/i.test(f))) return draft;
+    if (!feedback.length || feedback.every((f) => /No problems\.?\s*$/i.test(f)) || !run1.live()) return draft;
     return (await run1(drafter, reviseTask(ctx, draft, feedback.join("\n\n")), "Revise")) ?? draft;
   }
 

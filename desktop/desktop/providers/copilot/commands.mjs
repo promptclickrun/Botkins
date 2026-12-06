@@ -230,7 +230,7 @@ export async function resolvePrompt(wrapper, prompt, run, chat, ws) {
       return { kind: "show-dialog", dialog: { kind: "model-picker" } };
     if (["plan", "--plan"].includes(parts[0])) {
       if (parts.length === 1) {
-        const models = (await ws.models()).filter((m) => m.available);
+        const models = (await ws.models()).filter((m) => m.available && !m.virtual);
         return {
           kind: "select-subcommand",
           command: "model plan",
@@ -243,7 +243,7 @@ export async function resolvePrompt(wrapper, prompt, run, chat, ws) {
       }
       if (parts[1] === "default") delete chat.planModel;
       else if (
-        (await ws.models()).some((m) => m.available && m.id === parts[1])
+        (await ws.models()).some((m) => m.available && !m.virtual && m.id === parts[1])
       )
         chat.planModel = parts[1];
       else

@@ -740,11 +740,12 @@ export async function resolveWorkflowModelSelection(ws, requestedModel) {
   const fallbackBot = ws?.state?.bots?.find((b) => b.primary) ?? ws?.state?.bots?.[0];
   let raw = requestedModel || settings.routineModel || fallbackBot?.model || settings.model;
   // A Botkins Router choice runs on a pool model (desktop/router.mjs).
-  if (raw?.provider === "botkins-router") raw = ws?.router?.resolve?.(raw) ?? null;
+  if (raw?.provider === "botkins-router" || raw === "router" || raw === "botkins-router/router") raw = ws?.router?.resolve?.(typeof raw === "string" ? { provider: "botkins-router", model: "router" } : raw) ?? null;
   if (!raw) return null;
 
   const catalog = typeof ws?.models === "function" ? await ws.models().catch(() => []) : [];
-  const entries = Array.isArray(catalog) ? catalog : [];
+  // Matched against real models only: "router" by name was resolved above, never handed to a provider.
+  const entries = (Array.isArray(catalog) ? catalog : []).filter((m) => m?.provider !== "botkins-router");
   const available = entries.filter((m) => m && m.available !== false);
   const pools = available.length ? [available, entries] : [entries];
   const defaultProvider =
