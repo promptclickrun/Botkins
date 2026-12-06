@@ -66,7 +66,7 @@ test("a message added to a turn under way carries its author but not a second li
   const { ws } = setup(t, { invited: ["m_avery"] });
   const id = ws.createChat("pip");
   const delivered = [];
-  ws.active.set(id, { stopped: false, run: { id: "r" }, deliverSteer: async (input) => (delivered.push(input.prompt), true) });
+  ws.active.set(id, { stopped: false, author: avery, run: { id: "r" }, deliverSteer: async (input) => (delivered.push(input.prompt), true) });
   ws.queues.set(id, [{ id: "q", text: "Also this", steer: true, author: avery }]);
   await ws.flushSteering(ws.chat(id));
   assert.deepEqual(delivered, ["[Avery] Also this"]);

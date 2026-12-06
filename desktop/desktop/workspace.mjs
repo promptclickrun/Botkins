@@ -1006,7 +1006,8 @@ export class Workspace {
             list.filter(item => {
               if (item.taskReviewId) return false;
               const task = this.active.get(id);
-              return task?.session?.interruptsForSteering || (item.id !== task?.delivering && !(item.steer && task?.deliverSteer && !item.text.startsWith("/")));
+              const sameAuthor = (item.author?.memberId ?? "owner") === (task?.author?.memberId ?? "owner");
+              return task?.session?.interruptsForSteering || (item.id !== task?.delivering && !(item.steer && sameAuthor && task?.deliverSteer && !item.text.startsWith("/")));
             }).map(({ id, text, attachments, clientMessageId, steerFailed }) => ({
               ...clientMessageTag(clientMessageId),
               id,
@@ -1692,8 +1693,10 @@ export class Workspace {
     list.push(item);
     this.queues.set(chat.id, list);
     this.save();
-    // A reaction's turn that hasn't replied gives way to the person: their message goes next.
-    if (hiddenRun(this.active.get(chat.id)?.run)) void this.stop(chat.id);
+    // A pure emoji-reaction turn that hasn't replied or started tool work gives way to the person: their message goes next.
+    // Never silently abort a turn that is already revealed (doing tool work or replying), or a child-result / coordinator-wake turn.
+    const activeRun = this.active.get(chat.id)?.run;
+    if (hiddenRun(activeRun) && !activeRun?.childOf && !activeRun?.coordinatorWake) void this.stop(chat.id);
     else if (item.steer) void this.flushSteering(chat);
     return null;
   }
@@ -1709,11 +1712,14 @@ export class Workspace {
     const task = this.active.get(chat.id);
     if (!task?.deliverSteer || task.stopped) return;
     if (task.steering) return task.steering;
-    if (!this.queues.get(chat.id)?.some(q => q.steer && !q.text.startsWith("/"))) return;
+    // A live session carries the active turn's tool/MCP permissions: never let a different author steer into it
+    // (they must queue for a fresh turn under their own permissions).
+    const sameAuthor = (a, b) => (a?.memberId ?? "owner") === (b?.memberId ?? "owner");
+    if (!this.queues.get(chat.id)?.some(q => q.steer && !q.text.startsWith("/") && sameAuthor(q.author, task.author))) return;
     const deliver = async () => {
       while (task.deliverSteer && !task.stopped) {
         const list = this.queues.get(chat.id);
-        const item = list?.find(q => q.steer && !q.text.startsWith("/"));
+        const item = list?.find(q => q.steer && !q.text.startsWith("/") && sameAuthor(q.author, task.author));
         if (!item) break;
         task.delivering = item.id;
         try {
@@ -5165,6 +5171,15 @@ export class Workspace {
         this.compacted(session, event);
         if (!event.agentId && !event.data?.parentToolCallId) {
           if (event.type === "tool.execution_start") {
+            // A reaction/child-result/wake turn that starts real tool work (anything beyond a silent `react`/`emote`
+            // acknowledgement) is actively doing work for the person: reveal it immediately so the UI shows activity
+            // and a follow-up message queues/steers cleanly instead of silently aborting mid-work.
+            const toolName = String(event.data?.toolName ?? "").replace(/^mcp__[^_]+__/, "");
+            if (run.reaction && !run.revealed && toolName && toolName !== "react" && toolName !== "emote") {
+              run.revealed = true;
+              delete run.notify;
+              this.notify();
+            }
             // Text that may still be a [SILENT] answer to a reaction is not kept as a message.
             if (this.revealReaction(run, task)) {
               const before = chat.messages.length;
