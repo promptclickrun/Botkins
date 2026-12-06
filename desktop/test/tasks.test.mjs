@@ -795,6 +795,30 @@ test("orchestrated review runs immediately in a dedicated review chat even while
   ws.active.delete(mainChatId);
 });
 
+test("each bot keeps its own review chat across an orchestrator and reviewer going back and forth", (t) => {
+  const { ws, tasks, pip, scout } = setup(t);
+  const orchestrator = ws.bot(pip);
+  const reviewer = ws.bot(scout);
+  // An Epic made before scoped chats: its orchestration chat has no scope yet and is adopted.
+  const legacy = ws.createChat(pip, "Epic · Harden auth");
+  const epicId = tasks.save({ kind: "epic", title: "Harden auth", orchestratorBotId: pip });
+  tasks.get(epicId).orchestrationChatId = legacy;
+  const task = tasks.get(tasks.save({ title: "Fix token refresh", botId: scout, parentId: epicId }));
+
+  const rounds = [orchestrator, reviewer, orchestrator, reviewer].map((bot) => tasks.resolveReviewChat(task, bot));
+  assert.deepEqual(rounds, [legacy, rounds[1], legacy, rounds[1]], "each bot returns to its own chat");
+  assert.notEqual(rounds[1], legacy);
+  assert.equal(tasks.get(epicId).orchestrationChatId, legacy, "a reviewer never takes over the orchestration chat");
+  assert.deepEqual(ws.chat(rounds[1]).scope, { kind: "epic", id: epicId });
+
+  // A standalone task with no origin chat gets one task-scoped chat per bot, the same way.
+  const loose = tasks.get(tasks.save({ title: "Rotate keys", botId: scout }));
+  const again = [orchestrator, reviewer, orchestrator, reviewer].map((bot) => tasks.resolveReviewChat(loose, bot));
+  assert.deepEqual(again, [again[0], again[1], again[0], again[1]]);
+  assert.notEqual(again[0], again[1]);
+  assert.deepEqual(ws.chat(again[1]).scope, { kind: "task", id: loose.id });
+});
+
 test("epics organize child tasks, inherit project and orchestrator, share one orchestration chat, and never auto-dispatch", async (t) => {
   const reviewPrompts = [];
   const { ws, tasks, pip, scout } = setup(t, (prompt) => {
