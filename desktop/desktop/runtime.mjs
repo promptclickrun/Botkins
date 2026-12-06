@@ -1669,8 +1669,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     },
     liveVoiceTool: (sessionId, name, args) => voiceDesk.liveTool(sessionId, name, args),
     endLiveVoice: (sessionId) => {
-      host.window.peerToPeer(false);
       voiceDesk.endLive(sessionId);
+      if (!voiceDesk.hasOwnLive()) host.window.peerToPeer(false);
     },
   };
   // Pictures of the screen for a phone that may watch it (desktop/screenshare.mjs in the desktop
