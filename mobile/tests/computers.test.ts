@@ -107,6 +107,8 @@ test("the switcher lists every computer, ticks the one in use, and ends with a w
   ]);
   assert.deepEqual(computerActions([], null), [{ id: "add", title: "Connect a computer…", image: "plus" }]);
   assert.deepEqual(computerActions([{ ...a, name: "" }], null)[0], { id: "use:aaa", title: "Computer", state: "off" });
+  // One computer, already in use: nothing to switch to.
+  assert.deepEqual(computerActions([a], a.serverId), [{ id: "add", title: "Connect a computer…", image: "plus" }]);
   assert.deepEqual(computerChoice("use:bbb"), { use: "bbb" });
   assert.equal(computerChoice("all"), "all");
   assert.equal(computerChoice("add"), "add");

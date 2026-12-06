@@ -326,6 +326,7 @@ function ChatViewBody({
   listName = "threads",
   row,
   paneAsDrawer,
+  onPaneBeside,
 }: {
   updates: WindowState;
   completions: CompletionScroll;
@@ -363,6 +364,8 @@ function ChatViewBody({
   toggleList?: () => void;
   /** What that list holds, for the button's name: "threads", or "your bots" on Main. */
   listName?: string;
+  /** Told whether the side pane is open beside the chat (not as a drawer), so the window can fold the side column for it. */
+  onPaneBeside?: (beside: boolean) => void;
   /** The row of bots (src/BotRow.tsx), drawn in place of the chat's face and title: Main with its side list collapsed. */
   row?: ReactNode;
   /** The side pane opens over the chat, only when asked for (a project's workspace, src/ProjectWorkspace.tsx). */
@@ -497,9 +500,10 @@ function ChatViewBody({
   // the pane is a drawer over the conversation instead, open only when asked for.
   const [sideOpen, setSideOpen] = useState(() => {
     try {
-      return localStorage.getItem("botkins.chatSide") !== "0";
+      // Hidden until the person (or a bot) opens it; once opened it stays open from chat to chat.
+      return localStorage.getItem("botkins.chatSide") === "1";
     } catch {
-      return true;
+      return false;
     }
   });
   // In a project's workspace the rails take the room: the side pane opens over the chat, when asked for.
@@ -518,6 +522,11 @@ function ChatViewBody({
   const paneAllowed = true;
   const paneShown = paneAllowed && (narrow ? paneDrawer : sideOpen);
   const detailsButton = useRef<HTMLButtonElement>(null);
+  const paneBeside = paneShown && !narrow;
+  useEffect(() => {
+    onPaneBeside?.(paneBeside);
+  }, [paneBeside, onPaneBeside]);
+  useEffect(() => () => onPaneBeside?.(false), [onPaneBeside]);
   useEffect(() => setPaneDrawer(false), [chat.id]);
   const showPane = (open: boolean) => {
     if (narrow) return setPaneDrawer(open);

@@ -7,7 +7,7 @@ import { Download, History, MonitorCog, HardDrive, Pencil, QrCode, RefreshCw, Sc
 import { useState } from "react";
 import { Alert, View } from "react-native";
 import { checkHostUpdate, installHostUpdate, setHostUpdateAuto } from "@/state/fleet";
-import { renameComputer, unpair } from "@/state/link";
+import { renameComputer, setSettingsHost, unpair } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { Badge, brand, Button, Dot, Group, IconTile, Label, Loading, Page, Row, space, T, useTextPrompt, useTheme } from "@/ui";
 import { switchTo } from "@/features/home/computers";
@@ -30,6 +30,7 @@ export default function Host() {
   const pairing = useApp((state) => state.pairing);
   const link = useApp((state) => state.link);
   const route = useApp((state) => state.route);
+  const unified = useApp((state) => state.unified);
   // The computer whose `meta` the phone holds is the one the rest of Settings is for.
   const settingsFor = useApp((state) => state.parts.meta?.serverId ?? state.pairing?.serverId);
   const [working, setWorking] = useState(false);
@@ -56,6 +57,14 @@ export default function Host() {
   const busy = updateBusy(update) || result?.kind === "installing" || result?.kind === "restarting";
   const canInstall = owner && online && update?.status === "available" && update.canInstall && !busy;
   const hostsSettings = settingsFor === host.id;
+  /** Opens a page of this computer's settings, pointing Settings at it first when it is for another one. */
+  const openFor = (pathname: "/settings/desktop" | "/settings/storage") => {
+    if (!hostsSettings) {
+      if (unified) setSettingsHost(host.id);
+      else switchTo(host.id);
+    }
+    router.push(pathname);
+  };
   const stateText = inUse && host.state !== "away" ? linkLabel(link, route) : stateLabel(host.state);
 
   const install = () => {
@@ -167,20 +176,18 @@ export default function Host() {
             <Row
               leading={<IconTile icon={MonitorCog} color={brand.tide} />}
               title="Running"
-              subtitle={hostsSettings ? "Background, screen, address" : "Choose it under Settings for computer"}
+              subtitle="Background, screen, address"
               subtitleLines={2}
-              chevron={hostsSettings}
-              disabled={!hostsSettings}
-              onPress={hostsSettings ? () => router.push("/settings/desktop") : undefined}
+              chevron
+              onPress={() => openFor("/settings/desktop")}
             />
             <Row
               leading={<IconTile icon={HardDrive} color={brand.tide} />}
               title="Storage"
-              subtitle={hostsSettings ? "Workspace size, run pruning, cache" : "Choose it under Settings for computer"}
+              subtitle="Workspace size, run pruning, cache"
               subtitleLines={2}
-              chevron={hostsSettings}
-              disabled={!hostsSettings}
-              onPress={hostsSettings ? () => router.push("/settings/storage") : undefined}
+              chevron
+              onPress={() => openFor("/settings/storage")}
             />
           </Group>
         </View>

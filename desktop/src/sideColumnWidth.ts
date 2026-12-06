@@ -30,3 +30,17 @@ export function clampSideColumnWidth(requested: number | null | undefined, viewp
   const raw = typeof requested === "number" && Number.isFinite(requested) ? requested : defaultSideColumnWidth(viewportWidth);
   return Math.round(Math.max(SIDE_COL_MIN, Math.min(max, raw)));
 }
+
+/**
+ * Below this window width, a side pane open beside the chat folds the side column to the menu's
+ * rail, so menu, column, chat and pane never squeeze the chat between them. Above it all four fit.
+ */
+export const SIDE_COL_AUTO_COMPACT_BELOW = 1440;
+
+/**
+ * Whether the side column folds by itself: the pane is beside the chat (not a drawer), the window
+ * is under the bound, and the person hasn't asked for the column back while this pane is open.
+ */
+export function autoCompactSide(paneBeside: boolean, viewportWidth: number, keptOpen = false): boolean {
+  return paneBeside && !keptOpen && Number.isFinite(viewportWidth) && viewportWidth < SIDE_COL_AUTO_COMPACT_BELOW;
+}

@@ -175,13 +175,17 @@ try {
     ipcMain.handle("openLink", (_e, url) => void globalThis.__opened.push(url));
   });
 
-  // ---- Details, as before: the pane is narrow, with the Artifacts tab alongside it.
+  // ---- Hidden until opened: a first chat shows the button, not the pane.
   await openChat(main);
+  await expect(pane()).toHaveCount(0);
+  await toggle().click();
+  await clearCalls();
+  // ---- Details, as before: the pane is narrow, with the Artifacts tab alongside it.
   await expect(pane()).toBeVisible(long);
   await expect(page.locator(".side-pane .chat-side")).toBeVisible();
   await expect(page.getByRole("tablist", { name: "Side pane tabs" })).toHaveCount(1);
   await expect(tab("Artifacts")).toBeVisible();
-  assert.equal(await paneWidth(), 320);
+  await expect.poll(paneWidth, long).toBe(316);
   await bothThemes("01-details");
 
   // ---- The person closes it: the app hears "closed".

@@ -20,10 +20,10 @@ const rowName = (host: RemoteHost) => (host.member && host.team) || host.name;
 /** The rename form's id for this computer's own row. */
 const LOCAL_ID = "local";
 
-/** How a host in use is doing, in a few words. */
+/** How a host in use is doing, in a few words. How it is reached (direct or relay) is on its own page in Settings › Computers. */
 export function hostLine(using: NonNullable<State["remote"]>["using"]) {
   if (!using) return "";
-  if (using.state === "online") return using.route === "relay" ? "Connected through the relay" : "Connected";
+  if (using.state === "online") return "Connected";
   return STATES[using.state] ?? "";
 }
 
@@ -143,6 +143,7 @@ export function HostSwitcher({
       : "online";
   const unifiedSubtitle = onlineCount === totalCount ? totalCount + " computers online" : onlineCount + " of " + totalCount + " online";
   const name = unified ? "All computers" : using ? using.name : "This computer";
+  const several = unified || !!using || hosts.length > 0;
   const portalTarget = box.current?.closest("dialog") ?? document.body;
   return (
     <div className="host-switch" ref={box}>
@@ -177,31 +178,36 @@ export function HostSwitcher({
       )}
       {open && createPortal(
         <div ref={menuRef} className="host-menu" role="menu" aria-label="Computers" style={place}>
-          <button type="button" role="menuitemradio" aria-checked={unified} onClick={useUnified}>
-            <Layers size={15} aria-hidden="true" />
-            <span>
-              All computers
-              <small>All bots in one view</small>
-            </span>
-            {unified && <Check size={14} aria-hidden="true" />}
-          </button>
-          <hr />
-          <button type="button" role="menuitemradio" aria-checked={!using && !unified} onClick={() => use(null)}>
-            <Monitor size={15} aria-hidden="true" />
-            <span>This computer</span>
-            {!using && !unified && <Check size={14} aria-hidden="true" />}
-          </button>
-          {hosts.map((host) => (
-            <button type="button" role="menuitemradio" aria-checked={!unified && host.current} key={host.id} onClick={() => use(host.id)}>
-              <MonitorSmartphone size={15} aria-hidden="true" />
-              <span>
-                {host.name}
-                {host.member && host.team ? <small>{memberLabel(host.team)}</small> : host.state && (host.current || unified) && <small>{STATES[host.state] ?? ""}</small>}
-              </span>
-              {!unified && host.current && <Check size={14} aria-hidden="true" />}
-            </button>
-          ))}
-          <hr />
+          {/* With only this computer there is nothing to switch between: the menu offers connecting another, and its providers. */}
+          {several && (
+            <>
+              <button type="button" role="menuitemradio" aria-checked={unified} onClick={useUnified}>
+                <Layers size={15} aria-hidden="true" />
+                <span>
+                  All computers
+                  <small>All bots in one view</small>
+                </span>
+                {unified && <Check size={14} aria-hidden="true" />}
+              </button>
+              <hr />
+              <button type="button" role="menuitemradio" aria-checked={!using && !unified} onClick={() => use(null)}>
+                <Monitor size={15} aria-hidden="true" />
+                <span>This computer</span>
+                {!using && !unified && <Check size={14} aria-hidden="true" />}
+              </button>
+              {hosts.map((host) => (
+                <button type="button" role="menuitemradio" aria-checked={!unified && host.current} key={host.id} onClick={() => use(host.id)}>
+                  <MonitorSmartphone size={15} aria-hidden="true" />
+                  <span>
+                    {host.name}
+                    {host.member && host.team ? <small>{memberLabel(host.team)}</small> : host.state && (host.current || unified) && <small>{STATES[host.state] ?? ""}</small>}
+                  </span>
+                  {!unified && host.current && <Check size={14} aria-hidden="true" />}
+                </button>
+              ))}
+              <hr />
+            </>
+          )}
           <button
             type="button"
             role="menuitem"

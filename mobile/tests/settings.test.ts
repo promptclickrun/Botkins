@@ -84,6 +84,11 @@ test("the computer's fonts are the desktop's, with Windows' own names and faces"
   );
   assert.equal(desktopFontShown("rounded", "darwin"), "rounded");
   assert.equal(desktopFontShown("rounded", "win32"), "system");
+  assert.deepEqual(
+    desktopFonts("linux").map((font) => font.name),
+    ["System", "Botkins", "Lora", "Monospace"],
+  );
+  assert.equal(desktopFontShown("georgia", "linux"), "system");
   assert.equal(desktopFontShown(undefined, "darwin"), "system");
   assert.equal(isHexColor("#a1B2c3"), true);
   assert.equal(isHexColor("theme"), false);
