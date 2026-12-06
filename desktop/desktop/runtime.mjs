@@ -87,6 +87,7 @@ import { botkinRenderer } from "./link/botkin-svg.mjs";
 import { headCapabilities, LOOKS_CAPABILITY } from "./looks.mjs";
 import { SCRIPT_COMMANDS_CAPABILITY } from "./script-commands.mjs";
 import { SUBAGENT_MODELS } from "./subagents.mjs";
+import { MODEL_FAILOVER } from "./providers/failover.mjs";
 import { ROUTINE_RUNS, routineRunDetail, routineRuns } from "./link/routine-runs.mjs";
 import { CHANNEL_NOTIFY, ROUTINE_DELIVERY, ROUTINE_MODELS, ROUTINE_NOTIFY_TARGETS, ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_SELF_DESTRUCT, ROUTINE_SILENT } from "./routines.mjs";
 import { PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM } from "./proactive.mjs";
@@ -182,7 +183,7 @@ export const PAYMENTS = "payments-v1";
 export const SIMULATORS_CAPABILITY = "simulators-v1";
 /** The node host and the tool vault's reset from an owner's own phone or computer (link/methods.mjs OWNER_REMOTE_METHODS). */
 export const NODE_REMOTE = "node-remote-v1";
-export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_RUNS, SUBAGENT_MODELS, COMPACTION_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PAYMENTS, SIMULATORS_CAPABILITY, NODE_REMOTE, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, SELF_IMPROVEMENT, BOARD_MENTIONS, PROVIDER_USAGE, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, PROJECT_CHAT, "project-folders-v1", "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY, USAGE_EXPORT];
+export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_RUNS, SUBAGENT_MODELS, MODEL_FAILOVER, COMPACTION_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PAYMENTS, SIMULATORS_CAPABILITY, NODE_REMOTE, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, SELF_IMPROVEMENT, BOARD_MENTIONS, PROVIDER_USAGE, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, PROJECT_CHAT, "project-folders-v1", "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY, USAGE_EXPORT];
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
  * (desktop/link/methods.mjs) is left out, so a device never asks for what it cannot reach.
@@ -695,6 +696,9 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     },
     models: () => workspace.models(),
     setModel: (scope, id, value, fastMode) => workspace.setModel(scope, id, value, fastMode),
+    // Models and providers on hold for a quota or a sign-out, and ending one early ("model-failover-v1").
+    modelHolds: () => workspace.modelHolds(),
+    clearModelHold: (key) => workspace.clearModelHold(key),
     setPreferences: (patch) => {
       const before = workspace.state.settings.background;
       const hadNativeBrowser = workspace.state.settings.nativeBrowser === true;

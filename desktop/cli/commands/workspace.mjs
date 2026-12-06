@@ -560,7 +560,7 @@ export const workspace = {
   },
   models: {
     summary: "List the models the signed-in providers offer",
-    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--compaction <provider/model|none>] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>]",
+    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--compaction <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]]",
     options: {
       model: { type: "string", value: "provider/model|inherit", about: "Set the model of the chat named by --chat" },
       speed: { type: "string", value: "mode", about: "Set fast mode. Fast and Ultrafast use your plan allowance much faster" },
@@ -570,23 +570,44 @@ export const workspace = {
       routines: { type: "string", value: "provider/model", about: "Make this the Default routines model: routines use it unless they have their own. \"none\" clears it" },
       subagents: { type: "string", value: "provider/model", about: "Make this the Default subagents model: a subagent uses it unless the bot that starts it names a model. \"none\" clears it" },
       compaction: { type: "string", value: "provider/model", about: "Make this the Default compaction model: compact-on-resume uses it to summarize idle chats. \"none\" clears it" },
-      effort: { type: "string", value: "level", about: "With --routines, --subagents or --compaction: the thinking level, such as low or high" },
+      backup: { type: "string", value: "provider/model", about: "Make this the Backup model: a turn goes on with it when its own model reaches a usage limit or its provider signs out. With --bot, that bot's own backup. \"none\" clears it" },
+      effort: { type: "string", value: "level", about: "With --routines, --subagents, --compaction or --backup: the thinking level, such as low or high" },
+      clear: { type: "string", value: "hold", about: "With holds: end this hold early (its HOLD from `botkins models holds`), so the next turn tries that model again" },
+      yes: { type: "boolean", about: "With holds --clear: don't ask first" },
     },
-    details: "A routine uses its own model, else the Default routines model, else its bot's model, else the default model. A subagent uses the model its bot names, else the Default subagents model, else its parent chat's model. Compact-on-resume uses the Default compaction model, else the chat's model.",
+    details: "A routine uses its own model, else the Default routines model, else its bot's model, else the default model. A subagent uses the model its bot names, else the Default subagents model, else its parent chat's model. Compact-on-resume uses the Default compaction model, else the chat's model. A Backup model is used only when one is set and it can do what the turn uses (its files, MCP servers, browser and computer control, pictures); see `botkins models holds`.",
     async run(context) {
       const o = context.options;
+      if (context.args.length && context.args[0] !== "holds") throw usage("`botkins models` takes options, or `holds`.");
+      if (context.args[0] !== "holds" && (o.clear !== undefined || o.yes)) throw usage("--clear and --yes go with `botkins models holds`.");
+      if (context.args[0] === "holds") {
+        if (o.clear !== undefined) {
+          if (!(await confirm(context, "Clear the hold " + o.clear + "? The next turn tries that model again."))) return EXIT.failed;
+          return void context.print(await context.client.call("models.holds.clear", o.clear), (left) => "Cleared. " + (left.length ? left.length + " still on hold." : "Nothing is on hold."));
+        }
+        return void context.print(await context.client.call("models.holds"), (holds) =>
+          holds.length ? table(["HOLD", "KIND", "UNTIL", "REASON"], holds.map((hold) => [hold.key, hold.kind === "quota" ? "usage limit" : "signed out" + (hold.stretched ? " (again)" : ""), new Date(hold.until).toLocaleString(), (hold.reason ?? "").slice(0, 60)])) : "Nothing is on hold.");
+      }
       if (o.model !== undefined) {
-        if (!o.chat || o.bot || o.speed || o.default || o.routines || o.subagents || o.compaction || (o.model === "inherit" && o.effort)) throw usage("Choose --chat and --model, with an optional --effort for a model.");
+        if (!o.chat || o.bot || o.speed || o.default || o.routines || o.subagents || o.compaction || o.backup !== undefined || (o.model === "inherit" && o.effort)) throw usage("Choose --chat and --model, with an optional --effort for a model.");
         return void context.print(await context.client.call("models.chat", o.chat, o.model, o.effort), m => "Chat model: " + (m.provider ? m.provider + "/" : "") + m.model + ".");
       }
       if (o.speed !== undefined) {
-        if (o.default || o.routines || o.subagents || o.compaction || o.effort || (o.bot && o.chat)) throw usage("Set speed separately, for one scope at a time.");
+        if (o.default || o.routines || o.subagents || o.compaction || o.backup !== undefined || o.effort || (o.bot && o.chat)) throw usage("Set speed separately, for one scope at a time.");
         if (!["inherit", "off", "fast", "ultrafast"].includes(o.speed) || (o.speed === "inherit" && !o.bot && !o.chat))
           throw usage("Choose off, fast, ultrafast, or inherit for a bot or chat.");
         const scope = o.bot ? "bot" : o.chat ? "chat" : "global";
         return void context.print(await context.client.call("models.speed", scope, o.bot ?? o.chat ?? null, o.speed), () => "Saved " + scope + " fast mode (" + o.speed + ").");
       }
-      if (o.bot || o.chat) throw usage("--bot and --chat go with --speed.");
+      if (o.backup !== undefined) {
+        if (o.chat || o.default || o.routines || o.subagents || o.compaction) throw usage("Set the Backup model on its own, with an optional --bot and --effort.");
+        const cleared = o.backup === "none";
+        if (cleared && o.effort !== undefined) throw usage("--effort goes with a model, not with none.");
+        return void context.print(await context.client.call("models.backup", cleared ? null : o.backup, o.effort, o.bot), (model) =>
+          model ? (o.bot ? o.bot + "'s backup model is " : "The Backup model is ") + (model.provider ? model.provider + "/" : "") + model.model + (model.reasoningEffort ? " · " + model.reasoningEffort : "") + "." : o.bot ? o.bot + " has no backup model of its own: it uses the Backup model in Settings, if one is set." : "No Backup model is set: a turn whose model can't answer ends and says why.",
+        );
+      }
+      if (o.bot || o.chat) throw usage("--bot and --chat go with --speed or --backup.");
       if ([o.routines, o.subagents, o.compaction].filter((v) => v !== undefined).length > 1) throw usage("Set the routines, subagents, and compaction defaults one at a time.");
       if (o.effort !== undefined && o.routines === undefined && o.subagents === undefined && o.compaction === undefined) throw usage("--effort goes with --routines, --subagents or --compaction <provider/model>.");
       if (o.compaction !== undefined) {

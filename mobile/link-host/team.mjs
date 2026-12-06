@@ -108,6 +108,9 @@ const POLICY = {
   linkPreview: ["agents", "chat"],
   models: ["agents", "view"],
   setModel: ["agents", "manage"],
+  // Holds are the computer's provider accounts: a member may see them, only the owner ends one early.
+  modelHolds: ["settings", "view"],
+  clearModelHold: "owner",
   providers: ["settings", "view"],
   harnesses: ["settings", "view"],
   setProviderEnabled: "owner",

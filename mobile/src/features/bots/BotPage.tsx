@@ -111,6 +111,9 @@ function BotDetail({ bot }: { bot: Bot }) {
   const looksOutForMe = !!peopleOf(proactivePart?.bots?.[bot.id])[me];
 
   const model = describeChoice(bot.model ?? settings?.model, models, defaultProvider);
+  // A backup of the bot's own, before the one in Models ("model-failover-v1").
+  const failoverSupported = useCapability("model-failover-v1");
+  const backup = describeChoice(bot.backupModel ?? settings?.backupModel, models, defaultProvider);
   const firstLine = bot.instructions.split("\n").find((line) => line.trim())?.trim();
   const mine = routines.filter((routine) => routine.chat.botId === bot.id);
   const recent = useMemo(() => chats.filter((chat) => chat.botId === bot.id && !chat.botIds && isConversation(chat)).sort((a, b) => b.time - a.time).slice(0, 3), [chats, bot.id]);
@@ -177,6 +180,16 @@ function BotDetail({ bot }: { bot: Bot }) {
           chevron
           onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "bot", id: bot.id } }) : undefined}
         />
+        {failoverSupported && (
+          <Row
+            leading={<ProviderIcon provider={backup.provider} name={backup.providerLabel} size={32} tile />}
+            title="Backup model"
+            subtitle={bot.backupModel ? undefined : settings?.backupModel ? "From Models" : "Not set"}
+            value={models && (bot.backupModel || settings?.backupModel) ? backup.label : undefined}
+            chevron={canManage}
+            onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "botBackup", id: bot.id } }) : undefined}
+          />
+        )}
         {canManage && <Row leading={<IconTile icon={ScrollText} color={colors.info} />} title="Instructions" subtitle={firstLine ?? "None yet"} chevron onPress={() => router.push({ pathname: "/bot/[id]/instructions", params: { id: bot.id } })} />}
         {!member && <Row leading={<IconTile icon={Brain} color={colors.warning} />} title="Memory" chevron onPress={() => router.push({ pathname: "/bot/[id]/memory", params: { id: bot.id } })} />}
         {/* What the bot learned is the owner's, as its memory is (desktop/src/BotLearning.tsx). The route is new: typed routes learn it the next time Metro starts. */}

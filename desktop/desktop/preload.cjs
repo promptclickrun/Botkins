@@ -155,6 +155,8 @@ for (const name of [
   "artifactShare",
   "models",
   "setModel",
+  "modelHolds",
+  "clearModelHold",
   "setPreferences",
   "sideQuestion",
   "respond",
