@@ -4,12 +4,13 @@
 // either key finds everything. The trigger is the word that ends at the caret (compose.ts).
 import { BookOpen, CheckSquare, Cpu, FileText, FolderKanban, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Layers, Shrink, Sparkles, SquareSlash, User, Users } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { ScrollView, Touchable } from "react-native-gesture-handler";
 import type { Bot, Capability, CommandOption, Mentionables, PullRequest } from "@/link/types";
 import { type DraftCommand, type DraftMention, matchCommandOptions, toDraftCommand } from "./compose";
 import type { RailRef } from "./rail";
 import { api } from "@/state/link";
-import { BotAvatar, radius, space, T, Tap, useTheme } from "@/ui";
+import { BotAvatar, haptic, radius, space, T, useTheme } from "@/ui";
 
 export { type DraftCommand, type DraftMention, findTrigger, MAX_MENTIONS, mentionKey, type Sigil, type Trigger } from "./compose";
 
@@ -260,7 +261,7 @@ export function pullOptions(items: PullRequest[], colors: { success: string; fai
 
 const ROW = 48;
 
-/** The suggestions, directly above the composer. Taps keep the keyboard up. */
+/** The suggestions, directly above the composer. Taps keep the keyboard up and always register on first press. */
 export function SuggestionList({ options, onPick, loading, note, label }: { options: Option[]; onPick: (option: Option) => void; loading?: boolean; note?: string; label: string }) {
   const { colors } = useTheme();
   const groups: { name: string; options: Option[] }[] = [];
@@ -284,17 +285,21 @@ export function SuggestionList({ options, onPick, loading, note, label }: { opti
               </T>
             ) : null}
             {group.options.map((option) => (
-              <Tap
+              <Touchable
                 key={option.key}
-                onPress={() => onPick(option)}
-                feel="select"
-                sink={1}
-                hitSlop={0}
+                accessible
+                accessibilityRole="button"
                 accessibilityLabel={option.title + (option.subtitle ? ", " + option.subtitle : "")}
+                underlayColor={colors.sunken}
+                activeUnderlayOpacity={0.7}
+                onPress={() => {
+                  haptic.select();
+                  onPick(option);
+                }}
                 style={{ minHeight: ROW, paddingHorizontal: space.lg, paddingVertical: 4, flexDirection: "row", alignItems: "center", gap: space.md }}
               >
-                <View style={{ width: 28, alignItems: "center" }}>{option.leading}</View>
-                <View style={{ flex: 1, minWidth: 0 }}>
+                <View pointerEvents="none" style={{ width: 28, alignItems: "center" }}>{option.leading}</View>
+                <View pointerEvents="none" style={{ flex: 1, minWidth: 0 }}>
                   <T variant="subhead" weight="600" numberOfLines={1}>
                     {option.title}
                   </T>
@@ -304,7 +309,7 @@ export function SuggestionList({ options, onPick, loading, note, label }: { opti
                     </T>
                   )}
                 </View>
-              </Tap>
+              </Touchable>
             ))}
           </View>
         ))}

@@ -129,6 +129,13 @@ export default function Composer({
 }: Props) {
   const [focused, focus] = useState(false);
   const [dismissed, dismiss] = useState(false);
+  const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelBlur = () => {
+    if (!blurTimer.current) return;
+    clearTimeout(blurTimer.current);
+    blurTimer.current = null;
+  };
+  useEffect(() => cancelBlur, []);
   const [choices, setChoices] = useState<Capability[]>(() => sharedCatalogCache.peek(botId, chatId, sourceKey)?.choices ?? []);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -189,6 +196,7 @@ export default function Composer({
   const mentioning = triggerOpen && (!/\s/.test(trigger!.query) || mentionChoices.length > 0 || pulls.loading);
   const mentionAt = Math.min(index, Math.max(0, mentionChoices.length - 1));
   function pickMention(i: number) {
+    cancelBlur();
     const choice = mentionChoices[i];
     if (!choice || !trigger) return;
     // A pick goes on the rail; the typed "@query" or "#query" leaves the message box.
@@ -365,6 +373,7 @@ export default function Composer({
       ?.scrollIntoView({ block: "nearest" });
   }, [listId, selected]);
   function select(i: number, activate = false) {
+    cancelBlur();
     const pickedChoice = matches[i];
     if (!pickedChoice) return;
     if (attachedOptionMode && command) {
@@ -509,12 +518,19 @@ export default function Composer({
             if (e.clipboardData.files.length && fromFiles(e.clipboardData.files)) e.preventDefault();
           }}
           onFocus={(e) => {
+            cancelBlur();
             focus(true);
             setCaret(e.currentTarget.selectionStart ?? draft.length);
           }}
           onBlur={() => {
-            focus(false);
             stopTyping();
+            // Defer closing the popup by a tick so pointer/touch taps on an option never lose
+            // their click if the textarea blurs before onClick fires.
+            cancelBlur();
+            blurTimer.current = setTimeout(() => {
+              blurTimer.current = null;
+              focus(false);
+            }, 150);
           }}
           onChange={(e) => {
             const value = e.target.value;
@@ -691,6 +707,7 @@ export default function Composer({
           id={listId}
           role="listbox"
           aria-label="Commands, skills and tools"
+          onMouseDown={(e) => e.preventDefault()}
         >
           <div className="slash-heading">
             {attachedOptionMode && command ? "/" + command.name + " options" : "Commands, skills and tools"}
@@ -704,6 +721,7 @@ export default function Composer({
           ) : (
             matches.map((c, i) => (
               <button
+                type="button"
                 role="option"
                 id={listId + "-" + i}
                 aria-selected={i === selected}
