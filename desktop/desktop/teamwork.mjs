@@ -20,6 +20,7 @@ import { LIST_FILES_OPERATION } from "./node-host.mjs";
 import { canUseProject } from "./access.mjs";
 import { bindRailStep, recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
+import { holderSessions } from "./providers/sessions.mjs";
 import { turnLive } from "./child-work.mjs";
 
 export const MAX_TEAM = 16;
@@ -29,6 +30,22 @@ const REPLY_MAX = 32000;
 
 /** The session a teammate keeps for one chat, so follow-up asks there build on earlier ones. */
 export const helperSessionId = (chat, botId) => (chat.sessionId ?? chat.id) + "-team-" + botId;
+
+/** Where an ask's session lives: the asking chat (default), the work item the turn is on, or nowhere (a one-shot). */
+export const ASK_SESSIONS = ["chat", "task", "epic", "project", "fresh"];
+
+/**
+ * The session a teammate keeps for one task, Epic or project, shared by every chat that asks it about that work.
+ * Kept in `state.scopedHelpers[key]`, never as a chat: it adds nothing to the chat list, marks nothing unread
+ * and sends no notification. The ask still shows as a card in the chat that asked. Its state stays off the
+ * task and project records, which the apps receive in full.
+ */
+export const scopedSessionId = (kind, id, botId) => "scope-" + kind + "-" + id + "-team-" + botId;
+
+/** Every scoped session tied to a work item (or, with no id, to a bot): [key, record] pairs. */
+export const scopedSessionsOf = (state, { kind, id, botId }) =>
+  Object.entries(state.scopedHelpers ?? {}).filter(([key]) =>
+    (kind ? key.startsWith("scope-" + kind + "-" + id + "-team-") : true) && (botId ? key.endsWith("-team-" + botId) : true));
 
 const line = (bot) => "- " + bot.name + ": " + bot.role + "." + (bot.summary ? " " + bot.summary.trim().slice(0, 200) : "");
 
@@ -397,6 +414,11 @@ export class Teamwork {
             message: { type: "string", description: "What you need them to do, with the facts they need." },
             expecting: { type: "string", description: "What you need back, such as a short summary, a list or a decision." },
             constraints: { type: "string", description: "Limits their answer must respect." },
+            session: {
+              type: "string",
+              enum: ASK_SESSIONS,
+              description: "Which session they answer in. \"chat\" (default) continues their session for this chat. \"task\", \"epic\" or \"project\" continues the one they keep for the task, Epic or project this turn works on, shared with other chats, so a re-review after fixes builds on the first review. \"fresh\" is a one-shot with no history, for an unanchored second look.",
+            },
           },
           required: ["teammate", "message"],
           additionalProperties: false,
@@ -406,7 +428,7 @@ export class Teamwork {
     ].map((t) => (t.family ? t : { ...t, family: "teamwork" }));
   }
   async ask(chat, bot, run, task, rawArgs, invocation) {
-    const { host, teammate, message, expecting, constraints } = rawArgs;
+    const { host, teammate, message, expecting, constraints, session: rawSession } = rawArgs;
     if (!run || task.stopped || this.ws.closing || !turnLive(this.ws, chat, task))
       throw new Error("This turn is no longer active");
     const team = this.roster(bot, chat);
@@ -428,9 +450,14 @@ export class Teamwork {
       throw new Error("No teammate is named “" + String(teammate ?? "").slice(0, 60) + "”. Your teammates: " + (team.map((b) => b.name).join(", ") || "none") + ".");
     if (typeof message !== "string" || !message.trim()) throw new Error("Write the message for " + helper.name + ".");
     if (message.length > MESSAGE_MAX) throw new Error("Keep the message under " + MESSAGE_MAX.toLocaleString("en-US") + " characters.");
+    const sessionKind = rawSession ?? "chat";
+    if (!ASK_SESSIONS.includes(sessionKind)) throw new Error("Choose a session: " + ASK_SESSIONS.join(", ") + ".");
+    if (remote && sessionKind !== "chat") throw new Error("A teammate on another computer answers in its chat session only.");
+    // Checked before anything is recorded, so an ask with no work item to tie to is refused whole.
+    const holder = remote ? null : this.sessionHolder(chat, run, helper, sessionKind);
     const body = message.trim();
     const asks = (run.teamwork ??= []);
-    const earlier = asks.find((a) => a.botId === helper.id && a.remote?.hostId === remote?.hostId && a.message === body && (a.constraints ?? "") === String(constraints ?? "").trim().slice(0, 2000) && (a.expecting ?? "") === String(expecting ?? "").trim().slice(0, 2000));
+    const earlier = asks.find((a) => a.botId === helper.id && a.remote?.hostId === remote?.hostId && a.message === body && (a.session ?? "chat") === sessionKind && (a.constraints ?? "") === String(constraints ?? "").trim().slice(0, 2000) && (a.expecting ?? "") === String(expecting ?? "").trim().slice(0, 2000));
     const pending = () => JSON.stringify({ teammate: helper.name, message: `Teammate ${helper.name} is still working. Their reply will come back to this chat.` });
     if (earlier) {
       if (earlier.error) throw new Error(helper.name + " couldn't answer: " + earlier.error);
@@ -453,6 +480,7 @@ export class Teamwork {
       from,
       ...(remote && { remote }),
       message: body,
+      ...(sessionKind !== "chat" && { session: sessionKind }),
       ...(optional(expecting) && { expecting: optional(expecting) }),
       ...(optional(constraints) && { constraints: optional(constraints) }),
       status: "waiting",
@@ -478,7 +506,7 @@ export class Teamwork {
       // One teammate works on one ask at a time; a second ask to it waits its turn.
       const reply = remote
         ? await remoteReply(this.ws, bot, chat, run, task, entry, content, pin)
-        : await this.ws.locked(helperSessionId(chat, helper.id), () => this.helperTurn(chat, bot, helper, run, task, entry, prompt));
+        : await this.ws.locked(holder.sessionId, () => this.helperTurn(chat, bot, helper, run, task, entry, prompt, holder));
       entry.reply = reply.slice(0, REPLY_MAX);
       entry.status = "answered";
       return JSON.stringify({ teammate: helper.name, reply: entry.reply });
@@ -621,20 +649,53 @@ export class Teamwork {
       this.ws.notify();
     }
   }
-  /** One teammate's work on one ask. Returns its reply. */
-  async helperTurn(chat, asker, helper, run, task, entry, prompt) {
+  /**
+   * Where a teammate's session for an ask lives (see ASK_SESSIONS): `{ sessionId, record, fresh? }`.
+   * `record` holds the session's state (established, per-harness sessions, its last messages). A task
+   * scope is the task this turn works on or reviews; an Epic scope is that task's Epic (or the Epic itself).
+   */
+  sessionHolder(chat, run, helper, kind) {
+    if (kind === "chat") return { sessionId: helperSessionId(chat, helper.id), record: ((chat.helpers ??= {})[helper.id] ??= { established: false }) };
+    if (kind === "fresh") return { sessionId: helperSessionId(chat, helper.id) + "-fresh-" + randomUUID(), record: { established: false }, fresh: true };
+    let item;
+    if (kind === "project") {
+      item = this.ws.projects.projectOf(chat);
+      if (!item) throw new Error("This chat is in no project. Use session \"chat\" or \"fresh\".");
+    } else {
+      const taskId = run.taskId ?? run.taskReviewId;
+      const work = taskId && this.ws.state.tasks?.find((t) => t.id === taskId);
+      item = kind === "task" ? work : work && (work.kind === "epic" ? work : this.ws.tasks.ancestorEpic(work));
+      if (!item) throw new Error(kind === "task" ? "This turn works on no task. Use session \"chat\" or \"fresh\"." : "This turn works on no task under an Epic. Use session \"task\", \"chat\" or \"fresh\".");
+    }
+    const sessionId = scopedSessionId(kind, item.id, helper.id);
+    return { sessionId, record: ((this.ws.state.scopedHelpers ??= {})[sessionId] ??= { established: false }) };
+  }
+  /**
+   * Drops the scoped sessions of a work item that is gone ({ kind, id }) or of a bot that is gone ({ botId }),
+   * and deletes their provider history. Missing sessions are fine.
+   */
+  forgetScoped(match) {
+    const gone = scopedSessionsOf(this.ws.state, match);
+    if (!gone.length) return;
+    const def = this.ws.providers.default.id;
+    for (const [key] of gone) delete this.ws.state.scopedHelpers[key];
+    this.ws.save();
+    const sessions = gone.flatMap(([key, record]) => holderSessions(record, key, def));
+    void Promise.allSettled(sessions.map(([id, provider]) => this.ws.providers.get(provider).deleteSession(id)));
+  }
+  /** One teammate's work on one ask, in the session `holder` names (sessionHolder). Returns its reply. */
+  async helperTurn(chat, asker, helper, run, task, entry, prompt, holder = this.sessionHolder(chat, run, helper, "chat")) {
     const stopped = () => new Error("the reply was stopped");
     const over = () => task.stopped || task.ended;
     if (over()) throw stopped();
     entry.status = "working";
     this.ws.notify();
-    chat.helpers ??= {};
-    const record = (chat.helpers[helper.id] ??= { established: false });
+    const { record } = holder;
     // The teammate's view of the chat: the chat's id for approvals, its own session and instructions,
     // and the chat's project so it has that context. Writes reach the real records.
     const view = {
       id: chat.id,
-      sessionId: helperSessionId(chat, helper.id),
+      sessionId: holder.sessionId,
       botId: helper.id,
       title: chat.title,
       approval: chat.approval,
@@ -724,7 +785,8 @@ export class Teamwork {
       off?.();
       if (session) {
         task.helpers.delete(session);
-        await session.close({ discard: failed && !task.stopped && !task.ended });
+        // A one-shot leaves nothing behind; a failed ask drops a session that may be broken.
+        await session.close({ discard: holder.fresh || (failed && !task.stopped && !task.ended) });
       }
     }
   }
