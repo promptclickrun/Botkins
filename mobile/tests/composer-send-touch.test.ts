@@ -105,6 +105,7 @@ function loadComposer(overrides: { canVoice?: boolean; onHapticTap?: () => void;
       useTalkReady: () => !!overrides.canVoice,
     },
     "./compose": { boardKindLabel: () => "Feed", stripTrigger: (s: string) => s, teammates: () => [], toInput: (m: unknown) => m },
+    "./rail": { addRef: (list: unknown[], ref: unknown) => [...list, ref], MAX_RAIL_REFS: 12, refKey: () => "", refLabel: () => "" },
     "./native": { documentPickerModule: () => null, imagePickerModule: () => null, NEEDS_UPDATE: "" },
     "./Suggestions": {
       botOptions: () => [],
@@ -116,7 +117,6 @@ function loadComposer(overrides: { canVoice?: boolean; onHapticTap?: () => void;
       recordOptions: () => [],
       slashOptions: () => [],
       SuggestionList: "SuggestionList",
-      tokenOf: () => "",
       useCatalog: () => ({ commands: [], skills: [], tools: [], loading: false }),
       useMentionables: () => ({ files: [], pages: [], projects: [], loading: false }),
       usePullRequests: () => ({ pulls: [], loading: false }),
