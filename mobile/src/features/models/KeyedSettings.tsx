@@ -10,7 +10,6 @@ import { Alert, StyleSheet, View } from "react-native";
 import type { KeyedProvider, ProviderStatus } from "@/link/types";
 import { refresh } from "@/state/hooks";
 import { api, callHost } from "@/state/link";
-import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { Button, Field, Group, haptic, IconButton, IconTile, Label, radius, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
 import { API_CHOICES, configFromForm, EFFORT_CHOICES, formChanged, formFromConfig, formProblems, hasProblems, type KeyedForm, keyedParts, keyedWords, keyPage, MODEL_API_CHOICES, type ModelRow, newRow } from "./keyed";
@@ -59,15 +58,12 @@ export function KeyedKey({ provider, keyed }: { provider: ProviderStatus; keyed:
   );
 }
 
-/** The settings besides the key; Save sends them whole (providerConfigure) strictly to the host that supplied this form. */
-export function KeyedSettings({ provider, keyed }: { provider: ProviderStatus; keyed: KeyedProvider }) {
+/** The settings besides the key; Save sends them whole (providerConfigure) strictly to the recorded `sourceHostId` that supplied this form. */
+export function KeyedSettings({ provider, keyed, sourceHostId }: { provider: ProviderStatus; keyed: KeyedProvider; sourceHostId?: string | null }) {
   const { colors } = useTheme();
   const unified = useApp((s) => s.unified);
-  const currentHostId = useApp((s) => s.pairing?.serverId ?? null);
-  const settingsHostPref = usePrefs((s) => s.settingsHost);
-  // Capture the exact host that supplied this form at mount so a later disconnect or host switch
-  // can never submit one computer's endpoint onto another computer's retained API key.
-  const [boundHostId] = useState<string | null>(() => (unified ? (settingsHostPref ?? currentHostId) : currentHostId));
+  // Always save to the exact host recorded alongside the loaded provider list (never re-reading mutable settingsHost pref).
+  const boundHostId = sourceHostId ?? null;
   const parts = keyedParts(keyed);
   const words = keyedWords(provider.id, keyed);
   const [form, setForm] = useState<KeyedForm>(() => formFromConfig(keyed.config));
@@ -96,13 +92,16 @@ export function KeyedSettings({ provider, keyed }: { provider: ProviderStatus; k
     setProblem(undefined);
     try {
       const payload = configFromForm(keyed, form);
-      if (unified && boundHostId) {
+      if (unified) {
+        if (!boundHostId) throw new Error("Computer changed while loading. Reopen this page and try again.");
         await callHost(boundHostId, "providerConfigure", provider.id, payload);
+        haptic.success();
+        await refresh("providers", boundHostId);
       } else {
         await api.providerConfigure(provider.id, payload);
+        haptic.success();
+        await refresh("providers");
       }
-      haptic.success();
-      await refresh("providers");
     } catch (error) {
       haptic.warn();
       setProblem("The settings weren't saved. " + messageOf(error));

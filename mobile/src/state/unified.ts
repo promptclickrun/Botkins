@@ -1004,6 +1004,25 @@ export function resolvePrimaryHostChange(input: {
   };
 }
 
+/** Pure host-bound cache guard: discards out-of-order responses that arrive after the active settings host changed. */
+export function shouldCommitHostList(input: {
+  requestHostId: string | null;
+  currentHostId: string | null;
+  requestSeq: number;
+  latestSeq: number;
+}): boolean {
+  return input.requestSeq === input.latestSeq && input.requestHostId === input.currentHostId;
+}
+
+/** Resolves the effective settings host ID for a host-scoped list (`models` / `providers` / `skills`). */
+export function activeSettingsHostId(input: {
+  unified: boolean;
+  settingsHost: string | null;
+  primaryHostId: string | null;
+}): string | null {
+  return input.unified ? (input.settingsHost ?? input.primaryHostId) : input.primaryHostId;
+}
+
 export function routeMobileCall(
   method: string,
   args: unknown[],

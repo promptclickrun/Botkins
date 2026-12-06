@@ -4,7 +4,7 @@ import * as WebBrowser from "expo-web-browser";
 import { Copy, Download, ExternalLink, KeyRound, LogOut, Power } from "lucide-react-native";
 import { Alert, StyleSheet, View } from "react-native";
 import type { ProviderStatus } from "@/link/types";
-import { refresh, useCapability, useMember, useModels, useProviders } from "@/state/hooks";
+import { refresh, useCapability, useMember, useModels, useProviders, useProvidersHostId } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { Badge, Button, EmptyState, Group, IconButton, IconTile, Label, Loading, Page, ProviderIcon, radius, Row, space, T, useTheme } from "@/ui";
@@ -17,6 +17,7 @@ import { providerBadge } from "./status";
 export default function ProviderPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const providers = useProviders();
+  const providersHostId = useProvidersHostId();
   const member = useMember();
   const provider = providers?.find((entry) => entry.id === id);
   if (member) return <Page><EmptyState title="Only the owner can manage providers" /></Page>;
@@ -31,10 +32,10 @@ export default function ProviderPage() {
         <EmptyState title="This provider is gone" />
       </Page>
     );
-  return <Detail provider={provider} />;
+  return <Detail provider={provider} sourceHostId={providersHostId} />;
 }
 
-function Detail({ provider }: { provider: ProviderStatus }) {
+function Detail({ provider, sourceHostId }: { provider: ProviderStatus; sourceHostId: string | null }) {
   const { colors } = useTheme();
   const models = useModels()?.filter((model) => model.provider === provider.id);
   const badge = providerBadge(provider);
@@ -136,8 +137,8 @@ function Detail({ provider }: { provider: ProviderStatus }) {
           {keyed &&
             keyedParts(keyed).any &&
             (configurable ? (
-              // A new answer from the computer starts the form again from what it saved.
-              <KeyedSettings key={JSON.stringify(keyed.config)} provider={provider} keyed={keyed} />
+              // Key by source host + saved config so switching hosts or reloading always rebinds the form to the exact host that supplied it.
+              <KeyedSettings key={(sourceHostId ?? "") + ":" + JSON.stringify(keyed.config)} provider={provider} keyed={keyed} sourceHostId={sourceHostId} />
             ) : (
               <T variant="footnote" color="muted" style={{ paddingHorizontal: space.lg }}>
                 Set up its endpoint and models in Settings › Model providers on your computer.

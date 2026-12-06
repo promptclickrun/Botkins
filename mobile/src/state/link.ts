@@ -852,7 +852,7 @@ export function setUnifiedHostIncluded(serverId: string, included: boolean) {
 export function setSettingsHost(serverId: string) {
   setPrefs({ settingsHost: serverId });
   if (pool.size > 0) {
-    useApp.setState({ models: undefined, providers: undefined, skills: undefined });
+    useApp.setState({ models: undefined, modelsHostId: null, providers: undefined, providersHostId: null, skills: undefined, skillsHostId: null });
     pushMergedUnifiedParts();
   }
 }

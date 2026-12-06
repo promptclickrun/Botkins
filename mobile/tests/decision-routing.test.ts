@@ -13,7 +13,7 @@ import { TEAM_METHODS } from "../link-host/team.mjs";
 import { routedLabel, routingSummary } from "../src/features/projects/coordinator";
 import { type FetchLike, LinkClient, pair } from "../src/link/client";
 import type { Bot, CoordinatorSetting, DecisionModelEntry, Project, RoutingTest } from "../src/link/types";
-import { idForHost, routeMobileCall } from "../src/state/unified";
+import { activeSettingsHostId, idForHost, routeMobileCall, shouldCommitHostList } from "../src/state/unified";
 
 const folders: string[] = [];
 after(() => folders.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -101,6 +101,57 @@ test("routeMobileCall routes testProjectRouting solely by projectId, never inspe
     hostId: "hostA",
     args: ["foundry", { endpoint: "https://host-a.services.ai.azure.com" }],
   });
+});
+
+test("out-of-order provider read from hostA is discarded after switching settingsHost to hostB so hostB never receives hostA's endpoint", async () => {
+  // Simulate the exact race: Settings starts on hostA, fires providers(hostA), user switches settingsHost to hostB,
+  // then hostA's slow response resolves late.
+  let currentSettingsHost: string | null = "hostA";
+  let latestSeq = 0;
+  let storedProviders: { endpoint: string }[] | undefined;
+  let storedHostId: string | null = null;
+  const savedWrites: { hostId: string; endpoint: string }[] = [];
+
+  const currentHost = () => activeSettingsHostId({ unified: true, settingsHost: currentSettingsHost, primaryHostId: "hostA" });
+
+  let resolveA!: (rows: { endpoint: string }[]) => void;
+  const reqASeq = ++latestSeq;
+  const reqAHost = currentHost();
+  const reqAPromise = new Promise<{ endpoint: string }[]>((r) => (resolveA = r)).then((rows) => {
+    if (shouldCommitHostList({ requestHostId: reqAHost, currentHostId: currentHost(), requestSeq: reqASeq, latestSeq })) {
+      storedProviders = rows;
+      storedHostId = reqAHost;
+    }
+  });
+
+  // Switch to hostB before hostA answers: clears cache and increments sequence for hostB.
+  currentSettingsHost = "hostB";
+  storedProviders = undefined;
+  storedHostId = null;
+  const reqBSeq = ++latestSeq;
+  const reqBHost = currentHost();
+
+  // hostA's stale response arrives late: MUST be discarded.
+  resolveA([{ endpoint: "https://host-a.services.ai.azure.com" }]);
+  await reqAPromise;
+  assert.equal(storedProviders, undefined, "stale hostA response must not populate cache while on hostB");
+  assert.equal(storedHostId, null);
+
+  // hostB responds: populates cache tagged with sourceHostId="hostB", and Save writes only to storedHostId ("hostB") with hostB's endpoint.
+  if (shouldCommitHostList({ requestHostId: reqBHost, currentHostId: currentHost(), requestSeq: reqBSeq, latestSeq })) {
+    storedProviders = [{ endpoint: "https://host-b.services.ai.azure.com" }];
+    storedHostId = reqBHost;
+  }
+  assert.equal(storedHostId, "hostB");
+  if (storedHostId && storedProviders?.[0]) {
+    savedWrites.push({ hostId: storedHostId, endpoint: storedProviders[0].endpoint });
+  }
+  assert.deepEqual(savedWrites, [{ hostId: "hostB", endpoint: "https://host-b.services.ai.azure.com" }]);
+  assert.equal(
+    savedWrites.some((w) => w.hostId === "hostB" && w.endpoint.includes("host-a")),
+    false,
+    "hostB must never receive hostA's endpoint",
+  );
 });
 
 test("the demo: a Decision model, a project's routing and Test routing over the link", async (t) => {

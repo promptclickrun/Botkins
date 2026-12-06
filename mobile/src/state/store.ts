@@ -60,10 +60,13 @@ export type AppState = {
    * "chat-summary-deltas-v1" ("context:<id>"). Read it through `chatContext`: an older computer has it in the row.
    */
   contexts: Record<string, ChatContext | undefined>;
-  /** Lists the computer is asked for (they aren't part of the synced state). */
+  /** Lists the computer is asked for (they aren't part of the synced state), paired with the host ID that supplied them. */
   models?: ModelInfo[];
+  modelsHostId?: string | null;
   providers?: ProviderStatus[];
+  providersHostId?: string | null;
   skills?: SkillInfo[];
+  skillsHostId?: string | null;
   toast: Toast | null;
 };
 
