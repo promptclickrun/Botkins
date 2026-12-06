@@ -49,6 +49,8 @@ import { ChatPeopleLook } from "./ChatPeopleLook";
 import { continuingKeys } from "./chatSides";
 import { openChat as openChatRoute } from "./navigate";
 import { regenerateTitle, regenerateTitleAction, useCanRegenerateTitle } from "./titleActions";
+import { ChatFindBar } from "./ChatFindBar";
+import { closeChatFind, findMatches, openChatFind, useChatFind } from "./find";
 import { Composer, type ModelPill, type SendOptions } from "./Composer";
 import { ChangesView } from "./Changes";
 import { ContextMeter } from "./ContextMeter";
@@ -191,6 +193,7 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, pane
     ...(started || !mine ? [] : projectActions({ chat, projects, settings, bots }, multiple)),
     ...(panes > 0 ? [{ id: "pane", title: "Side pane", image: "sidebar.right" }] : []),
     ...(simulatorOpen ? [{ id: "simulator", title: "Device simulator", image: "iphone" }] : []),
+    ...(started ? [{ id: "find", title: "Find in chat", image: "magnifyingglass" }] : []),
     { id: "pin", title: chat.pinned ? "Unpin" : "Pin", image: chat.pinned ? "pin.slash" : "pin" },
     ...(mine && !chat.main ? [{ id: "rename", title: "Rename", image: "pencil" }] : []),
     ...(canRegenerate && !chat.main ? [regenerateTitleAction] : []),
@@ -211,6 +214,7 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, pane
         if (action === "context") return void router.push({ pathname: "/chat/context", params: { id: chat.id } });
         if (action === "pane") return void onPane?.();
         if (action === "simulator") return void simulatorOpen?.();
+        if (action === "find") return void openChatFind(chat.id);
         if (action === "people") return void router.push({ pathname: "/chat/people", params: { id: chat.id } });
         if (action.startsWith("changes") && project) router.push(("/chat/changes?id=" + encodeURIComponent(project.id) + "&chatId=" + encodeURIComponent(chat.id)) as Href);
         else if (action === "new" && bot)
@@ -722,6 +726,33 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   const finishDrag = (offset: number) => {
     if (position === "history" && offset <= FOLLOW_LATEST_SLOP) followLatest();
   };
+  // Find in chat (find.ts): the rows that hold the words, newest first, and the one shown.
+  const findQuery = useChatFind((state) => (state.chatId === chatId ? state.query : ""));
+  const findAt = useChatFind((state) => state.at);
+  const found = useMemo(() => findMatches(data, findQuery), [data, findQuery]);
+  useEffect(() => {
+    if (useChatFind.getState().count !== found.length) useChatFind.setState({ count: found.length });
+  }, [found.length]);
+  const foundKey = found[Math.min(findAt, found.length - 1)];
+  // Only a new match moves the list: rows that change while a reply streams don't pull it back.
+  const shownMatch = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!foundKey || shownMatch.current === foundKey) return;
+    const idx = data.findIndex((item) => item.key === foundKey);
+    if (idx < 0) return;
+    clearTimeout(retry.current);
+    latest.jumpToMessage();
+    setPosition("history");
+    viewPosition.current = 0.5;
+    viewOffset.current = 0;
+    viewport.flashHighlight(foundKey);
+    shownMatch.current = foundKey;
+    list.current?.scrollToIndex({ index: idx, viewPosition: 0.5, animated: !still });
+  }, [foundKey, data, latest, setPosition, viewport, list, still]);
+  // Leaving the chat closes its find bar.
+  useEffect(() => () => {
+    if (useChatFind.getState().chatId === chatId) closeChatFind();
+  }, [chatId]);
   const jumpToTimelineAnchor = useCallback((anchor: MobileTimelineAnchor) => {
     const idx = data.findIndex((item) => item.key === anchor.itemKey);
     if (idx < 0) return;
@@ -1366,6 +1397,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         {paneId && header}
         <View onLayout={(event) => setBanners(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", top: topBar, left: 0, right: 0 }}>
           <RoutineBanner chat={chat} />
+          <ChatFindBar chatId={chatId} />
           <View style={{ paddingHorizontal: space.lg }}>
             <LinkBanner />
           </View>

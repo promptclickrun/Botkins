@@ -18,18 +18,21 @@ import {
   MailOpen,
   PanelLeftOpen,
   Plus,
+  Search,
   SquarePen,
   Store,
   X,
   ShieldCheck,
 } from "lucide-react";
-import { MOD, menuPlaces, placeOrder, type Arranged, type Place } from "./places";
+import CommandPalette from "./CommandPalette";
+import type { PaletteItem, PaletteSource } from "./shared/commandPalette";
+import { MOD, menuPlaces, placeLabel, placeOrder, type Arranged, type Place } from "./places";
 import { PlaceIcon } from "./PlaceIcon";
 import Composer from "./Composer";
 import Today from "./Today";
 import BoardPanel from "./Board";
 import Settings, { openBotViewNext } from "./Settings";
-import { botViewFor } from "./settingsLayout";
+import { botViewFor, SECTION_TEXT } from "./settingsLayout";
 import MarketPage from "./MarketPage";
 import { warmMarketCache } from "./marketCache";
 import ModelPicker, { chatDefault, isRoutineChat, modelLabel } from "./ModelPicker";
@@ -291,6 +294,8 @@ function App() {
   const pendingVisit = useRef<{ host: string; id: string } | null>(null);
   const [messageTarget, setMessageTarget] = useState<{ chatId: string; index: number } | null>(null);
   const [modal, setModal] = useState<Modal>("");
+  // The command palette (⌘K / Ctrl+K): src/CommandPalette.tsx.
+  const [palette, setPalette] = useState(false);
   // A project the New chat dialog opens with (a project's Chats); cleared when the dialog closes.
   const [chatProject, setChatProject] = useState<string>();
   useEffect(() => {
@@ -460,6 +465,11 @@ function App() {
       }
       // ⌘B / Ctrl+B collapses or expands the side menu, unless a text editor uses it (bold in the wiki editor).
       const target = e.target as HTMLElement | null;
+      // ⌘K / Ctrl+K opens the command palette from anywhere, also from a text field; again closes it.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k" && !e.defaultPrevented && !target?.isContentEditable) {
+        e.preventDefault();
+        setPalette((shown) => !shown);
+      }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b" && !e.defaultPrevented && !target?.isContentEditable) {
         e.preventDefault();
         toggleSidebarRef.current();
@@ -1218,6 +1228,33 @@ function App() {
   // All keeps one order, so a tile is where it was after it is pinned or moved on the menu.
   const allowedPlaces = placeOrder(state.settings.sidebar?.order).filter(placeAllowed);
   const menuRows = menuPlaces(state.settings.sidebar).filter(placeAllowed);
+  // What the command palette searches. Only built while it is open, so a closed palette costs nothing.
+  const paletteSource: PaletteSource | null = palette
+    ? {
+        bots: canViewAgents ? state.bots : [],
+        chats: state.chats.map((c) => ({ id: c.id, title: c.title, botId: c.botId, archived: c.archived, time: c.time, routine: isRoutineChat(c), messages: c.messages })),
+        projects: memberHost ? [] : state.projects?.map((p) => ({ id: p.id, name: p.name })),
+        places: [...allowedPlaces.map((p) => ({ id: p, title: placeLabel(p) })), { id: "All", title: "All" }],
+        // The sections a team member may not open are left to Settings itself, which says so there.
+        settings: memberHost ? [] : Object.entries(SECTION_TEXT).map(([id, section]) => ({ tab: id, title: section.label, words: section.about + " " + (section.words ?? "") })),
+      }
+    : null;
+  const pickFromPalette = (item: PaletteItem) => {
+    if (item.kind === "thread" || item.kind === "routine") open(item.target);
+    else if (item.kind === "message") open(item.target, item.messageIndex);
+    else if (item.kind === "bot") {
+      const b = state.bots.find((x) => x.id === item.target);
+      if (b) botChat(b);
+    } else if (item.kind === "project") projects({ projectId: item.target });
+    else if (item.kind === "place") goPlace(item.target as Place | "All");
+    else if (item.kind === "setting") settings(item.target);
+  };
+  // "@bot prompt" in the palette: a new thread with that bot, the prompt sent at once.
+  const paletteThread = (botId: string, prompt: string) =>
+    void (async () => {
+      const id = await newChat(botId);
+      await api.send(id, prompt);
+    })().catch(fail);
   // Main is the bot you are with: its chat, with your other bots beside it. It comes back to the bot
   // it last showed, else the primary one. With no bot to show, or no right to chat, it is the bots page.
   const goMain = () => {
@@ -1423,6 +1460,9 @@ function App() {
               open: () => settings("Account"),
             }}
           />
+          <button type="button" className="settings-link" aria-label="Search" title={"Search (" + MOD + "K)"} onClick={() => setPalette(true)}>
+            <Search size={19} />
+          </button>
           <button className="settings-link" aria-label="Settings" title={"Settings (" + MOD + ",)"} onClick={() => settings("General")}>
             <SlidersHorizontal size={19} />
             {teamRequests > 0 && <span className="settings-badge" aria-hidden="true">{teamRequests}</span>}
@@ -1721,6 +1761,9 @@ function App() {
           </div>
         )}
       </main>
+      {paletteSource && (
+        <CommandPalette open={palette} close={() => setPalette(false)} source={paletteSource} bots={state.bots} pick={pickFromPalette} startThread={canChat ? paletteThread : () => {}} />
+      )}
       <dialog
         ref={dialog}
         className={modal === "settings" ? "settings-window" : modal === "bot" ? "bot-sheet" : modal === "model" ? "model-dialog" : undefined}

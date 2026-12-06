@@ -20,8 +20,9 @@ export const CHAT_COMPLETION_POSITIONS = ["latest", "beginning"];
 export const CHAT_BOT_TAPS = ["main", "latest", "new"];
 
 export const DEFAULT_CHAT_DISPLAY = Object.freeze({
-  steps: "open",
-  thinking: "open",
+  // Quiet turns (2026-12-05): one folded line per turn; Open, the live island, is a choice.
+  steps: "folded",
+  thinking: "folded",
   updates: true,
   foldFinishedSteps: true,
   completionPosition: "latest",

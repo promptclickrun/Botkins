@@ -48,3 +48,19 @@ test("a phone, the Duo closed and opened, and the fold: rail, tab room, two pane
   // Fully open, the fold is no longer in the way.
   assert.equal(shapeOf({ width: 951, height: 669, insets: none, tabBar: 64, native: { hinge: "open", edge: null, fold } }).pose, "flat");
 });
+
+test("the tablet layout goes by the window's size, not by the device being an iPad", async () => {
+  const { isTablet, TABLET_MIN } = await import("../src/ui/shape");
+  // Every iPad, also a narrow Split View window.
+  assert.equal(isTablet({ width: 320, height: 1024, ios: true, pad: true }), true);
+  // An iPhone never, also on its side or opened (the Duo keeps its rail).
+  assert.equal(isTablet({ width: 951, height: 669, ios: true, pad: false }), false);
+  // An Android tablet and an opened foldable get the iPad's layout.
+  assert.equal(isTablet({ width: 800, height: 1280, ios: false, pad: false }), true);
+  assert.equal(isTablet({ width: 841, height: 701, ios: false, pad: false }), true);
+  assert.equal(isTablet({ width: TABLET_MIN, height: 900, ios: false, pad: false }), true);
+  // An Android phone upright, a closed foldable, and a phone on its side (too short) do not.
+  assert.equal(isTablet({ width: 412, height: 915, ios: false, pad: false }), false);
+  assert.equal(isTablet({ width: TABLET_MIN - 1, height: 900, ios: false, pad: false }), false);
+  assert.equal(isTablet({ width: 915, height: 412, ios: false, pad: false }), false);
+});

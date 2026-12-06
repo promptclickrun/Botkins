@@ -1,0 +1,107 @@
+/* The command palette (src/CommandPalette.tsx): a field over a short grouped list, near the top of the window. */
+dialog.palette {
+  width: min(620px, 92vw);
+  max-height: min(560px, 76vh);
+  margin: 12vh auto auto;
+  padding: 0;
+  overflow: hidden;
+  display: none;
+  flex-direction: column;
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+dialog.palette[open] {
+  display: flex;
+}
+.palette-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  min-height: 54px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.palette-field input {
+  flex: 1;
+  min-width: 0;
+  height: 54px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(16px * var(--text-scale));
+}
+.palette-field input::placeholder {
+  color: var(--muted);
+}
+.palette-field kbd {
+  font: inherit;
+  font-size: calc(11px * var(--text-scale));
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+.palette-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+}
+.palette-group {
+  padding: 10px 10px 4px;
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.palette-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  color: var(--ink);
+}
+.palette-row[aria-selected="true"] {
+  background: var(--active);
+}
+.palette-icon {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.palette-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.palette-title,
+.palette-detail {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.palette-title {
+  font-size: calc(14px * var(--text-scale));
+}
+.palette-detail {
+  font-size: calc(12px * var(--text-scale));
+  color: var(--muted);
+}
+.palette-enter {
+  flex: none;
+  color: var(--muted);
+}
+.palette-empty {
+  padding: 22px 10px;
+  text-align: center;
+  color: var(--muted);
+}

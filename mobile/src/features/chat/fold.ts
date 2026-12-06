@@ -2,7 +2,7 @@
 import type { Run, Step } from "@/link/types";
 import { isBridgeWrapperTool, isLookupStep, toolKind } from "./activityModel";
 
-/** Settings › Chat › Steps. folded: activity rail only. show (Open): the live island (islandModel.ts). failed: failed steps only. */
+/** Settings › Chat › Steps. folded (the default): one line per turn, the activity rail a tap deeper. show (Open): the live island (islandModel.ts). failed: failed steps only. */
 export type StepsChoice = "folded" | "show" | "failed";
 const CHOICES: readonly StepsChoice[] = ["folded", "show", "failed"];
 
@@ -10,24 +10,25 @@ const CHOICES: readonly StepsChoice[] = ["folded", "show", "failed"];
 export type ThinkingChoice = "show" | "folded" | "hide";
 
 /*
- * Which choice a saved record means (the island release, 2026-11-24). Open, the island, is the
- * default for Steps and for Thinking unless the person chose otherwise:
+ * Which choice a saved record means. Folded, one quiet line per turn with the full activity one tap
+ * deeper, is the default for Steps and for Thinking (quiet turns, 2026-12-05); Open, the island, is
+ * a choice a person makes in Settings › Chat:
  * - Steps: a choice counts once `stepsPicked` is set (setChatPrefs sets it). Without it, whatever is
- *   saved was a default, so it becomes Open. A picked value that is no longer a choice (the old
+ *   saved was a default, so it becomes Folded. A picked value that is no longer a choice (the old
  *   "summary" or "hide") reads as Folded, which is what it looked like.
- * - Thinking: `thinkingPicked` is new. A saved value without it is read by what it is: "folded" was
- *   the old default, so it becomes Open; "show" and "hide" were never defaults, so the person picked
- *   them and they stay. Anything else is Open.
+ * - Thinking: a choice counts once `thinkingPicked` is set. Without it, a saved "hide" stays (it was
+ *   never a default); anything else was a default and becomes Folded.
+ * A computer that already keeps a chat display sends its own choice, and that wins (settingsSync.ts).
  */
 export function settleSteps(saved: { steps?: unknown; stepsPicked?: unknown }): StepsChoice {
-  if (saved.stepsPicked !== true) return "show";
+  if (saved.stepsPicked !== true) return "folded";
   return CHOICES.includes(saved.steps as StepsChoice) ? (saved.steps as StepsChoice) : "folded";
 }
 
 export function settleThinking(saved: { thinking?: unknown; thinkingPicked?: unknown }): ThinkingChoice {
   const value = saved.thinking;
   if (saved.thinkingPicked === true) return value === "folded" || value === "hide" || value === "show" ? value : "show";
-  return value === "hide" ? "hide" : "show";
+  return value === "hide" ? "hide" : "folded";
 }
 
 /** One thing in a fold, in the order it happened. */
