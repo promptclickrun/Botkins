@@ -165,6 +165,9 @@ test("a chat's replies: the latest one's tokens and the totals, each run once", 
   const loaded = { r2: run("r2", 3), r3: run("r3", 2, { input: 200, output: 20 }) };
   const runs = chatRuns("c1", recent, loaded);
   assert.deepEqual(runs.map((r) => r.id), ["r2", "r3", "r1"]);
+  const active = { id: "r4", chatId: "c1", title: "", time: 4, status: "Working", usage: { input: 50, output: 5 } } as RunSummary;
+  const withActive = chatRuns("c1", recent, loaded, active);
+  assert.deepEqual(withActive.map((r) => r.id), ["r4", "r2", "r3", "r1"]);
   const summary = usageSummary(runs);
   assert.deepEqual(summary, { latest: { input: 300, output: 30, cost: 1 }, replies: 3, input: 600, output: 60, cacheRead: 50, cost: 1, priced: 1, aiCredits: 0 });
   assert.deepEqual(usageSummary([]), { latest: undefined, replies: 0, input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0, aiCredits: 0 });

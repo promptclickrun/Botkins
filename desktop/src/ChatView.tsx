@@ -1779,6 +1779,7 @@ function ChatViewBody({
                 <ContextDetails
                   chat={chat}
                   runs={state.runs.filter((r) => r.chatId === chat.id)}
+                  fallbackModel={model}
                   busy={busy}
                   close={() => setContextOpen(false)}
                   compact={() => {

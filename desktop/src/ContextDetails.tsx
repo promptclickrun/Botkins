@@ -1,7 +1,7 @@
 import { findModel, useModelCatalog } from "./providers";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import type { Chat, Run } from "./types";
+import type { Chat, ModelChoice, Run } from "./types";
 import { BILLING_LABELS, BILLING_TONES, billingNote, chatCost, deltaText, kindRow, percentText, pointText, tokensShort, usd } from "./shared/costMeter";
 
 const n = (v?: number) => (v ?? 0).toLocaleString();
@@ -23,11 +23,12 @@ const SPLIT = [
  * cache, and a footnote by billing kind. A chat with more than one billing kind has a row for each.
  */
 function CostSection({ runs }: { runs: Run[] }) {
-  const cost = chatCost(runs);
+  const cost = chatCost(runs, { includeWorking: true });
   const [hover, setHover] = useState<number | null>(null);
   if (!cost.turns) return null;
   const kind = cost.billing ?? "unknown";
   const shown = hover !== null ? cost.points[hover] : null;
+  const live = cost.latest?.status === "Working";
   return (
     <section className="cd-cost" aria-label="Cost at API prices">
       <div className="cd-sec">
@@ -36,7 +37,7 @@ function CostSection({ runs }: { runs: Run[] }) {
       </div>
       <div className="cd-tiles">
         <div className="cd-tile">
-          <small>This turn</small>
+          <small>{live ? "This turn (so far)" : "This turn"}</small>
           <strong>{usd(cost.latestApi)}</strong>
           {cost.delta !== null && <em>{deltaText(cost.delta)}</em>}
         </div>
@@ -128,6 +129,7 @@ function CostSection({ runs }: { runs: Run[] }) {
 export default function ContextDetails({
   chat,
   runs,
+  fallbackModel,
   busy,
   close,
   compact,
@@ -135,6 +137,8 @@ export default function ContextDetails({
 }: {
   chat: Chat;
   runs: Run[];
+  /** Effective chat/bot model when no run has recorded one yet. */
+  fallbackModel?: ModelChoice;
   busy: boolean;
   close: () => void;
   compact: () => void;
@@ -163,9 +167,9 @@ export default function ContextDetails({
     { label: "Conversation", value: c.conversation, tone: "conversation" },
   ].filter((p) => p.value !== undefined);
   const known = parts.reduce((s, p) => s + (p.value ?? 0), 0);
-  // What the model's own provider states about it, for the model the chat last ran on.
+  // What the model's own provider states about it, for the model the chat last ran on (or its effective model).
   const catalog = useModelCatalog();
-  const ran = [...runs].sort((a, b) => b.time - a.time).find((r) => r.model)?.model;
+  const ran = [...runs].sort((a, b) => b.time - a.time).find((r) => r.model)?.model ?? fallbackModel;
   const model = findModel(catalog.models, ran);
   const facts = model
     ? [
@@ -199,38 +203,48 @@ export default function ContextDetails({
         )}
         {parts.length > 0 && c.current > known && <i className="cd-other" style={{ width: ((c.current - known) / c.limit) * 100 + "%" }} />}
       </div>
-      {parts.length > 0 && (
-        <dl className="cd-parts">
-          {parts.map((p) => (
-            <div key={p.tone}>
-              <dt>
-                <i className={"cd-" + p.tone} />
-                {p.label}
-              </dt>
-              <dd>{n(p.value)}</dd>
-            </div>
-          ))}
-          {c.current > known && (
-            <div>
-              <dt>
-                <i className="cd-other" />
-                Other
-              </dt>
-              <dd>{n(c.current - known)}</dd>
-            </div>
-          )}
+      <dl className="cd-parts">
+        {parts.length > 0 ? (
+          <>
+            {parts.map((p) => (
+              <div key={p.tone}>
+                <dt>
+                  <i className={"cd-" + p.tone} />
+                  {p.label}
+                </dt>
+                <dd>{n(p.value)}</dd>
+              </div>
+            ))}
+            {c.current > known && (
+              <div>
+                <dt>
+                  <i className="cd-other" />
+                  Other
+                </dt>
+                <dd>{n(c.current - known)}</dd>
+              </div>
+            )}
+          </>
+        ) : (
           <div>
-            <dt>Free</dt>
-            <dd>{n(Math.max(0, c.limit - c.current))}</dd>
+            <dt>
+              <i className="cd-conversation" />
+              In use
+            </dt>
+            <dd>{n(c.current)}</dd>
           </div>
-          {c.messages !== undefined && (
-            <div>
-              <dt>Messages in context</dt>
-              <dd>{n(c.messages)}</dd>
-            </div>
-          )}
-        </dl>
-      )}
+        )}
+        <div>
+          <dt>Free</dt>
+          <dd>{n(Math.max(0, c.limit - c.current))}</dd>
+        </div>
+        {c.messages !== undefined && (
+          <div>
+            <dt>Messages in context</dt>
+            <dd>{n(c.messages)}</dd>
+          </div>
+        )}
+      </dl>
       {model && facts.length > 0 && (
         <dl className="cd-parts">
           <div className="cd-section">

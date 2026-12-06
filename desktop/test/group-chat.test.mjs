@@ -387,3 +387,17 @@ test("a tool-first turn records firstTokenMs when the first tool call starts, no
   assert.equal(run.status, "Completed");
   assert.ok(run.firstTokenMs >= 20 && run.firstTokenMs < 150, "expected firstTokenMs at tool start, got " + run.firstTokenMs);
 });
+
+test("group and project chats record chat.context and run.model from member turns", async (t) => {
+  const { ws } = setup(t, async (_id, _options, session) => {
+    session.emit({ type: "session.usage_info", data: { currentTokens: 12000, tokenLimit: 200000 } });
+    session.emit({ type: "assistant.usage", data: { inputTokens: 10000, outputTokens: 200, cacheReadTokens: 8000, cacheWriteTokens: 0, model: "claude-opus-5-5" } });
+    return { data: { content: "Noted." } };
+  });
+  const id = ws.createGroupChat(["pip", "scout"]);
+  await ws.send(id, "Check status");
+  const chat = ws.chat(id);
+  assert.ok(chat.context && chat.context.current === 12000 && chat.context.limit > 0, "group chat should record chat.context");
+  const run = ws.state.runs.find((r) => r.chatId === id);
+  assert.ok(run?.usage && run.usage.input >= 2000 && run.usage.cacheRead >= 8000, "group chat run should record usage");
+});

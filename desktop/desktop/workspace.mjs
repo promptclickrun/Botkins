@@ -4864,6 +4864,15 @@ export class Workspace {
       task.firstMember ??= { harness: task.route?.via ?? (task.route?.hosted ? "copilot" : session.providerId ?? null), model: task.route?.choice?.model ?? null, resumed: session.resumed ?? null };
       task.session = session;
       if (task.stopped) return "";
+      const current = await session.currentModel();
+      const chosen = task.route?.choice;
+      if (task.route?.hosted && chosen) {
+        run.model = { model: chosen.model, provider: this.providers.for(chosen).id, ...(current?.reasoningEffort && { reasoningEffort: current.reasoningEffort }), harness: task.route.via ?? "copilot" };
+      } else if (current) {
+        const provider = chosen ? this.providers.for(chosen).id : member.sessionProvider;
+        const harness = task.route?.runner ?? provider;
+        run.model = { ...current, ...(provider && { provider }), ...(harness && { harness }) };
+      }
       const handleMemberEvent = (event) => {
         const { type, data, agentId } = event;
         this.compacted(session, event);
@@ -4899,20 +4908,25 @@ export class Workspace {
           this.readSessionTodos(session, chat, run, task);
         } else if (type === "turn.timing") {
           if (!agentId) task.clock?.merge(data?.phases);
-        } else if (recordCanvas(run, null, task, event)) {
-          // Tag this member's reasoning, and show only its own while it thinks.
-          if (type.startsWith("assistant.reasoning")) {
-            const entry = run.reasoning?.find((r) => r.id === data?.reasoningId);
-            if (entry) entry.botId ??= bot.id;
-            task.thinking = reasoningPreview(run.reasoning ?? [], bot.id);
-          }
-          this.notify();
         } else {
-          recordActivity(run, event, () => this.notify({ kind: "tool-step", runId: run.id, stepId: data.toolCallId }), { scrubText: (text) => this.scrubOutput(text) });
-          const step = data?.toolCallId && run.steps?.find((s) => s.id === data.toolCallId);
-          if (step) {
-            step.botId ??= bot.id;
-            if (type === "tool.execution_start" || type === "tool.execution_complete") this.saveSoon(run);
+          if (type === "session.usage_info" && !agentId && data) {
+            task.lastUsageInfo = { event, selection: run.model ?? chosen };
+          }
+          if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey))) {
+            // Tag this member's reasoning, and show only its own while it thinks.
+            if (type.startsWith("assistant.reasoning")) {
+              const entry = run.reasoning?.find((r) => r.id === data?.reasoningId);
+              if (entry) entry.botId ??= bot.id;
+              task.thinking = reasoningPreview(run.reasoning ?? [], bot.id);
+            }
+            this.notify();
+          } else {
+            recordActivity(run, event, () => this.notify({ kind: "tool-step", runId: run.id, stepId: data.toolCallId }), { scrubText: (text) => this.scrubOutput(text) });
+            const step = data?.toolCallId && run.steps?.find((s) => s.id === data.toolCallId);
+            if (step) {
+              step.botId ??= bot.id;
+              if (type === "tool.execution_start" || type === "tool.execution_complete") this.saveSoon(run);
+            }
           }
         }
       };
