@@ -69,7 +69,10 @@ test("the same provider at another address is another destination: a custom serv
   const { voice, uploads } = voiceOf(t);
   voice.set({ stt: { provider: "custom" }, providers: { custom: { baseUrl: "https://speech.example.net/v1" } } });
   const bound = voice.sttDestination();
-  assert.deepEqual(bound, { provider: "custom", target: "https://speech.example.net" });
+  assert.equal(bound.provider, "custom");
+  // The binding is an opaque fingerprint of the route: nothing of the address is in it.
+  assert.match(bound.target, /^sha256:[A-Za-z0-9_-]{43}$/);
+  assert.ok(!JSON.stringify(bound).includes("example"));
   voice.set({ providers: { custom: { baseUrl: "https://elsewhere.example.org/v1" } } });
   await assert.rejects(voice.transcribe({ audio: toneWav(), format: "wav", expect: bound }), { message: STT_MOVED });
   assert.deepEqual(uploads, []);
@@ -105,7 +108,8 @@ test("through a real Link: the computer refuses a recording bound to another des
   const phone = new lib.LinkClient(await lib.pair(globalThis.fetch, { hosts: ["127.0.0.1:" + link.status().port], code: link.startPairing().code }, { name: "Laptop", platform: "darwin" }), { fetch: globalThis.fetch, onParts() {}, onState() {} });
   t.after(() => phone.stop());
   const bound = await phone.call("link.voice.sttDestination");
-  assert.deepEqual(bound, { provider: "custom", target: "https://speech.example.net" });
+  assert.equal(bound.provider, "custom");
+  assert.ok(!JSON.stringify(bound).includes("speech.example.net"), "the client is told no part of the address");
   const audio = toneWav().toString("base64");
   // Another owner device moves it on the computer; this client's view is not asked.
   link.voice.set({ providers: { custom: { baseUrl: "https://elsewhere.example.org/v1" } } });
@@ -131,4 +135,28 @@ test("'This computer' with a local model writes locally: its destination is loca
   assert.deepEqual(await voice.transcribe({ audio: toneWav(), format: "wav", fallbackLocal: true, expect: bound }), { text: "heard here" });
   assert.equal(heardLocally.length, 1);
   assert.deepEqual(uploads, []);
+});
+
+test("the same origin with another route is another destination: a gateway path changing refuses the send, the same route goes", async (t) => {
+  const { voice, uploads } = voiceOf(t);
+  // Two tenants behind one gateway: the same origin, different routes.
+  voice.set({ stt: { provider: "custom" }, providers: { custom: { baseUrl: "https://gateway.example.net/tenant-a/v1" } } });
+  const bound = voice.sttDestination();
+  voice.set({ providers: { custom: { baseUrl: "https://gateway.example.net/tenant-b/v1" } } });
+  assert.notEqual(voice.sttDestination().target, bound.target, "another route is another destination");
+  await assert.rejects(voice.transcribe({ audio: toneWav(), format: "wav", expect: bound }), { message: STT_MOVED });
+  assert.deepEqual(uploads, [], "no fetch at all");
+  // The same route again: it goes, to exactly that route.
+  voice.set({ providers: { custom: { baseUrl: "https://gateway.example.net/tenant-a/v1" } } });
+  assert.equal(voice.sttDestination().target, bound.target);
+  assert.deepEqual(await voice.transcribe({ audio: toneWav(), format: "wav", expect: bound }), { text: "sent away" });
+  assert.deepEqual(uploads, ["https://gateway.example.net/tenant-a/v1/audio/transcriptions"]);
+  // OpenAI's own base URL works the same way (a proxy path changing on the same host).
+  const other = voiceOf(t);
+  other.voice.setKey("openai", "sk-test-key-not-real");
+  other.voice.set({ stt: { provider: "openai" }, providers: { openai: { baseUrl: "https://proxy.example.org/team-1/v1" } } });
+  const openaiBound = other.voice.sttDestination();
+  other.voice.set({ providers: { openai: { baseUrl: "https://proxy.example.org/team-2/v1" } } });
+  await assert.rejects(other.voice.transcribe({ audio: toneWav(), format: "wav", expect: openaiBound }), { message: STT_MOVED });
+  assert.deepEqual(other.uploads, []);
 });

@@ -860,26 +860,33 @@ export class Voice {
   sttDestination({ fallbackLocal = false } = {}) {
     const { provider: chosen, model } = this.data.stt;
     const provider = chosen === "device" && fallbackLocal && this.localSttReady() ? "local" : chosen;
-    const origin = (address) => {
-      try {
-        return new URL(address).origin;
-      } catch {
-        return "";
-      }
-    };
-    let target;
-    if (provider === "local" || provider === "device") target = provider;
-    else if (provider === "openai") target = origin(this.openaiBase());
-    else if (provider === "custom") target = origin(this.data.providers.custom.baseUrl ?? "");
-    else if (provider === "elevenlabs") target = origin(ELEVEN);
-    else if (provider === "azure") {
-      try {
-        target = this.data.providers.azure.kind === "openai" ? origin(this.azure("openai-stt", model).base) : origin(this.azure("speech").stt);
-      } catch {
-        target = "";
-      }
-    } else target = "";
+    let endpoint;
+    try {
+      endpoint = this.sttEndpoint(provider, model);
+    } catch {
+      endpoint = "";
+    }
+    // The whole address a recording is posted to (scheme, host, port and route), as a fingerprint keyed with a secret
+    // of this voice store: equal only for the same route, and it shows nothing of the address to whoever holds it.
+    const target = provider === "local" || provider === "device" ? provider : endpoint ? "sha256:" + createHash("sha256").update(this.sttSalt()).update("\0").update(endpoint).digest("base64url") : "";
     return { provider: provider ?? null, target };
+  }
+  /** A random value kept with this voice store, for `sttDestination`'s fingerprint. Made once, never sent. */
+  sttSalt() {
+    this.salt ??= b64u(random(32));
+    return this.salt;
+  }
+  /**
+   * The exact address speech to text posts a recording to for `provider` now (without the query, which holds only the API
+   * version), or "local" / "device". `transcribe` posts to what this returns, and `sttDestination` binds it.
+   */
+  sttEndpoint(provider, model) {
+    if (provider === "local" || provider === "device") return provider;
+    if (provider === "openai") return this.openaiBase() + "/audio/transcriptions";
+    if (provider === "custom") return this.customBase() + "/audio/transcriptions";
+    if (provider === "elevenlabs") return ELEVEN + "/v1/speech-to-text";
+    if (provider === "azure") return this.data.providers.azure.kind === "openai" ? this.azure("openai-stt", model).base : this.azure("speech").stt;
+    throw new Failure("That provider doesn't do speech to text.");
   }
 
   async transcribe({ audio, format, language, fallbackLocal = false, expect } = {}) {
@@ -924,7 +931,7 @@ export class Voice {
       }
     } else if (provider === "openai" || provider === "custom") {
       const key = provider === "openai" ? this.keyOf("openai") : this.data.keys.custom;
-      const base = provider === "openai" ? this.openaiBase() : this.customBase();
+      const endpoint = this.sttEndpoint(provider, model);
       const chosen = model ?? (provider === "openai" ? DEFAULTS.openai.stt : DEFAULTS.custom.stt);
       const form = new FormData();
       form.append("file", file(), "audio." + format);
@@ -934,18 +941,19 @@ export class Voice {
         if (provider === "openai") form.append(/^gpt-transcribe/.test(chosen) ? "languages[]" : "language", iso(lang));
         else form.append("language", lang);
       }
-      result = await this.json(provider, base + "/audio/transcriptions", { method: "POST", headers: key ? { Authorization: "Bearer " + key } : {}, body: form }, { secrets: [key] });
+      result = await this.json(provider, endpoint, { method: "POST", headers: key ? { Authorization: "Bearer " + key } : {}, body: form }, { secrets: [key] });
     } else if (provider === "azure") {
       const key = this.keyOf("azure");
       if (this.data.providers.azure.kind === "openai") {
-        const { base, deployment, version } = this.azure("openai-stt", model);
+        const { deployment, version } = this.azure("openai-stt", model);
+        const base = this.sttEndpoint("azure", model);
         const form = new FormData();
         form.append("file", file(), "audio." + format);
         form.append("model", deployment);
         if (lang) form.append("language", iso(lang));
         result = await this.json("azure", `${base}?api-version=${encodeURIComponent(version)}`, { method: "POST", headers: { "api-key": key }, body: form }, { secrets: [key] });
       } else {
-        const { stt } = this.azure("speech");
+        const stt = this.sttEndpoint("azure", model);
         if (model && !AZURE_MODEL.test(model)) throw new Failure("That model isn't valid.");
         const form = new FormData();
         form.append("audio", file(), "audio." + format);
@@ -964,7 +972,7 @@ export class Voice {
       form.append("model_id", model ?? DEFAULTS.elevenStt);
       form.append("file", file(), "audio." + format);
       if (lang) form.append("language_code", lang);
-      result = await this.json("elevenlabs", ELEVEN + "/v1/speech-to-text", { method: "POST", headers: { "xi-api-key": key }, body: form }, { secrets: [key] });
+      result = await this.json("elevenlabs", this.sttEndpoint("elevenlabs", model), { method: "POST", headers: { "xi-api-key": key }, body: form }, { secrets: [key] });
     } else throw new Failure("That provider doesn't do speech to text.");
     if (typeof result?.text !== "string") throw new Failure(NAMES[provider] + " sent back something unexpected.");
     return { text: result.text.trim() };
