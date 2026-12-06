@@ -25,14 +25,18 @@ export const THEMES: Theme[] = catalog.themes;
 export const DEFAULT_THEME = catalog.default;
 export const themeOf = (id: string | undefined) => THEMES.find((theme) => theme.id === id) ?? THEMES.find((theme) => theme.id === DEFAULT_THEME) ?? THEMES[0];
 
-/** Text sizes, as how much larger or smaller every text in the app is drawn. */
+/**
+ * Text sizes, as how much larger or smaller every text in the app is drawn. Default is one step over
+ * the sizes the styles are written at (1.06, as the phone's 17 over 16); a saved Small, Large or
+ * Larger keeps the scale it always had.
+ */
 export const TEXT_SIZES: { id: Appearance["textSize"]; name: string; scale: number }[] = [
   { id: "small", name: "Small", scale: 0.92 },
-  { id: "default", name: "Default", scale: 1 },
+  { id: "default", name: "Default", scale: 1.06 },
   { id: "large", name: "Large", scale: 1.1 },
   { id: "larger", name: "Larger", scale: 1.2 },
 ];
-export const textScale = (id: string | undefined) => TEXT_SIZES.find((size) => size.id === id)?.scale ?? 1;
+export const textScale = (id: string | undefined) => TEXT_SIZES.find((size) => size.id === id)?.scale ?? 1.06;
 
 type FontDef = { id: string; name: string; windowsName?: string; mac?: string; windows?: string };
 const FONTS: FontDef[] = catalog.fonts;

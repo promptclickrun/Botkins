@@ -302,16 +302,18 @@ export function mobileMenuToSidebar(mobile, currentSidebar = {}) {
 
 // ── Appearance Mapping (Desktop <-> Mobile) ─────────────────────────────────────────────────────
 
-const DESKTOP_SIZE_TO_MOBILE = { small: 14, default: 16, large: 18, larger: 20 };
+// The desktop's "default" is one step over the scale as drawn (src/themes.ts, 1.06), as the phone's
+// default is 17 over a scale drawn at 16. The two map to each other so neither moves the other.
+const DESKTOP_SIZE_TO_MOBILE = { small: 14, default: 17, large: 18, larger: 20 };
 
 export function desktopTextSizeToMobile(size) {
-  return DESKTOP_SIZE_TO_MOBILE[size] ?? 16;
+  return DESKTOP_SIZE_TO_MOBILE[size] ?? 17;
 }
 
 export function mobileTextSizeToDesktop(size) {
   if (typeof size !== "number" || !Number.isFinite(size)) return "default";
-  if (size <= 14) return "small";
-  if (size <= 16) return "default";
+  if (size <= 15) return "small";
+  if (size <= 17) return "default";
   if (size <= 18) return "large";
   return "larger";
 }
@@ -340,6 +342,8 @@ export function hostAppearanceToMobilePrefs(appearance) {
   }
   if (typeof appearance.textSize === "string" && appearance.textSize in DESKTOP_SIZE_TO_MOBILE) {
     patch.textSize = desktopTextSizeToMobile(appearance.textSize);
+    // Any size but the default is the person's own pick, so the phone keeps it over its default.
+    patch.textSizePicked = appearance.textSize !== "default";
   }
   if (appearance.agentMessages === "canvas" || appearance.agentMessages === "bubbles") {
     patch.agentMessages = appearance.agentMessages;

@@ -482,7 +482,7 @@ export default function Appearance() {
           value={textSize}
           min={TEXT_SIZES.min}
           max={TEXT_SIZES.max}
-          onChange={(next) => setPrefs({ textSize: next })}
+          onChange={(next) => setPrefs({ textSize: next, textSizePicked: true })}
           label="Text size"
           start={
             <T variant="footnote" weight="600" color="muted" style={{ fontSize: 13, lineHeight: 18 }} {...fixed}>

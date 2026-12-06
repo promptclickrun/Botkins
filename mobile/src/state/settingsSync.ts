@@ -1,6 +1,6 @@
 // Cross-device settings sync on mobile:
 // 1. Downloadable avatar faces referenced by bots (auto-install missing face-<sha256> IDs)
-// 2. Appearance (mode, lightTheme, darkTheme, backdrop, font, textSize, agentMessages, agentBubbleColor, avatarAnimations)
+// 2. Appearance (mode, lightTheme, darkTheme, backdrop, font, textSize + textSizePicked, agentMessages, agentBubbleColor, avatarAnimations)
 // 3. Menu layout / All-page arrangement (`bar`, `allOrder` <-> host `settings.sidebar`)
 // 4. Chat display (`steps`, `thinking`, `updates`, `foldFinishedSteps`, `completionPosition`, `botTap`, `richCards`, `markdown`, `highlight`, `wrapCode`, `timestamps`)
 // 5. Agent carousel order (single-host and unified cross-host canonical `<serverId>::<rawBotId>` refs)
@@ -25,6 +25,7 @@ import {
   missingDownloadedFaceIds,
   mobileMenuToSidebar,
   mobilePrefsToHostAppearance,
+  mobileTextSizeToDesktop,
   sidebarToMobileMenu,
   SYNC_SETTINGS_CAP,
 } from "../../link-host/settings-sync.mjs";
@@ -180,6 +181,12 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
       if (patch) {
         const cur = usePrefs.getState();
         const diff: Partial<Prefs> = {};
+        // The computer has four text sizes and the phone eight. A phone size in the same step as the
+        // computer's is kept, so a picked 16 isn't turned into 17 by an unrelated change.
+        if (patch.textSize !== undefined && mobileTextSizeToDesktop(cur.textSize) === settings.appearance.textSize) {
+          delete patch.textSize;
+          delete patch.textSizePicked;
+        }
         for (const [k, v] of Object.entries(patch)) {
           if ((cur as Record<string, unknown>)[k] !== v) {
             (diff as Record<string, unknown>)[k] = v;
