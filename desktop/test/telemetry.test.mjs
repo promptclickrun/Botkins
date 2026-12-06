@@ -115,6 +115,10 @@ test("DO_NOT_TRACK, BOTKINS_TELEMETRY=0 and the config lock it off; a phone can'
   assert.equal(here.setEnabled(true).enabled, true);
   here.setEnabled(false, { by: "phone" });
   assert.equal(here.setEnabled(true, { by: "phone" }).enabled, true);
+  // Phone off -> explicit local off -> phone on must stay off.
+  here.setEnabled(false, { by: "phone" });
+  here.setEnabled(false);
+  assert.equal(here.setEnabled(true, { by: "phone" }).enabled, false);
   assert.equal(SETTINGS["telemetry.enabled"].default, true);
   assert.deepEqual(validate({ telemetry: { enabled: false } }).problems, []);
 });

@@ -184,14 +184,18 @@ export class Telemetry {
    */
   setEnabled(on, { by = "here" } = {}) {
     const want = on === true;
-    if (want && by === "phone" && !this.state.enabled && this.state.offBy && this.state.offBy !== "phone") return this.status();
-    if (want === this.state.enabled) return this.status();
+    const actor = by === "phone" ? "phone" : "here";
+    if (want && actor === "phone" && !this.state.enabled && this.state.offBy && this.state.offBy !== "phone") return this.status();
     if (!want) {
       // Off is off at once: what waits is dropped, and the off event itself is not sent.
+      // An explicit local off upgrades an earlier phone off to "here" so a phone can no longer re-enable it.
       this.queue = [];
       this.clearTimer();
-      this.state = { ...this.state, enabled: false, offBy: by === "phone" ? "phone" : "here" };
+      const nextOffBy = this.state.enabled ? actor : this.state.offBy === "here" || actor === "here" ? "here" : "phone";
+      if (!this.state.enabled && this.state.offBy === nextOffBy) return this.status();
+      this.state = { ...this.state, enabled: false, offBy: nextOffBy };
     } else {
+      if (this.state.enabled) return this.status();
       const { offBy: _, ...rest } = this.state;
       this.state = { ...rest, enabled: true };
     }
