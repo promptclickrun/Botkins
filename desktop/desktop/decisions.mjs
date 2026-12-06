@@ -302,3 +302,50 @@ export function routedTrace(routing) {
 
 /** The rounded percent a routing trace shows. */
 export const percent = (p) => Math.round(Math.max(0, Math.min(1, p)) * 100);
+
+// ── Workflow Agent step gate ("decision-savings-v1") ─────────────────────────────────────────────────────────────────
+// Opt-in per Agent step (`node.config.gate = { question? }`): before the step's agent turn, the Decision model reads
+// the step and the run's inputs and says whether the step needs to run. A confident "no" skips the step (and the
+// steps only it leads to), so no frontier turn is spent. Off without a Decision model; every failure runs the step.
+const MAX_GATE_QUESTION = 500;
+const MAX_GATE_PROMPT = 2000;
+const MAX_GATE_INPUTS = 2000;
+
+/** A step's gate as saved: { question? }, or null for none. Throws a sentence when it can't be one. */
+export function gateField(value) {
+  if (value == null || value === false) return null;
+  if (value === true) return {};
+  if (typeof value !== "object" || Array.isArray(value)) throw new Error("Turn the decision gate on or off.");
+  if (value.enabled === false) return null;
+  const out = {};
+  if (value.question != null && value.question !== "") {
+    if (typeof value.question !== "string" || value.question.length > MAX_GATE_QUESTION) throw new Error("Write the gate's question in up to 500 characters.");
+    out.question = value.question.trim();
+  }
+  return out;
+}
+
+/** The bounded state a step gate reads: the workflow, the step and its prompt, and the run's inputs as text. */
+export function gateState({ workflow, step, prompt, inputs }) {
+  let text = "";
+  try {
+    text = typeof inputs === "string" ? inputs : JSON.stringify(inputs ?? {});
+  } catch {}
+  return {
+    workflow: clip(workflow, 120),
+    step: { name: clip(step, 120), task: clip(prompt, MAX_GATE_PROMPT) },
+    inputs: clip(text, MAX_GATE_INPUTS),
+  };
+}
+
+/** The gate's one question: does the step need to run. The step's own `question` narrows it. */
+export function gateQuestions(question) {
+  return {
+    needs_step: {
+      type: "noul",
+      instructions:
+        (question ? clip(question, MAX_GATE_QUESTION) + " " : "") +
+        "Does the workflow `step` need an AI agent to act on these `inputs` now? Answer no only when the inputs clearly need nothing from this step (nothing new, nothing relevant, or a duplicate).",
+    },
+  };
+}

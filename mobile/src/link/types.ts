@@ -1985,7 +1985,7 @@ export type UsageReport = {
   /** The custom range the report covers, and whether its chart is by hour or by day. */
   range?: { from: number; to: number };
   bucket?: "hour" | "day";
-} & Pick<import("../features/usage/view").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing">;
+} & Pick<import("../features/usage/view").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing" | "decisions">;
 /** What a usage report or its export is narrowed to, and its grouping ("usage-cost-v2": more than a harness). */
 export type UsageFilter = { harness?: string; botId?: string; chatId?: string; billing?: import("../features/usage/view").BillingKind; group?: import("../features/usage/view").UsageGroup; /** A custom range ("usage-range-v1"): ms since 1970. */ range?: { from: number; to: number } };
 /** One turn of the ledger ("usage-cost-v2", desktop/usage.mjs turnRow). `apiCost` null is unpriced. */

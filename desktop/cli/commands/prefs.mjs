@@ -278,11 +278,22 @@ const money = (value) => "$" + (value >= 100 ? value.toFixed(0) : value.toFixed(
 const cost = (row) => (row.priced ? money(row.cost) : "-");
 /** A cache hit rate as a whole percent, "-" when no turn counted one (or the computer is older). */
 const cached = (row) => (typeof row.cacheHitRate !== "number" ? "-" : row.cacheHitRate > 0 && row.cacheHitRate < 0.01 ? "<1%" : Math.round(row.cacheHitRate * 100) + "%");
+/** Decision routing ("decision-savings-v1"): its calls and their API price, and the estimated saving, Coordinator and Workflows apart. */
+const decisionText = (d) => {
+  const saved = (side) => (side.savedPriced ? usd(side.routingSavedUsd) : "-");
+  const row = (label, side) => [label, side.calls, side.avoided, number(side.routingSavedTokens), saved(side), apiPrice({ apiPriced: side.apiPriced, apiCost: side.apiCost })];
+  return [
+    "",
+    "Decision routing (savings are estimated): " + count(d.calls, "call", "calls") + " at API price " + apiPrice(d) + ", " + count(d.avoided, "turn", "turns") + " avoided, an estimated " + number(d.routingSavedTokens) + " tokens and " + saved(d) + " saved" + (d.savedUnpriced ? " (" + d.savedUnpriced + " without a price)" : "") + ".",
+    table(["WHERE", "CALLS", "AVOIDED", "EST. TOKENS SAVED", "EST. USD SAVED", "CALL API PRICE"], [row("Coordinator", d.bySurface.coordinator), row("Workflows", d.bySurface.workflow)]),
+  ];
+};
 const usageText = (report) =>
   [
     (report.days === 1 ? "Today" : "The last " + report.days + " days") + (report.harness ? ", " + (report.harnesses?.find((item) => item.id === report.harness)?.label ?? safe(report.harness)) + " only" : "") + (report.botId ? ", bot " + safe(report.botId) : "") + (report.chatId ? ", chat " + safe(report.chatId) : "") + (report.billing ? ", " + (LABELS[report.billing] ?? report.billing) + " only" : "") + ": " + count(report.totals.turns, "turn", "turns") + ".",
     ...(report.totals.billing ? ["API price of all turns " + apiPrice(report.totals) + (report.totals.apiPriced && report.totals.apiPriced < report.totals.turns ? " (priced for " + report.totals.apiPriced + " of the " + report.totals.turns + " turns)" : "") + ". By billing, never added together:", ...billingText(report.totals)] : []),
     "Tokens in " + number(report.totals.input) + ", out " + number(report.totals.output) + ", read from the cache " + number(report.totals.cacheRead) + (report.totals.cacheWrite ? ", written to the cache " + number(report.totals.cacheWrite) : "") + ". Cache hit rate " + cached(report.totals) + ". Cost " + cost(report.totals) + (report.totals.priced && report.totals.priced < report.totals.turns ? " (priced for " + report.totals.priced + " of the " + report.totals.turns + " turns)" : "") + ".",
+    ...(report.decisions ? decisionText(report.decisions) : []),
     ...(report.byModel.length ? ["", "By model:", table(["MODEL", "PROVIDER", "TURNS", "IN", "OUT", "CACHED", "COST"], report.byModel.map((row) => [safe(row.model), safe(row.provider ?? ""), row.turns, number(row.input), number(row.output), cached(row), cost(row)]))] : []),
     ...(report.byHarness?.length ? ["", "By harness:", table(["HARNESS", "TURNS", "IN", "OUT", "CACHED", "COST"], report.byHarness.map((row) => [safe(row.label), row.turns, number(row.input), number(row.output), cached(row), cost(row)]))] : []),
     ...(report.byBot.length ? ["", "By bot:", table(["BOT", "TURNS", "IN", "OUT", "CACHED", "COST", "API PRICE", "API / TURN"], report.byBot.map((row) => [safe(row.name), row.turns, number(row.input), number(row.output), cached(row), cost(row), apiPrice(row), row.apiPriced ? usd(row.apiCost / row.apiPriced) : "-"]))] : []),
@@ -323,7 +334,7 @@ const usageGroup = {
       summary: "Turns, tokens, API price and spend by billing kind over today, 7, 30 or 90 days, by model, bot and harness",
       usage: "botkins usage show [--days <1|7|30|90>] [--harness <id>] [--group <day|week|month>] [--bot <id>] [--chat <id>] [--billing <plan|api|credits|local|unknown>]",
       options: { ...REPORT_DAYS, ...HARNESS, ...FILTERS },
-      details: "API price is each provider's public list price for the same tokens. Spend of different billing kinds is never added into one number. `--json` adds the numbers for each day and group, the most expensive chats and the tips. The plans and limits of the model providers are `botkins providers`.",
+      details: "API price is each provider's public list price for the same tokens. Spend of different billing kinds is never added into one number. Decision routing shows the Decision model's calls and the estimated tokens and USD saved by the Coordinator and Workflow turns it let Botkins skip. `--json` adds the numbers for each day and group, the most expensive chats and the tips. The plans and limits of the model providers are `botkins providers`.",
       async run(context) {
         const args = usageArgs(context, [1, 7, 30, 90]);
         const filters = filtersOf(context);

@@ -6,7 +6,7 @@ import { ScrollView, View } from "react-native";
 import type { UsageReport } from "@/link/types";
 import { shareFrom } from "@/state/files";
 import { useBots, useCapability, useModels, useOnline, useSettings } from "@/state/hooks";
-import { BillingFigures, CostBreakdown, PriceChart } from "@/features/usage/Cost";
+import { BillingFigures, CostBreakdown, DecisionFigures, PriceChart } from "@/features/usage/Cost";
 import { api, attempt } from "@/state/link";
 import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, useTextPrompt, useTheme } from "@/ui";
 import { Alert } from "react-native";
@@ -532,6 +532,7 @@ export default function Usage() {
                 <>
                   {hasCost(asReport(report)) && <BillingFigures report={report} />}
                   <Metrics report={report} />
+                  <DecisionFigures report={report} />
                   {hasCost(asReport(report)) && <PriceChart report={report} />}
                   {hasCost(asReport(report)) && <CostBreakdown report={report} modelName={modelName} />}
                   <View style={{ gap: space.md }}>

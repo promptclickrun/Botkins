@@ -4838,6 +4838,14 @@ export class MockBackend {
           { source: "workflow", label: "Workflows", turns: Math.round(10 * share), input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0 },
         ],
         byHour: Array.from({ length: 24 }, (_, hour) => ({ hour, turns: Math.round((hour >= 8 && hour <= 22 ? 4 + ((hour * 5) % 9) : hour === 3 ? 6 : 0) * share), tokens: 0 })),
+        // Decision routing ("decision-savings-v1"): made-up calls and estimated savings in desktop/decision-savings.mjs's shape.
+        ...(!filter?.harness && !filter?.chatId && { decisions: (() => {
+          const side = (calls, avoided, tokens, saved, api) => ({ calls, input: calls * 410, output: 0, apiCost: api, apiPriced: calls, cost: api, priced: calls, avoided, routingSavedTokens: tokens, routingSavedUsd: saved, savedPriced: avoided, savedUnpriced: 0, billing: { api: { calls, apiCost: api, apiPriced: calls, cost: api, priced: calls } } });
+          const coordinator = side(Math.round(42 * share), Math.round(29 * share), Math.round(1_310_000 * share), 4.12 * share, 0.0041 * share);
+          const workflow = side(Math.round(18 * share), Math.round(11 * share), Math.round(402_000 * share), 1.37 * share, 0.0018 * share);
+          const sum = (key) => coordinator[key] + workflow[key];
+          return { estimated: true, ...side(sum("calls"), sum("avoided"), sum("routingSavedTokens"), sum("routingSavedUsd"), sum("apiCost")), bySurface: { coordinator, workflow }, byKind: { route: coordinator, workflow } };
+        })() }),
       };
     },
     // The cost reports ("usage-cost-v2"): the ledger, one chat, and the Prices view, made up for the demo.

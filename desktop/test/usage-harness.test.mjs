@@ -64,7 +64,7 @@ test("the export has a harness column and obeys the filter", () => {
   const at = header.indexOf("harness");
   assert.equal(at, 15);
   // Columns are only ever added at the end, so older readers keep working.
-  assert.deepEqual(header.slice(16), ["billing", "api_cost", "speed"]);
+  assert.deepEqual(header.slice(16), ["billing", "api_cost", "speed", "decision_kind", "estimated_saved_tokens", "estimated_saved_usd"]);
   assert.deepEqual(rows.slice(1).map((row) => row.split(",")[at]), ["grok", "unknown", "unknown", "codex", "claude", "botkins"]);
   const only = usageCsv(state, { days: 7, now, timeZone: "UTC", harness: "codex" }).trim().split("\n");
   assert.equal(only.length, 2);
