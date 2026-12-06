@@ -4,7 +4,9 @@ import { create } from "zustand";
 import { type BackdropId, DEFAULT_BACKDROP, isBackdrop } from "@/ui/backdrops";
 import { DEFAULT_FONT, FONT_IDS, type FontId } from "@/ui/fonts";
 import { DEFAULT_THEME, THEMES } from "@/ui/themes";
+import { TEXT_SIZE_DEFAULT } from "@/ui/textSize";
 import { normalizeAgentBubbleColor } from "@/features/chat/agentBubble";
+import { cleanSavedFilters, isSwimlaneMode, type SavedTaskFilter, type SwimlaneMode } from "@/features/work/factory";
 import { DEFAULT_AVATAR_ANIMATIONS, readAvatarAnimations } from "./avatarPrefs";
 import { barFromOrder, barOf, type PinId, USUAL_BAR } from "./tabs";
 
@@ -22,6 +24,8 @@ export type Prefs = {
   backdrop: BackdropId;
   /** The body text size, 13 to 20. The whole type scale follows it. */
   textSize: number;
+  /** The person picked a text size themselves. Until then the app reads at the default size, whatever was saved. */
+  textSizePicked: boolean;
   /** The font the app is read in (ids from @/ui/fonts). */
   font: FontId;
   /** The person picked a font themselves. Until then the app wears the default one (the phone's own), whatever was saved. */
@@ -60,6 +64,10 @@ export type Prefs = {
   primaryHost: string | null;
   /** The order of the chips over the Chats list ("all", "unread", "running", "section:<id>"). The first opens when Chats does. Empty: the usual order. */
   chatChipOrder: string[];
+  /** The person's saved task filters, synced with the computer as `settings.taskFilters` ("task-factory-v1"). */
+  taskFilters: SavedTaskFilter[];
+  /** The Tasks Board's swimlanes on this phone. */
+  taskSwimlanes: SwimlaneMode;
   /** Operate bots from all connected computers together in one unified view. */
   unifiedHosts: boolean;
   /** Paired computer serverIds opted out of unified mode. */
@@ -81,10 +89,12 @@ export type Prefs = {
 };
 export type AutomationsView = "routines" | "workflows";
 export type PanelPin = { spaceId: string; panelId: string };
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, textSize: 16, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, nameTag: true, mainChat: "carousel", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines", watchPrimary: {} };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, nameTag: true, mainChat: "carousel", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines", watchPrimary: {} };
 
 export const usePrefs = create<Prefs>(() => defaults);
 
+/** The text size everyone had before the default went up a step. It was saved for everyone, so by itself it doesn't show a choice. */
+const OLD_DEFAULT_TEXT_SIZE = 16;
 const MODES: Prefs["mode"][] = ["system", "light", "dark"];
 const OLD_DEFAULT = "botkins";
 const OLD_DEFAULT_FONT = "botkins";
@@ -96,7 +106,10 @@ const isTheme = (id: unknown): id is string => typeof id === "string" && THEMES.
 /** Saved choices, checked one by one; anything unknown falls back to its default. Reads the old `appearance` too. */
 export function readPrefs(saved: Record<string, unknown>): Prefs {
   const mode = saved.mode ?? saved.appearance;
-  const size = typeof saved.textSize === "number" && Number.isFinite(saved.textSize) ? Math.round(saved.textSize) : defaults.textSize;
+  // A saved size counts when the person picked it. Before that was recorded, the old default (16)
+  // was saved for everyone, so only another size shows a choice was made.
+  const savedSize = typeof saved.textSize === "number" && Number.isFinite(saved.textSize) ? Math.max(13, Math.min(20, Math.round(saved.textSize))) : null;
+  const sizePicked = savedSize !== null && (saved.textSizePicked === true || (saved.textSizePicked !== false && savedSize !== OLD_DEFAULT_TEXT_SIZE));
   // A saved theme counts when the person picked it. Before that was recorded, the old default
   // ("botkins") was saved for everyone, so only another theme shows a choice was made.
   const picked = saved.themePicked === true;
@@ -107,7 +120,8 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     darkTheme: theme(saved.darkTheme),
     themePicked: picked || (isTheme(saved.lightTheme) && saved.lightTheme !== OLD_DEFAULT) || (isTheme(saved.darkTheme) && saved.darkTheme !== OLD_DEFAULT),
     backdrop: isBackdrop(saved.backdrop) ? saved.backdrop : defaults.backdrop,
-    textSize: Math.max(13, Math.min(20, size)),
+    textSize: sizePicked ? savedSize : defaults.textSize,
+    textSizePicked: sizePicked,
     // A saved font counts when the person picked it. Before that was recorded, the old default
     // (the kit's pairing) was saved for everyone, so only another font shows a choice was made.
     font: FONT_IDS.includes(saved.font as FontId) && (saved.fontPicked === true || saved.font !== OLD_DEFAULT_FONT) ? (saved.font as FontId) : defaults.font,
@@ -130,6 +144,8 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     openSpaces: ids(saved.openSpaces),
     computerOrder: ids(saved.computerOrder),
     chatChipOrder: ids(saved.chatChipOrder),
+    taskFilters: cleanSavedFilters(saved.taskFilters),
+    taskSwimlanes: isSwimlaneMode(saved.taskSwimlanes) ? saved.taskSwimlanes : "none",
     primaryHost: isId(saved.primaryHost) ? saved.primaryHost : null,
     unifiedHosts: saved.unifiedHosts === true,
     excludedUnifiedHosts: ids(saved.excludedUnifiedHosts),

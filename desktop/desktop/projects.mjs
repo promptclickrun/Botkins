@@ -7,15 +7,24 @@ import { devNull } from "node:os";
 import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { textField } from "./panels.mjs";
-import { isGroup } from "./groups.mjs";
+import { addProjectMember, isGroup } from "./groups.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { assertProject, canUseProject } from "./access.mjs";
 
 import { changedFolders, folderFor, MAX_PROJECT_FOLDERS } from "./link/project-folders.mjs";
 import { turnLive } from "./child-work.mjs";
+import { coordinatorBotId, migrateCoordinator } from "./coordinator.mjs";
 
 const run = promisify(execFile);
 export const MODES = ["default", "plan", "yolo"];
+/**
+ * A project has one chat of its own ("project-chat-v1"): one conversation where the person picks the agent,
+ * and its model, for each message (`send` with `agent`). It is a group chat underneath (desktop/groups.mjs):
+ * each agent that answers keeps its own session there and catches up on what the others said. Like any group,
+ * it works with the project's notes, tasks and to-dos, never in the project's folder: work on files goes to a
+ * thread of its own.
+ */
+export const PROJECT_CHAT = "project-chat-v1";
 /** A project keeps a list of artifacts a person attached to it (`addProjectArtifact`, `removeProjectArtifact`, `projectArtifacts`). */
 export const PROJECT_ARTIFACTS = "project-artifacts-v1";
 export const MAX_PROJECT_ARTIFACTS = 200;
@@ -143,7 +152,7 @@ export function migrateProject(p) {
   if (!p.folder) delete p.folder;
   if (Array.isArray(p.artifacts)) p.artifacts = [...new Set(p.artifacts.filter((id) => typeof id === "string"))].slice(0, MAX_PROJECT_ARTIFACTS);
   if (!p.artifacts?.length) delete p.artifacts;
-  return p;
+  return migrateCoordinator(p);
 }
 
 /**
@@ -258,6 +267,11 @@ export class Projects {
     this.ws.state.projects = this.all.filter((p) => p.id !== id);
     for (const chat of this.ws.state.chats)
       if (chat.projectId === id) {
+        // The project's own chat stays, as an ordinary chat of its agents.
+        if (chat.projectChat) {
+          delete chat.projectChat;
+          delete chat.lastAgent;
+        }
         restart(chat);
         delete chat.folder;
         delete chat.projectId;
@@ -342,9 +356,57 @@ export class Projects {
   botsOf(chat) {
     return (isGroup(chat) ? chat.botIds : [chat.botId]).map((id) => this.ws.bot(id));
   }
+  /** The project's own chat, made the first time it is asked for. `botId` is the agent it starts with. Returns its id. */
+  projectChat(projectId, botId) {
+    const project = this.get(projectId);
+    const found = this.ws.state.chats.find((c) => c.projectChat && c.projectId === project.id);
+    if (found) {
+      // A project's own chat stays in the lists: one archived (by an older window) comes back.
+      if (found.archived) {
+        delete found.archived;
+        this.ws.save();
+      }
+      return found.id;
+    }
+    const bots = this.ws.state.bots.filter((b) => !b.hidden && canUseProject(this.ws.state, b, project));
+    const coordinator = bots.find((b) => b.id === coordinatorBotId(project));
+    const first = botId ? this.ws.bot(botId) : coordinator ?? bots[0];
+    if (!first) throw new Error("No bot can use this project yet. Give a bot access to it first.");
+    assertProject(this.ws.state, first, project);
+    const chat = {
+      id: randomUUID(),
+      projectChat: true,
+      projectId: project.id,
+      botId: first.id,
+      botIds: [],
+      members: {},
+      title: project.name,
+      time: Date.now(),
+      messages: [],
+      established: false,
+      mode: "default",
+    };
+    addProjectMember(chat, first.id);
+    this.ws.state.chats.unshift(chat);
+    project.lastUsed = Date.now();
+    this.ws.save();
+    return chat.id;
+  }
+  /**
+   * Hands a project chat's next message to an agent: checks it may use the project, and makes it a member,
+   * with a session of its own, if it is new there. Returns the bot.
+   */
+  projectAgent(chat, botId) {
+    const bot = this.ws.bot(botId);
+    if (bot.hidden) throw new Error("Choose one of your bots.");
+    assertProject(this.ws.state, bot, this.get(chat.projectId));
+    addProjectMember(chat, bot.id);
+    return bot;
+  }
   /** Points a chat at a project (or none) and sets how freely its bot may act there. */
   setChatProject(chatId, projectId, mode, folder) {
     const chat = this.ws.chat(chatId);
+    if (chat.projectChat) throw new Error("A project's own chat stays in its project.");
     if (this.ws.active.has(chatId)) throw new Error("Wait for the reply to finish before changing the project.");
     mode ??= (projectId && this.get(projectId).mode) || "default";
     if (!MODES.includes(mode)) throw new Error("Use default, plan or yolo.");
@@ -352,7 +414,7 @@ export class Projects {
     const before = this.folderFor(chat);
     if (projectId) {
       const project = this.get(projectId);
-      if (isGroup(chat) && project.folder)
+      if (isGroup(chat) && !chat.projectChat && project.folder)
         throw new Error("Group chats take text only and can't work in a project folder. Choose a project without a folder.");
       // Every bot that answers here needs access to the project.
       for (const bot of this.botsOf(chat)) assertProject(this.ws.state, bot, project);
@@ -406,6 +468,7 @@ export class Projects {
     if (p.todos.length >= MAX_TODOS) throw new Error("A project holds up to " + MAX_TODOS + " to-dos.");
     const todo = { id: randomUUID(), text: todoText(text), done: false, createdAt: Date.now() };
     p.todos.push(todo);
+    this.ws.tasks?.syncTodoTask?.(projectId, todo, "upsert");
     this.ws.save();
     return todo;
   }
@@ -418,13 +481,15 @@ export class Projects {
       if (!patch.done) delete t.doneAt;
       t.done = patch.done;
     }
+    this.ws.tasks?.syncTodoTask?.(projectId, t, "upsert");
     this.ws.save();
     return t;
   }
   deleteTodo(projectId, todoId) {
     const p = this.get(projectId);
-    this.todo(projectId, todoId);
+    const target = this.todo(projectId, todoId);
     p.todos = p.todos.filter((t) => t.id !== todoId);
+    this.ws.tasks?.syncTodoTask?.(projectId, target, "delete");
     this.ws.save();
   }
   /** Moves a to-do one place up (-1) or down (1). */
@@ -461,6 +526,8 @@ export class Projects {
       folder: chat ? this.folderFor(chat) : p.folder ?? null,
       ...(p.folders.length > 1 && { folders: p.folders }),
       todos: { open: p.todos.filter((t) => !t.done).length, done: p.todos.filter((t) => t.done).length },
+      ...(p.coordinator && { coordinator: this.ws.state.bots.find((b) => b.id === p.coordinator.botId)?.name ?? null }),
+      ...(p.brief?.text && { brief: p.brief.text }),
     };
   }
   /** todo_list, todo_add, todo_update and project_info, for a chat in a project the bot may use. */
@@ -488,7 +555,7 @@ export class Projects {
     const view = (t) => ({ id: t.id, text: t.text, done: t.done });
     let added = 0;
     return [
-      tool("project_info", "Read this chat's project: name, description, folder and to-do counts.", {}, [], (p) => this.info(p, chat)),
+      tool("project_info", "Read this chat's project: name, description, folder, to-do counts, its coordinator and its Brief.", {}, [], (p) => this.info(p, chat)),
       tool(
         "todo_list",
         "List this project's to-do items in order. Done items are included unless open_only is true.",

@@ -4,27 +4,29 @@
 // server with no window) the person sets it here: Off, View only, or View and control. Turning a
 // level on asks first what it grants, then for Face ID, Touch ID or the passcode (the phone's
 // presence key signs only after that). Turning it off is one tap. Only this section makes these
-// calls, and only from a tap by the person.
+// calls, and only from a tap by the person. It is for one computer (`serverId`): it reads that
+// computer's own link, pairing and parts, and its calls go over that link only.
 import { Check, Monitor, ScreenShare } from "lucide-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Alert, View } from "react-native";
 import type { ScreenMode } from "@/link/types";
-import { useCapability, useOnline, usePart } from "@/state/hooks";
 import { canProvePresence, hasPresenceKey, PresenceCancelled } from "@/state/presence";
-import { showToast, useApp } from "@/state/store";
+import { showToast } from "@/state/store";
 import { Group, IconTile, Label, Row, space, T, useTheme } from "@/ui";
+import { useHostView } from "@/features/settings/useFleet";
 import { grantScreen, revokeScreen } from "./grant";
 import { BLOCKED, confirmWords, displayLine, displayNote, GRANT_CAPABILITY, GRANT_RELAY_CAPABILITY, levelOf, LEVELS, screenAccess, setByLine } from "./grantWords";
 
-export function ScreenAccess() {
+export function ScreenAccess({ serverId }: { serverId: string }) {
   const { colors } = useTheme();
-  const host = usePart("host");
-  const capable = useCapability(GRANT_CAPABILITY);
-  const overRelay = useCapability(GRANT_RELAY_CAPABILITY);
-  const online = useOnline();
-  const route = useApp((state) => state.route);
-  const pairing = useApp((state) => state.pairing);
-  const phones = usePart("phones");
+  const view = useHostView(serverId);
+  const { pairing, route, parts } = view;
+  const host = parts.host;
+  const capabilities = parts.meta?.capabilities ?? [];
+  const capable = capabilities.includes(GRANT_CAPABILITY);
+  const overRelay = capabilities.includes(GRANT_RELAY_CAPABILITY);
+  const online = view.link === "online";
+  const phones = parts.phones;
   const [busy, setBusy] = useState<ScreenMode>();
   if (!pairing) return null;
   const access = screenAccess({ host, capable, overRelay, online, route, pinned: phones?.[pairing.deviceId]?.presence === true, hasKey: hasPresenceKey(pairing.presenceTag), canProve: canProvePresence() });
@@ -43,7 +45,7 @@ export function ScreenAccess() {
   const run = async (level: ScreenMode) => {
     setBusy(level);
     try {
-      if (level === "off") await revokeScreen();
+      if (level === "off") await revokeScreen(pairing.serverId);
       else await grantScreen(level, pairing);
       showToast(level === "off" ? "Screen turned off" : levelOf(level).label + " is on", "success");
     } catch (error) {

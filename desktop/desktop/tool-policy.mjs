@@ -34,6 +34,7 @@ export const TOOL_FAMILIES = [
   { id: "notes", label: "Working notes", description: "Leave and resolve notes on tasks and projects." },
   { id: "sessions", label: "Past chats", description: "Search and read earlier conversations.", aliases: ["sessionSearch", "session_search", "pastChats"] },
   { id: "help", label: "Botkins help", description: "Look up how Botkins works in the live FAQ.", aliases: ["howTo", "how_to_botkins", "faq"] },
+  { id: "usage", label: "Usage & cost", description: "Read what turns cost at API price, by chat, bot or workspace.", aliases: ["usage_report", "cost"] },
   { id: "reactions", label: "Reactions", description: "React to a message with an emoji." },
   { id: "projects", label: "Projects & to-dos", description: "Inspect projects and manage project to-do lists.", aliases: ["todos"] },
   { id: "tasks", label: "Tasks", description: "Create, list, and update Task Board jobs." },
@@ -128,6 +129,8 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["session_read", "sessions"],
   // help
   ["how_to_botkins", "help"],
+  // usage
+  ["usage_report", "usage"],
   ["ask_user", "help"],
   ["ask_person", "help"],
   // reactions
@@ -249,7 +252,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
 ]);
 
 /** Tools that belong to the helper-chat records group (subject to read-only cuts below). */
-const HELPER_RECORD_FAMILIES = new Set(["projects", "memory", "profile", "wiki", "notes", "sessions", "help"]);
+const HELPER_RECORD_FAMILIES = new Set(["projects", "memory", "profile", "wiki", "notes", "sessions", "help", "usage"]);
 
 /** Tools omitted in unattended runs (helper, panel refresh, routine, task, workflow). */
 const UNATTENDED_DENIED_TOOLS = new Set([

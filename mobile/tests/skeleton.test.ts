@@ -11,7 +11,6 @@ function load(reduced: boolean) {
   const values: number[] = [];
   const mod = phoneModule("../src/ui/Skeleton", {
     "@react-native-masked-view/masked-view": { __esModule: true, default: "MaskedView" },
-    "expo-router": { useIsFocused: () => true },
     "react-native": {
       Animated: { View: "AnimatedView" },
       StyleSheet: { absoluteFill: {} },
@@ -20,8 +19,8 @@ function load(reduced: boolean) {
     },
     "react-native-svg": { __esModule: true, default: "Svg", Defs: "Defs", LinearGradient: "LinearGradient", Rect: "Rect", Stop: "Stop" },
     "@/state/prefs": { usePrefs: (sel: (p: { backdrop: string }) => unknown) => sel({ backdrop: "clean" }) },
-    "@/state/useAppActive": { useAppActive: () => true },
-    "./liquid-glass/useReducedMotion": { useReducedMotion: () => reduced },
+    // useMotion joins the Animations switch, Reduce Motion, on show and the app in front.
+    "./useMotion": { useMotion: (enabled = true) => enabled && !reduced, useLoopLedger: () => {} },
     "./LoadingGrid": { LOADING_GRID_DELAY_MS: 120 },
     "./shimmerSteps": {
       startShimmerSteps: (p: { setValue(v: number): void }) => {

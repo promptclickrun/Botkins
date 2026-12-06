@@ -1,11 +1,12 @@
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
-import { Cloud, Copy, ExternalLink, Monitor, QrCode, Share2 } from "lucide-react-native";
-import type { ReactNode } from "react";
+import { ChevronDown, ChevronRight, Cloud, Copy, ExternalLink, Monitor, QrCode, Share2 } from "lucide-react-native";
+import { type ReactNode, useState } from "react";
 import { Linking, Platform, Share, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { showToast } from "@/state/store";
-import { brand, Button, IconTile, radius, Sheet, space, T, useTheme } from "@/ui";
+import { brand, Button, Group, IconTile, radius, Row, Sheet, space, T, useTheme } from "@/ui";
+import { ADVANCED_SETUP_LABEL } from "./onboarding";
 import { AZURE_DEPLOY_URL, DOWNLOAD_URL } from "./setupLinks";
 
 const open = (url: string) => void Linking.openURL(url).catch(() => showToast("Couldn't open that page.", "error"));
@@ -43,7 +44,9 @@ function Way({ icon, color, title, children, actions }: { icon: typeof Monitor; 
  * link out to each. Opened from Welcome and from Settings › Computers and teams.
  */
 export default function Setup() {
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   return (
     <Sheet
       title="Set up a new Botkins"
@@ -54,7 +57,7 @@ export default function Setup() {
       }
     >
       <T variant="callout" color="muted">
-        Botkins runs on a computer or a server of your own. Set it up there, then connect this phone to it.
+        Botkins runs on your own computer. Set it up there, then connect this phone to it.
       </T>
 
       <Way
@@ -76,14 +79,26 @@ export default function Setup() {
         </T>
       </Way>
 
-      <Way icon={Cloud} color={brand.clay} title="On a server in the cloud" actions={<Button title="Deploy to Azure" icon={ExternalLink} variant="secondary" wide onPress={() => open(AZURE_DEPLOY_URL)} />}>
-        <T variant="subhead" color="ink2">
-          Make your own Botkins server in your Azure account. It works from this phone, with no SSH key.
-        </T>
-        <T variant="subhead" color="ink2">
-          When it finishes, open Outputs and tap pairingLink. Botkins opens and connects to the new server.
-        </T>
-      </Way>
+      <View style={{ gap: space.md }}>
+        <Group>
+          <Row
+            title={ADVANCED_SETUP_LABEL}
+            subtitle="Run Botkins on a cloud server"
+            onPress={() => setAdvancedOpen((openNow) => !openNow)}
+            trailing={advancedOpen ? <ChevronDown size={18} color={colors.muted} strokeWidth={2.2} /> : <ChevronRight size={18} color={colors.muted} strokeWidth={2.2} />}
+          />
+        </Group>
+        {advancedOpen && (
+          <Way icon={Cloud} color={brand.clay} title="On a server in the cloud" actions={<Button title="Deploy to Azure" icon={ExternalLink} variant="secondary" wide onPress={() => open(AZURE_DEPLOY_URL)} />}>
+            <T variant="subhead" color="ink2">
+              Make your own Botkins server in your Azure account. It works from this phone, with no SSH key.
+            </T>
+            <T variant="subhead" color="ink2">
+              When it finishes, open Outputs and tap pairingLink. Botkins opens and connects to the new server.
+            </T>
+          </Way>
+        )}
+      </View>
     </Sheet>
   );
 }

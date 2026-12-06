@@ -150,9 +150,13 @@ function reveal(list: HTMLElement | null, el: HTMLElement | null) {
 const INHERIT_LABELS = {
   routines: "Use the global default",
   subagents: "Use the parent chat's model",
+  compaction: "Use the chat's model",
+  backup: "No backup model",
+  botBackup: "Use the Backup model in Settings",
   bot: "Use the global default",
   chat: "Use the bot's default",
   routine: "Use the routines default",
+  message: "Use the agent's default",
 } as const;
 
 /**
@@ -174,7 +178,8 @@ export default function ModelPicker({
   onChange,
   openProviders,
 }: {
-  scope: "global" | "routines" | "subagents" | "bot" | "chat" | "routine";
+  /** "message": the model for one message in a project chat, held like a routine's and given by `onChange`. */
+  scope: "global" | "routines" | "subagents" | "compaction" | "backup" | "botBackup" | "bot" | "chat" | "routine" | "message";
   id: string | null;
   value?: ModelChoice;
   inherited?: ModelChoice;
@@ -189,7 +194,7 @@ export default function ModelPicker({
   /** Opens Settings › Model providers. Without it the picker names the providers but offers no link. */
   openProviders?: () => void;
 }) {
-  const held = scope === "routine";
+  const held = scope === "routine" || scope === "message";
   const catalog = useModelCatalog();
   const { providers } = useProviders();
   // What is left of each provider's plan, for the line under its name.
@@ -478,7 +483,15 @@ export default function ModelPicker({
               <span className="mp-text">
                 <span className="mp-name">{inheritText}</span>
                 <small id={uid + "-inherit-desc"}>
-                  {inherited ? <ModelBadge choice={inherited} models={models} size={12} /> : scope === "subagents" ? "Whichever model the chat that starts it runs on" : "Not set"}
+                  {inherited
+                    ? <ModelBadge choice={inherited} models={models} size={12} />
+                    : scope === "subagents"
+                      ? "Whichever model the chat that starts it runs on"
+                      : scope === "compaction"
+                        ? "Whichever model the chat runs on"
+                        : scope === "backup"
+                          ? "A turn whose model can't answer ends and says why"
+                          : "Not set"}
                 </small>
               </span>
             </div>
@@ -694,7 +707,7 @@ export default function ModelPicker({
                     const next = fastFlip(
                       effectiveSpeed,
                       speedSettings.inherited,
-                      scope === "routine" || scope === "subagents" ? "routines" : scope,
+                      scope === "routine" || scope === "subagents" || scope === "compaction" || scope === "message" || scope === "backup" || scope === "botBackup" ? "routines" : scope,
                       preferredFast,
                     );
                     setSpeedEdit(next);
@@ -724,6 +737,13 @@ export default function ModelPicker({
             Reload
           </button>
         </p>
+      )}
+      {scope === "message" && done && (
+        <div className="model-save">
+          <Button type="button" variant="filled" className="lg-compact" onClick={done}>
+            Done
+          </Button>
+        </div>
       )}
       {!empty && !held && (
         <div className="model-save">

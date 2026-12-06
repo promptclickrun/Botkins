@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import type { Meta } from "@/link/types";
 import { useBots, usePart } from "@/state/hooks";
 import { readHostUpdate, useFleet } from "@/state/fleet";
-import { pooledEntries } from "@/state/link";
+import { hostView, pooledEntries } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { useAppActive } from "@/state/useAppActive";
@@ -34,6 +34,19 @@ export function useHostMeta(id: string | undefined): Meta | undefined {
   const pooled = pooledEntries().find((entry) => entry.pairing.serverId === id)?.parts.meta;
   if (pooled) return pooled;
   return meta?.serverId === id || (!meta?.serverId && id === current) ? meta : undefined;
+}
+
+/**
+ * One computer as its own link sees it (`hostView`), redrawn when its parts or link change: what
+ * the computer's page reads so it shows and changes that computer, never the one Settings is for.
+ */
+export function useHostView(id: string) {
+  useApp((state) => state.parts);
+  useApp((state) => state.link);
+  useApp((state) => state.route);
+  useApp((state) => state.unifiedHosts);
+  useApp((state) => state.pairings);
+  return hostView(id);
 }
 
 /** `meta` for every known computer, keyed by serverId. */

@@ -24,6 +24,7 @@ const COMMANDS = [
   ["version", [], "Show the version of this chat's model provider."],
   ["search", [], "Search the messages in this conversation.", "<text>"],
   ["copy", [], "Copy the most recent assistant reply."],
+  ["cost", [], "Show what this turn and this chat cost at API prices, the last turns, or the workspace.", "[turns|day|week|month]"],
 ];
 
 const LEVELS = { manual: "ask", ask: "ask", read: "read", assisted: "assisted", "allow-all": "all", all: "all" };
@@ -190,6 +191,9 @@ export async function resolvePrompt(session, prompt, run, chat, host) {
         .join("\n\n");
       return text(hits || "No matching messages.");
     }
+    case "cost":
+      // The workspace answers /cost before a session is asked (Workspace.costCommand); this is its fallback.
+      return text("/cost is answered by Botkins itself. Send it again.");
     case "help":
       return text(
         choices

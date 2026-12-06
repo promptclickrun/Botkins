@@ -3,6 +3,8 @@
 // worktree made from the checkout. The feed under it is every job, newest first; a job opens its sheet
 // (`/projects/job`), where it is brought back. "Where it works" (`/projects/where`) shows the checkout and the
 // repository's setup commands, which need the person's yes. The plain logic is `jobLogic.ts`.
+// With the coordinator ("project-coordinator-v1") the composer is retired, as on the computer: work starts from the
+// project chat, and this page keeps the worktree threads, their setup, Bring in and Catch up (in each one's sheet).
 import { router } from "expo-router";
 import { GitBranch, Plus, Rocket, X } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
@@ -44,7 +46,7 @@ const askYolo = (count: number) =>
     ]),
   );
 
-export function Jobs({ project, standalone = false }: { project: Project; standalone?: boolean }) {
+export function Jobs({ project, standalone = false, composer = true }: { project: Project; standalone?: boolean; composer?: boolean }) {
   const { colors } = useTheme();
   const settings = usePart("settings");
   const live = usePart("live");
@@ -116,7 +118,9 @@ export function Jobs({ project, standalone = false }: { project: Project; standa
               onPress={openWhere}
             />
           )}
-          {bots.length === 0 ? (
+          {!composer ? (
+            <Row title="Ask in the project chat" subtitle="The coordinator starts a thread on its own branch. Your checkout isn't touched until you bring one in." />
+          ) : bots.length === 0 ? (
             <Row title="No bot can open this project yet" subtitle="Give one access under Access" />
           ) : (
             drafts.map((draft, index) => (
@@ -147,7 +151,7 @@ export function Jobs({ project, standalone = false }: { project: Project; standa
               </View>
             ))
           )}
-          {bots.length > 0 && !inCheckout && drafts.length < 10 && (
+          {composer && bots.length > 0 && !inCheckout && drafts.length < 10 && (
             <Row
               leading={<Plus size={20} color={colors.accentText} strokeWidth={2.4} />}
               title="Add a prompt"
@@ -155,10 +159,10 @@ export function Jobs({ project, standalone = false }: { project: Project; standa
               onPress={() => setDrafts((list) => [...list, { id: Math.max(...list.map((entry) => entry.id)) + 1, prompt: "", botIds: list.at(-1)!.botIds }])}
             />
           )}
-          {!!repo && !inCheckout && repo.changed > 0 && <Row title="Bring uncommitted changes" toggled={carry} onToggle={setCarry} />}
+          {composer && !!repo && !inCheckout && repo.changed > 0 && <Row title="Bring uncommitted changes" toggled={carry} onToggle={setCarry} />}
         </Group>
       </View>
-      {bots.length > 0 && (
+      {composer && bots.length > 0 && (
         <>
           {!!repo && <Segmented options={WHERE} value={where} onChange={chooseWhere} />}
           {!!project.folder && <Segmented options={MODES} value={mode} onChange={setMode} />}

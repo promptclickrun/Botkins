@@ -1655,3 +1655,17 @@ article .command-output {
   color: var(--ink);
   background: var(--active);
 }
+
+/* The slot over the message box: a part folded to one quiet line while another is open (shared/composerStack.ts). */
+.stack-foot {
+  display: flex;
+  gap: 8px;
+  padding: 2px 4px 0;
+}
+.stack-line {
+  font-size: calc(12px * var(--text-scale));
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 10px;
+}

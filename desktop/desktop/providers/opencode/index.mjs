@@ -14,7 +14,6 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
@@ -239,6 +238,7 @@ class OpenCodeSession extends ProviderSession {
           cacheWrite: usage.cacheWrite,
           ...(usage.cost > 0 && { cost: usage.cost }),
           model: this.model.model,
+          ...(turn.requests?.length && { requests: turn.requests }),
         }));
       return { text };
     } finally {
@@ -351,6 +351,9 @@ class OpenCodeSession extends ProviderSession {
         return;
       case "session.step.ended":
         if (turn && data.tokens) {
+          // Each step is one model request, priced on its own (pricing/index.mjs).
+          if ((turn.requests ??= []).length < 1000)
+            turn.requests.push({ ...usageData({ input: data.tokens.input, output: (data.tokens.output ?? 0) + (data.tokens.reasoning ?? 0), cacheRead: data.tokens.cache?.read, cacheWrite: data.tokens.cache?.write }), model: this.model.model });
           turn.usage.input += data.tokens.input ?? 0;
           turn.usage.output += (data.tokens.output ?? 0) + (data.tokens.reasoning ?? 0);
           turn.usage.cacheRead += data.tokens.cache?.read ?? 0;
@@ -592,8 +595,9 @@ export class OpenCodeProvider extends ModelProvider {
    */
   constructor({ dataDir, bridge, binary, connect, pollMs = 1500, quietCheckMs = QUIET_CHECK_MS } = {}) {
     super();
+    if (typeof dataDir !== "string" || !dataDir) throw new Error("OpenCode needs a dataDir: Botkins keeps harness data only in its data folder, never in the temporary folder.");
     Object.assign(this, { dataDir, bridge, binary, connect, pollMs, quietCheckMs });
-    this.sessions = new SessionStore(dataDir && join(dataDir, "sessions.json"));
+    this.sessions = new SessionStore(join(dataDir, "sessions.json"));
     this.open = new Map();
     // OpenCode sessions whose last turn was given up on before OpenCode said it had ended.
     this.unsettled = new Set();
@@ -627,7 +631,7 @@ export class OpenCodeProvider extends ModelProvider {
     const password = randomBytes(24).toString("base64url");
     // The server's own folder is an empty one: OpenCode loads the folder it starts in as a project,
     // and each session names the folder it really works in.
-    const home = join(this.dataDir ?? join(tmpdir(), "botkins-opencode"), "server");
+    const home = join(this.dataDir, "server");
     mkdirSync(home, { recursive: true });
     const child = spawn(file, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
       cwd: home,

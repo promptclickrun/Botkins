@@ -4,7 +4,8 @@
 //   GET  /botkins/v1/hello    who this computer is (public)
 //   POST /botkins/v1/pair     a phone that knows the pairing code becomes a device
 //   POST /botkins/v1/session  a device opens a session (fresh keys each time)
-//   POST /botkins/v1/rpc      one sealed call, answered sealed. "link.sync" waits for changes.
+//   POST /botkins/v1/rpc      one sealed call, answered sealed. "link.sync" waits for changes; "link.follow"
+//                             with x-botkins-stream: frames-v1 streams sealed parts ("sync-stream-v1").
 //
 // Keys: both sides hold an X25519 key. The pairing code salts the first shared key, so only a
 // phone that saw the code (and, from the QR code, this computer's real key) can pair. A session
@@ -28,7 +29,8 @@ import { baseParts, CHAT_PAGE, CHUNK_HOLD_MAX_MS, CHUNK_LIVE_MS, CHUNK_MS, chatP
 import { chatRowsFor, runRowsFor } from "./run-step-delta.mjs";
 import { jsonFragments, sameFragments } from "./json-cache.mjs";
 import { reasoningPreview } from "./reasoning-preview.mjs";
-import { carouselOrderField, chatDisplayField } from "./settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
+import { taskFiltersField } from "./task-factory.mjs";
 import { PullRequests } from "./prs.mjs";
 import { Push } from "./push.mjs";
 import { cleanRelayUrl, RelayHost, roomOf, signWithRelayKey, validRelayKey } from "./relay.mjs";
@@ -78,7 +80,30 @@ const FOLLOW_QUIET_MS = 25_000;
 const BROWSER_FOLLOW_QUIET_MS = 32_000;
 const FOLLOW_LIFE_MS = 4 * 60_000;
 const SUMMARY_PUMP_MS = 1000;
-const TEXT_PUMP_MS = 200; // Tuning value for text-only updates to a following phone.
+// Text alone goes to a phone at most this often: the phone paints text every 250 ms (src/state/partsBatch.ts),
+// so more would be requests and radio time with nothing new on screen. Direct or relay, polled or followed.
+const TEXT_PUMP_MS = 250;
+// A direct follow ("sync-stream-v1"): an rpc that asks with this header may be answered as a stream of
+// frames, each [kind u8][length u32 BE][bytes]. Kind 0x07 is one sealed follow part, the same bytes the
+// relay carries; kind 0x02 is the call's answer, [status u16 BE][sealed answer], and ends the stream.
+const STREAM_HEADER = "x-botkins-stream";
+const STREAM_FORMAT = "frames-v1";
+const STREAM_TYPE = "application/x-botkins-frames";
+const STREAM_PART = 0x07;
+const STREAM_END = 0x02;
+// A phone that stops reading its stream. Parts are never queued for it: each push reads the newest
+// state, so a slow reader skips the in-between text and steps. But one large write can still sit in
+// the socket, so a stream with more than this buffered, or one that hasn't drained for this long, is
+// closed. The phone opens a new follow from what it already has (its `have` versions).
+export const STREAM_MAX_BUFFERED = 4 * 1024 * 1024;
+export const STREAM_STUCK_MS = 30_000;
+/** One frame of a direct follow's stream. */
+export function streamFrame(kind, bytes) {
+  const head = Buffer.alloc(5);
+  head[0] = kind;
+  head.writeUInt32BE(bytes.length, 1);
+  return Buffer.concat([head, bytes]);
+}
 const MAX_WATCH = 4;
 const PROFILE_ORIGIN = "https://profile.botkins.app";
 const PROFILE_STATUS_CACHE_MS = 60_000;
@@ -92,10 +117,10 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
 /** Install, preview and remove local speech models from a phone (link.voice.models.*). */
 export const LOCAL_VOICE_MODELS = "local-voice-models-v1";
-const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1", "chat-summary-deltas-v1"];
+const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1", "chat-summary-deltas-v1", "sync-stream-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
-const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat"]);
+const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat", "projectChat"]);
 const MAX_FRAME_HTML = 300_000;
 const MAX_FRAME_DATA = 200_000;
 const FRAME_ID = /^[0-9a-f-]{36}$/;
@@ -1916,11 +1941,17 @@ export class LinkHost extends EventEmitter {
   chatSectionsFor(person) {
     return this.chatSections.for(person);
   }
-  addChatSection(person, name) {
-    return this.chatSections.add(person, name);
+  /** `filters` (`{ keywords?, botIds? }`, "chat-section-filters-v1") and `chatId` (a chat to file in it) are optional. */
+  addChatSection(person, name, filters, chatId) {
+    return this.chatSections.add(person, name, filters, chatId);
   }
-  renameChatSection(person, id, name) {
-    return this.chatSections.rename(person, id, name);
+  /** `filters` left out keeps the section's rules; given, it replaces them (empty lists clear them). */
+  renameChatSection(person, id, name, filters) {
+    return this.chatSections.rename(person, id, name, filters);
+  }
+  /** Chat id -> the person's section ids whose rules match it ("chat-section-filters-v1"). */
+  chatSectionMatchesFor(person, chats) {
+    return this.chatSections.matches(chats ?? [])[person] ?? {};
   }
   deleteChatSection(person, id) {
     return this.chatSections.remove(person, id);
@@ -2134,6 +2165,8 @@ export class LinkHost extends EventEmitter {
       if ("showRoutineChats" in patch) nextView.showRoutineChats = patch.showRoutineChats;
       if ("chatDisplay" in patch) nextView.chatDisplay = chatDisplayField(patch.chatDisplay, view.chatDisplay);
       if ("carouselOrder" in patch) nextView.carouselOrder = carouselOrderField(patch.carouselOrder);
+      if ("chatChipOrder" in patch) nextView.chatChipOrder = chatChipOrderField(patch.chatChipOrder);
+      if ("taskFilters" in patch) nextView.taskFilters = taskFiltersField(patch.taskFilters);
       view = nextView;
     }
     this.setTeam({ ...team, views: { ...(team.views ?? {}), [principal.memberId]: view } });
@@ -2190,6 +2223,47 @@ export class LinkHost extends EventEmitter {
     });
     res.end(bytes);
   }
+  /**
+   * The push channel of a direct call that asked to follow ("sync-stream-v1"). The headers go at once, so
+   * the phone knows the stream is open before the first part; the call's answer, whatever it is, is the
+   * stream's last frame (`streamed`). Same sealed parts, counters and AAD as the relay's follow.
+   */
+  streamPush(res) {
+    const closed = new AbortController();
+    res.on("close", () => closed.abort());
+    res.writeHead(200, { "content-type": STREAM_TYPE, "cache-control": "no-store" });
+    res.flushHeaders();
+    res.socket?.setNoDelay?.(true);
+    let stuckSince = null;
+    const ready = () => {
+      if (res.destroyed) return false;
+      if (!res.writableNeedDrain) {
+        stuckSince = null;
+        return true;
+      }
+      const now = Date.now();
+      stuckSince ??= now;
+      if (res.writableLength > STREAM_MAX_BUFFERED || now - stuckSince >= STREAM_STUCK_MS) res.destroy();
+      return false;
+    };
+    return {
+      closed: closed.signal,
+      ready,
+      send: (part) => {
+        if (res.destroyed) return;
+        res.write(streamFrame(STREAM_PART, part));
+        if (res.writableLength > STREAM_MAX_BUFFERED) res.destroy();
+      },
+    };
+  }
+  /** Ends a direct follow's stream with the call's answer as its last frame. */
+  streamed(res, done) {
+    if (res.destroyed) return;
+    if (!res.headersSent) return this.send(res, done.status, done.body, done.json);
+    const status = Buffer.alloc(2);
+    status.writeUInt16BE(done.status);
+    res.end(streamFrame(STREAM_END, Buffer.concat([status, done.body])));
+  }
   /** What a call needs before any of its body is read: a session this computer knows. Throws Refused(401) otherwise. */
   knownSession(id) {
     const session = this.sessions.get(String(id ?? ""));
@@ -2229,6 +2303,7 @@ export class LinkHost extends EventEmitter {
       if (Number(req.headers["content-length"]) > limit) throw new Refused(413, "too_large");
       const body = await readBody(req, limit);
       const gone = new Promise((resolve) => res.on("close", resolve));
+      if (route === "rpc" && req.headers[STREAM_HEADER] === STREAM_FORMAT) return this.streamed(res, await this.serve({ route, session: sessionId, body, from, gone, push: this.streamPush(res) }));
       answer(await this.serve({ route, session: sessionId, body, from, gone }));
     } catch (error) {
       if (res.headersSent) return res.destroy();
@@ -2524,6 +2599,7 @@ export class LinkHost extends EventEmitter {
       // A script command that Botkins keeps: a member may not remove, turn off or replace it (team.mjs).
       scriptCommand: (name) => Object.hasOwn(state.skills?.scripts ?? {}, name),
       run: (id) => (state.runs ?? []).find((run) => run.id === id),
+      task: (id) => (state.tasks ?? []).find((task) => task.id === id),
       workflow: (id) => (state.workflows ?? []).find((wf) => wf.id === id),
       workflowRun: (id) => (state.workflowRuns ?? []).find((run) => run.id === id),
       // The app says who made each routine once it names "routine-owner-v1".
@@ -2586,6 +2662,14 @@ export class LinkHost extends EventEmitter {
           try { ownPatch.carouselOrder = carouselOrderField(rest.carouselOrder); } catch (e) { throw new Failure(e instanceof Error ? e.message : "Invalid carousel order"); }
           delete rest.carouselOrder;
         }
+        if (Object.hasOwn(rest, "chatChipOrder")) {
+          try { ownPatch.chatChipOrder = chatChipOrderField(rest.chatChipOrder); } catch (e) { throw new Failure(e instanceof Error ? e.message : "Invalid chip order"); }
+          delete rest.chatChipOrder;
+        }
+        if (Object.hasOwn(rest, "taskFilters")) {
+          try { ownPatch.taskFilters = taskFiltersField(rest.taskFilters); } catch (e) { throw new Failure(e instanceof Error ? e.message : "Invalid saved task filters"); }
+          delete rest.taskFilters;
+        }
         if (Object.keys(ownPatch).length) {
           this.memberView(principal, method, [ownPatch], state);
           if (!Object.keys(rest).length) return null;
@@ -2617,7 +2701,8 @@ export class LinkHost extends EventEmitter {
       }
     }
     if (method === "link.sync" || isFollow || cancel) {
-      if (isFollow && (via !== "relay" || !push)) throw new Failure("A follow needs a relay socket.");
+      // A follow needs a channel to push on: the relay's socket, or a direct call's streamed answer.
+      if (isFollow && !push) throw new Failure("A follow needs a relay socket or a stream.");
       // A delayed request must never reclaim a follow that a newer RPC already replaced.
       // Ordinary concurrent polls keep their existing two-waiter behavior.
       const superseded = () => seq < (isFollow || cancel ? session.syncSeq : session.lastFollowSeq);
@@ -3179,7 +3264,7 @@ export class LinkHost extends EventEmitter {
       const remaining = Math.max((session.lastProgress ?? -Infinity) + SUMMARY_PUMP_MS, throttle && interval ? (session.lastNews ?? 0) + interval : 0) - now;
       if (remaining > 0) return Math.min(remaining, pending);
     } else {
-      const gap = chunks && textOnly ? (live ? this.chunkTiming.live : this.chunkTiming.every) : interval || TEXT_PUMP_MS;
+      const gap = chunks && textOnly ? (live ? this.chunkTiming.live : this.chunkTiming.every) : textOnly ? Math.max(interval, TEXT_PUMP_MS) : interval || TEXT_PUMP_MS;
       const last = chunks && live && textOnly ? session.lastWords : session.lastNews;
       const remaining = (last ?? 0) + gap - now;
       if (throttle && (textOnly || interval) && remaining > 0 && !(first && textOnly)) return Math.min(remaining, pending);

@@ -324,18 +324,19 @@ export function themeById(id) {
 // DejaVu Serif Bold for names and headlines, Open Sans for the rest. Every other choice is one
 // face used for everything, headlines too; code is always set in a fixed-width face. Lora ships
 // with the app. The others belong to the computer, so a choice is offered only where the system
-// has the face: `mac` and `windows` are the CSS font families to ask each for. The app reads in
-// the system's own face (San Francisco on a Mac, Segoe UI on Windows) until the person picks one.
+// has the face: `mac`, `windows` and `linux` are the CSS font families to ask each for. The app
+// reads in the system's own face (San Francisco on a Mac, Segoe UI on Windows, the desktop's own
+// sans on Linux) until the person picks one. Georgia isn't offered on Linux: few distributions have it.
 export const DEFAULT_FONT = "system";
 export const FONTS = [
-  { id: "system", name: "San Francisco", windowsName: "Segoe UI", mac: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif', windows: '"Segoe UI", system-ui, sans-serif' },
+  { id: "system", name: "San Francisco", windowsName: "Segoe UI", linuxName: "System", mac: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif', windows: '"Segoe UI", system-ui, sans-serif', linux: 'system-ui, Cantarell, Ubuntu, "Noto Sans", "DejaVu Sans", sans-serif' },
   { id: "botkins", name: "Botkins" },
   { id: "rounded", name: "SF Rounded", mac: 'ui-rounded, "SF Pro Rounded", -apple-system, sans-serif' },
   { id: "avenir", name: "Avenir Next", mac: '"Avenir Next", -apple-system, sans-serif' },
   // "Botkins Georgia" is Georgia with its medium weights drawn regular (src/tokens.css): the face has no medium of its own.
   { id: "georgia", name: "Georgia", mac: '"Botkins Georgia", Georgia, serif', windows: '"Botkins Georgia", Georgia, serif' },
-  { id: "lora", name: "Lora", mac: 'Lora, Georgia, serif', windows: 'Lora, Georgia, serif' },
-  { id: "mono", name: "SF Mono", windowsName: "Cascadia Mono", mac: 'ui-monospace, "SF Mono", Menlo, monospace', windows: '"Cascadia Mono", Consolas, monospace' },
+  { id: "lora", name: "Lora", mac: 'Lora, Georgia, serif', windows: 'Lora, Georgia, serif', linux: 'Lora, "DejaVu Serif", serif' },
+  { id: "mono", name: "SF Mono", windowsName: "Cascadia Mono", linuxName: "Monospace", mac: 'ui-monospace, "SF Mono", Menlo, monospace', windows: '"Cascadia Mono", Consolas, monospace', linux: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace' },
 ];
 
 const file = new URL("../desktop/themes.json", import.meta.url);

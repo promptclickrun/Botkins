@@ -52,7 +52,7 @@ export class MicGate {
     this.until = Math.max(this.until, now) + ms;
   }
 
-  /** The app plays `ms` of a sound of its own now. Only the person's voice may interrupt the bot, and this isn't it. */
+  /** The app plays `ms` of a sound of its own now (e.g. the working sound): closes the mic for its echo, while still letting the person barge in if they talk over it. */
   hold(ms: number) {
     if (!(ms > 0)) return;
     this.heldUntil = Math.max(this.heldUntil, this.now() + ms);
@@ -77,6 +77,7 @@ export class MicGate {
   cut() {
     this.sounding = false;
     this.until = -Infinity;
+    this.heldUntil = -Infinity;
     this.cutAt = this.now();
     this.loud = [];
   }
@@ -122,10 +123,6 @@ export class MicGate {
       return { send: send.filter(Boolean), barge: false };
     }
     if (this.mode === "push") return { send: this.quietOf(data), barge: false };
-    if (this.ownSound()) {
-      this.loud = [];
-      return { send: this.quietOf(data), barge: false };
-    }
     if (level >= Math.max(BARGE_IN.min, this.echo * BARGE_IN.ratio)) {
       this.loud.push(data);
       if (this.loud.length < BARGE_IN.frames) return { send: [], barge: false };

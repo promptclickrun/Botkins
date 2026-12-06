@@ -1,18 +1,22 @@
 // A computer's page, the same for every computer in Settings › Computers: its state and bots, Update
-// and Control screen, its version and updates, then what is kept for each computer. Its own calls go
-// over its own link (`callHost`), so this page never changes which computer the rest of Settings is
-// for; Running and Storage are pages of that computer's Settings, so they open only for it.
+// and Control screen, its version and updates, its name and addresses, Screen, what Botkins on it
+// does when its window is closed, then Storage, its devices and Unpair. Its own calls go over its own
+// link (`callHost`), so this page never changes which computer the rest of Settings is for; Storage is
+// a page of that computer's Settings, so it opens only for it. `/settings/desktop` (the old Running
+// page) is this page for the computer Settings is for.
 import { router, useLocalSearchParams } from "expo-router";
 import { Download, History, MonitorCog, HardDrive, Pencil, QrCode, RefreshCw, ScreenShare, Unplug, Zap, ArrowRightLeft } from "lucide-react-native";
 import { useState } from "react";
 import { Alert, View } from "react-native";
 import { checkHostUpdate, installHostUpdate, setHostUpdateAuto } from "@/state/fleet";
-import { renameComputer, unpair } from "@/state/link";
+import { renameComputer, setSettingsHost, unpair, wake } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { Badge, brand, Button, Dot, Group, IconTile, Label, Loading, Page, Row, space, T, useTextPrompt, useTheme } from "@/ui";
 import { switchTo } from "@/features/home/computers";
+import { ScreenAccess } from "@/features/remote/ScreenAccess";
 import { Devices } from "./Devices";
 import { hostLine, resultLine, stateLabel, stateTone, updateBadge } from "./fleet";
+import { HostConnection, HostRunning } from "./HostRunning";
 import { PairDeviceSheet } from "./PairDeviceSheet";
 import { linkLabel } from "./shared";
 import { installQuestion, lastLine, UPDATE_CAPABILITY, updateBusy, updateLine } from "./updates";
@@ -20,9 +24,16 @@ import { useFleetHosts, useFleetUpdates, useHostMeta } from "./useFleet";
 
 const messageOf = (error: unknown) => (error instanceof Error && error.message ? error.message : "That didn't work. Try again.");
 
+/** `/settings/host/[id]`: the page of the computer the route names. */
 export default function Host() {
-  const { colors } = useTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
+  // Keyed by the computer: nothing of one computer's page (a held switch, an update, a busy row) shows on another's.
+  return <HostPage key={id} id={id} />;
+}
+
+/** The page of the computer `id`. */
+export function HostPage({ id }: { id: string }) {
+  const { colors } = useTheme();
   const hosts = useFleetHosts();
   const host = hosts.find((item) => item.id === id);
   const { updates, results } = useFleetUpdates(host ? [host] : []);
@@ -30,6 +41,7 @@ export default function Host() {
   const pairing = useApp((state) => state.pairing);
   const link = useApp((state) => state.link);
   const route = useApp((state) => state.route);
+  const unified = useApp((state) => state.unified);
   // The computer whose `meta` the phone holds is the one the rest of Settings is for.
   const settingsFor = useApp((state) => state.parts.meta?.serverId ?? state.pairing?.serverId);
   const [working, setWorking] = useState(false);
@@ -56,6 +68,14 @@ export default function Host() {
   const busy = updateBusy(update) || result?.kind === "installing" || result?.kind === "restarting";
   const canInstall = owner && online && update?.status === "available" && update.canInstall && !busy;
   const hostsSettings = settingsFor === host.id;
+  /** Opens a page of this computer's settings, pointing Settings at it first when it is for another one. */
+  const openFor = (pathname: "/settings/storage") => {
+    if (!hostsSettings) {
+      if (unified) setSettingsHost(host.id);
+      else switchTo(host.id);
+    }
+    router.push(pathname);
+  };
   const stateText = inUse && host.state !== "away" ? linkLabel(link, route) : stateLabel(host.state);
 
   const install = () => {
@@ -117,6 +137,7 @@ export default function Host() {
       </View>
 
       <View style={{ gap: space.sm }}>
+        {host.state === "offline" && <Button title="Try again" icon={RefreshCw} size="lg" wide onPress={wake} />}
         {host.state === "away" && <Button title="Use this computer" icon={ArrowRightLeft} size="lg" wide onPress={() => switchTo(host.id)} />}
         {host.state === "revoked" && <Button title="Pair again" icon={QrCode} size="lg" wide onPress={() => router.push("/pair/scan")} />}
         {owner && update?.status === "available" && update.canInstall && <Button title={"Update to " + (update.latest ?? "the latest")} icon={Download} size="lg" wide loading={result?.kind === "installing"} disabled={!canInstall} onPress={install} />}
@@ -159,31 +180,23 @@ export default function Host() {
         <Row leading={<IconTile icon={Pencil} color={brand.tide} />} title="Name" subtitle={host.name} chevron onPress={rename} />
       </Group>
       {prompt.node}
+      <HostConnection key={"connection:" + host.id} serverId={host.id} />
+
+      {owner && <ScreenAccess key={"screen:" + host.id} serverId={host.id} />}
+
+      {owner && <HostRunning key={"running:" + host.id} serverId={host.id} name={host.name} />}
 
       {owner && host.state !== "away" && (
-        <View>
-          <Label>Manage</Label>
-          <Group>
-            <Row
-              leading={<IconTile icon={MonitorCog} color={brand.tide} />}
-              title="Running"
-              subtitle={hostsSettings ? "Background, screen, address" : "Choose it under Settings for computer"}
-              subtitleLines={2}
-              chevron={hostsSettings}
-              disabled={!hostsSettings}
-              onPress={hostsSettings ? () => router.push("/settings/desktop") : undefined}
-            />
-            <Row
-              leading={<IconTile icon={HardDrive} color={brand.tide} />}
-              title="Storage"
-              subtitle={hostsSettings ? "Workspace size, run pruning, cache" : "Choose it under Settings for computer"}
-              subtitleLines={2}
-              chevron={hostsSettings}
-              disabled={!hostsSettings}
-              onPress={hostsSettings ? () => router.push("/settings/storage") : undefined}
-            />
-          </Group>
-        </View>
+        <Group>
+          <Row
+            leading={<IconTile icon={HardDrive} color={brand.tide} />}
+            title="Storage"
+            subtitle="Workspace size, run pruning, cache"
+            subtitleLines={2}
+            chevron
+            onPress={() => openFor("/settings/storage")}
+          />
+        </Group>
       )}
 
       {owner && online && <Devices key={host.id} host={{ id: host.id, capabilities: meta?.capabilities, online }} />}

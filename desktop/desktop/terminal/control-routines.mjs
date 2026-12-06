@@ -433,6 +433,16 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
       return await handlers.workflowCancelRun(runId);
     },
     "workflows.export": ([id]) => handlers.workflowExportText(id),
+    // ── Task pipelines ("task-pipelines-v1"): workflows in pipeline mode, and the built-in ones ──
+    "workflows.pipelines": ([projectId]) => handlers.taskPipelines(projectId ?? null),
+    async "workflows.pipelineSave"([input]) {
+      if (!input || typeof input !== "object" || Array.isArray(input)) throw new ControlError("Give the pipeline as { name, stages }.", "BAD_ARGUMENT");
+      return await handlers.saveTaskPipeline(input);
+    },
+    async "workflows.pipelineDelete"([id]) {
+      await handlers.deleteTaskPipeline(id);
+      return { id, removed: true };
+    },
     async "workflows.import"([raw, agentMap]) {
       return await handlers.workflowImportText(raw, agentMap);
     },

@@ -21,7 +21,7 @@ import { makeSeenSignal, TodayContent } from "@/features/today/Today";
 import { addable } from "@/features/bots/agents";
 import { STARTERS } from "../../../link-host/starters.mjs";
 import type { AgentRequest, Bot, ChatSummary } from "@/link/types";
-import { activityLabel, isConversation, useBotActivity, useBots, useCan, useChats, usePart, useCanArrange } from "@/state/hooks";
+import { activityLabel, isConversation, useBotActivity, useBots, useCan, useChats, usePart, useCanArrange, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { isNodeJobRequest, routeForPendingRequest } from "@/state/pushRouting";
@@ -71,7 +71,7 @@ function TopBot({ bot, size, width }: { bot: Bot; size: number; width?: `${numbe
   );
 }
 
-function NeedsYou({ request, bot }: { request: AgentRequest; bot?: Bot }) {
+export function NeedsYou({ request, bot }: { request: AgentRequest; bot?: Bot }) {
   const unified = useApp((s) => s.unified);
   const host = unified ? request.hostName || bot?.hostName : undefined;
   const isNode = isNodeJobRequest(request);
@@ -435,7 +435,7 @@ export default function Home({ onMain }: { /** Opens the row of bots over a chat
   // The computer's bots, or a drop's new order while the computer catches up.
   const order = useDropOrder(useBots());
   const rawChats = useChats();
-  const rawSynced = useApp((state) => state.synced);
+  const rawSynced = useReady();
   const link = useApp((state) => state.link);
   const online = link === "online";
   const unified = useApp((state) => state.unified);
@@ -498,7 +498,7 @@ export default function Home({ onMain }: { /** Opens the row of bots over a chat
               onPress={() => router.push(unified ? "/settings/computers" : "/settings/desktop")}
               feel="select"
               accessibilityLabel={computer + (pillOnline ? ", connected" : ", not connected") + (adminOn ? ", Admin mode" : "")}
-              accessibilityHint="Hold to switch computers"
+              accessibilityHint={computers.length + directoryHosts.length > 1 ? "Hold to switch computers" : "Hold to connect another computer"}
               style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 7, height: 32, paddingHorizontal: 12, borderRadius: 16, backgroundColor: colors.surface }}
             >
               <Dot tone={pillOnline ? "success" : "warning"} size={7} />

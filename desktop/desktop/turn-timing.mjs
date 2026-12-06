@@ -20,7 +20,7 @@ export const PHASES = [
   "session", // the harness session built and its conversation restored (Botkins harness)
   "request", // the first model request about to be sent (Botkins harness)
   "response", // the model's HTTP response headers received (Botkins harness)
-  "firstToken", // the first text or thought of the reply
+  "firstToken", // the first text, thought, or tool call of the reply
 ];
 
 /** A turn's clock: `mark(phase)` keeps the first time each phase is reached. */

@@ -2,7 +2,23 @@
 // sections, kept the same as the phone's (mobile/src/features/market/catalog.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appBadge, appChips, appsBlocks, asksFirst, botChips, botSections, connectsLines, filterBots, jobLine, matches, tooLong } from "../src/marketLogic.ts";
+import {
+  appBadge,
+  appChips,
+  appsBlocks,
+  asksFirst,
+  botChips,
+  botSections,
+  connectsLines,
+  filterBots,
+  isMoreMarketView,
+  jobLine,
+  marketCategories,
+  matches,
+  moreMarketLabel,
+  resolveMarketView,
+  tooLong,
+} from "../src/marketLogic.ts";
 
 const agent = (over) => ({ name: over.id, role: "", summary: "", marketplace: "botkins", marketplaceName: "Botkins", builtIn: true, ...over });
 const entry = (over) => ({ name: over.id, category: "work", categoryName: "Plans and tasks", description: "", transport: "http", auth: "none", keys: [], docs: "", added: false, ...over });
@@ -85,4 +101,54 @@ test("an app's chip: nothing before it is added, then Added, Sign in, Needs a ke
 test("how an app connects is two short lines", () => {
   assert.deepEqual(connectsLines(entry({ id: "a", transport: "stdio", auth: "key" })), { how: "A program on your computer", auth: "Needs an API key" });
   assert.deepEqual(connectsLines(entry({ id: "b", auth: "oauth" })), { how: "Over the internet", auth: "In your browser" });
+});
+
+test("Marketplace top-level categories lead with Bots, Apps, Skills and group Plugins, Recipes, Pi packages under More", () => {
+  const settings = marketCategories({ includeDiscover: false, canReadSkills: true, recipesAllowed: true });
+  assert.deepEqual(
+    settings.primary.map((item) => [item.value, item.label]),
+    [["agents", "Bots"], ["apps", "Apps"], ["skills", "Skills"]],
+  );
+  assert.deepEqual(
+    settings.more.map((item) => [item.value, item.label]),
+    [["plugins", "Plugins"], ["recipes", "Recipes"], ["pi", "Pi packages"]],
+  );
+
+  const page = marketCategories({ includeDiscover: true, canReadSkills: true, recipesAllowed: true });
+  assert.deepEqual(
+    page.primary.map((item) => [item.value, item.label]),
+    [["home", "Discover"], ["agents", "Bots"], ["apps", "Apps"], ["skills", "Skills"]],
+  );
+  assert.deepEqual(
+    page.more.map((item) => item.value),
+    ["plugins", "recipes", "pi"],
+  );
+
+  const restricted = marketCategories({ includeDiscover: false, canReadSkills: false, recipesAllowed: true });
+  assert.deepEqual(restricted.primary.map((item) => item.value), ["agents", "apps"]);
+  assert.deepEqual(restricted.more.map((item) => item.value), ["plugins", "pi"]);
+
+  assert.equal(isMoreMarketView("plugins"), true);
+  assert.equal(isMoreMarketView("recipes"), true);
+  assert.equal(isMoreMarketView("pi"), true);
+  assert.equal(isMoreMarketView("agents"), false);
+  assert.equal(isMoreMarketView("apps"), false);
+  assert.equal(isMoreMarketView("skills"), false);
+  assert.equal(isMoreMarketView("home"), false);
+
+  assert.equal(moreMarketLabel("apps", settings.more), "More");
+  assert.equal(moreMarketLabel("plugins", settings.more), "Plugins");
+  assert.equal(moreMarketLabel("recipes", settings.more), "Recipes");
+  assert.equal(moreMarketLabel("pi", settings.more), "Pi packages");
+});
+
+test("saved and deep-linked Marketplace view ids stay reachable", () => {
+  for (const id of ["agents", "apps", "skills", "plugins", "recipes", "pi"]) {
+    assert.equal(resolveMarketView(id, false), id);
+    assert.equal(resolveMarketView(id, true), id);
+  }
+  assert.equal(resolveMarketView("home", true), "home");
+  assert.equal(resolveMarketView("home", false), "agents");
+  assert.equal(resolveMarketView(null, true), "home");
+  assert.equal(resolveMarketView(null, false), "agents");
 });

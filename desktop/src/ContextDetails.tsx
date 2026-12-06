@@ -1,24 +1,125 @@
-import { findModel, friendlyModel, useModelCatalog } from "./providers";
-import { useEffect, useRef } from "react";
+import { findModel, useModelCatalog } from "./providers";
+import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import type { Chat, Run } from "./types";
+import type { Chat, ModelChoice, Run } from "./types";
+import { BILLING_LABELS, BILLING_TONES, billingNote, chatCost, deltaText, kindRow, percentText, pointText, tokensShort, usd } from "./shared/costMeter";
 
 const n = (v?: number) => (v ?? 0).toLocaleString();
-const money = (v: number) => (v > 0 && v < 0.01 ? "<$0.01" : "$" + (v >= 100 ? v.toFixed(0) : v.toFixed(2)));
-const credits = (v: number) =>
-  v > 0 && v < 0.01 ? "<0.01" : v >= 100 ? Math.round(v).toLocaleString() : v.toLocaleString(undefined, { maximumFractionDigits: v >= 1 ? 1 : 2 });
-const runUsdCost = (r: Run) => {
-  const u = r.usage;
-  if (!Number.isFinite(u?.cost)) return null;
-  const copilot = r.model?.provider === "copilot" || r.model?.harness === "copilot";
-  if (copilot && !Number.isFinite(u?.aiCredits)) return null;
-  return u!.cost!;
-};
 const ago = (t?: number) => {
   if (!t) return "";
   const m = Math.round((Date.now() - t) / 60000);
   return m < 1 ? "just now" : m < 60 ? m + " min ago" : new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 };
+const SPLIT = [
+  { key: "input", label: "Input", tone: "in" },
+  { key: "cacheRead", label: "Cached", tone: "cr" },
+  { key: "cacheWrite", label: "Cache write", tone: "cw" },
+  { key: "output", label: "Output", tone: "out" },
+] as const;
+
+/**
+ * The chat's cost at API prices (layout B, src/shared/costMeter.ts): the billing badge, this turn
+ * against the chat's average and this chat, a sparkline of its turns, where the cost went, the
+ * cache, and a footnote by billing kind. A chat with more than one billing kind has a row for each.
+ */
+function CostSection({ runs }: { runs: Run[] }) {
+  const cost = chatCost(runs, { includeWorking: true });
+  const [hover, setHover] = useState<number | null>(null);
+  if (!cost.turns) return null;
+  const kind = cost.billing ?? "unknown";
+  const shown = hover !== null ? cost.points[hover] : null;
+  const live = cost.latest?.status === "Working";
+  return (
+    <section className="cd-cost" aria-label="Cost at API prices">
+      <div className="cd-sec">
+        <span>Cost at API prices</span>
+        {kind !== "mixed" ? <span className={"cd-badge " + BILLING_TONES[kind]}>{BILLING_LABELS[kind]}</span> : <span className="cd-badge neutral">Mixed billing</span>}
+      </div>
+      <div className="cd-tiles">
+        <div className="cd-tile">
+          <small>{live ? "This turn (so far)" : "This turn"}</small>
+          <strong>{usd(cost.latestApi)}</strong>
+          {cost.delta !== null && <em>{deltaText(cost.delta)}</em>}
+        </div>
+        <div className="cd-tile">
+          <small>This chat</small>
+          <strong>{cost.apiPriced ? usd(cost.apiCost) : "–"}</strong>
+          <em>{cost.turns + (cost.turns === 1 ? " turn" : " turns")}</em>
+        </div>
+      </div>
+      {cost.billing === "mixed" && (
+        <dl className="cd-parts">
+          {cost.byBilling.map((k) => {
+            const row = kindRow(k);
+            return (
+              <div key={k.billing}>
+                <dt>{row.label}</dt>
+                <dd>{row.value}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      )}
+      {cost.points.length > 1 && (
+        <>
+          <div className="cd-spark" role="group" aria-label={"API price per turn, last " + cost.points.length + " turns"} onMouseLeave={() => setHover(null)}>
+            {cost.points.map((point, i) => (
+              <button
+                type="button"
+                key={point.id}
+                className={(point.current ? "cur" : "") + (point.apiCost === null ? " none" : "")}
+                style={{ height: Math.max(6, point.share * 100) + "%" }}
+                aria-label={pointText(point, i)}
+                title={pointText(point, i)}
+                onMouseEnter={() => setHover(i)}
+                onFocus={() => setHover(i)}
+                onBlur={() => setHover(null)}
+              />
+            ))}
+          </div>
+          <small className="cd-legend" aria-live="polite">{shown ? pointText(shown, hover!) : "Per turn, this chat"}</small>
+        </>
+      )}
+      {cost.split && (
+        <>
+          <div className="cd-sec">
+            <span>Where this chat's cost went</span>
+          </div>
+          <div className="cd-stack" role="img" aria-label={SPLIT.map((p) => p.label + " " + Math.round(cost.split![p.key] * 100) + "%").join(", ")}>
+            {SPLIT.map((p) => (cost.split![p.key] > 0 ? <i key={p.key} className={"k-" + p.tone} style={{ width: cost.split![p.key] * 100 + "%" }} /> : null))}
+          </div>
+          <div className="cd-keys">
+            {SPLIT.map((p) => (
+              <span key={p.key}>
+                <i className={"k-" + p.tone} />
+                {p.label} {Math.round(cost.split![p.key] * 100)}%
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+      <dl className="cd-parts">
+        <div>
+          <dt>Tokens</dt>
+          <dd>{tokensShort(cost.input + cost.cacheRead + cost.cacheWrite)} in · {tokensShort(cost.output)} out</dd>
+        </div>
+        {cost.cacheHitRate !== null && (
+          <div>
+            <dt>Cache hit rate</dt>
+            <dd>{percentText(cost.cacheHitRate)}</dd>
+          </div>
+        )}
+        {cost.savedKnown && (
+          <div>
+            <dt>Saved by the cache</dt>
+            <dd>{usd(cost.saved)}</dd>
+          </div>
+        )}
+      </dl>
+      <small className="cd-foot">{billingNote(cost.billing)}</small>
+    </section>
+  );
+}
 
 /**
  * The context window's makeup and this chat's token use, opened from the header's context ring.
@@ -28,6 +129,7 @@ const ago = (t?: number) => {
 export default function ContextDetails({
   chat,
   runs,
+  fallbackModel,
   busy,
   close,
   compact,
@@ -35,6 +137,8 @@ export default function ContextDetails({
 }: {
   chat: Chat;
   runs: Run[];
+  /** Effective chat/bot model when no run has recorded one yet. */
+  fallbackModel?: ModelChoice;
   busy: boolean;
   close: () => void;
   compact: () => void;
@@ -63,11 +167,9 @@ export default function ContextDetails({
     { label: "Conversation", value: c.conversation, tone: "conversation" },
   ].filter((p) => p.value !== undefined);
   const known = parts.reduce((s, p) => s + (p.value ?? 0), 0);
-  const used = runs.filter((r) => r.usage);
-  const last = [...used].sort((a, b) => b.time - a.time)[0];
-  // What the model's own provider states about it, for the model the chat last ran on.
+  // What the model's own provider states about it, for the model the chat last ran on (or its effective model).
   const catalog = useModelCatalog();
-  const ran = [...runs].sort((a, b) => b.time - a.time).find((r) => r.model)?.model;
+  const ran = [...runs].sort((a, b) => b.time - a.time).find((r) => r.model)?.model ?? fallbackModel;
   const model = findModel(catalog.models, ran);
   const facts = model
     ? [
@@ -78,20 +180,6 @@ export default function ContextDetails({
         { label: "Knowledge to", value: model.knowledge },
       ].filter((fact) => fact.value)
     : [];
-  const total = used.reduce(
-    (t, r) => {
-      const usd = runUsdCost(r);
-      return {
-        input: t.input + (r.usage!.input || 0),
-        output: t.output + (r.usage!.output || 0),
-        cacheRead: t.cacheRead + (r.usage!.cacheRead || 0),
-        cost: t.cost + (usd ?? 0),
-        priced: t.priced + (usd !== null ? 1 : 0),
-        aiCredits: t.aiCredits + (Number.isFinite(r.usage!.aiCredits) ? r.usage!.aiCredits! : 0),
-      };
-    },
-    { input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0, aiCredits: 0 },
-  );
   return (
     <div className="context-details" role="dialog" aria-label="Context window details" tabIndex={-1} ref={box}>
       <div className="cd-head">
@@ -115,38 +203,48 @@ export default function ContextDetails({
         )}
         {parts.length > 0 && c.current > known && <i className="cd-other" style={{ width: ((c.current - known) / c.limit) * 100 + "%" }} />}
       </div>
-      {parts.length > 0 && (
-        <dl className="cd-parts">
-          {parts.map((p) => (
-            <div key={p.tone}>
-              <dt>
-                <i className={"cd-" + p.tone} />
-                {p.label}
-              </dt>
-              <dd>{n(p.value)}</dd>
-            </div>
-          ))}
-          {c.current > known && (
-            <div>
-              <dt>
-                <i className="cd-other" />
-                Other
-              </dt>
-              <dd>{n(c.current - known)}</dd>
-            </div>
-          )}
+      <dl className="cd-parts">
+        {parts.length > 0 ? (
+          <>
+            {parts.map((p) => (
+              <div key={p.tone}>
+                <dt>
+                  <i className={"cd-" + p.tone} />
+                  {p.label}
+                </dt>
+                <dd>{n(p.value)}</dd>
+              </div>
+            ))}
+            {c.current > known && (
+              <div>
+                <dt>
+                  <i className="cd-other" />
+                  Other
+                </dt>
+                <dd>{n(c.current - known)}</dd>
+              </div>
+            )}
+          </>
+        ) : (
           <div>
-            <dt>Free</dt>
-            <dd>{n(Math.max(0, c.limit - c.current))}</dd>
+            <dt>
+              <i className="cd-conversation" />
+              In use
+            </dt>
+            <dd>{n(c.current)}</dd>
           </div>
-          {c.messages !== undefined && (
-            <div>
-              <dt>Messages in context</dt>
-              <dd>{n(c.messages)}</dd>
-            </div>
-          )}
-        </dl>
-      )}
+        )}
+        <div>
+          <dt>Free</dt>
+          <dd>{n(Math.max(0, c.limit - c.current))}</dd>
+        </div>
+        {c.messages !== undefined && (
+          <div>
+            <dt>Messages in context</dt>
+            <dd>{n(c.messages)}</dd>
+          </div>
+        )}
+      </dl>
       {model && facts.length > 0 && (
         <dl className="cd-parts">
           <div className="cd-section">
@@ -161,50 +259,7 @@ export default function ContextDetails({
           ))}
         </dl>
       )}
-      {last && (
-        <dl className="cd-parts">
-          <div className="cd-section">Latest reply{last.usage?.model ? " · " + friendlyModel(last.usage.model) : ""}</div>
-          <div>
-            <dt>Input</dt>
-            <dd>{n(last.usage!.input)}</dd>
-          </div>
-          <div>
-            <dt>Cached input</dt>
-            <dd>{n(last.usage!.cacheRead)}</dd>
-          </div>
-          {last.usage!.cacheWrite !== undefined && (
-            <div>
-              <dt>Written to cache</dt>
-              <dd>{n(last.usage!.cacheWrite)}</dd>
-            </div>
-          )}
-          <div>
-            <dt>Output</dt>
-            <dd>{n(last.usage!.output)}</dd>
-          </div>
-          <div className="cd-section">This chat · {used.length} {used.length === 1 ? "reply" : "replies"}</div>
-          <div>
-            <dt>Input</dt>
-            <dd>{n(total.input)}</dd>
-          </div>
-          <div>
-            <dt>Output</dt>
-            <dd>{n(total.output)}</dd>
-          </div>
-          {total.priced > 0 && (
-            <div>
-              <dt>Cost</dt>
-              <dd>{money(total.cost)}</dd>
-            </div>
-          )}
-          {total.aiCredits > 0 && (
-            <div>
-              <dt>AI credits</dt>
-              <dd>{credits(total.aiCredits)}</dd>
-            </div>
-          )}
-        </dl>
-      )}
+      <CostSection runs={runs} />
       <div className="cd-actions">
         <small>Compact summarizes earlier turns to free space. The chat itself stays.</small>
         <span className="cd-buttons">

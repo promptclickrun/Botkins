@@ -11,11 +11,12 @@ import Animated, { FadeIn, ReduceMotion, useAnimatedRef, useAnimatedScrollHandle
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BoardScroll } from "@/features/home/BotBoard";
 import type { Bot, ChatSummary, MessagePin, Section } from "@/link/types";
-import { activityLabel, isConversation, useBots, useCan, useCapability, useChatActivity, useChats, useOnline, usePart, useSettings } from "@/state/hooks";
+import { activityLabel, isConversation, useBots, useCan, useCapability, useChatActivity, useChats, useOnline, usePart, useSettings, useReady } from "@/state/hooks";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
+import { isTablet } from "@/ui/shape";
 import { BackdropLayer, BotAvatar, Chip, EmptyState, foldGap, Glass, Group, HoldMenu, IconButton, IconTile, Label, LinkBanner, listWidth, Loading, LOADING_GRID_DELAY_MS, Mascot, radius, Row, Skeleton, space, T, Tap, tint, useFrozenWhenHidden, useShape, useTabReady, useTheme } from "@/ui";
 import { GroupFace } from "./bits";
 import { ChatBoard } from "./ChatBoard";
@@ -29,6 +30,7 @@ import { messagePinKey, pinnedMessageRows } from "./messagePins";
 import { useMessagePins } from "./useMessagePins";
 import { ChatChips } from "./ChatChips";
 import { chatChips, type ChatFilter, chatsForFilter, runningChatIds } from "./sections";
+import { orderThreads } from "./threadsOrder";
 import { chatsPageUnreadChats, isChatsPageArchived, isChatsPageChat } from "./unread";
 
 // Let the UI thread reveal the placeholder rows while JS is busy preparing the section's rows. It
@@ -201,7 +203,7 @@ const ChatListResults = memo(function ChatListResults({
       archivedHere: (picked.startsWith("section:") ? chatsForFilter(archived, picked, sections, unreadIds, runningIds) : archived).filter(matches),
     };
   }, [conversations, archived, bots, needle, picked, sections, unreadIds, runningIds]);
-  const pinned = useMemo(() => shown.filter((chat) => chat.pinned).sort((a, b) => b.time - a.time), [shown]);
+  const pinned = useMemo(() => orderThreads(shown.filter((chat) => chat.pinned), runningIds), [shown, runningIds]);
   const { forChat, setPin } = useMessagePins();
   const pins = useMemo(() => pinnedMessageRows(chatsForFilter(chats, picked, sections, unreadIds, runningIds), bots, needle, forChat),
     [chats, picked, sections, unreadIds, runningIds, bots, needle, forChat]);
@@ -238,7 +240,7 @@ const ChatListResults = memo(function ChatListResults({
           </T>
         </View>
       ) : (
-        <ChatBoard chats={shown} archived={old} sections={sections} bots={bots} searching={!!needle} scroll={scroll} onDragging={onDragging} flat batchKey={`${picked}:${needle}:${showArchived ? 1 : 0}`} />
+        <ChatBoard chats={shown} archived={old} sections={sections} bots={bots} searching={!!needle} scroll={scroll} onDragging={onDragging} flat active={runningIds} batchKey={`${picked}:${needle}:${showArchived ? 1 : 0}`} />
       )}
       {archivedHere.length > 0 && (
         <Group>
@@ -337,7 +339,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
 }) {
   const rawChats = useChats();
   const rawBots = useBots();
-  const rawSynced = useApp((state) => state.synced);
+  const rawSynced = useReady();
   const rawLive = usePart("live");
   const rawSettings = useSettings();
   const rawHeld = usePart("chatSections");
@@ -439,6 +441,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
               <ChatChips
                 chips={chips}
                 picked={picked}
+                saved={chipOrder}
                 onPick={onPickFilter}
                 trailing={
                   <View style={{ flexDirection: "row", gap: space.sm, paddingRight: space.sm }}>
@@ -497,9 +500,9 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const settings = useSettings();
   const projects = usePart("projects");
   const shape = useShape();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const split = shape.wide;
-  const tablet = Platform.OS === "ios" && Platform.isPad;
+  const tablet = isTablet({ width, height, ios: Platform.OS === "ios", pad: Platform.OS === "ios" && Platform.isPad });
   const pickedId = useChatSplit((state) => state.id);
   const panePin = useChatSplit((state) => state.pin);
   const taps = useChatSplit((state) => state.taps);
@@ -545,7 +548,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
 
   if (!split) return <ChatListSidebar ready={ready} active inner={false} pickedId={pickedId} />;
 
-  // iPad: flush edge-attached sidebar with Auto-close (zero-reflow slide) or Sticky (docked) mode
+  // Tablets (iPad, Android tablets, opened foldables): flush edge-attached sidebar with Auto-close (zero-reflow slide) or Sticky (docked) mode
   // plus edge drag-to-resize. ChatPane stays memoized and insulated from menu toggle state.
   if (tablet) {
     if (!paneId) return <ChatListSidebar ready={ready} active inner={false} pickedId={pickedId} />;

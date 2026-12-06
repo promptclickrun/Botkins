@@ -186,7 +186,11 @@ test("one member's failure is recorded and the others still answer", async (t) =
   assert.match(run.detail, /Scout: model unavailable/);
   assert.deepEqual(run.steps.map((s) => s.botId), ["pip", "patch"]);
   assert.deepEqual(run.reasoning.map((r) => r.botId), ["pip", "patch"]);
-  assert.deepEqual(run.usage, { input: 20, output: 4, cacheRead: 0, cacheWrite: 0 });
+  // Each member's model request has its own row (desktop/pricing); the test model has no list price.
+  const { requests, billing, priced, ...usage } = run.usage;
+  assert.deepEqual(usage, { input: 20, output: 4, cacheRead: 0, cacheWrite: 0, requestCount: 2 });
+  assert.equal(requests.length, 2);
+  assert.equal(priced, false);
   // Group chats are text only.
   assert.throws(() => ws.send(id, "file", { attachments: [ctx.dir] }), /text only/);
   await assert.rejects(ws.forkChat(id, 0), /can't be forked/);
@@ -366,4 +370,34 @@ test("a run records how long its first token took, from the first send, once", a
   assert.equal(run.status, "Completed");
   // The first thought counts: it is what a person sees first.
   assert.ok(run.firstTokenMs >= 25 && run.firstTokenMs < 1000, "firstTokenMs " + run.firstTokenMs);
+});
+
+test("a tool-first turn records firstTokenMs when the first tool call starts, not after tool execution", async (t) => {
+  const { ws } = setup(t, async (_id, _options, session) => {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    session.emit({ type: "tool.execution_start", data: { toolCallId: "tc1", toolName: "bash", arguments: { command: "ls" } } });
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    session.emit({ type: "tool.execution_complete", data: { toolCallId: "tc1", success: true, result: { content: "ok" } } });
+    session.emit({ type: "assistant.message_delta", data: { deltaContent: "Done" } });
+    return { data: { content: "Done" } };
+  });
+  const id = ws.createChat("pip");
+  await ws.send(id, "List files");
+  const run = ws.state.runs.find((r) => r.chatId === id);
+  assert.equal(run.status, "Completed");
+  assert.ok(run.firstTokenMs >= 20 && run.firstTokenMs < 150, "expected firstTokenMs at tool start, got " + run.firstTokenMs);
+});
+
+test("group and project chats record chat.context and run.model from member turns", async (t) => {
+  const { ws } = setup(t, async (_id, _options, session) => {
+    session.emit({ type: "session.usage_info", data: { currentTokens: 12000, tokenLimit: 200000 } });
+    session.emit({ type: "assistant.usage", data: { inputTokens: 10000, outputTokens: 200, cacheReadTokens: 8000, cacheWriteTokens: 0, model: "claude-opus-5-5" } });
+    return { data: { content: "Noted." } };
+  });
+  const id = ws.createGroupChat(["pip", "scout"]);
+  await ws.send(id, "Check status");
+  const chat = ws.chat(id);
+  assert.ok(chat.context && chat.context.current === 12000 && chat.context.limit > 0, "group chat should record chat.context");
+  const run = ws.state.runs.find((r) => r.chatId === id);
+  assert.ok(run?.usage && run.usage.input >= 2000 && run.usage.cacheRead >= 8000, "group chat run should record usage");
 });

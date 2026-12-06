@@ -1386,30 +1386,37 @@ test("OpenAI socket: a tool's answer waits for the phone to finish playing the v
   transport.end();
 });
 
-test("the working sound is not the person: it never barges in or reaches the provider", () => {
+test("the working sound gates quiet echo, while sustained user speech still barges in and cut() clears the hold", () => {
   const c = clock();
   const gate = new MicGate("conversation", c.now);
   gate.hold(700);
-  for (let i = 0; i < BARGE_IN.frames * 3; i++) {
-    const decision = gate.frame("CHIME", 0.9);
+  for (let i = 0; i < BARGE_IN.frames * 2; i++) {
+    const decision = gate.frame("CHIME", 0.08);
     assert.equal(decision.barge, false);
     assert.deepEqual(decision.send, []);
     c.advance(40);
   }
-  c.advance(700 + ECHO_TAIL_MS);
-  assert.ok(gate.open());
+  let barged = { send: [] as string[], barge: false };
+  for (let i = 0; i < BARGE_IN.frames; i++) {
+    barged = gate.frame("HEY" + i, 0.9);
+    c.advance(40);
+  }
+  assert.equal(barged.barge, true, "user speech barges in while working sound holds the mic");
+  assert.equal(barged.send.length, BARGE_IN.frames);
+  gate.cut();
+  assert.ok(gate.open(), "cut() clears the working-sound hold immediately");
   assert.deepEqual(gate.frame("HELLO", 0.3).send, ["HELLO"]);
 });
 
-test("WebRTC: the working sound turns the microphone track off while it plays", async () => {
+test("WebRTC: the working sound turns the microphone track off, and interrupt() reopens it immediately", async () => {
   const rtc = fakeWebRTC();
   const transport = new WebRTCTransport(rtc.webrtc, rtc.negotiate, harness().tools, async () => {});
   await transport.start();
   rtc.channels[0]!.open();
   assert.ok(rtc.track.enabled);
-  transport.holdMic(120);
-  assert.ok(!rtc.track.enabled, "the tick is not sent for the provider to hear");
-  await tick(120 + ECHO_TAIL_MS + 50);
-  assert.ok(rtc.track.enabled);
+  transport.holdMic(700);
+  assert.ok(!rtc.track.enabled, "the chime is not sent for the provider to hear");
+  transport.interrupt();
+  assert.ok(rtc.track.enabled, "interrupting clears the working-sound hold immediately");
   transport.end();
 });

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, CircleAlert, LoaderCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, CircleAlert, LoaderCircle, Sparkles } from "lucide-react";
 import BotForm from "./BotForm";
 import { BotAvatar } from "./Avatar";
-import { STARTERS } from "../desktop/starters.mjs";
+import { EVERYDAY_STARTERS } from "../desktop/starters.mjs";
 import { FirstRunFrame, type OtherPath } from "./FirstRun";
 import ProviderIcon from "./ProviderIcon";
 import type { BotTemplate, ImportableAgent, State } from "./types";
@@ -13,9 +13,9 @@ const api = window.botkins;
 /**
  * The first run's second step (src/FirstRun.tsx), shown while the workspace has no bots. It offers
  * the agents the person already has (for GitHub Copilot, the ones in ~/.copilot/agents) as bots.
- * With none, or when the person prefers to start fresh, it shows the three starters
- * (desktop/starters.mjs) over the Create a bot form: one fills the form in, and the person can
- * change anything before Create.
+ * With none, or when the person prefers to start fresh, it shows the everyday starters
+ * (desktop/starters.mjs) plus Start from scratch over the Create a bot form: one fills the form in,
+ * and the person can change anything before Create.
  */
 export default function FirstBot({
   saved,
@@ -71,7 +71,7 @@ export default function FirstBot({
       <FirstRunFrame step={2} label="firstrun-title" stepRef={heading} other={other}>
         <div className="firstbot firstbot-card">
           <div className="firstbot-starters" role="group" aria-label="Starters">
-            {STARTERS.map((s) => (
+            {EVERYDAY_STARTERS.map((s) => (
               <button key={s.id} type="button" className="firstbot-starter" aria-pressed={starter === s.id} onClick={() => setStarter(starter === s.id ? undefined : s.id)}>
                 <span className="firstbot-starter-head">
                   <BotAvatar look={s.look} size={56} badge={false} />
@@ -80,6 +80,15 @@ export default function FirstBot({
                 <small>{s.summary}</small>
               </button>
             ))}
+            <button type="button" className="firstbot-starter firstbot-starter-scratch" aria-pressed={!starter} onClick={() => setStarter(undefined)}>
+              <span className="firstbot-starter-head">
+                <span className="firstbot-scratch-icon" aria-hidden="true">
+                  <Sparkles size={24} />
+                </span>
+                <strong>Start from scratch</strong>
+              </span>
+              <small>Pick your own name, look and instructions.</small>
+            </button>
           </div>
           {problem && (
             <div className="welcome-problem" role="alert">

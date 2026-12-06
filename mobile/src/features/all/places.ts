@@ -1,11 +1,12 @@
-// All: every place in the app as a tile. Which places a person has, the three groups they sit in
+// All: every workspace place in the app as a tile (Settings and what it holds, such as models,
+// tools and skills, are one tap away from the Settings button and are no tiles). Which places a person has, the three groups they sit in
 // ("On your bar", "More" and "Hidden"), what a drop or a menu choice saves, and the one line each
 // tile says. A place that is a tab can go on the bar; the rest open as pages. No React Native
 // imports, so tests/places.test.ts runs it.
 import { BAR_MAX, PINNABLE, type PinId } from "@/state/tabs";
 import { type GridCap, type GridItem, keysIn } from "./grid";
 
-export type PlaceId = PinId | "projects" | "tasks" | "routines" | "activity" | "models" | "tools" | "skills" | "wiki" | "usage" | "settings";
+export type PlaceId = PinId | "projects" | "tasks" | "routines" | "activity" | "files" | "wiki" | "usage";
 
 /** Every place, in the usual order. `route` is the page a place opens; a tab opens as its tab while it is on the bar. */
 export const PLACES: readonly { id: PlaceId; title: string; route?: string }[] = [
@@ -17,12 +18,9 @@ export const PLACES: readonly { id: PlaceId; title: string; route?: string }[] =
   { id: "tasks", title: "Tasks", route: "/work/tasks" },
   { id: "routines", title: "Routines", route: "/work/routines" },
   { id: "activity", title: "Activity", route: "/work/activity" },
-  { id: "models", title: "Models", route: "/models" },
-  { id: "tools", title: "Tools", route: "/tools" },
-  { id: "skills", title: "Skills", route: "/skills" },
+  { id: "files", title: "Files", route: "/artifacts" },
   { id: "wiki", title: "Wiki", route: "/wiki" },
   { id: "usage", title: "Usage", route: "/settings/usage" },
-  { id: "settings", title: "Settings", route: "/settings" },
 ];
 const USUAL: PlaceId[] = PLACES.map((place) => place.id);
 const isPlace = (id: unknown): id is PlaceId => USUAL.includes(id as PlaceId);
@@ -31,9 +29,9 @@ export const placeTitle = (id: PlaceId) => PLACES.find((place) => place.id === i
 export const placeRoute = (id: PlaceId) => PLACES.find((place) => place.id === id)?.route;
 
 /** What decides which places a person has: their role, and what the computer can do. */
-export type Viewer = { member: boolean; spaces: boolean; today: boolean; models: boolean; tools: boolean; skills: boolean };
+export type Viewer = { member: boolean; spaces: boolean; today: boolean };
 
-/** The places this person has, in the usual order. A team member has no projects, tasks, wiki or usage. */
+/** The places this person has, in the usual order. A team member has no projects, tasks, files, wiki or usage. */
 export function placesFor(viewer: Viewer): PlaceId[] {
   const has: Record<PlaceId, boolean> = {
     chats: true,
@@ -44,12 +42,9 @@ export function placesFor(viewer: Viewer): PlaceId[] {
     tasks: !viewer.member,
     routines: viewer.today,
     activity: true,
-    models: viewer.models,
-    tools: viewer.tools,
-    skills: viewer.skills,
+    files: !viewer.member,
     wiki: !viewer.member,
     usage: !viewer.member,
-    settings: true,
   };
   return USUAL.filter((id) => has[id]);
 }
@@ -106,7 +101,7 @@ const count = (n: number, one: string, many: string, none: string) => (n === 0 ?
 const needs = (n: number) => (n === 1 ? "1 needs you" : n + " need you");
 
 /** What each tile says now. A count is the computer's own; where there is none to give, a few plain words. */
-export function placeLines(now: { bots: number; requests: number; unread: number; waiting: number; activeTasks: number; spaces: number; changedSpaces: number; projects: number; routines: number; toolsOn: number }): Record<PlaceId, PlaceLine> {
+export function placeLines(now: { bots: number; requests: number; unread: number; waiting: number; activeTasks: number; spaces: number; changedSpaces: number; projects: number; routines: number }): Record<PlaceId, PlaceLine> {
   return {
     chats: { text: now.unread > 0 ? now.unread + " unread" : "All read" },
     work: now.waiting > 0 ? { text: needs(now.waiting), tone: "warning" } : { text: count(now.activeTasks, "task active", "tasks active", "Nothing waiting") },
@@ -116,11 +111,8 @@ export function placeLines(now: { bots: number; requests: number; unread: number
     tasks: { text: count(now.activeTasks, "active", "active", "None active") },
     routines: { text: count(now.routines, "routine", "routines", "No routines yet") },
     activity: { text: "What your bots did" },
-    models: { text: "Providers and plans" },
-    tools: { text: count(now.toolsOn, "on", "on", "None on") },
-    skills: { text: "What your bots know" },
+    files: { text: "What your bots made" },
     wiki: { text: "Pages your bots keep" },
     usage: { text: "Tokens, plans and limits" },
-    settings: { text: "This phone and your computer" },
   };
 }

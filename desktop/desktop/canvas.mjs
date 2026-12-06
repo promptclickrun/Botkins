@@ -2,6 +2,7 @@ import { associateHelper, helperId } from "./activity.mjs";
 import { reasoningPreview } from "./link/reasoning-preview.mjs";
 import { isStepCoveredByRail } from "./link/activityModel.mjs";
 import { toolKind } from "./tool-kind.mjs";
+import { addRequest, billingOf, BILLING, requestRow, speedLedger } from "./pricing/index.mjs";
 // Chat canvas helpers: reasoning, usage, context, todos, background helpers,
 // attachments, fork context and the plain-language work summary.
 import { statSync } from "node:fs";
@@ -59,8 +60,29 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
       u.output += data.outputTokens || 0;
       u.cacheRead = (u.cacheRead || 0) + (data.cacheReadTokens || 0);
       u.cacheWrite = (u.cacheWrite || 0) + (data.cacheWriteTokens || 0);
-      if (Number.isFinite(data.cost)) u.cost = Math.round(((u.cost || 0) + data.cost) * 1e11) / 1e11;
-      if (Number.isFinite(data.aiCredits)) u.aiCredits = Math.round(((u.aiCredits || 0) + data.aiCredits) * 1e9) / 1e9;
+      // Who pays (pricing/index.mjs billingOf): a plan's turn stays a plan's whichever harness ran it.
+      const billing = data.billing ?? billingOf({ provider: run.model?.provider, metered: data.metered === true, local: data.local === true, credits: Number.isFinite(data.aiCredits) });
+      u.billing = billing;
+      // Every model request priced at API list price, then summed (pricing/index.mjs). A request the
+      // gateway answered for a plan takes the model and speed the plan really used (speedLedger).
+      const planned = billing === BILLING.plan && run.model?.harness && run.model.harness !== run.model.provider;
+      const rows = Array.isArray(data.requests) && data.requests.length ? data.requests : [data];
+      for (const each of rows) {
+        const used = planned ? speedLedger.used({ provider: run.model.provider, session: chat?.sessionId ?? chat?.id, model: each.model ?? data.model, since: run.time }) : null;
+        addRequest(u, requestRow({ ...each, model: each.model ?? data.model, ...(used && { speed: used.speed, ...(used.model && { resolvedModel: used.model }) }) }));
+      }
+      // `cost` is real USD charged: a key's own figure (else the API price), Copilot credits at
+      // $0.01. A plan or a local model charges nothing per token, so it records none, and never
+      // the credits the Copilot runtime reports for a request it didn't bill.
+      if (billing === BILLING.credits && Number.isFinite(data.aiCredits)) u.aiCredits = Math.round(((u.aiCredits || 0) + data.aiCredits) * 1e9) / 1e9;
+      if (billing === BILLING.credits && Number.isFinite(data.cost)) u.cost = Math.round(((u.cost || 0) + data.cost) * 1e11) / 1e11;
+      if (billing === BILLING.api) {
+        // A Copilot runtime's figure is AI credits, never what a key provider charged.
+        if (Number.isFinite(data.cost) && !Number.isFinite(data.aiCredits)) u.reportedCost = Math.round(((u.reportedCost || 0) + data.cost) * 1e11) / 1e11;
+        const charged = Number.isFinite(u.reportedCost) ? u.reportedCost : u.priced ? u.apiCost : undefined;
+        if (charged === undefined) delete u.cost;
+        else u.cost = charged;
+      }
       if (data.duration) u.durationMs = (u.durationMs || 0) + data.duration;
       if (!agentId && data.model) u.model = data.model;
       return true;
@@ -247,6 +269,69 @@ export function forkTranscript(messages, botName, cap = 30000) {
   // Keep the end of a long conversation: it's what the person forked from.
   if (transcript.length > cap) transcript = "…" + transcript.slice(-cap);
   return transcript;
+}
+
+/**
+ * Extracts a compact list of touched file paths and key tool outcomes from a run's steps so
+ * coding chats keep track of what files were read/edited/run across compaction without dumping raw tool outputs.
+ */
+function runWorkMetadata(run) {
+  if (!run?.steps?.length) return "";
+  const files = new Set();
+  const cmds = [];
+  for (const step of run.steps) {
+    const kind = step.source ? "tool" : toolKind(step.name);
+    const label = typeof step.label === "string" ? step.label.trim() : "";
+    if (kind === "read" || kind === "write" || kind === "edit") {
+      let path = "";
+      if (typeof step.input === "string") {
+        const m = /"(?:path|file_path|filename)"\s*:\s*"([^"\n]{1,220})"/.exec(step.input);
+        if (m) path = m[1];
+      }
+      if (!path && label && label !== step.name && !/\s{2,}/.test(label)) path = label.slice(0, 180);
+      if (path) files.add(`${kind}: ${path}`);
+    } else if (kind === "command" && label && cmds.length < 6) {
+      const status = step.status === "Failed" ? " (failed)" : "";
+      cmds.push(label.slice(0, 120) + status);
+    }
+  }
+  const parts = [];
+  if (files.size) parts.push("files: " + [...files].slice(0, 16).join(", "));
+  if (cmds.length) parts.push("commands: " + cmds.join("; "));
+  return parts.length ? "[work: " + parts.join(" | ") + "]" : "";
+}
+
+/**
+ * Incremental transcript for compaction: chains off any existing `chat.compacted.text`, reads only
+ * messages from `chat.compacted.through` up to `end`, lifts the cap to 120k chars, and attaches
+ * compact file/command metadata from matching `runs` so coding context survives rollover.
+ */
+export function compactionTranscript(chat, botName, { end = chat.messages?.length ?? 0, runs = [], cap = 120_000 } = {}) {
+  const summary = chat.compacted && chat.compacted.through <= end ? chat.compacted : null;
+  const start = summary?.through ?? 0;
+  const messages = (chat.messages ?? []).slice(start, end);
+  const runById = new Map();
+  for (const r of runs ?? []) if (r?.id) runById.set(r.id, r);
+  const seenRuns = new Set();
+  const lines = [];
+  for (const m of messages) {
+    if (!m.text?.trim()) continue;
+    const who = m.role === "user" ? "User" : m.role === "command" ? "Command" : botName;
+    let text = m.text.trim();
+    if (m.quote) text = "(replying to: " + m.quote.trim().slice(0, 400) + ")\n" + text;
+    if (m.attachments?.length) text += "\n[attached: " + m.attachments.map((a) => a.name).join(", ") + "]";
+    if (m.role === "assistant" && m.runId && !seenRuns.has(m.runId)) {
+      seenRuns.add(m.runId);
+      const meta = runWorkMetadata(runById.get(m.runId));
+      if (meta) text += "\n" + meta;
+    }
+    lines.push(who + ": " + text);
+  }
+  const prior = summary?.text?.trim() ? "Previous summary:\n" + summary.text.trim() : "";
+  const tailBudget = prior ? Math.max(16_000, cap - prior.length - 4) : cap;
+  let tail = lines.join("\n\n");
+  if (tail.length > tailBudget) tail = "…" + tail.slice(-tailBudget);
+  return [prior, tail].filter(Boolean).join("\n\n");
 }
 
 /** Context carried into a fresh main-chat session. A fork made before compaction still uses that earlier history. */

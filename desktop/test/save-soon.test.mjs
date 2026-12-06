@@ -53,11 +53,11 @@ test("a save or a flush writes what was waiting and leaves no timer", (t) => {
 test("concurrent live turns checkpoint their own work without rewriting historical messages", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const dir = tempDir(t);
-  const starts = [];
+  const starts = new Map();
   const bothStarted = Promise.withResolvers();
-  const { client } = fakeClient((_id, _options, session) => {
-    starts.push(session);
-    if (starts.length === 2) bothStarted.resolve();
+  const { client } = fakeClient((id, _options, session) => {
+    starts.set(id, session);
+    if (starts.size === 2) bothStarted.resolve();
     return new Promise(() => {}); // simulate a process that dies before the provider finishes
   });
   const ws = new Workspace(dir, client, () => {}, { storage: "json" });
@@ -70,7 +70,7 @@ test("concurrent live turns checkpoint their own work without rewriting historic
   const file = join(dir, "workspace.json");
   const checkpointDir = join(dir, "turn-checkpoints");
   const original = readFileSync(file, "utf8");
-  const [first, second] = starts;
+  const first = starts.get(a), second = starts.get(b);
   const delta = (session, text) => session.emit({ type: "assistant.message_delta", data: { deltaContent: text } });
   delta(first, "Checking.");
   first.emit({ type: "tool.execution_start", data: { toolCallId: "check", toolName: "shell", arguments: { command: "pwd" } } });

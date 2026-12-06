@@ -488,10 +488,18 @@ test("`models --routines` needs a model it knows, and `none` clears the routines
 });
 
 test("`models --subagents` needs a model it knows, and `none` clears the subagents default", { skip }, async () => {
-  assert.match((await botkins(["models", "--effort", "high"])).err, /--effort goes with --routines or --subagents/);
+  assert.match((await botkins(["models", "--effort", "high"])).err, /--effort goes with --routines, --subagents or --compaction/);
   assert.match((await botkins(["models", "--routines", "none", "--subagents", "none"])).err, /one at a time/);
   assert.match((await botkins(["models", "--subagents", "nobody/nothing"])).err, /No connected provider offers nobody\/nothing/);
   const cleared = await botkins(["models", "--subagents", "none"]);
   assert.equal(cleared.exit, 0, cleared.err);
   assert.match(cleared.out, /Subagents have no default model of their own/);
+});
+
+test("`models --compaction` needs a model it knows, and `none` clears the compaction default", { skip }, async () => {
+  assert.match((await botkins(["models", "--compaction", "none", "--subagents", "none"])).err, /one at a time/);
+  assert.match((await botkins(["models", "--compaction", "nobody/nothing"])).err, /No connected provider offers nobody\/nothing/);
+  const cleared = await botkins(["models", "--compaction", "none"]);
+  assert.equal(cleared.exit, 0, cleared.err);
+  assert.match(cleared.out, /Compaction has no default model of its own/);
 });

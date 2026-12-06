@@ -1,8 +1,8 @@
 import { type Href, router, useLocalSearchParams } from "expo-router";
-import { Bot as BotIcon, FileUp, LayoutTemplate, Palette, Shuffle } from "lucide-react-native";
+import { Bot as BotIcon, FileUp, LayoutTemplate, Palette, Shuffle, Sparkles } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
-import Animated, { FadeIn } from "react-native-reanimated";
+import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { type BotkinLook, cleanLook, lookForHost, lookOf, randomLook } from "@/data/botLook";
 import { MarketTemplates } from "./MarketTemplates";
 import { TemplateBundle } from "./TemplateBundle";
@@ -18,7 +18,8 @@ import { LookEditor, useLookOptions } from "./LookEditor";
 import { LookStage } from "./LookStage";
 import { addable } from "./agents";
 import { counter, LIMITS } from "./limits";
-import { type Starter, starterById, STARTERS } from "../../../link-host/starters.mjs";
+import { EVERYDAY_STARTERS, type Starter, starterById, STARTERS } from "../../../link-host/starters.mjs";
+import { suggestedNamesForStarter } from "@/features/chat/starterPrompts";
 import { PROACTIVE_TEAM } from "./proactive";
 
 type Start = { key: string; name: string; role: string; instructions: string; summary?: string; look?: BotkinLook; avatar?: BotInput["avatar"]; bundle?: BotInput["bundle"]; note?: string; /** An agent the person already has: the bot is made from it. */ agent?: ImportableAgent; /** One of the three starters (link-host/starters.mjs). */ starter?: string };
@@ -148,6 +149,15 @@ function NewBotEditor() {
     setPicker(undefined);
   };
 
+  const clearStart = () => {
+    selection.current++;
+    if (name === start?.name) setName("");
+    setRole("");
+    setSummary("");
+    setInstructions("");
+    setStart(undefined);
+  };
+
   // "Import…": a template file someone shared. The computer makes the template; when it arrives it is chosen, as on the computer.
   const canFiles = useCapability("files-v1");
   const importOne = async () => {
@@ -267,6 +277,8 @@ function NewBotEditor() {
   );
 
   const agent = start?.agent;
+  const fromScratch = !start;
+  const nameSuggestions = suggestedNamesForStarter(start?.starter);
   return (
     <Sheet title="New bot" action="Create" onAction={() => void create()} actionDisabled={!ready} actionLoading={busy}>
       {prompt.node}
@@ -278,10 +290,22 @@ function NewBotEditor() {
       </LookStage>
 
       {customizing && (
-        <Animated.View entering={FadeIn.duration(200)}>
+        <Animated.View entering={FadeIn.duration(200).reduceMotion(ReduceMotion.System)}>
           <LookEditor value={look} onChange={setLook} {...options} />
         </Animated.View>
       )}
+
+      <StartRow label="Starters">
+        {EVERYDAY_STARTERS.map((item) => (
+          <Chip
+            key={item.id}
+            label={item.name}
+            selected={start?.starter === item.id}
+            onPress={() => (start?.starter === item.id ? clearStart() : pick(starterStart(item)))}
+          />
+        ))}
+        <Chip label="Start from scratch" icon={Sparkles} selected={fromScratch} onPress={clearStart} />
+      </StartRow>
 
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
         <Button title="Start from template" icon={LayoutTemplate} variant="secondary" size="sm" onPress={() => setPicker("templates")} />
@@ -314,10 +338,17 @@ function NewBotEditor() {
       )}
 
       <View style={{ gap: space.lg }}>
-        <Field label="Name" placeholder="Mira" value={name} onChangeText={setName} maxLength={LIMITS.name} autoCapitalize="words" returnKeyType="next" />
+        <View style={{ gap: space.sm }}>
+          <Field label="Name" placeholder="Mira" value={name} onChangeText={setName} maxLength={LIMITS.name} autoCapitalize="words" returnKeyType="next" />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+            {nameSuggestions.map((suggestion) => (
+              <Chip key={suggestion} label={suggestion} selected={name === suggestion} onPress={() => setName(suggestion)} />
+            ))}
+          </View>
+        </View>
         <Field label="Role" placeholder="Writing partner" value={role} onChangeText={setRole} maxLength={LIMITS.role} />
         <Field label="About" placeholder="A line about what this bot is for" value={summary} onChangeText={setSummary} maxLength={LIMITS.summary} hint="Optional" />
-        <Field label="Instructions" placeholder="What should it do, and how?" value={instructions} onChangeText={setInstructions} maxLength={LIMITS.instructions} area hint={counter(instructions, LIMITS.instructions)} style={{ minHeight: 140 }} />
+        <Field label={fromScratch ? "What should it help with?" : "Instructions"} placeholder="What should it do, and how?" value={instructions} onChangeText={setInstructions} maxLength={LIMITS.instructions} area hint={counter(instructions, LIMITS.instructions)} style={{ minHeight: 140 }} />
       </View>
       <TemplateBundle bundle={start?.bundle} supported={bundlesSupported} />
     </Sheet>

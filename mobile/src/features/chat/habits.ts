@@ -40,7 +40,7 @@ export function chatForTap(chats: ChatSummary[], botId: string, tap: BotTap, per
  * sent, one whose bot is working or that has a message waiting.
  */
 export function archivesWhenLeft(chat: ChatSummary | undefined, now: { messages: number; working: boolean; waiting: number; draft: string }): boolean {
-  if (!chat || chat.hostDispatch || chat.main || chat.archived || chat.pinned || chat.panelId || chat.schedules?.length) return false;
+  if (!chat || chat.hostDispatch || chat.main || chat.projectChat || chat.archived || chat.pinned || chat.panelId || chat.schedules?.length) return false;
   if (chat.count > 0 || now.messages > 0) return false;
   return !now.working && now.waiting === 0 && !now.draft.trim();
 }

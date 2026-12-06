@@ -171,7 +171,6 @@ export default function FleetSettings({ state, initialJoin }: { state: State; in
               <span className="fleet-state">
                 <span className="fleet-dot" data-state={h.state} aria-hidden="true" />
                 {STATE_WORDS[h.state]}
-                {h.state === "online" && h.route === "relay" ? " · relay" : ""}
               </span>
               <ChevronRight size={16} className="fleet-chevron" aria-hidden="true" />
             </button>

@@ -6,6 +6,7 @@
 // Logs contain only event kinds, counts and close codes or fixed reasons.
 
 import { PendingRequests } from "./pending.ts";
+import { RoomFlow, WEDGED_CLOSE, WEDGED_REASON } from "./flow.ts";
 import { DurableObject } from "cloudflare:workers";
 import { HOST_GROUP_LENGTH, HOST_PROTOCOL, HOST_PROTOCOL_V3, PHONE_PROTOCOL, hex, hostProof, hostProofV3, networkOf, sha256, unhex } from "./pure.ts";
 import { handleFeedback } from "./feedback.ts";
@@ -27,6 +28,9 @@ import {
   fetchInstallationRepos,
   githubSetupResultPage,
   mintSingleRepoInstallationToken,
+  accessRecheckMsOf,
+  checkBinderRepoAccess,
+  confirmInstallationEnded,
   normalizeRepoPermissions,
   verifyGitHubClaimRequest,
   verifyGitHubInstallationsListRequest,
@@ -400,6 +404,62 @@ async function revokeInstallation(env: Env, installationId: number, action: "del
   } catch {}
 }
 
+/**
+ * Checks the binder's access to `repo` again with GitHub for each binding that is due (see
+ * `GITHUB_ACCESS_RECHECK_MS`): one room's before a token, or every subscribed room's before a delivery.
+ * Lowered access is written back, lost access drops the repo (and the binding when no repo is left), and
+ * a confirmed uninstall or suspension unbinds the installation. GitHub being unreachable changes nothing.
+ */
+async function recheckRepoAccess(
+  env: Env,
+  repo: string,
+  target: { room: string } | { installationId: number },
+): Promise<void> {
+  const app = agentAppOf(env);
+  if (!app) return;
+  const router = env.GITHUB_ROUTER.getByName("all");
+  try {
+    const dueRes = await router.fetch(
+      new Request("https://github-router.internal/access-due", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...target, repo, maxAgeMs: accessRecheckMsOf(env.GITHUB_ACCESS_RECHECK_MS) }),
+      }),
+    );
+    if (!dueRes.ok) return;
+    const { due = [] } = (await dueRes.json()) as { due?: Array<{ room: string; installationId: number; login: string }> };
+    const ended = new Set<number>();
+    for (const entry of due) {
+      if (ended.has(entry.installationId)) continue;
+      const result = await checkBinderRepoAccess(app, entry.installationId, repo, entry.login, {
+        apiBase: env.GITHUB_API_BASE || undefined,
+      });
+      if (result.kind === "installation_gone" || result.kind === "installation_suspended") {
+        ended.add(entry.installationId);
+        await revokeInstallation(env, entry.installationId, result.kind === "installation_gone" ? "deleted" : "suspend");
+        continue;
+      }
+      if (result.kind !== "access") {
+        log("github_access_check", { error: result.error });
+        continue;
+      }
+      const res = await router.fetch(
+        new Request("https://github-router.internal/access-result", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ room: entry.room, installationId: entry.installationId, repo, ...result }),
+        }),
+      );
+      if (!res.ok) continue;
+      const outcome = (await res.json()) as { changed?: boolean; removed?: boolean };
+      if (outcome.changed) {
+        log("github_access_changed", { removed: outcome.removed ? 1 : 0 });
+        await pushRoomInstallations(env, [entry.room]);
+      }
+    }
+  } catch {}
+}
+
 async function handleGitHubWebhook(request: Request, env: Env, limited: boolean, network: string): Promise<Response> {
   const checked = await checkGitHubWebhookRequest(request, env.GITHUB_WEBHOOK_SECRET, {
     checkIp: async () => !limited || (await env.GITHUB_IP.limit({ key: network })).success,
@@ -531,6 +591,9 @@ async function handleGitHubWebhook(request: Request, env: Env, limited: boolean,
   }
 
   const legacyMode = allowsLegacyUserTokenAuth(env);
+  if (checked.installationId !== null) {
+    await recheckRepoAccess(env, checked.repositoryLower, { installationId: checked.installationId });
+  }
   const routerResp = await router.fetch(
     new Request("https://github-router.internal/route", {
       method: "POST",
@@ -842,6 +905,14 @@ export class GitHubRouter extends DurableObject<Env> {
       "CREATE TABLE IF NOT EXISTS room_installation_repos (room TEXT NOT NULL, installation_id INTEGER NOT NULL, repo TEXT NOT NULL, can_pull INTEGER NOT NULL DEFAULT 1, can_push INTEGER NOT NULL DEFAULT 0, can_admin INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (room, installation_id, repo))",
     );
     ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS room_inst_repos_lookup_idx ON room_installation_repos (room, repo)");
+    // When the binder's access to the repo was last confirmed with GitHub. 0 (every row from before this
+    // column) means never: such a row is checked again before its first token or delivery.
+    const rirCols = new Set(
+      ctx.storage.sql.exec("PRAGMA table_info(room_installation_repos)").toArray().map((r) => String(r.name)),
+    );
+    if (!rirCols.has("checked_at")) {
+      ctx.storage.sql.exec("ALTER TABLE room_installation_repos ADD COLUMN checked_at INTEGER NOT NULL DEFAULT 0");
+    }
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS setup_nonces (nonce TEXT PRIMARY KEY, until INTEGER NOT NULL)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS delivery_claims (delivery_id TEXT PRIMARY KEY, room TEXT NOT NULL, until INTEGER NOT NULL)");
   }
@@ -916,7 +987,20 @@ export class GitHubRouter extends DurableObject<Env> {
     };
   }
 
-  private pruneRoomSubscriptions(room: string, _now = Date.now()): void {
+  /** Removes a room's binding to one installation, and the installation itself once no room holds it. */
+  private unbindRoomInstallation(room: string, installationId: number): void {
+    const sql = this.ctx.storage.sql;
+    sql.exec("DELETE FROM room_installation_repos WHERE room = ? AND installation_id = ?", room, installationId);
+    sql.exec("DELETE FROM room_installations WHERE room = ? AND installation_id = ?", room, installationId);
+    this.pruneRoomSubscriptions(room);
+    const remaining = sql.exec("SELECT COUNT(*) AS n FROM room_installations WHERE installation_id = ?", installationId).one();
+    if (Number(remaining.n) === 0) {
+      sql.exec("DELETE FROM installation_repos WHERE installation_id = ?", installationId);
+      sql.exec("DELETE FROM installations WHERE installation_id = ?", installationId);
+    }
+  }
+
+  private pruneRoomSubscriptions(room: string): void {
     const sql = this.ctx.storage.sql;
     const subRows = sql.exec("SELECT repo FROM subs WHERE room = ?", room).toArray();
     for (const sr of subRows) {
@@ -999,8 +1083,8 @@ export class GitHubRouter extends DurableObject<Env> {
             (Array.isArray(inst?.repos) ? inst!.repos : []).map((r) => ({ fullName: r, pull: true, push: false, admin: false })),
           );
 
-      // Store per-room binding metadata (installer login) and replace ONLY this room's repo set.
-      // `expires_at` is kept as a column only for old rows; it is no longer written or read.
+      // Store per-room binding metadata (installer login) and replace ONLY this room's repo set. OAuth just
+      // confirmed the permissions, so `checked_at` is now. `expires_at` is kept only for old rows, never read.
       sql.exec(
         "INSERT OR REPLACE INTO room_installations (room, installation_id, installer_login, bound_at, expires_at) VALUES (?, ?, ?, ?, 0)",
         room,
@@ -1011,20 +1095,21 @@ export class GitHubRouter extends DurableObject<Env> {
       sql.exec("DELETE FROM room_installation_repos WHERE room = ? AND installation_id = ?", room, installationId);
       for (const entry of normalizedPerms) {
         sql.exec(
-          "INSERT OR REPLACE INTO room_installation_repos (room, installation_id, repo, can_pull, can_push, can_admin) VALUES (?, ?, ?, ?, ?, ?)",
+          "INSERT OR REPLACE INTO room_installation_repos (room, installation_id, repo, can_pull, can_push, can_admin, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
           room,
           installationId,
           entry.fullName,
           entry.pull ? 1 : 0,
           entry.push ? 1 : 0,
           entry.admin ? 1 : 0,
+          now,
         );
         // Additively record in installation_repos for installation_repositories bookkeeping only (never delete others).
         sql.exec("INSERT OR IGNORE INTO installation_repos (installation_id, repo) VALUES (?, ?)", installationId, entry.fullName);
       }
 
       // Drop any existing subscriptions for this room that are no longer in this room's verified repo set.
-      this.pruneRoomSubscriptions(room, now);
+      this.pruneRoomSubscriptions(room);
       await this.armAlarm();
       return Response.json({ ok: true });
     }
@@ -1034,15 +1119,79 @@ export class GitHubRouter extends DurableObject<Env> {
       const room = typeof body.room === "string" && ROOM_NAME.test(body.room) ? body.room : "";
       const installationId = Number(body.installationId);
       if (!room || !Number.isSafeInteger(installationId) || installationId <= 0) return plain("Bad request", 400);
-      sql.exec("DELETE FROM room_installation_repos WHERE room = ? AND installation_id = ?", room, installationId);
-      sql.exec("DELETE FROM room_installations WHERE room = ? AND installation_id = ?", room, installationId);
-      this.pruneRoomSubscriptions(room, now);
-      const remaining = sql.exec("SELECT COUNT(*) AS n FROM room_installations WHERE installation_id = ?", installationId).one();
-      if (Number(remaining.n) === 0) {
-        sql.exec("DELETE FROM installation_repos WHERE installation_id = ?", installationId);
-        sql.exec("DELETE FROM installations WHERE installation_id = ?", installationId);
-      }
+      this.unbindRoomInstallation(room, installationId);
       return Response.json({ ok: true, installations: this.roomInstallations(room) });
+    }
+
+    // The bindings whose binder's access to `repo` is due to be checked again with GitHub: one room's
+    // (before a token), or every room subscribed to the repo through `installationId` (before a delivery).
+    if (url.pathname === "/access-due" && request.method === "POST") {
+      const body = (await request.json()) as { room?: string; repo?: string; installationId?: number; maxAgeMs?: number };
+      const repo = typeof body.repo === "string" ? body.repo.trim().toLowerCase() : "";
+      const maxAgeMs = Number(body.maxAgeMs);
+      if (!repo || !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 0) return plain("Bad request", 400);
+      const dueBefore = now - maxAgeMs;
+      const select =
+        "SELECT ri.room, ri.installation_id, COALESCE(NULLIF(ri.installer_login, ''), i.installer_login) AS login " +
+        "FROM room_installations ri " +
+        "JOIN installations i ON i.installation_id = ri.installation_id AND i.suspended = 0 " +
+        "JOIN room_installation_repos rir ON rir.room = ri.room AND rir.installation_id = ri.installation_id AND rir.repo = ? ";
+      let rows: Array<Record<string, unknown>> = [];
+      if (typeof body.room === "string") {
+        if (!ROOM_NAME.test(body.room)) return plain("Bad request", 400);
+        rows = sql.exec(select + "WHERE ri.room = ? AND rir.checked_at <= ? LIMIT 20", repo, body.room, dueBefore).toArray();
+      } else {
+        const installationId = Number(body.installationId);
+        if (!Number.isSafeInteger(installationId) || installationId <= 0) return plain("Bad request", 400);
+        rows = sql
+          .exec(
+            select + "JOIN subs s ON s.room = ri.room AND s.repo = rir.repo AND s.until > ? WHERE ri.installation_id = ? AND rir.checked_at <= ? LIMIT 20",
+            repo,
+            now,
+            installationId,
+            dueBefore,
+          )
+          .toArray();
+      }
+      return Response.json({
+        due: rows.map((r) => ({ room: String(r.room), installationId: Number(r.installation_id), login: String(r.login || "") })),
+      });
+    }
+
+    // What GitHub says the binder may do on `repo` now. Never widens the room's repo set: a repo with no
+    // read access leaves it, and a binding with no repo left is unbound.
+    if (url.pathname === "/access-result" && request.method === "POST") {
+      const body = (await request.json()) as { room?: string; installationId?: number; repo?: string; pull?: boolean; push?: boolean; admin?: boolean };
+      const room = typeof body.room === "string" && ROOM_NAME.test(body.room) ? body.room : "";
+      const installationId = Number(body.installationId);
+      const repo = typeof body.repo === "string" ? body.repo.trim().toLowerCase() : "";
+      if (!room || !repo || !Number.isSafeInteger(installationId) || installationId <= 0) return plain("Bad request", 400);
+      const current = sql
+        .exec("SELECT can_pull, can_push, can_admin FROM room_installation_repos WHERE room = ? AND installation_id = ? AND repo = ?", room, installationId, repo)
+        .toArray()[0];
+      if (!current) return Response.json({ changed: false });
+      const admin = body.admin === true;
+      const push = admin || body.push === true;
+      const pull = push || body.pull === true;
+      if (!pull) {
+        sql.exec("DELETE FROM room_installation_repos WHERE room = ? AND installation_id = ? AND repo = ?", room, installationId, repo);
+        const left = sql.exec("SELECT COUNT(*) AS n FROM room_installation_repos WHERE room = ? AND installation_id = ?", room, installationId).one();
+        if (Number(left.n) === 0) this.unbindRoomInstallation(room, installationId);
+        else this.pruneRoomSubscriptions(room);
+        return Response.json({ changed: true, removed: true });
+      }
+      const changed =
+        Number(current.can_push) !== 0 !== push || Number(current.can_admin) !== 0 !== admin || Number(current.can_pull) === 0;
+      sql.exec(
+        "UPDATE room_installation_repos SET can_pull = 1, can_push = ?, can_admin = ?, checked_at = ? WHERE room = ? AND installation_id = ? AND repo = ?",
+        push ? 1 : 0,
+        admin ? 1 : 0,
+        now,
+        room,
+        installationId,
+        repo,
+      );
+      return Response.json({ changed, removed: false });
     }
 
     if (url.pathname === "/room-installations" && request.method === "POST") {
@@ -1100,7 +1249,7 @@ export class GitHubRouter extends DurableObject<Env> {
           sql.exec("DELETE FROM installation_repos WHERE installation_id = ?", installationId);
           sql.exec("DELETE FROM installations WHERE installation_id = ?", installationId);
           for (const room of affectedRooms) {
-            this.pruneRoomSubscriptions(room, now);
+            this.pruneRoomSubscriptions(room);
           }
         } else if (action === "unsuspend" || action === "created" || action === "new_permissions_accepted") {
           const existing = sql.exec("SELECT installation_id FROM installations WHERE installation_id = ?", installationId).toArray();
@@ -1213,7 +1362,7 @@ export class GitHubRouter extends DurableObject<Env> {
         affectedSet.add(room);
         sql.exec("DELETE FROM room_installation_repos WHERE room = ? AND installation_id = ?", room, instId);
         sql.exec("DELETE FROM room_installations WHERE room = ? AND installation_id = ?", room, instId);
-        this.pruneRoomSubscriptions(room, now);
+        this.pruneRoomSubscriptions(room);
       }
 
       await this.armAlarm();
@@ -1397,6 +1546,19 @@ export class Room extends DurableObject<Env> {
   private savedRecovery?: RecoveryState | null;
   private savedRoomName?: string | null;
   private holdTimer?: ReturnType<typeof setTimeout>;
+  private pumpTimer?: ReturnType<typeof setTimeout>;
+  /** Backpressure, wedged peers and heavy-session throttling for this room's outbound frames (src/flow.ts). */
+  private readonly flow = new RoomFlow<WebSocket>({
+    buffered: (ws) => (typeof ws.bufferedAmount === "number" ? ws.bufferedAmount : 0),
+    write: (ws, data) => (typeof data === "string" ? sendText(ws, data) : send(ws, data)),
+    // Closed outside the send that found it, so a pump or a drain is never cut off halfway.
+    wedged: (ws) => {
+      setTimeout(() => void this.ctx.blockConcurrencyWhile(async () => {
+        await this.end(ws, WEDGED_CLOSE, WEDGED_REASON);
+        await this.scheduleAlarm();
+      }), 0);
+    },
+  });
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -1417,7 +1579,7 @@ export class Room extends DurableObject<Env> {
     const frameText = await request.text();
     const host = this.activeHost();
     if (!host) return new Response(null, { status: 204 });
-    return sendText(host, frameText) ? new Response(null, { status: 202 }) : new Response(null, { status: 204 });
+    return this.sendText(host, frameText) ? new Response(null, { status: 202 }) : new Response(null, { status: 204 });
   }
 
   private async roomName(): Promise<string | null> {
@@ -1497,7 +1659,7 @@ export class Room extends DurableObject<Env> {
       if (version === "v3") {
         if (replayPending) {
           for (const ids of recovery?.phones ?? []) {
-            if (!this.open("c:" + ids.slice(0, 16)).length) send(server, prefixed(unhex(ids), Uint8Array.of(NOTICE_PHONE_CLOSED)));
+            if (!this.open("c:" + ids.slice(0, 16)).length) this.send(server, prefixed(unhex(ids), Uint8Array.of(NOTICE_PHONE_CLOSED)));
           }
           this.drainPending(server, true);
         }
@@ -1532,6 +1694,7 @@ export class Room extends DurableObject<Env> {
 
   webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void | Promise<void> {
     this.expirePending();
+    if (this.flow.busy) this.flow.pump(Date.now());
     if (ws.readyState !== OPEN) return;
     if (typeof message === "string") {
       // "ping" never gets here (auto-response). Only a host's signed github-subscribe JSON control message is handled.
@@ -1576,15 +1739,15 @@ export class Room extends DurableObject<Env> {
         const hadPending = this.pending.length > 0;
         const phoneSide = phone?.deserializeAttachment() as PhoneAttachment | undefined;
         const accepted = this.pending.accept(conn, readU32(bytes, 9), phoneSide?.ids);
-        send(ws, prefixed(unhex(accepted.ids), prefixed(Uint8Array.of(NOTICE_ANSWER_ACCEPTED), bytes.subarray(9, 13))));
+        this.send(ws, prefixed(unhex(accepted.ids), prefixed(Uint8Array.of(NOTICE_ANSWER_ACCEPTED), bytes.subarray(9, 13))));
         if (accepted.duplicate) return;
         // A view of the same bytes: the 8 are stripped without a copy.
-        if (phone) send(phone, bytes.subarray(8));
+        if (phone) this.send(phone, bytes.subarray(8), true);
         if (hadPending && !this.pending.length) return this.scheduleAlarm();
         return;
       }
       // A view of the same bytes: the 8 are stripped without a copy.
-      if (phone) send(phone, bytes.subarray(8));
+      if (phone) this.send(phone, bytes.subarray(8), true);
     }
   }
 
@@ -1595,7 +1758,7 @@ export class Room extends DurableObject<Env> {
     try {
       parsed = JSON.parse(message);
     } catch {
-      sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: "bad_json" }));
+      this.sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: "bad_json" }));
       return;
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
@@ -1607,14 +1770,15 @@ export class Room extends DurableObject<Env> {
       const checked = await verifyGitHubTokenRequest(rec, room);
       const requestId = typeof rec.requestId === "string" ? rec.requestId : "";
       if (!checked.ok) {
-        sendText(ws, JSON.stringify({ type: "github-token-result", requestId, ok: false, error: checked.error }));
+        this.sendText(ws, JSON.stringify({ type: "github-token-result", requestId, ok: false, error: checked.error }));
         return;
       }
       const app = agentAppOf(this.env);
       if (!app) {
-        sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: "app_not_configured" }));
+        this.sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: "app_not_configured" }));
         return;
       }
+      await recheckRepoAccess(this.env, checked.repo, { room });
       const resolveRes = await router.fetch(
         new Request("https://github-router.internal/resolve-installation", {
           method: "POST",
@@ -1623,12 +1787,12 @@ export class Room extends DurableObject<Env> {
         }),
       );
       if (!resolveRes.ok) {
-        sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: "router_error" }));
+        this.sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: "router_error" }));
         return;
       }
       const { installationId, canWrite } = (await resolveRes.json()) as { installationId?: number | null; canWrite?: boolean };
       if (!installationId) {
-        sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: "not_bound" }));
+        this.sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: "not_bound" }));
         return;
       }
       const effectivePermissions = clampPermissionsForRepoAccess(checked.permissions, Boolean(canWrite));
@@ -1637,16 +1801,19 @@ export class Room extends DurableObject<Env> {
       });
       if (!minted.ok) {
         log("github_token", { status: minted.status, error: minted.error });
-        sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: minted.error }));
-        // GitHub says the installation is gone or suspended (a webhook may have been missed): unbind it
-        // everywhere, as the webhook would have, and tell every bound host.
+        this.sendText(ws, JSON.stringify({ type: "github-token-result", requestId: checked.requestId, ok: false, error: minted.error }));
+        // The mint says the installation is gone or suspended (a webhook may have been missed). Unbind it
+        // everywhere only once GitHub confirms that for this app, so a wrong app id or key unbinds nothing.
         if (minted.error === "installation_gone" || minted.error === "installation_suspended") {
-          await revokeInstallation(this.env, installationId, minted.error === "installation_gone" ? "deleted" : "suspend");
+          const confirmed = await confirmInstallationEnded(app, installationId, { apiBase: this.env.GITHUB_API_BASE || undefined });
+          if (confirmed === "gone" || confirmed === "suspended") {
+            await revokeInstallation(this.env, installationId, confirmed === "gone" ? "deleted" : "suspend");
+          }
         }
         return;
       }
       log("github_token", { status: 201 });
-      sendText(
+      this.sendText(
         ws,
         JSON.stringify({
           type: "github-token-result",
@@ -1666,7 +1833,7 @@ export class Room extends DurableObject<Env> {
       const checked = await verifyGitHubClaimRequest(rec, room);
       const requestId = typeof rec.requestId === "string" ? rec.requestId : "";
       if (!checked.ok) {
-        sendText(ws, JSON.stringify({ type: "github-claim-result", requestId, ok: false, claimed: false, error: checked.error }));
+        this.sendText(ws, JSON.stringify({ type: "github-claim-result", requestId, ok: false, claimed: false, error: checked.error }));
         return;
       }
       const claimRes = await router.fetch(
@@ -1677,11 +1844,11 @@ export class Room extends DurableObject<Env> {
         }),
       );
       if (!claimRes.ok) {
-        sendText(ws, JSON.stringify({ type: "github-claim-result", requestId: checked.requestId, ok: false, claimed: false, error: "router_error" }));
+        this.sendText(ws, JSON.stringify({ type: "github-claim-result", requestId: checked.requestId, ok: false, claimed: false, error: "router_error" }));
         return;
       }
       const data = (await claimRes.json()) as { claimed?: boolean };
-      sendText(ws, JSON.stringify({ type: "github-claim-result", requestId: checked.requestId, ok: true, claimed: data.claimed === true }));
+      this.sendText(ws, JSON.stringify({ type: "github-claim-result", requestId: checked.requestId, ok: true, claimed: data.claimed === true }));
       return;
     }
 
@@ -1689,7 +1856,7 @@ export class Room extends DurableObject<Env> {
       const checked = await verifyGitHubInstallationsListRequest(rec, room);
       const requestId = typeof rec.requestId === "string" ? rec.requestId : "";
       if (!checked.ok) {
-        sendText(ws, JSON.stringify({ type: "github-installations-result", requestId, ok: false, error: checked.error }));
+        this.sendText(ws, JSON.stringify({ type: "github-installations-result", requestId, ok: false, error: checked.error }));
         return;
       }
       const listRes = await router.fetch(
@@ -1700,12 +1867,12 @@ export class Room extends DurableObject<Env> {
         }),
       );
       if (!listRes.ok) {
-        sendText(ws, JSON.stringify({ type: "github-installations-result", requestId: checked.requestId, ok: false, error: "router_error" }));
+        this.sendText(ws, JSON.stringify({ type: "github-installations-result", requestId: checked.requestId, ok: false, error: "router_error" }));
         return;
       }
       const data = (await listRes.json()) as { installations?: unknown[] };
       const appSlug = agentAppOf(this.env)?.appSlug || this.env.GITHUB_AGENT_APP_SLUG || GITHUB_AGENT_SLUG_DEFAULT;
-      sendText(
+      this.sendText(
         ws,
         JSON.stringify({
           type: "github-installations-result",
@@ -1722,7 +1889,7 @@ export class Room extends DurableObject<Env> {
       const checked = await verifyGitHubUnbindRequest(rec, room);
       const requestId = typeof rec.requestId === "string" ? rec.requestId : "";
       if (!checked.ok) {
-        sendText(ws, JSON.stringify({ type: "github-unbind-result", requestId, ok: false, error: checked.error }));
+        this.sendText(ws, JSON.stringify({ type: "github-unbind-result", requestId, ok: false, error: checked.error }));
         return;
       }
       const unbindRes = await router.fetch(
@@ -1733,11 +1900,11 @@ export class Room extends DurableObject<Env> {
         }),
       );
       if (!unbindRes.ok) {
-        sendText(ws, JSON.stringify({ type: "github-unbind-result", requestId: checked.requestId, ok: false, error: "router_error" }));
+        this.sendText(ws, JSON.stringify({ type: "github-unbind-result", requestId: checked.requestId, ok: false, error: "router_error" }));
         return;
       }
       const data = (await unbindRes.json()) as { installations?: unknown[] };
-      sendText(ws, JSON.stringify({ type: "github-unbind-result", requestId: checked.requestId, ok: true, installations: data.installations ?? [] }));
+      this.sendText(ws, JSON.stringify({ type: "github-unbind-result", requestId: checked.requestId, ok: true, installations: data.installations ?? [] }));
       return;
     }
 
@@ -1745,7 +1912,7 @@ export class Room extends DurableObject<Env> {
 
     const checked = await verifyGitHubSubscribe(message, room);
     if (!checked.ok) {
-      sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: checked.error }));
+      this.sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: checked.error }));
       return;
     }
 
@@ -1758,7 +1925,7 @@ export class Room extends DurableObject<Env> {
       }),
     );
     if (!boundRes.ok) {
-      sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: "router_error" }));
+      this.sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: "router_error" }));
       return;
     }
     const boundData = (await boundRes.json()) as { allowed?: string[]; denied?: string[] };
@@ -1803,7 +1970,7 @@ export class Room extends DurableObject<Env> {
       }),
     );
     if (res.ok) {
-      sendText(
+      this.sendText(
         ws,
         JSON.stringify({
           type: "github-subscribed",
@@ -1815,7 +1982,7 @@ export class Room extends DurableObject<Env> {
         }),
       );
     } else {
-      sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: "router_error" }));
+      this.sendText(ws, JSON.stringify({ type: "github-subscribed", ok: false, error: "router_error" }));
     }
   }
 
@@ -1835,7 +2002,7 @@ export class Room extends DurableObject<Env> {
     const host = this.activeHost();
     if (!host) return this.holdOrRefuse(ws, side.ids, bytes);
     if ((host.deserializeAttachment() as HostAttachment).version !== "v3") {
-      send(host, prefixed(side.ids, bytes));
+      this.send(host, prefixed(side.ids, bytes), true);
       return;
     }
     if (bytes.length < 5 || bytes[0] !== REQUEST) return;
@@ -1844,7 +2011,7 @@ export class Room extends DurableObject<Env> {
     if (pending) {
       this.drainPending(host);
       if (!hadPending) return this.scheduleAlarm();
-    } else send(ws, prefixed(Uint8Array.of(NOTICE_OFFLINE), bytes.subarray(1, 5)));
+    } else this.send(ws, prefixed(Uint8Array.of(NOTICE_OFFLINE), bytes.subarray(1, 5)));
   }
 
   private async holdOrRefuse(ws: WebSocket, ids: Uint8Array, bytes: Uint8Array): Promise<void> {
@@ -1858,7 +2025,7 @@ export class Room extends DurableObject<Env> {
     if (recovery && recovery.until > Date.now() && this.pending.add(ids, bytes)) {
       this.holdUntil(recovery.until);
     } else {
-      send(ws, prefixed(Uint8Array.of(NOTICE_OFFLINE), bytes.subarray(1, 5)));
+      this.send(ws, prefixed(Uint8Array.of(NOTICE_OFFLINE), bytes.subarray(1, 5)));
     }
   }
 
@@ -1873,6 +2040,7 @@ export class Room extends DurableObject<Env> {
     await this.ended(ws);
     if (side?.kind === "host" && !side.closing && !side.notified) await this.hostEnded(side);
     await this.scheduleAlarm();
+    this.resetFlowIfIdle();
     // Complete the handshake only if we did not already initiate a close. Repeating ws.close()
     // on a server-closed hibernated socket keeps the object from hibernating until TCP timeout.
     if (!side?.closing) {
@@ -1896,6 +2064,7 @@ export class Room extends DurableObject<Env> {
     await this.ended(ws);
     if (side?.kind === "host" && !side.closing && !side.notified) await this.hostEnded(side);
     await this.scheduleAlarm();
+    this.resetFlowIfIdle();
     if (!side?.closing) {
       try {
         ws.close();
@@ -2141,17 +2310,17 @@ export class Room extends DurableObject<Env> {
 
   private failPending(notify = true): void {
     this.pending.clear(true);
-    if (notify) for (const phone of this.open("phone")) send(phone, Uint8Array.of(NOTICE_HOST_CLOSED));
+    if (notify) for (const phone of this.open("phone")) this.send(phone, Uint8Array.of(NOTICE_HOST_CLOSED));
   }
 
   private drainPending(host: WebSocket, replay = false): void {
-    this.pending.drain(item => send(host, prefixed(unhex(item.ids), item.body)), replay);
+    this.pending.drain(item => this.send(host, prefixed(unhex(item.ids), item.body), true), replay);
   }
 
   private expirePending(): void {
     this.pending.expire(Date.now(), item => {
       const phone = this.open("c:" + item.ids.slice(0, 16))[0];
-      if (phone) send(phone, prefixed(Uint8Array.of(NOTICE_OFFLINE), u32Bytes(item.requestId)));
+      if (phone) this.send(phone, prefixed(Uint8Array.of(NOTICE_OFFLINE), u32Bytes(item.requestId)));
     });
     if (!this.pending.length) this.releaseHold();
   }
@@ -2203,6 +2372,7 @@ export class Room extends DurableObject<Env> {
 
   /** Tells the other side, once, that a socket is gone: the computer about a phone, every phone about the computer. */
   private async ended(ws: WebSocket): Promise<void> {
+    this.flow.forget(ws);
     const side = ws.deserializeAttachment() as Attachment | null;
     if (!side || side.notified) return;
     ws.serializeAttachment({ ...side, notified: true } satisfies Attachment);
@@ -2210,7 +2380,7 @@ export class Room extends DurableObject<Env> {
       this.pending.drop(side.ids);
       if (!this.pending.length) this.releaseHold();
       const host = this.activeHost();
-      if (host) send(host, prefixed(side.ids, Uint8Array.of(NOTICE_PHONE_CLOSED)));
+      if (host) this.send(host, prefixed(side.ids, Uint8Array.of(NOTICE_PHONE_CLOSED)));
       else {
         const seat = await this.seatedV3();
         if (seat) await this.beginRecovery(seat.group, side.ids);
@@ -2218,9 +2388,48 @@ export class Room extends DurableObject<Env> {
     } else if (side.version !== "v3") {
       // What the phones still wait for will not be answered; they can try again at once. A v3
       // standby is already a usable seat, so its active peer disappearing is intentionally silent.
-      for (const phone of this.open("phone")) if (phone !== ws) send(phone, Uint8Array.of(NOTICE_HOST_CLOSED));
+      for (const phone of this.open("phone")) if (phone !== ws) this.send(phone, Uint8Array.of(NOTICE_HOST_CLOSED));
       if (!this.open("host").length) await this.clearGitHubSubscriptions();
     }
+  }
+
+  /**
+   * Every frame the room sends goes through the flow: in order, held while the peer is congested,
+   * and throttled while the session is heavy. `metered` marks forwarded traffic (requests and
+   * answers); the room's own notices keep their place in line but don't count toward the window.
+   */
+  private send(ws: WebSocket, data: Uint8Array, metered = false): boolean {
+    if (ws.readyState !== OPEN) return false;
+    const taken = this.flow.send(ws, data, Date.now(), metered);
+    this.armPump();
+    return taken;
+  }
+
+  private sendText(ws: WebSocket, data: string): boolean {
+    if (ws.readyState !== OPEN) return false;
+    const taken = this.flow.send(ws, data, Date.now(), false);
+    this.armPump();
+    return taken;
+  }
+
+  private armPump(): void {
+    if (this.pumpTimer !== undefined) return;
+    const now = Date.now();
+    const next = this.flow.nextPump(now);
+    if (next === null) return;
+    this.pumpTimer = setTimeout(() => {
+      this.pumpTimer = undefined;
+      this.flow.pump(Date.now());
+      this.armPump();
+    }, Math.max(1, next - now));
+  }
+
+  /** A session is over when the room has no computer and no phone left: nothing of its flow is kept. */
+  private resetFlowIfIdle(): void {
+    if (this.open("host").length || this.open("phone").length) return;
+    this.flow.reset();
+    if (this.pumpTimer !== undefined) clearTimeout(this.pumpTimer);
+    this.pumpTimer = undefined;
   }
 
   /** Closes a socket from this side. The reason is always one of our own fixed words. */

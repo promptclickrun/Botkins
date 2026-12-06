@@ -128,7 +128,7 @@ test("an ACP agent says whether it is installed and signed in, and what models i
   const plain = setup(t, undefined, { models: null, configOptions: [] });
   assert.deepEqual(await plain.provider.models(), [{ id: "default", name: "Fake default", provider: "fake", efforts: [], recommended: true, available: true }]);
   // One whose command isn't on this computer says so, without being started.
-  const missing = new AcpProvider({ id: "nope", name: "Nope", command: "botkins-no-such-agent-" + Date.now(), install: { url: "https://example.com/nope" } });
+  const missing = new AcpProvider({ id: "nope", name: "Nope", dataDir: join(tempDir(t), "nope"), command: "botkins-no-such-agent-" + Date.now(), install: { url: "https://example.com/nope" } });
   assert.deepEqual(await missing.status(), { installed: false, connected: false, signIn: null, signOut: false, message: "Install Nope (the `" + missing.command + "` command) to use it here.", install: { url: "https://example.com/nope" } });
   assert.equal(missing.defaultEnabled, false, "an ACP agent is added by the person");
   assert.deepEqual(ACP_AGENTS.map((a) => [a.id, a.command, a.args.join(" ")]), [["grok", "grok", "agent stdio"], ["kiro", "kiro-cli", "acp --agent-engine=v3 --auth-method=cli"], ["antigravity", "agy", "acp"], ["fx", "fx", "acp"]]);
@@ -382,4 +382,12 @@ test("a usage update without a size lists no window", async (t) => {
   await session.send({ prompt: "Hello" });
   await session.close();
   assert.equal((await provider.models()).some((m) => "contextWindow" in m), false);
+});
+
+test("Pi, OMP, OpenCode and ACP agents need a data folder and never fall back to the temporary folder", async () => {
+  const { PiProvider } = await import("../desktop/providers/pi/index.mjs");
+  const { OmpProvider } = await import("../desktop/providers/omp/index.mjs");
+  const { OpenCodeProvider } = await import("../desktop/providers/opencode/index.mjs");
+  for (const make of [() => new PiProvider(), () => new OmpProvider({}), () => new OpenCodeProvider({}), () => new AcpProvider({ id: "x", name: "X", command: "x" })])
+    assert.throws(make, /needs a dataDir/);
 });

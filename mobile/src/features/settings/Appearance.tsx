@@ -6,7 +6,7 @@ import { Check, ChevronsUpDown, Monitor, Moon, PanelBottom, Sun, Tag, Vibrate } 
 import { useEffect, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { AGENT_BUBBLE_SWATCHES, contrastInk, isValidHexColor, resolveAgentBubble } from "@/features/chat/agentBubble";
-import { useMember, useSettings } from "@/state/hooks";
+import { useMember, usePart, useSettings } from "@/state/hooks";
 import { ANIMATIONS_TITLE, animationsSubtitle } from "@/state/avatarPrefs";
 import { type Prefs, setPrefs, usePrefs } from "@/state/prefs";
 import { BACKDROPS, type BackdropDef, BackdropLayer, BotAvatar, brand, Button, type Colors, DEFAULT_FONT, Field, type FontId, fontsFor, Glass, Group, IconTile, Label, Page, radius, Row, Segmented, Slider, space, T, Tap, TEXT_SIZES, THEMES, type ThemeDef, themeById, tint, useTheme } from "@/ui";
@@ -415,7 +415,9 @@ export default function Appearance() {
   const avatarAnimations = usePrefs((prefs) => prefs.avatarAnimations);
   const paired = !!useSettings();
   const member = useMember();
+  const computerName = usePart("meta")?.name?.trim();
   const fixed = { maxFontSizeMultiplier: 1 } as const;
+  const backdropName = BACKDROPS.find((choice) => choice.id === backdrop)?.name ?? "Clean";
   const [hexDraft, setHexDraft] = useState(agentBubbleColor === "theme" ? "" : agentBubbleColor.toUpperCase());
 
   useEffect(() => {
@@ -435,6 +437,14 @@ export default function Appearance() {
 
   return (
     <Page title="Appearance" quietLink>
+      {/* The live preview: every choice below shows here as it is made. */}
+      <View style={{ gap: space.xs }}>
+        <TextPreview />
+        <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"], paddingHorizontal: space.xs }} accessibilityLabel={"Preview: " + backdropName + " backdrop, " + (agentMessages === "bubbles" ? "bubbles" : "canvas") + ", text size " + textSize}>
+          {backdropName + " · " + (agentMessages === "bubbles" ? "Bubbles" : "Canvas") + " · " + textSize + " pt"}
+        </T>
+      </View>
+
       <View>
         <Label>Mode</Label>
         <View style={{ flexDirection: "row", gap: space.md }} accessibilityRole="radiogroup">
@@ -474,7 +484,6 @@ export default function Appearance() {
 
       <View style={{ gap: space.md }}>
         <Label style={{ marginBottom: 0 }}>Text</Label>
-        <TextPreview />
         <Group>
           <FontMenu />
         </Group>
@@ -482,7 +491,7 @@ export default function Appearance() {
           value={textSize}
           min={TEXT_SIZES.min}
           max={TEXT_SIZES.max}
-          onChange={(next) => setPrefs({ textSize: next })}
+          onChange={(next) => setPrefs({ textSize: next, textSizePicked: true })}
           label="Text size"
           start={
             <T variant="footnote" weight="600" color="muted" style={{ fontSize: 13, lineHeight: 18 }} {...fixed}>
@@ -607,7 +616,7 @@ export default function Appearance() {
 
       {paired && !member && (
         <Group>
-          <Row leading={<IconTile icon={Monitor} color={brand.tide} />} title="Your computer's window" subtitle="Its theme, text and side menu" chevron onPress={() => router.push("/settings/window" as Href)} />
+          <Row leading={<IconTile icon={Monitor} color={brand.tide} />} title={(computerName || "Your computer") + "'s app"} subtitle="Its theme, text and side menu" chevron onPress={() => router.push("/settings/window" as Href)} />
         </Group>
       )}
     </Page>

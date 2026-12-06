@@ -1,9 +1,10 @@
 // Cross-device settings sync on mobile:
 // 1. Downloadable avatar faces referenced by bots (auto-install missing face-<sha256> IDs)
-// 2. Appearance (mode, lightTheme, darkTheme, backdrop, font, textSize, agentMessages, agentBubbleColor, avatarAnimations)
+// 2. Appearance (mode, lightTheme, darkTheme, backdrop, font, textSize + textSizePicked, agentMessages, agentBubbleColor, avatarAnimations)
 // 3. Menu layout / All-page arrangement (`bar`, `allOrder` <-> host `settings.sidebar`)
 // 4. Chat display (`steps`, `thinking`, `updates`, `foldFinishedSteps`, `completionPosition`, `botTap`, `richCards`, `markdown`, `highlight`, `wrapCode`, `timestamps`)
 // 5. Agent carousel order (single-host and unified cross-host canonical `<serverId>::<rawBotId>` refs)
+// 6. Threads chip order (`prefs.chatChipOrder` <-> host `settings.chatChipOrder`; the leftmost chip is the default view)
 //
 // Outgoing changes push to the connected host (or all online hosts in unified mode for synced settings).
 // Incoming host `parts.settings` updates reconcile into local `usePrefs` / `useChatPrefs` without echoing back.
@@ -12,17 +13,20 @@ import { getFaces } from "@/data/downloadedFaces";
 import { ensureFaces } from "@/state/faceFiles";
 import { api, callHost, pooledEntries } from "@/state/link";
 import { onPrefsPatch, type Prefs, setPrefs, usePrefs } from "@/state/prefs";
+import { cleanSavedFilters } from "@/features/work/factory";
 import { onChatPrefsPatch, type ChatPrefs, setChatPrefs, useChatPrefs } from "@/state/chatPrefs";
 import { useApp } from "@/state/store";
 import { unscopeId } from "@/state/unified";
 import {
   canonicalBotRef,
   cleanCarouselOrder,
+  cleanChatChipOrder,
   cleanChatDisplay,
   hostAppearanceToMobilePrefs,
   missingDownloadedFaceIds,
   mobileMenuToSidebar,
   mobilePrefsToHostAppearance,
+  mobileTextSizeToDesktop,
   sidebarToMobileMenu,
   SYNC_SETTINGS_CAP,
 } from "../../link-host/settings-sync.mjs";
@@ -45,6 +49,11 @@ function canSyncToHost(): boolean {
 function canWriteOwnerSettings(): boolean {
   const meta = useApp.getState().parts.meta;
   return meta?.you?.kind !== "member";
+}
+
+function hostHasCapability(name: string): boolean {
+  const caps = useApp.getState().parts.meta?.capabilities;
+  return Array.isArray(caps) && caps.includes(name);
 }
 
 function hostSupportsSync(): boolean {
@@ -82,6 +91,14 @@ export function pushMobilePrefsPatch(patch: Partial<Prefs>, before: Prefs) {
   if (Object.keys(out).length > 0) {
     pushSyncedPreferences(out);
   }
+  // Sent alone: a computer from before the field refuses it, and the rest of a patch still lands.
+  if (patch.chatChipOrder !== undefined && hostSupportsSync()) {
+    pushSyncedPreferences({ chatChipOrder: cleanChatChipOrder(patch.chatChipOrder) });
+  }
+  // Saved task filters ("task-factory-v1"), sent alone for the same reason.
+  if (patch.taskFilters !== undefined && hostSupportsSync() && hostHasCapability("task-factory-v1")) {
+    pushSyncedPreferences({ taskFilters: cleanSavedFilters(patch.taskFilters) });
+  }
 }
 
 /** Pushes a mobile `ChatPrefs` change to the host (`settings.chatDisplay` + legacy flags). */
@@ -99,6 +116,8 @@ export function pushMobileChatPrefsPatch(patch: Partial<ChatPrefs>) {
   if (patch.highlight !== undefined) display.highlight = patch.highlight;
   if (patch.wrapCode !== undefined) display.wrapCode = patch.wrapCode;
   if (patch.timestamps !== undefined) display.timestamps = patch.timestamps;
+  if (patch.usageLine !== undefined) display.usageLine = patch.usageLine;
+  if (patch.usageLineShows !== undefined) display.usageLineShows = patch.usageLineShows;
   if (!Object.keys(display).length) return;
   const out: Parameters<typeof api.setPreferences>[0] = { chatDisplay: display };
   if (canWriteOwnerSettings() && patch.updates !== undefined) out.showUpdates = patch.updates;
@@ -130,12 +149,16 @@ export function mobileBotCarouselRefs(bot: { id: string; hostId?: string }, fall
 let lastAppearanceJson = "";
 let lastSidebarJson = "";
 let lastChatDisplayJson = "";
+let lastChipOrderJson = "";
+let lastTaskFiltersJson = "";
 let lastBotFaceKey = "";
 
 export function resetSettingsSyncCursors() {
   lastAppearanceJson = "";
   lastSidebarJson = "";
   lastChatDisplayJson = "";
+  lastChipOrderJson = "";
+  lastTaskFiltersJson = "";
   lastBotFaceKey = "";
 }
 
@@ -172,6 +195,12 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
       if (patch) {
         const cur = usePrefs.getState();
         const diff: Partial<Prefs> = {};
+        // The computer has four text sizes and the phone eight. A phone size in the same step as the
+        // computer's is kept, so a picked 16 isn't turned into 17 by an unrelated change.
+        if (patch.textSize !== undefined && mobileTextSizeToDesktop(cur.textSize) === settings.appearance.textSize) {
+          delete patch.textSize;
+          delete patch.textSizePicked;
+        }
         for (const [k, v] of Object.entries(patch)) {
           if ((cur as Record<string, unknown>)[k] !== v) {
             (diff as Record<string, unknown>)[k] = v;
@@ -214,6 +243,46 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
     }
   }
 
+  // 3b. Threads chip order (owner and member: each keeps their own). The computer's wins; a computer
+  // that has none yet takes this phone's, so an order set before the sync isn't lost.
+  if (Array.isArray(settings.chatChipOrder)) {
+    const host = cleanChatChipOrder(settings.chatChipOrder);
+    const json = JSON.stringify(host);
+    if (json !== lastChipOrderJson) {
+      lastChipOrderJson = json;
+      const mine = usePrefs.getState().chatChipOrder;
+      if (!host.length && mine.length) pushSyncedPreferences({ chatChipOrder: mine });
+      else if (host.join("\n") !== mine.join("\n")) {
+        applyingRemote = true;
+        try {
+          setPrefs({ chatChipOrder: host });
+        } finally {
+          applyingRemote = false;
+        }
+      }
+    }
+  }
+
+  // 3c. Saved task filters (owner and member: each keeps their own), the same way as the chip order.
+  if (Array.isArray(settings.taskFilters)) {
+    const host = cleanSavedFilters(settings.taskFilters);
+    const json = JSON.stringify(host);
+    if (json !== lastTaskFiltersJson) {
+      const firstSync = lastTaskFiltersJson === "";
+      lastTaskFiltersJson = json;
+      const mine = usePrefs.getState().taskFilters;
+      if (firstSync && !host.length && mine.length) pushSyncedPreferences({ taskFilters: mine });
+      else if (json !== JSON.stringify(mine)) {
+        applyingRemote = true;
+        try {
+          setPrefs({ taskFilters: host });
+        } finally {
+          applyingRemote = false;
+        }
+      }
+    }
+  }
+
   // 4. Sync Chat Display (owner and member)
   if (settings.chatDisplay) {
     const clean = cleanChatDisplay(settings.chatDisplay);
@@ -239,6 +308,8 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
       if (typeof clean.highlight === "boolean" && cur.highlight !== clean.highlight) diff.highlight = clean.highlight;
       if (typeof clean.wrapCode === "boolean" && cur.wrapCode !== clean.wrapCode) diff.wrapCode = clean.wrapCode;
       if (typeof clean.timestamps === "boolean" && cur.timestamps !== clean.timestamps) diff.timestamps = clean.timestamps;
+      if (typeof clean.usageLine === "boolean" && cur.usageLine !== clean.usageLine) diff.usageLine = clean.usageLine;
+      if (clean.usageLineShows !== undefined && cur.usageLineShows !== clean.usageLineShows) diff.usageLineShows = clean.usageLineShows;
       if (Object.keys(diff).length) {
         applyingRemote = true;
         try {

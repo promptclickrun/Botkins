@@ -1,3 +1,7 @@
+import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+import type { CoordinatorSetting, ProjectBrief, ProjectCard } from "./shared/projectCoordinator";
+export type { CoordinatorSetting, ProjectBrief, ProjectCard } from "./shared/projectCoordinator";
 import type { ChildWorkRow, ChildWorkStepView } from "./shared/childWork";
 import type { RoutineRunDetail, RoutineRunList } from "./shared/routineRuns";
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "./shared/askCard";
@@ -184,6 +188,8 @@ export type Bot = {
   /** The Botkin this bot is drawn as (src/botkins.ts). Every bot has one; phones show the same. */
   look?: BotLook;
   model?: ModelChoice;
+  /** This bot's own backup model ("model-failover-v1"), before Settings' Backup model. */
+  backupModel?: ModelChoice;
   /** Skills (by name) and MCP servers (by id) from Settings that this bot leaves out. */
   skillsOff?: string[];
   mcpOff?: string[];
@@ -254,6 +260,10 @@ export type LookEyes = "oval" | "button" | "smile" | "sleepy" | "wink" | "curiou
  */
 export type BotLook = { head: string; palette: string; eyes?: LookEyes; colors?: [string, string, string, string] };
 export type Section = { id: string; name: string };
+/** A chat section's rules ("chat-section-filters-v1"): chats whose title or messages hold a keyword, and/or with one of these bots, show in it too. */
+export type ChatSectionFilters = { keywords?: string[]; botIds?: string[] };
+/** A section on the Threads page, with its rules when it has any. */
+export type ChatSection = Section & { filters?: ChatSectionFilters };
 export type Attachment = {
   name: string;
   path: string;
@@ -301,7 +311,13 @@ export type MessageFrom = {
 /** A chat transcript's format and what goes in it ("chat-export-v1"). */
 export type ChatExportFormat = "md" | "txt" | "csv";
 export type ChatExportOptions = { format?: ChatExportFormat; fork?: string; includeTools?: boolean; timeZone?: string };
+/** The agent a person picked for one message in a project chat, and the model for it ("project-chat-v1"). */
+export type MessageAgent = { botId: string; model?: ModelChoice };
 export type Message = {
+  /** In a project chat: a result card about a thread or a task of the project ("project-coordinator-v1"). */
+  projectCard?: ProjectCard;
+  /** In a project chat: the agent (and model) the person handed this message to. */
+  agent?: MessageAgent;
   reactions?: { actor: string; emoji: string }[];
   clientMessageId?: string;
   voiceId?: string;
@@ -490,6 +506,12 @@ export type ChatCardActionResult = {
   card: WorkflowActionCard;
 };
 export type Chat = {
+  /** A project's own chat ("project-chat-v1"): the person picks the agent, and its model, per message. */
+  projectChat?: boolean;
+  /** In a project chat: the agent of the person's last message there, who answers the next one by default. */
+  lastAgent?: string;
+  /** A project thread: who started it, the person or the project's coordinator ("project-coordinator-v1"). */
+  thread?: { by: "person" | "coordinator" };
   hostDispatch?: true;
   main?: boolean;
   activeFork?: string;
@@ -516,7 +538,12 @@ export type Chat = {
   mode?: ChatMode;
   panelId?: string;
   title: string;
+  /** The chat's last change. */
   time: number;
+  /** When the chat was made; never changes. An older computer leaves it out, and `time` stands in. */
+  createdAt?: number;
+  /** When the chat's last turn ended; set only as a turn ends. An older computer leaves it out, and `time` stands in. */
+  completedAt?: number;
   model?: ModelChoice;
   messages: Message[];
   pinned?: boolean;
@@ -524,6 +551,8 @@ export type Chat = {
   unread?: boolean;
   /** The section of the Chats page the person put this chat in ("chat-sections-v1"); left out for a chat in none. */
   sectionId?: string;
+  /** The person's sections whose rules match this chat ("chat-section-filters-v1"). */
+  matchedSectionIds?: string[];
   /** Set on a chat made by Fork from here. */
   forkedFrom?: { chatId: string; messageIndex: number };
   /** The last known context-window use, from session.usage_info. */
@@ -885,6 +914,11 @@ export interface Workflow {
   updatedAt: number;
   /** Set when GitHub ended the binding this workflow's GitHub trigger rides on. */
   githubRevoked?: { installationId: number; accountLogin: string; reason: "removed" | "suspended" };
+  /** The project it is scoped to: its task triggers hear only that project's tasks ("task-pipelines-v1"). */
+  projectId?: string;
+  /** A task pipeline: an ordered list of stages instead of a graph of steps. */
+  mode?: "graph" | "pipeline";
+  stages?: PipelineStage[];
 }
 
 export interface WorkflowInput {
@@ -1077,6 +1111,14 @@ export type Usage = {
   aiCredits?: number;
   model?: string;
   durationMs?: number;
+  /** The turn's tokens at the provider's API list price, in USD (desktop/pricing). Absent from an older run. */
+  apiCost?: number;
+  /** False when a model request had no known price: the API price is then unknown, never $0. */
+  priced?: boolean;
+  /** Who paid: a subscription plan, a metered key, Copilot credits or a local model. Absent from an older run. */
+  billing?: "plan" | "api" | "credits" | "local";
+  /** The fastest speed tier a request of the turn really ran at. */
+  speed?: "fast" | "ultrafast";
 };
 export type ComputerScreenInfo = ScreenInfo & { video?: boolean; superKey?: boolean };
 export type ComputerScreenInput = ScreenInput | { type: "key"; key: string; modifiers: ("cmd" | "ctrl" | "alt" | "shift" | "super")[] };
@@ -1117,6 +1159,8 @@ export type UnifiedHostStatus = {
   team?: string;
   bots?: number;
   requests?: number;
+  /** What that computer can do (its link's capabilities). */
+  capabilities?: string[];
 };
 /** One computer on Settings › Computers (desktop/fleet.mjs). "local" is this computer. */
 export type FleetHost = {
@@ -1605,7 +1649,23 @@ export interface ChannelAuditEntry {
   reason?: string;
 }
 
+/** A model (quota) or provider (sign-out) Botkins won't ask again until `until` (desktop/providers/failover.mjs). */
+export type ModelHold = {
+  kind: "quota" | "signed_out";
+  key: string;
+  provider: string;
+  model?: string;
+  since: number;
+  until: number;
+  strikes?: number;
+  /** A repeated sign-out: held 30 days instead of 24 hours. */
+  stretched?: boolean;
+  reason?: string;
+};
+
 export type State = {
+  /** Models and providers on hold ("model-failover-v1"), soonest to end first. */
+  modelHolds?: ModelHold[];
   /** Which computer's workspace this is: null for this one, else the paired computer in use. */
   remote?: {
     using: { id: string; name: string; state: "idle" | "connecting" | "online" | "offline" | "revoked"; route: "direct" | "relay" | null; version: string | null; capabilities: string[]; member?: true; team?: string } | null;
@@ -1646,7 +1706,7 @@ export type State = {
   requests: AgentRequest[];
   sections: Section[];
   /** The person's own sections on the Chats page, in their order ("chat-sections-v1"). Left out when the computer in use has none. */
-  chatSections?: Section[];
+  chatSections?: ChatSection[];
   /** Bot templates the person saved or imported. */
   templates?: BotTemplate[];
   /** Feed posts, ideas and goals that bots publish to Today. */
@@ -1801,6 +1861,11 @@ export type UsageTotals = {
   aiCredits?: number;
   /** Turns that reported a cost. */
   priced: number;
+  /** The priced turns' tokens at API list price, in USD, and how many turns had one. Absent from an older computer. */
+  apiCost?: number;
+  apiPriced?: number;
+  /** The same totals by billing kind ("plan", "api", "credits", "local", "unknown" for older runs); never added into one spend. Absent from an older computer. */
+  billing?: Record<string, { turns: number; apiCost: number; apiPriced: number; cost: number; priced: number; aiCredits: number }>;
   /** Read from cache ÷ (uncached input + read + written), over runs that count it; null when none do, absent from an older computer. */
   cacheHitRate?: number | null;
   /** How the turns went: their typical time, first token, tools and how they ended. Absent from an older computer. */
@@ -1826,9 +1891,9 @@ export type UsageReport = {
   /** The custom range the report covers, and whether its chart is by hour or by day. */
   range?: { from: number; to: number };
   bucket?: "hour" | "day";
-};
-/** What a usage report or its export is narrowed to. */
-export type UsageFilter = { harness?: string; /** A custom range ("usage-range-v1"): ms since 1970. */ range?: { from: number; to: number } };
+} & Pick<import("./shared/usageView").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing">;
+/** What a usage report or its export is narrowed to, and how its series is grouped ("usage-cost-v2"). */
+export type UsageFilter = { harness?: string; botId?: string; chatId?: string; billing?: import("./shared/usageView").BillingKind; group?: import("./shared/usageView").UsageGroup; /** A custom range ("usage-range-v1"): ms since 1970. */ range?: { from: number; to: number } };
 export type UsageExportRequest = import("./shared/usageView").UsageExportRequest;
 /** One limit of a provider's plan, as the provider stated it (docs/PROVIDER_USAGE.md). */
 export type ProviderLimit = {
@@ -1969,11 +2034,15 @@ declare global {
       profileMarkMigrationPrompted(): Promise<ProfileState>;
       models(): Promise<ModelInfo[]>;
       setModel(
-        scope: "global" | "routines" | "subagents" | "bot" | "chat",
+        scope: "global" | "routines" | "subagents" | "compaction" | "backup" | "botBackup" | "bot" | "chat",
         id: string | null,
         value: ModelChoice | null,
         fastMode?: FastMode | null,
       ): Promise<void>;
+      /** Models and providers on hold for a quota or a sign-out ("model-failover-v1"). */
+      modelHolds(): Promise<ModelHold[]>;
+      /** Ends one hold early; answers the holds left. */
+      clearModelHold(key: string): Promise<ModelHold[]>;
       setPreferences(
         patch: Partial<Omit<Preferences, "model" | "appearance" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot">> & {
           appearance?: Partial<Appearance>;
@@ -2037,8 +2106,10 @@ declare global {
       "link.spaces.here": (id: string | null, panelId?: string) => Promise<void>;
       "link.team.setLinkSharing": (on: boolean) => Promise<void>;
       // Sections on the Chats page ("chat-sections-v1"): the link keeps them, for the owner here.
-      "link.chats.addSection": (name: string) => Promise<string>;
-      "link.chats.renameSection": (id: string, name: string) => Promise<null>;
+      /** `filters` needs "chat-section-filters-v1" on the computer in use; `chatId` files that chat in the new section. */
+      "link.chats.addSection": (name: string, filters?: ChatSectionFilters, chatId?: string) => Promise<string>;
+      /** `filters` left out keeps the rules; given, it replaces them. */
+      "link.chats.renameSection": (id: string, name: string, filters?: ChatSectionFilters) => Promise<null>;
       "link.chats.deleteSection": (id: string) => Promise<null>;
       "link.chats.orderSections": (ids: string[]) => Promise<null>;
       "link.chats.setSection": (chatId: string, sectionId: string | null) => Promise<null>;
@@ -2124,6 +2195,13 @@ declare global {
       chooseProjectFolder(id: string, append?: boolean): Promise<string | null>;
       /** A new chat in a project with one bot, or 2 to 6 for a group. Every bot needs access. */
       startProjectChat(botIds: string[], projectId: string, mode?: ChatMode, folder?: string | null): Promise<string>;
+      /** A project's own chat, made the first time ("project-chat-v1"). `botId` is the agent it starts with. Returns its id. */
+      projectChat?(projectId: string, botId?: string): Promise<string>;
+      setProjectCoordinator?(projectId: string, coordinator: CoordinatorSetting | null): Promise<CoordinatorSetting | null>;
+      projectBrief?(projectId: string): Promise<ProjectBrief>;
+      setProjectBrief?(projectId: string, text: string): Promise<ProjectBrief>;
+      projectThreadStatus?(projectId: string): Promise<unknown>;
+      startProjectThread?(projectId: string, options: { botId: string; prompt: string; where?: "worktree" | "checkout" | "chat"; title?: string }): Promise<{ chatId: string; where: string; branch?: string }>;
       /** Jobs (desktop/jobs.mjs): where a project's jobs start, and the setup commands of its repository. */
       projectJobSetup(projectId: string, folder?: string): Promise<JobSetup>;
       /** The person saw the setup commands (`hash` is from projectJobSetup) and said yes. */
@@ -2151,6 +2229,16 @@ declare global {
       // Tasks board
       saveTask(data: TaskInput): Promise<string>;
       moveTask(id: string, status: TaskStatus | "archived", options?: { note?: string }): Promise<void>;
+      reviewTask(id: string, decision: "approved" | "changes_requested", note?: string): Promise<BotTask>;
+      /** Task pipelines ("task-pipelines-v1"). */
+      taskPipelines?(projectId?: string | null): Promise<TaskPipeline[]>;
+      saveTaskPipeline?(pipeline: { id?: string; name: string; description?: string; projectId?: string | null; stages: PipelineStage[] }): Promise<TaskPipeline>;
+      deleteTaskPipeline?(id: string): Promise<void>;
+      setProjectPipeline?(projectId: string, pipelineId: string | null): Promise<string | null>;
+      setTaskPipeline?(taskId: string, pipelineId: string | null): Promise<string>;
+      moveTaskStage?(taskId: string, stageId: string, note?: string): Promise<string>;
+      taskStageGate?(taskId: string, decision: "approve" | "send_back" | "ship", note?: string): Promise<string>;
+      taskNotes(id: string): Promise<TaskWorkingNote[]>;
       startTask(id: string): Promise<void>;
       deleteTask(id: string): Promise<void>;
       // Event-based Workflows
@@ -2545,7 +2633,7 @@ declare global {
       send(
         id: string,
         text: string,
-        options?: { clientMessageId?: string; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" },
+        options?: { clientMessageId?: string; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue"; agent?: MessageAgent },
       ): Promise<void>;
       stop(id: string): Promise<void>;
       /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */
@@ -2708,6 +2796,8 @@ declare global {
       /** Says which chat is open in the window (null for none), so a phone isn't pinged for it. */
       viewing(chatId: string | null): Promise<void>;
       usage(days: number, filter?: UsageFilter): Promise<UsageReport>;
+      /** The Prices view ("usage-cost-v2"): the source and its date, the overrides, and with a model its price. */
+      usagePrices?(model?: string): Promise<import("./shared/usageView").PriceInfo>;
       /** What the person did with a chat's side pane (docs/SIDE_PANE.md): chose a tab (null: Details), closed or pinned a panel, closed or opened the pane. */
       sidePane(chatId: string, action: "select" | "remove" | "pin" | "unpin" | "closed" | "opened", panelId?: string | null): Promise<void>;
       /** The computers this app is paired to, and the one in use. */
@@ -3713,6 +3803,10 @@ export type Preferences = {
   routineModel?: ModelChoice;
   /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
   subagentModel?: ModelChoice;
+  /** The Default compaction model ("compaction-models-v1"): compact-on-resume uses it before falling back to the chat's model. */
+  compactionModel?: ModelChoice;
+  /** The Backup model ("model-failover-v1"): a turn goes on with it when its model reaches a usage limit or its provider signs out. */
+  backupModel?: ModelChoice;
   appearance: Appearance;
   completionPosition?: import("./chatDisplay").ChatDisplay["completionPosition"];
   /** What selecting a bot does on this device: open Main chat (the usual), its latest chat, or a new one. */
@@ -3728,6 +3822,10 @@ export type Preferences = {
   showUpdates?: boolean;
   /** Show a card for the first web link in a reply. Private and local hosts are never fetched. */
   linkPreviews?: boolean;
+  /** The Botkins harness's model meter (providers/botkins/capabilities/meter.capability.mjs). Absent from an older computer. */
+  modelMeter?: "auto" | "on" | "off";
+  /** Per-model price overrides, USD per 1M tokens (desktop/pricing). */
+  pricing?: { overrides?: Record<string, { input: number; output: number; cacheRead?: number; cacheWrite?: number }> };
   /** Speak each new reply aloud in the open chat. */
   readAloud?: boolean;
   /** Show routine-owned chats in the chat list (off by default). */
@@ -3770,6 +3868,10 @@ export type Preferences = {
   carouselOrder?: string[];
   /** Saved views of the Usage screen, synced across devices. */
   usageViews?: import("./shared/usageView").UsageView[];
+  /** Synced order of the chips over the Threads list ("all", "unread", "running", "archived", "section:<id>"); the leftmost is the view Threads opens on. */
+  chatChipOrder?: string[];
+  /** The person's saved task filters ("task-factory-v1"), synced across the window and phones. */
+  taskFilters?: import("./shared/taskFactory").SavedTaskFilter[];
   /** Model used by headless Claude Code artifact sub-runs. */
   claudeArtifactModel?: "haiku" | "sonnet" | "opus";
   /**
@@ -3796,6 +3898,12 @@ export type Preferences = {
   longPromptCache?: boolean;
   /** Stop a tool that runs longer than this many minutes without progress (default 15, 0 = off). Missing on an older computer. */
   toolCallTimeoutMinutes?: number;
+  /** Idle window in minutes before resuming a large chat compacts its prior context with the compaction model (default 60, 0 = off). Missing on an older computer. */
+  compactOnResumeMinutes?: number;
+  /** Context window percentage that triggers auto-compaction (25 to 95, default 50). Missing on an older computer. */
+  autoCompactPercent?: number;
+  /** Context window percentage kept verbatim as the compaction retention floor (5 to 50, default 20). Missing on an older computer. */
+  compactKeepPercent?: number;
   /** How allowed tools load on each turn: "always" (default, all allowed tools up front) or "deferred" (on-demand tools behind tool_search). Missing on an older computer. */
   toolLoading?: "always" | "deferred";
   /**
@@ -4045,6 +4153,12 @@ export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: 
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
 /** A project workspace. With a folder, its chats are coding chats with modes and Changes. */
 export type Project = {
+  /** The bot wearing the project's Coordinator role, and its model and thinking ("project-coordinator-v1"). */
+  coordinator?: CoordinatorSetting;
+  /** The project's living Brief: goals, decisions and conventions. */
+  brief?: ProjectBrief;
+  /** The task pipeline new tasks in the project move through ("task-pipelines-v1"). */
+  defaultPipelineId?: string;
   folders?: string[];
   mode?: ChatMode;
   id: string;
@@ -4158,6 +4272,27 @@ export type TaskKind = "task" | "epic";
 export type TaskStatus = "later" | "ready" | "working" | "review" | "blocked" | "done";
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
 export type TaskReviewMode = "person" | "creator" | "auto" | "bot";
+export type TaskActorKind = "bot" | "person";
+export type TaskActor = { kind: TaskActorKind; id: string };
+export type TaskReviewRule = "all" | "any";
+export type TaskReviewDecision = {
+  decision: "approved" | "changes_requested";
+  note?: string;
+  at: number;
+  byName?: string;
+};
+export type TaskWorkingNote = {
+  id: string;
+  kind: "finding" | "decision" | "blocker" | "handoff";
+  text: string;
+  by: string;
+  botId?: string;
+  at: string;
+  unattended?: boolean;
+  task?: { id: string; title: string; status: string };
+  project?: string;
+  resolved?: { by: string; at: string; reason?: string };
+};
 export type TaskHistoryEntry = {
   at: number;
   by: string;
@@ -4172,9 +4307,17 @@ export type BotTask = {
   title: string;
   body: string;
   botId: string | null;
+  assignee?: TaskActor;
+  orchestrator?: TaskActor;
+  reviewers?: TaskActor[];
+  reviewRule?: TaskReviewRule;
+  reviewDecisions?: Record<string, TaskReviewDecision>;
+  targetDate?: string;
+  todoId?: string;
   priority: TaskPriority;
   status: TaskStatus | "archived";
   createdBy: string;
+  createdByPerson?: string;
   /** Chat where a bot created this task via task_create, for linking back. */
   createdChatId?: string;
   review?: TaskReviewMode;
@@ -4197,6 +4340,17 @@ export type BotTask = {
   problem?: string;
   pendingNote?: { text: string; by: string; byName?: string; from: TaskStatus | "archived"; at: number };
   history?: TaskHistoryEntry[];
+  /** Its task pipeline ("task-pipelines-v1"): a pipeline's id, or on an Epic the pipeline its new child tasks follow. */
+  pipelineId?: string;
+  /** The pipeline stage it is in, every stage it entered, and what an open gate waits on. */
+  stageId?: string;
+  stageHistory?: StageHistoryEntry[];
+  gate?: TaskGate;
+  /** The worktree thread a pipeline's Build stage made for it, and that thread's branch. */
+  threadChatId?: string;
+  branch?: string;
+  mergedSha?: string;
+  verifier?: TaskActor;
 };
 export type TaskInput = {
   id?: string;
@@ -4204,7 +4358,12 @@ export type TaskInput = {
   title: string;
   body?: string;
   botId?: string | null;
+  assignee?: TaskActor | null;
   orchestratorBotId?: string | null;
+  orchestrator?: TaskActor | null;
+  reviewers?: TaskActor[];
+  reviewRule?: TaskReviewRule | null;
+  targetDate?: string | null;
   projectId?: string | null;
   parentId?: string | null;
   dependsOn?: string[];
@@ -4212,6 +4371,8 @@ export type TaskInput = {
   status?: "later" | "ready";
   review?: TaskReviewMode;
   attachments?: Attachment[];
+  pipelineId?: string | null;
+  verifier?: TaskActor | null;
 };
 
 export type LinkPreview = { url: string; title: string; description: string; site: string; image?: string };

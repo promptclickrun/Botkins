@@ -1,17 +1,18 @@
-import { pullReference } from "@/link/pr-reference";
 // The composer's pickers, as on the desktop: "/" for commands and skills, "#" for records
 // (projects, wiki pages, files and artifacts) and then the chat's pull requests, "@" for bots (a
 // group chat's members and "everyone", or a one-bot chat's teammates) and then the records too, so
 // either key finds everything. The trigger is the word that ends at the caret (compose.ts).
 import { BookOpen, CheckSquare, Cpu, FileText, FolderKanban, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Layers, Shrink, Sparkles, SquareSlash, User, Users } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { ScrollView, Touchable } from "react-native-gesture-handler";
 import type { Bot, Capability, CommandOption, Mentionables, PullRequest } from "@/link/types";
 import { type DraftCommand, type DraftMention, matchCommandOptions, toDraftCommand } from "./compose";
+import type { RailRef } from "./rail";
 import { api } from "@/state/link";
-import { BotAvatar, radius, space, T, Tap, useTheme } from "@/ui";
+import { BotAvatar, haptic, radius, space, T, useTheme } from "@/ui";
 
-export { type DraftCommand, type DraftMention, findTrigger, MAX_MENTIONS, mentionKey, type Sigil, type Trigger, tokenOf } from "./compose";
+export { type DraftCommand, type DraftMention, findTrigger, MAX_MENTIONS, mentionKey, type Sigil, type Trigger } from "./compose";
 
 export type Option = {
   key: string;
@@ -19,8 +20,9 @@ export type Option = {
   title: string;
   subtitle?: string;
   leading: ReactNode;
-  /** The text put in place of the trigger, without the trailing space. */
-  insert?: string;
+  /** A person, bot or pull request: a rail chip, joined to the text only when sent (rail.ts). */
+  ref?: RailRef;
+  /** A record: a rail chip, sent as a mention that the computer turns into context. */
   mention?: DraftMention;
   /** A slash command or skill attached to the composer rail instead of inserted as text. */
   command?: DraftCommand;
@@ -154,7 +156,7 @@ export function personOptions(query: string, people: { id: string; name: string;
     title: person.name,
     subtitle: person.subtitle || undefined,
     leading: <User size={18} color={iconColor} strokeWidth={2.2} />,
-    insert: "@" + person.name,
+    ref: { kind: "person", id: person.id, name: person.name },
   }));
 }
 
@@ -166,10 +168,10 @@ export function botOptions(query: string, roster: Bot[], group: boolean, iconCol
     roster.filter((bot) => has(q, bot.name, bot.role)),
     (b) => b.name,
     q,
-  ).map((bot) => ({ key: "bot:" + bot.id, group: heading, title: bot.name, subtitle: bot.role || undefined, leading: <BotAvatar bot={bot} size={28} />, insert: "@" + bot.name }));
+  ).map((bot) => ({ key: "bot:" + bot.id, group: heading, title: bot.name, subtitle: bot.role || undefined, leading: <BotAvatar bot={bot} size={28} />, ref: { kind: "bot", id: bot.id, name: bot.name } }));
   // The desktop asks every member for "@everyone" (desktop/groups.mjs, `responders`).
   if (group && roster.length > 1 && has(q, "everyone", "all"))
-    out.push({ key: "bot:everyone", group: heading, title: "everyone", subtitle: "Every member answers", leading: <Users size={18} color={iconColor} strokeWidth={2.2} />, insert: "@everyone" });
+    out.push({ key: "bot:everyone", group: heading, title: "everyone", subtitle: "Every member answers", leading: <Users size={18} color={iconColor} strokeWidth={2.2} />, ref: { kind: "everyone" } });
   return out;
 }
 
@@ -250,7 +252,7 @@ export function pullOptions(items: PullRequest[], colors: { success: string; fai
       title: "#" + pull.number + " " + pull.title,
       subtitle: [state, pull.author].filter(Boolean).join(" · "),
       leading: <Icon size={18} color={tint} strokeWidth={2.2} accessibilityLabel={state} />,
-      insert: pullReference(pull),
+      ref: { kind: "pr", number: pull.number, title: pull.title, url: pull.url },
     };
   });
 }
@@ -259,7 +261,7 @@ export function pullOptions(items: PullRequest[], colors: { success: string; fai
 
 const ROW = 48;
 
-/** The suggestions, directly above the composer. Taps keep the keyboard up. */
+/** The suggestions, directly above the composer. Taps keep the keyboard up and always register on first press. */
 export function SuggestionList({ options, onPick, loading, note, label }: { options: Option[]; onPick: (option: Option) => void; loading?: boolean; note?: string; label: string }) {
   const { colors } = useTheme();
   const groups: { name: string; options: Option[] }[] = [];
@@ -283,17 +285,21 @@ export function SuggestionList({ options, onPick, loading, note, label }: { opti
               </T>
             ) : null}
             {group.options.map((option) => (
-              <Tap
+              <Touchable
                 key={option.key}
-                onPress={() => onPick(option)}
-                feel="select"
-                sink={1}
-                hitSlop={0}
+                accessible
+                accessibilityRole="button"
                 accessibilityLabel={option.title + (option.subtitle ? ", " + option.subtitle : "")}
+                underlayColor={colors.sunken}
+                activeUnderlayOpacity={0.7}
+                onPress={() => {
+                  haptic.select();
+                  onPick(option);
+                }}
                 style={{ minHeight: ROW, paddingHorizontal: space.lg, paddingVertical: 4, flexDirection: "row", alignItems: "center", gap: space.md }}
               >
-                <View style={{ width: 28, alignItems: "center" }}>{option.leading}</View>
-                <View style={{ flex: 1, minWidth: 0 }}>
+                <View pointerEvents="none" style={{ width: 28, alignItems: "center" }}>{option.leading}</View>
+                <View pointerEvents="none" style={{ flex: 1, minWidth: 0 }}>
                   <T variant="subhead" weight="600" numberOfLines={1}>
                     {option.title}
                   </T>
@@ -303,7 +309,7 @@ export function SuggestionList({ options, onPick, loading, note, label }: { opti
                     </T>
                   )}
                 </View>
-              </Tap>
+              </Touchable>
             ))}
           </View>
         ))}

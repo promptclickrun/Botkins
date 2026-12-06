@@ -7,10 +7,14 @@ import { ProviderSession } from "../../provider.mjs";
 import { buildInventory, resolvePrompt } from "../../commands.mjs";
 import { resumeOrRecover } from "../../sessions.mjs";
 import { skillChoices, skillSupport } from "../../skills.mjs";
-import { capImages } from "../../pi/extension-shared.mjs";
+import { capImages, createImageCapState, MAX_IMAGES } from "../../pi/extension-shared.mjs";
 import { botkinsHarnessPrompt } from "../prompt.mjs";
 import { harnessShell } from "../shell.mjs";
+import { harnessRead } from "../output-caps.mjs";
+import { compactionSettingsForWindow } from "../micro-compaction.mjs";
+import { registerMicroCompaction } from "../capabilities/compaction.capability.mjs";
 import { timingHooks } from "../capabilities/timing.capability.mjs";
+import { meterHooks } from "../capabilities/meter.capability.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult } from "../../pi/plan.mjs";
 import { EXTRA_USAGE, errorText, parsePiMcpNotify } from "../../pi/index.mjs";
 import { scrubText } from "../gate.mjs";
@@ -53,16 +57,16 @@ export class BotkinsHarnessSession extends ProviderSession {
    */
   compatible(spec) {
     const sent = tools => (tools ?? []).map(({ name, description, parameters }) => ({ name, description: description ?? "", parameters: parameters ?? null }));
-    return ["folder", "sourcesOnly", "temporary", "coding", "skills", "instructions", "context", "cacheRetention", "inference", "mcpServers", "servers", "skillList", "packages", "model"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
+    return ["folder", "sourcesOnly", "temporary", "coding", "skills", "instructions", "context", "cacheRetention", "compaction", "inference", "mcpServers", "servers", "skillList", "packages", "model"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
       isDeepStrictEqual(sent(this.spec.tools), sent(spec.tools));
   }
 
   async reopen(spec) {
-    await this.switchModel(spec.model);
+    if (!isDeepStrictEqual(this.model, spec.model)) await this.switchModel(spec.model);
     this.spec = spec;
     this.closed = false;
     this.mode = "interactive";
-    if (this.agentSession) await this.loadTools();
+    if (this.agentSession && !this.tools?.size) await this.loadTools();
   }
 
   on(handler) { this.handlers.add(handler); return () => this.handlers.delete(handler); }
@@ -94,9 +98,16 @@ export class BotkinsHarnessSession extends ProviderSession {
     for (const [name, config] of Object.entries(this.servers)) pi.registerMcpServer(name, config);
     pi.on("before_agent_start", event => ({ systemPrompt: botkinsHarnessPrompt(event.systemPrompt, this.instructions) }));
     timingHooks(pi, this);
+    meterHooks(pi, this);
+    const imageState = createImageCapState();
     pi.on("context", event => {
-      const messages = capImages(event.messages);
+      const messages = capImages(event.messages, MAX_IMAGES, { state: imageState });
       if (messages) return { messages };
+    });
+    registerMicroCompaction(pi, {
+      cacheRetention: () => this.spec?.cacheRetention ?? "short",
+      compaction: () => this.spec?.compaction,
+      contextWindow: () => this.agentSession?.model?.contextWindow,
     });
     pi.on("tool_call", async event => {
       const info = pi.getAllTools().find(tool => tool.name === event.toolName);
@@ -111,7 +122,7 @@ export class BotkinsHarnessSession extends ProviderSession {
         managed: !!(info?.managedApprovalRequired || event.managedApprovalRequired || event.managedSettingsEnabled),
         sandboxEscape: !!(event.requestSandboxBypass || event.requestSandboxPermissive || event.sandboxPathGrant),
         native: (info?.sourceInfo?.path === "builtin:" + event.toolName && info.sourceInfo.source === "builtin") ||
-          (event.toolName === "bash" && info?.sourceInfo?.source === "sdk" && info.sourceInfo.path === "<sdk:bash>" && !this.tools.has("bash")),
+          ((event.toolName === "bash" || event.toolName === "read") && info?.sourceInfo?.source === "sdk" && info.sourceInfo.path === `<sdk:${event.toolName}>` && !this.tools.has(event.toolName)),
         ...(server && { mcpServerName: server, mcpToolName: remote, readOnly: info.annotations?.readOnlyHint === true && !info.annotations?.destructiveHint }) });
       if (answer === true) return;
       if (answer?.input && !answer.deny) {
@@ -139,7 +150,7 @@ export class BotkinsHarnessSession extends ProviderSession {
   async build() {
     const { spec, provider } = this;
     // Loaded here, on first use, not when Botkins starts (index.mjs VERSION says why).
-    const { createAgentSession, createBashToolDefinition, createMcpExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import("@earendil-works/pi-coding-agent");
+    const { createAgentSession, createBashToolDefinition, createMcpExtension, createReadToolDefinition, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import("@earendil-works/pi-coding-agent");
     const cwd = spec.folder ?? provider.agentDir;
     const { agentDir, sessionDir } = provider;
     this.runtime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false, allowModelNetwork: false });
@@ -171,7 +182,26 @@ export class BotkinsHarnessSession extends ProviderSession {
     this.servers = await provider.mcpFor(spec, this);
     await this.loadTools();
     this.instructions = this.ctx ? (spec.instructions ?? '') + (spec.context ?? '') : (spec.instructions ?? "") + (this.tools.has("update_plan") ? "\n\n" + PLAN_INSTRUCTIONS + "\n\n" : "") + this.skills.instructions + (spec.context ?? "");
-    const settingsManager = SettingsManager.inMemory();
+    const initialModel = this.target();
+    const compactionPref = spec.compaction ?? {};
+    const compactionModelOverrides = {};
+    for (const { name, config } of spec.inference?.providers ?? []) {
+      for (const m of config?.models ?? []) {
+        if (m?.id && Number.isFinite(m.contextWindow) && m.contextWindow > 0) {
+          const c = compactionSettingsForWindow(m.contextWindow, compactionPref);
+          compactionModelOverrides[`${name}/${m.id}`] = { reserveTokens: c.reserveTokens, keepRecentTokens: c.keepRecentTokens };
+        }
+      }
+    }
+    const baseCompaction = compactionSettingsForWindow(initialModel?.contextWindow, compactionPref);
+    const settingsManager = SettingsManager.inMemory({
+      compaction: {
+        enabled: true,
+        reserveTokens: baseCompaction.reserveTokens,
+        keepRecentTokens: baseCompaction.keepRecentTokens,
+        ...(Object.keys(compactionModelOverrides).length ? { modelOverrides: compactionModelOverrides } : {}),
+      },
+    });
     const factories = [pi => this.extension(pi)];
     const hasServers = Object.keys(this.servers).length > 0;
     // Pi's MCP extension spills oversized output before tool_result and exposes no spill option.
@@ -187,12 +217,13 @@ export class BotkinsHarnessSession extends ProviderSession {
     // A package that fails to load is left out, as Pi leaves out a broken `-e` extension. Botkins' own must load.
     const error = resourceLoader.getExtensions().errors.find(e => !packageOf(e.path, packages));
     if (error) throw new Error("Botkins couldn't load its session extension: " + error.error);
-    const customTools = [...this.tools.values()].map(tool => ({ ...tool, execute: (...args) => this.tools.get(tool.name).execute(...args) }));
+    const customTools = [...this.tools.values()].map(tool => this.cancellable({ ...tool, execute: (...args) => this.tools.get(tool.name).execute(...args) }));
     if (!spec.sourcesOnly) {
       const env = await cliEnv({}, provider.env);
-      customTools.push(harnessShell(createBashToolDefinition(cwd, { spawnHook: ctx => ({ ...ctx, env: { ...env } }) }), cwd));
+      customTools.push(this.cancellable(harnessShell(createBashToolDefinition(cwd, { spawnHook: ctx => ({ ...ctx, env: { ...env } }) }), cwd)));
+      customTools.push(this.cancellable(harnessRead(createReadToolDefinition(cwd))));
     }
-    const { session } = await createAgentSession({ cwd, agentDir, modelRuntime: this.runtime, model: this.target(), thinkingLevel: level(this.model.reasoningEffort),
+    const { session } = await createAgentSession({ cwd, agentDir, modelRuntime: this.runtime, model: initialModel, thinkingLevel: level(this.model.reasoningEffort),
       settingsManager, sessionManager, resourceLoader, noTools: "all", tools: [...(spec.sourcesOnly ? [] : coding), ...this.tools.keys(), ...(hasServers ? ["mcp__*"] : []), ...packageTools(resourceLoader, packages)], customTools });
     this.agentSession = session;
     // Capability modules may bind the SDK's UI context (dialogs). Their methods start from the SDK's own no-op UI.
@@ -228,7 +259,8 @@ export class BotkinsHarnessSession extends ProviderSession {
       this.sessionStarted = true;
       const hooked = await this.gate.prompt(message.prompt);
       if (hooked.block || this.stopRequested || this.closed) return { text: "" };
-      const turn = this.turn = { startedAt, lease:crypto.randomUUID(), toolRegistry:new Map(), rows: new Map(), text: "", pending: [] };
+      // The model meter's settings for this turn (capabilities/meter.capability.mjs) ride on the message, not the session.
+      const turn = this.turn = { startedAt, lease:crypto.randomUUID(), toolRegistry:new Map(), rows: new Map(), calls: new Map(), text: "", pending: [], ...(message.meter && { meterSpec: message.meter }) };
       if (timeoutMs > 0) timer = setTimeout(() => { timedOut = true; void this.abort(); }, timeoutMs);
       let prompt = [this.lost, this.mode === "plan" && "Plan mode: do not change any file. Work out a plan, show it, and ask before carrying it out.", started,
         withFiles({ ...message, prompt: hooked.prompt })].filter(Boolean).join("\n\n");
@@ -301,6 +333,39 @@ export class BotkinsHarnessSession extends ProviderSession {
   }
 
   async abort() { this.stopRequested = true; stopDialogs(this); this.gate?.cancel?.(); await this.agentSession?.abort(); }
+
+  /**
+   * Gives each call of `tool` its own stop, so cancelTool can end that one call and the turn goes
+   * on. The call's signal also follows the turn's, so Stop still ends it as before.
+   */
+  cancellable(tool) {
+    return { ...tool, execute: async (id, input, signal, onUpdate, ctx) => {
+      const calls = this.turn?.calls;
+      if (!calls) return tool.execute(id, input, signal, onUpdate, ctx);
+      const call = { controller: new AbortController(), cancelled: Promise.withResolvers() };
+      const follow = () => call.controller.abort(signal.reason);
+      if (signal?.aborted) follow(); else signal?.addEventListener("abort", follow, { once: true });
+      calls.set(id, call);
+      try {
+        // A tool that ignores its signal still ends here: the model gets the reason now.
+        return await Promise.race([tool.execute(id, input, call.controller.signal, onUpdate, ctx), call.cancelled.promise]);
+      } finally {
+        signal?.removeEventListener("abort", follow);
+        calls.delete(id);
+      }
+    } };
+  }
+
+  /** Ends one running call as a failed call that says `reason`. False when no such call runs now. */
+  async cancelTool(id, reason) {
+    const call = this.turn?.calls?.get(id);
+    if (!call) return false;
+    this.turn.calls.delete(id);
+    call.cancelled.reject(new Error(reason));
+    call.controller.abort(new Error(reason));
+    return true;
+  }
+
   async close({ discard = false } = {}) {
     this.closed = true;
     this.handlers.clear();

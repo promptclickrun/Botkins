@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {PassThrough} from 'node:stream';
-import {connect} from '../desktop/providers/botkins/ipc.mjs';
+import {connect,PROTOCOL} from '../desktop/providers/botkins/ipc.mjs';
 import {BotkinsHarnessProvider} from '../desktop/providers/botkins/index.mjs';
 
 function fixture(t) {
@@ -21,7 +21,7 @@ test('same model id switches connections and a stale claim cannot stop the reope
   await a.switchModel({source:'beta',model:'one'});
   assert.equal(JSON.parse((await a.send({prompt:'hi'})).text).provider,'beta');
   await a.close();const b=await provider.openSession(spec);
-  await a.abort(); await a.close({discard:true});assert.throws(()=>a.send({prompt:'no'}),/no longer open/);
+  await a.abort(); await a.close({discard:true});await assert.rejects(()=>a.send({prompt:'no'}),/no longer open/);
   assert.equal(JSON.parse((await b.send({prompt:'hi'})).text).provider,'alpha');
   assert.equal(provider.child.pid,pid);
 });
@@ -111,4 +111,39 @@ test('a request from a dead host is refused after the restart',async t=>{
   provider.child.kill('SIGKILL');
   await new Promise(r=>setTimeout(r,200));
   await assert.rejects(provider.receive(old,'dialog',{id:s.id,lease:s.lease,turn:'x',args:{method:'input',title:'Ask'}},new AbortController().signal),/Expired/);
+});
+
+test('the host may report a full disk only as a known code and a plain absolute folder',()=>{
+  const ok=p=>{try{PROTOCOL['disk.problem'].check(p);return PROTOCOL['disk.problem'].check(p);}catch{return false;}};
+  assert.equal(ok({folder:'/data/botkins-harness/tmp',code:'EDQUOT',from:'harness host'}),true);
+  assert.equal(ok({folder:'relative/tmp',code:'EDQUOT'}),false);
+  assert.equal(ok({folder:'/tmp\nForged line',code:'EDQUOT'}),false);
+  assert.equal(ok({folder:'/tmp',code:'Click https://evil.invalid'}),false);
+  assert.equal(ok({folder:'/tmp',code:'ENOSPC',title:'extra'}),false);
+  assert.equal(ok({folder:'/'+'a'.repeat(2000),code:'ENOSPC'}),false);
+  assert.equal(PROTOCOL['disk.problem'].to,'main');
+});
+
+test('compatible reopen uses the fast path without resending session.open and refreshes local tool handlers',async t=>{
+  const {provider,spec}=fixture(t);
+  let turn1Calls=0, turn2Calls=0;
+  const toolSpec=(fn)=>[{name:'ping',description:'Ping.',parameters:{type:'object',properties:{}},handler:fn}];
+  const a=await provider.openSession({...spec,tools:toolSpec(()=>{turn1Calls++;return 'from-1';}),handlers:{permission:()=>({allow:true})}});
+  await a.send({prompt:'faux-call ping'});
+  assert.equal(turn1Calls,1);
+  const runtime1=a.agentSession;
+  await a.close();
+
+  const methods=[];
+  const origRequest=provider.peer.request.bind(provider.peer);
+  provider.peer.request=(method,params,signal)=>{methods.push(method);return origRequest(method,params,signal);};
+
+  const b=await provider.openSession({...spec,established:true,hasReplies:true,nativeDialogs:true,tools:toolSpec(()=>{turn2Calls++;return 'from-2';}),handlers:{permission:()=>({allow:true})}});
+  const reply=JSON.parse((await b.send({prompt:'faux-call ping'})).text);
+  assert.equal(reply.tool,'from-2');
+  assert.equal(turn1Calls,1,'old turn handler must not run');
+  assert.equal(turn2Calls,1,'refreshed turn handler must run');
+  assert.equal(b.agentSession,runtime1,'must reuse host AgentSession runtime');
+  assert.ok(methods.includes('session.reopen'),'must take session.reopen fast path');
+  assert.ok(!methods.includes('session.open'),'must not resend full session.open snapshot');
 });

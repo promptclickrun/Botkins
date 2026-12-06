@@ -1,4 +1,5 @@
 import AlertActions, { hasProactiveTeam } from "./AlertActions";
+import { helloLine, starterPrompts } from "./shared/starterPrompts";
 import WorkflowActionCard from "./WorkflowActionCard";
 import A2uiSurface from "./A2uiSurface";
 import {
@@ -70,6 +71,7 @@ import { finishedCrewLine, storyChapters, storySteps, type StoryUpdate } from ".
 import { QuoteContext } from "./Composer";
 import { MentionChips } from "./MentionMenu";
 import { AgentMessageRail, IncomingAgentRail } from "./AgentMessageRail";
+import { ProjectResultCard } from "./ProjectResultCard";
 import { answerReceiptLabel, buildTurnDispatches, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { isStepCoveredByRail } from "./activityModel";
 import RequestPanel from "./RequestPanel";
@@ -92,6 +94,7 @@ import {
 import { ChatFind } from "./ChatFind";
 import { keptUnread } from "./unread";
 import ContextDetails from "./ContextDetails";
+import { chatLine, runningApi, type CostRun } from "./shared/costMeter";
 import { BotAvatar, activityLabel, botActivity, chatActivity, useOutcome } from "./Avatar";
 import type { ChatDetails } from "./ChatSide";
 import SidePane, { paneAction, useNarrow, usePaneAsk, type Inspect } from "./SidePane";
@@ -108,7 +111,7 @@ import { PersonBadge, useMentionDirectory, type ChatPerson } from "./PersonBadge
 import type { Bot, Chat, ChatMode, Message, Run, State } from "./types";
 import { closed, sessionTodos, TRANSFER_TODOS } from "../desktop/link/session-todos";
 import { CONTINUE_OPEN_STEPS, keptLine, openLine } from "./keep";
-import { chatDisplayEntries, isVoiceTranscriptInterim, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
+import { chatDisplayEntries, isVoiceTranscriptInterim, latestActiveInterimKey, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
 import { teamCan } from "./teamAccess";
 import { regenerateTitleItem, useMenu } from "./Pages";
 import {
@@ -140,39 +143,9 @@ export type SideAnswer = { question: string; answer?: string; error?: string };
 
 const failed = ["Needs you", "Interrupted", "Stopped"];
 
-/** Starter prompts that fit a bot's role. */
+/** Starter prompts that fit a bot's preset or role (shared with the phone). */
 function starters(bot: Bot) {
-  // The role decides first; instructions only when the role says nothing specific.
-  const role = (bot.name + " " + bot.role).toLowerCase();
-  const generic = /everyday|general|assistant|helper/.test(role);
-  const t = generic ? role : role + " " + bot.instructions.toLowerCase();
-  if (/cod|software|program|develop|engineer|debug/.test(t))
-    return [
-      "Explain what this code does, step by step",
-      "Write a small script that renames files by date",
-      "Review a function for bugs and edge cases",
-      "Set up a new project folder with a README",
-    ];
-  if (/research|investigat|evidence|analy|scout/.test(t))
-    return [
-      "Research a topic and summarize the evidence",
-      "Compare two options and list the tradeoffs",
-      "Find what changed recently on a subject",
-      "Check whether a claim holds up",
-    ];
-  if (/writ|edit|prose|copy|blog|draft/.test(t))
-    return [
-      "Tighten this paragraph without changing its meaning",
-      "Draft a friendly follow-up email",
-      "Outline a blog post on a topic I choose",
-      "Suggest five titles for my draft",
-    ];
-  return [
-    "Help me plan my week",
-    "Break a big task into small steps",
-    "Draft a short email for me",
-    "Brainstorm ideas for a weekend project",
-  ];
+  return starterPrompts(bot);
 }
 
 const busy0 = (state: State, chatId: string) => state.streams[chatId] !== undefined;
@@ -325,6 +298,8 @@ function ChatViewBody({
   toggleList,
   listName = "threads",
   row,
+  paneAsDrawer,
+  onPaneBeside,
 }: {
   updates: WindowState;
   completions: CompletionScroll;
@@ -362,8 +337,12 @@ function ChatViewBody({
   toggleList?: () => void;
   /** What that list holds, for the button's name: "threads", or "your bots" on Main. */
   listName?: string;
+  /** Told whether the side pane is open beside the chat (not as a drawer), so the window can fold the side column for it. */
+  onPaneBeside?: (beside: boolean) => void;
   /** The row of bots (src/BotRow.tsx), drawn in place of the chat's face and title: Main with its side list collapsed. */
   row?: ReactNode;
+  /** The side pane opens over the chat, only when asked for (a project's workspace, src/ProjectWorkspace.tsx). */
+  paneAsDrawer?: boolean;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   // Two-state follow FSM: content growth never releases follow; only explicit user scroll/wheel/touch/key intent does.
@@ -397,7 +376,8 @@ function ChatViewBody({
   const members = (chat.botIds ?? [])
     .map((id) => state.bots.find((b) => b.id === id))
     .filter((b): b is Bot => !!b);
-  const group = (chat.botIds?.length ?? 0) >= 2;
+  // A project's own chat is a group underneath: one agent per message, picked in the composer ("project-chat-v1").
+  const group = !!chat.projectChat || (chat.botIds?.length ?? 0) >= 2;
   // A one-bot thread with a name of its own ("New chat" is the name of one that has none yet).
   const threadName = !group && !chat.main && !!chat.title && chat.title !== "New chat";
   const ownMain = chat.main && chat.createdBy === (state.team && "me" in state.team ? state.team.me.memberId : undefined);
@@ -433,6 +413,12 @@ function ChatViewBody({
     );
   };
   const project = chat.projectId ? state.projects?.find((p) => p.id === chat.projectId) : undefined;
+  /** In a project chat, who a person's message went to, and on which model. */
+  const agentCaption = (m: Message) => {
+    if (!chat.projectChat || !m.agent) return null;
+    const to = state.bots.find((b) => b.id === m.agent!.botId)?.name ?? "Removed bot";
+    return <small className="message-agent">{"To " + to + (m.agent.model ? " · " + modelLabel(m.agent.model, models, defaultProvider) : "")}</small>;
+  };
   const canManageAgents = teamCan(state, "agents", "manage");
   // "Invite" in the header, when the computer in use keeps chat people and the team has someone to invite.
   const peopleView = chatPeopleView(state, chat);
@@ -462,6 +448,24 @@ function ChatViewBody({
   const islandMode = !group && (stepsMode === "open" || (showThinking && thinkingMode === "open"));
   const chatRuns = state.runs.filter((r) => r.chatId === chat.id);
   const runs = new Map(chatRuns.map((r) => [r.id, r]));
+  // Settings › Chat › Show usage under replies (synced chatDisplay): a faint line under the last finished reply of each turn.
+  const usageLine = state.settings.chatDisplay?.usageLine === true ? (state.settings.chatDisplay.usageLineShows ?? "cost") : null;
+  const chatApiByRun = useMemo(() => (usageLine === "cost" ? runningApi(chatRuns as CostRun[]) : null), [usageLine, state.runs, chat.id]);
+  const lastReplyOfRun = useMemo(() => {
+    const last = new Map<string, number>();
+    if (!usageLine) return last;
+    chat.messages.forEach((message, index) => {
+      if (message.role === "assistant" && !message.interim && !isSilentMessage(message) && message.runId) last.set(message.runId, index);
+    });
+    return last;
+  }, [usageLine, chat.messages]);
+  const usageUnder = (m: Message, index: number) => {
+    if (!usageLine || m.role !== "assistant" || !m.runId || lastReplyOfRun.get(m.runId) !== index) return null;
+    const run = runs.get(m.runId);
+    const line = run ? chatLine(run as CostRun, usageLine, chatApiByRun?.get(run.id)) : null;
+    // Shown only: never part of the message, so it is not copied, exported, read aloud or sent to a model.
+    return line ? <small className="usage-line" aria-label={"Usage: " + line}>{line}</small> : null;
+  };
   const latest = chat.main ? chatRuns.find(run => run.forkId === chat.activeFork) : chatRuns[0];
   // A question whose turn went on without an answer waits behind the ones a turn is waiting on, and is not "waiting" for the turn.
   const requests = state.requests.filter((r) => r.chatId === chat.id).sort((a, b) => Number(!!a.detached) - Number(!!b.detached));
@@ -487,12 +491,14 @@ function ChatViewBody({
   // the pane is a drawer over the conversation instead, open only when asked for.
   const [sideOpen, setSideOpen] = useState(() => {
     try {
-      return localStorage.getItem("botkins.chatSide") !== "0";
+      // Hidden until the person (or a bot) opens it; once opened it stays open from chat to chat.
+      return localStorage.getItem("botkins.chatSide") === "1";
     } catch {
-      return true;
+      return false;
     }
   });
-  const narrow = useNarrow(!!listShown);
+  // In a project's workspace the rails take the room: the side pane opens over the chat, when asked for.
+  const narrow = useNarrow(!!listShown) || !!paneAsDrawer;
   const [paneDrawer, setPaneDrawer] = useState(false);
   const [pull, setPull] = useState<{ url: string; chatId: string }>();
   const [preview, setPreview] = useState<(FilePreview & { chatId: string })>();
@@ -507,6 +513,11 @@ function ChatViewBody({
   const paneAllowed = true;
   const paneShown = paneAllowed && (narrow ? paneDrawer : sideOpen);
   const detailsButton = useRef<HTMLButtonElement>(null);
+  const paneBeside = paneShown && !narrow;
+  useEffect(() => {
+    onPaneBeside?.(paneBeside);
+  }, [paneBeside, onPaneBeside]);
+  useEffect(() => () => onPaneBeside?.(false), [onPaneBeside]);
   useEffect(() => setPaneDrawer(false), [chat.id]);
   const showPane = (open: boolean) => {
     if (narrow) return setPaneDrawer(open);
@@ -1364,6 +1375,7 @@ function ChatViewBody({
       )}
       {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
       <Reactions state={state} message={m} botId={chat.botId} />
+      {usageUnder(m, index)}
       {footer ?? actions(m, index)}
     </article>
   );
@@ -1393,21 +1405,25 @@ function ChatViewBody({
     // Older hosts send the currently streaming thought before they publish timed reasoning.
     const orderedRun = live && !run.reasoning?.length && liveThinking?.trim()
       ? { ...run, reasoning: [{ id: "live", text: liveThinking, started: run.time }] } : run;
-    for (const event of orderedRunEvents(orderedRun, chat.messages, { includeReplies: group, includeHelperSteps: true })) {
+    const timelineEvents = orderedRunEvents(orderedRun, chat.messages, { includeReplies: group, includeHelperSteps: true });
+    const lastActiveInterimKey = latestActiveInterimKey(timelineEvents, live);
+    for (const event of timelineEvents) {
       if (event.kind === "interim" || event.kind === "reasoning") {
         const isReasoning = event.kind === "reasoning";
         const hasTextContent = !!event.value.text.trim();
         if (isReasoning && !hasTextContent) continue;
         if (!isReasoning && hasTextContent && showUpdates) receiptUpdates.push({ key: event.key, at: event.at, text: event.value.text });
         if (hasTextContent) {
+          const isLatestActiveInterim = !isReasoning && live && event.key === lastActiveInterimKey;
           const update = isReasoning
             ? <ReasoningUpdate text={event.value.text} />
-            : <InterimUpdate text={event.value.text} files={files} />;
+            : <InterimUpdate text={event.value.text} files={files} active={isLatestActiveInterim} />;
+          const settled = isReasoning ? update : <InterimUpdate text={event.value.text} files={files} active={false} />;
           events.push({
             kind: event.kind, at: event.at, order: event.order, key: event.key,
             body: isReasoning ? (showThinking && thinkingMode === "open" && !islandMode ? update : null) : (updateInChat({ live, showUpdates, showThinking, thinkingMode, islandMode }) ? update : null),
-            fold: isReasoning ? (showThinking && thinkingMode !== "hidden" ? update : null) : (showUpdates ? update : null),
-            details: update,
+            fold: isReasoning ? (showThinking && thinkingMode !== "hidden" ? update : null) : (showUpdates ? settled : null),
+            details: settled,
           });
         }
         if (!isReasoning) {
@@ -1715,7 +1731,9 @@ function ChatViewBody({
           {/* A thread that has a name is headed by it, with its bot under it; a main chat is the bot's own. */}
           <h2>{group || threadName ? chat.title : bot.name}</h2>
           <small>
-            {group
+            {chat.projectChat
+              ? "Project chat" + (members.length ? " · " + members.map((m) => m.name).join(", ") : "")
+              : group
               ? chat.title === members.map((m) => m.name).join(", ")
                 ? "Group chat · " + members.length + " bots"
                 : members.map((m) => m.name).join(", ")
@@ -1761,6 +1779,7 @@ function ChatViewBody({
                 <ContextDetails
                   chat={chat}
                   runs={state.runs.filter((r) => r.chatId === chat.id)}
+                  fallbackModel={model}
                   busy={busy}
                   close={() => setContextOpen(false)}
                   compact={() => {
@@ -1833,7 +1852,13 @@ function ChatViewBody({
           onKeyDown={noteUserScrollIntent}
         >
           <div className="chat-column">
-          {chat.messages.length === 0 && !timelineBusy && !pending.length && group && (
+          {chat.messages.length === 0 && !timelineBusy && !pending.length && chat.projectChat && (
+            <div className="emptychat group-empty">
+              <h2>{"Talk about " + (project?.name ?? "this project")}</h2>
+              <p>Pick the agent and model for each message below. Everyone here works from the same conversation.</p>
+            </div>
+          )}
+          {chat.messages.length === 0 && !timelineBusy && !pending.length && group && !chat.projectChat && (
             <div className="emptychat group-empty">
               <span className="group-avatars large" aria-hidden="true">
                 {members.map((m) => (
@@ -1849,8 +1874,8 @@ function ChatViewBody({
           {chat.messages.length === 0 && !timelineBusy && !pending.length && !group && (
             <div className="emptychat">
               <BotAvatar bot={bot} state={face} size={136} />
-              <h2>What can {bot.name} help with?</h2>
-              <p>{bot.role}</p>
+              <h2>{bot.name}</h2>
+              <p>{helloLine(bot)}</p>
               <div className="starters">
                 {starters(bot).map((s) => (
                   <button key={s} onClick={() => prefill(s)}>
@@ -1918,7 +1943,9 @@ function ChatViewBody({
                   textFromCards: !payload.mediaText && payload.a2uiSurfaces.length > 0 ? true : undefined,
                 };
               }
-              return isAgentMessage(message) ? (
+              return message.projectCard ? (
+                <ProjectResultCard key={historic.from + i} id={`message-${chat.id}-${historic.from + i}`} card={message.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} />
+              ) : isAgentMessage(message) ? (
                 <IncomingAgentRail
                   key={historic.from + i}
                   id={`message-${chat.id}-${historic.from + i}`}
@@ -2009,7 +2036,9 @@ function ChatViewBody({
             return (
               <Fragment key={i}>
                 {(m.text || m.actionCard || !!m.a2uiSurfaces?.length || m.role !== "assistant") && (
-                  isAgentMessage(m) ? (
+                  m.projectCard ? (
+                    <ProjectResultCard id={`message-${chat.id}-${loadedFrom + i}`} card={m.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} />
+                  ) : isAgentMessage(m) ? (
                     <IncomingAgentRail
                       id={`message-${chat.id}-${loadedFrom + i}`}
                       message={m}
@@ -2072,7 +2101,10 @@ function ChatViewBody({
                         </b>
                       )
                     ) : m.role === "user" ? (
-                      personLabel(m, chat.messages, i)
+                      <>
+                        {personLabel(m, chat.messages, i)}
+                        {agentCaption(m)}
+                      </>
                     ) : (
                       <b className="command-label">Command output</b>
                     )}
@@ -2130,6 +2162,7 @@ function ChatViewBody({
                     )}
                       {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
                       <Reactions state={state} message={m} botId={chat.botId} />
+                      {usageUnder(m, i)}
                       {actions(m, i)}
                     </>}
                   </article>
@@ -2288,7 +2321,13 @@ function ChatViewBody({
             botInfo={state.bots.find((b) => b.id === requests[0].botId) ?? bot}
           />
         )}
-        {side && (
+        {/* One slot over the box (shared/composerStack.ts): while a request waits, the side answer folds to a line. */}
+        {side && requests[0] && (
+          <div className="stack-foot">
+            <span className="stack-line">Side answer</span>
+          </div>
+        )}
+        {side && !requests[0] && (
           <section className="side-answer" aria-label="Side answer">
             <div>
               <strong>Side question</strong>

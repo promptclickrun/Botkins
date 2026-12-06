@@ -21,6 +21,7 @@ import { currentBotBundle, templateBundle, templateFileBundle, templateForReader
 import { hasAction, roleOfMember } from "./team.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
 import { ROUTINE_RUNS, routineRunDetail, routineRuns } from "./routine-runs.mjs";
+import { TASK_PIPELINES_CAPABILITY, findPipeline, nextStage, normalizeStages, pipelineIdOf, pipelinesFor, sendBackStage } from "./task-pipelines.mjs";
 import { proactiveChats, proactivePatch, proactiveSees, proactiveStart } from "./proactive-rules.mjs";
 import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, visibleChat } from "./main-chat.mjs";
 import { Failure } from "./tools.mjs";
@@ -28,7 +29,8 @@ import { chatExport, exportOptions } from "./chat-export.mjs";
 import { setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
-import { carouselOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP } from "./settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP } from "./settings-sync.mjs";
+import { TASK_FACTORY_CAPABILITY, taskFiltersField } from "./task-factory.mjs";
 
 const now = () => Date.now();
 
@@ -524,6 +526,8 @@ export function seed() {
       sidebar: { order: [...SIDEBAR], hidden: SIDEBAR.filter((place) => !["Home", "Chats", "Work"].includes(place)), collapsed: true },
       chatDisplay: { ...DEFAULT_CHAT_DISPLAY },
       carouselOrder: [],
+      chatChipOrder: [],
+      taskFilters: [],
       teamwork: true,
       // Bots learn from the owner's corrections and their own failures (the desktop's desktop/hill-climber.mjs).
       selfImprovement: true,
@@ -535,7 +539,12 @@ export function seed() {
       harness: "copilot",
       longPromptCache: true,
       toolCallTimeoutMinutes: 15,
+      compactOnResumeMinutes: 60,
+      autoCompactPercent: 50,
+      compactKeepPercent: 20,
       toolLoading: "always",
+      modelMeter: "auto",
+      pricing: { overrides: {} },
       providers: { copilot: { enabled: true }, codex: { enabled: true }, claude: { enabled: true }, opencode: { enabled: false }, openrouter: { enabled: false }, foundry: { enabled: false }, "openai-api": { enabled: false }, grok: { enabled: false } },
     },
   };
@@ -1386,9 +1395,13 @@ function pluginWarnings(entry, old = false) {
 // older computer would.
 const AGENT_CATEGORIES = { writing: "Writing", research: "Research", productivity: "Productivity", work: "Work", dev: "Development", learning: "Learning", health: "Health", finance: "Finance", home: "Home", media: "Media", life: "Life", other: "Other" };
 const agentTemplate = (marketplace, marketplaceName, builtIn, name, entry) => ({ id: name + "@" + marketplace, marketplace, marketplaceName, builtIn, ...entry, ...(entry.category && { categoryName: AGENT_CATEGORIES[entry.category] ?? "Other" }) });
-// What the real computer lists beside each Home starter (desktop/agent-templates-first-party.mjs).
+// What the real computer lists beside each starter (desktop/agent-templates-first-party.mjs).
 const STARTER_FACTS = {
   "chief-of-staff": { category: "productivity", group: "everyday", deliverable: "a short plan for the day and one running list of what is open", dayOne: "Tell it what is on your plate today, or connect your calendar and mail.", approval: "Asks before it sends, books or deletes anything.", keywords: ["planning", "follow-up", "today"], pairing: { kind: "proactive", note: "Looks out for what is late or waiting on you, and drafts the follow-up." } },
+  "trip-planner": { category: "life", group: "everyday", deliverable: "flight and stay options, a day-by-day itinerary and a packing list", dayOne: "Share your destination, dates and rough budget.", approval: "Asks before it books, cancels or pays for anything.", keywords: ["travel", "trips", "itinerary", "flights"] },
+  "inbox-helper": { category: "productivity", group: "everyday", deliverable: "messages grouped by urgency and short draft replies", dayOne: "Paste a few messages or connect your mail.", approval: "Never sends, archives or deletes a message without asking.", keywords: ["email", "inbox", "messages", "replies"], pairing: { kind: "proactive", note: "Flags urgent messages waiting on you and drafts quick replies." } },
+  "writing-partner": { category: "writing", group: "everyday", deliverable: "a cleaner draft in your own voice with short editing notes", dayOne: "Paste a rough draft or tell it what you need to write.", approval: "Never sends or publishes anything without asking.", keywords: ["writing", "editing", "drafts", "email"] },
+  "home-manager": { category: "home", group: "everyday", deliverable: "chore and grocery lists, upkeep reminders and weekend project steps", dayOne: "Tell it what needs doing around the house this week.", approval: "Asks before it buys, books or messages anyone.", keywords: ["home", "chores", "groceries", "errands"] },
   "coding-partner": { category: "dev", group: "builder", deliverable: "a tested change on a new branch and a pull request that says what changed and why", dayOne: "Point it at a project folder on your computer.", approval: "Never pushes to main, force-pushes or deletes a branch without asking.", keywords: ["code", "tests", "pull request"] },
   "money-manager": { category: "finance", group: "everyday", deliverable: "a monthly budget by category, the bills coming up, and anything unusual flagged", dayOne: "Paste a statement or a list of bills, or connect a money app.", approval: "Never moves money or makes payments: it tells you what to check.", keywords: ["budget", "bills", "spending"], pairing: { kind: "proactive", note: "Speaks up for a bill that went up, a late payment or a charge you may not recognize." } },
 };
@@ -1533,10 +1546,16 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
-    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1");
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
+    // "project-chat-v1": a project's own chat, the agent and model picked per message. BOTKINS_DEV_PROJECT_CHAT=off is an older computer.
+    if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off") this.capabilities.push("project-chat-v1");
+    // "project-coordinator-v1": a project's Coordinator, Brief, threads and result cards. BOTKINS_DEV_COORDINATOR=off is an older computer.
+    if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off" && process.env.BOTKINS_DEV_COORDINATOR !== "off") this.capabilities.push("project-coordinator-v1");
+    // "task-pipelines-v1": stages and gates for tasks bound to a project's or an Epic's pipeline. BOTKINS_DEV_PIPELINES=off is an older computer.
+    if (process.env.BOTKINS_DEV_PIPELINES !== "off") this.capabilities.push(TASK_PIPELINES_CAPABILITY, TASK_FACTORY_CAPABILITY);
     if (this.timeline) this.capabilities.push("turn-timeline-v1");
     // "bot-voice-v1": a bot may have a voice of its own. BOTKINS_DEV_BOT_VOICE=off is an older computer.
     this.botVoice = process.env.BOTKINS_DEV_BOT_VOICE !== "off";
@@ -1793,6 +1812,30 @@ export class MockBackend {
   info() {
     return { app: "botkins", version: this.updates?.current ?? "0.8.0-demo", platform: process.platform };
   }
+  /** A demo task joins its Epic's or project's pipeline ("task-pipelines-v1"); `explicit` (null for none) wins. */
+  demoAdopt(task, explicit) {
+    const id = explicit !== undefined ? explicit : pipelineIdOf(task, { tasks: this.state.tasks, projects: this.state.projects });
+    const pipeline = id && findPipeline(this.state.workflows ?? [], id);
+    if (!pipeline) return;
+    task.pipelineId = pipeline.id;
+    this.demoEnter(task, pipeline.stages[0]);
+  }
+  /** The demo's stage entry: a run stage shows as working, a gate that waits on a person as review. Nothing runs. */
+  demoEnter(task, stage, note = "") {
+    const ts = now();
+    task.stageId = stage.id;
+    task.stageHistory = [...(task.stageHistory ?? []), { stageId: stage.id, name: stage.name, enteredAt: ts, by: "person", byName: "Person", ...(note && { note }) }].slice(-50);
+    delete task.gate;
+    const waits = stage.exitGate.kind !== "auto" && stage.entryAction.kind !== "run";
+    if (task.status !== "later") task.status = waits || stage.exitGate.kind === "person_approval" ? "review" : stage.mappedStatus === "done" ? "done" : "ready";
+    if (task.status === "review") task.gate = { stageId: stage.id, kind: stage.exitGate.kind, waitingOn: [{ kind: "person", id: "owner" }], since: ts, reason: stage.entryAction.kind === "review" ? "review" : stage.entryAction.kind === "ship" ? "bring_in" : stage.exitGate.kind };
+    task.updatedAt = ts;
+  }
+  demoClose(task, outcome, note = "") {
+    const open = [...(task.stageHistory ?? [])].reverse().find((h) => h.stageId === task.stageId && !h.exitedAt);
+    if (open) Object.assign(open, { exitedAt: now(), outcome, by: "person", byName: this.caller?.name || "Person", ...(note && { note }) });
+  }
+
   snapshot() {
     // The script commands, by name, where the link's team rule reads them (state.skills.scripts, as the computer keeps them with their hashes).
     const scripts = Object.fromEntries(this.skillList.filter((skill) => skill.command === "script").map((skill) => [skill.name, "demo"]));
@@ -2158,6 +2201,16 @@ export class MockBackend {
   touch(spaceId) {
     const space = this.spaceRecords.find((item) => item.id === spaceId);
     if (space) Object.assign(space, { rev: space.rev + 1, updatedAt: now() });
+  }
+  /** Posts a result card in a project's own chat ("project-coordinator-v1"), as the computer's coordinator does. */
+  projectCard(project, card) {
+    const chat = this.state.chats.find((c) => c.projectChat && c.projectId === project.id);
+    if (!chat) return;
+    const who = card.botId ? this.state.bots.find((b) => b.id === card.botId)?.name : "";
+    const head = card.kind === "thread" ? (card.state === "started" ? "Thread started: " : "Thread " + card.state + ": ") : "Task " + card.state + ": ";
+    chat.messages.push({ role: "assistant", text: head + card.title + (who ? " (" + who + ")" : "") + (card.summary ? "\n" + card.summary : ""), time: now(), projectCard: { ...card, at: now() } });
+    chat.time = now();
+    this.changed();
   }
   bot(id) {
     const bot = this.state.bots.find((b) => b.id === id);
@@ -2627,9 +2680,15 @@ export class MockBackend {
     const finished = now();
     if (turn.stopped) Object.assign(run, { status: "Stopped", finished });
     else Object.assign(run, { status: "Completed", finished, summary: "Worked for " + Math.max(1, Math.round((finished - run.time) / 1000)) + "s · " + (run.steps?.length ?? 0) + " step", usage: { input: 1800, output: 240 } });
-    if (said) chat.messages.push({ role: "assistant", text: said, runId: run.id, time: finished });
+    if (said) chat.messages.push({ role: "assistant", text: said, runId: run.id, time: finished, ...(chat.projectChat && chat.lastAgent && { botId: chat.lastAgent }) });
     chat.time = finished;
     if (!isRoutineChat(chat)) chat.unread = true;
+    // "project-coordinator-v1": a thread's first result is a card in its project's chat.
+    if (chat.thread && !chat.thread.reportedAt && run.status === "Completed" && !this.state.queued[id]?.length) {
+      chat.thread.reportedAt = finished;
+      const project = this.state.projects.find((p) => p.id === chat.projectId);
+      if (project) this.projectCard(project, { kind: "thread", state: "finished", chatId: chat.id, title: chat.title, botId: chat.botId, ...(chat.job && { where: chat.job.where, ...(chat.job.branch && { branch: chat.job.branch }) }), summary: (said || "").slice(0, 1200), by: chat.thread.by });
+    }
     // Auto-summarize, as the desktop does it: every few completed turns a chat the person didn't name gets a new title.
     const every = this.state.settings.autoSummarize;
     if (run.status === "Completed" && every && !chat.main && !chat.titleSet && (chat.titleTurns = (chat.titleTurns ?? 0) + 1) >= every) {
@@ -2683,7 +2742,22 @@ export class MockBackend {
       if ("harness" in rest && !["copilot", "provider", "pi", "omp"].includes(rest.harness)) throw new Error("Choose a harness");
       if ("longPromptCache" in rest && typeof rest.longPromptCache !== "boolean") throw new Error("Choose on or off");
       if ("toolCallTimeoutMinutes" in rest && !(rest.toolCallTimeoutMinutes === 0 || (Number.isInteger(rest.toolCallTimeoutMinutes) && rest.toolCallTimeoutMinutes >= 1 && rest.toolCallTimeoutMinutes <= 240))) throw new Error("Choose off, or 1 to 240 minutes.");
+      if ("compactOnResumeMinutes" in rest && !(rest.compactOnResumeMinutes === 0 || (Number.isInteger(rest.compactOnResumeMinutes) && rest.compactOnResumeMinutes >= 5 && rest.compactOnResumeMinutes <= 1440))) throw new Error("Choose off, or 5 to 1440 minutes.");
+      if ("autoCompactPercent" in rest && !(Number.isInteger(rest.autoCompactPercent) && rest.autoCompactPercent >= 25 && rest.autoCompactPercent <= 95)) throw new Error("Auto-compaction threshold must be a whole percentage from 25% to 95%.");
+      if ("compactKeepPercent" in rest && !(Number.isInteger(rest.compactKeepPercent) && rest.compactKeepPercent >= 5 && rest.compactKeepPercent <= 50)) throw new Error("Compaction retention floor must be a whole percentage from 5% to 50%.");
+      if ("autoCompactPercent" in rest || "compactKeepPercent" in rest) {
+        const trigger = rest.autoCompactPercent ?? this.state.settings.autoCompactPercent ?? 50;
+        let keep = rest.compactKeepPercent ?? this.state.settings.compactKeepPercent ?? 20;
+        if (keep > trigger - 10) {
+          if ("compactKeepPercent" in rest && !("autoCompactPercent" in rest)) throw new Error("Retention floor must be at least 10% below the auto-compaction threshold (" + trigger + "%).");
+          keep = Math.max(5, trigger - 10);
+        }
+        rest.autoCompactPercent = trigger;
+        rest.compactKeepPercent = keep;
+      }
       if ("toolLoading" in rest && !["always", "deferred"].includes(rest.toolLoading)) throw new Error("Choose always or deferred for tool loading.");
+      if ("modelMeter" in rest && !["auto", "on", "off"].includes(rest.modelMeter)) throw new Error("Choose auto, on or off for the model meter.");
+      if ("pricing" in rest && (!rest.pricing || typeof rest.pricing !== "object" || Object.values(rest.pricing.overrides ?? {}).some((p) => !Number.isFinite(p?.input) || !Number.isFinite(p?.output)))) throw new Error("Invalid price overrides");
       if ("selfImprovementMaxChanges" in rest && !(Number.isInteger(rest.selfImprovementMaxChanges) && rest.selfImprovementMaxChanges >= 1 && rest.selfImprovementMaxChanges <= 10)) throw new Error("Changes per review is a whole number from 1 to 10.");
       if ("autoSummarize" in rest && !(rest.autoSummarize === 0 || (Number.isInteger(rest.autoSummarize) && rest.autoSummarize >= 5 && rest.autoSummarize <= 30))) throw new Error("Choose off, or every 5 to 30 turns.");
       if ("showThinking" in rest && typeof rest.showThinking !== "boolean") throw new Error("Choose whether to show thinking");
@@ -2710,6 +2784,12 @@ export class MockBackend {
       }
       if (rest.carouselOrder !== undefined) {
         rest.carouselOrder = carouselOrderField(rest.carouselOrder);
+      }
+      if (rest.chatChipOrder !== undefined) {
+        rest.chatChipOrder = chatChipOrderField(rest.chatChipOrder);
+      }
+      if (rest.taskFilters !== undefined) {
+        rest.taskFilters = taskFiltersField(rest.taskFilters);
       }
       if (rest.background) {
         const next = { ...settings.background, ...rest.background };
@@ -3287,6 +3367,7 @@ export class MockBackend {
     setChatProject(chatId, projectId, mode, folder) {
       const chat = this.chat(chatId);
       if (this.turns.has(chatId)) throw new Error("Wait for the reply to finish before changing the project.");
+      if (chat.projectChat) throw new Error("A project's own chat stays in its project.");
       const project = projectId && this.state.projects.find((p) => p.id === projectId);
       if (projectId && !project) throw new Error("This project no longer exists.");
       if (chat.botIds?.length > 1 && project?.folder) throw new Error("Group chats are text only, so they can't use a project with a folder.");
@@ -3316,6 +3397,15 @@ export class MockBackend {
     send(id, value, options) {
       const chat = this.chat(id);
       const prompt = text(value, 32000, "message");
+      // "project-chat-v1": the agent the person picked answers, and joins the chat the first time.
+      // "project-coordinator-v1": with no agent picked, the project's coordinator answers.
+      const coordinatorId = chat.projectChat && !options?.agent ? this.state.projects.find((p) => p.id === chat.projectId)?.coordinator?.botId : undefined;
+      const picked = options?.agent ?? (coordinatorId && { botId: coordinatorId });
+      const agent = chat.projectChat && picked ? { botId: this.bot(picked.botId).id, ...(picked.model && { model: picked.model }) } : undefined;
+      if (agent) {
+        if (!chat.botIds.includes(agent.botId)) chat.botIds.push(agent.botId);
+        chat.lastAgent = agent.botId;
+      }
       const clientMessageId = options?.clientMessageId;
       const tag = typeof clientMessageId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(clientMessageId) ? { clientMessageId } : {};
       if (this.turns.has(id)) {
@@ -3332,7 +3422,7 @@ export class MockBackend {
       this.scheduled = null;
       const run = { id: "run-" + randomUUID().slice(0, 8), chatId: id, title: scheduled?.name ?? prompt.slice(0, 80), time: now(), status: "Working", detail: "", ...(options?.notify === false && { notify: false }), ...(scheduled?.deliver?.to === "none" && { noOutput: true }), ...(scheduled && { trigger: "scheduled", scheduleId: scheduled.id }) };
       this.state.runs.unshift(run);
-      addUserMessage(chat, { role: "user", text: prompt, ...tag, runId: run.id, time: now(), ...(options?.author && { author: options.author }), ...(typeof options?.quote === "string" && options.quote && { quote: options.quote }) }, options?.voiceId);
+      addUserMessage(chat, { role: "user", text: prompt, ...tag, ...(agent && { agent }), runId: run.id, time: now(), ...(options?.author && { author: options.author }), ...(typeof options?.quote === "string" && options.quote && { quote: options.quote }) }, options?.voiceId);
       const first = chat.title === "New chat";
       if (first) chat.title = prompt.slice(0, 40);
       chat.time = now();
@@ -3351,7 +3441,14 @@ export class MockBackend {
         if (spaceId) this.touch(spaceId);
         this.state.panels.push({ ...(spaceId && { spaceId }), ...(chat.createdBy && { createdBy: chat.createdBy }), id: "panel-" + randomUUID().slice(0, 8), key: randomUUID().slice(0, 8), botId: chat.botId, chatId: id, title: clip(what.split("\n")[0], 40), hidden: false, size: "small", revision: 1, updatedAt: now(), routine: null, blocks: [{ type: "markdown", text: "A made-up panel for: " + what }], asks: ["Add last week's numbers", "Make it a chart"] });
       }
-      this.turn(chat, run, prompt).catch((error) => console.error(error));
+      // In a project chat the picked agent answers: the demo's turn writes as the chat's bot, so it is that bot for the turn.
+      const speaker = agent ? chat.lastAgent : undefined;
+      if (speaker) chat.botId = speaker;
+      this.turn(chat, run, prompt).then(() => {
+        if (!speaker) return;
+        for (const message of chat.messages) if (message.runId === run.id && message.role === "assistant" && !message.botId) message.botId = speaker;
+        this.changed();
+      }).catch((error) => console.error(error));
     },
     // One subagent or teammate worker in full ("child-work-v1").
     childWorkDetail(chatId, id) {
@@ -3581,20 +3678,43 @@ export class MockBackend {
       return PROVIDERS.filter((p) => keyed || !KEYED[p.id]).map((p) => keyedStatus(this, p, { ...this.signIns.status(p, capable), enabled: !!this.state.settings.providers[p.id]?.enabled, ...(capable && KEYED[p.id] && { signInWays: { guided: false, token: true } }) }));
     },
     setModel(scope, id, value, fastMode) {
-      if (fastMode !== undefined && scope !== "routines") {
+      if (fastMode !== undefined && !["routines", "subagents", "compaction", "backup", "botBackup"].includes(scope)) {
         const target = scope === "global" ? this.state.settings : scope === "bot" ? this.bot(id) : this.chat(id);
         if (fastMode === null) delete target.fastMode;
         else target.fastMode = fastMode;
       }
       if (scope === "global") this.state.settings.model = value ?? { model: "auto" };
-      else if (scope === "routines") {
+      else if (scope === "backup") {
+        if (value) this.state.settings.backupModel = value;
+        else delete this.state.settings.backupModel;
+      } else if (scope === "botBackup") {
+        if (value) this.bot(id).backupModel = value;
+        else delete this.bot(id).backupModel;
+      } else if (scope === "routines") {
         if (value) this.state.settings.routineModel = value;
         else delete this.state.settings.routineModel;
+      } else if (scope === "subagents") {
+        if (value) this.state.settings.subagentModel = value;
+        else delete this.state.settings.subagentModel;
+      } else if (scope === "compaction") {
+        if (value) this.state.settings.compactionModel = value;
+        else delete this.state.settings.compactionModel;
       } else {
         const target = scope === "bot" ? this.bot(id) : this.chat(id);
         if (value) target.model = value;
         else delete target.model;
       }
+    },
+    /** The demo's holds ("model-failover-v1"): one quota hold, to show the screen. */
+    modelHolds() {
+      this.state.modelHolds ??= [{ kind: "quota", key: "model:copilot/gpt-5", provider: "copilot", model: "gpt-5", since: Date.now(), until: Date.now() + 6 * 60 * 60 * 1000, strikes: 1, reason: "429 Too Many Requests" }];
+      return this.state.modelHolds;
+    },
+    clearModelHold(key) {
+      const before = this.handlers.modelHolds.call(this);
+      if (!before.some((hold) => hold.key === key)) throw new Error("There is no hold " + key + ".");
+      this.state.modelHolds = before.filter((hold) => hold.key !== key);
+      return this.state.modelHolds;
     },
     setProviderEnabled(id, enabled) {
       const next = { ...this.state.settings.providers, [id]: { enabled: !!enabled } };
@@ -3773,11 +3893,122 @@ export class MockBackend {
     saveTask(data) {
       if (data.id) {
         const task = this.state.tasks.find((t) => t.id === data.id);
-        Object.assign(task, { title: text(data.title, 160, "title"), body: data.body ?? "", botId: data.botId ?? null, priority: data.priority ?? "normal", updatedAt: now(), ...(data.status && { status: data.status }) });
+        Object.assign(task, {
+          title: text(data.title, 160, "title"),
+          body: data.body ?? "",
+          botId: data.assignee !== undefined ? (data.assignee?.kind === "bot" ? data.assignee.id : null) : (data.botId ?? null),
+          ...(data.assignee !== undefined && { assignee: data.assignee ?? undefined }),
+          ...(data.orchestrator !== undefined && { orchestrator: data.orchestrator ?? undefined }),
+          ...(data.reviewers !== undefined && { reviewers: data.reviewers }),
+          ...(data.reviewRule !== undefined && { reviewRule: data.reviewRule }),
+          ...(data.targetDate !== undefined && { targetDate: data.targetDate || undefined }),
+          priority: data.priority ?? "normal",
+          updatedAt: now(),
+          ...(data.status && { status: data.status }),
+        });
         return task.id;
       }
-      const task = { id: randomUUID(), title: text(data.title, 160, "title"), body: data.body ?? "", botId: data.botId ?? null, priority: data.priority ?? "normal", status: data.status ?? "later", createdBy: "person", createdAt: now(), updatedAt: now() };
+      const assignee = data.assignee ?? (data.botId ? { kind: "bot", id: data.botId } : null);
+      const task = {
+        id: randomUUID(),
+        ...(data.kind === "epic" && { kind: "epic" }),
+        title: text(data.title, 160, "title"),
+        body: data.body ?? "",
+        botId: assignee?.kind === "bot" ? assignee.id : null,
+        ...(assignee && { assignee }),
+        ...(data.orchestrator && { orchestrator: data.orchestrator }),
+        ...(data.reviewers && { reviewers: data.reviewers }),
+        ...(data.reviewRule && { reviewRule: data.reviewRule }),
+        ...(data.targetDate && { targetDate: data.targetDate }),
+        priority: data.priority ?? "normal",
+        status: data.status ?? "later",
+        createdBy: "person",
+        ...(data.projectId && { projectId: data.projectId }),
+        ...(data.parentId && { parentId: data.parentId }),
+        ...(data.kind === "epic" && data.pipelineId && { pipelineId: data.pipelineId }),
+        createdAt: now(),
+        updatedAt: now(),
+      };
       this.state.tasks.unshift(task);
+      // "task-pipelines-v1": a task under a bound project or Epic joins its pipeline at the first stage.
+      if (task.kind !== "epic") this.demoAdopt(task, data.pipelineId);
+      return task.id;
+    },
+    taskPipelines(projectId) {
+      return pipelinesFor(this.state.workflows ?? [], projectId ?? null);
+    },
+    saveTaskPipeline(data) {
+      const stages = normalizeStages(data?.stages, { strict: true });
+      this.state.workflows ??= [];
+      const existing = data.id && this.state.workflows.find((w) => w.id === data.id);
+      const wf = existing ?? { id: randomUUID(), enabled: true, nodes: [], edges: [], createdAt: now() };
+      Object.assign(wf, { name: text(data.name, 80, "name"), description: data.description ?? "", mode: "pipeline", stages, ...(data.projectId ? { projectId: data.projectId } : {}), updatedAt: now() });
+      if (!existing) this.state.workflows.unshift(wf);
+      return wf;
+    },
+    deleteTaskPipeline(id) {
+      if (String(id).startsWith("builtin:")) throw new Error("A built-in pipeline can't be removed.");
+      this.state.workflows = (this.state.workflows ?? []).filter((w) => w.id !== id);
+      for (const p of this.state.projects) if (p.defaultPipelineId === id) delete p.defaultPipelineId;
+      for (const t of this.state.tasks) if (t.pipelineId === id) { delete t.pipelineId; delete t.stageId; delete t.gate; }
+    },
+    setProjectPipeline(projectId, pipelineId) {
+      const project = this.state.projects.find((p) => p.id === projectId);
+      if (!project) throw new Error("This project no longer exists.");
+      if (pipelineId) {
+        if (!findPipeline(this.state.workflows ?? [], pipelineId)) throw new Error("This pipeline no longer exists.");
+        project.defaultPipelineId = pipelineId;
+      } else delete project.defaultPipelineId;
+      return project.defaultPipelineId ?? null;
+    },
+    setTaskPipeline(taskId, pipelineId) {
+      const task = this.state.tasks.find((t) => t.id === taskId);
+      if (!task) throw new Error("This task no longer exists.");
+      if (task.kind === "epic") {
+        if (pipelineId) task.pipelineId = pipelineId;
+        else delete task.pipelineId;
+        return task.id;
+      }
+      if (!pipelineId) {
+        delete task.pipelineId;
+        delete task.stageId;
+        delete task.gate;
+        return task.id;
+      }
+      task.pipelineId = pipelineId;
+      this.demoEnter(task, findPipeline(this.state.workflows ?? [], pipelineId).stages[0]);
+      return task.id;
+    },
+    moveTaskStage(taskId, stageId, note = "") {
+      const task = this.state.tasks.find((t) => t.id === taskId);
+      const pipeline = task && findPipeline(this.state.workflows ?? [], task.pipelineId);
+      if (!pipeline) throw new Error("This task isn't in a pipeline.");
+      this.demoClose(task, "moved", note);
+      if (stageId === "done") {
+        delete task.gate;
+        task.status = "done";
+      } else this.demoEnter(task, pipeline.stages.find((s) => s.id === stageId) ?? pipeline.stages[0], note);
+      return task.id;
+    },
+    taskStageGate(taskId, decision, note = "") {
+      const task = this.state.tasks.find((t) => t.id === taskId);
+      const pipeline = task && findPipeline(this.state.workflows ?? [], task.pipelineId);
+      const stage = pipeline?.stages.find((s) => s.id === task.stageId);
+      if (!stage || !task.gate) throw new Error("This task isn't waiting at a gate.");
+      if (decision === "send_back") {
+        const back = sendBackStage(pipeline, stage.id) ?? stage;
+        this.demoClose(task, "sent_back", note || "Changes requested.");
+        task.pendingNote = { text: note || "Changes requested.", by: "person", byName: this.caller?.name || "Person", from: "review", at: now() };
+        this.demoEnter(task, back);
+        return task.id;
+      }
+      this.demoClose(task, "passed", note);
+      const next = nextStage(pipeline, stage.id);
+      if (next) this.demoEnter(task, next);
+      else {
+        delete task.gate;
+        task.status = "done";
+      }
       return task.id;
     },
     moveTask(id, status, options = {}) {
@@ -3786,10 +4017,36 @@ export class MockBackend {
       const from = task.status;
       const ts = now();
       Object.assign(task, { status, updatedAt: ts });
-      if (status === "ready" || status === "later" || status === "done" || status === "archived") delete task.reviewerBotId;
+      if (status === "ready" || status === "later" || status === "done" || status === "archived") {
+        delete task.reviewerBotId;
+        delete task.reviewDecisions;
+      }
       if (status === "ready" || status === "later") delete task.problem;
       task.history ??= [];
       task.history.push({ at: ts, by: "person", byName: "Person", from, to: status, ...(options?.note ? { note: String(options.note) } : {}) });
+    },
+    reviewTask(id, decision, note = "") {
+      const task = this.state.tasks.find((t) => t.id === id);
+      if (!task) return null;
+      const actor = { kind: "person", id: this.caller?.id || "owner" };
+      const key = `${actor.kind}:${actor.id}`;
+      const ts = now();
+      task.reviewDecisions = { ...(task.reviewDecisions ?? {}), [key]: { decision, ...(note ? { note } : {}), at: ts, byName: this.caller?.name || "Person" } };
+      if (decision === "changes_requested") {
+        this.handlers.moveTask.call(this, id, "ready", { note });
+      } else {
+        const reviewers = Array.isArray(task.reviewers) && task.reviewers.length ? task.reviewers : [actor];
+        const rule = task.reviewRule === "any" ? "any" : "all";
+        const approvedCount = reviewers.filter((r) => task.reviewDecisions[`${r.kind}:${r.id}`]?.decision === "approved").length;
+        if (rule === "any" ? approvedCount > 0 : approvedCount >= reviewers.length) {
+          this.handlers.moveTask.call(this, id, "done", { note });
+        }
+      }
+      task.updatedAt = ts;
+      return task;
+    },
+    taskNotes() {
+      return [];
     },
     startTask(id) {
       Object.assign(this.state.tasks.find((t) => t.id === id) ?? {}, { status: "working", updatedAt: now() });
@@ -4222,6 +4479,78 @@ export class MockBackend {
       project.lastUsed = now();
       return chat.id;
     },
+    // "project-chat-v1": a project's own chat, made once (the computer's `projects.projectChat`). A group underneath, with no folder.
+    projectChat(projectId, botId) {
+      const project = this.state.projects.find((p) => p.id === projectId);
+      if (!project) throw new Error("This project no longer exists.");
+      const found = this.state.chats.find((c) => c.projectChat && c.projectId === project.id);
+      if (found) {
+        delete found.archived;
+        return found.id;
+      }
+      const first = botId ? this.bot(botId) : this.state.bots.find((b) => b.id === project.coordinator?.botId && !b.hidden) ?? this.state.bots.find((b) => !b.hidden);
+      if (!first) throw new Error("No bot can use this project yet. Give a bot access to it first.");
+      const chat = { id: "chat-" + randomUUID().slice(0, 8), projectChat: true, projectId: project.id, botId: first.id, botIds: [first.id], title: project.name, time: now(), mode: "default", messages: [] };
+      this.state.chats.unshift(chat);
+      project.lastUsed = now();
+      return chat.id;
+    },
+    // "project-coordinator-v1": the coordinator setting, the Brief, threads and their result cards, made up.
+    // A thread is a chat in the project (or a job, for a worktree) whose finished turn posts a card in the project chat.
+    setProjectCoordinator(id, coordinator) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("This project no longer exists.");
+      if (!coordinator) delete project.coordinator;
+      else {
+        const bot = this.bot(coordinator.botId);
+        if (this.state.settings?.access?.allBots === false && !bot.access?.all && !bot.access?.projects?.includes(id)) throw new Error(bot.name + " doesn't have access to the project “" + project.name + "”.");
+        project.coordinator = { botId: bot.id, ...(coordinator.model && { model: coordinator.model }), ...(coordinator.thinking && { thinking: coordinator.thinking }) };
+      }
+      return project.coordinator ?? null;
+    },
+    projectBrief(id) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("This project no longer exists.");
+      return project.brief ? { ...project.brief } : { text: "" };
+    },
+    setProjectBrief(id, value) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("This project no longer exists.");
+      if (typeof value !== "string" || value.length > 20000) throw new Error("A brief holds up to 20,000 characters.");
+      if (value.trim()) project.brief = { text: value.trim(), updatedAt: now(), updatedBy: "person" };
+      else delete project.brief;
+      return project.brief ? { ...project.brief } : { text: "" };
+    },
+    projectThreadStatus(id) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("This project no longer exists.");
+      const name = (botId) => this.state.bots.find((b) => b.id === botId)?.name ?? null;
+      const threads = this.state.chats
+        .filter((c) => c.projectId === id && !c.projectChat && !c.archived)
+        .map((c) => ({ chatId: c.id, title: c.title, bot: name(c.botId), botId: c.botId, kind: c.job ? "job" : "chat", state: this.turns.has(c.id) ? "working" : c.messages.length ? "done" : "idle", ...(c.thread && { startedBy: c.thread.by }), ...(c.job?.branch && { branch: c.job.branch }), updatedAt: c.time }));
+      const tasks = (this.state.tasks ?? []).filter((t) => t.projectId === id && t.status !== "archived").map((t) => ({ id: t.id, title: t.title, kind: t.kind ?? "task", status: t.status, bot: name(t.botId) }));
+      return { project: { id, name: project.name }, coordinator: project.coordinator ? { ...project.coordinator, name: name(project.coordinator.botId) } : null, threads, tasks };
+    },
+    startProjectThread(id, options = {}) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("This project no longer exists.");
+      const prompt = text(options?.prompt, 32000, "prompt");
+      const where = options.where ?? (project.folder ? "worktree" : "chat");
+      let chatId;
+      if (where === "chat") {
+        chatId = this.handlers.startProjectChat.call(this, [options.botId], id);
+        const chat = this.chat(chatId);
+        chat.title = (options.title || prompt.split("\n")[0]).slice(0, 80);
+        chat.thread = { by: "person" };
+        this.handlers.send.call(this, chatId, prompt);
+      } else {
+        [chatId] = this.handlers.startProjectJob.call(this, id, { botIds: [options.botId], prompt, where });
+        this.chat(chatId).thread = { by: "person" };
+      }
+      const chat = this.chat(chatId);
+      this.projectCard(project, { kind: "thread", state: "started", chatId, title: chat.title, botId: chat.botId, where, ...(chat.job?.branch && { branch: chat.job.branch }), by: "person" });
+      return { chatId, where, ...(chat.job?.branch && { branch: chat.job.branch }) };
+    },
     // "project-jobs-v1": jobs, made up (no git runs and nothing on disk is touched). A job is a chat with `job`;
     // its worktree's changes come from MADE_UP_JOB_FILES once its turn ended, and a prompt that says "conflict" or
     // "clash" clashes with main until the bot caught up. The setup list needs a yes, as the real one does.
@@ -4331,7 +4660,12 @@ export class MockBackend {
     removeProject(id) {
       const chats = this.state.chats.filter((chat) => chat.projectId === id);
       if (chats.some((c) => this.turns.has(c.id))) throw new Error("Wait for the reply to finish.");
-      for (const chat of chats) this.handlers.setChatProject.call(this, chat.id, null);
+      for (const chat of chats) {
+        // A project's own chat stays, as an ordinary chat ("project-chat-v1").
+        delete chat.projectChat;
+        delete chat.lastAgent;
+        this.handlers.setChatProject.call(this, chat.id, null);
+      }
       this.state.projects = this.state.projects.filter((p) => p.id !== id);
     },
     // "project-artifacts-v1": a project keeps a list of artifact ids, newest attached first.
@@ -4425,6 +4759,13 @@ export class MockBackend {
       const sum = (key) => shown.reduce((total, row) => total + (row[key] ?? 0), 0);
       const turns = sum("turns");
       const share = turns / 184;
+      const group = filter?.group ?? "day";
+      const spanDays = range ? Math.max(1, Math.round((range.to - range.from) / (24 * HOUR))) : days;
+      const groups = group === "month" ? Math.max(1, Math.ceil(spanDays / 30)) : group === "week" ? Math.max(1, Math.ceil(spanDays / 7)) : spanDays;
+      // The cost reports ("usage-cost-v2"), with the demo's own made-up numbers in desktop/usage.mjs's shape.
+      const kind = (turns, apiCost, extra = {}) => ({ turns, apiCost, apiPriced: turns, cost: 0, priced: 0, aiCredits: 0, ...extra });
+      const billing = { plan: kind(Math.round(144 * share), 183.14 * share), api: kind(Math.round(20 * share), 9.86 * share, { cost: 9.86 * share, priced: Math.round(20 * share) }), credits: kind(Math.round(20 * share), 19.4 * share, { cost: 19.4 * share, priced: Math.round(20 * share), aiCredits: Math.round(1940 * share) }) };
+      const cost = { apiCost: 212.4 * share, apiPriced: Math.round(184 * share), billing, fastTurns: Math.round(9 * share), fastApiCost: 16.8 * share, longContext: 3, longContextCost: 4.2, cacheSaved: 604 * share, unpriced: 2 };
       const hourly = range && range.to - range.from <= 2 * 24 * HOUR;
       const bucketCount = range ? Math.max(1, Math.ceil((range.to - range.from) / (hourly ? HOUR : 24 * HOUR))) : days;
       const bucketKey = (i) => {
@@ -4432,22 +4773,29 @@ export class MockBackend {
         return hourly ? t.toISOString().slice(0, 13) + ":00" : t.toISOString().slice(0, 10);
       };
       return {
-        days: range ? Math.max(1, Math.round((range.to - range.from) / (24 * HOUR))) : days,
+        days: spanDays,
         ...(range && { range: { from: range.from, to: range.to }, bucket: hourly ? "hour" : "day" }),
+        group,
+        byGroup: Array.from({ length: groups }, (_, i) => ({ key: new Date(now() - (groups - 1 - i) * (group === "month" ? 30 : group === "week" ? 7 : 1) * 24 * HOUR).toISOString().slice(0, group === "month" ? 7 : 10), turns: 6, input: 40_000, output: 6000, cacheRead: 30_000, cacheWrite: 2000, cost: 0, priced: 0, apiCost: 2 + ((i * 7) % 5), apiPriced: 6, billing: { plan: kind(5, 1.6 + ((i * 7) % 5)), credits: kind(1, 0.4, { aiCredits: 40 }) } })),
+        topChats: this.state.chats.slice(0, 3).map((chat, i) => ({ chatId: chat.id, title: chat.title, botId: chat.botId, botName: this.state.bots.find((b) => b.id === chat.botId)?.name ?? "Deleted bot", turns: 61 - i * 20, input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0, apiCost: 24.3 - i * 7, apiPriced: 61 - i * 20 })),
+        tips: [
+          { kind: "cache", model: "Claude Fable 5.2", text: "Glory's turns on Claude Fable 5.2 cost 24% more per turn than Alfie's ($0.31 against $0.25). Its cache hit rate is 63%, against 92% for Alfie. Changing its folder, tools or instructions between turns resets the cache." },
+          { kind: "fast", model: "Claude Fable 5.2", text: "Fast mode made up 6% of Claude Fable 5.2 turns (9 of 148) and 13% of their API price ($16.80)." },
+        ],
         ...(filter?.harness && { harness: filter.harness }),
         harnesses: harnessRows.map((row) => ({ id: row.harness, label: row.label })),
         byHarness: shown,
-        totals: { turns, input: sum("input"), output: sum("output"), cacheRead: sum("cacheRead"), cacheWrite: sum("cacheWrite"), cost: sum("cost"), priced: sum("priced"), aiCredits: sum("aiCredits"), cacheHitRate: sum("cacheRead") / (sum("input") + sum("cacheRead") + sum("cacheWrite") || 1), performance: perf(34_000, 2_900, 3.3, Math.round(178 * share), Math.round(3 * share), Math.round(3 * share)) },
+        totals: { ...cost, turns, input: sum("input"), output: sum("output"), cacheRead: sum("cacheRead"), cacheWrite: sum("cacheWrite"), cost: sum("cost"), priced: sum("priced"), aiCredits: sum("aiCredits"), cacheHitRate: sum("cacheRead") / (sum("input") + sum("cacheRead") + sum("cacheWrite") || 1), performance: perf(34_000, 2_900, 3.3, Math.round(178 * share), Math.round(3 * share), Math.round(3 * share)) },
         byDay: Array.from({ length: bucketCount }, (_, i) => {
           const tokens = Object.fromEntries(shown.map((row, j) => [row.harness, Math.round((row.input + row.output) / bucketCount * (0.6 + ((i * (j + 3)) % 7) / 8))]));
           return { date: bucketKey(i), turns: Math.max(0, Math.round((6 + ((i * 7) % 11)) * share * (range ? 7 / Math.max(1, bucketCount) : 1))), input: Object.values(tokens).reduce((a, b) => a + b, 0), output: 6000, cacheRead: 30_000, cost: 0.7, priced: 6, harnessTokens: tokens };
         }),
         byModel: [
-          { model: "Claude Fable 5.2", provider: "claude", turns: 80, input: 230_000, output: 50_000, cacheRead: 3_100_000, cacheWrite: 140_000, cost: 8.1, priced: 80, cacheHitRate: 0.89, performance: perf(32_000, 2_600, 3.6, 78, 1, 1) },
-          { model: "GPT-5.5 Codex", provider: "codex", turns: 64, input: 210_000, output: 30_000, cacheRead: 1_900_000, cacheWrite: 30_000, cost: 4.3, priced: 40, cacheHitRate: 0.88, performance: perf(37_000, 3_900, 2.9, 62, 1, 1) },
-          { model: "Auto", provider: "copilot", turns: 20, input: 90_000, output: 8_000, cacheRead: 420_000, cost: 0, priced: 0, cacheHitRate: 0.82, performance: perf(46_000, null, 3.4, 19, 1, 0) },
+          { model: "Claude Fable 5.2", provider: "claude", turns: 80, input: 230_000, output: 50_000, cacheRead: 3_100_000, cacheWrite: 140_000, cost: 8.1, priced: 80, cacheHitRate: 0.89, performance: perf(32_000, 2_600, 3.6, 78, 1, 1), apiCost: 129.6, apiPriced: 80, fastTurns: 5, fastApiCost: 16.8, billing: { plan: kind(80, 129.6) } },
+          { model: "GPT-5.5 Codex", provider: "codex", turns: 64, input: 210_000, output: 30_000, cacheRead: 1_900_000, cacheWrite: 30_000, cost: 4.3, priced: 40, cacheHitRate: 0.88, performance: perf(37_000, 3_900, 2.9, 62, 1, 1), apiCost: 46.7, apiPriced: 64, billing: { plan: kind(64, 46.7) } },
+          { model: "Auto", provider: "copilot", turns: 20, input: 90_000, output: 8_000, cacheRead: 420_000, cost: 0, priced: 0, cacheHitRate: 0.82, performance: perf(46_000, null, 3.4, 19, 1, 0), apiCost: 19.4, apiPriced: 20, billing: { credits: kind(20, 19.4, { aiCredits: 1940 }) } },
         ].map((row) => ({ ...row, turns: Math.round(row.turns * share) })),
-        byBot: this.state.bots.map((bot, i) => ({ botId: bot.id, name: bot.name, turns: Math.round((60 - i * 11) * share), input: 300_000, output: 20_000, cacheRead: 1_100_000, cacheWrite: 20_000, cost: 3 - i * 0.5, priced: 30, cacheHitRate: 0.9 - i * 0.03, performance: perf(30_000 + i * 6_000, 2_500 + i * 400, 3 - i * 0.3, 55 - i * 10, i % 2, 1) })),
+        byBot: this.state.bots.map((bot, i) => ({ botId: bot.id, name: bot.name, turns: Math.round((60 - i * 11) * share), input: 300_000, output: 20_000, cacheRead: 1_100_000, cacheWrite: 20_000, cost: 3 - i * 0.5, priced: 30, cacheHitRate: 0.9 - i * 0.03, performance: perf(30_000 + i * 6_000, 2_500 + i * 400, 3 - i * 0.3, 55 - i * 10, i % 2, 1), apiCost: (60 - i * 11) * share * (0.25 - i * 0.04), apiPriced: Math.round((60 - i * 11) * share) })),
         bySource: [
           { source: "chat", label: "Chats", turns: Math.round(96 * share), input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0 },
           { source: "routine", label: "Routines", turns: Math.round(52 * share), input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0 },
@@ -4456,6 +4804,21 @@ export class MockBackend {
         ],
         byHour: Array.from({ length: 24 }, (_, hour) => ({ hour, turns: Math.round((hour >= 8 && hour <= 22 ? 4 + ((hour * 5) % 9) : hour === 3 ? 6 : 0) * share), tokens: 0 })),
       };
+    },
+    // The cost reports ("usage-cost-v2"): the ledger, one chat, and the Prices view, made up for the demo.
+    usageTurns: (options) => this.state.runs.filter((run) => run.usage && (!options?.chatId || run.chatId === options.chatId)).slice(0, options?.limit ?? 20).map((run) => ({ runId: run.id, chatId: run.chatId, time: run.time, model: run.usage.model ?? "claude-fable-5-2", harness: "botkins", billing: run.usage.billing ?? "plan", input: run.usage.input, output: run.usage.output, cacheRead: run.usage.cacheRead ?? 0, cacheWrite: run.usage.cacheWrite ?? 0, cacheHitRate: null, requests: null, apiCost: run.usage.apiCost ?? null, cost: null, durationMs: null })),
+    chatUsage: (chatId) => {
+      const chat = this.state.chats.find((c) => c.id === chatId);
+      if (!chat) throw new Error("There is no chat with that id.");
+      const turns = this.state.runs.filter((run) => run.chatId === chatId && run.usage);
+      return { chatId, title: chat.title, botId: chat.botId, botName: this.state.bots.find((b) => b.id === chat.botId)?.name ?? "Deleted bot", totals: { turns: turns.length, input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0 }, latest: null, turns: [] };
+    },
+    usagePrices: (model) => {
+      const overrides = Object.entries(this.state.settings.pricing?.overrides ?? {}).map(([id, prices]) => ({ model: id, ...prices }));
+      const known = { "claude-fable-5-2": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, "gpt-5.5-codex": { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25 } };
+      const own = overrides.find((row) => row.model === model);
+      const price = own ? { key: model, override: true, cacheRead: own.input, cacheWrite: own.input, ...own } : known[model] ? { key: model, override: false, ...known[model] } : null;
+      return { source: { kind: "litellm", name: "LiteLLM, refreshed daily", fetchedAt: now() - 3 * HOUR }, models: 4698, overrides, ...(model && { model, price }) };
     },
     // What the person does with a chat's side pane (the tabs a bot opened beside the chat).
     // Plugins ("plugins-v1", docs/plugins.md). Nothing here reaches the network.

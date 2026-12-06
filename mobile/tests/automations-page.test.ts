@@ -50,6 +50,7 @@ function loadAutomationsPage(initialDefault: AutomationsView = "routines") {
       useWorkflowRuns: () => [],
       useWorkflows: () => [],
       useCan: () => true,
+      useReady: () => true,
     },
     "@/features/chat/navigate": {},
     "@/features/projects/colors": {},

@@ -12,18 +12,23 @@ export type SyncedChatDisplay = {
   highlight: boolean;
   wrapCode: boolean;
   timestamps: boolean;
+  usageLine: boolean;
+  usageLineShows: "tokens" | "cost";
 };
 
 export const CHAT_STEPS: readonly SyncedChatDisplay["steps"][];
 export const CHAT_THINKING: readonly SyncedChatDisplay["thinking"][];
 export const CHAT_COMPLETION_POSITIONS: readonly SyncedChatDisplay["completionPosition"][];
 export const CHAT_BOT_TAPS: readonly SyncedChatDisplay["botTap"][];
+export const CHAT_USAGE_LINES: readonly SyncedChatDisplay["usageLineShows"][];
 export const DEFAULT_CHAT_DISPLAY: Readonly<SyncedChatDisplay>;
 
 export function chatDisplayField(value?: Record<string, unknown> | null, current?: Partial<SyncedChatDisplay>): SyncedChatDisplay;
 export function cleanChatDisplay(value: unknown): Partial<SyncedChatDisplay> | null;
 export function carouselOrderField(value?: unknown): string[];
 export function cleanCarouselOrder(value: unknown): string[];
+export function chatChipOrderField(value?: unknown): string[];
+export function cleanChatChipOrder(value: unknown): string[];
 export function canonicalBotRef(serverId: string | null | undefined, rawBotId: string): string;
 export function applyCanonicalCarouselOrder<T>(
   items: T[],

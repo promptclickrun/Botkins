@@ -11,6 +11,8 @@
 //              (or archived, or gone); its message then carries their results. Start now is the
 //              person's own choice, and does not wait.
 import { randomUUID } from "node:crypto";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { bindRailStep } from "./activity.mjs";
 import { MAX_ATTACHMENTS, validateAttachments } from "./canvas.mjs";
 import { defineTool } from "./providers/provider.mjs";
@@ -20,7 +22,24 @@ import { shownText } from "./shown-text.mjs";
 import { taskLimits } from "./task-limits.mjs";
 import { canUseProject, projectRefusal } from "./access.mjs";
 import { turnLive } from "./child-work.mjs";
+import {
+  TASK_ROLES_CAPABILITY,
+  REVIEW_RULES,
+  actorKey,
+  defaultPersonId,
+  evaluateReviewState,
+  isAssignedToPerson,
+  normalizeActor,
+  normalizeActorList,
+  sameActor,
+  taskAssignee,
+  taskNeedsSpecificPerson,
+  taskOrchestrator,
+  taskReviewRule,
+  taskReviewers,
+} from "./link/task-roles.mjs";
 
+export { TASK_ROLES_CAPABILITY, REVIEW_RULES };
 export const LANES = ["later", "ready", "working", "review", "blocked", "done"];
 export const PRIORITIES = ["low", "normal", "high", "urgent"];
 export const REVIEW_MODES = ["person", "creator", "auto", "bot"];
@@ -46,12 +65,18 @@ function noteField(value) {
   return value.trim();
 }
 
+function targetDateField(value) {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+    throw new Error("Use YYYY-MM-DD for targetDate.");
+  }
+  return value.trim();
+}
+
 /** Whether a task is waiting for a person (rather than an orchestrating creator bot). */
-export function taskNeedsPerson(task) {
-  if (!task) return false;
-  if (task.status === "blocked") return true;
-  if (task.status !== "review") return false;
-  return !task.reviewerBotId;
+export function taskNeedsPerson(task, personId = "owner") {
+  return taskNeedsSpecificPerson(task, personId);
 }
 
 /** Whether a transition between lanes is allowed by `move()`. Only Botkins puts a task in working. */
@@ -87,6 +112,223 @@ export class Tasks {
       Object.assign(task, { status: "blocked", problem: "Botkins closed before this task finished." });
     }
     ws.events?.on("turn", ({ run }) => (run.taskId || run.chatTaskId) && this.finished(run));
+    // A task's scratch folder goes when the task is done; a task sent back keeps it.
+    ws.events?.on("task.status", ({ task, to }) => (to === "done" || to === "archived") && this.clearScratch(task));
+    // Seamless 1-to-1 Actor role migration on existing tasks + one-time fold of project to-dos.
+    this.migrateRoles();
+    this.migrateProjectTodos();
+  }
+  /** Known people on this computer: "owner" plus every team member. */
+  people() {
+    const team = typeof this.ws.teamOf === "function" ? this.ws.teamOf() : null;
+    const list = Array.isArray(team?.people) && team.people.length
+      ? team.people
+      : [{ id: "owner", name: "Owner" }, ...(team?.members ?? []).map((m) => ({ id: m.id, name: m.name }))];
+    return list;
+  }
+  personName(personId) {
+    if (!personId || personId === "person" || personId === "owner") {
+      return this.people().find((p) => p.id === "owner")?.name ?? "Owner";
+    }
+    return this.people().find((p) => p.id === personId)?.name ?? personId;
+  }
+  actorLabel(actor) {
+    const norm = normalizeActor(actor);
+    if (!norm) return null;
+    if (norm.kind === "bot") return this.botName(norm.id) ?? norm.id;
+    return this.personName(norm.id);
+  }
+  /** Validates an Actor against known bots and team members. */
+  checkActor(actor, label = "actor") {
+    const norm = normalizeActor(actor, { strict: true, label });
+    if (!norm) return null;
+    if (norm.kind === "bot") {
+      this.ws.bot(norm.id);
+      return norm;
+    }
+    if (norm.id !== "owner") {
+      const team = typeof this.ws.teamOf === "function" ? this.ws.teamOf() : null;
+      const known = this.people().some((p) => p.id === norm.id);
+      if (team && !known) throw new Error("Unknown team member: " + norm.id);
+    }
+    return norm;
+  }
+  /** Synchronizes new Actor role fields and legacy botId/orchestratorBotId/reviewerBotId/review fields 1-to-1. */
+  syncTaskRoleFields(task) {
+    if (!task) return;
+    const isBot = (id) => this.ws.state.bots.some((b) => b.id === id);
+    const epic = this.ancestorEpic(task);
+    const project = task.projectId ? this.ws.state.projects?.find((p) => p.id === task.projectId) ?? null : null;
+    // Assignee <-> botId
+    if (task.kind === "epic") {
+      delete task.assignee;
+      task.botId = null;
+    } else {
+      const assignee = taskAssignee(task);
+      if (assignee) {
+        task.assignee = assignee;
+        task.botId = assignee.kind === "bot" ? assignee.id : null;
+      } else {
+        delete task.assignee;
+        task.botId = null;
+      }
+    }
+    // Orchestrator <-> orchestratorBotId
+    const orch = taskOrchestrator(task);
+    if (orch) {
+      task.orchestrator = orch;
+      if (orch.kind === "bot") task.orchestratorBotId = orch.id;
+      else delete task.orchestratorBotId;
+    } else {
+      delete task.orchestrator;
+      delete task.orchestratorBotId;
+    }
+    // Reviewers
+    if (Array.isArray(task.reviewers)) {
+      task.reviewers = normalizeActorList(task.reviewers) ?? [];
+    } else if (task.kind !== "epic") {
+      const derived = taskReviewers(task, { epic, project, isBot });
+      if (derived.length) task.reviewers = derived;
+    }
+    if (task.reviewRule && !REVIEW_RULES.includes(task.reviewRule)) delete task.reviewRule;
+  }
+  /** One-time / idempotent 1-to-1 migration of legacy task role fields onto Actor roles. */
+  migrateRoles() {
+    let changed = false;
+    for (const task of this.all) {
+      const hadAssignee = Object.hasOwn(task, "assignee");
+      const hadOrch = Object.hasOwn(task, "orchestrator");
+      const hadReviewers = Object.hasOwn(task, "reviewers");
+      if (task.kind !== "epic" && !hadAssignee && task.botId) {
+        task.assignee = { kind: "bot", id: task.botId };
+        changed = true;
+      }
+      if (!hadOrch && task.orchestratorBotId) {
+        task.orchestrator = { kind: "bot", id: task.orchestratorBotId };
+        changed = true;
+      }
+      if (task.kind !== "epic" && !hadReviewers) {
+        const epic = this.ancestorEpic(task);
+        const project = task.projectId ? this.ws.state.projects?.find((p) => p.id === task.projectId) ?? null : null;
+        const derived = taskReviewers(task, { epic, project, isBot: (id) => this.ws.state.bots.some((b) => b.id === id) });
+        if (derived.length) {
+          task.reviewers = derived;
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.ws.save?.();
+  }
+  /**
+   * One-time migration: folds legacy `project.todos` into unassigned project tasks (done -> done, open -> later)
+   * linked by `todoId` so existing `todo_*` tools and UI stay cleanly compatible without losing items.
+   */
+  migrateProjectTodos() {
+    const projects = this.ws.state.projects;
+    if (!Array.isArray(projects) || !projects.length) return 0;
+    let migrated = 0;
+    const now = Date.now();
+    for (const project of projects) {
+      if (!Array.isArray(project.todos) || !project.todos.length) continue;
+      for (const todo of project.todos) {
+        if (!todo?.id || typeof todo.text !== "string" || !todo.text.trim()) continue;
+        if (this.all.some((t) => t.todoId === todo.id || t.id === todo.id)) continue;
+        const title = todo.text.trim().slice(0, 160);
+        const details = todo.text.trim().length > 160 ? todo.text.trim() : "";
+        const createdAt = Number.isFinite(todo.createdAt) ? todo.createdAt : now;
+        const updatedAt = Number.isFinite(todo.doneAt) ? todo.doneAt : createdAt;
+        this.all.push({
+          id: randomUUID(),
+          todoId: todo.id,
+          title,
+          body: details,
+          botId: null,
+          priority: "normal",
+          status: todo.done ? "done" : "later",
+          createdBy: "person",
+          projectId: project.id,
+          reviewers: [{ kind: "person", id: defaultPersonId(null, { project }) }],
+          createdAt,
+          updatedAt,
+        });
+        migrated++;
+      }
+    }
+    if (migrated) this.ws.save?.();
+    return migrated;
+  }
+  /** Keeps a folded project to-do task in sync when `addTodo` / `updateTodo` / `deleteTodo` is called. */
+  syncTodoTask(projectId, todo, action = "upsert") {
+    if (!todo?.id) return;
+    const existing = this.all.find((t) => t.todoId === todo.id && t.projectId === projectId);
+    if (action === "delete") {
+      if (existing && existing.status !== "working") {
+        this.ws.state.tasks = this.all.filter((t) => t !== existing);
+      }
+      return;
+    }
+    const now = Date.now();
+    const title = String(todo.text ?? "").trim().slice(0, 160);
+    const details = String(todo.text ?? "").trim().length > 160 ? String(todo.text ?? "").trim() : "";
+    if (existing) {
+      if (title) existing.title = title;
+      if (details) existing.body = details;
+      if (todo.done && existing.status !== "done") existing.status = "done";
+      else if (!todo.done && existing.status === "done") existing.status = "later";
+      existing.updatedAt = now;
+      return;
+    }
+    if (!title) return;
+    const project = this.ws.state.projects?.find((p) => p.id === projectId) ?? null;
+    this.all.unshift({
+      id: randomUUID(),
+      todoId: todo.id,
+      title,
+      body: details,
+      botId: null,
+      priority: "normal",
+      status: todo.done ? "done" : "later",
+      createdBy: "person",
+      projectId,
+      reviewers: [{ kind: "person", id: defaultPersonId(null, { project }) }],
+      createdAt: Number.isFinite(todo.createdAt) ? todo.createdAt : now,
+      updatedAt: now,
+    });
+  }
+  /** Mirrors status/title changes on a folded to-do task back to `project.todos` so legacy readers stay consistent. */
+  syncBackToProjectTodo(task) {
+    if (!task?.todoId || !task.projectId) return;
+    const project = this.ws.state.projects?.find((p) => p.id === task.projectId);
+    const todo = project?.todos?.find((item) => item.id === task.todoId);
+    if (!todo) return;
+    const isDone = task.status === "done";
+    if (todo.done !== isDone) {
+      todo.done = isDone;
+      if (isDone) todo.doneAt = Date.now();
+      else delete todo.doneAt;
+    }
+    if (task.title && task.title !== todo.text.slice(0, 160)) {
+      todo.text = task.title;
+    }
+  }
+  /**
+   * A task's own scratch folder, for clones, worktrees, builds and downloads: on the data folder's
+   * disk, never /tmp (often memory with a per-user quota, which bots filled and which ended the
+   * harness host). Answers null when the workspace has no folder of its own.
+   */
+  scratchFolder(task) {
+    if (!this.ws.dir || !/^[\w-]+$/.test(String(task?.id ?? ""))) return null;
+    return join(this.ws.dir, "scratch", "tasks", task.id);
+  }
+  /** Removes a task's scratch folder. A git worktree in it is left registered and pruned by git later. */
+  clearScratch(task) {
+    const folder = this.scratchFolder(task);
+    if (!folder) return;
+    try {
+      rmSync(folder, { recursive: true, force: true, maxRetries: 2 });
+    } catch (error) {
+      console.error("Task scratch folder:", error.message);
+    }
   }
   /** True when a working task's run was stopped by the person and its chat is currently idle in the grace window. */
   isStoppedIdle(task) {
@@ -115,8 +357,15 @@ export class Tasks {
   actorInfo(by) {
     if (!by || by === "person" || by === "owner") return { by: "person", byName: "Person" };
     if (by === "system") return { by: "system", byName: "Botkins" };
+    if (typeof by === "object" && by.kind) {
+      if (by.kind === "person" && by.id === "owner") return { by: "person", byName: "Person" };
+      return { by: by.id, byName: this.actorLabel(by) ?? by.id };
+    }
     const name = this.botName(by);
-    return { by, byName: name ?? String(by) };
+    if (name) return { by, byName: name };
+    const person = this.people().find((p) => p.id === by);
+    if (person) return { by, byName: person.name };
+    return { by, byName: String(by) };
   }
   recordHistory(task, from, to, { by = "person", note = "", at = Date.now() } = {}) {
     const entry = {
@@ -176,9 +425,15 @@ export class Tasks {
     walk(epic.id);
     return counts;
   }
-  /** Configured reviewer/orchestrator bot for a task (explicit, inherited from ancestor Epic, or creator bot). */
+  /** Configured primary bot reviewer for a task (from `reviewers`, explicit `orchestratorBotId`, ancestor Epic, or creator bot). */
   resolveOrchestratorBotId(task) {
     if (!task) return null;
+    if (Array.isArray(task.reviewers)) {
+      const botReviewer = task.reviewers.find((r) => r.kind === "bot" && this.ws.state.bots.some((b) => b.id === r.id));
+      if (botReviewer) return botReviewer.id;
+      // Explicit reviewers list with only people means no bot reviewer.
+      if (task.reviewers.length > 0) return null;
+    }
     const mode = this.reviewMode(task);
     if (mode === "person" || mode === "auto") return null;
     if (task.orchestratorBotId && this.ws.state.bots.some((b) => b.id === task.orchestratorBotId)) return task.orchestratorBotId;
@@ -187,12 +442,28 @@ export class Tasks {
     if (mode === "creator" && this.isBotCreator(task.createdBy)) return task.createdBy;
     return null;
   }
+  /** All bot reviewers configured on a task (preserving order). */
+  resolveBotReviewerIds(task) {
+    if (!task) return [];
+    const epic = this.ancestorEpic(task);
+    const project = task.projectId ? this.ws.state.projects?.find((p) => p.id === task.projectId) ?? null : null;
+    const isBot = (id) => this.ws.state.bots.some((b) => b.id === id);
+    const list = taskReviewers(task, { epic, project, isBot })
+      .filter((r) => r.kind === "bot" && isBot(r.id))
+      .map((r) => r.id);
+    if (list.length) return [...new Set(list)];
+    const fallback = this.resolveOrchestratorBotId(task);
+    return fallback ? [fallback] : [];
+  }
   /** Whether a bot owns, created, reviews, or orchestrates this task (directly or via an ancestor Epic). */
   canManage(bot, task) {
     if (!bot || !task) return false;
     if (task.botId === bot.id || task.createdBy === bot.id || task.orchestratorBotId === bot.id || task.reviewerBotId === bot.id) return true;
+    if (task.assignee?.kind === "bot" && task.assignee.id === bot.id) return true;
+    if (task.orchestrator?.kind === "bot" && task.orchestrator.id === bot.id) return true;
+    if (Array.isArray(task.reviewers) && task.reviewers.some((r) => r.kind === "bot" && r.id === bot.id)) return true;
     const epic = this.ancestorEpic(task);
-    return Boolean(epic && (epic.orchestratorBotId === bot.id || epic.createdBy === bot.id));
+    return Boolean(epic && (epic.orchestratorBotId === bot.id || (epic.orchestrator?.kind === "bot" && epic.orchestrator.id === bot.id) || epic.createdBy === bot.id));
   }
   /**
    * A task's ties, checked, as what to set on it. Each of `projectId`, `parentId` and `dependsOn`
@@ -278,19 +549,63 @@ export class Tasks {
     if (epic?.attachments?.length) add(epic.attachments);
     return out;
   }
-  save({ id, title, body: details, botId, priority = "normal", status, review, kind, orchestratorBotId, createdChatId, projectId, parentId, dependsOn, attachments }, createdBy = "person") {
+  save({
+    id,
+    title,
+    body: details,
+    botId,
+    assignee,
+    orchestrator,
+    reviewers,
+    reviewRule,
+    targetDate,
+    priority = "normal",
+    status,
+    review,
+    kind,
+    orchestratorBotId,
+    createdChatId,
+    projectId,
+    parentId,
+    dependsOn,
+    attachments,
+    pipelineId,
+    verifier,
+  }, createdBy = "person") {
     if (botId != null) this.ws.bot(botId);
     if (orchestratorBotId != null) this.ws.bot(orchestratorBotId);
+    const checkedAssignee = assignee !== undefined ? this.checkActor(assignee, "assignee") : undefined;
+    const checkedOrchestrator = orchestrator !== undefined ? this.checkActor(orchestrator, "orchestrator") : undefined;
+    const checkedReviewers = reviewers !== undefined
+      ? (normalizeActorList(reviewers, { strict: true, label: "reviewers" }) ?? []).map((actor) => this.checkActor(actor, "reviewer"))
+      : undefined;
+    if (reviewRule !== undefined && reviewRule !== null && !REVIEW_RULES.includes(reviewRule)) {
+      throw new Error("Use all or any for reviewRule.");
+    }
+    const checkedTargetDate = targetDateField(targetDate);
     if (!PRIORITIES.includes(priority)) throw new Error("Use low, normal, high or urgent.");
     if (review !== undefined && !REVIEW_MODES.includes(review)) throw new Error("Use person, creator, bot or auto for review.");
     if (kind !== undefined && !KINDS.includes(kind)) throw new Error("Use task or epic for kind.");
     const checkedAttachments = attachments !== undefined ? validateAttachments(attachments) : undefined;
+    // Who runs a pipeline's Verify stage when it names no bot ("task-pipelines-v1"): a bot or a person.
+    const checkedVerifier = verifier !== undefined ? this.checkActor(verifier, "verifier") : undefined;
+    if (pipelineId !== undefined && pipelineId !== null && this.ws.pipelines) this.ws.pipelines.get(pipelineId);
     const now = Date.now();
     if (id) {
       const task = this.get(id);
       if (task.status === "working" && !this.isStoppedIdle(task)) throw new Error("Wait until the task stops working to edit it.");
       const nextKind = kind ?? task.kind ?? "task";
-      const nextBotId = nextKind === "epic" ? null : (botId ?? null);
+      let nextAssignee;
+      if (nextKind === "epic") {
+        nextAssignee = null;
+      } else if (checkedAssignee !== undefined) {
+        nextAssignee = checkedAssignee;
+      } else if (botId !== undefined) {
+        nextAssignee = botId ? { kind: "bot", id: botId } : null;
+      } else {
+        nextAssignee = taskAssignee(task);
+      }
+      const nextBotId = nextAssignee?.kind === "bot" ? nextAssignee.id : null;
       const links = this.links(id, nextBotId, { projectId, parentId, dependsOn });
       const prevReviewer = task.reviewerBotId ?? null;
       Object.assign(task, {
@@ -302,28 +617,86 @@ export class Tasks {
         ...(review !== undefined && { review }),
         updatedAt: now,
       });
+      if (nextAssignee) task.assignee = nextAssignee;
+      else delete task.assignee;
       if (checkedAttachments !== undefined) {
         if (checkedAttachments.length) task.attachments = checkedAttachments;
         else delete task.attachments;
       }
+      if (checkedTargetDate !== undefined) {
+        if (checkedTargetDate) task.targetDate = checkedTargetDate;
+        else delete task.targetDate;
+      }
       if (task.kind === undefined) delete task.kind;
-      if (orchestratorBotId !== undefined) {
-        if (orchestratorBotId === null) {
+      if (checkedVerifier !== undefined) {
+        if (checkedVerifier) task.verifier = checkedVerifier;
+        else delete task.verifier;
+      }
+      if (checkedOrchestrator !== undefined) {
+        if (checkedOrchestrator === null) {
+          delete task.orchestrator;
           delete task.orchestratorBotId;
           if (review === undefined && task.review === "bot") {
             task.review = this.isBotCreator(task.createdBy) ? "creator" : "person";
           }
         } else {
+          task.orchestrator = checkedOrchestrator;
+          if (checkedOrchestrator.kind === "bot") {
+            task.orchestratorBotId = checkedOrchestrator.id;
+            if (review === undefined && checkedReviewers === undefined && nextKind !== "epic" && task.review !== "auto") {
+              task.review = "bot";
+            }
+          } else {
+            delete task.orchestratorBotId;
+          }
+        }
+      } else if (orchestratorBotId !== undefined) {
+        if (orchestratorBotId === null) {
+          delete task.orchestratorBotId;
+          if (task.orchestrator?.kind === "bot") delete task.orchestrator;
+          if (review === undefined && task.review === "bot") {
+            task.review = this.isBotCreator(task.createdBy) ? "creator" : "person";
+          }
+        } else {
           task.orchestratorBotId = orchestratorBotId;
-          if (review === undefined && nextKind !== "epic" && task.review !== "auto") {
+          task.orchestrator = { kind: "bot", id: orchestratorBotId };
+          if (review === undefined && checkedReviewers === undefined && nextKind !== "epic" && task.review !== "auto") {
             task.review = "bot";
           }
         }
       }
+      if (checkedReviewers !== undefined) {
+        task.reviewers = checkedReviewers;
+        if (!checkedReviewers.length && reviewRule === undefined) delete task.reviewRule;
+        if (review === undefined && nextKind !== "epic") {
+          const hasBot = checkedReviewers.some((r) => r.kind === "bot");
+          const hasPerson = checkedReviewers.some((r) => r.kind === "person");
+          if (!checkedReviewers.length) task.review = "auto";
+          else if (hasBot && !hasPerson) task.review = "bot";
+          else if (hasPerson && !hasBot) task.review = "person";
+          else task.review = "person";
+        }
+      } else if (review !== undefined || orchestratorBotId !== undefined || checkedOrchestrator !== undefined) {
+        // Recompute derived reviewers when legacy review/orchestrator changed without explicit reviewers.
+        if (nextKind !== "epic") {
+          const epic = this.ancestorEpic(task);
+          const proj = (links.projectId ?? task.projectId) ? this.ws.state.projects?.find((p) => p.id === (links.projectId ?? task.projectId)) ?? null : null;
+          delete task.reviewers;
+          const derived = taskReviewers(task, { epic, project: proj, isBot: (bId) => this.ws.state.bots.some((b) => b.id === bId) });
+          if (derived.length) task.reviewers = derived;
+        }
+      }
+      if (reviewRule !== undefined) {
+        if (reviewRule === null) delete task.reviewRule;
+        else task.reviewRule = reviewRule;
+      }
       this.tie(task, links, createdBy);
+      this.syncBackToProjectTodo(task);
+      // A change of pipeline (an Epic's binding, or a task entering or leaving one) goes through the engine.
+      if (pipelineId !== undefined && this.ws.pipelines && (pipelineId ?? null) !== (task.pipelineId ?? null)) this.ws.pipelines.setTask(task.id, pipelineId, createdBy);
       if (status) {
         this.move(id, status, { by: createdBy });
-      } else if (task.status === "review" && (orchestratorBotId !== undefined || review !== undefined)) {
+      } else if (task.status === "review" && (orchestratorBotId !== undefined || checkedOrchestrator !== undefined || checkedReviewers !== undefined || review !== undefined)) {
         const nextReviewer = this.resolveOrchestratorBotId(task);
         if (nextReviewer && nextReviewer !== prevReviewer) {
           task.reviewerBotId = nextReviewer;
@@ -342,7 +715,12 @@ export class Tasks {
     }
     if (status && !["later", "ready"].includes(status)) throw new Error("A new task starts in Later or Ready.");
     const effectiveKind = kind === "epic" ? "epic" : "task";
-    const effectiveBotId = effectiveKind === "epic" ? null : (botId ?? null);
+    const effectiveAssignee = effectiveKind === "epic"
+      ? null
+      : checkedAssignee !== undefined
+        ? checkedAssignee
+        : (botId ? { kind: "bot", id: botId } : null);
+    const effectiveBotId = effectiveAssignee?.kind === "bot" ? effectiveAssignee.id : null;
     const botCreated = this.isBotCreator(createdBy);
     // Inherit project and orchestrator from parent/ancestor Epic when not explicitly provided.
     const parentTask = parentId ? this.get(parentId) : null;
@@ -353,31 +731,64 @@ export class Tasks {
       const checkBot = this.ws.state.bots.find((b) => b.id === (effectiveBotId ?? (botCreated ? createdBy : null)));
       if (proj && (!checkBot || canUseProject(this.ws.state, checkBot, proj))) resolvedProjectId = proj.id;
     }
-    const inheritedOrchestrator = orchestratorBotId !== undefined ? orchestratorBotId : (effectiveKind !== "epic" ? (parentEpic?.orchestratorBotId ?? null) : null);
+    const inheritedOrchActor = checkedOrchestrator !== undefined
+      ? checkedOrchestrator
+      : orchestratorBotId !== undefined
+        ? (orchestratorBotId ? { kind: "bot", id: orchestratorBotId } : null)
+        : effectiveKind !== "epic"
+          ? taskOrchestrator(parentEpic)
+          : null;
+    const inheritedOrchestrator = inheritedOrchActor?.kind === "bot" ? inheritedOrchActor.id : null;
     const effectiveReview =
       review ??
-      (inheritedOrchestrator ? "bot" : botCreated ? "creator" : "person");
+      (checkedReviewers !== undefined
+        ? (checkedReviewers.length === 0 ? "auto" : checkedReviewers.every((r) => r.kind === "bot") ? "bot" : "person")
+        : (inheritedOrchestrator ? "bot" : botCreated ? "creator" : "person"));
     const links = this.links(null, effectiveBotId, { projectId: resolvedProjectId, parentId, dependsOn });
+    const resolvedProject = (links.projectId ?? resolvedProjectId) ? this.ws.state.projects?.find((p) => p.id === (links.projectId ?? resolvedProjectId)) ?? null : null;
+    const createdByPerson = createdBy === "person" || createdBy === "owner" || (typeof createdBy === "string" && createdBy.startsWith("m_"))
+      ? (createdBy === "person" ? "owner" : createdBy)
+      : undefined;
     const task = {
       id: randomUUID(),
       ...(effectiveKind === "epic" && { kind: "epic" }),
       title: textField(title, 160, "task title"),
       body: body(details),
       botId: effectiveBotId,
+      ...(effectiveAssignee && { assignee: effectiveAssignee }),
       priority,
       status: status ?? "later",
       createdBy,
+      ...(createdByPerson && { createdByPerson }),
       ...(createdChatId && { createdChatId }),
+      ...(inheritedOrchActor && { orchestrator: inheritedOrchActor }),
       ...(inheritedOrchestrator && { orchestratorBotId: inheritedOrchestrator }),
-      ...(botCreated || review || inheritedOrchestrator ? { review: effectiveReview } : {}),
+      ...(botCreated || review || inheritedOrchestrator || checkedReviewers !== undefined ? { review: effectiveReview } : {}),
+      ...(reviewRule && { reviewRule }),
+      ...(checkedTargetDate && { targetDate: checkedTargetDate }),
       ...(checkedAttachments?.length && { attachments: checkedAttachments }),
+      ...(checkedVerifier && { verifier: checkedVerifier }),
+      ...(effectiveKind === "epic" && pipelineId && { pipelineId }),
       createdAt: now,
       updatedAt: now,
     };
+    if (effectiveKind !== "epic") {
+      if (checkedReviewers !== undefined) {
+        task.reviewers = checkedReviewers;
+      } else {
+        const derived = taskReviewers(task, { epic: parentEpic, project: resolvedProject, isBot: (bId) => this.ws.state.bots.some((b) => b.id === bId) });
+        if (derived.length) task.reviewers = derived;
+      }
+    }
     this.tie(task, links, createdBy);
     this.all.unshift(task);
+    // A task under a project or an Epic bound to a pipeline joins it at its first stage ("task-pipelines-v1").
+    // An explicit `pipelineId` (null for none) wins over the binding.
+    if (effectiveKind !== "epic") this.ws.pipelines?.adopt(task, { explicit: pipelineId });
     this.ws.save();
     this.ws.events?.emit("task.created", { task, from: null, to: task.status });
+    // A Ready task in a pipeline runs its first stage's entry action (a run waits for the dispatcher).
+    if (task.status === "ready" && this.ws.pipelines?.owns(task)) this.ws.pipelines.activate(task, this.ws.pipelines.stageOfTask(task), { by: createdBy });
     return task.id;
   }
   /**
@@ -394,21 +805,29 @@ export class Tasks {
     if (!canLeaveWorking && !allowedTransition(from, status)) throw new Error("Cannot move a task from " + from + " to " + status + ".");
     const note = noteField(options?.note);
     const by = options?.by ?? "person";
+    // A task in a pipeline moves through its stages; a lane move is turned into what it means there.
+    if (this.ws.pipelines?.owns(task) && from !== status) {
+      if (canLeaveWorking) delete task.stoppedAt;
+      return this.ws.pipelines.laneMove(task, status, { by, note });
+    }
     const now = Date.now();
     task.status = status;
     delete task.stoppedAt;
     if (status === "ready" || status === "later") {
       delete task.problem;
       delete task.reviewerBotId;
+      delete task.reviewDecisions;
       this.clearPendingReviews(task.id);
     } else if (status === "done" || status === "archived") {
       delete task.reviewerBotId;
       delete task.pendingNote;
+      delete task.reviewDecisions;
       this.clearPendingReviews(task.id);
     } else if (status === "review") {
-      // Explicit move to review waits for the person unless a bot reviewer was already assigned on review.
+      // Explicit move to review waits for the configured reviewers.
       if (from !== "review") {
         delete task.reviewerBotId;
+        delete task.reviewDecisions;
         this.clearPendingReviews(task.id);
       }
     } else {
@@ -425,8 +844,83 @@ export class Tasks {
       this.recordHistory(task, from, status, { by, note, at: now });
     }
     task.updatedAt = now;
+    this.syncBackToProjectTodo(task);
     this.ws.save();
     if (from !== status) this.ws.events?.emit("task.status", { task, from, to: status, note, by });
+  }
+  /**
+   * Records an individual reviewer's decision ("approved" | "changes_requested") on a task in Review.
+   * Honors `reviewRule` ("all" vs "any"):
+   * - "changes_requested" immediately sends the task back to Ready with the reviewer's note.
+   * - "approved" marks Done once the rule is satisfied (all reviewers approved, or any one for "any").
+   *   When other reviewers are still pending, the task stays in Review with the partial approval recorded.
+   */
+  review(id, decision, { actor = { kind: "person", id: "owner" }, note = "" } = {}) {
+    const task = this.get(id);
+    if (!["approved", "changes_requested"].includes(decision)) {
+      throw new Error('Use "approved" or "changes_requested" for decision.');
+    }
+    if (task.status !== "review") {
+      throw new Error("Only tasks in Review can receive a review decision.");
+    }
+    // A pipeline gate decides it (review stage, approval, or a person's work).
+    if (this.ws.pipelines?.owns(task) && task.gate) {
+      return this.ws.pipelines.decide(id, decision === "approved" ? "approve" : "send_back", { actor, note }).then(() => this.get(id));
+    }
+    const reviewer = this.checkActor(actor, "reviewer");
+    const cleanNote = noteField(note);
+    const epic = this.ancestorEpic(task);
+    const project = task.projectId ? this.ws.state.projects?.find((p) => p.id === task.projectId) ?? null : null;
+    const isBot = (bId) => this.ws.state.bots.some((b) => b.id === bId);
+    const configured = taskReviewers(task, { epic, project, isBot });
+    const isOwner = reviewer.kind === "person" && reviewer.id === "owner";
+    const listed = configured.some((r) => sameActor(r, reviewer));
+    if (!listed && !isOwner) {
+      throw new Error("Only a configured reviewer or the owner can review this task.");
+    }
+    const now = Date.now();
+    const byName = this.actorLabel(reviewer) ?? reviewer.id;
+    const key = actorKey(reviewer);
+    task.reviewDecisions = {
+      ...(task.reviewDecisions ?? {}),
+      [key]: { decision, ...(cleanNote && { note: cleanNote }), at: now, byName },
+    };
+    const byRef = reviewer.kind === "bot" ? reviewer.id : reviewer.id === "owner" ? "person" : reviewer.id;
+    if (decision === "changes_requested") {
+      this.move(id, "ready", { by: byRef, note: cleanNote || "Changes requested." });
+      return this.get(id);
+    }
+    // Check if the owner explicitly approving a task where owner isn't listed should override, or evaluate multi-reviewer state.
+    const state = evaluateReviewState(task, { epic, project, isBot });
+    const satisfied = state.outcome === "approved" || (isOwner && !listed);
+    if (satisfied) {
+      this.move(id, "done", { by: byRef, note: cleanNote || (state.reviewers.length > 1 ? `Approved (${state.approved.length}/${state.reviewers.length}).` : "Approved.") });
+      return this.get(id);
+    }
+    // Partial approval: task stays in Review; clear any stale queued reviews for previous reviewer
+    // and hand off to the next pending bot reviewer if one changed/exists.
+    const prevReviewerBotId = task.reviewerBotId ?? null;
+    this.clearPendingReviews(task.id);
+    const nextBotReviewer = state.pending.find((r) => r.kind === "bot");
+    if (nextBotReviewer) task.reviewerBotId = nextBotReviewer.id;
+    else delete task.reviewerBotId;
+    this.recordHistory(task, "review", "review", {
+      by: byRef,
+      note: cleanNote ? `Approved: ${cleanNote}` : `Approved (${state.approved.length}/${state.reviewers.length}). Waiting on remaining reviewers.`,
+      at: now,
+    });
+    task.updatedAt = now;
+    this.ws.save();
+    if (nextBotReviewer && nextBotReviewer.id !== prevReviewerBotId) {
+      this.notifyCreator(task, { autoAccepted: false, reply: task.result ?? "" });
+    }
+    return task;
+  }
+  /** Working notes attached to a task, for the desktop/mobile Task Drawer. */
+  notesForTask(id) {
+    const task = this.get(id);
+    if (!this.ws.notes) return [];
+    return this.ws.notes.ofTasks([task.id]).map((note) => this.ws.notes.view(note));
   }
   /**
    * Migration helper (opt-in via settings.tasksCreatorReviewExisting):
@@ -454,7 +948,15 @@ export class Tasks {
     const task = this.get(id);
     if (task.status === "working" && !this.isStoppedIdle(task)) throw new Error("Stop the task's chat before deleting it.");
     this.clearPendingReviews(task.id);
+    this.clearScratch(task);
     this.ws.state.tasks = this.all.filter((t) => t !== task);
+    // Keep folded project.todos in sync so deleting a folded task does not resurrect it on next restart.
+    if (task.todoId && task.projectId) {
+      const project = this.ws.state.projects?.find((p) => p.id === task.projectId);
+      if (project && Array.isArray(project.todos)) {
+        project.todos = project.todos.filter((item) => item.id !== task.todoId);
+      }
+    }
     // Nothing waits on a task that is gone, or is a part of it.
     for (const other of this.all) {
       if (other.parentId === task.id) delete other.parentId;
@@ -469,15 +971,31 @@ export class Tasks {
   removeBot(botId) {
     for (const task of this.all) {
       if (task.botId === botId && task.status !== "working") task.botId = null;
+      if (task.assignee?.kind === "bot" && task.assignee.id === botId && task.status !== "working") delete task.assignee;
       if (task.orchestratorBotId === botId) {
         delete task.orchestratorBotId;
         if (task.review === "bot") task.review = this.isBotCreator(task.createdBy) ? "creator" : "person";
+      }
+      if (task.orchestrator?.kind === "bot" && task.orchestrator.id === botId) delete task.orchestrator;
+      if (Array.isArray(task.reviewers)) {
+        task.reviewers = task.reviewers.filter((r) => !(r.kind === "bot" && r.id === botId));
       }
       if (task.reviewerBotId === botId) {
         delete task.reviewerBotId;
         this.clearPendingReviews(task.id);
       }
     }
+  }
+  /** The brief's line on where scratch work goes. Made when the task starts. */
+  scratchLine(task) {
+    const folder = this.scratchFolder(task);
+    if (!folder) return "";
+    try {
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+    } catch {
+      return "";
+    }
+    return "\n\nScratch folder: " + folder + ". Put clones, worktrees, builds and downloads for this task there, not in /tmp. It is removed when the task is done; anything to keep goes in the repository, a pull request or your files folder.";
   }
   /** Builds the prompt for a fresh start or a follow-up resume after request-changes / reopen. */
   prompt(task, { resuming = false } = {}) {
@@ -524,6 +1042,7 @@ export class Tasks {
       (epic ? "\nEpic: " + epic.title + (epicBody ? "\n\nEpic details:\n" + epicBody : "") : "") +
       (task.body ? "\n\nDetails:\n" + task.body : "") +
       attachedNote +
+      this.scratchLine(task) +
       (task.pendingNote?.text ? "\n\nFeedback:\n" + task.pendingNote.text : "") +
       (task.result ? "\n\nPrevious result:\n" + task.result : "") +
       this.handedOver(task) +
@@ -565,8 +1084,15 @@ export class Tasks {
   start(id) {
     const task = this.get(id);
     if (task.kind === "epic") throw new Error("Epics organize child tasks rather than running directly. Start its child tasks instead.");
-    if (!task.botId) throw new Error("Give the task to a bot first.");
     if (task.status === "working") return;
+    // A pipeline stage runs in its own chat or the task's worktree thread, with its own bot (desktop/pipelines.mjs).
+    if (this.ws.pipelines?.owns(task)) {
+      if (task.gate) throw new Error("This task waits at its " + (this.ws.pipelines.stageName(task) ?? "stage") + " gate.");
+      const run = this.ws.pipelines.runStage(task);
+      run.catch((error) => console.error("Task:", error.message));
+      return run;
+    }
+    if (!task.botId) throw new Error("Give the task to a bot first.");
     if (this.ws.closing) throw new Error("Botkins is closing");
     // Reuse the task's chat unless it is gone or busy with something else; then start a fresh one.
     const reuse = Boolean(task.chatId && this.ws.state.chats.some((c) => c.id === task.chatId && c.botId === task.botId) && !this.ws.active.has(task.chatId));
@@ -822,6 +1348,8 @@ export class Tasks {
     const from = task.status;
     const now = Date.now();
     run.chatTaskId = task.id;
+    // The person picked the work up in the stage's chat: a gate that waited is decided again when this turn ends.
+    if (this.ws.pipelines?.owns(task)) delete task.gate;
     delete task.stoppedAt;
     delete task.problem;
     delete task.pendingNote;
@@ -873,6 +1401,7 @@ export class Tasks {
     const taskId = run.taskId || run.chatTaskId;
     const task = taskId ? this.all.find((t) => t.id === taskId) : null;
     if (!task || task.status !== "working") return;
+    if (this.ws.pipelines?.handlesRun(task, run)) return this.ws.pipelines.runFinished(task, run);
     if (task.runId && task.runId !== run.id && task.chatId && this.ws.active?.has(task.chatId)) return;
     const from = task.status;
     const chat = this.ws.state.chats.find((c) => c.id === run.chatId);
@@ -886,13 +1415,15 @@ export class Tasks {
     let notifyOpts = null;
     if (run.status === "Completed") {
       delete task.stoppedAt;
+      delete task.reviewDecisions;
       const resultText = reply != null ? reply.slice(0, 4000) : (run.chatTaskId ? (task.result ?? "") : "");
-      if (mode === "auto" && hasAutoRecipient) {
+      const zeroExplicitReviewers = Array.isArray(task.reviewers) && task.reviewers.length === 0;
+      if (mode === "auto" || zeroExplicitReviewers) {
         nextStatus = "done";
         Object.assign(task, { status: "done", result: resultText });
         delete task.reviewerBotId;
         this.recordHistory(task, from, "done", { by: "system", note: "Auto-accepted.", at: now });
-        notifyOpts = { autoAccepted: true, reply: resultText };
+        if (hasAutoRecipient) notifyOpts = { autoAccepted: true, reply: resultText };
       } else if (resolvedReviewer) {
         nextStatus = "review";
         Object.assign(task, { status: "review", result: resultText, reviewerBotId: resolvedReviewer });
@@ -940,27 +1471,31 @@ export class Tasks {
     }
     const { tasksMax, tasksPerBot } = taskLimits(this.ws.state.settings);
     const running = this.all.filter((t) => t.status === "working" && !this.isStoppedIdle(t));
+    // The bot a task runs on: its assignee, or a pipeline stage's own bot (the orchestrator for a Spec, a verifier).
+    const runner = (t) => (this.ws.pipelines?.owns(t) ? this.ws.pipelines.dispatchBot(t) ?? (t.stageRun?.botId ?? null) : t.botId);
     const perBot = new Map();
-    for (const t of running) perBot.set(t.botId, (perBot.get(t.botId) ?? 0) + 1);
+    for (const t of running) perBot.set(runner(t), (perBot.get(runner(t)) ?? 0) + 1);
     // Most urgent first; among equals, the oldest (new tasks are added at the front of the list).
     const rank = (t) => PRIORITIES.indexOf(t.priority);
     const ready = this.all
       // Epics organize child tasks; only regular tasks with a bot are dispatched.
       // A task that waits on others stays Ready until each of them is Done (see `links` at the top).
-      .filter((t) => t.kind !== "epic" && t.status === "ready" && t.botId && !(t.chatId && this.ws.active.has(t.chatId)) && !this.waitingOn(t).length)
+      .filter((t) => t.kind !== "epic" && t.status === "ready" && runner(t) && !(t.chatId && this.ws.active.has(t.chatId)) && !this.waitingOn(t).length)
       .sort((a, b) => rank(b) - rank(a) || this.all.indexOf(b) - this.all.indexOf(a));
     let count = running.length;
     for (const next of ready) {
       if (count >= tasksMax || this.ws.closing) break;
-      if ((perBot.get(next.botId) ?? 0) >= tasksPerBot) continue;
+      const botId = runner(next);
+      if ((perBot.get(botId) ?? 0) >= tasksPerBot) continue;
       try {
         this.start(next.id);
       } catch (error) {
         console.error("Task:", error.message);
         continue;
       }
-      if (next.status !== "working") continue;
-      perBot.set(next.botId, (perBot.get(next.botId) ?? 0) + 1);
+      // A pipeline stage starts asynchronously (a worktree may be made first): count it as started.
+      if (next.status !== "working" && !this.ws.pipelines?.owns(next)) continue;
+      perBot.set(botId, (perBot.get(botId) ?? 0) + 1);
       count++;
     }
   }
@@ -1006,6 +1541,60 @@ export class Tasks {
       if (!match) throw new Error("No bot is named " + name + ". Bots: " + this.ws.state.bots.map((b) => b.name).join(", "));
       return match.id;
     };
+    const actorByRef = (ref, label = "actor") => {
+      if (ref === undefined) return undefined;
+      if (ref === null || ref === "") return null;
+      if (typeof ref === "object" && !Array.isArray(ref)) {
+        if (ref.kind === "bot" && typeof ref.id === "string") {
+          return { kind: "bot", id: botByName(ref.id) };
+        }
+        if (ref.kind === "person") {
+          const raw = typeof ref.id === "string" ? ref.id.trim() : "";
+          if (!raw || raw.toLowerCase() === "owner" || raw.toLowerCase() === "person" || raw.toLowerCase() === "me") {
+            return { kind: "person", id: "owner" };
+          }
+          const matchedPerson = this.people().find((p) => p.id === raw || p.name.toLowerCase() === raw.toLowerCase());
+          if (matchedPerson) return { kind: "person", id: matchedPerson.id };
+          return this.checkActor({ kind: "person", id: raw }, label);
+        }
+        return this.checkActor(ref, label);
+      }
+      const trimmed = String(ref).trim();
+      if (!trimmed) return null;
+      const lower = trimmed.toLowerCase();
+      if (lower === "self" || lower === "me") return { kind: "bot", id: bot.id };
+      if (lower === "owner" || lower === "person") return { kind: "person", id: "owner" };
+      if (lower.startsWith("bot:")) return { kind: "bot", id: botByName(trimmed.slice(4)) };
+      if (lower.startsWith("person:")) {
+        const raw = trimmed.slice(7).trim();
+        if (!raw || raw.toLowerCase() === "owner" || raw.toLowerCase() === "person") return { kind: "person", id: "owner" };
+        const matched = this.people().find((p) => p.id === raw || p.name.toLowerCase() === raw.toLowerCase());
+        if (matched) return { kind: "person", id: matched.id };
+        return this.checkActor({ kind: "person", id: raw }, label);
+      }
+      const botMatch = this.ws.state.bots.find((b) => b.id === trimmed || b.name.toLowerCase() === lower);
+      if (botMatch) return { kind: "bot", id: botMatch.id };
+      const personMatch = this.people().find((p) => p.id === trimmed || p.name.toLowerCase() === lower);
+      if (personMatch) return { kind: "person", id: personMatch.id };
+      throw new Error("No bot or person matched " + trimmed + ". Bots: " + this.ws.state.bots.map((b) => b.name).join(", "));
+    };
+    const actorView = (actor) => {
+      const norm = normalizeActor(actor);
+      if (!norm) return null;
+      return { kind: norm.kind, id: norm.id, name: this.actorLabel(norm) ?? norm.id };
+    };
+    const actorParamSchema = (description) => ({
+      description,
+      anyOf: [
+        { type: "string" },
+        {
+          type: "object",
+          properties: { kind: { type: "string", enum: ["bot", "person"] }, id: { type: "string" } },
+          required: ["kind", "id"],
+          additionalProperties: false,
+        },
+      ],
+    });
     const projectByRef = (ref, forBot) => {
       if (ref === undefined) return undefined;
       if (ref === null || String(ref).trim() === "") return null;
@@ -1024,9 +1613,13 @@ export class Tasks {
     const view = (t) => {
       const project = t.projectId && this.ws.state.projects?.find((p) => p.id === t.projectId);
       const parent = t.parentId && this.all.find((other) => other.id === t.parentId);
+      const epic = this.ancestorEpic(t);
       const waits = (t.dependsOn ?? []).map((id) => this.all.find((other) => other.id === id)).filter(Boolean);
       const open = this.waitingOn(t);
       const parts = this.subtasks(t);
+      const assigneeActor = taskAssignee(t);
+      const orchActor = taskOrchestrator(t);
+      const reviewerActors = taskReviewers(t, { epic, project, isBot: (id) => this.ws.state.bots.some((b) => b.id === id) });
       return {
         id: t.id,
         ...(t.kind === "epic" && { kind: "epic" }),
@@ -1034,10 +1627,15 @@ export class Tasks {
         status: t.status,
         priority: t.priority,
         ...(t.kind !== "epic" && { bot: this.botName(t.botId) ?? "anyone" }),
+        ...(assigneeActor && { assignee: actorView(assigneeActor) }),
         createdBy: t.createdBy === "person" ? "person" : (this.botName(t.createdBy) ?? t.createdBy),
         ...(t.review && { review: t.review }),
-        ...(t.orchestratorBotId && { orchestrator: this.botName(t.orchestratorBotId) ?? t.orchestratorBotId }),
+        ...(orchActor && { orchestrator: this.actorLabel(orchActor) ?? orchActor.id, orchestratorActor: actorView(orchActor) }),
+        ...(reviewerActors.length > 0 && { reviewers: reviewerActors.map(actorView) }),
+        ...(t.reviewRule && { reviewRule: t.reviewRule }),
+        ...(t.reviewDecisions && Object.keys(t.reviewDecisions).length > 0 && { reviewDecisions: t.reviewDecisions }),
         ...(t.reviewerBotId && { reviewer: this.botName(t.reviewerBotId) ?? t.reviewerBotId }),
+        ...(t.targetDate && { targetDate: t.targetDate }),
         ...(project && { project: project.name, projectId: project.id }),
         ...(parent && { parent: brief(parent) }),
         ...(waits.length && { dependsOn: waits.map(brief) }),
@@ -1051,6 +1649,9 @@ export class Tasks {
         result: t.result,
         problem: t.problem,
         ...(t.history?.length && { history: t.history.slice(-10) }),
+        // Its pipeline, stage and open gate ("task-pipelines-v1"), or an Epic's bound pipeline.
+        ...(this.ws.pipelines?.summary(t) ?? {}),
+        ...(t.kind === "epic" && t.pipelineId && { pipeline: this.ws.pipelines?.find(t.pipelineId)?.name ?? t.pipelineId }),
       };
     };
     /** The tasks a bot names to tie one to: its own, ones it made, or ones it orchestrates/reviews. */
@@ -1071,37 +1672,54 @@ export class Tasks {
       parent: { type: "string", description: "The id of the Epic or parent task that this one rolls under. An empty string takes it away." },
       project: { type: "string", description: "Project name or id to associate this task or Epic with. An empty string clears it." },
       attachments: { type: "array", items: string, maxItems: MAX_ATTACHMENTS, description: "Optional full paths to existing files (such as plans or specs) to attach to this task or Epic (up to " + MAX_ATTACHMENTS + "). An empty list clears them." },
+      pipeline: { type: "string", description: "A task pipeline by name or id (such as \"Software\": Spec, Build in a git worktree, Review, Verify, Ship). On an Epic, its new child tasks move through it; on a task, it moves through it from the first stage. Left out, a task follows its Epic's or project's pipeline, if any. \"none\" uses the plain lanes." },
+      verifier: actorParamSchema("Bot or person who runs a pipeline's Verify stage (defaults to the assignee)."),
     };
+    const pipelineRef = (ref, projectId) => (ref === undefined || !this.ws.pipelines ? undefined : this.ws.pipelines.byRef(ref, projectId ?? null));
     return [
       tool(
         "task_create",
-        "Create a Task Board job or Epic (not an in-chat update_plan checklist); status \"ready\" with a bot automatically starts background work in its own chat once that bot has room, while \"later\" queues it for the person. " +
-          "Set kind \"epic\" to create an effort-wide Epic that child tasks roll under via parent, with its own dedicated orchestration chat so reviews never stall behind a busy main chat. " +
-          "Set orchestrator or reviewer (a bot name or \"self\") to designate who reviews and orchestrates finished work; review accepts \"creator\" (default for bots), \"bot\" (specific orchestrator/reviewer), \"auto\" (auto-accept and notify), or \"person\". " +
+        "Create a Task Board job or Epic (not an in-chat update_plan checklist); status \"ready\" with a bot assignee automatically starts background work in its own chat once that bot has room, while \"later\" queues it or a person assignee lands it in their Inbox. " +
+          "Set kind \"epic\" to create an effort-wide Epic (with optional target_date) that child tasks roll under via parent, with its own dedicated orchestration chat so reviews never stall behind a busy main chat. " +
+          "Assign Actor roles: assignee (bot or person), orchestrator (bot or person, defaults from epic), reviewers (array of bots/people) and review_rule (\"all\" or \"any\"). Legacy bot, reviewer, and review params remain accepted. " +
           "Set project (name or id) to associate a task or Epic with a project. Tasks added during a routine or another task wait in Later by default; an owner-approved routine with ready-task opt-in may create a \"ready\" task assigned to a bot.",
         {
           title: string,
           details: string,
           kind: { type: "string", enum: KINDS, description: "Use \"task\" (default) for a runnable work item or \"epic\" for an effort-wide container of child tasks." },
           bot: string,
+          assignee: actorParamSchema("Bot or person assigned to do the work: name, \"self\", \"owner\", or { kind: \"bot\"|\"person\", id }."),
           priority: { type: "string", enum: PRIORITIES },
           status: { type: "string", enum: ["later", "ready"] },
-          review: { type: "string", enum: REVIEW_MODES, description: "Who reviews when done: \"creator\" (default for bots), \"bot\" (assigned orchestrator/reviewer), \"auto\" (mark done and notify), or \"person\"." },
-          orchestrator: { type: "string", description: "Bot name (or \"self\") to act as reviewer/orchestrator for this task or Epic." },
-          reviewer: { type: "string", description: "Alias for orchestrator: bot name (or \"self\") to review this task when done." },
+          review: { type: "string", enum: REVIEW_MODES, description: "Legacy review mode: \"creator\" (default for bots), \"bot\", \"auto\", or \"person\"." },
+          orchestrator: actorParamSchema("Bot or person (name, \"self\", \"owner\", or { kind, id }) who orchestrates this task or Epic."),
+          reviewer: { type: "string", description: "Legacy single reviewer/orchestrator bot name (or \"self\"). Prefer reviewers for multi-reviewer lists." },
+          reviewers: { type: "array", items: actorParamSchema("Reviewer bot or person"), description: "List of reviewer bots and/or people (names, \"owner\", or { kind, id })." },
+          review_rule: { type: "string", enum: REVIEW_RULES, description: "Whether \"all\" reviewers must approve (default) or \"any\" one reviewer suffices." },
+          target_date: { type: "string", description: "Optional target date (YYYY-MM-DD), typically on Epics." },
           ...ties,
         },
         ["title"],
         async (rawArgs, call) => {
-          const { title, details, kind, bot: name, priority, status, review, orchestrator, reviewer, project, attachments } = rawArgs;
+          const { title, details, kind, bot: name, assignee, priority, status, review, orchestrator, reviewer, reviewers, review_rule: reviewRule, target_date: targetDate, project, attachments, pipeline, verifier } = rawArgs;
           const tied = tiesFrom(rawArgs);
           if (created >= PER_TURN) throw new Error("Create at most ten tasks per reply.");
           if (this.all.filter((t) => !["done", "archived"].includes(t.status)).length >= MAX_OPEN)
             throw new Error("The task board is full. Ask the person to finish or archive some tasks.");
           const effectiveKind = kind === "epic" ? "epic" : "task";
-          const assignedBotId = effectiveKind === "epic" ? null : botByName(name);
-          const orchRef = orchestrator !== undefined ? orchestrator : reviewer;
-          const orchestratorBotId = orchRef !== undefined ? (orchRef === "" ? null : botByName(orchRef)) : (effectiveKind === "epic" ? bot.id : undefined);
+          const resolvedAssignee = effectiveKind === "epic"
+            ? null
+            : assignee !== undefined
+              ? actorByRef(assignee, "assignee")
+              : (name ? { kind: "bot", id: botByName(name) } : null);
+          const assignedBotId = resolvedAssignee?.kind === "bot" ? resolvedAssignee.id : null;
+          const orchRef = orchestrator !== undefined ? orchestrator : (reviewers === undefined ? reviewer : undefined);
+          const resolvedOrchestrator = orchRef !== undefined
+            ? (orchRef === "" ? null : actorByRef(orchRef, "orchestrator"))
+            : (effectiveKind === "epic" ? { kind: "bot", id: bot.id } : undefined);
+          const resolvedReviewers = reviewers !== undefined
+            ? reviewers.map((r) => actorByRef(r, "reviewer")).filter(Boolean)
+            : (reviewer !== undefined && orchestrator !== undefined ? [actorByRef(reviewer, "reviewer")].filter(Boolean) : undefined);
           // Work that runs without the person (a routine or another task) waits in Later by default.
           // An owner-approved routine (allowReadyTasks: true) may create a ready task when assigned to a bot.
           const unattended = !!(run.scheduleId || run.taskId || run.workflowRunId);
@@ -1110,7 +1728,8 @@ export class Tasks {
           const invocation = effectiveKind !== "epic" && scriptInvocation(this.ws, (details && String(details).trim()) || title || "");
           // A task that runs a script command waits for the person's yes, so work nobody watches can't make one, even in Later.
           if (invocation && unattended) throw new Error("A task that runs a script command can only be made with the person there. Ask them to.");
-          if (invocation && !(await approved(invocation, ["Task: " + shownText(title), "Status: " + (effectiveStatus ?? "later") + (name ? ", for " + shownText(name) : ""), ...(effectiveStatus === "ready" && name ? ["It starts by itself when " + shownText(name) + " is free."] : [])]))) return "The person declined.";
+          const assigneeLabel = resolvedAssignee ? this.actorLabel(resolvedAssignee) : name;
+          if (invocation && !(await approved(invocation, ["Task: " + shownText(title), "Status: " + (effectiveStatus ?? "later") + (assigneeLabel ? ", for " + shownText(assigneeLabel) : ""), ...(effectiveStatus === "ready" && assignedBotId && assigneeLabel ? ["It starts by itself when " + shownText(assigneeLabel) + " is free."] : [])]))) return "The person declined.";
           // Project association: explicit project param > current chat's project > parent Epic's project (inherited in save()).
           const here = this.ws.projects?.projectOf(chat);
           const forBot = this.ws.state.bots.find((b) => b.id === (assignedBotId ?? bot.id));
@@ -1122,13 +1741,19 @@ export class Tasks {
               body: details,
               kind: effectiveKind,
               botId: assignedBotId,
+              ...(resolvedAssignee !== null && { assignee: resolvedAssignee }),
               priority,
               status: effectiveStatus,
               ...(review !== undefined && { review }),
-              ...(orchestratorBotId !== undefined && { orchestratorBotId }),
+              ...(resolvedOrchestrator !== undefined && { orchestrator: resolvedOrchestrator }),
+              ...(resolvedReviewers !== undefined && { reviewers: resolvedReviewers }),
+              ...(reviewRule !== undefined && { reviewRule }),
+              ...(targetDate !== undefined && { targetDate }),
               createdChatId: chat.id,
               ...(projectId !== undefined && { projectId }),
               ...(attachments !== undefined && { attachments }),
+              ...(pipeline !== undefined && { pipelineId: pipelineRef(pipeline, projectId) }),
+              ...(verifier !== undefined && { verifier: actorByRef(verifier, "verifier") }),
               ...tied,
             },
             bot.id,
@@ -1177,8 +1802,8 @@ export class Tasks {
       ),
       tool(
         "task_update",
-        "Update a Task Board job or Epic you own, created, or orchestrate; setting status to \"ready\" on a bot-assigned task can automatically start background work. To send work back, set status \"ready\" with a note; the same bot continues in the same chat. " +
-          "Change title, details, kind, priority, status (later, ready, review, done or archived), note, project, orchestrator/reviewer, review mode, or what it is tied to (depends_on, parent). Only the reviewing/orchestrating bot (or creator) may accept (done) or send back (ready/later) a bot-reviewed task waiting in Review. " +
+        "Update a Task Board job or Epic you own, created, review, or orchestrate; setting status to \"ready\" on a bot-assigned task can automatically start background work. To send work back, set status \"ready\" with a note; the same bot continues in the same chat. " +
+          "Change title, details, kind, priority, status (later, ready, review, done or archived), note, project, assignee, orchestrator, reviewers, review_rule, review mode, target_date, or ties (depends_on, parent). Only a configured reviewer, orchestrator, or creator bot may accept (done) or send back (ready/later) a bot-reviewed task waiting in Review. " +
           "The task you are working on right now needs no status from you: it moves to Review by itself when your reply ends, with your reply as its result.",
         {
           id: string,
@@ -1187,28 +1812,35 @@ export class Tasks {
           kind: { type: "string", enum: KINDS },
           priority: { type: "string", enum: PRIORITIES },
           status: { type: "string", enum: ["later", "ready", "review", "done", "archived"] },
+          bot: string,
+          assignee: actorParamSchema("Bot or person assigned to do the work (or empty string to clear)."),
           review: { type: "string", enum: REVIEW_MODES },
-          orchestrator: { type: "string", description: "Bot name, \"self\", or empty string to clear the reviewer/orchestrator." },
-          reviewer: { type: "string", description: "Alias for orchestrator: bot name, \"self\", or empty string to clear." },
+          orchestrator: actorParamSchema("Bot or person (name, \"self\", \"owner\", { kind, id }, or empty string to clear)."),
+          reviewer: { type: "string", description: "Legacy single reviewer/orchestrator bot name, \"self\", or empty string to clear." },
+          reviewers: { type: "array", items: actorParamSchema("Reviewer bot or person"), description: "Replace the reviewers list with these bots and/or people (empty list clears)." },
+          review_rule: { type: "string", enum: REVIEW_RULES, description: "\"all\" (default) or \"any\"." },
+          target_date: { type: "string", description: "Target date (YYYY-MM-DD) or empty string to clear." },
           note: { type: "string", description: "Feedback or reason for moving the task (used when sending work back to ready or reopening)." },
+          stage: { type: "string", description: "Move a task in a pipeline to this stage (its name or id, or \"done\"). At a gate you review, prefer status done (approve) or ready with a note (send back)." },
           ...ties,
         },
         ["id"],
-        async ({ id, title, details, kind, priority, status, review, orchestrator, reviewer, project, note, depends_on: waits, parent, attachments }) => {
+        async ({ id, title, details, kind, priority, status, bot: botRef, assignee, review, orchestrator, reviewer, reviewers, review_rule: reviewRule, target_date: targetDate, project, note, depends_on: waits, parent, attachments, pipeline, verifier, stage }) => {
           const t = this.get(id);
           if (!this.canManage(bot, t)) throw new Error("You can only change your own tasks, or tasks you created or orchestrate.");
-          const orchRef = orchestrator !== undefined ? orchestrator : reviewer;
+          const orchRef = orchestrator !== undefined ? orchestrator : (reviewers === undefined ? reviewer : undefined);
           const retie = waits !== undefined || parent !== undefined || project !== undefined;
-          // A bot-reviewed task in review can only be accepted or sent back by its reviewer/orchestrator (or creator).
+          // A bot-reviewed task in review can only be accepted or sent back by a configured reviewer/orchestrator (or creator).
           const activeReviewer = t.reviewerBotId ?? this.resolveOrchestratorBotId(t);
+          const botReviewers = this.resolveBotReviewerIds(t);
+          const botIsReviewer = activeReviewer === bot.id || botReviewers.includes(bot.id) || t.createdBy === bot.id;
           if (
             t.id !== run.taskId &&
             status &&
             t.status === "review" &&
             status !== "review" &&
-            (activeReviewer || this.isBotCreator(t.createdBy)) &&
-            activeReviewer !== bot.id &&
-            t.createdBy !== bot.id
+            (activeReviewer || botReviewers.length > 0 || this.isBotCreator(t.createdBy)) &&
+            !botIsReviewer
           ) {
             throw new Error("Only the bot that created this task or orchestrates it can accept or send it back from Review.");
           }
@@ -1241,10 +1873,21 @@ export class Tasks {
             if (run.scheduleId || run.taskId || run.workflowRunId) throw new Error("A task that runs a script command can only be changed with the person there. Ask them to.");
             if (!(await approved(invocation, ["Task: " + shownText(after.title), "Change: " + [title !== undefined && "title", details !== undefined && "details", status && "status " + status].filter(Boolean).join(", ")]))) return "The person declined.";
           }
-          const forBot = t.botId ? this.ws.state.bots.find((b) => b.id === t.botId) : null;
+          const nextAssignee = assignee !== undefined
+            ? (assignee === "" || assignee === null ? null : actorByRef(assignee, "assignee"))
+            : botRef !== undefined
+              ? (botRef === "" || botRef === null ? null : { kind: "bot", id: botByName(botRef) })
+              : undefined;
+          const nextBotId = nextAssignee !== undefined ? (nextAssignee?.kind === "bot" ? nextAssignee.id : null) : t.botId;
+          const forBot = nextBotId ? this.ws.state.bots.find((b) => b.id === nextBotId) : null;
           const nextProjectId = projectByRef(project, forBot);
-          const nextOrchestratorId = orchRef !== undefined ? (orchRef === "" || orchRef === null ? null : botByName(orchRef)) : undefined;
-          if (title !== undefined || details !== undefined || priority !== undefined || kind !== undefined || review !== undefined || nextOrchestratorId !== undefined || attachments !== undefined) {
+          const nextOrchestrator = orchRef !== undefined ? (orchRef === "" || orchRef === null ? null : actorByRef(orchRef, "orchestrator")) : undefined;
+          const nextReviewers = reviewers !== undefined
+            ? reviewers.map((r) => actorByRef(r, "reviewer")).filter(Boolean)
+            : undefined;
+          const nextTargetDate = targetDate !== undefined ? targetDateField(targetDate) : undefined;
+          const editingFields = title !== undefined || details !== undefined || priority !== undefined || kind !== undefined || review !== undefined || nextAssignee !== undefined || nextOrchestrator !== undefined || nextReviewers !== undefined || reviewRule !== undefined || nextTargetDate !== undefined || attachments !== undefined;
+          if (editingFields) {
             if (t.status === "working" && t.id !== run.taskId && t.id !== run.chatTaskId && !this.isStoppedIdle(t)) throw new Error("That task is running.");
             const prevReviewer = t.reviewerBotId ?? null;
             const checkedFiles = attachments !== undefined ? validateAttachments(attachments) : undefined;
@@ -1260,18 +1903,54 @@ export class Tasks {
               if (checkedFiles.length) t.attachments = checkedFiles;
               else delete t.attachments;
             }
+            if (nextTargetDate !== undefined) {
+              if (nextTargetDate) t.targetDate = nextTargetDate;
+              else delete t.targetDate;
+            }
             if (t.kind === undefined) delete t.kind;
-            if (t.kind === "epic") t.botId = null;
-            if (nextOrchestratorId !== undefined) {
-              if (nextOrchestratorId === null) {
+            if (t.kind === "epic") {
+              t.botId = null;
+              delete t.assignee;
+            } else if (nextAssignee !== undefined) {
+              if (nextAssignee) {
+                t.assignee = nextAssignee;
+                t.botId = nextAssignee.kind === "bot" ? nextAssignee.id : null;
+              } else {
+                delete t.assignee;
+                t.botId = null;
+              }
+            }
+            if (nextOrchestrator !== undefined) {
+              if (nextOrchestrator === null) {
+                delete t.orchestrator;
                 delete t.orchestratorBotId;
                 if (review === undefined && t.review === "bot") t.review = this.isBotCreator(t.createdBy) ? "creator" : "person";
               } else {
-                t.orchestratorBotId = nextOrchestratorId;
-                if (review === undefined && t.kind !== "epic" && t.review !== "auto") t.review = "bot";
+                t.orchestrator = nextOrchestrator;
+                if (nextOrchestrator.kind === "bot") {
+                  t.orchestratorBotId = nextOrchestrator.id;
+                  if (review === undefined && nextReviewers === undefined && t.kind !== "epic" && t.review !== "auto") t.review = "bot";
+                } else {
+                  delete t.orchestratorBotId;
+                }
               }
             }
-            if (!status && t.status === "review" && (nextOrchestratorId !== undefined || review !== undefined)) {
+            if (nextReviewers !== undefined) {
+              t.reviewers = nextReviewers;
+              if (!nextReviewers.length && reviewRule === undefined) delete t.reviewRule;
+              if (review === undefined && t.kind !== "epic") {
+                const hasBot = nextReviewers.some((r) => r.kind === "bot");
+                const hasPerson = nextReviewers.some((r) => r.kind === "person");
+                if (!nextReviewers.length) t.review = "auto";
+                else if (hasBot && !hasPerson) t.review = "bot";
+                else t.review = "person";
+              }
+            }
+            if (reviewRule !== undefined) {
+              if (reviewRule === null || reviewRule === "") delete t.reviewRule;
+              else if (REVIEW_RULES.includes(reviewRule)) t.reviewRule = reviewRule;
+            }
+            if (!status && t.status === "review" && (nextOrchestrator !== undefined || nextReviewers !== undefined || review !== undefined)) {
               const nextReviewer = this.resolveOrchestratorBotId(t);
               if (nextReviewer && nextReviewer !== prevReviewer) {
                 t.reviewerBotId = nextReviewer;
@@ -1289,8 +1968,33 @@ export class Tasks {
             this.tie(t, this.links(t.id, t.botId, { ...tiesFrom({ depends_on: waits, parent }), ...(nextProjectId !== undefined && { projectId: nextProjectId }) }), bot.id);
             t.updatedAt = Date.now();
           }
-          if (status && t.id !== run.taskId) {
-            this.move(id, status, { by: bot.id, note, ...(t.id === run.chatTaskId && { allowWorking: true }) });
+          if (verifier !== undefined && t.id !== run.taskId) {
+            const v = verifier === "" || verifier === null ? null : actorByRef(verifier, "verifier");
+            if (v) t.verifier = v;
+            else delete t.verifier;
+          }
+          if (pipeline !== undefined && t.id !== run.taskId) this.ws.pipelines?.setTask(t.id, pipelineRef(pipeline, t.projectId), bot.id);
+          if (stage !== undefined && t.id !== run.taskId) {
+            const p = this.ws.pipelines?.pipelineOf(t);
+            if (!p) throw new Error("That task isn't in a pipeline.");
+            const wanted = String(stage).trim().toLowerCase();
+            const found = wanted === "done" ? { id: "done" } : p.stages.find((s) => s.id === wanted || s.name.toLowerCase() === wanted);
+            if (!found) throw new Error("Its pipeline has no stage “" + stage + "”. Stages: " + p.stages.map((s) => s.name).join(", ") + ", done.");
+            this.ws.pipelines.moveTo(t.id, found.id, { by: bot.id, note: note ?? "" });
+          }
+          if (status && t.id !== run.taskId && this.ws.pipelines?.owns(t) && t.gate) {
+            // A gate this bot reviews: done approves, ready (or later) sends it back with the note.
+            await this.ws.pipelines.decide(t.id, status === "done" ? "approve" : "send_back", { actor: { kind: "bot", id: bot.id }, note: note ?? "" });
+          } else if (status && t.id !== run.taskId) {
+            const epic = this.ancestorEpic(t);
+            const proj = t.projectId ? this.ws.state.projects?.find((p) => p.id === t.projectId) ?? null : null;
+            const configured = taskReviewers(t, { epic, project: proj, isBot: (bId) => this.ws.state.bots.some((b) => b.id === bId) });
+            const isMultiReviewer = t.status === "review" && configured.length > 1 && configured.some((r) => r.kind === "bot" && r.id === bot.id);
+            if (isMultiReviewer && (status === "done" || status === "ready")) {
+              this.review(id, status === "done" ? "approved" : "changes_requested", { actor: { kind: "bot", id: bot.id }, note: note ?? "" });
+            } else {
+              this.move(id, status, { by: bot.id, note, ...(t.id === run.chatTaskId && { allowWorking: true }) });
+            }
           }
           this.ws.save();
           return view(t);

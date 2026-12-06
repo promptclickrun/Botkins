@@ -10,7 +10,7 @@ import { scrubText,scrubDetails } from './gate.mjs';
 import { closeMcp } from './mcp.mjs';
 import { Admission } from './capabilities/steering.capability.mjs';
 
-const facts = ['folder','coding','sourcesOnly','temporary','instructions','context','cacheRetention','inference','model','sessionId','established','hasReplies','nativeDialogs','packages'];
+const facts = ['folder','coding','sourcesOnly','temporary','instructions','context','cacheRetention','compaction','inference','model','sessionId','established','hasReplies','nativeDialogs','packages'];
 const declarations = tools => (tools ?? []).map(({name,description,parameters,defer}) => ({name,description,parameters,defer}));
 
 // Owns workspace handlers, grant state and the current claim on a remote AgentSession.
@@ -24,7 +24,34 @@ export class BotkinsHarnessSession extends ProviderSession {
   compatible(spec) {
     return [...facts.filter(k => !['hasReplies','established','nativeDialogs'].includes(k)),'mcpServers','skills','plugins'].every(k => isDeepStrictEqual(spec[k],this.spec[k])) && isDeepStrictEqual(declarations(spec.tools),declarations(this.spec.tools));
   }
-  async reopen(spec) { this.closed = false; this.spec = spec; this.model = {...spec.model}; this.lease = randomUUID(); this.opened = false; }
+  async reopen(spec) {
+    const prevLease = this.opened ? this.lease : null;
+    const prevPeer = this.peer;
+    this.closed = false; this.spec = spec; this.model = {...spec.model}; this.lease = randomUUID();
+    this.handlers = spec.handlers;
+    // Fast-path reopen: when the session is already open on the current host and compatible()
+    // already verified that folder/model/tools/skills/mcp/inference/instructions/context match,
+    // refresh local tool handlers and rebind the host lease without re-scanning skills,
+    // re-projecting MCP servers, or shipping the full snapshot over IPC.
+    if (prevLease && prevPeer && this.provider.peer === prevPeer && this.skills && this.offeredTools) {
+      const {tools} = await this.provider.toolsFor(spec, {session:this, skills:this.skills, plan:this});
+      this.tools = new Map(tools.map(t => [t.name,t]));
+      this.gateSession ??= Object.create(this);
+      this.gateSession.spec = {...spec, tools:this.offeredTools};
+      this.gate.session = this.gateSession;
+      try {
+        const res = await this.peer.request('session.reopen', { id:this.id, lease:this.lease, previousLease:prevLease, nativeDialogs:!!spec.nativeDialogs });
+        if (res.reopened) {
+          this.opened = true;
+          if (this.mode) await this.invoke('setMode',{mode:this.mode});
+          return;
+        }
+      } catch {
+        // Fall through to full open() on the next warm()/send().
+      }
+    }
+    this.opened = false;
+  }
   on(handler) { this.listeners.add(handler); return () => this.listeners.delete(handler); }
   emit(type,data) { for (const fn of this.listeners) fn({type,data}); }
   invoke(method, params = {}) { return this.peer.request('session.'+method,{id:this.id,lease:this.lease,...params}); }
@@ -33,9 +60,11 @@ export class BotkinsHarnessSession extends ProviderSession {
     const {provider,spec} = this;
     this.peer = await provider.host();
     const skills = spec.sourcesOnly ? {list:[],instructions:'',tools:[]} : skillSupport(spec);
+    this.skills = skills;
     const {tools} = await provider.toolsFor(spec,{session:this,skills,plan:this});
     this.tools = new Map(tools.map(t => [t.name,t]));
     const offered = tools.map(({name,label,parameters,description}) => ({name,label,parameters,description,family: name === 'update_plan' ? 'plan' : name === 'skill_read' ? 'skills' : 'botkins-tools'}));
+    this.offeredTools = offered;
     const servers = await provider.mcpFor(spec,this);
     this.gateSession ??= Object.create(this);
     this.gateSession.spec = {...spec,tools:offered};
@@ -49,7 +78,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     this.agentSession = result.runtime; this.resumed = result.resumed; this.registry = new Map();
     if (!spec.sourcesOnly) for (const [name,entry] of result.registry) {
       if (entry.server && this.mcpRecords?.has(entry.server) && typeof entry.tool === 'string') this.registry.set(name,{server:entry.server,tool:entry.tool});
-      else if (coding.includes(name)) this.registry.set(name,{native:true,source:name === 'bash' ? 'sdk' : 'builtin',path:name === 'bash' ? '<sdk:bash>' : 'builtin:'+name});
+      else if (coding.includes(name)) this.registry.set(name,{native:true,source:name === 'bash' || name === 'read' ? 'sdk' : 'builtin',path:name === 'bash' || name === 'read' ? `<sdk:${name}>` : 'builtin:'+name});
       // A package tool has no trusted approval metadata, so the gate always asks for it.
       else if ((spec.packages ?? []).some(p => p.name === entry.package && p.version === entry.version) && !this.tools.has(name)) this.registry.set(name,{package:entry.package,version:entry.version,managed:true});
     }
@@ -96,6 +125,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     else if (this.opened) await this.invoke('close');
   }
   async release(reason='user_exit') { this.dialogs?.stop(); await this.starting?.catch(()=>{}); if (this.opened) await this.invoke('release').catch(()=>{}); await this.gate.sessionEnd(reason); await closeMcp(this); }
+  async cancelTool(id,reason) { return !!this.turn && this.opened && await this.invoke('cancelTool',{toolCallId:id,reason}); }
   async switchModel(selection) { await this.warm(); await this.invoke('switchModel',{selection}); this.model = {...this.model,...selection}; }
   async currentModel() {return {model:this.model.model,reasoningEffort:this.model.reasoningEffort};}
   async setMode(mode) {this.mode = mode; if (this.opened) await this.invoke('setMode',{mode}); return true;}

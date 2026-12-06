@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 export function makeMainChat(botId, person = "owner") {
   return {
     id: randomUUID(), botId, ...(person !== "owner" && { createdBy: person }),
-    main: true, title: "Main chat", time: 0, messages: [], established: false,
+    main: true, title: "Main chat", time: 0, createdAt: Date.now(), messages: [], established: false,
   };
 }
 

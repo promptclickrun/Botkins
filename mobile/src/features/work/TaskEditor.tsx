@@ -1,17 +1,74 @@
 import { router, useLocalSearchParams } from "expo-router";
-import { Archive, CheckSquare, CircleAlert, FileText, Layers, MessageCircle, Paperclip, Plus, Trash2, X } from "lucide-react-native";
-import { useMemo, useRef, useState } from "react";
+import {
+  Archive,
+  Check,
+  CheckSquare,
+  CircleAlert,
+  FileText,
+  Layers,
+  MessageCircle,
+  Paperclip,
+  Plus,
+  StickyNote,
+  Trash2,
+  User,
+  X,
+} from "lucide-react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
 import { documentPickerModule } from "@/features/chat/native";
 import { MAX_BYTES, MAX_FILES, sizeOf, upload } from "@/features/chat/uploads";
-import type { BotTask, TaskKind, TaskPriority, TaskReviewMode } from "@/link/types";
-import { useBots, useCapability, usePart } from "@/state/hooks";
+import type {
+  Bot,
+  BotTask,
+  TaskActor,
+  TaskKind,
+  TaskPriority,
+  TaskReviewMode,
+  TaskReviewRule,
+  TaskWorkingNote,
+} from "@/link/types";
+import { useBots, useCapability, useMember, usePart, useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { ago } from "@/state/time";
-import { Badge, Button, Chip, EmptyState, Field, Group, IconTile, Label, Loading, Markdown, radius, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
-import { BotChips, STATUS_LABEL, STATUS_TONE } from "./bits";
+import {
+  Badge,
+  BotAvatar,
+  Button,
+  Chip,
+  EmptyState,
+  Field,
+  Group,
+  IconTile,
+  Label,
+  Loading,
+  Markdown,
+  radius,
+  Row,
+  Segmented,
+  Sheet,
+  space,
+  T,
+  Tap,
+  useTheme,
+} from "@/ui";
+import { STATUS_LABEL, STATUS_TONE } from "./bits";
+import {
+  actorDisplayName,
+  actorKey,
+  effectiveAssignee,
+  effectiveOrchestrator,
+  effectiveReviewRule,
+  effectiveReviewers,
+  reviewProgress,
+  sameActor,
+  taskShortKey,
+  type PersonOption,
+} from "./taskViews";
+import { findPipeline, pipelineIdOf } from "./pipelines";
+import { PipelineChips, TaskPipelinePanel } from "./TaskPipeline";
 
 const KINDS: { value: TaskKind; label: string }[] = [
   { value: "task", label: "Task" },
@@ -27,10 +84,9 @@ const STARTS: { value: "later" | "ready"; label: string }[] = [
   { value: "later", label: "Later" },
   { value: "ready", label: "Ready" },
 ];
-const REVIEWS: { value: TaskReviewMode; label: string }[] = [
-  { value: "person", label: "Person" },
-  { value: "bot", label: "Orchestrator" },
-  { value: "auto", label: "Auto" },
+const REVIEW_RULES: { value: TaskReviewRule; label: string }[] = [
+  { value: "all", label: "All approve" },
+  { value: "any", label: "Any one" },
 ];
 
 export default function TaskEditor() {
@@ -56,6 +112,104 @@ export default function TaskEditor() {
   );
 }
 
+/** Horizontal Actor chip picker (bots + people + optional none). */
+function ActorChips({
+  bots,
+  people,
+  value,
+  onChange,
+  none,
+  disabled,
+}: {
+  bots: Bot[];
+  people: readonly PersonOption[];
+  value: TaskActor | null;
+  onChange: (actor: TaskActor | null) => void;
+  none?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      style={{ marginHorizontal: -space.xl, opacity: disabled ? 0.5 : 1 }}
+      contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
+      pointerEvents={disabled ? "none" : "auto"}
+    >
+      {!!none && <Chip label={none} selected={value === null} onPress={() => onChange(null)} />}
+      {bots.map((bot) => (
+        <Chip
+          key={"bot:" + bot.id}
+          label={bot.name}
+          selected={value?.kind === "bot" && value.id === bot.id}
+          onPress={() => onChange({ kind: "bot", id: bot.id })}
+          leading={<BotAvatar bot={bot} size={24} badge={false} style={{ marginLeft: -8 }} />}
+        />
+      ))}
+      {people.map((person) => (
+        <Chip
+          key={"person:" + person.id}
+          label={person.name}
+          icon={User}
+          selected={value?.kind === "person" && value.id === person.id}
+          onPress={() => onChange({ kind: "person", id: person.id })}
+        />
+      ))}
+    </ScrollView>
+  );
+}
+
+/** Multi-select reviewer chip picker (bots + people). */
+function ReviewerChips({
+  bots,
+  people,
+  values,
+  onChange,
+  disabled,
+}: {
+  bots: Bot[];
+  people: readonly PersonOption[];
+  values: TaskActor[];
+  onChange: (next: TaskActor[]) => void;
+  disabled?: boolean;
+}) {
+  const toggle = (actor: TaskActor) => {
+    const exists = values.some((r) => sameActor(r, actor));
+    onChange(exists ? values.filter((r) => !sameActor(r, actor)) : [...values, actor]);
+  };
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      style={{ marginHorizontal: -space.xl, opacity: disabled ? 0.5 : 1 }}
+      contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
+      pointerEvents={disabled ? "none" : "auto"}
+    >
+      <Chip label="Auto-accept" selected={values.length === 0} onPress={() => onChange([])} />
+      {people.map((person) => {
+        const actor: TaskActor = { kind: "person", id: person.id };
+        const selected = values.some((r) => sameActor(r, actor));
+        return <Chip key={"person:" + person.id} label={person.name} icon={User} selected={selected} onPress={() => toggle(actor)} />;
+      })}
+      {bots.map((bot) => {
+        const actor: TaskActor = { kind: "bot", id: bot.id };
+        const selected = values.some((r) => sameActor(r, actor));
+        return (
+          <Chip
+            key={"bot:" + bot.id}
+            label={bot.name}
+            selected={selected}
+            onPress={() => toggle(actor)}
+            leading={<BotAvatar bot={bot} size={24} badge={false} style={{ marginLeft: -8 }} />}
+          />
+        );
+      })}
+    </ScrollView>
+  );
+}
+
 function Editor({
   task,
   initialKind,
@@ -71,6 +225,17 @@ function Editor({
   const bots = useBots();
   const allTasks = usePart("tasks") ?? [];
   const allProjects = usePart("projects") ?? [];
+  const team = usePart("team");
+  const member = useMember();
+  const canTaskRoles = useCapability("task-roles-v1");
+  const canUpload = useCapability("uploads-v1");
+
+  const people = useMemo<PersonOption[]>(() => {
+    const raw = team?.people;
+    if (Array.isArray(raw) && raw.length > 0) return raw;
+    return [{ id: "owner", name: "You" }];
+  }, [team]);
+
   const projects = useMemo(
     () => [...allProjects].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })),
     [allProjects],
@@ -84,33 +249,53 @@ function Editor({
     [epics, task?.parentId],
   );
   const parentEpicInit = initialParentId ? allTasks.find((t) => t.id === initialParentId) : undefined;
+  const currentParentEpic = task?.parentId ? allTasks.find((t) => t.id === task.parentId) : parentEpicInit;
+
   const shownBots = useMemo(
-    () => bots.filter((bot) => !bot.hidden || bot.id === task?.botId || bot.id === task?.orchestratorBotId),
-    [bots, task?.botId, task?.orchestratorBotId],
+    () =>
+      bots.filter(
+        (bot) =>
+          !bot.hidden ||
+          bot.id === task?.botId ||
+          bot.id === task?.orchestratorBotId ||
+          task?.assignee?.id === bot.id ||
+          task?.orchestrator?.id === bot.id ||
+          task?.reviewers?.some((r) => r.kind === "bot" && r.id === bot.id),
+      ),
+    [bots, task],
   );
 
   const [kind, setKind] = useState<TaskKind>(task?.kind === "epic" ? "epic" : task ? "task" : initialKind);
   const [title, setTitle] = useState(task?.title ?? "");
   const [body, setBody] = useState(task?.body ?? "");
-  const [botId, setBotId] = useState<string | null>(task ? task.botId : null);
-  const [orchestratorBotId, setOrchestratorBotId] = useState<string | null>(
-    task ? (task.orchestratorBotId ?? null) : (parentEpicInit?.orchestratorBotId ?? null),
+  const [assignee, setAssignee] = useState<TaskActor | null>(task ? effectiveAssignee(task) : null);
+  const [orchestrator, setOrchestrator] = useState<TaskActor | null>(
+    task ? effectiveOrchestrator(task) : parentEpicInit ? effectiveOrchestrator(parentEpicInit) : null,
   );
+  const [reviewers, setReviewers] = useState<TaskActor[]>(() => {
+    if (task) return effectiveReviewers(task, currentParentEpic);
+    if (initialKind === "epic") return [];
+    const inherited = parentEpicInit ? effectiveOrchestrator(parentEpicInit) : null;
+    return inherited ? [inherited] : [{ kind: "person", id: "owner" }];
+  });
+  const [reviewRule, setReviewRule] = useState<TaskReviewRule>(task ? effectiveReviewRule(task) : "all");
+  const [targetDate, setTargetDate] = useState(task?.targetDate ?? "");
   const [projectId, setProjectId] = useState<string | null>(
     task ? (task.projectId ?? null) : (initialProjectId ?? parentEpicInit?.projectId ?? null),
   );
   const [parentId, setParentId] = useState<string | null>(
     task ? (task.parentId ?? null) : initialKind === "epic" ? null : initialParentId,
   );
-  const [review, setReview] = useState<TaskReviewMode>(
-    task?.review === "creator"
-      ? "bot"
-      : task?.review ?? ((task ? task.orchestratorBotId : parentEpicInit?.orchestratorBotId) ? "bot" : "person"),
-  );
   const [priority, setPriority] = useState<TaskPriority>(task?.priority ?? "normal");
   const [start, setStart] = useState<"later" | "ready">("ready");
+  // A new task's own pipeline (null: its Epic's or project's, if any), or an Epic's pipeline for its tasks ("task-pipelines-v1").
+  const [pipelineId, setPipelineId] = useState<string | null>(task?.pipelineId ?? null);
+  const canPipelines = useCapability("task-pipelines-v1");
+  const workflows = useWorkflows();
+  const taskPipeline = task?.pipelineId && task.stageId ? findPipeline(workflows, task.pipelineId) : null;
   const [saving, setSaving] = useState(false);
-  const canUpload = useCapability("uploads-v1");
+  const [notes, setNotes] = useState<TaskWorkingNote[]>([]);
+
   type TaskFile = { key: string; name: string; path?: string; kind?: "file" | "directory"; status: "done" | "uploading" | "failed"; progress: number; error?: string };
   const [attachments, setAttachments] = useState<TaskFile[]>(() =>
     (task?.attachments ?? []).map((file, idx) => ({
@@ -125,14 +310,33 @@ function Editor({
   const removedKeys = useRef(new Set<string>());
   const fileCounter = useRef(0);
 
+  useEffect(() => {
+    let alive = true;
+    if (!task?.id || !canTaskRoles) return;
+    void api
+      .taskNotes(task.id)
+      .then((list) => {
+        if (alive && Array.isArray(list)) setNotes(list);
+      })
+      .catch(() => {
+        if (alive) setNotes([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [task?.id, task?.updatedAt, canTaskRoles]);
+
   const isEpic = kind === "epic";
-  const working = task?.status === "working";
+  const readOnly = Boolean(member);
+  const working = task?.status === "working" && !task?.stoppedAt;
+  const locked = working || readOnly;
   const uploading = attachments.some((file) => file.status === "uploading");
-  const ready = !!title.trim() && !working && !uploading;
+  const ready = !!title.trim() && !locked && !uploading;
   const children = useMemo(
     () => (task?.kind === "epic" ? allTasks.filter((t) => t.kind !== "epic" && t.status !== "archived" && t.parentId === task.id) : []),
     [allTasks, task],
   );
+  const revState = useMemo(() => (task ? reviewProgress(task, currentParentEpic) : null), [task, currentParentEpic]);
 
   const pickFiles = async () => {
     if (!canUpload) {
@@ -185,8 +389,9 @@ function Editor({
   const save = async () => {
     if (!ready) return;
     setSaving(true);
-    const effectiveReview: TaskReviewMode =
-      review === "auto" ? "auto" : review === "bot" && (orchestratorBotId || (parentId && allTasks.find((t) => t.id === parentId)?.orchestratorBotId)) ? "bot" : "person";
+    const hasBotRev = reviewers.some((r) => r.kind === "bot");
+    const hasPersonRev = reviewers.some((r) => r.kind === "person");
+    const derivedReview: TaskReviewMode = !reviewers.length ? "auto" : hasBotRev && !hasPersonRev ? "bot" : "person";
     const readyAttachments = attachments
       .filter((f): f is TaskFile & { path: string } => f.status === "done" && !!f.path)
       .map((f) => ({ name: f.name, path: f.path, ...(f.kind ? { kind: f.kind } : {}) }));
@@ -194,13 +399,19 @@ function Editor({
       kind,
       title: title.trim(),
       body: body.trim(),
-      botId: isEpic ? null : botId,
-      orchestratorBotId,
+      assignee: isEpic ? null : assignee,
+      botId: isEpic ? null : (assignee?.kind === "bot" ? assignee.id : null),
+      orchestrator,
+      orchestratorBotId: orchestrator?.kind === "bot" ? orchestrator.id : null,
+      reviewers: isEpic ? [] : reviewers,
+      reviewRule: isEpic ? null : reviewRule,
+      targetDate: targetDate.trim() || null,
       projectId,
       parentId: isEpic ? null : parentId,
       priority,
-      review: effectiveReview,
+      review: isEpic ? undefined : derivedReview,
       attachments: readyAttachments,
+      ...(canPipelines && (isEpic || !task) && pipelineId !== (task?.pipelineId ?? null) ? { pipelineId } : {}),
     };
     const saved = await attempt(
       api.saveTask(task ? { id: task.id, ...fields } : { ...fields, status: isEpic ? "later" : start }),
@@ -212,8 +423,8 @@ function Editor({
 
   return (
     <Sheet
-      title={task ? (isEpic ? "Epic" : "Task") : isEpic ? "New epic" : "New task"}
-      action={working ? undefined : task ? "Save" : "Add"}
+      title={task ? `${taskShortKey(task)} · ${isEpic ? "Epic" : "Task"}` : isEpic ? "New epic" : "New task"}
+      action={locked ? undefined : task ? "Save" : "Add"}
       onAction={() => void save()}
       actionDisabled={!ready}
       actionLoading={saving}
@@ -226,24 +437,36 @@ function Editor({
                 ? task.status === "done"
                   ? "Epic · Done"
                   : "Epic"
-                : task.status === "review" && task.reviewerBotId
-                  ? "Reviewing: " + (bots.find((b) => b.id === task.reviewerBotId)?.name ?? "Bot")
-                  : STATUS_LABEL[task.status]
+                : STATUS_LABEL[task.status]
             }
-            tone={
-              task.kind === "epic"
-                ? task.status === "done"
-                  ? "success"
-                  : "accent"
-                : task.status === "review" && task.reviewerBotId
-                  ? "accent"
-                  : STATUS_TONE[task.status]
-            }
+            tone={task.kind === "epic" ? (task.status === "done" ? "success" : "accent") : STATUS_TONE[task.status]}
           />
           {working && <ActivityIndicator size="small" color={colors.accent} />}
           <T variant="footnote" color="muted" style={{ flex: 1 }} numberOfLines={1}>
             {working ? "Working on it" : "Updated " + ago(task.updatedAt)}
           </T>
+        </View>
+      )}
+
+      {task && taskPipeline && <TaskPipelinePanel task={task} pipeline={taskPipeline} bots={bots} people={people} readOnly={readOnly} />}
+
+      {task?.status === "review" && revState && revState.reviewers.length > 0 && !task.gate && (
+        <View style={{ padding: space.md, gap: space.xs, borderRadius: radius.md, backgroundColor: colors.sunken }}>
+          <T variant="caption" weight="600" color="muted">
+            {`Reviewers (${revState.rule === "any" ? "any one" : "all required"} · ${revState.approved.length}/${revState.reviewers.length} approved)`}
+          </T>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {revState.reviewers.map((r) => {
+              const dec = task.reviewDecisions?.[actorKey(r)];
+              return (
+                <Badge
+                  key={actorKey(r)}
+                  label={`${actorDisplayName(r, bots, people)} · ${dec ? (dec.decision === "approved" ? "Approved" : "Changes") : "Pending"}`}
+                  tone={dec?.decision === "approved" ? "success" : dec?.decision === "changes_requested" ? "danger" : "neutral"}
+                />
+              );
+            })}
+          </View>
         </View>
       )}
 
@@ -258,6 +481,7 @@ function Editor({
           <Markdown text={task.problem} size="small" />
         </View>
       )}
+
       {!!task?.result && (
         <View style={{ padding: space.lg, gap: space.sm, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
           <T variant="label" color="muted" style={{ textTransform: "uppercase" }}>
@@ -267,29 +491,62 @@ function Editor({
         </View>
       )}
 
-      {task && <StatusActions task={task} />}
+      {task && !task.gate && <StatusActions task={task} canReviewApi={canTaskRoles} />}
 
-      <View style={{ opacity: working ? 0.5 : 1 }} pointerEvents={working ? "none" : "auto"}>
+      <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
         <Label>Type</Label>
         <Segmented
           options={KINDS}
           value={kind}
           onChange={(next) => {
             setKind(next);
-            if (next === "epic") setParentId(null);
+            if (next === "epic") {
+              setParentId(null);
+              setAssignee(null);
+            }
           }}
         />
       </View>
 
-      <View style={{ gap: space.lg }} pointerEvents={working ? "none" : "auto"}>
-        <Field label="Title" placeholder={isEpic ? "Ship billing overhaul" : "Write the launch FAQ"} value={title} onChangeText={setTitle} editable={!working} returnKeyType="next" maxLength={160} autoFocus={!task} />
-        <Field label="Details" placeholder="Anything the bot should know (plans, specs, requirements)" value={body} onChangeText={setBody} editable={!working} area />
+      <View style={{ gap: space.lg }} pointerEvents={locked ? "none" : "auto"}>
+        <Field label="Title" placeholder={isEpic ? "Ship billing overhaul" : "Write the launch FAQ"} value={title} onChangeText={setTitle} editable={!locked} returnKeyType="next" maxLength={160} autoFocus={!task} />
+        <Field label="Details" placeholder="Acceptance criteria, plans, specs, or links" value={body} onChangeText={setBody} editable={!locked} area />
       </View>
 
-      <View style={{ gap: space.sm, opacity: working ? 0.5 : 1 }} pointerEvents={working ? "none" : "auto"}>
+      {!isEpic && (
+        <View>
+          <Label>Assignee</Label>
+          <ActorChips bots={shownBots} people={people} value={assignee} onChange={setAssignee} none="Unassigned" disabled={locked} />
+        </View>
+      )}
+
+      <View>
+        <Label>Orchestrator</Label>
+        <ActorChips bots={shownBots} people={people} value={orchestrator} onChange={setOrchestrator} none="None" disabled={locked} />
+      </View>
+
+      {!isEpic && (
+        <View style={{ gap: space.sm }}>
+          <Label>Reviewers</Label>
+          <ReviewerChips bots={shownBots} people={people} values={reviewers} onChange={setReviewers} disabled={locked} />
+          {reviewers.length > 1 && (
+            <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
+              <Segmented options={REVIEW_RULES} value={reviewRule} onChange={setReviewRule} />
+            </View>
+          )}
+        </View>
+      )}
+
+      {isEpic && (
+        <View pointerEvents={locked ? "none" : "auto"}>
+          <Field label="Target date (YYYY-MM-DD)" placeholder="2026-12-31" value={targetDate} onChangeText={setTargetDate} editable={!locked} maxLength={10} />
+        </View>
+      )}
+
+      <View style={{ gap: space.sm, opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <Label style={{ marginBottom: 0 }}>{"Attachments" + (attachments.length ? " · " + attachments.length : "")}</Label>
-          {!working && (
+          {!locked && (
             <Button
               title="Attach files"
               icon={Paperclip}
@@ -300,7 +557,7 @@ function Editor({
             />
           )}
         </View>
-        {attachments.length > 0 ? (
+        {attachments.length > 0 && (
           <Group>
             {attachments.map((file) => (
               <Row
@@ -317,7 +574,7 @@ function Editor({
                 trailing={
                   file.status === "uploading" ? (
                     <ActivityIndicator size="small" color={colors.accent} />
-                  ) : !working ? (
+                  ) : !locked ? (
                     <Tap onPress={() => removeAttachment(file.key)} accessibilityLabel={"Remove " + file.name} hitSlop={10}>
                       <X size={16} color={colors.muted} />
                     </Tap>
@@ -326,15 +583,11 @@ function Editor({
               />
             ))}
           </Group>
-        ) : (
-          <T variant="footnote" color="muted">
-            Attach full plans, specs, or reference files (up to {MAX_FILES}).
-          </T>
         )}
       </View>
 
       {projects.length > 0 && (
-        <View style={{ opacity: working ? 0.5 : 1 }} pointerEvents={working ? "none" : "auto"}>
+        <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
           <Label>Project</Label>
           <ScrollView
             horizontal
@@ -352,7 +605,7 @@ function Editor({
       )}
 
       {!isEpic && selectableEpics.length > 0 && (
-        <View style={{ opacity: working ? 0.5 : 1 }} pointerEvents={working ? "none" : "auto"}>
+        <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
           <Label>Epic</Label>
           <ScrollView
             horizontal
@@ -371,9 +624,9 @@ function Editor({
                 onPress={() => {
                   setParentId(ep.id);
                   if (!projectId && ep.projectId) setProjectId(ep.projectId);
-                  if (!orchestratorBotId && ep.orchestratorBotId) {
-                    setOrchestratorBotId(ep.orchestratorBotId);
-                    if (review === "person") setReview("bot");
+                  if (!orchestrator) {
+                    const epOrch = effectiveOrchestrator(ep);
+                    if (epOrch) setOrchestrator(epOrch);
                   }
                 }}
               />
@@ -382,36 +635,31 @@ function Editor({
         </View>
       )}
 
-      {!isEpic && (
-        <View>
-          <Label>Assignee bot</Label>
-          <BotChips bots={shownBots} value={botId} onChange={setBotId} none="No bot" disabled={working} />
+      {canPipelines && (isEpic || !task || !task.stageId) && (
+        <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
+          <Label>{isEpic ? "Pipeline for its tasks" : "Pipeline"}</Label>
+          <PipelineChips
+            projectId={projectId}
+            value={pipelineId}
+            disabled={locked}
+            none={
+              isEpic
+                ? "None"
+                : (() => {
+                    const inherited = findPipeline(workflows, pipelineIdOf({ id: "new", status: "later", parentId: parentId ?? undefined, projectId: projectId ?? undefined }, { tasks: allTasks, projects: allProjects }));
+                    return inherited ? "From " + (parentId ? "epic" : "project") + ": " + inherited.name : "None";
+                  })()
+            }
+            onChange={(id) => {
+              setPipelineId(id);
+              // A task already on the board enters or leaves its pipeline at once.
+              if (task && !isEpic) void attempt(api.setTaskPipeline(task.id, id), id ? "Moved into the pipeline" : "Left the pipeline");
+            }}
+          />
         </View>
       )}
 
-      <View>
-        <Label>{isEpic ? "Orchestrator bot" : "Reviewer / orchestrator"}</Label>
-        <BotChips
-          bots={shownBots}
-          value={orchestratorBotId}
-          onChange={(next) => {
-            setOrchestratorBotId(next);
-            if (next && review === "person") setReview("bot");
-            if (!next && review === "bot") setReview("person");
-          }}
-          none="None (person)"
-          disabled={working}
-        />
-      </View>
-
-      {!isEpic && (
-        <View style={{ opacity: working ? 0.5 : 1 }} pointerEvents={working ? "none" : "auto"}>
-          <Label>Review</Label>
-          <Segmented options={REVIEWS} value={review} onChange={setReview} />
-        </View>
-      )}
-
-      <View style={{ opacity: working ? 0.5 : 1 }} pointerEvents={working ? "none" : "auto"}>
+      <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
         <Label>Priority</Label>
         <Segmented options={PRIORITIES} value={priority} onChange={setPriority} />
       </View>
@@ -420,11 +668,27 @@ function Editor({
         <View>
           <Label>Start</Label>
           <Segmented options={STARTS} value={start} onChange={setStart} />
-          {start === "ready" && !!botId && (
+          {start === "ready" && assignee?.kind === "bot" && (
             <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: space.sm }}>
-              Starts right away.
+              Starts right away when the bot is free.
             </T>
           )}
+        </View>
+      )}
+
+      {notes.length > 0 && (
+        <View style={{ gap: space.xs }}>
+          <Label>{`Working notes · ${notes.length}`}</Label>
+          <Group>
+            {notes.map((n) => (
+              <Row
+                key={n.id}
+                leading={<IconTile icon={StickyNote} color={colors.accent} size={32} />}
+                title={n.text}
+                subtitle={`${n.kind} · ${n.by}`}
+              />
+            ))}
+          </Group>
         </View>
       )}
 
@@ -432,18 +696,20 @@ function Editor({
         <View style={{ gap: space.sm }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
             <Label style={{ marginBottom: 0 }}>{"Child tasks · " + children.length}</Label>
-            <Button
-              title="Add child"
-              icon={Plus}
-              variant="secondary"
-              size="sm"
-              onPress={() =>
-                router.push({
-                  pathname: "/task/[id]",
-                  params: { id: "new", kind: "task", parentId: task.id, ...(task.projectId ? { projectId: task.projectId } : {}) },
-                })
-              }
-            />
+            {!readOnly && (
+              <Button
+                title="Add child"
+                icon={Plus}
+                variant="secondary"
+                size="sm"
+                onPress={() =>
+                  router.push({
+                    pathname: "/task/[id]",
+                    params: { id: "new", kind: "task", parentId: task.id, ...(task.projectId ? { projectId: task.projectId } : {}) },
+                  })
+                }
+              />
+            )}
           </View>
           {children.length > 0 ? (
             <Group>
@@ -452,7 +718,7 @@ function Editor({
                   key={child.id}
                   leading={<IconTile icon={CheckSquare} color={colors.accent} size={32} />}
                   title={child.title}
-                  subtitle={(bots.find((b) => b.id === child.botId)?.name ?? "No bot") + " · " + STATUS_LABEL[child.status]}
+                  subtitle={`${actorDisplayName(effectiveAssignee(child), bots, people)} · ${STATUS_LABEL[child.status]}`}
                   chevron
                   onPress={() => router.push({ pathname: "/task/[id]", params: { id: child.id } })}
                 />
@@ -471,26 +737,31 @@ function Editor({
           <Label>History</Label>
           <Group>
             {task.history.slice(-8).reverse().map((h, idx) => (
-              <Row
-                key={h.at + "-" + idx}
-                title={(h.byName ?? h.by) + " · " + h.from + " → " + h.to}
-                subtitle={h.note}
-              />
+              <Row key={h.at + "-" + idx} title={(h.byName ?? h.by) + " · " + h.from + " → " + h.to} subtitle={h.note} />
             ))}
           </Group>
         </View>
       )}
-      {task && <TaskRows task={task} />}
+
+      {task && <TaskRows task={task} readOnly={readOnly} />}
     </Sheet>
   );
 }
 
 /** What the person can do next, for the task's state. */
-function StatusActions({ task }: { task: BotTask }) {
+function StatusActions({ task, canReviewApi }: { task: BotTask; canReviewApi: boolean }) {
   const [askingNote, setAskingNote] = useState(false);
   const [note, setNote] = useState("");
   const move = (status: "done" | "ready" | "later", done: string, options?: { note?: string }) =>
     void attempt(api.moveTask(task.id, status, options), done);
+  const submitReview = (decision: "approved" | "changes_requested", done: string, feedback = "") =>
+    void attempt<unknown>(
+      canReviewApi
+        ? api.reviewTask(task.id, decision, feedback)
+        : api.moveTask(task.id, decision === "approved" ? "done" : "ready", feedback ? { note: feedback } : undefined),
+      done,
+    );
+
   if (task.kind === "epic") {
     if (task.status === "done") return <Button title="Reopen epic" variant="secondary" wide onPress={() => move("later", "Epic reopened")} />;
     if (task.status !== "archived") return <Button title="Mark epic done" wide onPress={() => move("done", "Epic completed")} />;
@@ -500,14 +771,14 @@ function StatusActions({ task }: { task: BotTask }) {
     return (
       <View style={{ gap: space.sm }}>
         <View style={{ flexDirection: "row", gap: space.md }}>
-          <Button title="Approve" onPress={() => move("done", "Approved")} style={{ flex: 1 }} />
+          <Button title="Approve" icon={Check} onPress={() => submitReview("approved", "Approved")} style={{ flex: 1 }} />
           <Button title="Request changes" variant="secondary" onPress={() => setAskingNote((v) => !v)} style={{ flex: 1 }} />
         </View>
         {askingNote && (
           <View style={{ gap: space.sm }}>
             <Field
               label="Changes requested"
-              placeholder="Tell the bot what to change in this chat"
+              placeholder="Tell the assignee what to change"
               value={note}
               onChangeText={setNote}
               area
@@ -518,7 +789,7 @@ function StatusActions({ task }: { task: BotTask }) {
                 title="Send back"
                 disabled={!note.trim()}
                 onPress={() => {
-                  move("ready", "Sent back", { note: note.trim() });
+                  submitReview("changes_requested", "Sent back", note.trim());
                   setAskingNote(false);
                   setNote("");
                 }}
@@ -531,11 +802,15 @@ function StatusActions({ task }: { task: BotTask }) {
     );
   if (task.status === "done") return <Button title="Reopen" variant="secondary" wide onPress={() => move("ready", "Reopened")} />;
   if (task.status === "blocked") return <Button title="Retry" wide onPress={() => move("ready", "Sent back")} />;
-  if ((task.status === "later" || task.status === "ready") && task.botId) return <Button title="Start now" wide onPress={() => void attempt(api.startTask(task.id), "Started")} />;
+  const assignee = effectiveAssignee(task);
+  if ((task.status === "later" || task.status === "ready") && assignee?.kind === "bot")
+    return <Button title="Start now" wide onPress={() => void attempt(api.startTask(task.id), "Started")} />;
+  if ((task.status === "later" || task.status === "ready") && assignee?.kind === "person")
+    return <Button title="Mark done" icon={Check} wide onPress={() => move("done", "Marked done")} />;
   return null;
 }
 
-function TaskRows({ task }: { task: BotTask }) {
+function TaskRows({ task, readOnly }: { task: BotTask; readOnly: boolean }) {
   const { colors } = useTheme();
   const remove = () =>
     Alert.alert("Delete this task?", task.title, [
@@ -549,10 +824,17 @@ function TaskRows({ task }: { task: BotTask }) {
         },
       },
     ]);
-  const archive = () => {
-    router.back();
-    void attempt(api.moveTask(task.id, "archived"), "Archived");
-  };
+  const archive = () =>
+    Alert.alert("Archive this task?", task.title, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Archive",
+        onPress: () => {
+          router.back();
+          void attempt(api.moveTask(task.id, "archived"), "Archived");
+        },
+      },
+    ]);
   const chatId = task.chatId;
   const orchChatId = task.orchestrationChatId;
   const reviewChatId = task.reviewChatId && task.reviewChatId !== orchChatId ? task.reviewChatId : undefined;
@@ -565,8 +847,8 @@ function TaskRows({ task }: { task: BotTask }) {
       {!!chatId && <Row leading={<IconTile icon={MessageCircle} color={colors.info} />} title="Open chat" chevron onPress={() => openTargetChat(chatId)} />}
       {!!orchChatId && <Row leading={<IconTile icon={MessageCircle} color={colors.accent} />} title="Open orchestration chat" chevron onPress={() => openTargetChat(orchChatId)} />}
       {!!reviewChatId && <Row leading={<IconTile icon={MessageCircle} color={colors.accent} />} title="Open review chat" chevron onPress={() => openTargetChat(reviewChatId)} />}
-      {task.status !== "working" && task.status !== "archived" && <Row leading={<IconTile icon={Archive} color={colors.ink2} />} title="Archive" onPress={archive} />}
-      <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title={task.kind === "epic" ? "Delete epic" : "Delete task"} tone="danger" onPress={remove} />
+      {!readOnly && task.status !== "working" && task.status !== "archived" && <Row leading={<IconTile icon={Archive} color={colors.ink2} />} title="Archive" onPress={archive} />}
+      {!readOnly && <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title={task.kind === "epic" ? "Delete epic" : "Delete task"} tone="danger" onPress={remove} />}
     </Group>
   );
 }

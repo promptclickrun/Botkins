@@ -7,6 +7,7 @@ import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { brand, radius, space, T, Tap, useTheme } from "@/ui";
 import { useProfile } from "@/state/profile";
+import { SETUP_WELCOME_SUBTITLE } from "./onboarding";
 
 // How much of the illustration's ground the panel covers, so the bots stand just above it.
 const OVERLAP = 96;
@@ -68,7 +69,7 @@ export default function Welcome() {
           </T>
           <Choice icon={QrCode} color={brand.tide} title="Connect to my computer" subtitle="Scan the code, or type it in" href="/pair/scan" primary />
           <Choice icon={Users} color={brand.clay} title="Join a team" subtitle="With the invite code from its owner" href="/join" />
-          <Choice icon={Plus} color={brand.tide} title="Set up a new Botkins" subtitle="On your Mac or PC, or a server on Azure" href="/setup" />
+          <Choice icon={Plus} color={brand.tide} title="Set up a new Botkins" subtitle={SETUP_WELCOME_SUBTITLE} href="/setup" />
           <Choice icon={UserRound} color={brand.clay} title={profile ? "Use my Botkins profile" : "Set up a Botkins profile"} subtitle={profile ? "Choose a trusted computer or team" : "Optional · use your identity on other devices"} href="/profile" />
         </ScrollView>
       </View>

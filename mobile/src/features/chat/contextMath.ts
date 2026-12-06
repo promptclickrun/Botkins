@@ -1,6 +1,8 @@
 // What the context meter and the context sheet show, worked out from a chat's measurement and its
 // runs, as the desktop's panel does (src/ContextDetails.tsx). No React Native imports, so the tests
-// can run it.
+// can run it. The cost at API prices (layout B) is the computer's shared math: costMeter.ts, which
+// re-exports desktop/src/shared/costMeter.ts.
+export * from "./costMeter";
 import type { ChatContext, RunSummary, Usage } from "@/link/types";
 import { compactNumber } from "../../state/time";
 
@@ -25,11 +27,17 @@ export function contextParts(context: ChatContext): { parts: ContextPart[]; free
   return { parts, free: Math.max(0, context.limit - context.current), known };
 }
 
-/** A chat's runs from both places the phone has them, newest first, each once. */
-export function chatRuns(chatId: string, recent: RunSummary[] | undefined, loaded: Record<string, RunSummary> | undefined): RunSummary[] {
+/** A chat's runs from all places the phone has them (recent summaries, loaded page runs, and optional active working run), newest first, each once. */
+export function chatRuns(
+  chatId: string,
+  recent: RunSummary[] | undefined,
+  loaded: Record<string, RunSummary> | undefined,
+  active?: RunSummary | null,
+): RunSummary[] {
   const byId = new Map<string, RunSummary>();
   for (const run of recent ?? []) if (run.chatId === chatId) byId.set(run.id, run);
   for (const run of Object.values(loaded ?? {})) byId.set(run.id, { ...byId.get(run.id), ...run, usage: run.usage ?? byId.get(run.id)?.usage });
+  if (active && active.chatId === chatId) byId.set(active.id, { ...byId.get(active.id), ...active, usage: active.usage ?? byId.get(active.id)?.usage });
   return [...byId.values()].sort((a, b) => b.time - a.time);
 }
 

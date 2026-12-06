@@ -46,6 +46,12 @@ const openProjects = async () => {
   await page.getByRole("tab", { name: "Projects", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Projects", exact: true })).toHaveAttribute("aria-selected", "true");
 };
+// A project's row opens its own chat ("project-chat-v1"); its name at the top of the threads rail opens its details.
+const openDetails = async (name) => {
+  await page.locator(".record-row", { hasText: name }).click();
+  await page.getByRole("navigation", { name: "Threads in " + name }).getByRole("button", { name, exact: true }).click();
+  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+};
 const theme = (mode) => page.evaluate((mode) => window.botkins.setPreferences({ appearance: { theme: mode } }), mode);
 async function shot(name, locator, tall = false) {
   if (!shots) return;
@@ -88,6 +94,10 @@ try {
   await create.getByLabel("Name").fill("Mail migration");
   await create.getByLabel("Description").fill("Move the mailboxes to the cloud by Q3.");
   await button("Create project", create).click();
+  // A new project opens on its own chat ("project-chat-v1"); its details are one step further.
+  const threadsRail = page.getByRole("navigation", { name: "Threads in Mail migration" });
+  await expect(threadsRail).toBeVisible();
+  await threadsRail.getByRole("button", { name: "Mail migration", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Mail migration", level: 1 })).toBeVisible();
   await expect(page.locator(".project-meta")).toHaveCount(0);
   const project = (await snap()).projects.find((p) => p.name === "Mail migration");
@@ -127,18 +137,19 @@ try {
   assert.equal(blank.projectId, project.id);
   assert.equal(blank.mode, "default");
   // A new chat nobody wrote in is archived when it is left.
-  await sidebar("Chats").click();
+  await sidebar("Threads").click();
   await expect.poll(async () => (await snap()).chats.find((c) => c.id === blank.id).archived).toBe(true);
   console.log("Started a chat in the project; left without a message, it is archived.");
 
   // 2b. A chat that already exists is added to the project.
   await openProjects();
-  await page.locator(".record-row", { hasText: "Mail migration" }).click();
+  await openDetails("Mail migration");
   await menu.getByRole("button", { name: /Chats/ }).click();
   await expect(page.getByRole("region", { name: "Chats", exact: true })).toContainText("No chats in this project yet");
   // The sections are the phone app's, in its order, between the computer's own Overview and Changes.
+  // ("project-coordinator-v1": the Coordinator after Overview, and the jobs are its worktree threads.)
   // (Panels is "Spaces and panels" on a computer with Spaces.)
-  await expect(menu.getByRole("button")).toHaveText([/Overview/, /To-do/, /Chats/, /Artifacts/, /[Pp]anels/, /Access/]);
+  await expect(menu.getByRole("button")).toHaveText([/Overview/, /Coordinator/, /Tasks/, /To-do/, /Chats/, /Artifacts/, /[Pp]anels/, /Access/, /Worktree threads/]);
   await button("Add a chat…").click();
   const adding = page.getByRole("dialog", { name: "Add chats" });
   await adding.getByLabel("Search chats").fill("nothing like this");
@@ -146,11 +157,13 @@ try {
   await adding.getByLabel("Search chats").fill("mailbox");
   await shot("project-add-chat", adding);
   await button("Add Mailbox plan", adding).click();
-  await expect(adding).toContainText("There are no other chats to add.");
+  // The bots' Main chats are still offered, so the search now matches nothing.
+  await expect(adding).toContainText("No chats match.");
   await button("Done", adding).click();
   await expect(adding).toBeHidden();
   await expect(page.locator(".project-chats .row")).toHaveCount(1);
-  await expect(button("Add a chat…")).toBeDisabled();
+  // Still enabled: the bots' Main chats can be added too.
+  await expect(button("Add a chat…")).toBeEnabled();
   // "Remove from project" in the chat's row menu takes it out; adding it again puts it back.
   await page.locator(".project-chats").getByRole("button", { name: "Chat options" }).click();
   await page.getByRole("menuitem", { name: "Remove from project" }).click();
@@ -163,13 +176,13 @@ try {
   const pipChat = (await snap()).chats.find((c) => c.id === "seeded-pip");
   assert.equal(pipChat.projectId, project.id);
   assert.equal(pipChat.mode, "default");
-  await sidebar("Chats").click();
+  await sidebar("Threads").click();
   await expect(page.locator(".row-folder").first()).toHaveText(/^\s*Mail migration\s*$/);
   console.log("Added an existing chat to the project; the Chats list names the project.");
 
   // 2c. An artifact is attached to the project, and taken off again.
   await openProjects();
-  await page.locator(".record-row", { hasText: "Mail migration" }).click();
+  await openDetails("Mail migration");
   await menu.getByRole("button", { name: /Artifacts/ }).click();
   const artifacts = page.getByRole("region", { name: "Artifacts", exact: true });
   await expect(artifacts).toContainText("Nothing attached yet.");
@@ -194,7 +207,7 @@ try {
   await expect(artifacts.getByRole("list", { name: "Attached artifacts" }).getByRole("listitem")).toHaveCount(1);
   // "Go to chat" opens the chat the file was made in.
   await button("Go to the chat of cutover-plan.md", artifacts).click();
-  await expect(page.locator(".chathead h2")).toHaveText("Pip");
+  await expect(page.locator(".chathead h2")).toHaveText("Mailbox plan");
   await expect(page.locator(".project-label")).toContainText("Mail migration");
   console.log("Attached an artifact to the project, took it off, attached it again and opened its chat.");
 
@@ -206,7 +219,7 @@ try {
   await expect(page.locator(".project-list .record-row").first()).toContainText("Mail migration");
   await expect(page.locator(".project-list .record-row").last()).toContainText("Personal admin");
   await shot("projects");
-  await page.locator(".record-row", { hasText: "Mail migration" }).click();
+  await openDetails("Mail migration");
   await menu.getByRole("button", { name: /To-do/ }).click();
   await shot("project-todos");
   await menu.getByRole("button", { name: /Overview/ }).click();
@@ -227,7 +240,7 @@ try {
   await expect(settings).toBeHidden();
 
   await openProjects();
-  await page.locator(".record-row", { hasText: "Mail migration" }).click();
+  await openDetails("Mail migration");
   await menu.getByRole("button", { name: /Chats/ }).click();
   // New chat in the project offers only the bots that may use it: neither Pip nor Scout now.
   await page.locator(".record-detail").getByRole("button", { name: "New chat", exact: true }).click();
@@ -246,7 +259,7 @@ try {
 
   // 4. Grant Scout the project on its bot page; then it can start a chat in the project.
   await openProjects();
-  await page.locator(".record-row", { hasText: "Mail migration" }).click();
+  await openDetails("Mail migration");
   await menu.getByRole("button", { name: /Access/ }).click();
   await button("Open Scout").click();
   const card = page.getByRole("region", { name: "Access" });
@@ -257,7 +270,7 @@ try {
   await card.scrollIntoViewIfNeeded();
   await shot("bot-access", card);
   await openProjects();
-  await page.locator(".record-row", { hasText: "Mail migration" }).click();
+  await openDetails("Mail migration");
   await menu.getByRole("button", { name: /Access/ }).click();
   await expect(page.locator(".access-list li", { hasText: "Scout" })).toContainText("Granted for this project");
   await expect(page.locator(".access-list li", { hasText: "Pip" })).toContainText("No access");
@@ -310,7 +323,7 @@ try {
   await expect(page.locator(".live-panel .panel-project")).toHaveText("Mail migration");
   await shot("today-panel");
   await openProjects();
-  await page.locator(".record-row", { hasText: "Mail migration" }).click();
+  await openDetails("Mail migration");
   await page.getByRole("navigation", { name: "Project sections" }).getByRole("button", { name: /[Pp]anels/ }).click();
   await expect(page.getByRole("region", { name: "Cutover status" })).toContainText("412 / 1,200");
   await shot("project-panels");

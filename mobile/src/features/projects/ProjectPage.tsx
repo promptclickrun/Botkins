@@ -7,6 +7,7 @@ import {
   Check,
   CheckSquare,
   Ellipsis,
+  FileText,
   FolderOpen,
   GitCompareArrows,
   Layers,
@@ -14,6 +15,7 @@ import {
   MessagesSquare,
   Paperclip,
   Plus,
+  Sparkles,
   SquarePen,
   Users,
   Zap,
@@ -50,6 +52,8 @@ import {
 } from "@/ui";
 import { PROJECT_COLORS, projectColor } from "./colors";
 import { buildProjectIndex, folderLabel, type ProjectIndexKey, type ProjectIndexRow } from "./logic";
+import { PROJECT_CHAT } from "./projectChat";
+import { ProjectFactory } from "./ProjectFactory";
 
 export default function ProjectPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -65,7 +69,7 @@ export default function ProjectPage() {
   return <ProjectIndex project={project} />;
 }
 
-function BarButton({ title, onPress }: { title: string; onPress: () => void }) {
+export function BarButton({ title, onPress }: { title: string; onPress: () => void }) {
   return (
     <Tap
       onPress={onPress}
@@ -170,6 +174,8 @@ function IndexRow({
     changes: { icon: GitCompareArrows, color: colors.ink2 },
     access: { icon: Users, color: colors.muted },
     folders: { icon: FolderOpen, color: colors.muted },
+    coordinator: { icon: Sparkles, color: colors.accent },
+    brief: { icon: FileText, color: colors.info },
   };
   const spec = tileSpec[row.key];
   return (
@@ -197,6 +203,17 @@ export function ProjectIndex({ project }: { project: Project }) {
   const jobsOn = useCapability("project-jobs-v1") && !member;
   const artifactsOn = useCapability("project-artifacts-v1");
   const cloneOn = useCapability("project-clone-v1");
+  // A project's own chat ("project-chat-v1"): the owner's, as on the computer.
+  const chatOn = useCapability(PROJECT_CHAT) && !member && canChat;
+  // A project's Coordinator ("project-coordinator-v1"): its Brief and setting, and work starts from the project chat.
+  const coordinatorOn = useCapability("project-coordinator-v1") && !member && chatOn;
+  const [opening, setOpening] = useState(false);
+  const openProjectChat = async () => {
+    setOpening(true);
+    const chatId = await attempt(api.projectChat(project.id));
+    setOpening(false);
+    if (chatId) openChat(chatId);
+  };
   const spacesOn = useSpacesOn();
 
   const chats = useChats();
@@ -273,18 +290,21 @@ export function ProjectIndex({ project }: { project: Project }) {
         changedFiles: gitState.changed,
         features: {
           jobs: jobsOn,
+          projectChat: chatOn,
+          coordinator: coordinatorOn,
           artifacts: artifactsOn,
           spaces: spacesOn,
           changes: gitState.repo,
         },
       }),
-    [project, chats, live, bots, settings, artifacts, spaces, panels, gitState, jobsOn, artifactsOn, spacesOn],
+    [project, chats, live, bots, settings, artifacts, spaces, panels, gitState, jobsOn, chatOn, coordinatorOn, artifactsOn, spacesOn],
   );
 
   const projectTasks = useMemo(
     () => (allTasks ?? []).filter((t) => t.projectId === project.id && t.status !== "archived"),
     [allTasks, project.id],
   );
+  const factoryOn = useCapability("task-factory-v1");
   const projectEpics = useMemo(() => projectTasks.filter((t) => t.kind === "epic"), [projectTasks]);
   const projectWorkerTasks = useMemo(() => projectTasks.filter((t) => t.kind !== "epic"), [projectTasks]);
 
@@ -307,6 +327,8 @@ export function ProjectIndex({ project }: { project: Project }) {
       spaces: "/projects/[id]/spaces",
       access: "/projects/[id]/access",
       folders: "/projects/[id]/folders",
+      coordinator: "/projects/[id]/coordinator",
+      brief: "/projects/[id]/brief",
     };
     router.push({ pathname: routeByKey[key] as any, params: { id: project.id } });
   };
@@ -384,7 +406,22 @@ export function ProjectIndex({ project }: { project: Project }) {
               </View>
             )}
 
-            {(canChat || jobsOn) && (
+            {chatOn ? (
+              <View style={{ flexDirection: "row", gap: space.sm }}>
+                <View style={{ flex: 1 }}>
+                  <Button title="Project chat" icon={MessagesSquare} variant="primary" wide loading={opening} onPress={() => void openProjectChat()} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Button
+                    title="New thread"
+                    icon={SquarePen}
+                    variant={hasBackdrop ? "glass" : "secondary"}
+                    wide
+                    onPress={() => router.push({ pathname: "/chat/new", params: { project: project.id } } as unknown as Href)}
+                  />
+                </View>
+              </View>
+            ) : (canChat || jobsOn) && (
               <View style={{ flexDirection: "row", gap: space.sm }}>
                 {canChat && (
                   <View style={{ flex: 1 }}>
@@ -461,6 +498,8 @@ export function ProjectIndex({ project }: { project: Project }) {
                   />
                 </View>
               </View>
+              {/* Throughput, cycle time per stage and stuck tasks ("task-factory-v1"). */}
+              {projectWorkerTasks.length > 0 && factoryOn && <ProjectFactory project={project} tasks={projectWorkerTasks} />}
               {projectTasks.length > 0 ? (
                 <Group inset={inset}>
                   {projectEpics.map((ep) => {

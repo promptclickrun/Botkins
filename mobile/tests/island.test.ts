@@ -44,17 +44,18 @@ test("Open on Steps or on Thinking makes the island; Folded, Hidden and Failed o
 
 // ── Defaults and the migration ───────────────────────────────────────────────────────────────────
 
-test("Open is the default for both; a saved Thinking without the flag keeps only Open and Hidden", () => {
-  assert.equal(settleSteps({}), "show");
-  assert.equal(settleSteps({ steps: "folded" }), "show", "unpicked Folded was the old default");
+test("Folded is the default for both; a saved Thinking without the flag keeps only Hidden", () => {
+  assert.equal(settleSteps({}), "folded");
+  assert.equal(settleSteps({ steps: "show" }), "folded", "unpicked Open was the old default");
+  assert.equal(settleSteps({ steps: "show", stepsPicked: true }), "show", "Open stays a choice");
   assert.equal(settleSteps({ steps: "folded", stepsPicked: true }), "folded");
   assert.equal(settleSteps({ steps: "failed", stepsPicked: true }), "failed");
 
-  assert.equal(settleThinking({}), "show");
-  assert.equal(settleThinking({ thinking: "folded" }), "show", "Folded was the old default, not a pick");
+  assert.equal(settleThinking({}), "folded");
+  assert.equal(settleThinking({ thinking: "folded" }), "folded");
   assert.equal(settleThinking({ thinking: "hide" }), "hide", "Hidden was never a default: the person chose it");
-  assert.equal(settleThinking({ thinking: "show" }), "show");
-  assert.equal(settleThinking({ thinking: "nonsense" }), "show");
+  assert.equal(settleThinking({ thinking: "show" }), "folded", "unpicked Open was a default");
+  assert.equal(settleThinking({ thinking: "nonsense" }), "folded");
   assert.equal(settleThinking({ thinking: "folded", thinkingPicked: true }), "folded", "a pick made after the flag is kept");
   assert.equal(settleThinking({ thinking: "hide", thinkingPicked: true }), "hide");
   assert.equal(settleThinking({ thinking: "nonsense", thinkingPicked: true }), "show");
@@ -135,11 +136,14 @@ test("the receipt under the answer", () => {
   assert.equal(receiptLine({ steps: 0, onlyThinking: false }), "Show work");
 });
 
-test("the capsule shows only while the island is out of view", () => {
-  assert.equal(capsuleShown({ working: true, island: true, islandInView: true }), false);
-  assert.equal(capsuleShown({ working: true, island: true, islandInView: false }), true);
-  assert.equal(capsuleShown({ working: true, island: false, islandInView: true }), true, "without the island it shows as before");
-  assert.equal(capsuleShown({ working: false, island: true, islandInView: false }), false);
+test("the capsule shows only while scrolled up and the island is out of view", () => {
+  assert.equal(capsuleShown({ working: true, island: true, islandInView: true, away: false }), false);
+  assert.equal(capsuleShown({ working: true, island: true, islandInView: false, away: false }), false, "never shows while at the bottom, even before the island measures");
+  assert.equal(capsuleShown({ working: true, island: true, islandInView: true, away: true }), false);
+  assert.equal(capsuleShown({ working: true, island: true, islandInView: false, away: true }), true);
+  assert.equal(capsuleShown({ working: true, island: false, islandInView: true, away: false }), false, "without the island it still waits until scrolled up");
+  assert.equal(capsuleShown({ working: true, island: false, islandInView: true, away: true }), true, "without the island it shows when scrolled up");
+  assert.equal(capsuleShown({ working: false, island: true, islandInView: false, away: true }), false);
 
   // The list runs on under the message box, so "in view" is worked out from the scroll offset and the island's height.
   assert.equal(islandAboveDock({ offset: 0, height: 160 }), true, "at the latest the island sits right above the message box");

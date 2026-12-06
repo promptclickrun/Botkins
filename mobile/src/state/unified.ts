@@ -79,6 +79,8 @@ export type PooledHostSnapshot = {
   pairing: Pairing;
   link: LinkState;
   synced: boolean;
+  /** `parts` came from the boot cache and this computer hasn't synced live since launch. */
+  cached?: boolean;
   parts: Partial<Parts>;
   chats: Record<string, ChatDetail | undefined>;
   running: Record<string, Run | null | undefined>;
@@ -469,6 +471,16 @@ export function scopePartsForHost(
 }
 
 /**
+ * Whether a pooled computer's parts go into the merged view: it synced live since launch, or it
+ * shows its boot cache and wasn't revoked. A computer still connecting (or offline for now) keeps
+ * its cached bots and chats in place, so a faster computer syncing first never takes them away and
+ * the Home bot never jumps. A revoked one drops out: its data is no longer the phone's to show.
+ */
+export function isUsableHost(h: Pick<PooledHostSnapshot, "synced" | "cached" | "link">): boolean {
+  return h.synced || (!!h.cached && h.link !== "revoked");
+}
+
+/**
  * Merges scoped `Parts` from every included pooled host into one unified `Partial<Parts>`.
  * Host-specific settings/meta/mcp/skills/credentials/team come from `settingsHostId` (falling back to primary).
  */
@@ -482,6 +494,9 @@ export function mergeUnifiedParts(
     hosts.find((h) => h.pairing.serverId === settingsHostId && h.synced) ??
     hosts.find((h) => h.pairing.serverId === primaryId && h.synced) ??
     hosts.find((h) => h.synced) ??
+    hosts.find((h) => h.pairing.serverId === settingsHostId && isUsableHost(h)) ??
+    hosts.find((h) => h.pairing.serverId === primaryId && isUsableHost(h)) ??
+    hosts.find(isUsableHost) ??
     hosts[0]!;
 
   const merged: Partial<Parts> = { ...target.parts };
@@ -520,7 +535,7 @@ export function mergeUnifiedParts(
   let hasArtifactsRev = false;
 
   for (const h of hosts) {
-    if (!h.synced) continue;
+    if (!isUsableHost(h)) continue;
     const p = h.parts;
     if (p.phones) Object.assign(phones, p.phones);
     if (p.bots) bots.push(...p.bots);
@@ -617,15 +632,16 @@ export function mergeUnifiedSpaces(
   const out: Array<SpaceSummary | { kind: "slot"; builtin: MergeableBuiltin }> = [];
 
   for (const h of hosts) {
-    if (!h.synced) continue;
+    if (!isUsableHost(h)) continue;
     const hostId = h.pairing.serverId;
     const hostName = hostNameOf(h.pairing, h.parts);
     const online = h.link === "online";
     const list = h.parts.spaces ?? [];
     for (const sp of list) {
       if (isMergeableBuiltinSpace(sp)) {
-        // Offline host drops out of the merge (never blanks the space).
-        if (!online) continue;
+        // Offline host drops out of the merge (never blanks the space). A computer still connecting
+        // with its boot cache stays in, so Today and Feed don't vanish for the first second.
+        if (!online && !(h.cached && h.link === "connecting")) continue;
         const builtin = sp.builtin;
         if (!firstSlot.has(builtin)) {
           firstSlot.set(builtin, out.length);
@@ -942,7 +958,7 @@ export type MobileRouteResult =
   | { kind: "single"; hostId: string; args: unknown[] }
   | { kind: "fanout"; calls: { hostId: string; args: unknown[] }[] };
 
-const SYNCED_PREFERENCE_KEYS = new Set(["appearance", "sidebar", "chatDisplay", "carouselOrder", "usageViews"]);
+const SYNCED_PREFERENCE_KEYS = new Set(["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters", "usageViews"]);
 
 export function routeMobileCall(
   method: string,

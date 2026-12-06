@@ -107,12 +107,12 @@ export function chatActiveStatus(live: ProjectLive, chatId: string): ChatActiveS
   return null;
 }
 
-/** A project's non-archived chats, newest first. */
-export function projectChats<C extends Pick<ChatSummary, "id" | "projectId" | "archived" | "time">>(
+/** A project's non-archived chats, newest first. The project's own chat ("project-chat-v1") is not one of them. */
+export function projectChats<C extends Pick<ChatSummary, "id" | "projectId" | "archived" | "time" | "projectChat">>(
   chats: C[],
   projectId: string,
 ): C[] {
-  return chats.filter((chat) => chat.projectId === projectId && !chat.archived).sort((a, b) => b.time - a.time);
+  return chats.filter((chat) => chat.projectId === projectId && !chat.archived && !chat.projectChat).sort((a, b) => b.time - a.time);
 }
 
 /** Filter chats by search query (title or bot name). */
@@ -227,7 +227,7 @@ export function orderJobsRunningFirst<C extends Pick<ChatSummary, "id" | "job">>
 
 // ---- Index rows (visibility, subtitles, counts, badges) -------------------------------------
 
-export type ProjectIndexKey = "jobs" | "todos" | "chats" | "artifacts" | "spaces" | "changes" | "access" | "folders";
+export type ProjectIndexKey = "jobs" | "todos" | "chats" | "artifacts" | "spaces" | "changes" | "access" | "folders" | "coordinator" | "brief";
 export type ProjectIndexGroupKey = "work" | "files" | "settings";
 
 export type ProjectIndexRow = {
@@ -240,8 +240,8 @@ export type ProjectIndexRow = {
 };
 
 export type ProjectIndexInput = {
-  project: Pick<Project, "id" | "todos" | "folder" | "folders" | "artifacts">;
-  chats: Pick<ChatSummary, "id" | "projectId" | "archived" | "time" | "title" | "botId" | "job">[];
+  project: Pick<Project, "id" | "todos" | "folder" | "folders" | "artifacts" | "coordinator" | "brief">;
+  chats: Pick<ChatSummary, "id" | "projectId" | "archived" | "time" | "title" | "botId" | "job" | "projectChat">[];
   live: ProjectLive;
   bots: Pick<Bot, "id" | "name" | "access">[];
   settings: Pick<Preferences, "access"> | undefined;
@@ -253,6 +253,10 @@ export type ProjectIndexInput = {
   changedFiles?: number | null;
   features: {
     jobs: boolean;
+    /** The project has its own chat ("project-chat-v1"): jobs move to the end of Work as "Worktree jobs", as on the computer. */
+    projectChat?: boolean;
+    /** The computer has the coordinator ("project-coordinator-v1"): a Brief row, a Coordinator row, and jobs become worktree threads. */
+    coordinator?: boolean;
     artifacts: boolean;
     spaces: boolean;
     changes: boolean;
@@ -285,8 +289,13 @@ export function buildProjectIndex(input: ProjectIndexInput): ProjectIndexModel {
   const mine = projectChats(chats, project.id);
   const recentChat = mine[0] ?? null;
 
-  // Work group
+  // Work group: the Brief leads when the computer has the coordinator.
   const work: ProjectIndexRow[] = [];
+  if (features.coordinator) {
+    const firstLine = project.brief?.text.split("\n").map((line) => line.replace(/^#+\s*/, "").trim()).find(Boolean);
+    work.push({ key: "brief", group: "work", title: "Brief", subtitle: firstLine ?? "Goals, decisions and conventions" });
+  }
+  let jobsRow: ProjectIndexRow | undefined;
   if (features.jobs) {
     const jobs = mine.filter((c) => !!c.job).sort((a, b) => (b.job?.createdAt ?? 0) - (a.job?.createdAt ?? 0));
     let running = 0;
@@ -298,14 +307,15 @@ export function buildProjectIndex(input: ProjectIndexInput): ProjectIndexModel {
     }
     const activeCount = running + needsYou;
     const newest = jobs[0];
-    work.push({
+    jobsRow = {
       key: "jobs",
       group: "work",
-      title: "Jobs",
+      title: features.coordinator ? "Worktree threads" : features.projectChat ? "Worktree jobs" : "Jobs",
       subtitle: newest ? newest.title || "Job" : "None yet",
       count: activeCount === 0 && jobs.length > 0 ? jobs.length : undefined,
       badge: activeCount > 0 ? { label: `${activeCount} running`, tone: needsYou > 0 && running === 0 ? "warning" : "accent" } : undefined,
-    });
+    };
+    if (!features.projectChat) work.push(jobsRow);
   }
 
   const { open, done } = orderedTodos(project.todos);
@@ -331,6 +341,7 @@ export function buildProjectIndex(input: ProjectIndexInput): ProjectIndexModel {
           : "None this week",
     count: mine.length,
   });
+  if (jobsRow && features.projectChat) work.push(jobsRow);
 
   // Files and views group
   const files: ProjectIndexRow[] = [];
@@ -376,7 +387,11 @@ export function buildProjectIndex(input: ProjectIndexInput): ProjectIndexModel {
 
   // Settings group
   const folders = project.folders?.length ? project.folders : project.folder ? [project.folder] : [];
+  const coordinatorBot = features.coordinator && project.coordinator ? bots.find((bot) => bot.id === project.coordinator!.botId) : undefined;
   const settingsRows: ProjectIndexRow[] = [
+    ...(features.coordinator
+      ? [{ key: "coordinator" as const, group: "settings" as const, title: "Coordinator", subtitle: project.coordinator ? (coordinatorBot?.name ?? "A removed bot") : "None" }]
+      : []),
     {
       key: "access",
       group: "settings",

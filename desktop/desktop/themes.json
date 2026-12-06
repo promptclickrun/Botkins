@@ -521,8 +521,10 @@
       "id": "system",
       "name": "San Francisco",
       "windowsName": "Segoe UI",
+      "linuxName": "System",
       "mac": "-apple-system, BlinkMacSystemFont, system-ui, sans-serif",
-      "windows": "\"Segoe UI\", system-ui, sans-serif"
+      "windows": "\"Segoe UI\", system-ui, sans-serif",
+      "linux": "system-ui, Cantarell, Ubuntu, \"Noto Sans\", \"DejaVu Sans\", sans-serif"
     },
     {
       "id": "botkins",
@@ -548,14 +550,17 @@
       "id": "lora",
       "name": "Lora",
       "mac": "Lora, Georgia, serif",
-      "windows": "Lora, Georgia, serif"
+      "windows": "Lora, Georgia, serif",
+      "linux": "Lora, \"DejaVu Serif\", serif"
     },
     {
       "id": "mono",
       "name": "SF Mono",
       "windowsName": "Cascadia Mono",
+      "linuxName": "Monospace",
       "mac": "ui-monospace, \"SF Mono\", Menlo, monospace",
-      "windows": "\"Cascadia Mono\", Consolas, monospace"
+      "windows": "\"Cascadia Mono\", Consolas, monospace",
+      "linux": "ui-monospace, \"DejaVu Sans Mono\", \"Liberation Mono\", monospace"
     }
   ]
 }

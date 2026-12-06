@@ -1,18 +1,31 @@
-// The three starter bots (link-host/starters.mjs, a copy of the computer's desktop/starters.mjs; the
+// Starter bots (link-host/starters.mjs, a copy of the computer's desktop/starters.mjs; the
 // desktop app's test/starters.test.mjs checks that the two files match).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { MockBackend } from "../link-host/mock-backend.mjs";
-import { STARTERS, starterById } from "../link-host/starters.mjs";
+import { EVERYDAY_STARTERS, STARTERS, starterById } from "../link-host/starters.mjs";
 import { headIds, originalHeadIds } from "../link-host/botkin-heads.mjs";
 
-test("the phone offers Chief of Staff, Coding partner and Money manager, in that order", () => {
-  assert.deepEqual(STARTERS.map((s) => s.name), ["Chief of Staff", "Coding partner", "Money manager"]);
-  assert.deepEqual(STARTERS.map((s) => s.look.head), ["drip", "mallow", "pebble"]);
+test("the phone offers the six everyday starters in order and keeps Money manager as the seventh", () => {
+  assert.deepEqual(
+    EVERYDAY_STARTERS.map((s) => s.name),
+    ["Chief of Staff", "Trip Planner", "Inbox Helper", "Writing Partner", "Home Manager", "Coding Partner"],
+  );
+  assert.deepEqual(
+    STARTERS.map((s) => s.id),
+    ["chief-of-staff", "trip-planner", "inbox-helper", "writing-partner", "home-manager", "coding-partner", "money-manager"],
+  );
+  assert.equal(starterById("chief-of-staff")?.look.head, "drip");
+  assert.equal(starterById("coding-partner")?.look.head, "mallow");
+  assert.equal(starterById("money-manager")?.look.head, "pebble");
   const newer = headIds.filter((id) => !originalHeadIds.includes(id));
   for (const s of STARTERS) assert.ok(newer.includes(s.look.head), s.look.head + " is one of the ten newer characters");
-  assert.deepEqual(STARTERS.filter((s) => s.suggestProactive).map((s) => s.id), ["chief-of-staff", "money-manager"]);
+  assert.equal(new Set(STARTERS.map((s) => s.look.head)).size, STARTERS.length);
+  assert.deepEqual(
+    STARTERS.filter((s) => s.suggestProactive).map((s) => s.id),
+    ["chief-of-staff", "inbox-helper", "money-manager"],
+  );
 });
 
 test("Home's first run and New bot's templates both list the starters", () => {

@@ -13,7 +13,7 @@ import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { botTabLabel, PINNABLE, type TabId } from "@/state/tabs";
 import { badgeColors, Glass, tint, useTheme } from "@/ui";
-import { IPAD_TAB_HEIGHT, iPadTabBottom } from "@/ui/shape";
+import { IPAD_TAB_HEIGHT, iPadTabBottom, isTablet } from "@/ui/shape";
 
 const icons = {
   index: { sf: { default: "face.smiling", selected: "face.smiling.inverse" }, md: "mood" },
@@ -26,7 +26,7 @@ const icons = {
 
 type BarTab = { id: TabId; title: string; hidden: boolean; count: number };
 
-/** A floating bottom bar on iPad, where UIKit places native regular-width tabs at the top. */
+/** A floating bottom bar on tablets: on iPad UIKit would place native regular-width tabs at the top, and Android tablets and foldables get the same bar. */
 function IPadTabs({ tabs }: { tabs: BarTab[] }) {
   const theme = useTheme();
   const { colors } = theme;
@@ -57,7 +57,7 @@ function IPadTabs({ tabs }: { tabs: BarTab[] }) {
         <Tabs.Screen key={id} name={id} options={{
           title, hidden, tabBarBadge: count || undefined,
           tabBarIcon: ({ focused, color }) => (
-            <SymbolView name={icons[id].sf[focused ? "selected" : "default"]} size={22} tintColor={color} />
+            <SymbolView name={{ ios: icons[id].sf[focused ? "selected" : "default"], android: icons[id].md }} size={22} tintColor={color} />
           ),
         }} />
       ))}
@@ -67,6 +67,9 @@ function IPadTabs({ tabs }: { tabs: BarTab[] }) {
 
 export default function TabsLayout() {
   const theme = useTheme();
+  // The floating bottom bar for every tablet-sized window: iPad, Android tablets and opened foldables.
+  const { width, height } = useWindowDimensions();
+  const tablet = isTablet({ width, height, ios: Platform.OS === "ios", pad: Platform.OS === "ios" && Platform.isPad });
   const { colors } = theme;
   const badge = badgeColors(theme);
   // Compute badge counts via memoized Zustand selectors (cached by reference) so unrelated store
@@ -130,7 +133,7 @@ export default function TabsLayout() {
     id, title: titles[id], count: counts[id] ?? 0,
     hidden: id !== "index" && id !== "all" && (!on(id) || (id === "spaces" && !spaces)),
   }));
-  if (Platform.OS === "ios" && Platform.isPad) return <IPadTabs tabs={tabs} />;
+  if (tablet) return <IPadTabs tabs={tabs} />;
   return (
     <NativeTabs key={bar.join()} tintColor={colors.accent} backgroundColor={hasBackdrop ? undefined : colors.canvas} badgeBackgroundColor={badge.background} badgeTextColor={badge.text}>
       {tabs.map(({ id, title, hidden, count }) => (

@@ -113,7 +113,10 @@ test("reasoning, usage, context, subagents and todos are recorded for the main a
   assert.ok(run.reasoning[0].finished >= run.reasoning[0].started);
   // The Copilot runtime's input holds the cache (100 = 20 uncached + 50 read + 30 written); the run
   // counts the uncached input, and turns Copilot nano-AIU into USD ($0.01/credit) while ignoring the raw multiplier.
-  assert.deepEqual(run.usage, { input: 30, output: 25, cacheRead: 50, cacheWrite: 30, cost: 0.03, aiCredits: 3, durationMs: 900, model: "m1" });
+  // Each request has its own row; these test models have no list price, so the turn is unpriced (desktop/pricing).
+  const { requests, ...usage } = run.usage;
+  assert.deepEqual(usage, { input: 30, output: 25, cacheRead: 50, cacheWrite: 30, billing: "credits", priced: false, requestCount: 2, cost: 0.03, aiCredits: 3, durationMs: 900, model: "m1" });
+  assert.deepEqual(requests.map((r) => [r.model, r.input, r.cost]), [["m1", 20, null], ["m2", 10, null]]);
   // The window's makeup is kept for the context details popup; updatedAt is the time it was recorded.
   const { updatedAt, ...context } = chat.context;
   assert.ok(updatedAt > 0);

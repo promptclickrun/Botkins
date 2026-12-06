@@ -4,6 +4,7 @@
 // 3. Appearance mapping between desktop `settings.appearance` and mobile `Prefs`
 // 4. Chat display mapping between host `settings.chatDisplay` and desktop/mobile chat display preferences
 // 5. Carousel order normalization (including unified cross-host canonical bot refs)
+// 6. Threads chip order (`settings.chatChipOrder`: the chips over the chat list and the default view)
 //
 // No Node-only or React Native imports so both desktop and mobile (and tests) can import this directly.
 
@@ -17,10 +18,13 @@ export const CHAT_STEPS = ["open", "folded", "failed"];
 export const CHAT_THINKING = ["open", "folded", "hidden"];
 export const CHAT_COMPLETION_POSITIONS = ["latest", "beginning"];
 export const CHAT_BOT_TAPS = ["main", "latest", "new"];
+/** What the usage line under each reply shows (Settings › Chat › Show usage under replies). */
+export const CHAT_USAGE_LINES = ["tokens", "cost"];
 
 export const DEFAULT_CHAT_DISPLAY = Object.freeze({
-  steps: "open",
-  thinking: "open",
+  // Quiet turns (2026-12-05): one folded line per turn; Open, the live island, is a choice.
+  steps: "folded",
+  thinking: "folded",
   updates: true,
   foldFinishedSteps: true,
   completionPosition: "latest",
@@ -30,6 +34,9 @@ export const DEFAULT_CHAT_DISPLAY = Object.freeze({
   highlight: true,
   wrapCode: false,
   timestamps: false,
+  // The faint usage line under each finished reply: off by default; "tokens" or "cost" (tokens and cost).
+  usageLine: false,
+  usageLineShows: "cost",
 });
 
 /** Validates and merges a partial `settings.chatDisplay` patch against `current`. */
@@ -61,6 +68,10 @@ export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
         if (!CHAT_BOT_TAPS.includes(entry)) throw new Error("Choose main, latest, or new");
         next.botTap = entry;
         break;
+      case "usageLineShows":
+        if (!CHAT_USAGE_LINES.includes(entry)) throw new Error("Choose tokens or cost for the usage line");
+        next.usageLineShows = entry;
+        break;
       case "updates":
       case "foldFinishedSteps":
       case "richCards":
@@ -68,6 +79,7 @@ export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
       case "highlight":
       case "wrapCode":
       case "timestamps":
+      case "usageLine":
         if (typeof entry !== "boolean") throw new Error("Choose on or off for " + key);
         next[key] = entry;
         break;
@@ -92,7 +104,8 @@ export function cleanChatDisplay(value) {
   }
   if (CHAT_COMPLETION_POSITIONS.includes(value.completionPosition)) out.completionPosition = value.completionPosition;
   if (CHAT_BOT_TAPS.includes(value.botTap)) out.botTap = value.botTap;
-  for (const key of ["updates", "foldFinishedSteps", "richCards", "markdown", "highlight", "wrapCode", "timestamps"]) {
+  if (CHAT_USAGE_LINES.includes(value.usageLineShows)) out.usageLineShows = value.usageLineShows;
+  for (const key of ["updates", "foldFinishedSteps", "richCards", "markdown", "highlight", "wrapCode", "timestamps", "usageLine"]) {
     if (typeof value[key] === "boolean") out[key] = value[key];
   }
   return Object.keys(out).length ? out : null;
@@ -165,6 +178,46 @@ export function cleanCarouselOrder(value) {
       out.push(item);
       if (out.length >= MAX_CAROUSEL_ENTRIES) break;
     }
+  }
+  return out;
+}
+
+// ── Threads chip order ──────────────────────────────────────────────────────────────────────────
+
+const MAX_CHIP_ENTRIES = 120;
+const MAX_CHIP_LEN = 400;
+
+/**
+ * Validates the Threads chip order (`settings.chatChipOrder`): the person's order of the chips over
+ * the chat list, leftmost first, which is also the view Threads opens on. Values are "all",
+ * "unread", "running", "archived" or "section:<id>". Duplicates are dropped; a chip the list no
+ * longer has (a deleted section) is ignored where it is read, so it never breaks the default view.
+ */
+export function chatChipOrderField(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > MAX_CHIP_ENTRIES) throw new Error("Invalid chip order");
+  const seen = new Set();
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !item || item.length > MAX_CHIP_LEN || /[\u0000-\u001f\u007f]/.test(item)) throw new Error("Invalid chip in chip order");
+    if (!seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+/** The chip order as read from anywhere: never throws, drops what isn't a chip value. */
+export function cleanChatChipOrder(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !item || item.length > MAX_CHIP_LEN || /[\u0000-\u001f\u007f]/.test(item) || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+    if (out.length >= MAX_CHIP_ENTRIES) break;
   }
   return out;
 }
@@ -294,16 +347,18 @@ export function mobileMenuToSidebar(mobile, currentSidebar = {}) {
 
 // ── Appearance Mapping (Desktop <-> Mobile) ─────────────────────────────────────────────────────
 
-const DESKTOP_SIZE_TO_MOBILE = { small: 14, default: 16, large: 18, larger: 20 };
+// The desktop's "default" is one step over the scale as drawn (src/themes.ts, 1.06), as the phone's
+// default is 17 over a scale drawn at 16. The two map to each other so neither moves the other.
+const DESKTOP_SIZE_TO_MOBILE = { small: 14, default: 17, large: 18, larger: 20 };
 
 export function desktopTextSizeToMobile(size) {
-  return DESKTOP_SIZE_TO_MOBILE[size] ?? 16;
+  return DESKTOP_SIZE_TO_MOBILE[size] ?? 17;
 }
 
 export function mobileTextSizeToDesktop(size) {
   if (typeof size !== "number" || !Number.isFinite(size)) return "default";
-  if (size <= 14) return "small";
-  if (size <= 16) return "default";
+  if (size <= 15) return "small";
+  if (size <= 17) return "default";
   if (size <= 18) return "large";
   return "larger";
 }
@@ -332,6 +387,8 @@ export function hostAppearanceToMobilePrefs(appearance) {
   }
   if (typeof appearance.textSize === "string" && appearance.textSize in DESKTOP_SIZE_TO_MOBILE) {
     patch.textSize = desktopTextSizeToMobile(appearance.textSize);
+    // Any size but the default is the person's own pick, so the phone keeps it over its default.
+    patch.textSizePicked = appearance.textSize !== "default";
   }
   if (appearance.agentMessages === "canvas" || appearance.agentMessages === "bubbles") {
     patch.agentMessages = appearance.agentMessages;

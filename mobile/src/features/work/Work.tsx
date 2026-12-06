@@ -11,7 +11,7 @@ import { Alert, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import { projectColor } from "@/features/projects/colors";
 import type { Bot, BotTask, ChatSchedule, ChatSummary, Panel, Project, Workflow, WorkflowRun } from "@/link/types";
-import { type RoutineEntry, useBots, useCan, useChats, useMember, usePart, useRoutines, useWorkflowRuns, useWorkflows } from "@/state/hooks";
+import { type RoutineEntry, useBots, useCan, useChats, useMember, usePart, useRoutines, useWorkflowRuns, useWorkflows, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { type AutomationsView, setPrefs, usePrefs } from "@/state/prefs";
 import { showToast, useApp } from "@/state/store";
@@ -22,6 +22,7 @@ import { buildNotifyTargetView } from "./notifyTargets";
 import { workflowGithubRevokedLabel } from "@/features/workflows/github";
 import { cronLabel, scheduleLabel } from "./cron";
 import { dayWord, projectProgress, taskCounts, tasksIn, type TaskView, upNext } from "./overview";
+import { findPipeline, stageChip } from "./pipelines";
 
 export const openTask = (id: string) => router.push({ pathname: "/task/[id]", params: { id } });
 const openRoutine = (id: string) => router.push({ pathname: "/routine/[id]", params: { id } });
@@ -279,9 +280,14 @@ export function TaskRow({
   orchestrator?: Bot;
 }) {
   const { colors } = useTheme();
-  const subtitle = taskSubtitle(task, bot, reviewer, { projectName, epicTitle, orchestrator });
+  const workflows = useWorkflows();
+  const chip = task.pipelineId ? stageChip(task, findPipeline(workflows, task.pipelineId)) : null;
+  const subtitle = taskSubtitle(task, bot, reviewer, { projectName, epicTitle, orchestrator, ...(chip && { stage: chip.label }) });
   const action =
-    task.status === "review" ? (
+    task.status === "review" && task.gate ? (
+      // A pipeline gate: approving passes it ("task-pipelines-v1"); the detail page has send back.
+      <Button title={task.gate.reason === "bring_in" ? "Bring in" : "Approve"} variant="ghost" size="sm" onPress={() => void attempt(api.taskStageGate(task.id, "approve"), "Approved")} accessibilityLabel={"Approve " + task.title} />
+    ) : task.status === "review" ? (
       <Button title="Approve" variant="ghost" size="sm" onPress={() => void attempt(api.moveTask(task.id, "done"), "Approved")} accessibilityLabel={"Approve " + task.title} />
     ) : task.status === "done" ? (
       <Button title="Reopen" variant="ghost" size="sm" onPress={() => void attempt(api.moveTask(task.id, "ready"), "Reopened")} accessibilityLabel={"Reopen " + task.title} />
@@ -611,7 +617,7 @@ const WorkContent = memo(function WorkContent({
 
 export default function Work() {
   const ready = useTabReady();
-  const rawSynced = useApp((state) => state.synced);
+  const rawSynced = useReady();
   const rawBots = useBots();
   const rawChats = useChats();
   const rawRoutines = useRoutines();
@@ -672,7 +678,7 @@ export function RoutinesPage() {
   const workflows = useWorkflows();
   const runs = useWorkflowRuns();
   const { colors } = useTheme();
-  const synced = useApp((state) => state.synced);
+  const synced = useReady();
   const allBots = useBots();
   const chats = useChats();
   const routines = useRoutines();

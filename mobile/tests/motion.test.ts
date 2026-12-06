@@ -1,5 +1,5 @@
 // One Animations switch for the phone (battery review, 2026-12-05): the rule behind useMotion, and a
-// check that no infinite loop under src runs without it. Run by `npm test` (tsx).
+// check that no infinite loop (frame or stepped) under src runs without it. Run by `npm test` (tsx).
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -25,9 +25,12 @@ function files(dir: string): string[] {
   });
 }
 
-/** withRepeat(…, -1, …) and Animated.loop(…) are the two infinite loops this app uses. */
+/**
+ * withRepeat(…, -1, …) and Animated.loop(…) are the frame loops this app uses; startSteps and
+ * startShimmerSteps are its stepped loops, which repeat until stopped too.
+ */
 function infiniteLoops(text: string): number {
-  let count = (text.match(/Animated\.loop\(/g) ?? []).length;
+  let count = (text.match(/Animated\.loop\(|\bstartSteps\(|\bstartShimmerSteps\(/g) ?? []).length;
   for (let at = text.indexOf("withRepeat("); at !== -1; at = text.indexOf("withRepeat(", at + 1)) {
     // Read the call's arguments to its closing parenthesis, and count it when the second is -1.
     let depth = 0;
@@ -70,20 +73,32 @@ test("every infinite animation loop under src reads useMotion", () => {
     const text = readFileSync(path, "utf8");
     if (!infiniteLoops(text)) continue;
     const name = relative(SRC, path).split("\\").join("/");
-    if (GATED_ELSEWHERE[name]) continue;
+    if (GATED_ELSEWHERE[name] || name === "ui/workSteps.ts" || name === "ui/shimmerSteps.ts") continue;
     if (/\buseMotion\(/.test(text)) gated++;
     else strays.push(name);
   }
   assert.deepEqual(strays, [], "an infinite loop that ignores the Animations switch");
-  assert.ok(gated >= 3, "the loaders and the thinking slider read it");
+  assert.ok(gated >= 5, "the loaders, the shimmer, the working marks and the thinking slider read it");
 });
 
-test("the status marks shown while a bot works hold still", () => {
-  for (const name of ["features/chat/StatusCapsule.tsx", "features/chat/AgentMessageRail.tsx", "features/chat/TodoList.tsx", "features/chat/RequestPanel.tsx", "features/chat/ActivityWidgets.tsx"]) {
+test("the marks shown while a bot works step and rest, with no frame loop or spinner", () => {
+  const uses: Record<string, RegExp> = {
+    "features/chat/StatusCapsule.tsx": /<BreathDot /,
+    "features/chat/AgentMessageRail.tsx": /<BreathDot /,
+    "features/chat/RequestPanel.tsx": /<BreathDot /,
+    "features/chat/TodoList.tsx": /<TurningRing /,
+    "features/chat/ActivityWidgets.tsx": /<Shimmer /,
+  };
+  for (const [name, mark] of Object.entries(uses)) {
     const text = readFileSync(join(SRC, name), "utf8");
-    assert.equal(infiniteLoops(text), 0, name);
+    assert.match(text, mark, name);
+    assert.doesNotMatch(text, /withRepeat\(/, name + " has no frame loop");
     assert.doesNotMatch(text, /ActivityIndicator/, name + " has no spinner");
   }
+  // The stepped marks use React Native's native driver, not a Reanimated frame loop.
+  const marks = readFileSync(join(SRC, "ui/WorkMarks.tsx"), "utf8");
+  assert.match(marks, /useNativeDriver: true/);
+  assert.doesNotMatch(marks, /react-native-reanimated/);
   // WorkingPill shares the one-second clock that stops off screen, not a timer of its own.
   assert.doesNotMatch(readFileSync(join(SRC, "features/chat/ActivityWidgets.tsx"), "utf8"), /setInterval\(/);
 });

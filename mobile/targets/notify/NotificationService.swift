@@ -4,7 +4,8 @@
 // computer with a key only it and this phone have (link-host/push.mjs):
 //   b = base64(nonce(12) + ChaCha20-Poly1305(key, nonce, JSON, aad "botkins-push-v1"))
 //   JSON = { t: title, m: text, c: chat id, k: kind, r?: request id, q?: a request's buttons,
-//            a?: { b: bot id, r: run id } for a proactive alert that offers to take care of something }
+//            a?: { b: bot id, r: run id } for a proactive alert that offers to take care of something,
+//            ti?: task id for a task that now waits on the person }
 // The key is in a keychain group this extension shares with the app (modules/botkins-activity). A
 // phone can be paired with several computers: there is a key for each ("key:<the computer's id>"),
 // each is tried, and the id of the computer whose key opened the alert is noted as `host`, so a tap
@@ -37,6 +38,8 @@ final class NotificationService: UNNotificationServiceExtension {
       // An alert about a space ("space-alerts-v1") names the space, and the panel when it is about one.
       if let space = opened["s"] as? String { info["spaceId"] = space }
       if let panel = opened["p"] as? String { info["panelId"] = panel }
+      // An alert that a task now waits on the person ("task-factory-v1") names the task.
+      if let task = opened["ti"] as? String { info["taskId"] = task }
       if let host { info["host"] = host }
       // A request's buttons (docs/live-cards.md, section 6). Without `q` (previews off, or an older
       // computer) the notification keeps its category and only opens the app.

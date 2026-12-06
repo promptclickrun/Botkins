@@ -65,11 +65,8 @@ async function submit(command, suffix) {
 async function settings(tab) {
   await button("Settings").click();
   const d = page.getByRole("dialog");
-  // Settings is a side menu of sections; a bot's capabilities sit under Bots & capabilities.
-  if (tab === "Capabilities") {
-    await d.getByRole("tab", { name: "Bots & capabilities", exact: true }).click();
-    await d.getByRole("tab", { name: "Capabilities", exact: true }).click();
-  } else await d.getByRole("tab", { name: tab, exact: true }).click();
+  // Settings is a side menu of sections. A bot's Apps & Skills are on its own page now.
+  await d.getByRole("tab", { name: tab, exact: true }).click();
 }
 try {
   await atHome(page);
@@ -104,11 +101,10 @@ try {
     (await page.evaluate((json) => window.botkins.importMcpServers(json), readFileSync(fixtures.mcp, "utf8"))).added,
     ["botkins-sample"],
   );
-  await settings("Capabilities");
-  await page
-    .getByRole("dialog")
-    .getByRole("combobox", { name: "Bot", exact: true })
-    .selectOption({ label: "Almanac" });
+  // A bot's Apps & Skills are on its page: "Capabilities" opens Almanac's page there.
+  const almanac = (await snapshot()).bots.find((b) => b.name === "Almanac");
+  await page.evaluate((botId) => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: { tab: "Capabilities", botId } })), almanac.id);
+  await page.getByRole("button", { name: /Apps & Skills/ }).first().click();
   await button("Inspect capabilities").click();
   await page
     .getByRole("heading", { name: "Available to Almanac" })

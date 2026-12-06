@@ -52,6 +52,7 @@ export function useComposerVoice({
   const [note, setNote] = useState<Note | null>(null);
   const language = useRef<string | undefined>(undefined);
   const provider = useRef<string | undefined>(undefined);
+  const startingLive = useRef(false);
   const liveState = useLive();
   // The dock's keyboard button puts the message box back while the call goes on. Each call starts docked.
   const [typing, setTyping] = useState(false);
@@ -106,7 +107,10 @@ export function useComposerVoice({
     setNote(null);
     try {
       const settings = await api.voiceSettings();
-      if (settings.stt.provider === "device") {
+      // No dictation of the computer's own (Windows, Linux), and a speech model is installed here: it writes it out instead.
+      const localReady = settings.providers.local.available && settings.providers.local.models.some((m) => m.kind === "stt" && m.installed);
+      const viaLocal = settings.stt.provider === "device" && !settings.device.stt && localReady;
+      if (settings.stt.provider === "device" && !viaLocal) {
         if (settings.device.stt) {
           input.current?.focus();
           const started = await api.startDictation();
@@ -117,14 +121,14 @@ export function useComposerVoice({
         setNote({
           text:
             info?.platform === "win32"
-              ? "Windows has no dictation Botkins can start. Press Windows key + H to dictate here, or choose a speech service in Settings › Voice."
-              : "This computer has no dictation Botkins can start. Choose a speech service in Settings › Voice.",
+              ? "Botkins can't start Windows dictation. Install a speech model in Settings › Voice to dictate here, or press Windows key + H."
+              : "This computer has no built-in dictation. Install a speech model in Settings › Voice to dictate here.",
           settings: true,
         });
         return;
       }
       language.current = settings.stt.language;
-      provider.current = settings.stt.provider;
+      provider.current = viaLocal ? "local" : settings.stt.provider;
       const next = new Recorder();
       await next.start();
       setRecorder(next);
@@ -157,6 +161,8 @@ export function useComposerVoice({
   }
 
   async function live() {
+    if (startingLive.current) return;
+    startingLive.current = true;
     setNote(null);
     try {
       const settings = await api.voiceSettings();
@@ -177,6 +183,8 @@ export function useComposerVoice({
       startLive(id, provider, botVoice?.working);
     } catch (e) {
       setNote({ text: voiceError(e), error: true });
+    } finally {
+      startingLive.current = false;
     }
   }
 

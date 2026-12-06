@@ -315,7 +315,7 @@ test("real bundled Pi enforces exact outgoing model tool names for normal and so
 });
 
 test("real OMP enforces exact outgoing model tool names for normal and sourcesOnly turns", { timeout: 90000 }, async (t) => {
-  const probe = new OmpProvider({ ...(process.env.OMP_BINARY && { binary: process.env.OMP_BINARY }) });
+  const probe = new OmpProvider({ dataDir: join(tmpdir(), "bk-omp-probe-unused"), ...(process.env.OMP_BINARY && { binary: process.env.OMP_BINARY }) });
   const binary = await probe.locate();
   if (!binary) {
     t.skip("omp binary not installed in this environment");

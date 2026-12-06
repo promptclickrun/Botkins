@@ -13,7 +13,7 @@ import { modelReply } from "./fixtures/pi-model-response.mjs";
 
 function setup(handlers = {}, spec = {}) {
   const replies = [];
-  const provider = new PiProvider();
+  const provider = new PiProvider({ dataDir: join(tmpdir(), "bk-pi-dialogs-unused") });
   const session = { spec: { handlers, nativeDialogs: true, ...spec }, turn: {}, mode: "interactive" };
   const live = { session, rpc: { write: response => replies.push(response) } };
   const request = (id, method, fields = {}) => provider.dialog(live, { id, method, ...fields });

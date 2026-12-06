@@ -61,8 +61,11 @@ test("a harness filter narrows the totals, the days, the models, the bots and th
 test("the export has a harness column and obeys the filter", () => {
   const rows = usageCsv(state, { days: 7, now, timeZone: "UTC" }).trim().split("\n");
   const header = rows[0].split(",");
-  assert.equal(header.at(-1), "harness");
-  assert.deepEqual(rows.slice(1).map((row) => row.split(",").at(-1)), ["grok", "unknown", "unknown", "codex", "claude", "botkins"]);
+  const at = header.indexOf("harness");
+  assert.equal(at, 15);
+  // Columns are only ever added at the end, so older readers keep working.
+  assert.deepEqual(header.slice(16), ["billing", "api_cost", "speed"]);
+  assert.deepEqual(rows.slice(1).map((row) => row.split(",")[at]), ["grok", "unknown", "unknown", "codex", "claude", "botkins"]);
   const only = usageCsv(state, { days: 7, now, timeZone: "UTC", harness: "codex" }).trim().split("\n");
   assert.equal(only.length, 2);
   assert.match(only[1], /,old-codex,/);

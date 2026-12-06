@@ -1,6 +1,8 @@
 // A project's Jobs: write one prompt or a batch, pick the bots that can open the project, and each prompt
 // starts its own chat on its own branch, in a git worktree made from your checkout (desktop/jobs.mjs).
 // Finished jobs come back here to be brought into the checkout, or caught up when your branch moved on.
+// With the coordinator ("project-coordinator-v1") the New jobs composer is retired: work starts from the project
+// chat (the coordinator's thread_start). This page then keeps the worktree threads, their setup, Bring in and Catch up.
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "glisse";
 import { ChevronDown, ChevronRight, GitBranch, GitMerge, MessageCircle, Play, Plus, RefreshCw, Rocket, ShieldCheck, Trash2, X } from "lucide-react";
@@ -23,6 +25,7 @@ export default function ProjectJobs({
   openChat,
   manageAccess,
   fail,
+  composer = true,
 }: {
   state: State;
   project: Project;
@@ -30,6 +33,8 @@ export default function ProjectJobs({
   /** The project's Access section. */
   manageAccess: () => void;
   fail: (e: unknown) => void;
+  /** The New jobs composer. Off with the coordinator: the project chat starts work. */
+  composer?: boolean;
 }) {
   const bots = state.bots.filter((b) => canUseProject(state, b, project));
   const blocked = state.bots.filter((b) => !b.hidden && !canUseProject(state, b, project));
@@ -118,6 +123,25 @@ export default function ProjectJobs({
   const fromLine = repo ? (repo.base ?? "a detached HEAD") + " @ " + (repo.short ?? "no commit") : "";
   return (
     <div className="record-detail project-jobs">
+      {!composer && project.folder && (
+        <section className="page-section" aria-labelledby="jobs-setup">
+          <div className="group-label">
+            <h3 id="jobs-setup" className="card-title">
+              Worktrees
+            </h3>
+            <span className="spacer" />
+            <button type="button" className={"job-checkout-chip" + (needsYes ? " warn" : "")} aria-expanded={showSetup || needsYes} onClick={() => setShowSetup((v) => !v)}>
+              <GitBranch size={13} aria-hidden="true" />
+              {repo ? baseName(repo.root) + " · " + fromLine + " · " + (repo.changed ? plural(repo.changed, "change") : "Clean") : setup ? "Not a git repository" : "Reading the checkout…"}
+            </button>
+          </div>
+          <p className="group-foot">
+            Ask in the project chat, and the coordinator starts a thread on its own branch from {fromLine || "your checkout"}. Your checkout isn't touched until you bring one in.
+            {needsYes && " Allow this repository's setup commands below, or the coordinator asks you first."}
+          </p>
+        </section>
+      )}
+      {composer && (
       <section className="page-section" aria-labelledby="jobs-new">
         <div className="group-label">
           <h3 id="jobs-new" className="card-title">
@@ -239,13 +263,14 @@ export default function ProjectJobs({
           )}
         </p>
       </section>
+      )}
 
       {project.folder && (showSetup || needsYes) && <WhereItWorks setup={setup} allow={() => void allow()} reload={() => void load()} close={() => setShowSetup(false)} />}
 
       <section className="page-section" aria-labelledby="jobs-feed">
         <div className="group-label">
           <h3 id="jobs-feed" className="card-title">
-            Jobs
+            {composer ? "Jobs" : "Threads"}
           </h3>
           <span className="spacer" />
           <span className="job-counts">{jobCounts(state, jobs)}</span>
@@ -257,7 +282,7 @@ export default function ProjectJobs({
             ))}
           </div>
         ) : (
-          <p className="group-foot">No jobs yet. Each one you start shows here, with what it changed.</p>
+          <p className="group-foot">{composer ? "No jobs yet. Each one you start shows here, with what it changed." : "No worktree threads yet. Each one the coordinator or you start shows here, with what it changed."}</p>
         )}
       </section>
       {dialogs.node}

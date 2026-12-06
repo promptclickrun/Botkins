@@ -18,6 +18,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
+import { setProviderBilling, speedOf } from "../../pricing/index.mjs";
 import { StdioRpc, cliEnv, findBinary, versionOf } from "../cli.mjs";
 import { buildInventory, resolvePrompt } from "../commands.mjs";
 import { watchQuiet } from "../liveness.mjs";
@@ -418,10 +419,13 @@ class CodexSession extends ProviderSession {
         // never an accepted turn, an ambiguous transport failure, or a streamed reply.
         const start = (serviceTier) => rpc.request("turn/start", { ...params, serviceTier });
         let started;
+        // The speed this turn is billed at: the one asked for, unless Codex refused its tier (pricing/index.mjs).
+        turn.speed = tier ? speedOf(speed) : undefined;
         try {
           started = await start(tier ?? null);
         } catch (error) {
           if (this.stopRequested || !tierRejected(error.message)) throw error;
+          turn.speed = undefined;
           // An old server may reject the field itself. Otherwise clear any previous thread tier.
           if (/unknown field|unrecognized (field|parameter)/i.test(error.message)) started = await rpc.request("turn/start", params);
           else if (tier) started = await start(null);
@@ -535,6 +539,8 @@ class CodexSession extends ProviderSession {
         if (turn && !turn.baseline && usage.total && usage.last)
           turn.baseline = Object.fromEntries(Object.keys(usage.total).map((k) => [k, (usage.total[k] ?? 0) - (usage.last[k] ?? 0)]));
         this.usage = usage;
+        // Each report's `last` is one model request: kept so each is priced at its own context tier.
+        if (turn && usage.last) (turn.requests ??= []).length < 1000 && turn.requests.push(usage.last);
         if (usage.modelContextWindow) {
           this.emit("session.usage_info", { currentTokens: usage.last?.totalTokens ?? 0, tokenLimit: usage.modelContextWindow });
           // Kept for the model list: it is the only place the window of a model outside Codex's catalog is said.
@@ -555,12 +561,16 @@ class CodexSession extends ProviderSession {
         if (total) {
           const spent = (key) => Math.max(0, (total[key] ?? 0) - (turn.baseline?.[key] ?? 0));
           // Codex's inputTokens holds the cached input too (its own "non-cached input" is the difference).
+          const requests = (turn.requests ?? []).map((last) => ({ ...usageData({ input: last.inputTokens, output: last.outputTokens, cacheRead: last.cachedInputTokens, includesCache: true }), model: this.model.model, ...(turn.speed && { speed: turn.speed }) }));
           this.emit("assistant.usage", usageData({
             input: spent("inputTokens"),
             output: spent("outputTokens"),
             cacheRead: spent("cachedInputTokens"),
             includesCache: true,
             model: this.model.model,
+            metered: !!this.provider.metered,
+            ...(turn.speed && { speed: turn.speed }),
+            ...(requests.length && { requests }),
             ...(done.durationMs && { duration: done.durationMs }),
           }));
         }
@@ -958,6 +968,9 @@ export class CodexProvider extends ModelProvider {
       };
     const rpc = await this.rpc();
     const { account, requiresOpenaiAuth } = await rpc.request("account/read", { refreshToken: false }, 20000);
+    // A ChatGPT sign-in is a plan; an OpenAI key or a cloud account is billed by use (pricing/index.mjs).
+    this.metered = !!account && account.type !== "chatgpt";
+    setProviderBilling(this.id, { metered: this.metered });
     const base = { installed: true, version: this.cliVersion, signIn: "browser" };
     if (!account)
       return { ...base, connected: !requiresOpenaiAuth, signOut: false, ...(requiresOpenaiAuth && { message: "Sign in with your ChatGPT account." }) };

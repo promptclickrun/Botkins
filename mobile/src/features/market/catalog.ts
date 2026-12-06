@@ -6,6 +6,58 @@ import type { FeaturedSkill, MarketAgent, McpCatalogEntry, SkillInfo, SkillSourc
 export const CATALOG_CAPABILITY = "mcp-catalog-v1";
 export const FEATURED_CAPABILITY = "skills-featured-v1";
 
+// ---- Top-level categories ----
+
+/** Internal ids of Marketplace top-level destinations (kept stable for deep links). */
+export type MarketCategoryId = "agents" | "apps" | "skills" | "plugins" | "recipes" | "pi";
+
+export type MarketCategoryItem = {
+  id: MarketCategoryId;
+  label: string;
+  route: string;
+  subtitle?: string;
+};
+
+export type MarketCategories = {
+  /** Primary top-level categories: Bots, Apps, Skills. */
+  primary: MarketCategoryItem[];
+  /** Secondary developer-focused categories grouped under "More": Plugins, Recipes, Pi packages. */
+  more: MarketCategoryItem[];
+};
+
+/**
+ * Top-level Marketplace categories for the phone: leads with Bots, Apps, Skills, and groups
+ * developer shelves (Plugins, Recipes, Pi packages) under a secondary "More" chip/disclosure.
+ */
+export function marketCategories({
+  showBots,
+  showSkills,
+  canPlugins,
+  showRecipes,
+}: {
+  showBots: boolean;
+  showSkills: boolean;
+  canPlugins: boolean;
+  showRecipes: boolean;
+}): MarketCategories {
+  const primary: MarketCategoryItem[] = [
+    ...(showBots ? [{ id: "agents" as const, label: "Bots", route: "/market/agents" }] : []),
+    { id: "apps", label: "Apps", route: "/market/apps" },
+    ...(showSkills ? [{ id: "skills" as const, label: "Skills", route: "/market/skills" }] : []),
+  ];
+  const more: MarketCategoryItem[] = [
+    ...(canPlugins ? [{ id: "plugins" as const, label: "Plugins", route: "/market/plugins", subtitle: "Skills, tools, hooks and commands" }] : []),
+    ...(showRecipes ? [{ id: "recipes" as const, label: "Recipes", route: "/market/recipes", subtitle: "Card layouts your bots can send" }] : []),
+    ...(canPlugins ? [{ id: "pi" as const, label: "Pi packages", route: "/market/pi", subtitle: "Extensions for the Pi harness" }] : []),
+  ];
+  return { primary, more };
+}
+
+/** Whether a category id belongs inside the secondary "More" group. */
+export function isMoreMarketCategory(id: MarketCategoryId): boolean {
+  return id === "plugins" || id === "recipes" || id === "pi";
+}
+
 // ---- An app of the direct catalog ----
 
 /**

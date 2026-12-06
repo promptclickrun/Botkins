@@ -17,7 +17,7 @@ import Animated, { FadeInDown } from "react-native-reanimated";
 import type { AgentRequest, Bot, FormField, RequestAnswer } from "@/link/types";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
-import { Badge, BotAvatar, Button, Field, haptic, lift, radius, space, switchColors, T, Tap, useTheme } from "@/ui";
+import { Badge, BotAvatar, BreathDot, Button, Field, haptic, lift, radius, space, switchColors, T, Tap, useTheme } from "@/ui";
 import { shownText } from "@/ui/shownText";
 import {
   choicesOf,
@@ -418,12 +418,12 @@ function Question({ request, room, bot, onPrivate, onSent }: { request: AgentReq
   );
 }
 
-/** "Waiting on you", in amber, with a still dot (a pulse here never stopped, even off screen). */
+/** "Waiting on you", in amber, with a dot that breathes in steps while it can be seen (BreathDot). */
 function WaitingBadge() {
   const { colors } = useTheme();
   return (
     <View accessibilityLabel="Waiting on you" style={{ flexDirection: "row", alignItems: "center", gap: 5, minHeight: 22, paddingHorizontal: 8, borderRadius: 7, backgroundColor: colors.warningSoft }}>
-      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.warning }} />
+      <BreathDot color={colors.warning} />
       <T variant="caption" weight="600" color="warning">
         Waiting on you
       </T>

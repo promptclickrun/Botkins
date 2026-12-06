@@ -316,6 +316,55 @@ test("a chat in a project opens with no turn, and says how to send the first mes
   assert.equal((await changes()).filter((line) => line.startsWith("projects.chat")).length >= 3, true);
 });
 
+test("a project's own chat opens once, and a message goes to the agent named for it", { skip }, async (t) => {
+  const { botkins, client, changes } = await service(t);
+  await botkins(["bots", "add", "Nova"]);
+  await botkins(["projects", "add", "--name", "Plain"]);
+  const opened = await botkins(["projects", "talk", "Plain", "--json"]);
+  assert.equal(opened.exit, 0, opened.err);
+  const again = (await botkins(["projects", "talk", "Plain", "--json"])).json();
+  assert.equal(again.chatId, opened.json().chatId, "one chat per project");
+  assert.match((await botkins(["projects", "talk", "Plain"])).out, /^The chat of Plain: \S+\.\n?$/);
+  // Naming the agent makes it the chat's first bot; a message is sent with `chat.send`'s rules (no turn starts in this test).
+  assert.match((await botkins(["projects", "talk", "Plain", "--bot", "Nobody"])).err, /There is no bot called Nobody\./);
+  assert.equal((await client.call("chat.list")).filter((entry) => entry.id === again.chatId)[0].messages, 0, "opening sends nothing");
+  const lines = (await changes()).filter((line) => line.startsWith("projects.talk"));
+  assert.ok(lines.length >= 1 && lines.every((line) => line === "projects.talk Plain"), "the log names the project, never the message");
+});
+
+test("a project's coordinator, Brief, threads and their status from the command line", { skip }, async (t) => {
+  const { botkins, changes, workspace } = await service(t);
+  await botkins(["bots", "add", "Nova"]);
+  await botkins(["projects", "add", "--name", "Plain"]);
+  assert.match((await botkins(["projects", "coordinator", "Plain"])).out, /Plain has no coordinator\./);
+  const set = await botkins(["projects", "coordinator", "Plain", "--bot", "Nova", "--thinking", "high", "--json"]);
+  assert.equal(set.exit, 0, set.err);
+  assert.deepEqual([set.json().coordinator.bot.name, set.json().coordinator.thinking], ["Nova", "high"]);
+  assert.match((await botkins(["projects", "coordinator", "Plain"])).out, /^Nova coordinates Plain, thinking high\./);
+  assert.equal((await botkins(["projects", "coordinator", "Plain", "--model", "m"])).exit, 2, "a model needs --bot");
+  assert.match((await botkins(["projects", "coordinator", "Plain", "--bot", "Nova", "--thinking", "max"])).err, /thinking level is one of/);
+  // The Brief: shown, replaced, cleared.
+  assert.match((await botkins(["projects", "brief", "Plain"])).out, /Plain has no Brief yet\./);
+  assert.match((await botkins(["projects", "brief", "Plain", "--text", "# Goals\nShip it"])).out, /Saved the Brief of Plain\./);
+  assert.equal((await botkins(["projects", "brief", "Plain", "--json"])).json().text, "# Goals\nShip it");
+  assert.match((await botkins(["projects", "brief", "Plain", "--clear"])).out, /is empty now\./);
+  // A thread with no folder is a plain chat; its status lists it.
+  const started = await botkins(["projects", "thread-start", "Plain", "--bot", "Nova", "--where", "chat", "--title", "Survey", "Look", "around", "--json"]);
+  assert.equal(started.exit, 0, started.err);
+  assert.equal(started.json().where, "chat");
+  // A thread starts a turn of the bot's model; this test has none, so it is stopped (before the service stops).
+  const turn = workspace.active.get(started.json().chatId);
+  await workspace.stop(started.json().chatId);
+  await turn?.done?.catch(() => {});
+  const status = (await botkins(["projects", "thread-status", "Plain", "--json"])).json();
+  assert.deepEqual(status.threads.map((entry) => [entry.chatId, entry.title, entry.kind]), [[started.json().chatId, "Survey", "chat"]]);
+  assert.match((await botkins(["projects", "thread-start", "Plain", "--bot", "Nova", "--where", "worktree", "Fix"])).err, /project folder/);
+  assert.equal((await botkins(["projects", "coordinator", "Plain", "--clear", "--json"])).json().coordinator, null);
+  const lines = await changes();
+  assert.ok(lines.includes("projects.coordinator Plain") && lines.includes("projects.brief Plain") && lines.includes("projects.threadStart Plain"));
+  assert.ok(!lines.some((line) => /Ship it|Look around/.test(line)), "the log never has the Brief or a prompt");
+});
+
 test("a chat in the mode yolo shows what it gives and needs a yes; the log line says yolo", { skip }, async (t) => {
   const { botkins, client, folder, changes, workspace } = await service(t);
   await botkins(["bots", "add", "Nova"]);
@@ -593,7 +642,7 @@ test("every command of the four groups is described by `botkins help --json`, wi
   }
   // The commands that ask: the ones that delete or commit, a chat (only in the mode yolo), and a task (only when it is a script command).
   const asks = all.areas.flatMap((area) => area.commands).filter((command) => command.asks === "--yes" && ["projects", "todos", "tasks", "artifacts"].includes(command.path[0])).map((command) => command.command).sort();
-  assert.deepEqual(asks, ["artifacts read", "projects chat", "projects commit", "projects remove", "tasks add", "tasks edit", "tasks move", "tasks remove", "tasks start", "todos remove"]);
+  assert.deepEqual(asks, ["artifacts read", "projects chat", "projects commit", "projects remove", "tasks add", "tasks edit", "tasks filter-remove", "tasks move", "tasks remove", "tasks start", "todos remove"]);
   assert.ok(COMMANDS.projects.commands.commit.run);
 });
 

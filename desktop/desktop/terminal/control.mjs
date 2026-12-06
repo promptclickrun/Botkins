@@ -327,6 +327,8 @@ export function controlApi(service) {
         vault: { locked: workspace.vault.locked === true, entries: workspace.vault.list().length },
         nodeHost: workspace.nodeHost.view(),
         update: runtime.updates?.status() ?? { status: "unavailable" },
+        // Folders Botkins couldn't write to lately, because a disk or quota was full (desktop/disk-health.mjs).
+        disk: runtime.diskProblems?.() ?? [],
       };
     },
     "logs.read": ([options = {}], { signal }) => {
@@ -592,6 +594,24 @@ export function controlApi(service) {
       else if (ref !== undefined) await workspace.setModel("subagents", null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
       return state().settings.subagentModel ?? null;
     },
+    /** The Default compaction model: `ref` sets it (with a thinking level, `effort`), null clears it, nothing reads it. */
+    "models.compaction": async ([ref, effort]) => {
+      if (ref === null || ref === "") await workspace.setModel("compaction", null, null);
+      else if (ref !== undefined) await workspace.setModel("compaction", null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
+      return state().settings.compactionModel ?? null;
+    },
+    /** The Backup model, or a bot's own with `bot`: `ref` sets it, null clears it, nothing reads it. */
+    "models.backup": async ([ref, effort, botRef]) => {
+      const owner = botRef ? bot(botRef) : null;
+      const scope = owner ? "botBackup" : "backup";
+      if (ref === null || ref === "") await workspace.setModel(scope, owner?.id ?? null, null);
+      else if (ref !== undefined) await workspace.setModel(scope, owner?.id ?? null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
+      return (owner ? state().bots.find((b) => b.id === owner.id)?.backupModel : state().settings.backupModel) ?? null;
+    },
+    /** Models and providers on hold for a quota or a sign-out. */
+    "models.holds": async () => workspace.modelHolds(),
+    /** Ends one hold early, by its key. */
+    "models.holds.clear": async ([key]) => workspace.clearModelHold(key),
 
     // ── Chat ─────────────────────────────────────────────────────────────────────────────────
     async "chat.main"([ref]) {

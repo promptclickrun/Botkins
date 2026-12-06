@@ -925,6 +925,32 @@ dialog.bot-sheet .sectionhead {
   display: grid;
   gap: 12px;
 }
+.botform-name-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: -4px;
+}
+.botform-name-chip {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: calc(12.5px * var(--text-scale));
+  font-weight: 500;
+}
+.botform-name-chip:hover {
+  filter: none;
+  background: var(--hover);
+  color: var(--ink);
+}
+.botform-name-chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
 .botform .template-note {
   margin: 0;
 }
@@ -1437,6 +1463,17 @@ dialog.bot-studio:not([open]) {
   font-size: calc(12px * var(--text-scale));
   line-height: 1.35;
   color: var(--muted);
+}
+.firstbot-scratch-icon {
+  width: 56px;
+  height: 56px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  background: var(--sunken);
+  color: var(--ink-2);
+  flex: none;
 }
 @media (max-width: 560px) {
   .firstbot-starters {
@@ -2074,4 +2111,83 @@ p.phone-note {
 }
 .harness-others .harness-option {
   margin-left: 14px;
+}
+
+/* ---- Settings › Appearance: the live preview at the top (Preferences.tsx AppearanceStudio) ---- */
+.appearance-studio {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+.appearance-studio .studio-stage {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+/* The backdrop's own card, stretched under the chat. */
+.appearance-studio .studio-stage .backdrop-wire {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+}
+.appearance-studio .studio-stage .bp-glass-pill {
+  display: none;
+}
+.appearance-studio .studio-chat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+}
+.appearance-studio .agent-msg-preview {
+  max-width: 78%;
+  font-size: calc(13.5px * var(--text-scale));
+  line-height: 1.45;
+  color: var(--ink);
+}
+.appearance-studio .agent-msg-preview.is-bubble {
+  padding: 7px 13px;
+  border-radius: 16px 16px 16px 5px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.appearance-studio .agent-msg-preview.is-bubble.is-custom {
+  box-shadow: none;
+}
+.appearance-studio article.user {
+  align-self: flex-end;
+  max-width: 70%;
+  margin: 0;
+  padding: 6px 12px;
+  font-size: calc(13.5px * var(--text-scale));
+}
+.appearance-studio .studio-caption {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A row that opens another page (General's way to Advanced › Runtime). */
+button.set-row.set-row-link {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: default;
+}
+button.set-row.set-row-link:hover,
+button.set-row.set-row-link:focus-visible {
+  background: var(--hover);
+}
+.set-chevron {
+  flex: none;
+  color: var(--faint);
+}
+.set-advanced-browser {
+  margin-bottom: 16px;
 }

@@ -14,9 +14,11 @@ import {
   featuredGroups,
   featuredLine,
   heroTemplate,
+  isMoreMarketCategory,
   keysFilled,
   landingResults,
   landingShelves,
+  marketCategories,
   needsConfirm,
   offersSkillsSh,
   openableUrl,
@@ -183,4 +185,35 @@ test("a template's pairing reads as a routine with its cadence, or proactive", (
   assert.equal(pairingTitle({ kind: "routine", cadence: "Weekdays at 8:00", note: "" }), "Routine · Weekdays at 8:00");
   assert.equal(pairingTitle({ kind: "routine", note: "" }), "Routine");
   assert.equal(pairingTitle({ kind: "proactive", note: "Checks in" }), "Proactive");
+});
+
+test("phone Market top-level categories lead with Bots, Apps, Skills and group Plugins, Recipes, Pi packages under More", () => {
+  const full = marketCategories({ showBots: true, showSkills: true, canPlugins: true, showRecipes: true });
+  assert.deepEqual(
+    full.primary.map((item) => [item.id, item.label, item.route]),
+    [
+      ["agents", "Bots", "/market/agents"],
+      ["apps", "Apps", "/market/apps"],
+      ["skills", "Skills", "/market/skills"],
+    ],
+  );
+  assert.deepEqual(
+    full.more.map((item) => [item.id, item.label, item.route]),
+    [
+      ["plugins", "Plugins", "/market/plugins"],
+      ["recipes", "Recipes", "/market/recipes"],
+      ["pi", "Pi packages", "/market/pi"],
+    ],
+  );
+
+  const minimal = marketCategories({ showBots: false, showSkills: false, canPlugins: false, showRecipes: false });
+  assert.deepEqual(minimal.primary.map((item) => item.id), ["apps"]);
+  assert.deepEqual(minimal.more, []);
+
+  assert.equal(isMoreMarketCategory("plugins"), true);
+  assert.equal(isMoreMarketCategory("recipes"), true);
+  assert.equal(isMoreMarketCategory("pi"), true);
+  assert.equal(isMoreMarketCategory("agents"), false);
+  assert.equal(isMoreMarketCategory("apps"), false);
+  assert.equal(isMoreMarketCategory("skills"), false);
 });

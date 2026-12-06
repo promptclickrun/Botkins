@@ -9,6 +9,14 @@
 // before it answers, so a `steer` can arrive: it is delivered before the reply (a user message_end,
 // and " | steer: <text>" in the reply), except with "late", where it stays queued for clear_queue.
 import { appendFileSync, readFileSync } from "node:fs";
+// FAKE_SCRATCH=1: write a file in this process's temporary folder, as the real program's spill
+// files do, so a test can see where its temporary folder points.
+if (process.env.FAKE_SCRATCH === "1") {
+  const { writeFileSync: write } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  write(join(tmpdir(), "fake-scratch-" + process.pid + ".log"), "spill");
+}
 
 const args = process.argv.slice(2);
 if (args.includes("--version")) {

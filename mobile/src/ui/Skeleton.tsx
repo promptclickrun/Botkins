@@ -6,19 +6,17 @@
 // (Design rule 9): the placeholders are drawn once, still, and a copy of them is the mask over a
 // single soft band. The band is a native `Animated` value stepped on timers (shimmerSteps.ts:
 // 12 steps a sweep, then a rest with no updates), so there is no frame loop and no React render
-// per step. It runs only while the screen is in view and the app is in front. With Reduce Motion,
+// per step. It runs only while useMotion says so (Animations on, the screen in view, the app in front). With Reduce Motion,
 // the placeholders stay still: no band and no pulse.
 import MaskedViewClass from "@react-native-masked-view/masked-view";
-import { useIsFocused } from "expo-router";
 import { type ComponentType, type ReactElement, useEffect, useId, useState } from "react";
 import { Animated, StyleSheet, useAnimatedValue, View, type StyleProp, type ViewProps, type ViewStyle } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { usePrefs } from "@/state/prefs";
-import { useAppActive } from "@/state/useAppActive";
-import { useReducedMotion } from "./liquid-glass/useReducedMotion";
 import { LOADING_GRID_DELAY_MS } from "./LoadingGrid";
 import { startShimmerSteps } from "./shimmerSteps";
 import { space, tint, useTheme } from "./theme";
+import { useLoopLedger, useMotion } from "./useMotion";
 
 const MaskedView = MaskedViewClass as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
 
@@ -82,14 +80,14 @@ export function Skeleton({
 }: SkeletonProps) {
   const { colors, dark } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
-  const reduced = useReducedMotion();
-  const focused = useIsFocused();
   const [shown, setShown] = useState(delay <= 0);
-  const front = useAppActive(shown && focused && !reduced);
+  // Settings › Appearance › Animations, Reduce Motion, on show and the app in front (useMotion.ts).
+  const moving = useMotion(shown);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const progress = useAnimatedValue(0, { useNativeDriver: true });
   const gradient = "skeleton-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const running = shown && !reduced && focused && front && size.width > 0;
+  const running = moving && size.width > 0;
+  useLoopLedger("Skeleton", running, "steps");
 
   useEffect(() => {
     if (delay <= 0) {

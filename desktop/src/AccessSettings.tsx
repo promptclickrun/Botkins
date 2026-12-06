@@ -11,7 +11,7 @@ import "./access.css";
 const NATIVE_DISPLAY_OPTIONS: { value: "auto" | "visible" | "headless"; label: string }[] = [
   { value: "auto", label: "Auto" },
   { value: "visible", label: "Visible" },
-  { value: "headless", label: "Headless" },
+  { value: "headless", label: "Hidden" },
 ];
 
 export function NativeBrowserSection({
@@ -118,8 +118,8 @@ export function NativeBrowserSection({
               <div className="access-cua-notes">
                 <p className="access-cua-note">
                   {status.running
-                    ? `Running (${status.tabs} open ${status.tabs === 1 ? "tab" : "tabs"}, ${activeVisible ? "visible" : "headless"}, ${activePersistent ? "persistent profile" : "temporary profile"}) over private CDP pipe.`
-                    : `Ready (launches on demand ${activeVisible ? "visible on Screen" : "headless"} with ${activePersistent ? "a persistent Botkins profile" : "a temporary profile"}).`}
+                    ? `Running with ${status.tabs} ${status.tabs === 1 ? "tab" : "tabs"} open, ${activeVisible ? "shown on Screen" : "hidden"}, ${activePersistent ? "keeping sign-ins" : "forgetting sign-ins when it closes"}.`
+                    : `Ready. It opens when a bot needs it, ${activeVisible ? "shown on Screen" : "hidden"}, ${activePersistent ? "keeping sign-ins" : "forgetting sign-ins when it closes"}.`}
                 </p>
                 <p className="access-cua-note">
                   Public http(s) pages only. Private networks, downloads, and Chromium password-save prompts stay blocked.
@@ -130,7 +130,7 @@ export function NativeBrowserSection({
                 <div className="access-cua-perm-row">
                   <span>
                     <strong>Display mode</strong>
-                    <small>Auto shows Chromium on Linux X11 Screen and runs headless on desktop.</small>
+                    <small>Auto shows the browser on Screen when this computer has one to show it on, and keeps it hidden otherwise.</small>
                   </span>
                   <div className="segmented set-choices" role="group" aria-label="Built-in browser display mode">
                     {NATIVE_DISPLAY_OPTIONS.map((opt) => (
@@ -298,7 +298,7 @@ export function ComputerUseSection({ enabled }: { enabled: boolean }) {
   );
 }
 
-/** Settings › Access: whether every bot can use every project, and if not, who can use what. */
+/** Settings › Safety › Permissions: computer use, simulators, and whether every bot can use every project, and if not, who can use what. */
 export default function AccessSettings({ state }: { state: State }) {
   const allId = useId();
   const everyone = globalAccess(state);
@@ -306,11 +306,7 @@ export default function AccessSettings({ state }: { state: State }) {
   return (
     <div className="access-settings">
       <ComputerUseSection enabled={state.settings.computerUse === true} />
-      <NativeBrowserSection
-        enabled={state.settings.nativeBrowser === true}
-        displayMode={state.settings.nativeBrowserDisplay ?? "auto"}
-        persist={state.settings.nativeBrowserPersist !== false}
-      />
+      {/* The built-in browser is under Settings › Advanced › Runtime (src/Settings.tsx). */}
       <DeviceSimulatorsSection
         enabled={state.settings.deviceSimulators === true}
         agentControl={state.settings.deviceSimulatorAgentControl === true}

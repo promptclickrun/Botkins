@@ -542,6 +542,12 @@ The first available news goes immediately. Subsequent frames coalesce changes at
 
 A new follow or sync replaces the session's follow. On rest, stop or departure for a direct connection the client sends a best-effort `link.unfollow` with no arguments. Waking first proves the path with a short-deadline `link.sync` and `wait: 0`. Closing either socket, reseating, ending the session or stopping the host releases the follow. The host deduplicates replayed requests and caches only final answers.
 
+### Direct follow stream (`sync-stream-v1`)
+
+A client on a direct (LAN/tailnet) route that receives `sync-stream-v1` in `meta` and has a streaming `fetch` may call `link.follow` with header `x-botkins-stream: frames-v1`. The host responds immediately with `200` and `content-type: application/x-botkins-frames`, streaming frames of `[kind u8][length u32 BE][bytes]`: `0x07` carries the exact same sealed follow part (`[counter u64][sealed news]`, nonces, AAD, heartbeats, and 4-minute renewal) as `sync-push-v1`, and `0x02` carries `[status u16 BE][sealed answer]` and ends the stream. Text-only updates are paced at 250 ms across direct and relay routes. If the response is not `application/x-botkins-frames`, has no readable body, carries no parts, or stalls past the 40-second deadline, the client falls back to `link.sync` long-polling for five minutes before retrying the stream. Older hosts and clients continue to long-poll.
+
+Backpressure: the host never queues parts for a slow reader. Each push reads the newest state, so a reader that falls behind skips the in-between text and steps. While the socket has not drained, the host sends nothing more. It closes the stream when more than 4 MiB is buffered, or when the socket stays undrained for 30 s. The client then opens a new follow from the versions it holds. A client counts the versions of a batch as held (its next `have`) only after its `onParts` applied that batch. If applying fails, the client drops every version and delta base, so the next sync gets a whole snapshot, never a delta against state it does not have.
+
 ## Upgrades
 
 - `link.json` is version 1 and has not changed shape. A device paired before `kind` existed gets its kind from its platform when the file is read. No device has to pair again.
@@ -617,3 +623,45 @@ A job is a prompt that starts its own chat in a project. By default it works in 
 - **Bringing in checks first.** The checkout must be on the branch the job started from, with nothing tracked left uncommitted. `git merge-tree` checks for conflicts before anything changes (git 2.38 or newer). Then what the worktree had uncommitted is committed on the job's branch, the branch is merged with `--no-ff`, and the worktree goes. Git hooks don't run.
 - **In the checkout, one at a time.** `where: "checkout"` takes one bot, and is refused while another checkout job of the same folder works.
 - A chat that a job started carries `job: { where, state ("open" | "brought-in" | "removed"), branch?, base?, baseSha?, setup?, setupError?, mergedSha?, carryFailed?, createdAt }` in its summary. A job's path on the computer is never sent.
+
+## A project's Coordinator (`project-coordinator-v1`)
+
+A project can have a Coordinator: a built-in role that any bot with access to the project wears (`Project.coordinator = { botId, model?, thinking? }`). It answers in the project's own chat when the person picks no agent for a message, on its `model` and `thinking` when set. It follows a fixed playbook (Intake, Plan, Dispatch, Track, Brief, Report) and gets three tools there: `thread_start`, `brief_update` and `thread_status`. `Project.brief = { text, updatedAt, updatedBy }` is the project's living Brief (Markdown, up to 20,000 characters), kept by the person and the coordinator. These calls are owner-only, and the capability is advertised only when the link carries all five.
+
+| Call | Answer |
+| --- | --- |
+| `setProjectCoordinator(id, { botId, model?, thinking? } \| null)` | The setting as saved, or null. The bot must be able to use the project. `thinking` is `low`, `medium`, `high` or `xhigh` |
+| `projectBrief(id)` | `{ text, updatedAt?, updatedBy? }`. `updatedBy` is `"person"` or the bot's id |
+| `setProjectBrief(id, text)` | The Brief as saved. An empty text clears it |
+| `projectThreadStatus(id)` | `{ project, coordinator, threads, tasks }`: each thread's `chatId`, `title`, `bot`, `kind` (`job`, `chat`, `task`, `epic`), `state`, `startedBy?`, `branch?`, `lastReply?`; each task's `id`, `title`, `kind`, `status`, `bot` |
+| `startProjectThread(id, { botId, prompt, where?, title? })` | `{ chatId, where, branch? }`. `where` is `"worktree"` (a job, desktop/jobs.mjs), `"checkout"` or `"chat"`. A worktree still needs the setup commands allowed (`approveJobSetup`) |
+
+- **Result cards.** A thread posts a message with `projectCard: { kind: "thread", state: "started" | "finished" | "failed", chatId, title, botId, where?, branch?, summary?, by }` in the project chat when it starts and when its first turn ends (and when a later one fails). A project's task posts `{ kind: "task" | "epic", state: "done" | "review" | "blocked", taskId, chatId?, title, botId?, summary? }`. Its `text` says the same in words, for search and notifications. Draw it as a card that opens the thread or the task.
+- **Threads.** A chat a thread started carries `thread: { by: "person" | "coordinator" }` in its summary. The Threads rail filters on it: All, Mine, Coordinator, and Tasks (the chats of the project's tasks and epics).
+- **Wakes.** A result card wakes the coordinator with a hidden turn in the project chat (a `run` with `reaction: true` that shows only if it replies). Wakes are capped per project, and a chain of wakes that start threads stops after a few levels.
+
+### Task pipelines ("task-pipelines-v1")
+
+A workflow in pipeline mode (`mode: "pipeline"`, `stages[]`, optional `projectId`) moves the tasks bound to it through its stages. A project binds one with `defaultPipelineId`, an Epic with `pipelineId`; a new task under either gets `task.pipelineId` and enters the first stage. The built-in `builtin:software` pipeline is the same on every computer: Spec (the orchestrator writes criteria; a person approves), Build (the assignee in the task's git worktree thread), Review (all reviewers), Verify (the verifier ends with `Verdict: pass` or `fail`), Ship (Bring in; merged). A task with no pipeline keeps the six lanes.
+
+A stage is `{ id, name, mappedStatus, entryAction: { kind: "none" | "run" | "review" | "ship", actor?, where?, prompt? }, exitGate: { kind: "auto" | "person_approval" | "reviewers_all" | "reviewers_any" | "checks_pass" | "merged", sendBackTo? } }`. A task keeps a true `status` (`ready` while it waits for its stage's bot, `working`, `review` while a gate waits, `blocked`, `done`), so an older app still shows it in a lane. It also carries `stageId`, `stageHistory[]` (`{ stageId, name, enteredAt, exitedAt?, by, byName, outcome?, note? }`), `gate` (`{ stageId, kind, waitingOn: Actor[], since, reason? }`), and after a worktree stage `threadChatId` and `branch`. A gate that waits on a person puts the task in that person's Inbox.
+
+| Call | Answer |
+| --- | --- |
+| `taskPipelines(projectId?)` | The pipelines a project can bind: the built-in ones, then the computer's (a project's own only for it) |
+| `saveTaskPipeline({ id?, name, description?, projectId?, stages })` | The pipeline as saved. A built-in id saves a copy. The owner's |
+| `deleteTaskPipeline(id)` | Nothing. Bound projects and Epics fall back to none; its tasks keep their history on the plain lanes. The owner's |
+| `setProjectPipeline(projectId, pipelineId \| null)` | The project's `defaultPipelineId`, or null. The owner's |
+| `setTaskPipeline(taskId, pipelineId \| null)` | The task's id. A task enters the first stage (or leaves); an Epic binds its new child tasks. The owner's |
+| `moveTaskStage(taskId, stageId \| "done", note?)` | The task's id. The stage's entry action runs. A member may on a task they have a role on |
+| `taskStageGate(taskId, "approve" \| "send_back" \| "ship", note?)` | The task's id. `send_back` returns it to an earlier stage with the note; a Bring in gate brings the branch in. A member may when the gate waits on them |
+
+- **Result cards.** A task card in the project chat names its `stage` and sets `needsYou: true` when its gate waits on a person.
+
+### Factory polish ("task-factory-v1")
+
+Throughput and stuck tasks are worked out on each device from `task.stageHistory`, `task.gate` and `task.status` (`desktop/src/shared/taskFactory.ts` in the apps, `link-host/task-factory.mjs` on the computer; a test keeps the two the same). A task is stuck when it is blocked, waits at a gate longer than 24 hours, or sits in one stage that long; Later and Ready tasks with no stage never are.
+
+- **Saved task filters** are the synced setting `settings.taskFilters` (`sync-settings-v1`): a list of at most 24 `{ id, name, filter }`, where `filter` is `{ project?, epic?, assignee?, reviewer?, stages?, priorities?, stuck?, blocked? }`. An actor is `"me"`, `"none"`, `"bot:<id>"` or `"person:<id>"`; `"__none"` as a project or epic means none. They are each person's own: a member's are kept in their view, beside `chatChipOrder`, and `setPreferences({ taskFilters })` saves them. Ids that start with `builtin:` are the built-in presets and are never stored.
+- **A task waits on you.** When a task newly waits on a person (a review or pipeline gate they must pass, a task assigned to them, or for a member one of theirs that is blocked), that person's devices get one alert by their "A bot needs me" choice: `{ k: "task", ti: <task id>, c?: <its chat> }`. The same wait is told once; a new one (sent back, the next gate) is told again. A phone from before opens the chat; a newer one opens the task.
+- **Jobs.** With the coordinator, the New jobs composer is retired: work starts from the project chat. The jobs calls stay for worktree threads, Bring in and Catch up.

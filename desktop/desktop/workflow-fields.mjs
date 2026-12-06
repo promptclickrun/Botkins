@@ -7,7 +7,11 @@ export const NODE_KINDS = ["trigger", "agent", "model", "condition", "approval",
 export const TRIGGER_KINDS = ["task", "schedule", "manual", "routine", "chat", "webhook", "github", "channel"];
 export const WORKFLOW_EXTERNAL_TRIGGER_KINDS = ["github", "webhook", "channel"];
 export const MAX_WORKFLOW_CREDENTIALS = 10;
-export const OUTPUT_DESTINATIONS = ["chat", "feed", "idea", "goal", "notification", "github"];
+export const OUTPUT_DESTINATIONS = ["chat", "feed", "idea", "goal", "notification", "github", "task"];
+/** What a Task output step does ("task-pipelines-v1"): make a task, move it (lane or pipeline stage), change its roles, or add a note. */
+export const WORKFLOW_TASK_ACTIONS = ["create", "move", "assign", "note"];
+/** The modes a workflow has: a graph of steps, or a task pipeline of stages (link/task-pipelines.mjs). */
+export const WORKFLOW_MODES = ["graph", "pipeline"];
 export const WORKFLOW_GITHUB_OUTPUT_ACTIONS = [
   "comment",
   "label.add",
@@ -774,6 +778,11 @@ export function validateWorkflow(workflow, { strictFields = false } = {}) {
 
   const nodes = Array.isArray(workflow.nodes) ? workflow.nodes : [];
   const edges = Array.isArray(workflow.edges) ? workflow.edges : [];
+  // A task pipeline is its stages: it needs no steps (desktop/pipelines.mjs).
+  if (workflow.mode === "pipeline") {
+    if (!Array.isArray(workflow.stages) || !workflow.stages.length) errors.push("A task pipeline needs at least one stage.");
+    if (!nodes.length) return { valid: errors.length === 0, errors, warnings, fields: {} };
+  }
   if (!nodes.length) errors.push("A workflow needs at least one node.");
 
   const ids = new Set();
@@ -799,6 +808,14 @@ export function validateWorkflow(workflow, { strictFields = false } = {}) {
     }
     if (node.kind === "output" && node.config?.destination && !OUTPUT_DESTINATIONS.includes(node.config.destination)) {
       errors.push(`Unknown output destination on ${node.id}: ${node.config.destination}.`);
+    }
+    if (node.kind === "output" && node.config?.destination === "task") {
+      const action = node.config?.action || "create";
+      if (!WORKFLOW_TASK_ACTIONS.includes(action)) errors.push(`Unknown task action on ${node.id}: ${action}.`);
+      if (action === "create" && !(typeof node.config?.title === "string" && node.config.title.trim())) errors.push(`Task output "${node.label || node.id}" needs a title.`);
+      if (action !== "create" && !(typeof node.config?.taskId === "string" && node.config.taskId.trim())) errors.push(`Task output "${node.label || node.id}" needs the task's id (for example {{id}}).`);
+      if (action === "move" && !node.config?.status && !node.config?.stageId) errors.push(`Task output "${node.label || node.id}" needs a lane or a stage to move to.`);
+      if (action === "note" && !(typeof node.config?.template === "string" && node.config.template.trim())) errors.push(`Task output "${node.label || node.id}" needs the note's text.`);
     }
     if (node.kind === "output" && node.config?.destination === "github") {
       const action = node.config?.action || "comment";

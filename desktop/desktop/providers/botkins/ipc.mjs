@@ -9,6 +9,7 @@ const result = x => object(x) && Array.isArray(x.content);
 const eventNames = new Set(['ready','assistant.message_delta','assistant.reasoning_delta','assistant.usage','session.usage_info','user.message','session.compaction_complete','tool.execution_start','tool.execution_partial_result','tool.execution_complete','turn.timing']);
 // A timing event carries only times, by the names of the phases it has (desktop/turn-timing.mjs).
 const timing = d => object(d.phases) && Object.entries(d.phases).every(([k,v]) => ['host','session','request','response'].includes(k) && Number.isFinite(v));
+const diskFolder = x => text(x) && x.length <= 1024 && /^(?:\/|[A-Za-z]:\\)/.test(x) && !/[\u0000-\u001f\u007f]/.test(x);
 export const MAX_BYTES = 32 * 1024 * 1024;
 export const DIALOG_METHODS = new Set(['select','input','editor','confirm','form']);
 // A dialog answer has exactly one of Pi's shapes, so the host can't read anything else from it.
@@ -19,8 +20,10 @@ const packages = x => x === undefined || (Array.isArray(x) && x.every(p => objec
 export const PROTOCOL = Object.freeze(Object.fromEntries([
   ['warm', 'host', p => object(p) && (!p.capabilities || Array.isArray(p.capabilities)), x => x === true],
   ['session.open', 'host', p => session(p) && object(p.spec) && p.spec.sessionId === p.id && object(p.spec.model) && Array.isArray(p.spec.tools) && packages(p.spec.packages), x => object(x) && text(x.runtime) && Array.isArray(x.registry) && x.registry.every(r => Array.isArray(r) && text(r[0]) && object(r[1]))],
+  ['session.reopen', 'host', p => session(p) && text(p.previousLease) && typeof p.nativeDialogs === 'boolean', x => object(x) && typeof x.reopened === 'boolean'],
   ...['warm','abort','close','release','delete','compact','inventory','title','sideQuestion'].map(k => ['session.' + k, 'host', session]),
   ...['send','steer'].map(k => ['session.' + k, 'host', p => turn(p) && message(p.message), k === 'send' ? x => object(x) && typeof x.text === 'string' : x => typeof x === 'boolean']),
+  ['session.cancelTool','host',p => session(p) && text(p.toolCallId) && typeof p.reason === 'string',x => typeof x === 'boolean'],
   ['session.switchModel','host',p => session(p) && object(p.selection)], ['session.setMode','host',p => session(p) && text(p.mode)],
   ...['call','plan.set'].map(k => [k,'main',p => turn(p) && object(p.args) && toolArgs(p.args),result]),
   ...Object.entries({
@@ -32,6 +35,10 @@ export const PROTOCOL = Object.freeze(Object.fromEntries([
   ['dialog','main',p => turn(p) && object(p.args) && DIALOG_METHODS.has(p.args.method),dialogAnswer],
   // The token stays in the main process: the host learns only whether the server is signed in.
   ['mcp.auth','main',p => turn(p) && object(p.args) && text(p.args.server) && text(p.args.url),x => object(x) && Object.keys(x).length === 1 && typeof x.authorized === 'boolean'],
+  // A folder the host couldn't write to (disk or quota full): no session's, so no lease. The host
+  // runs Marketplace packages, so this is only a known code and an absolute path of printable text;
+  // main measures the space itself and words the notice (desktop/disk-health.mjs).
+  ['disk.problem','main',p => object(p) && Object.keys(p).every(k => ['folder','code','from'].includes(k)) && diskFolder(p.folder) && ['ENOSPC','EDQUOT','EIO'].includes(p.code) && (p.from === undefined || p.from === 'harness host'),x => x === true],
   ['event','main',p => session(p) && eventNames.has(p.name) && object(p.data) && (p.name !== 'turn.timing' || timing(p.data))],
 ].map(([name,to,check,reply]) => [name,{to,check,reply:reply ?? (() => true)}])));
 

@@ -260,7 +260,7 @@ function makeControllableWorkspace(t, options = {}) {
   return { dir, ws, botId, chatId, getSession: () => currentSession };
 }
 
-test("tool-call timeout fails a stuck step and ends the run, while progressing steps and pending approvals are not timed out", async (t) => {
+test("tool-call timeout ends the run when the harness can't end one call, while progressing steps and pending approvals are not timed out", async (t) => {
   const { ws, chatId, getSession } = makeControllableWorkspace(t);
   ws.setPreferences({ toolCallTimeoutMinutes: 2 });
   assert.equal(ws.state.settings.toolCallTimeoutMinutes, 2);
@@ -303,8 +303,10 @@ test("tool-call timeout fails a stuck step and ends the run, while progressing s
   ws.interactions.respond(reqId, { action: "approve" });
   await pendingApproval;
 
-  // 4. Now past the 2-minute limit with no activity and no open approval: watchdog fails step & ends run.
+  // 4. Now past the 2-minute limit with no activity and no open approval: this harness can't end
+  // one call (no cancelTool), so the watchdog fails the step and ends the run.
   ws.checkWatchdog(step.lastActivity + 2 * 60_000 + 1);
+  await new Promise((r) => setImmediate(r));
   assert.equal(step.status, "Failed");
   assert.match(step.output, /Took longer than 2 minutes/);
   assert.equal(run.status, "Needs you");
@@ -316,6 +318,34 @@ test("tool-call timeout fails a stuck step and ends the run, while progressing s
   // Unblock the underlying promise cleanly so no dangling handle remains.
   session._resolve?.({ text: "" });
   await turnPromise;
+});
+
+test("tool-call timeout ends only the stuck call when the harness can, and the turn keeps working", async (t) => {
+  const { ws, chatId, getSession } = makeControllableWorkspace(t);
+  ws.setPreferences({ toolCallTimeoutMinutes: 2 });
+  const turnPromise = ws.send(chatId, "run tool");
+  await new Promise((r) => setTimeout(r, 20));
+  const session = getSession();
+  const cancelled = [];
+  session.cancelTool = async (id, reason) => { cancelled.push({ id, reason }); return true; };
+  session.emit("tool.execution_start", { toolCallId: "t-1", toolName: "bash", arguments: {} });
+  const run = ws.state.runs[0];
+  const step = run.steps[0];
+  ws.checkWatchdog(step.started + 2 * 60_000 + 1);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(cancelled.map((c) => c.id), ["t-1"]);
+  assert.match(cancelled[0].reason, /ran for 2 minutes without any output or progress/);
+  assert.equal(step.status, "Failed");
+  assert.match(step.output, /Took longer than 2 minutes/);
+  assert.equal(run.status, "Working", "the turn goes on");
+  assert.equal(session.aborted, false);
+  assert.equal(ws.active.has(chatId), true);
+  // The harness then reports the call's end, and the model answers.
+  session.emit("tool.execution_complete", { toolCallId: "t-1", success: false, error: { message: cancelled[0].reason } });
+  assert.equal(step.status, "Failed");
+  session._resolve({ text: "Moved on" });
+  await turnPromise;
+  assert.equal(run.status, "Completed");
 });
 
 test("turn watchdog ends a Working run whose session vanished or has no active task", async (t) => {
