@@ -1188,6 +1188,25 @@ function addsWorkflowChannels(workflow, nodes) {
   const saved = new Map((workflow?.nodes ?? []).map((node) => [node?.id, Array.isArray(node?.config?.channels) ? node.config.channels : []]));
   return nodes.some((node) => node?.kind === "output" && Array.isArray(node?.config?.channels) && node.config.channels.length && !onlyKeepsNotifyChannels(saved.get(node.id) ?? [], node.config.channels));
 }
+/** Whether `nodes` enable or change a workflow step's decision gate relative to the saved workflow. */
+function addsOrChangesWorkflowGate(workflow, nodes) {
+  if (!Array.isArray(nodes)) return false;
+  const norm = (g) => {
+    if (g == null || g === false) return null;
+    if (g === true) return "{}";
+    if (typeof g === "object" && !Array.isArray(g)) {
+      if (g.enabled === false) return null;
+      return JSON.stringify(g.question ? { question: String(g.question).trim() } : {});
+    }
+    return "invalid";
+  };
+  const saved = new Map((workflow?.nodes ?? []).map((node) => [node?.id, node?.kind === "agent" ? norm(node?.config?.gate) : null]));
+  return nodes.some((node) => {
+    if (node?.kind !== "agent") return false;
+    const next = norm(node?.config?.gate);
+    return next !== null && next !== (saved.get(node.id) ?? null);
+  });
+}
 /** Whether `nodes` contain any attached credentials or external-trigger credential opt-in. */
 function hasWorkflowCredentials(nodes) {
   if (!Array.isArray(nodes)) return false;
@@ -1373,6 +1392,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   // Channel destinations reach the owner's Telegram, iMessage, Slack and Discord ("channel-notify-v1"): only the owner chooses them.
   if ((method === "createRoutine" && args[0]?.notifyChannels != null) || (method === "updateRoutine" && args[1]?.notifyChannels !== undefined)) return "Only the owner can send a routine's notifications to a channel.";
   if ((method === "workflowCreate" || method === "workflowUpdate") && addsWorkflowChannels(method === "workflowCreate" ? null : lookup("workflow", args[0], lookups), (method === "workflowCreate" ? args[0] : args[1])?.nodes)) return "Only the owner can send a workflow's notifications to a channel.";
+  if ((method === "workflowCreate" || method === "workflowUpdate") && addsOrChangesWorkflowGate(method === "workflowCreate" ? null : lookup("workflow", args[0], lookups), (method === "workflowCreate" ? args[0] : args[1])?.nodes)) return "Only the owner can enable or edit a workflow step's decision gate.";
   if (method === "workflowCreate" && hasWorkflowCredentials(args[0]?.nodes)) return "Only the owner can attach credentials to a workflow.";
   if (method === "workflowUpdate") {
     const savedWf = lookup("workflow", args[0], lookups);

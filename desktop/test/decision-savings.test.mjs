@@ -20,6 +20,7 @@ import {
   storeDecisionCall,
 } from "../desktop/decision-savings.mjs";
 import { gateField, gateQuestions, gateState } from "../desktop/decisions.mjs";
+import { authorize } from "../desktop/link/team.mjs";
 import { Pricer, parseRateTable } from "../desktop/pricing/index.mjs";
 import { costText, decisionLine, usageCsv, usageReport } from "../desktop/usage.mjs";
 import { usageAnswer } from "../desktop/usage-tool.mjs";
@@ -366,4 +367,80 @@ test("/cost and usage_report carry the decision savings", () => {
   const answer = usageAnswer(state, { bot: { id: "pip" }, chat: { id: "c1", botId: "pip" }, owner: true }, { scope: "workspace", days: 30 }, { now: NOW, timeZone: "UTC" });
   assert.equal(answer.report.decisions.calls, 4);
   assert.equal(answer.report.decisions.bySurface.workflow.avoided, 1);
+});
+
+test("workflow gate security: sends only referenced inputs, requires owner to enable/edit, never bypasses approval, and stops on cancel mid-flight", async (t) => {
+  // 1. Only explicitly referenced {{fields}} leave the host in the serialized request; unreferenced private fields are absent.
+  const { ws, log, fake } = routed(t, () => ({ answers: { needs_step: { type: "noul", noul: 0.02 } }, usage: { input_tokens: 120, cost: 0.000012 } }));
+  const wf = ws.workflows.create({
+    name: "Webhook filter",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "manual", label: "Manual", config: {} },
+      { id: "a1", kind: "agent", label: "Triage", config: { botId: "scout", prompt: "Inspect {{event_type}}", gate: { question: "Actionable?" } } },
+    ],
+    edges: [{ id: "e1", from: "t1", to: "a1", branch: "default" }],
+  });
+  const r1 = await ws.workflows.runManual(wf.id, { inputs: { event_type: "ping", body: "PRIVATE_RAW_BODY_TOKEN_XYZ", secret_note: "DO_NOT_EXPORT_123" } });
+  await waitFor(() => ws.workflows.getRun(r1.id)?.status === "completed");
+  assert.equal(fake.calls.length, 1);
+  const serialized = JSON.stringify(fake.calls[0].body);
+  assert.ok(serialized.includes("ping"), "referenced field is included");
+  assert.ok(!serialized.includes("PRIVATE_RAW_BODY_TOKEN_XYZ"), "unreferenced raw body is absent from serialized request");
+  assert.ok(!serialized.includes("DO_NOT_EXPORT_123"), "unreferenced secret note is absent from serialized request");
+
+  // 2. Non-owner cannot enable or modify a decision gate via Link or Workflows API.
+  const team = { roles: [{ id: "r", name: "Mgr", perms: { today: ["view", "create", "manage", "use"], agents: ["view", "chat"] }, bots: "all" }], groups: [{ id: "g", roleId: "r" }], members: [{ id: "m", name: "Ana", groupId: "g" }], chats: {}, views: {} };
+  const ana = { kind: "member", memberId: "m", name: "Ana", groupId: "g" };
+  assert.notEqual(authorize(ana, team, "workflowCreate", [{ name: "X", nodes: [{ id: "a1", kind: "agent", config: { botId: "scout", prompt: "hi", gate: true } }] }], {}), "", "member cannot create gated workflow");
+  assert.notEqual(authorize(ana, team, "workflowUpdate", [wf.id, { nodes: [{ id: "a1", kind: "agent", config: { botId: "scout", prompt: "hi", gate: { question: "changed" } } }] }], { workflow: { [wf.id]: wf } }), "", "member cannot edit workflow gate");
+  assert.throws(() => ws.workflows.create({ name: "S", nodes: [{ id: "t1", kind: "trigger", triggerKind: "manual", label: "M", config: {} }, { id: "a1", kind: "agent", label: "A", config: { botId: "scout", prompt: "hi", gate: true } }], edges: [{ id: "e1", from: "t1", to: "a1", branch: "default" }] }, { by: "socket" }), /owner/i);
+
+  // 3. Parallel-join approval bypass prevention: when skipping a gated step would make a downstream approval unreachable,
+  // the gated step runs normally so the approval pauses the workflow instead of letting a parallel branch fire the write.
+  const wfApproval = ws.workflows.create({
+    name: "Guarded write",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "manual", label: "Manual", config: {} },
+      { id: "prep", kind: "condition", label: "Prep", config: { expression: "{{go}} == yes" } },
+      { id: "a1", kind: "agent", label: "Draft", config: { botId: "scout", prompt: "Draft {{go}}", gate: { question: "Needed?" } } },
+      { id: "ap", kind: "approval", label: "Human OK", config: { message: "Approve write?" } },
+      { id: "out", kind: "output", label: "Write", config: { destination: "chat", botId: "scout", template: "WROTE" } },
+    ],
+    edges: [
+      { id: "e1", from: "t1", to: "prep", branch: "default" },
+      { id: "e2", from: "t1", to: "a1", branch: "default" },
+      { id: "e3", from: "a1", to: "ap", branch: "default" },
+      { id: "e4", from: "prep", to: "out", branch: "yes" },
+      { id: "e5", from: "ap", to: "out", branch: "approved" },
+    ],
+  });
+  const callsBeforeApproval = fake.calls.length;
+  const r2 = await ws.workflows.runManual(wfApproval.id, { inputs: { go: "yes" } });
+  await waitFor(() => ws.workflows.getRun(r2.id)?.status === "waiting_approval");
+  const done2 = ws.workflows.getRun(r2.id);
+  assert.equal(fake.calls.length, callsBeforeApproval, "classifier is never consulted when skipping would bypass an approval");
+  assert.equal(done2.status, "waiting_approval", "workflow stops at human approval");
+  assert.equal(done2.steps.out.status, "pending", "downstream write is never invoked without approval");
+
+  // 4. Cancelling a run while classification is in flight must produce zero agent sends (for both late "run" answer and timeout/error).
+  for (const mode of ["answer", "error"]) {
+    let release;
+    let started;
+    const waitStarted = new Promise((r) => (started = r));
+    ws.coordinator.fetch = async () => {
+      started();
+      await new Promise((r) => (release = r));
+      if (mode === "error") throw new Error("timeout");
+      return { ok: true, status: 200, json: async () => ({ answers: { needs_step: { type: "noul", noul: 0.99 } }, usage: { input_tokens: 100 } }) };
+    };
+    const sendsBefore = log.sent.length;
+    const rCancel = await ws.workflows.runManual(wf.id, { inputs: { event_type: "urgent" } });
+    await waitStarted;
+    ws.workflows.cancelRun(rCancel.id);
+    release();
+    await waitFor(() => ws.workflows.getRun(rCancel.id)?.status === "cancelled");
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(ws.workflows.getRun(rCancel.id).status, "cancelled");
+    assert.equal(log.sent.length, sendsBefore, `cancelled run (${mode}) must produce zero agent sends`);
+  }
 });

@@ -22,6 +22,7 @@ import {
   WORKFLOW_TASK_ACTIONS,
   defaultNodeLabel,
   nodeOutputFields,
+  parseTemplateTokens,
   resolveTemplate,
   parseNeedsYou,
   frameExternalPrompt,
@@ -1548,9 +1549,19 @@ export class Workflows {
         if (cfg.quiet === true) node.config.quiet = true;
         else delete node.config.quiet;
         // The decision gate ("decision-savings-v1") is stored only when on: absent means the step always runs.
-        const gate = gateField(cfg.gate);
-        if (gate) node.config.gate = gate;
-        else delete node.config.gate;
+        // Only the computer's owner may turn on or modify a decision gate (it sends selected step inputs to the decision provider).
+        const prevGate = prev?.kind === "agent" ? gateField(prev.config?.gate) : null;
+        if (by === "bot" && cfg.gate === undefined && prevGate) {
+          node.config.gate = prevGate;
+        } else {
+          const gate = gateField(cfg.gate);
+          const sameGate = JSON.stringify(prevGate) === JSON.stringify(gate);
+          if (by !== "owner" && gate && !sameGate) {
+            throw new Error("Only the computer's owner can enable or edit a workflow step's decision gate.");
+          }
+          if (gate) node.config.gate = gate;
+          else delete node.config.gate;
+        }
         if (by === "bot") {
           const before = prev?.kind === "agent" ? cleanWorkflowCredentials(prev.config?.credentials) : [];
           const beforeExternal = before.length > 0 && prev.config?.allowExternalCredentials === true;
@@ -3482,6 +3493,57 @@ export class Workflows {
   }
 
   /**
+   * Returns true if skipping `startNodeId` could make any pending downstream approval node unreachable
+   * (so a decision-gate skip can never bypass a human approval prerequisite on a parallel join).
+   */
+  skipWouldBypassApproval(wf, run, startNodeId) {
+    const outgoing = new Map();
+    const incoming = new Map();
+    for (const e of wf.edges) {
+      if (!outgoing.has(e.from)) outgoing.set(e.from, []);
+      outgoing.get(e.from).push(e.to);
+      if (!incoming.has(e.to)) incoming.set(e.to, []);
+      incoming.get(e.to).push(e.from);
+    }
+    const dead = new Set([startNodeId]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const node of wf.nodes) {
+        if (dead.has(node.id)) continue;
+        const st = run.steps[node.id];
+        if (!st || st.status !== "pending") continue;
+        const inc = incoming.get(node.id) ?? [];
+        if (inc.length && inc.every((fromId) => {
+          if (dead.has(fromId)) return true;
+          const src = run.steps[fromId];
+          return !src || src.status === "skipped" || src.status === "failed" || src.status === "rejected";
+        })) {
+          if (node.kind === "approval") return true;
+          dead.add(node.id);
+          changed = true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Builds only the explicitly referenced template inputs for a gated Agent step (never exporting unreferenced
+   * fields from `run.context`, such as raw webhook bodies or unrelated upstream/approval notes).
+   */
+  selectedGateInputs(node, context) {
+    const rawPrompt = typeof node.config?.prompt === "string" ? node.config.prompt : "";
+    const tokens = parseTemplateTokens(rawPrompt);
+    const out = {};
+    for (const { name } of tokens) {
+      const val = lookupField(context, name);
+      if (val !== undefined) out[name] = val;
+    }
+    return out;
+  }
+
+  /**
    * An Agent step's decision gate ("decision-savings-v1"): with `node.config.gate` and a Decision model set, asks it
    * whether the step needs to run. Returns { skipped, needs, model, latencyMs } (`skipped` when it is at least
    * GATE_SKIP sure the step needs nothing), or null when there is no gate. A skip records the step's avoided agent
@@ -3492,9 +3554,16 @@ export class Workflows {
     const model = this.ws.state.settings?.decisionModel;
     const coordinator = this.ws.coordinator;
     if (!gate || !model?.model || typeof coordinator?.ask !== "function") return null;
+    // Never let a model skip bypass a pending human approval downstream.
+    if (this.skipWouldBypassApproval(wf, run, node.id)) return null;
+    const step = run.steps[node.id];
+    const startedAt = step?.startedAt ?? null;
     try {
-      const state = gateState({ workflow: wf.name, step: node.label, prompt, inputs: run.context });
+      const inputs = this.selectedGateInputs(node, run.context);
+      const state = gateState({ workflow: wf.name, step: node.label, prompt, inputs });
       const { answers, latencyMs, callId } = await coordinator.ask(model, state, gateQuestions(gate.question), { kind: "workflow", botId: bot.id, workflowId: wf.id, nodeId: node.id });
+      // If the run was cancelled or this step attempt is no longer active, discard the gate verdict.
+      if (run.status !== "running" || step?.status !== "running" || step?.startedAt !== startedAt) return null;
       const needs = answers.needs_step.p;
       const skipped = 1 - needs >= GATE_SKIP;
       if (skipped && callId) {
@@ -3516,7 +3585,13 @@ export class Workflows {
     const stepPrompt = resolveTemplate(node.config?.prompt || "", run.context, { reader });
     if (!stepPrompt.trim()) throw new Error("Agent step prompt is empty.");
     const basePrompt = frameExternalPrompt(stepPrompt, run);
+    const step = run.steps[node.id];
+    const startedAt = step?.startedAt ?? null;
     const gate = await this.gateAgentStep(wf, run, node, bot, stepPrompt);
+    // Recheck run and step liveness after awaiting classification so a cancelled run never launches a chat or agent turn.
+    if (run.status !== "running" || step?.status !== "running" || step?.startedAt !== startedAt) {
+      return { cancelled: true };
+    }
     if (gate?.skipped) return { skipped: true, summary: "Skipped by the decision gate (" + Math.round(gate.needs * 100) + "% needed).", gate };
     if (gate && run.steps[node.id]) run.steps[node.id].gate = gate;
 
