@@ -172,6 +172,32 @@ const ICON_MAP: Record<string, typeof Info> = {
   warning: AlertTriangle,
 };
 
+const ICON_ALIASES: Record<string, string> = {
+  calendar: "event",
+  creditcard: "payment",
+  card: "payment",
+  bell: "notifications",
+  user: "person",
+  trash: "delete",
+  pencil: "edit",
+  gear: "settings",
+  cart: "shoppingCart",
+  alert: "warning",
+  pin: "locationOn",
+  location: "locationOn",
+  image: "photo",
+};
+const ICON_KEYS = new Map(Object.keys(ICON_MAP).map((k) => [k.toLowerCase(), k]));
+
+/** The icon for a name, forgiving case, dashes and a few common aliases ("git-merge", "Calendar"). */
+function lookupIcon(name: string): typeof Info | null {
+  if (!name) return null;
+  if (ICON_MAP[name]) return ICON_MAP[name];
+  const flat = name.replace(/[-_\s]/g, "").toLowerCase();
+  const key = ICON_KEYS.get(flat) ?? ICON_KEYS.get((ICON_ALIASES[flat] ?? "").toLowerCase());
+  return key ? ICON_MAP[key] : null;
+}
+
 type RenderCtx = {
   scopePath: string;
   itemIndex?: number;
@@ -1484,7 +1510,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                 borderColor: palette.border,
                 backgroundColor: palette.bg,
                 gap: 4,
-                minWidth: 96,
+                minWidth: 0,
               },
               flexStyle,
             ]}
@@ -1492,11 +1518,13 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
             <T variant="caption" style={[{ color: palette.label }, editorialItalic, { fontWeight: "400" }]}>
               {label}
             </T>
-            <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
+            <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6, flexWrap: "wrap", minWidth: 0 }}>
               <T
                 variant="headline"
                 weight="700"
                 style={{
+                  flexShrink: 1,
+                  minWidth: 0,
                   color: palette.figure,
                   fontSize: 24,
                   lineHeight: 28,
@@ -1528,14 +1556,14 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
         return (
           <View accessibilityLabel={a11yLabel || `${label} ${rightText}`} style={[{ gap: 5 }, flexStyle]}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-              <T variant="footnote" weight="600" style={{ flex: 1 }}>
+              <T variant="footnote" weight="600" style={{ flex: 1, minWidth: 0 }}>
                 {label}
               </T>
               <T
                 variant={valueLabel ? "footnote" : "caption"}
                 weight={valueLabel ? "600" : undefined}
                 color={valueLabel ? undefined : "muted"}
-                style={{ fontVariant: ["tabular-nums"] }}
+                style={{ fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, maxWidth: "50%", textAlign: "right" }}
               >
                 {rightText}
               </T>
@@ -1594,10 +1622,10 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                   <T variant="caption" color="muted" style={{ width: 68 }} numberOfLines={1}>
                     {item.label}
                   </T>
-                  <View style={{ flex: 1, height: 8, borderRadius: 99, backgroundColor: colors.line, overflow: "hidden" }}>
+                  <View style={{ flex: 1, minWidth: 24, height: 8, borderRadius: 99, backgroundColor: colors.line, overflow: "hidden" }}>
                     <View style={{ height: "100%", width: `${Math.max(2, (Math.abs(item.value) / maxVal) * 100)}%`, backgroundColor: colors.accent }} />
                   </View>
-                  <T variant="caption" weight="600">
+                  <T variant="caption" weight="600" numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, maxWidth: "40%", fontVariant: ["tabular-nums"] }}>
                     {`${item.value}${unit ? ` ${unit}` : ""}`}
                   </T>
                 </View>
@@ -1672,9 +1700,15 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
               })}
             </Svg>
             {labels.length > 0 && (
-              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 4 }}>
                 {labels.map((l, i) => (
-                  <T key={`${l}-${i}`} variant="caption" color="muted">
+                  <T
+                    key={`${l}-${i}`}
+                    variant="caption"
+                    color="muted"
+                    numberOfLines={1}
+                    style={{ flexShrink: 1, minWidth: 0, textAlign: i === 0 ? "left" : i === labels.length - 1 ? "right" : "center" }}
+                  >
                     {l}
                   </T>
                 ))}
@@ -1847,8 +1881,8 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
               flexStyle,
             ]}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.xs }}>
-              <T variant="body" weight="600" style={{ flex: 1 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: space.xs }}>
+              <T variant="body" weight="600" style={{ flexGrow: 1, flexShrink: 1, flexBasis: 160, minWidth: 0 }}>
                 {title}
               </T>
               {!!priority && <Badge label={priority} tone={priority === "urgent" ? "danger" : priority === "high" ? "warning" : "neutral"} />}
@@ -1866,7 +1900,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
             )}
             {typeof comp.child === "string" && renderNode(comp.child, ctx, depth + 1)}
             {!!comp.action && (
-              <View style={{ alignItems: "flex-end", marginTop: 4 }}>
+              <View style={{ alignItems: "flex-end", marginTop: 4, minWidth: 0 }}>
                 <Button
                   title={optState === "sent" ? "Sent" : actionLabel}
                   icon={optState === "sent" ? Check : undefined}
@@ -1901,7 +1935,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
               borderBottomColor: ink,
             }}
           >
-            <T variant="footnote" color={ink} style={{ flex: 1, fontVariant: ["tabular-nums"] }}>
+            <T variant="footnote" color={ink} style={{ flex: 1, minWidth: 0, fontVariant: ["tabular-nums"] }}>
               <T variant="footnote" color={ink} weight={row.bold ? "800" : undefined}>
                 {row.name}
               </T>
@@ -1946,11 +1980,11 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
               </T>
             )}
             {!!nf.servingSize && (
-              <View style={{ flexDirection: "row", justifyContent: "space-between", paddingTop: 2 }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 12, paddingTop: 2 }}>
                 <T variant="body" color={ink} weight="800">
                   Serving size
                 </T>
-                <T variant="body" color={ink} weight="800">
+                <T variant="body" color={ink} weight="800" style={{ flexShrink: 1, minWidth: 0, textAlign: "right" }}>
                   {nf.servingSize}
                 </T>
               </View>
@@ -1959,11 +1993,11 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
             <T variant="caption" color={ink} weight="800">
               Amount per serving
             </T>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end" }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
               <T variant="headline" color={ink} weight="800" style={{ fontSize: 22, fontWeight: "900" }}>
                 Calories
               </T>
-              <T variant="headline" color={ink} weight="800" style={{ fontSize: 34, lineHeight: 38, fontWeight: "900", fontVariant: ["tabular-nums"] }}>
+              <T variant="headline" color={ink} weight="800" style={{ flexShrink: 1, minWidth: 0, textAlign: "right", fontSize: 34, lineHeight: 38, fontWeight: "900", fontVariant: ["tabular-nums"] }}>
                 {nf.calories}
               </T>
             </View>
@@ -2028,10 +2062,10 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
               flexStyle,
             ]}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.xs }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: space.xs }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexGrow: 1, flexShrink: 1, flexBasis: 160, minWidth: 0 }}>
                 <ShieldAlert size={15} color={status === "approved" ? approvalPalette.figure : status === "rejected" ? approvalPalette.figure : colors.accent} />
-                <T variant="body" weight="600" style={{ flex: 1 }}>
+                <T variant="body" weight="600" style={{ flex: 1, minWidth: 0 }}>
                   {title}
                 </T>
               </View>
@@ -2045,7 +2079,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
             )}
             {typeof comp.child === "string" && renderNode(comp.child, ctx, depth + 1)}
             {status === "pending" && (!!comp.approveAction || !!comp.rejectAction) && (
-              <View style={{ flexDirection: "row", gap: space.sm, marginTop: 4 }}>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm, marginTop: 4 }}>
                 {!!comp.approveAction && (
                   <Button
                     title={approveLabel}
@@ -2155,11 +2189,11 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                     }}
                   >
                     <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                      <T variant="caption" style={[{ color: active ? accentPrimaryBg : colors.muted, fontVariant: ["tabular-nums"], fontWeight: "400" }, editorialItalic]}>
+                      <T variant="caption" numberOfLines={1} style={[{ flexShrink: 1, minWidth: 0, color: active ? accentPrimaryBg : colors.muted, fontVariant: ["tabular-nums"], fontWeight: "400" }, editorialItalic]}>
                         {time}
                       </T>
                       {!!duration && (
-                        <T variant="caption" color="muted" style={[{ fontVariant: ["tabular-nums"], fontWeight: "400" }, editorialItalic]}>
+                        <T variant="caption" color="muted" numberOfLines={1} style={[{ flexShrink: 0, fontVariant: ["tabular-nums"], fontWeight: "400" }, editorialItalic]}>
                           {duration}
                         </T>
                       )}
@@ -2211,7 +2245,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
           <View accessibilityLabel={a11yLabel || title || "Checklist"} style={[{ gap: 6 }, flexStyle]}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
               {!!title && (
-                <T variant="caption" color="muted" style={eyebrowStyle}>
+                <T variant="caption" color="muted" style={[eyebrowStyle, { flex: 1, minWidth: 0 }]}>
                   {title}
                 </T>
               )}
@@ -2305,7 +2339,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                       </View>
                     </Tap>
                     {!!actionLabel && itemAction ? (
-                      <View style={{ flexShrink: 0 }}>
+                      <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "45%", alignItems: "flex-end" }}>
                         <Button
                           title={actionLabel}
                           variant="secondary"
@@ -2318,7 +2352,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                       </View>
                     ) : !!pill &&
                       (item.pillAction ? (
-                        <View style={{ flexShrink: 0 }}>
+                        <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "45%", alignItems: "flex-end" }}>
                           <Button
                             title={pill}
                             variant="secondary"
@@ -2330,7 +2364,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                           />
                         </View>
                       ) : (
-                        <View style={{ flexShrink: 0 }}>
+                        <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "45%", alignItems: "flex-end" }}>
                           <Badge label={pill} tone={badgeTone(item.pillTone)} />
                         </View>
                       ))}
@@ -2351,7 +2385,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
         const status = (resolvedStatus || localActionRowStatus[compKey] || "pending") as "pending" | "confirmed" | "dismissed";
         const resolvedLabel = comp.resolvedLabel !== undefined ? resolveDynamicString(comp.resolvedLabel, dataModel, ctx) : "";
         const iconName = comp.icon !== undefined ? resolveDynamicString(comp.icon, dataModel, ctx) : "";
-        const IconComp = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
+        const IconComp = lookupIcon(iconName);
         const actions = Array.isArray(comp.actions) ? (comp.actions as Array<Record<string, unknown>>) : [];
         const rowPalette =
           status === "confirmed"
@@ -2474,7 +2508,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                 )}
               </View>
               {status !== "pending" && (
-                <View style={{ flexShrink: 0 }}>
+                <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "45%", alignItems: "flex-end" }}>
                   <Badge
                     label={resolvedLabel || (status === "confirmed" ? "Done" : "Dismissed")}
                     tone={status === "confirmed" ? "success" : "neutral"}
@@ -2870,9 +2904,13 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                             <T variant="footnote" weight="600" numberOfLines={1} style={{ flex: 1, minWidth: 0 }}>
                               {itemTitle}
                             </T>
-                            {!!badge && <Badge label={badge} tone={badgeTone(item.badgeTone)} />}
+                            {!!badge && (
+                              <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "40%" }}>
+                                <Badge label={badge} tone={badgeTone(item.badgeTone)} />
+                              </View>
+                            )}
                             {!!meta && (
-                              <T variant="caption" color="muted" style={[{ fontVariant: ["tabular-nums"], flexShrink: 0, fontWeight: "400" }, editorialItalic]}>
+                              <T variant="caption" color="muted" numberOfLines={1} style={[{ fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, maxWidth: "40%", fontWeight: "400" }, editorialItalic]}>
                                 {meta}
                               </T>
                             )}
@@ -3188,7 +3226,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                 const unit = tile.unit !== undefined ? resolveDynamicString(tile.unit, dataModel, ctx) : "";
                 const tileTone = typeof tile.tone === "string" ? tile.tone : "accent";
                 const iconName = tile.icon !== undefined ? resolveDynamicString(tile.icon, dataModel, ctx) : "";
-                const IconComp = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
+                const IconComp = lookupIcon(iconName);
                 const rawVal = tileKey in localControlValues ? localControlValues[tileKey] : resolveDynamicValue(tile.value, dataModel, ctx);
                 const min = typeof tile.min === "number" ? tile.min : 0;
                 const max = typeof tile.max === "number" ? tile.max : 100;
@@ -3352,6 +3390,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                       key={tileId}
                       style={{
                         width: wideControlWidth,
+                        minWidth: 156,
                         flexGrow: 1,
                         padding: 12,
                         borderRadius: 14,
@@ -3365,7 +3404,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                         <T variant="footnote" weight="600" style={{ flex: 1, minWidth: 0 }}>
                           {label}
                         </T>
-                        <T variant="footnote" weight="700" style={{ fontVariant: ["tabular-nums"] }}>
+                        <T variant="footnote" weight="700" numberOfLines={1} style={{ fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, maxWidth: "50%", textAlign: "right" }}>
                           {`${numVal}${unit}`}
                         </T>
                       </View>
@@ -3423,6 +3462,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                       key={tileId}
                       style={{
                         width: wideControlWidth,
+                        minWidth: 156,
                         flexGrow: 1,
                         padding: 12,
                         borderRadius: 14,
@@ -3454,7 +3494,14 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                         >
                           <Minus size={14} color={colors.ink} />
                         </Tap>
-                        <T variant="headline" weight="700" style={{ fontVariant: ["tabular-nums"] }}>
+                        <T
+                          variant="headline"
+                          weight="700"
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.6}
+                          style={{ fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, textAlign: "center" }}
+                        >
                           {`${numVal}${unit}`}
                         </T>
                         <Tap
@@ -3514,10 +3561,10 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                     }}
                   >
                     <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                      <T variant="footnote" weight="600" style={{ flex: 1 }}>
+                      <T variant="footnote" weight="600" style={{ flex: 1, minWidth: 0 }}>
                         {label}
                       </T>
-                      <T variant="caption" weight="700" style={{ fontVariant: ["tabular-nums"] }}>
+                      <T variant="caption" weight="700" numberOfLines={1} style={{ fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, maxWidth: "50%", textAlign: "right" }}>
                         {goal ? `${numVal}/${goal}${unit}` : `${numVal}${unit}`}
                       </T>
                     </View>
@@ -3911,7 +3958,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                 const stepId = String(step.id ?? idx);
                 const label = resolveDynamicString(step.label, dataModel, ctx);
                 const iconName = step.icon !== undefined ? resolveDynamicString(step.icon, dataModel, ctx) : "";
-                const IconComp = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
+                const IconComp = lookupIcon(iconName);
                 const isDone = resolvedFlags[idx];
                 const isActive = !allDone && idx === clampedIdx;
                 const pillBg = isActive
@@ -4326,7 +4373,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
         const delta = comp.delta !== undefined ? resolveDynamicString(comp.delta, dataModel, ctx) : "";
         const badge = comp.badge !== undefined ? resolveDynamicString(comp.badge, dataModel, ctx) : "";
         const iconName = comp.icon !== undefined ? resolveDynamicString(comp.icon, dataModel, ctx) : "";
-        const IconComp = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
+        const IconComp = lookupIcon(iconName);
         const additions = comp.additions !== undefined ? resolveDynamicNumber(comp.additions, dataModel, ctx) : null;
         const deletions = comp.deletions !== undefined ? resolveDynamicNumber(comp.deletions, dataModel, ctx) : null;
         const rawItems = comp.items !== undefined ? resolveDynamicValue(comp.items, dataModel, ctx) : null;
@@ -4452,11 +4499,11 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                       }}
                     >
                       {!!time && (
-                        <T variant="caption" style={[{ color: pal.accent, fontVariant: ["tabular-nums"], fontWeight: "400" }, editorialItalic]}>
+                        <T variant="caption" style={[{ color: pal.accent, fontVariant: ["tabular-nums"], fontWeight: "400", flexShrink: 1, maxWidth: "34%" }, editorialItalic]}>
                           {time}
                         </T>
                       )}
-                      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 64, gap: 1 }}>
                         <T variant="footnote" weight="600" numberOfLines={1}>
                           {label}
                         </T>
@@ -4525,7 +4572,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                       <T variant="caption" color="muted" style={{ flex: 1, minWidth: 0 }}>
                         {label}
                       </T>
-                      <T variant="caption" weight="700" style={{ fontVariant: ["tabular-nums"] }}>
+                      <T variant="caption" weight="700" style={{ fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, maxWidth: "55%", textAlign: "right" }}>
                         {val}
                       </T>
                     </View>
@@ -4573,6 +4620,9 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                             backgroundColor: pal.chipBg,
                             borderWidth: StyleSheet.hairlineWidth,
                             borderColor: pal.border,
+                            maxWidth: "100%",
+                            flexShrink: 1,
+                            minWidth: 0,
                           }}
                         >
                           <View
@@ -4583,7 +4633,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                               backgroundColor: dotColor,
                             }}
                           />
-                          <T variant="caption" weight="600">
+                          <T variant="caption" weight="600" style={{ flexShrink: 1, minWidth: 0 }}>
                             {label}
                           </T>
                         </View>
@@ -4614,6 +4664,9 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                         backgroundColor: pal.chipBg,
                         borderWidth: StyleSheet.hairlineWidth,
                         borderColor: isOn ? pal.accent : pal.border,
+                        maxWidth: "100%",
+                        flexShrink: 1,
+                        minWidth: 0,
                       }}
                     >
                       <View
@@ -4624,11 +4677,11 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                           backgroundColor: isOn ? pal.accent : colors.muted,
                         }}
                       />
-                      <T variant="caption" weight="600">
+                      <T variant="caption" weight="600" style={{ flexShrink: 1, minWidth: 0 }}>
                         {label}
                       </T>
                       {!!val && (
-                        <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                        <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0 }}>
                           {val}
                         </T>
                       )}
@@ -4731,6 +4784,9 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                         backgroundColor: pal.chipBg,
                         borderWidth: StyleSheet.hairlineWidth,
                         borderColor: pal.border,
+                        maxWidth: "100%",
+                        flexShrink: 1,
+                        minWidth: 0,
                       }}
                     >
                       <View
@@ -4749,7 +4805,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                           {avatarText}
                         </T>
                       </View>
-                      <View style={{ minWidth: 0 }}>
+                      <View style={{ minWidth: 0, flexShrink: 1 }}>
                         <T variant="caption" weight="700" numberOfLines={1}>
                           {label}
                         </T>
@@ -4781,6 +4837,9 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                         borderWidth: StyleSheet.hairlineWidth,
                         borderColor: pal.border,
                         gap: 1,
+                        maxWidth: "100%",
+                        flexShrink: 1,
+                        minWidth: 0,
                       }}
                     >
                       <T variant="caption" color="muted" style={{ fontSize: 10 }}>
@@ -4964,7 +5023,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                       </T>
                     )}
                   </View>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, minWidth: 0, maxWidth: "45%" }}>
                     {!!optBadge && (
                       <View
                         style={{
@@ -4972,9 +5031,11 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                           paddingVertical: 4,
                           borderRadius: 999,
                           backgroundColor: isSelected ? accentPrimaryBg : colors.sunken,
+                          flexShrink: 1,
+                          minWidth: 0,
                         }}
                       >
-                        <T variant="caption" weight="600" style={{ color: isSelected ? accentPrimaryFg : colors.muted }}>
+                        <T variant="caption" weight="600" numberOfLines={1} style={{ color: isSelected ? accentPrimaryFg : colors.muted }}>
                           {optBadge}
                         </T>
                       </View>
@@ -4983,6 +5044,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                       style={{
                         width: 20,
                         height: 20,
+                        flexShrink: 0,
                         borderRadius: 999,
                         borderWidth: 1.5,
                         borderColor: isSelected ? accentPrimaryBg : hairline,
@@ -5579,7 +5641,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
             />
             {(heroValue || heroSubtitle) && (
               <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
-                <View style={{ gap: 2, minWidth: 0, flexShrink: 1 }}>
+                <View style={{ gap: 2, minWidth: 0, flex: 1 }}>
                   {heroValue ? (
                     <T
                       variant="title2"
@@ -5665,7 +5727,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                         variant="caption"
                         color="muted"
                         numberOfLines={1}
-                        style={{ fontSize: 10.5, fontVariant: ["tabular-nums"] }}
+                        style={{ flexShrink: 1, minWidth: 0, fontSize: 10.5, fontVariant: ["tabular-nums"], textAlign: idx === 0 ? "left" : idx === axisLabels.length - 1 ? "right" : "center" }}
                       >
                         {lbl}
                       </T>
@@ -6037,7 +6099,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                     </View>
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                        <T variant="footnote" weight="500" style={{ flex: 1 }}>
+                        <T variant="footnote" weight="500" style={{ flex: 1, minWidth: 0 }}>
                           {opt.label}
                         </T>
                         {opt.badge ? (
@@ -6047,9 +6109,12 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                               paddingVertical: 1,
                               borderRadius: 999,
                               backgroundColor: dark ? "rgba(255,255,255,0.08)" : "rgba(15,23,42,0.06)",
+                              flexShrink: 1,
+                              minWidth: 0,
+                              maxWidth: "45%",
                             }}
                           >
-                            <T variant="caption" color="muted" style={{ fontSize: 10.5 }}>
+                            <T variant="caption" color="muted" numberOfLines={1} style={{ fontSize: 10.5 }}>
                               {opt.badge}
                             </T>
                           </View>
@@ -6334,7 +6399,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
       }
       case "Icon": {
         const name = typeof comp.name === "string" ? comp.name : resolveDynamicString(comp.name, dataModel, ctx);
-        const IconComp = ICON_MAP[name] ?? Info;
+        const IconComp = lookupIcon(name) ?? Info;
         return <IconComp size={16} color={colors.ink} accessibilityLabel={a11yLabel || name} />;
       }
       case "Image": {
@@ -6409,7 +6474,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
             style={[
               {
                 flexDirection: "row",
-                flexWrap: isMetricsRow ? "nowrap" : "wrap",
+                flexWrap: "wrap",
                 gap: 10,
                 justifyContent: justifyStyle(comp.justify),
                 alignItems: isMetricsRow ? "stretch" : alignStyle(comp.align),
@@ -6417,7 +6482,7 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
               flexStyle,
             ]}
           >
-            {renderChildren(comp.children, ctx, depth, isMetricsRow ? { flex: 1, minWidth: 0 } : undefined)}
+            {renderChildren(comp.children, ctx, depth, isMetricsRow ? { flexGrow: 1, flexShrink: 1, flexBasis: 120, minWidth: 0 } : { flexShrink: 1, minWidth: 0, maxWidth: "100%" })}
           </View>
         );
       }
@@ -6795,11 +6860,11 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         return (
           <View style={[{ gap: 6 }, flexStyle]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <T variant="footnote" color="muted" weight="600">
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <T variant="footnote" color="muted" weight="600" style={{ flex: 1, minWidth: 0 }}>
                 {label}
               </T>
-              <T variant="footnote" weight="600">
+              <T variant="footnote" weight="600" numberOfLines={1} style={{ flexShrink: 0, fontVariant: ["tabular-nums"] }}>
                 {String(val)}
               </T>
             </View>

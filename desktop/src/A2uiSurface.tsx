@@ -194,6 +194,39 @@ const ICON_MAP: Record<string, LucideIcon> = {
   warning: AlertTriangle,
 };
 
+const ICON_ALIASES: Record<string, string> = {
+  calendar: "event",
+  creditcard: "payment",
+  card: "payment",
+  bell: "notifications",
+  user: "person",
+  trash: "delete",
+  pencil: "edit",
+  gear: "settings",
+  cart: "shoppingCart",
+  alert: "warning",
+  pin: "locationOn",
+  location: "locationOn",
+  image: "photo",
+};
+const ICON_KEYS = new Map(Object.keys(ICON_MAP).map((k) => [k.toLowerCase(), k]));
+
+/** The icon for a name, forgiving case, dashes and a few common aliases ("git-merge", "Calendar"). */
+function lookupIcon(name: string): LucideIcon | null {
+  if (!name) return null;
+  if (ICON_MAP[name]) return ICON_MAP[name];
+  const flat = name.replace(/[-_\s]/g, "").toLowerCase();
+  const key = ICON_KEYS.get(flat) ?? ICON_KEYS.get((ICON_ALIASES[flat] ?? "").toLowerCase());
+  return key ? ICON_MAP[key] : null;
+}
+
+/** What to show when no icon matches: an emoji or one or two glyphs as given, else the name's first letter. */
+function iconGlyph(name: string): string {
+  const glyphs = [...name.trim()];
+  if (glyphs.length <= 2) return name.trim();
+  return glyphs[0].toUpperCase();
+}
+
 const JUSTIFY_MAP: Record<string, CSSProperties["justifyContent"]> = {
   start: "flex-start",
   center: "center",
@@ -1167,7 +1200,7 @@ export default function A2uiSurface({
       case "Badge": {
         const label = resolveDynamicString(comp.label, dataModel, ctx);
         const iconName = comp.icon !== undefined ? resolveDynamicString(comp.icon, dataModel, ctx) : "";
-        const IconComp = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
+        const IconComp = lookupIcon(iconName);
         return (
           <span className={`a2ui-badge tone-${tone}`} style={weightStyle} aria-label={a11yLabel || label}>
             {IconComp && <IconComp size={12} aria-hidden="true" />}
@@ -1703,7 +1736,7 @@ export default function A2uiSurface({
         const boundStatus = comp.status !== undefined ? resolveDynamicString(comp.status, dataModel, ctx) : "pending";
         const status = statusPointer ? (boundStatus || "pending") : (localRowStatus[compKey]?.status || boundStatus || "pending");
         const iconName = comp.icon !== undefined ? resolveDynamicString(comp.icon, dataModel, ctx) : "";
-        const IconComp = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
+        const IconComp = lookupIcon(iconName);
         const rowActions = Array.isArray(comp.actions) ? comp.actions : [];
         const armedId = armedConfirm[compKey] || null;
         const armedEntry = armedId ? rowActions.find((a: any, ai: number) => String(a?.id ?? ai) === armedId) : null;
@@ -1762,7 +1795,7 @@ export default function A2uiSurface({
             <div className="a2ui-action-row-main">
               {iconName && (
                 <span className="a2ui-action-row-icon" aria-hidden="true">
-                  {IconComp ? <IconComp size={15} /> : iconName}
+                  {IconComp ? <IconComp size={15} /> : iconGlyph(iconName)}
                 </span>
               )}
               <div className="a2ui-action-row-copy">
@@ -2238,7 +2271,7 @@ export default function A2uiSurface({
                 const unit = tile.unit !== undefined ? resolveDynamicString(tile.unit, dataModel, ctx) : "";
                 const tileTone = typeof tile.tone === "string" ? tile.tone : "accent";
                 const iconName = tile.icon !== undefined ? resolveDynamicString(tile.icon, dataModel, ctx) : "";
-                const TileIcon = iconName && ICON_MAP[iconName] ? ICON_MAP[iconName] : null;
+                const TileIcon = lookupIcon(iconName);
                 const valuePointer = boundPathOf(tile.value, ctx.scopePath) || (tilesPointer ? `${tilesPointer}/${srcIdx}/value` : null);
                 const rawVal = tileKey in localTileValues
                   ? localTileValues[tileKey]
@@ -2797,7 +2830,7 @@ export default function A2uiSurface({
                 const stepId = String(step.id ?? idx);
                 const lbl = resolveDynamicString(step.label, dataModel, ctx);
                 const iconStr = step.icon !== undefined ? resolveDynamicString(step.icon, dataModel, ctx) : "";
-                const IconComp = iconStr && ICON_MAP[iconStr] ? ICON_MAP[iconStr] : null;
+                const IconComp = lookupIcon(iconStr);
                 const st = statuses[idx];
                 const isResolved = isCardDeckStepResolved(st);
                 const isActive = !showAllDone && idx === activeIdx;
@@ -2812,7 +2845,7 @@ export default function A2uiSurface({
                     onClick={() => goToStep(idx)}
                   >
                     <span className="a2ui-deck-pill-icon" aria-hidden="true">
-                      {IconComp ? <IconComp size={14} /> : iconStr || String(idx + 1)}
+                      {IconComp ? <IconComp size={14} /> : iconStr ? iconGlyph(iconStr) : String(idx + 1)}
                     </span>
                     <span className="a2ui-deck-pill-label">{lbl}</span>
                     {isActive && <span className="a2ui-deck-live-dot" aria-hidden="true" />}
@@ -3029,7 +3062,7 @@ export default function A2uiSurface({
         const badge = comp.badge !== undefined ? resolveDynamicString(comp.badge, dataModel, ctx) : "";
         const badgeTone = typeof comp.badgeTone === "string" ? comp.badgeTone : variant === "alert" ? "warning" : "accent";
         const iconStr = comp.icon !== undefined ? resolveDynamicString(comp.icon, dataModel, ctx) : "";
-        const IconComp = iconStr && ICON_MAP[iconStr] ? ICON_MAP[iconStr] : null;
+        const IconComp = lookupIcon(iconStr);
         const additions = comp.additions !== undefined ? resolveDynamicNumber(comp.additions, dataModel, ctx) : null;
         const deletions = comp.deletions !== undefined ? resolveDynamicNumber(comp.deletions, dataModel, ctx) : null;
         const rawItems = comp.items !== undefined ? resolveDynamicValue(comp.items, dataModel, ctx) : [];
@@ -3101,7 +3134,7 @@ export default function A2uiSurface({
                 <div className="a2ui-hero-weather-main">
                   {(IconComp || iconStr) && (
                     <span className="a2ui-hero-icon-badge" aria-hidden="true">
-                      {IconComp ? <IconComp size={20} /> : iconStr}
+                      {IconComp ? <IconComp size={20} /> : iconGlyph(iconStr)}
                     </span>
                   )}
                   {value && <strong className="a2ui-hero-big-val">{value}</strong>}
@@ -3196,7 +3229,7 @@ export default function A2uiSurface({
               <div className="a2ui-hero-scene-head">
                 {(IconComp || iconStr) && (
                   <span className="a2ui-hero-icon-badge" aria-hidden="true">
-                    {IconComp ? <IconComp size={18} /> : iconStr}
+                    {IconComp ? <IconComp size={18} /> : iconGlyph(iconStr)}
                   </span>
                 )}
                 <div className="a2ui-hero-scene-copy">
@@ -4148,7 +4181,7 @@ export default function A2uiSurface({
       }
       case "Icon": {
         const name = typeof comp.name === "string" ? comp.name : resolveDynamicString(comp.name, dataModel, ctx);
-        const IconComp = ICON_MAP[name] ?? Info;
+        const IconComp = lookupIcon(name) ?? Info;
         return <IconComp size={16} aria-label={a11yLabel || name} aria-hidden={a11yHidden ?? !a11yLabel} />;
       }
       case "Image": {

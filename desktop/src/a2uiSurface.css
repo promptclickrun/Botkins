@@ -3275,3 +3275,146 @@
 }
 
 
+
+/* Fit guard: no A2UI text or pill may run past its card, whatever a bot sends.
+   Text wraps (long words and URLs break), single-line pills end in an ellipsis,
+   and flex children may shrink below their content width. Covered by
+   test/a2ui-overflow.test.mjs. */
+.a2ui-surface :where(p, span, strong, em, b, label, dt, dd, li, h1, h2, h3, h4, h5, h6, legend, summary, .a2ui-text) {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.a2ui-surface :where(.a2ui-badge, .a2ui-pill-btn, .a2ui-option-chip, .a2ui-qc-option-badge, .a2ui-schedule-tag, .a2ui-schedule-time, .a2ui-tab) {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.a2ui-surface :where(.a2ui-btn) {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.a2ui-surface :where(.a2ui-row, .a2ui-column, .a2ui-card, .a2ui-metric, .a2ui-compare-card, .a2ui-control-tile, .a2ui-option-row, .a2ui-triage-row, .a2ui-checklist-row, .a2ui-action-row-copy, .a2ui-hero-artifact, .a2ui-botkins-card) > * {
+  min-width: 0;
+}
+.a2ui-metric {
+  min-width: 0;
+}
+.a2ui-metric-value {
+  overflow-wrap: anywhere;
+}
+.a2ui-action-row-copy {
+  min-width: min(140px, 100%);
+}
+.a2ui-triage-meta-group {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 50%;
+}
+.a2ui-triage-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.a2ui-option-chip,
+.a2ui-qc-option-badge {
+  flex-shrink: 1;
+  max-width: 45%;
+}
+.a2ui-stepper-btn {
+  flex-shrink: 0;
+}
+.a2ui-stepper-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+.a2ui-control-tile-readout,
+.a2ui-bar-val {
+  min-width: 0;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.a2ui-nf-row-dv,
+.a2ui-pipeline-pct,
+.a2ui-slider-head > .a2ui-text {
+  flex-shrink: 0;
+  min-width: max-content;
+}
+.a2ui-nf-row > :first-child,
+.a2ui-pipeline-label,
+.a2ui-slider-head > .a2ui-field-label {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.a2ui-slider-head {
+  gap: 8px;
+}
+.a2ui-chart-axis {
+  gap: 4px;
+}
+.a2ui-chart-axis > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.a2ui-chart-axis > span:last-child {
+  text-align: right;
+}
+.a2ui-botkins-card-head > .a2ui-row {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.a2ui-schedule-tile {
+  grid-template-columns: fit-content(30%) minmax(0, 1fr) fit-content(30%);
+}
+.a2ui-schedule-tile > * {
+  min-width: 0;
+}
+.a2ui-hero-mini-chip {
+  flex-wrap: wrap;
+  column-gap: 6px;
+  row-gap: 1px;
+}
+.a2ui-hero-mini-chip > * {
+  min-width: 0;
+}
+.a2ui-checklist-body {
+  flex: 1 1 0;
+  text-align: left;
+}
+.a2ui-checklist-toggle {
+  text-align: left;
+}
+.a2ui-slider-head > .a2ui-progress-value-label {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 50%;
+  text-align: right;
+}
+.a2ui-banner-axis-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.a2ui-banner-axis-label:last-child {
+  text-align: right;
+}
+.a2ui-checklist-row > :not(.a2ui-checklist-toggle),
+.a2ui-triage-head > :not(:first-child) {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 45%;
+}
+.a2ui-checklist-toggle {
+  flex: 1 1 60%;
+}
