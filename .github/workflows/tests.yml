@@ -1,39 +1,30 @@
-# Runs each component's own tests on every pull request and on main.
+# Fast, path-filtered tests on pull requests; full heavy matrix on nightly schedule and manual dispatch.
 #
-# The desktop app and the terminal host are one codebase (desktop/), and the desktop suite
-# holds the terminal host's tests too. It runs on Linux and on macOS because the terminal
-# host is installed on both. A change that breaks one of them fails here before it merges.
+# Pull requests run only the fast checks for the areas the PR actually touches:
+#   - desktop (ubuntu-latest): desktop/ or profiles/ changed (typecheck, build, unit tests, profiles, root tests)
+#   - mobile: mobile/ or desktop/src/shared/ changed (typecheck, unit tests)
+#   - relay: mobile/relay/ changed (wrangler dev tests)
+#   - docker image / display e2e / real runtime / macOS e2e: on a PR, only if the PR modifies
+#     Dockerfiles, compose, runtime/provider hooks, or terminal macOS e2e scripts — otherwise they run
+#     on the nightly schedule and on manual dispatch (workflow_dispatch) before a release.
 #
-# The "Docker image" job builds the terminal host's Docker image and starts it, so a change that
-# breaks the image fails here and not on the day of a release.
-#
-# The last job builds the two containers of the Docker host with a screen (`host` and `workspace`,
-# the Compose profile "display"), starts them, and uses them as an owner's phone and a team
-# member's phone do (desktop/test/display-e2e). No other check starts those two containers.
-#
-# The "real runtime" job starts the model runtime that the app ships (the Copilot SDK's own
-# program, from `npm ci`) with a scripted model on this machine, and checks what only that program
-# decides: Botkins' permission question still comes when a skill's header or a plugin's hook asks
-# for a tool with no question, a command that a hook changed is the one that is asked about and
-# the one that runs, and a plugin's hook cannot keep a turn going without end. A new version of
-# the SDK that changes one of these fails here. It needs no account, no token and no network.
-#
-# The "terminal host on macOS" job installs this checkout as a launchd job in the runner's own
-# session, with the host key in its login keychain, and uses it from start to end
-# (desktop/test/terminal-e2e/macos.sh): a stand-in provider signs in, a bot answers, a stand-in
-# phone pairs on the local network, and the service is restarted, killed, stopped and refreshed.
-# Then it packages the checkout as a release's own macOS file, installs that, and has the service
-# update itself between versions (desktop/test/terminal-e2e/macos-update.sh).
-# On Linux the release itself is installed and updated (release.yml); on macOS this was a run by
-# hand on one computer.
+# Pushing to main does NOT re-run the entire PR suite on every merge; PR checks + nightly/manual full
+# runs + release.yml cover it without burning 20+ minutes of duplicate runners per merge.
 #
 # No job uses a secret, so a pull request from a fork runs the same checks.
 name: Tests
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  schedule:
+    # Nightly full matrix at 09:00 UTC (3:00–4:00 AM Central).
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run the full suite (macOS, Docker, display e2e, real runtime)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -43,14 +34,76 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect changed areas
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      desktop: ${{ steps.filter.outputs.desktop }}
+      desktop_macos: ${{ steps.filter.outputs.desktop_macos }}
+      mobile: ${{ steps.filter.outputs.mobile }}
+      relay: ${{ steps.filter.outputs.relay }}
+      docker: ${{ steps.filter.outputs.docker }}
+      runtime: ${{ steps.filter.outputs.runtime }}
+      terminal_macos: ${{ steps.filter.outputs.terminal_macos }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        run: |
+          # Schedule or workflow_dispatch runs the full suite unless explicitly unchecked.
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+            echo "desktop_macos=true" >> "$GITHUB_OUTPUT"
+            echo "mobile=true" >> "$GITHUB_OUTPUT"
+            echo "relay=true" >> "$GITHUB_OUTPUT"
+            echo "docker=true" >> "$GITHUB_OUTPUT"
+            echo "runtime=true" >> "$GITHUB_OUTPUT"
+            echo "terminal_macos=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BASE="${{ github.event.pull_request.base.sha }}"
+          HEAD="${{ github.event.pull_request.head.sha }}"
+          FILES=$(git diff --name-only "$BASE" "$HEAD")
+          echo "Changed files:"
+          echo "$FILES"
+
+          has() { echo "$FILES" | grep -qE "$1"; }
+
+          # Skip CI for pure docs / markdown changes or pure release version-bump PRs (Release X.Y.Z touching only package*.json).
+          CODE_FILES=$(echo "$FILES" | grep -vE '(\.md$|^docs/|^LICENSE$)' || true)
+          PR_TITLE="${{ github.event.pull_request.title }}"
+          if [ -z "$CODE_FILES" ] && ! has '^\.github/workflows/tests\.yml$'; then
+            for k in desktop desktop_macos mobile relay docker runtime terminal_macos; do
+              echo "$k=false" >> "$GITHUB_OUTPUT"
+            done
+            exit 0
+          fi
+          if echo "$PR_TITLE" | grep -qE '^Release [0-9]+\.[0-9]+\.[0-9]+' && [ -z "$(echo "$FILES" | grep -vE '^desktop/package(-lock)?\.json$' || true)" ]; then
+            for k in desktop desktop_macos mobile relay docker runtime terminal_macos; do
+              echo "$k=false" >> "$GITHUB_OUTPUT"
+            done
+            exit 0
+          fi
+
+          if has '^(desktop/|profiles/|\.github/workflows/tests\.yml$)'; then echo "desktop=true"; else echo "desktop=false"; fi >> "$GITHUB_OUTPUT"
+          if has '^(desktop/desktop/(mactools|startup|service|terminal)|desktop/scripts/package|desktop/test/terminal-e2e/macos|\.github/workflows/tests\.yml$)'; then echo "desktop_macos=true"; else echo "desktop_macos=false"; fi >> "$GITHUB_OUTPUT"
+          if has '^(mobile/|desktop/src/shared/|\.github/workflows/tests\.yml$)'; then echo "mobile=true"; else echo "mobile=false"; fi >> "$GITHUB_OUTPUT"
+          if has '^(mobile/relay/|\.github/workflows/tests\.yml$)'; then echo "relay=true"; else echo "relay=false"; fi >> "$GITHUB_OUTPUT"
+          if has '^(desktop/Dockerfile|desktop/docker-compose\.yml|desktop/\.dockerignore|desktop/test/display-e2e/|desktop/desktop/headless/|\.github/scripts/check-image\.sh$)'; then echo "docker=true"; else echo "docker=false"; fi >> "$GITHUB_OUTPUT"
+          if has '^(desktop/desktop/(providers/|plugins|plugin-runtime|interactions|tool-policy|secure-input)|desktop/test/(hook-changed-args|skill-allowed-tools|bot-shell|secure-request)-live\.mjs$)'; then echo "runtime=true"; else echo "runtime=false"; fi >> "$GITHUB_OUTPUT"
+          if has '^(desktop/desktop/(service|startup|terminal|updates|headless)|desktop/scripts/package-terminal|desktop/test/terminal-e2e/macos)'; then echo "terminal_macos=true"; else echo "terminal_macos=false"; fi >> "$GITHUB_OUTPUT"
+
   desktop:
-    name: Desktop and terminal host (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: Desktop and terminal host (ubuntu-latest)
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: desktop
@@ -69,7 +122,6 @@ jobs:
       - run: npm run build
       - run: npm test
       - name: Verify profile enrollment and host continuity
-        if: runner.os == 'Linux'
         working-directory: profiles
         run: |
           npm ci
@@ -78,23 +130,46 @@ jobs:
           npm run test:browser
           xvfb-run -a npm run test:desktop
       - name: Fill a secure form on a Linux screen
-        if: runner.os == 'Linux'
         run: xvfb-run -a node --test test/form-browser.test.mjs
-      # What the terminal host does as root beside a folder that is not root's own (its update job
-      # and its service install). `npm test` skips these tests, because they need root to give
-      # rights up and to plant links another user could not write through.
       - name: The tests that need root
         run: |
           if [ -f test/terminal-root.test.mjs ]; then
             sudo env "PATH=$PATH" node --test test/terminal-root.test.mjs
-          else
-            echo "This branch has no test/terminal-root.test.mjs yet."
+          fi
+
+  desktop-macos:
+    name: Desktop and terminal host (macos-latest)
+    needs: changes
+    if: needs.changes.outputs.desktop_macos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: npm ci --omit=dev --ignore-scripts
+        working-directory: mobile/relay
+      - run: npm run build
+      - run: npm test
+      - name: The tests that need root
+        run: |
+          if [ -f test/terminal-root.test.mjs ]; then
+            sudo env "PATH=$PATH" node --test test/terminal-root.test.mjs
           fi
 
   mobile:
     name: Phone app
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: mobile
@@ -111,6 +186,8 @@ jobs:
 
   relay:
     name: Relay
+    needs: changes
+    if: needs.changes.outputs.relay == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -129,6 +206,8 @@ jobs:
 
   image:
     name: Docker image
+    needs: changes
+    if: needs.changes.outputs.docker == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -148,18 +227,16 @@ jobs:
 
   display:
     name: Docker host with a screen (two containers)
+    needs: changes
+    if: needs.changes.outputs.docker == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      # The stand-in phones are Node programs. They need no packages.
       - uses: actions/setup-node@v7
         with:
           node-version: 24
       - uses: docker/setup-buildx-action@v4
-      # This job builds the two images itself, with the runner's layer cache, and the check then
-      # starts them with --no-build. So it must build what Compose would. When the Compose file
-      # starts to build a service another way, this step fails and says so.
       - name: The job builds what Compose builds
         working-directory: desktop
         run: |
@@ -173,7 +250,6 @@ jobs:
             echo "Change the two build steps of the job \"display\" in .github/workflows/tests.yml to match, and this line." >&2
             exit 1
           fi
-      # The names are the ones Compose gives the images of the project botkins-display-e2e.
       - name: Build the host image
         uses: docker/build-push-action@v7
         with:
@@ -197,6 +273,8 @@ jobs:
 
   runtime:
     name: The real runtime still asks
+    needs: changes
+    if: needs.changes.outputs.runtime == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -209,16 +287,14 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: desktop/package-lock.json
-      # The runtime is one of the packages that `npm ci` installs. The checks need no build.
       - run: npm ci
-      # Each script ends with 0 only when every case holds, and its last line is PASSED or
-      # FAILED with the cases (desktop/test/hook-changed-args-live.mjs and
-      # desktop/test/skill-allowed-tools-live.mjs). The model is the script itself, on 127.0.0.1.
       - name: The permission question, a hook's changed command, and the limits
         run: npm run test:runtime
 
   terminal-macos:
     name: Terminal host on macOS, end to end
+    needs: changes
+    if: needs.changes.outputs.terminal_macos == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     defaults:
@@ -232,20 +308,8 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci
-      # The script changes two things of the runner's user and puts both back: the launchd job
-      # app.botkins.terminal and the keychain item "Botkins Terminal Host". Its last line is
-      # MACOS END TO END: PASSED. It runs with --no-relay: a check on each pull request does not
-      # take a place at the public relay. (The first run of this job was with the relay step,
-      # and it passed; run the script by hand with no option for that step.)
       - name: Install as a launchd job, pair a stand-in phone, restart, kill, stop and refresh
         run: bash test/terminal-e2e/macos.sh --no-relay
-      # The second script packages this checkout as the release's own file for this Mac, installs
-      # that, and has the running service update itself two times through a mirror on this machine
-      # with a key made for the run: once to a version with another job file, and once to a version
-      # that does not stay up, which is put back. It needs GnuPG. Its watch on a new version is 30
-      # seconds, and launchd on a busy machine can start a job late, so a failure gets one more
-      # try, with a warning that says so. (Three of three runs passed on a runner, in about three
-      # minutes each, before this step was added.)
       - name: GnuPG, from the runner's image or from Homebrew
         run: command -v gpg || brew install gnupg
       - name: An update between versions, from the packaged file, started from the running service
