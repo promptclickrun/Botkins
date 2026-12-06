@@ -199,13 +199,13 @@ export function sessionOptions(spec, turn) {
     // Plugin file hooks are projected and run by Botkins so their settings stay scoped and the
     // native plugin directory cannot register the same hook a second time.
     ...(spec.pluginHooks && { hooks: spec.pluginHooks }),
-    // Start background compaction at 70% and block to finish at 80% (down from the SDK's 80%/95%
-    // defaults) so long Copilot sessions compact before hitting upstream HTTP payload limits.
+    // Start background compaction at the user's configured percentage (default 50%) and block to
+    // finish 10 percentage points higher (capped at 95%) so long Copilot sessions compact cleanly.
     state: {
       infiniteSessions: {
         enabled: true,
-        backgroundCompactionThreshold: 0.7,
-        bufferExhaustionThreshold: 0.8,
+        backgroundCompactionThreshold: Math.max(0.25, Math.min(0.9, (spec.compaction?.triggerPercent ?? 50) / 100)),
+        bufferExhaustionThreshold: Math.min(0.95, Math.max(0.35, ((spec.compaction?.triggerPercent ?? 50) + 10) / 100)),
       },
     },
     // The bot's instructions, then its memory (`context`), as the session began with them; see signatureOf.
@@ -233,6 +233,7 @@ const signatureOf = (spec) =>
         spec.plugins ?? null,
         spec.pluginRevision ?? null,
         spec.inference ?? null,
+        spec.compaction ?? null,
       ]),
     )
     .digest("hex");

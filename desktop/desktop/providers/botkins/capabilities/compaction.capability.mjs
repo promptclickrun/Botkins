@@ -1,5 +1,5 @@
 import { defineCapability } from './index.mjs';
-import { planMicroCompaction } from '../micro-compaction.mjs';
+import { microCompactionOptionsForWindow, planMicroCompaction } from '../micro-compaction.mjs';
 
 function usageTokensOf(message) {
   const u = message?.usage;
@@ -12,7 +12,7 @@ function usageTokensOf(message) {
  * Uses Pi's native `turn_end` and `agent_before_settle` boundary hooks to append persisted
  * `context_edit` entries in cache-safe batches (on cold-cache turns or high-water thresholds).
  */
-export function registerMicroCompaction(pi, { cacheRetention = () => 'short', options = {} } = {}) {
+export function registerMicroCompaction(pi, { cacheRetention = () => 'short', compaction = () => undefined, contextWindow = () => undefined, options = {} } = {}) {
   let lastActivityAt = 0;
   let idleForNextRun = 0;
   let lastUsageTokens = 0;
@@ -31,13 +31,18 @@ export function registerMicroCompaction(pi, { cacheRetention = () => 'short', op
     if (!Array.isArray(contextEntries) || contextEntries.length === 0) return undefined;
 
     const idleMs = allowCold && !sweptColdThisRun ? idleForNextRun : 0;
+    const windowSize = typeof contextWindow === 'function' ? contextWindow() : contextWindow;
+    const compCfg = typeof compaction === 'function' ? compaction() : compaction;
+    const dynamicOptions = Number.isFinite(windowSize) && windowSize > 0
+      ? microCompactionOptionsForWindow(windowSize, compCfg ?? {})
+      : {};
     const plan = planMicroCompaction({
       contextEntries,
       lastUsageTokens,
       idleMs,
       cacheRetention: typeof cacheRetention === 'function' ? cacheRetention() : cacheRetention,
       turnsSinceLastSweep: turnsSinceSweep,
-      options,
+      options: { ...dynamicOptions, ...options },
     });
     if (plan.drafts.length === 0) return undefined;
     turnsSinceSweep = 0;
@@ -65,6 +70,10 @@ export default defineCapability({
   id: 'compaction',
   events: { compaction_end: () => [{ type: 'session.compaction_complete', data: {} }] },
   extension(pi, ctx) {
-    registerMicroCompaction(pi, { cacheRetention: () => ctx?.turn?.cacheRetention ?? 'short' });
+    registerMicroCompaction(pi, {
+      cacheRetention: () => ctx?.turn?.cacheRetention ?? 'short',
+      compaction: () => ctx?.turn?.compaction,
+      contextWindow: () => ctx?.session?.agentSession?.model?.contextWindow,
+    });
   },
 });

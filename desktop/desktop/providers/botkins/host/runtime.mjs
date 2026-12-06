@@ -57,7 +57,7 @@ export class BotkinsHarnessSession extends ProviderSession {
    */
   compatible(spec) {
     const sent = tools => (tools ?? []).map(({ name, description, parameters }) => ({ name, description: description ?? "", parameters: parameters ?? null }));
-    return ["folder", "sourcesOnly", "temporary", "coding", "skills", "instructions", "context", "cacheRetention", "inference", "mcpServers", "servers", "skillList", "packages", "model"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
+    return ["folder", "sourcesOnly", "temporary", "coding", "skills", "instructions", "context", "cacheRetention", "compaction", "inference", "mcpServers", "servers", "skillList", "packages", "model"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
       isDeepStrictEqual(sent(this.spec.tools), sent(spec.tools));
   }
 
@@ -104,7 +104,11 @@ export class BotkinsHarnessSession extends ProviderSession {
       const messages = capImages(event.messages, MAX_IMAGES, { state: imageState });
       if (messages) return { messages };
     });
-    registerMicroCompaction(pi, { cacheRetention: () => this.spec?.cacheRetention ?? "short" });
+    registerMicroCompaction(pi, {
+      cacheRetention: () => this.spec?.cacheRetention ?? "short",
+      compaction: () => this.spec?.compaction,
+      contextWindow: () => this.agentSession?.model?.contextWindow,
+    });
     pi.on("tool_call", async event => {
       const info = pi.getAllTools().find(tool => tool.name === event.toolName);
       const mcp = info?.sourceInfo?.path === "<inline:mcp>";
@@ -179,16 +183,17 @@ export class BotkinsHarnessSession extends ProviderSession {
     await this.loadTools();
     this.instructions = this.ctx ? (spec.instructions ?? '') + (spec.context ?? '') : (spec.instructions ?? "") + (this.tools.has("update_plan") ? "\n\n" + PLAN_INSTRUCTIONS + "\n\n" : "") + this.skills.instructions + (spec.context ?? "");
     const initialModel = this.target();
+    const compactionPref = spec.compaction ?? {};
     const compactionModelOverrides = {};
     for (const { name, config } of spec.inference?.providers ?? []) {
       for (const m of config?.models ?? []) {
         if (m?.id && Number.isFinite(m.contextWindow) && m.contextWindow > 0) {
-          const c = compactionSettingsForWindow(m.contextWindow);
+          const c = compactionSettingsForWindow(m.contextWindow, compactionPref);
           compactionModelOverrides[`${name}/${m.id}`] = { reserveTokens: c.reserveTokens, keepRecentTokens: c.keepRecentTokens };
         }
       }
     }
-    const baseCompaction = compactionSettingsForWindow(initialModel?.contextWindow);
+    const baseCompaction = compactionSettingsForWindow(initialModel?.contextWindow, compactionPref);
     const settingsManager = SettingsManager.inMemory({
       compaction: {
         enabled: true,

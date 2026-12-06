@@ -537,6 +537,8 @@ export function seed() {
       longPromptCache: true,
       toolCallTimeoutMinutes: 15,
       compactOnResumeMinutes: 60,
+      autoCompactPercent: 50,
+      compactKeepPercent: 20,
       toolLoading: "always",
       modelMeter: "auto",
       pricing: { overrides: {} },
@@ -2694,6 +2696,18 @@ export class MockBackend {
       if ("longPromptCache" in rest && typeof rest.longPromptCache !== "boolean") throw new Error("Choose on or off");
       if ("toolCallTimeoutMinutes" in rest && !(rest.toolCallTimeoutMinutes === 0 || (Number.isInteger(rest.toolCallTimeoutMinutes) && rest.toolCallTimeoutMinutes >= 1 && rest.toolCallTimeoutMinutes <= 240))) throw new Error("Choose off, or 1 to 240 minutes.");
       if ("compactOnResumeMinutes" in rest && !(rest.compactOnResumeMinutes === 0 || (Number.isInteger(rest.compactOnResumeMinutes) && rest.compactOnResumeMinutes >= 5 && rest.compactOnResumeMinutes <= 1440))) throw new Error("Choose off, or 5 to 1440 minutes.");
+      if ("autoCompactPercent" in rest && !(Number.isInteger(rest.autoCompactPercent) && rest.autoCompactPercent >= 25 && rest.autoCompactPercent <= 95)) throw new Error("Auto-compaction threshold must be a whole percentage from 25% to 95%.");
+      if ("compactKeepPercent" in rest && !(Number.isInteger(rest.compactKeepPercent) && rest.compactKeepPercent >= 5 && rest.compactKeepPercent <= 50)) throw new Error("Compaction retention floor must be a whole percentage from 5% to 50%.");
+      if ("autoCompactPercent" in rest || "compactKeepPercent" in rest) {
+        const trigger = rest.autoCompactPercent ?? this.state.settings.autoCompactPercent ?? 50;
+        let keep = rest.compactKeepPercent ?? this.state.settings.compactKeepPercent ?? 20;
+        if (keep > trigger - 10) {
+          if ("compactKeepPercent" in rest && !("autoCompactPercent" in rest)) throw new Error("Retention floor must be at least 10% below the auto-compaction threshold (" + trigger + "%).");
+          keep = Math.max(5, trigger - 10);
+        }
+        rest.autoCompactPercent = trigger;
+        rest.compactKeepPercent = keep;
+      }
       if ("toolLoading" in rest && !["always", "deferred"].includes(rest.toolLoading)) throw new Error("Choose always or deferred for tool loading.");
       if ("modelMeter" in rest && !["auto", "on", "off"].includes(rest.modelMeter)) throw new Error("Choose auto, on or off for the model meter.");
       if ("pricing" in rest && (!rest.pricing || typeof rest.pricing !== "object" || Object.values(rest.pricing.overrides ?? {}).some((p) => !Number.isFinite(p?.input) || !Number.isFinite(p?.output)))) throw new Error("Invalid price overrides");
