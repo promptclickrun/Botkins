@@ -1219,14 +1219,22 @@ export default function TasksPage({
                       {item.reason === "review" && (
                         <>
                           <button type="button" className="btn soft small" onClick={() => openTask(t, true)}>
-                            <RotateCcw size={13} aria-hidden="true" /> Request changes
+                            <RotateCcw size={13} aria-hidden="true" /> {t.gate ? "Send back" : "Request changes"}
                           </button>
                           <button
                             type="button"
                             className="btn primary small"
-                            onClick={() => void act(() => (api.reviewTask ? api.reviewTask(t.id, "approved") : api.moveTask(t.id, "done")))}
+                            onClick={() =>
+                              void act(() =>
+                                t.gate && api.taskStageGate
+                                  ? api.taskStageGate(t.id, "approve")
+                                  : api.reviewTask
+                                    ? api.reviewTask(t.id, "approved")
+                                    : api.moveTask(t.id, "done"),
+                              )
+                            }
                           >
-                            <Check size={13} aria-hidden="true" /> Approve
+                            <Check size={13} aria-hidden="true" /> {t.gate?.reason === "bring_in" ? "Bring in" : "Approve"}
                           </button>
                         </>
                       )}

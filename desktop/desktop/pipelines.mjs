@@ -572,6 +572,7 @@ export class Pipelines {
     }
     const target = p.stages.find((s) => s.id === stageId);
     if (!target) throw new Error("This pipeline has no such stage.");
+    const fromStatus = task.status;
     this.closeStage(task, { outcome: "moved", by, note });
     delete task.gate;
     delete task.reviewDecisions;
@@ -579,7 +580,7 @@ export class Pipelines {
     this.ws.tasks.clearPendingReviews(task.id);
     delete task.stoppedAt;
     if (task.status !== "later") task.status = "ready";
-    this.ws.tasks.recordHistory(task, task.status, task.status, { by, note: "Moved to " + target.name + (note ? ": " + note : ".") });
+    this.ws.tasks.recordHistory(task, fromStatus, task.status, { by, note: "Moved to " + target.name + (note ? ": " + note : ".") });
     this.enter(task, target, { by, note });
     return task;
   }
@@ -606,8 +607,9 @@ export class Pipelines {
     if (status === "ready") {
       if (note) task.pendingNote = { text: clip(note, NOTE_MAX), ...this.actorInfo(by), from: task.status, at: Date.now() };
       delete task.gate;
+      const fromStatus = task.status;
       task.status = "ready";
-      this.ws.tasks.recordHistory(task, task.status, "ready", { by, note });
+      this.ws.tasks.recordHistory(task, fromStatus, "ready", { by, note });
       return this.activate(task, stage, { by });
     }
     this.setStatus(task, status, { by, note });

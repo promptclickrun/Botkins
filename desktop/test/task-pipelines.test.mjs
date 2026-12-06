@@ -488,3 +488,48 @@ test("the window's shared pipeline rules (src/shared/taskPipelines.ts) match the
   assert.deepEqual(shared.findPipeline([{ id: "w", name: "W", mode: "pipeline", stages: [] }], "w")?.id, "w");
   assert.equal(shared.gateActions(task)?.approve, "Checks passed");
 });
+
+test("buildTaskInbox surfaces person pipeline gates even when task.reviewers are bot-only", async () => {
+  const { buildTaskInbox } = await import("../src/shared/taskViews.ts");
+  const specTask = {
+    id: "t-spec",
+    title: "Write spec",
+    botId: "glory",
+    priority: "high",
+    status: "review",
+    createdBy: "person",
+    reviewers: [{ kind: "bot", id: "bigbob" }],
+    stageId: "spec",
+    gate: { stageId: "spec", kind: "person_approval", waitingOn: [{ kind: "person", id: "owner" }], since: 10, reason: "person_approval" },
+    updatedAt: 20,
+  };
+  const shipTask = {
+    id: "t-ship",
+    title: "Ship feature",
+    botId: "glory",
+    priority: "normal",
+    status: "review",
+    createdBy: "person",
+    reviewers: [{ kind: "bot", id: "bigbob" }],
+    stageId: "ship",
+    gate: { stageId: "ship", kind: "merged", waitingOn: [{ kind: "person", id: "owner" }], since: 10, reason: "bring_in" },
+    updatedAt: 15,
+  };
+  const botOnlyGate = {
+    id: "t-bot",
+    title: "Bot review",
+    botId: "glory",
+    priority: "normal",
+    status: "review",
+    createdBy: "person",
+    reviewers: [{ kind: "bot", id: "bigbob" }],
+    stageId: "review",
+    gate: { stageId: "review", kind: "reviewers_all", waitingOn: [{ kind: "bot", id: "bigbob" }], since: 10, reason: "review" },
+    updatedAt: 10,
+  };
+  const inbox = buildTaskInbox([specTask, shipTask, botOnlyGate], "owner", []);
+  assert.deepEqual(inbox.map((i) => i.task.id), ["t-spec", "t-ship"]);
+  assert.equal(inbox[0].summary, "Waiting for your approval");
+  assert.equal(inbox[1].summary, "Ready to bring in");
+  assert.deepEqual(buildTaskInbox([specTask, shipTask], "m_other", []), []);
+});
