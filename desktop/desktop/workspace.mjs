@@ -1006,7 +1006,8 @@ export class Workspace {
             list.filter(item => {
               if (item.taskReviewId) return false;
               const task = this.active.get(id);
-              return task?.session?.interruptsForSteering || (item.id !== task?.delivering && !(item.steer && task?.deliverSteer && !item.text.startsWith("/")));
+              const sameAuthor = (item.author?.memberId ?? "owner") === (task?.author?.memberId ?? "owner");
+              return task?.session?.interruptsForSteering || (item.id !== task?.delivering && !(item.steer && sameAuthor && task?.deliverSteer && !item.text.startsWith("/")));
             }).map(({ id, text, attachments, clientMessageId, steerFailed }) => ({
               ...clientMessageTag(clientMessageId),
               id,
@@ -1711,11 +1712,14 @@ export class Workspace {
     const task = this.active.get(chat.id);
     if (!task?.deliverSteer || task.stopped) return;
     if (task.steering) return task.steering;
-    if (!this.queues.get(chat.id)?.some(q => q.steer && !q.text.startsWith("/"))) return;
+    // A live session carries the active turn's tool/MCP permissions: never let a different author steer into it
+    // (they must queue for a fresh turn under their own permissions).
+    const sameAuthor = (a, b) => (a?.memberId ?? "owner") === (b?.memberId ?? "owner");
+    if (!this.queues.get(chat.id)?.some(q => q.steer && !q.text.startsWith("/") && sameAuthor(q.author, task.author))) return;
     const deliver = async () => {
       while (task.deliverSteer && !task.stopped) {
         const list = this.queues.get(chat.id);
-        const item = list?.find(q => q.steer && !q.text.startsWith("/"));
+        const item = list?.find(q => q.steer && !q.text.startsWith("/") && sameAuthor(q.author, task.author));
         if (!item) break;
         task.delivering = item.id;
         try {

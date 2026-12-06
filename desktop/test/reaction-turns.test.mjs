@@ -299,3 +299,39 @@ test("a child-result turn is not silently aborted even before its first tool or 
   for (let i = 0; i < 200 && ws.chat(chat).messages.at(-1)?.text !== "Got your message."; i++) await wait(5);
   assert.equal(ws.chat(chat).messages.at(-1).text, "Got your message.");
 });
+
+test("a different author's steer message never injects into an owner-authorized live child turn", async (t) => {
+  const { ws, script } = setup(t);
+  const { chat } = await greeted(ws);
+  const steered = [];
+  let releaseTurn;
+  let turnReady;
+  const readyWait = new Promise((r) => (turnReady = r));
+  const origSend = ws.sendOrRecover.bind(ws);
+  ws.sendOrRecover = async (session, run, task, bot, input, onReady) => {
+    if (run.childOf) {
+      onReady?.(async (msg) => { steered.push(msg); return true; });
+      turnReady();
+      await new Promise((r) => (releaseTurn = r));
+      return { text: "Owner child finished." };
+    }
+    return origSend(session, run, task, bot, input, onReady);
+  };
+  const childTurn = ws.reactionTurn(chat, "Teammate result data", { child: { kind: "Teammate", runId: ws.state.runs[0].id } });
+  await readyWait;
+
+  // Chat-only member submits with delivery="steer" during owner's active child turn.
+  ws.submit(chat, "Member follow-up", { delivery: "steer", author: { memberId: "m1", name: "Ana" } });
+  await wait(25);
+  assert.equal(steered.length, 0, "live owner session must receive zero steered input from a different author");
+  assert.equal(ws.active.get(chat)?.stopped, false, "owner child turn continues uninterrupted");
+
+  // Owner finishes, then member's queued message starts a fresh turn under member's author identity.
+  script.reply = ["Member turn answer."];
+  releaseTurn();
+  await childTurn;
+  for (let i = 0; i < 200 && ws.chat(chat).messages.at(-1)?.text !== "Member turn answer."; i++) await wait(5);
+  const memberMsg = ws.chat(chat).messages.find((m) => m.role === "user" && m.text === "Member follow-up");
+  assert.equal(memberMsg?.author?.memberId, "m1");
+  assert.equal(memberMsg?.steeredRunId, undefined, "delivered as its own fresh turn, not steered into owner run");
+});
