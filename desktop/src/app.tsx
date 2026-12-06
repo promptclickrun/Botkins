@@ -904,6 +904,8 @@ function App() {
         }));
         throw error;
       }
+      // A model picked in a project chat is for that one message: the next goes to the agent's default (the phone does the same).
+      if (chat?.projectChat && key !== "home" && agentPicks[chat.id]?.model) setAgentPicks((prev) => ({ ...prev, [chat.id]: { ...prev[chat.id], model: undefined } }));
       // Dispatch can succeed before the host has published the new row.
       void api.snapshot().then(receiveSnapshot).catch(fail);
       return true;
