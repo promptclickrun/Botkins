@@ -129,10 +129,14 @@ test("the computer's own sentences are shown whole, the longest note too", () =>
 });
 
 test("the computer's page starts afresh for each computer", () => {
-  // Desktop.tsx keeps the switcher and the Updates section on one page: keyed by the computer, the
-  // section never shows the last computer's state, or its "Update and restart", after a switch.
-  const page = readFileSync(new URL("../src/features/settings/Desktop.tsx", import.meta.url), "utf8");
-  assert.match(page, /<AppUpdates key=\{pairing\?\.serverId\}/);
+  // Host.tsx is the page of every computer, and /settings/desktop is that page for the computer
+  // Settings is for: keyed by the computer, it never shows the last computer's update, held switch or
+  // "Update and restart" after a switch, and each section on it is keyed by the computer too.
+  const page = readFileSync(new URL("../src/features/settings/Host.tsx", import.meta.url), "utf8");
+  assert.match(page, /<HostPage key=\{id\} id=\{id\} \/>/);
+  for (const section of ["HostConnection", "ScreenAccess", "HostRunning", "Devices"]) assert.match(page, new RegExp("<" + section + " key=\\{[^}]*host\\.id\\}"), section);
+  const desktop = readFileSync(new URL("../src/features/settings/Desktop.tsx", import.meta.url), "utf8");
+  assert.match(desktop, /<HostPage key=\{id\} id=\{id\} \/>/);
 });
 
 test("the link lets the owner's devices make the four calls, with nothing in them but one switch", () => {

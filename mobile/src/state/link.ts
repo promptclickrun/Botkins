@@ -134,6 +134,20 @@ export function pooledEntries(): { pairing: Pairing; link: import("@/link/client
 export function isUnifiedActive(): boolean {
   return pool.size > 1;
 }
+/**
+ * One computer as its own link sees it: its pairing, link, route and its own `parts` (its settings,
+ * host, phones and meta, never the merged ones Settings shows for `settingsHost`). Pooled computers
+ * read their pool entry; with unified view off, only the computer in use has a link. A paired
+ * computer with no link has its pairing and nothing else. Not reactive: read it in a render that
+ * follows `parts` and `unifiedHosts` (settings/useFleet.ts `useHostView`).
+ */
+export function hostView(serverId: string): { pairing?: Pairing; link: import("@/link/client").LinkState | null; route: import("@/link/client").LinkRoute | null; parts: Partial<Parts> } {
+  const pooled = pool.get(serverId);
+  if (pooled) return { pairing: pooled.pairing, link: pooled.link, route: pooled.client.route, parts: pooled.parts };
+  const state = useApp.getState();
+  if (client && state.pairing?.serverId === serverId) return { pairing: state.pairing, link: state.link, route: state.route, parts: state.parts as Partial<Parts> };
+  return { pairing: state.pairings.find((pairing) => pairing.serverId === serverId), link: null, route: null, parts: {} };
+}
 /** Sends one RPC call directly to a specific connected host in the pool (or active single host). */
 export function callHost<T = unknown>(serverId: string, method: string, ...args: unknown[]): Promise<T> {
   const pooled = pool.get(serverId);
@@ -346,6 +360,8 @@ function followUnified() {
       onUnreachable: () => void lookNearby(pairing.serverId),
       onRoute: (route) => {
         if (pairing.serverId === primaryId) useApp.setState({ route });
+        // Another computer's page reads its route (`hostView`): redraw it when the route changes.
+        else refreshUnifiedStatus();
       },
       onSync: () => {
         if (syncWaiters.size) partsBatcher.flush();
