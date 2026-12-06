@@ -7,17 +7,26 @@ import { View } from "react-native";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, Project, RoutingTest } from "@/link/types";
 import { useCapability, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
+import { usePrefs } from "@/state/prefs";
 import { Button, Field, Group, Label, Row, space, T, useTheme } from "@/ui";
 import { decisionModelName, routingReason, routingSummary, SENSITIVITY_OPTIONS, type CoordinatorRouting } from "./coordinator";
 
-const key = (m: DecisionModel) => m.provider + "\u0000" + m.model;
-const parse = (v: string): DecisionModel | null => {
-  const [provider, model] = v.split("\u0000");
+// Never use NUL characters inside @react-native-menu/menu action IDs: iOS NewArch converts std::string via
+// `stringWithUTF8String:id.c_str()`, which truncates at the first NUL byte — making every model in a provider
+// collide in UIMenu (only the last item appears) and returning just "openrouter" on tap so parse() returns null.
+const SEP = "::";
+export const decisionMenuKey = (m: DecisionModel) => m.provider + SEP + m.model;
+export const parseDecisionMenuKey = (v: string): DecisionModel | null => {
+  const i = v.indexOf(SEP);
+  if (i <= 0) return null;
+  const provider = v.slice(0, i);
+  const model = v.slice(i + SEP.length);
   return model ? ({ provider, model } as DecisionModel) : null;
 };
 
-/** The decision models the computer's switched-on keyed providers offer. */
+/** The decision models the active settings host's switched-on keyed providers offer. */
 function useDecisionModels(on: boolean) {
+  const settingsHost = usePrefs((s) => s.settingsHost);
   const [list, setList] = useState<DecisionModelEntry[] | null>(null);
   useEffect(() => {
     if (!on) return;
@@ -29,11 +38,35 @@ function useDecisionModels(on: boolean) {
     return () => {
       live = false;
     };
-  }, [on]);
+  }, [on, settingsHost]);
   return list;
 }
 
-const actionsOf = (list: DecisionModelEntry[] | null, current: string) => (list ?? []).map((m) => ({ id: key(m), title: m.name, subtitle: m.providerName, state: current === key(m) ? ("on" as const) : ("off" as const) }));
+export const decisionMenuActions = (list: DecisionModelEntry[] | null, current: string) => {
+  const items = list ?? [];
+  const byProvider = new Map<string, { name: string; items: DecisionModelEntry[] }>();
+  for (const m of items) {
+    const group = byProvider.get(m.provider) ?? { name: m.providerName || m.provider, items: [] };
+    group.items.push(m);
+    byProvider.set(m.provider, group);
+  }
+  const toAction = (m: DecisionModelEntry) => {
+    const id = decisionMenuKey(m);
+    return {
+      id,
+      title: m.name,
+      subtitle: m.price !== undefined ? m.providerName + " · $" + m.price.toFixed(3) + "/M" : m.providerName,
+      state: current === id ? ("on" as const) : ("off" as const),
+    };
+  };
+  if (byProvider.size <= 1) return items.map(toAction);
+  return [...byProvider.entries()].map(([provider, g]) => ({
+    id: "group:" + provider,
+    title: g.name,
+    displayInline: true,
+    subactions: g.items.map(toAction),
+  }));
+};
 
 /** Settings › Models: the Decision model and its sensitivity. Off by default. */
 export function DecisionModelRows({ canManage }: { canManage: boolean }) {
@@ -42,7 +75,7 @@ export function DecisionModelRows({ canManage }: { canManage: boolean }) {
   const list = useDecisionModels(on && canManage);
   const [busy, setBusy] = useState(false);
   if (!on) return null;
-  const current = settings?.decisionModel ? key(settings.decisionModel) : "";
+  const current = settings?.decisionModel ? decisionMenuKey(settings.decisionModel) : "";
   const run = async (work: Promise<unknown>) => {
     setBusy(true);
     await attempt(work);
@@ -53,7 +86,7 @@ export function DecisionModelRows({ canManage }: { canManage: boolean }) {
   return (
     <>
       {canManage ? (
-        <MenuView title="Decision model" actions={[{ id: "", title: "Off", state: !current ? "on" : "off" }, ...actionsOf(list, current)]} onPressAction={({ nativeEvent }) => void run(api.setModel("decision", null, parse(nativeEvent.event)))} shouldOpenOnLongPress={false}>
+        <MenuView title="Decision model" actions={[{ id: "", title: "Off", state: !current ? "on" : "off" }, ...decisionMenuActions(list, current)]} onPressAction={({ nativeEvent }) => void run(api.setModel("decision", null, parseDecisionMenuKey(nativeEvent.event)))} shouldOpenOnLongPress={false}>
           {row}
         </MenuView>
       ) : (
@@ -87,7 +120,7 @@ export function CoordinatorRoutingSection({ project, current, save, busy }: { pr
     const { routing: _old, ...rest } = current;
     return save({ ...rest, ...(Object.keys(next).length && { routing: next }) });
   };
-  const value = routing.model === "off" ? "off" : routing.model ? key(routing.model) : "";
+  const value = routing.model === "off" ? "off" : routing.model ? decisionMenuKey(routing.model) : "";
   const active = routing.model !== "off" && !!(routing.model ?? global);
   const sensitivity = routing.sensitivity ?? settings?.decisionSensitivity ?? "conservative";
   return (
@@ -99,9 +132,9 @@ export function CoordinatorRoutingSection({ project, current, save, busy }: { pr
           actions={[
             { id: "", title: global ? "From Settings (" + decisionModelName(global.model) + ")" : "From Settings (off)", state: !value ? "on" : "off" },
             { id: "off", title: "Off for this project", state: value === "off" ? "on" : "off" },
-            ...actionsOf(list, value),
+            ...decisionMenuActions(list, value),
           ]}
-          onPressAction={({ nativeEvent }) => void update({ model: nativeEvent.event === "off" ? "off" : parse(nativeEvent.event) ?? undefined })}
+          onPressAction={({ nativeEvent }) => void update({ model: nativeEvent.event === "off" ? "off" : parseDecisionMenuKey(nativeEvent.event) ?? undefined })}
           shouldOpenOnLongPress={false}
         >
           <Row title="Decision model" value={routing.model === "off" ? "Off" : routing.model ? decisionModelName(routing.model.model) : "From Settings"} chevron disabled={busy} />

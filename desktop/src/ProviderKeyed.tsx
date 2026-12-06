@@ -5,12 +5,13 @@
 // in keyedProviders.ts.
 import { useState } from "react";
 import { Plus, X } from "lucide-react";
-import type { KeyApi, KeyedProvider, ProviderStatus } from "./types";
+import type { KeyApi, KeyModelApi, KeyedProvider, ProviderStatus } from "./types";
 import { useAsk } from "./Pages";
 import { plainError, reloadProviders } from "./providers";
 import {
   API_CHOICES,
   EFFORT_CHOICES,
+  MODEL_API_CHOICES,
   configFromForm,
   formChanged,
   formFromConfig,
@@ -245,8 +246,8 @@ function KeyedSettings({ provider, keyed, busy, setBusy }: { provider: ProviderS
               />
               <input aria-label={words.models.name + ", model " + (i + 1)} placeholder={words.models.namePlaceholder} value={r.name} autoComplete="off" onChange={(e) => setRow(r.row, { name: e.target.value })} />
               {parts.modelApi && (
-                <select aria-label={"API, model " + (i + 1)} value={r.api} onChange={(e) => setRow(r.row, { api: e.target.value as KeyApi })}>
-                  {API_CHOICES.map((c) => (
+                <select aria-label={"API, model " + (i + 1)} value={r.api} onChange={(e) => setRow(r.row, { api: e.target.value as KeyModelApi })}>
+                  {MODEL_API_CHOICES.map((c) => (
                     <option key={c.value} value={c.value}>
                       {c.label}
                     </option>
@@ -261,25 +262,27 @@ function KeyedSettings({ provider, keyed, busy, setBusy }: { provider: ProviderS
               >
                 <X size={14} />
               </button>
-              <div className="keyed-model-efforts" role="group" aria-label={words.models.reasoning + ", model " + (i + 1)}>
-                <small>{words.models.reasoning}</small>
-                <div className="keyed-effort-chips">
-                  {EFFORT_CHOICES.map((level) => {
-                    const active = r.efforts.includes(level);
-                    return (
-                      <button
-                        key={level}
-                        type="button"
-                        className={"keyed-effort-chip" + (active ? " active" : "")}
-                        aria-pressed={active}
-                        onClick={() => toggleEffort(r, level)}
-                      >
-                        {level}
-                      </button>
-                    );
-                  })}
+              {r.api !== "decisions" && (
+                <div className="keyed-model-efforts" role="group" aria-label={words.models.reasoning + ", model " + (i + 1)}>
+                  <small>{words.models.reasoning}</small>
+                  <div className="keyed-effort-chips">
+                    {EFFORT_CHOICES.map((level) => {
+                      const active = r.efforts.includes(level);
+                      return (
+                        <button
+                          key={level}
+                          type="button"
+                          className={"keyed-effort-chip" + (active ? " active" : "")}
+                          aria-pressed={active}
+                          onClick={() => toggleEffort(r, level)}
+                        >
+                          {level}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
               {shown.models?.[r.row] && (
                 <small className="error-text keyed-model-problem" role="alert">
                   {shown.models[r.row]}

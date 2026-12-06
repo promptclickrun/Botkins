@@ -32,6 +32,16 @@ test("the trace reads the same on the phone", () => {
   assert.match(routingSummary({ model: "off" }, null), /^Off for this project/);
 });
 
+test("mobile decision menu keys never contain NUL bytes so UIMenu on iOS NewArch never truncates or collides models", () => {
+  const { readFileSync } = require("node:fs") as typeof import("node:fs");
+  const routingSrc = readFileSync(join(__dirname, "../src/features/projects/DecisionRouting.tsx"), "utf8");
+  const coordSrc = readFileSync(join(__dirname, "../src/features/projects/ProjectCoordinatorPage.tsx"), "utf8");
+  assert.equal(routingSrc.includes("\\u0000"), false, "DecisionRouting.tsx must not use NUL in MenuView action IDs");
+  assert.equal(coordSrc.includes("\\u0000"), false, "ProjectCoordinatorPage.tsx must not use NUL in MenuView action IDs");
+  assert.equal(routingSrc.includes("\u0000"), false, "DecisionRouting.tsx must not contain raw NUL bytes");
+  assert.equal(coordSrc.includes("\u0000"), false, "ProjectCoordinatorPage.tsx must not contain raw NUL bytes");
+});
+
 test("routeMobileCall routes testProjectRouting solely by projectId, never inspecting sample text", () => {
   const ctx = { primaryId: "hostA", poolIds: ["hostA", "hostB"], settingsHostId: "hostA" };
   const sampleWithScopedId = idForHost("hostB", "proj99", "hostA") + " look at this sample";

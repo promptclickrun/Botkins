@@ -11,7 +11,7 @@ import type { KeyedProvider, ProviderStatus } from "@/link/types";
 import { refresh } from "@/state/hooks";
 import { api } from "@/state/link";
 import { Button, Field, Group, haptic, IconButton, IconTile, Label, radius, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
-import { API_CHOICES, configFromForm, EFFORT_CHOICES, formChanged, formFromConfig, formProblems, hasProblems, type KeyedForm, keyedParts, keyedWords, keyPage, type ModelRow, newRow } from "./keyed";
+import { API_CHOICES, configFromForm, EFFORT_CHOICES, formChanged, formFromConfig, formProblems, hasProblems, type KeyedForm, keyedParts, keyedWords, keyPage, MODEL_API_CHOICES, type ModelRow, newRow } from "./keyed";
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : "That didn't work. Try again.");
 
@@ -153,38 +153,40 @@ export function KeyedSettings({ provider, keyed }: { provider: ProviderStatus; k
                     <T variant="label" color="muted" style={{ paddingHorizontal: space.xs }}>
                       API
                     </T>
-                    <Segmented options={API_CHOICES} value={r.api} onChange={(value) => setRow(r.row, { api: value })} />
+                    <Segmented options={MODEL_API_CHOICES} value={r.api} onChange={(value) => setRow(r.row, { api: value })} />
                   </View>
                 )}
-                <View style={{ gap: 6 }}>
-                  <T variant="label" color="muted" style={{ paddingHorizontal: space.xs }}>
-                    {words.models.reasoning}
-                  </T>
-                  <View style={styles.efforts}>
-                    {EFFORT_CHOICES.map((level) => {
-                      const active = r.efforts.includes(level);
-                      return (
-                        <Tap
-                          key={level}
-                          onPress={() => toggleEffort(r, level)}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: active }}
-                          style={[
-                            styles.effortChip,
-                            {
-                              borderColor: active ? colors.accent : colors.line,
-                              backgroundColor: active ? colors.accentSoft : colors.canvas,
-                            },
-                          ]}
-                        >
-                          <T variant="footnote" weight={active ? "600" : "400"} color={active ? "accent" : "muted"}>
-                            {level}
-                          </T>
-                        </Tap>
-                      );
-                    })}
+                {r.api !== "decisions" && (
+                  <View style={{ gap: 6 }}>
+                    <T variant="label" color="muted" style={{ paddingHorizontal: space.xs }}>
+                      {words.models.reasoning}
+                    </T>
+                    <View style={styles.efforts}>
+                      {EFFORT_CHOICES.map((level) => {
+                        const active = r.efforts.includes(level);
+                        return (
+                          <Tap
+                            key={level}
+                            onPress={() => toggleEffort(r, level)}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}
+                            style={[
+                              styles.effortChip,
+                              {
+                                borderColor: active ? colors.accent : colors.line,
+                                backgroundColor: active ? colors.accentSoft : colors.canvas,
+                              },
+                            ]}
+                          >
+                            <T variant="footnote" weight={active ? "600" : "400"} color={active ? "accent" : "muted"}>
+                              {level}
+                            </T>
+                          </Tap>
+                        );
+                      })}
+                    </View>
                   </View>
-                </View>
+                )}
               </View>
             ))}
             <Button title={words.models.add} icon={Plus} variant="secondary" wide onPress={() => set({ models: [...form.models, newRow()] })} />

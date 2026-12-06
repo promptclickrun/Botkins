@@ -200,7 +200,10 @@ export class KeyedProvider extends ModelProvider {
   async models() {
     if (this.id === "openrouter") return this.openRouterModels();
     const config = this.config();
-    const configured = (config.models ?? []).map((model) => this.entry(model.id, model, config));
+    // Decision models (`api: "decisions"` or known decision-only names) never hold a chat: they belong in the Decision model picker only.
+    const configured = (config.models ?? [])
+      .filter((model) => model.api !== "decisions" && !DECISION_ID.test(model.id))
+      .map((model) => this.entry(model.id, model, config));
     if (this.id === "foundry") return configured;
     // The server's own list (ids only), with the configured models over it.
     let found = [];
@@ -212,8 +215,8 @@ export class KeyedProvider extends ModelProvider {
     // A configured model's own levels win; one configured without levels takes what the server declares.
     const declared = new Map(found.map((item) => [item.id, item.efforts]));
     for (const model of configured) if (!model.efforts.length && declared.get(model.id)?.length) model.efforts = [...declared.get(model.id)];
-    const known = new Set(configured.map((model) => model.id));
-    return [...configured, ...found.filter((item) => !known.has(item.id)).map((item) => this.entry(item.id, { efforts: item.efforts }, config))];
+    const known = new Set((config.models ?? []).map((model) => model.id));
+    return [...configured, ...found.filter((item) => !known.has(item.id) && !DECISION_ID.test(item.id)).map((item) => this.entry(item.id, { efforts: item.efforts }, config))];
   }
   entry(id, model, config) {
     return {
@@ -310,11 +313,14 @@ export class KeyedProvider extends ModelProvider {
         .map((m) => {
           const price = Number(m.pricing?.prompt);
           return { id: m.id, name: typeof m.name === "string" && m.name.trim() ? m.name.trim() : m.id, ...(Number.isFinite(price) && { price: price * 1e6 }) };
-        });
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
       this.decisions = { time: Date.now(), models };
       return models;
     }
-    return (this.config().models ?? []).filter((m) => DECISION_ID.test(m.id) || DECISION_ID.test(m.name ?? "")).map((m) => ({ id: m.id, name: m.name ?? m.id }));
+    return (this.config().models ?? [])
+      .filter((m) => m.api === "decisions" || DECISION_ID.test(m.id) || DECISION_ID.test(m.name ?? ""))
+      .map((m) => ({ id: m.id, name: m.name ?? m.id }));
   }
   async openSession() {
     throw new Error(
