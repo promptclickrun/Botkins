@@ -215,7 +215,7 @@
     {
      "id": "are-there-limits-on-routines",
      "question": "Are there limits on routines?",
-     "answer": "A bot can make at most 25 routines, none more often than every 15 minutes. Panel refreshes faster than every 15 minutes need an extra confirmation.",
+     "answer": "A bot can have up to 500 routines, running as often as every minute. Schedules faster than every 15 minutes show a cost confirmation in the CLI and for panel refreshes.",
      "url": "https://botkins.app/faq#are-there-limits-on-routines"
     },
     {
@@ -455,7 +455,7 @@
     {
      "id": "built-in-limits",
      "question": "Built-in limits",
-     "answer": "- Group chats: 2 to 6 bots.\n- Teammate asks: 8 per reply. Subagents: 16 per reply, 8 at once.\n- Tasks at once: 2 by default, up to 16.\n- Bot instructions: 30,000 characters. Profile files: 64 KB each. Memory: 24,000 characters.\n- Routines a bot can make: 25, no more often than every 15 minutes.\n- Script routines: 10 minutes per run.\n- Paired devices: 20 per computer.\n- Side panes: 8 per chat.\n- iMessage or Mail sends using the Mac chat tools: 5 per reply, each confirmed. Channel Hooks have separate rules.",
+     "answer": "- Group chats: 2 to 6 bots.\n- Teammate asks: 8 per reply. Subagents: 16 per reply, 8 at once.\n- Tasks at once: 2 by default, up to 16.\n- Bot instructions: 30,000 characters. Profile files: 64 KB each. Memory: 24,000 characters.\n- Routines per bot: up to 500, running as often as every minute.\n- Script routines: 10 minutes per run.\n- Paired devices: 20 per computer.\n- Side panes: 8 per chat.\n- iMessage or Mail sends using the Mac chat tools: 5 per reply, each confirmed. Channel Hooks have separate rules.",
      "url": "https://botkins.app/faq#built-in-limits"
     },
     {

@@ -130,14 +130,21 @@ export function zonedTime(date, time, zone) {
   return wall - offsetAt(first, zone);
 }
 
-/** True when a five-field cron never fires more than once in 15 minutes (checked over its next runs). */
-export function slowEnough(cron) {
+/** Maximum number of routines a single bot can have. */
+export const MAX_ROUTINES_PER_BOT = 500;
+/** Minimum interval between consecutive runs of a bot-created routine (1 minute). */
+export const MIN_ROUTINE_INTERVAL_MS = 60 * 1000;
+/** Threshold below which CLI/socket routine & panel commands warn about per-turn model cost (15 minutes). */
+export const FAST_SCHEDULE_WARN_MS = 15 * 60 * 1000;
+
+/** True when a five-field cron never fires more often than `minIntervalMs` (checked over its next runs). */
+export function slowEnough(cron, minIntervalMs = MIN_ROUTINE_INTERVAL_MS) {
   try {
     const it = CronExpressionParser.parse(cron, { currentDate: new Date() });
     let last = it.next().getTime();
     for (let k = 0; k < 20; k++) {
       const t = it.next().getTime();
-      if (t - last < 15 * 60 * 1000) return false;
+      if (t - last < minIntervalMs) return false;
       last = t;
     }
     return true;
@@ -494,6 +501,8 @@ export class Routines {
    */
   create(data, now = Date.now(), createdBy, opts = {}) {
     this.ws.bot(data.botId);
+    if (this.list(data.botId).length >= MAX_ROUTINES_PER_BOT)
+      throw new Error(`This bot already has ${MAX_ROUTINES_PER_BOT} routines. Remove one first.`);
     const chat = this.buildChat(data, now, createdBy, opts);
     this.ws.state.chats.unshift(chat);
     this.ws.save();
@@ -1135,10 +1144,10 @@ export class Routines {
           { name: str, instructions: str, ...scriptProps, ...cadenceProps, ...deliverPropCompact, ...notifyPropCompact },
           ["name", "cadence"],
           async (a) => {
-            if (this.list(bot.id).length >= 25) throw new Error("You already have 25 routines. Ask the person which to remove first.");
+            if (this.list(bot.id).length >= MAX_ROUTINES_PER_BOT) throw new Error(`You already have ${MAX_ROUTINES_PER_BOT} routines. Ask the person which to remove first.`);
             const cadence = cadenceOf(a);
-            if (cadence?.kind === "custom" && !slowEnough(cadence.cron))
-              throw new Error("Bots can't create routines that run more often than every 15 minutes. The person can set that up under Routines.");
+            if (cadence?.kind === "custom" && !slowEnough(cadence.cron, MIN_ROUTINE_INTERVAL_MS))
+              throw new Error("Bots can't create routines that run more often than every minute. The person can set that up under Routines.");
             const hasScript = a.script !== undefined && a.script !== null;
             if (!hasScript && !(typeof a.instructions === "string" && a.instructions.trim())) throw new Error("Give the routine instructions, or a script.");
             if (!hasScript && a.followUp) throw new Error("followUp needs a script.");
@@ -1180,8 +1189,8 @@ export class Routines {
         async (a) => {
           const { entry: before } = owned(a.id);
           const cadence = cadenceOf(a);
-          if (cadence?.kind === "custom" && !slowEnough(cadence.cron))
-            throw new Error("Bots can't set routines to run more often than every 15 minutes. The person can set that up under Routines.");
+          if (cadence?.kind === "custom" && !slowEnough(cadence.cron, MIN_ROUTINE_INTERVAL_MS))
+            throw new Error("Bots can't set routines to run more often than every minute. The person can set that up under Routines.");
           const scriptAfter = a.script === undefined ? before.script : a.script;
           const changes = ["name", "instructions", "script", "followUp", "cadence", "time", "days", "date", "cron", "timezone"].filter((key) => a[key] !== undefined);
           if (scriptAfter && changes.length) {

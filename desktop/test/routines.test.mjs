@@ -5,7 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { tickChatSchedules } from "../desktop/schedules.mjs";
-import { compileCadence, describeCadence, zonedTime } from "../desktop/routines.mjs";
+import {
+  compileCadence,
+  describeCadence,
+  FAST_SCHEDULE_WARN_MS,
+  MAX_ROUTINES_PER_BOT,
+  MIN_ROUTINE_INTERVAL_MS,
+  slowEnough,
+  zonedTime,
+} from "../desktop/routines.mjs";
 import { decide, firstLine, inQuietHours } from "../desktop/notify.mjs";
 import { usageCsv, usageReport } from "../desktop/usage.mjs";
 import { changeSettings, defaultSettings } from "../desktop/preferences.mjs";
@@ -704,4 +712,79 @@ test("tickChatSchedules sweeps expired self-destructing routines after a restart
   // At or after deleteAfterRunAt: swept automatically.
   tickChatSchedules(ws, T0 + 6000);
   assert.throws(() => ws.chat(id), /Unknown chat/);
+});
+
+test("routine limits allow every-minute crons and up to 500 routines per bot", async (t) => {
+  assert.equal(MAX_ROUTINES_PER_BOT, 500);
+  assert.equal(MIN_ROUTINE_INTERVAL_MS, 60_000);
+  assert.equal(FAST_SCHEDULE_WARN_MS, 15 * 60_000);
+
+  // slowEnough defaults to the 1-minute floor, while honoring explicit thresholds.
+  assert.equal(slowEnough("* * * * *"), true);
+  assert.equal(slowEnough("*/5 * * * *"), true);
+  assert.equal(slowEnough("*/15 * * * *"), true);
+  assert.equal(slowEnough("* * * * * *"), false);
+  assert.equal(slowEnough("* * * * *", FAST_SCHEDULE_WARN_MS), false);
+  assert.equal(slowEnough("*/15 * * * *", FAST_SCHEDULE_WARN_MS), true);
+
+  const { ws } = setup(t);
+  const r = ws.panels.routines;
+  const pipChat = ws.createChat("pip");
+  const turn = activeTurn(ws, pipChat, {});
+  const pip = toolMap(ws, "pip", pipChat, turn.run, turn.task);
+
+  // Bot can create and update a routine to run every minute via routine_create / routine_update.
+  const minute = JSON.parse(
+    await pip.routine_create.handler({
+      name: "Every minute",
+      instructions: "Check queue.",
+      cadence: "custom",
+      cron: "* * * * *",
+      timezone: "UTC",
+    }),
+  );
+  assert.equal(minute.cadence, "Custom · * * * * *");
+  const updated = JSON.parse(
+    await pip.routine_update.handler({
+      id: minute.id,
+      cadence: "custom",
+      cron: "*/2 * * * *",
+      timezone: "UTC",
+    }),
+  );
+  assert.equal(updated.cadence, "Custom · */2 * * * *");
+
+  // Seed 499 more routines on pip (total 500) without triggering 500 disk writes.
+  for (let i = 1; i < MAX_ROUTINES_PER_BOT; i++) {
+    ws.state.chats.push({
+      id: "r-" + i,
+      botId: "pip",
+      title: "Routine · R" + i,
+      messages: [],
+      schedules: [{ id: 1, routine: true, enabled: true, name: "R" + i, prompt: "Hi", cadence: { kind: "daily", time: "09:00" }, cron: "0 9 * * *", timezone: "UTC", recurring: true, nextAt: T0 + 60_000 }],
+    });
+  }
+  assert.equal(r.list("pip").length, 500);
+
+  // The 501st routine is rejected both via the bot tool and via Routines.create().
+  await assert.rejects(
+    async () =>
+      pip.routine_create.handler({
+        name: "One too many",
+        instructions: "Nope.",
+        cadence: "daily",
+        time: "09:00",
+        timezone: "UTC",
+      }),
+    /already have 500 routines/,
+  );
+  assert.throws(
+    () => r.create({ botId: "pip", name: "One too many", prompt: "Nope.", cadence: { kind: "daily", time: "09:00" }, timezone: "UTC" }, T0),
+    /already has 500 routines/,
+  );
+
+  // Another bot still has its own 500-routine quota.
+  const otherId = r.create({ botId: "scout", name: "Scout routine", prompt: "Hi", cadence: { kind: "custom", cron: "* * * * *" }, timezone: "UTC" }, T0);
+  assert.ok(ws.chat(otherId));
+  ws.active.delete(pipChat);
 });

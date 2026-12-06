@@ -9,7 +9,7 @@
 // (`routines.list`, `routines.run`, `routines.pause` and `routines.resume` are in control.mjs.)
 import { nextTime } from "../panels.mjs";
 import { sameNotifyChannels } from "../channels/types.mjs";
-import { compileCadence, deleteAfterRunField, deliveryField, describeCadence, notifyField, slowEnough } from "../routines.mjs";
+import { compileCadence, deleteAfterRunField, deliveryField, describeCadence, FAST_SCHEDULE_WARN_MS, notifyField, slowEnough } from "../routines.mjs";
 import { routineRunDetail } from "../link/routine-runs.mjs";
 import { ControlError } from "./socket.mjs";
 import { invocationOf, needsScriptYes } from "./script-yes.mjs";
@@ -36,12 +36,12 @@ const series = (cron, zone, first, count) => {
 };
 /** What fields a kind of schedule has. */
 /**
- * How often a repeating schedule runs at its fastest, in whole minutes, when it runs more often than a
- * bot's own routine tool allows; else null. The verdict is the app's own rule, `slowEnough`: two runs
- * less than its limit apart among the next 21 times from now. The words use the same 21 times.
+ * How often a repeating schedule runs at its fastest, in whole minutes, when it runs more often than
+ * the fast-schedule warning threshold (`FAST_SCHEDULE_WARN_MS`, 15 minutes); else null. Checked over
+ * the next 21 times from now.
  */
 const fastEvery = (cron, zone, now) => {
-  if (!cron || slowEnough(cron)) return null;
+  if (!cron || slowEnough(cron, FAST_SCHEDULE_WARN_MS)) return null;
   const times = series(cron, zone, nextTime(cron, zone, now), 21);
   return Math.max(1, Math.round(Math.min(...times.slice(1).map((time, index) => time - times[index])) / 60_000));
 };

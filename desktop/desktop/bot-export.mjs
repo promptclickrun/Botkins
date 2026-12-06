@@ -17,7 +17,7 @@ import { parseTemplateFile, templateFile } from "./templates.mjs";
 import { bubbleColorField } from "./agents.mjs";
 import { textField } from "./panels.mjs";
 import { profileFiles, readProfile, writeProfile } from "./bot-profile-files.mjs";
-import { cadenceField, scriptField, zoneField } from "./routines.mjs";
+import { cadenceField, MAX_ROUTINES_PER_BOT, scriptField, zoneField } from "./routines.mjs";
 import { botVoiceField } from "./link/voice.mjs";
 import { GOAL_CATEGORIES } from "./board.mjs";
 
@@ -26,7 +26,7 @@ export const AGENT_FORMAT = "botkins.agent-bundle";
 export const AGENT_VERSION = 1;
 export const AGENT_EXTENSION = ".botkins-agent.json";
 const MAX_FILE = 2 * 1024 * 1024;
-const MAX_ROUTINES = 50;
+const MAX_ROUTINES = MAX_ROUTINES_PER_BOT;
 const MAX_LIST = 200;
 const SETTINGS = ["always", "deferred", "off"];
 const FAST = ["off", "fast", "ultrafast"];
