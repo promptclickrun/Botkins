@@ -3,6 +3,7 @@ import { random } from "./crypto.mjs";
 import { SILENT } from "./silent-reply.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
+import { memberCanAccessTask } from "./task-roles.mjs";
 
 export const SCOPE_ACTIONS = Object.freeze({
   agents: Object.freeze(["view", "chat", "create", "manage", "delete"]),
@@ -168,7 +169,9 @@ const POLICY = {
   githubAgentSetSettings: "owner",
   githubAgentUnbind: "owner",
   saveTask: "owner",
-  moveTask: "owner",
+  moveTask: ["today", "view"],
+  reviewTask: ["today", "view"],
+  taskNotes: ["today", "view"],
   startTask: "owner",
   deleteTask: "owner",
   refreshPanel: ["today", "use"],
@@ -1334,6 +1337,13 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     if (!routine || maker !== principal.memberId) return "That routine belongs to the owner or another member.";
     if (!visible(role, routine.botId)) return "That bot isn't available to your team role.";
   }
+  // Task actor roles ("task-roles-v1"): a team member may act on or inspect notes of a task where they are assigned, a reviewer, or the orchestrator.
+  if (method === "moveTask" || method === "reviewTask" || method === "taskNotes") {
+    const targetTask = typeof args[0] === "string" ? lookup("task", args[0], lookups) : null;
+    if (!targetTask || !memberCanAccessTask(targetTask, principal.memberId)) {
+      return "Only the owner or a person assigned to or reviewing this task can do that.";
+    }
+  }
   const chatId = chatIdOf(method, args, lookups);
   if (chatId) {
     const chat = lookup("chat", chatId, lookups);
@@ -1516,6 +1526,15 @@ export function filterParts(parts, principal, team, extra = {}) {
   const out = { ...parts };
   // `sections` are the owner's arrangement of Home; a member arranges their own view (below).
   for (const name of ["credentials", "channels", "phones", "asks", "voice", "host", "projects", "projectPanels", "tasks", "templates", "sections"]) delete out[name];
+  // Tasks assigned to, reviewed by, or orchestrated by this team member ("task-roles-v1") stay visible to them.
+  if (Array.isArray(parts.tasks)) {
+    const memberTasks = parts.tasks.filter((task) => memberCanAccessTask(task, me));
+    if (memberTasks.length) {
+      const parentIds = new Set(memberTasks.map((t) => t.parentId).filter(Boolean));
+      const parentEpics = parentIds.size ? parts.tasks.filter((t) => t.kind === "epic" && parentIds.has(t.id) && !memberTasks.some((m) => m.id === t.id)) : [];
+      out.tasks = [...memberTasks, ...parentEpics];
+    }
+  }
   // A bot as a member sees it: without what the owner wrote for it or where it came from, and with
   // the member's own hidden and pinned marks and order. The owner's marks are the owner's.
   const mayManage = can("agents", "manage");

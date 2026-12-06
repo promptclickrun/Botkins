@@ -2,6 +2,7 @@
 // what order, the routines that run next, a project's progress, and the day word beside a routine's
 // time. No React Native imports, so tests/work-overview.test.ts runs it.
 import type { BotTask, Project, TaskStatus } from "@/link/types";
+import { reviewProgress } from "./taskViews";
 
 /** The chips over the tasks: what is moving (or waiting on the person), what was put off, and what is done. */
 export type TaskView = "active" | "later" | "done";
@@ -11,15 +12,30 @@ const VIEW_OF: Record<TaskStatus, TaskView> = { review: "active", blocked: "acti
 const STATUS_RANK: Record<TaskStatus, number> = { review: 0, blocked: 0, working: 2, ready: 3, later: 4, done: 5 };
 const PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, low: 3 } as const;
 
-type TaskLike = Pick<BotTask, "id" | "kind" | "status" | "priority" | "updatedAt" | "reviewerBotId">;
+type TaskLike = Pick<BotTask, "id" | "kind" | "status" | "priority" | "updatedAt" | "reviewerBotId"> &
+  Partial<Pick<BotTask, "reviewers" | "reviewRule" | "reviewDecisions" | "review" | "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson" | "assignee" | "botId">>;
 
 const isWorkerTask = (task: Pick<BotTask, "kind" | "status">) => task.status !== "archived" && task.kind !== "epic";
 
-const rankOf = (task: TaskLike) => (task.status === "review" && task.reviewerBotId ? 1 : STATUS_RANK[task.status as TaskStatus]);
+const rankOf = (task: TaskLike) => (task.status === "review" && !taskNeedsPerson(task) ? 1 : STATUS_RANK[task.status as TaskStatus]);
 
-/** Whether a task waits for the person rather than an orchestrating bot. */
-export const taskNeedsPerson = (task: Pick<BotTask, "kind" | "status" | "reviewerBotId">) =>
-  task.kind !== "epic" && (task.status === "blocked" || (task.status === "review" && !task.reviewerBotId));
+/** Whether a task waits for `personId` (defaults to "owner") rather than solely on a bot reviewer. */
+export const taskNeedsPerson = (
+  task: Pick<BotTask, "kind" | "status" | "reviewerBotId"> &
+    Partial<Pick<BotTask, "reviewers" | "reviewRule" | "reviewDecisions" | "review" | "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson">>,
+  personId = "owner",
+): boolean => {
+  if (task.kind === "epic") return false;
+  if (task.status === "blocked") return true;
+  if (task.status !== "review") return false;
+  if (Array.isArray(task.reviewers)) {
+    const prog = reviewProgress({ ...task, createdBy: task.createdBy ?? "person" });
+    if (prog.pending.some((r) => r.kind === "person" && r.id === personId)) return true;
+    // If explicit reviewers are set and none of the pending reviewers is this person, it does not need them.
+    if (prog.reviewers.length > 0) return false;
+  }
+  return !task.reviewerBotId;
+};
 
 /** The tasks a chip shows, in order. Archived tasks and Epics show under none. Done is newest first; the others go by status, then priority, then the latest change. */
 export function tasksIn<T extends TaskLike>(tasks: T[], view: TaskView): T[] {
@@ -38,11 +54,11 @@ export function taskCounts(tasks: TaskLike[]): Record<TaskView, number> {
 }
 
 /** The Tasks page's Active chip in its groups, each already in order. */
-export function activeGroups<T extends TaskLike>(tasks: T[]): { title: "Needs you" | "Reviewing" | "Working" | "Ready"; tasks: T[] }[] {
+export function activeGroups<T extends TaskLike>(tasks: T[], personId = "owner"): { title: "Needs you" | "Reviewing" | "Working" | "Ready"; tasks: T[] }[] {
   const active = tasksIn(tasks, "active");
   return [
-    { title: "Needs you" as const, tasks: active.filter((task) => taskNeedsPerson(task)) },
-    { title: "Reviewing" as const, tasks: active.filter((task) => task.status === "review" && Boolean(task.reviewerBotId)) },
+    { title: "Needs you" as const, tasks: active.filter((task) => taskNeedsPerson(task, personId)) },
+    { title: "Reviewing" as const, tasks: active.filter((task) => task.status === "review" && !taskNeedsPerson(task, personId)) },
     { title: "Working" as const, tasks: active.filter((task) => task.status === "working") },
     { title: "Ready" as const, tasks: active.filter((task) => task.status === "ready") },
   ].filter((group) => group.tasks.length);
@@ -61,23 +77,27 @@ export const STAGES: { id: TaskStage; label: string; empty: string }[] = [
   { id: "reviewing", label: "Review", empty: "Nothing in review" },
   { id: "done", label: "Done", empty: "Nothing done yet" },
 ];
-export function stageOf(task: Pick<BotTask, "kind" | "status" | "reviewerBotId">): TaskStage | null {
+export function stageOf(
+  task: Pick<BotTask, "kind" | "status" | "reviewerBotId"> &
+    Partial<Pick<BotTask, "reviewers" | "reviewRule" | "reviewDecisions" | "review" | "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson">>,
+  personId = "owner",
+): TaskStage | null {
   if (task.kind === "epic") return null;
-  if (taskNeedsPerson(task)) return null;
+  if (taskNeedsPerson(task, personId)) return null;
   if (task.status === "review") return "reviewing";
   return task.status === "later" || task.status === "ready" || task.status === "working" || task.status === "done" ? task.status : null;
 }
 /** Needs you, and each stage's tasks in order: by priority then the latest change, Done newest first. */
-export function pipeline<T extends TaskLike>(tasks: T[]): { needs: T[]; stages: Record<TaskStage, T[]> } {
+export function pipeline<T extends TaskLike>(tasks: T[], personId = "owner"): { needs: T[]; stages: Record<TaskStage, T[]> } {
   const live = tasks.filter((task) => isWorkerTask(task));
   const stages: Record<TaskStage, T[]> = { later: [], ready: [], working: [], reviewing: [], done: [] };
   for (const task of live) {
-    const stage = stageOf(task);
+    const stage = stageOf(task, personId);
     if (stage) stages[stage].push(task);
   }
   for (const id of Object.keys(stages) as TaskStage[])
     stages[id].sort((a, b) => (id === "done" ? b.updatedAt - a.updatedAt : PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || b.updatedAt - a.updatedAt));
-  const needs = live.filter((task) => taskNeedsPerson(task)).sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || b.updatedAt - a.updatedAt);
+  const needs = live.filter((task) => taskNeedsPerson(task, personId)).sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || b.updatedAt - a.updatedAt);
   return { needs, stages };
 }
 /** The stage the page opens on: where something moves (Working, then Ready, Review, Later), else Done. */

@@ -11,7 +11,8 @@
 //  - `projects.chat` opens a chat in YOLO mode only when the caller marks that it agreed (see the call).
 import { existsSync, realpathSync } from "node:fs";
 import { relative, sep } from "node:path";
-import { KINDS, LANES, PRIORITIES, REVIEW_MODES } from "../tasks.mjs";
+import { KINDS, LANES, PRIORITIES, REVIEW_MODES, REVIEW_RULES } from "../tasks.mjs";
+import { taskAssignee, taskNeedsSpecificPerson, taskOrchestrator, taskReviewRule, taskReviewers } from "../link/task-roles.mjs";
 import { NOTE_KINDS } from "../notes.mjs";
 import { PROJECT_COLORS } from "../projects.mjs";
 import { ControlError } from "./socket.mjs";
@@ -122,6 +123,40 @@ export function projectsApi({ workspace, handlers, bot }) {
   const tasks = () => state().tasks ?? [];
   const task = (ref) => pick(tasks(), ref, "task", "botkins tasks list", (entry) => entry.title);
   const botName = (id) => state().bots.find((entry) => entry.id === id)?.name ?? null;
+  const resolveActor = (ref, what = "actor") => {
+    if (ref === undefined) return undefined;
+    if (ref === null || ref === "") return null;
+    if (typeof ref === "object" && !Array.isArray(ref)) {
+      if (ref.kind === "bot") return { kind: "bot", id: bot(ref.id).id };
+      if (ref.kind === "person") {
+        const raw = String(ref.id ?? "").trim();
+        if (!raw || raw.toLowerCase() === "owner" || raw.toLowerCase() === "person") return { kind: "person", id: "owner" };
+        const matched = workspace.tasks.people().find((p) => p.id === raw || p.name.toLowerCase() === raw.toLowerCase());
+        if (matched) return { kind: "person", id: matched.id };
+        throw new ControlError("Unknown person " + raw + ".", "NOT_FOUND");
+      }
+      throw new ControlError("Invalid " + what + ".", "BAD_ARGUMENT");
+    }
+    const raw = String(ref).trim();
+    if (!raw) return null;
+    const lower = raw.toLowerCase();
+    if (lower === "owner" || lower === "person") return { kind: "person", id: "owner" };
+    if (lower.startsWith("bot:")) return { kind: "bot", id: bot(raw.slice(4)).id };
+    if (lower.startsWith("person:")) {
+      const pRef = raw.slice(7).trim();
+      if (!pRef || pRef.toLowerCase() === "owner" || pRef.toLowerCase() === "person") return { kind: "person", id: "owner" };
+      const matched = workspace.tasks.people().find((p) => p.id === pRef || p.name.toLowerCase() === pRef.toLowerCase());
+      if (matched) return { kind: "person", id: matched.id };
+      throw new ControlError("Unknown person " + pRef + ".", "NOT_FOUND");
+    }
+    const botMatch = state().bots.find((b) => b.id === raw || b.name.toLowerCase() === lower);
+    if (botMatch) return { kind: "bot", id: botMatch.id };
+    const personMatch = workspace.tasks.people().find((p) => p.id === raw || p.name.toLowerCase() === lower);
+    if (personMatch) return { kind: "person", id: personMatch.id };
+    // Fall back to bot prefix matcher for friendly CLI error/prefix matching.
+    return { kind: "bot", id: bot(raw).id };
+  };
+  const actorView = (actor) => (actor ? { kind: actor.kind, id: actor.id, name: workspace.tasks.actorLabel(actor) ?? actor.id } : null);
   const tied = (t) => ({ id: t.id, title: t.title, status: t.status });
   const note = (id) => {
     const found = workspace.notes.find(text(id, 80, "a note's id"));
@@ -137,36 +172,48 @@ export function projectsApi({ workspace, handlers, bot }) {
       ...(data.after !== undefined && { dependsOn: (data.after ?? []).map((ref) => task(ref).id) }),
     };
   };
-  const taskView = (t) => ({
-    id: t.id,
-    kind: t.kind === "epic" ? "epic" : "task",
-    title: t.title,
-    details: t.body ?? "",
-    status: t.status,
-    priority: t.priority,
-    bot: botName(t.botId),
-    botId: t.botId ?? null,
-    createdBy: t.createdBy === "person" ? "person" : (botName(t.createdBy) ?? "a bot"),
-    ...(t.review && { review: t.review }),
-    ...(t.orchestratorBotId && { orchestratorBotId: t.orchestratorBotId, orchestrator: botName(t.orchestratorBotId) ?? "a bot" }),
-    ...(t.reviewerBotId && { reviewerBotId: t.reviewerBotId, reviewer: botName(t.reviewerBotId) ?? "a bot" }),
-    ...(t.kind === "epic" && { progress: workspace.tasks.epicProgress(t) }),
-    // What the task is tied to (desktop/tasks.mjs, `links`): its project, the task it is a part of, and the tasks it waits on.
-    ...(projects().some((p) => p.id === t.projectId) && { project: named(projects().find((p) => p.id === t.projectId)) }),
-    ...(tasks().some((other) => other.id === t.parentId) && { parent: tied(tasks().find((other) => other.id === t.parentId)) }),
-    ...(t.dependsOn?.length && { dependsOn: t.dependsOn.map((id) => tasks().find((other) => other.id === id)).filter(Boolean).map(tied) }),
-    ...(workspace.tasks.waitingOn(t).length && { waitingOn: workspace.tasks.waitingOn(t).map(tied) }),
-    ...(workspace.tasks.subtasks(t).length && { subtasks: workspace.tasks.subtasks(t).map(tied) }),
-    ...(t.problem && { problem: t.problem }),
-    ...(t.attachments?.length && { attachments: t.attachments }),
-    ...(t.result && { result: t.result }),
-    ...(t.chatId && { chatId: t.chatId }),
-    ...(t.orchestrationChatId && { orchestrationChatId: t.orchestrationChatId }),
-    ...(t.reviewChatId && { reviewChatId: t.reviewChatId }),
-    ...(t.history?.length && { history: t.history }),
-    createdAt: iso(t.createdAt),
-    updatedAt: iso(t.updatedAt),
-  });
+  const taskView = (t) => {
+    const epic = workspace.tasks.ancestorEpic(t);
+    const proj = t.projectId ? projects().find((p) => p.id === t.projectId) ?? null : null;
+    const assigneeActor = taskAssignee(t);
+    const orchActor = taskOrchestrator(t);
+    const reviewerActors = taskReviewers(t, { epic, project: proj, isBot: (id) => state().bots.some((b) => b.id === id) });
+    return {
+      id: t.id,
+      kind: t.kind === "epic" ? "epic" : "task",
+      title: t.title,
+      details: t.body ?? "",
+      status: t.status,
+      priority: t.priority,
+      bot: botName(t.botId),
+      botId: t.botId ?? null,
+      ...(assigneeActor && { assignee: actorView(assigneeActor) }),
+      createdBy: t.createdBy === "person" ? "person" : (botName(t.createdBy) ?? "a bot"),
+      ...(t.review && { review: t.review }),
+      ...(orchActor && { orchestratorActor: actorView(orchActor), orchestrator: workspace.tasks.actorLabel(orchActor) ?? orchActor.id }),
+      ...(t.orchestratorBotId && { orchestratorBotId: t.orchestratorBotId }),
+      ...(reviewerActors.length > 0 && { reviewers: reviewerActors.map(actorView), ...(t.reviewRule && { reviewRule: taskReviewRule(t) }) }),
+      ...(t.reviewDecisions && Object.keys(t.reviewDecisions).length > 0 && { reviewDecisions: t.reviewDecisions }),
+      ...(t.reviewerBotId && { reviewerBotId: t.reviewerBotId, reviewer: botName(t.reviewerBotId) ?? "a bot" }),
+      ...(t.targetDate && { targetDate: t.targetDate }),
+      ...(t.kind === "epic" && { progress: workspace.tasks.epicProgress(t) }),
+      // What the task is tied to (desktop/tasks.mjs, `links`): its project, the task it is a part of, and the tasks it waits on.
+      ...(proj && { project: named(proj) }),
+      ...(tasks().some((other) => other.id === t.parentId) && { parent: tied(tasks().find((other) => other.id === t.parentId)) }),
+      ...(t.dependsOn?.length && { dependsOn: t.dependsOn.map((id) => tasks().find((other) => other.id === id)).filter(Boolean).map(tied) }),
+      ...(workspace.tasks.waitingOn(t).length && { waitingOn: workspace.tasks.waitingOn(t).map(tied) }),
+      ...(workspace.tasks.subtasks(t).length && { subtasks: workspace.tasks.subtasks(t).map(tied) }),
+      ...(t.problem && { problem: t.problem }),
+      ...(t.attachments?.length && { attachments: t.attachments }),
+      ...(t.result && { result: t.result }),
+      ...(t.chatId && { chatId: t.chatId }),
+      ...(t.orchestrationChatId && { orchestrationChatId: t.orchestrationChatId }),
+      ...(t.reviewChatId && { reviewChatId: t.reviewChatId }),
+      ...(t.history?.length && { history: t.history }),
+      createdAt: iso(t.createdAt),
+      updatedAt: iso(t.updatedAt),
+    };
+  };
   const oneOf = (list, value, what) => {
     if (!list.includes(value)) throw new ControlError(what + " is one of " + list.join(", ") + ".", "BAD_ARGUMENT");
     return value;
@@ -426,30 +473,65 @@ export function projectsApi({ workspace, handlers, bot }) {
     },
 
     // ── Tasks (the board is the whole app's, not a project's) ──
-    /** The board, newest first. `options`: { status?, bot?, kind?, project?, parent? }. */
+    /** The board, newest first. `options`: { status?, bot?, assignee?, kind?, project?, parent? }. */
     "tasks.list"([options = {}]) {
       const only = options?.bot ? bot(options.bot).id : null;
+      const assigneeActor = options?.assignee ? resolveActor(options.assignee, "assignee") : null;
       const lane = options?.status === undefined ? null : oneOf([...LANES, "archived"], options.status, "A status");
       const kind = options?.kind === undefined ? null : oneOf(KINDS, options.kind, "A kind");
       const proj = options?.project === undefined ? null : project(options.project).id;
       const parent = options?.parent === undefined ? null : task(options.parent).id;
       return tasks()
-        .filter((entry) => (!only || entry.botId === only) && (!lane || entry.status === lane) && (!kind || (entry.kind ?? "task") === kind) && (!proj || entry.projectId === proj) && (!parent || entry.parentId === parent))
+        .filter((entry) => {
+          if (only && entry.botId !== only) return false;
+          if (assigneeActor) {
+            const current = taskAssignee(entry);
+            if (!current || current.kind !== assigneeActor.kind || current.id !== assigneeActor.id) return false;
+          }
+          if (lane && entry.status !== lane) return false;
+          if (kind && (entry.kind ?? "task") !== kind) return false;
+          if (proj && entry.projectId !== proj) return false;
+          if (parent && entry.parentId !== parent) return false;
+          return true;
+        })
+        .map(taskView);
+    },
+    "tasks.inbox"([options = {}]) {
+      const personRef = options?.person ? resolveActor(options.person, "person") : { kind: "person", id: "owner" };
+      if (!personRef || personRef.kind !== "person") throw new ControlError("Give a person id or name for --person.", "BAD_ARGUMENT");
+      const proj = options?.project === undefined ? null : project(options.project).id;
+      const isBot = (id) => state().bots.some((b) => b.id === id);
+      return tasks()
+        .filter((entry) => {
+          if (proj && entry.projectId !== proj) return false;
+          const epic = workspace.tasks.ancestorEpic(entry);
+          const p = entry.projectId ? projects().find((item) => item.id === entry.projectId) ?? null : null;
+          return taskNeedsSpecificPerson(entry, personRef.id, { epic, project: p, isBot });
+        })
         .map(taskView);
     },
     "tasks.get": ([ref]) => taskView(task(ref)),
-    /** A new task or epic: { title, kind?, details?, bot?, orchestrator?, review?, priority?, status?, project?, parent?, after? }. */
+    /** A new task or epic: { title, kind?, details?, bot?, assignee?, orchestrator?, reviewers?, reviewRule?, review?, targetDate?, priority?, status?, project?, parent?, after? }. */
     async "tasks.add"([data = {}, mark]) {
       if (!data || typeof data !== "object" || Array.isArray(data)) throw new ControlError("Give the task a title.", "BAD_ARGUMENT");
       // A task that is a script command runs that script with no model (desktop/script-commands.mjs): the person agrees first.
       needsScriptYes(workspace, (typeof data.details === "string" && data.details.trim()) || data.title, mark, "This task");
-      const orchRef = data.orchestrator ?? data.reviewer;
+      const assigneeActor = data.assignee !== undefined ? resolveActor(data.assignee, "assignee") : (data.bot ? { kind: "bot", id: bot(data.bot).id } : null);
+      const orchRef = data.orchestrator !== undefined ? data.orchestrator : (data.reviewers === undefined ? data.reviewer : undefined);
+      const orchActor = orchRef !== undefined ? resolveActor(orchRef, "orchestrator") : undefined;
+      const reviewerActors = data.reviewers !== undefined
+        ? (Array.isArray(data.reviewers) ? data.reviewers : [data.reviewers]).map((r) => resolveActor(r, "reviewer")).filter(Boolean)
+        : undefined;
       const id = await handlers.saveTask({
         title: data.title,
         ...(data.kind !== undefined && { kind: oneOf(KINDS, data.kind, "A kind") }),
         body: data.details,
-        botId: data.bot ? bot(data.bot).id : null,
-        ...(orchRef !== undefined && { orchestratorBotId: orchRef ? bot(orchRef).id : null }),
+        botId: assigneeActor?.kind === "bot" ? assigneeActor.id : null,
+        ...(assigneeActor && { assignee: assigneeActor }),
+        ...(orchActor !== undefined && { orchestrator: orchActor }),
+        ...(reviewerActors !== undefined && { reviewers: reviewerActors }),
+        ...(data.reviewRule !== undefined && { reviewRule: oneOf(REVIEW_RULES, data.reviewRule, "A review rule") }),
+        ...(data.targetDate !== undefined && { targetDate: data.targetDate }),
         ...(data.review !== undefined && { review: oneOf(REVIEW_MODES, data.review, "A review mode") }),
         ...(data.priority !== undefined && { priority: oneOf(PRIORITIES, data.priority, "A priority") }),
         ...(data.status !== undefined && { status: oneOf(LANES, data.status, "A status") }),
@@ -458,22 +540,37 @@ export function projectsApi({ workspace, handlers, bot }) {
       });
       return taskView(task(id));
     },
-    /** Changes { title?, kind?, details?, bot?, orchestrator?, review?, priority?, project?, parent?, after? }. */
+    /** Changes { title?, kind?, details?, bot?, assignee?, orchestrator?, reviewers?, reviewRule?, review?, targetDate?, priority?, project?, parent?, after? }. */
     async "tasks.edit"([ref, patch = {}, mark]) {
       const found = task(ref);
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new ControlError("Give what to change.", "BAD_ARGUMENT");
-      if (!["title", "kind", "details", "bot", "orchestrator", "reviewer", "review", "priority", "project", "parent", "after", "attachments"].some((key) => patch[key] !== undefined)) throw new ControlError("Give what to change.", "BAD_ARGUMENT");
+      if (!["title", "kind", "details", "bot", "assignee", "orchestrator", "reviewer", "reviewers", "reviewRule", "review", "targetDate", "priority", "project", "parent", "after", "attachments"].some((key) => patch[key] !== undefined)) throw new ControlError("Give what to change.", "BAD_ARGUMENT");
       const after = { title: patch.title ?? found.title, body: patch.details ?? found.body };
       needsScriptYes(workspace, (typeof after.body === "string" && after.body.trim()) || after.title, mark, "This task");
-      const orchProvided = patch.orchestrator !== undefined || patch.reviewer !== undefined;
+      const assigneeProvided = patch.assignee !== undefined || patch.bot !== undefined;
+      const assigneeActor = patch.assignee !== undefined
+        ? resolveActor(patch.assignee, "assignee")
+        : patch.bot !== undefined
+          ? (patch.bot === null ? null : { kind: "bot", id: bot(patch.bot).id })
+          : undefined;
+      const orchProvided = patch.orchestrator !== undefined || (patch.reviewer !== undefined && patch.reviewers === undefined);
       const orchRef = patch.orchestrator !== undefined ? patch.orchestrator : patch.reviewer;
+      const orchActor = orchProvided ? resolveActor(orchRef, "orchestrator") : undefined;
+      const reviewerActors = patch.reviewers !== undefined
+        ? (patch.reviewers === null ? [] : (Array.isArray(patch.reviewers) ? patch.reviewers : [patch.reviewers]).map((r) => resolveActor(r, "reviewer")).filter(Boolean))
+        : undefined;
       await handlers.saveTask({
         id: found.id,
         kind: patch.kind === undefined ? (found.kind ?? "task") : oneOf(KINDS, patch.kind, "A kind"),
         title: patch.title ?? found.title,
         body: patch.details ?? found.body,
-        botId: patch.bot === undefined ? found.botId : patch.bot === null ? null : bot(patch.bot).id,
-        ...(orchProvided && { orchestratorBotId: orchRef === null ? null : bot(orchRef).id }),
+        ...(assigneeProvided
+          ? { assignee: assigneeActor, botId: assigneeActor?.kind === "bot" ? assigneeActor.id : null }
+          : { botId: found.botId }),
+        ...(orchProvided && { orchestrator: orchActor }),
+        ...(reviewerActors !== undefined && { reviewers: reviewerActors }),
+        ...(patch.reviewRule !== undefined && { reviewRule: oneOf(REVIEW_RULES, patch.reviewRule, "A review rule") }),
+        ...(patch.targetDate !== undefined && { targetDate: patch.targetDate }),
         ...(patch.review !== undefined && { review: oneOf(REVIEW_MODES, patch.review, "A review mode") }),
         priority: patch.priority === undefined ? found.priority : oneOf(PRIORITIES, patch.priority, "A priority"),
         ...(patch.attachments !== undefined && { attachments: patch.attachments }),
@@ -481,6 +578,19 @@ export function projectsApi({ workspace, handlers, bot }) {
       });
       return taskView(task(found.id));
     },
+    async "tasks.review"([ref, decision, options = {}]) {
+      const found = task(ref);
+      const checkedDecision = oneOf(["approved", "changes_requested"], decision, "A review decision");
+      const actor = options?.as ? resolveActor(options.as, "reviewer") : { kind: "person", id: "owner" };
+      const note = typeof options?.note === "string" ? options.note : "";
+      if (actor.kind === "person") {
+        await handlers.reviewTask(found.id, checkedDecision, note, actor.id);
+      } else {
+        workspace.tasks.review(found.id, checkedDecision, { actor, note });
+      }
+      return taskView(task(found.id));
+    },
+    "tasks.notes": ([ref]) => handlers.taskNotes(task(ref).id),
     async "tasks.move"([ref, status, markOrOpts, maybeMark]) {
       const found = task(ref);
       const hasNote = markOrOpts && typeof markOrOpts === "object" && Object.hasOwn(markOrOpts, "note");

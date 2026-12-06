@@ -2597,6 +2597,7 @@ export class LinkHost extends EventEmitter {
       // A script command that Botkins keeps: a member may not remove, turn off or replace it (team.mjs).
       scriptCommand: (name) => Object.hasOwn(state.skills?.scripts ?? {}, name),
       run: (id) => (state.runs ?? []).find((run) => run.id === id),
+      task: (id) => (state.tasks ?? []).find((task) => task.id === id),
       workflow: (id) => (state.workflows ?? []).find((wf) => wf.id === id),
       workflowRun: (id) => (state.workflowRuns ?? []).find((run) => run.id === id),
       // The app says who made each routine once it names "routine-owner-v1".

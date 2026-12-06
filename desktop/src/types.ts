@@ -2208,6 +2208,8 @@ declare global {
       // Tasks board
       saveTask(data: TaskInput): Promise<string>;
       moveTask(id: string, status: TaskStatus | "archived", options?: { note?: string }): Promise<void>;
+      reviewTask(id: string, decision: "approved" | "changes_requested", note?: string): Promise<BotTask>;
+      taskNotes(id: string): Promise<TaskWorkingNote[]>;
       startTask(id: string): Promise<void>;
       deleteTask(id: string): Promise<void>;
       // Event-based Workflows
@@ -4227,6 +4229,27 @@ export type TaskKind = "task" | "epic";
 export type TaskStatus = "later" | "ready" | "working" | "review" | "blocked" | "done";
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
 export type TaskReviewMode = "person" | "creator" | "auto" | "bot";
+export type TaskActorKind = "bot" | "person";
+export type TaskActor = { kind: TaskActorKind; id: string };
+export type TaskReviewRule = "all" | "any";
+export type TaskReviewDecision = {
+  decision: "approved" | "changes_requested";
+  note?: string;
+  at: number;
+  byName?: string;
+};
+export type TaskWorkingNote = {
+  id: string;
+  kind: "finding" | "decision" | "blocker" | "handoff";
+  text: string;
+  by: string;
+  botId?: string;
+  at: string;
+  unattended?: boolean;
+  task?: { id: string; title: string; status: string };
+  project?: string;
+  resolved?: { by: string; at: string; reason?: string };
+};
 export type TaskHistoryEntry = {
   at: number;
   by: string;
@@ -4241,9 +4264,17 @@ export type BotTask = {
   title: string;
   body: string;
   botId: string | null;
+  assignee?: TaskActor;
+  orchestrator?: TaskActor;
+  reviewers?: TaskActor[];
+  reviewRule?: TaskReviewRule;
+  reviewDecisions?: Record<string, TaskReviewDecision>;
+  targetDate?: string;
+  todoId?: string;
   priority: TaskPriority;
   status: TaskStatus | "archived";
   createdBy: string;
+  createdByPerson?: string;
   /** Chat where a bot created this task via task_create, for linking back. */
   createdChatId?: string;
   review?: TaskReviewMode;
@@ -4273,7 +4304,12 @@ export type TaskInput = {
   title: string;
   body?: string;
   botId?: string | null;
+  assignee?: TaskActor | null;
   orchestratorBotId?: string | null;
+  orchestrator?: TaskActor | null;
+  reviewers?: TaskActor[];
+  reviewRule?: TaskReviewRule | null;
+  targetDate?: string | null;
   projectId?: string | null;
   parentId?: string | null;
   dependsOn?: string[];
