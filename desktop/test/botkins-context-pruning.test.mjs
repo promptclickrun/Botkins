@@ -1,0 +1,285 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { createBashToolDefinition, createReadToolDefinition } from "@earendil-works/pi-coding-agent";
+import {
+  AUTO_COMPACT_MAX_TRIGGER_TOKENS,
+  CLEARED_MARKER,
+  compactionSettingsForWindow,
+  planMicroCompaction,
+} from "../desktop/providers/botkins/micro-compaction.mjs";
+import {
+  BASH_DEFAULT_MAX_BYTES,
+  BASH_DEFAULT_MAX_LINES,
+  BASH_HARD_MAX_BYTES,
+  capBashOutput,
+  harnessRead,
+  READ_DEFAULT_MAX_BYTES,
+  READ_DEFAULT_MAX_LINES,
+  READ_HARD_MAX_BYTES,
+} from "../desktop/providers/botkins/output-caps.mjs";
+import { harnessShell } from "../desktop/providers/botkins/shell.mjs";
+import { SessionPool } from "../desktop/providers/botkins/host/pool.mjs";
+import { BotkinsHarnessSession } from "../desktop/providers/botkins/host/runtime.mjs";
+
+function makeProjected(entries) {
+  return entries.map((e, i) => ({
+    sourceEntry: { id: `e${i}`, type: "message" },
+    messages: [e],
+  }));
+}
+
+function makeToolPair(id, name, args, resultText) {
+  return [
+    { role: "assistant", content: [{ type: "toolCall", id, name, arguments: args }] },
+    { role: "toolResult", toolCallId: id, toolName: name, content: [{ type: "text", text: resultText }] },
+  ];
+}
+
+test("compactionSettingsForWindow caps 1M-window auto-compaction trigger around 280k and preserves small windows", () => {
+  const big = compactionSettingsForWindow(1_000_000);
+  assert.equal(1_000_000 - big.reserveTokens, AUTO_COMPACT_MAX_TRIGGER_TOKENS);
+  assert.ok(big.keepRecentTokens >= 20_000);
+
+  const gemini = compactionSettingsForWindow(983_040);
+  assert.equal(983_040 - gemini.reserveTokens, AUTO_COMPACT_MAX_TRIGGER_TOKENS);
+
+  const small = compactionSettingsForWindow(64_000);
+  assert.equal(small.reserveTokens, 16_384);
+});
+
+test("planMicroCompaction does nothing while cache is warm and under triggerTokens (preserves prompt cache)", () => {
+  const pairs = [];
+  for (let i = 0; i < 12; i++) {
+    pairs.push(...makeToolPair(`c${i}`, "read", { path: `/repo/file${i}.mjs` }, "x".repeat(4000)));
+  }
+  const plan = planMicroCompaction({
+    contextEntries: makeProjected([{ role: "user", content: "go" }, ...pairs]),
+    lastUsageTokens: 60_000,
+    idleMs: 10_000,
+    cacheRetention: "short",
+    turnsSinceLastSweep: 50,
+  });
+  assert.equal(plan.drafts.length, 0);
+  assert.equal(plan.reason, null);
+});
+
+test("planMicroCompaction sweeps old tool results and superseded duplicate reads in one batch when over triggerTokens", () => {
+  const pairs = [];
+  // Read same file twice early, plus 10 large bash outputs, plus 6 recent results that must be protected.
+  pairs.push(...makeToolPair("r1", "read", { path: "/repo/tasks.mjs", offset: 1, limit: 200 }, "A".repeat(12_000)));
+  pairs.push(...makeToolPair("r2", "read", { path: "/repo/tasks.mjs", offset: 1, limit: 200 }, "B".repeat(12_000)));
+  for (let i = 0; i < 10; i++) {
+    pairs.push(...makeToolPair(`b${i}`, "bash", { command: `npm test -- suite${i}` }, "L".repeat(20_000)));
+  }
+  for (let i = 0; i < 6; i++) {
+    pairs.push(...makeToolPair(`recent${i}`, "read", { path: `/repo/recent${i}.mjs` }, "R".repeat(8_000)));
+  }
+  const entries = makeProjected([{ role: "user", content: "work" }, ...pairs]);
+
+  const plan = planMicroCompaction({
+    contextEntries: entries,
+    lastUsageTokens: 200_000,
+    idleMs: 2_000,
+    cacheRetention: "short",
+    turnsSinceLastSweep: 20,
+  });
+
+  assert.equal(plan.reason, "threshold");
+  assert.ok(plan.drafts.length >= 6);
+  assert.ok(plan.reclaimedTokens > 50_000);
+
+  // First draft is the superseded duplicate read and mentions the file path.
+  assert.match(plan.drafts[0].replacement.content[0].text, new RegExp(`^\\${CLEARED_MARKER}read output \\(/repo/tasks\\.mjs`));
+  assert.match(plan.drafts[0].replacement.content[0].text, /Superseded by a newer read/);
+
+  // Protected recent 6 tool results must never be touched.
+  const recentIds = new Set(entries.slice(-12).filter((e) => e.messages[0].role === "toolResult").map((e) => e.sourceEntry.id));
+  for (const draft of plan.drafts) {
+    assert.equal(recentIds.has(draft.targetId), false, "protected recent tool result was pruned");
+  }
+});
+
+test("planMicroCompaction sweeps for free when idle exceeds cache TTL and respects long cacheRetention", () => {
+  const pairs = [];
+  for (let i = 0; i < 10; i++) {
+    pairs.push(...makeToolPair(`b${i}`, "bash", { command: `echo ${i}` }, "Z".repeat(4_000)));
+  }
+  const entries = makeProjected([{ role: "user", content: "hi" }, ...pairs]);
+
+  // 10 minutes idle: cold for short cache (5m TTL), still warm for long cache (60m TTL).
+  const shortPlan = planMicroCompaction({
+    contextEntries: entries,
+    lastUsageTokens: 40_000,
+    idleMs: 10 * 60 * 1000,
+    cacheRetention: "short",
+    turnsSinceLastSweep: 1,
+  });
+  assert.equal(shortPlan.reason, "cache_cold");
+  assert.equal(shortPlan.drafts.length, 4); // 10 - 6 protected
+
+  const longPlan = planMicroCompaction({
+    contextEntries: entries,
+    lastUsageTokens: 40_000,
+    idleMs: 10 * 60 * 1000,
+    cacheRetention: "long",
+    turnsSinceLastSweep: 1,
+  });
+  assert.equal(longPlan.drafts.length, 0);
+});
+
+test("planMicroCompaction respects cooldown between warm-cache sweeps and skips already-cleared entries", () => {
+  const pairs = [
+    ...makeToolPair("c0", "read", { path: "/a.mjs" }, `${CLEARED_MARKER}read output (/a.mjs): ~3,000 tokens cleared.]`),
+    ...Array.from({ length: 10 }, (_, i) => makeToolPair(`c${i + 1}`, "bash", { command: `cmd${i}` }, "Q".repeat(20_000))).flat(),
+  ];
+  const entries = makeProjected([{ role: "user", content: "go" }, ...pairs]);
+
+  const cooled = planMicroCompaction({
+    contextEntries: entries,
+    lastUsageTokens: 210_000,
+    idleMs: 1_000,
+    turnsSinceLastSweep: 3,
+  });
+  assert.equal(cooled.drafts.length, 0);
+
+  const ready = planMicroCompaction({
+    contextEntries: entries,
+    lastUsageTokens: 210_000,
+    idleMs: 1_000,
+    turnsSinceLastSweep: 20,
+  });
+  const alreadyId = entries[2].sourceEntry.id;
+  assert.equal(ready.drafts.some((d) => d.targetId === alreadyId), false);
+});
+
+test("harnessRead defaults to 500 lines / 20 KB, gives clean offset continuation, and allows larger slices via maxBytes/limit", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-read-cap-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "big.txt");
+  const lines = Array.from({ length: 800 }, (_, i) => `line-${String(i + 1).padStart(4, "0")}: ${"abcdefghij".repeat(6)}`);
+  writeFileSync(file, lines.join("\n"));
+
+  const readTool = harnessRead(createReadToolDefinition(dir));
+
+  // Default read caps at <= 20 KB (~280 lines here) and provides exact next offset.
+  const def = await readTool.execute("r1", { path: file }, undefined, undefined, { cwd: dir });
+  const defText = def.content[0].text;
+  assert.ok(Buffer.byteLength(defText, "utf8") < READ_DEFAULT_MAX_BYTES + 400);
+  assert.match(defText, /Use offset=\d+ to continue/);
+  assert.match(defText, /maxBytes/);
+
+  // Larger chunk via explicit maxBytes + limit works up to 50 KB.
+  const big = await readTool.execute("r2", { path: file, offset: 1, limit: 700, maxBytes: READ_HARD_MAX_BYTES }, undefined, undefined, { cwd: dir });
+  const bigText = big.content[0].text;
+  assert.ok(Buffer.byteLength(bigText, "utf8") > READ_DEFAULT_MAX_BYTES * 1.8);
+  assert.ok(Buffer.byteLength(bigText, "utf8") <= READ_HARD_MAX_BYTES + 400);
+  assert.equal(READ_DEFAULT_MAX_LINES, 500);
+});
+
+test("harnessShell defaults to 500 lines / 20 KB, saves complete output to a readable spill file, and supports maxBytes escape hatch", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-bash-cap-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const bashTool = harnessShell(createBashToolDefinition(dir, { exposeSessionEnvironment: false }), dir);
+  // Generate ~36 KB of output (600 lines * ~60 bytes) — over our 20 KB cap, under Pi's 50 KB cap.
+  const cmd = `node -e 'for (let i = 1; i <= 600; i++) console.log("row-" + String(i).padStart(4, "0") + " " + "x".repeat(50))'`;
+  const res = await bashTool.execute("b1", { command: cmd }, undefined, undefined, { cwd: dir });
+  const text = res.content[0].text;
+  assert.ok(Buffer.byteLength(text, "utf8") < BASH_DEFAULT_MAX_BYTES + 500);
+  assert.match(text, /row-0600/);
+  assert.doesNotMatch(text, /row-0001/);
+  assert.match(text, /Full output saved to /);
+  const spillPath = res.details?.fullOutputPath;
+  assert.ok(spillPath && existsSync(spillPath));
+  t.after(() => rmSync(join(spillPath, ".."), { recursive: true, force: true }));
+  const full = readFileSync(spillPath, "utf8");
+  assert.match(full, /row-0001/);
+  assert.match(full, /row-0600/);
+
+  // Explicit maxBytes=50KB returns the full ~36 KB directly without truncation.
+  const big = await bashTool.execute("b2", { command: cmd, maxBytes: BASH_HARD_MAX_BYTES }, undefined, undefined, { cwd: dir });
+  assert.match(big.content[0].text, /row-0001/);
+  assert.match(big.content[0].text, /row-0600/);
+  assert.equal(BASH_DEFAULT_MAX_LINES, 500);
+
+  // Non-zero exit code preserves exit suffix after the spill notice.
+  const fakeErr = capBashOutput({ content: [{ type: "text", text: "y\n".repeat(600) + "\n\nCommand exited with code 2" }], isError: true });
+  assert.match(fakeErr.content[0].text, /Full output saved to /);
+  assert.match(fakeErr.content[0].text, /Command exited with code 2$/);
+  if (fakeErr.details?.fullOutputPath) rmSync(join(fakeErr.details.fullOutputPath, ".."), { recursive: true, force: true });
+});
+
+test("BotkinsHarnessSession executes live micro-compaction context_edit sweeps and reclaims context on subsequent turns", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-micro-e2e-"));
+  const files = [];
+  for (let i = 0; i < 8; i++) {
+    const f = join(dir, `f${i}.txt`);
+    writeFileSync(f, `FILE_${i}_START\n` + "a".repeat(2_000) + `\nFILE_${i}_END\n`);
+    files.push(f);
+  }
+  const faux = createFauxCore({ provider: "offline", models: [{ id: "one", contextWindow: 1_000_000 }], tokensPerSecond: 100000 });
+  class TestProvider extends SessionPool {
+    createSession(spec) { return new BotkinsHarnessSession(this, spec); }
+  }
+  const provider = new TestProvider({
+    dataDir: dir,
+    toolsFor: () => ({ tools: [], names: [] }),
+    mcpFor: () => ({}),
+    gateFor: () => ({ prompt: (p) => ({ prompt: p }), sessionStart() {}, agentStop() {}, errorOccurred() {}, before: () => true, after: () => null }),
+  });
+  t.after(async () => { await provider.stop(); rmSync(dir, { recursive: true, force: true }); });
+  const spec = {
+    sessionId: "chat-micro",
+    folder: dir,
+    sourcesOnly: false,
+    coding: true,
+    model: { model: "one", source: "offline" },
+    cacheRetention: "short",
+    inference: { providers: [{ name: "offline", config: { baseUrl: "https://invalid.invalid", apiKey: "test", api: faux.api, models: faux.models, streamSimple: faux.streamSimple } }] },
+  };
+  const session = await provider.openSession(spec);
+  await session.warm();
+
+  // Verify auto-compaction threshold was scaled down from 984k to 280k on 1M model.
+  const compactCfg = session.agentSession.settingsManager.getCompactionSettings(session.agentSession.model);
+  assert.equal(1_000_000 - compactCfg.reserveTokens, AUTO_COMPACT_MAX_TRIGGER_TOKENS);
+
+  // Verify read tool is wrapped with our 20 KB default cap and maxBytes parameter.
+  const readDef = session.agentSession.getToolDefinition("read");
+  assert.ok(readDef.parameters.properties.maxBytes);
+
+  // Drive a real tool loop reading 12 files (each 48 KB via maxBytes=50 KB, total > 570 KB = ~165k estimated tokens)
+  // including duplicate reads of f0.txt, so micro-compaction fires via Pi's native turn_end boundary and commits context_edit!
+  const responses = [];
+  const readOrder = [0, 0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3];
+  for (let i = 0; i < readOrder.length; i++) {
+    const filePath = files[readOrder[i]];
+    const line = `FILE_${readOrder[i]}_${i}: ${"x".repeat(90)}\n`;
+    writeFileSync(filePath, line.repeat(480)); // ~48 KB per file
+    responses.push(fauxAssistantMessage(fauxToolCall("read", { path: filePath, limit: 500, maxBytes: READ_HARD_MAX_BYTES }), { stopReason: "toolUse" }));
+  }
+  let seenMessages = null;
+  responses.push((ctx) => {
+    seenMessages = ctx.messages;
+    return fauxAssistantMessage("done");
+  });
+  faux.setResponses(responses);
+  assert.deepEqual(await session.send({ prompt: "Read the files" }), { text: "done" });
+
+  assert.ok(seenMessages, "final model call saw context messages");
+  const toolResults = seenMessages.filter((m) => m.role === "toolResult");
+  assert.equal(toolResults.length, readOrder.length);
+  const clearedCount = toolResults.filter((m) => m.content?.[0]?.text?.startsWith(CLEARED_MARKER)).length;
+  assert.ok(clearedCount >= 4, `expected at least 4 old toolResults micro-compacted, got ${clearedCount}`);
+  // The newest 6 tool results must stay intact.
+  for (const recent of toolResults.slice(-6)) {
+    assert.equal(recent.content?.[0]?.text?.startsWith(CLEARED_MARKER), false, "recent toolResult must remain intact");
+  }
+  // Verify the context_edit entries were persisted to the session JSONL branch.
+  const branch = session.agentSession.sessionManager.getBranch();
+  assert.ok(branch.some((e) => e.type === "context_edit"), "context_edit persisted to session branch");
+});

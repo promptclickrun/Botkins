@@ -58,7 +58,7 @@ pool.createSession = spec => {
   s.ctx = {get turn(){return s.spec;},session:s,host:(method,args,signal) => peer.request(method,{id:s.id,lease:s.lease,turn:s.turnLease,args},signal)};
   return s;
 };
-pool.toolsFor = (spec,{session:s}) => ({tools:pool.registry.tools({...s.ctx,bash:() => ({name:'bash'})},new Set(spec.tools.map(t => t.name)))});
+pool.toolsFor = (spec,{session:s}) => ({tools:pool.registry.tools({...s.ctx,bash:() => ({name:'bash'}),read:() => ({name:'read'})},new Set(spec.tools.map(t => t.name)))});
 pool.gateFor = s => {const hooks = lifecycle(s.ctx); return {sessionStart:hooks.start,prompt:hooks.prompt,agentStop:hooks.stop,errorOccurred:hooks.error};};
 pool.mcpFor = (spec,s) => {s.aliases = new Map(spec.aliases); return spec.servers;};
 

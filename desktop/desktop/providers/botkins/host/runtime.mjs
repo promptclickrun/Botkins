@@ -7,9 +7,12 @@ import { ProviderSession } from "../../provider.mjs";
 import { buildInventory, resolvePrompt } from "../../commands.mjs";
 import { resumeOrRecover } from "../../sessions.mjs";
 import { skillChoices, skillSupport } from "../../skills.mjs";
-import { capImages } from "../../pi/extension-shared.mjs";
+import { capImages, createImageCapState, MAX_IMAGES } from "../../pi/extension-shared.mjs";
 import { botkinsHarnessPrompt } from "../prompt.mjs";
 import { harnessShell } from "../shell.mjs";
+import { harnessRead } from "../output-caps.mjs";
+import { compactionSettingsForWindow } from "../micro-compaction.mjs";
+import { registerMicroCompaction } from "../capabilities/compaction.capability.mjs";
 import { timingHooks } from "../capabilities/timing.capability.mjs";
 import { meterHooks } from "../capabilities/meter.capability.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult } from "../../pi/plan.mjs";
@@ -96,10 +99,12 @@ export class BotkinsHarnessSession extends ProviderSession {
     pi.on("before_agent_start", event => ({ systemPrompt: botkinsHarnessPrompt(event.systemPrompt, this.instructions) }));
     timingHooks(pi, this);
     meterHooks(pi, this);
+    const imageState = createImageCapState();
     pi.on("context", event => {
-      const messages = capImages(event.messages);
+      const messages = capImages(event.messages, MAX_IMAGES, { state: imageState });
       if (messages) return { messages };
     });
+    registerMicroCompaction(pi, { cacheRetention: () => this.spec?.cacheRetention ?? "short" });
     pi.on("tool_call", async event => {
       const info = pi.getAllTools().find(tool => tool.name === event.toolName);
       const mcp = info?.sourceInfo?.path === "<inline:mcp>";
@@ -113,7 +118,7 @@ export class BotkinsHarnessSession extends ProviderSession {
         managed: !!(info?.managedApprovalRequired || event.managedApprovalRequired || event.managedSettingsEnabled),
         sandboxEscape: !!(event.requestSandboxBypass || event.requestSandboxPermissive || event.sandboxPathGrant),
         native: (info?.sourceInfo?.path === "builtin:" + event.toolName && info.sourceInfo.source === "builtin") ||
-          (event.toolName === "bash" && info?.sourceInfo?.source === "sdk" && info.sourceInfo.path === "<sdk:bash>" && !this.tools.has("bash")),
+          ((event.toolName === "bash" || event.toolName === "read") && info?.sourceInfo?.source === "sdk" && info.sourceInfo.path === `<sdk:${event.toolName}>` && !this.tools.has(event.toolName)),
         ...(server && { mcpServerName: server, mcpToolName: remote, readOnly: info.annotations?.readOnlyHint === true && !info.annotations?.destructiveHint }) });
       if (answer === true) return;
       if (answer?.input && !answer.deny) {
@@ -141,7 +146,7 @@ export class BotkinsHarnessSession extends ProviderSession {
   async build() {
     const { spec, provider } = this;
     // Loaded here, on first use, not when Botkins starts (index.mjs VERSION says why).
-    const { createAgentSession, createBashToolDefinition, createMcpExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import("@earendil-works/pi-coding-agent");
+    const { createAgentSession, createBashToolDefinition, createMcpExtension, createReadToolDefinition, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import("@earendil-works/pi-coding-agent");
     const cwd = spec.folder ?? provider.agentDir;
     const { agentDir, sessionDir } = provider;
     this.runtime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false, allowModelNetwork: false });
@@ -173,7 +178,25 @@ export class BotkinsHarnessSession extends ProviderSession {
     this.servers = await provider.mcpFor(spec, this);
     await this.loadTools();
     this.instructions = this.ctx ? (spec.instructions ?? '') + (spec.context ?? '') : (spec.instructions ?? "") + (this.tools.has("update_plan") ? "\n\n" + PLAN_INSTRUCTIONS + "\n\n" : "") + this.skills.instructions + (spec.context ?? "");
-    const settingsManager = SettingsManager.inMemory();
+    const initialModel = this.target();
+    const compactionModelOverrides = {};
+    for (const { name, config } of spec.inference?.providers ?? []) {
+      for (const m of config?.models ?? []) {
+        if (m?.id && Number.isFinite(m.contextWindow) && m.contextWindow > 0) {
+          const c = compactionSettingsForWindow(m.contextWindow);
+          compactionModelOverrides[`${name}/${m.id}`] = { reserveTokens: c.reserveTokens, keepRecentTokens: c.keepRecentTokens };
+        }
+      }
+    }
+    const baseCompaction = compactionSettingsForWindow(initialModel?.contextWindow);
+    const settingsManager = SettingsManager.inMemory({
+      compaction: {
+        enabled: true,
+        reserveTokens: baseCompaction.reserveTokens,
+        keepRecentTokens: baseCompaction.keepRecentTokens,
+        ...(Object.keys(compactionModelOverrides).length ? { modelOverrides: compactionModelOverrides } : {}),
+      },
+    });
     const factories = [pi => this.extension(pi)];
     const hasServers = Object.keys(this.servers).length > 0;
     // Pi's MCP extension spills oversized output before tool_result and exposes no spill option.
@@ -193,8 +216,9 @@ export class BotkinsHarnessSession extends ProviderSession {
     if (!spec.sourcesOnly) {
       const env = await cliEnv({}, provider.env);
       customTools.push(harnessShell(createBashToolDefinition(cwd, { spawnHook: ctx => ({ ...ctx, env: { ...env } }) }), cwd));
+      customTools.push(harnessRead(createReadToolDefinition(cwd)));
     }
-    const { session } = await createAgentSession({ cwd, agentDir, modelRuntime: this.runtime, model: this.target(), thinkingLevel: level(this.model.reasoningEffort),
+    const { session } = await createAgentSession({ cwd, agentDir, modelRuntime: this.runtime, model: initialModel, thinkingLevel: level(this.model.reasoningEffort),
       settingsManager, sessionManager, resourceLoader, noTools: "all", tools: [...(spec.sourcesOnly ? [] : coding), ...this.tools.keys(), ...(hasServers ? ["mcp__*"] : []), ...packageTools(resourceLoader, packages)], customTools });
     this.agentSession = session;
     // Capability modules may bind the SDK's UI context (dialogs). Their methods start from the SDK's own no-op UI.
