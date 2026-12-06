@@ -7,6 +7,7 @@ import {
   Check,
   CheckSquare,
   Ellipsis,
+  FileText,
   FolderOpen,
   GitCompareArrows,
   Layers,
@@ -14,6 +15,7 @@ import {
   MessagesSquare,
   Paperclip,
   Plus,
+  Sparkles,
   SquarePen,
   Users,
   Zap,
@@ -66,7 +68,7 @@ export default function ProjectPage() {
   return <ProjectIndex project={project} />;
 }
 
-function BarButton({ title, onPress }: { title: string; onPress: () => void }) {
+export function BarButton({ title, onPress }: { title: string; onPress: () => void }) {
   return (
     <Tap
       onPress={onPress}
@@ -171,6 +173,8 @@ function IndexRow({
     changes: { icon: GitCompareArrows, color: colors.ink2 },
     access: { icon: Users, color: colors.muted },
     folders: { icon: FolderOpen, color: colors.muted },
+    coordinator: { icon: Sparkles, color: colors.accent },
+    brief: { icon: FileText, color: colors.info },
   };
   const spec = tileSpec[row.key];
   return (
@@ -200,6 +204,8 @@ export function ProjectIndex({ project }: { project: Project }) {
   const cloneOn = useCapability("project-clone-v1");
   // A project's own chat ("project-chat-v1"): the owner's, as on the computer.
   const chatOn = useCapability(PROJECT_CHAT) && !member && canChat;
+  // A project's Coordinator ("project-coordinator-v1"): its Brief and setting, and work starts from the project chat.
+  const coordinatorOn = useCapability("project-coordinator-v1") && !member && chatOn;
   const [opening, setOpening] = useState(false);
   const openProjectChat = async () => {
     setOpening(true);
@@ -284,12 +290,13 @@ export function ProjectIndex({ project }: { project: Project }) {
         features: {
           jobs: jobsOn,
           projectChat: chatOn,
+          coordinator: coordinatorOn,
           artifacts: artifactsOn,
           spaces: spacesOn,
           changes: gitState.repo,
         },
       }),
-    [project, chats, live, bots, settings, artifacts, spaces, panels, gitState, jobsOn, chatOn, artifactsOn, spacesOn],
+    [project, chats, live, bots, settings, artifacts, spaces, panels, gitState, jobsOn, chatOn, coordinatorOn, artifactsOn, spacesOn],
   );
 
   const projectTasks = useMemo(
@@ -318,6 +325,8 @@ export function ProjectIndex({ project }: { project: Project }) {
       spaces: "/projects/[id]/spaces",
       access: "/projects/[id]/access",
       folders: "/projects/[id]/folders",
+      coordinator: "/projects/[id]/coordinator",
+      brief: "/projects/[id]/brief",
     };
     router.push({ pathname: routeByKey[key] as any, params: { id: project.id } });
   };

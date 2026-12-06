@@ -71,6 +71,7 @@ import { finishedCrewLine, storyChapters, storySteps, type StoryUpdate } from ".
 import { QuoteContext } from "./Composer";
 import { MentionChips } from "./MentionMenu";
 import { AgentMessageRail, IncomingAgentRail } from "./AgentMessageRail";
+import { ProjectResultCard } from "./ProjectResultCard";
 import { answerReceiptLabel, buildTurnDispatches, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { isStepCoveredByRail } from "./activityModel";
 import RequestPanel from "./RequestPanel";
@@ -1941,7 +1942,9 @@ function ChatViewBody({
                   textFromCards: !payload.mediaText && payload.a2uiSurfaces.length > 0 ? true : undefined,
                 };
               }
-              return isAgentMessage(message) ? (
+              return message.projectCard ? (
+                <ProjectResultCard key={historic.from + i} id={`message-${chat.id}-${historic.from + i}`} card={message.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} />
+              ) : isAgentMessage(message) ? (
                 <IncomingAgentRail
                   key={historic.from + i}
                   id={`message-${chat.id}-${historic.from + i}`}
@@ -2032,7 +2035,9 @@ function ChatViewBody({
             return (
               <Fragment key={i}>
                 {(m.text || m.actionCard || !!m.a2uiSurfaces?.length || m.role !== "assistant") && (
-                  isAgentMessage(m) ? (
+                  m.projectCard ? (
+                    <ProjectResultCard id={`message-${chat.id}-${loadedFrom + i}`} card={m.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} />
+                  ) : isAgentMessage(m) ? (
                     <IncomingAgentRail
                       id={`message-${chat.id}-${loadedFrom + i}`}
                       message={m}

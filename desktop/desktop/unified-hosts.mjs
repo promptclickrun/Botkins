@@ -235,6 +235,14 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
         ...(hasText(msg?.botId) && { botId: s(msg.botId) }),
         ...(hasText(msg?.runId) && { runId: s(msg.runId) }),
         ...(msg?.actionCard && { actionCard: scopeActionCard(msg.actionCard, s) }),
+        ...(msg?.projectCard && {
+          projectCard: {
+            ...msg.projectCard,
+            ...(hasText(msg.projectCard.chatId) && { chatId: s(msg.projectCard.chatId) }),
+            ...(hasText(msg.projectCard.taskId) && { taskId: s(msg.projectCard.taskId) }),
+            ...(hasText(msg.projectCard.botId) && { botId: s(msg.projectCard.botId) }),
+          },
+        }),
       })),
     }),
     ...meta,
@@ -292,6 +300,12 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
   const projects = (Array.isArray(snap.projects) ? snap.projects : []).map((project) => ({
     ...project,
     id: s(project.id),
+    ...(project.coordinator && typeof project.coordinator === "object" && hasText(project.coordinator.botId) && {
+      coordinator: { ...project.coordinator, botId: s(project.coordinator.botId) },
+    }),
+    ...(project.brief && typeof project.brief === "object" && hasText(project.brief.updatedBy) && project.brief.updatedBy !== "person" && {
+      brief: { ...project.brief, updatedBy: s(project.brief.updatedBy) },
+    }),
     ...(Array.isArray(project.todos) && {
       todos: project.todos.map((todo) => ({ ...todo, ...(hasText(todo?.id) && { id: s(todo.id) }) })),
     }),
@@ -801,6 +815,17 @@ export function rescopeResult(name, hostId, result) {
   }
   if (name === "workflowImportText" && result && typeof result === "object" && result.workflow) {
     return { ...result, workflow: scopeWorkflow(result.workflow, s, { hostId }) };
+  }
+  if (name === "startProjectThread" && result && typeof result === "object" && hasText(result.chatId)) return { ...result, chatId: s(result.chatId) };
+  if (name === "setProjectCoordinator" && result && typeof result === "object" && hasText(result.botId)) return { ...result, botId: s(result.botId) };
+  if (name === "projectThreadStatus" && result && typeof result === "object") {
+    return {
+      ...result,
+      ...(result.project && { project: { ...result.project, id: s(result.project.id) } }),
+      ...(result.coordinator && { coordinator: { ...result.coordinator, botId: s(result.coordinator.botId) } }),
+      threads: (result.threads ?? []).map((t) => ({ ...t, chatId: s(t.chatId), ...(hasText(t.botId) && { botId: s(t.botId) }), ...(hasText(t.taskId) && { taskId: s(t.taskId) }), ...(hasText(t.epicId) && { epicId: s(t.epicId) }) })),
+      tasks: (result.tasks ?? []).map((t) => ({ ...t, id: s(t.id), ...(hasText(t.chatId) && { chatId: s(t.chatId) }), ...(hasText(t.parentId) && { parentId: s(t.parentId) }) })),
+    };
   }
   if (name === "startProjectJob" && Array.isArray(result)) {
     return result.map((id) => (typeof id === "string" ? s(id) : id));

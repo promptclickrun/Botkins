@@ -78,6 +78,8 @@ export const COMPOSIO_METHODS = ["composio.catalog", "composio.connected", "comp
 export const MCP_APP_METHODS = ["mcpApps.view", "mcpApps.callTool", "mcpApps.readResource"];
 /** Claude artifacts ("claude-artifacts-v1", desktop/claude-artifacts.mjs): availability, model, and per-bot standing approvals. */
 /** A project's jobs ("project-jobs-v1"; desktop/jobs.mjs), the owner's alone (team.mjs). `jobArgs` cuts each to its shape. */
+/** A project's Coordinator, Brief and threads ("project-coordinator-v1"; desktop/coordinator.mjs), the owner's alone (team.mjs). `coordinatorArgs` cuts each to its shape. */
+export const COORDINATOR_METHODS = ["setProjectCoordinator", "projectBrief", "setProjectBrief", "projectThreadStatus", "startProjectThread"];
 export const JOB_METHODS = new Set(["projectJobSetup", "approveJobSetup", "startProjectJob", "projectJobStatus", "bringInJob", "catchUpJob", "removeJobWorktree", "startJobTurn"]);
 export const CLAUDE_ARTIFACT_METHODS = ["claudeArtifacts.status", "claudeArtifacts.setModel", "claudeArtifacts.setBotApproval", "claudeArtifacts.revokeBotApproval"];
 /** Live iOS Simulator and Android Emulator host/node calls ("simulators-v1", desktop/simulators.mjs). Owner-only. */
@@ -177,6 +179,8 @@ export const REMOTE_METHODS = new Set([
   "addProjectArtifact", "removeProjectArtifact", "projectArtifacts",
   // Jobs from a project's page ("project-jobs-v1"): a prompt per bot, each in a chat and a git worktree of its own.
   ...JOB_METHODS,
+  // A project's Coordinator, Brief and threads ("project-coordinator-v1").
+  ...COORDINATOR_METHODS,
   // Wiki
   "wikiTree", "wikiPage", "saveWikiPage", "createWikiPage", "createWikiPageFor", "createWikiFolder", "moveWiki",
   "deleteWiki", "searchWiki", "wikiHistory", "wikiVersion", "restoreWikiVersion", "wikiExportPlan", "exportWikiFile",
@@ -928,7 +932,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
       return next;
     }
   }
-  return fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /** The calls of "marketplace-v2-v1", cut to their shape: a listing id, or a review's token and the choices made in it. */
@@ -1172,6 +1176,38 @@ function projectArtifactArgs(method, args) {
   const artifact = args[1];
   if (typeof artifact !== "string" || !artifact || artifact.length > 4096 || artifact.includes("\0")) throw new Error("This artifact no longer exists.");
   return [project, artifact];
+}
+
+/**
+ * A project's Coordinator calls ("project-coordinator-v1"), cut to their shape: a project id first, then a coordinator
+ * ({ botId, model?, thinking? } or null), a Brief's text, or a thread to start ({ botId, prompt, where?, title? }).
+ */
+export function coordinatorArgs(method, args) {
+  if (!COORDINATOR_METHODS.includes(method)) return null;
+  const project = args[0];
+  if (typeof project !== "string" || !project || project.length > 200 || project.includes("\0")) throw new Error("Unknown project");
+  if (method === "projectBrief" || method === "projectThreadStatus") return [project];
+  if (method === "setProjectBrief") {
+    if (typeof args[1] !== "string" || args[1].length > 20000) throw new Error("A brief holds up to 20,000 characters.");
+    return [project, args[1]];
+  }
+  const text = (value, max) => typeof value === "string" && value && value.length <= max && !value.includes("\0");
+  if (method === "setProjectCoordinator") {
+    const c = args[1];
+    if (c === null || c === undefined) return [project, null];
+    if (!c || typeof c !== "object" || Array.isArray(c) || !text(c.botId, 256)) throw new Error("Choose the bot that coordinates this project.");
+    const m = c.model;
+    if (m != null && (typeof m !== "object" || Array.isArray(m) || !text(m.model, 200))) throw new Error("Choose a model for the coordinator, or none.");
+    if (c.thinking != null && !["low", "medium", "high", "xhigh"].includes(c.thinking)) throw new Error("Choose low, medium, high or xhigh thinking, or none.");
+    const keep = (key) => (text(m?.[key], 200) ? { [key]: m[key] } : {});
+    return [project, { botId: c.botId, ...(m && { model: { model: m.model, ...keep("provider"), ...keep("source") } }), ...(c.thinking && { thinking: c.thinking }) }];
+  }
+  const o = args[1];
+  if (!o || typeof o !== "object" || Array.isArray(o) || !text(o.botId, 256)) throw new Error("Choose the bot for this thread.");
+  if (typeof o.prompt !== "string" || !o.prompt.trim() || o.prompt.length > 32000) throw new Error("Give the thread a prompt.");
+  if (o.where !== undefined && !["worktree", "checkout", "chat"].includes(o.where)) throw new Error("Choose worktree, checkout or chat.");
+  if (o.title !== undefined && !text(o.title, 200)) throw new Error("A title is 200 characters at most.");
+  return [project, { botId: o.botId, prompt: o.prompt, ...(o.where && { where: o.where }), ...(o.title && { title: o.title }) }];
 }
 
 /**

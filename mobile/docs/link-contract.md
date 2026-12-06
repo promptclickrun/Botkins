@@ -623,3 +623,20 @@ A job is a prompt that starts its own chat in a project. By default it works in 
 - **Bringing in checks first.** The checkout must be on the branch the job started from, with nothing tracked left uncommitted. `git merge-tree` checks for conflicts before anything changes (git 2.38 or newer). Then what the worktree had uncommitted is committed on the job's branch, the branch is merged with `--no-ff`, and the worktree goes. Git hooks don't run.
 - **In the checkout, one at a time.** `where: "checkout"` takes one bot, and is refused while another checkout job of the same folder works.
 - A chat that a job started carries `job: { where, state ("open" | "brought-in" | "removed"), branch?, base?, baseSha?, setup?, setupError?, mergedSha?, carryFailed?, createdAt }` in its summary. A job's path on the computer is never sent.
+
+## A project's Coordinator (`project-coordinator-v1`)
+
+A project can have a Coordinator: a built-in role that any bot with access to the project wears (`Project.coordinator = { botId, model?, thinking? }`). It answers in the project's own chat when the person picks no agent for a message, on its `model` and `thinking` when set. It follows a fixed playbook (Intake, Plan, Dispatch, Track, Brief, Report) and gets three tools there: `thread_start`, `brief_update` and `thread_status`. `Project.brief = { text, updatedAt, updatedBy }` is the project's living Brief (Markdown, up to 20,000 characters), kept by the person and the coordinator. These calls are owner-only, and the capability is advertised only when the link carries all five.
+
+| Call | Answer |
+| --- | --- |
+| `setProjectCoordinator(id, { botId, model?, thinking? } \| null)` | The setting as saved, or null. The bot must be able to use the project. `thinking` is `low`, `medium`, `high` or `xhigh` |
+| `projectBrief(id)` | `{ text, updatedAt?, updatedBy? }`. `updatedBy` is `"person"` or the bot's id |
+| `setProjectBrief(id, text)` | The Brief as saved. An empty text clears it |
+| `projectThreadStatus(id)` | `{ project, coordinator, threads, tasks }`: each thread's `chatId`, `title`, `bot`, `kind` (`job`, `chat`, `task`, `epic`), `state`, `startedBy?`, `branch?`, `lastReply?`; each task's `id`, `title`, `kind`, `status`, `bot` |
+| `startProjectThread(id, { botId, prompt, where?, title? })` | `{ chatId, where, branch? }`. `where` is `"worktree"` (a job, desktop/jobs.mjs), `"checkout"` or `"chat"`. A worktree still needs the setup commands allowed (`approveJobSetup`) |
+
+- **Result cards.** A thread posts a message with `projectCard: { kind: "thread", state: "started" | "finished" | "failed", chatId, title, botId, where?, branch?, summary?, by }` in the project chat when it starts and when its first turn ends (and when a later one fails). A project's task posts `{ kind: "task" | "epic", state: "done" | "review" | "blocked", taskId, chatId?, title, botId?, summary? }`. Its `text` says the same in words, for search and notifications. Draw it as a card that opens the thread or the task.
+- **Threads.** A chat a thread started carries `thread: { by: "person" | "coordinator" }` in its summary. The Threads rail filters on it: All, Mine, Coordinator, and Tasks (the chats of the project's tasks and epics).
+- **Wakes.** A result card wakes the coordinator with a hidden turn in the project chat (a `run` with `reaction: true` that shows only if it replies). Wakes are capped per project, and a chain of wakes that start threads stops after a few levels.
+- **Jobs.** With the coordinator, the New jobs composer is retired: work starts from the project chat. The jobs calls stay for worktree threads, Bring in and Catch up.

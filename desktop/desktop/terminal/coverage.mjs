@@ -279,6 +279,11 @@ export const WORKSPACE = {
   projectCommit: cmd("projects commit"),
   startProjectChat: cmd("projects chat"),
   projectChat: cmd("projects talk"),
+  setProjectCoordinator: cmd("projects coordinator"),
+  projectBrief: cmd("projects brief"),
+  setProjectBrief: cmd("projects brief"),
+  projectThreadStatus: cmd("projects thread-status"),
+  startProjectThread: cmd("projects thread-start"),
   projectJobSetup: cmd("jobs setup"),
   approveJobSetup: cmd("jobs allow-setup"),
   startProjectJob: cmd("jobs start"),
@@ -732,6 +737,10 @@ export const CHANGES = {
   // A job is in the log by its project (setup, start) or by its chat's id: never its prompt, its setup's commands or a branch.
   // The project's own chat is in the log by the project's name: never the message.
   "projects.talk": (args, value) => value?.project?.name ?? args?.[0],
+  // Only a change is logged: the project's name. Never the Brief's text or a thread's prompt.
+  "projects.coordinator": (args, value) => (args?.[1] ? value?.project?.name ?? args?.[0] : null),
+  "projects.brief": (args, value) => (args?.[1] ? value?.project?.name ?? args?.[0] : null),
+  "projects.threadStart": (args, value) => value?.project?.name ?? args?.[0],
   "jobs.allowSetup": (args, value) => value?.project?.name ?? args?.[0],
   "jobs.start": (args, value) => value?.project?.name ?? args?.[0],
   "jobs.bringIn": (_args, value) => value?.job?.id,
@@ -930,7 +939,7 @@ export const MORE_READS = {
   bots: ["bots.flags", "bots.proactive", "bots.memory", "bots.learning", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
   chats: ["chats.list", "chats.get", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
   routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "github.status", "github.installUrl"],
-  projects: ["projects.list", "projects.get", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
+  projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
   wiki: ["wiki.tree", "wiki.find", "wiki.page", "wiki.search", "wiki.history", "wiki.version", "wiki.exportPlan"],
   prefs: ["preferences.get", "preferences.harnesses", "usage.report", "usage.export", "usage.turns", "usage.chat", "usage.prices", "cache.info", "workspace.stats", "macTools.status"],
   credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel"],

@@ -15,7 +15,9 @@ const workspaceFields = new Set([
 ]);
 const projectFields = new Set([
   "id", "name", "description", "folder", "color", "todos", "artifacts", "lastUsed", "createdAt",
-  "folders", "mode",
+  "folders", "mode", "jobSetup",
+  "coordinator", "brief", // "project-coordinator-v1" (desktop/coordinator.mjs)
+  "coordinatorBotId", // migrateCoordinator reads an early coordinator from this field.
   "path", // migrateProject reads the folder from this field in early files.
 ]);
 

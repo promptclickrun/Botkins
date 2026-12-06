@@ -92,6 +92,12 @@ const POLICY = {
   setChatProject: "owner",
   startProjectChat: "owner",
   projectChat: "owner",
+  // A project's Coordinator, Brief and threads ("project-coordinator-v1"): projects are the owner's.
+  setProjectCoordinator: "owner",
+  projectBrief: "owner",
+  setProjectBrief: "owner",
+  projectThreadStatus: "owner",
+  startProjectThread: "owner",
   send: ["agents", "chat"],
   recordVoiceLine: ["agents", "chat"],
   stop: ["agents", "chat"],

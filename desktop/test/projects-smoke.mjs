@@ -147,8 +147,9 @@ try {
   await menu.getByRole("button", { name: /Chats/ }).click();
   await expect(page.getByRole("region", { name: "Chats", exact: true })).toContainText("No chats in this project yet");
   // The sections are the phone app's, in its order, between the computer's own Overview and Changes.
+  // ("project-coordinator-v1": the Coordinator after Overview, and the jobs are its worktree threads.)
   // (Panels is "Spaces and panels" on a computer with Spaces.)
-  await expect(menu.getByRole("button")).toHaveText([/Overview/, /Tasks/, /To-do/, /Chats/, /Artifacts/, /[Pp]anels/, /Access/, /Worktree jobs/]);
+  await expect(menu.getByRole("button")).toHaveText([/Overview/, /Coordinator/, /Tasks/, /To-do/, /Chats/, /Artifacts/, /[Pp]anels/, /Access/, /Worktree threads/]);
   await button("Add a chat…").click();
   const adding = page.getByRole("dialog", { name: "Add chats" });
   await adding.getByLabel("Search chats").fill("nothing like this");

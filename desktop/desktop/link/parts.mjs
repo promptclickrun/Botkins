@@ -54,6 +54,8 @@ function chatSummary(chat) {
     ...(chat.folder && { folder: chat.folder }),
     ...(chat.mode && { mode: chat.mode }),
     ...(chat.job && { job: jobSummary(chat.job) }),
+    // Who started a project thread ("project-coordinator-v1"): the person or the project's coordinator.
+    ...(chat.thread?.by && { thread: { by: chat.thread.by === "coordinator" ? "coordinator" : "person" } }),
     ...(chat.panelId && { panelId: chat.panelId }),
     // How many tabs the chat's side pane has; the tabs themselves come with the chat's detail.
     ...(Array.isArray(chat.pane?.panels) && chat.pane.panels.length > 0 && { panes: chat.pane.panels.length }),
