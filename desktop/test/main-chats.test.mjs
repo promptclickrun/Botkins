@@ -22,7 +22,10 @@ test("migration gives each bot's creator a private Main chat and preserves every
   const ws = open();
   const rows = ws.state.chats.filter(c => c.main);
   assert.deepEqual(rows.map(c => [c.botId, c.createdBy]).sort(), [["pip", undefined], ["pip", "member"], ["scout", "member"]]);
-  assert.deepEqual(ws.chat("before"), legacy);
+  // Kept as it was, plus the times the Threads list orders by, filled once from what it held (desktop/chat-times.mjs).
+  const { createdAt, completedAt, ...kept } = ws.chat("before");
+  assert.deepEqual(kept, legacy);
+  assert.ok(Number.isFinite(createdAt) && Number.isFinite(completedAt));
   const id = ws.mainChat("pip");
   const other = ws.mainChat("pip", "member");
   const created = ws.addBot({ name: "A", role: "Helper", instructions: "Help" });

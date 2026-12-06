@@ -454,10 +454,11 @@ function Receipt({ chatId, run, line, entries, bots, hold }: { chatId: string; r
   if (!open)
     return (
       <View ref={whole} collapsable={false} style={{ marginTop: -8 }}>
-        <Tap onPress={() => toggle(key)} feel="select" sink={0.97} accessibilityLabel={line} accessibilityHint="Shows every step" accessibilityState={{ expanded: false }} style={{ alignSelf: "flex-start", minHeight: 44, justifyContent: "center" }}>
-          <View ref={head} collapsable={false} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 6, paddingLeft: 8, paddingRight: 10, borderRadius: 14, backgroundColor: colors.sunken }}>
+        <Tap onPress={() => toggle(key)} feel="select" sink={0.97} accessibilityLabel={line} accessibilityHint="Shows every step" accessibilityState={{ expanded: false }} style={{ alignSelf: "flex-start", maxWidth: "100%", minHeight: 44, justifyContent: "center" }}>
+          {/* The pill hugs its line but never runs past the chat's width: a long line ends in "…". */}
+          <View ref={head} collapsable={false} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 6, paddingLeft: 8, paddingRight: 10, borderRadius: 14, backgroundColor: colors.sunken, maxWidth: "100%" }}>
             <Check size={13} color={colors.success} strokeWidth={3} />
-            <T variant="footnote" color="muted" numberOfLines={1} style={{ fontVariant: ["tabular-nums"] }}>
+            <T variant="footnote" color="muted" numberOfLines={1} style={{ fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0 }}>
               {line}
             </T>
             <ChevronRight size={12} color={colors.faint} strokeWidth={2.8} />

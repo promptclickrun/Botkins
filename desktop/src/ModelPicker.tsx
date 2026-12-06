@@ -150,6 +150,7 @@ function reveal(list: HTMLElement | null, el: HTMLElement | null) {
 const INHERIT_LABELS = {
   routines: "Use the global default",
   subagents: "Use the parent chat's model",
+  compaction: "Use the chat's model",
   bot: "Use the global default",
   chat: "Use the bot's default",
   routine: "Use the routines default",
@@ -176,7 +177,7 @@ export default function ModelPicker({
   openProviders,
 }: {
   /** "message": the model for one message in a project chat, held like a routine's and given by `onChange`. */
-  scope: "global" | "routines" | "subagents" | "bot" | "chat" | "routine" | "message";
+  scope: "global" | "routines" | "subagents" | "compaction" | "bot" | "chat" | "routine" | "message";
   id: string | null;
   value?: ModelChoice;
   inherited?: ModelChoice;
@@ -480,7 +481,13 @@ export default function ModelPicker({
               <span className="mp-text">
                 <span className="mp-name">{inheritText}</span>
                 <small id={uid + "-inherit-desc"}>
-                  {inherited ? <ModelBadge choice={inherited} models={models} size={12} /> : scope === "subagents" ? "Whichever model the chat that starts it runs on" : "Not set"}
+                  {inherited
+                    ? <ModelBadge choice={inherited} models={models} size={12} />
+                    : scope === "subagents"
+                      ? "Whichever model the chat that starts it runs on"
+                      : scope === "compaction"
+                        ? "Whichever model the chat runs on"
+                        : "Not set"}
                 </small>
               </span>
             </div>
@@ -696,7 +703,7 @@ export default function ModelPicker({
                     const next = fastFlip(
                       effectiveSpeed,
                       speedSettings.inherited,
-                      scope === "routine" || scope === "subagents" || scope === "message" ? "routines" : scope,
+                      scope === "routine" || scope === "subagents" || scope === "compaction" || scope === "message" ? "routines" : scope,
                       preferredFast,
                     );
                     setSpeedEdit(next);

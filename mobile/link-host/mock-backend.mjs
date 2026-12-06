@@ -28,7 +28,7 @@ import { chatExport, exportOptions } from "./chat-export.mjs";
 import { setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
-import { carouselOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP } from "./settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP } from "./settings-sync.mjs";
 
 const now = () => Date.now();
 
@@ -524,6 +524,7 @@ export function seed() {
       sidebar: { order: [...SIDEBAR], hidden: SIDEBAR.filter((place) => !["Home", "Chats", "Work"].includes(place)), collapsed: true },
       chatDisplay: { ...DEFAULT_CHAT_DISPLAY },
       carouselOrder: [],
+      chatChipOrder: [],
       teamwork: true,
       // Bots learn from the owner's corrections and their own failures (the desktop's desktop/hill-climber.mjs).
       selfImprovement: true,
@@ -535,6 +536,7 @@ export function seed() {
       harness: "copilot",
       longPromptCache: true,
       toolCallTimeoutMinutes: 15,
+      compactOnResumeMinutes: 60,
       toolLoading: "always",
       providers: { copilot: { enabled: true }, codex: { enabled: true }, claude: { enabled: true }, opencode: { enabled: false }, openrouter: { enabled: false }, foundry: { enabled: false }, "openai-api": { enabled: false }, grok: { enabled: false } },
     },
@@ -1534,7 +1536,7 @@ export class MockBackend {
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
     this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
-    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", ROUTINE_RUNS, "usage-export-v1");
+    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1");
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
     if (this.timeline) this.capabilities.push("turn-timeline-v1");
@@ -2683,6 +2685,7 @@ export class MockBackend {
       if ("harness" in rest && !["copilot", "provider", "pi", "omp"].includes(rest.harness)) throw new Error("Choose a harness");
       if ("longPromptCache" in rest && typeof rest.longPromptCache !== "boolean") throw new Error("Choose on or off");
       if ("toolCallTimeoutMinutes" in rest && !(rest.toolCallTimeoutMinutes === 0 || (Number.isInteger(rest.toolCallTimeoutMinutes) && rest.toolCallTimeoutMinutes >= 1 && rest.toolCallTimeoutMinutes <= 240))) throw new Error("Choose off, or 1 to 240 minutes.");
+      if ("compactOnResumeMinutes" in rest && !(rest.compactOnResumeMinutes === 0 || (Number.isInteger(rest.compactOnResumeMinutes) && rest.compactOnResumeMinutes >= 5 && rest.compactOnResumeMinutes <= 1440))) throw new Error("Choose off, or 5 to 1440 minutes.");
       if ("toolLoading" in rest && !["always", "deferred"].includes(rest.toolLoading)) throw new Error("Choose always or deferred for tool loading.");
       if ("selfImprovementMaxChanges" in rest && !(Number.isInteger(rest.selfImprovementMaxChanges) && rest.selfImprovementMaxChanges >= 1 && rest.selfImprovementMaxChanges <= 10)) throw new Error("Changes per review is a whole number from 1 to 10.");
       if ("autoSummarize" in rest && !(rest.autoSummarize === 0 || (Number.isInteger(rest.autoSummarize) && rest.autoSummarize >= 5 && rest.autoSummarize <= 30))) throw new Error("Choose off, or every 5 to 30 turns.");
@@ -2710,6 +2713,9 @@ export class MockBackend {
       }
       if (rest.carouselOrder !== undefined) {
         rest.carouselOrder = carouselOrderField(rest.carouselOrder);
+      }
+      if (rest.chatChipOrder !== undefined) {
+        rest.chatChipOrder = chatChipOrderField(rest.chatChipOrder);
       }
       if (rest.background) {
         const next = { ...settings.background, ...rest.background };
@@ -3581,7 +3587,7 @@ export class MockBackend {
       return PROVIDERS.filter((p) => keyed || !KEYED[p.id]).map((p) => keyedStatus(this, p, { ...this.signIns.status(p, capable), enabled: !!this.state.settings.providers[p.id]?.enabled, ...(capable && KEYED[p.id] && { signInWays: { guided: false, token: true } }) }));
     },
     setModel(scope, id, value, fastMode) {
-      if (fastMode !== undefined && scope !== "routines") {
+      if (fastMode !== undefined && !["routines", "subagents", "compaction"].includes(scope)) {
         const target = scope === "global" ? this.state.settings : scope === "bot" ? this.bot(id) : this.chat(id);
         if (fastMode === null) delete target.fastMode;
         else target.fastMode = fastMode;
@@ -3590,6 +3596,12 @@ export class MockBackend {
       else if (scope === "routines") {
         if (value) this.state.settings.routineModel = value;
         else delete this.state.settings.routineModel;
+      } else if (scope === "subagents") {
+        if (value) this.state.settings.subagentModel = value;
+        else delete this.state.settings.subagentModel;
+      } else if (scope === "compaction") {
+        if (value) this.state.settings.compactionModel = value;
+        else delete this.state.settings.compactionModel;
       } else {
         const target = scope === "bot" ? this.bot(id) : this.chat(id);
         if (value) target.model = value;

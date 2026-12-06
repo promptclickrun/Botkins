@@ -942,7 +942,7 @@ export type MobileRouteResult =
   | { kind: "single"; hostId: string; args: unknown[] }
   | { kind: "fanout"; calls: { hostId: string; args: unknown[] }[] };
 
-const SYNCED_PREFERENCE_KEYS = new Set(["appearance", "sidebar", "chatDisplay", "carouselOrder"]);
+const SYNCED_PREFERENCE_KEYS = new Set(["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder"]);
 
 export function routeMobileCall(
   method: string,

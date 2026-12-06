@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { random } from "./crypto.mjs";
 import { SILENT } from "./silent-reply.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
-import { carouselOrderField, chatDisplayField } from "./settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
 
 export const SCOPE_ACTIONS = Object.freeze({
   agents: Object.freeze(["view", "chat", "create", "manage", "delete"]),
@@ -22,9 +22,9 @@ export const BUILTIN_ROLES = Object.freeze([
 ]);
 export const EVERYONE_GROUP = Object.freeze({ id: "g_everyone", name: "Everyone", roleId: "r_guest" });
 
-export const MEMBER_PREFERENCE_FIELDS = Object.freeze(["appearance", "foldTools", "showThinking", "linkPreviews", "readAloud", "showRoutineChats", "chatDisplay", "carouselOrder"]);
+export const MEMBER_PREFERENCE_FIELDS = Object.freeze(["appearance", "foldTools", "showThinking", "linkPreviews", "readAloud", "showRoutineChats", "chatDisplay", "carouselOrder", "chatChipOrder"]);
 /** Preference fields stored per member in `team.views[memberId]` rather than mutating the owner's workspace. */
-export const MEMBER_VIEW_PREFERENCE_FIELDS = Object.freeze(["showRoutineChats", "chatDisplay", "carouselOrder"]);
+export const MEMBER_VIEW_PREFERENCE_FIELDS = Object.freeze(["showRoutineChats", "chatDisplay", "carouselOrder", "chatChipOrder"]);
 
 const POLICY = {
   setPreferences: ["settings", "manage"],
@@ -648,6 +648,7 @@ export function viewOf(team, memberId) {
     ...(typeof view?.showRoutineChats === "boolean" && { showRoutineChats: view.showRoutineChats }),
     ...(view?.chatDisplay && typeof view.chatDisplay === "object" && { chatDisplay: view.chatDisplay }),
     ...(Array.isArray(view?.carouselOrder) && { carouselOrder: view.carouselOrder }),
+    ...(Array.isArray(view?.chatChipOrder) && { chatChipOrder: view.chatChipOrder }),
   };
 }
 
@@ -1165,6 +1166,9 @@ function isMemberViewPrefsOnly(patch) {
   if ("carouselOrder" in patch) {
     try { carouselOrderField(patch.carouselOrder); } catch { return false; }
   }
+  if ("chatChipOrder" in patch) {
+    try { chatChipOrderField(patch.chatChipOrder); } catch { return false; }
+  }
   return true;
 }
 function botIdOf(method, args) {
@@ -1606,6 +1610,7 @@ export function filterParts(parts, principal, team, extra = {}) {
   if (can("agents") || can("settings")) {
     if (view.chatDisplay) out.settings.chatDisplay = view.chatDisplay;
     if (Array.isArray(view.carouselOrder)) out.settings.carouselOrder = view.carouselOrder;
+    if (Array.isArray(view.chatChipOrder)) out.settings.chatChipOrder = view.chatChipOrder;
   }
   if (mayManage && parts.settings?.fastMode) out.settings.fastMode = parts.settings.fastMode;
   out.revs = {};
