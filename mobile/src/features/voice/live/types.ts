@@ -72,7 +72,7 @@ export interface LiveTransport {
   /** Push to talk: the talk button went down (the bot stops first) and came up (the turn is sent). */
   press(): void;
   release(): void;
-  /** The app plays `ms` of a sound of its own (the working sound): the microphone is closed for it, never a barge-in. */
+  /** The working sound plays `ms` now: closes the microphone for its echo, while barge-in remains allowed. */
   holdMic?(ms: number): void;
   /** Ends at once. Safe to call more than once. */
   end(): void;

@@ -827,7 +827,7 @@ class LiveCall {
     const out = levelOf(this.outAnalyser);
     const bot = out > 0.02 || !!this.player?.playing;
     this.gate.level(out);
-    this.gate.playing(bot);
+    if (!this.pc) this.gate.playing(bot);
     const speaking = bot ? "bot" : mic > 0.06 ? "you" : null;
     const level = Math.round((bot ? Math.max(out, 0.15) : mic) * 20) / 20;
     if (speaking !== this.state.speaking || level !== this.state.level) this.update({ speaking, level });
@@ -1150,7 +1150,11 @@ class LiveCall {
       }
       case "audio": {
         const audio = message.audio_event?.audio_base_64;
-        if (typeof audio === "string") this.player?.play(audio, this.outputRate);
+        if (typeof audio === "string") {
+          this.player?.play(audio, this.outputRate);
+          const pad = audio.endsWith("==") ? 2 : audio.endsWith("=") ? 1 : 0;
+          this.gate.queued(((Math.floor((audio.length * 3) / 4) - pad) / 2 / this.outputRate) * 1000);
+        }
         return;
       }
       case "interruption":
@@ -1240,6 +1244,7 @@ class LiveCall {
   }
   interrupt() {
     if (this.ended) return;
+    void workingSound.stop();
     if (speaksOpenAi(this.state.provider)) {
       this.sendOpenAiControl({ type: "response.cancel" });
       this.sendOpenAiControl({ type: "output_audio_buffer.clear" });

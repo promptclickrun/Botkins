@@ -204,6 +204,7 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
     },
     interrupt() {
       haptic.tap();
+      void liveWorkingSound.stop();
       controller.current?.interrupt();
     },
   };

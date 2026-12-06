@@ -28,7 +28,9 @@ class PhonePlayer implements WorkingPlayer {
     if (!found) {
       // The same files the desktop plays (desktop/src/shared/sounds, watched by metro.config.js).
       const source = sound === "chime" ? require("../../../../desktop/src/shared/sounds/working-chime.wav") : require("../../../../desktop/src/shared/sounds/working-tick.wav");
-      found = audio.createAudioPlayer(source);
+      // In live voice, never let expo-audio deactivate the shared AVAudioSession when a short
+      // chime or tick finishes: deactivating kills the call's voice-processing AEC on iOS.
+      found = audio.createAudioPlayer(source, this.session === null ? { keepAudioSessionActive: true } : undefined);
       this.players.set(sound, found);
     }
     return found;
