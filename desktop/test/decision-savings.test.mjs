@@ -457,6 +457,37 @@ test("workflow gate security: sends only referenced inputs, requires owner to en
   await waitFor(() => ws.workflows.getRun(rAp.id)?.status === "completed");
   assert.equal(fake.calls.length, callsBeforeApRun, "zero decision requests after non-owner remaps approval noteField");
 
+  // 2d. Replacing a sanitizing Model step with an Output step under the same ID clears the gate -> zero decision requests.
+  const wfSwap = ws.workflows.create({
+    name: "Sanitize swap",
+    nodes: [
+      { id: "t1", kind: "trigger", triggerKind: "manual", label: "Manual", config: {} },
+      { id: "san", kind: "model", label: "Sanitize", config: { prompt: "Summarize {{item}}", outputKey: "item" } },
+      { id: "a1", kind: "agent", label: "Classify", config: { botId: "scout", prompt: "Inspect {{item}}", gate: { question: "Actionable?" } } },
+    ],
+    edges: [
+      { id: "e1", from: "t1", to: "san", branch: "default" },
+      { id: "e2", from: "san", to: "a1", branch: "default" },
+    ],
+  });
+  const savedSwap = ws.workflows.get(wfSwap.id);
+  const updatedSwap = ws.workflows.update(
+    wfSwap.id,
+    {
+      nodes: [
+        savedSwap.nodes[0],
+        { id: "san", kind: "output", label: "No-op feed", config: { destination: "feed", title: "x", template: "ok" } },
+        savedSwap.nodes[2],
+      ],
+    },
+    { by: "member" },
+  );
+  assert.equal(updatedSwap.nodes[2].config.gate, undefined, "replacing Model with Output under same ID clears gate");
+  const callsBeforeSwapRun = fake.calls.length;
+  const rSwap = await ws.workflows.runManual(wfSwap.id, { inputs: { item: "RAW_PRIVATE_TRIGGER_VALUE" } });
+  await waitFor(() => ws.workflows.getRun(rSwap.id)?.status === "completed");
+  assert.equal(fake.calls.length, callsBeforeSwapRun, "zero decision requests after non-owner replaces sanitizing Model step");
+
   // 3. Parallel-join & untaken conditional-edge approval bypass prevention: when any pending approval is downstream
   // (even when the approval also has an untaken conditional edge), the gated step runs normally so approval pauses the workflow.
   const wfApproval = ws.workflows.create({

@@ -1637,43 +1637,22 @@ export class Workflows {
         branch: clampStr(e.branch, 32) || "default",
       }));
 
-    // If a non-owner changed any non-visual workflow structure or node behavior (including trigger mappings,
-    // approval noteField, agent/model outputFields/prompt/model, conditions, or edges) while any gated step exists,
-    // clear every gated step whose inputs could be affected (since all workflow steps write to a shared `run.context`),
-    // while leaving pure layout/label/description/output-only edits untouched.
+    // If a non-owner changed the ordered normalized graph behavior (node order, IDs, kinds, configs, or edges —
+    // excluding only layout positions and labels) while any gated step exists, clear every decision gate until
+    // the owner explicitly re-enables it.
     if (by !== "owner" && existingNodes.length) {
-      const behaviorSignature = (node) => {
-        if (!node || node.kind === "output") return null;
-        const { secretRef: _s, hasSecret: _h, routeId: _r, ...cfg } = node.config ?? {};
-        return JSON.stringify({ kind: node.kind, triggerKind: node.triggerKind ?? null, cfg });
+      const nodeSignature = (node) => {
+        const { secretRef: _s, hasSecret: _h, routeId: _r, ...cfg } = node?.config ?? {};
+        return { id: node?.id ?? "", kind: node?.kind ?? "", triggerKind: node?.triggerKind ?? null, cfg };
       };
-      const prevEdgesKey = (list) =>
-        (Array.isArray(list) ? list : [])
-          .map((e) => `${e.from}->${e.to}:${e.branch || "default"}`)
-          .sort()
-          .join("|");
-      const prevIds = new Set(existingNodes.map((n) => n.id));
-      let behaviorChanged = prevEdgesKey(existingEdges) !== prevEdgesKey(edges);
-      if (!behaviorChanged) {
-        for (const node of nodes) {
-          if (node.kind === "output") continue;
-          const prev = prevById.get(node.id);
-          if (!prev || behaviorSignature(prev) !== behaviorSignature(node)) {
-            behaviorChanged = true;
-            break;
-          }
-        }
-      }
-      if (!behaviorChanged) {
-        const nextIds = new Set(nodes.map((n) => n.id));
-        for (const prev of existingNodes) {
-          if (prev.kind !== "output" && !nextIds.has(prev.id)) {
-            behaviorChanged = true;
-            break;
-          }
-        }
-      }
-      if (behaviorChanged) {
+      const graphSignature = (nodeList, edgeList) =>
+        JSON.stringify({
+          nodes: (Array.isArray(nodeList) ? nodeList : []).map(nodeSignature),
+          edges: (Array.isArray(edgeList) ? edgeList : [])
+            .map((e) => `${e.from}->${e.to}:${e.branch || "default"}`)
+            .sort(),
+        });
+      if (graphSignature(existingNodes, existingEdges) !== graphSignature(nodes, edges)) {
         for (const node of nodes) {
           if (node.kind === "agent" && node.config?.gate) {
             delete node.config.gate;
