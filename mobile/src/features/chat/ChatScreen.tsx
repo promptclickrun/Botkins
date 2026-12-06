@@ -51,6 +51,7 @@ import { Composer, type ModelPill, type SendOptions } from "./Composer";
 import { ChangesView } from "./Changes";
 import { ContextMeter } from "./ContextMeter";
 import { drafts, keepDraft, useChatSplit } from "./split";
+import { RECORDS_ONLY_TEXT, withRail } from "./rail";
 import { sessionTodos, todoLabel } from "../../../link-host/session-todos";
 import { openTodoSheet } from "./todoSheetOpen";
 import { latestTurn } from "./helpers";
@@ -1042,7 +1043,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const send = (value: string, options?: SendOptions, fromComposer = true, mentions: DraftMention[] = []): Promise<boolean> => {
     const command = fromComposer ? options?.command : undefined;
     const typed = value.trim();
-    const composed = command ? composeSlashPrompt(value, command) : typed;
+    // People, bots and pull requests on the rail join the text here, never in the field (rail.ts).
+    const composed = withRail(command ? composeSlashPrompt(value, command) : typed, fromComposer ? options?.refs : undefined);
     // "/btw" and "/ask" are answered beside the chat, also while the bot works.
     const asked = fromComposer && chatId ? sideQuestionOf(composed) : null;
     if (asked) return Promise.resolve(askSide(asked.command, asked.question));
@@ -1056,9 +1058,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     const card = fromComposer ? pinned : undefined;
     const quoted = fromComposer ? quote : "";
     const files = options?.attachments?.length ?? 0;
-    if ((!composed && !files && !card) || !chatId) return Promise.resolve(false);
+    if ((!composed && !files && !card && !options?.mentions?.length) || !chatId) return Promise.resolve(false);
     // The computer wants some words with a file, so files sent alone get a plain line.
-    let message = composed || (files === 1 ? "See the attached file." : files ? "See the attached files." : "");
+    let message = composed || (files === 1 ? "See the attached file." : files ? "See the attached files." : options?.mentions?.length ? RECORDS_ONLY_TEXT : "");
     let sent: Omit<SendOptions, "command"> | undefined = options
       ? {
           ...(options.mentions ? { mentions: options.mentions } : {}),

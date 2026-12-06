@@ -4,16 +4,15 @@ import { GitPullRequest, BookOpen, CheckSquare, FileText, FolderKanban, Layers, 
 import { BotAvatar } from "./Avatar";
 import { buildMentionOptions, findTrigger, type MentionOptionBase } from "./composerAutocomplete";
 import type { Bot, Mention, MentionInput, Mentionables } from "./types";
+import { refKey, refLabel, type RailRef } from "./shared/composerRail";
 import "./mentions.css";
 
 export { findTrigger };
 
-/** A mention picked in the composer: what is sent, plus the label typed into the message. */
+/** A record picked in the composer: what is sent, plus the label its rail chip shows. */
 export type DraftMention = Exclude<Mention, { kind: "label" }>;
 export const MAX_MENTIONS = 12;
 
-/** The text a mention puts in the message, without the trailing space. */
-export const tokenOf = (m: DraftMention) => "#" + m.label;
 export const mentionKey = (m: Mention | MentionInput) => m.kind + ":" + ("id" in m ? m.id : m.path);
 export const toInput = (m: DraftMention): MentionInput =>
   "path" in m ? { kind: m.kind, path: m.path } : { kind: m.kind, id: m.id };
@@ -87,9 +86,9 @@ export type MentionOption = {
   hint?: string;
   tag?: string;
   icon: ReactNode;
-  /** The text inserted, without the trailing space. */
-  token: string;
-  /** Recorded with the message; bots and people are plain-text addressing and have none. */
+  /** A person, bot or pull request, kept on the rail until the message is sent. */
+  ref?: RailRef;
+  /** A record, sent as a mention for the computer to turn into context. */
   mention?: DraftMention;
 };
 
@@ -133,7 +132,7 @@ export function mentionOptions(
     hint: item.hint,
     tag: item.tag,
     icon: iconFor(item),
-    token: item.token,
+    ...(item.ref && { ref: item.ref }),
     ...(item.mention && { mention: item.mention }),
   }));
 }
@@ -209,6 +208,36 @@ export function MentionMenu({
         !options.length && <p>{empty}</p>
       )}
     </div>
+  );
+}
+
+/** The people, bots and pull requests on the composer's rail, each removable. */
+export function RefChips({ list, remove, openLink }: { list: RailRef[]; remove: (ref: RailRef) => void; openLink: (url: string) => void }) {
+  if (!list.length) return null;
+  return (
+    <ul className="attach-chips mention-chips" aria-label="Addressed and linked">
+      {list.map((ref) => {
+        const label = refLabel(ref);
+        return (
+          <li key={refKey(ref)} className={"mention-chip " + ref.kind} title={ref.kind === "pr" ? ref.url : label}>
+            {ref.kind === "pr" ? (
+              <a className="mention-open pr-reference" href={ref.url} onClick={(event) => { event.preventDefault(); openLink(ref.url); }}>
+                <GitPullRequest size={13} aria-hidden="true" />
+                <span>{label}</span>
+              </a>
+            ) : (
+              <>
+                {ref.kind === "person" ? <User size={13} aria-hidden="true" /> : <Users size={13} aria-hidden="true" />}
+                <span>{label}</span>
+              </>
+            )}
+            <button type="button" aria-label={"Remove " + label} onClick={() => remove(ref)}>
+              <X size={12} />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

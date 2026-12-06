@@ -1,5 +1,5 @@
 // The Botkins link for a desktop app. See README.md in this folder for how an app adopts it.
-export { LinkHost, PROTOCOL } from "./server.mjs";
+export { LinkHost, PROTOCOL, streamFrame } from "./server.mjs";
 export { REMOTE_METHODS } from "./methods.mjs";
 export { qrModules, qrPath, qrSvg, qrText } from "./qr.mjs";
 export { reachable } from "./net.mjs";

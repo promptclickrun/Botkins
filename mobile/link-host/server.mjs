@@ -4,7 +4,8 @@
 //   GET  /botkins/v1/hello    who this computer is (public)
 //   POST /botkins/v1/pair     a phone that knows the pairing code becomes a device
 //   POST /botkins/v1/session  a device opens a session (fresh keys each time)
-//   POST /botkins/v1/rpc      one sealed call, answered sealed. "link.sync" waits for changes.
+//   POST /botkins/v1/rpc      one sealed call, answered sealed. "link.sync" waits for changes; "link.follow"
+//                             with x-botkins-stream: frames-v1 streams sealed parts ("sync-stream-v1").
 //
 // Keys: both sides hold an X25519 key. The pairing code salts the first shared key, so only a
 // phone that saw the code (and, from the QR code, this computer's real key) can pair. A session
@@ -78,7 +79,24 @@ const FOLLOW_QUIET_MS = 25_000;
 const BROWSER_FOLLOW_QUIET_MS = 32_000;
 const FOLLOW_LIFE_MS = 4 * 60_000;
 const SUMMARY_PUMP_MS = 1000;
-const TEXT_PUMP_MS = 200; // Tuning value for text-only updates to a following phone.
+// Text alone goes to a phone at most this often: the phone paints text every 250 ms (src/state/partsBatch.ts),
+// so more would be requests and radio time with nothing new on screen. Direct or relay, polled or followed.
+const TEXT_PUMP_MS = 250;
+// A direct follow ("sync-stream-v1"): an rpc that asks with this header may be answered as a stream of
+// frames, each [kind u8][length u32 BE][bytes]. Kind 0x07 is one sealed follow part, the same bytes the
+// relay carries; kind 0x02 is the call's answer, [status u16 BE][sealed answer], and ends the stream.
+const STREAM_HEADER = "x-botkins-stream";
+const STREAM_FORMAT = "frames-v1";
+const STREAM_TYPE = "application/x-botkins-frames";
+const STREAM_PART = 0x07;
+const STREAM_END = 0x02;
+/** One frame of a direct follow's stream. */
+export function streamFrame(kind, bytes) {
+  const head = Buffer.alloc(5);
+  head[0] = kind;
+  head.writeUInt32BE(bytes.length, 1);
+  return Buffer.concat([head, bytes]);
+}
 const MAX_WATCH = 4;
 const PROFILE_ORIGIN = "https://profile.botkins.app";
 const PROFILE_STATUS_CACHE_MS = 60_000;
@@ -92,7 +110,7 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
 /** Install, preview and remove local speech models from a phone (link.voice.models.*). */
 export const LOCAL_VOICE_MODELS = "local-voice-models-v1";
-const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1", "chat-summary-deltas-v1"];
+const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1", "chat-summary-deltas-v1", "sync-stream-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
 const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat", "projectChat"]);
@@ -2197,6 +2215,33 @@ export class LinkHost extends EventEmitter {
     });
     res.end(bytes);
   }
+  /**
+   * The push channel of a direct call that asked to follow ("sync-stream-v1"). The headers go at once, so
+   * the phone knows the stream is open before the first part; the call's answer, whatever it is, is the
+   * stream's last frame (`streamed`). Same sealed parts, counters and AAD as the relay's follow.
+   */
+  streamPush(res) {
+    const closed = new AbortController();
+    res.on("close", () => closed.abort());
+    res.writeHead(200, { "content-type": STREAM_TYPE, "cache-control": "no-store" });
+    res.flushHeaders();
+    res.socket?.setNoDelay?.(true);
+    return {
+      closed: closed.signal,
+      ready: () => !res.destroyed && !res.writableNeedDrain,
+      send: (part) => {
+        if (!res.destroyed) res.write(streamFrame(STREAM_PART, part));
+      },
+    };
+  }
+  /** Ends a direct follow's stream with the call's answer as its last frame. */
+  streamed(res, done) {
+    if (res.destroyed) return;
+    if (!res.headersSent) return this.send(res, done.status, done.body, done.json);
+    const status = Buffer.alloc(2);
+    status.writeUInt16BE(done.status);
+    res.end(streamFrame(STREAM_END, Buffer.concat([status, done.body])));
+  }
   /** What a call needs before any of its body is read: a session this computer knows. Throws Refused(401) otherwise. */
   knownSession(id) {
     const session = this.sessions.get(String(id ?? ""));
@@ -2236,6 +2281,7 @@ export class LinkHost extends EventEmitter {
       if (Number(req.headers["content-length"]) > limit) throw new Refused(413, "too_large");
       const body = await readBody(req, limit);
       const gone = new Promise((resolve) => res.on("close", resolve));
+      if (route === "rpc" && req.headers[STREAM_HEADER] === STREAM_FORMAT) return this.streamed(res, await this.serve({ route, session: sessionId, body, from, gone, push: this.streamPush(res) }));
       answer(await this.serve({ route, session: sessionId, body, from, gone }));
     } catch (error) {
       if (res.headersSent) return res.destroy();
@@ -2628,7 +2674,8 @@ export class LinkHost extends EventEmitter {
       }
     }
     if (method === "link.sync" || isFollow || cancel) {
-      if (isFollow && (via !== "relay" || !push)) throw new Failure("A follow needs a relay socket.");
+      // A follow needs a channel to push on: the relay's socket, or a direct call's streamed answer.
+      if (isFollow && !push) throw new Failure("A follow needs a relay socket or a stream.");
       // A delayed request must never reclaim a follow that a newer RPC already replaced.
       // Ordinary concurrent polls keep their existing two-waiter behavior.
       const superseded = () => seq < (isFollow || cancel ? session.syncSeq : session.lastFollowSeq);
@@ -3190,7 +3237,7 @@ export class LinkHost extends EventEmitter {
       const remaining = Math.max((session.lastProgress ?? -Infinity) + SUMMARY_PUMP_MS, throttle && interval ? (session.lastNews ?? 0) + interval : 0) - now;
       if (remaining > 0) return Math.min(remaining, pending);
     } else {
-      const gap = chunks && textOnly ? (live ? this.chunkTiming.live : this.chunkTiming.every) : interval || TEXT_PUMP_MS;
+      const gap = chunks && textOnly ? (live ? this.chunkTiming.live : this.chunkTiming.every) : textOnly ? Math.max(interval, TEXT_PUMP_MS) : interval || TEXT_PUMP_MS;
       const last = chunks && live && textOnly ? session.lastWords : session.lastNews;
       const remaining = (last ?? 0) + gap - now;
       if (throttle && (textOnly || interval) && remaining > 0 && !(first && textOnly)) return Math.min(remaining, pending);
