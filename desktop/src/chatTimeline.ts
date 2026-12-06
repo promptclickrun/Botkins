@@ -154,3 +154,13 @@ export function orderedRunEvents(
     return bothMessages ? a.sequence - b.sequence : a.order - b.order || a.sequence - b.sequence;
   });
 }
+
+/** Key of the single interim event that should show as in-progress (the newest non-empty interim of a live run). */
+export function latestActiveInterimKey(events: readonly RunTimelineEvent[], live: boolean): string | undefined {
+  if (!live) return undefined;
+  let latest: string | undefined;
+  for (const event of events) {
+    if (event.kind === "interim" && event.value.text.trim()) latest = event.key;
+  }
+  return latest;
+}
