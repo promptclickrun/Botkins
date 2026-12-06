@@ -2015,9 +2015,7 @@ export type Calls = {
   duplicateRoutine(id: string, botId: string): string;
   previewCadence(cadence: Cadence, timezone?: string): { nextAt: number | null; summary: string; timezone: string };
   saveTask(task: TaskInput): string;
-  moveTask(id: string, status: TaskStatus | "archived", options?: { note?: string }): void;
-  reviewTask(id: string, decision: "approved" | "changes_requested", note?: string): BotTask;
-  taskNotes(id: string): unknown[];
+  moveTask(id: string, status: TaskStatus | "archived"): void;
   startTask(id: string): void;
   deleteTask(id: string): void;
   refreshPanel(id: string): void;
