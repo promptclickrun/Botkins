@@ -1,4 +1,5 @@
 import AlertActions, { hasProactiveTeam } from "./AlertActions";
+import { helloLine, starterPrompts } from "./shared/starterPrompts";
 import WorkflowActionCard from "./WorkflowActionCard";
 import A2uiSurface from "./A2uiSurface";
 import {
@@ -140,39 +141,9 @@ export type SideAnswer = { question: string; answer?: string; error?: string };
 
 const failed = ["Needs you", "Interrupted", "Stopped"];
 
-/** Starter prompts that fit a bot's role. */
+/** Starter prompts that fit a bot's preset or role (shared with the phone). */
 function starters(bot: Bot) {
-  // The role decides first; instructions only when the role says nothing specific.
-  const role = (bot.name + " " + bot.role).toLowerCase();
-  const generic = /everyday|general|assistant|helper/.test(role);
-  const t = generic ? role : role + " " + bot.instructions.toLowerCase();
-  if (/cod|software|program|develop|engineer|debug/.test(t))
-    return [
-      "Explain what this code does, step by step",
-      "Write a small script that renames files by date",
-      "Review a function for bugs and edge cases",
-      "Set up a new project folder with a README",
-    ];
-  if (/research|investigat|evidence|analy|scout/.test(t))
-    return [
-      "Research a topic and summarize the evidence",
-      "Compare two options and list the tradeoffs",
-      "Find what changed recently on a subject",
-      "Check whether a claim holds up",
-    ];
-  if (/writ|edit|prose|copy|blog|draft/.test(t))
-    return [
-      "Tighten this paragraph without changing its meaning",
-      "Draft a friendly follow-up email",
-      "Outline a blog post on a topic I choose",
-      "Suggest five titles for my draft",
-    ];
-  return [
-    "Help me plan my week",
-    "Break a big task into small steps",
-    "Draft a short email for me",
-    "Brainstorm ideas for a weekend project",
-  ];
+  return starterPrompts(bot);
 }
 
 const busy0 = (state: State, chatId: string) => state.streams[chatId] !== undefined;
@@ -1877,8 +1848,8 @@ function ChatViewBody({
           {chat.messages.length === 0 && !timelineBusy && !pending.length && !group && (
             <div className="emptychat">
               <BotAvatar bot={bot} state={face} size={136} />
-              <h2>What can {bot.name} help with?</h2>
-              <p>{bot.role}</p>
+              <h2>{bot.name}</h2>
+              <p>{helloLine(bot)}</p>
               <div className="starters">
                 {starters(bot).map((s) => (
                   <button key={s} onClick={() => prefill(s)}>

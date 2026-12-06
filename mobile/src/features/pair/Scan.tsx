@@ -1,12 +1,13 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { router } from "expo-router";
-import { Camera, Keyboard, X } from "lucide-react-native";
-import { useRef } from "react";
+import { Camera, ChevronDown, ChevronUp, HelpCircle, Keyboard, X } from "lucide-react-native";
+import { useRef, useState } from "react";
 import { ActivityIndicator, Linking, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { parseJoinUrl, parsePairingUrl } from "@/link/pairing";
 import { showToast } from "@/state/store";
-import { Button, EmptyState, haptic, IconButton, space, T, useTheme } from "@/ui";
+import { Button, EmptyState, haptic, IconButton, radius, space, T, Tap, useTheme } from "@/ui";
+import { QR_HELP_STEPS, QR_HELP_TITLE } from "./onboarding";
 import { usePairing } from "./usePairing";
 
 const FRAME = 248;
@@ -17,6 +18,7 @@ export default function Scan() {
   const insets = useSafeAreaInsets();
   const [permission, request] = useCameraPermissions();
   const { busy, error, start, clear } = usePairing();
+  const [helpOpen, setHelpOpen] = useState(false);
   const last = useRef({ data: "", time: 0 });
 
   function scanned(data: string) {
@@ -75,7 +77,40 @@ export default function Scan() {
         </View>
       </View>
       <IconButton icon={X} label="Close" onPress={() => router.back()} color="#FFFFFF" style={{ position: "absolute", top: insets.top + space.sm, left: space.lg, backgroundColor: "rgba(0,0,0,0.45)" }} />
-      <View style={{ position: "absolute", left: 0, right: 0, bottom: insets.bottom + space.xl, alignItems: "center" }}>
+      <View style={{ position: "absolute", left: space.lg, right: space.lg, bottom: insets.bottom + space.xl, alignItems: "center", gap: space.md }}>
+        <View style={{ width: "100%", maxWidth: 340, borderRadius: radius.lg, backgroundColor: "rgba(0,0,0,0.72)", overflow: "hidden" }}>
+          <Tap
+            sink={1}
+            feel="select"
+            onPress={() => setHelpOpen((openNow) => !openNow)}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: helpOpen }}
+            accessibilityLabel={QR_HELP_TITLE}
+            style={{ minHeight: 44, paddingHorizontal: space.lg, paddingVertical: space.sm + 2, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flex: 1 }}>
+              <HelpCircle size={16} color="#FFFFFF" strokeWidth={2.2} />
+              <T variant="subhead" weight="600" color="#FFFFFF">
+                {QR_HELP_TITLE}
+              </T>
+            </View>
+            {helpOpen ? <ChevronDown size={16} color="#FFFFFF" strokeWidth={2.2} /> : <ChevronUp size={16} color="#FFFFFF" strokeWidth={2.2} />}
+          </Tap>
+          {helpOpen && (
+            <View style={{ paddingHorizontal: space.lg, paddingBottom: space.md, gap: space.xs + 2 }}>
+              {QR_HELP_STEPS.map((item) => (
+                <View key={item.step} style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm }}>
+                  <T variant="footnote" weight="700" color="#FFFFFF" style={{ minWidth: 16 }}>
+                    {item.step + "."}
+                  </T>
+                  <T variant="footnote" color="#FFFFFF" style={{ flex: 1, opacity: 0.92 }}>
+                    {item.text}
+                  </T>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
         <Button title="Enter a code instead" icon={Keyboard} variant="secondary" style={{ alignSelf: "center" }} onPress={() => router.replace("/pair/manual")} />
       </View>
     </View>

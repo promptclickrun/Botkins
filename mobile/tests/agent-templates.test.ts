@@ -33,7 +33,9 @@ test("agent templates on the demo computer, over a paired link", async () => {
     assert.ok(all.agents.every((agent) => agent.id && agent.name && agent.summary && agent.marketplaceName && !("bundle" in agent) && !("instructions" in agent)));
     assert.equal(all.agents[0].marketplaceName, "Botkins", "the built-in marketplace comes first");
     assert.ok(all.agents.some((agent) => !agent.builtIn && agent.marketplaceName === "Team picks"));
-    assert.equal(new Set(all.agents.map((agent) => agent.look?.head)).size, all.agents.length, "each has its own Botkin");
+    // Seven starters and the other templates outnumber the ten newer Botkins, so only the starters each have their own.
+    const starters = all.agents.filter((agent) => agent.starter);
+    assert.equal(new Set(starters.map((agent) => agent.look?.head)).size, starters.length, "each starter has its own Botkin");
     assert.ok(all.categories.length >= 3);
     assert.equal(all.categories.reduce((sum, item) => sum + item.count, 0), all.agents.filter((agent) => agent.category).length);
 
@@ -45,14 +47,14 @@ test("agent templates on the demo computer, over a paired link", async () => {
 
     // A search matches keywords too, and the counts follow it.
     const mail = await client.call<Browse>("agents.browse", { query: "  email " });
-    assert.deepEqual(mail.agents.map((agent) => agent.name), ["Inbox Triage"]);
-    assert.deepEqual(mail.categories, [{ id: "productivity", name: "Productivity", count: 1 }]);
+    assert.deepEqual(mail.agents.map((agent) => agent.name), ["Inbox Helper", "Writing Partner", "Inbox Triage"]);
+    assert.deepEqual(mail.categories, [{ id: "productivity", name: "Productivity", count: 2 }, { id: "writing", name: "Writing", count: 1 }]);
     assert.deepEqual((await client.call<Browse>("agents.browse", { marketplace: "team-picks" })).agents.map((agent) => agent.builtIn), [false]);
 
     // A template comes with its instructions; a gone one is refused with a sentence.
-    await assert.rejects(client.call("agents.template", mail.agents[0].id), /Update Botkins/);
+    await assert.rejects(client.call("agents.template", mail.agents.find((agent) => !agent.starter)!.id), /Update Botkins/);
     assert.equal((await client.call<MarketAgentTemplate>("agents.template", all.agents.find(agent => !agent.builtIn)!.id)).bundle, undefined);
-    const template = await client.call<MarketAgentTemplate>("agents.template", mail.agents[0].id, 2);
+    const template = await client.call<MarketAgentTemplate>("agents.template", mail.agents.find((agent) => !agent.starter)!.id, 2);
     assert.equal(template.name, "Inbox Triage");
     assert.match(template.instructions, /inbox/);
     assert.equal(await refusal(client.call("agents.template", "no-such@botkins")), "That template isn't in its marketplace any more.");
@@ -96,7 +98,7 @@ test("agent templates on the demo computer, over a paired link", async () => {
     assert.equal(pageLine(team), "Development · Team picks · v2.0.0 · Acme platform team");
     assert.equal(fromLine(team), "From Team picks. Someone else wrote these instructions: read them first.");
     assert.equal(fromLine(template), undefined);
-    assert.deepEqual(agentChips(mail.categories, { id: "writing", name: "Writing" }).map((chip) => chip.label), ["All", "Productivity 1", "Writing 0"]);
+    assert.deepEqual(agentChips(mail.categories, { id: "writing", name: "Writing" }).map((chip) => chip.label), ["All", "Productivity 2", "Writing 1"]);
 
     // The same wire calls under a member role, including copying the owner's bot.
     const perms = { agents: ["view", "create"], skills: ["create"], today: [] as string[] };

@@ -6,6 +6,7 @@ import ProviderIcon from "./ProviderIcon";
 import { BrandTrio } from "./BrandBots";
 import { FirstRunFrame, type OtherPath } from "./FirstRun";
 import { SETUP_PROVIDERS, currentProviders, describe, isConnected, plainError, reloadProviders, signInLabel, toolName, useProviders } from "./providers";
+import { PROVIDER_GROUP_COPY, splitOnboardingProviders } from "./onboardingChoices";
 import "./settings.css";
 import "./models.css";
 
@@ -146,8 +147,7 @@ export default function Welcome({
   const primary = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const card = useRef<HTMLDivElement>(null);
-  const main = SETUP_PROVIDERS.map((id) => providers?.find((p) => p.id === id)).filter((p): p is ProviderStatus => !!p);
-  const more = providers?.filter((p) => !SETUP_PROVIDERS.includes(p.id)) ?? [];
+  const { subscription: main, freeOrLocal, more } = splitOnboardingProviders(providers);
   const connected = !!providers?.some(isConnected);
   const loaded = !!providers || !!error;
   // Focus lands on Get started once something is connected. Before that it rests on the title:
@@ -315,20 +315,43 @@ export default function Welcome({
             </span>
           </div>
         ) : (
-          <ul className="welcome-provider-list" aria-label="Model providers">
-            {main.map(row)}
-          </ul>
-        )}
-        {more.length > 0 && (
-          <details className="welcome-more" open={moreShown} onToggle={(e) => setMoreOpen(e.currentTarget.open)}>
-            <summary>
-              <ChevronRight size={14} aria-hidden="true" />
-              More providers
-            </summary>
-            <ul className="welcome-provider-list" aria-label="More providers">
-              {more.map(row)}
-            </ul>
-          </details>
+          <div className="welcome-provider-groups">
+            <div className="welcome-provider-group">
+              <div className="welcome-group-head">
+                <h3 id="welcome-group-subscription">{PROVIDER_GROUP_COPY.subscription.title}</h3>
+                <p>{PROVIDER_GROUP_COPY.subscription.subtitle}</p>
+              </div>
+              <ul className="welcome-provider-list" aria-label="Model providers">
+                {main.map(row)}
+              </ul>
+              {more.length > 0 && (
+                <details className="welcome-more" open={moreShown} onToggle={(e) => setMoreOpen(e.currentTarget.open)}>
+                  <summary>
+                    <ChevronRight size={14} aria-hidden="true" />
+                    More providers
+                  </summary>
+                  <ul className="welcome-provider-list" aria-label="More providers">
+                    {more.map(row)}
+                  </ul>
+                </details>
+              )}
+            </div>
+            <div className="welcome-provider-group">
+              <div className="welcome-group-head">
+                <h3 id="welcome-group-free-local">{PROVIDER_GROUP_COPY.freeOrLocal.title}</h3>
+                <p>{PROVIDER_GROUP_COPY.freeOrLocal.subtitle}</p>
+              </div>
+              {freeOrLocal.length > 0 ? (
+                <ul className="welcome-provider-list" aria-label="Free or local providers">
+                  {freeOrLocal.map(row)}
+                </ul>
+              ) : (
+                <p className="welcome-group-empty">
+                  Run local models with Ollama, LM Studio, or another OpenAI-compatible server in Settings › Model providers.
+                </p>
+              )}
+            </div>
+          </div>
         )}
       </section>
 

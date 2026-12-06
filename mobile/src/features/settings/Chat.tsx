@@ -65,6 +65,8 @@ export default function Chat() {
   const prefs = useChatPrefs();
   const threadsMenuMode = usePrefs((state) => state.threadsMenuMode);
   const settings = useSettings();
+  // The settings that live on the computer, under its own name, apart from this phone's.
+  const computerLabel = "On " + (usePart("meta")?.name?.trim() || "your computer");
   const owner = usePart("meta")?.you?.kind !== "member";
   const chatMode = usePart("proactive")?.chatMode;
   // Every bot has a Main chat on a computer that keeps them; the Proactive setting doesn't decide that.
@@ -215,25 +217,25 @@ export default function Chat() {
       )}
 
       <View>
-        <Label>On your computer too</Label>
+        <Label>{computerLabel}</Label>
         <Group>
           <Row
             title="Show thinking"
-            subtitle="In its app; here, the row above decides"
+            subtitle="In the app on that computer"
             toggled={settings?.showThinking ?? true}
             disabled={!settings || !online || !canManage}
             onToggle={(showThinking) => void attempt(api.setPreferences({ showThinking }))}
           />
           <Row
             title="Fold thinking"
-            subtitle="In its app; off keeps thinking open inline"
+            subtitle="In the app on that computer. Off keeps it open inline"
             toggled={settings?.foldThinking ?? true}
             disabled={!settings || !online || !canManage || settings.showThinking === false}
             onToggle={(foldThinking) => void attempt(api.setPreferences({ foldThinking }))}
           />
           <Row
             title="Show updates"
-            subtitle="In its app; here, Updates above decides"
+            subtitle="In the app on that computer"
             toggled={settings?.showUpdates ?? true}
             disabled={!settings || !online || !canManage}
             onToggle={(showUpdates) => void attempt(api.setPreferences({ showUpdates }))}

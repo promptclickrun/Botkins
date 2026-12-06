@@ -232,6 +232,7 @@ export default function RootLayout() {
               <Stack.Screen name="settings/appearance" />
               <Stack.Screen name="settings/approvals" />
               <Stack.Screen name="settings/harness" />
+              <Stack.Screen name="settings/advanced" />
               <Stack.Screen name="settings/general" />
               <Stack.Screen name="settings/storage" />
               <Stack.Screen name="settings/channels" />

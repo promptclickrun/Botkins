@@ -2,15 +2,15 @@
 // each with "See all"; and quiet rows to Plugins and Pi. Everything browses without a sign-in: the
 // apps are the computer's own catalog, and Composio is one way in on the Apps page.
 import { router } from "expo-router";
-import { BookOpen, LayoutGrid, Package, Puzzle, Search } from "lucide-react-native";
+import { ChevronDown, ChevronUp, LayoutGrid, Package, Puzzle, Search } from "lucide-react-native";
 import { useDeferredValue, useMemo, useState } from "react";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
 import type { MarketAgent } from "@/link/types";
 import { useCan, useCapability } from "@/state/hooks";
-import { BotAvatar, Button, Group, IconTile, Loading, LoadingGrid, Page, radius, Row, space, T, Tap, useTabReady, useTheme } from "@/ui";
+import { BotAvatar, Button, Chip, Group, IconTile, Loading, LoadingGrid, Page, radius, Row, space, T, Tap, useTabReady, useTheme } from "@/ui";
 import { agentHref } from "./agents/logic";
 import { BotArt } from "./art";
-import { cardLine, landingResults, landingShelves } from "./catalog";
+import { cardLine, landingResults, landingShelves, marketCategories, type MarketCategoryId } from "./catalog";
 import { addTemplate, BotCard, CatalogRow, SectionHead, Shelf, SkillCard, SkillRow, skillsHref, TileGrid } from "./catalogParts";
 import { loadMcpCatalog, useFeaturedSkills, useMcpCatalog, useRecipes, useTemplates } from "./data";
 import { SearchField, TileSkeleton } from "./parts";
@@ -63,6 +63,7 @@ function HeroSkeleton() {
 export default function Market() {
   const ready = useTabReady();
   const [query, setQuery] = useState("");
+  const [moreOpen, setMoreOpen] = useState(false);
   const deferredQuery = useDeferredValue(query);
   const [refreshing, setRefreshing] = useState(false);
   const templates = useTemplates();
@@ -101,7 +102,13 @@ export default function Market() {
 
   const showBots = templates.supported && templates.allowed;
   const showSkills = featured.supported && featured.allowed;
+  const showSkillsEntry = showSkills || canSkillsSh;
   const showRecipes = recipesFeed.supported && recipesFeed.allowed;
+  const categories = useMemo(
+    () => marketCategories({ showBots, showSkills: showSkillsEntry, canPlugins, showRecipes }),
+    [showBots, showSkillsEntry, canPlugins, showRecipes],
+  );
+  const moreIcon = (id: MarketCategoryId) => (id === "recipes" ? LayoutGrid : id === "pi" ? Package : Puzzle);
 
   return (
     <Page tab title="Market" keyboard onRefresh={reload} refreshing={refreshing}>
@@ -110,6 +117,48 @@ export default function Market() {
       ) : (
         <>
       <SearchField value={query} onChange={(text) => setQuery(text.slice(0, 200))} label="Search bots, apps and skills" />
+
+      {!searching && (
+        <View style={{ gap: space.sm }}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ marginHorizontal: -space.xl }}
+            contentContainerStyle={{ paddingHorizontal: space.xl, paddingVertical: 2, gap: space.sm }}
+          >
+            {categories.primary.map((item) => (
+              <Chip key={item.id} label={item.label} onPress={() => router.push(item.route as never)} />
+            ))}
+            {categories.more.length > 0 && (
+              <Chip
+                label="More"
+                selected={moreOpen}
+                icon={moreOpen ? ChevronUp : ChevronDown}
+                accessibilityLabel={moreOpen ? "Hide more categories" : "Show more categories"}
+                onPress={() => setMoreOpen((was) => !was)}
+              />
+            )}
+          </ScrollView>
+          {moreOpen && categories.more.length > 0 && (
+            <Group>
+              {categories.more.map((item) => (
+                <Row
+                  key={item.id}
+                  leading={<IconTile icon={moreIcon(item.id)} size={32} />}
+                  title={item.label}
+                  subtitle={item.subtitle}
+                  value={item.id === "recipes" && recipes.length > 0 ? String(recipes.length) : undefined}
+                  chevron
+                  onPress={() => {
+                    setMoreOpen(false);
+                    router.push(item.route as never);
+                  }}
+                />
+              ))}
+            </Group>
+          )}
+        </View>
+      )}
 
       {searchPending ? (
         <View style={{ paddingVertical: 48, alignItems: "center" }}>
@@ -235,13 +284,23 @@ export default function Market() {
             </View>
           )}
 
-          {(canPlugins || showRecipes || (canSkillsSh && !showSkills)) && (
-            <Group>
-              {showRecipes && <Row leading={<IconTile icon={LayoutGrid} size={32} />} title="Recipes" value={recipes.length > 0 ? String(recipes.length) : undefined} chevron onPress={() => router.push(recipesHref())} />}
-              {canSkillsSh && !showSkills && <Row leading={<IconTile icon={BookOpen} size={32} />} title="Skills" chevron onPress={() => router.push(skillsHref())} />}
-              {canPlugins && <Row leading={<IconTile icon={Puzzle} size={32} />} title="Plugins" chevron onPress={() => router.push("/market/plugins" as never)} />}
-              {canPlugins && <Row leading={<IconTile icon={Package} size={32} />} title="Pi packages" chevron onPress={() => router.push("/market/pi" as never)} />}
-            </Group>
+          {categories.more.length > 0 && (
+            <View>
+              <SectionHead title="More" />
+              <Group>
+                {categories.more.map((item) => (
+                  <Row
+                    key={item.id}
+                    leading={<IconTile icon={moreIcon(item.id)} size={32} />}
+                    title={item.label}
+                    subtitle={item.subtitle}
+                    value={item.id === "recipes" && recipes.length > 0 ? String(recipes.length) : undefined}
+                    chevron
+                    onPress={() => router.push(item.route as never)}
+                  />
+                ))}
+              </Group>
+            </View>
           )}
         </>
       )}

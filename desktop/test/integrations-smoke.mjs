@@ -1,7 +1,7 @@
 // Skills, MCP servers, Teamwork and bot memory smoke, in an isolated data folder. No Copilot turns
 // unless BOTKINS_LIVE=1 (then it also tests an MCP server, which starts a real session).
-// Drives Settings › Skills, › MCP servers and › Teamwork, a bot's Capabilities and Memory views, and the
-// bot page's Memory card, and checks the real state through window.botkins.
+// Drives Settings › Skills, › MCP servers and › Teamwork, and a bot's Apps & Skills and Memory on its
+// own page, and checks the real state through window.botkins.
 // Set BOTKINS_INT_SHOTS to a folder to save light and dark screenshots at 1190×830 and 760×560.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -466,52 +466,45 @@ try {
   await shot("teamwork");
   console.log("Teamwork: main switch off and on; Scout left out.");
 
-  // 8. A bot's Capabilities: switch a skill and a server off for Pip only.
-  await tab("Bots & capabilities").click();
-  await settings.getByLabel("Bot", { exact: true }).selectOption("pip");
-  await settings.getByRole("tab", { name: "Capabilities", exact: true }).click();
-  await settings.getByRole("switch", { name: "Skill solo-skill" }).click();
+  // 8. Pip's Apps & Skills, on Pip's page: switch a skill and a server off for Pip only.
+  await settings.getByRole("button", { name: "Close dialog" }).click();
+  await expect(settings).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("botkins-open-bot", { detail: "pip" })));
+  const panel = page.locator(".bot-settings-panel");
+  await panel.getByRole("button", { name: /Apps & Skills/ }).click();
+  await panel.getByRole("switch", { name: "Skill solo-skill" }).click();
   await expect.poll(async () => (await snap()).bots.find((b) => b.id === "pip").skillsOff).toEqual(["solo-skill"]);
   const github = (await snap()).mcpServers.find((s) => s.name === "github");
-  await settings.getByRole("switch", { name: "MCP server github" }).click();
+  await panel.getByRole("switch", { name: "MCP server github" }).click();
   await expect.poll(async () => (await snap()).bots.find((b) => b.id === "pip").mcpOff).toEqual([github.id]);
-  await expect(settings.getByRole("switch", { name: "MCP server local-tools" })).toBeChecked();
+  await expect(panel.getByRole("switch", { name: "MCP server local-tools" })).toBeChecked();
   assert.equal((await snap()).bots.find((b) => b.id === "scout").skillsOff?.length ?? 0, 0);
   await shot("bot-capabilities");
   console.log("Pip leaves out solo-skill and github; other bots keep them.");
 
-  // 9. Pip's Memory: type, Save, check, Clear.
-  await settings.getByRole("tab", { name: "Memory", exact: true }).click();
-  const memory = settings.getByRole("textbox", { name: "Pip's memory" });
+  // 9. Pip's Memory, on Pip's page: type, Save, check, Clear.
+  await panel.getByRole("button", { name: "Settings", exact: true }).click();
+  await panel.getByRole("button", { name: /^Memory/ }).click();
+  const memory = panel.getByRole("textbox", { name: "Pip's memory" });
   await expect(memory).toBeEnabled();
   await memory.fill("Prefers short answers.\nWorks in Pacific time.");
-  await expect(settings.locator(".int-count-note")).toContainText("Not saved");
-  await settings.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(settings.locator(".int-count-note")).toHaveText("Memory saved.");
+  await expect(panel.locator(".int-count-note")).toContainText("Not saved");
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(panel.locator(".int-count-note")).toHaveText("Memory saved.");
   assert.equal((await page.evaluate(() => window.botkins.botMemory("pip"))).trim(), "Prefers short answers.\nWorks in Pacific time.");
   await shot("bot-memory");
-  await settings.getByRole("button", { name: "Clear memory…" }).click();
+  await panel.getByRole("button", { name: "Clear memory…" }).click();
   await page.getByRole("dialog", { name: "Clear Pip's memory?" }).getByRole("button", { name: "Clear memory" }).click();
   await expect(memory).toHaveValue("");
   assert.equal(await page.evaluate(() => window.botkins.botMemory("pip")), "");
-  await expect(settings).toBeVisible();
-  console.log("Pip's memory saved and cleared from Settings.");
+  console.log("Pip's memory saved and cleared on Pip's page.");
 
-  // 10. The bot page's Memory card, and Edit memory opens Settings on Memory.
+  // 10. An older "open Memory" (Settings' Memory tab) lands on the bot page's Memory.
   await page.evaluate(() => window.botkins.setBotMemory("pip", "Likes tea.\nShips on Fridays."));
-  await settings.getByRole("button", { name: "Close dialog" }).click();
-  await expect(settings).toHaveCount(0);
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent("botkins-open-bot", { detail: "pip" })));
-  const card = page.getByRole("region", { name: "Memory", exact: true });
-  await expect(card.locator(".memory-peek")).toHaveText("Likes tea.\nShips on Fridays.");
-  if (shots) {
-    await card.scrollIntoViewIfNeeded();
-    await shot("bot-page-memory");
-  }
-  await card.getByRole("button", { name: "Edit memory" }).click();
-  await expect(settings.getByRole("tab", { name: "Memory", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(settings.getByRole("textbox", { name: "Pip's memory" })).toHaveValue(/^Likes tea.\nShips on Fridays.\n?$/);
-  console.log("The bot page shows Pip's memory; Edit memory opens Settings on it.");
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: { tab: "Memory", botId: "pip" } })));
+  await expect(page.locator(".bot-settings-panel").getByRole("textbox", { name: "Pip's memory" })).toHaveValue(/^Likes tea.\nShips on Fridays.\n?$/);
+  console.log("Memory opens on Pip's page.");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
 
   // 11. Screenshots at the minimum window size.
   if (shots) {
@@ -521,14 +514,6 @@ try {
       ["mcp-min", () => tab("MCP servers").click()],
       ["credentials-min", () => tab("Credentials").click()],
       ["teamwork-min", () => tab("Teamwork").click()],
-      [
-        "bot-capabilities-min",
-        async () => {
-          await tab("Bots & capabilities").click();
-          await settings.getByRole("tab", { name: "Capabilities", exact: true }).click();
-        },
-      ],
-      ["bot-memory-min", () => settings.getByRole("tab", { name: "Memory", exact: true }).click()],
     ]) {
       await open();
       await page.waitForTimeout(200);

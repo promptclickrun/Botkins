@@ -238,11 +238,11 @@ try {
       await page.waitForTimeout(500);
     },
     ...Object.fromEntries(
-      ["General", "Appearance", "Side menu", "Chat", "Notifications", "Bots & capabilities", "Skills", "MCP servers", "Credentials", "Teamwork", "Access", "Computers", "Running", "Phone", "Usage", "Storage", "Model providers", "About"].map((tab) => [
+      ["General", "Appearance", "Side menu", "Chat", "Notifications", "Advanced", "Skills", "MCP servers", "Credentials", "Teamwork", "Access", "Computers", "Running", "Phone", "Usage", "Storage", "Model providers", "About"].map((tab) => [
         "settings-" + tab.toLowerCase().replace(/[^a-z]+/g, "-"),
         async () => {
           // Opening Settings by a page's name lands on it, a page under an entry (Phone, Storage, Skills) too.
-          await event("botkins-open-settings", tab === "Model providers" ? "Account" : tab === "Bots & capabilities" ? "Bot" : tab);
+          await event("botkins-open-settings", tab === "Model providers" ? "Account" : tab);
           await page.getByRole("dialog", { name: "Settings" }).getByRole("tablist", { name: "Settings" }).waitFor();
           await page.waitForTimeout(350);
         },

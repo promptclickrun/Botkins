@@ -925,6 +925,32 @@ dialog.bot-sheet .sectionhead {
   display: grid;
   gap: 12px;
 }
+.botform-name-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: -4px;
+}
+.botform-name-chip {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: calc(12.5px * var(--text-scale));
+  font-weight: 500;
+}
+.botform-name-chip:hover {
+  filter: none;
+  background: var(--hover);
+  color: var(--ink);
+}
+.botform-name-chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
 .botform .template-note {
   margin: 0;
 }
@@ -1437,6 +1463,17 @@ dialog.bot-studio:not([open]) {
   font-size: calc(12px * var(--text-scale));
   line-height: 1.35;
   color: var(--muted);
+}
+.firstbot-scratch-icon {
+  width: 56px;
+  height: 56px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  background: var(--sunken);
+  color: var(--ink-2);
+  flex: none;
 }
 @media (max-width: 560px) {
   .firstbot-starters {
@@ -2131,4 +2168,26 @@ p.phone-note {
 .appearance-studio .studio-caption {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* A row that opens another page (General's way to Advanced › Runtime). */
+button.set-row.set-row-link {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: default;
+}
+button.set-row.set-row-link:hover,
+button.set-row.set-row-link:focus-visible {
+  background: var(--hover);
+}
+.set-chevron {
+  flex: none;
+  color: var(--faint);
+}
+.set-advanced-browser {
+  margin-bottom: 16px;
 }

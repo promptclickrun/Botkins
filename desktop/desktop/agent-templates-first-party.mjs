@@ -253,7 +253,7 @@ export const FIRST_PARTY_TEMPLATES = Object.freeze([
  * template when they are here. They are defined by the Home starter work; the lead connects them
  * here at merge, as templates of the same shape (`template`, `category`, `deliverable`, …).
  */
-/** The listing facts the three Home starters add; their names, looks and instructions come from starters.mjs. */
+/** The listing facts the starters add; their names, looks and instructions come from starters.mjs. */
 const STARTER_LISTING = {
   "chief-of-staff": {
     category: "productivity",
@@ -263,6 +263,39 @@ const STARTER_LISTING = {
     approval: "Asks before it sends, books or deletes anything.",
     keywords: ["planning", "follow-up", "today"],
     pairing: { kind: "proactive", note: "Looks out for what is late or waiting on you, and drafts the follow-up." },
+  },
+  "trip-planner": {
+    category: "life",
+    group: "everyday",
+    deliverable: "flight and stay options, a day-by-day itinerary and a packing list",
+    dayOne: "Share your destination, dates and rough budget.",
+    approval: "Asks before it books, cancels or pays for anything.",
+    keywords: ["travel", "trips", "itinerary", "flights"],
+  },
+  "inbox-helper": {
+    category: "productivity",
+    group: "everyday",
+    deliverable: "messages grouped by urgency and short draft replies",
+    dayOne: "Paste a few messages or connect your mail.",
+    approval: "Never sends, archives or deletes a message without asking.",
+    keywords: ["email", "inbox", "messages", "replies"],
+    pairing: { kind: "proactive", note: "Flags urgent messages waiting on you and drafts quick replies." },
+  },
+  "writing-partner": {
+    category: "writing",
+    group: "everyday",
+    deliverable: "a cleaner draft in your own voice with short editing notes",
+    dayOne: "Paste a rough draft or tell it what you need to write.",
+    approval: "Never sends or publishes anything without asking.",
+    keywords: ["writing", "editing", "drafts", "email"],
+  },
+  "home-manager": {
+    category: "home",
+    group: "everyday",
+    deliverable: "chore and grocery lists, upkeep reminders and weekend project steps",
+    dayOne: "Tell it what needs doing around the house this week.",
+    approval: "Asks before it buys, books or messages anyone.",
+    keywords: ["home", "chores", "groceries", "errands"],
   },
   "coding-partner": {
     category: "dev",
