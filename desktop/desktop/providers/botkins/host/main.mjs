@@ -58,7 +58,7 @@ pool.createSession = spec => {
   s.ctx = {get turn(){return s.spec;},session:s,host:(method,args,signal) => peer.request(method,{id:s.id,lease:s.lease,turn:s.turnLease,args},signal)};
   return s;
 };
-pool.toolsFor = (spec,{session:s}) => ({tools:pool.registry.tools({...s.ctx,bash:() => ({name:'bash'})},new Set(spec.tools.map(t => t.name)))});
+pool.toolsFor = (spec,{session:s}) => ({tools:pool.registry.tools({...s.ctx,bash:() => ({name:'bash'}),read:() => ({name:'read'})},new Set(spec.tools.map(t => t.name)))});
 pool.gateFor = s => {const hooks = lifecycle(s.ctx); return {sessionStart:hooks.start,prompt:hooks.prompt,agentStop:hooks.stop,errorOccurred:hooks.error};};
 pool.mcpFor = (spec,s) => {s.aliases = new Map(spec.aliases); return spec.servers;};
 
@@ -82,6 +82,16 @@ async function faux(spec) {
 async function handle(method,p) {
   if (method === 'warm') {pool.registry = await loadRegistry(p.capabilities); sdk ??= await import('@earendil-works/pi-coding-agent'); return true;}
   if (method === 'session.delete') {handles.delete(p.id); return pool.deleteSession(p.id);}
+  if (method === 'session.reopen') {
+    const s = pool.live.get(p.id);
+    if (!s || s.lease !== p.previousLease || !s.agentSession || s.sending) return { reopened: false };
+    const handle = await pool.openSession({ ...s.spec, nativeDialogs: p.nativeDialogs });
+    const current = pool.live.get(p.id);
+    if (current !== s) { await handle.close().catch(() => {}); return { reopened: false }; }
+    s.lease = p.lease; handles.set(p.id, handle);
+    handle.on(({type,data}) => peer.event({id:s.id,lease:s.lease,turn:s.turnLease,name:type,data}));
+    return { reopened: true };
+  }
   if (method === 'session.open') {
     const spec = p.spec;
     if (spec.history) {const messages=spec.history; spec.history=()=>messages;}
@@ -111,6 +121,7 @@ async function handle(method,p) {
     case 'session.release': handles.delete(p.id); return pool.releaseSession(p.id);
     case 'session.switchModel': return h.switchModel(p.selection);
     case 'session.setMode': return h.setMode(p.mode);
+    case 'session.cancelTool': return h.cancelTool(p.toolCallId,p.reason);
     case 'session.sideQuestion': return h.sideQuestion(p.question);
     default: return h[method.slice(8)]();
   }

@@ -21,7 +21,7 @@ const hooks = phoneModule("../src/state/hooks", { "@/ui/useOnShow": {}, "./useAp
 const insets = { top: 0, bottom: 0, right: 0, left: 0, tabRoom: 0 };
 const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 };
 const ui = {
-  useTheme: () => ({ colors: {}, dark: false }), useShape: () => insets, space, radius: { lg: 20 }, tint: () => "", badgeColors: () => ({}), haptic: { tap() {}, select() {} },
+  useTheme: () => ({ colors: {}, dark: false }), useShape: () => insets, space, radius: { lg: 20 }, tint: () => "", badgeColors: () => ({}), brand: {}, haptic: { tap() {}, select() {} },
   BackdropLayer: "Backdrop", BotAvatar: "Avatar", Dot: "Dot", EmptyState: "Empty", Glass: "Glass", HoldMenu: "Menu", IconButton: "IconButton", IconTile: "IconTile",
   Label: "Label", LinkBanner: "Banner", Loading: "Loading", T: "T", Tap: "Tap",
 };
@@ -43,7 +43,7 @@ const safeArea = { useSafeAreaInsets: () => insets };
 
 const M: GridMetrics = { columns: 2, gap: space.md, tile: 108, head: 26, section: space.lg };
 const WIDTH = 350;
-const OWNER = placesFor({ member: false, spaces: true, today: true, models: true, tools: true, skills: true });
+const OWNER = placesFor({ member: false, spaces: true, today: true });
 
 test("the tile drag can call every drop-position helper on the UI thread", () => {
   const grid = phoneModule("../src/features/all/grid", {});
@@ -124,6 +124,25 @@ test("iPad presents the same ordered tabs and badges at the bottom of the window
   assert.equal(String(visible[2].props.options.tabBarBadge), "1");
 });
 
+test("a wide iPhone window (the Duo opened) keeps the native tabs; the tablet bar goes by isTablet", async (t) => {
+  const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
+    "expo-router": { Tabs: Object.assign((p: object) => el("BottomTabs", p), { Screen: "Screen" }), useSegments: () => ["(tabs)", "index"], router: {} },
+    "expo-router/native-tabs": { NativeTabs: Object.assign((p: object) => el("NativeTabs", p), { Trigger: Object.assign((p: object) => el("Trigger", p), { Label: "Label", Icon: "Icon", Badge: "Badge" }) }) },
+    "expo-symbols": { SymbolView: "Symbol" },
+    // The test build inlines Platform.OS as "ios", so Android tablets are covered by isTablet in shape.test.ts.
+    "react-native": { ...native, useWindowDimensions: () => ({ width: 951, height: 900 }), Platform: { OS: "ios", isPad: false }, StyleSheet: { absoluteFill: {} } },
+    "react-native-safe-area-context": safeArea, "@/state/hooks": hooks, "@/ui": ui, "@/state/prefs": prefs,
+    "@/features/spaces/data": { useSpacesOn: () => true },
+    "@/features/chat/unread": { isChatsPageUnread: (chat: { unread?: boolean }) => !!chat.unread },
+  });
+  usePrefs.setState({ ...START, bar: ["work", "chats"] });
+  useApp.setState({ parts: { bots: [{ id: "a", name: "Pip" }], chats: [], tasks: [] } } as never);
+  const screen = await mount(el(Layout));
+  t.after(screen.unmount);
+  assert.equal(screen.root.root.findAllByType("BottomTabs").length, 0);
+  assert.equal(screen.root.root.findAllByType("NativeTabs").length, 1);
+});
+
 const opened: string[] = [];
 const went: string[] = [];
 const { TileGrid } = phoneModule("../src/features/all/TileGrid", {
@@ -131,8 +150,8 @@ const { TileGrid } = phoneModule("../src/features/all/TileGrid", {
   "react-native-worklets": { scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }, "@/ui": ui,
 });
 const All = phoneModule("../src/features/all/All", {
-  "expo-router": { useScrollToTop() {}, router: { navigate: (to: string) => void went.push(to) } }, "lucide-react-native": {}, "react-native": native, "react-native-reanimated": animated,
-  "react-native-safe-area-context": safeArea, "@/features/home/Home": { SettingsButton: "SettingsButton" },
+  "expo-router": { useScrollToTop() {}, router: { navigate: (to: string) => void went.push(to) } }, "lucide-react-native": { Search: "SearchIcon" }, "react-native": native, "react-native-reanimated": animated,
+  "react-native-safe-area-context": safeArea, "@/features/home/Home": { SettingsButton: "SettingsButton" }, "@/features/home/Search": { openSearch() {} },
   "@/features/spaces/data": { useSpaces: () => [], useSpacesOn: () => true }, "@/state/hooks": hooks, "@/state/prefs": prefs, "@/ui": ui,
   "./open": { openPlace: (id: string) => opened.push(id) }, "./TileGrid": { TileGrid },
 }).default;
@@ -214,14 +233,14 @@ test("a tile is dragged off the bar, among the others, and into Hidden; one that
   assert.equal(menus().find((node) => node.props.title === "Wiki")!.findByType("Tap").props.accessibilityLabel, "Wiki, Pages your bots keep, hidden");
   // Held over the bar's first place, a tile that is no tab lands on the nearest place it may go to.
   const before = state().bar;
-  const key = "skills";
+  const key = "files";
   const from = layoutOf(allItems(state(), OWNER), WIDTH, M);
   const at = from.keys.indexOf(key);
-  await act(async () => gesture("Skills").onActivate({ absoluteX: 200, absoluteY: 400 }));
-  await act(async () => gesture("Skills").onUpdate({ absoluteX: 200 - from.xs[at], absoluteY: 400 + (M.head + M.tile / 2) - (from.ys[at] + M.tile / 2) }));
-  await act(async () => gesture("Skills").onFinalize({ canceled: false }));
+  await act(async () => gesture("Files").onActivate({ absoluteX: 200, absoluteY: 400 }));
+  await act(async () => gesture("Files").onUpdate({ absoluteX: 200 - from.xs[at], absoluteY: 400 + (M.head + M.tile / 2) - (from.ys[at] + M.tile / 2) }));
+  await act(async () => gesture("Files").onFinalize({ canceled: false }));
   assert.deepEqual(state().bar, before);
-  assert.equal(state().order[0], "skills", "the top of More");
+  assert.equal(state().order[0], "files", "the top of More");
 });
 
 test("a tile's menu makes the same moves, and offers only the ones that can be made", async (t) => {
@@ -239,12 +258,12 @@ test("a tile's menu makes the same moves, and offers only the ones that can be m
   await pick("Threads", "unpin");
   assert.deepEqual(state().bar, ["spaces", "work"]);
   assert.equal(state().order[0], "chats");
-  await pick("Settings", "hide");
-  assert.deepEqual(state().hidden, ["settings"]);
-  assert.deepEqual(ids("Settings"), ["show"]);
-  await pick("Settings", "show");
+  await pick("Usage", "hide");
+  assert.deepEqual(state().hidden, ["usage"]);
+  assert.deepEqual(ids("Usage"), ["show"]);
+  await pick("Usage", "show");
   assert.deepEqual(state().hidden, []);
-  assert.equal(state().order[0], "settings");
+  assert.equal(state().order[0], "usage");
 });
 
 test("the first tab offers the primary bot first and keeps the bot a person chose", () => {
@@ -320,6 +339,9 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
     "@/features/chat/navigate": { openChat() {} }, "@/state/hooks": hooks, "@/state/prefs": prefs, "@/ui": ui,
     "@/state/link": { api: { mainChat: async (id: string) => void asked.push(id), createChat: async () => "x" }, attempt: (call: Promise<unknown>) => call },
     "./Home": { __esModule: true, default: "HomeBoard" },
+    // One computer: the wait for a unified view's saved bot never applies (tests/launch-smooth.test.ts).
+    "@/state/useLaunchTiming": { useHomeBotWait: () => false },
+    "./Drawer": { openDrawer: () => opened.push("drawer") },
   }).default;
   usePrefs.setState({ ...START });
   const meta = { capabilities: ["main-chat-v1"] };
@@ -359,7 +381,8 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   const pill = row.findAllByType("Tap").find((tap) => /show your bots$/.test(tap.props.accessibilityLabel ?? ""))!;
   assert.equal(pill.props.accessibilityLabel, "Pip, show your bots");
   row.findByType("IconButton").props.onPress();
-  assert.deepEqual(opened.splice(0), ["other than carousel"], "the row's first button opens the first tab's other look: the list of bots");
+  assert.equal(row.findByType("IconButton").props.label, "Menu");
+  assert.deepEqual(opened.splice(0), ["drawer"], "the row's first button opens the drawer, where Home (the list of bots), Settings and the computer are");
 
   // Reading back up the chat, the chat screen tucks the row away: the row and its buttons take no
   // touches and are not read out, the small pill does both, and a tap on it asks for the row back.

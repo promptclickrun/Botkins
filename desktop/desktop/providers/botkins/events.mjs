@@ -36,7 +36,9 @@ export function sessionEvent(session, event) {
   if (!turn) return;
   if (event.type === "message_update") {
     const update = event.assistantMessageEvent;
-    if (update.delta && ["text_delta", "thinking_delta"].includes(update.type)) turn.firstTokenMs ??= Date.now() - turn.startedAt;
+    if ((update.delta && ["text_delta", "thinking_delta", "toolcall_delta"].includes(update.type)) || update.type === "toolcall_start" || update.type === "toolcall_end") {
+      turn.firstTokenMs ??= Date.now() - turn.startedAt;
+    }
     if (update.type === "text_delta" && update.delta) {
       const deltaContent = (turn.gap && turn.text ? "\n\n" : "") + update.delta;
       turn.gap = false;

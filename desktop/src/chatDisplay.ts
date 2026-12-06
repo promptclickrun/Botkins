@@ -13,14 +13,14 @@ export type ChatDisplay = {
 type Saved = Omit<Partial<ChatDisplay>, "steps" | "thinking"> & { steps?: unknown; thinking?: unknown; stepsPicked?: boolean; thinkingPicked?: boolean; foldTools?: boolean; showThinking?: boolean };
 const key = "botkins.chatDisplay";
 /**
- * Open (the live island) is the default for Steps and for Thinking, unless the person chose.
+ * Folded (one quiet line per turn, the full activity a click deeper) is the default for Steps and
+ * for Thinking, unless the person chose (quiet turns, 2026-12-05). Open, the live island, is a choice.
  *
  * - Steps: a value saved with `stepsPicked` is the person's choice. Without it, only a value that
- *   was never a default counts: old Hidden becomes Folded and Failed only stays. Unpicked Every
- *   and Folded were the old defaults and become Open.
+ *   was never a default counts: old Hidden becomes Folded and Failed only stays. Anything else
+ *   unpicked was a default and becomes Folded.
  * - Thinking: a value saved with `thinkingPicked` is the person's choice. Without it, the
- *   workspace's `showThinking: false` still means Hidden, a saved Open or Hidden is kept, and
- *   Folded, the old default, becomes Open.
+ *   workspace's `showThinking: false` and a saved Hidden still mean Hidden; anything else becomes Folded.
  * - The workspace's older `foldTools` and `foldThinking` are not a choice here: their defaults
  *   (both on) were never picked by anyone.
  */
@@ -29,10 +29,10 @@ export function settleChatDisplay(saved: Saved, showThinking = true): ChatDispla
   const oldThinking = saved?.thinking;
   const steps: ChatDisplay["steps"] = saved?.stepsPicked === true
     ? oldSteps === "hidden" ? "folded" : oldSteps === "folded" || oldSteps === "failed" ? oldSteps : "open"
-    : oldSteps === "hidden" ? "folded" : oldSteps === "failed" ? "failed" : "open";
+    : oldSteps === "failed" ? "failed" : "folded";
   const thinking: ChatDisplay["thinking"] = saved?.thinkingPicked === true
     ? oldThinking === "folded" || oldThinking === "hidden" ? oldThinking : "open"
-    : showThinking === false ? "hidden" : oldThinking === "hidden" ? "hidden" : "open";
+    : showThinking === false ? "hidden" : oldThinking === "hidden" ? "hidden" : "folded";
   const oldOpen = (oldSteps === "every" && saved.stepsPicked === true) || oldSteps === "open";
   return {
     completionPosition: saved?.completionPosition === "beginning" ? "beginning" : "latest",

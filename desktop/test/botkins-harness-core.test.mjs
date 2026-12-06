@@ -60,6 +60,8 @@ test("a tool denied by the gate produces a failure without running", async t => 
   assert.equal(executed, 0);
   assert.equal(events.filter(event => event.type === "tool.execution_start").length, 1);
   assert.equal(events.find(event => event.type === "tool.execution_complete").data.success, false);
+  // Tool-only first model response still records firstTokenMs at toolcall_start.
+  assert.ok(events.find(event => event.type === "assistant.usage").data.firstTokenMs >= 0);
 });
 
 test("a local stdio MCP tool reaches the gate with its registry identity", async t => {
@@ -318,5 +320,40 @@ test("bash runs in workdir, takes a description, and the prompt steers off cd pr
   assert.match(prompt, /Use read, grep, find and ls/);
   assert.doesNotMatch(prompt, /Execute bash commands \(ls, grep, find, etc\.\)/);
   const bash = session.agentSession.getToolDefinition("bash");
-  assert.deepEqual(Object.keys(bash.parameters.properties).sort(), ["command", "description", "timeout", "workdir"]);
+  assert.deepEqual(Object.keys(bash.parameters.properties).sort(), ["command", "description", "maxBytes", "timeout", "workdir"]);
+  const readTool = session.agentSession.getToolDefinition("read");
+  assert.deepEqual(Object.keys(readTool.parameters.properties).sort(), ["limit", "maxBytes", "offset", "path"]);
+});
+
+test("closed session proxy rejects async methods instead of throwing synchronously (e.g. post-turn todos read after stale release)", async t => {
+  const { session, provider, spec, faux } = await fixture(t);
+  faux.setResponses([fauxAssistantMessage("All done")]);
+  await session.send({ prompt: "Do work" });
+  await provider.releaseSession(spec.sessionId);
+  // Post-turn callers like readSessionTodos use .catch() on session.todos(); it must reject, not throw synchronously.
+  const settled = await session.todos().catch(err => err);
+  assert.ok(settled instanceof Error);
+  assert.equal(settled.code, "BOTKINS_SESSION_CLOSED");
+  assert.match(settled.message, /no longer open/);
+});
+
+test("cancelTool ends one hung call with its reason, kills the command, and the turn goes on", async t => {
+  const { session, spec, faux } = await fixture(t);
+  spec.sourcesOnly = false;
+  const events = [];
+  session.on(e => {
+    events.push(e);
+    if (e.type === "tool.execution_start") setTimeout(() => void session.cancelTool(e.data.toolCallId, "Stopped: no progress."), 50);
+  });
+  let told = "";
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 30; touch finished" }), { stopReason: "toolUse" }),
+    (context) => { told = JSON.stringify(context.messages.at(-1).content); return fauxAssistantMessage("Moved on"); },
+  ]);
+  const started = Date.now();
+  assert.deepEqual(await session.send({ prompt: "Go" }), { text: "Moved on" });
+  assert.ok(Date.now() - started < 10_000, "the turn didn't wait for the command");
+  assert.match(told, /Stopped: no progress\./);
+  assert.equal(events.find(e => e.type === "tool.execution_complete").data.success, false);
+  assert.equal(await session.cancelTool("nothing-running", "x"), false);
 });

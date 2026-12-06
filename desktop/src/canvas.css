@@ -75,11 +75,63 @@ article.live .typing {
 }
 
 /* A turn's work, in the order it happened. Interim messages (the bot's own words between
-   steps) read like a reply in the second ink; thoughts and steps are quiet, indented under the
-   lead row. */
+   steps) render in faded ink with a leading mark: older ones are italic with a subtle dot,
+   and the newest active update stays upright with a stepped in-progress ring. */
 .interim-update {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: start;
   margin: 0 0 12px;
-  color: var(--ink-2);
+  color: color-mix(in srgb, var(--ink) 72%, transparent);
+}
+.interim-update.interim-older {
+  color: color-mix(in srgb, var(--ink) 50%, transparent);
+}
+.interim-update.interim-older .interim-body {
+  font-style: italic;
+}
+.interim-update.interim-older .interim-body code,
+.interim-update.interim-older .interim-body pre {
+  font-style: normal;
+}
+.interim-update.interim-latest {
+  color: color-mix(in srgb, var(--ink) 72%, transparent);
+}
+.interim-update.interim-latest .interim-body {
+  font-style: normal;
+}
+.interim-gutter {
+  width: 18px;
+  height: 1.6em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.interim-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 32%, transparent);
+}
+.interim-arc {
+  display: block;
+  color: color-mix(in srgb, var(--ink) 76%, transparent);
+  animation: interim-arc-step 1.8s steps(8, end) infinite;
+  transform-origin: center;
+}
+@keyframes interim-arc-step {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .interim-arc {
+    animation: none;
+  }
+}
+.interim-body {
+  min-width: 0;
 }
 article > .interim-update {
   margin: 0;
@@ -1743,4 +1795,151 @@ article:focus-within .msg-actions {
   gap: 4px;
   margin-block-start: 4px;
   font-size: 1.1rem;
+}
+
+/* ---- Context panel B: cost at API prices (ContextDetails.tsx CostSection, src/shared/costMeter.ts) ---- */
+/* The panel keeps its full height under the header and scrolls inside the window. */
+.context-details {
+  width: 340px;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.cd-cost {
+  display: grid;
+  gap: 8px;
+}
+.cd-sec {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.cd-badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+}
+.cd-badge.info {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.cd-badge.warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.cd-badge.success {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.cd-badge.neutral {
+  background: var(--sunken);
+  color: var(--ink-2);
+}
+.cd-tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.cd-tile {
+  display: grid;
+  gap: 1px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--sunken);
+}
+.cd-tile small,
+.cd-tile em {
+  color: var(--muted);
+  font-size: calc(11px * var(--text-scale));
+  font-style: normal;
+}
+.cd-tile strong {
+  font-family: var(--font-display);
+  font-size: calc(18px * var(--text-scale));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.cd-spark {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 42px;
+}
+.cd-spark button {
+  flex: 1;
+  min-width: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px 2px 0 0;
+  background: var(--line-strong);
+  cursor: default;
+}
+.cd-spark button.none {
+  background: var(--line);
+}
+.cd-spark button.cur {
+  background: var(--ink);
+}
+.cd-spark button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+@media (hover: hover) {
+  .cd-spark button:hover {
+    background: var(--accent);
+  }
+}
+.cd-legend,
+.cd-foot {
+  color: var(--muted);
+  font-size: calc(11px * var(--text-scale));
+}
+.cd-stack {
+  display: flex;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--sunken);
+}
+.cd-stack i {
+  display: block;
+  height: 100%;
+}
+.cd-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-size: calc(11px * var(--text-scale));
+}
+.cd-keys i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 2px;
+}
+/* The four parts of the cost, in the theme's own tones. */
+.k-in {
+  background: var(--info);
+}
+.k-cr {
+  background: var(--success);
+}
+.k-cw {
+  background: var(--warning);
+}
+.k-out {
+  background: var(--ink);
 }

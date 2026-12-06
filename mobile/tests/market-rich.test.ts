@@ -159,16 +159,16 @@ test("the color math", () => {
   assert.ok(contrast("#f4f4f4", wash(["#ffff00"], "#1a1a1a", true)[0]) > 4.5, "light text reads on a wash in dark");
 });
 
-test("the demo computer lists the three Home starters first, then only the ten newer characters", () => {
+test("the demo computer lists the seven starters first, then only the ten newer characters", () => {
   const backend = new MockBackend({ speed: 0.05 }) as unknown as { handlers: Record<string, (this: unknown, ...args: unknown[]) => { agents: MarketAgent[] }> };
   const { agents } = backend.handlers["agents.browse"].call(backend, {});
-  assert.deepEqual(agents.slice(0, 3).map((item) => item.name), ["Chief of Staff", "Coding partner", "Money manager"]);
-  assert.deepEqual(agents.slice(0, 3).map((item) => item.look?.head), ["drip", "mallow", "pebble"]);
-  assert.ok(agents.slice(0, 3).every((item) => item.starter && item.builtIn && item.deliverable && item.dayOne));
-  assert.ok(agents.slice(3).every((item) => !item.starter));
+  const starters = agents.filter((item) => item.starter);
+  assert.deepEqual(starters.map((item) => item.name), ["Chief of Staff", "Trip Planner", "Inbox Helper", "Writing Partner", "Home Manager", "Coding Partner", "Money manager"]);
+  assert.deepEqual(agents.slice(0, starters.length), starters, "starters come first");
+  assert.ok(starters.every((item) => item.builtIn && item.deliverable && item.dayOne));
+  assert.equal(new Set(starters.map((item) => item.look?.head)).size, starters.length, "each starter has its own Botkin");
   assert.equal(botSections(agents, {})[0].title, "Starters");
   const newer = new Set(["brim", "clover", "dune", "gloop", "mallow", "ripple", "wisp", "drip", "pebble", "orbit"]);
   for (const item of agents) assert.ok(item.look && newer.has(item.look.head), item.name + " uses " + item.look?.head);
-  assert.equal(new Set(agents.map((item) => item.look?.head)).size, agents.length, "each has its own Botkin");
   assert.ok(agents.some((item) => asksFirst(item)), "some ask first");
 });

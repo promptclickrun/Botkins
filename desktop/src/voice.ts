@@ -839,7 +839,7 @@ class LiveCall {
     const out = levelOf(this.outAnalyser);
     const bot = out > 0.02 || !!this.player?.playing;
     this.gate.level(out);
-    this.gate.playing(bot);
+    if (!this.pc) this.gate.playing(bot);
     const speaking = bot ? "bot" : mic > 0.06 ? "you" : null;
     const level = Math.round((bot ? Math.max(out, 0.15) : mic) * 20) / 20;
     if (speaking !== this.state.speaking || level !== this.state.level) this.update({ speaking, level });
@@ -897,7 +897,8 @@ class LiveCall {
       pc.addEventListener("icegatheringstatechange", () => pc.iceGatheringState === "complete" && (clearTimeout(timer), resolve()));
     });
     if (this.ended) return this.stop();
-    this.session = await api.startLiveVoice(this.state.chatId, { sdp: pc.localDescription!.sdp, handle: this.handle ?? undefined });
+    const session = await api.startLiveVoice(this.state.chatId, { sdp: pc.localDescription!.sdp, handle: this.handle ?? undefined });
+    this.session = session;
     if (this.ended) return this.stop();
     if (this.session.kind !== "webrtc") throw new Error("Live voice sent a reply Botkins can't read.");
     // A Codex session runs its tool calls and transcript in the main process, which tells the page.
@@ -1020,7 +1021,8 @@ class LiveCall {
   // ── The socket kinds: "openai-ws", "gemini-ws", "elevenlabs-ws" ──
 
   async socket() {
-    const session = (this.session = await api.startLiveVoice(this.state.chatId, { handle: this.handle ?? undefined }));
+    const session = await api.startLiveVoice(this.state.chatId, { handle: this.handle ?? undefined });
+    this.session = session;
     if (this.ended) return this.stop();
     this.player = new PcmPlayer(this.ctx!);
     this.player.onPlay = () => void workingSound.stop();
@@ -1168,7 +1170,11 @@ class LiveCall {
       }
       case "audio": {
         const audio = message.audio_event?.audio_base_64;
-        if (typeof audio === "string") this.player?.play(audio, this.outputRate);
+        if (typeof audio === "string") {
+          this.player?.play(audio, this.outputRate);
+          const pad = audio.endsWith("==") ? 2 : audio.endsWith("=") ? 1 : 0;
+          this.gate.queued(((Math.floor((audio.length * 3) / 4) - pad) / 2 / this.outputRate) * 1000);
+        }
         return;
       }
       case "interruption":
@@ -1258,6 +1264,7 @@ class LiveCall {
   }
   interrupt() {
     if (this.ended) return;
+    void workingSound.stop();
     if (speaksOpenAi(this.state.provider)) {
       this.sendOpenAiControl({ type: "response.cancel" });
       this.sendOpenAiControl({ type: "output_audio_buffer.clear" });
@@ -1341,12 +1348,14 @@ class LiveCall {
     this.ws = null;
     this.pc = null;
     this.mic = null;
-    if (this.session) void api.endLiveVoice(this.session.id).catch(() => {});
-    // Ended before it had a session: its binding goes, so a start still on its way is refused.
-    else if (this.handle) void api.endLiveVoice(this.handle).catch(() => {});
-    else if (this.state.provider === "codex" || speaksOpenAi(this.state.provider)) void api.endLiveVoice("").catch(() => {});
+    const endedSession = this.session;
+    const endedHandle = this.handle;
     this.handle = null;
     this.session = null;
+    if (endedSession) void api.endLiveVoice(endedSession.id).catch(() => {});
+    // Ended before it had a session: its binding goes, so a start still on its way is refused.
+    else if (endedHandle) void api.endLiveVoice(endedHandle).catch(() => {});
+    else if (call === this && (this.state.provider === "codex" || speaksOpenAi(this.state.provider))) void api.endLiveVoice("").catch(() => {});
   }
 }
 

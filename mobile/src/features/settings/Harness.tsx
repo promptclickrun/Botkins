@@ -24,6 +24,17 @@ const TOOL_LOADING_OPTIONS = [
   { value: "always", label: "Always" },
   { value: "deferred", label: "Deferred" },
 ];
+// The model meter's choices and words, as Settings › General › Harness has them on the computer.
+const MODEL_METER_OPTIONS = [
+  { value: "auto", label: "Auto" },
+  { value: "on", label: "On" },
+  { value: "off", label: "Off" },
+];
+const MODEL_METER_HELP: Record<"auto" | "on" | "off", string> = {
+  auto: "With the Botkins harness, frontier models see their context, tokens and API price after each tool round. You never see it.",
+  on: "With the Botkins harness, every model sees its context, tokens and API price after each tool round. You never see it.",
+  off: "Models don't see their own usage.",
+};
 
 /** Settings › Harness: what runs a bot's turn around the model. The choice is the computer's. */
 export default function HarnessSettings() {
@@ -109,6 +120,16 @@ export default function HarnessSettings() {
             {settings.toolLoading === "deferred"
               ? "Loads extra tools only when a bot searches for them."
               : "Loads every allowed tool up front. Tools you turned off stay off."}
+          </T>
+        </View>
+      )}
+      {settings.modelMeter !== undefined && (
+        <View>
+          <Group>
+            <ChoiceMenu title="Model meter" value={settings.modelMeter} options={MODEL_METER_OPTIONS} onChange={(value) => void attempt(api.setPreferences({ modelMeter: value as "auto" | "on" | "off" }))} />
+          </Group>
+          <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
+            {MODEL_METER_HELP[settings.modelMeter]}
           </T>
         </View>
       )}

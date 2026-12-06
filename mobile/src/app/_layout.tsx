@@ -1,7 +1,7 @@
 import "react-native-reanimated";
 import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Appearance, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -19,6 +19,13 @@ import { loadProfile, useProfile } from "@/state/profile";
 import { JOIN_ATTEMPT_KEY, resumeDecision } from "@/features/pair/joinLogic";
 import { chatRouteId } from "@/features/chat/chatNavigation";
 import { backdropBaseColor, ToastHost, useShape, useTheme } from "@/ui";
+import { LaunchCover } from "@/ui/LaunchCover";
+import { homeBots } from "@/features/home/homeBot";
+import { LAUNCH_SLOW_MS, LAUNCH_STATUS_DELAY_MS, LAUNCH_TIMEOUT_MS, launchCovered, launchHolds, launchStatus } from "@/state/launch";
+import { useElapsedMarks, useHomeBotWait } from "@/state/useLaunchTiming";
+
+const LAUNCH_MARKS = [LAUNCH_STATUS_DELAY_MS, LAUNCH_SLOW_MS, LAUNCH_TIMEOUT_MS];
+const NO_BOTS: never[] = [];
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -40,6 +47,25 @@ export default function RootLayout() {
   const pathname = usePathname();
   const resumeChecked = useRef(false);
 
+  // A launch with nothing cached keeps the splash's look until the app has something to draw
+  // (src/state/launch.ts). Decided once, when the keychain answers: a cached launch never shows it.
+  const hydrated = useApp((state) => state.hydrated);
+  const synced = useApp((state) => state.synced);
+  const link = useApp((state) => state.link);
+  const unified = useApp((state) => state.unified);
+  const name = useApp((state) => state.pairing?.name);
+  const bots = useApp((state) => state.parts.bots) ?? NO_BOTS;
+  const [cover, setCover] = useState<"unknown" | "on" | "off">("unknown");
+  useEffect(() => {
+    if (booted && cover === "unknown") setCover(launchCovered({ paired, hydrated, synced }) ? "on" : "off");
+  }, [booted, cover, paired, hydrated, synced]);
+  const covering = cover === "on";
+  const waitingHome = useHomeBotWait(useMemo(() => homeBots(bots), [bots]));
+  const elapsedMs = useElapsedMarks(covering, LAUNCH_MARKS);
+  const holding = covering && launchHolds({ paired, hydrated, synced, link, waitingHome, elapsedMs });
+  const coverGone = useCallback(() => setCover("off"), []);
+  const coverShown = useCallback(() => void SplashScreen.hideAsync(), []);
+
   const mode = usePrefs((prefs) => prefs.mode);
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
@@ -54,9 +80,10 @@ export default function RootLayout() {
   useEffect(() => {
     Appearance.setColorScheme(mode === "system" ? "auto" : mode);
   }, [mode]);
+  // With the cover, the native splash goes once the cover is laid out over the app (coverShown).
   useEffect(() => {
-    if (booted) void SplashScreen.hideAsync();
-  }, [booted]);
+    if (cover === "off") void SplashScreen.hideAsync();
+  }, [cover]);
   // A join request that waits for a team's owner is picked up again at launch, on top of Welcome or
   // Home so it can always be closed. One that is old or unreadable is dropped (resumeDecision).
   // Read once, when the keychain answers: the first screen changes meanwhile ("/" leads to Welcome
@@ -106,7 +133,8 @@ export default function RootLayout() {
     headerTransparent: glassHeader,
     headerStyle: { backgroundColor: glassHeader ? "transparent" : screenBg },
     contentStyle: { backgroundColor: screenBg, ...sides },
-    statusBarStyle: theme.dark ? "light" : "dark",
+    // The cover is the splash's dark red: light icons over it.
+    statusBarStyle: theme.dark || covering ? "light" : "dark",
   } as const;
   // A sheet fills the width on a narrow screen, rail and all; with room for two panes it is a card away from it.
   const sheet = { presentation: "formSheet", headerShown: false, sheetGrabberVisible: true, sheetCornerRadius: 28, contentStyle: { backgroundColor: screenBg, ...(shape.wide ? {} : sides) } } as const;
@@ -137,6 +165,10 @@ export default function RootLayout() {
               <Stack.Screen name="open/panel" options={{ headerShown: false, animation: "none" }} />
               <Stack.Screen name="open/share" options={tall} />
               <Stack.Screen name="chat/new" options={tall} />
+              {/* Search, and "@bot" to start a thread (src/features/home/Search.tsx). */}
+              <Stack.Screen name="search" options={tall} />
+              {/* The first tab's drawer: places, Needs you, threads, New, Search, Settings and the computer (src/features/home/Drawer.tsx). */}
+              <Stack.Screen name="drawer" options={{ headerShown: false, presentation: "transparentModal", animation: "fade", contentStyle: { backgroundColor: "transparent" } }} />
               <Stack.Screen name="chat/section" options={tall} />
               <Stack.Screen name="chat/model" options={tall} />
               <Stack.Screen name="node-approval" options={tall} />
@@ -201,6 +233,8 @@ export default function RootLayout() {
               <Stack.Screen name="projects/[id]/chats" />
               <Stack.Screen name="projects/[id]/todos" />
               <Stack.Screen name="projects/[id]/jobs" />
+              <Stack.Screen name="projects/[id]/coordinator" />
+              <Stack.Screen name="projects/[id]/brief" />
               <Stack.Screen name="projects/[id]/artifacts" />
               <Stack.Screen name="projects/[id]/spaces" />
               <Stack.Screen name="projects/[id]/access" />
@@ -232,6 +266,7 @@ export default function RootLayout() {
               <Stack.Screen name="settings/appearance" />
               <Stack.Screen name="settings/approvals" />
               <Stack.Screen name="settings/harness" />
+              <Stack.Screen name="settings/advanced" />
               <Stack.Screen name="settings/general" />
               <Stack.Screen name="settings/storage" />
               <Stack.Screen name="settings/channels" />
@@ -243,6 +278,7 @@ export default function RootLayout() {
               <Stack.Screen name="settings/teamwork" />
               <Stack.Screen name="settings/usage" />
               <Stack.Screen name="settings/usage-export" options={tall} />
+              <Stack.Screen name="settings/usage-prices" />
               <Stack.Screen name="settings/about" />
               <Stack.Screen name="settings/energy" />
               <Stack.Screen name="settings/feedback" />
@@ -289,6 +325,7 @@ export default function RootLayout() {
             <Stack.Screen name="setup" options={tall} />
           </Stack>
           <ToastHost />
+          {covering && <LaunchCover holding={holding} status={launchStatus({ elapsedMs, unified, name })} onLayout={coverShown} onGone={coverGone} />}
         </ThemeProvider>
       </KeyboardProvider>
     </GestureHandlerRootView>

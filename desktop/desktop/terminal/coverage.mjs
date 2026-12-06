@@ -279,6 +279,11 @@ export const WORKSPACE = {
   projectCommit: cmd("projects commit"),
   startProjectChat: cmd("projects chat"),
   projectChat: cmd("projects talk"),
+  setProjectCoordinator: cmd("projects coordinator"),
+  projectBrief: cmd("projects brief"),
+  setProjectBrief: cmd("projects brief"),
+  projectThreadStatus: cmd("projects thread-status"),
+  startProjectThread: cmd("projects thread-start"),
   projectJobSetup: cmd("jobs setup"),
   approveJobSetup: cmd("jobs allow-setup"),
   startProjectJob: cmd("jobs start"),
@@ -294,6 +299,15 @@ export const WORKSPACE = {
   // ── Tasks, the wiki, artifacts ──
   saveTask: cmd("tasks add"), // and `tasks edit`
   moveTask: cmd("tasks move"),
+  reviewTask: cmd("tasks review"),
+  taskPipelines: cmd("workflows pipelines"),
+  saveTaskPipeline: cmd("workflows pipeline-save"),
+  deleteTaskPipeline: cmd("workflows pipeline-delete"),
+  setProjectPipeline: cmd("projects pipeline"),
+  setTaskPipeline: cmd("tasks pipeline"),
+  moveTaskStage: cmd("tasks stage"),
+  taskStageGate: cmd("tasks gate"),
+  taskNotes: cmd("notes list"),
   startTask: cmd("tasks start"),
   deleteTask: cmd("tasks remove"),
   deleteNote: cmd("notes remove"),
@@ -348,6 +362,9 @@ export const WORKSPACE = {
   protonPassDisconnect: cmd("password-managers disconnect"),
   lockPasswordManager: cmd("password-managers lock"),
   usage: cmd("usage show"),
+  usageTurns: cmd("usage turns"),
+  chatUsage: cmd("usage chat"),
+  usagePrices: cmd("usage prices"),
   exportUsageText: cmd("usage export"),
   exportUsageFile: cmd("usage export"),
   usageExportHere: cmd("usage export"),
@@ -735,6 +752,10 @@ export const CHANGES = {
   // A job is in the log by its project (setup, start) or by its chat's id: never its prompt, its setup's commands or a branch.
   // The project's own chat is in the log by the project's name: never the message.
   "projects.talk": (args, value) => value?.project?.name ?? args?.[0],
+  // Only a change is logged: the project's name. Never the Brief's text or a thread's prompt.
+  "projects.coordinator": (args, value) => (args?.[1] ? value?.project?.name ?? args?.[0] : null),
+  "projects.brief": (args, value) => (args?.[1] ? value?.project?.name ?? args?.[0] : null),
+  "projects.threadStart": (args, value) => value?.project?.name ?? args?.[0],
   "jobs.allowSetup": (args, value) => value?.project?.name ?? args?.[0],
   "jobs.start": (args, value) => value?.project?.name ?? args?.[0],
   "jobs.bringIn": (_args, value) => value?.job?.id,
@@ -750,6 +771,18 @@ export const CHANGES = {
   "tasks.add": (args, value) => value?.title ?? args?.[0]?.title,
   "tasks.edit": (args, value) => value?.title ?? args?.[0],
   "tasks.move": (args, value) => value?.title ?? args?.[0],
+  "tasks.review": (args, value) => value?.title ?? args?.[0],
+  // A saved task filter ("task-factory-v1") is in the log by its name, never its conditions.
+  "tasks.filterSave": (args, value) => value?.name ?? args?.[0]?.name,
+  "tasks.filterRename": (args, value) => value?.name ?? args?.[0],
+  "tasks.filterRemove": (args, value) => value?.name ?? args?.[0],
+  // A pipeline change is in the log by its task, project or pipeline name: never a note.
+  "tasks.stage": (args, value) => value?.title ?? args?.[0],
+  "tasks.gate": (args, value) => value?.title ?? args?.[0],
+  "tasks.pipeline": (args, value) => value?.title ?? args?.[0],
+  "projects.pipeline": (args, value) => (args?.[1] !== undefined ? value?.project?.name ?? args?.[0] : null),
+  "workflows.pipelineSave": (args, value) => value?.name ?? args?.[0]?.name,
+  "workflows.pipelineDelete": (args) => args?.[0],
   "tasks.start": (args, value) => value?.title ?? args?.[0],
   "tasks.remove": (args, value) => value?.title ?? args?.[0],
   // A working note is named by its id: never its words, which a bot wrote.
@@ -767,6 +800,9 @@ export const CHANGES = {
   // ── Preferences, usage, the cache and the Mac tools (control-prefs.mjs) ──
   // The key (a name in the list of preferences), never its value. The one exception is a switch that gives bots more room (`FIXED_WORDS`):
   // its new value is one of a few fixed words, so its line has it ("approval to all", "teamwork to on"). A failure has the key only.
+  // A price override: the model's id, never its prices.
+  "usage.prices.set": (args) => (typeof args?.[0] === "string" ? thingForLog(args[0]) : null),
+  "usage.prices.unset": (args) => (typeof args?.[0] === "string" ? thingForLog(args[0]) : null),
   "preferences.set": (args, value) => fixedWord(value?.key, value?.value) ?? value?.key ?? (typeof args?.[0] === "string" && /^[A-Za-z][A-Za-z.]{0,39}$/.test(args[0]) ? args[0] : null),
   "cache.clear": null,
   "browser.clearProfile": null,
@@ -928,10 +964,10 @@ export const READS = ["interactions.list", "skills.review", "chat.scriptCommand"
 export const MORE_READS = {
   bots: ["bots.flags", "bots.proactive", "bots.memory", "bots.learning", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
   chats: ["chats.list", "chats.get", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
-  routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "github.status", "github.installUrl"],
-  projects: ["projects.list", "projects.get", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.get", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
+  routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "workflows.pipelines", "github.status", "github.installUrl"],
+  projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.stats", "tasks.filters", "tasks.filterApply", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
   wiki: ["wiki.tree", "wiki.find", "wiki.page", "wiki.search", "wiki.history", "wiki.version", "wiki.exportPlan"],
-  prefs: ["preferences.get", "preferences.harnesses", "usage.report", "usage.export", "cache.info", "workspace.stats", "macTools.status"],
+  prefs: ["preferences.get", "preferences.harnesses", "usage.report", "usage.export", "usage.turns", "usage.chat", "usage.prices", "cache.info", "workspace.stats", "macTools.status"],
   credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel"],
   voice: ["voice.get", "voice.options", "voice.models.list"], // (`voice.options` can make the service ask a provider for its lists, with the saved key, at the address that the app saved: the call cannot choose it.)
   // (Spaces and panels)

@@ -67,7 +67,7 @@ export type Item =
   /** `run` is for its id only: a row kept by `reuseItems` can hold the run as it was a moment ago. */
   | { kind: "work"; key: string; run: Run; steps: Step[]; thinking: string; /** The newest thought can still grow after a steer placed it in this row. */ reasoningIds?: string[]; live: boolean; /** A finished part's line ("Ran 2 commands"). */ label: string }
   /** Text the bot wrote before it moved on: an interim message, or a piece this phone noted from an older computer. */
-  | { kind: "text"; key: string; text: string; /** The turn ended right after it. */ unfinished?: boolean }
+  | { kind: "text"; key: string; text: string; /** The turn ended right after it. */ unfinished?: boolean; /** True only on the newest interim update of a currently running turn. */ active?: boolean }
   /** The bot's thinking in a finished turn, where it began (Every step). */
   | { kind: "thought"; key: string; text: string }
   /** The computer's screen, where a bot showed it (a side pane tab of kind "screen"). */
@@ -592,6 +592,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
       offset = mark;
     };
 
+    const blockStart = items.length;
     const seenInterim = collectReplyMediaAndSurfaces(replies.map((i) => messages[i]));
     for (const entry of entries) {
       if (entry.kind === "step" || entry.kind === "thought") {
@@ -634,6 +635,14 @@ export function chatTimeline(input: TimelineInput): Item[] {
 
     const rest = text.slice(offset);
     if (isLive) {
+      // Mark only the newest interim update of this active turn so the canvas renders it upright
+      // with the in-progress indicator while older interim updates settle into italic + subtle dot.
+      for (let idx = items.length - 1; idx >= blockStart; idx--) {
+        if (items[idx].kind === "text") {
+          items[idx] = { ...items[idx] as Extract<Item, { kind: "text" }>, active: true };
+          break;
+        }
+      }
       // The newest part goes with the text being written, at the bottom.
       const thinking = openThinking ? thoughts.map((thought) => thought.text.trim()).filter(Boolean).join("\n\n") || (!run.reasoning?.length ? (input.live?.thinking ?? "") : "") : "";
       items.push(...kept(), ...live(run, steps, thinking, group ? rest : rest.replace(/^\s+/, ""), offset, run.reasoning?.length ? thoughts.map((thought) => thought.id) : undefined, group ? "raw" : "segment"));

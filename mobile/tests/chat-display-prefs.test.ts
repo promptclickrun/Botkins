@@ -30,8 +30,8 @@ test("chat display and typing preferences use their defaults and preserve choice
   assert.equal(defaults.composerStyle, "compressed");
   assert.equal(defaults.keepKeyboardOpenAfterSend, false);
   assert.equal(defaults.foldFinishedSteps, true);
-  assert.equal(defaults.steps, "show", "Open, the island, is the default for Steps");
-  assert.equal(defaults.thinking, "show", "and for Thinking");
+  assert.equal(defaults.steps, "folded", "Folded, one quiet line per turn, is the default for Steps");
+  assert.equal(defaults.thinking, "folded", "and for Thinking");
 
   // A pick is kept across restarts, and marks itself picked.
   const fresh = await restart();
@@ -42,13 +42,13 @@ test("chat display and typing preferences use their defaults and preserve choice
   assert.equal(picked.keepKeyboardOpenAfterSend, true);
   assert.deepEqual([picked.steps, picked.stepsPicked, picked.thinking, picked.thinkingPicked], ["folded", true, "folded", true]);
 
-  // Saved before the island: unpicked Steps and the old default Thinking (Folded) become Open.
-  stored = JSON.stringify({ steps: "folded", thinking: "folded", updates: true, foldFinishedSteps: true });
+  // Saved without a pick: unpicked Steps and Thinking were defaults, and become Folded.
+  stored = JSON.stringify({ steps: "show", thinking: "show", updates: true, foldFinishedSteps: true });
   const before = (await restart()).useChatPrefs.getState();
   assert.equal(before.composerStyle, "compressed");
   assert.equal(before.keepKeyboardOpenAfterSend, false, "older installations get the new default");
-  assert.deepEqual([before.steps, before.thinking], ["show", "show"]);
-  // Hidden and Open thinking were never defaults, so they were the person's choice and stay.
+  assert.deepEqual([before.steps, before.thinking], ["folded", "folded"]);
+  // Hidden thinking was never a default, so it was the person's choice and stays.
   stored = JSON.stringify({ steps: "show", stepsPicked: true, thinking: "hide" });
   const prefs = await restart();
   assert.equal(prefs.useChatPrefs.getState().thinking, "hide");
@@ -60,7 +60,7 @@ test("chat display and typing preferences use their defaults and preserve choice
 
   stored = JSON.stringify({ steps: "hide", stepsPicked: true, thinking: "unexpected" });
   const oldHidden = (await restart()).useChatPrefs.getState();
-  assert.deepEqual([oldHidden.steps, oldHidden.thinking, oldHidden.foldFinishedSteps], ["folded", "show", true]);
+  assert.deepEqual([oldHidden.steps, oldHidden.thinking, oldHidden.foldFinishedSteps], ["folded", "folded", true]);
   stored = JSON.stringify({ steps: "show", foldFinishedSteps: "no" });
   assert.equal((await restart()).useChatPrefs.getState().foldFinishedSteps, true);
   // A picked Folded thinking stays Folded.

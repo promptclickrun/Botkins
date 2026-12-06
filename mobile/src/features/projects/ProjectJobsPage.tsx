@@ -12,6 +12,8 @@ export default function ProjectJobsPage() {
   const project = useApp((state) => state.parts.projects?.find((item) => item.id === id));
   const synced = useApp((state) => state.synced);
   const jobsOn = useCapability("project-jobs-v1");
+  // With the coordinator, work starts from the project chat: no composer here ("project-coordinator-v1").
+  const coordinated = useCapability("project-coordinator-v1") && useCapability("project-chat-v1");
   const member = useMember();
   const chats = useChats();
   const live = usePart("live");
@@ -44,8 +46,8 @@ export default function ProjectJobsPage() {
     summary || (jobs.length === 0 ? "None yet" : jobs.length === 1 ? "1 job" : `${jobs.length} jobs`);
 
   return (
-    <Page title="Jobs" caption={caption} keyboard>
-      <Jobs project={project} standalone />
+    <Page title={coordinated ? "Worktree threads" : "Jobs"} caption={caption} keyboard>
+      <Jobs project={project} standalone composer={!coordinated} />
     </Page>
   );
 }

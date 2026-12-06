@@ -5,6 +5,41 @@ import {
   type TimelineVisibilityTimers,
 } from "./scrollTimelineModel";
 
+/** Distance from the bottom of the inverted list within which ending a scroll resumes following latest content. */
+export const FOLLOW_LATEST_SLOP = 48;
+
+export type ChatPosition = "latest" | "completion" | "history";
+
+/**
+ * Whether ending a drag or momentum scroll should resume following the latest content.
+ * Only triggers once scrolling has actually settled near the bottom, never mid-coast on
+ * `targetContentOffset`, so the list finishes its native deceleration instead of snapping.
+ */
+export function shouldResumeLatest({ position, offset, coasting = false }: {
+  position: ChatPosition;
+  offset: number;
+  coasting?: boolean;
+}): boolean {
+  if (position !== "history") return false;
+  if (coasting && offset > 0) return false;
+  return offset <= FOLLOW_LATEST_SLOP;
+}
+
+/**
+ * Bottom padding reserved for the inverted list at rest. Excludes the scroll-up-only
+ * status line so mounting or unmounting it never shifts the list's `paddingTop` or
+ * triggers `maintainVisibleContentPosition` jumps near the bottom.
+ */
+export function restingDockHeight({ composerDock, slotDock, hasSlot, pad }: {
+  composerDock: number;
+  slotDock: number;
+  hasSlot: boolean;
+  pad: number;
+}): number {
+  if (composerDock <= 0 && (!hasSlot || slotDock <= 0)) return 0;
+  return pad + (hasSlot && slotDock > 0 ? slotDock + pad : 0) + composerDock;
+}
+
 /** Rows from the bottom of the inverted list through the newest displayed message. */
 export function latestMessageKeys(rows: readonly { key: string; kind: string }[], pendingId?: string): string[] {
   if (pendingId) return ["pending:" + pendingId];
@@ -21,12 +56,15 @@ function createLatestMessageScroll() {
   let offset = 0;
   let gesture = false;
   let reading = false;
+  let jumped = false;
 
   const update = (movingBack = false) => {
     if (edge === undefined && reading && keys.length) return; // wait for the new rows to lay out
     const away = reading && edge !== undefined && offset > 0 && offset >= edge;
     const before = controls.getState();
-    const tucked = away && (before.tucked || movingBack);
+    const tucked = away && (before.tucked || movingBack || jumped);
+    if (away && jumped) jumped = false;
+    if (!away && !reading) jumped = false;
     if (away !== before.away || tucked !== before.tucked) controls.setState({ away, tucked });
   };
   // A layout pass computes the boundary once. Scroll events only compare against it.
@@ -78,11 +116,13 @@ function createLatestMessageScroll() {
     jumpToMessage() {
       gesture = false;
       reading = true;
-      update();
+      jumped = true;
+      update(true);
     },
     followLatest() {
       gesture = false;
       reading = false;
+      jumped = false;
       update();
     },
   };

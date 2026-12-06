@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import type { UsageReport } from "@/link/types";
 import { shareFrom } from "@/state/files";
-import { useBots, useCapability, useOnline } from "@/state/hooks";
+import { useBots, useCapability, useModels, useOnline } from "@/state/hooks";
+import { BillingFigures, CostBreakdown, PriceChart } from "@/features/usage/Cost";
 import { api, attempt } from "@/state/link";
 import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, useTheme } from "@/ui";
 import { useProviderUsage } from "@/state/providerUsage";
@@ -15,10 +16,13 @@ import {
   COMPARE_COLUMNS,
   compareRows,
   count,
+  GROUPS,
+  hasCost,
+  type UsageGroup,
   type Grouping,
   hourLabel,
   outcomes,
-  overviewMetrics,
+  plainMetrics,
   quietColor,
   type Report,
   SOURCE_COLORS,
@@ -30,8 +34,9 @@ import { Limits } from "./Limits";
 import { harnessChips, tokens, type UsageDay, usageDays } from "./computer";
 import { Card } from "./shared";
 
-type Range = "7" | "30" | "90";
+type Range = "1" | "7" | "30" | "90";
 const RANGES: { value: Range; label: string }[] = [
+  { value: "1", label: "Today" },
   { value: "7", label: "7 days" },
   { value: "30", label: "30 days" },
   { value: "90", label: "90 days" },
@@ -167,7 +172,7 @@ function Bars({ title, note, bars, empty = "Not recorded for these turns." }: { 
 }
 
 function Metrics({ report }: { report: UsageReport }) {
-  const items = overviewMetrics(asReport(report));
+  const items = plainMetrics(asReport(report));
   const pairs = [items.slice(0, 2), items.slice(2, 4), items.slice(4)];
   return (
     <View style={{ gap: space.md }}>
@@ -310,6 +315,11 @@ function TabMenu({ tab, onChange }: { tab: UsageTab; onChange: (tab: UsageTab) =
 export default function Usage() {
   const online = useOnline();
   const [range, setRange] = useState<Range>("7");
+  const [group, setGroup] = useState<UsageGroup>("day");
+  // The cost reports ("usage-cost-v2"): Today, groups and the FinOps sections. An older computer has none of them.
+  const costReports = useCapability("usage-cost-v2");
+  const models = useModels();
+  const modelName = (id: string, provider?: string) => models?.find((m) => m.id === id && (!provider || m.provider === provider))?.name ?? id;
   const [measure, setMeasure] = useState<Measure>("turns");
   const [harness, setHarness] = useState(pickedHarness);
   const [tab, setTabState] = useState<UsageTab>(pickedTab);
@@ -321,12 +331,13 @@ export default function Usage() {
     pickedTab = next;
     setTabState(next);
   };
-  const filter = harness ? { harness } : undefined;
+  const grouped = costReports && group !== "day";
+  const filter = harness || grouped ? { ...(harness && { harness }), ...(grouped && { group }) } : undefined;
   const [tries, setTries] = useState(0);
   const [result, setResult] = useState<{ key: string; report?: UsageReport }>();
   const [last, setLast] = useState<UsageReport>();
   const days = Number(range);
-  const key = range + ":" + harness + ":" + tries;
+  const key = range + ":" + harness + ":" + group + ":" + tries;
   const limits = useProviderUsage();
   const [pulling, setPulling] = useState(false);
   // The export menu ("usage-export-v1"); an older computer only hands over the CSV of every turn.
@@ -374,7 +385,7 @@ export default function Usage() {
   const chips = harnessChips(report ?? last, harness);
   const exportButton = (
     <View style={{ gap: space.sm }}>
-      <Button title={canExportMore ? "Export…" : "Export CSV"} icon={Download} variant="secondary" loading={exporting} disabled={!canExport || !online || (tab !== "limits" && !totals?.turns)} onPress={() => void exportFile()} />
+      <Button title={canExportMore ? "Export…" : "Export CSV"} icon={Download} variant="secondary" loading={exporting} disabled={!canExport || !online || days === 1 || (tab !== "limits" && !totals?.turns)} onPress={() => void exportFile()} />
       {!canExport && (
         <T variant="footnote" color="muted" center>
           Update the app on your computer
@@ -393,7 +404,8 @@ export default function Usage() {
         </>
       ) : (
         <>
-          <Segmented options={RANGES} value={range} onChange={setRange} />
+          <Segmented options={costReports ? RANGES : RANGES.filter((r) => r.value !== "1")} value={range} onChange={setRange} />
+          {costReports && tab === "overview" && <Segmented options={GROUPS.map((g) => ({ value: g.id, label: g.label }))} value={group} onChange={setGroup} />}
           {chips.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityLabel="Harness" contentContainerStyle={{ gap: space.sm }}>
               {chips.map((chip) => (
@@ -409,7 +421,10 @@ export default function Usage() {
             <>
               {tab === "overview" && (
                 <>
+                  {hasCost(asReport(report)) && <BillingFigures report={report} />}
                   <Metrics report={report} />
+                  {hasCost(asReport(report)) && <PriceChart report={report} />}
+                  {hasCost(asReport(report)) && <CostBreakdown report={report} modelName={modelName} />}
                   <View style={{ gap: space.md }}>
                     <Segmented options={MEASURES} value={measure} onChange={setMeasure} />
                     <Chart report={report} days={days} measure={measure} />

@@ -59,10 +59,10 @@ const ask: Message = { role: "user", text: "Do the thing", runId: "r1", time: at
 
 // ── The setting ──────────────────────────────────────────────────────────────────────────────────
 
-test("Steps is Open (the island) unless the person picked; a picked choice is kept, and the old Summary reads as Folded", () => {
-  assert.equal(settleSteps({}), "show");
-  assert.equal(settleSteps({ steps: "folded" }), "show", "Folded saved without the flag was the old default, not a pick");
-  assert.equal(settleSteps({ steps: "hide" }), "show");
+test("Steps is Folded (one quiet line) unless the person picked; a picked choice is kept, and the old Summary reads as Folded", () => {
+  assert.equal(settleSteps({}), "folded");
+  assert.equal(settleSteps({ steps: "show" }), "folded", "Open saved without the flag was the old default, not a pick");
+  assert.equal(settleSteps({ steps: "hide" }), "folded");
   assert.equal(settleSteps({ steps: "folded", stepsPicked: true }), "folded", "a person who picked Folded keeps it");
   assert.equal(settleSteps({ steps: "show", stepsPicked: true }), "show");
   assert.equal(settleSteps({ steps: "failed", stepsPicked: true }), "failed");
@@ -335,3 +335,36 @@ test("runActivityMenuSummary summarizes inspectable run activity regardless of d
     { detail: "3s · 2 steps", failed: false },
   );
 });
+
+test("only the newest interim text of a live turn is marked active; older and finished interims settle", () => {
+  const liveItems = underWay({ steps: "show", thinking: "show", updates: true, foldFinishedSteps: false });
+  const liveTexts = liveItems.filter((item): item is Extract<typeof item, { kind: "text" }> => item.kind === "text");
+  assert.deepEqual(
+    liveTexts.map((t) => ({ text: t.text, active: !!t.active })),
+    [
+      { text: "Let me look at the logs.", active: false },
+      { text: "Staging it is.", active: true },
+    ],
+  );
+
+  // Once the turn finishes, none of its interim texts stay active.
+  const reply: Message = { role: "assistant", text: "Deployed.", runId: "r1", time: at(10) };
+  const done = { ...liveRun, status: "Completed", finished: at(11), steps: liveSteps.map((s) => ({ ...s, status: "Done" })) };
+  const finishedItems = chatTimeline(
+    input({
+      timeline: true,
+      messages: [ask, interim, answer, second, reply],
+      runs: { r1: done },
+      prefs: { steps: "show", thinking: "show", updates: true, foldFinishedSteps: false },
+    }),
+  );
+  const finishedTexts = finishedItems.filter((item): item is Extract<typeof item, { kind: "text" }> => item.kind === "text");
+  assert.deepEqual(
+    finishedTexts.map((t) => ({ text: t.text, active: !!t.active })),
+    [
+      { text: "Let me look at the logs.", active: false },
+      { text: "Staging it is.", active: false },
+    ],
+  );
+});
+

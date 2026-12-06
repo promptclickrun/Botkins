@@ -54,6 +54,8 @@ export const routineName = (routine: RoutineEntry) => routine.entry.name || rout
 
 export const STATUS_LABEL: Record<TaskStatus | "archived", string> = { later: "Later", ready: "Ready", working: "Working", review: "Needs review", blocked: "Blocked", done: "Done", archived: "Archived" };
 export const STATUS_TONE: Record<TaskStatus | "archived", Tone> = { later: "neutral", ready: "info", working: "accent", review: "warning", blocked: "danger", done: "success", archived: "neutral" };
+/** A pipeline stage chip's tone (src/shared/taskPipelines.ts `stageChip`) as the phone's Badge tone. */
+export const STAGE_TONE: Record<"positive" | "warning" | "negative" | "accent" | "neutral", Tone> = { positive: "success", warning: "warning", negative: "danger", accent: "accent", neutral: "neutral" };
 export const PRIORITY_LABEL: Record<TaskPriority, string> = { low: "Low", normal: "Normal", high: "High", urgent: "Urgent" };
 
 /** "Quill · High", "Quill · Reviewing: Alfie · Project", "No bot". */
@@ -61,10 +63,12 @@ export function taskSubtitle(
   task: BotTask,
   bot: Bot | undefined,
   reviewer?: Bot,
-  extra?: { projectName?: string; epicTitle?: string; orchestrator?: Bot },
+  extra?: { projectName?: string; epicTitle?: string; orchestrator?: Bot; stage?: string },
 ) {
   const who = task.botId ? (bot?.name ?? "A bot") : "No bot";
   const parts = [who];
+  // A task in a pipeline says its stage first ("task-pipelines-v1").
+  if (extra?.stage) parts.unshift(extra.stage);
   if (task.status === "review" && task.reviewerBotId) {
     parts.push("Reviewing: " + (reviewer?.name ?? "Bot"));
   } else if (extra?.orchestrator) {

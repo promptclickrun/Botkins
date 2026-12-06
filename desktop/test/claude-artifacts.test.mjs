@@ -114,6 +114,30 @@ test("availability detection: requires installed Claude Code signed in with a cl
   assert.equal(s5.available, false);
   assert.equal(s5.installed, false);
   assert.match(s5.reason, /not installed|isn't installed/i);
+
+  // 6. primeAvailability returns cached value immediately when stale and refreshes in background
+  let now = 1_000_000;
+  let probes = 0;
+  let releaseSecond;
+  const delayed = new Promise((resolve) => { releaseSecond = resolve; });
+  const staleWs = makeWorkspace(t, { claudeStatus: { loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" } });
+  staleWs.ws.claudeArtifacts.now = () => now;
+  const origStatus = staleWs.ws.providers.byId.get("claude").status.bind(staleWs.ws.providers.byId.get("claude"));
+  staleWs.ws.providers.byId.get("claude").status = async () => {
+    probes++;
+    if (probes >= 2) await delayed;
+    return origStatus();
+  };
+  const first = await staleWs.ws.claudeArtifacts.primeAvailability();
+  assert.equal(first.available, true);
+  assert.equal(probes, 1);
+  // Advance past TTL: primeAvailability must resolve immediately with cached value while refreshing in background.
+  now += 15 * 60_000;
+  const second = await staleWs.ws.claudeArtifacts.primeAvailability();
+  assert.equal(second.available, true);
+  assert.equal(probes, 2);
+  releaseSecond();
+  await new Promise((resolve) => setTimeout(resolve, 20));
 });
 
 test("env construction: Artifact enabled ONLY in this sub-run; normal Claude chat harness still sets CLAUDE_CODE_DISABLE_ARTIFACT=1", () => {

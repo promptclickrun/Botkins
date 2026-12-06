@@ -76,7 +76,7 @@ export function WorkPart({ chatId, bot, item }: { chatId: string; bot?: Bot; ite
 export function TurnText({ chatId, item }: { chatId?: string; item: Extract<Item, { kind: "text" }> }) {
   const showUpdates = useChatPrefs((prefs) => prefs.updates);
   if (!showUpdates) return null;
-  return <Aside kind="update" text={item.text} chatId={chatId} />;
+  return <Aside kind="update" text={item.text} chatId={chatId} canvas active={!!item.active} />;
 }
 
 /** The newest part of the turn under way: the bot and what it is doing, its steps, and the reply as it streams in. Rendered only while a reply is under way. */

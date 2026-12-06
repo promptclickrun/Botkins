@@ -672,3 +672,14 @@
   color: #111;
 }
 
+
+/* Settings › Chat › Show usage under replies: one faint caption under a finished reply. No motion,
+   and outside the message text, so it is never copied, exported or sent to a model. */
+.conversation .usage-line {
+  display: block;
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: calc(11px * var(--text-scale));
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}

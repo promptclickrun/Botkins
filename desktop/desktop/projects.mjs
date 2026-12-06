@@ -13,6 +13,7 @@ import { assertProject, canUseProject } from "./access.mjs";
 
 import { changedFolders, folderFor, MAX_PROJECT_FOLDERS } from "./link/project-folders.mjs";
 import { turnLive } from "./child-work.mjs";
+import { coordinatorBotId, migrateCoordinator } from "./coordinator.mjs";
 
 const run = promisify(execFile);
 export const MODES = ["default", "plan", "yolo"];
@@ -151,7 +152,7 @@ export function migrateProject(p) {
   if (!p.folder) delete p.folder;
   if (Array.isArray(p.artifacts)) p.artifacts = [...new Set(p.artifacts.filter((id) => typeof id === "string"))].slice(0, MAX_PROJECT_ARTIFACTS);
   if (!p.artifacts?.length) delete p.artifacts;
-  return p;
+  return migrateCoordinator(p);
 }
 
 /**
@@ -368,7 +369,8 @@ export class Projects {
       return found.id;
     }
     const bots = this.ws.state.bots.filter((b) => !b.hidden && canUseProject(this.ws.state, b, project));
-    const first = botId ? this.ws.bot(botId) : bots[0];
+    const coordinator = bots.find((b) => b.id === coordinatorBotId(project));
+    const first = botId ? this.ws.bot(botId) : coordinator ?? bots[0];
     if (!first) throw new Error("No bot can use this project yet. Give a bot access to it first.");
     assertProject(this.ws.state, first, project);
     const chat = {
@@ -466,6 +468,7 @@ export class Projects {
     if (p.todos.length >= MAX_TODOS) throw new Error("A project holds up to " + MAX_TODOS + " to-dos.");
     const todo = { id: randomUUID(), text: todoText(text), done: false, createdAt: Date.now() };
     p.todos.push(todo);
+    this.ws.tasks?.syncTodoTask?.(projectId, todo, "upsert");
     this.ws.save();
     return todo;
   }
@@ -478,13 +481,15 @@ export class Projects {
       if (!patch.done) delete t.doneAt;
       t.done = patch.done;
     }
+    this.ws.tasks?.syncTodoTask?.(projectId, t, "upsert");
     this.ws.save();
     return t;
   }
   deleteTodo(projectId, todoId) {
     const p = this.get(projectId);
-    this.todo(projectId, todoId);
+    const target = this.todo(projectId, todoId);
     p.todos = p.todos.filter((t) => t.id !== todoId);
+    this.ws.tasks?.syncTodoTask?.(projectId, target, "delete");
     this.ws.save();
   }
   /** Moves a to-do one place up (-1) or down (1). */
@@ -521,6 +526,8 @@ export class Projects {
       folder: chat ? this.folderFor(chat) : p.folder ?? null,
       ...(p.folders.length > 1 && { folders: p.folders }),
       todos: { open: p.todos.filter((t) => !t.done).length, done: p.todos.filter((t) => t.done).length },
+      ...(p.coordinator && { coordinator: this.ws.state.bots.find((b) => b.id === p.coordinator.botId)?.name ?? null }),
+      ...(p.brief?.text && { brief: p.brief.text }),
     };
   }
   /** todo_list, todo_add, todo_update and project_info, for a chat in a project the bot may use. */
@@ -548,7 +555,7 @@ export class Projects {
     const view = (t) => ({ id: t.id, text: t.text, done: t.done });
     let added = 0;
     return [
-      tool("project_info", "Read this chat's project: name, description, folder and to-do counts.", {}, [], (p) => this.info(p, chat)),
+      tool("project_info", "Read this chat's project: name, description, folder, to-do counts, its coordinator and its Brief.", {}, [], (p) => this.info(p, chat)),
       tool(
         "todo_list",
         "List this project's to-do items in order. Done items are included unless open_only is true.",

@@ -11,23 +11,23 @@
 //    person gives the mark itself.
 import { MAX_CHANGES } from "../hill-climber.mjs";
 import { backgroundField } from "../startup.mjs";
-import { AGENT_MESSAGE_MODES, appearanceField, BACKDROPS, clarificationPrompts, COMPACT_ON_RESUME_MAX, COMPACT_ON_RESUME_MIN, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
+import { AGENT_MESSAGE_MODES, AUTO_COMPACT_PERCENT_MAX, AUTO_COMPACT_PERCENT_MIN, COMPACT_KEEP_PERCENT_MAX, COMPACT_KEEP_PERCENT_MIN, MODEL_METER_VALUES, appearanceField, BACKDROPS, clarificationPrompts, COMPACT_ON_RESUME_MAX, COMPACT_ON_RESUME_MIN, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
 import { HARNESSES } from "../harness/index.mjs";
 import { AUTO_SUMMARIZE_MAX, AUTO_SUMMARIZE_MIN } from "../summaries.mjs";
 import { MAC_LEVELS, MAC_TOOLS } from "../mactools.mjs";
 import { defaultProactive } from "../proactive-settings.mjs";
 import { TASK_LIMITS, taskLimits } from "../task-limits.mjs";
-import { usageCsv } from "../usage.mjs";
+import { BILLING_KINDS, USAGE_GROUPS, usageCsv } from "../usage.mjs";
 import { defaultWorkspacePrune, MAX_KEEP_DAYS, MIN_KEEP_DAYS, PRUNE_MODES, workspacePruneField } from "../workspace-prune.mjs";
 import { TOOL_LOADING_VALUES, toolLoadingField } from "../tool-defer.mjs";
-import { CHAT_BOT_TAPS, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, carouselOrderField, chatChipOrderField, chatDisplayField } from "../link/settings-sync.mjs";
+import { CHAT_BOT_TAPS, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, CHAT_USAGE_LINES, carouselOrderField, chatChipOrderField, chatDisplayField } from "../link/settings-sync.mjs";
 import { ControlError } from "./socket.mjs";
 
 const bad = (message, code = "BAD_ARGUMENT") => new ControlError(message, code);
 /** The places a Mac tool is named by: its id, and the name a person says. */
 export const MAC_TOOL_NAMES = { imessage: "iMessage", mail: "Mail" };
-/** The days a usage report can cover. */
-export const USAGE_DAYS = [7, 30, 90];
+/** The days a usage report can cover: today (1), 7, 30 or 90. */
+export const USAGE_DAYS = [1, 7, 30, 90];
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ON = ["on", "true", "yes", "1"];
 const OFF = ["off", "false", "no", "0"];
@@ -68,6 +68,8 @@ export const PREFERENCES = {
   longPromptCache: switches("Keep a chat's prompt cache for about an hour where the provider supports it"),
   toolCallTimeoutMinutes: { type: "minutes", min: 1, max: TOOL_CALL_TIMEOUT_MAX, about: "Stop a tool that runs longer than this many minutes without progress: off, or 1 to " + TOOL_CALL_TIMEOUT_MAX },
   compactOnResumeMinutes: { type: "minutes", min: COMPACT_ON_RESUME_MIN, max: COMPACT_ON_RESUME_MAX, about: "Compact a large chat on resume after being idle this many minutes (uses the Default compaction model): off, or " + COMPACT_ON_RESUME_MIN + " to " + COMPACT_ON_RESUME_MAX },
+  autoCompactPercent: { type: "int", min: AUTO_COMPACT_PERCENT_MIN, max: AUTO_COMPACT_PERCENT_MAX, about: "Context window percentage that triggers auto-compaction (" + AUTO_COMPACT_PERCENT_MIN + " to " + AUTO_COMPACT_PERCENT_MAX + ", default 50)" },
+  compactKeepPercent: { type: "int", min: COMPACT_KEEP_PERCENT_MIN, max: COMPACT_KEEP_PERCENT_MAX, about: "Context window percentage kept verbatim as the compaction retention floor (" + COMPACT_KEEP_PERCENT_MIN + " to " + COMPACT_KEEP_PERCENT_MAX + ", default 20; at least 10% below autoCompactPercent)" },
   autoSummarize: { type: "turns", about: "Turns between a chat's summaries into a new title, on the Default routines model: off, or 5 to 30" },
   tasksMax: { type: "count", min: TASK_LIMITS.tasksMax.min, max: TASK_LIMITS.tasksMax.max, about: "Task Board tasks that run at once on this computer (default: $BOTKINS_TASKS_MAX, else " + TASK_LIMITS.tasksMax.fallback + ")" },
   tasksPerBot: { type: "count", min: TASK_LIMITS.tasksPerBot.min, max: TASK_LIMITS.tasksPerBot.max, about: "Task Board tasks that one bot runs at once, each in its own chat (default: $BOTKINS_TASKS_PER_BOT, else " + TASK_LIMITS.tasksPerBot.fallback + ")" },
@@ -103,6 +105,8 @@ export const PREFERENCES = {
   "chatDisplay.highlight": switches("Syntax highlight code blocks"),
   "chatDisplay.wrapCode": switches("Wrap long lines in code blocks"),
   "chatDisplay.timestamps": switches("Show timestamps under messages"),
+  "chatDisplay.usageLine": switches("Show a faint line of tokens and cost under each finished reply"),
+  "chatDisplay.usageLineShows": choice(CHAT_USAGE_LINES, "What the usage line under a reply shows: tokens, or cost (tokens and cost)"),
   carouselOrder: { type: "ids", about: "Synced agent carousel order (bot IDs or hostId::botId refs), comma-separated or none" },
   chatChipOrder: { type: "ids", about: "Synced Threads chip order, leftmost is the default view (all, unread, running, archived, section:<id>), comma-separated or none" },
   "proactive.chatMode": choice(["main", "new"], "Where your proactive chat alerts land: Main chat or New chat every time"),
@@ -110,6 +114,7 @@ export const PREFERENCES = {
   "workspacePrune.auto": switches("Automatically prune old workspace runs at startup and once a day"),
   "workspacePrune.keepDays": { type: "int", min: MIN_KEEP_DAYS, max: MAX_KEEP_DAYS, about: "Days of run history to keep before auto-pruning (1 to 3650)" },
   "workspacePrune.mode": choice(PRUNE_MODES, "How auto-pruning compacts old runs: trim (drop tool inputs/outputs) or delete (remove old runs)"),
+  modelMeter: choice(MODEL_METER_VALUES, "The Botkins harness's model meter, a line about context, tokens and API price after each tool round: auto (on for frontier models, the default), on or off"),
   toolLoading: choice(TOOL_LOADING_VALUES, "How tools load on a turn across every harness and model: always (all allowed tools up front, the default) or deferred (on-demand tools behind tool_search)"),
 };
 /** What each choice of the preference `harness` is, in a sentence. */
@@ -161,6 +166,7 @@ function wholeSettings(settings = {}) {
     proactive: { ...defaultProactive, ...settings.proactive },
     workspacePrune: workspacePruneField(settings.workspacePrune),
     toolLoading: toolLoadingField(settings.toolLoading),
+    modelMeter: MODEL_METER_VALUES.includes(settings.modelMeter) ? settings.modelMeter : "auto",
     // The limits in force: the person's setting, else the environment's, else the default.
     tasksMax: taskLimits(settings).tasksMax,
     tasksPerBot: taskLimits(settings).tasksPerBot,
@@ -282,10 +288,19 @@ export function prefsApi({ workspace, handlers }) {
     return prefs;
   };
   const view = (only) => Object.fromEntries(Object.keys(PREFERENCES).filter((key) => !only || key === only).map((key) => [key, lookup(settings(), key)]));
-  const days = (value) => {
+  // Today (1) is a report's alone: an export covers 7, 30 or 90 days.
+  const days = (value, allowed = USAGE_DAYS) => {
     const count = value === undefined || value === null ? 30 : Number(value);
-    if (!USAGE_DAYS.includes(count)) throw bad("Choose " + USAGE_DAYS.slice(0, -1).join(", ") + " or " + USAGE_DAYS.at(-1) + " days.");
+    if (!allowed.includes(count)) throw bad("Choose " + allowed.slice(0, -1).join(", ") + " or " + allowed.at(-1) + " days.");
     return count;
+  };
+  // A report's other filters and its grouping (usage.mjs usageFilters), each checked by the report itself.
+  const reportFilters = (value) => {
+    if (value === undefined || value === null) return {};
+    if (typeof value !== "object" || Array.isArray(value)) throw bad("Give the filters as { botId, chatId, billing, group }.");
+    if (value.billing !== undefined && !BILLING_KINDS.includes(value.billing)) throw bad("--billing is " + BILLING_KINDS.join(", ") + ".");
+    if (value.group !== undefined && !USAGE_GROUPS.includes(value.group)) throw bad("--group is day, week or month.");
+    return Object.fromEntries(["botId", "chatId", "billing", "group"].filter((key) => typeof value[key] === "string" && value[key]).map((key) => [key, value[key]]));
   };
   // A harness to narrow a usage report to: none, or its id (usage.mjs harnessOf).
   const harnessOption = (value) => {
@@ -339,13 +354,53 @@ export function prefsApi({ workspace, handlers }) {
 
     // ── Usage ──
     /** Turns, tokens and cost over 7, 30 or 90 days, by day, model, bot and harness; of one harness when it is named. */
-    "usage.report": ([period, harness]) => handlers.usage(days(period), harnessOption(harness)),
+    /**
+     * `filters` (optional, "usage-cost-v2"): { botId?, chatId?, billing?, group? }. The answer adds the series by
+     * `group`, the ten most expensive chats and the rule-based tips (desktop/usage.mjs).
+     */
+    "usage.report": ([period, harness, filters]) => handlers.usage(days(period), { ...harnessOption(harness), ...reportFilters(filters) }),
+    /** The per-turn ledger, newest first: [{ chatId?, botId?, limit? }]. */
+    "usage.turns": ([options]) => {
+      const o = options && typeof options === "object" ? options : {};
+      if (o.limit !== undefined && (!Number.isInteger(o.limit) || o.limit < 1 || o.limit > 500)) throw bad("--limit is a whole number from 1 to 500.");
+      return handlers.usageTurns({ ...(typeof o.chatId === "string" && { chatId: o.chatId }), ...(typeof o.botId === "string" && { botId: o.botId }), ...(o.limit && { limit: o.limit }) });
+    },
+    /** One chat's breakdown, the /cost data: [chatId, { limit? }]. */
+    "usage.chat": ([chatId, options]) => {
+      if (typeof chatId !== "string" || !chatId) throw bad("Name the chat by its id (`botkins chats list` shows them).");
+      return handlers.chatUsage(chatId, options?.limit ? { limit: options.limit } : undefined);
+    },
+    /** The Prices view: the source and its date, the overrides, and with a model its price. */
+    "usage.prices": ([model]) => handlers.usagePrices(typeof model === "string" && model ? model : undefined),
+    /** Sets a model's price override, USD per 1M tokens: [model, { input, output, cacheRead?, cacheWrite? }]. */
+    async "usage.prices.set"([model, prices]) {
+      if (typeof model !== "string" || !model.trim()) throw bad("Name the model.");
+      const target = model.trim();
+      const lower = target.toLowerCase();
+      const overrides = Object.fromEntries(
+        Object.entries(workspace.state.settings.pricing?.overrides ?? {}).filter(([k]) => k.toLowerCase() !== lower),
+      );
+      overrides[target] = prices;
+      await handlers.setPreferences({ pricing: { overrides } });
+      return handlers.usagePrices(target);
+    },
+    /** Takes a model's override away: [model]. */
+    async "usage.prices.unset"([model]) {
+      if (typeof model !== "string" || !model.trim()) throw bad("There is no price override for that model.", "NOT_FOUND");
+      const overrides = { ...(workspace.state.settings.pricing?.overrides ?? {}) };
+      const target = model.trim();
+      const match = Object.hasOwn(overrides, target) ? target : Object.keys(overrides).find((k) => k.toLowerCase() === target.toLowerCase());
+      if (!match) throw bad("There is no price override for that model.", "NOT_FOUND");
+      delete overrides[match];
+      await handlers.setPreferences({ pricing: { overrides } });
+      return handlers.usagePrices();
+    },
     /**
      * The same period as a CSV file: { name, days, text }. It is made from the recorded runs and
      * kept nowhere (the phone's export is kept as a file of the first bot; this one is not).
      */
     "usage.export": async ([period, harness, shape]) => {
-      const range = days(period);
+      const range = days(period, [7, 30, 90]);
       // With a shape ({ format, tab, scope, orientation }), the Usage screen's export (usage-export.mjs).
       if (shape !== undefined && shape !== null) {
         const file = await handlers.usageExportHere({ days: range, ...harnessOption(harness), tab: "overview", scope: "view", format: "csv", ...(typeof shape === "object" ? shape : {}) });

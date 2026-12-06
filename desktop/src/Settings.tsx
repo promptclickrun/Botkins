@@ -2,7 +2,6 @@ import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react
 import {
   Bell,
   Bug,
-  Bot as BotIcon,
   Boxes,
   ChartColumn,
   Cpu,
@@ -10,7 +9,6 @@ import {
   GitBranch,
   HardDrive,
   Info,
-  KeyRound,
   LockKeyhole,
   MessageSquareMore,
   Monitor,
@@ -24,18 +22,21 @@ import {
   Smartphone,
   Mic,
   Settings2,
+  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Users,
   UsersRound,
   UserCircle,
   ChevronLeft,
+  ChevronRight,
   Search,
   X,
   type LucideIcon,
 } from "lucide-react";
-import { Button, Input } from "glisse";
+import { TAB_LABELS } from "./settingsLayout";
 import { GlassTabBar } from "./GlisseUI";
-import type { AppUpdate, AppInfo, Bot, Catalog, MarketAgentTemplate, Preferences, State, NotificationSettings } from "./types";
+import type { AppUpdate, AppInfo, Bot, MarketAgentTemplate, Preferences, State, NotificationSettings } from "./types";
 import ModelPicker from "./ModelPicker";
 import ModelHolds from "./ModelHolds";
 import { useModelCatalog } from "./providers";
@@ -43,7 +44,6 @@ import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, CompactOnRes
 import Usage from "./Usage";
 import FleetSettings from "./FleetSettings";
 import AccessSettings from "./AccessSettings";
-import { BotAvatar } from "./Avatar";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import ProviderSettings from "./ProviderSettings";
 import SkillsSettings from "./SkillsSettings";
@@ -53,9 +53,6 @@ import VoiceSettings from "./VoiceSettings";
 import SidebarSettings from "./SidebarSettings";
 import { hasSpaces } from "./spaces";
 import TeamworkSettings from "./TeamworkSettings";
-import BotIntegrations from "./BotIntegrations";
-import BotMemory from "./BotMemory";
-import BotTools from "./BotTools";
 import PluginsSettings from "./PluginsSettings";
 import TeamSettings, { type TeamView } from "./TeamSettings";
 import ExperimentalSettings from "./ExperimentalSettings";
@@ -65,168 +62,68 @@ import ChannelsSettings from "./ChannelsSettings";
 import StorageSettings from "./StorageSettings";
 import GithubSettings from "./GithubSettings";
 import { ClaudeArtifactsSettings } from "./ClaudeArtifactsSettings";
+import { NativeBrowserSection } from "./AccessSettings";
 import { memberTeam, teamCan } from "./teamAccess";
 import { UpdateHost } from "./UpdateHost";
+import { botViewFor, pageFor, pagesOf, parentOf, SECTION_TEXT, sectionFor, type BotView, type SectionId } from "./settingsLayout";
+import { GROUPS } from "./settingsLayout";
 import "./settings.css";
 
 const api = window.botkins;
 
-export type SectionId =
-  | "general"
-  | "profile"
-  | "appearance"
-  | "sidebar"
-  | "chats"
-  | "notifications"
-  | "bots"
-  | "channels"
-  | "github"
-  | "skills"
-  | "marketplace"
-  | "mcp"
-  | "credentials"
-  | "teamwork"
-  | "team"
-  | "access"
-  | "computers"
-  | "node"
-  | "phone"
-  | "voice"
-  | "usage"
-  | "storage"
-  | "account"
-  | "experimental"
-  | "feedback"
-  | "about"
-  | "running"
-  | "this"
-  | "tools";
-type BotView = "profile" | "model" | "tools" | "capabilities" | "memory";
-/** The groups of the side list, as the phone's Settings groups them. A group with no title is drawn with a gap, or a rule (`rule`). */
-type SectionGroup = { title?: string; tile?: string; rule?: boolean; ids: SectionId[] };
-const GROUPS: SectionGroup[] = [
-  // The owner's simplification (2026-11-30): who you are, then the computers (every one on one
-  // page, and this one's upkeep in one place), then how bots work, then what they connect to.
-  { title: "You", tile: "tide", ids: ["profile", "appearance", "notifications"] },
-  { title: "Computers", tile: "rose", ids: ["computers", "this", "team"] },
-  { title: "Bots", tile: "fern", ids: ["general", "account", "bots", "chats", "access", "teamwork", "voice"] },
-  { title: "Connections", tile: "clay", ids: ["tools", "channels", "github", "credentials"] },
-  { rule: true, ids: ["usage", "experimental", "about"] },
-];
-/**
- * Side-list entries that hold more than one page, shown as tabs across the top. Each child keeps its
- * own id, so older callers that name a child ("Storage", "Node host", "MCP servers") still land on it.
- */
-const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
-  this: ["running", "phone", "storage", "node"],
-  tools: ["skills", "mcp", "marketplace"],
-  appearance: ["appearance", "sidebar"],
-  about: ["about", "feedback"],
-};
-const TAB_LABELS: Partial<Record<SectionId, string>> = { running: "Running", phone: "Phones", storage: "Storage", node: "Node host", skills: "Skills", mcp: "MCP servers", marketplace: "Marketplace", appearance: "Appearance", sidebar: "Side menu", about: "About", feedback: "Send feedback" };
-/** The side-list entry a page sits under. */
-export function parentOf(id: SectionId): SectionId {
-  for (const [parent, kids] of Object.entries(CHILDREN)) if (kids?.includes(id)) return parent as SectionId;
-  return id;
-}
-const SECTIONS: { id: SectionId; label: string; icon: LucideIcon; about: string; words?: string }[] = [
-  { id: "general", label: "General", icon: Settings2, about: "Default models, harness, and Claude artifacts.", words: "default model routines harness claude artifacts grants fast mode thinking tool loading deferred always" },
-  { id: "this", label: "This computer", icon: Monitor, about: "How Botkins runs here, its phones, storage, and node host.", words: "background startup run keep running tray tasks parallel limits" },
-  { id: "running", label: "Running", icon: Monitor, about: "Background, startup, and parallel tasks.", words: "background startup run keep running tray tasks parallel limits" },
-  { id: "tools", label: "Tools and skills", icon: Wrench, about: "Skills, MCP servers, and the marketplace." },
-  { id: "profile", label: "Profile", icon: UserCircle, about: "Your name, photo, and bio.", words: "name picture photo about me account" },
-  { id: "appearance", label: "Appearance", icon: Palette, about: "Theme, color, font, and backdrop.", words: "theme dark light mode color backdrop font text size avatar animations" },
-  { id: "sidebar", label: "Side menu", icon: PanelLeft, about: "Sidebar places and order.", words: "places order hide show sidebar" },
-  { id: "chats", label: "Chat", icon: MessageSquareMore, about: "Chat display, titles, and approvals.", words: "thinking tool calls summary approvals clarification completion bubble" },
-  { id: "notifications", label: "Notifications", icon: Bell, about: "Alerts and quiet hours.", words: "replies routines questions reminders quiet hours test" },
-  { id: "bots", label: "Bots & capabilities", icon: BotIcon, about: "Per-bot model, tools, and memory.", words: "model profile instructions role capabilities memory integrations inspect" },
-  { id: "channels", label: "Channels", icon: Radio, about: "Slack, Telegram, Discord, and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish" },
-  { id: "github", label: "GitHub", icon: GitBranch, about: "Botkins Agent installations and repos.", words: "github app botkins-agent mention repo install webhook pull request issue" },
-  { id: "skills", label: "Skills", icon: Sparkles, about: "Installed skills and folders.", words: "skill scripts commands" },
-  { id: "marketplace", label: "Marketplace", icon: Store, about: "Apps, bots, plugins, and skills.", words: "market apps plugins agents bots pi packages composio" },
-  { id: "mcp", label: "MCP servers", icon: Server, about: "Model Context Protocol tool servers.", words: "server tools oauth catalog" },
-  { id: "credentials", label: "Credentials", icon: LockKeyhole, about: "Encrypted API keys and logins.", words: "vault keys secrets passwords proton pass" },
-  { id: "teamwork", label: "Teamwork", icon: UsersRound, about: "Bot-to-bot handoffs.", words: "handoff delegate together" },
-  { id: "team", label: "Team", icon: Users, about: "Members, roles, and requests.", words: "requests invite members groups roles admin" },
-  { id: "access", label: "Access", icon: KeyRound, about: "Computer use and project permissions.", words: "permissions files folders shell approve allow" },
-  { id: "computers", label: "All computers", icon: MonitorSmartphone, about: "Every computer, its version, and its updates.", words: "computers and teams remote host pair join link update all version upgrade fleet" },
-  { id: "node", label: "Node host", icon: Cpu, about: "Run remote tasks on this computer.", words: "node host server headless" },
-  { id: "phone", label: "Phone", icon: Smartphone, about: "Paired phones and devices.", words: "pair devices mobile qr" },
-  { id: "voice", label: "Voice", icon: Mic, about: "Dictation, reading aloud, and live calls.", words: "speech live voice microphone tts transcription" },
-  { id: "usage", label: "Usage", icon: ChartColumn, about: "Token and spend breakdown.", words: "tokens cost spend runs" },
-  { id: "storage", label: "Storage", icon: HardDrive, about: "Workspace history and cache.", words: "downloaded faces purge cache clear storage prune workspace trim runs archive" },
-  // The id stays "account" so /login and older callers still land here.
-  { id: "account", label: "Model providers", icon: Boxes, about: "Provider sign-ins and API keys.", words: "login sign in api key copilot claude openai providers limits" },
-  { id: "experimental", label: "Experimental", icon: FlaskConical, about: "Early features in preview.", words: "proactive beta" },
-  { id: "feedback", label: "Send feedback", icon: Bug, about: "Report a bug or request a feature.", words: "bug feature issue report" },
-  { id: "about", label: "About", icon: Info, about: "Version, updates, and feedback.", words: "version update electron chromium platform" },
-];
-
-/** Where an older tab name, a section id or a section label opens. Callers still pass "Capabilities", "Bot", "Behavior"… */
-export function sectionFor(tab: string): { section: SectionId; view?: BotView; teamView?: TeamView } {
-  const key = tab.trim().toLowerCase();
-  const teamView = /^team:(requests|invite|members|groups|roles)$/.exec(key)?.[1] as TeamView | undefined;
-  if (teamView) return { section: "team", teamView };
-  const legacy: Record<string, { section: SectionId; view?: BotView }> = {
-    bot: { section: "bots", view: "model" },
-    "bot settings": { section: "bots", view: "model" },
-    profile: { section: "profile" },
-    "bot profile": { section: "bots", view: "profile" },
-    "user profile": { section: "profile" },
-    "account profile": { section: "profile" },
-    "botkins profile": { section: "profile" },
-    capabilities: { section: "bots", view: "capabilities" },
-    tools: { section: "bots", view: "tools" },
-    "bot tools": { section: "bots", view: "tools" },
-    memory: { section: "bots", view: "memory" },
-    "bot memory": { section: "bots", view: "memory" },
-    "mcp servers": { section: "mcp" },
-    "mcp server": { section: "mcp" },
-    plugins: { section: "marketplace" },
-    plugin: { section: "marketplace" },
-    market: { section: "marketplace" },
-    marketplace: { section: "marketplace" },
-    vault: { section: "credentials" },
-    keys: { section: "credentials" },
-    "side menu": { section: "sidebar" },
-    behavior: { section: "chats" },
-    "chats & approvals": { section: "chats" },
-    approvals: { section: "chats" },
-    login: { section: "account" },
-    "github copilot": { section: "account" },
-    account: { section: "account" },
-    providers: { section: "account" },
-    "model providers": { section: "account" },
-    "phone access": { section: "phone" },
-    computers: { section: "computers" },
-    "computers and teams": { section: "computers" },
-    "other computers": { section: "computers" },
-    background: { section: "running" },
-    "this computer": { section: "running" },
-    "tools and skills": { section: "skills" },
-    "join a team": { section: "computers" },
-    node: { section: "node" },
-    "node host": { section: "node" },
-    channels: { section: "channels" },
-    "channel hooks": { section: "channels" },
-    github: { section: "github" },
-    "botkins agent": { section: "github" },
-    speech: { section: "voice" },
-    "live voice": { section: "voice" },
-  };
-  if (legacy[key]) return legacy[key];
-  const match = SECTIONS.find((s) => s.id === key || s.label.toLowerCase() === key);
-  return { section: match?.id ?? "general" };
-}
+export type { SectionId } from "./settingsLayout";
+export { parentOf, sectionFor } from "./settingsLayout";
 
 let nextView: BotView | undefined;
 /**
- * Opens the next Settings window on this bot view, whatever tab the caller passes.
- * The bot page uses it before `actions.capabilities(botId)` to land on Memory.
+ * Older callers opened a bot's Memory or Tools in Settings. Those views are on the bot's page now
+ * (src/BotProfile.tsx): it reads this once as it opens.
  */
 export function openBotViewNext(view: BotView) {
   nextView = view;
 }
+/** The bot-page view asked for with `openBotViewNext`, once. */
+export function takeBotView(): BotView | undefined {
+  const v = nextView;
+  nextView = undefined;
+  return v;
+}
+/** Whether an older Settings tab name ("Capabilities", "Bot", "Memory") now means a bot's page. */
+export const isBotTab = (tab: string) => !!botViewFor(tab);
+
+const ICONS: Record<SectionId, LucideIcon> = {
+  general: Settings2,
+  this: Monitor,
+  running: Monitor,
+  tools: Wrench,
+  profile: UserCircle,
+  appearance: Palette,
+  sidebar: PanelLeft,
+  chats: MessageSquareMore,
+  notifications: Bell,
+  channels: Radio,
+  github: GitBranch,
+  skills: Sparkles,
+  marketplace: Store,
+  mcp: Server,
+  credentials: LockKeyhole,
+  teamwork: UsersRound,
+  team: Users,
+  access: ShieldCheck,
+  computers: MonitorSmartphone,
+  node: Cpu,
+  phone: Smartphone,
+  voice: Mic,
+  usage: ChartColumn,
+  storage: HardDrive,
+  account: Boxes,
+  advanced: SlidersHorizontal,
+  harness: SlidersHorizontal,
+  experimental: FlaskConical,
+  feedback: Bug,
+  about: Info,
+};
+const SECTIONS = (Object.keys(SECTION_TEXT) as SectionId[]).map((id) => ({ id, icon: ICONS[id], ...SECTION_TEXT[id] }));
 
 /**
  * Settings: a full-window page in place of the app's side menu and page. On the left, Back, a
@@ -255,18 +152,15 @@ export default function Settings({
   /** Opens Create a bot filled in from an agent template (Marketplace › Agents). */
   createBot?: (template: MarketAgentTemplate) => void;
 }) {
-  const [start] = useState<{ section: SectionId; view?: BotView; teamView?: TeamView }>(() => {
-    const s = sectionFor(initialTab);
-    const v = nextView;
-    nextView = undefined;
-    return v ? { section: "bots" as SectionId, view: v } : s;
+  const [start] = useState<{ section: SectionId; teamView?: TeamView }>(() => {
+    const key = initialTab.trim().toLowerCase();
+    const teamView = /^team:(requests|invite|members|groups|roles)$/.exec(key)?.[1] as TeamView | undefined;
+    return teamView ? { section: "team", teamView } : { section: sectionFor(initialTab) };
   });
-  const [id, setId] = useState(initialBot || bots[0]?.id || ""),
-    [section, setSection] = useState<SectionId>(start.section),
+  const [section, setSection] = useState<SectionId>(start.section),
     [skillToOpen, setSkillToOpen] = useState<string>(),
     // The installed plugin that Skills asked to show: Marketplace opens on its page.
-    [pluginToOpen, setPluginToOpen] = useState<string>(),
-    [view, setView] = useState<BotView>(start.view ?? "model");
+    [pluginToOpen, setPluginToOpen] = useState<string>();
   useEffect(() => { if (section === "skills") setSkillToOpen(undefined); }, [section]);
   const teamView = start.teamView ?? "requests";
   const member = memberTeam(state);
@@ -284,12 +178,13 @@ export default function Settings({
     // An owner's own device does everything the other computer's window does (owner-calls.mjs); an older computer says so in its capabilities.
     if (item.id === "team" && state.remote?.using && (state.remote.using.member || !state.remote.using.capabilities?.includes("teams-v1"))) return false;
     if (item.id === "node" && state.remote?.using && (state.remote.using.member || !state.remote.using.capabilities?.includes("node-remote-v1"))) return false;
+    // Advanced is the computer's own plumbing: a member never changes it.
+    if ((item.id === "advanced" || item.id === "harness") && memberHost) return false;
     // A computer reached over the link may be older than this window: it says so in its capabilities.
     if (item.id === "experimental" && state.remote?.using && !state.remote.using.capabilities?.includes("proactive-agent-v2")) return false;
     if (!memberHost) return true;
     if (item.id === "experimental" || item.id === "node" || item.id === "channels" || item.id === "github" ||
       item.id === "team" || item.id === "credentials" || item.id === "teamwork" || item.id === "access" || item.id === "usage" || item.id === "storage" || item.id === "account" || item.id === "voice") return false;
-    if (item.id === "bots") return teamCan(state, "agents");
     if (item.id === "skills") return teamCan(state, "skills");
     if (item.id === "marketplace") return teamCan(state, "plugins") || teamCan(state, "skills", "read");
     if (item.id === "mcp") return teamCan(state, "mcp");
@@ -306,6 +201,7 @@ export default function Settings({
       ...patch,
       appearance: { ...p.appearance, ...patch.appearance },
       ...(p.proactive && patch.proactive && { proactive: { ...p.proactive, ...patch.proactive } }),
+      ...(patch.chatDisplay && { chatDisplay: { ...p.chatDisplay, ...patch.chatDisplay } }),
     }) as Preferences);
     try {
       await api.setPreferences(patch);
@@ -314,18 +210,14 @@ export default function Settings({
       throw e;
     }
   }
-  const bot = bots.find((b) => b.id === id) ?? bots[0];
   const [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
-  const [catalog, setCatalog] = useState<Catalog | null>(null),
-    [cache, setCache] = useState<{ bytes: number; catalogs: number }>();
-  const sources = JSON.stringify([state.mcpServers, state.skills, bot?.skillsOff, bot?.mcpOff]);
+  const [cache, setCache] = useState<{ bytes: number; catalogs: number }>();
   useEffect(() => {
-    setCatalog(null);
     setError("");
     setMessage("");
-  }, [id, sources, section, view]);
+  }, [section]);
   useEffect(() => {
     if (section === "storage")
       api
@@ -361,21 +253,24 @@ export default function Settings({
     }
   }
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
-  // The search over the side list: a section's name, and the words of the rows inside it.
+  // The search over every page, in every group: a page's name, its tab and the words of the rows
+  // inside it ("harness", "cache", "node", "mcp", "vault"). Typing jumps straight to the first page
+  // that matches; the side list keeps only the entries that do.
   const [find, setFind] = useState("");
   const query = find.trim().toLowerCase();
   // The pages under an entry that this person may open; an entry with none is left out.
-  const kidsOf = (id: SectionId) => (CHILDREN[id] ?? [id]).filter((kid) => sections.some((s) => s.id === kid));
+  const kidsOf = (id: SectionId) => pagesOf(id).filter((kid) => sections.some((s) => s.id === kid));
   const entries = sections.filter((s) => GROUPS.some((g) => g.ids.includes(s.id)) && kidsOf(s.id).length > 0);
-  const said = (id: SectionId) => {
-    const s = SECTIONS.find((item) => item.id === id);
-    return s ? s.label + " " + (TAB_LABELS[id] ?? "") + " " + (s.words ?? "") : "";
-  };
-  const shown = query ? entries.filter((s) => [s.id, ...kidsOf(s.id)].some((id) => said(id).toLowerCase().includes(query))) : entries;
+  const match = (id: SectionId) => pageFor(id, query, kidsOf(id));
+  const shown = query ? entries.filter((s) => !!match(s.id)) : entries;
   // An entry opens its first page; a search opens the first page whose words match.
-  const open = (id: SectionId) => {
-    const kids = kidsOf(id);
-    setSection((query && kids.find((kid) => said(kid).toLowerCase().includes(query))) || kids[0] || id);
+  const open = (id: SectionId) => setSection(match(id) || kidsOf(id)[0] || id);
+  const searchFor = (text: string) => {
+    setFind(text);
+    const q = text.trim().toLowerCase();
+    if (!q) return;
+    const first = entries.map((s) => pageFor(s.id, q, kidsOf(s.id))).find((page) => !!page);
+    if (first) setSection(first);
   };
   // A caller may name an entry that is not a page itself ("This computer"): show its first page.
   useEffect(() => {
@@ -419,9 +314,9 @@ export default function Settings({
           <input
             type="search"
             aria-label="Search settings"
-            placeholder="Search settings"
+            placeholder="Search settings (harness, cache, vault…)"
             value={find}
-            onChange={(e) => setFind(e.target.value)}
+            onChange={(e) => searchFor(e.target.value)}
             onKeyDown={(e) => {
               // The first Escape clears the search; the next one closes Settings.
               if (e.key === "Escape" && find) {
@@ -485,28 +380,13 @@ export default function Settings({
               <h2 className="page-title">{current.label}</h2>
               <p className="page-sub">{current.about}</p>
             </div>
-            {section === "bots" && bot && (
-              <div className="page-actions set-bot">
-                <BotAvatar bot={bot} size={28} />
-                <label className="visually-hidden" htmlFor="set-bot">
-                  Bot
-                </label>
-                <select id="set-bot" disabled={busy} value={bot.id} onChange={(e) => setId(e.target.value)}>
-                  {bots.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
           </div>
           {pages.length > 1 && (
             <div className="set-toolbar set-views">
               <GlassTabBar
                 aria-label={current.label}
                 value={section}
-                items={pages.map((page) => ({ value: page, label: TAB_LABELS[page] ?? page }))}
+                items={pages.map((page) => ({ value: page, label: TAB_LABELS[page] ?? SECTION_TEXT[page].label }))}
                 onValueChange={(next) => setSection(next as SectionId)}
               />
             </div>
@@ -570,6 +450,23 @@ export default function Settings({
                 </Group>
               )}
               {failover && <ModelHolds holds={state.modelHolds ?? []} models={modelCatalog.models} canClear={!memberHost} fail={fail} />}
+              {!memberHost && (
+                <Group>
+                  <button type="button" className="set-row set-row-link" onClick={() => setSection("harness")}>
+                    <span className="set-label">
+                      <span className="set-name">Harness and tool loading</span>
+                      <small>In Advanced</small>
+                    </span>
+                    <ChevronRight size={16} aria-hidden="true" className="set-chevron" />
+                  </button>
+                </Group>
+              )}
+            </>
+          )}
+          {/* Advanced › Runtime: what runs the bots' turns, how tools load, the prompt cache, the
+              built-in browser and Claude artifacts. Kept whole here, out of General. */}
+          {section === "harness" && (
+            <>
               <HarnessSettings
                 settings={preferences}
                 change={changePreferences}
@@ -577,7 +474,14 @@ export default function Settings({
                 setup={!state.remote?.using || state.remote.using.capabilities.includes("provider-signin-v1")}
                 windows={!state.remote?.using && /Windows/i.test(navigator.userAgent)}
               />
-              {!memberHost && (!state.remote?.using || state.remote.using.capabilities.includes("claude-artifacts-v1")) && (
+              <div className="access-settings set-advanced-browser">
+                <NativeBrowserSection
+                  enabled={state.settings.nativeBrowser === true}
+                  displayMode={state.settings.nativeBrowserDisplay ?? "auto"}
+                  persist={state.settings.nativeBrowserPersist !== false}
+                />
+              </div>
+              {(!state.remote?.using || state.remote.using.capabilities.includes("claude-artifacts-v1")) && (
                 <ClaudeArtifactsSettings bots={bots} providerRevision={state.providers?.revision} fail={fail} />
               )}
             </>
@@ -594,7 +498,7 @@ export default function Settings({
           )}
           {section === "sidebar" && <SidebarSettings settings={state.settings} spaces={hasSpaces(state)} fail={fail} />}
           {section === "chats" && <>
-            <ChatDisplaySettings settings={{ ...settings, showUpdates: preferences.showUpdates, showRoutineChats: preferences.showRoutineChats }} change={changePreferences} chatMode={state.proactive?.chatMode} mainChats={!state.remote?.using || state.remote.using.capabilities.includes("main-chat-v1")} fail={fail} />
+            <ChatDisplaySettings settings={{ ...settings, showUpdates: preferences.showUpdates, showRoutineChats: preferences.showRoutineChats, chatDisplay: preferences.chatDisplay }} change={changePreferences} chatMode={state.proactive?.chatMode} mainChats={!state.remote?.using || state.remote.using.capabilities.includes("main-chat-v1")} fail={fail} />
             {(!memberHost || teamCan(state, "settings", "manage")) && <>
               <SummarySettings settings={preferences} change={changePreferences} fail={fail} />
               <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />
@@ -608,122 +512,6 @@ export default function Settings({
               change={(notifications) => changePreferences({ notifications })}
               fail={fail}
             />
-          )}
-          {section === "bots" && !bot && (
-            <p className="set-status" role="status">
-              This computer has no bots yet.
-            </p>
-          )}
-          {section === "bots" && bot && (
-            <>
-              <div className="set-toolbar set-views">
-                <GlassTabBar
-                  aria-label={bot.name + " settings"}
-                  value={view}
-                  items={[
-                    { value: "model", label: "Model" },
-                    { value: "profile", label: "Profile" },
-                    { value: "tools", label: "Tools" },
-                    { value: "capabilities", label: "Capabilities" },
-                    { value: "memory", label: "Memory" },
-                  ]}
-                  onValueChange={(next) => setView(next as typeof view)}
-                />
-              </div>
-              {view === "model" && (
-                <>
-                <Group title="Default model">
-                  <div className="set-row stacked set-picker">
-                    <ModelPicker
-                      key={id}
-                      scope="bot"
-                      id={id}
-                      value={bot.model}
-                      bot={bot}
-                      speedSettings={!state.remote?.using || state.remote.using.capabilities.includes("fast-mode-v1") ? { value: bot.fastMode, inherited: settings.fastMode } : undefined}
-                      inherited={settings.model}
-                      openProviders={() => setSection("account")}
-                    />
-                  </div>
-                </Group>
-                {failover && (
-                  <Group title="Backup model" footer="This bot's own backup, used before the Backup model in Settings › General when its model can't answer.">
-                    <div className="set-row stacked set-picker">
-                      <ModelPicker key={id + "-backup"} scope="botBackup" id={id} value={bot.backupModel} inherited={settings.backupModel} bot={bot} openProviders={() => setSection("account")} />
-                    </div>
-                  </Group>
-                )}
-                </>
-              )}
-              {view === "profile" && (
-                <BotProfileForm key={id} bot={bot} busy={busy} act={act} done={() => setMessage("Bot updated.")} />
-              )}
-              {view === "memory" && <BotMemory bot={bot} />}
-              {view === "tools" && (
-                <BotTools
-                  key={id}
-                  bot={bot}
-                  supported={!state.remote?.using || state.remote.using.capabilities.includes("tool-policy-v1")}
-                />
-              )}
-              {view === "capabilities" && (
-                <>
-                  <BotIntegrations state={state} bot={bot} teamworkOn={preferences.teamwork !== false} go={setSection} />
-                  <Group title="Inspect">
-                    <div className="set-row">
-                      <div className="set-label">
-                        <span className="set-name">What {bot.name} can use</span>
-                        <small>Plugins, MCP servers, skills, commands and tools.</small>
-                      </div>
-                      <div className="set-control">
-                        <Button
-                          variant="glass"
-                          className="lg-compact"
-                          disabled={busy}
-                          onClick={() => act(async () => setCatalog(await api.catalog(id, undefined, true)))}
-                        >
-                          {busy ? "Working…" : "Inspect capabilities"}
-                        </Button>
-                      </div>
-                    </div>
-                    {catalog && (
-                      <div className="set-row stacked inventory">
-                        <h3>Available to {bot.name}</h3>
-                        <small>
-                          {catalog.choices.filter((c) => c.kind === "Skill").length} skills ·{" "}
-                          {catalog.choices.filter((c) => c.kind === "Command").length} commands ·{" "}
-                          {catalog.choices.filter((c) => c.kind === "Tool").length} tools
-                        </small>
-                        <details>
-                          <summary>Plugins ({catalog.plugins.length})</summary>
-                          {catalog.plugins.map((p, i) => (
-                            <small key={i}>
-                              {p.name} · {p.enabled ? "enabled" : "disabled"}
-                            </small>
-                          ))}
-                        </details>
-                        <details>
-                          <summary>MCP servers ({catalog.servers.length})</summary>
-                          {catalog.servers.map((s) => (
-                            <small key={s.name}>
-                              {s.name} · {s.status}
-                            </small>
-                          ))}
-                        </details>
-                        <details>
-                          <summary>Commands, skills and tools</summary>
-                          {catalog.choices.map((c) => (
-                            <small key={c.command}>
-                              /{c.command} · {c.source}{c.exposure === "indirect" ? " · indirect" : ""}
-                            </small>
-                          ))}
-                        </details>
-                      </div>
-                    )}
-                  </Group>
-                </>
-              )}
-            </>
           )}
           {section === "skills" && (
             <SkillsSettings key={state.remote?.using?.id ?? "local"}
@@ -763,7 +551,7 @@ export default function Settings({
           {section === "channels" && <ChannelsSettings state={state} />}
           {section === "github" && <GithubSettings state={state} />}
           {section === "voice" && <VoiceSettings state={state} />}
-          {section === "usage" && <Usage runCount={runCount} />}
+          {section === "usage" && <Usage runCount={runCount} costReports={!state.remote?.using || state.remote.using.capabilities.includes("usage-cost-v2")} />}
           {section === "storage" && (
             <StorageSettings
               settings={preferences}
@@ -806,68 +594,6 @@ export default function Settings({
         </div>
       </div>
     </div>
-  );
-}
-
-/** Bots & capabilities › Profile: name, role, instructions and when this bot asks questions. */
-function BotProfileForm({
-  bot,
-  busy,
-  act,
-  done,
-}: {
-  bot: Bot;
-  busy: boolean;
-  act: (fn: () => Promise<void>) => Promise<void>;
-  done: () => void;
-}) {
-  return (
-    <form
-      className="set-group"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const f = new FormData(e.currentTarget);
-        void act(async () => {
-          await api.updateBot(bot.id, {
-            name: String(f.get("name")),
-            role: String(f.get("role")),
-            instructions: String(f.get("instructions")),
-            clarificationInstructions: String(f.get("clarificationInstructions") || ""),
-          });
-          done();
-        });
-      }}
-    >
-      <div className="set-card">
-        <Row label="Name">
-          {(id) => <Input id={id} name="name" required maxLength={48} defaultValue={bot.name} />}
-        </Row>
-        <Row label="Role">
-          {(id) => <Input id={id} name="role" required maxLength={90} defaultValue={bot.role} />}
-        </Row>
-        <Row label="Instructions" stacked>
-          {(id) => <textarea id={id} name="instructions" required rows={3} maxLength={30000} defaultValue={bot.instructions} />}
-        </Row>
-        <Row label="Ask for clarification when" help="Added to the questions in Chats & approvals." stacked>
-          {(id, d) => (
-            <textarea
-              id={id}
-              aria-describedby={d}
-              name="clarificationInstructions"
-              rows={2}
-              maxLength={4000}
-              defaultValue={bot.clarificationInstructions}
-              placeholder="Ask me for a deadline before planning a project."
-            />
-          )}
-        </Row>
-        <div className="set-actions">
-          <Button type="submit" variant="filled" className="lg-compact" disabled={busy}>
-            Save bot
-          </Button>
-        </div>
-      </div>
-    </form>
   );
 }
 

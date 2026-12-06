@@ -477,14 +477,23 @@ test("on the phone, one section asks and one function signs: nothing else can", 
   assert.deepEqual(using(/\bsignPresence\(/), ["src/features/remote/grant.ts", "src/state/presence.ts"]);
   assert.deepEqual(using(/botkins-presence/), ["src/state/presence.ts"]);
   // The section is on the computer's page and nowhere a bot's message, a custom view or a link can open it for the person.
-  assert.deepEqual(using(/<ScreenAccess\b/), ["src/features/settings/Desktop.tsx"]);
+  assert.deepEqual(using(/<ScreenAccess\b/), ["src/features/settings/Host.tsx"]);
+  // There it is for the computer whose page it is, and its calls go over that computer's link only.
+  const page = files.find((file) => file.path === "src/features/settings/Host.tsx")!.text;
+  assert.match(page, /<ScreenAccess key=\{"screen:" \+ host\.id\} serverId=\{host\.id\} \/>/);
   // In the grant, the signature comes between the ticket and the confirmation: there is no confirm without it.
   const grant = files.find((file) => file.path === "src/features/remote/grant.ts")!.text;
   const order = ["link.screen.grant.begin", "signPresence(", "link.screen.grant.confirm"].map((piece) => grant.indexOf(piece, grant.indexOf("export async function grantScreen")));
   assert.ok(order[0]! > 0 && order[0]! < order[1]! && order[1]! < order[2]!, "ticket, then signature, then confirm");
+  assert.equal(/\bapi\b/.test(grant), false, "no call goes to whichever computer Settings is for");
+  for (const call of ["link.screen.grant.begin", "link.screen.grant.confirm", "link.screen.revoke"]) assert.match(grant, new RegExp("callHost<[^>]+>\\((pairing\\.serverId|serverId), \"" + call.replace(/\./g, "\\.") + "\""), call);
   // The section turns a level on only from the answer to its own question.
   const section = files.find((file) => file.path === "src/features/remote/ScreenAccess.tsx")!.text;
   assert.equal((section.match(/grantScreen\(/g) ?? []).length, 1);
   assert.match(section, /Alert\.alert\(words\.title/);
   assert.equal(/useLocalSearchParams|useEffect/.test(section), false, "nothing but a tap starts it: no route parameter, no effect");
+  // It reads the computer it is given, not the merged parts of the computer Settings is for.
+  assert.match(section, /export function ScreenAccess\(\{ serverId \}: \{ serverId: string \}\)/);
+  assert.match(section, /useHostView\(serverId\)/);
+  assert.equal(/\busePart\(|\buseCapability\(|\buseOnline\(/.test(section), false);
 });

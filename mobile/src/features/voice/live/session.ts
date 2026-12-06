@@ -240,7 +240,10 @@ export class LiveSessionController {
           if (this.ended || !this.sameComputer()) throw new Error("The call has ended.");
           const session = await api["link.voice.live"]({ chatId, botId, provider, sdp, ...(context && { context }) });
           this.sessionId = session.id;
-          if (this.ended) this.endRemote(session.id);
+          if (this.ended) {
+            this.endRemote(session.id);
+            throw new Error("The call has ended.");
+          }
           if (session.kind !== "webrtc") throw new Error(UPDATE_APP + ".");
           return session;
         };

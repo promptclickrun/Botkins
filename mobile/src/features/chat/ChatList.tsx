@@ -16,6 +16,7 @@ import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
+import { isTablet } from "@/ui/shape";
 import { BackdropLayer, BotAvatar, Chip, EmptyState, foldGap, Glass, Group, HoldMenu, IconButton, IconTile, Label, LinkBanner, listWidth, Loading, LOADING_GRID_DELAY_MS, Mascot, radius, Row, Skeleton, space, T, Tap, tint, useFrozenWhenHidden, useShape, useTabReady, useTheme } from "@/ui";
 import { GroupFace } from "./bits";
 import { ChatBoard } from "./ChatBoard";
@@ -499,9 +500,9 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const settings = useSettings();
   const projects = usePart("projects");
   const shape = useShape();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const split = shape.wide;
-  const tablet = Platform.OS === "ios" && Platform.isPad;
+  const tablet = isTablet({ width, height, ios: Platform.OS === "ios", pad: Platform.OS === "ios" && Platform.isPad });
   const pickedId = useChatSplit((state) => state.id);
   const panePin = useChatSplit((state) => state.pin);
   const taps = useChatSplit((state) => state.taps);
@@ -547,7 +548,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
 
   if (!split) return <ChatListSidebar ready={ready} active inner={false} pickedId={pickedId} />;
 
-  // iPad: flush edge-attached sidebar with Auto-close (zero-reflow slide) or Sticky (docked) mode
+  // Tablets (iPad, Android tablets, opened foldables): flush edge-attached sidebar with Auto-close (zero-reflow slide) or Sticky (docked) mode
   // plus edge drag-to-resize. ChatPane stays memoized and insulated from menu toggle state.
   if (tablet) {
     if (!paneId) return <ChatListSidebar ready={ready} active inner={false} pickedId={pickedId} />;

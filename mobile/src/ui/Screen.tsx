@@ -11,6 +11,8 @@ import { useRestarting } from "@/state/appUpdate";
 import { wake } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
+import { LINK_BANNER_GRACE_MS, linkBanner } from "@/state/launch";
+import { useConnectingFor } from "@/state/useLaunchTiming";
 import { BackdropLayer } from "./Backdrop";
 import { Glass } from "./Glass";
 import { LoadingGrid } from "./LoadingGrid";
@@ -21,7 +23,11 @@ import { radius, slopFor, space, useTheme } from "./theme";
 /** Room the floating tab bar needs under the last row of a tab's screen. */
 export { TAB_BAR_ROOM } from "./useShape";
 
-/** Says so when the computer can't be reached, with a way to try again. Nothing while in step. */
+/**
+ * Says so when the computer can't be reached, with a way to try again. Nothing while in step, and
+ * nothing for a connect on launch or a short reconnect: only one that lasts LINK_BANNER_GRACE_MS is
+ * said, calmly (src/state/launch.ts). Amber is for a computer that can't be reached, red for a removed phone.
+ */
 export function LinkBanner() {
   const { colors } = useTheme();
   const link = useApp((state) => state.link);
@@ -30,8 +36,25 @@ export function LinkBanner() {
   // An update this phone started restarts the computer's Botkins: for its first minutes that is said
   // instead of a failure (src/state/appUpdate.ts), and a tap still tries again.
   const restarting = useRestarting();
-  if (link === "online" || (link === "connecting" && synced)) return null;
-  if (restarting?.stage === "restarting" && link !== "revoked")
+  const connectingForMs = useConnectingFor(LINK_BANNER_GRACE_MS);
+  const kind = linkBanner({ link, synced, restarting: restarting?.stage === "restarting", connectingForMs });
+  if (kind === "none") return null;
+  if (kind === "connecting")
+    return (
+      <Tap
+        onPress={() => wake()}
+        feel="select"
+        sink={0.98}
+        accessibilityLabel={"Connecting to " + name + ". Try again"}
+        style={{ flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, paddingLeft: space.lg, borderRadius: radius.md, backgroundColor: colors.sunken }}
+      >
+        <ActivityIndicator color={colors.muted} />
+        <T variant="subhead" color="muted" style={{ flex: 1 }} numberOfLines={2}>
+          {"Connecting to " + name + "…"}
+        </T>
+      </Tap>
+    );
+  if (kind === "restarting")
     return (
       <Tap
         onPress={() => wake()}
@@ -46,8 +69,7 @@ export function LinkBanner() {
         </T>
       </Tap>
     );
-  const revoked = link === "revoked";
-  const connecting = link === "connecting";
+  const revoked = kind === "revoked";
   return (
     <Tap
       onPress={() => (revoked ? router.push("/settings/desktop") : wake())}
@@ -55,16 +77,14 @@ export function LinkBanner() {
       sink={0.98}
       style={{ flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, paddingLeft: space.lg, borderRadius: radius.md, backgroundColor: revoked ? colors.dangerSoft : colors.warningSoft }}
     >
-      {connecting ? <ActivityIndicator color={colors.warning} /> : <CloudOff size={18} color={revoked ? colors.danger : colors.warning} strokeWidth={2.2} />}
+      <CloudOff size={18} color={revoked ? colors.danger : colors.warning} strokeWidth={2.2} />
       <T variant="subhead" weight="600" color={revoked ? "danger" : "warning"} style={{ flex: 1 }} numberOfLines={2}>
-        {revoked ? "This phone was removed from " + name : connecting ? "Connecting to " + name + "…" : "Can't reach " + name}
+        {revoked ? "This phone was removed from " + name : "Can't reach " + name}
       </T>
-      {!connecting && (
-        <T variant="subhead" weight="600" color={revoked ? "danger" : "warning"}>
-          {revoked ? "Fix" : "Retry"}
-        </T>
-      )}
-      {!connecting && !revoked && <RefreshCw size={15} color={colors.warning} strokeWidth={2.4} />}
+      <T variant="subhead" weight="600" color={revoked ? "danger" : "warning"}>
+        {revoked ? "Fix" : "Retry"}
+      </T>
+      {!revoked && <RefreshCw size={15} color={colors.warning} strokeWidth={2.4} />}
     </Tap>
   );
 }

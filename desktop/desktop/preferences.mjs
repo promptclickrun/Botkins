@@ -12,8 +12,11 @@ import {
   toolLoadingField,
 } from "./tool-defer.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY } from "./link/settings-sync.mjs";
+import { taskFiltersField } from "./link/task-factory.mjs";
 
 export { DEFAULT_TOOL_LOADING, TOOL_LOADING_VALUES, toolLoadingField };
+/** The model meter's choices (Settings › General › Advanced). */
+export const MODEL_METER_VALUES = ["auto", "on", "off"];
 
 // The app's themes, each in light and dark, and the fonts a person can read it in
 // (desktop/themes.json, written by scripts/build-themes.mjs; the same as the phone app's). The
@@ -184,6 +187,46 @@ export function compactOnResumeField(value) {
   return value;
 }
 
+/** Auto-compaction trigger threshold (% of context window, default 50%) and retention floor (% kept verbatim, default 20%). */
+export const AUTO_COMPACT_PERCENT_DEFAULT = 50;
+export const AUTO_COMPACT_PERCENT_MIN = 25;
+export const AUTO_COMPACT_PERCENT_MAX = 95;
+export const COMPACT_KEEP_PERCENT_DEFAULT = 20;
+export const COMPACT_KEEP_PERCENT_MIN = 5;
+export const COMPACT_KEEP_PERCENT_MAX = 50;
+export const COMPACT_MIN_GAP_PERCENT = 10;
+
+/** Validates `settings.autoCompactPercent`: an integer 25..95 (% of context window). */
+export function autoCompactPercentField(value) {
+  if (!Number.isInteger(value) || value < AUTO_COMPACT_PERCENT_MIN || value > AUTO_COMPACT_PERCENT_MAX)
+    throw new Error("Auto-compaction threshold must be a whole percentage from " + AUTO_COMPACT_PERCENT_MIN + "% to " + AUTO_COMPACT_PERCENT_MAX + "%.");
+  return value;
+}
+
+/** Validates `settings.compactKeepPercent`: an integer 5..50 (% of context window kept verbatim). */
+export function compactKeepPercentField(value) {
+  if (!Number.isInteger(value) || value < COMPACT_KEEP_PERCENT_MIN || value > COMPACT_KEEP_PERCENT_MAX)
+    throw new Error("Compaction retention floor must be a whole percentage from " + COMPACT_KEEP_PERCENT_MIN + "% to " + COMPACT_KEEP_PERCENT_MAX + "%.");
+  return value;
+}
+
+/** Ensures the retention floor stays at least 10 percentage points below the auto-compaction trigger. */
+export function resolveCompactionPercents(settings = {}, patch = {}) {
+  const trigger = patch.autoCompactPercent !== undefined
+    ? autoCompactPercentField(patch.autoCompactPercent)
+    : (Number.isInteger(settings.autoCompactPercent) ? settings.autoCompactPercent : AUTO_COMPACT_PERCENT_DEFAULT);
+  let keep = patch.compactKeepPercent !== undefined
+    ? compactKeepPercentField(patch.compactKeepPercent)
+    : (Number.isInteger(settings.compactKeepPercent) ? settings.compactKeepPercent : COMPACT_KEEP_PERCENT_DEFAULT);
+  if (keep > trigger - COMPACT_MIN_GAP_PERCENT) {
+    if (patch.compactKeepPercent !== undefined && patch.autoCompactPercent === undefined) {
+      throw new Error("Retention floor must be at least " + COMPACT_MIN_GAP_PERCENT + "% below the auto-compaction threshold (" + trigger + "%).");
+    }
+    keep = Math.max(COMPACT_KEEP_PERCENT_MIN, trigger - COMPACT_MIN_GAP_PERCENT);
+  }
+  return { autoCompactPercent: trigger, compactKeepPercent: keep };
+}
+
 export const defaultSettings = {
   model: { model: "auto" },
   appearance: {
@@ -254,6 +297,10 @@ export const defaultSettings = {
   toolCallTimeoutMinutes: TOOL_CALL_TIMEOUT_DEFAULT,
   // Idle window (in minutes) before resuming a large chat compacts its prior context with the compaction model (0 = off).
   compactOnResumeMinutes: COMPACT_ON_RESUME_DEFAULT,
+  // Percentage of the model's context window that triggers auto-compaction (default 50%).
+  autoCompactPercent: AUTO_COMPACT_PERCENT_DEFAULT,
+  // Percentage of the model's context window kept verbatim as the retention floor during compaction (default 20%).
+  compactKeepPercent: COMPACT_KEEP_PERCENT_DEFAULT,
   // Turns between a chat's summaries into a new title: 5 to 30, or 0 for off (desktop/summaries.mjs).
   autoSummarize: AUTO_SUMMARIZE_DEFAULT,
   sidebar: { order: [...SIDEBAR], hidden: SIDEBAR.filter((item) => !SIDEBAR_USUAL.includes(item)), collapsed: ICONS_ONLY },
@@ -263,6 +310,8 @@ export const defaultSettings = {
   carouselOrder: [],
   // Synced order of the chips over the Threads list ("all", "unread", "running", "archived", "section:<id>"); the leftmost is the view Threads opens on.
   chatChipOrder: [],
+  // The person's saved task filters ("task-factory-v1"), synced like the chip order.
+  taskFilters: [],
   // iMessage and Mail as bot tools, on a Mac only: "off", "read" or "interact" each (desktop/mactools.mjs).
   // Changed only by the app's own window (setMacTool), never by a phone.
   macTools: { imessage: "off", mail: "off" },
@@ -282,6 +331,10 @@ export const defaultSettings = {
   workspacePrune: { ...defaultWorkspacePrune },
   // Global tool loading mode: "always" (default, send all allowed tools up front) or "deferred" (on-demand tools behind tool_search).
   toolLoading: DEFAULT_TOOL_LOADING,
+  // The Botkins harness's model meter: one line about the turn's context, tokens and API price at the end of
+  // the last tool result of each round (providers/botkins/capabilities/meter.capability.mjs). "auto" (the
+  // default) is on for frontier models (those with an xhigh or max thinking level), "on" or "off".
+  modelMeter: "auto",
   clarify: ["missing"],
   clarificationInstructions: "",
   notifications: {
@@ -511,6 +564,20 @@ export function changeSettings(settings, patch) {
       case "compactOnResumeMinutes":
         next.compactOnResumeMinutes = compactOnResumeField(value);
         break;
+      case "autoCompactPercent": {
+        const resolved = resolveCompactionPercents(next, { autoCompactPercent: value });
+        next.autoCompactPercent = resolved.autoCompactPercent;
+        next.compactKeepPercent = resolved.compactKeepPercent;
+        break;
+      }
+      case "compactKeepPercent": {
+        const resolved = resolveCompactionPercents(next, {
+          ...(patch.autoCompactPercent !== undefined && { autoCompactPercent: patch.autoCompactPercent }),
+          compactKeepPercent: value,
+        });
+        next.compactKeepPercent = resolved.compactKeepPercent;
+        break;
+      }
       case "selfImprovementMaxChanges":
         // null clears it: each bot's own number, else 3 (desktop/hill-climber.mjs).
         if (value === null) delete next.selfImprovementMaxChanges;
@@ -558,10 +625,17 @@ export function changeSettings(settings, patch) {
       case "chatChipOrder":
         next.chatChipOrder = chatChipOrderField(value);
         break;
+      case "taskFilters":
+        next.taskFilters = taskFiltersField(value);
+        break;
       case "claudeArtifactModel":
         if (!["haiku", "sonnet", "opus"].includes(value))
           throw new Error("Choose haiku, sonnet, or opus for Claude artifacts.");
         next.claudeArtifactModel = value;
+        break;
+      case "modelMeter":
+        if (!MODEL_METER_VALUES.includes(value)) throw new Error("Choose auto, on or off for the model meter.");
+        next.modelMeter = value;
         break;
       case "toolLoading":
         if (!TOOL_LOADING_VALUES.includes(value))

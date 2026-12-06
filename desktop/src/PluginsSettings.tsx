@@ -1,6 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
+  Check,
+  ChevronDown,
   ChevronRight,
   ExternalLink,
   FolderPlus,
@@ -32,6 +35,7 @@ import MarketSkills from "./MarketSkills";
 import MarketPi from "./MarketPi";
 import MarketAgents from "./MarketAgents";
 import MarketRecipes, { supportsRecipeMarket } from "./MarketRecipes";
+import { isMoreMarketView, marketCategories, moreMarketLabel, resolveMarketView, type MarketCategoryTab, type MarketCategoryView } from "./marketLogic";
 import {
   invalidateMarketCache,
   loadDefaultPluginBrowse,
@@ -52,18 +56,15 @@ import "./plugins.css";
 const api = window.botkins;
 /** Named by the computer's app when it reads its catalogs again on request (`plugins.refresh`). */
 export const MARKET_REFRESH = "market-refresh-v1";
-export type MarketView = "home" | "apps" | "agents" | "recipes" | "plugins" | "pi" | "skills";
+export type MarketView = MarketCategoryView;
 type View = MarketView;
 /** Where the window keeps the Marketplace view last looked at, as the phone keeps its own. */
 const VIEW = "botkins.market.view";
 function readView(page: boolean): View {
-  // Discover is the Market page's own first view; Settings opens on Apps as before.
-  const fallback = page ? "home" : "apps";
   try {
-    const saved = localStorage.getItem(VIEW);
-    return saved === "agents" || saved === "recipes" || saved === "plugins" || saved === "pi" || saved === "skills" || (page && saved === "home") ? saved : fallback;
+    return resolveMarketView(localStorage.getItem(VIEW), page);
   } catch {
-    return fallback;
+    return resolveMarketView(null, page);
   }
 }
 type PluginMode = "browse" | "installed";
@@ -324,6 +325,16 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
         disabled={refreshing}
         onClick={() => void refreshMarket()}
       />;
+  const categories = marketCategories({
+    includeDiscover: page && !!home,
+    canReadSkills,
+    recipesAllowed: supportsRecipeMarket(state.remote),
+  });
+  const inMore = isMoreMarketView(view);
+  const selectView = (next: View) => {
+    setView(next);
+    if (next !== "skills") setSelection(undefined);
+  };
   return <div className={"int-section plugin-settings" + (page ? " page wide market-page" : "")} {...stopCancel}>
     {page && <div className="page-head">
       <div className="page-heading">
@@ -332,24 +343,18 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
       <div className="page-actions">{refresh}</div>
     </div>}
     <div className="plugin-top-bar">
-      <GlassTabBar
-        className="plugin-top-tabs-glass"
-        aria-label="Marketplace"
-        value={view}
-        items={[
-          ...(page && home ? [{ value: "home", label: "Discover" }] : []),
-          { value: "apps", label: "Apps" },
-          { value: "agents", label: "Bots" },
-          ...(canReadSkills && supportsRecipeMarket(state.remote) ? [{ value: "recipes", label: "Recipes" }] : []),
-          { value: "plugins", label: "Plugins" },
-          { value: "pi", label: "Pi" },
-          ...(canReadSkills ? [{ value: "skills", label: "Skills" }] : []),
-        ]}
-        onValueChange={(next) => {
-          setView(next as View);
-          if (next !== "skills") setSelection(undefined);
-        }}
-      />
+      <div className="plugin-top-nav">
+        <GlassTabBar
+          className="plugin-top-tabs-glass"
+          aria-label="Marketplace"
+          value={inMore ? null : view}
+          items={categories.primary}
+          onValueChange={(next) => selectView(next as View)}
+        />
+        {categories.more.length > 0 && (
+          <MarketMoreMenu items={categories.more} active={view} onSelect={selectView} />
+        )}
+      </div>
       {!page && refresh}
     </div>
     {refreshError && <p className="set-status error-text" role="alert">{refreshError}</p>}
@@ -368,6 +373,97 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
     {installOpen && preview && <PluginConfigSheet key={preview.id + ":install"} title="Install plugin" fields={preview.config} bots={bots} initialBots="all" submit={(values, selectedBots) => void install({ config: values, bots: selectedBots ?? "all" })} close={() => setInstallOpen(false)} busy={busy} />}
     {configPlugin && <PluginConfigSheet key={configPlugin.id + ":configure"} title={"Settings · " + configPlugin.name} fields={configPlugin.config} bots={[]} submit={(values) => void configure(configPlugin.id, values)} close={() => setConfigPlugin(undefined)} busy={busy} existing />}
   </div>;
+}
+
+function MarketMoreMenu({ items, active, onSelect }: { items: MarketCategoryTab[]; active: View; onSelect: (view: View) => void }) {
+  const [open, setOpen] = useState(false);
+  const [place, setPlace] = useState<CSSProperties>();
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const activeInMore = items.some((item) => item.value === active);
+  const label = moreMarketLabel(active, items);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && (wrapRef.current?.contains(target) || menuRef.current?.contains(target))) return;
+      setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) return;
+    const margin = 12;
+    const gap = 6;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const menuWidth = Math.max(180, menuRef.current?.offsetWidth || 180);
+    const left = Math.min(Math.max(margin, rect.left), Math.max(margin, window.innerWidth - menuWidth - margin));
+    const roomBelow = window.innerHeight - rect.bottom - margin - gap;
+    const roomAbove = rect.top - margin - gap;
+    if (roomBelow >= 140 || roomBelow >= roomAbove) {
+      setPlace({ left, top: Math.max(margin, rect.bottom + gap), minWidth: Math.max(180, rect.width) });
+    } else {
+      setPlace({ left, bottom: Math.max(margin, window.innerHeight - rect.top + gap), minWidth: Math.max(180, rect.width) });
+    }
+  }, [open]);
+
+  const portalTarget = wrapRef.current?.closest("dialog") ?? document.body;
+  return (
+    <div className="plugin-more-wrap" ref={wrapRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={"plugin-more-trigger" + (activeInMore ? " selected" : "")}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={activeInMore ? `More categories: ${label}` : "More categories"}
+        onClick={() => setOpen((was) => !was)}
+      >
+        <span>{label}</span>
+        <ChevronDown size={14} aria-hidden="true" className={open ? "open" : undefined} />
+      </button>
+      {open &&
+        createPortal(
+          <div ref={menuRef} className="plugin-more-menu" role="menu" aria-label="More marketplace categories" style={place}>
+            {items.map((item) => {
+              const selected = item.value === active;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={selected}
+                  className={"plugin-more-item" + (selected ? " selected" : "")}
+                  onClick={() => {
+                    setOpen(false);
+                    onSelect(item.value);
+                  }}
+                >
+                  <Check size={14} aria-hidden="true" className="plugin-more-check" style={{ visibility: selected ? "visible" : "hidden" }} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>,
+          portalTarget,
+        )}
+    </div>
+  );
 }
 
 function ErrorNotice({ message, retry }: { message: string; retry: () => void }) { return <p className="set-status error-text plugin-error" role="alert"><span>{message}</span><button type="button" className="set-link" onClick={retry}>Retry</button></p>; }

@@ -363,6 +363,13 @@ export function Composer({
 
   const [focused, setFocused] = useState(false);
   const [caret, setCaret] = useState(value.length);
+  const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelBlur = () => {
+    if (!blurTimer.current) return;
+    clearTimeout(blurTimer.current);
+    blurTimer.current = null;
+  };
+  useEffect(() => cancelBlur, []);
   const [command, setCommand] = useState<DraftCommand | null>(null);
   // Carried over when the chat moves between the pane and its own page (folding the phone).
   const [mentions, setMentions] = useState<DraftMention[]>(() => drafts.get(chatId)?.mentions ?? []);
@@ -497,6 +504,7 @@ export function Composer({
   };
 
   const pick = (option: Option) => {
+    cancelBlur();
     if (option.option) {
       if (typedSub) {
         // "/skill sub" typed out: the command and the subcommands so far go on the rail, with the text after them.
@@ -787,10 +795,19 @@ export function Composer({
                 else stopTyping();
               }}
               onSelectionChange={(event) => setCaret(event.nativeEvent.selection.end)}
-              onFocus={() => setFocused(true)}
+              onFocus={() => {
+                cancelBlur();
+                setFocused(true);
+              }}
               onBlur={() => {
-                setFocused(false);
                 stopTyping();
+                // Defer hiding suggestions by a beat so a tap on a suggestion row never gets dropped
+                // if the native keyboard/TextInput blurs on touch-down before the row's onPress fires.
+                cancelBlur();
+                blurTimer.current = setTimeout(() => {
+                  blurTimer.current = null;
+                  setFocused(false);
+                }, 150);
               }}
               placeholder={command?.hint || placeholder}
               placeholderTextColor={colors.faint}

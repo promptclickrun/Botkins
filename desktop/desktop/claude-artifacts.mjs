@@ -46,7 +46,7 @@ export const DEFAULT_CLAUDE_ARTIFACT_MODEL = "haiku";
 export const MAX_HTML_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_TIMEOUT_MS = 90_000;
 export const MAX_CONCURRENCY = 2;
-const AVAILABILITY_CACHE_MS = 30_000;
+const AVAILABILITY_CACHE_MS = 10 * 60_000;
 
 /** Strict claude.ai artifact URL matcher. */
 export const ARTIFACT_URL_RE = /https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9_-]{8,128}/;
@@ -875,6 +875,20 @@ export class ClaudeArtifacts {
     if (!refresh && cached && this.now() - cached.time < AVAILABILITY_CACHE_MS) {
       return cached.value;
     }
+    if (!refresh && this._availabilityCheck) {
+      return this._availabilityCheck;
+    }
+    const run = this._probeAvailability();
+    this._availabilityCheck = run;
+    try {
+      return await run;
+    } finally {
+      if (this._availabilityCheck === run) this._availabilityCheck = null;
+    }
+  }
+
+  /** Underlying probe for checkAvailability, shared across concurrent callers. */
+  async _probeAvailability() {
     const provider = this.ws.providers?.byId?.get?.("claude");
     if (!provider) {
       const value = {
@@ -946,8 +960,17 @@ export class ClaudeArtifacts {
     return false;
   }
 
-  /** Refreshes cached availability (called during warm/turn startup so sync check stays fresh). */
+  /**
+   * Refreshes cached availability. When an earlier answer is already cached (even if stale),
+   * refreshes in the background instead of blocking turn startup on `claude auth status`.
+   */
   async primeAvailability() {
+    if (this.cachedAvailability) {
+      if (this.now() - this.cachedAvailability.time >= AVAILABILITY_CACHE_MS) {
+        void this.checkAvailability().catch(() => {});
+      }
+      return this.cachedAvailability.value;
+    }
     return this.checkAvailability();
   }
 

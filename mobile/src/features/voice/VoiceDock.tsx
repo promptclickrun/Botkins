@@ -99,15 +99,15 @@ function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId
   const bot = useBot(botId);
   const call = useLiveSession({ chatId, botId, computer });
   const name = bot?.name ?? "the bot";
-  // Hands-free, a tap on the bot stops it while it talks.
-  const interruptible = call.live && !call.push && call.status === "talking";
+  // Hands-free, a tap on the bot stops it while it talks or while a tool is running.
+  const interruptible = call.live && !call.push && (call.status === "talking" || call.status === "thinking");
   const line =
     call.blocked ??
     (call.asking ? "Needs you"
       : call.holding && call.live ? "Listening to you"
       : call.muted ? "Muted"
       : call.push && call.status === "listening" ? "Your turn"
-      : interruptible && !typing ? "Speaking · tap " + name + " to interrupt"
+      : call.status === "talking" && interruptible && !typing ? "Speaking · tap " + name + " to interrupt"
       : statusLine(call.status));
 
   // The message box is back: the call goes on, as one quiet row above the box that opens the dock again.

@@ -219,23 +219,31 @@ test("barge-in by the person still stops the voice, and the answer then waits fo
 
 // ── The working sound is not the person ──
 
-test("the working sound closes the microphone and is never a barge-in", () => {
+test("the working sound suppresses quiet echo, and sustained loud speech still barges in", () => {
   let now = 0;
   const gate = new MicGate("conversation", () => now);
   const played = [];
   const clock = { setTimeout: (fn, ms) => played.push({ fn, at: now + ms }), clearTimeout: () => {} };
   const sound = new WorkingSound({ play: () => {}, fadeOut: () => {} }, clock);
   sound.onSound((ms) => gate.hold(ms));
-  // The sound plays in the room, as loud as a person talking over the voice.
+  // Quiet chime/tick bleed stays gated and never reaches the provider.
   gate.hold(SOUND_MS.chime);
   for (let i = 0; i < BARGE_IN.frames * 2; i++) {
-    const frame = gate.frame("CHIME", 0.9);
-    assert.equal(frame.barge, false, "the chime is not a barge-in");
-    assert.deepEqual(frame.send, [], "the chime is not sent to the provider");
+    const frame = gate.frame("CHIME", 0.08);
+    assert.equal(frame.barge, false, "quiet chime echo is not a barge-in");
+    assert.deepEqual(frame.send, [], "chime echo is not sent to the provider");
     now += 40;
   }
-  now = SOUND_MS.chime + 500;
-  assert.equal(gate.open(), true, "the microphone opens again after the sound and its echo");
+  // If the person speaks over the working sound, barge-in fires and cut() clears the hold immediately.
+  let barged = null;
+  for (let i = 0; i < BARGE_IN.frames; i++) {
+    barged = gate.frame("HEY" + i, 0.9);
+    now += 40;
+  }
+  assert.equal(barged.barge, true, "sustained user speech barges in while working sound holds the mic");
+  assert.equal(barged.send.length, BARGE_IN.frames);
+  gate.cut();
+  assert.equal(gate.open(), true, "cut() immediately reopens the mic even before the hold window ends");
   assert.deepEqual(gate.frame("HELLO", 0.3).send, ["HELLO"]);
 });
 

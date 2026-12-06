@@ -323,6 +323,13 @@ function spaceOf(response: import("expo-notifications").NotificationResponse): {
   const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
   return { spaceId: text(payload?.spaceId ?? data?.spaceId), panelId: text(payload?.panelId ?? data?.panelId) };
 }
+/** The task a "task" alert is about ("task-factory-v1"). */
+function taskOf(response: import("expo-notifications").NotificationResponse): string | undefined {
+  const request = response.notification.request;
+  const payload = request.trigger && "payload" in request.trigger ? (request.trigger.payload as Record<string, unknown> | undefined) : undefined;
+  const id = payload?.taskId ?? (request.content.data as Record<string, unknown> | undefined)?.taskId;
+  return typeof id === "string" && id ? id : undefined;
+}
 function kindOf(response: import("expo-notifications").NotificationResponse): string | undefined {
   const request = response.notification.request;
   const payload = request.trigger && "payload" in request.trigger ? (request.trigger.payload as Record<string, unknown> | undefined) : undefined;
@@ -400,6 +407,7 @@ function openFrom(response: import("expo-notifications").NotificationResponse | 
       actionIdentifier: response.actionIdentifier,
       spaceId: scope(about.spaceId),
       panelId: scope(about.panelId),
+      taskId: scope(taskOf(response)),
       activeHostId: inUnifiedPool && host ? host : state.pairing?.serverId,
       pairedHostIds: state.pairings.map((pairing) => pairing.serverId),
       chatOnScreen: chatOnScreen(),

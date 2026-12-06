@@ -296,10 +296,11 @@ test("usage: the report as text and JSON, and the export to standard output or a
   workspace.state.runs.push(run("r1", { input: 1200, output: 300, cost: 0.5, model: "gpt-x" }), run("r2", { input: 800, output: 100, cacheRead: 3000, cacheWrite: 200, model: "gpt-x" }), run("r3", { input: 50, output: 5, model: "other" }, { chatId: "gone", title: "=SUM(A1)" }));
   const report = await botkins(["usage", "show", "--days", "7"]);
   assert.equal(report.exit, 0, report.err);
-  assert.match(report.out, /^The last 7 days: 3 turns\.\nTokens in 2,050, out 405, read from the cache 3,000, written to the cache 200\. Cache hit rate 75%\. Cost \$0\.50 \(priced for 1 of the 3 turns\)\./);
+  // Runs from before billing kinds: no API price, one line of their own, never a $0.
+  assert.match(report.out, /^The last 7 days: 3 turns\.\nAPI price of all turns -\. By billing, never added together:\n  Not recorded: 3 turns, API price -\nTokens in 2,050, out 405, read from the cache 3,000, written to the cache 200\. Cache hit rate 75%\. Cost \$0\.50 \(priced for 1 of the 3 turns\)\./);
   assert.match(report.out, /By model:\nMODEL +PROVIDER +TURNS +IN +OUT +CACHED +COST\ngpt-x +- +2 +2,000 +400 +75% +\$0\.50\n/);
   assert.match(report.out, /other +- +1 +50 +5 +- +-/, "a model with no turn counted the current way has no rate");
-  assert.match(report.out, new RegExp("By bot:\\nBOT +TURNS +IN +OUT +CACHED +COST\\n" + bot.name + " +2 +2,000"));
+  assert.match(report.out, new RegExp("By bot:\\nBOT +TURNS +IN +OUT +CACHED +COST +API PRICE +API / TURN\\n" + bot.name + " +2 +2,000"));
   assert.match(report.out, /Deleted bot +1 +50/);
   const json = (await botkins(["usage", "show", "--json"])).json();
   assert.equal(json.days, 30);
@@ -328,7 +329,7 @@ test("usage: the report as text and JSON, and the export to standard output or a
   // A period that is not offered is refused, by the command and by the service.
   const refused = await botkins(["usage", "show", "--days", "10"]);
   assert.equal(refused.exit, 2);
-  assert.match(refused.err, /--days is 7, 30 or 90\./);
+  assert.match(refused.err, /--days is 1, 7, 30 or 90\./);
 
   // The export: the CSV on standard output, as JSON, or in a file that only the owner reads.
   const csv = await botkins(["usage", "export", "--days", "7"]);
@@ -356,6 +357,59 @@ test("usage: the report as text and JSON, and the export to standard output or a
   // Reading changes nothing: no log line, and nothing left in the artifact exports.
   assert.deepEqual(await changes(), []);
   assert.equal(existsSync(join(workspace.dir, "artifact-exports")), false);
+});
+
+test("usage: filters and groups, the turns, one chat, and prices with set and unset, all as text and --json", { skip }, async (t) => {
+  const { botkins, workspace, changes } = await service(t);
+  const bot = workspace.state.bots[0] ?? { id: "b1", name: "Ada" };
+  if (!workspace.state.bots.length) workspace.state.bots.push(bot);
+  workspace.state.chats.push({ id: "c1", botId: bot.id, title: "Chat one", messages: [] });
+  const priced = { input: 1000, output: 100, cacheRead: 9000, cacheWrite: 0, model: "claude-opus-5-5", apiCost: 0.1, priced: true, billing: "plan", requestCount: 2 };
+  workspace.state.runs.push(
+    { id: "p1", chatId: "c1", time: Date.now() - 3600_000, status: "Done", title: "A", usage: priced },
+    { id: "k1", chatId: "c1", time: Date.now() - 7200_000, status: "Done", title: "B", usage: { ...priced, billing: "api", cost: 0.05, apiCost: 0.05 } },
+    { id: "u1", chatId: "c1", time: Date.now() - 9000_000, status: "Done", title: "C", usage: { ...priced, model: "mystery-9", priced: false, apiCost: undefined, billing: "api" } },
+  );
+  const plan = await botkins(["usage", "show", "--days", "1", "--billing", "plan", "--group", "week"]);
+  assert.equal(plan.exit, 0, plan.err);
+  assert.match(plan.out, /^Today, Plan only: 1 turn\.\nAPI price of all turns \$0\.10\. By billing, never added together:\n  Plan: 1 turn, API price \$0\.10\n/);
+  const json = (await botkins(["usage", "show", "--chat", "c1", "--group", "month", "--json"])).json();
+  assert.deepEqual([json.chatId, json.group, json.totals.turns, json.totals.billing.api.cost], ["c1", "month", 3, 0.05]);
+  assert.ok(Array.isArray(json.byGroup) && Array.isArray(json.topChats) && Array.isArray(json.tips));
+  assert.equal((await botkins(["usage", "show", "--billing", "free"])).exit, 2);
+  assert.equal((await botkins(["usage", "show", "--group", "year"])).exit, 2);
+  // The ledger: newest first, an unpriced turn shows -.
+  const turns = await botkins(["usage", "turns", "--chat", "c1", "--limit", "3"]);
+  assert.equal(turns.exit, 0, turns.err);
+  assert.match(turns.out, /^TIME +CHAT +MODEL +BILLING +IN +OUT +CACHED +API PRICE\n/);
+  assert.match(turns.out, /mystery-9 +API key +10,000 +100 +90% +-\n?$/);
+  assert.deepEqual((await botkins(["usage", "turns", "--json"])).json().map((row) => row.runId), ["p1", "k1", "u1"]);
+  assert.equal((await botkins(["usage", "turns", "--limit", "0"])).exit, 2);
+  // One chat.
+  const chat = await botkins(["usage", "chat", "c1"]);
+  assert.equal(chat.exit, 0, chat.err);
+  assert.match(chat.out, /^Chat one \(.+\): 3 turns, API price \$0\.15\.\n  Plan: 1 turn, API price \$0\.10\n  API key: 2 turns, API price \$0\.050, \$0\.050 billed\n/);
+  assert.equal((await botkins(["usage", "chat", "c1", "--json"])).json().totals.turns, 3);
+  assert.equal((await botkins(["usage", "chat", "nope"])).exit, 1);
+  // Prices: the source, a model's price, then an override set and taken away.
+  const prices = await botkins(["usage", "prices", "opus"]);
+  assert.equal(prices.exit, 0, prices.err);
+  assert.match(prices.out, /^Prices: LiteLLM, (shipped with Botkins|refreshed daily).*USD per 1M tokens\.\n\nopus \(as claude-opus-[\w-]+\): input \$[\d.]+, output \$[\d.]+/);
+  assert.match(prices.out, /No price overrides\.$/m);
+  assert.match((await botkins(["usage", "prices", "mystery-9"])).out, /mystery-9 has no known price\./);
+  const set = await botkins(["usage", "prices", "set", "mystery-9", "--input", "1", "--output", "2", "--cache-read", "0.1", "--json"]);
+  assert.equal(set.exit, 0, set.err);
+  assert.deepEqual(set.json().price.override, true);
+  assert.deepEqual(workspace.state.settings.pricing.overrides["mystery-9"], { input: 1, output: 2, cacheRead: 0.1 });
+  assert.equal((await botkins(["usage", "prices", "set", "x", "--input", "1"])).exit, 2, "output is needed");
+  assert.equal((await botkins(["usage", "prices", "set", "x", "--input", "-1", "--output", "1"])).exit, 2);
+  assert.equal((await botkins(["usage", "prices", "unset", "mystery-9"])).exit, 2, "taking one away needs a yes");
+  const unset = await botkins(["usage", "prices", "unset", "mystery-9", "--yes", "--json"]);
+  assert.equal(unset.exit, 0, unset.err);
+  assert.deepEqual(unset.json().overrides, []);
+  assert.equal((await botkins(["usage", "prices", "unset", "mystery-9", "--yes"])).exit, 1, "there is none left");
+  // A price change leaves a line with the model, never its prices.
+  assert.deepEqual(await changes(), ["usage.prices.set mystery-9", "usage.prices.unset mystery-9"]);
 });
 
 test("cache: show, and clear after a yes", { skip }, async (t) => {
@@ -503,7 +557,7 @@ test("the commands are in `botkins help --json`, and the lists of the command li
   const { botkins } = await service(t);
   const help = (await botkins(["help", "--json"])).json();
   const area = (name) => help.areas.find((entry) => entry.name === name);
-  for (const [name, verbs] of Object.entries({ preferences: ["show", "set", "harnesses"], usage: ["show", "export"], cache: ["show", "clear"], browser: ["clear-profile"], workspace: ["migrate", "status", "export", "stats", "prune"], "mac-tools": ["status", "set"] })) {
+  for (const [name, verbs] of Object.entries({ preferences: ["show", "set", "harnesses"], usage: ["show", "turns", "chat", "prices", "export"], cache: ["show", "clear"], browser: ["clear-profile"], workspace: ["migrate", "status", "export", "stats", "prune"], "mac-tools": ["status", "set"] })) {
     assert.deepEqual(area(name).commands.map((command) => command.path[1]), verbs, name);
     for (const command of area(name).commands) assert.match(command.usage, /^botkins /);
   }
@@ -513,7 +567,7 @@ test("the commands are in `botkins help --json`, and the lists of the command li
   assert.equal(set.asks, "--yes");
   // The commands that ask a person first, by the flag that answers (what the fixed list of test/terminal-coverage.test.mjs needs).
   const asking = help.areas.flatMap((entry) => (["preferences", "usage", "cache", "browser", "workspace", "mac-tools"].includes(entry.name) ? entry.commands : [])).filter((command) => command.asks).map((command) => command.command + " " + command.asks);
-  assert.deepEqual(asking.sort(), ["browser clear-profile --yes", "cache clear --yes", "mac-tools set --yes", "preferences set --yes", "usage export --yes", "workspace prune --yes"]);
+  assert.deepEqual(asking.sort(), ["browser clear-profile --yes", "cache clear --yes", "mac-tools set --yes", "preferences set --yes", "usage export --yes", "usage prices --yes", "workspace prune --yes"]);
   // `--help` lists every key, with what it takes.
   const text = (await botkins(["preferences", "set", "--help"])).out;
   for (const name of Object.keys(PREFERENCES)) assert.ok(text.includes("  " + name.padEnd(Math.max(...Object.keys(PREFERENCES).map((key) => key.length))) + "  "), name);

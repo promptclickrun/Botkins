@@ -9,14 +9,13 @@
 // a slide carries the face to a new place in the row. The plain logic is homeBot.ts, strip.ts and
 // rowDrag.ts.
 import { router } from "expo-router";
-import { ChevronDown, LayoutList } from "lucide-react-native";
+import { ChevronDown, Menu } from "lucide-react-native";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { View, Animated as RNAnimated, Easing, useAnimatedValue, useWindowDimensions } from "react-native";
 import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler";
 import Animated, { scrollTo, type SharedValue, useAnimatedReaction, useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useDerivedValue, useFrameCallback, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { openOtherMain } from "@/features/all/open";
 import { ChatPane } from "@/features/chat/ChatScreen";
 import { VoiceAvatarAnchor } from "@/features/voice/VoiceAvatarTransition";
 import { openChat } from "@/features/chat/navigate";
@@ -30,11 +29,13 @@ import { applyCanonicalCarouselOrder, canonicalBotRef, SYNC_SETTINGS_CAP } from 
 import { unscopeId } from "@/state/unified";
 import { BackdropLayer, BotAvatar, Dot, EmptyState, Glass, haptic, IconButton, LinkBanner, Loading, radius, space, T, Tap, useShape, useTheme } from "@/ui";
 import Home from "./Home";
+import { openDrawer } from "./Drawer";
 import { carouselOrder, movedOrder, rememberCarousel, homeBots, homeChat, pickHomeBot } from "./homeBot";
 import { applyPlan, DRAG } from "./drag";
 import { centreFor, driftSpeed, landingSlot, placeOf, ROW_DRAG, rowPlan, slotAfterMove } from "./rowDrag";
-import { edgeRoom, faceScale, faceShown, indexAt, offsetOf, pillWords, rowFaceSize, rowLift, STRIP, TUCK } from "./strip";
+import { edgeRoom, faceScale, faceShown, indexAt, offsetOf, pillWords, rowFaceSize, rowLift, rowTop, STRIP, TUCK } from "./strip";
 import { useHeldOrder } from "./useHeldOrder";
+import { useHomeBotWait } from "@/state/useLaunchTiming";
 
 const stay = () => {};
 /** How long a tapped bot takes to reach the middle before its chat opens, if the row doesn't say it has stopped. */
@@ -208,7 +209,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, fr
   const { colors } = useTheme();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const faceSize = rowFaceSize(windowWidth, windowHeight);
-  const lift = rowLift(useSafeAreaInsets().top + space.xs);
+  const lift = rowLift(rowTop(useSafeAreaInsets().top));
   const index = Math.max(0, bots.findIndex((bot) => bot.id === chosen));
   // The bot in the middle. It runs ahead of `chosen` while a tapped bot slides in or the row is swiped.
   const [at, setAt] = useState(index);
@@ -484,7 +485,8 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, fr
       <RNAnimated.View pointerEvents={tucked ? "none" : "box-none"} accessibilityElementsHidden={tucked} importantForAccessibility={tucked ? "no-hide-descendants" : "auto"} style={away}>
       <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm }}>
         <View style={{ width: STRIP.side, alignItems: "flex-start" }}>
-          <IconButton icon={LayoutList} label="All bots" variant="soft" size={STRIP.button} onPress={onList} />
+          {/* The drawer: Home (all bots), Needs you, threads, New, Search, Settings and the computer, one tap away (Drawer.tsx). */}
+          <IconButton icon={Menu} label="Menu" variant="soft" size={STRIP.button} onPress={onList} />
         </View>
         <View onLayout={(event) => onWidth(Math.round(event.nativeEvent.layout.width))} style={{ flex: 1, height: faceSize }}>
           {width > 0 && (
@@ -563,7 +565,7 @@ function Waiting({ strip, children }: { strip?: ReactNode; children: ReactNode }
   const insets = useSafeAreaInsets();
   const shape = useShape();
   return (
-    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas, paddingLeft: shape.left, paddingRight: shape.right, paddingTop: insets.top + space.xs }}>
+    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas, paddingLeft: shape.left, paddingRight: shape.right, paddingTop: rowTop(insets.top) }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {strip}
       <View style={{ paddingHorizontal: space.xl, paddingTop: space.sm }}>
@@ -610,7 +612,10 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
     [unified, bots, effectiveOrder, savedOrder, held.shown, host],
   );
   const unread = useMemo(() => unreadBotIds(chats), [chats]);
-  const bot = pickHomeBot(shown, saved);
+  // Unified view: the saved bot's computer may sync after a faster one. Wait a moment for it rather
+  // than open the first bot's chat and jump (waitingForHomeBot).
+  const waitHome = useHomeBotWait(shown);
+  const bot = waitHome ? undefined : pickHomeBot(shown, saved);
   const botId = bot?.id;
   const want = botId && canChat ? homeChat(chats, botId, main, person) : undefined;
   const chatId = want && "id" in want ? want.id : undefined;
@@ -630,7 +635,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
     });
   }, [botId, make, online]);
 
-  if (!synced)
+  if (!synced || waitHome)
     return (
       <Waiting>
         <Loading />
@@ -683,8 +688,8 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
       menu={parts?.menu}
       onMove={canArrange && online ? move : undefined}
       free={unified}
-      // The first tab's other look: the list of bots, as a page. Opened from that list, this is the page, and the button goes back.
-      onList={page ? () => router.back() : () => openOtherMain("carousel")}
+      // The drawer (Home, the list of bots, is its first row). Opened from that list as a page, the button goes back.
+      onList={page ? () => router.back() : openDrawer}
       tucked={parts?.tucked}
       onOpen={parts?.onOpen}
     />

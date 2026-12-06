@@ -76,6 +76,7 @@ export default function LiveVoice({ chatId, bot, botName, typing, setTyping }: {
   const elsewhere = !!chatId && !!state && state.chatId !== chatId;
   const push = !!state && state.inputMode === "push" && !elsewhere;
   const speaking = !!state && state.status === "live" && state.speaking === "bot" && !elsewhere;
+  const interruptible = !!state && state.status === "live" && (state.speaking === "bot" || state.working) && !elsewhere;
   useEffect(() => {
     if (!push) return;
     const key = (event: KeyboardEvent) => {
@@ -100,8 +101,8 @@ export default function LiveVoice({ chatId, bot, botName, typing, setTyping }: {
       releaseLive();
     };
   }, [push]);
-  // Hands-free, Escape stops the bot while it speaks. A dialog or menu that took the key keeps it.
-  const escapes = speaking && !push;
+  // Hands-free, Escape stops the bot while it speaks or works. A dialog or menu that took the key keeps it.
+  const escapes = interruptible && !push;
   useEffect(() => {
     if (!escapes) return;
     const key = (event: KeyboardEvent) => {
@@ -143,7 +144,7 @@ export default function LiveVoice({ chatId, bot, botName, typing, setTyping }: {
   const hint = failed ? "" : push ? "Hold the bar or the Space key to talk" : speaking ? "Click " + name + " or press Esc to interrupt" : "Live voice by " + by;
   return (
     <div className="voice-dock" role="region" aria-label="Live voice">
-      <button type="button" className="voice-dock-face" aria-label={"Interrupt " + name} disabled={!speaking || push} onClick={interruptLive}>
+      <button type="button" className="voice-dock-face" aria-label={"Interrupt " + name} disabled={!interruptible || push} onClick={interruptLive}>
         <BotAvatar bot={bot} state={face(state)} size={108} badge animated />
       </button>
       <div className="voice-dock-who">

@@ -1,7 +1,7 @@
 {
   "note": "Imports across the src/ and desktop/ layers. Written by `node scripts/check-layer-imports.mjs --update`. Counts may only go down.",
   "counts": {
-    "renderer-to-host": 53,
+    "renderer-to-host": 52,
     "renderer-to-electron": 0,
     "host-to-renderer": 0
   }

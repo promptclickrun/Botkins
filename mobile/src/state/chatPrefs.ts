@@ -4,7 +4,8 @@ import { type CompletionPosition, completionPositionOf } from "@/features/chat/c
 import { settleSteps, settleThinking, type StepsChoice, type ThinkingChoice } from "@/features/chat/fold";
 import { type BotTap, botTapOf } from "@/features/chat/habits";
 import { keep, readKept } from "@/state/keep";
-import { Platform } from "react-native";
+import { isTablet } from "@/ui/shape";
+import { Dimensions, Platform } from "react-native";
 import { create } from "zustand";
 import { useApp } from "./store";
 
@@ -13,11 +14,11 @@ const KEY = "botkins.chatPrefs.v1";
 export type ChatPrefs = {
   /** Which tool calls appear in the conversation. The activity rail always has the full list. */
   steps: StepsChoice;
-  /** The person chose `steps`. Until then it is Open (settleSteps in src/features/chat/fold.ts). */
+  /** The person chose `steps`. Until then it is Folded (settleSteps in src/features/chat/fold.ts). */
   stepsPicked?: boolean;
   /** A bot's chain of thought (reasoning). */
   thinking: ThinkingChoice;
-  /** The person chose `thinking`. Until then the old default, Folded, reads as Open (settleThinking in fold.ts). */
+  /** The person chose `thinking`. Until then it is Folded (settleThinking in fold.ts). */
   thinkingPicked?: boolean;
   /** Interim messages and status updates while a bot works. */
   updates: boolean;
@@ -33,6 +34,10 @@ export type ChatPrefs = {
   wrapCode: boolean;
   /** A small time under each message. */
   timestamps: boolean;
+  /** A faint line of the turn's tokens (and cost) under each finished reply. Never sent to the model, never in exports. */
+  usageLine: boolean;
+  /** What that line shows: tokens, or tokens and cost. */
+  usageLineShows: "tokens" | "cost";
   /** Where a chat lands once a reply has finished: at its end (latest) or its beginning (src/features/chat/completion.ts). */
   completionPosition: CompletionPosition;
   /** What selecting a bot on Home opens: Main chat, its latest chat, or a new one each time (src/features/chat/habits.ts). */
@@ -56,10 +61,20 @@ export function textMode(on: boolean, route: "direct" | "relay" | null, capabili
   return route === "direct" ? "live" : "whole";
 }
 
+/** The window at launch is tablet sized (isTablet in src/ui/shape.ts): an iPad, an Android tablet or an opened foldable. */
+function tabletAtStart(): boolean {
+  try {
+    const { width, height } = Dimensions.get("window");
+    return isTablet({ width, height, ios: Platform.OS === "ios", pad: Platform.OS === "ios" && !!Platform.isPad });
+  } catch {
+    return false;
+  }
+}
+
 export const chatPrefDefaults: ChatPrefs = {
-  // Open, the live island, for both (settleSteps and settleThinking say how a saved choice is read).
-  steps: "show",
-  thinking: "show",
+  // Folded, one quiet line per turn, for both; Open (the live island) is a choice (settleSteps and settleThinking say how a saved choice is read).
+  steps: "folded",
+  thinking: "folded",
   updates: true,
   foldFinishedSteps: true,
   richCards: true,
@@ -67,10 +82,12 @@ export const chatPrefDefaults: ChatPrefs = {
   highlight: true,
   wrapCode: false,
   timestamps: false,
+  usageLine: false,
+  usageLineShows: "cost",
   completionPosition: "latest",
   botTap: "main",
   // A phone has no Shift key, so Return makes a new line unless asked otherwise. A tablet with a keyboard may prefer sending.
-  enterSends: Platform.OS === "ios" && Platform.isPad,
+  enterSends: tabletAtStart(),
   composerStyle: "compressed",
   keepKeyboardOpenAfterSend: false,
   readAloud: false,

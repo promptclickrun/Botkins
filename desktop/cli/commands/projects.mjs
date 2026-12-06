@@ -85,9 +85,13 @@ const todoTable = (todos) => table(["#", "DONE", "TO-DO", "ID"], todos.map((todo
 const taskText = (t) =>
   [
     (t.kind === "epic" ? "[EPIC] " : "") + safe(t.title) + "   " + t.id,
-    "Status: " + t.status + (t.reviewer ? " (reviewing: " + safe(t.reviewer) + ")" : "") + ". Priority: " + t.priority + ". Bot: " + (t.bot ? safe(t.bot) : "none") + (t.orchestrator ? ". Orchestrator: " + safe(t.orchestrator) : "") + ". Added by: " + safe(t.createdBy) + (t.review ? ". Review: " + t.review : "") + ".",
+    "Status: " + t.status + (t.reviewer ? " (reviewing: " + safe(t.reviewer) + ")" : "") + ". Priority: " + t.priority + ". Bot: " + (t.bot ? safe(t.bot) : (t.assignee?.kind === "person" ? safe(t.assignee.name) + " (person)" : "none")) + (t.orchestrator ? ". Orchestrator: " + safe(t.orchestrator) : "") + ". Added by: " + safe(t.createdBy) + (t.review ? ". Review: " + t.review : "") + ".",
+    t.reviewers?.length && !(t.reviewers.length === 1 && t.reviewers[0].kind === "person" && t.reviewers[0].id === "owner" && !t.reviewRule) ? "Reviewers (" + (t.reviewRule ?? "all") + "): " + t.reviewers.map((r) => safe(r.name) + " (" + r.kind + ")").join(", ") : null,
+    t.targetDate ? "Target date: " + safe(t.targetDate) : null,
     t.progress ? "Progress: " + t.progress.done + "/" + t.progress.total + " done" + (t.progress.review ? ", " + t.progress.review + " in review" : "") + (t.progress.working ? ", " + t.progress.working + " working" : "") + (t.progress.blocked ? ", " + t.progress.blocked + " blocked" : "") + "." : null,
     t.project ? "Project: " + safe(t.project.name) : null,
+    t.pipeline ? "Pipeline: " + safe(t.pipeline.name ?? t.pipeline.id) + (t.stage ? ". Stage: " + safe(t.stage.name) : "") + (t.gate ? ". Waiting on: " + t.gate.waitingOn.map((a) => safe(a.name)).join(", ") : "") + (t.branch ? ". Branch: " + safe(t.branch) : "") : null,
+    t.stageHistory?.length ? "Stages: " + t.stageHistory.map((h) => safe(h.name) + (h.outcome ? " (" + h.outcome.replace("_", " ") + ")" : " (now)")).join(" → ") : null,
     t.parent ? "Part of: " + safe(t.parent.title) + " (" + t.parent.status + ")" : null,
     t.dependsOn?.length ? "Waits on: " + t.dependsOn.map((other) => safe(other.title) + " (" + other.status + ")").join(", ") + (t.waitingOn?.length ? "" : ". All of them are finished.") : null,
     t.subtasks?.length ? "Parts: " + t.subtasks.map((other) => safe(other.title) + " (" + other.status + ")").join(", ") : null,
@@ -368,6 +372,89 @@ export const projectsCommands = {
           context.print(talked, (result) => (words.length ? "Sent to " + safe(result.agent?.name ?? "the agent") + " in the chat of " : "The chat of ") + safe(result.project.name) + ": " + result.chatId + ".");
         },
       },
+      coordinator: {
+        summary: "Show or set the bot that coordinates a project",
+        usage: "botkins projects coordinator <project> [--bot <bot>] [--model <model>] [--thinking <level>] [--clear]",
+        options: {
+          bot: { type: "string", value: "bot", about: "The bot that wears the Coordinator role (name or id). It must have access to the project" },
+          model: { type: "string", value: "model", about: "The model it answers with in the project chat (an id from `botkins models`). Without it, the bot's own" },
+          thinking: { type: "string", value: "level", about: "Its thinking level: low, medium, high or xhigh. Without it, the model's default" },
+          clear: { type: "boolean", about: "Take the coordinator away" },
+        },
+        details: "The coordinator answers in the project chat when no other agent is picked. It follows a fixed playbook and gets three tools there: thread_start (opens a thread for a bot, in a worktree or as a chat), brief_update (keeps the project Brief) and thread_status. A thread or task that finishes posts a result card in the project chat and wakes it. It asks you only when a guardrail requires it, when the project's goal would change, or before a step that can't be undone.",
+        async run(context) {
+          const ref = one(context, "Name the project (its name or id).");
+          const o = context.options;
+          if (o.clear && (o.bot !== undefined || o.model !== undefined || o.thinking !== undefined)) throw usage("Give --clear alone, or --bot with its options.");
+          if (o.bot === undefined && (o.model !== undefined || o.thinking !== undefined)) throw usage("Name the bot with --bot too.");
+          const options = o.clear ? { clear: true } : o.bot !== undefined ? { bot: o.bot, ...(o.model !== undefined && { model: o.model }), ...(o.thinking !== undefined && { thinking: o.thinking }) } : undefined;
+          context.print(await context.client.call("projects.coordinator", ref, options), (r) =>
+            r.coordinator
+              ? safe(r.coordinator.bot.name ?? r.coordinator.bot.id) + " coordinates " + safe(r.project.name) + (r.coordinator.model ? ", on " + safe(r.coordinator.model) : "") + (r.coordinator.thinking ? ", thinking " + r.coordinator.thinking : "") + "."
+              : safe(r.project.name) + " has no coordinator. Set one with `botkins projects coordinator " + word(r.project.name, "<the project>") + " --bot <bot>`.",
+          );
+        },
+      },
+      pipeline: {
+        summary: "Show or set a project's default task pipeline",
+        usage: "botkins projects pipeline <project> [<pipeline>]",
+        arguments: [{ name: "project", required: true }, { name: "pipeline" }],
+        details: "New tasks in the project move through its default pipeline's stages (the built-in Software pipeline: Spec, Build in a git worktree, Review, Verify, Ship). An epic's own pipeline wins over it. none clears it. `botkins workflows pipelines` lists them.",
+        async run(context) {
+          if (!context.args.length || context.args.length > 2) throw usage("Give the project, and a pipeline to set (or none).");
+          const r = await context.client.call("projects.pipeline", context.args[0], ...(context.args[1] !== undefined ? [context.args[1]] : []));
+          context.print(r, (x) => (x.pipeline ? safe(x.project.name) + " uses the " + safe(x.pipeline.name) + " pipeline: " + x.pipeline.stages.map(safe).join(" → ") + "." : safe(x.project.name) + " has no default pipeline: its tasks use the plain lanes."));
+        },
+      },
+      brief: {
+        summary: "Show or replace a project's Brief",
+        usage: "botkins projects brief <project> [--text <text>] [--text-file <path>] [--clear]",
+        options: { text: { type: "string", value: "text", about: "The whole new Brief (Markdown, 20,000 characters at most)" }, "text-file": { type: "string", value: "path", about: "The new Brief from a file (- is standard input)" }, clear: { type: "boolean", about: "Empty the Brief" } },
+        details: "The Brief is the project's living context: goals, decisions and conventions. You and the project's coordinator both keep it; every agent in the project chat reads it.",
+        async run(context) {
+          const ref = one(context, "Name the project (its name or id).");
+          const text = await longText(context, "text", "brief");
+          if (context.options.clear && text !== undefined) throw usage("Give --clear or a new text, not both.");
+          const options = context.options.clear ? { text: "" } : text !== undefined ? { text } : undefined;
+          context.print(await context.client.call("projects.brief", ref, options), (b) =>
+            options ? (b.text ? "Saved the Brief of " + safe(b.project.name) + "." : "The Brief of " + safe(b.project.name) + " is empty now.") : b.text ? safeLines(b.text) + (b.updatedAt ? "\n\n(updated " + ago(b.updatedAt) + ")" : "") : safe(b.project.name) + " has no Brief yet.",
+          );
+        },
+      },
+      "thread-status": {
+        summary: "Show where every thread and task of a project stands",
+        usage: "botkins projects thread-status <project>",
+        async run(context) {
+          const ref = one(context, "Name the project (its name or id).");
+          context.print(await context.client.call("projects.threadStatus", ref), (r) =>
+            [
+              r.threads.length ? table(["THREAD", "BOT", "KIND", "STATE", "BRANCH", "ID"], r.threads.map((t) => [safe(t.title ?? ""), safe(t.bot ?? ""), t.kind + (t.startedBy === "coordinator" ? " (coordinator)" : ""), t.state, safe(t.branch ?? ""), t.chatId])) : "No threads yet.",
+              r.tasks.length ? table(["TASK", "KIND", "STATUS", "BOT", "ID"], r.tasks.map((t) => [safe(t.title), t.kind, t.status, safe(t.bot ?? ""), t.id])) : "No tasks yet.",
+            ].join("\n\n"),
+          );
+        },
+      },
+      "thread-start": {
+        summary: "Open a thread in a project for one bot, and send it a prompt",
+        usage: "botkins projects thread-start <project> --bot <bot> [<prompt>…] [--file <path>] [--where <where>] [--title <text>]",
+        options: {
+          bot: { type: "string", value: "bot", about: "The bot that works on it (name or id)" },
+          where: { type: "string", value: "where", about: "worktree (its own git branch and folder; the default when the project has a folder), checkout, or chat (no folder)" },
+          title: { type: "string", value: "text", about: "A short title for the thread" },
+          file: { type: "string", value: "path", about: "The prompt from a file (- is standard input)" },
+        },
+        details: "A thread is a chat in the project that starts with your prompt. A result card is posted in the project chat when it finishes, and the project's coordinator reads it. A worktree's setup commands from .botkins/worktrees.json must be allowed first: `botkins jobs setup <project>` shows them and `botkins jobs allow-setup` allows them.",
+        async run(context) {
+          const [ref, ...words] = context.args;
+          if (!ref) throw usage("Name the project (its name or id).");
+          if (!context.options.bot) throw usage("Name the bot with --bot <bot>.");
+          if (words.length && context.options.file !== undefined) throw usage("Give the prompt as words or with --file, not both.");
+          const prompt = context.options.file !== undefined ? await textFrom(context, context.options.file, "prompt file") : words.join(" ");
+          if (!prompt.trim()) throw usage("Give the prompt.");
+          const options = { bot: context.options.bot, prompt, ...(context.options.where !== undefined && { where: context.options.where }), ...(context.options.title !== undefined && { title: context.options.title }) };
+          context.print(await context.client.call("projects.threadStart", ref, options), (r) => "Started a thread for " + safe(r.bot.name) + " in " + safe(r.project.name) + (r.branch ? " on " + safe(r.branch) : "") + ": " + r.chatId + ".");
+        },
+      },
       chat: {
         summary: "Open a chat in a project for one bot, or for a group of bots",
         usage: "botkins projects chat <project> --bot <bot>… [--folder <path>] [--mode <mode>] [--yes]",
@@ -487,10 +574,11 @@ export const projectsCommands = {
     commands: {
       list: {
         summary: "List the tasks and epics",
-        usage: "botkins tasks list [--status <lane>] [--bot <bot>] [--kind <task|epic>] [--project <project>] [--parent <task>]",
+        usage: "botkins tasks list [--status <lane>] [--bot <bot>] [--assignee <actor>] [--kind <task|epic>] [--project <project>] [--parent <task>]",
         options: {
           status: { type: "string", value: "lane", about: "Only the tasks in this lane" },
           bot: { type: "string", value: "bot", about: "Only the tasks of this bot" },
+          assignee: { type: "string", value: "actor", about: "Only tasks assigned to this bot or person (name, owner, bot:<id>, person:<id>)" },
           kind: { type: "string", value: "kind", about: "Only tasks or epics (task or epic)" },
           project: { type: "string", value: "project", about: "Only tasks in this project" },
           parent: { type: "string", value: "task", about: "Only child tasks of this epic or task" },
@@ -500,11 +588,117 @@ export const projectsCommands = {
           const options = {
             ...(o.status !== undefined && { status: o.status }),
             ...(o.bot !== undefined && { bot: o.bot }),
+            ...(o.assignee !== undefined && { assignee: o.assignee }),
             ...(o.kind !== undefined && { kind: o.kind }),
             ...(o.project !== undefined && { project: o.project }),
             ...(o.parent !== undefined && { parent: o.parent }),
           };
-          context.print(await context.client.call("tasks.list", options), (list) => (list.length ? table(["KIND", "TITLE", "STATUS", "PRIORITY", "BOT", "ID"], list.map((t) => [t.kind === "epic" ? "epic" : "task", safe(t.title), t.status, t.priority, t.bot ? safe(t.bot) : (t.orchestrator ? "orch:" + safe(t.orchestrator) : ""), t.id])) : "No tasks. Add one with `botkins tasks add`."));
+          context.print(await context.client.call("tasks.list", options), (list) => (list.length ? table(["KIND", "TITLE", "STATUS", "PRIORITY", "BOT", "ID"], list.map((t) => [t.kind === "epic" ? "epic" : "task", safe(t.title), t.status, t.priority, t.assignee ? safe(t.assignee.name) : (t.bot ? safe(t.bot) : (t.orchestrator ? "orch:" + safe(t.orchestrator) : "")), t.id])) : "No tasks. Add one with `botkins tasks add`."));
+        },
+      },
+      inbox: {
+        summary: "List tasks waiting on a person (reviews, human-assigned, blocked)",
+        usage: "botkins tasks inbox [--person <person>] [--project <project>]",
+        options: {
+          person: { type: "string", value: "person", about: "Person id or name (defaults to owner)" },
+          project: { type: "string", value: "project", about: "Only tasks in this project" },
+        },
+        async run(context) {
+          const o = context.options;
+          const options = {
+            ...(o.person !== undefined && { person: o.person }),
+            ...(o.project !== undefined && { project: o.project }),
+          };
+          context.print(await context.client.call("tasks.inbox", options), (list) => (list.length ? table(["TITLE", "STATUS", "PRIORITY", "ASSIGNEE", "ID"], list.map((t) => [safe(t.title), t.status, t.priority, t.assignee ? safe(t.assignee.name) : "none", t.id])) : "Inbox is clear."));
+        },
+      },
+      stats: {
+        summary: "Throughput, cycle time per pipeline stage and stuck tasks",
+        usage: "botkins tasks stats [--project <project>] [--pipeline <pipeline>] [--stuck-hours <hours>]",
+        options: {
+          project: { type: "string", value: "project", about: "Only tasks in this project" },
+          pipeline: { type: "string", value: "pipeline", about: "Only tasks in this pipeline (name or id, such as Software)" },
+          "stuck-hours": { type: "string", value: "hours", about: "How long in one stage or at a gate counts as stuck (24 by default)" },
+        },
+        details: "Throughput is the tasks finished in the last 7 days, against the 7 days before. Cycle time is the median and average time a task spent in each stage over the last 30 days, from each task's stage history. A task is stuck when it is blocked, waits at a gate longer than the stuck time, or sits in one stage that long.",
+        async run(context) {
+          const o = context.options;
+          const options = {
+            ...(o.project !== undefined && { project: o.project }),
+            ...(o.pipeline !== undefined && { pipeline: o.pipeline }),
+            ...(o["stuck-hours"] !== undefined && { stuckHours: Number(o["stuck-hours"]) }),
+          };
+          context.print(await context.client.call("tasks.stats", options), (s) => {
+            const lines = [s.open + " open, " + s.throughput.done + " done in the last " + s.throughput.days + " days (" + s.throughput.previous + " the " + s.throughput.days + " before)" + (s.leadMedianHours !== null ? ", median " + s.leadMedianHours + " h from first stage to done" : "") + "."];
+            if (s.stages.length) lines.push("", table(["STAGE", "MEDIAN H", "AVERAGE H", "VISITS"], s.stages.map((st) => [safe(st.name), String(st.medianHours), String(st.averageHours), String(st.visits)])));
+            lines.push("", s.stuck.length ? table(["STUCK", "WHY", "HOURS", "ID"], s.stuck.map((t) => [safe(t.title), t.reason + (t.stage ? " (" + safe(t.stage) + ")" : ""), String(t.hours), t.id])) : "Nothing is stuck.");
+            return lines.join("\n");
+          });
+        },
+      },
+      filters: {
+        summary: "List the saved task filters (the built-in ones and yours)",
+        usage: "botkins tasks filters",
+        async run(context) {
+          context.print(await context.client.call("tasks.filters"), (list) => table(["NAME", "KIND", "ID"], list.map((f) => [safe(f.name), f.builtin ? "built in" : "saved", f.id])));
+        },
+      },
+      filter: {
+        summary: "List the tasks a saved filter shows",
+        usage: "botkins tasks filter <filter>",
+        arguments: [{ name: "filter", required: true }],
+        async run(context) {
+          context.print(await context.client.call("tasks.filterApply", one(context, "Name the filter (its name or id).")), (list) => (list.length ? table(["TITLE", "STATUS", "PRIORITY", "ASSIGNEE", "ID"], list.map((t) => [safe(t.title), t.status, t.priority, t.assignee ? safe(t.assignee.name) : "none", t.id])) : "No tasks match."));
+        },
+      },
+      "filter-save": {
+        summary: "Save a task filter by name (one of the same name is replaced)",
+        usage: "botkins tasks filter-save <name>… [--project <project|none>] [--epic <epic|none>] [--assignee <me|none|actor>] [--reviewer <me|none|actor>] [--stage <lane or stage id>]… [--priority <priority>]… [--stuck] [--blocked]",
+        options: {
+          project: { type: "string", value: "project", about: "Only tasks in this project (none: tasks with no project)" },
+          epic: { type: "string", value: "epic", about: "Only tasks under this epic (none: tasks with no epic)" },
+          assignee: { type: "string", value: "actor", about: "me, none, or a bot or person (name, owner, bot:<id>, person:<id>)" },
+          reviewer: { type: "string", value: "actor", about: "me, none, or a bot or person who reviews" },
+          stage: { type: "string", value: "stage", multiple: true, about: "A lane (later, ready, working, review, blocked, done) or a pipeline stage id; repeat for any of several" },
+          priority: { type: "string", value: "priority", multiple: true, about: "low, normal, high or urgent; repeat for any of several" },
+          stuck: { type: "boolean", about: "Only stuck tasks" },
+          blocked: { type: "boolean", about: "Only blocked tasks" },
+        },
+        arguments: [{ name: "name", required: true, many: true }],
+        details: "Saved filters are yours and sync to the window and your phones. Every condition must hold.",
+        async run(context) {
+          const o = context.options;
+          const filter = {
+            ...(o.project !== undefined && { project: o.project }),
+            ...(o.epic !== undefined && { epic: o.epic }),
+            ...(o.assignee !== undefined && { assignee: o.assignee }),
+            ...(o.reviewer !== undefined && { reviewer: o.reviewer }),
+            ...(o.stage !== undefined && { stages: o.stage }),
+            ...(o.priority !== undefined && { priorities: o.priority }),
+            ...(o.stuck && { stuck: true }),
+            ...(o.blocked && { blocked: true }),
+          };
+          context.print(await context.client.call("tasks.filterSave", { name: context.args.join(" "), filter }), (f) => "Saved the filter " + safe(f.name) + ".");
+        },
+      },
+      "filter-rename": {
+        summary: "Rename a saved task filter",
+        usage: "botkins tasks filter-rename <filter> <name>…",
+        arguments: [{ name: "filter", required: true }, { name: "name", required: true, many: true }],
+        async run(context) {
+          if (context.args.length < 2) throw usage("Name the filter, then its new name.");
+          context.print(await context.client.call("tasks.filterRename", context.args[0], context.args.slice(1).join(" ")), (f) => "Renamed it to " + safe(f.name) + ".");
+        },
+      },
+      "filter-remove": {
+        summary: "Remove a saved task filter",
+        usage: "botkins tasks filter-remove <filter> [--yes]",
+        options: { ...YES },
+        arguments: [{ name: "filter", required: true }],
+        async run(context) {
+          const ref = one(context, "Name the filter (its name or id).");
+          if (!(await confirm(context, "Remove the saved filter " + JSON.stringify(safe(ref)) + "?"))) return EXIT.failed;
+          context.print(await context.client.call("tasks.filterRemove", ref), (f) => "Removed the filter " + safe(f.name) + ".");
         },
       },
       show: {
@@ -516,7 +710,7 @@ export const projectsCommands = {
       },
       add: {
         summary: "Add a task or epic",
-        usage: "botkins tasks add <title>… [--kind <task|epic>] [--details <text>] [--details-file <path>] [--attach <path>]… [--bot <bot>] [--orchestrator <bot>] [--review <mode>] [--priority <priority>] [--status <lane>] [--project <project>] [--parent <task>] [--after <task>]… [--yes]",
+        usage: "botkins tasks add <title>… [--kind <task|epic>] [--details <text>] [--details-file <path>] [--attach <path>]… [--bot <bot>] [--assignee <actor>] [--orchestrator <actor>] [--reviewer <actor>]… [--review-rule <all|any>] [--target-date <YYYY-MM-DD>] [--review <mode>] [--priority <priority>] [--status <lane>] [--project <project>] [--parent <task>] [--after <task>]… [--pipeline <pipeline>] [--verifier <actor>] [--yes]",
         options: {
           ...YES,
           ...TIES,
@@ -524,11 +718,17 @@ export const projectsCommands = {
           details: { type: "string", value: "text", about: "What the task is, in more words (up to 100,000 characters)" },
           "details-file": { type: "string", value: "path", about: "The details from a file (\"-\" reads standard input)" },
           attach: { type: "string", value: "path", multiple: true, about: "Attach a file (such as a plan or spec) to the task or epic (repeat for several)" },
-          bot: { type: "string", value: "bot", about: "The bot that does it" },
-          orchestrator: { type: "string", value: "bot", about: "The bot that orchestrates or reviews it in a dedicated chat" },
+          bot: { type: "string", value: "bot", about: "The bot that does it (legacy alias for --assignee)" },
+          assignee: { type: "string", value: "actor", about: "Bot or person assigned to do the work (name, owner, bot:<id>, person:<id>)" },
+          orchestrator: { type: "string", value: "actor", about: "Bot or person that orchestrates it" },
+          reviewer: { type: "string", value: "actor", multiple: true, about: "Reviewer bot or person (repeat for multiple reviewers)" },
+          "review-rule": { type: "string", value: "rule", about: "all (default) or any" },
+          "target-date": { type: "string", value: "date", about: "Optional target date (YYYY-MM-DD)" },
           review: { type: "string", value: "mode", about: "person, creator, bot, or auto" },
           priority: { type: "string", value: "priority", about: "low, normal (the default), high or urgent" },
           status: { type: "string", value: "lane", about: "later (the default) or ready" },
+          pipeline: { type: "string", value: "pipeline", about: "A task pipeline (name or id, such as Software). On an epic its new child tasks move through it. none: the plain lanes" },
+          verifier: { type: "string", value: "actor", about: "Who runs a pipeline's Verify stage (defaults to the assignee)" },
         },
         arguments: [{ name: "title", required: true, many: true }],
         details: "A task with --status ready and a bot starts by itself when the bot is free: a turn of the bot's model, in a chat of its own. Without --status, it waits in Later. With --kind epic it groups child tasks under one effort and shares project and orchestrator defaults with them. With --orchestrator <bot> reviews route to a dedicated orchestration chat so the bot's main chat does not block review. With --after it starts only when each task it waits on is Done, and its message then carries their results. With --project its bot reads and writes that project's working notes (`botkins notes`); the task's chat does not work in the project's folder. A task whose details (else its title) are `/name words` of a script command runs that script with no model: the command, its words and its script are shown and you are asked first (with no terminal it needs --yes).",
@@ -543,22 +743,28 @@ export const projectsCommands = {
             ...(details !== undefined && { details }),
             ...(o.attach !== undefined && { attachments: o.attach.map((file) => resolve(file)) }),
             ...(o.bot !== undefined && { bot: o.bot }),
+            ...(o.assignee !== undefined && { assignee: o.assignee }),
             ...(o.orchestrator !== undefined && { orchestrator: o.orchestrator }),
+            ...(o.reviewer !== undefined && { reviewers: o.reviewer }),
+            ...(o["review-rule"] !== undefined && { reviewRule: o["review-rule"] }),
+            ...(o["target-date"] !== undefined && { targetDate: o["target-date"] }),
             ...(o.review !== undefined && { review: o.review }),
             ...(o.priority !== undefined && { priority: o.priority }),
             ...(o.status !== undefined && { status: o.status }),
             ...(o.project !== undefined && { project: o.project }),
             ...(o.parent !== undefined && { parent: o.parent }),
             ...(o.after !== undefined && { after: o.after }),
+            ...(o.pipeline !== undefined && { pipeline: o.pipeline }),
+            ...(o.verifier !== undefined && { verifier: o.verifier }),
           };
           const added = await withScriptYes(context, (marks) => context.client.call("tasks.add", data, ...marks));
           if (added === undefined) return EXIT.failed;
-          context.print(added, (t) => "Added the " + (t.kind === "epic" ? "epic " : "task ") + safe(t.title) + " (" + t.status + (t.bot ? ", for " + safe(t.bot) : "") + (t.orchestrator ? ", orchestrator " + safe(t.orchestrator) : "") + ")." + (t.kind !== "epic" && t.status === "ready" && t.bot && t.waitingOn?.length ? waits(t) : t.kind !== "epic" && t.status === "ready" && t.bot ? " It starts by itself when " + safe(t.bot) + " is free: a turn of the bot's model." : ""));
+          context.print(added, (t) => "Added the " + (t.kind === "epic" ? "epic " : "task ") + safe(t.title) + " (" + t.status + (t.bot ? ", for " + safe(t.bot) : (t.assignee ? ", for " + safe(t.assignee.name) : "")) + (t.orchestrator ? ", orchestrator " + safe(t.orchestrator) : "") + ")." + (t.kind !== "epic" && t.status === "ready" && t.bot && t.waitingOn?.length ? waits(t) : t.kind !== "epic" && t.status === "ready" && t.bot ? " It starts by itself when " + safe(t.bot) + " is free: a turn of the bot's model." : ""));
         },
       },
       edit: {
-        summary: "Change a task or epic's title, kind, details, bot, orchestrator, priority, or links",
-        usage: "botkins tasks edit <task> [--kind <task|epic>] [--title <text>] [--details <text>] [--details-file <path>] [--attach <path>]… [--no-attach] [--bot <bot>] [--no-bot] [--orchestrator <bot>] [--no-orchestrator] [--review <mode>] [--priority <priority>] [--project <project>] [--no-project] [--parent <task>] [--no-parent] [--after <task>]… [--no-after] [--yes]",
+        summary: "Change a task or epic's title, kind, details, roles, priority, target date, or links",
+        usage: "botkins tasks edit <task> [--kind <task|epic>] [--title <text>] [--details <text>] [--details-file <path>] [--attach <path>]… [--no-attach] [--bot <bot>] [--no-bot] [--assignee <actor>] [--no-assignee] [--orchestrator <actor>] [--no-orchestrator] [--reviewer <actor>]… [--no-reviewers] [--review-rule <all|any>] [--target-date <YYYY-MM-DD>] [--no-target-date] [--review <mode>] [--priority <priority>] [--project <project>] [--no-project] [--parent <task>] [--no-parent] [--after <task>]… [--no-after] [--yes]",
         options: {
           ...YES,
           ...TIES,
@@ -573,8 +779,15 @@ export const projectsCommands = {
           "no-attach": { type: "boolean", about: "Remove all attached files" },
           bot: { type: "string", value: "bot", about: "The bot that does it" },
           "no-bot": { type: "boolean", about: "Give the task to no bot" },
-          orchestrator: { type: "string", value: "bot", about: "The bot that orchestrates or reviews it" },
-          "no-orchestrator": { type: "boolean", about: "Clear the orchestrator bot" },
+          assignee: { type: "string", value: "actor", about: "Bot or person assigned to do the work" },
+          "no-assignee": { type: "boolean", about: "Clear the assignee" },
+          orchestrator: { type: "string", value: "actor", about: "Bot or person that orchestrates it" },
+          "no-orchestrator": { type: "boolean", about: "Clear the orchestrator" },
+          reviewer: { type: "string", value: "actor", multiple: true, about: "Replace reviewers with these bots/people (repeat for several)" },
+          "no-reviewers": { type: "boolean", about: "Clear all reviewers" },
+          "review-rule": { type: "string", value: "rule", about: "all or any" },
+          "target-date": { type: "string", value: "date", about: "Target date (YYYY-MM-DD)" },
+          "no-target-date": { type: "boolean", about: "Clear the target date" },
           review: { type: "string", value: "mode", about: "person, creator, bot, or auto" },
           priority: { type: "string", value: "priority", about: PRIORITIES.replaceAll(" or ", ", ") },
         },
@@ -583,7 +796,10 @@ export const projectsCommands = {
           const ref = one(context, "Name the task (its title or id).");
           const o = context.options;
           if (o.bot !== undefined && o["no-bot"]) throw usage("Give --bot or --no-bot, not both.");
+          if (o.assignee !== undefined && o["no-assignee"]) throw usage("Give --assignee or --no-assignee, not both.");
           if (o.orchestrator !== undefined && o["no-orchestrator"]) throw usage("Give --orchestrator or --no-orchestrator, not both.");
+          if (o.reviewer !== undefined && o["no-reviewers"]) throw usage("Give --reviewer or --no-reviewers, not both.");
+          if (o["target-date"] !== undefined && o["no-target-date"]) throw usage("Give --target-date or --no-target-date, not both.");
           for (const name of ["project", "parent", "after"]) if (o[name] !== undefined && o["no-" + name]) throw usage("Give --" + name + " or --no-" + name + ", not both.");
           if (o.attach !== undefined && o["no-attach"]) throw usage("Give --attach or --no-attach, not both.");
           const details = await longText(context, "details", "details");
@@ -595,8 +811,15 @@ export const projectsCommands = {
             ...(o["no-attach"] && { attachments: [] }),
             ...(o.bot !== undefined && { bot: o.bot }),
             ...(o["no-bot"] && { bot: null }),
+            ...(o.assignee !== undefined && { assignee: o.assignee }),
+            ...(o["no-assignee"] && { assignee: null }),
             ...(o.orchestrator !== undefined && { orchestrator: o.orchestrator }),
             ...(o["no-orchestrator"] && { orchestrator: null }),
+            ...(o.reviewer !== undefined && { reviewers: o.reviewer }),
+            ...(o["no-reviewers"] && { reviewers: [] }),
+            ...(o["review-rule"] !== undefined && { reviewRule: o["review-rule"] }),
+            ...(o["target-date"] !== undefined && { targetDate: o["target-date"] }),
+            ...(o["no-target-date"] && { targetDate: null }),
             ...(o.review !== undefined && { review: o.review }),
             ...(o.priority !== undefined && { priority: o.priority }),
             ...(o.project !== undefined && { project: o.project }),
@@ -606,10 +829,86 @@ export const projectsCommands = {
             ...(o.after !== undefined && { after: o.after }),
             ...(o["no-after"] && { after: [] }),
           };
-          if (!Object.keys(patch).length) throw usage("Give what to change: --kind, --title, --details, --attach, --no-attach, --bot, --no-bot, --orchestrator, --no-orchestrator, --review, --priority, --project, --parent or --after.");
+          if (!Object.keys(patch).length) throw usage("Give what to change: --kind, --title, --details, --attach, --no-attach, --bot, --no-bot, --assignee, --no-assignee, --orchestrator, --no-orchestrator, --reviewer, --no-reviewers, --review-rule, --target-date, --review, --priority, --project, --parent or --after.");
           const changed = await withScriptYes(context, (marks) => context.client.call("tasks.edit", ref, patch, ...marks));
           if (changed === undefined) return EXIT.failed;
           context.print(changed, (t) => "Changed the " + (t.kind === "epic" ? "epic " : "task ") + safe(t.title) + "." + (t.kind !== "epic" && t.status === "ready" && t.bot && t.waitingOn?.length ? waits(t) : t.kind !== "epic" && t.status === "ready" && t.bot ? " It is Ready, so it starts by itself when " + safe(t.bot) + " is free." : ""));
+        },
+      },
+      review: {
+        summary: "Approve or request changes on a task in Review",
+        usage: "botkins tasks review <task> <decision> [--note <text>] [--as <actor>]",
+        options: {
+          note: { type: "string", value: "text", about: "Feedback note (sent back when requesting changes)" },
+          as: { type: "string", value: "actor", about: "Reviewer actor (defaults to owner)" },
+        },
+        arguments: [{ name: "task", required: true }, { name: "decision", required: true }],
+        details: "Decision is approved or changes_requested.",
+        async run(context) {
+          if (context.args.length !== 2) throw usage("Give the task and decision: approved or changes_requested.");
+          const o = context.options;
+          const updated = await context.client.call("tasks.review", context.args[0], context.args[1], {
+            ...(o.note !== undefined && { note: o.note }),
+            ...(o.as !== undefined && { as: o.as }),
+          });
+          context.print(updated, (t) => "Recorded review on " + safe(t.title) + " (status: " + t.status + ").");
+        },
+      },
+      stage: {
+        summary: "Move a task in a pipeline to one of its stages",
+        usage: "botkins tasks stage <task> <stage> [--note <text>]",
+        options: { note: { type: "string", value: "text", about: "Why it moves (kept in its stage history)" } },
+        arguments: [{ name: "task", required: true }, { name: "stage", required: true }],
+        details: "The stage is its name or id, or done. The stage's entry action runs: a bot starts its work, reviewers are asked, or a gate waits on you.",
+        async run(context) {
+          if (context.args.length !== 2) throw usage("Give the task and the stage.");
+          const updated = await context.client.call("tasks.stage", context.args[0], context.args[1], { ...(context.options.note !== undefined && { note: context.options.note }) });
+          context.print(updated, (t) => safe(t.title) + " is " + (t.status === "done" ? "done." : "at " + safe(t.stage?.name ?? "its stage") + " (" + t.status + ")."));
+        },
+      },
+      gate: {
+        summary: "Approve or send back a task waiting at its pipeline stage's gate",
+        usage: "botkins tasks gate <task> <decision> [--note <text>] [--as <person>]",
+        options: {
+          note: { type: "string", value: "text", about: "A note (the feedback when sending back)" },
+          as: { type: "string", value: "person", about: "The person deciding (defaults to owner)" },
+        },
+        arguments: [{ name: "task", required: true }, { name: "decision", required: true }],
+        details: "The decision is approve, send_back or ship. approve passes the gate: the task moves to its next stage. send_back returns it to an earlier stage with your note, and its bot continues there. ship brings in the task's worktree branch now (it can't be undone).",
+        async run(context) {
+          if (context.args.length !== 2) throw usage("Give the task and the decision: approve, send_back or ship.");
+          const o = context.options;
+          const updated = await context.client.call("tasks.gate", context.args[0], context.args[1], { ...(o.note !== undefined && { note: o.note }), ...(o.as !== undefined && { as: o.as }) });
+          context.print(updated, (t) => safe(t.title) + " is " + (t.status === "done" ? "done." : "at " + safe(t.stage?.name ?? "its stage") + " (" + t.status + ")."));
+        },
+      },
+      pipeline: {
+        summary: "Put a task or an epic into a pipeline, or take it out",
+        usage: "botkins tasks pipeline <task> <pipeline>",
+        arguments: [{ name: "task", required: true }, { name: "pipeline", required: true }],
+        details: "A task enters the pipeline's first stage. On an epic, its new child tasks move through the pipeline. none takes it out: a task keeps its status and moves on the plain lanes.",
+        async run(context) {
+          if (context.args.length !== 2) throw usage("Give the task and the pipeline (or none).");
+          const updated = await context.client.call("tasks.pipeline", context.args[0], context.args[1]);
+          context.print(updated, (t) => safe(t.title) + (t.pipeline ? " moves through " + safe(t.pipeline.name ?? t.pipeline.id) + (t.stage ? ", at " + safe(t.stage.name) : "") + "." : " is on the plain lanes."));
+        },
+      },
+      approve: {
+        summary: "Approve a task in Review (shorthand for `tasks review <task> approved`)",
+        usage: "botkins tasks approve <task> [--note <text>] [--as <actor>]",
+        options: {
+          note: { type: "string", value: "text", about: "Optional approval note" },
+          as: { type: "string", value: "actor", about: "Reviewer actor (defaults to owner)" },
+        },
+        arguments: [{ name: "task", required: true }],
+        async run(context) {
+          const ref = one(context, "Name the task (its title or id).");
+          const o = context.options;
+          const updated = await context.client.call("tasks.review", ref, "approved", {
+            ...(o.note !== undefined && { note: o.note }),
+            ...(o.as !== undefined && { as: o.as }),
+          });
+          context.print(updated, (t) => "Approved " + safe(t.title) + " (status: " + t.status + ").");
         },
       },
       move: {

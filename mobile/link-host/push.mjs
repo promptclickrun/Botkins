@@ -36,6 +36,7 @@ import { ALL_CARD, askDetail, botCard, CARD_AAD, cardOver } from "./cards.mjs";
 import { b64u, hkdf, random, seal } from "./crypto.mjs";
 import { proactiveSees } from "./proactive-rules.mjs";
 import { resolveRoutineTargets } from "./notify-targets.mjs";
+import { inboxWaits, waitTitle } from "./task-factory.mjs";
 import { signWithRelayKey } from "./relay.mjs";
 import { Failure } from "./tools.mjs";
 
@@ -220,6 +221,7 @@ export class Push {
     this.started = new Set(); // "device:chat" → a card was started by push, and its own address isn't known yet
     this.working = null; // run id → whether it was still working, for every run seen at the last look
     this.asked = new Set(); // request ids seen
+    this.waits = null; // the task waits seen at the last look (task-factory.mjs inboxWaits keys), null before the first
     this.sent = new Map(); // "device:chat" → { at, text } of the last Live Activity update
     this.updating = new Set(); // "device version": an update notice on its way, not yet taken by the relay
     this.timer = null;
@@ -439,6 +441,8 @@ export class Push {
     // The cards for all Botkins and for each Botkin, also at the first look: a card left from before
     // this computer started is brought up to date, or ended when nothing is left on it.
     if (targets.length) this.cards(sends, targets, state, ended);
+    // Tasks that newly wait on a person: at the first look (and the first with a phone) only noted.
+    if (targets.length) this.onTasks(sends, targets, state);
     this.working = known;
     this.asked = new Set(requests.map((request) => request.id));
     this.reminded = new Set(reminders.map(reminderId));
@@ -557,6 +561,45 @@ export class Push {
       const record = this.store.push(device.id);
       const text = record.prefs.previews ? firstLine(mention.preview) || "Open Botkins to see it." : "Open Botkins to see it.";
       sends.push(this.alert(device.id, record, { t: title, m: text, c: mention.chatId, k: "mention" }, { expiration: 900 }));
+    }
+  }
+
+  /**
+   * A task that newly waits on a person ("task-factory-v1"): a review or a pipeline gate they must pass, a task
+   * assigned to them, or (for a team member) one of theirs that is blocked. It goes to that person's own devices,
+   * by their "A bot needs me" choice, once per wait: the same task waiting again later (sent back, the next gate)
+   * is told again. The waits at the first look are only noted, so a restart tells nothing twice.
+   */
+  onTasks(sends, targets, state) {
+    const tasks = Array.isArray(state.tasks) ? state.tasks : [];
+    const people = [...new Set(targets.map((device) => device.memberId ?? "owner"))];
+    if (!people.length) return;
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    const ancestorEpic = (task) => {
+      const seen = new Set([task.id]);
+      for (let at = byId.get(task.parentId); at && !seen.has(at.id); at = byId.get(at.parentId)) {
+        seen.add(at.id);
+        if (at.kind === "epic") return at;
+      }
+      return null;
+    };
+    const projects = new Map((state.projects ?? []).map((project) => [project.id, project]));
+    const now = inboxWaits(tasks, people, { optsFor: (task) => ({ epic: ancestorEpic(task), project: projects.get(task.projectId) ?? null }) });
+    const fresh = this.waits ? now.filter((wait) => !this.waits.has(wait.key)) : [];
+    this.waits = new Set(now.map((wait) => wait.key));
+    for (const wait of fresh.slice(0, 20)) {
+      const task = byId.get(wait.taskId);
+      if (!task) continue;
+      for (const device of targets) {
+        if (device.kind === "gadget" || (device.memberId ?? "owner") !== wait.person) continue;
+        if (!this.wants(device, "requests")) continue;
+        if (task.chatId && this.present(device.id, task.chatId)) continue;
+        const record = this.store.push(device.id);
+        const title = (waitTitle(wait.reason) + ": " + String(task.title ?? "a task")).slice(0, 80);
+        const text = record.prefs.previews ? firstLine(wait.reason === "blocked" ? task.problem : task.result) || "Open Botkins to see it." : "Open Botkins to see it.";
+        // `ti` opens the task; `c` is its chat, for a phone from before "task-factory-v1".
+        sends.push(this.alert(device.id, record, { t: title, m: text, k: "task", ti: task.id, ...(task.chatId && { c: task.chatId }) }, { expiration: 3600, collapse: "task-" + task.id }));
+      }
     }
   }
 
@@ -770,7 +813,7 @@ export class Push {
       ...(collapse && { collapse: b64u(hkdf(Buffer.from(collapse, "utf8"), Buffer.from(deviceId, "utf8"), "botkins/push/collapse/v1", 24)) }),
       payload: {
         aps: {
-          alert: { title: "Botkins", body: content.k === "request" || content.k === "reminder" ? "A bot needs you" : content.k === "update" ? "An update is available" : content.k === "space" ? "A space changed" : "New message" },
+          alert: { title: "Botkins", body: content.k === "request" || content.k === "reminder" ? "A bot needs you" : content.k === "task" ? "A task needs you" : content.k === "update" ? "An update is available" : content.k === "space" ? "A space changed" : "New message" },
           sound: "default",
           "mutable-content": 1,
           "interruption-level": urgent ? "time-sensitive" : "active",

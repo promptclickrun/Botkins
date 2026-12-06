@@ -31,6 +31,9 @@ import {
   T,
 } from "@/ui";
 import { chatActiveStatus, groupProjectChats, PAGE_SIZE, projectChats } from "./logic";
+import { taskChatIds, THREAD_FILTERS, threadMatches, type ThreadFilter } from "./coordinator";
+import { Chip } from "@/ui";
+import { useCapability } from "@/state/hooks";
 
 function SwipeableProjectChatRow({
   chat,
@@ -69,12 +72,17 @@ function SwipeableProjectChatRow({
     transform: [{ translateX: translateX.value }],
   }));
 
-  const subtitle = [bot?.name, ago(chat.time)].filter(Boolean).join(" · ");
+  // A worktree thread's branch, and a thread the coordinator started ("project-coordinator-v1").
+  const subtitle = [chat.thread?.by === "coordinator" ? "Coordinator" : undefined, bot?.name, chat.job?.branch ?? (chat.job?.where === "checkout" ? "Your checkout" : undefined), ago(chat.time)].filter(Boolean).join(" · ");
   const badge =
     status === "needs-you" ? (
       <Badge label="Needs you" tone="warning" />
     ) : status === "working" ? (
       <Badge label="Working" tone="accent" />
+    ) : chat.job?.setup === "failed" ? (
+      <Badge label="Setup failed" tone="danger" />
+    ) : chat.job?.state === "brought-in" ? (
+      <Badge label="Brought in" tone="success" />
     ) : undefined;
 
   return (
@@ -128,7 +136,14 @@ export function ProjectChatsContent({ project }: { project: Project }) {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [revealedId, setRevealedId] = useState<string | null>(null);
 
-  const mine = useMemo(() => projectChats(chats, project.id), [chats, project.id]);
+  // Threads filters ("project-coordinator-v1"): All, Mine, Coordinator-made and Tasks, as on the computer.
+  const filtersOn = useCapability("project-coordinator-v1");
+  const tasks = usePart("tasks");
+  const [filter, setFilter] = useState<ThreadFilter>("all");
+  const all = useMemo(() => projectChats(chats, project.id), [chats, project.id]);
+  const taskChats = useMemo(() => taskChatIds(tasks ?? [], project.id), [tasks, project.id]);
+  const counts = useMemo(() => Object.fromEntries(THREAD_FILTERS.map((f) => [f.id, all.filter((c) => threadMatches(c, f.id, taskChats)).length])) as Record<ThreadFilter, number>, [all, taskChats]);
+  const mine = useMemo(() => (filtersOn ? all.filter((c) => threadMatches(c, filter, taskChats)) : all), [all, filter, filtersOn, taskChats]);
   const grouped = useMemo(
     () =>
       groupProjectChats(mine, live, {
@@ -161,11 +176,11 @@ export function ProjectChatsContent({ project }: { project: Project }) {
   };
 
   const caption =
-    mine.length === 0
+    all.length === 0
       ? "None in this project"
-      : mine.length === 1
+      : all.length === 1
         ? "1 in this project"
-        : `${mine.length} in this project`;
+        : `${all.length} in this project`;
 
   return (
     <Page title="Chats" caption={caption} keyboard>
@@ -182,7 +197,7 @@ export function ProjectChatsContent({ project }: { project: Project }) {
         }}
       />
 
-      {mine.length === 0 ? (
+      {all.length === 0 ? (
         <EmptyState
           icon={MessagesSquare}
           title="No chats in this project"
@@ -192,6 +207,13 @@ export function ProjectChatsContent({ project }: { project: Project }) {
         />
       ) : (
         <View style={{ gap: space.lg }}>
+          {filtersOn && all.length > 0 && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }} accessibilityRole="radiogroup" accessibilityLabel="Show threads">
+              {THREAD_FILTERS.filter((f) => f.id === "all" || f.id === filter || counts[f.id] > 0).map((f) => (
+                <Chip key={f.id} label={f.id === "all" ? f.label : f.label + " " + counts[f.id]} selected={filter === f.id} onPress={() => { setFilter(f.id); setLimit(PAGE_SIZE); }} />
+              ))}
+            </View>
+          )}
           <Field
             placeholder="Search chats"
             accessibilityLabel="Search chats"

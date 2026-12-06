@@ -1,6 +1,10 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
 import type { ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
+import type { CoordinatorSetting, ProjectBrief, ProjectCard } from "../../../desktop/src/shared/projectCoordinator";
+export type { CoordinatorSetting, ProjectBrief, ProjectCard } from "../../../desktop/src/shared/projectCoordinator";
+import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
+export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
 type LinkProtonCall<K extends keyof ProtonCalls> = (...args: Parameters<ProtonCalls[K]>) => Awaited<ReturnType<ProtonCalls[K]>>;
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "../../../desktop/src/shared/askCard";
@@ -346,7 +350,16 @@ export type MessageFrom = {
   chatId?: string;
   via: "teamwork" | "task" | "remote";
 };
+/** A project's thread and task states, as the coordinator's thread_status reads them. */
+export type ProjectThreadStatus = {
+  project: { id: string; name: string };
+  coordinator: (CoordinatorSetting & { name: string | null }) | null;
+  threads: { chatId: string; title: string; bot: string | null; botId: string; kind: "job" | "task" | "epic" | "chat"; state: string; startedBy?: "coordinator" | "person"; where?: string; branch?: string; lastReply?: string; updatedAt: number }[];
+  tasks: { id: string; title: string; kind: string; status: string; bot: string | null; chatId?: string; problem?: string; result?: string }[];
+};
 export type Message = {
+  /** In a project chat: a result card about a thread or a task of the project ("project-coordinator-v1"). */
+  projectCard?: ProjectCard;
   /** In a project chat: the agent (and model) the person handed this message to ("project-chat-v1"). */
   agent?: { botId: string; model?: ModelChoice };
   reactions?: { actor: string; emoji: string }[];
@@ -824,6 +837,8 @@ export type ChatSummary = {
   projectChat?: true;
   /** In a project chat: the agent of the last message, who answers the next by default. */
   lastAgent?: string;
+  /** A project thread: who started it, the person or the project's coordinator ("project-coordinator-v1"). */
+  thread?: { by: "person" | "coordinator" };
   /** The member who created it. Missing on an owner chat. */
   createdBy?: string;
   /** The people invited to it ("team-people-v1"): "owner" or a member's id. The owner and the chat's people get it. */
@@ -1537,6 +1552,27 @@ export type TaskKind = "task" | "epic";
 export type TaskStatus = "later" | "ready" | "working" | "review" | "blocked" | "done";
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
 export type TaskReviewMode = "person" | "creator" | "auto" | "bot";
+export type TaskActorKind = "bot" | "person";
+export type TaskActor = { kind: TaskActorKind; id: string };
+export type TaskReviewRule = "all" | "any";
+export type TaskReviewDecision = {
+  decision: "approved" | "changes_requested";
+  note?: string;
+  at: number;
+  byName?: string;
+};
+export type TaskWorkingNote = {
+  id: string;
+  kind: "finding" | "decision" | "blocker" | "handoff";
+  text: string;
+  by: string;
+  botId?: string;
+  at: string;
+  unattended?: boolean;
+  task?: { id: string; title: string; status: string };
+  project?: string;
+  resolved?: { by: string; at: string; reason?: string };
+};
 export type TaskHistoryEntry = {
   at: number;
   by: string;
@@ -1551,9 +1587,17 @@ export type BotTask = {
   title: string;
   body: string;
   botId: string | null;
+  assignee?: TaskActor;
+  orchestrator?: TaskActor;
+  reviewers?: TaskActor[];
+  reviewRule?: TaskReviewRule;
+  reviewDecisions?: Record<string, TaskReviewDecision>;
+  targetDate?: string;
+  todoId?: string;
   priority: TaskPriority;
   status: TaskStatus | "archived";
   createdBy: string;
+  createdByPerson?: string;
   createdChatId?: string;
   review?: TaskReviewMode;
   orchestratorBotId?: string;
@@ -1568,12 +1612,23 @@ export type BotTask = {
   updatedAt: number;
   chatId?: string;
   runId?: string;
+  stoppedAt?: number;
   result?: string;
   problem?: string;
   pendingNote?: { text: string; by: string; byName?: string; from: TaskStatus | "archived"; at: number };
   history?: TaskHistoryEntry[];
   hostId?: string;
   hostName?: string;
+  /** Its task pipeline ("task-pipelines-v1"), the stage it is in, every stage it entered, and an open gate. */
+  pipelineId?: string;
+  stageId?: string;
+  stageHistory?: StageHistoryEntry[];
+  gate?: TaskGate;
+  /** Its worktree thread from a pipeline's Build stage, and that thread's branch. */
+  threadChatId?: string;
+  branch?: string;
+  mergedSha?: string;
+  verifier?: TaskActor;
 };
 export type TaskInput = {
   id?: string;
@@ -1581,7 +1636,12 @@ export type TaskInput = {
   title: string;
   body?: string;
   botId?: string | null;
+  assignee?: TaskActor | null;
   orchestratorBotId?: string | null;
+  orchestrator?: TaskActor | null;
+  reviewers?: TaskActor[];
+  reviewRule?: TaskReviewRule | null;
+  targetDate?: string | null;
   projectId?: string | null;
   parentId?: string | null;
   dependsOn?: string[];
@@ -1589,10 +1649,18 @@ export type TaskInput = {
   status?: "later" | "ready";
   review?: TaskReviewMode;
   attachments?: { name: string; path: string; kind?: "file" | "directory" }[];
+  pipelineId?: string | null;
+  verifier?: TaskActor | null;
 };
 export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: number; doneAt?: number };
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
 export type Project = {
+  /** The bot wearing the project's Coordinator role, and its model and thinking ("project-coordinator-v1"). */
+  coordinator?: CoordinatorSetting;
+  /** The project's living Brief: goals, decisions and conventions ("project-coordinator-v1"). */
+  brief?: ProjectBrief;
+  /** The task pipeline new tasks in the project move through ("task-pipelines-v1"). */
+  defaultPipelineId?: string;
   folders?: string[];
   mode?: ChatMode;
   id: string;
@@ -1760,11 +1828,16 @@ export type Preferences = {
     highlight?: boolean;
     wrapCode?: boolean;
     timestamps?: boolean;
+    /** The usage line under each reply ("usage-cost-v2"): off by default. */
+    usageLine?: boolean;
+    usageLineShows?: "tokens" | "cost";
   };
   /** Synced agent carousel order ("sync-settings-v1"): bot IDs or canonical `serverId::botId` refs. */
   carouselOrder?: string[];
   /** Synced order of the chips over Threads ("sync-settings-v1"): "all", "unread", "running", "archived", "section:<id>". The leftmost is the view Threads opens on. */
   chatChipOrder?: string[];
+  /** The person's saved task filters ("task-factory-v1"), synced with the desktop app. */
+  taskFilters?: import("../features/work/factory").SavedTaskFilter[];
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures. Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;
@@ -1789,8 +1862,16 @@ export type Preferences = {
   toolCallTimeoutMinutes?: number;
   /** Idle window in minutes before resuming a large chat compacts its prior context with the compaction model (default 60, 0 = off). Missing on an older computer. */
   compactOnResumeMinutes?: number;
+  /** Context window percentage that triggers auto-compaction (25 to 95, default 50). Missing on an older computer. */
+  autoCompactPercent?: number;
+  /** Context window percentage kept verbatim as the compaction retention floor (5 to 50, default 20). Missing on an older computer. */
+  compactKeepPercent?: number;
   /** How allowed tools load on each turn: "always" (default, all allowed tools up front) or "deferred" (on-demand tools behind tool_search). Missing on an older computer. */
   toolLoading?: "always" | "deferred";
+  /** The Botkins harness's model meter ("usage-cost-v2"): auto (frontier models), on or off. */
+  modelMeter?: "auto" | "on" | "off";
+  /** Per-model price overrides, USD per 1M tokens ("usage-cost-v2"). */
+  pricing?: { overrides?: Record<string, { input: number; output: number; cacheRead?: number; cacheWrite?: number }> };
   /** Tools that run in Botkins on a Mac, switched there only: iMessage and Mail. Missing on an older computer or one that isn't a Mac. */
   macTools?: { imessage?: DeviceLevel; mail?: DeviceLevel };
   /** Model used by headless Claude Code artifact sub-runs. */
@@ -1876,8 +1957,8 @@ export type ArtifactPage = { items: Artifact[]; nextCursor: string | null };
 export type ArtifactChunk = { artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null };
 /** `cacheHitRate`: read from cache ÷ (uncached input + read + written), null when no run counts it. Both cache fields are absent from an older computer. */
 /** How the turns of a usage row went. Absent from an older computer. */
-export type UsagePerformance = { medianMs: number | null; firstTokenMs: number | null; toolsPerTurn: number | null; finished: number; failed: number; stopped: number; interrupted: number };
-export type UsageTotals = { turns: number; input: number; output: number; cacheRead: number; cacheWrite?: number; cost: number; aiCredits?: number; priced: number; cacheHitRate?: number | null; performance?: UsagePerformance };
+export type UsagePerformance = { medianMs: number | null; firstTokenMs: number | null; firstTokenSamples?: number; toolsPerTurn: number | null; finished: number; failed: number; stopped: number; interrupted: number };
+export type UsageTotals = { turns: number; input: number; output: number; cacheRead: number; cacheWrite?: number; cost: number; aiCredits?: number; priced: number; cacheHitRate?: number | null; performance?: UsagePerformance } & Partial<Pick<import("../features/usage/view").Totals, "apiCost" | "apiPriced" | "billing" | "fastTurns" | "fastApiCost" | "longContext" | "longContextCost" | "cacheSaved" | "unpriced">>;
 export type UsageReport = {
   days: number;
   totals: UsageTotals;
@@ -1894,9 +1975,13 @@ export type UsageReport = {
   harnesses?: { id: string; label: string }[];
   /** The harness the report was narrowed to, when one was. */
   harness?: string;
-};
-/** What a usage report or its export is narrowed to. */
-export type UsageFilter = { harness?: string };
+} & Pick<import("../features/usage/view").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing">;
+/** What a usage report or its export is narrowed to, and its grouping ("usage-cost-v2": more than a harness). */
+export type UsageFilter = { harness?: string; botId?: string; chatId?: string; billing?: import("../features/usage/view").BillingKind; group?: import("../features/usage/view").UsageGroup };
+/** One turn of the ledger ("usage-cost-v2", desktop/usage.mjs turnRow). `apiCost` null is unpriced. */
+export type UsageTurn = { runId: string; chatId: string; title?: string; botId?: string; time: number; model: string; harness: string; billing: import("../features/usage/view").BillingKind; input: number; output: number; cacheRead: number; cacheWrite: number; cacheHitRate: number | null; requests: number | null; apiCost: number | null; cost: number | null; aiCredits?: number; speed?: "fast" | "ultrafast"; cacheSaved?: number; durationMs: number | null };
+/** One chat's usage ("usage-cost-v2"): the /cost data. */
+export type ChatUsage = { chatId: string; title: string; botId: string; botName: string; totals: UsageTotals; latest: UsageTurn | null; turns: UsageTurn[] };
 /** The Usage screen's export ("usage-export-v1"): this view or the full report, as CSV, PNG or HTML, portrait or landscape. */
 export type UsageExportRequest = { days: number; harness?: string; tab: "overview" | "harnesses" | "models" | "bots" | "activity" | "limits"; scope: "view" | "full"; format: "csv" | "png" | "html"; orientation?: "portrait" | "landscape"; dark?: boolean };
 
@@ -1941,6 +2026,7 @@ export type UsageExportRequest = { days: number; harness?: string; tab: "overvie
  * "project-jobs-v1" (a project's jobs: a prompt per bot, each in its own chat and git worktree; `ChatSummary.job` and eight calls),
  * "project-artifacts-v1" (artifacts attached to a project: `Project.artifacts` and three calls).
  * "project-chat-v1" (a project's own chat: `projectChat`, `ChatSummary.projectChat` and `lastAgent`, and `send`'s `agent`: the agent, and its model, per message).
+ * "project-coordinator-v1" (a project's Coordinator and Brief: `Project.coordinator` and `brief`, `ChatSummary.thread`, `Message.projectCard`, and five calls).
  * "sync-push-v1" (sealed sync updates on an open relay request),
  * "sync-stream-v1" (sealed follow updates on one streamed direct HTTP response with x-botkins-stream: frames-v1),
  * "stream-appends-v1" (boolean indicators and cursor-based text), "text-chunks-v1" (word chunks), and
@@ -2352,6 +2438,10 @@ export type Workflow = {
   lastRunAt?: number | null;
   /** Set when GitHub ended the binding this workflow's GitHub trigger rides on. */
   githubRevoked?: { installationId: number; accountLogin: string; reason: "removed" | "suspended" };
+  /** Scoped to a project, and a task pipeline of stages ("task-pipelines-v1"). */
+  projectId?: string;
+  mode?: "graph" | "pipeline";
+  stages?: PipelineStage[];
 };
 export type WorkflowGithubUncertainInfo = {
   nodeId?: string;
@@ -3161,6 +3251,14 @@ export type Calls = {
   startProjectChat(botIds: string[], projectId: string, mode?: ChatMode, folder?: string | null): string;
   /** A project's own chat, made the first time ("project-chat-v1"). Returns its id. */
   projectChat(projectId: string, botId?: string): string;
+  /** A project's Coordinator ("project-coordinator-v1", owner only): the bot wearing the role, or null for none. */
+  setProjectCoordinator(projectId: string, coordinator: CoordinatorSetting | null): CoordinatorSetting | null;
+  projectBrief(projectId: string): ProjectBrief;
+  /** Replaces the project's Brief ("" empties it). */
+  setProjectBrief(projectId: string, text: string): ProjectBrief;
+  projectThreadStatus(projectId: string): ProjectThreadStatus;
+  /** Opens a thread for a bot in the project: a worktree (the default with a folder), the checkout, or a plain chat. */
+  startProjectThread(projectId: string, options: { botId: string; prompt: string; where?: "worktree" | "checkout" | "chat"; title?: string }): { chatId: string; where: string; branch?: string };
   /** Jobs ("project-jobs-v1", owner only; docs/link-contract.md). */
   projectJobSetup(projectId: string, folder?: string): JobSetup;
   /** The person saw the setup commands and said yes: `hash` is from projectJobSetup. */
@@ -3262,6 +3360,16 @@ export type Calls = {
   previewCadence(cadence: Cadence, timezone?: string): { nextAt: number | null; summary: string; timezone: string };
   saveTask(task: TaskInput): string;
   moveTask(id: string, status: TaskStatus | "archived", options?: { note?: string }): void;
+  reviewTask(id: string, decision: "approved" | "changes_requested", note?: string): BotTask;
+  /** Task pipelines ("task-pipelines-v1"). */
+  taskPipelines(projectId?: string | null): TaskPipeline[];
+  saveTaskPipeline(pipeline: { id?: string; name: string; description?: string; projectId?: string | null; stages: PipelineStage[] }): TaskPipeline;
+  deleteTaskPipeline(id: string): void;
+  setProjectPipeline(projectId: string, pipelineId: string | null): string | null;
+  setTaskPipeline(taskId: string, pipelineId: string | null): string;
+  moveTaskStage(taskId: string, stageId: string, note?: string): string;
+  taskStageGate(taskId: string, decision: "approve" | "send_back" | "ship", note?: string): string;
+  taskNotes(id: string): TaskWorkingNote[];
   startTask(id: string): void;
   deleteTask(id: string): void;
   workflowsList(): { workflows: Workflow[]; runs: WorkflowRun[] };
@@ -3350,6 +3458,12 @@ export type Calls = {
   updateTodo(projectId: string, todoId: string, patch: { text?: string; done?: boolean }): void;
   deleteTodo(projectId: string, todoId: string): void;
   usage(days: number, filter?: UsageFilter): UsageReport;
+  /** The per-turn ledger, newest first. Needs "usage-cost-v2". */
+  usageTurns(options?: { chatId?: string; botId?: string; limit?: number }): UsageTurn[];
+  /** One chat's usage, the /cost data. Needs "usage-cost-v2". */
+  chatUsage(chatId: string, options?: { limit?: number }): ChatUsage;
+  /** Where prices come from, the overrides, and with a model its price. Needs "usage-cost-v2". */
+  usagePrices(model?: string): import("../features/usage/view").PriceInfo;
   /** The usage table of 7, 30 or 90 days as the text of a .csv file. Needs "files-v1". */
   exportUsageText(days: number, filter?: UsageFilter): SharedFile;
   /** The Usage screen's export as a file. Needs "usage-export-v1". */

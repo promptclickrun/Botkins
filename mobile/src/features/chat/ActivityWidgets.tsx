@@ -20,7 +20,8 @@ import {
 import { useEffect, useState } from "react";
 import { Platform, type StyleProp, type TextStyle, View } from "react-native";
 import type { Step } from "@/link/types";
-import { radius, space, T, Tap, useTheme } from "@/ui";
+import { BreathDot, radius, space, T, Tap, useTheme } from "@/ui";
+import { Shimmer } from "@/ui/Shimmer";
 import {
   type FoldBlock,
   type OpenWorkGroup,
@@ -144,6 +145,7 @@ export function IconStack({
 /** Subtle shimmer pulse for live thinking and work summaries. */
 export function ShimmerLabel({
   text,
+  active,
   variant = "subhead",
   weight,
   color = "muted",
@@ -151,7 +153,6 @@ export function ShimmerLabel({
   style,
 }: {
   text: string;
-  /** Whether the work is under way. The label is still either way (battery review, 2026-12-05). */
   active: boolean;
   variant?: "subhead" | "footnote" | "caption" | "body";
   weight?: "400" | "500" | "600" | "700";
@@ -159,10 +160,16 @@ export function ShimmerLabel({
   numberOfLines?: number;
   style?: StyleProp<TextStyle>;
 }) {
-  return (
-    <T variant={variant} weight={weight} color={color} numberOfLines={numberOfLines} style={style}>
+  const line = (tone: typeof color) => (
+    <T variant={variant} weight={weight} color={tone} numberOfLines={numberOfLines} style={style}>
       {text}
     </T>
+  );
+  // The T3 Code band (ui/Shimmer.tsx): stepped sweeps with rests, still when useMotion says no.
+  return (
+    <Shimmer on={active} lit={line("ink")} style={{ flexShrink: 1 }}>
+      {line(color)}
+    </Shimmer>
   );
 }
 
@@ -187,7 +194,7 @@ export function WorkingPill({ startedAt }: { startedAt: number }) {
           borderColor: colors.line,
         }}
       >
-        <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: colors.accent, opacity: 0.9 }} />
+        <BreathDot color={colors.accent} />
         <T variant="footnote" weight="600" color="ink2">
           Working
         </T>

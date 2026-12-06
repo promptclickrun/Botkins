@@ -1,4 +1,4 @@
-// Your computer's window: how the app on the computer looks (its Settings › Appearance and
+// <Computer>'s app: how the app on the computer looks (its Settings › Appearance and
 // Settings › Side menu). Each control shows only when the computer sends its field; an older one
 // sends fewer. The theme and font lists are the desktop's, by the same ids as the phone's.
 import { MenuView } from "@react-native-menu/menu";
@@ -39,7 +39,9 @@ export default function Window() {
   const { colors, dark } = useTheme();
   const online = useOnline();
   const settings = useSettings();
-  const platform = usePart("meta")?.platform;
+  const meta = usePart("meta");
+  const platform = meta?.platform;
+  const appTitle = (meta?.name?.trim() || "Your computer") + "'s app";
   const [look, holdLook] = useHeld(settings?.appearance);
   const [prefs, holdPrefs] = useHeld(settings && { linkPreviews: settings.linkPreviews, readAloud: settings.readAloud });
   const [sidebar, holdSidebar] = useHeld<Sidebar>(settings?.sidebar);
@@ -47,7 +49,7 @@ export default function Window() {
   const spaces = useSpacesOn();
   if (!settings || !look || !prefs)
     return (
-      <Page title="Your computer's window">
+      <Page title={appTitle}>
         <Loading />
       </Page>
     );
@@ -72,7 +74,7 @@ export default function Window() {
   const show = (place: Place, on: boolean) => setSidebar(placeShown(sidebar, spaces, place, on));
 
   return (
-    <Page title="Your computer's window" caption="How Botkins looks on your computer">
+    <Page title={appTitle} caption="How Botkins looks on that computer">
       {look.colorTheme !== undefined && (
         <View>
           <Label>Theme</Label>

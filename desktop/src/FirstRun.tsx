@@ -7,7 +7,7 @@
 // The steps' own screens fill the open step: src/Welcome.tsx the first, src/FirstBot.tsx the
 // second. The third needs no screen: making the bot opens its chat, with a few things to try.
 import type { ReactNode, Ref } from "react";
-import { Check } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { BrandTrio } from "./BrandBots";
 import { isConnected, useProviders } from "./providers";
 import "./firstrun.css";
@@ -17,6 +17,8 @@ export type OtherPath = "computer" | "team" | "node";
 const OTHERS: { id: OtherPath; label: string }[] = [
   { id: "computer", label: "Connect to another computer" },
   { id: "team", label: "Join a team" },
+];
+const ADVANCED_OTHERS: { id: OtherPath; label: string }[] = [
   { id: "node", label: "Set up as a node host" },
 ];
 
@@ -100,6 +102,19 @@ export function FirstRunFrame({
                 {o.label}
               </button>
             ))}
+            <details className="firstrun-advanced">
+              <summary>
+                <ChevronRight size={13} aria-hidden="true" />
+                Advanced setup
+              </summary>
+              <span className="firstrun-advanced-links">
+                {ADVANCED_OTHERS.map((o) => (
+                  <button key={o.id} type="button" className="firstrun-other" onClick={() => other(o.id)}>
+                    {o.label}
+                  </button>
+                ))}
+              </span>
+            </details>
           </footer>
         )}
       </div>

@@ -90,7 +90,7 @@ export class SessionPool extends ModelProvider {
       if (current()) return session[key](...args);
       if (["close", "abort"].includes(key)) return Promise.resolve();
       if (key === "isAlive") return false;
-      throw Error("This session is no longer open.");
+      return Promise.reject(Object.assign(Error("This session is no longer open."), { code: "BOTKINS_SESSION_CLOSED" }));
     };
     return new Proxy({ send: wrap("send") }, {
       get(handle, key) {

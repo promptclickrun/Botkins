@@ -65,6 +65,7 @@ export function useComposerVoice({
   const provider = useRef<string | undefined>(undefined);
   // The recording's binding (beginDictation): the computer it is sent to, or none once that computer is no longer shown.
   const dictation = useRef<string | null>(null);
+  const startingLive = useRef(false);
   const liveState = useLive();
   // The dock's keyboard button puts the message box back while the call goes on. Each call starts docked.
   const [typing, setTyping] = useState(false);
@@ -179,6 +180,8 @@ export function useComposerVoice({
   }
 
   async function live() {
+    if (startingLive.current) return;
+    startingLive.current = true;
     setNote(null);
     // The view this click was made in, taken before the settings are read or a chat is made.
     const selection = shownSelection;
@@ -205,6 +208,8 @@ export function useComposerVoice({
       startLive(id, provider, botVoice?.working, provider === "azure" ? azureOriginOf(settings.providers.azure.endpoint) : undefined, selection);
     } catch (e) {
       setNote({ text: voiceError(e), error: true });
+    } finally {
+      startingLive.current = false;
     }
   }
 

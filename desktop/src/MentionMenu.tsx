@@ -173,7 +173,13 @@ export function MentionMenu({
     else groups.push({ name: o.group, items: [{ o, i }] });
   });
   return (
-    <div className="slash-menu mention-menu record-menu" id={id} role="listbox" aria-label={label}>
+    <div
+      className="slash-menu mention-menu record-menu"
+      id={id}
+      role="listbox"
+      aria-label={label}
+      onMouseDown={(e) => e.preventDefault()}
+    >
       {groups.map((g) => (
         <div role="group" aria-labelledby={id + "-g-" + g.name} key={g.name}>
           <div className="slash-heading" id={id + "-g-" + g.name}>
@@ -181,6 +187,7 @@ export function MentionMenu({
           </div>
           {g.items.map(({ o, i }) => (
             <button
+              type="button"
               role="option"
               id={id + "-x" + i}
               aria-selected={i === selected}

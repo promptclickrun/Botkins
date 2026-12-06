@@ -30,6 +30,7 @@ import { chatRowsFor, runRowsFor } from "./run-step-delta.mjs";
 import { jsonFragments, sameFragments } from "./json-cache.mjs";
 import { reasoningPreview } from "./reasoning-preview.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
+import { taskFiltersField } from "./task-factory.mjs";
 import { PullRequests } from "./prs.mjs";
 import { Push } from "./push.mjs";
 import { cleanRelayUrl, RelayHost, roomOf, signWithRelayKey, validRelayKey } from "./relay.mjs";
@@ -2222,6 +2223,7 @@ export class LinkHost extends EventEmitter {
       if ("chatDisplay" in patch) nextView.chatDisplay = chatDisplayField(patch.chatDisplay, view.chatDisplay);
       if ("carouselOrder" in patch) nextView.carouselOrder = carouselOrderField(patch.carouselOrder);
       if ("chatChipOrder" in patch) nextView.chatChipOrder = chatChipOrderField(patch.chatChipOrder);
+      if ("taskFilters" in patch) nextView.taskFilters = taskFiltersField(patch.taskFilters);
       view = nextView;
     }
     this.setTeam({ ...team, views: { ...(team.views ?? {}), [principal.memberId]: view } });
@@ -2654,6 +2656,7 @@ export class LinkHost extends EventEmitter {
       // A script command that Botkins keeps: a member may not remove, turn off or replace it (team.mjs).
       scriptCommand: (name) => Object.hasOwn(state.skills?.scripts ?? {}, name),
       run: (id) => (state.runs ?? []).find((run) => run.id === id),
+      task: (id) => (state.tasks ?? []).find((task) => task.id === id),
       workflow: (id) => (state.workflows ?? []).find((wf) => wf.id === id),
       workflowRun: (id) => (state.workflowRuns ?? []).find((run) => run.id === id),
       // The app says who made each routine once it names "routine-owner-v1".
@@ -2719,6 +2722,10 @@ export class LinkHost extends EventEmitter {
         if (Object.hasOwn(rest, "chatChipOrder")) {
           try { ownPatch.chatChipOrder = chatChipOrderField(rest.chatChipOrder); } catch (e) { throw new Failure(e instanceof Error ? e.message : "Invalid chip order"); }
           delete rest.chatChipOrder;
+        }
+        if (Object.hasOwn(rest, "taskFilters")) {
+          try { ownPatch.taskFilters = taskFiltersField(rest.taskFilters); } catch (e) { throw new Failure(e instanceof Error ? e.message : "Invalid saved task filters"); }
+          delete rest.taskFilters;
         }
         if (Object.keys(ownPatch).length) {
           this.memberView(principal, method, [ownPatch], state);

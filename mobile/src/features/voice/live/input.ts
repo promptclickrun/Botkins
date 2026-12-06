@@ -115,7 +115,7 @@ export class MicGate {
     this.until = Math.max(this.until, now) + ms;
   }
 
-  /** The app plays `ms` of a sound of its own now. Only the person's voice may interrupt the bot, and this isn't it. */
+  /** The app plays `ms` of a sound of its own now (e.g. the working sound): closes the mic for its echo, while still letting the person barge in if they talk over it. */
   hold(ms: number) {
     if (!(ms > 0)) return;
     this.heldUntil = Math.max(this.heldUntil, this.now() + ms);
@@ -143,6 +143,7 @@ export class MicGate {
   cut() {
     this.sounding = false;
     this.until = -Infinity;
+    this.heldUntil = -Infinity;
     this.cutAt = this.now();
     this.loud = [];
   }
@@ -186,18 +187,22 @@ export class MicGate {
     return now < end ? end - now : null;
   }
 
-  /** One piece of the microphone and its level: what to send now. */
+  /**
+   * One frame of the microphone and its level: what to send now. While the bot or the app's working
+   * sound is playing, normal echo stays quiet, and only sustained loud speech clearly above the
+   * echo counts as a barge-in.
+   */
   frame(data: string, level: number): FrameDecision {
     if (this.open()) {
       const send = this.loud.length ? [...this.loud.map((held) => this.closed(held)), data] : [data];
       this.loud = [];
       return { send: send.filter((piece) => piece !== ""), barge: false };
     }
-    if (this.mode === "push" || !this.allowBargeIn || this.holdingOwn()) {
+    if (this.mode === "push" || !this.allowBargeIn) {
       this.loud = [];
       return { send: this.quietOf(data), barge: false };
     }
-    // The bot is playing. Only talk clearly louder than its echo, for long enough, interrupts it.
+    // The bot (or the app's working sound) is playing. Only talk clearly louder than its echo, for long enough, interrupts it.
     if (level >= Math.max(BARGE_IN.min, this.echo * BARGE_IN.ratio)) {
       this.loud.push(data);
       if (this.loud.length < BARGE_IN.frames) return { send: [], barge: false };

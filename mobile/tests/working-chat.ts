@@ -24,7 +24,7 @@ export const { BotAvatar } = phoneModule("../src/ui/BotAvatar", {
 });
 const { Shimmer } = phoneModule("../src/ui/Shimmer", {
   "react-native": native, "expo-router": router, "react-native-svg": svg,
-  "@react-native-masked-view/masked-view": "Mask", "@/state/useAppActive": foreground,
+  "@react-native-masked-view/masked-view": "Mask", "./useMotion": { useMotion: (on = true) => on, useLoopLedger() {} },
 });
 const elapsed = phoneModule("../src/features/chat/useElapsedClock", { "expo-router": router, "@/state/useAppActive": foreground });
 const motion = { duration() { return this; }, reduceMotion() { return this; } };

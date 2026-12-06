@@ -3,6 +3,8 @@ import { random } from "./crypto.mjs";
 import { SILENT } from "./silent-reply.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
+import { taskFiltersField } from "./task-factory.mjs";
+import { memberCanAccessTask } from "./task-roles.mjs";
 
 export const SCOPE_ACTIONS = Object.freeze({
   agents: Object.freeze(["view", "chat", "create", "manage", "delete"]),
@@ -22,9 +24,9 @@ export const BUILTIN_ROLES = Object.freeze([
 ]);
 export const EVERYONE_GROUP = Object.freeze({ id: "g_everyone", name: "Everyone", roleId: "r_guest" });
 
-export const MEMBER_PREFERENCE_FIELDS = Object.freeze(["appearance", "foldTools", "showThinking", "linkPreviews", "readAloud", "showRoutineChats", "chatDisplay", "carouselOrder", "chatChipOrder"]);
+export const MEMBER_PREFERENCE_FIELDS = Object.freeze(["appearance", "foldTools", "showThinking", "linkPreviews", "readAloud", "showRoutineChats", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters"]);
 /** Preference fields stored per member in `team.views[memberId]` rather than mutating the owner's workspace. */
-export const MEMBER_VIEW_PREFERENCE_FIELDS = Object.freeze(["showRoutineChats", "chatDisplay", "carouselOrder", "chatChipOrder"]);
+export const MEMBER_VIEW_PREFERENCE_FIELDS = Object.freeze(["showRoutineChats", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters"]);
 
 const POLICY = {
   setPreferences: ["settings", "manage"],
@@ -91,6 +93,12 @@ const POLICY = {
   setChatProject: "owner",
   startProjectChat: "owner",
   projectChat: "owner",
+  // A project's Coordinator, Brief and threads ("project-coordinator-v1"): projects are the owner's.
+  setProjectCoordinator: "owner",
+  projectBrief: "owner",
+  setProjectBrief: "owner",
+  projectThreadStatus: "owner",
+  startProjectThread: "owner",
   send: ["agents", "chat"],
   recordVoiceLine: ["agents", "chat"],
   stop: ["agents", "chat"],
@@ -168,7 +176,18 @@ const POLICY = {
   githubAgentSetSettings: "owner",
   githubAgentUnbind: "owner",
   saveTask: "owner",
-  moveTask: "owner",
+  moveTask: ["today", "view"],
+  reviewTask: ["today", "view"],
+  taskNotes: ["today", "view"],
+  // Task pipelines ("task-pipelines-v1"): reading them, moving a task's stage and deciding its gate are a person's on a
+  // task they may act on (checked below); making, removing and binding pipelines are the owner's.
+  taskPipelines: ["today", "view"],
+  moveTaskStage: ["today", "view"],
+  taskStageGate: ["today", "view"],
+  saveTaskPipeline: "owner",
+  deleteTaskPipeline: "owner",
+  setProjectPipeline: "owner",
+  setTaskPipeline: "owner",
   startTask: "owner",
   deleteTask: "owner",
   refreshPanel: ["today", "use"],
@@ -289,6 +308,9 @@ const POLICY = {
   wikiExportPlan: "owner",
   exportWikiFile: "owner",
   usage: "owner",
+  usageTurns: "owner",
+  chatUsage: "owner",
+  usagePrices: "owner",
   exportUsageText: "owner",
   exportUsageFile: "owner",
   cacheInfo: "owner",
@@ -678,6 +700,7 @@ export function viewOf(team, memberId) {
     ...(view?.chatDisplay && typeof view.chatDisplay === "object" && { chatDisplay: view.chatDisplay }),
     ...(Array.isArray(view?.carouselOrder) && { carouselOrder: view.carouselOrder }),
     ...(Array.isArray(view?.chatChipOrder) && { chatChipOrder: view.chatChipOrder }),
+    ...(Array.isArray(view?.taskFilters) && { taskFilters: view.taskFilters }),
   };
 }
 
@@ -1198,6 +1221,9 @@ function isMemberViewPrefsOnly(patch) {
   if ("chatChipOrder" in patch) {
     try { chatChipOrderField(patch.chatChipOrder); } catch { return false; }
   }
+  if ("taskFilters" in patch) {
+    try { taskFiltersField(patch.taskFilters); } catch { return false; }
+  }
   return true;
 }
 function botIdOf(method, args) {
@@ -1392,6 +1418,13 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     if (!routine || maker !== principal.memberId) return "That routine belongs to the owner or another member.";
     if (!visible(role, routine.botId)) return "That bot isn't available to your team role.";
   }
+  // Task actor roles ("task-roles-v1"): a team member may act on or inspect notes of a task where they are assigned, a reviewer, or the orchestrator.
+  if (method === "moveTask" || method === "reviewTask" || method === "taskNotes" || method === "moveTaskStage" || method === "taskStageGate") {
+    const targetTask = typeof args[0] === "string" ? lookup("task", args[0], lookups) : null;
+    if (!targetTask || !memberCanAccessTask(targetTask, principal.memberId)) {
+      return "Only the owner or a person assigned to or reviewing this task can do that.";
+    }
+  }
   const chatId = chatIdOf(method, args, lookups);
   if (chatId) {
     const chat = lookup("chat", chatId, lookups);
@@ -1574,6 +1607,15 @@ export function filterParts(parts, principal, team, extra = {}) {
   const out = { ...parts };
   // `sections` are the owner's arrangement of Home; a member arranges their own view (below).
   for (const name of ["credentials", "channels", "phones", "asks", "voice", "host", "projects", "projectPanels", "tasks", "templates", "sections"]) delete out[name];
+  // Tasks assigned to, reviewed by, or orchestrated by this team member ("task-roles-v1") stay visible to them.
+  if (Array.isArray(parts.tasks)) {
+    const memberTasks = parts.tasks.filter((task) => memberCanAccessTask(task, me));
+    if (memberTasks.length) {
+      const parentIds = new Set(memberTasks.map((t) => t.parentId).filter(Boolean));
+      const parentEpics = parentIds.size ? parts.tasks.filter((t) => t.kind === "epic" && parentIds.has(t.id) && !memberTasks.some((m) => m.id === t.id)) : [];
+      out.tasks = [...memberTasks, ...parentEpics];
+    }
+  }
   // A bot as a member sees it: without what the owner wrote for it or where it came from, and with
   // the member's own hidden and pinned marks and order. The owner's marks are the owner's.
   const mayManage = can("agents", "manage");
@@ -1675,6 +1717,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     if (view.chatDisplay) out.settings.chatDisplay = view.chatDisplay;
     if (Array.isArray(view.carouselOrder)) out.settings.carouselOrder = view.carouselOrder;
     if (Array.isArray(view.chatChipOrder)) out.settings.chatChipOrder = view.chatChipOrder;
+    if (Array.isArray(view.taskFilters)) out.settings.taskFilters = view.taskFilters;
   }
   if (mayManage && parts.settings?.fastMode) out.settings.fastMode = parts.settings.fastMode;
   out.revs = {};

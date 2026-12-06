@@ -3,9 +3,8 @@
 // the screen this component is on can be seen, and the app is in front. A loop that reads it stops
 // when any of the four changes, and a component that never asks (enabled false) subscribes to nothing.
 //
-// The rule for what may loop at all: a status mark that shows for as long as a bot works (a dot, a
-// todo in progress, "Waiting on you") is drawn still, whatever this says. Only a loader for a short
-// wait, a bot's face and a control's own decoration may move, and only while this is true.
+// A mark that shows for as long as a bot works moves in steps with rests (WorkMarks.tsx, Shimmer.tsx),
+// never in a frame loop.
 // tests/motion.test.ts checks that every infinite loop under src reads this hook.
 import { useEffect } from "react";
 import { type ResourceHandle, trackResource } from "@/state/ledger";

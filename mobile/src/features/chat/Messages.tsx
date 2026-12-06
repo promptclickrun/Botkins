@@ -10,8 +10,10 @@ import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withDelay
 import { captureViewToFile, exportMessagePdf, hasNativeExport } from "../../../modules/botkins-export";
 import type { Artifact, Bot, Message, Run, Step } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
-import { useChat, useModels, usePart } from "@/state/hooks";
+import { useChat, useModels, usePart, useWatchedChat } from "@/state/hooks";
 import { agentCaption } from "@/features/projects/projectChat";
+import { chatRuns } from "./contextMath";
+import { chatLine, type CostRun, runningApi } from "./costMeter";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { showToast } from "@/state/store";
@@ -31,6 +33,7 @@ import { WorkflowActionCard } from "./WorkflowActionCard";
 import { A2uiSurface } from "./A2uiSurface";
 import { readAloudText } from "./readAloudText";
 import { IncomingAgentRail } from "./AgentMessageRail";
+import { ProjectResultCard } from "@/features/projects/ProjectResultCard";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { useChatPeople } from "./ChatPeopleLook";
 import { authorOf, personTag, sideOf } from "./chatSides";
@@ -49,6 +52,7 @@ import type { MessageMenuActions } from "./messageMenu";
 import { reminderExcerpt, type ReminderWhen } from "./messageReminder";
 import { formatAsPlainText, formatForIMessage, shareableMarkdown, type CopyFormat } from "./messageExport";
 import { openMessageMenu } from "./messageMenuOpen";
+import { SwipeMessage } from "./SwipeMessage";
 export type { Item };
 
 /** What a held message's drawer can do beyond copying, selecting and reading: react, quote it in a reply, set a reminder, fork the chat from it, mark the chat unread, and pin the message. */
@@ -364,6 +368,23 @@ function Cards({
 function Reactions({ message }: { message: Message }) {
   if (!message.reactions?.length) return null;
   return <T variant="callout">{message.reactions.map(r => r.emoji).join(" ")}</T>;
+}
+
+/**
+ * A bubble that swipes: right replies (the same as Reply in its menu), left shows its time. With
+ * timestamps on, the time is already there, so only the reply swipe is left; with no reply either,
+ * the bubble is drawn as it is.
+ */
+function SwipeRow({ message, actions, timestamps, children }: { message: Message; actions?: MessageActions; timestamps: boolean; children: ReactNode }) {
+  const format = useContext(MessageTimestamp);
+  const onReply = actions && message.text?.trim() ? () => actions.onReply(message.text) : undefined;
+  const time = timestamps ? undefined : message.time;
+  if (!onReply && !time) return <>{children}</>;
+  return (
+    <SwipeMessage onReply={onReply} time={time} format={format}>
+      {children}
+    </SwipeMessage>
+  );
 }
 
 function Stamp({ time, align }: { time?: number; align: "flex-start" | "flex-end" }) {
@@ -829,6 +850,8 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   // written (under the text in the person's own message). A reply still
   // being written is left alone until it ends, so half a path is never asked about.
   const links = useMessageLinks(chatId, message.text ?? "", message.role !== "command" && !(latest && run?.status === "Working"));
+  // A project's result card ("project-coordinator-v1"): Botkins' notice about a thread or a task, never a bot's reply.
+  if (message.projectCard) return <ProjectResultCard card={message.projectCard} bots={bots} onOpenChat={onOpenChat} />;
   if (message.role === "user") {
     if (isAgentMessage(message)) {
       return <IncomingAgentRail message={message} bots={bots} onOpenChat={onOpenChat} />;
@@ -846,7 +869,11 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     const side = sideOf(message, me);
     const author = authorOf(message);
     const person = side === "left" ? (people.get(author) ?? { id: author, name: personTag(message, undefined, me, people) }) : undefined;
-    return <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} agentBots={chat?.projectChat ? bots : undefined} />;
+    return (
+      <SwipeRow message={message} actions={actions} timestamps={timestamps}>
+        <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} agentBots={chat?.projectChat ? bots : undefined} />
+      </SwipeRow>
+    );
   }
   if (message.role === "command") {
     const hasSurfaces = !!message.a2uiSurfaces?.length;
@@ -887,7 +914,9 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       ) : message.voiceCaption ? (
         <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} />
       ) : message.textFromCards && message.a2uiSurfaces?.length ? null : (
-        <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={links.parts} />
+        <SwipeRow message={message} actions={actions} timestamps={timestamps}>
+          <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={links.parts} />
+        </SwipeRow>
       )}
       {!!message.a2uiSurfaces?.length &&
         message.a2uiSurfaces.map((surface) => (
@@ -901,6 +930,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
           </CardHold>
         ))}
       <Reactions message={message} />
+      {end && run && <UsageLine chatId={chatId} run={run as CostRun} />}
       {/* A proactive alert: what the bot offers to do, and "Not now". */}
       {!!message.alert && !!speaker && <AlertActions botId={speaker} alert={message.alert} chatId={chatId} />}
       <ReplyFooter
@@ -918,6 +948,29 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     </View>
   );
 });
+
+/**
+ * Settings › Chat › Show usage under replies: one faint caption under a turn's last reply, with its
+ * tokens (and cost). No motion. It is drawn here only: never part of the message, so it is not
+ * copied, exported, read aloud or sent to a model.
+ */
+function UsageLine({ chatId, run }: { chatId: string; run: CostRun }) {
+  const on = useChatPrefs((prefs) => prefs.usageLine);
+  const shows = useChatPrefs((prefs) => prefs.usageLineShows);
+  const recent = usePart("runs");
+  const view = useWatchedChat(chatId);
+  if (!on || run.status === "Working") return null;
+  const chatApi = shows === "cost" ? runningApi(chatRuns(chatId, recent, view?.runs) as CostRun[]).get(run.id) : undefined;
+  const line = chatLine(run, shows, chatApi);
+  if (!line) return null;
+  return (
+    <View accessible accessibilityLabel={"Usage: " + line} style={{ paddingTop: 2 }}>
+      <T variant="caption" weight="400" color="muted" numberOfLines={2} style={{ fontVariant: ["tabular-nums"] }} selectable={false}>
+        {line}
+      </T>
+    </View>
+  );
+}
 
 /** The quiet line in a run the computer gave more turns by itself: "↻ Kept going: 3 plan steps were open". */
 export function KeptNote({ line }: { line: string }) {
