@@ -13,7 +13,7 @@ import { EmptyState, Group, Label, Row, Sheet, useTheme } from "@/ui";
 import { EXPORT_FORMATS, EXPORT_ORIENTATIONS, EXPORT_SCOPES, type ExportFormat, type ExportOrientation, type ExportScope, isUsageTab, rangeLabel, tabLabel } from "./view";
 
 export default function UsageExport() {
-  const params = useLocalSearchParams<{ days?: string; harness?: string; tab?: string; harnessLabel?: string; from?: string; to?: string; hostId?: string }>();
+  const params = useLocalSearchParams<{ days?: string; harness?: string; tab?: string; harnessLabel?: string; from?: string; to?: string; hostId?: string; hostName?: string }>();
   const { colors, dark } = useTheme();
   const can = useCapability("usage-export-v1");
   const online = useOnline();
@@ -21,6 +21,7 @@ export default function UsageExport() {
   const tab = isUsageTab(params.tab) ? params.tab : "overview";
   const harness = params.harness || "";
   const hostId = params.hostId || "";
+  const hostName = params.hostName || "";
   const range = params.from && params.to && Number.isFinite(Number(params.from)) && Number.isFinite(Number(params.to)) ? { from: Number(params.from), to: Number(params.to) } : undefined;
   const [scope, setScope] = useState<ExportScope>("view");
   const [format, setFormat] = useState<ExportFormat>("csv");
@@ -46,7 +47,7 @@ export default function UsageExport() {
     setBusy(false);
   };
 
-  const viewNote = tabLabel(tab) + " · " + (range ? rangeLabel(range) : days + " days") + (harness ? " · " + (params.harnessLabel || harness) : "");
+  const viewNote = [hostName, tabLabel(tab), range ? rangeLabel(range) : days + " days", harness ? params.harnessLabel || harness : ""].filter(Boolean).join(" · ");
   return (
     <Sheet title="Export usage" action="Export" onAction={() => void go()} actionDisabled={!can || !online || busy} actionLoading={busy}>
       {!can ? (

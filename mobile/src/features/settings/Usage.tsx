@@ -512,11 +512,27 @@ export default function Usage() {
   const canExport = useCapability("files-v1");
   const canExportMore = useCapability("usage-export-v1");
   const [exporting, setExporting] = useState(false);
-  const exportHostId = multiHost && effectiveHostFilter !== "all" ? effectiveHostFilter : undefined;
+  const exportHostId = multiHost
+    ? effectiveHostFilter !== "all"
+      ? effectiveHostFilter
+      : unifiedHosts.some((h) => h.id === settingsHostPref)
+        ? settingsHostPref!
+        : (currentPairing?.serverId ?? unifiedHosts[0]?.id)
+    : undefined;
+  const exportHostName = exportHostId ? unifiedHosts.find((h) => h.id === exportHostId)?.name : undefined;
   const exportFile = async () => {
     if (canExportMore) {
       const label = harness ? (last?.harnesses?.find((h) => h.id === harness)?.label ?? harness) : "";
-      router.push({ pathname: "/settings/usage-export", params: { days: String(days), tab, ...(harness && { harness, harnessLabel: label }), ...(custom && { from: String(custom.from), to: String(custom.to) }), ...(exportHostId && { hostId: exportHostId }) } });
+      router.push({
+        pathname: "/settings/usage-export",
+        params: {
+          days: String(days),
+          tab,
+          ...(harness && { harness, harnessLabel: label }),
+          ...(custom && { from: String(custom.from), to: String(custom.to) }),
+          ...(exportHostId && { hostId: exportHostId, ...(exportHostName && { hostName: exportHostName }) }),
+        },
+      });
       return;
     }
     setExporting(true);

@@ -644,6 +644,9 @@ function mergeTotals(list: Totals[]): Totals {
     }
   }
   const performance = mergePerformance(list.map((t) => ({ turns: t.turns || 0, perf: t.performance })));
+  // Preserve cost-report metadata (`apiCost: 0` when at least one host supports usage-cost-v2, and `billing` when present)
+  // so `hasCost(merged)` stays true for zero-turn combined reports too.
+  const anyApiCost = list.some((t) => typeof t.apiCost === "number");
   return {
     turns,
     input,
@@ -654,7 +657,7 @@ function mergeTotals(list: Totals[]): Totals {
     ...(cacheSaved ? { cacheSaved } : {}),
     cost,
     priced,
-    ...(apiPriced || apiCost ? { apiCost, apiPriced } : {}),
+    ...(anyApiCost || apiPriced || apiCost ? { apiCost, apiPriced } : {}),
     ...(unpriced ? { unpriced } : {}),
     ...(aiCredits ? { aiCredits } : {}),
     ...(fastTurns ? { fastTurns, fastApiCost } : {}),

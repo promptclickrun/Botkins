@@ -705,5 +705,10 @@ test("routeUnifiedCall routes simulators.* by chatId without stripping args[0].h
       args: [{ hostId: "all" }],
     },
   );
+
+  // Desktop usage exports stay local so Electron's save dialog never forwards raw RPCs to a remote host.
+  for (const method of ["saveUsageExport", "exportUsage", "exportUsageText", "exportUsageFile"]) {
+    assert.equal(routeUnifiedCall(method, [], { settingsHost: "srv-linux" }).kind, "local");
+  }
 });
 

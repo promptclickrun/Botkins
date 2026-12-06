@@ -864,16 +864,18 @@ export async function setPrimaryHost(serverId: string | null) {
   setPrefs({ primaryHost: serverId });
   if (!serverId) return;
   if (!kept.list.some((item) => item.serverId === serverId)) return;
-  // In unified mode, default settingsHost to the new primary if it wasn't explicitly pinned elsewhere (or follow it).
+  // In unified mode, make sure the chosen primary host is actually included before making it primary.
+  if (usePrefs.getState().unifiedHosts && usePrefs.getState().excludedUnifiedHosts.includes(serverId)) {
+    return;
+  }
+  // Default settingsHost to the new primary so host-scoped screens follow the newly starred primary host.
   if (kept.current !== serverId) {
     kept = using(kept, serverId);
     await saveIndex().catch(() => {});
     if (usePrefs.getState().unifiedHosts) {
       setPrefs({ settingsHost: serverId });
-      startOver();
-    } else {
-      startOver();
     }
+    startOver();
   } else if (usePrefs.getState().unifiedHosts && usePrefs.getState().settingsHost !== serverId) {
     setSettingsHost(serverId);
   }
