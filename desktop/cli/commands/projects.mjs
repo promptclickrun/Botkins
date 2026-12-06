@@ -90,6 +90,8 @@ const taskText = (t) =>
     t.targetDate ? "Target date: " + safe(t.targetDate) : null,
     t.progress ? "Progress: " + t.progress.done + "/" + t.progress.total + " done" + (t.progress.review ? ", " + t.progress.review + " in review" : "") + (t.progress.working ? ", " + t.progress.working + " working" : "") + (t.progress.blocked ? ", " + t.progress.blocked + " blocked" : "") + "." : null,
     t.project ? "Project: " + safe(t.project.name) : null,
+    t.pipeline ? "Pipeline: " + safe(t.pipeline.name ?? t.pipeline.id) + (t.stage ? ". Stage: " + safe(t.stage.name) : "") + (t.gate ? ". Waiting on: " + t.gate.waitingOn.map((a) => safe(a.name)).join(", ") : "") + (t.branch ? ". Branch: " + safe(t.branch) : "") : null,
+    t.stageHistory?.length ? "Stages: " + t.stageHistory.map((h) => safe(h.name) + (h.outcome ? " (" + h.outcome.replace("_", " ") + ")" : " (now)")).join(" → ") : null,
     t.parent ? "Part of: " + safe(t.parent.title) + " (" + t.parent.status + ")" : null,
     t.dependsOn?.length ? "Waits on: " + t.dependsOn.map((other) => safe(other.title) + " (" + other.status + ")").join(", ") + (t.waitingOn?.length ? "" : ". All of them are finished.") : null,
     t.subtasks?.length ? "Parts: " + t.subtasks.map((other) => safe(other.title) + " (" + other.status + ")").join(", ") : null,
@@ -393,6 +395,17 @@ export const projectsCommands = {
           );
         },
       },
+      pipeline: {
+        summary: "Show or set a project's default task pipeline",
+        usage: "botkins projects pipeline <project> [<pipeline>]",
+        arguments: [{ name: "project", required: true }, { name: "pipeline" }],
+        details: "New tasks in the project move through its default pipeline's stages (the built-in Software pipeline: Spec, Build in a git worktree, Review, Verify, Ship). An epic's own pipeline wins over it. none clears it. `botkins workflows pipelines` lists them.",
+        async run(context) {
+          if (!context.args.length || context.args.length > 2) throw usage("Give the project, and a pipeline to set (or none).");
+          const r = await context.client.call("projects.pipeline", context.args[0], ...(context.args[1] !== undefined ? [context.args[1]] : []));
+          context.print(r, (x) => (x.pipeline ? safe(x.project.name) + " uses the " + safe(x.pipeline.name) + " pipeline: " + x.pipeline.stages.map(safe).join(" → ") + "." : safe(x.project.name) + " has no default pipeline: its tasks use the plain lanes."));
+        },
+      },
       brief: {
         summary: "Show or replace a project's Brief",
         usage: "botkins projects brief <project> [--text <text>] [--text-file <path>] [--clear]",
@@ -608,7 +621,7 @@ export const projectsCommands = {
       },
       add: {
         summary: "Add a task or epic",
-        usage: "botkins tasks add <title>… [--kind <task|epic>] [--details <text>] [--details-file <path>] [--attach <path>]… [--bot <bot>] [--assignee <actor>] [--orchestrator <actor>] [--reviewer <actor>]… [--review-rule <all|any>] [--target-date <YYYY-MM-DD>] [--review <mode>] [--priority <priority>] [--status <lane>] [--project <project>] [--parent <task>] [--after <task>]… [--yes]",
+        usage: "botkins tasks add <title>… [--kind <task|epic>] [--details <text>] [--details-file <path>] [--attach <path>]… [--bot <bot>] [--assignee <actor>] [--orchestrator <actor>] [--reviewer <actor>]… [--review-rule <all|any>] [--target-date <YYYY-MM-DD>] [--review <mode>] [--priority <priority>] [--status <lane>] [--project <project>] [--parent <task>] [--after <task>]… [--pipeline <pipeline>] [--verifier <actor>] [--yes]",
         options: {
           ...YES,
           ...TIES,
@@ -625,6 +638,8 @@ export const projectsCommands = {
           review: { type: "string", value: "mode", about: "person, creator, bot, or auto" },
           priority: { type: "string", value: "priority", about: "low, normal (the default), high or urgent" },
           status: { type: "string", value: "lane", about: "later (the default) or ready" },
+          pipeline: { type: "string", value: "pipeline", about: "A task pipeline (name or id, such as Software). On an epic its new child tasks move through it. none: the plain lanes" },
+          verifier: { type: "string", value: "actor", about: "Who runs a pipeline's Verify stage (defaults to the assignee)" },
         },
         arguments: [{ name: "title", required: true, many: true }],
         details: "A task with --status ready and a bot starts by itself when the bot is free: a turn of the bot's model, in a chat of its own. Without --status, it waits in Later. With --kind epic it groups child tasks under one effort and shares project and orchestrator defaults with them. With --orchestrator <bot> reviews route to a dedicated orchestration chat so the bot's main chat does not block review. With --after it starts only when each task it waits on is Done, and its message then carries their results. With --project its bot reads and writes that project's working notes (`botkins notes`); the task's chat does not work in the project's folder. A task whose details (else its title) are `/name words` of a script command runs that script with no model: the command, its words and its script are shown and you are asked first (with no terminal it needs --yes).",
@@ -650,6 +665,8 @@ export const projectsCommands = {
             ...(o.project !== undefined && { project: o.project }),
             ...(o.parent !== undefined && { parent: o.parent }),
             ...(o.after !== undefined && { after: o.after }),
+            ...(o.pipeline !== undefined && { pipeline: o.pipeline }),
+            ...(o.verifier !== undefined && { verifier: o.verifier }),
           };
           const added = await withScriptYes(context, (marks) => context.client.call("tasks.add", data, ...marks));
           if (added === undefined) return EXIT.failed;
@@ -746,6 +763,45 @@ export const projectsCommands = {
             ...(o.as !== undefined && { as: o.as }),
           });
           context.print(updated, (t) => "Recorded review on " + safe(t.title) + " (status: " + t.status + ").");
+        },
+      },
+      stage: {
+        summary: "Move a task in a pipeline to one of its stages",
+        usage: "botkins tasks stage <task> <stage> [--note <text>]",
+        options: { note: { type: "string", value: "text", about: "Why it moves (kept in its stage history)" } },
+        arguments: [{ name: "task", required: true }, { name: "stage", required: true }],
+        details: "The stage is its name or id, or done. The stage's entry action runs: a bot starts its work, reviewers are asked, or a gate waits on you.",
+        async run(context) {
+          if (context.args.length !== 2) throw usage("Give the task and the stage.");
+          const updated = await context.client.call("tasks.stage", context.args[0], context.args[1], { ...(context.options.note !== undefined && { note: context.options.note }) });
+          context.print(updated, (t) => safe(t.title) + " is " + (t.status === "done" ? "done." : "at " + safe(t.stage?.name ?? "its stage") + " (" + t.status + ")."));
+        },
+      },
+      gate: {
+        summary: "Approve or send back a task waiting at its pipeline stage's gate",
+        usage: "botkins tasks gate <task> <decision> [--note <text>] [--as <person>]",
+        options: {
+          note: { type: "string", value: "text", about: "A note (the feedback when sending back)" },
+          as: { type: "string", value: "person", about: "The person deciding (defaults to owner)" },
+        },
+        arguments: [{ name: "task", required: true }, { name: "decision", required: true }],
+        details: "The decision is approve, send_back or ship. approve passes the gate: the task moves to its next stage. send_back returns it to an earlier stage with your note, and its bot continues there. ship brings in the task's worktree branch now (it can't be undone).",
+        async run(context) {
+          if (context.args.length !== 2) throw usage("Give the task and the decision: approve, send_back or ship.");
+          const o = context.options;
+          const updated = await context.client.call("tasks.gate", context.args[0], context.args[1], { ...(o.note !== undefined && { note: o.note }), ...(o.as !== undefined && { as: o.as }) });
+          context.print(updated, (t) => safe(t.title) + " is " + (t.status === "done" ? "done." : "at " + safe(t.stage?.name ?? "its stage") + " (" + t.status + ")."));
+        },
+      },
+      pipeline: {
+        summary: "Put a task or an epic into a pipeline, or take it out",
+        usage: "botkins tasks pipeline <task> <pipeline>",
+        arguments: [{ name: "task", required: true }, { name: "pipeline", required: true }],
+        details: "A task enters the pipeline's first stage. On an epic, its new child tasks move through the pipeline. none takes it out: a task keeps its status and moves on the plain lanes.",
+        async run(context) {
+          if (context.args.length !== 2) throw usage("Give the task and the pipeline (or none).");
+          const updated = await context.client.call("tasks.pipeline", context.args[0], context.args[1]);
+          context.print(updated, (t) => safe(t.title) + (t.pipeline ? " moves through " + safe(t.pipeline.name ?? t.pipeline.id) + (t.stage ? ", at " + safe(t.stage.name) : "") + "." : " is on the plain lanes."));
         },
       },
       approve: {

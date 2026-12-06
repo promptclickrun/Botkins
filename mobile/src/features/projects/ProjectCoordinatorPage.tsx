@@ -14,6 +14,9 @@ import { useApp } from "@/state/store";
 import { BotAvatar, EmptyState, Field, Group, Label, Loading, Markdown, Page, Row, space, T, useTheme } from "@/ui";
 import { BarButton } from "./ProjectPage";
 import { briefByline, coordinatorSummary, THINKING_LEVELS, thinkingLabel, type CoordinatorSetting } from "./coordinator";
+import { findPipeline, SOFTWARE_PIPELINE_ID } from "@/features/work/pipelines";
+import { PipelineChips } from "@/features/work/TaskPipeline";
+import { useWorkflows } from "@/state/hooks";
 
 function useProject() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -97,11 +100,38 @@ export function CoordinatorContent({ project }: { project: Project }) {
             </Group>
           </View>
         )}
+        <ProjectPipelineSection project={project} />
         <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
           The coordinator answers in the project chat when you pick no other agent. It starts threads, files tasks, keeps the Brief, and reports back. It asks you before anything that can't be undone, such as a merge or a push.
         </T>
       </View>
     </Page>
+  );
+}
+
+/** A project's default task pipeline ("task-pipelines-v1"): new tasks in it move through its stages. The owner's, as on the computer. */
+function ProjectPipelineSection({ project }: { project: Project }) {
+  const on = useCapability("task-pipelines-v1");
+  const workflows = useWorkflows();
+  const [busy, setBusy] = useState(false);
+  if (!on) return null;
+  const current = findPipeline(workflows, project.defaultPipelineId);
+  const set = async (id: string | null) => {
+    setBusy(true);
+    await attempt(api.setProjectPipeline(project.id, id), id ? "Pipeline set" : "Pipeline cleared");
+    setBusy(false);
+  };
+  return (
+    <View style={{ gap: space.sm }}>
+      <Label>Default pipeline</Label>
+      <PipelineChips projectId={project.id} value={project.defaultPipelineId ?? null} onChange={(id) => void set(id)} none="None" disabled={busy} />
+      <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+        {current
+          ? "New tasks move through " + current.name + ": " + current.stages.map((s) => s.name).join(" → ") + ". An epic can pick its own."
+          : "New tasks use the plain lanes. The Software pipeline adds Spec, Build in a git worktree, Review, Verify and Ship, each with a gate."}
+      </T>
+      {!current && <Row title="Use the Software pipeline" chevron disabled={busy} onPress={() => void set(SOFTWARE_PIPELINE_ID)} />}
+    </View>
   );
 }
 

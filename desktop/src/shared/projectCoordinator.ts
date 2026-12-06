@@ -14,13 +14,18 @@ export type ProjectCard = {
   branch?: string;
   where?: "worktree" | "checkout" | "chat";
   summary?: string;
-  by?: "coordinator" | "person";
+  by?: "coordinator" | "person" | "pipeline";
   at?: number;
+  /** A task card's pipeline stage, and whether its gate waits on a person ("task-pipelines-v1"). */
+  stage?: string;
+  needsYou?: boolean;
 };
 export type CardTone = "positive" | "warning" | "negative" | "accent" | "neutral";
 
 /** A card's state as a short badge, and its tone (Botkins catalog Badge tones). */
-export function cardBadge(card: Pick<ProjectCard, "kind" | "state">): { label: string; tone: CardTone } {
+export function cardBadge(card: Pick<ProjectCard, "kind" | "state"> & { needsYou?: boolean }): { label: string; tone: CardTone } {
+  // A pipeline gate that waits on a person ("task-pipelines-v1").
+  if (card.state === "review" && card.needsYou) return { label: "Needs you", tone: "warning" };
   switch (card.state) {
     case "started":
       return { label: "Started", tone: "accent" };
@@ -43,7 +48,7 @@ export function cardBadge(card: Pick<ProjectCard, "kind" | "state">): { label: s
 export function cardCaption(card: ProjectCard, botName: (id: string) => string | undefined): string {
   const kind = card.kind === "thread" ? (card.where === "worktree" ? "Worktree thread" : card.where === "checkout" ? "Thread in your checkout" : "Thread") : card.kind === "epic" ? "Epic" : "Task";
   const who = card.botId ? botName(card.botId) : undefined;
-  return [kind, who, card.by === "coordinator" ? "started by the coordinator" : undefined].filter(Boolean).join(" · ");
+  return [kind, who, card.stage ? "at " + card.stage : undefined, card.by === "coordinator" ? "started by the coordinator" : card.by === "pipeline" ? "started by its pipeline" : undefined].filter(Boolean).join(" · ");
 }
 
 /** What opening the card leads to: its thread's chat, or its task. */

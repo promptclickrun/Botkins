@@ -120,11 +120,15 @@ function scopeChannel(conn, s, meta) {
   };
 }
 
+/** A pipeline's id on another host: a built-in pipeline ("builtin:…") is the same on every host, a workflow's is scoped. */
+const scopePipelineId = (id, s) => (String(id).startsWith("builtin:") ? id : s(id));
+
 function scopeWorkflow(wf, s, meta) {
   if (!wf || typeof wf !== "object") return wf;
   return {
     ...wf,
     id: s(wf.id),
+    ...(hasText(wf.projectId) && { projectId: s(wf.projectId) }),
     ...(Array.isArray(wf.nodes) && {
       nodes: wf.nodes.map((node) => {
         if (!node || typeof node !== "object" || !node.config || typeof node.config !== "object") return node;
@@ -282,6 +286,9 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
     // What a task is tied to names other tasks of the same host (desktop/tasks.mjs, `links`).
     ...(hasText(task.parentId) && { parentId: s(task.parentId) }),
     ...(Array.isArray(task.dependsOn) && { dependsOn: task.dependsOn.map(s) }),
+    // Its pipeline (a workflow of the same host; a built-in one is the same everywhere) and worktree thread ("task-pipelines-v1").
+    ...(hasText(task.pipelineId) && { pipelineId: scopePipelineId(task.pipelineId, s) }),
+    ...(hasText(task.threadChatId) && { threadChatId: s(task.threadChatId) }),
     ...meta,
   }));
 
@@ -303,6 +310,7 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
     ...(project.coordinator && typeof project.coordinator === "object" && hasText(project.coordinator.botId) && {
       coordinator: { ...project.coordinator, botId: s(project.coordinator.botId) },
     }),
+    ...(hasText(project.defaultPipelineId) && { defaultPipelineId: scopePipelineId(project.defaultPipelineId, s) }),
     ...(project.brief && typeof project.brief === "object" && hasText(project.brief.updatedBy) && project.brief.updatedBy !== "person" && {
       brief: { ...project.brief, updatedBy: s(project.brief.updatedBy) },
     }),
@@ -817,6 +825,10 @@ export function rescopeResult(name, hostId, result) {
     return { ...result, workflow: scopeWorkflow(result.workflow, s, { hostId }) };
   }
   if (name === "startProjectThread" && result && typeof result === "object" && hasText(result.chatId)) return { ...result, chatId: s(result.chatId) };
+  if ((name === "setTaskPipeline" || name === "moveTaskStage" || name === "taskStageGate") && hasText(result)) return s(result);
+  if (name === "setProjectPipeline" && hasText(result)) return scopePipelineId(result, s);
+  if (name === "taskPipelines" && Array.isArray(result)) return result.map((p) => (p && typeof p === "object" && hasText(p.id) ? { ...p, id: scopePipelineId(p.id, s), ...(hasText(p.projectId) && { projectId: s(p.projectId) }) } : p));
+  if (name === "saveTaskPipeline" && result && typeof result === "object" && hasText(result.id)) return { ...result, id: scopePipelineId(result.id, s), ...(hasText(result.projectId) && { projectId: s(result.projectId) }) };
   if (name === "setProjectCoordinator" && result && typeof result === "object" && hasText(result.botId)) return { ...result, botId: s(result.botId) };
   if (name === "projectThreadStatus" && result && typeof result === "object") {
     return {

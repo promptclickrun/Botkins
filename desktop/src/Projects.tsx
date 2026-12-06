@@ -44,6 +44,7 @@ import { FolderBrowserSheet } from "./PluginsSettings";
 import ProjectSpaces from "./ProjectSpaces";
 import ProjectJobs from "./ProjectJobs";
 import { CoordinatorSettings, hasCoordinator } from "./ProjectCoordinator";
+import { ProjectPipelineSettings, hasPipelines } from "./TaskPipeline";
 import { jobStage, projectJobs } from "./jobs";
 import { hasSpaces } from "./spaces";
 import {
@@ -406,6 +407,14 @@ function ProjectPage({
               note="The coordinator answers in the project chat when you pick no other agent. It starts threads, files tasks, keeps the Brief, and reports back. It asks you before anything that can't be undone, such as a merge or a push."
             >
               <CoordinatorSettings state={state} project={project} />
+            </Card>
+          )}
+          {section === "coordinator" && hasPipelines(state) && (
+            <Card
+              title="Pipeline"
+              note="A pipeline moves each new task in this project through its stages, each with a gate: a person's approval, reviewers, checks, or a merge. An epic can pick its own."
+            >
+              <ProjectPipelineSettings state={state} project={project} fail={fail} />
             </Card>
           )}
           {section === "tasks" && <ProjectTasks state={state} project={project} openTask={openTask} fail={fail} />}

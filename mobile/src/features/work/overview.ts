@@ -13,7 +13,7 @@ const STATUS_RANK: Record<TaskStatus, number> = { review: 0, blocked: 0, working
 const PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, low: 3 } as const;
 
 type TaskLike = Pick<BotTask, "id" | "kind" | "status" | "priority" | "updatedAt" | "reviewerBotId"> &
-  Partial<Pick<BotTask, "reviewers" | "reviewRule" | "reviewDecisions" | "review" | "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson" | "assignee" | "botId">>;
+  Partial<Pick<BotTask, "reviewers" | "reviewRule" | "reviewDecisions" | "review" | "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson" | "assignee" | "botId" | "gate">>;
 
 const isWorkerTask = (task: Pick<BotTask, "kind" | "status">) => task.status !== "archived" && task.kind !== "epic";
 
@@ -22,12 +22,16 @@ const rankOf = (task: TaskLike) => (task.status === "review" && !taskNeedsPerson
 /** Whether a task waits for `personId` (defaults to "owner") rather than solely on a bot reviewer. */
 export const taskNeedsPerson = (
   task: Pick<BotTask, "kind" | "status" | "reviewerBotId"> &
-    Partial<Pick<BotTask, "reviewers" | "reviewRule" | "reviewDecisions" | "review" | "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson">>,
+    Partial<Pick<BotTask, "reviewers" | "reviewRule" | "reviewDecisions" | "review" | "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson" | "gate">>,
   personId = "owner",
 ): boolean => {
   if (task.kind === "epic") return false;
   if (task.status === "blocked") return true;
   if (task.status !== "review") return false;
+  if (Array.isArray(task.gate?.waitingOn)) {
+    if (task.gate.waitingOn.some((a) => a?.kind === "person" && a.id === personId)) return true;
+    if (task.gate.kind !== "reviewers_all" && task.gate.kind !== "reviewers_any") return false;
+  }
   if (Array.isArray(task.reviewers)) {
     const prog = reviewProgress({ ...task, createdBy: task.createdBy ?? "person" });
     if (prog.pending.some((r) => r.kind === "person" && r.id === personId)) return true;

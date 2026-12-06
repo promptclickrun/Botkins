@@ -48,6 +48,8 @@ import {
   taskShortKey,
   type PersonOption,
 } from "./shared/taskViews";
+import { findPipeline, pipelineIdOf } from "./shared/taskPipelines";
+import { PipelinePicker, TaskPipelinePanel } from "./TaskPipeline";
 
 const api = window.botkins;
 const priorities: TaskPriority[] = ["low", "normal", "high", "urgent"];
@@ -155,6 +157,8 @@ export function TaskDrawer({
   const [loadingNotes, setLoadingNotes] = useState(false);
   const [reviewerPicker, setReviewerPicker] = useState("");
   const [saving, setSaving] = useState(false);
+  // A pipeline for a new task (empty: its Epic's or project's, if any) or an Epic's bound pipeline ("task-pipelines-v1").
+  const [pipelineId, setPipelineId] = useState("");
 
   const editKey = current ? current.id : editing ? "new:" + (editing.kind ?? "task") + ":" + (editing.parentId ?? "") + ":" + (editing.projectId ?? "") : "";
 
@@ -178,6 +182,7 @@ export function TaskDrawer({
       setReviewRule(effectiveReviewRule(current));
       setTargetDate(current.targetDate ?? "");
       setAttachments(current.attachments ? [...current.attachments] : []);
+      setPipelineId(current.pipelineId ?? "");
     } else if (!("id" in editing)) {
       const k: TaskKind = editing.kind ?? "task";
       const parentEpic = editing.parentId ? epicMap.get(editing.parentId) : undefined;
@@ -196,6 +201,7 @@ export function TaskDrawer({
       setReviewRule("all");
       setTargetDate("");
       setAttachments([]);
+      setPipelineId("");
     }
   }, [editKey, initialAskChanges]);
 
@@ -288,6 +294,8 @@ export function TaskDrawer({
         parentId: isEpic ? null : (parentId || null),
         priority,
         attachments,
+        // An Epic binds its pipeline here; a new task may pick one (else it follows its Epic or project).
+        ...(api.setTaskPipeline && (isEpic || isNew) && (pipelineId || current?.pipelineId) && pipelineId !== (current?.pipelineId ?? "") ? { pipelineId: pipelineId || null } : {}),
         ...(isNew ? { status: isEpic ? "later" : (status === "ready" ? "ready" : "later") } : {}),
       });
       onClose();
@@ -338,7 +346,10 @@ export function TaskDrawer({
               Blocked: {current.problem || "Needs attention"}
             </p>
           )}
-          {current?.status === "review" && revState && (
+          {current && current.kind !== "epic" && current.stageId && findPipeline(state.workflows, current.pipelineId) && (
+            <TaskPipelinePanel task={current} pipeline={findPipeline(state.workflows, current.pipelineId)!} state={state} people={people} openChat={openChat} fail={fail} />
+          )}
+          {current?.status === "review" && revState && !current.gate && (
             <div className="task-review-summary">
               <div className="task-review-summary-head">
                 <strong>
@@ -462,6 +473,21 @@ export function TaskDrawer({
                   <option value="later">Later</option>
                 </select>
               </label>
+            ) : current && !currentRunning && current.stageId && findPipeline(state.workflows, current.pipelineId) ? (
+              <label>
+                Stage
+                <select
+                  value={current.status === "done" ? "done" : current.stageId}
+                  onChange={(e) => api.moveTaskStage && void runAction(() => api.moveTaskStage!(current.id, e.target.value))}
+                >
+                  {findPipeline(state.workflows, current.pipelineId)!.stages.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name}
+                    </option>
+                  ))}
+                  <option value="done">Done</option>
+                </select>
+              </label>
             ) : current && !currentRunning ? (
               <label>
                 Stage
@@ -493,6 +519,32 @@ export function TaskDrawer({
               disabled={currentRunning}
             />
           </label>
+
+          {api.setTaskPipeline && (kind === "epic" || isNew || !current?.stageId) && (
+            <PipelinePicker
+              state={state}
+              projectId={projectId || null}
+              value={pipelineId}
+              disabled={currentRunning}
+              label={kind === "epic" ? "Pipeline for its tasks" : "Pipeline"}
+              noneLabel={
+                kind === "epic"
+                  ? "None (plain lanes)"
+                  : (() => {
+                      const inherited = findPipeline(
+                        state.workflows,
+                        pipelineIdOf({ id: "new", status: "later", parentId: parentId || undefined, projectId: projectId || undefined }, { tasks: state.tasks ?? [], projects }),
+                      );
+                      return inherited ? "From its " + (parentId && epicMap.get(parentId)?.pipelineId ? "epic" : "project") + ": " + inherited.name : "None (plain lanes)";
+                    })()
+              }
+              onChange={(id) => {
+                setPipelineId(id);
+                // A task already on the board enters or leaves the pipeline at once.
+                if (current && current.kind !== "epic" && api.setTaskPipeline) void runAction(() => api.setTaskPipeline!(current.id, id || null));
+              }}
+            />
+          )}
 
           {/* Actor roles section */}
           <fieldset className="task-roles-fieldset" disabled={currentRunning}>

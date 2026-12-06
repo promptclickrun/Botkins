@@ -84,6 +84,8 @@
     "space-links.mjs",
     "spaces.mjs",
     "store.mjs",
+    "task-pipelines.d.mts",
+    "task-pipelines.mjs",
     "task-roles.d.mts",
     "task-roles.mjs",
     "team.mjs",
@@ -92,14 +94,14 @@
     "totp.mjs",
     "typing.mjs",
     "uploads.mjs",
+    "vendor/qrcode.mjs",
     "video.mjs",
     "voice-citations.d.mts",
     "voice-citations.mjs",
     "voice-history.mjs",
     "voice.mjs",
     "wav.d.mts",
-    "wav.mjs",
-    "vendor/qrcode.mjs"
+    "wav.mjs"
   ],
   "excluded": {
     "screen.mjs": "Desktop keeps its own Screen.pollDelay/noteInput (static-display backoff and input responsiveness).",

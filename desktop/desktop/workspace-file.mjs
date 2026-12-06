@@ -17,6 +17,7 @@ const projectFields = new Set([
   "id", "name", "description", "folder", "color", "todos", "artifacts", "lastUsed", "createdAt",
   "folders", "mode", "jobSetup",
   "coordinator", "brief", // "project-coordinator-v1" (desktop/coordinator.mjs)
+  "defaultPipelineId", // "task-pipelines-v1" (desktop/pipelines.mjs)
   "coordinatorBotId", // migrateCoordinator reads an early coordinator from this field.
   "path", // migrateProject reads the folder from this field in early files.
 ]);

@@ -210,9 +210,27 @@ export function projectsApi({ workspace, handlers, bot }) {
       ...(t.orchestrationChatId && { orchestrationChatId: t.orchestrationChatId }),
       ...(t.reviewChatId && { reviewChatId: t.reviewChatId }),
       ...(t.history?.length && { history: t.history }),
+      // Its pipeline ("task-pipelines-v1"): the stage it is in, what its gate waits on, its history of stages and its worktree branch.
+      ...(t.pipelineId && { pipeline: { id: t.pipelineId, name: workspace.pipelines?.find(t.pipelineId)?.name ?? null } }),
+      ...(workspace.pipelines?.stageOfTask(t) && { stage: { id: t.stageId, name: workspace.pipelines.stageName(t) } }),
+      ...(t.gate && { gate: { kind: t.gate.kind, ...(t.gate.reason && { reason: t.gate.reason }), waitingOn: t.gate.waitingOn.map(actorView) } }),
+      ...(t.stageHistory?.length && { stageHistory: t.stageHistory.map((h) => ({ ...h, enteredAt: iso(h.enteredAt), ...(h.exitedAt && { exitedAt: iso(h.exitedAt) }) })) }),
+      ...(t.branch && { branch: t.branch }),
+      ...(t.threadChatId && { threadChatId: t.threadChatId }),
+      ...(t.verifier && { verifier: actorView(t.verifier) }),
       createdAt: iso(t.createdAt),
       updatedAt: iso(t.updatedAt),
     };
+  };
+  const safeName = (value) => String(value ?? "").slice(0, 160);
+  /** A pipeline by name or id ("none" or null for none). */
+  const pipelineRef = (ref, projectId = null) => {
+    if (ref === null || ref === undefined) return null;
+    try {
+      return workspace.pipelines.byRef(ref, projectId);
+    } catch (error) {
+      throw new ControlError(error.message, "NOT_FOUND");
+    }
   };
   const oneOf = (list, value, what) => {
     if (!list.includes(value)) throw new ControlError(what + " is one of " + list.join(", ") + ".", "BAD_ARGUMENT");
@@ -572,6 +590,8 @@ export function projectsApi({ workspace, handlers, bot }) {
         ...(data.priority !== undefined && { priority: oneOf(PRIORITIES, data.priority, "A priority") }),
         ...(data.status !== undefined && { status: oneOf(LANES, data.status, "A status") }),
         ...(data.attachments !== undefined && { attachments: data.attachments }),
+        ...(data.pipeline !== undefined && { pipelineId: pipelineRef(data.pipeline) }),
+        ...(data.verifier !== undefined && { verifier: resolveActor(data.verifier, "verifier") }),
         ...ties(data),
       });
       return taskView(task(id));
@@ -627,6 +647,42 @@ export function projectsApi({ workspace, handlers, bot }) {
       return taskView(task(found.id));
     },
     "tasks.notes": ([ref]) => handlers.taskNotes(task(ref).id),
+    // ── Task pipelines ("task-pipelines-v1", desktop/pipelines.mjs) ──
+    /** Moves a task in a pipeline to one of its stages (its name or id, or "done"). */
+    "tasks.stage"([ref, stage, options = {}]) {
+      const found = task(ref);
+      const p = workspace.pipelines.pipelineOf(found);
+      if (!p) throw new ControlError(safeName(found.title) + " isn't in a pipeline. Give it one with `botkins tasks pipeline`.", "BAD_ARGUMENT");
+      const wanted = String(stage ?? "").trim().toLowerCase();
+      const target = wanted === "done" ? "done" : p.stages.find((s) => s.id === wanted || s.name.toLowerCase() === wanted)?.id;
+      if (!target) throw new ControlError("Its pipeline's stages are " + p.stages.map((s) => s.name).join(", ") + " and done.", "BAD_ARGUMENT");
+      handlers.moveTaskStage(found.id, target, typeof options?.note === "string" ? options.note : "");
+      return taskView(task(found.id));
+    },
+    /** Decides a task's open gate: approve, send_back (with a note), or ship (Bring in its worktree now). */
+    async "tasks.gate"([ref, decision, options = {}]) {
+      const found = task(ref);
+      const checked = oneOf(["approve", "send_back", "ship"], decision, "A gate decision");
+      const actor = options?.as ? resolveActor(options.as, "person") : { kind: "person", id: "owner" };
+      const note = typeof options?.note === "string" ? options.note : "";
+      if (actor.kind === "person") await handlers.taskStageGate(found.id, checked, note, actor.id);
+      else await workspace.pipelines.decide(found.id, checked, { actor, note });
+      return taskView(task(found.id));
+    },
+    /** Puts a task (or an Epic's new child tasks) into a pipeline, or takes it out with `null` / "none". */
+    "tasks.pipeline"([ref, pipeline]) {
+      const found = task(ref);
+      handlers.setTaskPipeline(found.id, pipelineRef(pipeline));
+      return taskView(task(found.id));
+    },
+    /** A project's default pipeline. With a pipeline it sets it; with "none" it clears it. */
+    "projects.pipeline"([ref, pipeline]) {
+      const found = project(ref);
+      if (pipeline !== undefined) handlers.setProjectPipeline(found.id, pipelineRef(pipeline, found.id));
+      const id = project(found.id).defaultPipelineId ?? null;
+      const p = id ? workspace.pipelines.find(id) : null;
+      return { project: named(found), pipeline: p ? { id: p.id, name: p.name, stages: p.stages.map((s) => s.name) } : null };
+    },
     async "tasks.move"([ref, status, markOrOpts, maybeMark]) {
       const found = task(ref);
       const hasNote = markOrOpts && typeof markOrOpts === "object" && Object.hasOwn(markOrOpts, "note");

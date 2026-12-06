@@ -3,6 +3,8 @@
 import type { ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
 import type { CoordinatorSetting, ProjectBrief, ProjectCard } from "../../../desktop/src/shared/projectCoordinator";
 export type { CoordinatorSetting, ProjectBrief, ProjectCard } from "../../../desktop/src/shared/projectCoordinator";
+import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
+export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
 type LinkProtonCall<K extends keyof ProtonCalls> = (...args: Parameters<ProtonCalls[K]>) => Awaited<ReturnType<ProtonCalls[K]>>;
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "../../../desktop/src/shared/askCard";
@@ -1617,6 +1619,16 @@ export type BotTask = {
   history?: TaskHistoryEntry[];
   hostId?: string;
   hostName?: string;
+  /** Its task pipeline ("task-pipelines-v1"), the stage it is in, every stage it entered, and an open gate. */
+  pipelineId?: string;
+  stageId?: string;
+  stageHistory?: StageHistoryEntry[];
+  gate?: TaskGate;
+  /** Its worktree thread from a pipeline's Build stage, and that thread's branch. */
+  threadChatId?: string;
+  branch?: string;
+  mergedSha?: string;
+  verifier?: TaskActor;
 };
 export type TaskInput = {
   id?: string;
@@ -1637,6 +1649,8 @@ export type TaskInput = {
   status?: "later" | "ready";
   review?: TaskReviewMode;
   attachments?: { name: string; path: string; kind?: "file" | "directory" }[];
+  pipelineId?: string | null;
+  verifier?: TaskActor | null;
 };
 export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: number; doneAt?: number };
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
@@ -1645,6 +1659,8 @@ export type Project = {
   coordinator?: CoordinatorSetting;
   /** The project's living Brief: goals, decisions and conventions ("project-coordinator-v1"). */
   brief?: ProjectBrief;
+  /** The task pipeline new tasks in the project move through ("task-pipelines-v1"). */
+  defaultPipelineId?: string;
   folders?: string[];
   mode?: ChatMode;
   id: string;
@@ -2420,6 +2436,10 @@ export type Workflow = {
   lastRunAt?: number | null;
   /** Set when GitHub ended the binding this workflow's GitHub trigger rides on. */
   githubRevoked?: { installationId: number; accountLogin: string; reason: "removed" | "suspended" };
+  /** Scoped to a project, and a task pipeline of stages ("task-pipelines-v1"). */
+  projectId?: string;
+  mode?: "graph" | "pipeline";
+  stages?: PipelineStage[];
 };
 export type WorkflowGithubUncertainInfo = {
   nodeId?: string;
@@ -3339,6 +3359,14 @@ export type Calls = {
   saveTask(task: TaskInput): string;
   moveTask(id: string, status: TaskStatus | "archived", options?: { note?: string }): void;
   reviewTask(id: string, decision: "approved" | "changes_requested", note?: string): BotTask;
+  /** Task pipelines ("task-pipelines-v1"). */
+  taskPipelines(projectId?: string | null): TaskPipeline[];
+  saveTaskPipeline(pipeline: { id?: string; name: string; description?: string; projectId?: string | null; stages: PipelineStage[] }): TaskPipeline;
+  deleteTaskPipeline(id: string): void;
+  setProjectPipeline(projectId: string, pipelineId: string | null): string | null;
+  setTaskPipeline(taskId: string, pipelineId: string | null): string;
+  moveTaskStage(taskId: string, stageId: string, note?: string): string;
+  taskStageGate(taskId: string, decision: "approve" | "send_back" | "ship", note?: string): string;
   taskNotes(id: string): TaskWorkingNote[];
   startTask(id: string): void;
   deleteTask(id: string): void;
