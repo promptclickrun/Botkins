@@ -44,6 +44,7 @@ import type {
 } from "./types";
 import { useAsk } from "./Pages";
 import { Group, Sheet, errorText } from "./SettingsRows";
+import { UpdateHost, needsUpdate } from "./UpdateHost";
 import { ProtonManagerRow, ProtonPassSheet, protonCalls } from "./ProtonPassSetup";
 import { isUnsharedProtonVault, useProtonSetup } from "./proton-pass";
 import { LinkWalletSection } from "./LinkWalletSection";
@@ -169,8 +170,8 @@ export function CredentialsIntro() {
   );
 }
 
-export default function SavedCredentials() {
-  const [managers, setManagers] = useState<PasswordManagerStatus[]>();
+export default function SavedCredentials({ remote }: { remote?: { id: string; name: string } } = {}) {
+  const [managers, setManagers] = useState<PasswordManagerStatus[] | null>();
   const [checking, setChecking] = useState(false);
   const [list, setList] = useState<{ locked?: boolean; entries: SavedCredential[] }>();
   const [grants, setGrants] = useState<CredentialGrant[]>();
@@ -202,6 +203,8 @@ export default function SavedCredentials() {
     try {
       setManagers(await api.passwordManagers(refresh));
     } catch (e) {
+      // A row never stays at "Checking…": the list is marked as not read, and the reason is shown.
+      setManagers((now) => now ?? null);
       setError(errorText(e));
     } finally {
       setChecking(false);
@@ -282,7 +285,11 @@ export default function SavedCredentials() {
           </button>
         }
       >
-        {!managers
+        {managers === null && remote && needsUpdate(error) ? (
+          <UpdateHost name={remote.name} hostId={remote.id} what="use its password managers from here" />
+        ) : managers === null ? (
+          <p className="set-status" role="status">Couldn't check the password managers. Check again.</p>
+        ) : !managers
           ? (["onepassword", "bitwarden", "protonpass"] as PasswordManagerId[]).map((id) => (
               <ManagerRow key={id} id={id} />
             ))

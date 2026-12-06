@@ -166,12 +166,18 @@ export class VoiceDesk {
   }
 
   /** A recording made in the page, as text. */
-  async transcribe(bytes, format, language) {
+  /** Where a recording would go now (link/voice.mjs `sttDestination`): bound when dictation starts. */
+  sttDestination() {
+    // As transcribe asks for it here: "This computer" falls back to an installed local model.
+    return this.voice.sttDestination({ fallbackLocal: true });
+  }
+  /** `expect`: the destination the recording was bound to; it goes nowhere else (link/voice.mjs checks it before any adapter). */
+  async transcribe(bytes, format, language, expect) {
     if (!(bytes instanceof Uint8Array) || !bytes.byteLength) throw new Failure("There was nothing to hear. Try again.");
     if (bytes.byteLength > MAX_AUDIO) throw new Failure("That recording is over 25 MB.");
     if (!FORMATS.includes(format)) throw new Failure("That recording's format isn't supported.");
     const audio = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const { text } = await this.voice.transcribe({ audio, format, fallbackLocal: true, ...(typeof language === "string" && language && { language }) });
+    const { text } = await this.voice.transcribe({ audio, format, fallbackLocal: true, ...(typeof language === "string" && language && { language }), ...(expect !== undefined && { expect }) });
     return { text: String(text ?? "").trim() };
   }
 

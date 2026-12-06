@@ -51,7 +51,7 @@ export const screenWaiting = (screen: PhoneLink["screen"] | undefined) =>
   !!screen && screen.permissions.system && screen.mode !== "off" && (!screen.permissions.screenRecording || (screen.mode === "control" && !screen.permissions.accessibility));
 
 /** The Screen rows: the choice, the permissions it needs, and the phones watching now. */
-export function ScreenRows({ status, busy, run }: { status: PhoneLink; busy: boolean; run: (fn: () => Promise<PhoneLink | void>) => void }) {
+export function ScreenRows({ status, busy, run, remoteName }: { status: PhoneLink; busy: boolean; run: (fn: () => Promise<PhoneLink | void>) => void; remoteName?: string }) {
   return (
     <>
       <div className="set-row">
@@ -59,9 +59,19 @@ export function ScreenRows({ status, busy, run }: { status: PhoneLink; busy: boo
           <span className="set-name">Screen</span>
           <small>{SCREEN_HELP[status.screen.mode]}</small>
           {status.screen.setBy && <small>Set by {status.screen.setBy.name}</small>}
+          {/* Turning it on widens what devices may do with that screen: it is chosen at that computer, or confirmed on a phone. Off is one step from anywhere. */}
+          {remoteName && status.screen.mode === "off" && <small>Turn it on at {remoteName}.</small>}
         </div>
         <div className="set-control">
-          <Choices label="Screen" value={status.screen.mode} options={SCREEN_MODES} onChange={(mode) => run(() => api.setPhoneScreen(mode))} />
+          {remoteName ? (
+            status.screen.mode !== "off" && (
+              <button type="button" className="set-button danger" disabled={busy} onClick={() => run(() => api.setPhoneScreen("off"))}>
+                Turn off
+              </button>
+            )
+          ) : (
+            <Choices label="Screen" value={status.screen.mode} options={SCREEN_MODES} onChange={(mode) => run(() => api.setPhoneScreen(mode))} />
+          )}
         </div>
       </div>
       {/* What macOS has to allow for the choice to work. Grant asks macOS and opens the page where Botkins is switched on. */}
@@ -90,7 +100,7 @@ export function ScreenRows({ status, busy, run }: { status: PhoneLink; busy: boo
           </span>
           <div className="set-label">
             <span className="set-name" role="status">
-              {viewer.name} is viewing this screen
+              {viewer.name} is viewing {remoteName ? remoteName + "'s screen" : "this screen"}
             </span>
           </div>
           <div className="set-control">

@@ -25,6 +25,7 @@ import { basename, dirname, isAbsolute } from "node:path";
 import { MAX_MARK_CHATS_READ, REMOTE_METHODS } from "./link/methods.mjs";
 import { MAX_CALL, safeName } from "./link/uploads.mjs";
 import { cleanBotVoice, effectiveTts } from "./link/voice.mjs";
+import { DIALOG_CALLS, LOCAL_ONLY, OWNER_ONLY, ownerAnswer, ownerArgs, ownerRoute, updateHost } from "./owner-calls.mjs";
 import { diffRemoteNotifications, parseScopedId } from "./unified-hosts.mjs";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -62,7 +63,11 @@ export const HERE = new Set([
   "artifactMedia",
   "closeArtifactMedia",
   "artifactCopy",
+  // Copies the file here from whichever computer holds it, then opens this computer's share menu.
+  "artifactShare",
   "openSignIn",
+  // System dictation types into this window, on this computer, whichever computer the chat is on.
+  "startDictation",
   "remoteHosts",
   "remoteScreen",
   "pairRemoteHost",
@@ -105,11 +110,26 @@ export const HERE = new Set([
   "profileConnect",
   "profileMarkMigrationPrompted",
 ]);
+/**
+ * Why a call isn't sent to another computer, as a next step rather than a dead end: a member's window
+ * is told it is the owner's, a call of this window's own says where it works, and anything else says to update.
+ */
+function blockedSentence(name, host) {
+  if (host.member) return OWNER_ONLY;
+  if (Object.hasOwn(DIALOG_CALLS, name) || Object.hasOwn(LOCAL_ONLY, name)) return "Choose This computer to do that here, or do it on " + host.name + ".";
+  return updateHost(host.name);
+}
+/** The other computer's phone access as Settings › Phones reads it: no system permissions of this computer's are shown for it. */
+function phoneView(value) {
+  if (!value || typeof value !== "object" || !value.screen) return value;
+  return { ...value, addresses: Array.isArray(value.addresses) ? value.addresses : [], screen: { ...value.screen, viewers: value.screen.viewers ?? [], permissions: { system: false } } };
+}
 /** Window calls that are the link's own on another computer, by the name the link knows them. */
 const LINK_NAMES = {
   inviteToChat: "link.team.inviteToChat",
   removeFromChat: "link.team.removeFromChat",
   voiceOptions: "link.voice.options",
+  stepDetail: "link.step",
   // Saved credentials and password managers on the paired host: the same owner-only link calls the
   // phone uses (link/server.mjs, link/team.mjs), so the owner's desktop manages them from here too.
   saveSavedCredential: "link.credentials.save",
@@ -265,8 +285,21 @@ export class RemoteHosts {
    * @param options.device   { name, platform } as the host will list this app.
    * @param options.changed  Called when what the window shows changed: a host's state, or which host is in use.
    */
-  constructor({ file = null, protect = null, persistProfileKeys = true, lib, fetch = globalThis.fetch, WebSocket = globalThis.WebSocket, device, changed = () => {}, onEvent = () => {}, log = () => {} }) {
-    Object.assign(this, { file, protect, lib, fetch, WebSocket, device, changed, onEvent, log });
+  constructor({ file = null, protect = null, persistProfileKeys = true, lib, fetch = globalThis.fetch, WebSocket = globalThis.WebSocket, device, changed = () => {}, onEvent = () => {}, log = () => {}, localDevice = () => ({ stt: false }) }) {
+    Object.assign(this, { file, protect, lib, fetch, WebSocket, device, onEvent, log, localDevice });
+    // Who else hears that the state changed (remote-live.mjs waits for a bot's reply this way).
+    this.listeners = new Set();
+    // Goes up whenever what the window shows changes to another computer, another connection to it, or the unified view
+    // ("selection"): an action a person began in one view is refused in another (remote-window.mjs).
+    this.selection = 0;
+    this.changed = () => {
+      changed();
+      for (const fn of this.listeners) {
+        try {
+          fn();
+        } catch {}
+      }
+    };
     this.persistProfileKeys = persistProfileKeys && typeof protect?.wrap === "function" && typeof protect?.unwrap === "function";
     this.hosts = [];
     this.current = null;
@@ -392,6 +425,7 @@ export class RemoteHosts {
       return this.unified;
     }
     this.unified = next;
+    this.selection++;
     if (next) {
       this.stop();
       this.current = null;
@@ -945,6 +979,7 @@ export class RemoteHosts {
   }
   stop() {
     const client = this.client;
+    if (client) this.selection++;
     const stoppingScreen = this.stopScreen();
     if (stoppingScreen) void stoppingScreen.finally(() => client?.stop());
     else client?.stop();
@@ -961,6 +996,7 @@ export class RemoteHosts {
       this.stopPool();
     }
     if (id === null || id === undefined || id === "") {
+      if (this.unified) this.selection++;
       this.stop();
       this.current = null;
       this.save();
@@ -975,6 +1011,7 @@ export class RemoteHosts {
       return this.inUse();
     }
     this.stop();
+    this.selection++;
     this.current = host.id;
     this.state = "connecting";
     this.save();
@@ -1027,6 +1064,11 @@ export class RemoteHosts {
     if (JSON.stringify(next) === JSON.stringify(this.watching)) return;
     this.watching = next;
     this.client?.watch(next);
+  }
+  /** Calls `fn` whenever the state of the computer in use changes; gives back a way to stop. */
+  onChange(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
   }
   wake() {
     if (this.unified) {
@@ -1095,6 +1137,52 @@ export class RemoteHosts {
     if (!this.client || !this.current) throw new Error("No other computer is in use.");
     return this.callHost(this.current, name, args);
   }
+  /**
+   * The computer in use now, held for work that waits on the person (a file dialog, a confirmation): `call`
+   * sends to that computer and its session only, and refuses once the window has moved to another computer
+   * or reconnected, so what the person chose for one computer never reaches another.
+   */
+  bind() {
+    const hostId = this.current;
+    const client = this.client;
+    if (!client || !hostId) throw new Error("No other computer is in use.");
+    const name = this.find(hostId).name;
+    const still = () => this.current === hostId && this.client === client;
+    // What that client was sent, and only while it is still the one in use: never another computer's parts.
+    const parts = () => (still() ? this.parts : null);
+    return {
+      hostId,
+      name,
+      still,
+      capabilities: [...(this.parts.meta?.capabilities ?? [])],
+      call: (method, args) => {
+        if (!still()) throw new Error("You switched computers, so nothing was sent to " + name + ". Try again.");
+        return this.callHost(hostId, method, args);
+      },
+      /**
+       * That computer's chat as this client follows it: its bot, whether it waits on the person, the runs still going,
+       * and its loaded messages. Null when it isn't there, or once the window moved on.
+       */
+      chat: (chatId) => {
+        const own = parts();
+        if (!own) return null;
+        const state = snapshotOf(own);
+        const chat = state.chats.find((item) => item.id === chatId);
+        if (!chat) return null;
+        const running = state.runs.filter((run) => run.chatId === chatId && run.status === "Working").map((run) => run.id);
+        return { botId: chat.botId ?? chat.botIds?.[0] ?? null, asking: state.requests.some((request) => request.chatId === chatId), running, messages: chat.messages ?? [] };
+      },
+      follow: (chatId) => {
+        if (still() && !this.watching.includes(chatId)) this.watch([chatId, ...this.watching]);
+      },
+      onChange: (fn) => this.onChange(fn),
+      liveProvider: (botId) => {
+        const own = parts();
+        if (!own) return null;
+        return cleanBotVoice((own.bots ?? []).find((bot) => bot.id === botId)?.voice)?.live?.provider || own.voice?.live?.provider || null;
+      },
+    };
+  }
   /** Calls a method on a specific connected remote host (either in the unified pool or `this.current`). */
   async callHost(hostId, name, args = []) {
     const host = this.find(hostId);
@@ -1120,7 +1208,8 @@ export class RemoteHosts {
     if (name === "voiceSettings") {
       const voice = parts.voice;
       if (!voice) throw new Error(host.name + " doesn't share its voice settings with this person.");
-      return { ...voice, ready: true, device: { stt: true, tts: true } };
+      // "This computer" for speech means the computer the person is at: this one's dictation and voice (`localDevice`).
+      return { ...voice, ready: true, device: { stt: this.localDevice?.().stt === true, tts: true } };
     }
     if (name === "speak") {
       const [text, options = {}] = args;
@@ -1137,8 +1226,35 @@ export class RemoteHosts {
       if (result?.kind === "audio") return { kind: "audio", audio: new Uint8Array(Buffer.from(result.audio, "base64")), format: result.format };
       return result;
     }
+    // The owner's own device does what the other computer's own window does (owner-calls.mjs).
+    const owned = ownerRoute(name);
+    if (owned) {
+      if (host.member && !owned.shared) throw new Error(OWNER_ONLY);
+      if (state === "revoked") throw new Error(host.name + " no longer knows this computer. Pair again to use it.");
+      const capabilities = parts.meta?.capabilities;
+      if (Array.isArray(capabilities) && !capabilities.includes(owned.capability)) throw new Error(updateHost(host.name));
+      const voiceBefore = parts.voice;
+      let answer;
+      try {
+        answer = await client.call(owned.name, ...ownerArgs(name, args));
+      } catch (error) {
+        if (error?.code === "offline") throw new Error(host.name + " can't be reached right now.");
+        const message = String(error?.message ?? error);
+        // An older computer that doesn't know the call says so in its own words: the way on is to update it.
+        throw new Error(/doesn't support that yet|can't be done from a phone|unknown method/i.test(message) ? updateHost(host.name) : message);
+      }
+      return ownerAnswer(name, answer, async (next, nextArgs) => {
+        // A voice change comes back as the computer's next voice part: wait a moment for it, then read it.
+        if (next === "voiceSettings") {
+          const current = () => (slot ? this.pool.get(hostId)?.parts : this.parts)?.voice;
+          for (let waited = 0; current() === voiceBefore && waited < 3000; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+          return this.callHost(hostId, "voiceSettings", []);
+        }
+        return this.callHost(hostId, next, nextArgs).then((value) => (next === "link.host.status" ? phoneView(value) : value));
+      }).then((value) => (owned.name.startsWith("link.host.") ? phoneView(value) : value));
+    }
     name = LINK_NAMES[name] ?? name;
-    if (!name.startsWith("link.") && !REMOTE_METHODS.has(name)) throw new Error("That can only be done on " + host.name + " itself.");
+    if (!name.startsWith("link.") && !REMOTE_METHODS.has(name)) throw new Error(blockedSentence(name, host));
     if (state === "revoked") throw new Error(host.name + " no longer knows this computer. Pair again to use it.");
     if (name === "markChatsRead") {
       const ids = Array.isArray(args[0]) ? [...new Set(args[0].filter((id) => typeof id === "string" && id))] : [];

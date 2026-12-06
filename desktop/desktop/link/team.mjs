@@ -391,6 +391,8 @@ const POLICY = {
   "link.voice.models.cancel": "owner",
   "link.voice.models.remove": "owner",
   "link.voice.transcribe": ["agents", "chat"],
+  // Where a recording would go ("stt-destination-v1"): a provider name and an address, no key. As transcribe.
+  "link.voice.sttDestination": ["agents", "chat"],
   "link.voice.speak": ["agents", "chat"],
   "link.voice.live": ["agents", "chat"],
   "link.voice.endLive": ["agents", "chat"],
@@ -471,6 +473,30 @@ const POLICY = {
   // The people in a chat ("team-people-v1"): its creator or the owner invites; an invited person may leave.
   "link.team.inviteToChat": ["agents", "chat"],
   "link.team.removeFromChat": ["agents", "chat"],
+  // The node host and the tool servers' vault reset from an owner's own device ("node-remote-v1", methods.mjs OWNER_REMOTE_METHODS).
+  nodeStatus: "owner",
+  nodeSetup: "owner",
+  nodeRename: "owner",
+  nodePause: "owner",
+  nodeSetWholeComputer: "owner",
+  nodeSetExecMode: "owner",
+  nodeAddAllowlistRule: "owner",
+  nodeRemoveAllowlistRule: "owner",
+  nodeAuditLog: "owner",
+  nodeShareProject: "owner",
+  nodeRevokeGrant: "owner",
+  nodeDisconnect: "owner",
+  nodeConvertInspect: "owner",
+  nodeConvertPlan: "owner",
+  nodeConvertRun: "owner",
+  nodeConvertStatus: "owner",
+  nodeConvertUndo: "owner",
+  resetVault: "owner",
+  // This computer's phone access, its relay and its screen level, from an owner's own device ("owner-host-v1").
+  "link.host.status": "owner",
+  "link.host.setRelay": "owner",
+  "link.host.resetRelay": "owner",
+  "link.host.setScreen": "owner",
   nodeHostStatus: "owner",
   nodeHostSetup: "owner",
   nodeHostUpdate: "owner",
@@ -631,7 +657,7 @@ const SELF_METHODS = new Set([
   "link.feedback.send",
 ]);
 const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botLearning", "setBotLearning", "saveTemplate", "exportTemplateText", "link.setLook"]);
-const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "mentionables", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.voice.endLive", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource"]);
+const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "mentionables", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource"]);
 /** What only the person who started a chat (or the owner) may do to it; someone invited may not. */
 const CREATOR_METHODS = new Set(["changeMainFork", "renameChat", "regenerateChatTitle", "deleteChat", "setChatProject", "changeSchedule", "setModel", "clearApprovals", "compact", "link.team.inviteToChat"]);
 /** A routine is its chat: these take the routine's (chat's) id first ("routine-owner-v1"). */
@@ -1224,7 +1250,7 @@ function botIdOf(method, args) {
   return null;
 }
 function chatIdOf(method, args, lookups) {
-  if (CHAT_METHODS.has(method)) return method === "link.voice.live" || method === "link.voice.endLive" ? args[0]?.chatId : typeof args[0] === "string" ? args[0] : null;
+  if (CHAT_METHODS.has(method)) return method === "link.voice.live" ? args[0]?.chatId : typeof args[0] === "string" ? args[0] : null;
   if (method === "retry") return lookup("run", args[0], lookups)?.chatId;
   if (method === "setModel" && args[0] === "chat") return args[1];
   if (method === "catalog") return args[1] || null;
@@ -1243,6 +1269,35 @@ const BROWSER_ALLOWED_METHODS = new Set([
   "link.browser.answer",
 ]);
 
+/**
+ * Calls only an owner's own phone or computer makes, never a gadget, though a gadget is the owner's too: the
+ * computer's credentials and grants, its node host, its tool vault, its phone access, relay and screen
+ * ("credentials-v1", "node-remote-v1", "owner-host-v1"). Checked in `authorize`, which the link runs on every call.
+ */
+export const OWNER_DEVICE_ONLY = new Set([
+  // Saved credentials, password managers, Proton Pass, standing credential grants and their audit, and the tool
+  // servers' credentials: a gadget's own calls never need them (gadget/docs/contract.md), and a gadget's key sits
+  // in its flash memory, so these stay with the owner's phone or computer.
+  "link.credentials.save", "link.credentials.remove", "link.credentials.check", "link.credentials.managers",
+  "link.credentials.unlock", "link.credentials.lock", "link.credentials.vaults", "link.credentials.items", "link.credentials.item",
+  "link.credentials.link", "link.credentials.copy", "link.credentials.grants", "link.credentials.setGrant",
+  "link.credentials.revokeGrant", "link.credentials.audit", "link.credentials.protonPassInstallPlan",
+  "link.credentials.protonPassInstall", "link.credentials.protonPassSignInStart", "link.credentials.protonPassSignInRead",
+  "link.credentials.protonPassSignInInput", "link.credentials.protonPassSignInCancel", "link.credentials.protonPassDisconnect",
+  "credentials", "removeCredential", "workflowCredentialChoices",
+  "nodeStatus", "nodeSetup", "nodeRename", "nodePause", "nodeSetWholeComputer", "nodeSetExecMode",
+  "nodeAddAllowlistRule", "nodeRemoveAllowlistRule", "nodeAuditLog", "nodeShareProject", "nodeRevokeGrant", "nodeDisconnect",
+  "nodeConvertInspect", "nodeConvertPlan", "nodeConvertRun", "nodeConvertStatus", "nodeConvertUndo", "resetVault",
+  "link.host.status", "link.host.setRelay", "link.host.resetRelay", "link.host.setScreen",
+]);
+
+/** Whether a saved credential's reference ({ "$credential": id }) is anywhere in what was sent. */
+function namesCredential(value, depth = 0) {
+  if (depth > 32 || value === null || typeof value !== "object") return false;
+  if (!Array.isArray(value) && Object.hasOwn(value, "$credential")) return true;
+  return Object.values(value).some((inner) => namesCredential(inner, depth + 1));
+}
+
 /** One member's refusal sentence, or "" when the call may proceed. */
 export function authorize(principal, team, method, args = [], lookups = {}) {
   if (lookups.browser) {
@@ -1253,6 +1308,12 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     const chatId = ["link.messages", "link.step", "link.push.activity"].includes(method) ? String(args[0]) : chatIdOf(method, args, lookups);
     if ((method === "respond" && (lookup("request", args[0], lookups)?.dispatch || lookup("request", args[0], lookups)?.review)) || lookup("chat", chatId, lookups)?.hostDispatch)
       return "Open the Teamwork request on the owner's computer or paired phone.";
+    // What an owner's own phone or computer may do for the computer itself, a gadget may not.
+    if (OWNER_DEVICE_ONLY.has(method)) return "Do that from your phone or computer.";
+    // A gadget never names a saved credential (an MCP server's header, a provider token, an answer filled from the vault).
+    if (namesCredential(args)) return "Do that from your phone or computer.";
+    // It may approve a credential's use once, as it answers any approval; a standing grant is made on a phone or computer.
+    if (method === "respond" && lookup("request", args[0], lookups)?.credentialGrant && ["today", "remember"].includes(args[1]?.action)) return "Approve this once here, or open it on your phone or computer to allow it for longer.";
   }
   if (principal?.kind === "owner") return "";
   if (principal?.kind !== "member") return "Only a paired owner or team member can do that.";

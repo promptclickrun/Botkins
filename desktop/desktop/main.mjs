@@ -19,6 +19,7 @@ import { copyArtifact, safeFileName } from "./artifact-download.mjs";
 import { ArtifactMedia } from "./artifact-media.mjs";
 import { downloadedFaces } from "./downloaded-faces.mjs";
 import { HERE, RemoteHosts, SYNCED_SETTINGS, splitPreferences } from "./remotehosts.mjs";
+import { remoteWindow } from "./remote-window.mjs";
 import { askable, eachHost, fleetHosts, LOCAL_FLEET_ID, updateTargets } from "./fleet.mjs";
 import { qrPath } from "./link/index.mjs";
 import {
@@ -162,6 +163,7 @@ const appSnapshot = () => {
           ...remote.unifiedHostsStatus(),
         ],
         hosts: remote.list(),
+        selection: remote.selection,
       },
       ...(profile && { profile: profile.status({ existing: !!workspace?.state?.bots?.length || !!workspace?.state?.chats?.length || !!workspace?.nodeHost?.enabled || !!remote?.list?.().length }) }),
     };
@@ -174,7 +176,7 @@ const appSnapshot = () => {
     ...(using ? remote.snapshot(workspace.state.settings) : withOwnerChatSections(ownerWindowView(withLocalHostMeta(workspace.snapshot()), link, adminMode?.get() === true), link)),
     ...(!using && link ? { team: link.team() } : {}),
     phones: { revision: runtime.phoneRevision() },
-    remote: { using, unified: false, unifiedEnabled: remote?.unifiedEnabled() ?? false, localName, localServerId, settingsHost: LOCAL_HOST_ID, unifiedHosts: [], hosts: remote?.list() ?? [] },
+    remote: { using, unified: false, unifiedEnabled: remote?.unifiedEnabled() ?? false, localName, localServerId, settingsHost: LOCAL_HOST_ID, unifiedHosts: [], hosts: remote?.list() ?? [], selection: remote?.selection ?? 0 },
     ...(profile && { profile: profile.status({ existing: !!workspace?.state?.bots?.length || !!workspace?.state?.chats?.length || !!workspace?.nodeHost?.enabled || !!remote?.list?.().length }) }),
   };
 };
@@ -423,6 +425,8 @@ else
       changed: () => push(),
       onEvent: (event) => runtime?.notifier?.consider(event),
       log: (line) => console.error(line),
+      // What this computer does itself for speech, for a window on another computer's chats ("This computer" dictation).
+      localDevice: () => ({ stt: runtime?.deviceStt?.() === true }),
     });
     // The app opens on the computer it was on when it was closed: this one, or a paired one.
     remote.resume();
@@ -730,7 +734,7 @@ else
         tellWatching();
       },
       // Other computers' Botkins this app uses (Settings › Computers and teams, the first launch and the switcher). A phone can't make these calls.
-      remoteHosts: () => ({ using: remote.inUse(), unified: remote.isUnified(), unifiedEnabled: remote.unifiedEnabled(), hosts: remote.list() }),
+      remoteHosts: () => ({ using: remote.inUse(), unified: remote.isUnified(), unifiedEnabled: remote.unifiedEnabled(), hosts: remote.list(), selection: remote.selection }),
       remoteScreen: (hostId, viewerId, operation, ...args) => {
         if (operation === "start" && hostId === runtime.link.status().serverId) throw new Error("This is the computer you are using. Choose This computer to manage screen sharing.");
         return remote.screenRequest(hostId, viewerId, operation, ...args);
@@ -1193,6 +1197,8 @@ else
       return undefined;
     };
 
+    // What this computer answers itself while another computer is in use: file dialogs, live voice, a picked skill file.
+    const remoteHere = remoteWindow({ remote, host, local: (name, args) => handlers[name](...asPerson(name, args)) });
     for (const [name, fn] of Object.entries(handlers))
       ipcMain.handle(name, async (event, ...args) => {
         if (
@@ -1202,6 +1208,8 @@ else
           throw new Error("Unknown window");
         // While another computer is in use, the window's calls go there. Calls about this window
         // itself stay here; synced settings update both local and remote hosts.
+        const here = await remoteHere.call(name, args);
+        if (here.handled) return here.value;
         if (remote.inUse() && !HERE.has(name)) {
           if (name === "previewLiveVoice") {
             const opts = args[0] && typeof args[0] === "object" ? args[0] : {};

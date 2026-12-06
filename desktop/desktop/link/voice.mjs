@@ -18,6 +18,8 @@ import { Failure } from "./tools.mjs";
 import { isSttWav, normalizeWav } from "./wav.mjs";
 import { stripCitationLinks } from "./voice-citations.mjs";
 
+/** A recording bound to one speech-to-text destination, which changed before it was sent. */
+export const STT_MOVED = "Speech to text changed in Settings › Voice while you spoke, so the recording wasn't sent. Try again.";
 export const STT_PROVIDERS = ["device", "openai", "azure", "elevenlabs", "custom", "local"];
 export const TTS_PROVIDERS = ["device", "openai", "azure", "elevenlabs", "gemini", "custom", "local"];
 export const LIVE_PROVIDERS = ["codex", "openai", "azure", "gemini", "elevenlabs"];
@@ -849,7 +851,50 @@ export class Voice {
   // ── Speech to text ──────────────────────────────────────────────────────────────────────────
 
   /** audio: Buffer; format: wav, m4a, mp3 or webm. Returns { text }; a WAV with no speech in it is { text: "" } without asking the provider. */
-  async transcribe({ audio, format, language, fallbackLocal = false } = {}) {
+  /**
+   * Where speech to text sends a recording now: the provider and the address it goes to ("local" for a model on this
+   * computer, "device" for the system's own dictation). A recording is bound to this when it starts ("stt-destination-v1"),
+   * and `transcribe` sends it only while this is still the same. No key or secret is in it. `fallbackLocal` is as
+   * transcribe takes it: "This computer" with a local model ready writes with that model, so the destination is local.
+   */
+  sttDestination({ fallbackLocal = false } = {}) {
+    const { provider: chosen, model } = this.data.stt;
+    const provider = chosen === "device" && fallbackLocal && this.localSttReady() ? "local" : chosen;
+    let endpoint;
+    try {
+      endpoint = this.sttEndpoint(provider, model);
+    } catch {
+      endpoint = "";
+    }
+    // The whole address a recording is posted to (scheme, host, port and route), as a fingerprint keyed with a secret
+    // of this voice store: equal only for the same route, and it shows nothing of the address to whoever holds it.
+    const target = provider === "local" || provider === "device" ? provider : endpoint ? "sha256:" + createHash("sha256").update(this.sttSalt()).update("\0").update(endpoint).digest("base64url") : "";
+    return { provider: provider ?? null, target };
+  }
+  /** A random value kept with this voice store, for `sttDestination`'s fingerprint. Made once, never sent. */
+  sttSalt() {
+    this.salt ??= b64u(random(32));
+    return this.salt;
+  }
+  /**
+   * The exact address speech to text posts a recording to for `provider` now (without the query, which holds only the API
+   * version), or "local" / "device". `transcribe` posts to what this returns, and `sttDestination` binds it.
+   */
+  sttEndpoint(provider, model) {
+    if (provider === "local" || provider === "device") return provider;
+    if (provider === "openai") return this.openaiBase() + "/audio/transcriptions";
+    if (provider === "custom") return this.customBase() + "/audio/transcriptions";
+    if (provider === "elevenlabs") return ELEVEN + "/v1/speech-to-text";
+    if (provider === "azure") return this.data.providers.azure.kind === "openai" ? this.azure("openai-stt", model).base : this.azure("speech").stt;
+    throw new Failure("That provider doesn't do speech to text.");
+  }
+
+  async transcribe({ audio, format, language, fallbackLocal = false, expect } = {}) {
+    // A recording bound to a destination goes only there: what is chosen now is compared with it before any adapter is picked.
+    if (expect !== undefined) {
+      const now = this.sttDestination({ fallbackLocal });
+      if (!expect || typeof expect !== "object" || expect.provider !== now.provider || expect.target !== now.target) throw new Failure(STT_MOVED);
+    }
     const { provider: chosen, model: chosenModel, language: chosenLanguage } = this.data.stt;
     // The computer's own dictation can't take a recording; desktop callers on platforms without built-in
     // dictation opt into `fallbackLocal` so an installed local speech model writes it out instead.
@@ -886,7 +931,7 @@ export class Voice {
       }
     } else if (provider === "openai" || provider === "custom") {
       const key = provider === "openai" ? this.keyOf("openai") : this.data.keys.custom;
-      const base = provider === "openai" ? this.openaiBase() : this.customBase();
+      const endpoint = this.sttEndpoint(provider, model);
       const chosen = model ?? (provider === "openai" ? DEFAULTS.openai.stt : DEFAULTS.custom.stt);
       const form = new FormData();
       form.append("file", file(), "audio." + format);
@@ -896,18 +941,19 @@ export class Voice {
         if (provider === "openai") form.append(/^gpt-transcribe/.test(chosen) ? "languages[]" : "language", iso(lang));
         else form.append("language", lang);
       }
-      result = await this.json(provider, base + "/audio/transcriptions", { method: "POST", headers: key ? { Authorization: "Bearer " + key } : {}, body: form }, { secrets: [key] });
+      result = await this.json(provider, endpoint, { method: "POST", headers: key ? { Authorization: "Bearer " + key } : {}, body: form }, { secrets: [key] });
     } else if (provider === "azure") {
       const key = this.keyOf("azure");
       if (this.data.providers.azure.kind === "openai") {
-        const { base, deployment, version } = this.azure("openai-stt", model);
+        const { deployment, version } = this.azure("openai-stt", model);
+        const base = this.sttEndpoint("azure", model);
         const form = new FormData();
         form.append("file", file(), "audio." + format);
         form.append("model", deployment);
         if (lang) form.append("language", iso(lang));
         result = await this.json("azure", `${base}?api-version=${encodeURIComponent(version)}`, { method: "POST", headers: { "api-key": key }, body: form }, { secrets: [key] });
       } else {
-        const { stt } = this.azure("speech");
+        const stt = this.sttEndpoint("azure", model);
         if (model && !AZURE_MODEL.test(model)) throw new Failure("That model isn't valid.");
         const form = new FormData();
         form.append("audio", file(), "audio." + format);
@@ -926,7 +972,7 @@ export class Voice {
       form.append("model_id", model ?? DEFAULTS.elevenStt);
       form.append("file", file(), "audio." + format);
       if (lang) form.append("language_code", lang);
-      result = await this.json("elevenlabs", ELEVEN + "/v1/speech-to-text", { method: "POST", headers: { "xi-api-key": key }, body: form }, { secrets: [key] });
+      result = await this.json("elevenlabs", this.sttEndpoint("elevenlabs", model), { method: "POST", headers: { "xi-api-key": key }, body: form }, { secrets: [key] });
     } else throw new Failure("That provider doesn't do speech to text.");
     if (typeof result?.text !== "string") throw new Failure(NAMES[provider] + " sent back something unexpected.");
     return { text: result.text.trim() };
@@ -1201,7 +1247,8 @@ export class Voice {
     // Only the oldest sessions are forgotten when too many are open; a Codex one is ended first.
     this.sessions.set(session.id, { provider: choice, at: this.now(), chatId: about?.chatId, deviceId: about?.deviceId, memberId: about?.author?.memberId });
     while (this.sessions.size > MAX_SESSIONS) this.endLive(this.sessions.keys().next().value);
-    return session;
+    // The provider the session is with, so a client can check its addresses belong to that provider ("live-endpoint-v1").
+    return { ...session, provider: choice };
   }
 
   /** Ends a session this module set up. An id it doesn't know is ignored. */
@@ -1389,7 +1436,20 @@ export class Voice {
     url.protocol = url.protocol === "http:" ? "ws:" : "wss:";
     url.pathname = url.pathname.replace(/\/+$/, "") + "/realtime";
     url.search = "?model=" + encodeURIComponent(model);
-    return { id: "live-" + b64u(random(9)), kind: "openai-ws", url: url.toString(), token: minted.value, expiresAt: minted.expires_at * 1000, session: event };
+    return this.callsOf({ id: "live-" + b64u(random(9)), kind: "openai-ws", url: url.toString(), token: minted.value, expiresAt: minted.expires_at * 1000, session: event }, base);
+  }
+
+  /**
+   * A session's OpenAI-protocol socket form, when the client exchanges its offer with the provider itself
+   * ("live-endpoint-v1"): the short-lived secret minted above (`client_secrets`, ten minutes, this session's
+   * settings) also opens a call at `{base}/realtime/calls`, so the client's microphone goes to the provider's own
+   * address, which the client checks, and never through or because of this computer. The key stays here.
+   */
+  callsOf(session, base) {
+    const url = new URL(base);
+    url.pathname = url.pathname.replace(/\/+$/, "") + "/realtime/calls";
+    url.search = "";
+    return { ...session, calls: url.toString() };
   }
 
   /** Gemini and ElevenLabs take a schema subset: `$schema` and `additionalProperties` are dropped, and an empty one left out. */

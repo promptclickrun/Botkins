@@ -254,8 +254,8 @@ test("a team member's window sets the voice of a bot its role manages, reading a
   // Another bot, the shared voice and the keys stay the owner's.
   await assert.rejects(b.remote.call("updateBot", ["scout", { voice: { live: { provider: "openai" } } }]), /isn't available to your team role/);
   assert.equal(voiceOf("scout"), undefined);
-  await assert.rejects(b.remote.call("setVoice", [{ tts: { provider: "device" } }]), /can only be done on .* itself/);
-  await assert.rejects(b.remote.call("setVoiceKey", ["openai", "sk-member-key"]), /can only be done on .* itself/);
+  await assert.rejects(b.remote.call("setVoice", [{ tts: { provider: "device" } }]), { message: "Only the owner can do that." });
+  await assert.rejects(b.remote.call("setVoiceKey", ["openai", "sk-member-key"]), { message: "Only the owner can do that." });
   await assert.rejects(b.remote.client.call("link.voice.key", "openai", "sk-member-key"), /Only the owner/);
 });
 
@@ -341,9 +341,11 @@ test("using a host shows its bots and chats, sends the window's calls there, and
   await assert.rejects(b.remote.call("inviteToChat", [chatId, "m_nobody"]), /That person is no longer on the team\./);
   assert.deepEqual(await b.remote.call("removeFromChat", [chatId, "m_blake"]), []);
   assert.deepEqual(await b.remote.call("chatPeople", ["no-such-chat"]), { createdBy: "owner", invited: [] });
-  // What a client may not do is refused here, in words, and never reaches the host.
-  await assert.rejects(b.remote.call("startPhonePairing", []), /can only be done on .* itself/);
-  await assert.rejects(b.remote.call("exportUsage", [30]), /can only be done on .* itself/);
+  // What runs only on this computer says where it works instead, and never reaches the host (desktop/owner-calls.mjs LOCAL_ONLY).
+  await assert.rejects(b.remote.call("openChatPath", ["/tmp/x", "open"]), /^Error: Choose This computer to do that here, or do it on .+\.$|^Choose This computer to do that here, or do it on .+\.$/);
+  // The owner's own device pairs a new phone with the host, as the host's window does (owner-host-v1).
+  assert.match((await b.remote.call("startPhonePairing", [])).pairing.code, /^[A-Z0-9]+$/);
+  await b.remote.call("cancelPhonePairing", []);
   assert.deepEqual(await b.remote.call("usage", [30]), { days: 30 });
   for (const name of ["snapshot", "viewing", "remoteHosts", "remoteScreen", "pairRemoteHost", "useRemoteHost", "forgetRemoteHost"]) assert.ok(HERE.has(name), name + " runs on this computer whichever host is shown");
   // Back to this computer: the host's state is let go of.

@@ -2,7 +2,7 @@
 // safely with the conversion wizard, manage exec policy, allowlist, whole-computer scope,
 // shared project folders, pause/kill switch, saved grants, audit log, or undo a conversion.
 import { useEffect, useState } from "react";
-import type { NodeHostExecPolicy, State } from "./types";
+import type { NodeHostExecPolicy, NodeHostState, State } from "./types";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import ConvertToNodeWizard from "./ConvertToNodeWizard";
 
@@ -25,7 +25,18 @@ function formatTime(ms?: number) {
 }
 
 export default function NodeHostSettings({ state, fail }: { state: State; fail: (e: unknown) => void }) {
-  const node = state.nodeHost;
+  // Another computer in use sends no node host in its state: its owner's window reads it, and each change answers it ("node-remote-v1").
+  const remote = !!state.remote?.using;
+  const [remoteNode, setRemoteNode] = useState<NodeHostState>();
+  useEffect(() => {
+    if (!remote) return;
+    let live = true;
+    void api.nodeStatus().then((next) => live && setRemoteNode(next), (e) => live && fail(errorText(e)));
+    return () => {
+      live = false;
+    };
+  }, [remote, state.remote?.using?.id]);
+  const node = remote ? remoteNode : state.nodeHost;
   const [name, setName] = useState(node?.name ?? "");
   const [pattern, setPattern] = useState("");
   const [botScope, setBotScope] = useState("*");
@@ -48,7 +59,8 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
   async function run(fn: () => Promise<unknown>) {
     setBusy(true);
     try {
-      await fn();
+      const next = await fn();
+      if (remote) setRemoteNode(next && typeof next === "object" && "enabled" in next ? (next as NodeHostState) : await api.nodeStatus());
     } catch (e) {
       fail(errorText(e));
     } finally {

@@ -6,6 +6,7 @@ import { badOptionLines, optionsFromLines, optionsToLines } from "../desktop/lin
 import { decisionText, readTold, skillsOff, toldKey, writeTold } from "./pluginStarts";
 import { useAsk, useMenu } from "./Pages";
 import { Group, Sheet, errorText } from "./SettingsRows";
+import { FolderBrowserSheet } from "./PluginsSettings";
 import "./integrations.css";
 import "./plugins.css";
 
@@ -75,6 +76,8 @@ export default function SkillsSettings({
   const [told, setTold] = useState(() => readTold(TOLD));
   /** A plugin folder that "Add from folder…" installed as a plugin just now. */
   const [installed, setInstalled] = useState<{ id: string; name: string; enabled: boolean }>();
+  // The folder browser, for a folder on another computer in use.
+  const [browsing, setBrowsing] = useState(false);
   // Skills that are off because Botkins switched their plugin off: said here, where they are missed, one time.
   const missed = skillsOff(plugins, told, hostId);
   function close(plugin: InstalledPlugin) {
@@ -86,13 +89,13 @@ export default function SkillsSettings({
   const dialogs = useAsk();
   const menu = useMenu();
   async function upload() {
+    // On another computer the file is read here and sent there; `file.hostId` holds that computer, so the
+    // upload and its replace step go to it or nowhere (desktop/main.mjs).
     const file = await api.pickSkillUpload();
     if (!file) return;
-    if ((await api.remoteHosts()).using) throw new Error("Choose the file again on this computer.");
     let result = await api["skills.upload"](file);
     if (result.conflicts.length) {
       if (!await dialogs.ask({ title: "Replace existing skills?", body: result.conflicts.join(", "), confirm: "Replace", danger: true })) return;
-      if ((await api.remoteHosts()).using) throw new Error("Choose the file again on this computer.");
       result = await api["skills.upload"]({...file, replace: result.conflicts});
     }
     if (result.conflicts.length) throw new Error("The skills changed. Upload again to review the names.");
@@ -119,8 +122,15 @@ export default function SkillsSettings({
   async function addFolder() {
     setError("");
     setNote("");
+    // Another computer in use: its folders are chosen with the folder browser, which lists that computer's own.
+    if (hostId) return setBrowsing(true);
+    await added(() => api.addSkillFolder());
+  }
+  async function added(choose: () => ReturnType<typeof api.addSkillFolder>) {
+    setError("");
+    setNote("");
     try {
-      const r = await api.addSkillFolder();
+      const r = await choose();
       if (!r) return;
       // A plugin folder is never linked for its skills: the computer installs it as a plugin.
       if (r.kind === "plugin" && r.id) {
@@ -162,7 +172,7 @@ export default function SkillsSettings({
       <button type="button" className="set-button primary" aria-haspopup="menu" onClick={e => menu.show(e, "Add skill", [
         { label: "Create skill", run: () => setEditing({}) },
         ...(scriptsAllowed ? [{ label: "Create script command", run: () => setEditing({ script: true }) }] : []),
-        ...(hostId ? [] : [{ label: "Upload skill", run: () => void run(upload) }]),
+        { label: "Upload skill", run: () => void run(upload) },
       ])}>
         <Plus size={14} />
         Add skill
@@ -372,7 +382,7 @@ export default function SkillsSettings({
           }}
         />
       )}
-      {hostId && <p className="set-status">To upload a file, open Skills on the connected computer or its paired phone.</p>}
+      {browsing && <FolderBrowserSheet close={() => setBrowsing(false)} choose={(path) => { setBrowsing(false); void added(() => api.addSkillFolderAt(path)); }} />}
       {menu.node}
       {dialogs.node}
     </div>

@@ -113,7 +113,7 @@ export default function PhoneSettings({ state }: { state: State }) {
   async function remove(device: PhoneLink["devices"][number]) {
     const ok = await dialogs.ask({
       title: "Remove " + (device.person || device.name) + "?",
-      body: "This phone can't reach this computer any more. You can pair it again later.",
+      body: "This device can't reach " + (remoteName ?? "this computer") + " any more. You can pair it again later.",
       confirm: "Remove",
       danger: true,
     });
@@ -154,21 +154,30 @@ export default function PhoneSettings({ state }: { state: State }) {
         <span>Phone access was set up by the installed Botkins app. Pair phones there.</span>
       </div>
     );
+  // Another computer in use: its own phone access, managed from here by its owner ("owner-host-v1"). Its switch,
+  // its network permission and its system's screen permissions are that computer's own, so they aren't shown.
+  const remoteName = state.remote?.using?.name;
   const gadget = status.gadgetSettings && gadgetId ? status.devices.find((d) => d.id === gadgetId && d.kind === "gadget") : undefined;
   if (gadget) return <GadgetSettingsPage device={gadget} state={state} back={() => setGadgetId(null)} onStatus={setStatus} />;
   const open = pairing && !expired ? pairing : null;
   const [first, ...others] = status.addresses;
   return (
     <div className="int-section" {...stopCancel}>
-      <Group>
-        <SwitchRow
-          label="Let a phone connect"
-          help="A paired phone can do what you can do here."
-          checked={status.enabled}
-          disabled={busy}
-          onChange={(on) => void run(() => api.setPhoneLink(on))}
-        />
-      </Group>
+      {remoteName ? (
+        <p className="set-status" role="status">
+          The phones and computers paired to {remoteName}.
+        </p>
+      ) : (
+        <Group>
+          <SwitchRow
+            label="Let a phone connect"
+            help="A paired phone can do what you can do here."
+            checked={status.enabled}
+            disabled={busy}
+            onChange={(on) => void run(() => api.setPhoneLink(on))}
+          />
+        </Group>
+      )}
       {error && (
         <p className="set-status error-text" role="alert">
           {error}
@@ -183,7 +192,7 @@ export default function PhoneSettings({ state }: { state: State }) {
         <>
           <Group>
             {/* macOS lets an app use the local network only once the person allows it. Without that a phone can't find this computer by its name. */}
-            {(status.nearby === "blocked" || (status.nearby === "on" && status.screen.permissions.system)) && (
+            {!remoteName && (status.nearby === "blocked" || (status.nearby === "on" && status.screen.permissions.system)) && (
               <Permission
                 name="Local Network"
                 help={status.nearby === "on" ? "Your phone can find this computer by its name." : "Lets your phone find this computer by its name. Switch Botkins on in System Settings. The QR code works without it."}
@@ -318,7 +327,7 @@ export default function PhoneSettings({ state }: { state: State }) {
               </div>
             </div>
           ))}
-        {status.enabled && <ScreenRows status={status} busy={busy} run={(fn) => void run(fn)} />}
+        {status.enabled && <ScreenRows status={status} busy={busy} run={(fn) => void run(fn)} remoteName={remoteName} />}
       </Group>
       {status.enabled && status.listening && (
         <>
@@ -373,10 +382,13 @@ export default function PhoneSettings({ state }: { state: State }) {
                         {d.person ? "Change name" : "Add name"}
                       </button>
                     )}
-                    <button type="button" className="set-button danger" disabled={busy} aria-label={"Remove " + (d.person || d.name)} onClick={() => void remove(d)}>
-                      <Trash2 size={13} aria-hidden="true" />
-                      Remove
-                    </button>
+                    {/* This window's own pairing is forgotten in Settings › Computers, so it never cuts itself off here. */}
+                    {!d.current && (
+                      <button type="button" className="set-button danger" disabled={busy} aria-label={"Remove " + (d.person || d.name)} onClick={() => void remove(d)}>
+                        <Trash2 size={13} aria-hidden="true" />
+                        Remove
+                      </button>
+                    )}
                   </div>
                 </div>
               ))
