@@ -359,6 +359,13 @@ export function chatsApi({ workspace, handlers, bot }) {
         ...(run?.steps ?? []).filter((step) => step.background && step.status === "Running").map((step) => ({ id: step.id, kind: "command", name: brief(step.label), stoppable: step.stoppable === true })),
       ];
     },
+    /** Stops a chat's active turn (if any), leaving the service and other chats running. */
+    async "chats.stop"([ref]) {
+      const found = chat(ref);
+      const working = workspace.active.has(found.id);
+      if (working) await handlers.stop(found.id);
+      return { id: found.id, title: found.title, stopped: working };
+    },
     /** Stops one helper or background command of the chat's turn (`chats.helpers` names them) and leaves the turn working. */
     async "chats.stopHelper"([ref, id]) {
       const found = chat(ref);

@@ -32,6 +32,10 @@ export const launchedByApp = (env = process.env) => env?.[LAUNCHED_BY] === "app"
 /** A word as a shell reads it with no change: in single quotes, so a space or a quote in a path is safe. */
 const quoted = (text) => "'" + String(text).replaceAll("'", "'\\''") + "'";
 
+/** Set in the launcher Botkins puts on a bot's PATH, so lifecycle commands (`stop`, `service stop|restart|uninstall`) refuse to run from inside a bot shell. */
+export const BOT_SHELL = "BOTKINS_BOT_SHELL";
+export const inBotShell = (env = process.env) => env?.[BOT_SHELL] === "1";
+
 /**
  * The text of the launcher.
  * @param options.node      The program that runs the command line (electronNodeExecutable()).
@@ -40,7 +44,7 @@ const quoted = (text) => "'" + String(text).replaceAll("'", "'\\''") + "'";
  * @param options.app       True for the desktop app's launcher: it sets BOTKINS_LAUNCHED_BY=app for this one command.
  */
 export function launcherText({ electron = !!process.versions.electron, node = electronNodeExecutable({ electron }), cli = CLI, app = false } = {}) {
-  return "#!/bin/sh\n# Made by Botkins each time it starts. It runs this installation's own command line.\n" + (app ? LAUNCHED_BY + "=app " : "") + (electron ? "ELECTRON_RUN_AS_NODE=1 " : "") + "exec " + quoted(node) + " " + quoted(cli) + ' "$@"\n';
+  return "#!/bin/sh\n# Made by Botkins each time it starts. It runs this installation's own command line.\n" + BOT_SHELL + "=1 " + (app ? LAUNCHED_BY + "=app " : "") + (electron ? "ELECTRON_RUN_AS_NODE=1 " : "") + "exec " + quoted(node) + " " + quoted(cli) + ' "$@"\n';
 }
 
 /**

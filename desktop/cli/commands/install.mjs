@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { serviceManager } from "../../desktop/terminal/manager.mjs";
 import { wantsManagedDesktop } from "../../desktop/terminal/desktop-policy.mjs";
 import { notRootOwned } from "../../desktop/terminal/update-install.mjs";
-import { CliError, EXIT, table } from "../output.mjs";
+import { inBotShell } from "../../desktop/terminal/reach.mjs";
+import { CliError, EXIT, table, usage } from "../output.mjs";
 import { confirm } from "./input.mjs";
 
 /**
@@ -49,8 +50,29 @@ const fail = (error) => {
 };
 const act = (verb, done) => ({
   summary: done.summary,
-  usage: "botkins service " + verb,
+  usage: "botkins service " + verb + (done.destructive ? " [--yes]" : ""),
+  ...(done.destructive && { options: { yes: { type: "boolean", short: "y", about: "Don't ask first" } } }),
   async run(context) {
+    if (context.args.length) {
+      throw usage(
+        "`botkins service " +
+          verb +
+          "` takes no arguments" +
+          (done.destructive ? ". To stop a chat turn, run `botkins chats stop <chat>`. To stop a worker, run `botkins workers stop <id>`." : "."),
+      );
+    }
+    if (done.destructive && inBotShell(context.env)) {
+      throw new CliError(
+        "A bot cannot " +
+          verb +
+          " the Botkins service it is running in. To stop a chat turn, run `botkins chats stop <chat>`; to stop a worker, run `botkins workers stop <id>`.",
+        EXIT.failed,
+        "BOT_SHELL_FORBIDDEN",
+      );
+    }
+    if (done.destructive && !context.options.yes) {
+      if (!(await confirm(context, (verb === "restart" ? "Restart" : "Stop") + " the Botkins service?"))) return EXIT.failed;
+    }
     await manager(context)[verb]().catch(fail);
     context.print({ ok: true }, done.said);
   },
@@ -100,6 +122,10 @@ export const install = {
         usage: "botkins service uninstall [--yes]",
         options: { yes: { type: "boolean", short: "y", about: "Don't ask first" } },
         async run(context) {
+          if (context.args.length) throw usage("`botkins service uninstall` takes no arguments.");
+          if (inBotShell(context.env)) {
+            throw new CliError("A bot cannot uninstall the Botkins service it is running in.", EXIT.failed, "BOT_SHELL_FORBIDDEN");
+          }
           if (!(await confirm(context, "Stop Botkins and remove it from this computer's services? Its data folder stays."))) return EXIT.failed;
           const removed = await manager(context).uninstall().catch(fail);
           context.print(removed, "The service is removed. The data folder (" + context.paths.root + ") and the host key are still there.");
@@ -127,8 +153,8 @@ export const install = {
         },
       },
       start: act("start", { summary: "Start the service", said: "Botkins is starting. `botkins status` shows it." }),
-      stop: act("stop", { summary: "Stop the service", said: "Botkins is stopped." }),
-      restart: act("restart", { summary: "Restart the service", said: "Botkins is restarting. `botkins status` shows it." }),
+      stop: act("stop", { summary: "Stop the service", said: "Botkins is stopped.", destructive: true }),
+      restart: act("restart", { summary: "Restart the service", said: "Botkins is restarting. `botkins status` shows it.", destructive: true }),
       status: {
         summary: "Show what the computer's service manager says about the service",
         usage: "botkins service status",

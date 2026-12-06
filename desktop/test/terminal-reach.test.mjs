@@ -160,7 +160,8 @@ test("the app's change log is a file that stays after a quit, in a folder that i
 test("the app's own launcher tells the command that it is the app's, so the advice for a missing service is to open the app", { skip }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "bk-launch-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  assert.match(launcherText({ node: "/usr/bin/node", cli: "/x/botkins.mjs", electron: false, app: true }), /\nBOTKINS_LAUNCHED_BY=app exec '\/usr\/bin\/node'/);
+  assert.match(launcherText({ node: "/usr/bin/node", cli: "/x/botkins.mjs", electron: false, app: true }), /\nBOTKINS_BOT_SHELL=1 BOTKINS_LAUNCHED_BY=app exec '\/usr\/bin\/node'/);
+  assert.match(launcherText({ node: "/usr/bin/node", cli: "/x/botkins.mjs", electron: false }), /\nBOTKINS_BOT_SHELL=1 exec '\/usr\/bin\/node'/);
   assert.doesNotMatch(launcherText({ node: "/usr/bin/node", cli: "/x/botkins.mjs", electron: false }), /BOTKINS_LAUNCHED_BY/);
   // Nothing listens: the command that each host's launcher runs says what to do about it.
   const status = async (app) => {

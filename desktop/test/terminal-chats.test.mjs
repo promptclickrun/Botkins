@@ -395,6 +395,25 @@ test("one helper of a turn is listed and stopped alone, and the log has the chat
   assert.equal(typeof handlers.stopHelper, "function");
 });
 
+test("chats stop stops an active chat turn and leaves idle chats untouched without touching the service", { skip }, async (t) => {
+  const { botkins, client, chatWith, workspace } = await service(t);
+  await client.call("bots.add", { name: "Nova" });
+  const chat = await chatWith("Nova", "Plan", ["ask", "answer"]);
+  const idle = await botkins(["chats", "stop", "Plan"]);
+  assert.equal(idle.exit, 0);
+  assert.match(idle.out, /Plan is not running\./);
+  const stopped = [];
+  workspace.stop = (id) => void stopped.push(id);
+  workspace.active.set(chat, { run: { id: "r1", agents: [], steps: [] } });
+  const active = await botkins(["chats", "stop", "Plan"]);
+  assert.equal(active.exit, 0);
+  assert.match(active.out, /Stopped Plan\./);
+  assert.deepEqual(stopped, [chat]);
+  assert.equal((await botkins(["chats", "stop"])).exit, 2);
+  assert.equal((await botkins(["chats", "stop", "Plan", "extra"])).exit, 2);
+  workspace.active.delete(chat);
+});
+
 test("workers: list, show and stop a subagent or teammate worker; the log has the worker's id", { skip }, async (t) => {
   const { botkins, client, chatWith, workspace } = await service(t);
   await client.call("bots.add", { name: "Nova" });
