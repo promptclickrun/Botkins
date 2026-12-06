@@ -280,3 +280,78 @@ for (const [name, relay, stream] of [["direct, polled", false, false], ["direct,
     assert.ok(sent <= 41 && sent >= 30, `${sent} deliveries`);
   });
 }
+
+test("a stream whose phone stops reading is closed at its buffer cap or after it stays stuck, and parts are never queued", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { STREAM_MAX_BUFFERED, STREAM_STUCK_MS } = await import("../link-host/server.mjs");
+  const link = new LinkHost({ backend: new MockBackend(), relay: false, port: 0, dir: mkdtempSync(join(tmpdir(), "botkins-bp-")) });
+  const fake = () => Object.assign(new EventEmitter(), {
+    destroyed: false, writableNeedDrain: false, writableLength: 0, headersSent: false, writes: 0,
+    writeHead() { this.headersSent = true; }, flushHeaders() {},
+    write(chunk: Buffer) { this.writes++; this.writableLength += chunk.length; this.writableNeedDrain = this.writableLength > 16_384; return !this.writableNeedDrain; },
+    destroy() { this.destroyed = true; this.emit("close"); },
+  });
+  // One huge write over the cap closes the stream at once.
+  const big = fake();
+  const push = link.streamPush(big);
+  push.send(Buffer.alloc(STREAM_MAX_BUFFERED + 1));
+  assert.equal(big.destroyed, true);
+  assert.equal(push.closed.aborted, true, "the follow ends, so the phone opens a new one");
+  // A backed-up stream under the cap is not written to again: ready() says no, so the pump waits.
+  const slow = fake();
+  const slowPush = link.streamPush(slow);
+  slowPush.send(Buffer.alloc(32_000));
+  const now = Date.now;
+  try {
+    let clock = now();
+    Date.now = () => clock;
+    assert.equal(slowPush.ready(), false);
+    assert.equal(slow.destroyed, false);
+    clock += STREAM_STUCK_MS - 1;
+    assert.equal(slowPush.ready(), false);
+    assert.equal(slow.destroyed, false, "still within the stuck window");
+    clock += 1;
+    assert.equal(slowPush.ready(), false);
+    assert.equal(slow.destroyed, true, "closed once it stays stuck");
+  } finally {
+    Date.now = now;
+  }
+  assert.equal(slow.writes, 1, "nothing was queued behind the stuck write");
+  // A stream that drains is ready again and its stuck clock starts over.
+  const ok = fake();
+  const okPush = link.streamPush(ok);
+  okPush.send(Buffer.alloc(32_000));
+  assert.equal(okPush.ready(), false);
+  ok.writableLength = 0;
+  ok.writableNeedDrain = false;
+  assert.equal(okPush.ready(), true);
+  assert.equal(ok.destroyed, false);
+  await link.stop();
+});
+
+test("a phone holds a version only after its parts were applied: a failed apply asks for a whole snapshot next", async (t) => {
+  const { backend, client, seen } = await overHttp(t);
+  let fail = false;
+  const options = (client as unknown as { options: { onParts: (parts: Record<string, unknown>) => void } }).options;
+  const keep = options.onParts;
+  options.onParts = (parts) => {
+    if (fail && parts.chats) {
+      fail = false;
+      throw new Error("the store could not take this snapshot");
+    }
+    keep(parts);
+  };
+  const have = () => (client as unknown as { have: Record<string, number> }).have;
+  client.start();
+  await until(() => seen.follows >= 1 && have().chats !== undefined, "the first snapshot");
+  const held = have().chats;
+  const chat = backend.state.chats[0];
+  fail = true;
+  chat.title = "Lost while applying";
+  backend.changed();
+  await until(() => !fail, "the failed apply");
+  assert.notEqual(have().chats, held + 1, "the failed version is not kept as held");
+  // The next sync starts from nothing, so the whole list comes again, with the change in it.
+  await until(() => seen.parts.some((parts) => Array.isArray(parts.chats) && (parts.chats as { title: string }[]).some((row) => row.title === "Lost while applying")), "the resent list");
+  assert.ok(have().chats !== undefined, "and its version is held once applied");
+});

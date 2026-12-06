@@ -31,6 +31,10 @@ const LOOKUP_TTL = 5000; // how long info() reuses what it learned about permiss
 const MAX_PENDING = 8; // input calls waiting their turn
 const MAX_SIZES = 8; // remember cursors only, never cached pictures
 const MAX_JPEG = 3 * 1024 * 1024;
+// While a phone scrolls or drags, frames are taken at this JPEG quality at most, so they are smaller and
+// come back sooner. Full quality returns once input has been still for MOTION_SETTLE_MS.
+export const MOTION_QUALITY = 50;
+export const MOTION_SETTLE_MS = 200;
 
 const clamp = (value, low, high, fallback) => (typeof value === "number" && Number.isFinite(value) ? Math.min(high, Math.max(low, Math.round(value))) : fallback);
 const clampFraction = value => Math.max(0, Math.min(1, value));
@@ -105,6 +109,7 @@ export class Screen {
     this.readers = new Set(); // frame requests, including those still looking up the display
     this.connections = new WeakMap(); // relay requests share one disconnect promise per connection
     this.shots = new Map(); // display → one capture lane, a cursor per recent size and quality
+    this.motion = new Map(); // display → time a scroll or drag from a phone counts as settled
     this.video = new VideoStreams();
     this.viewing = new Map(); // deviceId → { since, timer }
     this.displayCache = null;
@@ -288,9 +293,20 @@ export class Screen {
     return Math.min(MAX_POLL_MS, Math.round(POLL_MS * Math.pow(2, Math.min(unchanged, 4))));
   }
   /** A phone just acted on this display: look again at the normal pace, not the backed-off one. */
-  noteInput(display) {
+  noteInput(display, moving = false) {
     const entry = this.shots.get(display);
     if (entry) entry.unchanged = 0;
+    if (moving) this.motion.set(display, Date.now() + MOTION_SETTLE_MS);
+  }
+  /** The capture size for a display: lower quality while the phone's scroll or drag is still moving. */
+  sized(display, size) {
+    const until = this.motion.get(display);
+    if (until === undefined) return size;
+    if (Date.now() >= until) {
+      this.motion.delete(display);
+      return size;
+    }
+    return size.quality > MOTION_QUALITY ? { ...size, quality: MOTION_QUALITY } : size;
   }
   /**
    * Native computer-use activity (cua-driver): records a live action marker and optional JPEG
@@ -376,7 +392,7 @@ export class Screen {
       const display = await this.pick(o.display);
       check();
       this.watch(deviceId);
-      let shot = await this.grab(display.id, size, check);
+      let shot = await this.grab(display.id, this.sized(display.id, size), check);
       const entry = this.shots.get(display.id);
       if (entry) entry.unchanged = shot.seq === after ? (entry.unchanged ?? 0) + 1 : 0;
       let grabbedAt = Date.now();
@@ -389,7 +405,7 @@ export class Screen {
         await sleep(Math.min(POLL_MS, Math.max(0, until - Date.now())));
         check();
         if (Date.now() < until && Date.now() - grabbedAt < this.pollDelay(display.id)) continue;
-        shot = await this.grab(display.id, size, check);
+        shot = await this.grab(display.id, this.sized(display.id, size), check);
         grabbedAt = Date.now();
         if (entry) entry.unchanged = shot.seq === after ? (entry.unchanged ?? 0) + 1 : 0;
       }
@@ -532,7 +548,7 @@ export class Screen {
     check();
     const bounds = this.source()?.inputBounds?.(display.id);
     await inject({ display, displays, ...(bounds && { bounds }), events: clean.events });
-    this.noteInput(display.id);
+    this.noteInput(display.id, clean.events.some((e) => e.type === "scroll" || (e.type === "move" && e.drag)));
     const last = clean.events.findLast((e) => e.x !== undefined);
     this.held = clean.pressed && last ? { deviceId, display, x: last.x, y: last.y } : null;
     // The phone left, or control was turned off, while this was being posted: let go at once.

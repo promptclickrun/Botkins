@@ -90,6 +90,12 @@ const STREAM_FORMAT = "frames-v1";
 const STREAM_TYPE = "application/x-botkins-frames";
 const STREAM_PART = 0x07;
 const STREAM_END = 0x02;
+// A phone that stops reading its stream. Parts are never queued for it: each push reads the newest
+// state, so a slow reader skips the in-between text and steps. But one large write can still sit in
+// the socket, so a stream with more than this buffered, or one that hasn't drained for this long, is
+// closed. The phone opens a new follow from what it already has (its `have` versions).
+export const STREAM_MAX_BUFFERED = 4 * 1024 * 1024;
+export const STREAM_STUCK_MS = 30_000;
 /** One frame of a direct follow's stream. */
 export function streamFrame(kind, bytes) {
   const head = Buffer.alloc(5);
@@ -2226,11 +2232,25 @@ export class LinkHost extends EventEmitter {
     res.writeHead(200, { "content-type": STREAM_TYPE, "cache-control": "no-store" });
     res.flushHeaders();
     res.socket?.setNoDelay?.(true);
+    let stuckSince = null;
+    const ready = () => {
+      if (res.destroyed) return false;
+      if (!res.writableNeedDrain) {
+        stuckSince = null;
+        return true;
+      }
+      const now = Date.now();
+      stuckSince ??= now;
+      if (res.writableLength > STREAM_MAX_BUFFERED || now - stuckSince >= STREAM_STUCK_MS) res.destroy();
+      return false;
+    };
     return {
       closed: closed.signal,
-      ready: () => !res.destroyed && !res.writableNeedDrain,
+      ready,
       send: (part) => {
-        if (!res.destroyed) res.write(streamFrame(STREAM_PART, part));
+        if (res.destroyed) return;
+        res.write(streamFrame(STREAM_PART, part));
+        if (res.writableLength > STREAM_MAX_BUFFERED) res.destroy();
       },
     };
   }
