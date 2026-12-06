@@ -677,7 +677,7 @@ export class Router {
   }
   /** One worker, on a pool model, through the subagent pipeline. Returns its reply text, or null when it failed. */
   async work(chat, bot, run, task, spec, record) {
-    const done = await this.ws.subagents.runWorker(chat, bot, run, task, { label: "Router · " + spec.label, body: spec.body, modelOverride: spec.selection, readonly: spec.readonly });
+    const done = await this.ws.subagents.runWorker(chat, bot, run, task, { label: "Router · " + spec.label, body: spec.body, modelOverride: spec.selection, readonly: spec.readonly, routerWorker: true });
     record.workers.push({ ...spec.selection, role: spec.label.toLowerCase(), tier: spec.tier, ok: done?.status === "Done" });
     return done?.status === "Done" && typeof done.reply === "string" && done.reply.trim() ? done.reply : null;
   }

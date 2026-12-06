@@ -166,6 +166,8 @@ test("the saving is every cheaper request priced at the frontier model, less the
   assert.equal(summary.bySurface.router.routingSavedUsd, 0.18);
   assert.equal(summary.bySurface.router.routingRoutedTokens, 11_000);
   assert.equal(summary.bySurface.router.routingSavedTokens, 0);
+  assert.equal(summary.bySurface.router.avoided, 0, "routed turns do not increment avoided-turn count");
+  assert.equal(summary.avoided, 0);
   assert.match(routerLabel({ level: "balanced", pattern: "cascade", parent: { model: "mid-1" }, workers: [{ model: "big-1", reasoningEffort: "high" }], savedUsd: 0.18 }), /Cascade · mid-1 → big-1 high · saved ~\$0\.18/);
 });
 
@@ -504,55 +506,82 @@ test("Sentinel P0: secrets in recent messages and project names are scrubbed fro
   const secret = "sk-LIVE-SYNTHETIC-SECRET-998877";
   const projSecret = "proj-SECRET-445566";
   ws.activeSecrets = () => [secret, projSecret];
-  const proj = ws.projects.create({ name: "Alpha " + projSecret });
+  const projectId = ws.projects.create({ name: "Alpha " + projSecret });
   const chatId = ws.createChat("pip");
   const chat = ws.chat(chatId);
-  chat.projectId = proj.id;
-  chat.messages.push({ role: "user", text: "earlier token was " + secret, author: { name: "Alice PrivateName" } });
+  chat.projectId = projectId;
+  chat.messages.push({ role: "user", text: "earlier token was " + secret, author: { kind: "member", memberId: "m-hist", name: "Alice PrivateName" } });
+  // Simulate a shared chat with both a named current sender and another participant so speakerLine would have included both names/IDs.
+  ws.speakerLine = () => "[Speaking: CurrentMemberName (id: m-curr); others in chat: BystanderName (id: m-other)]";
   await ws.setModel("chat", chatId, routerChoice("ultra"));
-  await ws.send(chatId, "redesign the storage layer and check the earlier token " + secret);
+  await ws.send(chatId, "redesign the storage layer and check the earlier token " + secret, [], {
+    author: { kind: "member", memberId: "m-curr", name: "CurrentMemberName" },
+  });
   await settle(ws);
   assert.ok(calls.length >= 1, "classifier ran");
   const classifierDump = JSON.stringify(calls);
   assert.equal(classifierDump.includes(secret), false, "secret never reaches classifier");
   assert.equal(classifierDump.includes(projSecret), false, "project secret never reaches classifier");
-  assert.equal(classifierDump.includes("Alice PrivateName"), false, "speaker name never reaches classifier");
+  assert.equal(classifierDump.includes("Alice PrivateName"), false, "historical speaker name never reaches classifier");
+  assert.equal(classifierDump.includes("CurrentMemberName"), false, "current speaker name never reaches classifier");
+  assert.equal(classifierDump.includes("BystanderName"), false, "other participant name never reaches classifier");
   const workerPrompts = log.sent.filter((s) => /Subagent:/.test(s.prompt));
   assert.ok(workerPrompts.length >= 3, "drafter and reviewers ran");
   for (const w of workerPrompts) {
     assert.equal(w.prompt.includes(secret), false, "secret never reaches worker/reviewer: " + w.model);
-    assert.equal(w.prompt.includes("Alice PrivateName"), false, "speaker name never reaches worker/reviewer");
+    assert.equal(w.prompt.includes("Alice PrivateName"), false, "historical speaker name never reaches worker/reviewer");
+    assert.equal(w.prompt.includes("CurrentMemberName"), false, "current speaker name never reaches worker/reviewer (no speakerLine leak)");
+    assert.equal(w.prompt.includes("BystanderName"), false, "other participant name never reaches worker/reviewer (no speakerLine leak)");
+    assert.equal(w.prompt.includes("m-curr"), false, "current member ID never reaches worker/reviewer");
+    assert.equal(w.prompt.includes("m-other"), false, "other member ID never reaches worker/reviewer");
   }
 });
 
-test("Sentinel P0: readOnlyWorker policy denies project mutation tools (todo_add / todo_update) even when permission is skipped", async (t) => {
-  const { ws } = setup(t, {});
-  const proj = ws.projects.create({ name: "Disposable Project" });
+test("Sentinel P0: real spawned Critique reviewer sessions omit project write tools (todo_add / todo_update) and leave disposable project unchanged", async (t) => {
+  const { ws } = setup(t, { answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }, { complexity: 0.9, code: 0.9, reasoning: 0.8 }) });
+  ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
+  await ws.setRouter({
+    enabled: true,
+    pool: [
+      { provider: "copilot", model: "small-1", tier: "reviewer" },
+      { provider: "copilot", model: "mid-1", tier: "balanced" },
+      { provider: "copilot", model: "big-1", tier: "frontier" },
+    ],
+  });
+  const projectId = ws.projects.create({ name: "Disposable Project" });
+  assert.equal(typeof projectId, "string", "projects.create returns project ID string");
   const chatId = ws.createChat("pip");
   const chat = ws.chat(chatId);
-  chat.projectId = proj.id;
+  chat.projectId = projectId;
   chat.approval = "all";
-  const bot = ws.bot("pip");
-  const run = { id: "r-ro", chatId, agents: [], steps: [], status: "Working" };
-  const roTask = { run, readOnlyWorker: true };
-  assert.equal(ws.policyFor(bot, chat, run, roTask, "todo_add"), "denied");
-  assert.equal(ws.policyFor(bot, chat, run, roTask, "todo_update"), "denied");
-  assert.equal(ws.policyFor(bot, chat, run, roTask, "task_create"), "denied");
-  assert.equal(ws.policyFor(bot, chat, run, roTask, "memory_save"), "denied");
-  assert.notEqual(ws.policyFor(bot, chat, run, roTask, "todo_list"), "denied");
-  assert.notEqual(ws.policyFor(bot, chat, run, roTask, "project_info"), "denied");
-  // Verify the built toolset for a readOnlyWorker omits todo_add / todo_update completely,
-  // AND invoking deferred tool_call("todo_add", ...) is blocked at invocation time too.
-  const built = ws.sessionTools(bot, chat, run, roTask);
-  const names = new Set(built.map((tool) => tool.name));
-  assert.equal(names.has("todo_add"), false, "reviewer toolset omits todo_add");
-  assert.equal(names.has("todo_update"), false, "reviewer toolset omits todo_update");
-  const toolCall = built.find((tool) => tool.name === "tool_call");
-  if (toolCall) {
-    const blocked = await toolCall.handler({ name: "todo_add", args: { text: "Injected todo from draft" } });
-    assert.match(JSON.stringify(blocked), /denied|not available|not found|unknown|refused|read-only/i);
+  // Intercept real openSession calls during an actual Ultra Critique turn to inspect every spawned reviewer's real task + built toolset.
+  const spawnedReviewers = [];
+  const origOpenSession = ws.openSession.bind(ws);
+  ws.openSession = async (view, bot, run, task) => {
+    if (view?.readOnlyWorker) {
+      const built = ws.sessionTools(bot, view, run, task);
+      spawnedReviewers.push({ taskReadOnly: task?.readOnlyWorker === true, viewReadOnly: view?.readOnlyWorker === true, toolNames: new Set(built.map((tool) => tool.name)), toolCall: built.find((tool) => tool.name === "tool_call") });
+    }
+    return origOpenSession(view, bot, run, task);
+  };
+  await ws.setModel("chat", chatId, routerChoice("ultra"));
+  await ws.send(chatId, "architect a complex distributed cache and verify all edge cases");
+  await settle(ws);
+  assert.ok(spawnedReviewers.length >= 2, "at least two real Critique reviewer sessions spawned");
+  for (const rev of spawnedReviewers) {
+    assert.equal(rev.taskReadOnly, true, "real spawned reviewer child task has readOnlyWorker === true");
+    assert.equal(rev.viewReadOnly, true, "real spawned reviewer chat view has readOnlyWorker === true");
+    assert.equal(rev.toolNames.has("todo_add"), false, "real spawned reviewer omits todo_add");
+    assert.equal(rev.toolNames.has("todo_update"), false, "real spawned reviewer omits todo_update");
+    assert.equal(rev.toolNames.has("task_create"), false, "real spawned reviewer omits task_create");
+    assert.equal(rev.toolNames.has("memory_save"), false, "real spawned reviewer omits memory_save");
+    if (rev.toolCall) {
+      const blocked = await rev.toolCall.handler({ name: "todo_add", args: { projectId, text: "Injected todo from draft" } });
+      assert.match(JSON.stringify(blocked), /denied|not available|not found|unknown|refused|read-only/i);
+    }
   }
-  assert.equal(proj.todos?.length ?? 0, 0, "disposable project todos remain unchanged");
+  const project = ws.projects.get(projectId);
+  assert.equal(project?.todos?.length ?? 0, 0, "disposable project todos remain completely unchanged");
 });
 
 test("Sentinel P1: an in-flight pool edit cannot undo a newer Router Off toggle", async (t) => {

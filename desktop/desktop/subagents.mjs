@@ -323,6 +323,7 @@ export class Subagents {
       modelOverride: spec.modelOverride,
       readonly: spec.readonly === true,
       enforceReadonly: spec.readonly === true,
+      routerWorker: spec.routerWorker === true,
       expecting: optionalText(spec.expecting),
       constraints: optionalText(spec.constraints),
     });
@@ -383,6 +384,9 @@ export class Subagents {
     const agent = run.agents.find((a) => a.id === id);
     Object.assign(agent, { childWork: true, stoppable: true, model: record.model ?? modelName(this.ws.effectiveModel(chat)) });
     task = this.ws.childWork.begin(chat, run, task, id, "Subagent", spec.label);
+    // Mark the actual child task before openSession so workspace.policyFor() & sessionTools() enforce read-only
+    // tool filtering (both direct tools and deferred tool_call) on real Critique reviewers.
+    if (spec.enforceReadonly) task.readOnlyWorker = true;
     this.ws.notify();
 
     const execute = async () => {
@@ -443,14 +447,18 @@ export class Subagents {
           }
         });
 
-        const whose = this.ws.speakerLine(chat, run, task, { helping: true });
+        // Router workers cross to a secondary pool provider: keep real author/participants on `task` for local
+        // authorization, but send a role-only preamble and scrub the fully assembled prompt before `session.send`.
+        const whose = spec.routerWorker ? "[Helping a user request in this chat]" : this.ws.speakerLine(chat, run, task, { helping: true });
         // The parent turn's plugins hear the child start, once, before its first message, and what
         // they add goes before that message (a Copilot `task` child: test/subagent-hooks-probe-live.mjs).
         const hook = (name, input) => this._hook(task, chat.id, name, { ...this._identity(record, run), ...input });
         const started = await hook("onSubagentStart", {});
         if (over()) throw new Error("Subagent stopped.");
         const extra = typeof started?.additionalContext === "string" && started.additionalContext.trim() ? started.additionalContext.trim() + "\n\n" : "";
-        let { text } = await session.send({ prompt: extra + (whose ? whose + "\n" : "") + this.childTask(spec) });
+        const rawPrompt = extra + (whose ? whose + "\n" : "") + this.childTask(spec);
+        const prompt = spec.routerWorker ? this.ws.scrubOutput(rawPrompt) : rawPrompt;
+        let { text } = await session.send({ prompt });
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
         if (!text) throw new Error("Subagent returned an empty reply.");
         // subagentStop once, when the child has answered (not when it failed or was stopped). A

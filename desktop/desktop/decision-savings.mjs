@@ -210,7 +210,8 @@ function addCall(total, call) {
     kind.priced++;
   }
   if (call.avoided) {
-    total.avoided++;
+    // Only count an avoided turn when a turn was actually skipped (not when Botkins Router shifted work to a cheaper model).
+    if (call.avoided.basis !== "router" || (call.savedTokens || 0) > 0) total.avoided++;
     total.routingSavedTokens += Math.max(0, call.savedTokens || 0);
     total.routingRoutedTokens += Math.max(0, call.routedTokens ?? call.avoided.routedTokens ?? 0);
     if (finite(call.savedUsd)) {

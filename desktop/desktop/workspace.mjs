@@ -2598,9 +2598,9 @@ export class Workspace {
    */
   policyFor(bot, chat, run, task, toolName, opts = {}) {
     // Strictly enforce read-only reviewer workers at BOTH construction time (sessionTools) and invocation time
-    // (including deferred `tool_call` in deferral-bridge), so tools that skip permission prompts (e.g. `todo_add`,
-    // `todo_update`) can never mutate workspace or project state during a Critique review.
-    if (task?.readOnlyWorker) {
+    // (including deferred `tool_call` in deferral-bridge), checking both `task.readOnlyWorker` and `chat.readOnlyWorker`
+    // so tools that skip permission prompts (e.g. `todo_add`, `todo_update`) can never mutate workspace or project state.
+    if (task?.readOnlyWorker || chat?.readOnlyWorker) {
       const READ_ONLY = new Set([
         "memory_read", "profile_read", "wiki_search", "wiki_read", "note_list", "session_search", "session_read",
         "how_to_botkins", "usage_report", "project_info", "todo_list", "task_list",
