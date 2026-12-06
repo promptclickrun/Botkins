@@ -14,6 +14,7 @@ import { relative, sep } from "node:path";
 import { KINDS, LANES, PRIORITIES, REVIEW_MODES, REVIEW_RULES } from "../tasks.mjs";
 import { taskAssignee, taskNeedsSpecificPerson, taskOrchestrator, taskReviewRule, taskReviewers } from "../link/task-roles.mjs";
 import { NOTE_KINDS } from "../notes.mjs";
+import { BUILTIN_TASK_FILTERS, MAX_FILTER_NAME, MAX_SAVED_FILTERS, NO_LANE, cleanSavedFilters, cleanTaskFilter, factoryStats, matchesTaskFilter } from "../link/task-factory.mjs";
 import { PROJECT_COLORS } from "../projects.mjs";
 import { ControlError } from "./socket.mjs";
 import { needsScriptYes } from "./script-yes.mjs";
@@ -231,6 +232,23 @@ export function projectsApi({ workspace, handlers, bot }) {
     } catch (error) {
       throw new ControlError(error.message, "NOT_FOUND");
     }
+  };
+  // Saved task filters ("task-factory-v1"): the owner's, in settings.taskFilters; the built-in ones can't be changed.
+  const savedFilters = () => cleanSavedFilters(state().settings?.taskFilters);
+  const allSavedFilters = () => [...BUILTIN_TASK_FILTERS, ...savedFilters()];
+  const savedFilter = (ref, own = false) => {
+    const list = own ? savedFilters() : allSavedFilters();
+    const found = pick(list, ref, "saved filter", "botkins tasks filters");
+    if (own && found.builtin) throw new ControlError(found.name + " is built in.", "BAD_ARGUMENT");
+    return found;
+  };
+  /** A filter's actor: me, none, or a bot or person by name or id. */
+  const filterActor = (ref) => {
+    const raw = String(ref ?? "").trim().toLowerCase();
+    if (raw === "me" || raw === "none") return raw;
+    const actor = resolveActor(ref);
+    if (!actor) throw new ControlError("Name a bot or a person, me, or none.", "BAD_ARGUMENT");
+    return actor.kind + ":" + actor.id;
   };
   const oneOf = (list, value, what) => {
     if (!list.includes(value)) throw new ControlError(what + " is one of " + list.join(", ") + ".", "BAD_ARGUMENT");
@@ -563,6 +581,65 @@ export function projectsApi({ workspace, handlers, bot }) {
           return taskNeedsSpecificPerson(entry, personRef.id, { epic, project: p, isBot });
         })
         .map(taskView);
+    },
+    // ── Factory polish ("task-factory-v1", link/task-factory.mjs): throughput, cycle time and stuck tasks; saved filters ──
+    /** Throughput, cycle time per stage, lead time and stuck tasks: { project?, pipeline?, stuckHours? }. */
+    "tasks.stats"([options = {}]) {
+      const proj = options?.project === undefined ? null : project(options.project);
+      const pipeId = options?.pipeline === undefined ? null : pipelineRef(options.pipeline, proj?.id ?? null);
+      const pipe = pipeId ? workspace.pipelines.find(pipeId) : null;
+      const hours = options?.stuckHours === undefined ? null : Number(options.stuckHours);
+      if (hours !== null && (!Number.isFinite(hours) || hours <= 0 || hours > 24 * 90)) throw new ControlError("--stuck-hours is a number of hours from 1 to 2160.", "BAD_ARGUMENT");
+      const list = tasks().filter((t) => (!proj || t.projectId === proj.id) && (!pipe || t.pipelineId === pipe.id));
+      const stats = factoryStats(list, { ...(hours && { stuckMs: hours * 3_600_000 }), stageOrder: pipe?.stages ?? [] });
+      return {
+        ...(proj && { project: named(proj) }),
+        ...(pipe && { pipeline: { id: pipe.id, name: pipe.name } }),
+        open: stats.open,
+        throughput: { ...stats.throughput, days: Math.round(stats.throughput.windowMs / 86_400_000) },
+        leadMedianHours: stats.leadMedianMs === null ? null : Math.round(stats.leadMedianMs / 360_000) / 10,
+        stages: stats.stages.map((s) => ({ ...s, medianHours: Math.round(s.medianMs / 360_000) / 10, averageHours: Math.round(s.averageMs / 360_000) / 10 })),
+        stuck: stats.stuck.map((s) => ({ id: s.task.id, title: s.task.title, reason: s.reason, hours: Math.round(s.forMs / 360_000) / 10, ...(s.stageName && { stage: s.stageName }) })),
+      };
+    },
+    /** The built-in task filters and the owner's saved ones. */
+    "tasks.filters"() {
+      return allSavedFilters().map((f) => ({ ...f, builtin: !!f.builtin }));
+    },
+    /** The tasks a saved filter (name or id) shows, as the owner. */
+    "tasks.filterApply"([ref]) {
+      const f = savedFilter(ref);
+      return tasks().filter((t) => matchesTaskFilter(t, f.filter, { me: "owner", reviewersOf: (entry) => taskReviewers(entry, { epic: workspace.tasks.ancestorEpic(entry), project: projects().find((p) => p.id === entry.projectId) ?? null }) })).map(taskView);
+    },
+    /** Saves a filter by name (a saved one of the same name is replaced): { name, filter }. */
+    async "tasks.filterSave"([data = {}]) {
+      const name = text(data?.name, MAX_FILTER_NAME, "the filter's name");
+      const raw = data?.filter && typeof data.filter === "object" ? data.filter : {};
+      const filter = cleanTaskFilter({
+        ...raw,
+        ...(raw.project !== undefined && { project: raw.project === "none" ? NO_LANE : project(raw.project).id }),
+        ...(raw.epic !== undefined && { epic: raw.epic === "none" ? NO_LANE : task(raw.epic).id }),
+        ...(raw.assignee !== undefined && { assignee: filterActor(raw.assignee) }),
+        ...(raw.reviewer !== undefined && { reviewer: filterActor(raw.reviewer) }),
+      });
+      if (!Object.keys(filter).length) throw new ControlError("Give the filter at least one condition.", "BAD_ARGUMENT");
+      const saved = savedFilters();
+      const same = saved.find((f) => f.name.toLowerCase() === name.toLowerCase());
+      const entry = { id: same?.id ?? "tf_" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), name, filter };
+      if (!same && saved.length >= MAX_SAVED_FILTERS) throw new ControlError("You can keep at most " + MAX_SAVED_FILTERS + " saved filters.", "BAD_ARGUMENT");
+      await handlers.setPreferences({ taskFilters: same ? saved.map((f) => (f.id === same.id ? entry : f)) : [...saved, entry] });
+      return entry;
+    },
+    async "tasks.filterRename"([ref, name]) {
+      const f = savedFilter(ref, true);
+      const label = text(name, MAX_FILTER_NAME, "the new name");
+      await handlers.setPreferences({ taskFilters: savedFilters().map((entry) => (entry.id === f.id ? { ...entry, name: label } : entry)) });
+      return { ...f, name: label };
+    },
+    async "tasks.filterRemove"([ref]) {
+      const f = savedFilter(ref, true);
+      await handlers.setPreferences({ taskFilters: savedFilters().filter((entry) => entry.id !== f.id) });
+      return f;
     },
     "tasks.get": ([ref]) => taskView(task(ref)),
     /** A new task or epic: { title, kind?, details?, bot?, assignee?, orchestrator?, reviewers?, reviewRule?, review?, targetDate?, priority?, status?, project?, parent?, after? }. */

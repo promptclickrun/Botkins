@@ -8,6 +8,7 @@ export type NotificationRouteTarget =
   | { pathname: "/settings/team"; params: { section: "requests" } }
   | "/settings/desktop"
   | { pathname: "/chat/[id]"; params: { id: string } }
+  | { pathname: "/task/[id]"; params: { id: string } }
   | ReturnType<typeof spaceRoute>;
 
 export type NotificationTapInput = {
@@ -19,6 +20,8 @@ export type NotificationTapInput = {
   actionIdentifier?: string;
   spaceId?: string;
   panelId?: string;
+  /** A task that now waits on the person ("task-factory-v1"): the tap opens it. */
+  taskId?: string;
   activeHostId?: string;
   pairedHostIds: string[];
   chatOnScreen?: string;
@@ -65,7 +68,7 @@ export function routeForPendingRequest(request: { id: string; chatId: string; no
  * directly and never route to `/chat/[id]`.
  */
 export function routeForNotification(input: NotificationTapInput): NotificationRoutingDecision {
-  const { chatId, requestId, host, kind, nodeJob, actionIdentifier, spaceId, panelId, activeHostId, pairedHostIds, chatOnScreen } = input;
+  const { chatId, requestId, host, kind, nodeJob, actionIdentifier, spaceId, panelId, taskId, activeHostId, pairedHostIds, chatOnScreen } = input;
   const switchHost = host && host !== activeHostId && pairedHostIds.includes(host) ? host : undefined;
 
   if (isNodeJobRequest({ chatId, nodeJob })) {
@@ -91,6 +94,9 @@ export function routeForNotification(input: NotificationTapInput): NotificationR
     return { route: null };
   }
 
+  if (kind === "task" && taskId) {
+    return { switchHost, route: { pathname: "/task/[id]", params: { id: taskId } } };
+  }
   if (!chatId && kind !== "team" && kind !== "update" && kind !== "space") {
     return { route: null };
   }

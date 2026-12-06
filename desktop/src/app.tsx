@@ -51,7 +51,7 @@ import LoadingGrid from "./LoadingGrid";
 import { ActivityPage } from "./Work";
 import { WORK_TABS, WorkBack, type WorkNav, type WorkTab } from "./WorkBar";
 import RoutinesPage from "./Routines";
-import TasksPage from "./Tasks";
+import TasksPage, { type TasksTarget } from "./Tasks";
 import Usage from "./Usage";
 import { HostBanner, HostSwitcher, HostUnreachable } from "./RemoteHosts";
 import BotForm from "./BotForm";
@@ -403,7 +403,7 @@ function App() {
   // Where Projects opens; `n` remounts the page for each visit (src/Projects.tsx).
   const [projectTarget, setProjectTarget] = useState<ProjectsTarget>({ n: 0 });
   // Where Tasks opens: an optional task/epic id or project filter (src/Tasks.tsx).
-  const [taskTarget, setTaskTarget] = useState<{ taskId?: string; projectId?: string; n: number }>({ n: 0 });
+  const [taskTarget, setTaskTarget] = useState<TasksTarget>({ n: 0 });
   // Where the Wiki opens: a page's path, or its home (src/Wiki.tsx).
   const [wikiTarget, setWikiTarget] = useState<WikiTarget>({ n: 0 });
   // Set while a wiki page has unsaved changes: asks before the person leaves it.
@@ -660,10 +660,10 @@ function App() {
       setProjectTarget((t) => ({ ...target, n: t.n + 1 }));
     });
   }
-  function openTask(taskId?: string, projectId?: string) {
+  function openTask(taskId?: string, projectId?: string, filter?: TasksTarget["filter"]) {
     leave(() => {
       nav("Tasks");
-      setTaskTarget((t) => ({ taskId, projectId, n: t.n + 1 }));
+      setTaskTarget((t) => ({ taskId, projectId, ...(filter && { filter, view: "board" as const }), n: t.n + 1 }));
     });
   }
   function workPage(tab: WorkTab) {
@@ -1529,7 +1529,7 @@ function App() {
             openProjectChat={() => void openProjectChat(workspaceProject.id).catch(fail)}
             newThread={canChat ? () => { setChatProject(workspaceProject.id); setModal("chat"); } : undefined}
             details={(section) => projects({ projectId: workspaceProject.id, details: section ?? "overview" })}
-            openTasks={() => openTask(undefined, workspaceProject.id)}
+            openTasks={(taskId, filter) => openTask(taskId, workspaceProject.id, filter)}
           >
           <ChatView
             paneAsDrawer

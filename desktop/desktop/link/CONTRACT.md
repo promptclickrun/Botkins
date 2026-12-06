@@ -656,4 +656,11 @@ A stage is `{ id, name, mappedStatus, entryAction: { kind: "none" | "run" | "rev
 | `taskStageGate(taskId, "approve" \| "send_back" \| "ship", note?)` | The task's id. `send_back` returns it to an earlier stage with the note; a Bring in gate brings the branch in. A member may when the gate waits on them |
 
 - **Result cards.** A task card in the project chat names its `stage` and sets `needsYou: true` when its gate waits on a person.
+
+### Factory polish ("task-factory-v1")
+
+Throughput and stuck tasks are worked out on each device from `task.stageHistory`, `task.gate` and `task.status` (`desktop/src/shared/taskFactory.ts` in the apps, `link-host/task-factory.mjs` on the computer; a test keeps the two the same). A task is stuck when it is blocked, waits at a gate longer than 24 hours, or sits in one stage that long; Later and Ready tasks with no stage never are.
+
+- **Saved task filters** are the synced setting `settings.taskFilters` (`sync-settings-v1`): a list of at most 24 `{ id, name, filter }`, where `filter` is `{ project?, epic?, assignee?, reviewer?, stages?, priorities?, stuck?, blocked? }`. An actor is `"me"`, `"none"`, `"bot:<id>"` or `"person:<id>"`; `"__none"` as a project or epic means none. They are each person's own: a member's are kept in their view, beside `chatChipOrder`, and `setPreferences({ taskFilters })` saves them. Ids that start with `builtin:` are the built-in presets and are never stored.
+- **A task waits on you.** When a task newly waits on a person (a review or pipeline gate they must pass, a task assigned to them, or for a member one of theirs that is blocked), that person's devices get one alert by their "A bot needs me" choice: `{ k: "task", ti: <task id>, c?: <its chat> }`. The same wait is told once; a new one (sent back, the next gate) is told again. A phone from before opens the chat; a newer one opens the task.
 - **Jobs.** With the coordinator, the New jobs composer is retired: work starts from the project chat. The jobs calls stay for worktree threads, Bring in and Catch up.

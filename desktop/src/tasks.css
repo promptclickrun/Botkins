@@ -1604,3 +1604,185 @@
 }
 .pipeline-editor-move { display: flex; gap: 2px; }
 .pipeline-editor .spacer { flex: 1; }
+
+/* ── Saved filters and swimlanes ("task-factory-v1", TaskFactory.tsx) ─────────────────────── */
+.task-saved-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.task-saved-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.task-saved-pill .task-filter-pill svg {
+  opacity: 0.75;
+}
+.task-saved-act {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.task-saved-act:hover,
+.task-saved-act:focus-visible {
+  background: var(--hover);
+  color: var(--ink);
+}
+.task-saved-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+}
+.task-saved-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.task-saved-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.task-saved-name input {
+  width: 160px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: calc(12.5px * var(--text-scale));
+}
+.task-filter-pill.small {
+  padding: 3px 9px;
+  font-size: calc(12px * var(--text-scale));
+}
+.task-filter-popover-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.task-filter-popover {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  left: 0;
+  display: grid;
+  gap: 12px;
+  width: 300px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius, var(--radius));
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+}
+.task-filter-field {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: calc(12.5px * var(--text-scale));
+  color: var(--ink-2);
+}
+.task-filter-field > span,
+.task-filter-field > legend {
+  padding: 0;
+  font-weight: 600;
+  color: var(--muted);
+  font-size: calc(11.5px * var(--text-scale));
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+.task-filter-field select {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--card);
+  color: var(--ink);
+}
+.task-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.task-filter-checks {
+  display: flex;
+  gap: 16px;
+  font-size: calc(13px * var(--text-scale));
+}
+.task-filter-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.task-filter-foot {
+  display: flex;
+  justify-content: space-between;
+}
+.task-swimlane-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: calc(12.5px * var(--text-scale));
+}
+.task-swimlane-pick select {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: calc(12.5px * var(--text-scale));
+}
+.task-swimlane {
+  margin-top: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.task-swimlane-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm, 8px);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: calc(13px * var(--text-scale));
+}
+.task-swimlane-head:hover,
+.task-swimlane-head:focus-visible {
+  background: var(--hover);
+}
+.task-swimlane .task-board {
+  margin-top: 4px;
+}
+.task-swimlane .task-col {
+  min-height: 72px;
+}
+
+/* A lane's name stays on one line, however narrow the lane (pipeline lanes carry a gate badge too). */
+.task-col-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-col-head .task-gate-badge {
+  flex: 0 0 auto;
+}

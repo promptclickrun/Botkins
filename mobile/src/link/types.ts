@@ -1836,6 +1836,8 @@ export type Preferences = {
   carouselOrder?: string[];
   /** Synced order of the chips over Threads ("sync-settings-v1"): "all", "unread", "running", "archived", "section:<id>". The leftmost is the view Threads opens on. */
   chatChipOrder?: string[];
+  /** The person's saved task filters ("task-factory-v1"), synced with the desktop app. */
+  taskFilters?: import("../features/work/factory").SavedTaskFilter[];
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures. Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;

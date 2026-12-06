@@ -84,6 +84,8 @@
     "space-links.mjs",
     "spaces.mjs",
     "store.mjs",
+    "task-factory.d.mts",
+    "task-factory.mjs",
     "task-pipelines.d.mts",
     "task-pipelines.mjs",
     "task-roles.d.mts",

@@ -115,6 +115,7 @@ import {
   providersField,
 } from "./preferences.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./link/settings-sync.mjs";
+import { taskFiltersField } from "./link/task-factory.mjs";
 import { backgroundField } from "./startup.mjs";
 import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, Harness, harnessField } from "./harness/index.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
@@ -529,6 +530,11 @@ export class Workspace {
       this.state.settings.chatChipOrder = chatChipOrderField(this.state.settings.chatChipOrder);
     } catch {
       this.state.settings.chatChipOrder = [];
+    }
+    try {
+      this.state.settings.taskFilters = taskFiltersField(this.state.settings.taskFilters);
+    } catch {
+      this.state.settings.taskFilters = [];
     }
     try {
       this.state.settings.workspacePrune = workspacePruneField(this.state.settings.workspacePrune);

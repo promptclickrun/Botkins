@@ -3,6 +3,7 @@ import { random } from "./crypto.mjs";
 import { SILENT } from "./silent-reply.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
+import { taskFiltersField } from "./task-factory.mjs";
 import { memberCanAccessTask } from "./task-roles.mjs";
 
 export const SCOPE_ACTIONS = Object.freeze({
@@ -23,9 +24,9 @@ export const BUILTIN_ROLES = Object.freeze([
 ]);
 export const EVERYONE_GROUP = Object.freeze({ id: "g_everyone", name: "Everyone", roleId: "r_guest" });
 
-export const MEMBER_PREFERENCE_FIELDS = Object.freeze(["appearance", "foldTools", "showThinking", "linkPreviews", "readAloud", "showRoutineChats", "chatDisplay", "carouselOrder", "chatChipOrder"]);
+export const MEMBER_PREFERENCE_FIELDS = Object.freeze(["appearance", "foldTools", "showThinking", "linkPreviews", "readAloud", "showRoutineChats", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters"]);
 /** Preference fields stored per member in `team.views[memberId]` rather than mutating the owner's workspace. */
-export const MEMBER_VIEW_PREFERENCE_FIELDS = Object.freeze(["showRoutineChats", "chatDisplay", "carouselOrder", "chatChipOrder"]);
+export const MEMBER_VIEW_PREFERENCE_FIELDS = Object.freeze(["showRoutineChats", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters"]);
 
 const POLICY = {
   setPreferences: ["settings", "manage"],
@@ -673,6 +674,7 @@ export function viewOf(team, memberId) {
     ...(view?.chatDisplay && typeof view.chatDisplay === "object" && { chatDisplay: view.chatDisplay }),
     ...(Array.isArray(view?.carouselOrder) && { carouselOrder: view.carouselOrder }),
     ...(Array.isArray(view?.chatChipOrder) && { chatChipOrder: view.chatChipOrder }),
+    ...(Array.isArray(view?.taskFilters) && { taskFilters: view.taskFilters }),
   };
 }
 
@@ -1193,6 +1195,9 @@ function isMemberViewPrefsOnly(patch) {
   if ("chatChipOrder" in patch) {
     try { chatChipOrderField(patch.chatChipOrder); } catch { return false; }
   }
+  if ("taskFilters" in patch) {
+    try { taskFiltersField(patch.taskFilters); } catch { return false; }
+  }
   return true;
 }
 function botIdOf(method, args) {
@@ -1651,6 +1656,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     if (view.chatDisplay) out.settings.chatDisplay = view.chatDisplay;
     if (Array.isArray(view.carouselOrder)) out.settings.carouselOrder = view.carouselOrder;
     if (Array.isArray(view.chatChipOrder)) out.settings.chatChipOrder = view.chatChipOrder;
+    if (Array.isArray(view.taskFilters)) out.settings.taskFilters = view.taskFilters;
   }
   if (mayManage && parts.settings?.fastMode) out.settings.fastMode = parts.settings.fastMode;
   out.revs = {};

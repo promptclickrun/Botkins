@@ -612,6 +612,95 @@ export const projectsCommands = {
           context.print(await context.client.call("tasks.inbox", options), (list) => (list.length ? table(["TITLE", "STATUS", "PRIORITY", "ASSIGNEE", "ID"], list.map((t) => [safe(t.title), t.status, t.priority, t.assignee ? safe(t.assignee.name) : "none", t.id])) : "Inbox is clear."));
         },
       },
+      stats: {
+        summary: "Throughput, cycle time per pipeline stage and stuck tasks",
+        usage: "botkins tasks stats [--project <project>] [--pipeline <pipeline>] [--stuck-hours <hours>]",
+        options: {
+          project: { type: "string", value: "project", about: "Only tasks in this project" },
+          pipeline: { type: "string", value: "pipeline", about: "Only tasks in this pipeline (name or id, such as Software)" },
+          "stuck-hours": { type: "string", value: "hours", about: "How long in one stage or at a gate counts as stuck (24 by default)" },
+        },
+        details: "Throughput is the tasks finished in the last 7 days, against the 7 days before. Cycle time is the median and average time a task spent in each stage over the last 30 days, from each task's stage history. A task is stuck when it is blocked, waits at a gate longer than the stuck time, or sits in one stage that long.",
+        async run(context) {
+          const o = context.options;
+          const options = {
+            ...(o.project !== undefined && { project: o.project }),
+            ...(o.pipeline !== undefined && { pipeline: o.pipeline }),
+            ...(o["stuck-hours"] !== undefined && { stuckHours: Number(o["stuck-hours"]) }),
+          };
+          context.print(await context.client.call("tasks.stats", options), (s) => {
+            const lines = [s.open + " open, " + s.throughput.done + " done in the last " + s.throughput.days + " days (" + s.throughput.previous + " the " + s.throughput.days + " before)" + (s.leadMedianHours !== null ? ", median " + s.leadMedianHours + " h from first stage to done" : "") + "."];
+            if (s.stages.length) lines.push("", table(["STAGE", "MEDIAN H", "AVERAGE H", "VISITS"], s.stages.map((st) => [safe(st.name), String(st.medianHours), String(st.averageHours), String(st.visits)])));
+            lines.push("", s.stuck.length ? table(["STUCK", "WHY", "HOURS", "ID"], s.stuck.map((t) => [safe(t.title), t.reason + (t.stage ? " (" + safe(t.stage) + ")" : ""), String(t.hours), t.id])) : "Nothing is stuck.");
+            return lines.join("\n");
+          });
+        },
+      },
+      filters: {
+        summary: "List the saved task filters (the built-in ones and yours)",
+        usage: "botkins tasks filters",
+        async run(context) {
+          context.print(await context.client.call("tasks.filters"), (list) => table(["NAME", "KIND", "ID"], list.map((f) => [safe(f.name), f.builtin ? "built in" : "saved", f.id])));
+        },
+      },
+      filter: {
+        summary: "List the tasks a saved filter shows",
+        usage: "botkins tasks filter <filter>",
+        arguments: [{ name: "filter", required: true }],
+        async run(context) {
+          context.print(await context.client.call("tasks.filterApply", one(context, "Name the filter (its name or id).")), (list) => (list.length ? table(["TITLE", "STATUS", "PRIORITY", "ASSIGNEE", "ID"], list.map((t) => [safe(t.title), t.status, t.priority, t.assignee ? safe(t.assignee.name) : "none", t.id])) : "No tasks match."));
+        },
+      },
+      "filter-save": {
+        summary: "Save a task filter by name (one of the same name is replaced)",
+        usage: "botkins tasks filter-save <name>… [--project <project|none>] [--epic <epic|none>] [--assignee <me|none|actor>] [--reviewer <me|none|actor>] [--stage <lane or stage id>]… [--priority <priority>]… [--stuck] [--blocked]",
+        options: {
+          project: { type: "string", value: "project", about: "Only tasks in this project (none: tasks with no project)" },
+          epic: { type: "string", value: "epic", about: "Only tasks under this epic (none: tasks with no epic)" },
+          assignee: { type: "string", value: "actor", about: "me, none, or a bot or person (name, owner, bot:<id>, person:<id>)" },
+          reviewer: { type: "string", value: "actor", about: "me, none, or a bot or person who reviews" },
+          stage: { type: "string", value: "stage", multiple: true, about: "A lane (later, ready, working, review, blocked, done) or a pipeline stage id; repeat for any of several" },
+          priority: { type: "string", value: "priority", multiple: true, about: "low, normal, high or urgent; repeat for any of several" },
+          stuck: { type: "boolean", about: "Only stuck tasks" },
+          blocked: { type: "boolean", about: "Only blocked tasks" },
+        },
+        arguments: [{ name: "name", required: true, many: true }],
+        details: "Saved filters are yours and sync to the window and your phones. Every condition must hold.",
+        async run(context) {
+          const o = context.options;
+          const filter = {
+            ...(o.project !== undefined && { project: o.project }),
+            ...(o.epic !== undefined && { epic: o.epic }),
+            ...(o.assignee !== undefined && { assignee: o.assignee }),
+            ...(o.reviewer !== undefined && { reviewer: o.reviewer }),
+            ...(o.stage !== undefined && { stages: o.stage }),
+            ...(o.priority !== undefined && { priorities: o.priority }),
+            ...(o.stuck && { stuck: true }),
+            ...(o.blocked && { blocked: true }),
+          };
+          context.print(await context.client.call("tasks.filterSave", { name: context.args.join(" "), filter }), (f) => "Saved the filter " + safe(f.name) + ".");
+        },
+      },
+      "filter-rename": {
+        summary: "Rename a saved task filter",
+        usage: "botkins tasks filter-rename <filter> <new name>…",
+        arguments: [{ name: "filter", required: true }, { name: "name", required: true, many: true }],
+        async run(context) {
+          if (context.args.length < 2) throw usage("Name the filter, then its new name.");
+          context.print(await context.client.call("tasks.filterRename", context.args[0], context.args.slice(1).join(" ")), (f) => "Renamed it to " + safe(f.name) + ".");
+        },
+      },
+      "filter-remove": {
+        summary: "Remove a saved task filter",
+        usage: "botkins tasks filter-remove <filter> [--yes]",
+        options: { ...YES },
+        arguments: [{ name: "filter", required: true }],
+        async run(context) {
+          const ref = one(context, "Name the filter (its name or id).");
+          if (!(await confirm(context, "Remove the saved filter " + JSON.stringify(safe(ref)) + "?"))) return EXIT.failed;
+          context.print(await context.client.call("tasks.filterRemove", ref), (f) => "Removed the filter " + safe(f.name) + ".");
+        },
+      },
       show: {
         summary: "Show one task, with its result or its problem",
         usage: "botkins tasks show <task>",

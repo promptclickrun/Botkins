@@ -13,6 +13,7 @@ import { getFaces } from "@/data/downloadedFaces";
 import { ensureFaces } from "@/state/faceFiles";
 import { api, callHost, pooledEntries } from "@/state/link";
 import { onPrefsPatch, type Prefs, setPrefs, usePrefs } from "@/state/prefs";
+import { cleanSavedFilters } from "@/features/work/factory";
 import { onChatPrefsPatch, type ChatPrefs, setChatPrefs, useChatPrefs } from "@/state/chatPrefs";
 import { useApp } from "@/state/store";
 import { unscopeId } from "@/state/unified";
@@ -48,6 +49,11 @@ function canSyncToHost(): boolean {
 function canWriteOwnerSettings(): boolean {
   const meta = useApp.getState().parts.meta;
   return meta?.you?.kind !== "member";
+}
+
+function hostHasCapability(name: string): boolean {
+  const caps = useApp.getState().parts.meta?.capabilities;
+  return Array.isArray(caps) && caps.includes(name);
 }
 
 function hostSupportsSync(): boolean {
@@ -88,6 +94,10 @@ export function pushMobilePrefsPatch(patch: Partial<Prefs>, before: Prefs) {
   // Sent alone: a computer from before the field refuses it, and the rest of a patch still lands.
   if (patch.chatChipOrder !== undefined && hostSupportsSync()) {
     pushSyncedPreferences({ chatChipOrder: cleanChatChipOrder(patch.chatChipOrder) });
+  }
+  // Saved task filters ("task-factory-v1"), sent alone for the same reason.
+  if (patch.taskFilters !== undefined && hostSupportsSync() && hostHasCapability("task-factory-v1")) {
+    pushSyncedPreferences({ taskFilters: cleanSavedFilters(patch.taskFilters) });
   }
 }
 
@@ -140,6 +150,7 @@ let lastAppearanceJson = "";
 let lastSidebarJson = "";
 let lastChatDisplayJson = "";
 let lastChipOrderJson = "";
+let lastTaskFiltersJson = "";
 let lastBotFaceKey = "";
 
 export function resetSettingsSyncCursors() {
@@ -147,6 +158,7 @@ export function resetSettingsSyncCursors() {
   lastSidebarJson = "";
   lastChatDisplayJson = "";
   lastChipOrderJson = "";
+  lastTaskFiltersJson = "";
   lastBotFaceKey = "";
 }
 
@@ -244,6 +256,25 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
         applyingRemote = true;
         try {
           setPrefs({ chatChipOrder: host });
+        } finally {
+          applyingRemote = false;
+        }
+      }
+    }
+  }
+
+  // 3c. Saved task filters (owner and member: each keeps their own), the same way as the chip order.
+  if (Array.isArray(settings.taskFilters)) {
+    const host = cleanSavedFilters(settings.taskFilters);
+    const json = JSON.stringify(host);
+    if (json !== lastTaskFiltersJson) {
+      lastTaskFiltersJson = json;
+      const mine = usePrefs.getState().taskFilters;
+      if (!host.length && mine.length) pushSyncedPreferences({ taskFilters: mine });
+      else if (json !== JSON.stringify(mine)) {
+        applyingRemote = true;
+        try {
+          setPrefs({ taskFilters: host });
         } finally {
           applyingRemote = false;
         }
