@@ -21,12 +21,15 @@ function createLatestMessageScroll() {
   let offset = 0;
   let gesture = false;
   let reading = false;
+  let jumped = false;
 
   const update = (movingBack = false) => {
     if (edge === undefined && reading && keys.length) return; // wait for the new rows to lay out
     const away = reading && edge !== undefined && offset > 0 && offset >= edge;
     const before = controls.getState();
-    const tucked = away && (before.tucked || movingBack);
+    const tucked = away && (before.tucked || movingBack || jumped);
+    if (away && jumped) jumped = false;
+    if (!away && !reading) jumped = false;
     if (away !== before.away || tucked !== before.tucked) controls.setState({ away, tucked });
   };
   // A layout pass computes the boundary once. Scroll events only compare against it.
@@ -78,11 +81,13 @@ function createLatestMessageScroll() {
     jumpToMessage() {
       gesture = false;
       reading = true;
-      update();
+      jumped = true;
+      update(true);
     },
     followLatest() {
       gesture = false;
       reading = false;
+      jumped = false;
       update();
     },
   };
