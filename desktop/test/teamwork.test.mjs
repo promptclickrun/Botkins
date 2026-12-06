@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
-import { helperSessionId, MAX_ASKS } from "../desktop/teamwork.mjs";
+import { helperSessionId, MAX_ASKS, scopedSessionId } from "../desktop/teamwork.mjs";
 import { listFiles } from "../desktop/mentions.mjs";
 import { memberSessionId } from "../desktop/groups.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
@@ -276,6 +276,49 @@ test("asks are limited, deduplicated, and independently stoppable", async (t) =>
   // Outside a live turn the tool refuses.
   const stale = ws.teamwork.tools(ws.bot("pip"), ws.chat(id), { id: "r" }, { stopped: false })[0];
   await assert.rejects(stale.handler({ teammate: "Scout", message: "x" }), /no longer active/);
+});
+
+test("a task-scoped ask shares one teammate session across chats, a fresh one keeps nothing, and neither makes a chat", async (t) => {
+  let session = "task";
+  const errors = [];
+  const ctx = setup(t, async (id, options, own) => {
+    if (id.includes("-team-")) return { data: { content: "Reviewed" } };
+    try {
+      await own.tool("ask_teammate", { teammate: "Scout", message: "Re-review the PR", session });
+    } catch (error) {
+      errors.push(error.message);
+    }
+    return { data: { content: "Done" } };
+  });
+  const { ws, log } = ctx;
+  const taskId = ws.tasks.save({ title: "Fix auth", botId: "patch" });
+  // Two of Pip's chats work on the same task: its review chat and a later one.
+  const [first, second] = [ws.createChat("pip"), ws.createChat("pip")];
+  const chatsBefore = ws.state.chats.length;
+  await ws.send(first, "Review it", { taskReviewId: taskId });
+  await ws.send(second, "Review the fixes", { taskReviewId: taskId });
+  const key = scopedSessionId("task", taskId, "scout");
+  assert.deepEqual([log.created.filter((x) => x === key).length, log.resumed.filter((x) => x === key).length], [1, 1], "the second chat continues Scout's task session");
+  assert.equal(ws.state.scopedHelpers[key].messages.length, 4);
+  assert.equal(ws.chat(first).helpers, undefined, "nothing is kept on the asking chat");
+  assert.equal(ws.state.runs[0].teamwork[0].session, "task", "the ask's card in the asking chat says where it ran");
+  assert.equal("helpers" in ws.tasks.get(taskId), false, "the task the apps receive is unchanged");
+  // A one-shot leaves no session behind.
+  session = "fresh";
+  await ws.send(second, "Look again with fresh eyes");
+  const fresh = log.created.find((x) => x.includes("-fresh-"));
+  assert.ok(fresh && !log.resumed.includes(fresh));
+  assert.equal(Object.keys(ws.state.scopedHelpers).length, 1);
+  assert.equal(ws.state.chats.length, chatsBefore, "no ask made a chat");
+  // No task to tie to: refused whole.
+  session = "task";
+  await ws.send(second, "No task here");
+  assert.match(errors.at(-1), /works on no task/);
+  // Deleting the task deletes Scout's session for it.
+  ws.tasks.remove(taskId);
+  await tick(1);
+  assert.deepEqual(ws.state.scopedHelpers, {});
+  assert.ok(log.deleted.includes(key));
 });
 
 test("the composer is offered the projects, wiki pages and workspace files this chat's bots may use", (t) => {

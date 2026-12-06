@@ -252,6 +252,7 @@ export class Agents {
     this.ws.board?.removeBot(id);
     this.ws.apps?.removeChats([...chatIds]);
     this.ws.tasks?.removeBot(id);
+    this.ws.teamwork?.forgetScoped({ botId: id });
     this.ws.memory?.remove(id);
     this.ws.hillClimber?.removeBot(id);
     if (bot.learnedSkills) rmSync(this.ws.integrations.learnedSkillDirectory(bot), { recursive: true, force: true });

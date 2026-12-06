@@ -967,6 +967,8 @@ export class Tasks {
       }
     }
     this.ws.notes?.removeTask(task);
+    // Teammate sessions kept for this task or Epic go with it (desktop/teamwork.mjs).
+    this.ws.teamwork?.forgetScoped({ kind: task.kind === "epic" ? "epic" : "task", id: task.id });
     this.ws.save();
   }
   removeBot(botId) {
