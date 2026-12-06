@@ -75,6 +75,10 @@ const MAX_ACTIVITIES = 4; // Live Activity tokens kept for one phone
 // ended; a new turn in that while takes it over. Its final state then stays on the Lock Screen a few minutes.
 export const OVER_HOLD_MS = 60_000;
 const SEND_TIMEOUT_MS = 15_000;
+// A finished run this watcher never saw working is told only if it ended this recently. Older ones
+// are runs coming back into view (the 300-run window shifted when runs were pruned or deleted, a
+// computer reconnected), not news.
+export const UNSEEN_FINISH_MS = 5 * 60_000;
 const TEXT = 180;
 
 const firstLine = (text) => {
@@ -399,7 +403,7 @@ export class Push {
     const state = this.snapshot();
     const runs = (state.runs ?? []).slice(0, 300);
     // Every run in view and whether it was still working: a run is told about once when it starts
-    // and once when it ends, also when it did both between two looks.
+    // and once when it ends, also when it did both between two looks (but see UNSEEN_FINISH_MS).
     const known = new Map(runs.map((run) => [run.id, run.status === "Working"]));
     const first = this.working === null;
     const before = this.working ?? new Map();
@@ -424,8 +428,9 @@ export class Push {
       for (const run of runs) {
         const working = run.status === "Working";
         const was = before.get(run.id);
+        const stale = was === undefined && !working && Number(run.finished ?? run.time ?? 0) < this.now() - UNSEEN_FINISH_MS;
         if (working && was === undefined) this.onStart(sends, targets, state, run, chats, bots);
-        else if (!working && was !== false) {
+        else if (!working && was !== false && !stale) {
           const chat = chats.get(run.chatId);
           this.onFinish(sends, targets, state, run, chats, bots, mentionedRuns);
           const finishKind = this.kindOf(run, chat, state);

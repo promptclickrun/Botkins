@@ -6,6 +6,7 @@
 // 3. mutedBots filters replies, routines, and spaces, but not requests, @mentions, or update notices.
 // 4. cleanPrefs sanitizes and rejects bad input (non-strings, invalid modes, over-length/count, duplicates).
 // 5. Desktop decide() mirrors one-voice and per-agent filters.
+// 6. A long-finished run the watcher never saw working (it came back into view) sends nothing.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -477,4 +478,30 @@ test("a quiet workflow Agent step's turn is no notification; once it fails it is
   const bot = { id: "glory", name: "Glory" };
   assert.equal(decide({ type: "turn", chat, run: quiet, bot }, { settings: defaultSettings, focused: false }), null);
   assert.ok(decide({ type: "turn", chat, run: failed, bot }, { settings: defaultSettings, focused: false }));
+});
+
+test("a long-finished run that comes back into view is not told again; one that just ended unseen is", () => {
+  const bots = [{ id: "alfie", name: "Alfie" }];
+  const chats = [
+    { id: "chat-old", botId: "alfie", title: "Old work", messages: [{ id: "m1", role: "assistant", botId: "alfie", runId: "run-old", text: "Done hours ago." }] },
+    { id: "chat-new", botId: "alfie", title: "New work", messages: [{ id: "m2", role: "assistant", botId: "alfie", runId: "run-new", text: "Just done." }] },
+  ];
+  const h = makePushHarness({ bots, chats, runs: [], requests: [] });
+  h.push.start();
+
+  const hoursAgo = Date.now() - 6 * 60 * 60_000;
+  const justNow = Date.now() - 1000;
+  // Both runs are new to the watcher (the run window shifted, or both turns were quick between looks).
+  h.setState({
+    bots,
+    chats,
+    runs: [
+      { id: "run-new", chatId: "chat-new", status: "Completed", time: justNow - 500, finished: justNow },
+      { id: "run-old", chatId: "chat-old", status: "Failed", detail: "Provider finish_reason: content_filter", time: hoursAgo - 500, finished: hoursAgo },
+    ],
+    requests: [],
+  });
+  h.push.look();
+  const alerts = h.sent.filter((s) => s.type === "alert").map(h.unseal);
+  assert.deepEqual(alerts.map((a) => a.c), ["chat-new"]);
 });
