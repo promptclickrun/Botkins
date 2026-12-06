@@ -4373,10 +4373,10 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                     </T>
                   )}
                 </View>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6, flexShrink: 1, minWidth: 0, maxWidth: "100%" }}>
                   {!!badge && <Badge label={badge} tone={badgeTone(comp.badgeTone)} />}
                   {!!meta && (
-                    <T variant="caption" color="muted" style={[{ fontVariant: ["tabular-nums"], fontWeight: "400" }, editorialItalic]}>
+                    <T variant="caption" color="muted" style={[{ fontVariant: ["tabular-nums"], fontWeight: "400", flexShrink: 1, minWidth: 0 }, editorialItalic]}>
                       {meta}
                     </T>
                   )}
@@ -4496,13 +4496,16 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
                         backgroundColor: pal.chipBg,
                         borderWidth: StyleSheet.hairlineWidth,
                         borderColor: pal.border,
+                        maxWidth: "100%",
+                        flexShrink: 1,
+                        minWidth: 0,
                       }}
                     >
-                      <T variant="caption" color="muted">
+                      <T variant="caption" color="muted" style={{ flexShrink: 0 }}>
                         {label}
                       </T>
                       {!!val && (
-                        <T variant="caption" weight="700" style={{ fontVariant: ["tabular-nums"] }}>
+                        <T variant="caption" weight="700" style={{ fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0 }}>
                           {val}
                         </T>
                       )}
