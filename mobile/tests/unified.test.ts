@@ -990,7 +990,7 @@ test("resolvePrimaryHostChange rejects excluded unified hosts before persisting 
     { accept: true, primaryHost: "host-cloud", nextSettingsHost: undefined },
   );
 
-  // When settingsHost was unset or tracked the old primary, it follows the new primary.
+  // Explicit settingsHost pin to the OLD primary is STILL preserved when starring a new primary B.
   assert.deepEqual(
     resolvePrimaryHostChange({
       nextPrimary: "host-cloud",
@@ -1000,7 +1000,37 @@ test("resolvePrimaryHostChange rejects excluded unified hosts before persisting 
       excludedUnifiedHosts: [],
       settingsHost: "host-mac",
     }),
-    { accept: true, primaryHost: "host-cloud", nextSettingsHost: "host-cloud" },
+    { accept: true, primaryHost: "host-cloud", nextSettingsHost: undefined },
+  );
+  // With explicit pin to A preserved after starring B, settings RPCs stay on A:
+  assert.deepEqual(
+    routeMobileCall("saveMcpServer", [{ name: "test" }], {
+      primaryId: "host-cloud",
+      settingsHostId: "host-mac",
+      poolIds: ["host-mac", "host-cloud"],
+    }),
+    { kind: "single", hostId: "host-mac", args: [{ name: "test" }] },
+  );
+
+  // When settingsHost is unset (null = "follow primary"), starring B keeps settingsHost null so RPCs follow primary B:
+  assert.deepEqual(
+    resolvePrimaryHostChange({
+      nextPrimary: "host-cloud",
+      knownIds: ["host-mac", "host-cloud"],
+      prevPrimary: "host-mac",
+      unifiedHosts: true,
+      excludedUnifiedHosts: [],
+      settingsHost: null,
+    }),
+    { accept: true, primaryHost: "host-cloud", nextSettingsHost: undefined },
+  );
+  assert.deepEqual(
+    routeMobileCall("saveMcpServer", [{ name: "test" }], {
+      primaryId: "host-cloud",
+      settingsHostId: null,
+      poolIds: ["host-mac", "host-cloud"],
+    }),
+    { kind: "single", hostId: "host-cloud", args: [{ name: "test" }] },
   );
 });
 

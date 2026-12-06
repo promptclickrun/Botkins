@@ -969,8 +969,8 @@ const SYNCED_PREFERENCE_KEYS = new Set(["appearance", "sidebar", "chatDisplay", 
 /**
  * Pure policy decision for starring a primary computer in Unified mode:
  * - Refuses excluded unified hosts before persisting anything.
- * - Preserves an explicit `settingsHost` pin to another computer; only moves `settingsHost` to the new primary
- *   when it was unset or was already tracking the previous primary.
+ * - Uses `settingsHost === null` to mean "follow primary" and preserves every explicitly pinned `settingsHost`
+ *   (including when the user explicitly selected the old primary computer).
  */
 export function resolvePrimaryHostChange(input: {
   nextPrimary: string | null;
@@ -993,11 +993,12 @@ export function resolvePrimaryHostChange(input: {
   if (input.unifiedHosts && input.excludedUnifiedHosts.includes(input.nextPrimary)) {
     return { accept: false, primaryHost: input.prevPrimary, nextSettingsHost: undefined };
   }
-  const followSettings = input.unifiedHosts && (!input.settingsHost || input.settingsHost === input.prevPrimary);
+  // Never overwrite an explicit settingsHost pin (even if it equals prevPrimary).
+  // Leaving settingsHost as null naturally follows the new primary everywhere.
   return {
     accept: true,
     primaryHost: input.nextPrimary,
-    nextSettingsHost: followSettings ? input.nextPrimary : undefined,
+    nextSettingsHost: undefined,
   };
 }
 
