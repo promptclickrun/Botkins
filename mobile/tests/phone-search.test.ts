@@ -1,7 +1,7 @@
 // Search on the phone shares the desktop palette's rules (desktop/src/shared/commandPalette.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { paletteResults, quickThread } from "../src/features/home/search";
+import { paletteResults, quickThread } from "../src/features/home/searchModel";
 
 const source = {
   bots: [{ id: "g", name: "Glory" }, { id: "a", name: "Alfie" }],

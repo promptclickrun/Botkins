@@ -1,8 +1,8 @@
-// The first tab's drawer (src/features/home/drawer.ts) and "Needs you" (shared needsYou.ts).
+// The first tab's drawer (src/features/home/drawerModel.ts) and "Needs you" (shared needsYou.ts).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { computerLine, DRAWER_RECENT, drawerThreads } from "../src/features/home/drawer";
+import { computerLine, DRAWER_RECENT, drawerThreads } from "../src/features/home/drawerModel";
 import { needsYouList } from "../src/features/home/needsYou";
 
 test("the drawer lists pinned threads, then the latest, without archived or routine chats", () => {

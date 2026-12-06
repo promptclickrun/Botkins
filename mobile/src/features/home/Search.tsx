@@ -16,7 +16,7 @@ import { api, attempt } from "@/state/link";
 import { setPrefs } from "@/state/prefs";
 import { BotAvatar, Group, Label, Row, space, T, Tap, useTheme } from "@/ui";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
-import { KIND_TITLES, type PaletteItem, type PaletteKind, type PaletteSource, paletteResults, quickThread } from "./search";
+import { KIND_TITLES, type PaletteItem, type PaletteKind, type PaletteSource, paletteResults, quickThread } from "./searchModel";
 
 const ICONS: Record<PaletteKind, LucideIcon> = { bot: BotIcon, thread: MessagesSquare, message: MessageSquare, project: FolderClosed, routine: Clock, place: ArrowRight, setting: Settings2 };
 

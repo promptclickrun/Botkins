@@ -2,7 +2,7 @@
 // the bot on show and All; what waits on the person (Allow and Deny right there for an ordinary
 // approval); pinned threads and the latest ones in one flat list; and at its foot New, Search,
 // Settings and the computer in use (a tap opens it, a hold switches). Settings and the computer stay
-// one tap away while the first tab shows its row of bots. The lists are drawer.ts and needsYou.ts.
+// one tap away while the first tab shows its row of bots. The lists are drawerModel.ts and needsYou.ts.
 import { type Href, router } from "expo-router";
 import { House, LayoutGrid, Search as SearchIcon, Settings, SquarePen, X } from "lucide-react-native";
 import { useMemo } from "react";
@@ -20,7 +20,7 @@ import { useApp } from "@/state/store";
 import { BotAvatar, Dot, Glass, Group, HoldMenu, IconButton, Label, radius, Row, space, T, Tap, tint, useTheme } from "@/ui";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { runComputerChoice } from "./computers";
-import { computerLine, drawerThreads } from "./drawer";
+import { computerLine, drawerThreads } from "./drawerModel";
 import { NeedsYou } from "./Home";
 import { homeBots, pickHomeBot } from "./homeBot";
 import { needsYouList, needsYouTitle } from "./needsYou";
