@@ -5638,7 +5638,8 @@ export class Workspace {
    * 1. Turn watchdog: a Working run with no live task/session behind it for `orphanGraceMs` (~60s)
    *    is ended as Interrupted so the person can Retry.
    * 2. Tool-call time limit: a Running step with no activity for `settings.toolCallTimeoutMinutes`
-   *    (when > 0) is marked Failed, its session aborted, and the turn ended with a clear error.
+   *    (when > 0) is marked Failed and only that call is ended (session.cancelTool): the model gets
+   *    the failure and the turn goes on. A harness that can't end one call has its turn ended.
    *    Steps waiting on the person (open approval/question/form) or actively making progress
    *    (output/progress/subagent/teammate updates) are never timed out.
    */
@@ -5692,21 +5693,43 @@ export class Workspace {
       if (openRequests.some((req) => req.chatId === chatId && !req.detached)) continue;
       const timedOut = this.findTimedOutStep(run, now, limitMs);
       if (!timedOut) continue;
-      const unit = limitMinutes === 1 ? "minute" : "minutes";
-      const stepMsg = `Took longer than ${limitMinutes} ${unit}`;
-      const label = timedOut.name || "A tool";
-      this.forceEndRun(chatId, run, {
-        status: "Needs you",
-        ending: "timed-out",
-        detail: `${label} took longer than ${limitMinutes} ${unit} without progress.`,
-        failedStep: timedOut,
-        stepError: stepMsg,
-      });
+      void this.timeOutStep(chatId, run, task, timedOut, limitMinutes);
     }
 
     for (const id of [...this.orphanSeen.keys()]) {
       if (!activeRunIds.has(id)) this.orphanSeen.delete(id);
     }
+  }
+
+  /**
+   * Ends a tool call that ran past the time limit. The harness ends that one call and tells the
+   * model why, so the turn goes on; only when it can't is the whole turn ended.
+   */
+  async timeOutStep(chatId, run, task, step, limitMinutes) {
+    if (step.timingOut) return;
+    step.timingOut = true;
+    const unit = limitMinutes === 1 ? "minute" : "minutes";
+    const stepError = `Took longer than ${limitMinutes} ${unit}`;
+    const label = step.name || "A tool";
+    const reason = `${label} was stopped: it ran for ${limitMinutes} ${unit} without any output or progress. If it was meant to take this long, run it in the background or with a timeout; otherwise find out why it hangs.`;
+    const cancelled = await Promise.resolve(task.session?.cancelTool?.(step.id, reason)).catch(() => false);
+    if (cancelled) {
+      // The harness's own report of the call's end comes next and keeps this status.
+      if (step.status === "Running") Object.assign(step, { status: "Failed", finished: Date.now(), output: step.output ? step.output + "\n" + stepError : stepError });
+      delete step.timingOut;
+      this.save();
+      this.notify({ kind: "tool-step", runId: run.id, stepId: step.id });
+      return;
+    }
+    delete step.timingOut;
+    if (step.status !== "Running" || this.active.get(chatId) !== task || task.run !== run) return;
+    this.forceEndRun(chatId, run, {
+      status: "Needs you",
+      ending: "timed-out",
+      detail: `${label} took longer than ${limitMinutes} ${unit} without progress.`,
+      failedStep: step,
+      stepError,
+    });
   }
 
   /** Returns the first Running step on `run` that has exceeded `limitMs` since last activity, or null. */

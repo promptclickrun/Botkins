@@ -23,6 +23,7 @@ export const PROTOCOL = Object.freeze(Object.fromEntries([
   ['session.reopen', 'host', p => session(p) && text(p.previousLease) && typeof p.nativeDialogs === 'boolean', x => object(x) && typeof x.reopened === 'boolean'],
   ...['warm','abort','close','release','delete','compact','inventory','title','sideQuestion'].map(k => ['session.' + k, 'host', session]),
   ...['send','steer'].map(k => ['session.' + k, 'host', p => turn(p) && message(p.message), k === 'send' ? x => object(x) && typeof x.text === 'string' : x => typeof x === 'boolean']),
+  ['session.cancelTool','host',p => session(p) && text(p.toolCallId) && typeof p.reason === 'string',x => typeof x === 'boolean'],
   ['session.switchModel','host',p => session(p) && object(p.selection)], ['session.setMode','host',p => session(p) && text(p.mode)],
   ...['call','plan.set'].map(k => [k,'main',p => turn(p) && object(p.args) && toolArgs(p.args),result]),
   ...Object.entries({
