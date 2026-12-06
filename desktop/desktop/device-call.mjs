@@ -27,6 +27,9 @@ const FOR_A_PERSON = {
   "market.recipePreview": 2, "market.recipeInstall": 2, "market.recipeUninstall": 1,
   // A chat's transcript is the caller's view of it: a member only of a chat they are in.
   exportChatText: 2,
+  // Task moves and review decisions stamp the calling person ("owner" or member id).
+  moveTask: 3,
+  reviewTask: 3,
 };
 
 /**

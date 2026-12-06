@@ -1,0 +1,300 @@
+// Shared pure logic for Task Actor roles, Inbox aggregation, Epics roll-up, and List/Board filtering.
+// Platform-neutral: imported by desktop (`src/`) and mobile (`src/features/work/taskViews.ts`).
+
+import type {
+  Bot,
+  BotTask,
+  TaskActor,
+  TaskPriority,
+  TaskReviewRule,
+  TaskStatus,
+} from "../types";
+
+export type TasksViewMode = "board" | "list" | "epics" | "inbox";
+
+export type PersonOption = { id: string; name: string; avatar?: string };
+
+export type TaskQuickFilter = "all" | "mine" | "unassigned" | "review" | "blocked" | "high";
+
+export const PRIORITY_ORDER: Record<TaskPriority, number> = {
+  urgent: 0,
+  high: 1,
+  normal: 2,
+  low: 3,
+};
+
+export const STATUS_ORDER: Record<TaskStatus | "archived", number> = {
+  blocked: 0,
+  review: 1,
+  working: 2,
+  ready: 3,
+  later: 4,
+  done: 5,
+  archived: 6,
+};
+
+export function actorKey(actor?: TaskActor | null): string {
+  if (!actor) return "";
+  return `${actor.kind}:${actor.id}`;
+}
+
+export function sameActor(a?: TaskActor | null, b?: TaskActor | null): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return a.kind === b.kind && a.id === b.id;
+}
+
+export function taskShortKey(task: Pick<BotTask, "id" | "kind">): string {
+  const prefix = task.kind === "epic" ? "E" : "T";
+  const clean = String(task.id ?? "").replace(/[^a-zA-Z0-9]/g, "").slice(0, 4).toUpperCase();
+  return `${prefix}-${clean || "0000"}`;
+}
+
+export function effectiveAssignee(task: Pick<BotTask, "kind" | "assignee" | "botId">): TaskActor | null {
+  if (task.kind === "epic") return null;
+  if (task.assignee) return task.assignee;
+  if (task.botId) return { kind: "bot", id: task.botId };
+  return null;
+}
+
+export function effectiveOrchestrator(task: Pick<BotTask, "orchestrator" | "orchestratorBotId">): TaskActor | null {
+  if (task.orchestrator) return task.orchestrator;
+  if (task.orchestratorBotId) return { kind: "bot", id: task.orchestratorBotId };
+  return null;
+}
+
+export function effectiveReviewers(
+  task: Pick<BotTask, "kind" | "reviewers" | "reviewerBotId" | "review" | "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson">,
+  epic?: Pick<BotTask, "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson"> | null,
+): TaskActor[] {
+  if (task.kind === "epic") return [];
+  if (Array.isArray(task.reviewers)) return task.reviewers;
+  if (task.review === "auto") return [];
+  if (task.reviewerBotId) return [{ kind: "bot", id: task.reviewerBotId }];
+  if (task.review === "bot") {
+    const orch = effectiveOrchestrator(task) ?? (epic ? effectiveOrchestrator(epic) : null);
+    if (orch) return [orch];
+  }
+  if (task.review === "creator" && task.createdBy && task.createdBy !== "person" && task.createdBy !== "owner") {
+    return [{ kind: "bot", id: task.createdBy }];
+  }
+  const fallbackPerson =
+    task.createdByPerson ||
+    (task.createdBy?.startsWith("m_") ? task.createdBy : undefined) ||
+    epic?.createdByPerson ||
+    "owner";
+  return [{ kind: "person", id: fallbackPerson === "person" ? "owner" : fallbackPerson }];
+}
+
+export function effectiveReviewRule(task: Pick<BotTask, "reviewRule">): TaskReviewRule {
+  return task.reviewRule === "any" ? "any" : "all";
+}
+
+export function reviewProgress(
+  task: BotTask,
+  epic?: BotTask | null,
+): {
+  reviewers: TaskActor[];
+  rule: TaskReviewRule;
+  approved: TaskActor[];
+  rejected: TaskActor[];
+  pending: TaskActor[];
+} {
+  const reviewers = effectiveReviewers(task, epic);
+  const rule = effectiveReviewRule(task);
+  const decisions = task.reviewDecisions ?? {};
+  const approved: TaskActor[] = [];
+  const rejected: TaskActor[] = [];
+  const pending: TaskActor[] = [];
+  for (const r of reviewers) {
+    const entry = decisions[actorKey(r)];
+    if (entry?.decision === "approved") approved.push(r);
+    else if (entry?.decision === "changes_requested") rejected.push(r);
+    else pending.push(r);
+  }
+  return { reviewers, rule, approved, rejected, pending };
+}
+
+export function actorDisplayName(
+  actor: TaskActor | null | undefined,
+  bots: readonly Pick<Bot, "id" | "name">[],
+  people: readonly PersonOption[],
+): string {
+  if (!actor) return "Unassigned";
+  if (actor.kind === "bot") {
+    return bots.find((b) => b.id === actor.id)?.name ?? actor.id;
+  }
+  if (actor.id === "owner" || actor.id === "person") {
+    return people.find((p) => p.id === "owner")?.name ?? "You";
+  }
+  return people.find((p) => p.id === actor.id)?.name ?? actor.id;
+}
+
+export function extractPrUrl(task: Pick<BotTask, "body" | "result" | "history">): string | null {
+  const text = [task.result, task.body, ...(task.history ?? []).map((h) => h.note ?? "")].filter(Boolean).join("\n");
+  const match = /https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/i.exec(text);
+  return match ? match[0] : null;
+}
+
+export type InboxReason = "review" | "assigned" | "blocked" | "request";
+
+export type TaskInboxItem = {
+  id: string;
+  reason: InboxReason;
+  priority: TaskPriority;
+  updatedAt: number;
+  task?: BotTask;
+  requestId?: string;
+  requestTitle?: string;
+  requestChatId?: string;
+  requestBotId?: string;
+  summary: string;
+};
+
+/**
+ * Builds the unified "Needs you" Inbox for `personId` ("owner" or member id):
+ * - Pending reviews where `personId` is a pending reviewer (or owner on legacy human review)
+ * - Human-assigned tasks (`assignee.kind === "person" && assignee.id === personId`) in ready/working
+ * - Blocked tasks
+ * - Pending approval/question requests tied to task chats (or all pending requests for owner)
+ */
+export function buildTaskInbox(
+  tasks: readonly BotTask[],
+  personId: string,
+  requests: readonly { id: string; title: string; chatId: string; botId: string; at?: number }[] = [],
+  epicMap?: ReadonlyMap<string, BotTask>,
+): TaskInboxItem[] {
+  const items: TaskInboxItem[] = [];
+  const taskChatIds = new Set<string>();
+  for (const t of tasks) {
+    if (t.chatId) taskChatIds.add(t.chatId);
+    if (t.orchestrationChatId) taskChatIds.add(t.orchestrationChatId);
+    if (t.reviewChatId) taskChatIds.add(t.reviewChatId);
+  }
+
+  for (const req of requests) {
+    if (personId === "owner" || taskChatIds.has(req.chatId)) {
+      items.push({
+        id: "req:" + req.id,
+        reason: "request",
+        priority: "urgent",
+        updatedAt: req.at ?? Date.now(),
+        requestId: req.id,
+        requestTitle: req.title,
+        requestChatId: req.chatId,
+        requestBotId: req.botId,
+        summary: "Approval or question waiting",
+      });
+    }
+  }
+
+  for (const task of tasks) {
+    if (task.kind === "epic" || task.status === "archived" || task.status === "done") continue;
+    const epic = task.parentId && epicMap ? epicMap.get(task.parentId) : undefined;
+    const assignee = effectiveAssignee(task);
+    if (task.status === "review") {
+      const prog = reviewProgress(task, epic);
+      const pendingForMe = prog.pending.some((r) => r.kind === "person" && r.id === personId);
+      const legacyOwner = personId === "owner" && !task.reviewerBotId && prog.reviewers.length === 0 && task.review !== "auto";
+      if (pendingForMe || legacyOwner) {
+        items.push({
+          id: "review:" + task.id,
+          reason: "review",
+          priority: task.priority,
+          updatedAt: task.updatedAt,
+          task,
+          summary: prog.reviewers.length > 1
+            ? `Review requested (${prog.approved.length}/${prog.reviewers.length} approved)`
+            : "Ready for your review",
+        });
+      }
+      continue;
+    }
+    if (task.status === "blocked") {
+      const isMine = personId === "owner" ||
+        (assignee?.kind === "person" && assignee.id === personId) ||
+        effectiveOrchestrator(task)?.id === personId ||
+        effectiveReviewers(task, epic).some((r) => r.kind === "person" && r.id === personId);
+      if (isMine) {
+        items.push({
+          id: "blocked:" + task.id,
+          reason: "blocked",
+          priority: task.priority,
+          updatedAt: task.updatedAt,
+          task,
+          summary: task.problem || "Task is blocked",
+        });
+      }
+      continue;
+    }
+    if (assignee?.kind === "person" && assignee.id === personId && (task.status === "ready" || task.status === "working" || task.status === "later")) {
+      items.push({
+        id: "assigned:" + task.id,
+        reason: "assigned",
+        priority: task.priority,
+        updatedAt: task.updatedAt,
+        task,
+        summary: task.status === "later" ? "Assigned to you (Later)" : "Assigned to you",
+      });
+    }
+  }
+
+  const reasonRank: Record<InboxReason, number> = { request: 0, review: 1, blocked: 2, assigned: 3 };
+  return items.sort(
+    (a, b) =>
+      reasonRank[a.reason] - reasonRank[b.reason] ||
+      PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] ||
+      b.updatedAt - a.updatedAt,
+  );
+}
+
+export type EpicRollup = {
+  epic: BotTask;
+  children: BotTask[];
+  counts: { total: number; done: number; working: number; review: number; blocked: number; ready: number; later: number };
+  percent: number;
+  blockers: BotTask[];
+};
+
+export function buildEpicRollups(tasks: readonly BotTask[], epics: readonly BotTask[]): EpicRollup[] {
+  const byParent = new Map<string, BotTask[]>();
+  for (const t of tasks) {
+    if (t.status === "archived" || t.kind === "epic" || !t.parentId) continue;
+    const list = byParent.get(t.parentId) ?? [];
+    list.push(t);
+    byParent.set(t.parentId, list);
+  }
+  return epics.map((epic) => {
+    const children = byParent.get(epic.id) ?? [];
+    const counts = { total: children.length, done: 0, working: 0, review: 0, blocked: 0, ready: 0, later: 0 };
+    const blockers: BotTask[] = [];
+    for (const child of children) {
+      if (child.status in counts) counts[child.status as keyof typeof counts]++;
+      if (child.status === "blocked") blockers.push(child);
+    }
+    const percent = counts.total ? Math.round((counts.done / counts.total) * 100) : (epic.status === "done" ? 100 : 0);
+    return { epic, children, counts, percent, blockers };
+  });
+}
+
+export function matchesQuickFilter(
+  task: BotTask,
+  filter: TaskQuickFilter,
+  personId: string,
+  epicMap?: ReadonlyMap<string, BotTask>,
+): boolean {
+  if (filter === "all") return true;
+  if (filter === "unassigned") return !effectiveAssignee(task);
+  if (filter === "review") return task.status === "review";
+  if (filter === "blocked") return task.status === "blocked";
+  if (filter === "high") return task.priority === "high" || task.priority === "urgent";
+  if (filter === "mine") {
+    const assignee = effectiveAssignee(task);
+    if (assignee?.kind === "person" && assignee.id === personId) return true;
+    const orch = effectiveOrchestrator(task);
+    if (orch?.kind === "person" && orch.id === personId) return true;
+    const epic = task.parentId && epicMap ? epicMap.get(task.parentId) : undefined;
+    return effectiveReviewers(task, epic).some((r) => r.kind === "person" && r.id === personId);
+  }
+  return true;
+}

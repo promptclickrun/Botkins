@@ -1537,6 +1537,27 @@ export type TaskKind = "task" | "epic";
 export type TaskStatus = "later" | "ready" | "working" | "review" | "blocked" | "done";
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
 export type TaskReviewMode = "person" | "creator" | "auto" | "bot";
+export type TaskActorKind = "bot" | "person";
+export type TaskActor = { kind: TaskActorKind; id: string };
+export type TaskReviewRule = "all" | "any";
+export type TaskReviewDecision = {
+  decision: "approved" | "changes_requested";
+  note?: string;
+  at: number;
+  byName?: string;
+};
+export type TaskWorkingNote = {
+  id: string;
+  kind: "finding" | "decision" | "blocker" | "handoff";
+  text: string;
+  by: string;
+  botId?: string;
+  at: string;
+  unattended?: boolean;
+  task?: { id: string; title: string; status: string };
+  project?: string;
+  resolved?: { by: string; at: string; reason?: string };
+};
 export type TaskHistoryEntry = {
   at: number;
   by: string;
@@ -1551,9 +1572,17 @@ export type BotTask = {
   title: string;
   body: string;
   botId: string | null;
+  assignee?: TaskActor;
+  orchestrator?: TaskActor;
+  reviewers?: TaskActor[];
+  reviewRule?: TaskReviewRule;
+  reviewDecisions?: Record<string, TaskReviewDecision>;
+  targetDate?: string;
+  todoId?: string;
   priority: TaskPriority;
   status: TaskStatus | "archived";
   createdBy: string;
+  createdByPerson?: string;
   createdChatId?: string;
   review?: TaskReviewMode;
   orchestratorBotId?: string;
@@ -1568,6 +1597,7 @@ export type BotTask = {
   updatedAt: number;
   chatId?: string;
   runId?: string;
+  stoppedAt?: number;
   result?: string;
   problem?: string;
   pendingNote?: { text: string; by: string; byName?: string; from: TaskStatus | "archived"; at: number };
@@ -1581,7 +1611,12 @@ export type TaskInput = {
   title: string;
   body?: string;
   botId?: string | null;
+  assignee?: TaskActor | null;
   orchestratorBotId?: string | null;
+  orchestrator?: TaskActor | null;
+  reviewers?: TaskActor[];
+  reviewRule?: TaskReviewRule | null;
+  targetDate?: string | null;
   projectId?: string | null;
   parentId?: string | null;
   dependsOn?: string[];
@@ -3273,6 +3308,8 @@ export type Calls = {
   previewCadence(cadence: Cadence, timezone?: string): { nextAt: number | null; summary: string; timezone: string };
   saveTask(task: TaskInput): string;
   moveTask(id: string, status: TaskStatus | "archived", options?: { note?: string }): void;
+  reviewTask(id: string, decision: "approved" | "changes_requested", note?: string): BotTask;
+  taskNotes(id: string): TaskWorkingNote[];
   startTask(id: string): void;
   deleteTask(id: string): void;
   workflowsList(): { workflows: Workflow[]; runs: WorkflowRun[] };

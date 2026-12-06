@@ -159,7 +159,7 @@ export const REMOTE_METHODS = new Set([
   ...CHANNEL_METHODS,
   // Link Agent Wallet & payments ("payments-v1"): strictly owner-only.
   ...PAYMENT_METHODS,
-  "saveTask", "moveTask", "startTask", "deleteTask",
+  "saveTask", "moveTask", "startTask", "deleteTask", "reviewTask", "taskNotes",
   // Today
   "refreshPanel", "changePanel", "routine", "boardAct",
   // Spaces ("spaces-v1", docs/spaces.md): pages of panels, private or shared. Each is cut to its shape (spaceArgs).

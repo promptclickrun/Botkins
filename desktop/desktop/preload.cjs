@@ -212,6 +212,8 @@ for (const name of [
   "linkPreview",
   "saveTask",
   "moveTask",
+  "reviewTask",
+  "taskNotes",
   "startTask",
   "deleteTask",
   "addProject",

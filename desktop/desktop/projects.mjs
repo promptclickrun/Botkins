@@ -466,6 +466,7 @@ export class Projects {
     if (p.todos.length >= MAX_TODOS) throw new Error("A project holds up to " + MAX_TODOS + " to-dos.");
     const todo = { id: randomUUID(), text: todoText(text), done: false, createdAt: Date.now() };
     p.todos.push(todo);
+    this.ws.tasks?.syncTodoTask?.(projectId, todo, "upsert");
     this.ws.save();
     return todo;
   }
@@ -478,13 +479,15 @@ export class Projects {
       if (!patch.done) delete t.doneAt;
       t.done = patch.done;
     }
+    this.ws.tasks?.syncTodoTask?.(projectId, t, "upsert");
     this.ws.save();
     return t;
   }
   deleteTodo(projectId, todoId) {
     const p = this.get(projectId);
-    this.todo(projectId, todoId);
+    const target = this.todo(projectId, todoId);
     p.todos = p.todos.filter((t) => t.id !== todoId);
+    this.ws.tasks?.syncTodoTask?.(projectId, target, "delete");
     this.ws.save();
   }
   /** Moves a to-do one place up (-1) or down (1). */

@@ -3826,10 +3826,39 @@ export class MockBackend {
     saveTask(data) {
       if (data.id) {
         const task = this.state.tasks.find((t) => t.id === data.id);
-        Object.assign(task, { title: text(data.title, 160, "title"), body: data.body ?? "", botId: data.botId ?? null, priority: data.priority ?? "normal", updatedAt: now(), ...(data.status && { status: data.status }) });
+        Object.assign(task, {
+          title: text(data.title, 160, "title"),
+          body: data.body ?? "",
+          botId: data.assignee !== undefined ? (data.assignee?.kind === "bot" ? data.assignee.id : null) : (data.botId ?? null),
+          ...(data.assignee !== undefined && { assignee: data.assignee ?? undefined }),
+          ...(data.orchestrator !== undefined && { orchestrator: data.orchestrator ?? undefined }),
+          ...(data.reviewers !== undefined && { reviewers: data.reviewers }),
+          ...(data.reviewRule !== undefined && { reviewRule: data.reviewRule }),
+          ...(data.targetDate !== undefined && { targetDate: data.targetDate || undefined }),
+          priority: data.priority ?? "normal",
+          updatedAt: now(),
+          ...(data.status && { status: data.status }),
+        });
         return task.id;
       }
-      const task = { id: randomUUID(), title: text(data.title, 160, "title"), body: data.body ?? "", botId: data.botId ?? null, priority: data.priority ?? "normal", status: data.status ?? "later", createdBy: "person", createdAt: now(), updatedAt: now() };
+      const assignee = data.assignee ?? (data.botId ? { kind: "bot", id: data.botId } : null);
+      const task = {
+        id: randomUUID(),
+        ...(data.kind === "epic" && { kind: "epic" }),
+        title: text(data.title, 160, "title"),
+        body: data.body ?? "",
+        botId: assignee?.kind === "bot" ? assignee.id : null,
+        ...(assignee && { assignee }),
+        ...(data.orchestrator && { orchestrator: data.orchestrator }),
+        ...(data.reviewers && { reviewers: data.reviewers }),
+        ...(data.reviewRule && { reviewRule: data.reviewRule }),
+        ...(data.targetDate && { targetDate: data.targetDate }),
+        priority: data.priority ?? "normal",
+        status: data.status ?? "later",
+        createdBy: "person",
+        createdAt: now(),
+        updatedAt: now(),
+      };
       this.state.tasks.unshift(task);
       return task.id;
     },
@@ -3839,10 +3868,36 @@ export class MockBackend {
       const from = task.status;
       const ts = now();
       Object.assign(task, { status, updatedAt: ts });
-      if (status === "ready" || status === "later" || status === "done" || status === "archived") delete task.reviewerBotId;
+      if (status === "ready" || status === "later" || status === "done" || status === "archived") {
+        delete task.reviewerBotId;
+        delete task.reviewDecisions;
+      }
       if (status === "ready" || status === "later") delete task.problem;
       task.history ??= [];
       task.history.push({ at: ts, by: "person", byName: "Person", from, to: status, ...(options?.note ? { note: String(options.note) } : {}) });
+    },
+    reviewTask(id, decision, note = "") {
+      const task = this.state.tasks.find((t) => t.id === id);
+      if (!task) return null;
+      const actor = { kind: "person", id: this.caller?.id || "owner" };
+      const key = `${actor.kind}:${actor.id}`;
+      const ts = now();
+      task.reviewDecisions = { ...(task.reviewDecisions ?? {}), [key]: { decision, ...(note ? { note } : {}), at: ts, byName: this.caller?.name || "Person" } };
+      if (decision === "changes_requested") {
+        this.handlers.moveTask.call(this, id, "ready", { note });
+      } else {
+        const reviewers = Array.isArray(task.reviewers) && task.reviewers.length ? task.reviewers : [actor];
+        const rule = task.reviewRule === "any" ? "any" : "all";
+        const approvedCount = reviewers.filter((r) => task.reviewDecisions[`${r.kind}:${r.id}`]?.decision === "approved").length;
+        if (rule === "any" ? approvedCount > 0 : approvedCount >= reviewers.length) {
+          this.handlers.moveTask.call(this, id, "done", { note });
+        }
+      }
+      task.updatedAt = ts;
+      return task;
+    },
+    taskNotes() {
+      return [];
     },
     startTask(id) {
       Object.assign(this.state.tasks.find((t) => t.id === id) ?? {}, { status: "working", updatedAt: now() });

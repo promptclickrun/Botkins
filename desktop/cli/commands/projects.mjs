@@ -85,7 +85,9 @@ const todoTable = (todos) => table(["#", "DONE", "TO-DO", "ID"], todos.map((todo
 const taskText = (t) =>
   [
     (t.kind === "epic" ? "[EPIC] " : "") + safe(t.title) + "   " + t.id,
-    "Status: " + t.status + (t.reviewer ? " (reviewing: " + safe(t.reviewer) + ")" : "") + ". Priority: " + t.priority + ". Bot: " + (t.bot ? safe(t.bot) : "none") + (t.orchestrator ? ". Orchestrator: " + safe(t.orchestrator) : "") + ". Added by: " + safe(t.createdBy) + (t.review ? ". Review: " + t.review : "") + ".",
+    "Status: " + t.status + (t.reviewer ? " (reviewing: " + safe(t.reviewer) + ")" : "") + ". Priority: " + t.priority + ". Bot: " + (t.bot ? safe(t.bot) : (t.assignee?.kind === "person" ? safe(t.assignee.name) + " (person)" : "none")) + (t.orchestrator ? ". Orchestrator: " + safe(t.orchestrator) : "") + ". Added by: " + safe(t.createdBy) + (t.review ? ". Review: " + t.review : "") + ".",
+    t.reviewers?.length && !(t.reviewers.length === 1 && t.reviewers[0].kind === "person" && t.reviewers[0].id === "owner" && !t.reviewRule) ? "Reviewers (" + (t.reviewRule ?? "all") + "): " + t.reviewers.map((r) => safe(r.name) + " (" + r.kind + ")").join(", ") : null,
+    t.targetDate ? "Target date: " + safe(t.targetDate) : null,
     t.progress ? "Progress: " + t.progress.done + "/" + t.progress.total + " done" + (t.progress.review ? ", " + t.progress.review + " in review" : "") + (t.progress.working ? ", " + t.progress.working + " working" : "") + (t.progress.blocked ? ", " + t.progress.blocked + " blocked" : "") + "." : null,
     t.project ? "Project: " + safe(t.project.name) : null,
     t.parent ? "Part of: " + safe(t.parent.title) + " (" + t.parent.status + ")" : null,
@@ -487,10 +489,11 @@ export const projectsCommands = {
     commands: {
       list: {
         summary: "List the tasks and epics",
-        usage: "botkins tasks list [--status <lane>] [--bot <bot>] [--kind <task|epic>] [--project <project>] [--parent <task>]",
+        usage: "botkins tasks list [--status <lane>] [--bot <bot>] [--assignee <actor>] [--kind <task|epic>] [--project <project>] [--parent <task>]",
         options: {
           status: { type: "string", value: "lane", about: "Only the tasks in this lane" },
           bot: { type: "string", value: "bot", about: "Only the tasks of this bot" },
+          assignee: { type: "string", value: "actor", about: "Only tasks assigned to this bot or person (name, owner, bot:<id>, person:<id>)" },
           kind: { type: "string", value: "kind", about: "Only tasks or epics (task or epic)" },
           project: { type: "string", value: "project", about: "Only tasks in this project" },
           parent: { type: "string", value: "task", about: "Only child tasks of this epic or task" },
@@ -500,11 +503,28 @@ export const projectsCommands = {
           const options = {
             ...(o.status !== undefined && { status: o.status }),
             ...(o.bot !== undefined && { bot: o.bot }),
+            ...(o.assignee !== undefined && { assignee: o.assignee }),
             ...(o.kind !== undefined && { kind: o.kind }),
             ...(o.project !== undefined && { project: o.project }),
             ...(o.parent !== undefined && { parent: o.parent }),
           };
-          context.print(await context.client.call("tasks.list", options), (list) => (list.length ? table(["KIND", "TITLE", "STATUS", "PRIORITY", "BOT", "ID"], list.map((t) => [t.kind === "epic" ? "epic" : "task", safe(t.title), t.status, t.priority, t.bot ? safe(t.bot) : (t.orchestrator ? "orch:" + safe(t.orchestrator) : ""), t.id])) : "No tasks. Add one with `botkins tasks add`."));
+          context.print(await context.client.call("tasks.list", options), (list) => (list.length ? table(["KIND", "TITLE", "STATUS", "PRIORITY", "BOT", "ID"], list.map((t) => [t.kind === "epic" ? "epic" : "task", safe(t.title), t.status, t.priority, t.assignee ? safe(t.assignee.name) : (t.bot ? safe(t.bot) : (t.orchestrator ? "orch:" + safe(t.orchestrator) : "")), t.id])) : "No tasks. Add one with `botkins tasks add`."));
+        },
+      },
+      inbox: {
+        summary: "List tasks waiting on a person (reviews, human-assigned, blocked)",
+        usage: "botkins tasks inbox [--person <person>] [--project <project>]",
+        options: {
+          person: { type: "string", value: "person", about: "Person id or name (defaults to owner)" },
+          project: { type: "string", value: "project", about: "Only tasks in this project" },
+        },
+        async run(context) {
+          const o = context.options;
+          const options = {
+            ...(o.person !== undefined && { person: o.person }),
+            ...(o.project !== undefined && { project: o.project }),
+          };
+          context.print(await context.client.call("tasks.inbox", options), (list) => (list.length ? table(["TITLE", "STATUS", "PRIORITY", "ASSIGNEE", "ID"], list.map((t) => [safe(t.title), t.status, t.priority, t.assignee ? safe(t.assignee.name) : "none", t.id])) : "Inbox is clear."));
         },
       },
       show: {
@@ -516,7 +536,7 @@ export const projectsCommands = {
       },
       add: {
         summary: "Add a task or epic",
-        usage: "botkins tasks add <title>… [--kind <task|epic>] [--details <text>] [--details-file <path>] [--attach <path>]… [--bot <bot>] [--orchestrator <bot>] [--review <mode>] [--priority <priority>] [--status <lane>] [--project <project>] [--parent <task>] [--after <task>]… [--yes]",
+        usage: "botkins tasks add <title>… [--kind <task|epic>] [--details <text>] [--details-file <path>] [--attach <path>]… [--bot <bot>] [--assignee <actor>] [--orchestrator <actor>] [--reviewer <actor>]… [--review-rule <all|any>] [--target-date <YYYY-MM-DD>] [--review <mode>] [--priority <priority>] [--status <lane>] [--project <project>] [--parent <task>] [--after <task>]… [--yes]",
         options: {
           ...YES,
           ...TIES,
@@ -524,8 +544,12 @@ export const projectsCommands = {
           details: { type: "string", value: "text", about: "What the task is, in more words (up to 100,000 characters)" },
           "details-file": { type: "string", value: "path", about: "The details from a file (\"-\" reads standard input)" },
           attach: { type: "string", value: "path", multiple: true, about: "Attach a file (such as a plan or spec) to the task or epic (repeat for several)" },
-          bot: { type: "string", value: "bot", about: "The bot that does it" },
-          orchestrator: { type: "string", value: "bot", about: "The bot that orchestrates or reviews it in a dedicated chat" },
+          bot: { type: "string", value: "bot", about: "The bot that does it (legacy alias for --assignee)" },
+          assignee: { type: "string", value: "actor", about: "Bot or person assigned to do the work (name, owner, bot:<id>, person:<id>)" },
+          orchestrator: { type: "string", value: "actor", about: "Bot or person that orchestrates it" },
+          reviewer: { type: "string", value: "actor", multiple: true, about: "Reviewer bot or person (repeat for multiple reviewers)" },
+          "review-rule": { type: "string", value: "rule", about: "all (default) or any" },
+          "target-date": { type: "string", value: "date", about: "Optional target date (YYYY-MM-DD)" },
           review: { type: "string", value: "mode", about: "person, creator, bot, or auto" },
           priority: { type: "string", value: "priority", about: "low, normal (the default), high or urgent" },
           status: { type: "string", value: "lane", about: "later (the default) or ready" },
@@ -543,7 +567,11 @@ export const projectsCommands = {
             ...(details !== undefined && { details }),
             ...(o.attach !== undefined && { attachments: o.attach.map((file) => resolve(file)) }),
             ...(o.bot !== undefined && { bot: o.bot }),
+            ...(o.assignee !== undefined && { assignee: o.assignee }),
             ...(o.orchestrator !== undefined && { orchestrator: o.orchestrator }),
+            ...(o.reviewer !== undefined && { reviewers: o.reviewer }),
+            ...(o["review-rule"] !== undefined && { reviewRule: o["review-rule"] }),
+            ...(o["target-date"] !== undefined && { targetDate: o["target-date"] }),
             ...(o.review !== undefined && { review: o.review }),
             ...(o.priority !== undefined && { priority: o.priority }),
             ...(o.status !== undefined && { status: o.status }),
@@ -553,12 +581,12 @@ export const projectsCommands = {
           };
           const added = await withScriptYes(context, (marks) => context.client.call("tasks.add", data, ...marks));
           if (added === undefined) return EXIT.failed;
-          context.print(added, (t) => "Added the " + (t.kind === "epic" ? "epic " : "task ") + safe(t.title) + " (" + t.status + (t.bot ? ", for " + safe(t.bot) : "") + (t.orchestrator ? ", orchestrator " + safe(t.orchestrator) : "") + ")." + (t.kind !== "epic" && t.status === "ready" && t.bot && t.waitingOn?.length ? waits(t) : t.kind !== "epic" && t.status === "ready" && t.bot ? " It starts by itself when " + safe(t.bot) + " is free: a turn of the bot's model." : ""));
+          context.print(added, (t) => "Added the " + (t.kind === "epic" ? "epic " : "task ") + safe(t.title) + " (" + t.status + (t.bot ? ", for " + safe(t.bot) : (t.assignee ? ", for " + safe(t.assignee.name) : "")) + (t.orchestrator ? ", orchestrator " + safe(t.orchestrator) : "") + ")." + (t.kind !== "epic" && t.status === "ready" && t.bot && t.waitingOn?.length ? waits(t) : t.kind !== "epic" && t.status === "ready" && t.bot ? " It starts by itself when " + safe(t.bot) + " is free: a turn of the bot's model." : ""));
         },
       },
       edit: {
-        summary: "Change a task or epic's title, kind, details, bot, orchestrator, priority, or links",
-        usage: "botkins tasks edit <task> [--kind <task|epic>] [--title <text>] [--details <text>] [--details-file <path>] [--attach <path>]… [--no-attach] [--bot <bot>] [--no-bot] [--orchestrator <bot>] [--no-orchestrator] [--review <mode>] [--priority <priority>] [--project <project>] [--no-project] [--parent <task>] [--no-parent] [--after <task>]… [--no-after] [--yes]",
+        summary: "Change a task or epic's title, kind, details, roles, priority, target date, or links",
+        usage: "botkins tasks edit <task> [--kind <task|epic>] [--title <text>] [--details <text>] [--details-file <path>] [--attach <path>]… [--no-attach] [--bot <bot>] [--no-bot] [--assignee <actor>] [--no-assignee] [--orchestrator <actor>] [--no-orchestrator] [--reviewer <actor>]… [--no-reviewers] [--review-rule <all|any>] [--target-date <YYYY-MM-DD>] [--no-target-date] [--review <mode>] [--priority <priority>] [--project <project>] [--no-project] [--parent <task>] [--no-parent] [--after <task>]… [--no-after] [--yes]",
         options: {
           ...YES,
           ...TIES,
@@ -573,8 +601,15 @@ export const projectsCommands = {
           "no-attach": { type: "boolean", about: "Remove all attached files" },
           bot: { type: "string", value: "bot", about: "The bot that does it" },
           "no-bot": { type: "boolean", about: "Give the task to no bot" },
-          orchestrator: { type: "string", value: "bot", about: "The bot that orchestrates or reviews it" },
-          "no-orchestrator": { type: "boolean", about: "Clear the orchestrator bot" },
+          assignee: { type: "string", value: "actor", about: "Bot or person assigned to do the work" },
+          "no-assignee": { type: "boolean", about: "Clear the assignee" },
+          orchestrator: { type: "string", value: "actor", about: "Bot or person that orchestrates it" },
+          "no-orchestrator": { type: "boolean", about: "Clear the orchestrator" },
+          reviewer: { type: "string", value: "actor", multiple: true, about: "Replace reviewers with these bots/people (repeat for several)" },
+          "no-reviewers": { type: "boolean", about: "Clear all reviewers" },
+          "review-rule": { type: "string", value: "rule", about: "all or any" },
+          "target-date": { type: "string", value: "date", about: "Target date (YYYY-MM-DD)" },
+          "no-target-date": { type: "boolean", about: "Clear the target date" },
           review: { type: "string", value: "mode", about: "person, creator, bot, or auto" },
           priority: { type: "string", value: "priority", about: PRIORITIES.replaceAll(" or ", ", ") },
         },
@@ -583,7 +618,10 @@ export const projectsCommands = {
           const ref = one(context, "Name the task (its title or id).");
           const o = context.options;
           if (o.bot !== undefined && o["no-bot"]) throw usage("Give --bot or --no-bot, not both.");
+          if (o.assignee !== undefined && o["no-assignee"]) throw usage("Give --assignee or --no-assignee, not both.");
           if (o.orchestrator !== undefined && o["no-orchestrator"]) throw usage("Give --orchestrator or --no-orchestrator, not both.");
+          if (o.reviewer !== undefined && o["no-reviewers"]) throw usage("Give --reviewer or --no-reviewers, not both.");
+          if (o["target-date"] !== undefined && o["no-target-date"]) throw usage("Give --target-date or --no-target-date, not both.");
           for (const name of ["project", "parent", "after"]) if (o[name] !== undefined && o["no-" + name]) throw usage("Give --" + name + " or --no-" + name + ", not both.");
           if (o.attach !== undefined && o["no-attach"]) throw usage("Give --attach or --no-attach, not both.");
           const details = await longText(context, "details", "details");
@@ -595,8 +633,15 @@ export const projectsCommands = {
             ...(o["no-attach"] && { attachments: [] }),
             ...(o.bot !== undefined && { bot: o.bot }),
             ...(o["no-bot"] && { bot: null }),
+            ...(o.assignee !== undefined && { assignee: o.assignee }),
+            ...(o["no-assignee"] && { assignee: null }),
             ...(o.orchestrator !== undefined && { orchestrator: o.orchestrator }),
             ...(o["no-orchestrator"] && { orchestrator: null }),
+            ...(o.reviewer !== undefined && { reviewers: o.reviewer }),
+            ...(o["no-reviewers"] && { reviewers: [] }),
+            ...(o["review-rule"] !== undefined && { reviewRule: o["review-rule"] }),
+            ...(o["target-date"] !== undefined && { targetDate: o["target-date"] }),
+            ...(o["no-target-date"] && { targetDate: null }),
             ...(o.review !== undefined && { review: o.review }),
             ...(o.priority !== undefined && { priority: o.priority }),
             ...(o.project !== undefined && { project: o.project }),
@@ -606,10 +651,47 @@ export const projectsCommands = {
             ...(o.after !== undefined && { after: o.after }),
             ...(o["no-after"] && { after: [] }),
           };
-          if (!Object.keys(patch).length) throw usage("Give what to change: --kind, --title, --details, --attach, --no-attach, --bot, --no-bot, --orchestrator, --no-orchestrator, --review, --priority, --project, --parent or --after.");
+          if (!Object.keys(patch).length) throw usage("Give what to change: --kind, --title, --details, --attach, --no-attach, --bot, --no-bot, --assignee, --no-assignee, --orchestrator, --no-orchestrator, --reviewer, --no-reviewers, --review-rule, --target-date, --review, --priority, --project, --parent or --after.");
           const changed = await withScriptYes(context, (marks) => context.client.call("tasks.edit", ref, patch, ...marks));
           if (changed === undefined) return EXIT.failed;
           context.print(changed, (t) => "Changed the " + (t.kind === "epic" ? "epic " : "task ") + safe(t.title) + "." + (t.kind !== "epic" && t.status === "ready" && t.bot && t.waitingOn?.length ? waits(t) : t.kind !== "epic" && t.status === "ready" && t.bot ? " It is Ready, so it starts by itself when " + safe(t.bot) + " is free." : ""));
+        },
+      },
+      review: {
+        summary: "Approve or request changes on a task in Review",
+        usage: "botkins tasks review <task> <decision> [--note <text>] [--as <actor>]",
+        options: {
+          note: { type: "string", value: "text", about: "Feedback note (sent back when requesting changes)" },
+          as: { type: "string", value: "actor", about: "Reviewer actor (defaults to owner)" },
+        },
+        arguments: [{ name: "task", required: true }, { name: "decision", required: true }],
+        details: "Decision is approved or changes_requested.",
+        async run(context) {
+          if (context.args.length !== 2) throw usage("Give the task and decision: approved or changes_requested.");
+          const o = context.options;
+          const updated = await context.client.call("tasks.review", context.args[0], context.args[1], {
+            ...(o.note !== undefined && { note: o.note }),
+            ...(o.as !== undefined && { as: o.as }),
+          });
+          context.print(updated, (t) => "Recorded review on " + safe(t.title) + " (status: " + t.status + ").");
+        },
+      },
+      approve: {
+        summary: "Approve a task in Review (shorthand for `tasks review <task> approved`)",
+        usage: "botkins tasks approve <task> [--note <text>] [--as <actor>]",
+        options: {
+          note: { type: "string", value: "text", about: "Optional approval note" },
+          as: { type: "string", value: "actor", about: "Reviewer actor (defaults to owner)" },
+        },
+        arguments: [{ name: "task", required: true }],
+        async run(context) {
+          const ref = one(context, "Name the task (its title or id).");
+          const o = context.options;
+          const updated = await context.client.call("tasks.review", ref, "approved", {
+            ...(o.note !== undefined && { note: o.note }),
+            ...(o.as !== undefined && { as: o.as }),
+          });
+          context.print(updated, (t) => "Approved " + safe(t.title) + " (status: " + t.status + ").");
         },
       },
       move: {

@@ -84,6 +84,8 @@
     "space-links.mjs",
     "spaces.mjs",
     "store.mjs",
+    "task-roles.d.mts",
+    "task-roles.mjs",
     "team.mjs",
     "template-bundle.mjs",
     "tools.mjs",

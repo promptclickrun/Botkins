@@ -1,41 +1,136 @@
-// Every task (the route `/work/tasks`, from "See all" on Work), as a pipeline: the computer's board, left to right.
-// Needs you comes first, each as a card that shows what the bot said (its result for a review, what it needs
-// when blocked) with the answer right under it. Then a strip of the stages (Later › Ready › Working › Review ›
-// Done), each with its count; the chosen stage's tasks are under it. The stages and their order are `overview.ts`.
+// Every task (the route `/work/tasks`): full 4-view parity with Desktop (Board | List | Epics | Inbox),
+// unified project switcher + quick filters, Actor role badges (bots + people), reviewer actions, and Epic child tree.
 import { router } from "expo-router";
-import { Check, ChevronRight, CircleDashed, Layers, MessageCircle, Plus, RotateCcw, SlidersHorizontal } from "lucide-react-native";
+import {
+  AlertTriangle,
+  Calendar,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleDashed,
+  Layers,
+  MessageCircle,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+  User,
+} from "lucide-react-native";
 import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
-import type { Bot, BotTask } from "@/link/types";
-import { useBots, useMember, usePart, useReady } from "@/state/hooks";
+import type { Bot, BotTask, TaskActor } from "@/link/types";
+import { useBots, useCapability, useMember, usePart, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
-import { useApp } from "@/state/store";
-import { BotAvatar, Button, Chip, EmptyState, Group, IconButton, IconTile, Label, Loading, Mascot, Page, radius, space, T, Tap, tint, useTheme } from "@/ui";
+import {
+  Badge,
+  BotAvatar,
+  Button,
+  Chip,
+  EmptyState,
+  Group,
+  IconButton,
+  IconTile,
+  Label,
+  LiquidSegmented,
+  Loading,
+  Mascot,
+  Page,
+  radius,
+  Row,
+  space,
+  T,
+  Tap,
+  tint,
+  useTheme,
+} from "@/ui";
+import { PRIORITY_LABEL, STATUS_LABEL, STATUS_TONE } from "./bits";
 import { firstStage, partitionEpics, pipeline, STAGES, type TaskStage } from "./overview";
+import {
+  actorDisplayName,
+  buildEpicRollups,
+  buildTaskInbox,
+  effectiveAssignee,
+  effectiveOrchestrator,
+  effectiveReviewers,
+  matchesQuickFilter,
+  PRIORITY_ORDER,
+  reviewProgress,
+  STATUS_ORDER,
+  taskShortKey,
+  type PersonOption,
+  type TaskQuickFilter,
+  type TasksViewMode,
+} from "./taskViews";
 import { openTask, TaskRow } from "./Work";
 
-// The stage the person last chose, kept while the app runs; null opens where something moves.
 let lastStage: TaskStage | null = null;
+let lastMode: TasksViewMode = "board";
 const STAGE_PAGE_SIZE = 40;
+
+const VIEW_MODES: readonly { value: TasksViewMode; label: string }[] = [
+  { value: "board", label: "Board" },
+  { value: "list", label: "List" },
+  { value: "epics", label: "Epics" },
+  { value: "inbox", label: "Inbox" },
+];
+
+const QUICK_FILTERS: readonly { id: TaskQuickFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "mine", label: "Mine" },
+  { id: "review", label: "Review" },
+  { id: "blocked", label: "Blocked" },
+  { id: "high", label: "High+" },
+  { id: "unassigned", label: "Unassigned" },
+];
 
 const openNew = (params?: { kind?: "task" | "epic"; projectId?: string; parentId?: string }) =>
   router.push({ pathname: "/task/[id]", params: { id: "new", ...(params ?? {}) } });
 
-/** A task that waits on the person (or is under review by its creator bot): who and why, what the bot said, and actions. */
-function NeedCard({ task, bot, reviewer }: { task: BotTask; bot?: Bot; reviewer?: Bot }) {
+function ActorLeading({ actor, bots, state }: { actor: TaskActor | null; bots: Map<string, Bot>; state?: "idle" | "working" | "waiting" }) {
+  const { colors } = useTheme();
+  if (actor?.kind === "bot") {
+    const bot = bots.get(actor.id);
+    if (bot) return <BotAvatar bot={bot} size={40} state={state ?? "idle"} />;
+  }
+  if (actor?.kind === "person") {
+    return <IconTile icon={User} color={colors.accent} size={40} />;
+  }
+  return <IconTile icon={CircleDashed} color={colors.faint} size={40} />;
+}
+
+/** A task waiting on the person (review, blocked, or human-assigned) with direct review/retry actions. */
+function NeedCard({
+  task,
+  bots,
+  people,
+  canReviewApi,
+}: {
+  task: BotTask;
+  bots: Map<string, Bot>;
+  people: readonly PersonOption[];
+  canReviewApi: boolean;
+}) {
   const { colors } = useTheme();
   const [busy, setBusy] = useState<string | null>(null);
+  const assignee = effectiveAssignee(task);
   const review = task.status === "review";
-  const creatorReview = review && Boolean(task.reviewerBotId);
+  const rev = reviewProgress(task);
   const said = review ? task.result : task.problem;
-  const move = async (to: "done" | "ready", done: string) => {
+
+  const approve = async () => {
     if (busy) return;
-    setBusy(to);
-    await attempt(api.moveTask(task.id, to), done);
+    setBusy("approve");
+    await attempt<unknown>(canReviewApi ? api.reviewTask(task.id, "approved") : api.moveTask(task.id, "done"), "Approved");
     setBusy(null);
   };
+  const move = async (to: "done" | "ready", label: string) => {
+    if (busy) return;
+    setBusy(to);
+    await attempt(api.moveTask(task.id, to), label);
+    setBusy(null);
+  };
+
   return (
     <View style={{ padding: space.lg, gap: space.md }}>
       <Tap
@@ -43,16 +138,26 @@ function NeedCard({ task, bot, reviewer }: { task: BotTask; bot?: Bot; reviewer?
         feel="select"
         sink={0.99}
         hitSlop={0}
-        accessibilityLabel={task.title + ", " + (creatorReview ? "reviewing by " + (reviewer?.name ?? "creator") : review ? "ready for review" : "blocked")}
+        accessibilityLabel={`${task.title}, ${STATUS_LABEL[task.status]}`}
         style={{ flexDirection: "row", alignItems: "center", gap: space.md }}
       >
-        {bot ? <BotAvatar bot={bot} size={40} state="waiting" /> : <IconTile icon={CircleDashed} color={colors.warning} size={40} />}
-        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+        <ActorLeading actor={assignee} bots={bots} state={review ? "waiting" : "idle"} />
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <T variant="callout" weight="600" numberOfLines={1}>
             {task.title}
           </T>
-          <T variant="footnote" weight={review ? "400" : "600"} color={creatorReview ? "accent" : review ? "muted" : "warning"} numberOfLines={1}>
-            {(bot?.name ?? "No bot") + (creatorReview ? " · Reviewing: " + (reviewer?.name ?? "Creator") : review ? " · ready for review" : " · blocked")}
+          <T variant="footnote" weight={review ? "400" : "600"} color={task.status === "blocked" ? "warning" : "muted"} numberOfLines={1}>
+            {[
+              taskShortKey(task),
+              actorDisplayName(assignee, [...bots.values()], people),
+              review && rev.reviewers.length > 1
+                ? `Review ${rev.approved.length}/${rev.reviewers.length}`
+                : review
+                  ? "Ready for review"
+                  : task.status === "blocked"
+                    ? "Blocked"
+                    : "Assigned to you",
+            ].join(" · ")}
           </T>
         </View>
       </Tap>
@@ -67,13 +172,15 @@ function NeedCard({ task, bot, reviewer }: { task: BotTask; bot?: Bot; reviewer?
         {review ? (
           <>
             <Button title="Request changes" variant="secondary" size="sm" disabled={!!busy} onPress={() => openTask(task.id)} />
-            <Button title="Approve" size="sm" loading={busy === "done"} disabled={!!busy} onPress={() => void move("done", "Approved")} />
+            <Button title="Approve" size="sm" loading={busy === "approve"} disabled={!!busy} onPress={() => void approve()} />
           </>
-        ) : (
+        ) : task.status === "blocked" ? (
           <>
             {!!task.chatId && <Button title="Open chat" variant="secondary" size="sm" disabled={!!busy} onPress={() => openChat(task.chatId!)} />}
             <Button title="Retry" size="sm" loading={busy === "ready"} disabled={!!busy} onPress={() => void move("ready", "Sent back")} />
           </>
+        ) : (
+          <Button title="Mark done" size="sm" loading={busy === "done"} disabled={!!busy} onPress={() => void move("done", "Marked done")} />
         )}
       </View>
     </View>
@@ -86,7 +193,18 @@ export default function TasksPage() {
   const allBots = useBots();
   const allTasks = usePart("tasks");
   const allProjects = usePart("projects");
-  const member = !!useMember();
+  const team = usePart("team");
+  const live = usePart("live");
+  const member = useMember();
+  const canReviewApi = useCapability("task-roles-v1");
+
+  const currentPersonId = team && "me" in team ? team.me.memberId : "owner";
+  const people = useMemo<PersonOption[]>(() => {
+    const raw = team?.people;
+    if (Array.isArray(raw) && raw.length > 0) return raw;
+    return [{ id: "owner", name: "You" }];
+  }, [team]);
+
   const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
   const projects = useMemo(
     () => [...(allProjects ?? [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })),
@@ -97,10 +215,20 @@ export default function TasksPage() {
   const activeAll = useMemo(() => (allTasks ?? []).filter((task) => task.status !== "archived"), [allTasks]);
   const epics = useMemo(() => activeAll.filter((task) => task.kind === "epic"), [activeAll]);
   const epicMap = useMemo(() => new Map(epics.map((e) => [e.id, e])), [epics]);
+  const taskMap = useMemo(() => new Map(activeAll.map((t) => [t.id, t])), [activeAll]);
 
+  const [mode, setMode] = useState<TasksViewMode>(lastMode);
   const [projectFilter, setProjectFilter] = useState<string>("");
   const [epicFilter, setEpicFilter] = useState<string>("");
+  const [quickFilter, setQuickFilter] = useState<TaskQuickFilter>("all");
   const [showDoneEpics, setShowDoneEpics] = useState(false);
+  const [epicsExpanded, setEpicsExpanded] = useState(true);
+  const [expandedEpicIds, setExpandedEpicIds] = useState<Record<string, boolean>>({});
+
+  const switchMode = (next: TasksViewMode) => {
+    lastMode = next;
+    setMode(next);
+  };
 
   const matchesProject = (task: BotTask) => {
     if (!projectFilter) return true;
@@ -116,11 +244,25 @@ export default function TasksPage() {
   useEffect(() => {
     if (epicFilter && !shownEpics.some((e) => e.id === epicFilter)) setEpicFilter("");
   }, [epicFilter, shownEpics]);
-  const activeEpic = epicFilter ? epicMap.get(epicFilter) : undefined;
+
   const filteredTasks = useMemo(
-    () => activeAll.filter((task) => task.kind !== "epic" && matchesProject(task) && (!epicFilter || task.parentId === epicFilter)),
-    [activeAll, projectFilter, epicFilter],
+    () =>
+      activeAll.filter(
+        (task) =>
+          task.kind !== "epic" &&
+          matchesProject(task) &&
+          (!epicFilter || task.parentId === epicFilter) &&
+          matchesQuickFilter(task, quickFilter, currentPersonId, epicMap),
+      ),
+    [activeAll, projectFilter, epicFilter, quickFilter, currentPersonId, epicMap],
   );
+
+  const inboxItems = useMemo(
+    () => buildTaskInbox(activeAll.filter((t) => t.kind !== "epic" && matchesProject(t)), currentPersonId, live?.requests ?? [], epicMap),
+    [activeAll, projectFilter, currentPersonId, live?.requests, epicMap],
+  );
+
+  const epicRollups = useMemo(() => buildEpicRollups(activeAll, shownEpics), [activeAll, shownEpics]);
 
   const { needs, stages } = useMemo(() => pipeline(filteredTasks), [filteredTasks]);
   const [chosen, choose] = useState<TaskStage | null>(lastStage);
@@ -136,8 +278,22 @@ export default function TasksPage() {
     lastStage = next;
     choose(next);
   };
-  const botOf = (task: BotTask) => (task.botId ? bots.get(task.botId) : undefined);
-  const add = (
+
+  const sortedListTasks = useMemo(
+    () =>
+      [...filteredTasks].sort(
+        (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || b.updatedAt - a.updatedAt,
+      ),
+    [filteredTasks],
+  );
+
+  const botOf = (task: BotTask) => {
+    const assignee = effectiveAssignee(task);
+    return assignee?.kind === "bot" ? bots.get(assignee.id) : undefined;
+  };
+
+  // Team members see tasks assigned to or reviewed by them (task-roles-v1), without owner-only creation buttons.
+  const add = member ? undefined : (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
       <IconButton
         icon={Layers}
@@ -161,23 +317,36 @@ export default function TasksPage() {
       />
     </View>
   );
-  if (member)
-    return (
-      <Page title="Tasks">
-        <EmptyState title="Tasks are your computer owner’s" />
-      </Page>
-    );
+
   const allShown = stages[deferredStage];
   const shown = allShown.length > stageLimit ? allShown.slice(0, stageLimit) : allShown;
   const remaining = allShown.length - shown.length;
+
   return (
     <Page title="Tasks" actions={add}>
       {!synced ? (
         <Loading />
       ) : activeAll.length === 0 ? (
-        <EmptyState art={<Mascot size={104} state="working" />} title="No tasks yet" action="New task" onAction={() => openNew({ kind: "task" })} />
+        <EmptyState
+          art={<Mascot size={104} state="working" />}
+          title={member ? "No tasks assigned to you" : "No tasks yet"}
+          action={member ? undefined : "New task"}
+          onAction={member ? undefined : () => openNew({ kind: "task" })}
+        />
       ) : (
         <>
+          {/* 4-view switcher */}
+          <LiquidSegmented
+            options={VIEW_MODES.map((m) => ({
+              value: m.value,
+              label: m.value === "inbox" && inboxItems.length > 0 ? `${m.label} (${inboxItems.length})` : m.label,
+            }))}
+            value={mode}
+            onChange={switchMode}
+            accessibilityLabel="Tasks view"
+          />
+
+          {/* Project filter chips */}
           {projects.length > 0 && (
             <ScrollView
               horizontal
@@ -204,171 +373,384 @@ export default function TasksPage() {
             </ScrollView>
           )}
 
-          {visibleEpics.length > 0 && (
-            <View style={{ gap: space.sm }}>
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, flexWrap: "wrap" }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                  <Label style={{ marginBottom: 0 }}>{"Epics · " + openEpics.length}</Label>
-                  {doneEpics.length > 0 && (
-                    <Chip
-                      label={showDoneEpics ? "Hide completed" : "Completed (" + doneEpics.length + ")"}
-                      icon={Check}
-                      selected={showDoneEpics}
-                      onPress={() => setShowDoneEpics((v) => !v)}
-                    />
+          {/* Quick filter chips for Board & List */}
+          {(mode === "board" || mode === "list") && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ marginHorizontal: -space.xl }}
+              contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
+            >
+              {QUICK_FILTERS.map((f) => (
+                <Chip key={f.id} label={f.label} selected={quickFilter === f.id} onPress={() => setQuickFilter(f.id)} />
+              ))}
+            </ScrollView>
+          )}
+
+          {/* BOARD VIEW */}
+          {mode === "board" && (
+            <>
+              {visibleEpics.length > 0 && (
+                <View style={{ gap: space.sm }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, flexWrap: "wrap" }}>
+                    <Tap onPress={() => setEpicsExpanded((v) => !v)} feel="select" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      {epicsExpanded ? <ChevronDown size={15} color={colors.muted} /> : <ChevronRight size={15} color={colors.muted} />}
+                      <Label style={{ marginBottom: 0 }}>{"Epics · " + openEpics.length}</Label>
+                    </Tap>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+                      {epicsExpanded && doneEpics.length > 0 && (
+                        <Chip
+                          label={showDoneEpics ? "Hide done" : `Done (${doneEpics.length})`}
+                          icon={Check}
+                          selected={showDoneEpics}
+                          onPress={() => setShowDoneEpics((v) => !v)}
+                        />
+                      )}
+                      {epicFilter && (
+                        <Tap onPress={() => setEpicFilter("")} feel="select">
+                          <T variant="footnote" weight="600" color="accentText">
+                            Clear filter
+                          </T>
+                        </Tap>
+                      )}
+                    </View>
+                  </View>
+                  {epicsExpanded && shownEpics.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      style={{ marginHorizontal: -space.xl }}
+                      contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
+                    >
+                      {epicRollups.map(({ epic, counts, percent }) => {
+                        const orch = effectiveOrchestrator(epic);
+                        const proj = epic.projectId ? projectMap.get(epic.projectId) : undefined;
+                        const selected = epicFilter === epic.id;
+                        const isDone = epic.status === "done";
+                        const allKidsDone = counts.total > 0 && counts.done === counts.total;
+                        return (
+                          <View
+                            key={epic.id}
+                            style={{
+                              width: 240,
+                              padding: space.md,
+                              gap: space.sm,
+                              borderRadius: radius.lg,
+                              backgroundColor: selected ? tint(colors.accent, 0.14) : isDone ? tint(colors.success, 0.06) : colors.surface,
+                              borderWidth: selected ? 1.5 : StyleSheet.hairlineWidth,
+                              borderColor: selected ? colors.accent : colors.line,
+                            }}
+                          >
+                            <Tap
+                              onPress={() => setEpicFilter((cur) => (cur === epic.id ? "" : epic.id))}
+                              feel="select"
+                              style={{ gap: 6 }}
+                            >
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                                {isDone ? (
+                                  <Check size={13} color={colors.success} strokeWidth={2.4} />
+                                ) : (
+                                  <Layers size={13} color={colors.accentText} strokeWidth={2.2} />
+                                )}
+                                <T variant="caption" weight="600" color={isDone ? "success" : "accentText"} numberOfLines={1} style={{ flex: 1 }}>
+                                  {proj ? proj.name : taskShortKey(epic)}
+                                </T>
+                              </View>
+                              <T variant="callout" weight="600" color={isDone ? "ink2" : "ink"} numberOfLines={2}>
+                                {epic.title}
+                              </T>
+                              <View style={{ height: 5, borderRadius: 999, backgroundColor: colors.sunken, overflow: "hidden" }}>
+                                <View
+                                  style={{
+                                    width: `${percent}%`,
+                                    height: 5,
+                                    borderRadius: 999,
+                                    backgroundColor: isDone || allKidsDone ? colors.success : colors.accent,
+                                  }}
+                                />
+                              </View>
+                              <T variant="caption" color="muted">
+                                {counts.done}/{counts.total} done{orch ? " · Orch: " + actorDisplayName(orch, allBots, people) : ""}
+                              </T>
+                            </Tap>
+                            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.xs }}>
+                              {!!epic.orchestrationChatId && (
+                                <IconButton icon={MessageCircle} label="Open orchestration chat" size={32} variant="soft" onPress={() => openChat(epic.orchestrationChatId!)} />
+                              )}
+                              <IconButton icon={SlidersHorizontal} label={"Edit " + epic.title} size={32} variant="soft" onPress={() => openTask(epic.id)} />
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </ScrollView>
                   )}
                 </View>
-                {activeEpic && (
-                  <Tap onPress={() => setEpicFilter("")} feel="select">
-                    <T variant="footnote" weight="600" color="accentText">
-                      Clear epic filter
-                    </T>
-                  </Tap>
+              )}
+
+              {needs.length > 0 && (
+                <View>
+                  <Label>{"Needs you · " + needs.length}</Label>
+                  <Group inset={0}>
+                    {needs.map((task) => (
+                      <NeedCard key={task.id} task={task} bots={bots} people={people} canReviewApi={canReviewApi} />
+                    ))}
+                  </Group>
+                </View>
+              )}
+
+              <StageStrip stages={stages} stage={stage} onPick={pick} />
+              {allShown.length === 0 ? (
+                <T variant="callout" color="muted" center style={{ paddingVertical: space.xl }}>
+                  {STAGES.find((item) => item.id === deferredStage)!.empty}
+                </T>
+              ) : deferredStage === "reviewing" ? (
+                <Group inset={0}>
+                  {shown.map((task) => (
+                    <NeedCard key={task.id} task={task} bots={bots} people={people} canReviewApi={canReviewApi} />
+                  ))}
+                </Group>
+              ) : (
+                <Group inset={space.lg + 40 + space.md}>
+                  {shown.map((task) => (
+                    <TaskRow
+                      key={task.id}
+                      task={task}
+                      bot={botOf(task)}
+                      reviewer={task.reviewerBotId ? bots.get(task.reviewerBotId) : undefined}
+                      orchestrator={task.orchestratorBotId ? bots.get(task.orchestratorBotId) : undefined}
+                      projectName={task.projectId ? projectMap.get(task.projectId)?.name : undefined}
+                      epicTitle={!epicFilter && task.parentId ? epicMap.get(task.parentId)?.title : undefined}
+                    />
+                  ))}
+                </Group>
+              )}
+              {remaining > 0 && (
+                <Button title={`Show more (${remaining} left)`} variant="secondary" onPress={() => setStageLimit((n) => n + STAGE_PAGE_SIZE)} />
+              )}
+            </>
+          )}
+
+          {/* LIST VIEW */}
+          {mode === "list" && (
+            <>
+              <Label>{`Tasks · ${sortedListTasks.length}`}</Label>
+              {sortedListTasks.length === 0 ? (
+                <T variant="callout" color="muted" center style={{ paddingVertical: space.xl }}>
+                  No tasks match the current filters.
+                </T>
+              ) : (
+                <Group inset={space.lg + 40 + space.md}>
+                  {sortedListTasks.map((task) => {
+                    const assignee = effectiveAssignee(task);
+                    const orch = effectiveOrchestrator(task);
+                    const parentEpic = task.parentId ? epicMap.get(task.parentId) : undefined;
+                    const revs = effectiveReviewers(task, parentEpic);
+                    const sub = [
+                      taskShortKey(task),
+                      actorDisplayName(assignee, allBots, people),
+                      orch ? "Orch: " + actorDisplayName(orch, allBots, people) : undefined,
+                      revs.length > 0 ? `Rev: ${revs.map((r) => actorDisplayName(r, allBots, people)).join(", ")}` : undefined,
+                      task.priority !== "normal" ? PRIORITY_LABEL[task.priority] : undefined,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return (
+                      <Row
+                        key={task.id}
+                        leading={<ActorLeading actor={assignee} bots={bots} state={task.status === "working" ? "working" : "idle"} />}
+                        title={task.title}
+                        subtitle={sub}
+                        subtitleLines={2}
+                        trailing={<Badge label={STATUS_LABEL[task.status]} tone={STATUS_TONE[task.status]} />}
+                        chevron
+                        onPress={() => openTask(task.id)}
+                      />
+                    );
+                  })}
+                </Group>
+              )}
+            </>
+          )}
+
+          {/* EPICS VIEW */}
+          {mode === "epics" && (
+            <>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                <Label style={{ marginBottom: 0 }}>{`Epics · ${openEpics.length}`}</Label>
+                {doneEpics.length > 0 && (
+                  <Chip
+                    label={showDoneEpics ? "Hide completed" : `Completed (${doneEpics.length})`}
+                    icon={Check}
+                    selected={showDoneEpics}
+                    onPress={() => setShowDoneEpics((v) => !v)}
+                  />
                 )}
               </View>
-              {shownEpics.length > 0 && (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  style={{ marginHorizontal: -space.xl }}
-                  contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
-                >
-                  {shownEpics.map((epic) => {
-                    const kids = activeAll.filter((t) => t.kind !== "epic" && t.parentId === epic.id);
-                    const done = kids.filter((k) => k.status === "done").length;
-                    const pct = kids.length ? Math.round((done / kids.length) * 100) : 0;
-                    const orch = epic.orchestratorBotId ? bots.get(epic.orchestratorBotId) : undefined;
+              {epicRollups.length === 0 ? (
+                <EmptyState
+                  art={<Mascot size={96} state="planning" />}
+                  title="No epics yet"
+                  action={member ? undefined : "New epic"}
+                  onAction={member ? undefined : () => openNew({ kind: "epic" })}
+                />
+              ) : (
+                <View style={{ gap: space.md }}>
+                  {epicRollups.map(({ epic, children, counts, percent, blockers }) => {
+                    const expanded = !!expandedEpicIds[epic.id];
+                    const orch = effectiveOrchestrator(epic);
                     const proj = epic.projectId ? projectMap.get(epic.projectId) : undefined;
-                    const selected = epicFilter === epic.id;
-                    const isDone = epic.status === "done";
-                    const allKidsDone = kids.length > 0 && done === kids.length;
                     return (
                       <View
                         key={epic.id}
                         style={{
-                          width: 240,
-                          padding: space.md,
-                          gap: space.sm,
                           borderRadius: radius.lg,
-                          backgroundColor: selected ? tint(colors.accent, 0.14) : isDone ? tint(colors.success, 0.06) : colors.surface,
-                          borderWidth: selected ? 1.5 : StyleSheet.hairlineWidth,
-                          borderColor: selected ? colors.accent : colors.line,
+                          backgroundColor: colors.surface,
+                          borderWidth: StyleSheet.hairlineWidth,
+                          borderColor: colors.line,
+                          overflow: "hidden",
                         }}
                       >
-                        <Tap
-                          onPress={() => setEpicFilter((cur) => (cur === epic.id ? "" : epic.id))}
-                          feel="select"
-                          accessibilityLabel={epic.title + ", " + (isDone ? "done, " : "") + done + " of " + kids.length + " done"}
-                          style={{ gap: 6 }}
-                        >
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                            {isDone ? (
-                              <Check size={13} color={colors.success} strokeWidth={2.4} />
-                            ) : (
-                              <Layers size={13} color={colors.accentText} strokeWidth={2.2} />
-                            )}
-                            <T variant="caption" weight="600" color={isDone ? "success" : "accentText"} numberOfLines={1} style={{ flex: 1 }}>
-                              {isDone ? (proj ? "Done · " + proj.name : "Done") : proj ? proj.name : "Epic"}
-                            </T>
+                        <View style={{ padding: space.lg, gap: space.sm }}>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+                            <Tap
+                              onPress={() => setExpandedEpicIds((prev) => ({ ...prev, [epic.id]: !prev[epic.id] }))}
+                              feel="select"
+                              style={{ padding: 2 }}
+                              accessibilityLabel={(expanded ? "Collapse " : "Expand ") + epic.title}
+                            >
+                              {expanded ? <ChevronDown size={18} color={colors.muted} /> : <ChevronRight size={18} color={colors.muted} />}
+                            </Tap>
+                            <Tap onPress={() => openTask(epic.id)} feel="select" style={{ flex: 1, minWidth: 0 }}>
+                              <T variant="callout" weight="600" numberOfLines={2}>
+                                {epic.title}
+                              </T>
+                            </Tap>
+                            <Badge label={`${percent}%`} tone={epic.status === "done" || percent === 100 ? "success" : "accent"} />
                           </View>
-                          <T variant="callout" weight="600" color={isDone ? "ink2" : "ink"} numberOfLines={2}>
-                            {epic.title}
-                          </T>
-                          <View style={{ height: 5, borderRadius: 999, backgroundColor: colors.sunken, overflow: "hidden" }}>
+
+                          <View style={{ height: 6, borderRadius: 999, backgroundColor: colors.sunken, overflow: "hidden" }}>
                             <View
                               style={{
-                                width: `${isDone && !kids.length ? 100 : pct}%`,
-                                height: 5,
+                                width: `${percent}%`,
+                                height: 6,
                                 borderRadius: 999,
-                                backgroundColor: isDone || allKidsDone ? colors.success : colors.accent,
+                                backgroundColor: epic.status === "done" || percent === 100 ? colors.success : colors.accent,
                               }}
                             />
                           </View>
-                          <T variant="caption" color="muted">
-                            {done}/{kids.length} done{orch ? " · Orch: " + orch.name : ""}
-                          </T>
-                        </Tap>
-                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.xs }}>
-                          {isDone ? (
-                            <IconButton
-                              icon={RotateCcw}
-                              label={"Reopen " + epic.title}
-                              size={32}
-                              variant="soft"
-                              onPress={() => void attempt(api.moveTask(epic.id, "later"), "Epic reopened")}
-                            />
-                          ) : allKidsDone ? (
-                            <Button
-                              title="Mark done"
-                              icon={Check}
-                              size="sm"
-                              variant="secondary"
-                              onPress={() => void attempt(api.moveTask(epic.id, "done"), "Epic completed")}
-                            />
-                          ) : (
-                            <IconButton
-                              icon={Check}
-                              label={"Mark " + epic.title + " done"}
-                              size={32}
-                              variant="soft"
-                              onPress={() => void attempt(api.moveTask(epic.id, "done"), "Epic completed")}
-                            />
-                          )}
-                          {!!epic.orchestrationChatId && (
-                            <IconButton icon={MessageCircle} label="Open orchestration chat" size={32} variant="soft" onPress={() => openChat(epic.orchestrationChatId!)} />
-                          )}
-                          <IconButton icon={SlidersHorizontal} label={"Edit " + epic.title} size={32} variant="soft" onPress={() => openTask(epic.id)} />
+
+                          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm }}>
+                            <T variant="caption" color="muted">
+                              {[
+                                `${counts.done}/${counts.total} done`,
+                                counts.working ? `${counts.working} working` : null,
+                                counts.review ? `${counts.review} review` : null,
+                                counts.blocked ? `${counts.blocked} blocked` : null,
+                                orch ? `Orch: ${actorDisplayName(orch, allBots, people)}` : null,
+                                proj ? proj.name : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </T>
+                            {!!epic.targetDate && (
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                <Calendar size={12} color={colors.muted} />
+                                <T variant="caption" color="muted">
+                                  {epic.targetDate}
+                                </T>
+                              </View>
+                            )}
+                          </View>
                         </View>
+
+                        {expanded && (
+                          <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, backgroundColor: colors.sunken }}>
+                            {blockers.length > 0 && (
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: space.lg, paddingTop: space.md }}>
+                                <AlertTriangle size={14} color={colors.danger} />
+                                <T variant="footnote" weight="600" color="danger">
+                                  {`${blockers.length} blocked task${blockers.length === 1 ? "" : "s"}`}
+                                </T>
+                              </View>
+                            )}
+                            {children.length === 0 ? (
+                              <T variant="footnote" color="muted" style={{ padding: space.lg }}>
+                                No child tasks yet.
+                              </T>
+                            ) : (
+                              children.map((child) => {
+                                const deps = (child.dependsOn ?? []).map((id) => taskMap.get(id)).filter(Boolean) as BotTask[];
+                                const assignee = effectiveAssignee(child);
+                                return (
+                                  <Row
+                                    key={child.id}
+                                    leading={<ActorLeading actor={assignee} bots={bots} />}
+                                    title={child.title}
+                                    subtitle={[
+                                      taskShortKey(child),
+                                      actorDisplayName(assignee, allBots, people),
+                                      deps.length ? `Waits on ${deps.map((d) => taskShortKey(d)).join(", ")}` : undefined,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")}
+                                    trailing={<Badge label={STATUS_LABEL[child.status]} tone={STATUS_TONE[child.status]} />}
+                                    chevron
+                                    onPress={() => openTask(child.id)}
+                                  />
+                                );
+                              })
+                            )}
+                            {!member && (
+                              <View style={{ padding: space.md, alignItems: "flex-end" }}>
+                                <Button
+                                  title="Add child task"
+                                  icon={Plus}
+                                  variant="secondary"
+                                  size="sm"
+                                  onPress={() =>
+                                    openNew({ kind: "task", parentId: epic.id, ...(epic.projectId ? { projectId: epic.projectId } : {}) })
+                                  }
+                                />
+                              </View>
+                            )}
+                          </View>
+                        )}
                       </View>
                     );
                   })}
-                </ScrollView>
+                </View>
               )}
-            </View>
+            </>
           )}
 
-          {needs.length > 0 && (
-            <View>
-              <Label>{"Needs you · " + needs.length}</Label>
-              <Group inset={0}>
-                {needs.map((task) => (
-                  <NeedCard key={task.id} task={task} bot={botOf(task)} />
-                ))}
-              </Group>
-            </View>
-          )}
-          <StageStrip stages={stages} stage={stage} onPick={pick} />
-          {allShown.length === 0 ? (
-            <T variant="callout" color="muted" center style={{ paddingVertical: space.xl }}>
-              {STAGES.find((item) => item.id === deferredStage)!.empty}
-            </T>
-          ) : deferredStage === "reviewing" ? (
-            <Group inset={0}>
-              {shown.map((task) => (
-                <NeedCard key={task.id} task={task} bot={botOf(task)} reviewer={task.reviewerBotId ? bots.get(task.reviewerBotId) : undefined} />
-              ))}
-            </Group>
-          ) : (
-            <Group inset={space.lg + 40 + space.md}>
-              {shown.map((task) => (
-                <TaskRow
-                  key={task.id}
-                  task={task}
-                  bot={botOf(task)}
-                  reviewer={task.reviewerBotId ? bots.get(task.reviewerBotId) : undefined}
-                  orchestrator={task.orchestratorBotId ? bots.get(task.orchestratorBotId) : undefined}
-                  projectName={task.projectId ? projectMap.get(task.projectId)?.name : undefined}
-                  epicTitle={!epicFilter && task.parentId ? epicMap.get(task.parentId)?.title : undefined}
-                />
-              ))}
-            </Group>
-          )}
-          {remaining > 0 && (
-            <Button
-              title={`Show more (${remaining} left)`}
-              variant="secondary"
-              onPress={() => setStageLimit((n) => n + STAGE_PAGE_SIZE)}
-            />
+          {/* INBOX VIEW */}
+          {mode === "inbox" && (
+            <>
+              <Label>{`Needs you · ${inboxItems.length}`}</Label>
+              {inboxItems.length === 0 ? (
+                <EmptyState art={<Mascot size={96} state="happy" />} title="Inbox is clear" text="No reviews, blockers, or assignments waiting on you." />
+              ) : (
+                <Group inset={0}>
+                  {inboxItems.map((item) => {
+                    if (item.reason === "request") {
+                      const reqBot = item.requestBotId ? bots.get(item.requestBotId) : undefined;
+                      return (
+                        <Row
+                          key={item.id}
+                          leading={reqBot ? <BotAvatar bot={reqBot} size={40} state="waiting" /> : <IconTile icon={CircleDashed} color={colors.warning} size={40} />}
+                          title={item.requestTitle ?? "Approval needed"}
+                          subtitle={item.summary}
+                          trailing={<Badge label="Request" tone="danger" />}
+                          chevron
+                          onPress={() => item.requestChatId && openChat(item.requestChatId)}
+                        />
+                      );
+                    }
+                    return <NeedCard key={item.id} task={item.task!} bots={bots} people={people} canReviewApi={canReviewApi} />;
+                  })}
+                </Group>
+              )}
+            </>
           )}
         </>
       )}
@@ -376,7 +758,7 @@ export default function TasksPage() {
   );
 }
 
-/** The pipeline as a row of stages, each its count over its name; the chosen one is filled. A task moves left to right. */
+/** The pipeline as a row of stages, each its count over its name; the chosen one is filled. */
 function StageStrip({ stages, stage, onPick }: { stages: Record<TaskStage, unknown[]>; stage: TaskStage; onPick: (stage: TaskStage) => void }) {
   const { colors, dark } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
@@ -390,7 +772,15 @@ function StageStrip({ stages, stage, onPick }: { stages: Record<TaskStage, unkno
         return (
           <Fragment key={item.id}>
             {index > 0 && <ChevronRight size={12} color={colors.faint} strokeWidth={2.4} />}
-            <Tap onPress={() => onPick(item.id)} feel="select" sink={0.95} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={item.label + ", " + count} style={{ flex: 1, minWidth: 0 }}>
+            <Tap
+              onPress={() => onPick(item.id)}
+              feel="select"
+              sink={0.95}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={item.label + ", " + count}
+              style={{ flex: 1, minWidth: 0 }}
+            >
               <View
                 style={{
                   height: 62,
