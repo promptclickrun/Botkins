@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { electronNodeExecutable } from '../../electron-node.mjs';
@@ -7,9 +9,22 @@ import { SessionPool } from './host/pool.mjs';
 import { BotkinsHarnessSession } from './session.mjs';
 import { loadRegistry } from './capabilities/index.mjs';
 import { connect } from './ipc.mjs';
+import { disk, sweepOld } from '../../disk-health.mjs';
 export { BotkinsHarnessSession };
 export const BOTKINS_ID = 'botkins';
 const entry = fileURLToPath(new URL('./host/main.mjs',import.meta.url));
+
+/**
+ * The host's own temporary folder, on the data folder's disk: Pi spills long tool output there, and
+ * a temporary folder in memory (tmpfs, often with a per-user quota) fills up and failed the host.
+ * Files older than a day are removed when the host starts.
+ */
+export function hostTmp(dataDir, now = Date.now()) {
+  const dir = join(dataDir, 'tmp');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  sweepOld(dir, { now });
+  return dir;
+}
 
 // One host owns SDK sessions. The main process owns every handler and approval.
 export class BotkinsHarnessProvider extends SessionPool {
@@ -34,7 +49,16 @@ export class BotkinsHarnessProvider extends SessionPool {
     const base = await cliEnv({},this.env);
     const env = Object.fromEntries(Object.entries(base).filter(([key]) => /^(path|home|userprofile|systemroot|windir|comspec|pathext|appdata|localappdata|temp|tmp|tmpdir|lang|lc_.*|shell)$/i.test(key)));
     if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
-    const child = this.child = spawn(electronNodeExecutable(),[entry,this.options.dataDir,...(this.options.testFaux ? ['--test-faux'] : [])],{env,stdio:['ignore','ignore','inherit','pipe','pipe'],windowsHide:true});
+    // A bot's shell keeps the computer's temporary folder; the host itself writes on the data folder's disk.
+    for (const key of ['TMPDIR','TMP','TEMP']) if (env[key] !== undefined) env['BOTKINS_SHELL_'+key] = env[key];
+    try {
+      const tmp = hostTmp(this.options.dataDir);
+      for (const key of process.platform === 'win32' ? ['TMP','TEMP'] : ['TMPDIR']) env[key] = tmp;
+    } catch (error) {
+      // The data folder can't take it either: the host keeps the computer's own folder.
+      disk.report(error, join(this.options.dataDir, 'tmp') + '/', { from: 'harness host' });
+    }
+    const child = this.child = spawn(electronNodeExecutable(),[entry,this.options.dataDir,...(this.options.testFaux ? ['--test-faux'] : []),...(this.options.testFailWrites ? ['--test-fail-writes'] : [])],{env,stdio:['ignore','ignore','inherit','pipe','pipe'],windowsHide:true});
     const peer = connect(child.stdio[4],child.stdio[3],'main',(method,p,signal) => this.receive(peer,method,p,signal),()=>{
       child.kill(); if (this.peer !== peer) return;
       this.peer = null;
@@ -47,6 +71,7 @@ export class BotkinsHarnessProvider extends SessionPool {
     try {await peer.request('warm',{capabilities:this.options.capabilities}); this.peer = peer; return peer;} catch(e) {peer.close(); throw e;}
   }
   async receive(peer,method,p,signal) {
+    if (method === 'disk.problem') {disk.note({folder:p.folder,code:p.code,from:'harness host'}); return true;}
     const s = this.live.get(p.id);
     if (!s || s.peer !== peer || s.lease !== p.lease || s.closed) {if (method === 'event') return; throw Error('Expired session claim.');}
     if (method === 'event') return s.event(p);

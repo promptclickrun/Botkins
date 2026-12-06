@@ -43,8 +43,8 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { describe, disk, isWriteFailure } from "../disk-health.mjs";
 import { ClaudeRelay } from "./claude-relay.mjs";
 import { extractToolReferences, isAnthropicToolSearch, isSearchToolName, isServerTool } from "./claude-defer.mjs";
 import { createInterface } from "node:readline";
@@ -373,6 +373,11 @@ export function outline({ system, model, effort, maxTokens, extra, fastMode = fa
  * (see ClaudePool): the system prompt, the tool server and the extra request fields then arrive as
  * control messages on its input.
  */
+/**
+ * Where a run's own files (prompt, tool list, settings, startup log) go when the caller names no
+ * folder: beside the run's working folder, on the data folder's disk. Never os.tmpdir().
+ */
+export const runFiles = (cwd) => (typeof cwd === "string" && cwd ? join(dirname(cwd), "claude-tmp") : undefined);
 export function cliArgs({ model, systemFile, mcpFile, settingsFile, sessionId, logFile }) {
   return [
     "-p",
@@ -405,9 +410,14 @@ export function startedUp(log) {
 }
 
 /** A run's environment: the person's own, with Claude Code's extras off and the run named for Botkins. */
-export function runEnvironment(env) {
+export function runEnvironment(env, tmp) {
   const environment = { ...env, ...QUIET, ...CALLER };
   for (const name of DROPPED) delete environment[name];
+  // Claude Code keeps its own scratch (claude-<uid>/) in the temporary folder: on the data folder's disk instead.
+  if (tmp) {
+    environment.CLAUDE_CODE_TMPDIR = tmp;
+    for (const name of process.platform === "win32" ? ["TMP", "TEMP"] : ["TMPDIR"]) environment[name] = tmp;
+  }
   return environment;
 }
 
@@ -603,13 +613,13 @@ export class ClaudePool {
     return createHash("sha256").update(JSON.stringify([file, cwd, Object.entries(env ?? {}).sort()])).digest("hex");
   }
   /** Starts runs until `size` wait, for `model` (the model the next request is most likely to name). */
-  ensure({ file, env, cwd, model }) {
+  ensure({ file, env, cwd, model, tmp = runFiles(cwd) }) {
     if (!file || typeof model !== "string" || !model || this.size < 1) return;
     const key = this.keyOf({ file, env, cwd });
     // A different program or sign-in environment: the runs that wait were started for another.
     if (key !== this.key) this.stop();
     this.key = key;
-    this.last = { file, env, cwd, model };
+    this.last = { file, env, cwd, model, tmp };
     this.touch();
     while (this.waiting.length < this.size) {
       let child;
@@ -617,9 +627,10 @@ export class ClaudePool {
       let runId = null;
       try {
         mkdirSync(cwd, { recursive: true });
-        this.logs ??= mkdtempSync(join(tmpdir(), "botkins-claude-logs-"));
+        mkdirSync(tmp, { recursive: true, mode: 0o700 });
+        this.logs ??= mkdtempSync(join(tmp, "botkins-claude-logs-"));
         logFile = join(this.logs, ++this.started + ".log");
-        const spawnEnv = runEnvironment(env);
+        const spawnEnv = runEnvironment(env, tmp);
         if (this.relay?.baseUrl) {
           const opened = this.relay.openRun(env?.ANTHROPIC_BASE_URL, env);
           runId = opened.runId;
@@ -628,6 +639,7 @@ export class ClaudePool {
         child = this.launch(file, cliArgs({ model, logFile }), { cwd, env: spawnEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
       } catch (error) {
         if (runId) this.relay?.release(runId);
+        if (isWriteFailure(error)) disk.report(error, tmp + "/", { from: "Claude Code runs" });
         this.log("harness: a waiting Claude Code run didn't start: " + (error?.message ?? error));
         return;
       }
@@ -909,7 +921,7 @@ function failure(code, detail) {
  * @param options.relay    A ClaudeRelay (optional; pass false to bypass relay, or omit to use an ephemeral relay on cold runs).
  * Throws PlanError. A failure after the reply began is thrown too; the caller decides how to tell the runtime.
  */
-export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, handoverMs = HANDOVER_MS }) {
+export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFiles(cwd), bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, handoverMs = HANDOVER_MS }) {
   if (!file) throw new PlanError(503, "api_error", "Claude Code isn't installed. Install it from https://code.claude.com/docs/en/setup, then sign in under Settings › Model providers.");
   if (typeof body?.model !== "string" || !body.model) throw new PlanError(400, "invalid_request_error", "No model was named.");
   const names = toolNames(body.tools);
@@ -926,7 +938,7 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
   const extra = extraBody(body, tools, serverTools);
   const maxTokens = Number.isInteger(body.max_tokens) && body.max_tokens > 0 ? body.max_tokens : 0;
   const effort = body.output_config?.effort;
-  const where = { file, env, cwd };
+  const where = { file, env, cwd, tmp };
   const shape = pool ? outline({ system, model: body.model, effort, maxTokens, extra, fastMode, turns }) : null;
   // The tool server's address for this request, opened when a run has to be told of it. A run
   // that was told the request ahead of time was given its own.
@@ -1003,13 +1015,23 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
         ownRelay = true;
         await activeRelay.start();
       }
-      dir = mkdtempSync(join(tmpdir(), "botkins-claude-"));
-      writeFileSync(join(dir, "system.md"), system, { mode: 0o600 });
-      // The tool server's address and its one-time secret travel in a file, not on the command line.
-      writeFileSync(join(dir, "mcp.json"), JSON.stringify({ mcpServers: endpoint ? { [TOOL_SERVER]: { type: "http", url: endpoint.url, headers: endpoint.headers } } : {} }), { mode: 0o600 });
-      writeFileSync(join(dir, "settings.json"), JSON.stringify({ ...(fastMode && { fastMode: true }), env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extra) } }), { mode: 0o600 });
+      // On the data folder's disk, never the temporary folder (often memory with a per-user quota).
+      const base = tmp;
+      try {
+        mkdirSync(tmp, { recursive: true, mode: 0o700 });
+        dir = mkdtempSync(join(base, "botkins-claude-"));
+        writeFileSync(join(dir, "system.md"), system, { mode: 0o600 });
+        // The tool server's address and its one-time secret travel in a file, not on the command line.
+        writeFileSync(join(dir, "mcp.json"), JSON.stringify({ mcpServers: endpoint ? { [TOOL_SERVER]: { type: "http", url: endpoint.url, headers: endpoint.headers } } : {} }), { mode: 0o600 });
+        writeFileSync(join(dir, "settings.json"), JSON.stringify({ ...(fastMode && { fastMode: true }), env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extra) } }), { mode: 0o600 });
+      } catch (error) {
+        // A full disk or quota is said plainly: libuv names a full quota only "UNKNOWN: unknown error, write".
+        const problem = isWriteFailure(error) && disk.report(error, base + "/", { from: "Claude Code runs" });
+        if (problem) throw new PlanError(507, "api_error", describe(problem));
+        throw error;
+      }
       const args = cliArgs({ model: body.model, systemFile: join(dir, "system.md"), mcpFile: join(dir, "mcp.json"), settingsFile: join(dir, "settings.json"), sessionId: sessionIdFor(system, turns[0]) });
-      const environment = runEnvironment(env);
+      const environment = runEnvironment(env, tmp);
       if (activeRelay?.baseUrl) {
         const opened = activeRelay.openRun(env?.ANTHROPIC_BASE_URL, env);
         runId = opened.runId;
@@ -1128,13 +1150,14 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, bridge, emit,
       }
     }
   } finally {
+    // The run's files go first, whatever else fails below: they hold its prompt and its tool server's secret.
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 2 });
     read?.stop();
     if (stopOn) signal?.removeEventListener("abort", stopOn);
     child?.kill();
     endpoint?.close();
     if (runId) activeRelay?.release(runId);
     if (ownRelay) await activeRelay?.stop();
-    if (dir) rmSync(dir, { recursive: true, force: true });
     // However the request was answered, the runs that wait are topped up for the next one.
     pool?.ensure({ file, env, cwd, model: body.model });
   }

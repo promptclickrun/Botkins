@@ -22,7 +22,7 @@ import { VoiceAvatarAnchor } from "@/features/voice/VoiceAvatarTransition";
 import { openChat } from "@/features/chat/navigate";
 import { unreadBotIds } from "@/features/chat/unread";
 import type { Bot } from "@/link/types";
-import { activityLabel, useBotActivity, useBots, useCan, useCanArrange, useCapability, useChats, useOnline } from "@/state/hooks";
+import { activityLabel, useBotActivity, useBots, useCan, useCanArrange, useCapability, useChats, useOnline, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
@@ -577,7 +577,7 @@ function Waiting({ strip, children }: { strip?: ReactNode; children: ReactNode }
 export default function BotHome({ page }: { /** Opened as a page from the list of bots: the row's first button goes back to it. */ page?: boolean } = {}) {
   const { colors } = useTheme();
   const shape = useShape();
-  const synced = useApp((state) => state.synced);
+  const synced = useReady();
   const bots = useBots();
   const chats = useChats();
   const canChat = useCan("agents", "chat");

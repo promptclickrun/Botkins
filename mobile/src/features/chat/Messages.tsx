@@ -10,7 +10,8 @@ import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withDelay
 import { captureViewToFile, exportMessagePdf, hasNativeExport } from "../../../modules/botkins-export";
 import type { Artifact, Bot, Message, Run, Step } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
-import { useChat, usePart } from "@/state/hooks";
+import { useChat, useModels, usePart } from "@/state/hooks";
+import { agentCaption } from "@/features/projects/projectChat";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { showToast } from "@/state/store";
@@ -409,7 +410,17 @@ function BubbleHighlightRing({ seq, style }: { seq: number; style: ViewStyle }) 
  * (chatSides.ts), with their name in their accent color over it and their round badge at its top
  * left, on the first of their messages in a row.
  */
-export function UserBubble({ message, index, timestamps, id, chatId = "", actions, paths, media, side = "right", speaker, person, first = true, highlightSeq = 0 }: { message: Message; index: number; timestamps: boolean; id: string; chatId?: string; actions?: MessageActions; paths?: PathLinks; media: Artifact[]; /** "left" for someone else's message. */ side?: "left" | "right"; /** Who wrote it, when it is someone else's. */ speaker?: string; /** Their badge's look. */ person?: PersonLook; /** The first of their messages in a row: it shows their name and badge. */ first?: boolean; /** Monotonic trigger when jumped to from a pin or the scroll timeline. */ highlightSeq?: number }) {
+/** Above the person's message in a project chat: who it went to, and the model when one was picked for it ("project-chat-v1"). */
+function AgentCaption({ agent, bots }: { agent: NonNullable<Message["agent"]>; bots: Map<string, Bot> }) {
+  const models = useModels();
+  return (
+    <T variant="footnote" color="muted" numberOfLines={1}>
+      {agentCaption(agent, [...bots.values()], models)}
+    </T>
+  );
+}
+
+export function UserBubble({ message, index, timestamps, id, chatId = "", actions, paths, media, side = "right", speaker, person, first = true, highlightSeq = 0, agentBots }: { /** A project chat's bots: the message shows who it went to. */ agentBots?: Map<string, Bot>; message: Message; index: number; timestamps: boolean; id: string; chatId?: string; actions?: MessageActions; paths?: PathLinks; media: Artifact[]; /** "left" for someone else's message. */ side?: "left" | "right"; /** Who wrote it, when it is someone else's. */ speaker?: string; /** Their badge's look. */ person?: PersonLook; /** The first of their messages in a row: it shows their name and badge. */ first?: boolean; /** Monotonic trigger when jumped to from a pin or the scroll timeline. */ highlightSeq?: number }) {
   const { colors, dark } = useTheme();
   const left = side === "left";
   const end = left ? "flex-start" : "flex-end";
@@ -435,6 +446,7 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
   const above = message.quote || message.answer?.title;
   const column = (
     <View style={left ? { flex: 1, minWidth: 0, alignItems: end, gap: 4 } : { alignItems: end, gap: 4, paddingLeft: "16%" }}>
+      {!!agentBots && !!message.agent && <AgentCaption agent={message.agent} bots={agentBots} />}
       {left && first && !!speaker && (
         <T variant="footnote" weight="500" numberOfLines={1} style={{ color: accentOf(person?.id ?? authorOf(message), dark) }}>
           {speaker}
@@ -834,7 +846,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     const side = sideOf(message, me);
     const author = authorOf(message);
     const person = side === "left" ? (people.get(author) ?? { id: author, name: personTag(message, undefined, me, people) }) : undefined;
-    return <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} />;
+    return <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} agentBots={chat?.projectChat ? bots : undefined} />;
   }
   if (message.role === "command") {
     const hasSurfaces = !!message.a2uiSurfaces?.length;

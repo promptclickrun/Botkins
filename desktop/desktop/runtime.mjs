@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
+import { describe as describeDisk, disk } from "./disk-health.mjs";
 import { extname, join } from "node:path";
 import { Providers } from "./providers/index.mjs";
 import { CopilotProvider } from "./providers/copilot/index.mjs";
@@ -31,7 +32,7 @@ const usageHarness = (options) => (options && typeof options === "object" && typ
 import { PROVIDER_USAGE, ProviderUsage } from "./providerusage.mjs";
 import { ARTIFACTS, SIDE_PANE } from "./sidepane.mjs";
 import { cloneProjectRepository } from "./project-clone.mjs";
-import { PROJECT_ARTIFACTS, PROJECT_ARTIFACT_CALLS } from "./projects.mjs";
+import { PROJECT_ARTIFACTS, PROJECT_CHAT, PROJECT_ARTIFACT_CALLS } from "./projects.mjs";
 import { JOB_CALLS, PROJECT_JOBS } from "./jobs.mjs";
 import { CHANNEL_METHODS, MCP_APP_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PI_PACKAGE_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SIMULATOR_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
 import { sanitizeSpendRequestForModel } from "./link-wallet.mjs";
@@ -181,13 +182,13 @@ export const PAYMENTS = "payments-v1";
 export const SIMULATORS_CAPABILITY = "simulators-v1";
 /** The node host and the tool vault's reset from an owner's own phone or computer (link/methods.mjs OWNER_REMOTE_METHODS). */
 export const NODE_REMOTE = "node-remote-v1";
-export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_RUNS, SUBAGENT_MODELS, COMPACTION_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PAYMENTS, SIMULATORS_CAPABILITY, NODE_REMOTE, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, SELF_IMPROVEMENT, BOARD_MENTIONS, PROVIDER_USAGE, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, "project-folders-v1", "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY, USAGE_EXPORT];
+export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_RUNS, SUBAGENT_MODELS, COMPACTION_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PAYMENTS, SIMULATORS_CAPABILITY, NODE_REMOTE, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, SELF_IMPROVEMENT, BOARD_MENTIONS, PROVIDER_USAGE, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, PROJECT_CHAT, "project-folders-v1", "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY, USAGE_EXPORT];
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
  * (desktop/link/methods.mjs) is left out, so a device never asks for what it cannot reach.
  */
 export const linkCapabilities = (methods = REMOTE_METHODS) =>
-  CAPABILITIES.filter((name) => (name !== "agent-template-bundles-v1" || (methods.has("addBot") && methods.has("agents.template"))) && (name !== "message-reactions-v1" || methods.has("reactToMessage")) && (!["voice-history-v1", "voice-turns-v1"].includes(name) || methods.has("recordVoiceLine")) && (name !== "project-folders-v1" || (methods.has("editProjectFolder") && methods.has("setChatFolder") && methods.has("chatProjectFolder"))) && (name !== "project-clone-v1" || methods.has("cloneProjectRepository")) && (name !== PROJECT_JOBS || JOB_CALLS.every((call) => methods.has(call))) && (name !== "project-mode-v1" || methods.has("updateProject")) && (name !== PROJECT_ARTIFACTS || PROJECT_ARTIFACT_CALLS.every((call) => methods.has(call))) && (name !== SPACES || SPACE_CALLS.every((call) => methods.has(call))) && (name !== MARKET_REFRESH || methods.has("plugins.refresh")) && (name !== "pi-packages-v1" || PI_PACKAGE_METHODS.every((call) => methods.has(call))) && (name !== "pi-packages-remove-v1" || methods.has("piPackages.remove")) && (name !== "skill-upload-v1" || methods.has("skills.upload")) && (name !== "skills-catalog-v1" || ["search", "preview", "install"].every(key => methods.has("skillsCatalog." + key))) && (name !== "skills-featured-v1" || methods.has("skillsCatalog.featured")) && (name !== MARKETPLACE_V2 || MARKET_V2_METHODS.every((call) => methods.has(call))) && (name !== RECIPE_MARKET_CAPABILITY || RECIPE_MARKET_METHODS.every((call) => methods.has(call))) && (name !== SCRIPT_COMMANDS_CAPABILITY || ["skills.saveScript", "skills.readScript"].every((call) => methods.has(call))) && (name !== MCP_CATALOG_CAPABILITY || MCP_CATALOG_METHODS.every((call) => methods.has(call))) && (name !== MCP_APPS || MCP_APP_METHODS.every((call) => methods.has(call))) && (name !== CLAUDE_ARTIFACTS_CAPABILITY || CLAUDE_ARTIFACT_METHODS.every((call) => methods.has(call))) && (name !== CHAT_TITLE_REGENERATION || methods.has("regenerateChatTitle")) && (name !== CHAT_EXPORT || methods.has("exportChatText")) && (name !== USAGE_EXPORT || methods.has("exportUsageFile")) && (name !== MARK_CHATS_READ || methods.has("markChatsRead")) && (name !== STOP_HELPER || methods.has("stopHelper")) && (name !== CHILD_WORK || (methods.has("stopHelper") && methods.has("childWorkDetail"))) && (name !== ROUTINE_RUNS || (methods.has("routineRuns") && methods.has("routineRunDetail"))) && (name !== WORKFLOWS || WORKFLOW_METHODS.every((call) => methods.has(call))) && (name !== CHANNELS || CHANNEL_METHODS.every((call) => methods.has(call))) && (name !== WORKSPACE_PRUNE || (methods.has("workspaceStats") && methods.has("workspacePrune"))) && (name !== TOOL_POLICY || (methods.has("botTools") && methods.has("setBotToolPolicy"))) && (name !== PAYMENTS || PAYMENT_METHODS.every((call) => methods.has(call))) && (name !== SIMULATORS_CAPABILITY || SIMULATOR_METHODS.every((call) => methods.has(call))) && (name !== NODE_REMOTE || OWNER_REMOTE_METHODS.every((call) => methods.has(call))));
+  CAPABILITIES.filter((name) => (name !== "agent-template-bundles-v1" || (methods.has("addBot") && methods.has("agents.template"))) && (name !== "message-reactions-v1" || methods.has("reactToMessage")) && (!["voice-history-v1", "voice-turns-v1"].includes(name) || methods.has("recordVoiceLine")) && (name !== "project-folders-v1" || (methods.has("editProjectFolder") && methods.has("setChatFolder") && methods.has("chatProjectFolder"))) && (name !== "project-clone-v1" || methods.has("cloneProjectRepository")) && (name !== PROJECT_JOBS || JOB_CALLS.every((call) => methods.has(call))) && (name !== "project-mode-v1" || methods.has("updateProject")) && (name !== PROJECT_ARTIFACTS || PROJECT_ARTIFACT_CALLS.every((call) => methods.has(call))) && (name !== PROJECT_CHAT || methods.has("projectChat")) && (name !== SPACES || SPACE_CALLS.every((call) => methods.has(call))) && (name !== MARKET_REFRESH || methods.has("plugins.refresh")) && (name !== "pi-packages-v1" || PI_PACKAGE_METHODS.every((call) => methods.has(call))) && (name !== "pi-packages-remove-v1" || methods.has("piPackages.remove")) && (name !== "skill-upload-v1" || methods.has("skills.upload")) && (name !== "skills-catalog-v1" || ["search", "preview", "install"].every(key => methods.has("skillsCatalog." + key))) && (name !== "skills-featured-v1" || methods.has("skillsCatalog.featured")) && (name !== MARKETPLACE_V2 || MARKET_V2_METHODS.every((call) => methods.has(call))) && (name !== RECIPE_MARKET_CAPABILITY || RECIPE_MARKET_METHODS.every((call) => methods.has(call))) && (name !== SCRIPT_COMMANDS_CAPABILITY || ["skills.saveScript", "skills.readScript"].every((call) => methods.has(call))) && (name !== MCP_CATALOG_CAPABILITY || MCP_CATALOG_METHODS.every((call) => methods.has(call))) && (name !== MCP_APPS || MCP_APP_METHODS.every((call) => methods.has(call))) && (name !== CLAUDE_ARTIFACTS_CAPABILITY || CLAUDE_ARTIFACT_METHODS.every((call) => methods.has(call))) && (name !== CHAT_TITLE_REGENERATION || methods.has("regenerateChatTitle")) && (name !== CHAT_EXPORT || methods.has("exportChatText")) && (name !== USAGE_EXPORT || methods.has("exportUsageFile")) && (name !== MARK_CHATS_READ || methods.has("markChatsRead")) && (name !== STOP_HELPER || methods.has("stopHelper")) && (name !== CHILD_WORK || (methods.has("stopHelper") && methods.has("childWorkDetail"))) && (name !== ROUTINE_RUNS || (methods.has("routineRuns") && methods.has("routineRunDetail"))) && (name !== WORKFLOWS || WORKFLOW_METHODS.every((call) => methods.has(call))) && (name !== CHANNELS || CHANNEL_METHODS.every((call) => methods.has(call))) && (name !== WORKSPACE_PRUNE || (methods.has("workspaceStats") && methods.has("workspacePrune"))) && (name !== TOOL_POLICY || (methods.has("botTools") && methods.has("setBotToolPolicy"))) && (name !== PAYMENTS || PAYMENT_METHODS.every((call) => methods.has(call))) && (name !== SIMULATORS_CAPABILITY || SIMULATOR_METHODS.every((call) => methods.has(call))) && (name !== NODE_REMOTE || OWNER_REMOTE_METHODS.every((call) => methods.has(call))));
 /** The calls of spaces (docs/spaces.md). The capability is named to a device only when the link carries them all. */
 export const SPACE_CALLS = ["read", "create", "rename", "remove", "setProject", "setPanelProject", "newPanel", "ask", "movePanel", "patchState", "note", "removeNote"].map((name) => "spaces." + name);
 
@@ -1240,6 +1241,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     changeMainFork: (...args) => workspace.changeMainFork(...args),
     createChat: (id) => workspace.createChat(id),
     createGroupChat: (botIds, title) => workspace.createGroupChat(botIds, title),
+    // A project's own chat, made the first time ("project-chat-v1").
+    projectChat: (projectId, botId) => workspace.projects.projectChat(projectId, botId),
     recordVoiceLine: (chatId, id, text, final, author, options) => workspace.recordVoiceLine(chatId, id, text, final, author, options),
     send: (id, text, options) => {
       link?.clearTyping?.(id, "owner");
@@ -1255,6 +1258,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
         ...(options?.notify === false && { notify: false }),
         // Only a caller that is a person (the window, a paired phone) or that the person agreed for (the command line) says so: see asPerson (desktop/device-call.mjs).
         ...(options?.allowScript === true && { allowScript: true }),
+        // In a project's own chat, the agent (and model) the person picked for this message.
+        ...(options?.agent && { agent: options.agent }),
       });
       turn?.catch((err) => console.error("Workspace turn:", err.message));
     },
@@ -2001,10 +2006,21 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
   let stopUpdateChecks = null;
   // A read-only look over the workspace every 5 minutes, writing alerts to sentinel/issues.jsonl (desktop/sentinel.mjs).
   const sentinel = trial ? null : createSentinel({ dataDir });
+  // A folder Botkins can't write to because a disk or quota is full: one notice for the owner
+  // (desktop/disk-health.mjs), and `botkins status` and `botkins doctor` show it while it lasts.
+  const stopDiskNotices = disk.onProblem((problem) => {
+    try {
+      workspace?.reminders?.notice({ key: "disk:" + problem.folder + ":" + problem.firstAt, title: problem.code === "EIO" ? "A disk reported an error" : "A disk is full", body: describeDisk(problem) });
+    } catch (error) {
+      console.error("Disk notice:", error.message);
+    }
+  });
   return {
+    /** Folders Botkins couldn't write to lately, because a disk or quota was full. */
+    diskProblems: () => disk.problems(),
     workspace,
     /** Event-loop stalls (desktop/perf-monitor.mjs) and the sentinel's last pass, for `botkins doctor`. */
-    health: () => ({ eventLoop: perfHealth(), sentinel: sentinel?.status() ?? null }),
+    health: () => ({ eventLoop: perfHealth(), sentinel: sentinel?.status() ?? null, disk: disk.problems() }),
     // Used only by the desktop/service profile manager to protect its hosted session and browser
     // verifier.  It never enters a renderer snapshot or the phone link.
     secretStore: keys,
@@ -2067,6 +2083,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     stop() {
       stopAnnouncing();
       sentinel?.stop();
+      stopDiskNotices();
       workspace.closing = true;
       void workspace.channels.stopAll().catch(() => {});
       workspace.reactionTurns?.close();

@@ -14,7 +14,8 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ModelProvider } from "../provider.mjs";
 import { modelDetails } from "../../modeldetails.mjs";
-import { KEYED, KEYED_EFFORTS, KEYED_IDS, OPENROUTER_BASE, modelApi, needs, normaliseConfig } from "./config.mjs";
+import { KEYED, KEYED_EFFORTS, KEYED_IDS, OPENROUTER_BASE, isLocalAddress, modelApi, needs, normaliseConfig } from "./config.mjs";
+import { setProviderBilling } from "../../pricing/index.mjs";
 
 /**
  * A server's model list is often every model it has, most of which can't hold a chat: an Azure
@@ -143,6 +144,8 @@ export class KeyedProvider extends ModelProvider {
     if (needs(this.id, config, !!key)) return null;
     if (this.id === "openrouter") return { baseUrl: OPENROUTER_BASE, headers: { authorization: "Bearer " + key, "http-referer": "https://botkins.app", "x-title": "Botkins" }, secrets: [key] };
     if (this.id === "foundry") return { baseUrl: config.endpoint, ...(config.apiVersion && { query: { "api-version": config.apiVersion } }), headers: { "api-key": key }, secrets: [key] };
+    // A server on this computer or the private network (Ollama, llama.cpp) is a local model: its turns cost $0 (pricing/index.mjs).
+    setProviderBilling(this.id, { local: isLocalAddress(config.baseUrl) });
     return { baseUrl: config.baseUrl, headers: key ? { authorization: "Bearer " + key } : {}, secrets: key ? [key] : [] };
   }
 

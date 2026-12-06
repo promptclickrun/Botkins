@@ -91,6 +91,12 @@ const STREAM_FORMAT = "frames-v1";
 const STREAM_TYPE = "application/x-botkins-frames";
 const STREAM_PART = 0x07;
 const STREAM_END = 0x02;
+// A phone that stops reading its stream. Parts are never queued for it: each push reads the newest
+// state, so a slow reader skips the in-between text and steps. But one large write can still sit in
+// the socket, so a stream with more than this buffered, or one that hasn't drained for this long, is
+// closed. The phone opens a new follow from what it already has (its `have` versions).
+export const STREAM_MAX_BUFFERED = 4 * 1024 * 1024;
+export const STREAM_STUCK_MS = 30_000;
 /** One frame of a direct follow's stream. */
 export function streamFrame(kind, bytes) {
   const head = Buffer.alloc(5);
@@ -114,7 +120,7 @@ export const LOCAL_VOICE_MODELS = "local-voice-models-v1";
 const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1", "chat-summary-deltas-v1", "sync-stream-v1", "owner-host-v1", "live-endpoint-v1", "stt-destination-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
-const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat"]);
+const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat", "projectChat"]);
 const MAX_FRAME_HTML = 300_000;
 const MAX_FRAME_DATA = 200_000;
 const FRAME_ID = /^[0-9a-f-]{36}$/;
@@ -2283,11 +2289,25 @@ export class LinkHost extends EventEmitter {
     res.writeHead(200, { "content-type": STREAM_TYPE, "cache-control": "no-store" });
     res.flushHeaders();
     res.socket?.setNoDelay?.(true);
+    let stuckSince = null;
+    const ready = () => {
+      if (res.destroyed) return false;
+      if (!res.writableNeedDrain) {
+        stuckSince = null;
+        return true;
+      }
+      const now = Date.now();
+      stuckSince ??= now;
+      if (res.writableLength > STREAM_MAX_BUFFERED || now - stuckSince >= STREAM_STUCK_MS) res.destroy();
+      return false;
+    };
     return {
       closed: closed.signal,
-      ready: () => !res.destroyed && !res.writableNeedDrain,
+      ready,
       send: (part) => {
-        if (!res.destroyed) res.write(streamFrame(STREAM_PART, part));
+        if (res.destroyed) return;
+        res.write(streamFrame(STREAM_PART, part));
+        if (res.writableLength > STREAM_MAX_BUFFERED) res.destroy();
       },
     };
   }

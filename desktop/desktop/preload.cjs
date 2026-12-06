@@ -228,6 +228,7 @@ for (const name of [
   "cloneProjectRepository",
   "chooseProjectFolder",
   "startProjectChat",
+  "projectChat",
   "projectJobSetup",
   "approveJobSetup",
   "startProjectJob",

@@ -325,6 +325,8 @@ function ChatViewBody({
   toggleList,
   listName = "threads",
   row,
+  paneAsDrawer,
+  onPaneBeside,
 }: {
   updates: WindowState;
   completions: CompletionScroll;
@@ -362,8 +364,12 @@ function ChatViewBody({
   toggleList?: () => void;
   /** What that list holds, for the button's name: "threads", or "your bots" on Main. */
   listName?: string;
+  /** Told whether the side pane is open beside the chat (not as a drawer), so the window can fold the side column for it. */
+  onPaneBeside?: (beside: boolean) => void;
   /** The row of bots (src/BotRow.tsx), drawn in place of the chat's face and title: Main with its side list collapsed. */
   row?: ReactNode;
+  /** The side pane opens over the chat, only when asked for (a project's workspace, src/ProjectWorkspace.tsx). */
+  paneAsDrawer?: boolean;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   // Two-state follow FSM: content growth never releases follow; only explicit user scroll/wheel/touch/key intent does.
@@ -397,7 +403,8 @@ function ChatViewBody({
   const members = (chat.botIds ?? [])
     .map((id) => state.bots.find((b) => b.id === id))
     .filter((b): b is Bot => !!b);
-  const group = (chat.botIds?.length ?? 0) >= 2;
+  // A project's own chat is a group underneath: one agent per message, picked in the composer ("project-chat-v1").
+  const group = !!chat.projectChat || (chat.botIds?.length ?? 0) >= 2;
   // A one-bot thread with a name of its own ("New chat" is the name of one that has none yet).
   const threadName = !group && !chat.main && !!chat.title && chat.title !== "New chat";
   const ownMain = chat.main && chat.createdBy === (state.team && "me" in state.team ? state.team.me.memberId : undefined);
@@ -433,6 +440,12 @@ function ChatViewBody({
     );
   };
   const project = chat.projectId ? state.projects?.find((p) => p.id === chat.projectId) : undefined;
+  /** In a project chat, who a person's message went to, and on which model. */
+  const agentCaption = (m: Message) => {
+    if (!chat.projectChat || !m.agent) return null;
+    const to = state.bots.find((b) => b.id === m.agent!.botId)?.name ?? "Removed bot";
+    return <small className="message-agent">{"To " + to + (m.agent.model ? " · " + modelLabel(m.agent.model, models, defaultProvider) : "")}</small>;
+  };
   const canManageAgents = teamCan(state, "agents", "manage");
   // "Invite" in the header, when the computer in use keeps chat people and the team has someone to invite.
   const peopleView = chatPeopleView(state, chat);
@@ -487,12 +500,14 @@ function ChatViewBody({
   // the pane is a drawer over the conversation instead, open only when asked for.
   const [sideOpen, setSideOpen] = useState(() => {
     try {
-      return localStorage.getItem("botkins.chatSide") !== "0";
+      // Hidden until the person (or a bot) opens it; once opened it stays open from chat to chat.
+      return localStorage.getItem("botkins.chatSide") === "1";
     } catch {
-      return true;
+      return false;
     }
   });
-  const narrow = useNarrow(!!listShown);
+  // In a project's workspace the rails take the room: the side pane opens over the chat, when asked for.
+  const narrow = useNarrow(!!listShown) || !!paneAsDrawer;
   const [paneDrawer, setPaneDrawer] = useState(false);
   const [pull, setPull] = useState<{ url: string; chatId: string }>();
   const [preview, setPreview] = useState<(FilePreview & { chatId: string })>();
@@ -507,6 +522,11 @@ function ChatViewBody({
   const paneAllowed = true;
   const paneShown = paneAllowed && (narrow ? paneDrawer : sideOpen);
   const detailsButton = useRef<HTMLButtonElement>(null);
+  const paneBeside = paneShown && !narrow;
+  useEffect(() => {
+    onPaneBeside?.(paneBeside);
+  }, [paneBeside, onPaneBeside]);
+  useEffect(() => () => onPaneBeside?.(false), [onPaneBeside]);
   useEffect(() => setPaneDrawer(false), [chat.id]);
   const showPane = (open: boolean) => {
     if (narrow) return setPaneDrawer(open);
@@ -1715,7 +1735,9 @@ function ChatViewBody({
           {/* A thread that has a name is headed by it, with its bot under it; a main chat is the bot's own. */}
           <h2>{group || threadName ? chat.title : bot.name}</h2>
           <small>
-            {group
+            {chat.projectChat
+              ? "Project chat" + (members.length ? " · " + members.map((m) => m.name).join(", ") : "")
+              : group
               ? chat.title === members.map((m) => m.name).join(", ")
                 ? "Group chat · " + members.length + " bots"
                 : members.map((m) => m.name).join(", ")
@@ -1833,7 +1855,13 @@ function ChatViewBody({
           onKeyDown={noteUserScrollIntent}
         >
           <div className="chat-column">
-          {chat.messages.length === 0 && !timelineBusy && !pending.length && group && (
+          {chat.messages.length === 0 && !timelineBusy && !pending.length && chat.projectChat && (
+            <div className="emptychat group-empty">
+              <h2>{"Talk about " + (project?.name ?? "this project")}</h2>
+              <p>Pick the agent and model for each message below. Everyone here works from the same conversation.</p>
+            </div>
+          )}
+          {chat.messages.length === 0 && !timelineBusy && !pending.length && group && !chat.projectChat && (
             <div className="emptychat group-empty">
               <span className="group-avatars large" aria-hidden="true">
                 {members.map((m) => (
@@ -2072,7 +2100,10 @@ function ChatViewBody({
                         </b>
                       )
                     ) : m.role === "user" ? (
-                      personLabel(m, chat.messages, i)
+                      <>
+                        {personLabel(m, chat.messages, i)}
+                        {agentCaption(m)}
+                      </>
                     ) : (
                       <b className="command-label">Command output</b>
                     )}

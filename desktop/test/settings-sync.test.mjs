@@ -146,6 +146,7 @@ test("appearance maps cleanly between desktop and mobile", () => {
     font: "lora",
     fontPicked: true,
     textSize: 18,
+    textSizePicked: true,
     agentMessages: "bubbles",
     agentBubbleColor: "#2563eb",
     avatarAnimations: false,

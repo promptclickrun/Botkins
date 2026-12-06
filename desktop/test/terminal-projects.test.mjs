@@ -316,6 +316,22 @@ test("a chat in a project opens with no turn, and says how to send the first mes
   assert.equal((await changes()).filter((line) => line.startsWith("projects.chat")).length >= 3, true);
 });
 
+test("a project's own chat opens once, and a message goes to the agent named for it", { skip }, async (t) => {
+  const { botkins, client, changes } = await service(t);
+  await botkins(["bots", "add", "Nova"]);
+  await botkins(["projects", "add", "--name", "Plain"]);
+  const opened = await botkins(["projects", "talk", "Plain", "--json"]);
+  assert.equal(opened.exit, 0, opened.err);
+  const again = (await botkins(["projects", "talk", "Plain", "--json"])).json();
+  assert.equal(again.chatId, opened.json().chatId, "one chat per project");
+  assert.match((await botkins(["projects", "talk", "Plain"])).out, /^The chat of Plain: \S+\.\n?$/);
+  // Naming the agent makes it the chat's first bot; a message is sent with `chat.send`'s rules (no turn starts in this test).
+  assert.match((await botkins(["projects", "talk", "Plain", "--bot", "Nobody"])).err, /There is no bot called Nobody\./);
+  assert.equal((await client.call("chat.list")).filter((entry) => entry.id === again.chatId)[0].messages, 0, "opening sends nothing");
+  const lines = (await changes()).filter((line) => line.startsWith("projects.talk"));
+  assert.ok(lines.length >= 1 && lines.every((line) => line === "projects.talk Plain"), "the log names the project, never the message");
+});
+
 test("a chat in the mode yolo shows what it gives and needs a yes; the log line says yolo", { skip }, async (t) => {
   const { botkins, client, folder, changes, workspace } = await service(t);
   await botkins(["bots", "add", "Nova"]);

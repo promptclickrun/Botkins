@@ -6,7 +6,7 @@ import { View } from "react-native";
 import type { Bot, RunSummary } from "@/link/types";
 import { IconStack, ShimmerLabel } from "@/features/chat/ActivityWidgets";
 import { formatFeedWork } from "@/features/chat/activityModel";
-import { useBots, useChats, usePart, useSettings } from "@/state/hooks";
+import { useBots, useChats, usePart, useSettings, useReady } from "@/state/hooks";
 import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import { useAppActive } from "@/state/useAppActive";
@@ -155,7 +155,7 @@ export function WorkersList({ list }: { list: ChildWorkRow[] }) {
 }
 
 export default function Activity() {
-  const synced = useApp((state) => state.synced);
+  const synced = useReady();
   const workers = useChildWork();
   const [view, setView] = useState<"runs" | "workers">("runs");
   if (!synced) return <Page title="Activity"><Loading /></Page>;

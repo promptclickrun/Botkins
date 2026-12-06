@@ -25,27 +25,36 @@ export const THEMES: Theme[] = catalog.themes;
 export const DEFAULT_THEME = catalog.default;
 export const themeOf = (id: string | undefined) => THEMES.find((theme) => theme.id === id) ?? THEMES.find((theme) => theme.id === DEFAULT_THEME) ?? THEMES[0];
 
-/** Text sizes, as how much larger or smaller every text in the app is drawn. */
+/**
+ * Text sizes, as how much larger or smaller every text in the app is drawn. Default is one step over
+ * the sizes the styles are written at (1.06, as the phone's 17 over 16); a saved Small, Large or
+ * Larger keeps the scale it always had.
+ */
 export const TEXT_SIZES: { id: Appearance["textSize"]; name: string; scale: number }[] = [
   { id: "small", name: "Small", scale: 0.92 },
-  { id: "default", name: "Default", scale: 1 },
+  { id: "default", name: "Default", scale: 1.06 },
   { id: "large", name: "Large", scale: 1.1 },
   { id: "larger", name: "Larger", scale: 1.2 },
 ];
-export const textScale = (id: string | undefined) => TEXT_SIZES.find((size) => size.id === id)?.scale ?? 1;
+export const textScale = (id: string | undefined) => TEXT_SIZES.find((size) => size.id === id)?.scale ?? 1.06;
 
-type FontDef = { id: string; name: string; windowsName?: string; mac?: string; windows?: string };
+type FontDef = { id: string; name: string; windowsName?: string; linuxName?: string; mac?: string; windows?: string; linux?: string };
 const FONTS: FontDef[] = catalog.fonts;
 /** The system's own face: what the app reads in until the person picks a font. */
 export const DEFAULT_FONT = catalog.defaultFont;
 /** The design kit's pairing. It ships with the app, so every computer has it. */
 export const KIT_FONT = "botkins";
-const windows = () => /Windows/i.test(navigator.userAgent);
-const familyHere = (font: FontDef | undefined) => font && (windows() ? font.windows : font.mac);
+type Os = "mac" | "windows" | "linux";
+/** The system this window runs on, for its fonts. ChromeOS and the BSDs read as Linux. */
+const osHere = (): Os => (/Windows/i.test(navigator.userAgent) ? "windows" : /Macintosh|Mac OS X/i.test(navigator.userAgent) ? "mac" : "linux");
+const familyHere = (font: FontDef | undefined) => font && font[osHere()];
+const nameHere = (font: FontDef) => {
+  const os = osHere();
+  return (os === "windows" ? font.windowsName : os === "linux" ? font.linuxName : undefined) || font.name;
+};
 /** The fonts this computer can show, in menu order, with the name to show for each. A face the system lacks isn't offered. */
 export function fontsHere(): { id: string; name: string }[] {
-  const win = windows();
-  return FONTS.filter((font) => font.id === KIT_FONT || familyHere(font)).map((font) => ({ id: font.id, name: (win && font.windowsName) || font.name }));
+  return FONTS.filter((font) => font.id === KIT_FONT || familyHere(font)).map((font) => ({ id: font.id, name: nameHere(font) }));
 }
 /** The font drawn for a choice: the choice itself, or the system's face when this computer lacks it. */
 export function fontShown(id: string | undefined): string {

@@ -306,7 +306,11 @@ export type MessageFrom = {
 /** A chat transcript's format and what goes in it ("chat-export-v1"). */
 export type ChatExportFormat = "md" | "txt" | "csv";
 export type ChatExportOptions = { format?: ChatExportFormat; fork?: string; includeTools?: boolean; timeZone?: string };
+/** The agent a person picked for one message in a project chat, and the model for it ("project-chat-v1"). */
+export type MessageAgent = { botId: string; model?: ModelChoice };
 export type Message = {
+  /** In a project chat: the agent (and model) the person handed this message to. */
+  agent?: MessageAgent;
   reactions?: { actor: string; emoji: string }[];
   clientMessageId?: string;
   voiceId?: string;
@@ -495,6 +499,10 @@ export type ChatCardActionResult = {
   card: WorkflowActionCard;
 };
 export type Chat = {
+  /** A project's own chat ("project-chat-v1"): the person picks the agent, and its model, per message. */
+  projectChat?: boolean;
+  /** In a project chat: the agent of the person's last message there, who answers the next one by default. */
+  lastAgent?: string;
   hostDispatch?: true;
   main?: boolean;
   activeFork?: string;
@@ -1089,6 +1097,14 @@ export type Usage = {
   aiCredits?: number;
   model?: string;
   durationMs?: number;
+  /** The turn's tokens at the provider's API list price, in USD (desktop/pricing). Absent from an older run. */
+  apiCost?: number;
+  /** False when a model request had no known price: the API price is then unknown, never $0. */
+  priced?: boolean;
+  /** Who paid: a subscription plan, a metered key, Copilot credits or a local model. Absent from an older run. */
+  billing?: "plan" | "api" | "credits" | "local";
+  /** The fastest speed tier a request of the turn really ran at. */
+  speed?: "fast" | "ultrafast";
 };
 export type ComputerScreenInfo = ScreenInfo & { video?: boolean; superKey?: boolean };
 export type ComputerScreenInput = ScreenInput | { type: "key"; key: string; modifiers: ("cmd" | "ctrl" | "alt" | "shift" | "super")[] };
@@ -1817,6 +1833,11 @@ export type UsageTotals = {
   aiCredits?: number;
   /** Turns that reported a cost. */
   priced: number;
+  /** The priced turns' tokens at API list price, in USD, and how many turns had one. Absent from an older computer. */
+  apiCost?: number;
+  apiPriced?: number;
+  /** The same totals by billing kind ("plan", "api", "credits", "local", "unknown" for older runs); never added into one spend. Absent from an older computer. */
+  billing?: Record<string, { turns: number; apiCost: number; apiPriced: number; cost: number; priced: number; aiCredits: number }>;
   /** Read from cache ÷ (uncached input + read + written), over runs that count it; null when none do, absent from an older computer. */
   cacheHitRate?: number | null;
   /** How the turns went: their typical time, first token, tools and how they ended. Absent from an older computer. */
@@ -2139,6 +2160,8 @@ declare global {
       chooseProjectFolder(id: string, append?: boolean): Promise<string | null>;
       /** A new chat in a project with one bot, or 2 to 6 for a group. Every bot needs access. */
       startProjectChat(botIds: string[], projectId: string, mode?: ChatMode, folder?: string | null): Promise<string>;
+      /** A project's own chat, made the first time ("project-chat-v1"). `botId` is the agent it starts with. Returns its id. */
+      projectChat?(projectId: string, botId?: string): Promise<string>;
       /** Jobs (desktop/jobs.mjs): where a project's jobs start, and the setup commands of its repository. */
       projectJobSetup(projectId: string, folder?: string): Promise<JobSetup>;
       /** The person saw the setup commands (`hash` is from projectJobSetup) and said yes. */
@@ -2564,7 +2587,7 @@ declare global {
       send(
         id: string,
         text: string,
-        options?: { clientMessageId?: string; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" },
+        options?: { clientMessageId?: string; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue"; agent?: MessageAgent },
       ): Promise<void>;
       stop(id: string): Promise<void>;
       /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */

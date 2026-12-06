@@ -3,11 +3,7 @@
 // of React/DOM dependencies so node:test can verify desktop parity directly.
 import type { PullRequest } from "../desktop/remote/client/types";
 import type { Bot, Capability, Catalog, Mentionables } from "./types";
-
-function formatPullReference(pull: Pick<PullRequest, "number" | "title" | "url">): string {
-  const title = pull.title.trim().replace(/[[\]\\]/g, "\\$&");
-  return `[#${pull.number} ${title}](${pull.url})`;
-}
+import type { RailRef } from "./shared/composerRail";
 
 export type Trigger = { sigil: "@" | "#"; query: string; start: number };
 
@@ -37,10 +33,13 @@ export type MentionOptionBase = {
   name: string;
   hint?: string;
   tag?: string;
-  /** The text inserted, without the trailing space. */
+  /** How the pick reads on its rail chip ("@Glory", "#Website"). Nothing is typed into the message. */
   token: string;
   kind: "person" | "bot" | "everyone" | "project" | "epic" | "task" | "wiki" | "file" | "pr";
   bot?: Bot;
+  /** A person, bot or pull request: kept on the rail and joined to the text when sent (shared/composerRail.ts). */
+  ref?: RailRef;
+  /** A record: sent as a mention, which the computer turns into context for the model. */
   mention?:
     | { kind: "project"; id: string; label: string }
     | { kind: "task"; id: string; label: string; taskKind?: "task" | "epic"; status?: "later" | "ready" | "working" | "review" | "blocked" | "done" | "archived" }
@@ -53,7 +52,7 @@ const MENTION_LIMIT = 50;
 /**
  * Builds the grouped, filtered, ranked option list for "@" and "#".
  * - "@" lists chat people first, then group chat members (+ "@everyone") or one-bot teammates,
- *   then projects, wiki pages, and files (records still insert as `#Label` so they never look like
+ *   then projects, wiki pages, and files (a record's chip reads `#Label` so it never looks like
  *   a bot mention in a group chat).
  * - "#" lists projects (this chat's first), wiki pages, files, and project pull requests.
  */
@@ -94,6 +93,7 @@ export function buildMentionOptions({
           hint: p.hint,
           token: "@" + p.name,
           kind: "person",
+          ref: { kind: "person", id: p.id, name: p.name },
         });
       }
     }
@@ -111,6 +111,7 @@ export function buildMentionOptions({
           token: "@" + b.name,
           kind: b.bot ? "bot" : "everyone",
           bot: b.bot,
+          ref: b.bot ? { kind: "bot", id: b.id, name: b.name } : { kind: "everyone" },
         });
       }
     } else if (teammates?.length) {
@@ -123,6 +124,7 @@ export function buildMentionOptions({
           token: "@" + b.name,
           kind: "bot",
           bot: b,
+          ref: { kind: "bot", id: b.id, name: b.name },
         });
       }
     }
@@ -195,8 +197,9 @@ export function buildMentionOptions({
         group: "Pull requests",
         name: "#" + pull.number + " " + pull.title,
         hint: [pull.draft && pull.state === "open" ? "draft" : pull.state, pull.author].filter(Boolean).join(" · "),
-        token: formatPullReference(pull),
+        token: "#" + pull.number + " " + pull.title,
         kind: "pr",
+        ref: { kind: "pr", number: pull.number, title: pull.title, url: pull.url },
       });
     }
   }

@@ -831,6 +831,16 @@ export class Voice {
     return local;
   }
   /** The model to use for a local run: the chosen one, else the first installed one. */
+  /** A speech to text model is installed on this computer and local speech can run. */
+  localSttReady() {
+    try {
+      const local = this.settings().providers.local;
+      return !!local?.available && local.models.some((m) => m.kind === "stt" && m.installed);
+    } catch {
+      return false;
+    }
+  }
+
   localModel(kind, chosen) {
     if (chosen) return chosen;
     const model = this.settings().providers.local.models.find((m) => m.kind === kind && m.installed);
@@ -844,10 +854,12 @@ export class Voice {
   /**
    * Where speech to text sends a recording now: the provider and the address it goes to ("local" for a model on this
    * computer, "device" for the system's own dictation). A recording is bound to this when it starts ("stt-destination-v1"),
-   * and `transcribe` sends it only while this is still the same. No key or secret is in it.
+   * and `transcribe` sends it only while this is still the same. No key or secret is in it. `fallbackLocal` is as
+   * transcribe takes it: "This computer" with a local model ready writes with that model, so the destination is local.
    */
-  sttDestination() {
-    const { provider, model } = this.data.stt;
+  sttDestination({ fallbackLocal = false } = {}) {
+    const { provider: chosen, model } = this.data.stt;
+    const provider = chosen === "device" && fallbackLocal && this.localSttReady() ? "local" : chosen;
     const origin = (address) => {
       try {
         return new URL(address).origin;
@@ -870,14 +882,19 @@ export class Voice {
     return { provider: provider ?? null, target };
   }
 
-  async transcribe({ audio, format, language, expect } = {}) {
+  async transcribe({ audio, format, language, fallbackLocal = false, expect } = {}) {
     // A recording bound to a destination goes only there: what is chosen now is compared with it before any adapter is picked.
     if (expect !== undefined) {
-      const now = this.sttDestination();
+      const now = this.sttDestination({ fallbackLocal });
       if (!expect || typeof expect !== "object" || expect.provider !== now.provider || expect.target !== now.target) throw new Failure(STT_MOVED);
     }
-    const { provider, model, language: chosenLanguage } = this.data.stt;
-    if (provider === "device") throw new Failure(DEVICE);
+    const { provider: chosen, model: chosenModel, language: chosenLanguage } = this.data.stt;
+    // The computer's own dictation can't take a recording; desktop callers on platforms without built-in
+    // dictation opt into `fallbackLocal` so an installed local speech model writes it out instead.
+    const viaLocal = chosen === "device" && fallbackLocal && this.localSttReady();
+    if (chosen === "device" && !viaLocal) throw new Failure(DEVICE);
+    const provider = viaLocal ? "local" : chosen;
+    const model = viaLocal ? null : chosenModel;
     if (!(audio instanceof Uint8Array) || !audio.length) throw new Failure("There is no audio to transcribe.");
     if (audio.length > MAX_AUDIO) throw new Failure("That recording is over 25 MB.");
     if (!Object.hasOwn(FORMATS, format)) throw new Failure("Use a wav, m4a, mp3 or webm recording.");

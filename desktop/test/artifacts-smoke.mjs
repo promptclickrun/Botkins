@@ -97,6 +97,8 @@ try {
   const page = await home(app);
   await atHome(page);
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chat.id);
+  // The side pane is hidden until opened.
+  await page.locator(".chathead-details").click();
   await expect(page.locator("aside.side-pane")).toBeVisible();
   await page.getByRole("tab", { name: /^Artifacts/ }).click();
   await expect(page.locator(".artifact-list")).toContainText("artifact-preview.txt");

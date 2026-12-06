@@ -1,4 +1,9 @@
-// Usage totals from recorded runs: `run.usage = {input, output, cacheRead?, cacheWrite?, cost?, aiCredits?, model?, durationMs?}`.
+// Usage totals from recorded runs: `run.usage = {input, output, cacheRead?, cacheWrite?, cost?, aiCredits?, model?, durationMs?,
+// apiCost?, priced?, billing?, speed?, requests?}` (canvas.mjs, priced by desktop/pricing).
+// `apiCost` is what the turn's tokens cost at the provider's public list price, whoever paid, and
+// `billing` who did: "plan", "api", "credits" or "local". `cost` stays the USD really charged
+// (none for a plan or a local model). A run from before pricing has no `apiCost`: it is unpriced,
+// never $0, and its own `cost` is still read as before.
 // `input` is the input that was neither read from nor written to the prompt cache. A run with
 // `cacheWrite` was counted that way by every provider; older runs counted it differently (some
 // with the cached part inside `input`), so only the newer ones go into the cache hit rate.
@@ -13,7 +18,8 @@ export function dayKey(t, timeZone) {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(t);
 }
 
-const blank = () => ({ turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, aiCredits: 0, priced: 0, cacheHitRate: null });
+const blank = () => ({ turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, aiCredits: 0, priced: 0, apiCost: 0, apiPriced: 0, cacheHitRate: null, billing: {} });
+const blankBilling = () => ({ turns: 0, apiCost: 0, apiPriced: 0, cost: 0, priced: 0, aiCredits: 0 });
 // How a turn went, for the comparisons: its time start to finish and to its first token, its tools and how it ended.
 const blankPerformance = () => ({ medianMs: null, firstTokenMs: null, toolsPerTurn: null, finished: 0, failed: 0, stopped: 0, interrupted: 0 });
 /** How a finished turn ended: "failed", "stopped", "interrupted" or "finished". */
@@ -62,10 +68,22 @@ function settle(total) {
 export function runCost(run) {
   const u = run?.usage;
   if (!Number.isFinite(u?.cost)) return null;
+  // A plan or a local model charges nothing per token; whatever a run of one recorded isn't spend.
+  if (u.billing === "plan" || u.billing === "local") return null;
+  // Before billing kinds, a plan's turn run by the Copilot harness recorded Copilot's credits as
+  // cost though GitHub charged none: only a turn on Copilot's own models has credits.
+  if (!u.billing && Number.isFinite(u.aiCredits) && run?.model?.provider && run.model.provider !== "copilot") return null;
   const copilot = run?.model?.provider === "copilot" || run?.model?.harness === "copilot";
   if (copilot && !Number.isFinite(u.aiCredits)) return null;
   return u.cost;
 }
+/** A run's tokens at API list price in USD, or null when unpriced (a model without a price, or a run from before pricing). */
+export function runApiCost(run) {
+  const u = run?.usage;
+  return Number.isFinite(u?.apiCost) && u.priced !== false ? u.apiCost : null;
+}
+/** Who paid for a run: "plan", "api", "credits", "local", or "unknown" for a run from before billing kinds. */
+export const billingOfRun = (run) => (typeof run?.usage?.billing === "string" ? run.usage.billing : "unknown");
 /** Read from cache, as a share of all the input of the runs counted the current way: null with none. */
 export function cacheHitRate({ input = 0, cacheRead = 0, cacheWrite = 0 } = {}) {
   const all = input + cacheRead + cacheWrite;
@@ -85,7 +103,25 @@ function add(total, run) {
     total.cost += cost;
     total.priced++;
   }
-  if (Number.isFinite(u.aiCredits)) total.aiCredits += u.aiCredits;
+  const credits = Number.isFinite(u.aiCredits) && runCost(run) !== null ? u.aiCredits : null;
+  if (credits !== null) total.aiCredits += credits;
+  const api = runApiCost(run);
+  if (api !== null) {
+    total.apiCost = Math.round((total.apiCost + api) * 1e9) / 1e9;
+    total.apiPriced++;
+  }
+  // Each billing kind apart: their spends are never added into one.
+  const kind = (total.billing[billingOfRun(run)] ??= blankBilling());
+  kind.turns++;
+  if (api !== null) {
+    kind.apiCost = Math.round((kind.apiCost + api) * 1e9) / 1e9;
+    kind.apiPriced++;
+  }
+  if (cost !== null) {
+    kind.cost += cost;
+    kind.priced++;
+  }
+  if (credits !== null) kind.aiCredits += credits;
   if (Number.isFinite(u.cacheWrite)) {
     const measured = (total[MEASURED] ??= { input: 0, cacheRead: 0, cacheWrite: 0 });
     measured.input += Number(u.input) || 0;
@@ -222,7 +258,7 @@ function cell(v) {
 export function usageCsv(state, { days = 30, now = Date.now(), timeZone, harness } = {}) {
   const only = harnessFilter(harness);
   const chats = new Map(state.chats.map((c) => [c.id, c]));
-  const rows = [["time", "date", "bot", "chat", "title", "status", "trigger", "model", "input_tokens", "output_tokens", "cache_read_tokens", "cost", "duration_ms", "provider", "cache_write_tokens", "harness"]];
+  const rows = [["time", "date", "bot", "chat", "title", "status", "trigger", "model", "input_tokens", "output_tokens", "cache_read_tokens", "cost", "duration_ms", "provider", "cache_write_tokens", "harness", "billing", "api_cost", "speed"]];
   for (const run of usageRuns(state, days, now, timeZone).toSorted((a, b) => a.time - b.time)) {
     if (only !== undefined && harnessOf(run) !== only) continue;
     const chat = chats.get(run.chatId);
@@ -244,6 +280,9 @@ export function usageCsv(state, { days = 30, now = Date.now(), timeZone, harness
       providerOf(run),
       u.cacheWrite ?? "",
       harnessOf(run),
+      u.billing ?? "",
+      runApiCost(run) ?? "",
+      u.speed ?? "",
     ]);
   }
   return rows.map((r) => r.map(cell).join(",")).join("\n") + "\n";

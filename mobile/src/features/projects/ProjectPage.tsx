@@ -50,6 +50,7 @@ import {
 } from "@/ui";
 import { PROJECT_COLORS, projectColor } from "./colors";
 import { buildProjectIndex, folderLabel, type ProjectIndexKey, type ProjectIndexRow } from "./logic";
+import { PROJECT_CHAT } from "./projectChat";
 
 export default function ProjectPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -197,6 +198,15 @@ export function ProjectIndex({ project }: { project: Project }) {
   const jobsOn = useCapability("project-jobs-v1") && !member;
   const artifactsOn = useCapability("project-artifacts-v1");
   const cloneOn = useCapability("project-clone-v1");
+  // A project's own chat ("project-chat-v1"): the owner's, as on the computer.
+  const chatOn = useCapability(PROJECT_CHAT) && !member && canChat;
+  const [opening, setOpening] = useState(false);
+  const openProjectChat = async () => {
+    setOpening(true);
+    const chatId = await attempt(api.projectChat(project.id));
+    setOpening(false);
+    if (chatId) openChat(chatId);
+  };
   const spacesOn = useSpacesOn();
 
   const chats = useChats();
@@ -273,12 +283,13 @@ export function ProjectIndex({ project }: { project: Project }) {
         changedFiles: gitState.changed,
         features: {
           jobs: jobsOn,
+          projectChat: chatOn,
           artifacts: artifactsOn,
           spaces: spacesOn,
           changes: gitState.repo,
         },
       }),
-    [project, chats, live, bots, settings, artifacts, spaces, panels, gitState, jobsOn, artifactsOn, spacesOn],
+    [project, chats, live, bots, settings, artifacts, spaces, panels, gitState, jobsOn, chatOn, artifactsOn, spacesOn],
   );
 
   const projectTasks = useMemo(
@@ -384,7 +395,22 @@ export function ProjectIndex({ project }: { project: Project }) {
               </View>
             )}
 
-            {(canChat || jobsOn) && (
+            {chatOn ? (
+              <View style={{ flexDirection: "row", gap: space.sm }}>
+                <View style={{ flex: 1 }}>
+                  <Button title="Project chat" icon={MessagesSquare} variant="primary" wide loading={opening} onPress={() => void openProjectChat()} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Button
+                    title="New thread"
+                    icon={SquarePen}
+                    variant={hasBackdrop ? "glass" : "secondary"}
+                    wide
+                    onPress={() => router.push({ pathname: "/chat/new", params: { project: project.id } } as unknown as Href)}
+                  />
+                </View>
+              </View>
+            ) : (canChat || jobsOn) && (
               <View style={{ flexDirection: "row", gap: space.sm }}>
                 {canChat && (
                   <View style={{ flex: 1 }}>

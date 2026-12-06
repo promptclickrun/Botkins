@@ -11,7 +11,7 @@ import { Alert, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import { projectColor } from "@/features/projects/colors";
 import type { Bot, BotTask, ChatSchedule, ChatSummary, Panel, Project, Workflow, WorkflowRun } from "@/link/types";
-import { type RoutineEntry, useBots, useCan, useChats, useMember, usePart, useRoutines, useWorkflowRuns, useWorkflows } from "@/state/hooks";
+import { type RoutineEntry, useBots, useCan, useChats, useMember, usePart, useRoutines, useWorkflowRuns, useWorkflows, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { type AutomationsView, setPrefs, usePrefs } from "@/state/prefs";
 import { showToast, useApp } from "@/state/store";
@@ -611,7 +611,7 @@ const WorkContent = memo(function WorkContent({
 
 export default function Work() {
   const ready = useTabReady();
-  const rawSynced = useApp((state) => state.synced);
+  const rawSynced = useReady();
   const rawBots = useBots();
   const rawChats = useChats();
   const rawRoutines = useRoutines();
@@ -672,7 +672,7 @@ export function RoutinesPage() {
   const workflows = useWorkflows();
   const runs = useWorkflowRuns();
   const { colors } = useTheme();
-  const synced = useApp((state) => state.synced);
+  const synced = useReady();
   const allBots = useBots();
   const chats = useChats();
   const routines = useRoutines();

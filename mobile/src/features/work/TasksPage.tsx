@@ -8,7 +8,7 @@ import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from
 import { ScrollView, StyleSheet, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import type { Bot, BotTask } from "@/link/types";
-import { useBots, useMember, usePart } from "@/state/hooks";
+import { useBots, useMember, usePart, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
@@ -82,7 +82,7 @@ function NeedCard({ task, bot, reviewer }: { task: BotTask; bot?: Bot; reviewer?
 
 export default function TasksPage() {
   const { colors } = useTheme();
-  const synced = useApp((state) => state.synced);
+  const synced = useReady();
   const allBots = useBots();
   const allTasks = usePart("tasks");
   const allProjects = usePart("projects");

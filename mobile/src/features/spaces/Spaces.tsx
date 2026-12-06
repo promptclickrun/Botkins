@@ -12,7 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { changedSpaces } from "@/features/chat/unread";
 import type { BoardScroll } from "@/features/home/BotBoard";
 import type { SpaceSummary } from "@/link/types";
-import { useCan } from "@/state/hooks";
+import { useCan, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { type PanelPin, usePrefs } from "@/state/prefs";
 import { panelHeadline } from "@/state/widgetData";
@@ -312,7 +312,7 @@ const SpacesBody = memo(function SpacesBody({
 export default function Spaces() {
   const ready = useTabReady();
   const on = useSpacesOn();
-  const rawSynced = useApp((state) => state.synced);
+  const rawSynced = useReady();
   const rawSpaces = useSpaces();
   const canCreate = useCan("today", "create");
   const prompt = useTextPrompt();

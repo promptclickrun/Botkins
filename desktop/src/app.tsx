@@ -40,7 +40,7 @@ import { WindowState, type HotMessage } from "./hotState";
 import { BotsSection, ChatListColumn, ChatsPage, HomePage, type PageActions } from "./Pages";
 import { BotRow } from "./BotRow";
 import { FoldSide, SideColumn, WorkColumn, type SideColumnResize, type WorkPlace } from "./SideColumn";
-import { clampSideColumnWidth, maxSideColumnWidth } from "./sideColumnWidth";
+import { autoCompactSide, clampSideColumnWidth, maxSideColumnWidth } from "./sideColumnWidth";
 import { storageKey } from "./storage";
 import LoadingGrid from "./LoadingGrid";
 import { ActivityPage } from "./Work";
@@ -64,8 +64,11 @@ import { SetupConnect, SetupNode, SetupTeam, type SetupPath } from "./SetupChoic
 import { ProfileSetupInline } from "./ProfileSettings";
 import RequestPanel from "./RequestPanel";
 import { ProfileMigrationPrompt, useMigrationPrompt } from "./ProfileSettings";
-import type { Attachment, BoardItem, Bot, Chat, MarketAgentTemplate, MentionInput, Message, State } from "./types";
-import { tokenOf, type DraftMention } from "./MentionMenu";
+import type { Attachment, BoardItem, Bot, Chat, MarketAgentTemplate, MentionInput, Message, MessageAgent, ModelChoice, Project, State } from "./types";
+import ProjectWorkspace, { AgentPicker } from "./ProjectWorkspace";
+import { canUseProject } from "./access";
+import { mentionKey, type DraftMention } from "./MentionMenu";
+import { refKey, RECORDS_ONLY_TEXT, withRail, type RailRef } from "./shared/composerRail";
 import { teammatesForBot } from "./composerAutocomplete";
 import { composeSlashPrompt, type DraftCommand } from "./slashCommand";
 import { applyAppearance, startAppearance } from "./appearance";
@@ -398,8 +401,12 @@ function App() {
     });
   }
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // In a project chat: the agent, and its model, that the person picked for the next message ("project-chat-v1").
+  const [agentPicks, setAgentPicks] = useState<Record<string, { botId?: string; model?: ModelChoice }>>({});
   // Records picked with "@" and "#" stay with their draft (src/MentionMenu.tsx).
   const [draftMentions, setDraftMentions] = useState<Record<string, DraftMention[]>>({});
+  // People, bots and pull requests picked there sit on the rail too; they join the text when sent (src/shared/composerRail.ts).
+  const [draftRefs, setDraftRefs] = useState<Record<string, RailRef[]>>({});
   // Slash commands, skills, and tools picked with "/" stay attached to the composer rail (src/slashCommand.ts).
   const [draftCommands, setDraftCommands] = useState<Record<string, DraftCommand | null>>({});
   const [sending, setSending] = useState(false);
@@ -409,6 +416,13 @@ function App() {
   const collapsed = collapsedNow ?? !!state?.settings.sidebar?.collapsed;
   const collapsedRef = useRef(collapsed);
   collapsedRef.current = collapsed;
+  // The chat's side pane is open beside it, and whether the person kept the side column out while it is.
+  const [paneBeside, setPaneBeside] = useState(false);
+  const [sideKept, setSideKept] = useState(false);
+  useEffect(() => {
+    if (!paneBeside) setSideKept(false);
+  }, [paneBeside]);
+  const compactedRef = useRef(false);
   const toggleSidebarRef = useRef(() => {});
   toggleSidebarRef.current = () => {
     const next = !collapsedRef.current;
@@ -555,7 +569,7 @@ function App() {
       setModal("");
     });
   }
-  function open(id: string, messageIndex?: number, place: "Chats" | "Home" = "Chats") {
+  function open(id: string, messageIndex?: number, place: "Chats" | "Home" | "Projects" = "Chats") {
     leave(() => {
       setWorker(undefined);
       nav(place);
@@ -611,6 +625,12 @@ function App() {
       setSetupId(setup ? id : "");
       setProfileId(id);
     });
+  }
+  /** Opens a project's own chat in its workspace ("project-chat-v1"); `chatId` opens one of its threads there instead. */
+  async function openProjectChat(projectId: string, chatId?: string) {
+    const id = chatId ?? (await api.projectChat!(projectId));
+    if (!chatId) receiveSnapshot(await api.snapshot());
+    open(id, undefined, "Projects");
   }
   function projects(target: Omit<ProjectsTarget, "n"> = {}) {
     leave(() => {
@@ -668,7 +688,7 @@ function App() {
     const mention: DraftMention | undefined = item && { kind: "board", id: item.id, label: item.title };
     if (send) await api.send(id, text, mention && { mentions: [{ kind: "board", id: mention.id }] });
     else {
-      setDrafts((prev) => ({ ...prev, [id]: mention ? tokenOf(mention) + " " + text : text }));
+      setDrafts((prev) => ({ ...prev, [id]: text }));
       if (mention) setDraftMentions((prev) => ({ ...prev, [id]: [mention] }));
     }
   }
@@ -676,7 +696,7 @@ function App() {
   async function wikiChat(text: string, wikiPage?: { path: string; title: string }) {
     const id = await newChat(state!.bots[0].id);
     const mention: DraftMention | undefined = wikiPage && { kind: "wiki", path: wikiPage.path, label: wikiPage.title };
-    setDrafts((prev) => ({ ...prev, [id]: mention ? tokenOf(mention) + " " + text : text }));
+    setDrafts((prev) => ({ ...prev, [id]: text }));
     if (mention) setDraftMentions((prev) => ({ ...prev, [id]: [mention] }));
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composewrap textarea[role=combobox]")?.focus());
   }
@@ -796,8 +816,8 @@ function App() {
   }
   async function send(key: string, options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" }, onDispatch?: () => void) {
     const fileCount = options?.attachments?.length ?? 0;
-    const rawPrompt = composeSlashPrompt(drafts[key] || "", draftCommands[key]);
-    const prompt = rawPrompt || (fileCount === 1 ? "See the attached file." : fileCount > 1 ? "See the attached files." : "");
+    const rawPrompt = withRail(composeSlashPrompt(drafts[key] || "", draftCommands[key]), draftRefs[key]);
+    const prompt = rawPrompt || (fileCount === 1 ? "See the attached file." : fileCount > 1 ? "See the attached files." : draftMentions[key]?.length ? RECORDS_ONLY_TEXT : "");
     if (!prompt || prompt === "/" || sending) return;
     setSending(true);
     try {
@@ -875,7 +895,8 @@ function App() {
       }
       const clientMessageId = crypto.randomUUID();
       const message = { role: "user" as const, clientMessageId, text: prompt, time: Date.now(),
-        quote: options?.quote, attachments: options?.attachments, mentions: draftMentions[key] };
+        quote: options?.quote, attachments: options?.attachments, mentions: draftMentions[key],
+        ...(key !== "home" && chat?.projectChat && { agent: messageAgent(chat) }) };
       const remote = state?.remote?.using;
       const legacy = remote && !remote.capabilities.includes("client-message-id-v1") ? {
         from: key === "home" ? 0 : chat?.count ?? chat?.messages.length ?? 0,
@@ -884,18 +905,25 @@ function App() {
       const savedDraft = drafts[key];
       const savedCommand = draftCommands[key] ?? null;
       const savedMentions = draftMentions[key];
+      const savedRefs = draftRefs[key];
       clear();
       onDispatch?.();
       try {
-        await box.send(id, message, () => api.send(id, prompt, legacy ? options : { ...options, clientMessageId }), legacy);
+        const agent = key !== "home" && chat?.projectChat ? messageAgent(chat) : undefined;
+        await box.send(id, message, () => api.send(id, prompt, legacy ? { ...options, ...(agent && { agent }) } : { ...options, clientMessageId, ...(agent && { agent }) }), legacy);
       } catch (error) {
         setDrafts(prev => ({ ...prev, [key]: [savedDraft, prev[key]].filter(Boolean).join("\n") }));
         if (savedCommand) setDraftCommands(prev => ({ ...prev, [key]: prev[key] ?? savedCommand }));
         if (savedMentions?.length) setDraftMentions(prev => ({
-          ...prev, [key]: [...savedMentions, ...(prev[key] ?? []).filter(m => !savedMentions.some(old => tokenOf(old) === tokenOf(m)))],
+          ...prev, [key]: [...savedMentions, ...(prev[key] ?? []).filter(m => !savedMentions.some(old => mentionKey(old) === mentionKey(m)))],
+        }));
+        if (savedRefs?.length) setDraftRefs(prev => ({
+          ...prev, [key]: [...savedRefs, ...(prev[key] ?? []).filter(r => !savedRefs.some(old => refKey(old) === refKey(r)))],
         }));
         throw error;
       }
+      // A model picked in a project chat is for that one message: the next goes to the agent's default (the phone does the same).
+      if (chat?.projectChat && key !== "home" && agentPicks[chat.id]?.model) setAgentPicks((prev) => ({ ...prev, [chat.id]: { ...prev[chat.id], model: undefined } }));
       // Dispatch can succeed before the host has published the new row.
       void api.snapshot().then(receiveSnapshot).catch(fail);
       return true;
@@ -911,6 +939,7 @@ function App() {
       const id = await mainChat(state!.bots[0].id);
       setDrafts((prev) => ({ ...prev, [id]: prev.home || "", home: "" }));
       setDraftMentions((prev) => ({ ...prev, [id]: prev.home ?? [], home: [] }));
+      setDraftRefs((prev) => ({ ...prev, [id]: prev.home ?? [], home: [] }));
       setDraftCommands((prev) => ({ ...prev, [id]: prev.home ?? null, home: null }));
     }
     setModal("model");
@@ -926,6 +955,21 @@ function App() {
         ?.focus(),
     );
   }
+  /** The bots that may answer in a project's chat: those with access to the project. */
+  function projectAgents(project: Project | undefined) {
+    return project ? state!.bots.filter((b) => !b.hidden && canUseProject(state!, b, project)) : [];
+  }
+  /** Who a project chat's next message goes to: the person's pick, else the last agent there, else its first bot. */
+  function agentOf(c: Chat) {
+    const bots = projectAgents(state!.projects?.find((p) => p.id === c.projectId));
+    return [agentPicks[c.id]?.botId, c.lastAgent, c.botId].map((id) => bots.find((b) => b.id === id)).find(Boolean) ?? bots[0];
+  }
+  function messageAgent(c: Chat): MessageAgent | undefined {
+    const bot = agentOf(c);
+    if (!bot) return undefined;
+    const model = agentPicks[c.id]?.model;
+    return { botId: bot.id, ...(model && { model }) };
+  }
   function composer(key: string, placeholder: string) {
     if (key !== "home" && chat?.hostDispatch) {
       return state?.streams[key] !== undefined
@@ -938,11 +982,14 @@ function App() {
       key !== "home" &&
       chatPeople.length > 0 &&
       (!state?.remote?.using || state.remote.using.capabilities.includes("chat-typing-v1"));
-    const isGroupChat = key !== "home" && (chat?.botIds?.length ?? 0) > 1;
+    const projectChat = key !== "home" && chat?.projectChat ? chat : undefined;
+    const agent = projectChat ? agentOf(projectChat) : undefined;
+    const agentModel = projectChat ? (agentPicks[projectChat.id]?.model ?? chatDefault(state!.settings, undefined, agent)) : undefined;
+    const isGroupChat = !projectChat && key !== "home" && (chat?.botIds?.length ?? 0) > 1;
     const chatMembers = isGroupChat
       ? chat!.botIds!.map((id) => state!.bots.find((b) => b.id === id)!).filter(Boolean)
       : undefined;
-    const chatTeammates = !isGroupChat ? teammatesForBot(state!.bots, target.id, state!.settings.teamwork) : undefined;
+    const chatTeammates = !isGroupChat && !projectChat ? teammatesForBot(state!.bots, target.id, state!.settings.teamwork) : undefined;
     // Who is still out working for this chat ("child-work-v1"), just above its message box.
     const strip = key !== "home" && showsWorkers(state!) ? workersOf(state!.childWork, key) : [];
     return (
@@ -951,19 +998,19 @@ function App() {
       <Composer
         key={key}
         selection={state!.remote?.selection}
-        botId={target.id}
+        botId={(agent ?? target).id}
         chatId={key === "home" ? undefined : key}
         listPulls={key !== "home" && !!chat?.projectId && !memberHost && (!state?.remote?.using || state.remote.using.capabilities.includes("prs-v1"))}
         sourceKey={JSON.stringify([state!.mcpServers, state!.skills, target.skillsOff, target.mcpOff, state!.plugins?.map((p) => [p.id, p.enabled, p.bots])])}
         draft={drafts[key] || ""}
         placeholder={placeholder}
         model={modelLabel(
-          (key !== "home" ? chat?.model : undefined) ?? chatDefault(state!.settings, key !== "home" ? chat : undefined, target),
+          (projectChat ? agentModel : undefined) ?? (key !== "home" ? chat?.model : undefined) ?? chatDefault(state!.settings, key !== "home" ? chat : undefined, target),
           models,
           defaultProvider,
         )}
         modelProvider={
-          ((key !== "home" ? chat?.model : undefined) ?? chatDefault(state!.settings, key !== "home" ? chat : undefined, target))?.provider ?? defaultProvider
+          (projectChat ? agentModel : (key !== "home" ? chat?.model : undefined) ?? chatDefault(state!.settings, key !== "home" ? chat : undefined, target))?.provider ?? defaultProvider
         }
         pickModel={() => void pickModel(key).catch(fail)}
         busy={state?.streams[key] !== undefined}
@@ -972,13 +1019,23 @@ function App() {
         change={(value) => setDrafts((prev) => ({ ...prev, [key]: value }))}
         mentions={draftMentions[key]}
         setMentions={(list) => setDraftMentions((prev) => ({ ...prev, [key]: list }))}
+        refs={draftRefs[key]}
+        setRefs={(list) => setDraftRefs((prev) => ({ ...prev, [key]: list }))}
         command={draftCommands[key] ?? null}
         setCommand={(cmd) => setDraftCommands((prev) => ({ ...prev, [key]: cmd }))}
         send={(options, onDispatch) => send(key, options, onDispatch)}
         stop={() => void api.stop(key).catch(fail)}
-        botName={isGroupChat ? "The group" : target.name}
-        botLook={target.look}
-        botVoice={target.voice}
+        botName={isGroupChat ? "The group" : (agent ?? target).name}
+        botLook={(agent ?? target).look}
+        botVoice={(agent ?? target).voice}
+        textOnly={!!projectChat}
+        agent={projectChat ? (
+          <AgentPicker
+            bots={projectAgents(state!.projects?.find((p) => p.id === projectChat.projectId))}
+            value={agent}
+            pick={(botId) => setAgentPicks((prev) => ({ ...prev, [projectChat.id]: { ...prev[projectChat.id], botId, model: undefined } }))}
+          />
+        ) : undefined}
         startChat={key === "home" ? () => mainChat(target.id) : undefined}
         members={chatMembers}
         teammates={chatTeammates?.length ? chatTeammates : undefined}
@@ -1108,6 +1165,8 @@ function App() {
   const profileBot = state.bots.find((b) => b.id === profileId);
   const deferredChat = chatSwitching ? switchHold.shown : (targetChatDeferred ?? targetChatNow);
   const deferredBot = deferredChat ? state.bots.find((b) => b.id === deferredChat.botId) : undefined;
+  // A chat opened from a project shows in the project's workspace: its threads, the chat, its context ("project-chat-v1").
+  const workspaceProject = deferredPage === "Projects" && deferredChat?.projectId ? state.projects?.find((p) => p.id === deferredChat.projectId) : undefined;
   const deferredProfileBot = state.bots.find((b) => b.id === deferredProfileId);
   const deferredOpenedSpace = deferredPage === "Space" ? state.spaces?.find((s) => s.id === deferredSpaceId) : undefined;
   // The side menu's Models line: how many providers are connected, or what to do.
@@ -1186,7 +1245,8 @@ function App() {
     : "";
   // The worker open in the chat pane, while it is still in the list and its chat is the one open.
   const openWorkerRow = worker && state && page === "Chats" && worker.chatId === chatId && showsWorkers(state) ? state.childWork?.find((row) => row.id === worker.id && row.chatId === worker.chatId) : undefined;
-  const foldSide = () => toggleSidebarRef.current();
+  // Asked for while the column is folded for the pane: it comes back for as long as that pane stays open.
+  const foldSide = () => (compactedRef.current ? setSideKept(true) : toggleSidebarRef.current());
   const mainLens = page === "Home";
   // The column between the menu and the page: what it lists follows the place (src/SideColumn.tsx).
   // `what` is how the buttons that fold it away and bring it back name it.
@@ -1244,8 +1304,11 @@ function App() {
         ),
       }
     : null;
-  const sideShown = !collapsed && !!sideContent;
+  // A side pane open beside the chat folds the column to the rail on a medium window; it comes back when the pane closes.
+  const compacted = !collapsed && !!sideContent && autoCompactSide(paneBeside, viewportWidth, sideKept);
+  const sideShown = !collapsed && !!sideContent && !compacted;
   const sideWidth = clampSideColumnWidth(savedSideWidth, viewportWidth);
+  compactedRef.current = compacted;
   const sideResize: SideColumnResize = {
     width: sideWidth,
     maxWidth: maxSideColumnWidth(viewportWidth),
@@ -1390,11 +1453,68 @@ function App() {
           <div className="chat-with-list">
             <WorkerThread key={openWorkerRow.id} state={state} row={openWorkerRow} back={() => open(openWorkerRow.chatId)} />
           </div>
+        ) : deferredChat && deferredBot && workspaceProject ? (
+          <ProjectWorkspace
+            state={state}
+            project={workspaceProject}
+            chat={deferredChat}
+            openChat={(id) => open(id, undefined, "Projects")}
+            openProjectChat={() => void openProjectChat(workspaceProject.id).catch(fail)}
+            newThread={canChat ? () => { setChatProject(workspaceProject.id); setModal("chat"); } : undefined}
+            details={(section) => projects({ projectId: workspaceProject.id, details: section ?? "overview" })}
+            openTasks={() => openTask(undefined, workspaceProject.id)}
+          >
+          <ChatView
+            paneAsDrawer
+            listShown={!collapsed}
+            toggleList={foldSide}
+            listName={deferredPage === "Home" ? "your bots" : "threads"}
+            row={
+              deferredPage === "Home" && collapsed && canViewAgents && (deferredChat.botIds?.length ?? 0) <= 1 ? (
+                <BotRow state={state} bot={deferredBot} face={botActivity(state, deferredBot.id)} actions={actions} canAdd={teamCan(state, "agents", "create")} />
+              ) : undefined
+            }
+            updates={updates}
+            completions={completionByHost.get(host)!}
+            onScreen={onScreen === deferredChat.id}
+            state={state}
+            chat={deferredChat}
+            pending={pending}
+            bot={deferredBot}
+            back={() => projects()}
+            botSettings={() => settings("Bot")}
+            prefill={prefill}
+            pickModel={() => setModal("model")}
+            side={side[deferredChat.id]}
+            dismissSide={() =>
+              setSide((p) => {
+                const v = { ...p };
+                delete v[deferredChat.id];
+                return v;
+              })
+            }
+            composer={canChat ? composer(
+              deferredChat.id,
+              deferredChat.projectChat ? "Message the project…" : (deferredChat.botIds?.length ?? 0) > 1 ? "Message the group… Type @ to ask one bot" : "Message " + deferredBot.name + "…",
+            ) : null}
+            openChat={open}
+            messageTarget={messageTarget?.chatId === deferredChat.id ? messageTarget : undefined}
+            openProject={(projectId) => projects({ projectId })}
+            openTask={(taskId) => openTask(taskId)}
+            openWiki={(path) => wiki(path)}
+            openToday={openToday}
+            openSpace={openSpace}
+            openRoutines={routines}
+            openBot={() => botPage(deferredBot.id)}
+            newThread={canChat ? () => void newChat(deferredBot.id).catch(fail) : undefined}
+          />
+          </ProjectWorkspace>
         ) : deferredChat && deferredBot ? (
           <div className="chat-with-list">
           <ChatView
-            listShown={!collapsed}
+            listShown={!collapsed && !compacted}
             toggleList={foldSide}
+            onPaneBeside={setPaneBeside}
             listName={deferredPage === "Home" ? "your bots" : "threads"}
             row={
               deferredPage === "Home" && collapsed && canViewAgents && (deferredChat.botIds?.length ?? 0) <= 1 ? (
@@ -1557,6 +1677,7 @@ function App() {
                 botPage={botPage}
                 openSpace={openSpace}
                 openNew={(id) => void openNew(id).catch(fail)}
+                openProjectChat={api.projectChat && (!state.remote?.using || state.remote.using.capabilities.includes("project-chat-v1")) ? (projectId) => void openProjectChat(projectId).catch(fail) : undefined}
                 fail={fail}
               />
             )}
@@ -1598,14 +1719,33 @@ function App() {
                   ? "New chat in " + (state.projects?.find((p) => p.id === chatProject)?.name ?? "project")
                   : "New chat"
                 : modal === "model"
-                  ? "Chat model and thinking"
+                  ? chat?.projectChat ? "Model and thinking for this message" : "Chat model and thinking"
                   : ""}
           </h2>
           <button aria-label="Close dialog" onClick={() => setModal("")}>
             <X size={19} />
           </button>
         </div>}
-        {modal === "model" && chat && bot && (
+        {modal === "model" && chat?.projectChat && (() => {
+          const agent = agentOf(chat);
+          return (
+            <>
+              <p>{(agent?.name ?? "The agent") + " · next message"}</p>
+              <ModelPicker
+                key={chat.id + (agent?.id ?? "")}
+                scope="message"
+                id={chat.id}
+                value={agentPicks[chat.id]?.model}
+                inherited={chatDefault(state.settings, undefined, agent)}
+                bot={agent}
+                onChange={(model) => setAgentPicks((prev) => ({ ...prev, [chat.id]: { ...prev[chat.id], botId: prev[chat.id]?.botId ?? agent?.id, model } }))}
+                done={() => setModal("")}
+                openProviders={() => settings("Account")}
+              />
+            </>
+          );
+        })()}
+        {modal === "model" && chat && bot && !chat.projectChat && (
           <>
             <p>
               {bot.name} · {chat.title}

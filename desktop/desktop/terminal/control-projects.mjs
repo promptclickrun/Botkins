@@ -305,6 +305,29 @@ export function projectsApi({ workspace, handlers, bot }) {
       return { chatId, project: named(found), bots: bots.map((entry) => ({ id: entry.id, name: entry.name })), mode: workspace.chat(chatId).mode, ...(found.folder && { folder: workspace.chat(chatId).folder ?? found.folder }) };
     },
 
+    /**
+     * The project's own chat ("project-chat-v1"), made the first time. With `message`, sends it to one agent:
+     * `options` { bot?: name or id (else the agent of the last message there), message?: text, model?: model id }.
+     * A message here is plain text: it is never a script command.
+     */
+    async "projects.talk"([ref, options = {}]) {
+      const found = project(ref);
+      const chosen = options.bot ? bot(options.bot) : null;
+      const chatId = handlers.projectChat(found.id, chosen?.id);
+      const chat = workspace.chat(chatId);
+      const before = chat.messages.length;
+      if (options.message !== undefined) {
+        const words = text(options.message, 32000, "the message");
+        if (workspace.scriptCommandIn(words)) throw new ControlError("A project chat takes plain messages, not script commands.", "BAD_ARGUMENT");
+        const agentId = chosen?.id ?? chat.lastAgent ?? chat.botId;
+        const model = options.model !== undefined ? { model: text(options.model, 200, "the model") } : undefined;
+        handlers.send(chatId, words, { delivery: "queue", agent: { botId: agentId, ...(model && { model }) } });
+      }
+      const agentId = chat.lastAgent ?? chat.botId;
+      const agent = state().bots.find((entry) => entry.id === agentId);
+      return { chatId, project: named(found), after: before, ...(agent && { agent: { id: agent.id, name: agent.name } }) };
+    },
+
     // ── Jobs (desktop/jobs.mjs): a prompt per bot, each in a chat and a git worktree of its own ──
     /** A project's jobs, newest first. */
     "jobs.list"([ref]) {

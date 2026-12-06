@@ -115,3 +115,20 @@ test("through a real Link: the computer refuses a recording bound to another des
   assert.deepEqual(await phone.call("link.voice.transcribe", { audio, format: "wav", expect: bound }), { text: "sent away" });
   assert.deepEqual(uploads.map((u) => new URL(u).origin), ["https://speech.example.net"]);
 });
+
+test("'This computer' with a local model writes locally: its destination is local, and a change to a service is refused before upload", async (t) => {
+  const { voice, uploads, heardLocally } = voiceOf(t);
+  voice.set({ stt: { provider: "device" } });
+  // A window on a computer with no system dictation falls back to an installed local model (fallbackLocal).
+  const bound = voice.sttDestination({ fallbackLocal: true });
+  assert.deepEqual(bound, { provider: "local", target: "local" });
+  assert.deepEqual(voice.sttDestination(), { provider: "device", target: "device" }, "without the fallback it is the system's own");
+  voice.setKey("openai", "sk-test-key-not-real");
+  voice.set({ stt: { provider: "openai" } });
+  await assert.rejects(voice.transcribe({ audio: toneWav(), format: "wav", fallbackLocal: true, expect: bound }), { message: STT_MOVED });
+  assert.deepEqual(uploads, []);
+  voice.set({ stt: { provider: "device" } });
+  assert.deepEqual(await voice.transcribe({ audio: toneWav(), format: "wav", fallbackLocal: true, expect: bound }), { text: "heard here" });
+  assert.equal(heardLocally.length, 1);
+  assert.deepEqual(uploads, []);
+});

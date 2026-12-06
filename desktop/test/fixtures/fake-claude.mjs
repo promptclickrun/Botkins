@@ -27,6 +27,14 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+// FAKE_SCRATCH=1: write a file in this process's temporary folder, as the real program's spill
+// files do, so a test can see where its temporary folder points.
+if (process.env.FAKE_SCRATCH === "1") {
+  const { writeFileSync: write } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  write(join(tmpdir(), "fake-scratch-" + process.pid + ".log"), "spill");
+}
 
 const argv = process.argv.slice(2);
 const after = (flag) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : null);

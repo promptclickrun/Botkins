@@ -244,3 +244,30 @@ test("static screen capture backs off instead of re-capturing every 300ms and re
   assert.ok(changed.jpeg);
   assert.equal(screen.pollDelay("1"), 300);
 });
+
+test("while a phone scrolls or drags, frames are taken at a lower quality until input settles", async (t) => {
+  const { MOTION_QUALITY, MOTION_SETTLE_MS } = await import("../desktop/link/screen.mjs");
+  const asked = [];
+  let n = 0;
+  const adapter = {
+    displays: async () => [{ id: "1", width: 100, height: 100 }],
+    capture: async ({ quality }) => {
+      asked.push(quality);
+      return { jpeg: Buffer.from([0xff, 0xd8, ++n & 255, 0xff, 0xd9]), width: 100, height: 100 };
+    },
+  };
+  const screen = new Screen({ dirs: [], adapter: () => adapter, mode: () => "control", inject: async () => {} });
+  t.after(() => screen.dispose());
+  screen.accessibility = async () => true;
+  screen.controlProblem = async () => null;
+  await screen.frame("phone", { quality: 80, wait: false });
+  await screen.input("phone", "1", [{ type: "scroll", x: 0.5, y: 0.5, dx: 0, dy: 120 }]);
+  await screen.frame("phone", { quality: 80, wait: false });
+  await screen.frame("phone", { quality: 40, wait: false });
+  await new Promise((resolve) => setTimeout(resolve, MOTION_SETTLE_MS + 20));
+  await screen.frame("phone", { quality: 80, wait: false });
+  // A click is not motion: quality stays as asked.
+  await screen.input("phone", "1", [{ type: "click", x: 0.5, y: 0.5 }]);
+  await screen.frame("phone", { quality: 80, wait: false });
+  assert.deepEqual(asked, [80, MOTION_QUALITY, 40, 80, 80]);
+});

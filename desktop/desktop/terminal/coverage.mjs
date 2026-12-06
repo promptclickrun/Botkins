@@ -277,6 +277,7 @@ export const WORKSPACE = {
   projectDiff: cmd("projects diff"),
   projectCommit: cmd("projects commit"),
   startProjectChat: cmd("projects chat"),
+  projectChat: cmd("projects talk"),
   projectJobSetup: cmd("jobs setup"),
   approveJobSetup: cmd("jobs allow-setup"),
   startProjectJob: cmd("jobs start"),
@@ -729,6 +730,8 @@ export const CHANGES = {
     return thingForLog(name) && name.length <= 73 ? name + " (yolo)" : "(yolo)";
   },
   // A job is in the log by its project (setup, start) or by its chat's id: never its prompt, its setup's commands or a branch.
+  // The project's own chat is in the log by the project's name: never the message.
+  "projects.talk": (args, value) => value?.project?.name ?? args?.[0],
   "jobs.allowSetup": (args, value) => value?.project?.name ?? args?.[0],
   "jobs.start": (args, value) => value?.project?.name ?? args?.[0],
   "jobs.bringIn": (_args, value) => value?.job?.id,

@@ -126,7 +126,9 @@ export function computerActions(list: Pairing[], current: string | null | undefi
     state: !unified && host.serverId === current ? ("on" as const) : ("off" as const),
   }));
   const allRow = list.length > 1 ? [{ id: "all", title: "All computers", state: unified ? ("on" as const) : ("off" as const), image: "square.grid.2x2" }] : [];
-  return [...allRow, ...rows, { id: "add", title: "Connect a computer…", image: "plus" }];
+  // One computer, and it is the one in use: there is nothing to switch to, so the menu only offers to connect another.
+  const shown = rows.length === 1 && rows[0].state === "on" ? [] : rows;
+  return [...allRow, ...shown, { id: "add", title: "Connect a computer…", image: "plus" }];
 }
 /** What a tap in that menu asks for: use a computer, all computers, add one, or nothing. */
 export function computerChoice(event: string): { use: string; profile?: boolean } | "all" | "add" | null {

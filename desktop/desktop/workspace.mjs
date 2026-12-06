@@ -31,7 +31,6 @@ import {
   rmSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 import { Panels, textField } from "./panels.mjs";
@@ -152,6 +151,8 @@ import {
   isGroup,
   markSeen,
   memberSessionId,
+  projectChatInstructions,
+  projectResponder,
   responders,
 } from "./groups.mjs";
 import { Apps } from "./apps.mjs";
@@ -180,6 +181,7 @@ import { taskLimits } from "./task-limits.mjs";
 import { Proactive } from "./proactive.mjs";
 import { HillClimber } from "./hill-climber.mjs";
 import { Reminders } from "./reminders.mjs";
+import { sweepOld } from "./disk-health.mjs";
 import { proposalsFrom } from "./proactive-learning.mjs";
 import { Templates } from "./templates.mjs";
 import { currentBotBundle, templateBundle } from "./link/template-bundle.mjs";
@@ -195,6 +197,7 @@ import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiF
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
 import { ordered, turnClock, writeTiming } from "./turn-timing.mjs";
 import { backfillChatTimes } from "./chat-times.mjs";
+import { PriceRefresh } from "./pricing/refresh.mjs";
 
 // This identifier only correlates a local bubble with its echo. The host still owns every queue and run ID.
 const clientMessageTag = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(id) ? { clientMessageId: id } : {};
@@ -259,6 +262,24 @@ const unsaved = new Set();
 let exitHooked = false;
 
 /** One message that holds a batch (`all`, the first message among them), prefixed so the model reads every one. */
+/**
+ * The agent a person picked for one message in a project chat: `{ botId, model? }`. The model is a model
+ * choice (`ModelChoice`), checked against the catalog when the agent's turn starts. Returns undefined for none.
+ */
+export function projectAgentChoice(value) {
+  if (value == null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value) || typeof value.botId !== "string" || !value.botId || value.botId.length > 256)
+    throw new Error("Choose the agent for this message.");
+  const model = value.model;
+  if (model != null && (typeof model !== "object" || Array.isArray(model) || typeof model.model !== "string" || !model.model))
+    throw new Error("Choose a model for this message, or none.");
+  const keep = (key) => typeof model?.[key] === "string" && model[key] && model[key].length <= 200 ? { [key]: model[key] } : {};
+  return {
+    botId: value.botId,
+    ...(model && { model: { model: model.model.slice(0, 200), ...keep("provider"), ...keep("source"), ...keep("reasoningEffort") } }),
+  };
+}
+
 function mergeMessages(first, all) {
   const attachments = [...new Map(all.flatMap((each) => each.attachments).map((a) => [a.path, a])).values()];
   return {
@@ -289,6 +310,9 @@ export class Workspace {
    */
   constructor(dir, providers, notify, options) {
     mkdirSync(dir, { recursive: true });
+    // Leftovers of background checks and Claude Code runs that a crash or a kill left behind.
+    sweepOld(join(dir, "scratch", "checks"));
+    sweepOld(join(dir, "harness", "claude-tmp"));
     // Every credential is kept in the vault (desktop/vault.mjs). `vaultKey` is the operating
     // system's secret storage for the vault's key; without it the key is a file in the data folder.
     this.vault = new Vault(dir, options?.vaultKey);
@@ -670,6 +694,16 @@ export class Workspace {
       this.watchdogTimer = setInterval(() => this.checkWatchdog(), this.watchdogIntervalMs);
       this.watchdogTimer.unref?.();
     }
+    // API list prices for every turn (desktop/pricing): the shipped snapshot, or the copy refreshed
+    // once a day into the data folder, with the person's per-model overrides.
+    this.prices = new PriceRefresh(dir, { fetch: options?.priceFetch ?? globalThis.fetch, log: (line) => console.error(line) });
+    this.prices.apply(this.state.settings.pricing?.overrides);
+    if (options?.refreshPrices !== false && options?.watchdogIntervalMs !== 0) {
+      const refresh = () => void this.prices.refresh();
+      this.priceTimer = setInterval(refresh, 6 * 3_600_000);
+      this.priceTimer.unref?.();
+      setTimeout(refresh, 60_000).unref?.();
+    }
     this.appVersion = options?.appVersion ?? WORKSPACE_APP_VERSION;
     this.toolCatalog = [];
     this.toolCatalogByName = new Map();
@@ -722,6 +756,7 @@ export class Workspace {
   }
   /** Flush any pending save and close the underlying SQLite handle cleanly. */
   close() {
+    if (this.priceTimer) clearInterval(this.priceTimer);
     if (this.watchdogTimer) {
       clearInterval(this.watchdogTimer);
       this.watchdogTimer = null;
@@ -1042,6 +1077,7 @@ export class Workspace {
   }
   setPreferences(patch) {
     this.state.settings = changeSettings(this.state.settings, patch);
+    if (patch && Object.hasOwn(patch, "pricing")) this.prices.apply(this.state.settings.pricing?.overrides);
     if (patch && Object.hasOwn(patch, "proactive")) this.proactive.sync();
     if (patch && Object.hasOwn(patch, "tasksCreatorReviewExisting") && patch.tasksCreatorReviewExisting === true) {
       this.tasks?.applyCreatorReviewMigration(true);
@@ -1319,7 +1355,7 @@ export class Workspace {
   }
   send(chatId, text, options = {}) {
     if (this.closing) throw new Error("Botkins is closing");
-    const { attachments: files, quote: rawQuote, mentions: rawMentions, voiceId, clientMessageId, author, from, also: rawAlso, proactiveCheck, merged: rawMerged, allowScript, keepTitle, ...context } = options;
+    const { attachments: files, quote: rawQuote, mentions: rawMentions, voiceId, clientMessageId, author, from, also: rawAlso, proactiveCheck, merged: rawMerged, allowScript, keepTitle, agent: rawAgent, ...context } = options;
     // People whose limits apply to this turn beside the chat's maker and the message's writer:
     // someone else wrote text that runs in it (a routine's prompt on a panel that another person
     // refreshes). Members only: the owner narrows nothing.
@@ -1350,6 +1386,9 @@ export class Workspace {
       throw new Error("Chat unavailable or already working");
     // Reactions waiting for their turn are seen with this message's turn instead.
     this.reactionTurns?.forget(chatId);
+    // A project's own chat: the agent the person picked for this message, and its model (desktop/projects.mjs).
+    const agent = chat.projectChat ? projectAgentChoice(rawAgent) : undefined;
+    if (agent) this.projects.projectAgent(chat, agent.botId);
     const bot = this.state.bots.find((b) => b.id === chat.botId);
     // A chat in a project refuses new turns when one of its bots lost access (desktop/access.mjs).
     this.access.assertChat(chat, this.projects.botsOf(chat));
@@ -1395,6 +1434,7 @@ export class Workspace {
       // Anything else that starts a turn (a proactive offer, a space or a panel asking, a retry by a program, the voice desk, a routine's follow-up) treats "/name" as the ordinary text it is.
       ...(allowScript === true && { allowScript: true }),
       title: context.title || prompt.slice(0, 100),
+      ...(agent && { agent }),
       time: chat.time,
       status: "Working",
       detail: "",
@@ -1416,7 +1456,9 @@ export class Workspace {
       ...(attachments.length && { attachments }),
       ...(quote && { quote }),
       ...(refs.list.length && { mentions: refs.list, context: refs.context }),
+      ...(agent && { agent }),
     }, voiceId);
+    if (agent) chat.lastAgent = agent.botId;
     if (!context.panelId && context.scheduleId == null && !proactiveCheck && !context.reaction) {
       this.recordHumanMentions(chat, prompt, { senderId: author?.memberId ?? "owner", senderName: author?.name });
     }
@@ -1537,7 +1579,7 @@ export class Workspace {
       if (typed) Object.assign(task, { script: true, typedScript: typed });
     }
     // A group chat names its first speaker at once, so the UI never shows a nameless typing row.
-    if (isGroup(chat)) task.speaker = responders(chat, this.state.bots, prompt)[0]?.id;
+    if (isGroup(chat)) task.speaker = this.speakersOf(chat, prompt, run)[0]?.id;
     // A new turn counts the plugins' blocks again from none. A recovery or a retry of the same turn comes through here
     // too (recovering is true), and it goes on with the count it had.
     if (!recovering) this.plugins.turnStarted?.(chatId);
@@ -1577,6 +1619,7 @@ export class Workspace {
       // Checked now so a bad mention is refused at once, and again when the message is sent.
       ...(this.mentions.resolve(chat, options.mentions, options.author).list.length && { mentions: options.mentions }),
       ...(options.author && { author: options.author }),
+      ...(chat.projectChat && options.agent && { agent: projectAgentChoice(options.agent) }),
     };
     const list = this.queues.get(chat.id) ?? [];
     if (list.filter((q) => !q.taskReviewId).length >= 20) throw new Error("Up to 20 messages can wait at once.");
@@ -1716,6 +1759,7 @@ export class Workspace {
         ...(next.allowScript === true && !rest.length && { allowScript: true }),
         voiceId: next.voiceId,
         clientMessageId: next.clientMessageId,
+        ...(next.agent && { agent: next.agent }),
         ...(rest.length && { merged: rest }),
       }).catch((err) => console.error("Queued turn:", err.message));
       if (next.taskReviewId) this.tasks?.creatorReviewStarted(next.taskReviewId, chatId);
@@ -2082,6 +2126,7 @@ export class Workspace {
       "You are " + bot.name + ", " + bot.role + ". You are working in Botkins." +
       (chat.helper ? "" : BOTKINS_MAP) +
       HARNESS_NOTICES +
+      (chat.helper ? "" : scratchGuidance(this.dir)) +
       (chat.helper ? "" : "\nConfirm an action only after its tool succeeds." + clarificationMessage(this.state.settings) + ROUTINE_CONFIRM) +
       (interactive
         ? REACTION_GUIDANCE +
@@ -2930,7 +2975,10 @@ export class Workspace {
     if (check || summarize) {
       task.summarizing = summarize;
       const prefix = summarize ? "compact-" : "proactive-";
-      const folder = task.temporaryFolder = mkdtempSync(join(tmpdir(), "botkins-check-"));
+      // On the data folder's disk, never the temporary folder; removed when the turn ends, and swept on start.
+      const checks = join(this.dir, "scratch", "checks");
+      mkdirSync(checks, { recursive: true, mode: 0o700 });
+      const folder = task.temporaryFolder = mkdtempSync(join(checks, "botkins-check-"));
       return provider.openSession({
         sessionId: prefix + randomUUID(), established: false, hasReplies: false, temporary: true, sourcesOnly: true,
         folder, coding: false, model: hosted?.model ?? choice, ...(hosted && { inference: hosted.inference }),
@@ -4268,10 +4316,17 @@ export class Workspace {
    * session, after reading what the others said since its last turn. Stop ends the whole turn;
    * a member that fails is recorded on the run and the others still answer.
    */
+  /** Who answers a group's message: the bots it names, or all in turn; in a project chat, the one agent picked for it. */
+  speakersOf(chat, prompt, run) {
+    if (!chat.projectChat) return responders(chat, this.state.bots, prompt);
+    const members = (chat.botIds ?? []).map((id) => this.state.bots.find((b) => b.id === id)).filter(Boolean);
+    const bot = projectResponder(chat, members, run?.agent?.botId);
+    return bot ? [bot] : [];
+  }
   async executeGroupTurn(chat, prompt, run, task) {
     const bots = this.state.bots;
     const members = chat.botIds.map((id) => bots.find((b) => b.id === id)).filter(Boolean);
-    const order = responders(chat, bots, prompt);
+    const order = this.speakersOf(chat, prompt, run);
     run.speakers = order.map((b) => b.id);
     // The / menu and side questions can't borrow a member session mid-turn.
     task.opened(null);
@@ -4480,7 +4535,9 @@ export class Workspace {
       ...(chat.channel && { channel: chat.channel }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: chat.fastMode,
-      groupInstructions: groupInstructions(bot, members),
+      // In a project chat, the model the person picked for this message (else the bot's own).
+      ...(chat.projectChat && run.agent?.botId === bot.id && run.agent.model && { model: validateSelection(await this.models(), run.agent.model) }),
+      groupInstructions: chat.projectChat ? projectChatInstructions(bot, members, this.projects.projectOf(chat)) : groupInstructions(bot, members),
       // The group's project gives each member its context and to-do tools, never a folder.
       projectId: chat.projectId,
       group: true,
@@ -5558,6 +5615,10 @@ const MENTION_LIMIT = 100;
 // carries only what a model must know before it picks a tool. Same text on every harness.
 const BOTKINS_MAP =
   "\n\n## Botkins\nBotkins runs a team of bots on the person's computers; the desktop and phone apps show the same chats. Depending on what is switched on, your tools reach: chat surfaces (cards, apps, a side pane), spaces (pages of panels; Today is the person's own, with a Feed, Ideas and Goals board), routines, workflows and the Task Board, memory, your profile, the shared wiki, working notes on tasks and projects, and past chats, teammates and subagents, the person's other computers (node hosts), their browser (extension), apps on this computer (computer use), their phone (calendar, contacts, health, location, photos, music, mail) and Mac (iMessage, Mail), the vault, and plugins, skills, MCP tools and Composio apps. Use only the tools offered this turn.";
+// Bots made clones and worktrees in /tmp and left them; on a computer whose /tmp is memory with a
+// per-user quota that filled it and ended the harness host. Same text on every harness.
+export const scratchGuidance = (dir) =>
+  "\nFor scratch work (clones, worktrees, builds, downloads) use " + join(dir, "scratch") + ", or a task's own scratch folder when its brief names one, not /tmp, and remove what you made when you are done.";
 const ROUTINE_CONFIRM =
   "\n\n## Routines\nBefore routine_create, confirm only what the person hasn't said: cadence and timezone, where results go (deliver) and whether it notifies; say what you set after. Pick the cheapest kind: a script with followUp when a check (a status, a file, an API, a count) decides whether there is anything to say; a script alone when its output is the result; instructions only when each run needs judgment or writing; today_routine to keep one panel fresh (it updates silently and alerts only on failure). When Botkins has the event (a task's status, a routine finishing, a chat message, a webhook, GitHub), use a Workflow (workflow_create) instead of polling. Never poll with instructions that answer [SILENT] most runs.";
 // Model SDKs (Claude Code, Codex, Pi) attach their own context notes to turns, often at the end of a tool result.

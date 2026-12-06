@@ -3,6 +3,7 @@
 import { Platform, useColorScheme } from "react-native";
 import { usePrefs } from "@/state/prefs";
 import { DEFAULT_FONT, fontFamilyOf, type FontId } from "./fonts";
+import { TEXT_SIZE_BASE, TEXT_SIZE_DEFAULT, TEXT_SIZE_MAX, TEXT_SIZE_MIN } from "./textSize";
 import { type Colors, contrast, themeById } from "./themes";
 
 export type { Colors } from "./themes";
@@ -55,11 +56,11 @@ export type TypeVariant = keyof typeof type;
 type Style = (typeof type)[TypeVariant];
 export type TypeScale = { [K in TypeVariant]: Omit<(typeof type)[K], "fontSize" | "lineHeight" | "fontFamily"> & { fontSize: number; lineHeight: number; fontFamily: string | undefined } };
 
-export const TEXT_SIZES = { min: 13, max: 20, default: 16 } as const;
+export const TEXT_SIZES = { min: TEXT_SIZE_MIN, max: TEXT_SIZE_MAX, default: TEXT_SIZE_DEFAULT, base: TEXT_SIZE_BASE } as const;
 
 const scales = new Map<string, TypeScale>();
 /**
- * The type scale at a text size (13 to 20; 16 is the scale as drawn) and in a font. The kit's own
+ * The type scale at a text size (13 to 20; 16 is the scale as drawn, 17 the default) and in a font. The kit's own
  * pairing keeps its two faces; any other font is one face for everything but code. The phone's own
  * text size still applies on top.
  */
@@ -69,7 +70,7 @@ export function scaleType(textSize: number, font: string = DEFAULT_FONT): TypeSc
   const key = size + ":" + (family ?? "");
   let scaled = scales.get(key);
   if (!scaled) {
-    const factor = size / TEXT_SIZES.default;
+    const factor = size / TEXT_SIZES.base;
     scaled = Object.fromEntries(
       (Object.entries(type) as [TypeVariant, Style][]).map(([variant, style]) => [
         variant,

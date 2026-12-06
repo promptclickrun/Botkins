@@ -2075,3 +2075,60 @@ p.phone-note {
 .harness-others .harness-option {
   margin-left: 14px;
 }
+
+/* ---- Settings › Appearance: the live preview at the top (Preferences.tsx AppearanceStudio) ---- */
+.appearance-studio {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+.appearance-studio .studio-stage {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+/* The backdrop's own card, stretched under the chat. */
+.appearance-studio .studio-stage .backdrop-wire {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+}
+.appearance-studio .studio-stage .bp-glass-pill {
+  display: none;
+}
+.appearance-studio .studio-chat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+}
+.appearance-studio .agent-msg-preview {
+  max-width: 78%;
+  font-size: calc(13.5px * var(--text-scale));
+  line-height: 1.45;
+  color: var(--ink);
+}
+.appearance-studio .agent-msg-preview.is-bubble {
+  padding: 7px 13px;
+  border-radius: 16px 16px 16px 5px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.appearance-studio .agent-msg-preview.is-bubble.is-custom {
+  box-shadow: none;
+}
+.appearance-studio article.user {
+  align-self: flex-end;
+  max-width: 70%;
+  margin: 0;
+  padding: 6px 12px;
+  font-size: calc(13.5px * var(--text-scale));
+}
+.appearance-studio .studio-caption {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
