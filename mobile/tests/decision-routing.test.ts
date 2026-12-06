@@ -54,6 +54,21 @@ test("routeMobileCall routes testProjectRouting solely by projectId, never inspe
   const onlyA = { primaryId: "hostA", poolIds: ["hostA"], settingsHostId: "hostA" };
   const absentRouted = routeMobileCall("testProjectRouting", [remoteProjectId, "sensitive sample"], onlyA);
   assert.deepEqual(absentRouted, { kind: "single", hostId: "hostB", args: ["proj2", "sensitive sample"] });
+
+  // Unified mode: `decisionModels`, `providerConfigure`, and `setModel("decision", ...)` must all follow settingsHostId
+  // so Settings › Model providers targets the selected settings host instead of primaryId.
+  const pinnedB = { primaryId: "hostA", poolIds: ["hostA", "hostB"], settingsHostId: "hostB" };
+  assert.deepEqual(routeMobileCall("decisionModels", [], pinnedB), { kind: "single", hostId: "hostB", args: [] });
+  assert.deepEqual(routeMobileCall("providerConfigure", ["foundry", { endpoint: "https://example.services.ai.azure.com" }], pinnedB), {
+    kind: "single",
+    hostId: "hostB",
+    args: ["foundry", { endpoint: "https://example.services.ai.azure.com" }],
+  });
+  assert.deepEqual(routeMobileCall("setModel", ["decision", null, { provider: "foundry", model: "Decision-1.1" }], pinnedB), {
+    kind: "single",
+    hostId: "hostB",
+    args: ["decision", null, { provider: "foundry", model: "Decision-1.1" }],
+  });
 });
 
 test("the demo: a Decision model, a project's routing and Test routing over the link", async (t) => {

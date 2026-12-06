@@ -875,7 +875,9 @@ const SETTINGS_HOST_METHODS = new Set([
   "saveCredential",
   "deleteCredential",
   "models",
+  "decisionModels",
   "providers",
+  "providerConfigure",
   "skills",
   "harnesses",
   "providerUsage",
@@ -1178,6 +1180,12 @@ export function routeMobileCall(
       .map(([hostId, list]) => ({ hostId, args: [list, ...args.slice(1)] }));
     if (calls.length > 1) return { kind: "fanout", calls };
     if (calls.length === 1) return { kind: "single", hostId: calls[0]!.hostId, args: calls[0]!.args };
+  }
+
+  // `setModel("decision", null, choice)` is a host-level Settings call and must follow `settingsHostId` in Unified mode.
+  if (method === "setModel" && args[0] === "decision") {
+    const target = ctx.settingsHostId && ctx.poolIds.includes(ctx.settingsHostId) ? ctx.settingsHostId : ctx.primaryId;
+    return { kind: "single", hostId: target, args };
   }
 
   // `testProjectRouting(projectId, message, model?)` -> route solely by projectId, never inspecting free-text `message`.
