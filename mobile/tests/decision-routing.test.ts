@@ -13,6 +13,7 @@ import { TEAM_METHODS } from "../link-host/team.mjs";
 import { routedLabel, routingSummary } from "../src/features/projects/coordinator";
 import { type FetchLike, LinkClient, pair } from "../src/link/client";
 import type { Bot, CoordinatorSetting, DecisionModelEntry, Project, RoutingTest } from "../src/link/types";
+import { idForHost, routeMobileCall } from "../src/state/unified";
 
 const folders: string[] = [];
 after(() => folders.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -29,6 +30,16 @@ test("the link carries the decision calls for the owner alone, cut to their shap
 test("the trace reads the same on the phone", () => {
   assert.equal(routedLabel({ botId: "g", model: "microsoft/microsoft-decision-1.1", confidence: 0.94, specialist: true, reason: "confident" }, () => "Glory"), "Routed to Glory · microsoft-decision-1.1 · 94%");
   assert.match(routingSummary({ model: "off" }, null), /^Off for this project/);
+});
+
+test("routeMobileCall routes testProjectRouting solely by projectId, never inspecting sample text", () => {
+  const ctx = { primaryId: "hostA", poolIds: ["hostA", "hostB"], settingsHostId: "hostA" };
+  const sampleWithScopedId = idForHost("hostB", "proj99", "hostA") + " look at this sample";
+  const localRouted = routeMobileCall("testProjectRouting", ["proj1", sampleWithScopedId], ctx);
+  assert.deepEqual(localRouted, { kind: "single", hostId: "hostA", args: ["proj1", sampleWithScopedId] });
+  const remoteProjectId = idForHost("hostB", "proj2", "hostA");
+  const remoteRouted = routeMobileCall("testProjectRouting", [remoteProjectId, "plain sample"], ctx);
+  assert.deepEqual(remoteRouted, { kind: "single", hostId: "hostB", args: ["proj2", "plain sample"] });
 });
 
 test("the demo: a Decision model, a project's routing and Test routing over the link", async (t) => {

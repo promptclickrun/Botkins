@@ -327,9 +327,13 @@ test("the Link cuts decision calls to their shape, and they are the owner's", ()
 });
 
 test("security regressions: off-loopback HTTP rejected, disabled provider skipped, member bot visibility enforced, in-flight blocker wakes, testRoute sample-only & safe routing, no echoed upstream model", async (t) => {
-  // 1. Non-loopback HTTP is rejected; loopback HTTP is allowed.
+  // 1. Non-loopback HTTP is rejected (including `127.`-prefixed `.local` hostnames); loopback HTTP is allowed.
   assert.equal(decisionEndpoint("openai-api", { baseUrl: "http://192.168.1.50:8080/v1", headers: { authorization: "Bearer " + KEY }, secrets: [KEY] }), null);
+  assert.equal(decisionEndpoint("openai-api", { baseUrl: "http://127.evil.local:8080/v1", headers: { authorization: "Bearer " + KEY }, secrets: [KEY] }), null);
+  assert.equal(decisionEndpoint("openai-api", { baseUrl: "http://127.0.0.999:8080/v1", headers: { authorization: "Bearer " + KEY }, secrets: [KEY] }), null);
   assert.ok(decisionEndpoint("openai-api", { baseUrl: "http://127.0.0.1:8080/v1", headers: {}, secrets: [] }));
+  assert.ok(decisionEndpoint("openai-api", { baseUrl: "http://localhost:8080/v1", headers: {}, secrets: [] }));
+  assert.ok(decisionEndpoint("openai-api", { baseUrl: "http://[::1]:8080/v1", headers: {}, secrets: [] }));
   assert.ok(decisionEndpoint("openai-api", { baseUrl: "https://192.168.1.50:8080/v1", headers: { authorization: "Bearer " + KEY }, secrets: [KEY] }));
 
   // 2. Upstream body.model cannot reflect secrets back as model / answeredBy.
@@ -368,7 +372,7 @@ test("security regressions: off-loopback HTTP rejected, disabled provider skippe
   ws.providers = origProviders;
   ws.coordinator.decisionEndpoint = () => ({ url: "https://openrouter.ai/api/alpha/decisions", headers: { authorization: "Bearer " + KEY }, secrets: [KEY] });
 
-  // 4. Member visibility: routing only offers bots the member's role can see.
+  // 4. Member visibility: routing only offers bots the member's role can see, AND the coordinator itself is subject to member visibility.
   ws.teamOf = () => ({
     roles: [{ id: "r1", name: "Limited", perms: { agents: ["view", "chat"] }, bots: ["pip"] }],
     groups: [{ id: "g1", roleId: "r1" }],
@@ -380,6 +384,31 @@ test("security regressions: off-loopback HTTP rejected, disabled provider skippe
   await settle(ws);
   assert.equal(fake.calls.length, 0, "no routable bots visible to m1 -> no decision call");
   assert.equal(ws.chat(chatId).messages.at(-1).botId, "pip");
+  // Shared project chat where the member can see `scout` (original chat bot) but NOT the project's coordinator `pip`:
+  ws.projects.projectAgent(ws.chat(chatId), "scout");
+  ws.chat(chatId).botId = "scout";
+  ws.teamOf = () => ({
+    roles: [{ id: "r2", name: "ScoutOnly", perms: { agents: ["view", "chat"] }, bots: ["scout"] }],
+    groups: [{ id: "g2", roleId: "r2" }],
+    members: [{ id: "m2", name: "ScoutMember", groupId: "g2" }],
+    chats: {},
+    views: {},
+  });
+  assert.equal(ws.coordinator.routable(ws.projects.get(id), { memberId: "m2" }).coordinator, null);
+  await ws.send(chatId, "Coordinator pip must not run for m2", { author: { memberId: "m2", name: "ScoutMember" } });
+  await settle(ws);
+  assert.equal(fake.calls.length, 0, "no decision call when coordinator is hidden from author");
+  assert.equal(ws.chat(chatId).messages.at(-1).botId, "scout", "falls back to allowed chat bot, never hidden coordinator pip");
+  // Member with NO authorized bots in the chat at all is rejected rather than starting an unauthorized coordinator:
+  ws.teamOf = () => ({
+    roles: [{ id: "r3", name: "None", perms: { agents: ["view", "chat"] }, bots: [] }],
+    groups: [{ id: "g3", roleId: "r3" }],
+    members: [{ id: "m3", name: "NoBots", groupId: "g3" }],
+    chats: {},
+    views: {},
+  });
+  assert.throws(() => ws.send(chatId, "No bot allowed", { author: { memberId: "m3", name: "NoBots" } }), /can't use/);
+  ws.chat(chatId).botId = "pip";
   ws.teamOf = () => null;
 
   // 5. testRoute is sample-only (no project brief or chat history exported) and routeCall routes strictly by projectId.

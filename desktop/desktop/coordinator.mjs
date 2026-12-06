@@ -505,9 +505,10 @@ export class Coordinator {
 
   /** The bots a project chat may route to: visible, with project access, and allowed by the author's team role. */
   routable(project, author) {
-    const coordinator = this.botOf(project);
+    const rawCoordinator = this.botOf(project);
+    const coordinator = rawCoordinator && this.authorCanUseBot(author, rawCoordinator.id) ? rawCoordinator : null;
     const bots = this.ws.state.bots.filter(
-      (b) => !b.hidden && b.id !== coordinator?.id && canUseProject(this.ws.state, b, project) && this.authorCanUseBot(author, b.id),
+      (b) => !b.hidden && b.id !== coordinator?.id && b.id !== rawCoordinator?.id && canUseProject(this.ws.state, b, project) && this.authorCanUseBot(author, b.id),
     );
     return { coordinator, bots };
   }

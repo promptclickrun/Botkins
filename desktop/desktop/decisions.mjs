@@ -92,10 +92,18 @@ export function routingOf(project, settings) {
   return { model, sensitivity, threshold: SENSITIVITY[sensitivity] ?? SENSITIVITY[DEFAULT_SENSITIVITY], gateWakes: own?.gateWakes === true };
 }
 
+/** Strict IPv4 literal check for 127.0.0.0/8 (excludes hostnames like `127.foo.local`). */
+function isLoopbackIpv4(host) {
+  const parts = host.split(".");
+  if (parts.length !== 4) return false;
+  if (parts[0] !== "127") return false;
+  return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
+}
+
 /** Whether a URL points at this computer alone (loopback HTTP is fine for local gateways; any other host must use HTTPS). */
 function isLoopbackHost(hostname) {
   const host = String(hostname ?? "").toLowerCase().replace(/^\[|\]$/g, "");
-  return host === "localhost" || host === "::1" || host === "127.0.0.1" || host.startsWith("127.");
+  return host === "localhost" || host === "::1" || isLoopbackIpv4(host);
 }
 
 /** The address and headers a decision request goes to, from a keyed provider's connection. Null when it has none or is not HTTPS off-loopback. */

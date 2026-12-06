@@ -1455,10 +1455,18 @@ export class Workspace {
     // Reactions waiting for their turn are seen with this message's turn instead.
     this.reactionTurns?.forget(chatId);
     // A project's own chat: the agent the person picked for this message, and its model (desktop/projects.mjs).
-    // With none picked, the project's coordinator answers (desktop/coordinator.mjs).
-    const coordinatorId = chat.projectChat && !rawAgent ? this.coordinator.botOf(this.projects.projectOf(chat))?.id : undefined;
+    // With none picked, the project's coordinator answers (desktop/coordinator.mjs), provided the author's role allows it.
+    const rawCoordinatorId = chat.projectChat && !rawAgent ? this.coordinator.botOf(this.projects.projectOf(chat))?.id : undefined;
+    const coordinatorId = rawCoordinatorId && this.coordinator.authorCanUseBot(author, rawCoordinatorId) ? rawCoordinatorId : undefined;
     const agent = chat.projectChat ? projectAgentChoice(rawAgent ?? (coordinatorId && { botId: coordinatorId })) : undefined;
-    if (agent) this.projects.projectAgent(chat, agent.botId);
+    if (agent) {
+      if (!this.coordinator.authorCanUseBot(author, agent.botId)) throw new Error("Your team role can't use that bot.");
+      this.projects.projectAgent(chat, agent.botId);
+    } else if (chat.projectChat) {
+      // No authorized coordinator/picked agent: ensure the chat has at least one authorized speaker before starting a turn.
+      const fallback = this.speakersOf(chat, prompt, null, author);
+      if (!fallback.length) throw new Error("Your team role can't use any bot in this project chat.");
+    }
     // Opted into a decision model ("decision-routing-v1", desktop/decisions.mjs): a message to nobody in particular may go
     // to a specialist instead. It is decided when the turn starts (turn), so sending stays instant. A picked agent, or an
     // @name of one of the project's bots in the text, skips it.
@@ -1659,7 +1667,7 @@ export class Workspace {
       if (typed) Object.assign(task, { script: true, typedScript: typed });
     }
     // A group chat names its first speaker at once, so the UI never shows a nameless typing row.
-    if (isGroup(chat)) task.speaker = this.speakersOf(chat, prompt, run)[0]?.id;
+    if (isGroup(chat)) task.speaker = this.speakersOf(chat, prompt, run, task.author)[0]?.id;
     // A new turn counts the plugins' blocks again from none. A recovery or a retry of the same turn comes through here
     // too (recovering is true), and it goes on with the count it had.
     if (!recovering) this.plugins.turnStarted?.(chatId);
@@ -4647,16 +4655,19 @@ export class Workspace {
    * a member that fails is recorded on the run and the others still answer.
    */
   /** Who answers a group's message: the bots it names, or all in turn; in a project chat, the one agent picked for it. */
-  speakersOf(chat, prompt, run) {
+  speakersOf(chat, prompt, run, author) {
     if (!chat.projectChat) return responders(chat, this.state.bots, prompt);
-    const members = (chat.botIds ?? []).map((id) => this.state.bots.find((b) => b.id === id)).filter(Boolean);
-    const bot = projectResponder(chat, members, run?.agent?.botId);
+    const members = (chat.botIds ?? [])
+      .map((id) => this.state.bots.find((b) => b.id === id))
+      .filter((b) => b && this.coordinator.authorCanUseBot(author, b.id));
+    const preferred = run?.agent?.botId && this.coordinator.authorCanUseBot(author, run.agent.botId) ? run.agent.botId : undefined;
+    const bot = projectResponder(chat, members, preferred);
     return bot ? [bot] : [];
   }
   async executeGroupTurn(chat, prompt, run, task) {
     const bots = this.state.bots;
     const members = chat.botIds.map((id) => bots.find((b) => b.id === id)).filter(Boolean);
-    const order = this.speakersOf(chat, prompt, run);
+    const order = this.speakersOf(chat, prompt, run, task.author);
     run.speakers = order.map((b) => b.id);
     // The / menu and side questions can't borrow a member session mid-turn.
     task.opened(null);

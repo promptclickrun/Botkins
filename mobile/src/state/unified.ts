@@ -1138,6 +1138,19 @@ export function routeMobileCall(
     if (calls.length === 1) return { kind: "single", hostId: calls[0]!.hostId, args: calls[0]!.args };
   }
 
+  // `testProjectRouting(projectId, message, model?)` -> route solely by projectId, never inspecting free-text `message`.
+  if (method === "testProjectRouting") {
+    const [projectId, message, model] = args;
+    const parsed = typeof projectId === "string" ? parseScopedId(projectId) : null;
+    const hostId = parsed && ctx.poolIds.includes(parsed.hostId) ? parsed.hostId : ctx.primaryId;
+    const rawProjectId = parsed && hostId === parsed.hostId ? parsed.rawId : projectId;
+    return {
+      kind: "single",
+      hostId,
+      args: [rawProjectId, message, ...(model !== undefined ? [model] : [])],
+    };
+  }
+
   const scopedHost = findHostInValue(args);
   if (scopedHost && ctx.poolIds.includes(scopedHost)) {
     return {
