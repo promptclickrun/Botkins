@@ -620,12 +620,14 @@ async function startApp() {
   const held = useApp.getState();
   const pairing = savedStorageLocked ? held.pairing : currentOf(kept);
   // Keep store.settingsHostId in sync so hooks.ts never has to import expo-backed prefs.ts.
-  useApp.setState({ settingsHostId: usePrefs.getState().settingsHost });
-  usePrefs.subscribe((state, prev) => {
-    if (state.settingsHost !== prev.settingsHost) {
-      useApp.setState({ settingsHostId: state.settingsHost });
-    }
-  });
+  useApp.setState({ settingsHostId: usePrefs.getState().settingsHost ?? null });
+  if (typeof usePrefs.subscribe === "function") {
+    usePrefs.subscribe((state, prev) => {
+      if (state.settingsHost !== prev.settingsHost) {
+        useApp.setState({ settingsHostId: state.settingsHost });
+      }
+    });
+  }
   // The boot cache is drawn in the same update as `booted`, so the first frame after the splash
   // already shows the bots, the tab bar and the Home chat.
   const cached = !savedStorageLocked && pairing && !held.synced ? hydrateFromCache() : {};
