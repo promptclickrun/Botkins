@@ -230,6 +230,7 @@ test("bots are told about reactions and about confirming a routine's notificatio
   const told = reactionPrompt([{ emoji: "👍", text: "Done.", latest: true }]).split("\n").filter((line) => !line.startsWith("- "));
   for (const line of told) assert.doesNotMatch(line, /\p{Extended_Pictographic}/u, line);
   assert.match(text, /\[SILENT\]/);
+  assert.match(text, /send brief user-facing progress updates alongside your tool calls/);
   assert.match(text, /Before routine_create, confirm only what the person hasn't said: cadence and timezone, where results go \(deliver\) and whether it notifies/);
   assert.match(text, /today_routine to keep one panel fresh \(it updates silently and alerts only on failure\)/);
 });
