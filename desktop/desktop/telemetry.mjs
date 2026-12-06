@@ -101,6 +101,9 @@ export class Telemetry {
     this.timers = timers;
     this.url = typeof env.BOTKINS_TELEMETRY_URL === "string" && /^https?:\/\/[^\s]+$/.test(env.BOTKINS_TELEMETRY_URL) ? env.BOTKINS_TELEMETRY_URL : TELEMETRY_URL;
     this.queue = [];
+    // Goes up on every opt-out (the switch, the config, the environment). A batch that was in flight then and
+    // fails later is never put back, even if sharing was turned on again meanwhile.
+    this.epoch = 0;
     this.backoff = 0;
     this.timer = null;
     this.sending = null;
@@ -189,8 +192,7 @@ export class Telemetry {
     if (!want) {
       // Off is off at once: what waits is dropped, and the off event itself is not sent.
       // An explicit local off upgrades an earlier phone off to "here" so a phone can no longer re-enable it.
-      this.queue = [];
-      this.clearTimer();
+      this.discard();
       const nextOffBy = this.state.enabled ? actor : this.state.offBy === "here" || actor === "here" ? "here" : "phone";
       if (!this.state.enabled && this.state.offBy === nextOffBy) return this.status();
       this.state = { ...this.state, enabled: false, offBy: nextOffBy };
@@ -265,11 +267,12 @@ export class Telemetry {
     if (this.sending) return this.sending;
     this.clearTimer();
     if (!this.active()) {
-      this.queue = [];
+      this.discard();
       return;
     }
     if (!this.queue.length) return;
     const events = this.queue.splice(0, BATCH_SIZE);
+    const epoch = this.epoch;
     const body = JSON.stringify({ version: 1, source: this.source, object: this.state.objectId, device: this.state.deviceId, session: this.session, context: this.context, events });
     this.sending = (async () => {
       let ok = false;
@@ -287,7 +290,8 @@ export class Telemetry {
       else {
         this.backoff = Math.min(this.backoff ? this.backoff * 2 : FLUSH_MS, MAX_BACKOFF_MS);
         // Put them back in front, if it is still on and there is room.
-        if (this.active()) this.queue = [...events, ...this.queue].slice(-MAX_QUEUE);
+        // Only if sharing stayed on the whole time: an off since then (even one turned back on) drops them.
+        if (this.active() && this.epoch === epoch) this.queue = [...events, ...this.queue].slice(-MAX_QUEUE);
       }
     })().finally(() => {
       this.sending = null;
@@ -328,9 +332,15 @@ export class Telemetry {
    * off, what waits is dropped and the timer stops now, not at the next flush.
    */
   recheck() {
-    if (this.active()) return;
+    if (!this.active()) this.discard();
+  }
+
+  /** Sharing went off: drop what waits, stop the timer, and void any retry of a batch already on its way. */
+  discard() {
     this.queue = [];
     this.clearTimer();
+    this.epoch += 1;
+    this.backoff = 0;
   }
 
   /**

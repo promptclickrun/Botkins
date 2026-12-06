@@ -14,7 +14,7 @@ import { AppState, Platform } from "react-native";
 import { create } from "zustand";
 import { Diagnostics } from "../../modules/botkins-activity/diagnostics";
 import { readKept, keep } from "./keep";
-import { BATCH_SIZE, batchOf, clampMs, contextFor, errorCode, FLUSH_MS, keptFrom, type Kept, MAX_QUEUE, metricKitEvents, nextBackoff, pushed, TELEMETRY_URL, type TelemetryEvent, uuidFrom } from "./telemetryLogic";
+import { batchOf, clampMs, contextFor, errorCode, keptFrom, type Kept, metricKitEvents, Sender, type TelemetryEvent, uuidFrom } from "./telemetryLogic";
 
 const KEY = "botkins.telemetry";
 
@@ -22,11 +22,16 @@ type State = { loaded: boolean; enabled: boolean; objectId: string; deviceId: st
 export const useTelemetry = create<State>(() => ({ loaded: false, enabled: true, objectId: "", deviceId: "" }));
 
 let kept: Kept | null = null;
-let queue: TelemetryEvent[] = [];
-let timer: ReturnType<typeof setTimeout> | null = null;
-let sending = false;
-let backoff = 0;
 let session = "";
+const sender = new Sender({
+  enabled: () => !!kept?.enabled,
+  body: (events) => JSON.stringify(batchOf(kept!, session, context(), events)),
+  fetch: (url, init) => fetch(url, init),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+});
+// Events recorded before the ids are read wait here, then go to the sender (or are dropped when it's off).
+let early: TelemetryEvent[] = [];
 // One session is one stretch in the foreground: it starts when the app comes (or starts) in front, and
 // session.ended goes once when it leaves. A launch straight into the background starts no session.
 let foregroundSince: number | null = AppState.currentState === "active" ? Date.now() : null;
@@ -62,7 +67,8 @@ export async function startTelemetry(): Promise<void> {
   save();
   session = fresh();
   useTelemetry.setState({ loaded: true, enabled: kept.enabled, objectId: kept.objectId, deviceId: kept.deviceId });
-  if (!kept.enabled) queue = [];
+  if (kept.enabled) for (const event of early) sender.push(event);
+  early = [];
   // iOS: MetricKit's crash and hang reports, on with the switch (a crash also keeps the native side subscribed).
   Diagnostics?.setEnabled(kept.enabled);
   drainMetricKit();
@@ -79,7 +85,7 @@ export async function startTelemetry(): Promise<void> {
       foregroundSince = null;
       record("app.backgrounded", { foregroundMs });
       record("session.ended", { durationMs: foregroundMs, foregroundMs });
-      void flush();
+      void sender.flush();
     }
   });
 }
@@ -87,8 +93,7 @@ export async function startTelemetry(): Promise<void> {
 function drainMetricKit() {
   if (!Diagnostics || !kept?.enabled) return;
   try {
-    for (const event of metricKitEvents(Diagnostics.drain(), Date.now())) queue = pushed(queue, event);
-    schedule();
+    for (const event of metricKitEvents(Diagnostics.drain(), Date.now())) sender.push(event);
   } catch {
     // Nothing kept, or a module from an older build.
   }
@@ -99,9 +104,9 @@ export function record(name: string, p: Record<string, string | number | boolean
   try {
     const clean: TelemetryEvent["p"] = {};
     for (const [key, value] of Object.entries(p)) if (value !== undefined) clean[key] = value;
-    queue = pushed(queue, { name, t: Date.now(), p: clean });
-    if (queue.length >= BATCH_SIZE) void flush();
-    else schedule();
+    const event = { name, t: Date.now(), p: clean };
+    if (kept) sender.push(event);
+    else if (early.length < 100) early.push(event);
   } catch {
     // Never a second error.
   }
@@ -110,49 +115,12 @@ export function record(name: string, p: Record<string, string | number | boolean
 export const feature = (name: string) => record("feature.used", { feature: name });
 export const telemetryError = (error: unknown, stage?: string) => record("error", { code: errorCode(error), ...(stage && { stage }) });
 
-function schedule(ms = FLUSH_MS) {
-  if (timer || !queue.length) return;
-  timer = setTimeout(() => {
-    timer = null;
-    void flush();
-  }, Math.max(ms, backoff));
-}
-
-async function flush(): Promise<void> {
-  if (!kept || sending) return;
-  if (timer) clearTimeout(timer);
-  timer = null;
-  if (!kept.enabled) {
-    queue = [];
-    return;
-  }
-  if (!queue.length) return;
-  const events = queue.slice(0, BATCH_SIZE);
-  queue = queue.slice(events.length);
-  sending = true;
-  try {
-    const response = await fetch(TELEMETRY_URL, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(batchOf(kept, session, context(), events)) });
-    if (response.status === 202 || response.ok || response.status === 400 || response.status === 413 || response.status === 415) backoff = 0;
-    else throw new Error("retry");
-  } catch {
-    backoff = nextBackoff(backoff);
-    if (kept.enabled) queue = [...events, ...queue].slice(-MAX_QUEUE);
-  } finally {
-    sending = false;
-    if (queue.length) schedule();
-  }
-}
-
 /** The person's switch. Off drops what waits at once; on starts recording again. */
 export function setTelemetryEnabled(on: boolean): void {
   if (!kept) return;
   kept = { ...kept, enabled: on };
   save();
-  if (!on) {
-    queue = [];
-    if (timer) clearTimeout(timer);
-    timer = null;
-  }
+  if (!on) sender.discard();
   Diagnostics?.setEnabled(on);
   useTelemetry.setState({ enabled: on });
   if (on) record("telemetry.toggled", { enabled: true });

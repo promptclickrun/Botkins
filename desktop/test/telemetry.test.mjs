@@ -266,3 +266,69 @@ test("close sends session.ended with a clamped duration and never waits past its
   await hung.close(100);
   assert.ok(Date.now() - started < 1000);
 });
+
+test("a gadget can't read the computer's ids or flip its switch; an owner phone or computer can", async () => {
+  const { authorize } = await import("../desktop/link/team.mjs");
+  const team = { roles: [], groups: [], members: [] };
+  for (const name of ["telemetryStatus", "setTelemetry"]) {
+    assert.match(authorize({ kind: "owner" }, team, name, [], { gadget: true }), /phone or computer/, name);
+    assert.equal(authorize({ kind: "owner" }, team, name, []), "", name);
+  }
+});
+
+/** A Telemetry whose requests the test answers by hand. */
+function held(t, config = () => undefined) {
+  const requests = [];
+  const telemetry = new Telemetry({
+    dataDir: tempDir(t),
+    source: "host",
+    env: {},
+    config,
+    fetch: (_url, init) => new Promise((resolve, reject) => requests.push({ events: JSON.parse(init.body).events, answer: (status) => resolve({ status, ok: status < 300, body: null }), fail: () => reject(new Error("offline")) })),
+    timers: { setTimeout: () => ({ unref() {} }), clearTimeout() {} },
+  });
+  return { telemetry, requests };
+}
+
+test("a batch that fails after off-then-on never comes back, and new events still send", async (t) => {
+  for (const failure of ["status", "throw"]) {
+    const { telemetry, requests } = held(t);
+    telemetry.record("app.opened", { coldStart: true });
+    const inFlight = telemetry.flush();
+    assert.equal(requests.length, 1);
+    telemetry.setEnabled(false);
+    telemetry.setEnabled(true); // queues telemetry.toggled
+    telemetry.record("host.started");
+    failure === "status" ? requests[0].answer(503) : requests[0].fail();
+    await inFlight;
+    assert.deepEqual(telemetry.queue.map((e) => e.name), ["telemetry.toggled", "host.started"]);
+    const next = telemetry.flush();
+    requests[1].answer(202);
+    await next;
+    assert.deepEqual(requests[1].events.map((e) => e.name), ["telemetry.toggled", "host.started"]);
+    assert.ok(!requests[1].events.some((e) => e.name === "app.opened"));
+  }
+});
+
+test("a config disable while a batch is in flight voids its retry, even after the config turns it back on", async (t) => {
+  let config = {};
+  const { telemetry, requests } = held(t, () => config);
+  telemetry.record("app.opened", {});
+  const inFlight = telemetry.flush();
+  config = { telemetry: { enabled: false } };
+  telemetry.recheck();
+  config = {};
+  telemetry.record("host.started");
+  requests[0].answer(500);
+  await inFlight;
+  assert.deepEqual(telemetry.queue.map((e) => e.name), ["host.started"]);
+});
+
+test("a failure with sharing on the whole time is still retried", async (t) => {
+  const { telemetry, requests } = held(t);
+  telemetry.record("app.opened", {});
+  const inFlight = telemetry.flush();
+  requests[0].answer(503);
+  await inFlight;
+  assert.deepEqual(telemetry.queue.map((e) => e.name), ["app.opened"]);
+});
