@@ -115,6 +115,7 @@ import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, Harness, harnessFi
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
 import { friendlyModel } from "./modelnames.mjs";
 import { isContentFilterError } from "./providers/content-filter.mjs";
+import { ModelHolds, capabilityParity, hasImages, holdEnds, holdKindOf, normalizeBackup, sameChoice, turnNeeds } from "./providers/failover.mjs";
 import { meterLimit } from "./modeldetails.mjs";
 import { ToolBridge } from "./providers/toolbridge.mjs";
 import { HostDispatch } from "./host-dispatch.mjs";
@@ -340,6 +341,9 @@ export class Workspace {
     // The port a sign-in's answer comes back on. Tests pass 0 for any free port.
     this.oauthPort = options?.oauthPort;
     this.dir = dir;
+    // Models and providers that can't answer for now (a quota, a sign-out), kept across restarts
+    // (desktop/providers/failover.mjs). A turn on a held model goes to the backup model instead.
+    this.holds = new ModelHolds(join(dir, "model-holds.json"), { onChange: () => this.notify?.() });
     this.dbFile = join(dir, WORKSPACE_DB_FILENAME);
     this.jsonFile = join(dir, "workspace.json");
     // Storage backend: SQLite (`workspace.db`, WAL mode) by default, migrating any existing
@@ -824,7 +828,7 @@ export class Workspace {
   turnIntent(task) {
     if (!task) return "";
     if (task.retryReason === "payload" || (task.run?.recovery?.payloadStage && !task.stream)) return "Compacting conversation";
-    if (task.retryReason === "filter") return "Trying another model";
+    if (task.retryReason === "filter" || task.retryReason === "failover") return "Trying another model";
     if (task.retry || (task.run?.recovery?.retried && !task.stream)) return "Retrying connection";
     if (task.intent) return task.intent;
     const run = task.run;
@@ -898,6 +902,8 @@ export class Workspace {
       chats: this.state.chats.map(visibleChat),
       // The harness that runs turns: the default gives way while its program isn't here and nobody chose.
       settings: { ...this.state.settings, harness: this.harness.effective() },
+      // Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first.
+      modelHolds: this.holds.list(),
       // The Task Board's limits in force, and each one's value without the person's setting (desktop/task-limits.mjs).
       taskLimits: taskLimits(this.state.settings),
       // Node host role, advertised folders, pause state, last completed job and active grants.
@@ -1024,6 +1030,11 @@ export class Workspace {
   /** A provider was signed in or out, switched, or given a new model service: everything about it is read again. */
   async providerChanged(id) {
     this.providers.invalidate(id);
+    // A provider that is signed in again isn't held for its sign-out any more (desktop/providers/failover.mjs).
+    if (id) {
+      const status = (await this.providers.statuses().catch(() => [])).find((entry) => entry.id === id);
+      if (status?.connected) this.holds.signedIn(id);
+    }
     if (!id || id === "claude") this.claudeArtifacts?.invalidate();
     this.providerRevision++;
     this.clearCatalogs();
@@ -1104,17 +1115,27 @@ export class Workspace {
   /**
    * Sets a model choice. `scope` is "global" (the default model), "routines" (the Default routines
    * model, null clears it), "subagents" (the Default subagents model, null clears it), "compaction"
-   * (the Default compaction model, null clears it), "bot" or "chat" (null clears them). A routine's
-   * own model is its chat's.
+   * (the Default compaction model, null clears it), "backup" (the Backup model, null clears it),
+   * "bot" or "chat" (null clears them), and "botBackup" (a bot's own backup model, null clears it).
+   * A routine's own model is its chat's.
    */
   async setModel(scope, id, value, fastMode) {
-    const defaults = { routines: "routineModel", subagents: "subagentModel", compaction: "compactionModel" };
+    const defaults = { routines: "routineModel", subagents: "subagentModel", compaction: "compactionModel", backup: "backupModel" };
     if (fastMode !== undefined && (Object.hasOwn(defaults, scope) || (fastMode !== null && !["off", "fast", "ultrafast"].includes(fastMode))))
       throw new Error("Unknown fast mode or scope");
     // Validate before changing either setting. Three-argument callers only change the model.
     const selection = value == null ? null : validateSelection(await this.models(), value);
+    if (scope === "botBackup") {
+      if (fastMode !== undefined) throw new Error("Unknown fast mode or scope");
+      const bot = this.bot(id);
+      if (!bot) throw new Error("Unknown model scope");
+      if (selection) bot.backupModel = selection;
+      else delete bot.backupModel;
+      this.save();
+      return;
+    }
     if (Object.hasOwn(defaults, scope)) {
-      // The Default routines model and the Default subagents model: null clears them.
+      // The Default routines model, the Default subagents model and the Backup model: null clears them.
       if (value == null) delete this.state.settings[defaults[scope]];
       else this.state.settings[defaults[scope]] = selection;
       this.clearCatalogs();
@@ -3311,6 +3332,18 @@ export class Workspace {
     } else if (task) {
       task.claudeSessionKey = null;
     }
+    if (task && run && !chat.helper) {
+      // What this turn really uses, for a backup model to match (desktop/providers/failover.mjs).
+      const message = chat.messages?.find((m) => m.role === "user" && m.runId === run.id);
+      task.turnNeeds = turnNeeds({
+        tools: current,
+        mcpServers: [...Object.keys(mcpServers), ...alwaysMcpServers, ...deferredMcpServers],
+        files: true,
+        images: hasImages(message?.attachments ?? task.message?.attachments),
+      });
+      // A model on hold (a quota, a sign-out) isn't asked again before its hold ends when a backup can stand in.
+      if (!previous) await this.holdGate(bot, choice, task);
+    }
     const session = await provider.openSession({
       sessionId: providerSessionId,
       established: providerEstablished,
@@ -4128,7 +4161,10 @@ export class Workspace {
       return false;
     }
     if (run.recovery?.commandStarted && !run.recovery.input) return false;
-    const fallback = filterFallback(from, [bot.model, this.state.settings.model, this.state.settings.routineModel, this.state.settings.subagentModel], catalog,
+    const configured = [bot.model, this.state.settings.model, this.state.settings.routineModel, this.state.settings.subagentModel, bot.backupModel, this.state.settings.backupModel]
+      // A model on hold for a quota or a sign-out would only fail again (desktop/providers/failover.mjs).
+      .filter((choice) => !choice?.model || !this.holds.heldFor(this.withProvider(choice)));
+    const fallback = filterFallback(from, configured, catalog,
       (choice) => this.providers.for(choice).id, task.route?.via ?? null);
     if (!fallback) {
       task.filterDetail = name(from) + "'s provider blocked this reply with its content filter, and no model on another provider is set up to try instead. Set a bot or default model on another provider, or reword the request.";
@@ -4152,6 +4188,107 @@ export class Workspace {
     (run.fallbacks ??= []).push({ botId: bot.id, ...switched, reason: "content_filter" });
     // The filtered session stays as it was; the chat goes back to its own model on the next message.
     Object.assign(task, { retry: true, keepSessionOnRetry: true, retryReason: "filter" });
+    this.save();
+    return true;
+  }
+
+  /** Every model and provider on hold, soonest to end first. */
+  modelHolds() {
+    return this.holds.list();
+  }
+
+  /** Ends one hold early (Settings, the phone, `botkins models holds --clear`). */
+  clearModelHold(key) {
+    if (typeof key !== "string" || !/^(?:model|provider):[^\s]{1,200}$/.test(key)) throw new Error("Choose a hold to clear.");
+    const left = this.holds.clear(key);
+    this.save();
+    return left;
+  }
+
+  /** A choice with its provider's registry id, as the hold ledger keys it. */
+  withProvider(choice) {
+    return { ...choice, provider: this.providers.for(choice).id };
+  }
+
+  /**
+   * The backup model for `bot` when `from` can't answer: the bot's own, else Settings' Backup model.
+   * { choice, name } when it can stand in for this turn, { none: true } when none is set, and
+   * { refused } with a sentence when one is set but can't: it is `from` itself, its provider is off,
+   * it is on hold too, or it lacks something the turn uses (`needs`, failover.mjs capabilityParity).
+   */
+  async backupPlan(bot, from, needs) {
+    const backup = bot?.backupModel ?? this.state.settings.backupModel;
+    if (!backup?.model) return { none: true };
+    const catalog = await this.models().catch(() => []);
+    const offered = catalog.find((m) => m.id === backup.model && (!backup.provider || m.provider === backup.provider) && (!backup.source || m.source === backup.source));
+    const name = offered?.name ?? friendlyModel(backup.model);
+    const provider = this.providers.for(backup);
+    const keyed = { ...backup, provider: provider.id };
+    if (sameChoice(keyed, from)) return { refused: "The backup model is this same model.", name };
+    if (!this.providers.isEnabled(provider)) return { refused: "The backup model, " + name + ", is on " + provider.name + ", which is switched off.", name };
+    const held = this.holds.heldFor(keyed);
+    if (held) return { refused: "The backup model, " + name + (held.kind === "quota" ? ", has reached its usage limit too" : ", is on a provider that isn't signed in either") + " (Botkins tries it again " + holdEnds(held.until) + ").", name };
+    const parity = capabilityParity(needs ?? turnNeeds({}), offered, provider);
+    if (!parity.ok) return { refused: parity.message, name };
+    return { choice: normalizeBackup(backup, offered, { reasoningEffort: from?.reasoningEffort, fastMode: from?.fastMode }), name };
+  }
+
+  /** Before a session opens: a held model gives way at once when a backup can stand in (retryHeld does the switch). */
+  async holdGate(bot, choice, task) {
+    const from = this.withProvider(choice);
+    const hold = this.holds.heldFor(from);
+    if (!hold) return;
+    const plan = await this.backupPlan(bot, from, task.turnNeeds);
+    // With no backup that can stand in, the model itself is asked: its limit may be over already.
+    if (!plan.choice) return;
+    throw Object.assign(new Error((hold.kind === "quota" ? "This model has reached its usage limit." : "This model's provider isn't signed in.") + " It is on hold until " + new Date(hold.until).toISOString() + "."), { code: "BOTKINS_MODEL_HELD", hold });
+  }
+
+  /**
+   * A model's quota or rate limit ran out, or its provider's sign-in expired or was revoked. The
+   * hold goes in the ledger (6 hours for a quota, 24 hours or 30 days for a sign-out), and when a
+   * backup model is set and can do what this turn uses, the turn goes on there once, interactive
+   * or not (a routine, a task, a workflow, a Proactive run). Returns true when that retry was scheduled.
+   */
+  async retryHeld(error, chat, bot, run, task) {
+    if (task.stopped || this.closing) return false;
+    const preempted = error?.code === "BOTKINS_MODEL_HELD";
+    const kind = preempted ? error.hold?.kind : holdKindOf(error);
+    if (!kind) return false;
+    const from = this.withProvider(task.route?.choice ?? this.effectiveModel(chat));
+    const hold = preempted ? error.hold : this.holds.record(kind, from, { reason: error?.message });
+    const catalog = await this.models().catch(() => []);
+    const name = (choice) => catalog.find((m) => m.id === choice?.model && (!choice.provider || m.provider === choice.provider))?.name ?? friendlyModel(choice?.model ?? "");
+    const why = kind === "quota" ? " has reached its usage limit" : "'s provider isn't signed in";
+    // One switch per bot and turn: a backup that fails too ends the turn and names both models.
+    const earlier = run.recovery?.failover?.[bot.id];
+    if (earlier) {
+      task.failoverDetail = earlier.from + why + ", and " + earlier.to + " couldn't answer either: " + String(error?.message ?? "").slice(0, 300);
+      return false;
+    }
+    if (run.recovery?.commandStarted && !run.recovery.input) return false;
+    const plan = await this.backupPlan(bot, from, task.turnNeeds);
+    if (!plan.choice) {
+      // Nothing switches for a person who set no backup: the turn ends with the provider's own words.
+      if (plan.refused) task.failoverDetail = name(from) + why + (hold ? " (Botkins tries it again " + holdEnds(hold.until) + ")" : "") + ". " + plan.refused;
+      return false;
+    }
+    const checkpoint = (run.recovery ??= {});
+    const switched = { from: name(from), to: plan.name ?? name(plan.choice), kind };
+    (checkpoint.failover ??= {})[bot.id] = switched;
+    checkpoint.botId = bot.id;
+    checkpoint.route = { choice: plan.choice };
+    // A turn that never reached its model starts afresh on the backup; one cut off partway goes on from its draft.
+    if (preempted) {
+      delete checkpoint.draft;
+      task.stream = "";
+    }
+    const line = switched.from + why + (hold ? " (Botkins tries it again " + holdEnds(hold.until) + ")" : "") + ", so " + switched.to + " is answering instead.";
+    chat.messages.push({ role: "command", plain: true, time: Date.now(), runId: run.id, ...(isGroup(chat) && { botId: bot.id }), text: line });
+    const now = Date.now();
+    (run.steps ??= []).push({ id: "botkins-note-failover-" + randomUUID(), name: "Botkins", label: line, status: "Done", started: now, finished: now, ...(isGroup(chat) && { botId: bot.id }) });
+    (run.fallbacks ??= []).push({ botId: bot.id, from: switched.from, to: switched.to, reason: kind });
+    Object.assign(task, { retry: true, keepSessionOnRetry: true, retryReason: "failover" });
     this.save();
     return true;
   }
@@ -4250,7 +4387,7 @@ export class Workspace {
       const isPayloadRetry = Boolean(checkpoint.payloadStage || checkpoint.payloadStages?.[bot.id]);
       // A content filter retry drops the cut-off draft (retryFiltered), so with no tool work done
       // either, the fallback model answers the request as it was.
-      const isFilterRetry = Boolean(checkpoint.filtered?.[bot.id]);
+      const isFilterRetry = Boolean(checkpoint.filtered?.[bot.id]) || Boolean(checkpoint.failover?.[bot.id]);
       if ((isPayloadRetry || isFilterRetry) && !context) {
         // Silent 413 recovery before any partial work happened: resend the original prompt cleanly.
         input = original;
@@ -4351,19 +4488,21 @@ export class Workspace {
             (run.recovery.silentMembers ??= []).push(bot.id);
             task.stream = "";
           } else this.commitAssistantReply(chat, run, task, silentTail ? "" : text, bot);
+          if (task.route?.choice) this.holds.succeeded(this.withProvider(task.route.choice));
           markSeen(chat, bot.id);
           this.save();
         } catch (error) {
           if (task.stopped || this.closing) break;
           delete task.filterDetail;
-          if ((await this.retryFiltered(error, chat, bot, run, task)) || this.retryConnection(error, run, task)) break;
+          delete task.failoverDetail;
+          if ((await this.retryFiltered(error, chat, bot, run, task)) || (await this.retryHeld(error, chat, bot, run, task)) || this.retryConnection(error, run, task)) break;
           commitInterim(chat, run, task);
           failureEnding = turnEnding(error);
           failures.push({
             botId: bot.id,
             detail: isPayloadTooLargeError(error)
               ? "This message or its attachments are too large to send. Remove large files or split it up."
-              : task.filterDetail ?? error.message,
+              : task.filterDetail ?? task.failoverDetail ?? error.message,
           });
           run.failures = failures;
           this.save();
@@ -5066,12 +5205,13 @@ export class Workspace {
       if (task.stopped || this.closing) return;
       if (!check && (await this.recoverPayloadTooLarge(error, session, chat, run, task))) return;
       if (!check && (await this.retryFiltered(error, chat, bot, run, task))) return;
+      if (await this.retryHeld(error, chat, bot, run, task)) return;
       if (this.retryConnection(error, run, task)) return;
       run.status = "Needs you";
       run.ending = turnEnding(error);
       run.detail = isPayloadTooLargeError(error)
         ? "This message or its attachments are too large to send. Remove large files or split it up."
-        : task.filterDetail ?? error.message;
+        : task.filterDetail ?? task.failoverDetail ?? error.message;
       if (session) await session.abort().catch(() => {});
     } finally {
       clearTimeout(task.forceStopTimer);
@@ -5098,6 +5238,8 @@ export class Workspace {
       delete run.stopRequested;
       if (task.stopped) { run.status = "Stopped"; run.ending = "stopped"; }
       if (run.status === "Needs you") run.ending ??= "failed";
+      // A turn that went well ends its model's quota hold and its provider's sign-out (failover.mjs).
+      if (run.status === "Completed" && task.route?.choice) this.holds.succeeded(this.withProvider(task.route.choice));
       if (this.keepsMoving(chat, run, check, routine) && !run.noOutput) this.settlePlan(run);
       if (check && proposals && run.status === "Working") {
         run.status = "Completed";

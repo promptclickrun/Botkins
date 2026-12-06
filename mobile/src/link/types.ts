@@ -208,6 +208,8 @@ export type Bot = {
   clarificationInstructions?: string;
   face: string;
   model?: ModelChoice;
+  /** This bot's own backup model ("model-failover-v1"), before Settings' Backup model. */
+  backupModel?: ModelChoice;
   skillsOff?: string[];
   mcpOff?: string[];
   teamwork?: boolean;
@@ -1689,6 +1691,19 @@ export type NotificationSettings = {
   bots?: BotNotificationFilter;
   mutedBots?: string[];
 };
+/** A model (quota) or provider (sign-out) the computer won't ask again until `until` ("model-failover-v1"). */
+export type ModelHold = {
+  kind: "quota" | "signed_out";
+  key: string;
+  provider: string;
+  model?: string;
+  since: number;
+  until: number;
+  strikes?: number;
+  stretched?: boolean;
+  reason?: string;
+};
+
 export type Preferences = {
   fastMode?: FastMode;
   model: ModelChoice;
@@ -1698,6 +1713,8 @@ export type Preferences = {
   subagentModel?: ModelChoice;
   /** The Default compaction model ("compaction-models-v1"): compact-on-resume uses it before falling back to the chat's model. */
   compactionModel?: ModelChoice;
+  /** The Backup model ("model-failover-v1"): a turn goes on with it when its model reaches a usage limit or its provider signs out. */
+  backupModel?: ModelChoice;
   appearance: Appearance;
   /** Off by default: lets bots in owner chats inspect and click native apps on this computer via CUA driver. */
   computerUse?: boolean;
@@ -3176,8 +3193,12 @@ export type Calls = {
   respond(requestId: string, answer: RequestAnswer): void;
   clearApprovals(chatId?: string): void;
   models(): ModelInfo[];
-  /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"); null clears them. */
-  setModel(scope: "global" | "routines" | "subagents" | "compaction" | "bot" | "chat", id: string | null, value: ModelChoice | null, fastMode?: FastMode | null): void;
+  /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"), "backup" the Backup model and "botBackup" a bot's own ("model-failover-v1"); null clears them. */
+  setModel(scope: "global" | "routines" | "subagents" | "compaction" | "backup" | "botBackup" | "bot" | "chat", id: string | null, value: ModelChoice | null, fastMode?: FastMode | null): void;
+  /** Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first. */
+  modelHolds(): ModelHold[];
+  /** Ends one hold early, by its key (the owner's); answers the holds left. */
+  clearModelHold(key: string): ModelHold[];
   providers(refresh?: boolean): ProviderStatus[];
   /** The program harnesses (Pi and OMP): installed, version, and how to install. Unknown on an older computer. */
   harnesses(): HarnessStatus[];

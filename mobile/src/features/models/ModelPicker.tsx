@@ -20,8 +20,8 @@ import { moreAccessibilityLabel, moreLabel, pageGroups, pageMatches } from "./pa
 import { defaultProviderOf, describeChoice } from "./shared";
 
 type Section = ModelGroup["sections"][number];
-type Scope = "global" | "routines" | "subagents" | "compaction" | "bot" | "chat" | "routine" | "message";
-const SCOPES = ["routines", "subagents", "compaction", "bot", "chat", "routine", "message"] as const;
+type Scope = "global" | "routines" | "subagents" | "compaction" | "backup" | "botBackup" | "bot" | "chat" | "routine" | "message";
+const SCOPES = ["routines", "subagents", "compaction", "backup", "botBackup", "bot", "chat", "routine", "message"] as const;
 const same = (a: ModelChoice | null | undefined, b: ModelChoice | null | undefined) =>
   (a ?? null) === (b ?? null) || (!!a && !!b && a.model === b.model && (a.provider ?? "") === (b.provider ?? "") && (a.reasoningEffort ?? "") === (b.reasoningEffort ?? ""));
 
@@ -148,7 +148,7 @@ function Picker() {
   const params = useLocalSearchParams<{ scope?: string; id?: string }>();
   const scope: Scope = SCOPES.find((name) => name === params.scope) ?? "global";
   const chat = useChat(scope === "chat" ? params.id : undefined);
-  const bot = useBot(scope === "bot" || scope === "routine" || scope === "message" ? params.id : chat?.botId);
+  const bot = useBot(scope === "bot" || scope === "botBackup" || scope === "routine" || scope === "message" ? params.id : chat?.botId);
   // The face on the thinking slider: this chat's or page's bot, otherwise the person's first one.
   const first = useBots()[0];
   const face = bot ?? first;
@@ -167,7 +167,7 @@ function Picker() {
   const defaultProvider = defaultProviderOf(providers);
 
   const saved =
-    (scope === "global" ? settings?.model : scope === "routines" ? settings?.routineModel : scope === "subagents" ? settings?.subagentModel : scope === "compaction" ? settings?.compactionModel : scope === "bot" ? bot?.model : scope === "routine" || scope === "message" ? held?.value : chat?.model) ?? null;
+    (scope === "global" ? settings?.model : scope === "routines" ? settings?.routineModel : scope === "subagents" ? settings?.subagentModel : scope === "compaction" ? settings?.compactionModel : scope === "backup" ? settings?.backupModel : scope === "botBackup" ? bot?.backupModel : scope === "bot" ? bot?.model : scope === "routine" || scope === "message" ? held?.value : chat?.model) ?? null;
   const routineChat = !!chat?.schedules?.some((entry) => entry.routine);
   const inherited =
     scope === "chat"
@@ -178,9 +178,11 @@ function Picker() {
           ? effectiveModel(settings, bot)
         : scope === "bot" || scope === "routines"
           ? settings?.model
-          : undefined;
+          : scope === "botBackup"
+            ? settings?.backupModel
+            : undefined;
   // What "no model of its own" is called here.
-  const inheritTitle = scope === "message" ? "Use the agent's default" : scope === "routines" ? "Use the global default" : scope === "subagents" ? "Use the parent chat's model" : scope === "compaction" ? "Use the chat's model" : scope === "routine" || routineChat ? "Use the routines default" : "Use default";
+  const inheritTitle = scope === "message" ? "Use the agent's default" : scope === "routines" ? "Use the global default" : scope === "subagents" ? "Use the parent chat's model" : scope === "compaction" ? "Use the chat's model" : scope === "backup" ? "No backup model" : scope === "botBackup" ? "Use the Backup model" : scope === "routine" || routineChat ? "Use the routines default" : "Use default";
   const [choice, setChoice] = useState<ModelChoice | null>(saved);
   const [query, setQuery] = useState("");
   // How many pages of models each provider shows, and a search's matches: one each when the
@@ -238,7 +240,7 @@ function Picker() {
       return;
     }
     setBusy(true);
-    const id = scope === "global" || scope === "routines" || scope === "subagents" || scope === "compaction" ? null : (params.id ?? null);
+    const id = scope === "global" || scope === "routines" || scope === "subagents" || scope === "compaction" || scope === "backup" ? null : (params.id ?? null);
     const request = speedAllowed && speedEdit !== undefined ? api.setModel(scope, id, choice, speedEdit) : api.setModel(scope, id, choice);
     const done = await attempt(request.then(() => true));
     setBusy(false);
@@ -332,7 +334,7 @@ function Picker() {
                 <Choice
                   leading={<ProviderIcon provider={fallback.provider} name={fallback.providerLabel} size={32} tile />}
                   title={inheritTitle}
-                  subtitle={scope === "subagents" ? "Whichever model the chat that starts it runs on" : scope === "compaction" ? "Whichever model the chat runs on" : fallback.label}
+                  subtitle={scope === "subagents" ? "Whichever model the chat that starts it runs on" : scope === "compaction" ? "Whichever model the chat runs on" : scope === "backup" ? "A turn whose model can't answer ends and says why" : scope === "botBackup" && !settings?.backupModel ? "None set in Models" : fallback.label}
                   selected={choice === null}
                   onPress={() => setChoice(null)}
                 />

@@ -184,6 +184,8 @@ export type Bot = {
   /** The Botkin this bot is drawn as (src/botkins.ts). Every bot has one; phones show the same. */
   look?: BotLook;
   model?: ModelChoice;
+  /** This bot's own backup model ("model-failover-v1"), before Settings' Backup model. */
+  backupModel?: ModelChoice;
   /** Skills (by name) and MCP servers (by id) from Settings that this bot leaves out. */
   skillsOff?: string[];
   mcpOff?: string[];
@@ -1634,7 +1636,23 @@ export interface ChannelAuditEntry {
   reason?: string;
 }
 
+/** A model (quota) or provider (sign-out) Botkins won't ask again until `until` (desktop/providers/failover.mjs). */
+export type ModelHold = {
+  kind: "quota" | "signed_out";
+  key: string;
+  provider: string;
+  model?: string;
+  since: number;
+  until: number;
+  strikes?: number;
+  /** A repeated sign-out: held 30 days instead of 24 hours. */
+  stretched?: boolean;
+  reason?: string;
+};
+
 export type State = {
+  /** Models and providers on hold ("model-failover-v1"), soonest to end first. */
+  modelHolds?: ModelHold[];
   /** Which computer's workspace this is: null for this one, else the paired computer in use. */
   remote?: {
     using: { id: string; name: string; state: "idle" | "connecting" | "online" | "offline" | "revoked"; route: "direct" | "relay" | null; version: string | null; capabilities: string[]; member?: true; team?: string } | null;
@@ -2000,11 +2018,15 @@ declare global {
       profileMarkMigrationPrompted(): Promise<ProfileState>;
       models(): Promise<ModelInfo[]>;
       setModel(
-        scope: "global" | "routines" | "subagents" | "compaction" | "bot" | "chat",
+        scope: "global" | "routines" | "subagents" | "compaction" | "backup" | "botBackup" | "bot" | "chat",
         id: string | null,
         value: ModelChoice | null,
         fastMode?: FastMode | null,
       ): Promise<void>;
+      /** Models and providers on hold for a quota or a sign-out ("model-failover-v1"). */
+      modelHolds(): Promise<ModelHold[]>;
+      /** Ends one hold early; answers the holds left. */
+      clearModelHold(key: string): Promise<ModelHold[]>;
       setPreferences(
         patch: Partial<Omit<Preferences, "model" | "appearance" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot">> & {
           appearance?: Partial<Appearance>;
@@ -3750,6 +3772,8 @@ export type Preferences = {
   subagentModel?: ModelChoice;
   /** The Default compaction model ("compaction-models-v1"): compact-on-resume uses it before falling back to the chat's model. */
   compactionModel?: ModelChoice;
+  /** The Backup model ("model-failover-v1"): a turn goes on with it when its model reaches a usage limit or its provider signs out. */
+  backupModel?: ModelChoice;
   appearance: Appearance;
   completionPosition?: import("./chatDisplay").ChatDisplay["completionPosition"];
   /** What selecting a bot does on this device: open Main chat (the usual), its latest chat, or a new one. */

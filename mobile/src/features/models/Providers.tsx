@@ -1,4 +1,4 @@
-import { router } from "expo-router";
+import { type Href, router } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
 import { refresh, useCan, useMember, useModels, useOnline, usePart, useProviders, useSettings } from "@/state/hooks";
@@ -39,6 +39,9 @@ export default function Providers() {
     ? COMPACT_RESUME_CHOICES
     : [...COMPACT_RESUME_CHOICES, compactMinutes].sort((a, b) => a - b)
   ).map(compactResumeOption);
+  // The Backup model and what is on hold, on a computer that has them ("model-failover-v1").
+  const failover = !!usePart("meta")?.capabilities?.includes("model-failover-v1");
+  const backup = describeChoice(settings?.backupModel, models, defaultProviderOf(providers));
 
   const reload = async () => {
     setRefreshing(true);
@@ -102,13 +105,24 @@ export default function Providers() {
             />
           )
         )}
+        {failover && (
+          <Row
+            leading={<ProviderIcon provider={backup.provider} name={backup.providerLabel} size={36} tile />}
+            title="Backup model"
+            subtitle={models ? (settings?.backupModel ? backup.label : "Not set") : undefined}
+            chevron={canManage}
+            onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "backup" } }) : undefined}
+          />
+        )}
+        {failover && <Row title="On hold" chevron onPress={() => router.push("/models/holds" as Href)} />}
       </Group>
-      {(routineModels || subagentModels || compactionModels) && (
+      {(routineModels || subagentModels || compactionModels || failover) && (
         <T variant="footnote" color="muted" style={{ marginTop: -space.md, paddingHorizontal: space.lg }}>
           {[
             routineModels && "Routines use their own default unless they choose a model. With none set, they use the bot's model, then the default model.",
             subagentModels && "Subagents use their default unless the bot that starts one names a model. With none set, they use their parent chat's model.",
             compactionModels && "Compact on resume summarizes large idle chats on the compaction model before your next turn. With none set, it uses the chat's model.",
+            failover && "When a model reaches its usage limit or its provider signs out, the turn goes on with the Backup model, if it can do what the turn needs.",
           ].filter(Boolean).join(" ")}
         </T>
       )}
