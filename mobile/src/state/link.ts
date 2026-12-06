@@ -38,6 +38,8 @@ import { createPartsBatcher } from "./partsBatch";
 import { canBrowse, NearbyPace } from "./reconnect";
 import { findNearby } from "./nearby";
 import { type BackgroundReason, createBackgroundController } from "./backgroundRelay";
+import { forgetBootCache, readBootCache, writeBootCache } from "./bootCache";
+import { type BootCache, buildBootCache, homeChatIdOf, hydrationOf, topologyKey } from "./bootCacheLogic";
 
 // One pairing, as versions before several computers saved it. It is read once and moved to the list.
 const LEGACY_KEY = "botkins.pairing.v1";
@@ -60,6 +62,8 @@ type PooledHost = {
   client: LinkClient;
   link: import("@/link/client").LinkState;
   synced: boolean;
+  /** `parts` are this computer's boot cache: it hasn't synced live since launch (unified.ts isUsableHost). */
+  cached: boolean;
   parts: Partial<Parts>;
 };
 const pool = new Map<string, PooledHost>();
@@ -106,16 +110,25 @@ function pushMergedUnifiedParts(extra?: Record<string, unknown>) {
     pairing: entry.pairing,
     link: entry.link,
     synced: entry.synced,
+    cached: entry.cached,
     parts: entry.parts,
     chats: {},
     running: {},
     texts: {},
   }));
   const merged = mergeUnifiedParts(snapshots, primaryId, usePrefs.getState().settingsHost) as Record<string, unknown>;
-  partsBatcher.push(extra ? { ...merged, ...extra } : merged);
+  const next = extra ? { ...merged, ...extra } : merged;
+  // Until one computer has synced live, the merge is the boot cache (or nothing): drawn, not `synced`.
+  if (![...pool.values()].some((entry) => entry.synced)) {
+    partsBatcher.flush();
+    applyParts(next, { live: false });
+    return;
+  }
+  partsBatcher.push(next);
 }
 /** Read-only snapshot of pooled hosts for widgets, push registration, and device tools. */
 export function pooledEntries(): { pairing: Pairing; link: import("@/link/client").LinkState; synced: boolean; parts: Partial<Parts> }[] {
+  // `synced` is live only: a computer that shows its boot cache is not synced, so widgets and push skip it.
   return [...pool.values()].map(({ pairing, link, synced, parts }) => ({ pairing, link, synced, parts }));
 }
 export function isUnifiedActive(): boolean {
@@ -164,6 +177,7 @@ const background = createBackgroundController({
   initialState: AppState.currentState ?? "active",
   onBackground: () => {
     partsBatcher.flush();
+    saveBootCacheNow();
   },
   onSleep: () => {
     for (const c of allClients()) c.rest();
@@ -198,6 +212,7 @@ function follow(pairing: Pairing) {
   partsBatcher.clear();
   // A chat kept from the computer followed until now is not one of this computer's.
   watched.release();
+  seed = null;
   client = new LinkClient(pairing, {
     fetch: fetcher,
     streamAppends: true,
@@ -260,12 +275,15 @@ function followUnified() {
   }
   const resting = AppState.currentState !== "active";
   for (const pairing of targets) {
+    // A computer's boot cache stands in for it until it syncs live (unified.ts isUsableHost).
+    const cachedSlice = seed?.hosts.find((host) => host.serverId === pairing.serverId);
     const entry: PooledHost = {
       pairing,
       client: null as unknown as LinkClient,
       link: "connecting",
       synced: false,
-      parts: {},
+      cached: !!cachedSlice,
+      parts: cachedSlice ? { ...cachedSlice.parts } : {},
     };
     entry.client = new LinkClient(pairing, {
       fetch: fetcher,
@@ -304,6 +322,16 @@ function followUnified() {
           partsBatcher.push(extra);
           return;
         }
+        // Only chat pages or cleared reasoning: not this computer's first sync, so its cache still stands in.
+        if (!listed && entry.cached) {
+          pushMergedUnifiedParts(extra);
+          return;
+        }
+        if (entry.cached) {
+          // The first live sync carries every part: nothing of the cache is left to stand in.
+          entry.cached = false;
+          for (const key of Object.keys(entry.parts)) if (!(key in scoped)) delete (entry.parts as Record<string, unknown>)[key];
+        }
         entry.synced = true;
         refreshUnifiedStatus();
         pushMergedUnifiedParts(extra);
@@ -336,6 +364,7 @@ function followUnified() {
     pool.set(pairing.serverId, entry);
     if (pairing.serverId === primaryId) client = entry.client;
   }
+  seed = null;
   refreshUnifiedStatus();
   publishWatch();
   publishReasoningWatch();
@@ -372,7 +401,107 @@ async function lookNearby(serverId: string) {
   }
 }
 
-const EMPTY = { route: null, synced: false, parts: {}, texts: {}, chats: {}, running: {}, contexts: {}, models: undefined, providers: undefined, skills: undefined } as const;
+const EMPTY = { route: null, synced: false, hydrated: false, parts: {}, texts: {}, chats: {}, running: {}, contexts: {}, models: undefined, providers: undefined, skills: undefined } as const;
+
+// ---- The boot cache (bootCache.ts): the last session's bots, chats and Home chat, drawn on the
+// first frame while the link connects, then replaced in place by the computer's live state.
+
+/** The cache read at hydration, for followUnified to seed each computer's entry with its slice. */
+let seed: BootCache | null = null;
+/** The last cache read or written for the topology in use: a computer that hasn't synced keeps its slice. */
+let lastCache: BootCache | null = null;
+
+/** Which cache the computers in use read and write, or null (none in use, or a profile pairing). */
+function currentTopology(): { key: string; primaryId: string | null } | null {
+  const primary = currentOf(kept);
+  if (!primary || activeProfilePairing) return null;
+  if (shouldUseUnified()) return { key: topologyKey({ unified: true, serverIds: includedPairings().map((p) => p.serverId) }), primaryId: primary.serverId };
+  return { key: topologyKey({ unified: false, serverId: primary.serverId }), primaryId: null };
+}
+
+/**
+ * The store patch that draws the cache for the computers in use, or an empty patch. Also primes
+ * the watch on its Home chat, so the link's first sync already brings that chat's newest page.
+ */
+function hydrateFromCache(): Partial<ReturnType<typeof useApp.getState>> {
+  unprime();
+  seed = lastCache = null;
+  const topology = currentTopology();
+  if (!topology) return {};
+  const cache = readBootCache(topology.key);
+  if (!cache || (topology.primaryId && cache.primaryId !== topology.primaryId)) return {};
+  const patch = hydrationOf(cache, {
+    pairings: kept.list,
+    primaryId: topology.primaryId,
+    settingsHost: usePrefs.getState().settingsHost,
+    excluded: usePrefs.getState().excludedUnifiedHosts,
+  });
+  if (!patch) return {};
+  seed = lastCache = cache;
+  if (cache.activeChat) prime(cache.activeChat.chatId, patch.chats[cache.activeChat.chatId]);
+  return patch;
+}
+
+// The primed chat is followed beside the watched ones (publishWatch) but is not "on screen": a
+// notification for it still shows, and no refcount is held for ChatPane to balance. It is let go
+// once its live page replaced the cached one, on another computer, or after a while in case the
+// link never comes. In unified mode that waits for the chat's own computer, not the first to sync.
+let primed: { chatId: string; cached: unknown } | null = null;
+let primeTimer: ReturnType<typeof setTimeout> | undefined;
+function prime(chatId: string, cached: unknown) {
+  // A wake in the background (a push) follows nothing that isn't shown.
+  if (AppState.currentState !== "active") return;
+  primed = { chatId, cached };
+  primeTimer = setTimeout(unprime, 30_000);
+}
+function unprime() {
+  clearTimeout(primeTimer);
+  if (!primed) return;
+  primed = null;
+  publishWatch();
+}
+
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let saving: Promise<void> = Promise.resolve();
+const SAVE_DELAY_MS = 4000;
+/** Writes the cache now, when the store holds live state worth keeping. */
+function saveBootCacheNow() {
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+  const state = useApp.getState();
+  const topology = currentTopology();
+  if (!state.synced || !topology) return;
+  const live =
+    pool.size > 0
+      ? [...pool.values()].filter((entry) => entry.synced).map((entry) => ({ serverId: entry.pairing.serverId, parts: entry.parts }))
+      : state.pairing && client
+        ? [{ serverId: state.pairing.serverId, parts: state.parts }]
+        : [];
+  if (!live.length) return;
+  const chatId = homeChatIdOf(state.parts, usePrefs.getState().homeBot);
+  const view = chatId ? state.chats[chatId] : undefined;
+  const previous = lastCache?.topology === topology.key ? lastCache : null;
+  const activeChat = chatId && view ? { chatId, view } : previous?.activeChat?.chatId === chatId ? previous?.activeChat : null;
+  const cache = buildBootCache({ topology: topology.key, primaryId: topology.primaryId, now: Date.now(), live, previous, activeChat });
+  if (!cache) return;
+  lastCache = cache;
+  saving = saving.then(() => writeBootCache(cache));
+}
+let savingStarted = false;
+function startBootCacheSaves() {
+  if (savingStarted) return;
+  savingStarted = true;
+  useApp.subscribe((state, prev) => {
+    if (primed && state.chats !== prev.chats && state.chats[primed.chatId] !== primed.cached) unprime();
+    if (!state.synced || (state.parts === prev.parts && state.chats === prev.chats)) return;
+    // Only a store that holds live state is saved; a burst of changes is one write, ~4 s later.
+    saveTimer ??= setTimeout(saveBootCacheNow, SAVE_DELAY_MS);
+  });
+}
+/** Deletes a computer's caches once any write in flight has finished. */
+function forgetCached(serverId: string) {
+  saving = saving.then(() => forgetBootCache(serverId));
+}
 
 /**
  * Starts over on the computer in use, or on none: the link to the last one is closed, and nothing
@@ -386,8 +515,11 @@ function startOver() {
   client?.stop();
   client = null;
   forgetComputer();
-  useApp.setState({ pairing, pairings: kept.list, unified: false, unifiedHosts: [], link: "connecting", ...EMPTY });
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+  useApp.setState({ pairing, pairings: kept.list, unified: false, unifiedHosts: [], link: "connecting", ...EMPTY, ...(pairing && hydrateFromCache()) });
   if (pairing) followActive();
+  else unprime();
 }
 
 /** Everything saved about the paired computers, read from the keychain. It throws when the keychain can't be read yet. */
@@ -417,7 +549,7 @@ async function restoreSavedStorage() {
     // that flow once storage is available; the next launch can read the complete index.
     if (kept.list.length || useApp.getState().pairings.length) return;
     kept = startupComputers(saved.kept, usePrefs.getState().primaryHost);
-    useApp.setState({ pairing: currentOf(kept), pairings: kept.list, link: "connecting" });
+    useApp.setState({ pairing: currentOf(kept), pairings: kept.list, link: "connecting", ...(currentOf(kept) && !useApp.getState().synced && hydrateFromCache()) });
     if (currentOf(kept)) followActive();
   } catch {
     // The phone remains usable with whatever was already in memory until the next foreground.
@@ -469,7 +601,11 @@ async function startApp() {
   kept = startupComputers(kept, usePrefs.getState().primaryHost);
   const held = useApp.getState();
   const pairing = savedStorageLocked ? held.pairing : currentOf(kept);
-  useApp.setState(savedStorageLocked ? { booted: true, pairing, pairings: held.pairings, link: held.link } : { booted: true, pairing, pairings: kept.list, link: "connecting" });
+  // The boot cache is drawn in the same update as `booted`, so the first frame after the splash
+  // already shows the bots, the tab bar and the Home chat.
+  const cached = !savedStorageLocked && pairing && !held.synced ? hydrateFromCache() : {};
+  useApp.setState(savedStorageLocked ? { booted: true, pairing, pairings: held.pairings, link: held.link } : { booted: true, pairing, pairings: kept.list, link: "connecting", ...cached });
+  startBootCacheSaves();
   if (pairing) followActive();
   // Notifications, and the tools bots can run on this phone. Loaded here, not at the top, because
   // both use this file.
@@ -637,6 +773,7 @@ export async function dropProfileBoundPairings(serverIds: ReadonlyArray<string>)
   if (!removed.length) return;
   for (const pairing of removed) {
     removePresenceKey(pairing.presenceTag);
+    forgetCached(pairing.serverId);
     await forget(pairingKey(pairing.serverId)).catch(() => {});
   }
   kept = tidy(kept.list.filter((pairing) => !remove.has(pairing.serverId)), kept.current);
@@ -649,7 +786,8 @@ export function activateProfilePairing(pairing: Pairing) {
   if (activeProfilePairing?.serverId === pairing.serverId && activeProfilePairing.secretKey === pairing.secretKey) return;
   client?.stop();
   activeProfilePairing = pairing;
-  useApp.setState({ pairing, link: "connecting", route: null, synced: false, parts: {}, texts: {}, chats: {}, running: {}, contexts: {}, models: undefined, providers: undefined, skills: undefined });
+  unprime();
+  useApp.setState({ pairing, link: "connecting", route: null, synced: false, hydrated: false, parts: {}, texts: {}, chats: {}, running: {}, contexts: {}, models: undefined, providers: undefined, skills: undefined });
   follow(pairing);
 }
 
@@ -795,6 +933,7 @@ export async function unpair() {
   if (old && useApp.getState().link === "online") await old.call("link.unpair").catch(() => {});
   if (pairing) {
     removePresenceKey(pairing.presenceTag);
+    forgetCached(pairing.serverId);
     kept = without(kept, pairing.serverId);
     await forget(pairingKey(pairing.serverId)).catch(() => {});
     await saveIndex().catch(() => {});
@@ -1168,10 +1307,15 @@ export async function attempt<T>(work: Promise<T>, done?: string): Promise<T | u
 
 // Sheets can need chat details without displaying a reply. Only a focused message view asks for words.
 const inBackground = () => AppState.currentState === "background";
+/** The chats to follow: the ones on screen, then the boot cache's Home chat until its screen or the link takes over. */
+function followedChats() {
+  const shown = watched.shown();
+  return primed && !shown.includes(primed.chatId) ? [...shown, primed.chatId] : shown;
+}
 function publishWatch() {
   if (pool.size > 0) {
     const primaryId = currentOf(kept)?.serverId ?? null;
-    const shown = watched.shown();
+    const shown = followedChats();
     const keptPage = watched.keptPage();
     const replyShown = replies.shown();
     for (const [hostId, entry] of pool) {
@@ -1181,7 +1325,7 @@ function publishWatch() {
     }
     return;
   }
-  client?.watch(watched.shown(), watched.keptPage(), replies.shown());
+  client?.watch(followedChats(), watched.keptPage(), replies.shown());
 }
 function publishReasoningWatch() {
   const ids = reasoningWatchers.shown();

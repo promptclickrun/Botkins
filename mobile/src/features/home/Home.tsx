@@ -21,7 +21,7 @@ import { makeSeenSignal, TodayContent } from "@/features/today/Today";
 import { addable } from "@/features/bots/agents";
 import { STARTERS } from "../../../link-host/starters.mjs";
 import type { AgentRequest, Bot, ChatSummary } from "@/link/types";
-import { activityLabel, isConversation, useBotActivity, useBots, useCan, useChats, usePart, useCanArrange } from "@/state/hooks";
+import { activityLabel, isConversation, useBotActivity, useBots, useCan, useChats, usePart, useCanArrange, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { isNodeJobRequest, routeForPendingRequest } from "@/state/pushRouting";
@@ -435,7 +435,7 @@ export default function Home({ onMain }: { /** Opens the row of bots over a chat
   // The computer's bots, or a drop's new order while the computer catches up.
   const order = useDropOrder(useBots());
   const rawChats = useChats();
-  const rawSynced = useApp((state) => state.synced);
+  const rawSynced = useReady();
   const link = useApp((state) => state.link);
   const online = link === "online";
   const unified = useApp((state) => state.unified);
