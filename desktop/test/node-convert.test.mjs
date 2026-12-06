@@ -854,25 +854,18 @@ test("snapshot + one-click undo restores source bots/data, preserves link/vault,
 });
 
 test("owner-only remote node control enforces REMOTE_METHODS isolation, approval model, grant isolation, and works while paused", async (t) => {
-  // 1. None of the node or conversion controls may ever be in REMOTE_METHODS (phones / team members).
-  const forbiddenRemote = [
-    "nodeStatus",
-    "nodeSetup",
-    "nodeRename",
-    "nodePause",
-    "nodeShareProject",
-    "nodeRevokeGrant",
-    "nodeDisconnect",
-    "nodeConvertInspect",
-    "nodeConvertPlan",
-    "nodeConvertRun",
-    "nodeConvertStatus",
-    "nodeConvertUndo",
-    "nodeRemoteStatus",
-    "nodeRemoteControl",
-  ];
-  for (const method of forbiddenRemote) {
-    assert.equal(REMOTE_METHODS.has(method), false, `${method} must never be in REMOTE_METHODS`);
+  // 1. The computer's own node host and conversion are its owner's from any of the owner's own devices ("node-remote-v1",
+  // the owner's rule of 2026-12-05), never a member's or a gadget's. Reaching another computer's node host goes through
+  // this computer's own Teamwork peers, so those two never go over the Link.
+  for (const method of ["nodeRemoteStatus", "nodeRemoteControl"]) assert.equal(REMOTE_METHODS.has(method), false, `${method} must never be in REMOTE_METHODS`);
+  const { TEAM_METHODS, OWNER_DEVICE_ONLY, authorize } = await import("../desktop/link/team.mjs");
+  const member = { kind: "member", memberId: "m_avery", name: "Avery", groupId: "g_everyone" };
+  const team = { members: [{ id: "m_avery", name: "Avery", groupId: "g_everyone" }], groups: [{ id: "g_everyone", name: "Everyone", roleId: "r_admin" }], roles: [{ id: "r_admin", name: "Admin", perms: { agents: [], today: [], skills: [], mcp: [], plugins: [], settings: ["view", "manage"] }, bots: "all" }], invites: [], requests: [], chats: {} };
+  for (const method of ["nodeStatus", "nodeSetup", "nodeRename", "nodePause", "nodeShareProject", "nodeRevokeGrant", "nodeDisconnect", "nodeConvertInspect", "nodeConvertPlan", "nodeConvertRun", "nodeConvertStatus", "nodeConvertUndo"]) {
+    assert.equal(REMOTE_METHODS.has(method), true, `${method} reaches the computer from its owner's own device`);
+    assert.equal(TEAM_METHODS[method], "owner", `${method} is the owner's alone`);
+    assert.equal(authorize(member, team, method, []), "Only the owner can do that.");
+    assert.ok(OWNER_DEVICE_ONLY.has(method), `${method} is never a gadget's`);
   }
 
   // 2. Test same-owner remote node control approval, isolated grants, pause/resume/rename/share/unshare/revoke/disconnect.

@@ -179,9 +179,9 @@ export function Badge({ label, tone = "neutral", icon: Icon }: { label: string; 
   const { colors } = useTheme();
   const [bg, fg] = toneColors(colors, tone);
   return (
-    <View style={{ alignSelf: "flex-start", minHeight: 22, paddingHorizontal: 8, borderRadius: 7, backgroundColor: bg, flexDirection: "row", alignItems: "center", gap: 4 }}>
+    <View style={{ alignSelf: "flex-start", maxWidth: "100%", flexShrink: 1, minHeight: 22, paddingHorizontal: 8, borderRadius: 7, backgroundColor: bg, flexDirection: "row", alignItems: "center", gap: 4 }}>
       {Icon && <Icon size={12} color={fg} strokeWidth={2.4} />}
-      <T variant="caption" weight="600" color={fg} numberOfLines={1}>
+      <T variant="caption" weight="600" color={fg} numberOfLines={1} style={{ flexShrink: 1 }}>
         {label}
       </T>
     </View>

@@ -92,9 +92,11 @@ export default function WikiExportDialog({ tree, start, close }: { tree: WikiTre
       // The whole wiki is named after the app ("Botkins wiki export"); anything else after its first page.
       const title = scope === "all" ? "Botkins" : plan.title;
       let file: string | null;
-      if (format === "zip")
+      // Another computer lays out the document from its own pages (desktop/remote-dialogs.mjs): it is sent the pages' paths only.
+      const elsewhere = !!(await api.remoteHosts()).using;
+      if (format === "zip" || elsewhere)
         file = await api.exportWiki(
-          scope === "all" && !off.size ? { format, title, everything: true } : { format, title, paths: chosen.map((p) => p.path) },
+          scope === "all" && !off.size && format === "zip" ? { format, title, everything: true } : { format, title, paths: chosen.map((p) => p.path) },
         );
       else {
         const [texts, { exportDocument }] = await Promise.all([api.wikiExportPages(chosen.map((p) => p.path)), import("./wikiExportDoc")]);

@@ -620,12 +620,14 @@ export function useLive() {
   return useSyncExternalStore(live.subscribe, live.get);
 }
 /** Starts a live voice for a chat, ending one that was already on. `working` is the bot's own working sound level, if it set one. */
-export function startLive(chatId: string, provider: string, working?: WorkingLevel) {
+export function startLive(chatId: string, provider: string, working?: WorkingLevel, azureOrigin?: string, selection?: number) {
   call?.end();
   // The voice does the talking now: nothing else is read aloud over it.
   stopReading();
   void workingSound.stop();
   call = new LiveCall(chatId, provider, working);
+  if (azureOrigin) call.azureOrigin = azureOrigin;
+  call.selection = selection;
   void call.start();
 }
 export function endLive() {
@@ -805,8 +807,18 @@ class LiveCall {
     this.stop();
   }
 
+  /** The call's binding (beginLiveVoice): taken before the microphone opens, and sent with its start. */
+  private handle: string | null = null;
+  /** Azure's resource for this call, from the settings the window read when it chose the provider. */
+  azureOrigin?: string;
+  /** The window's view generation when the person clicked: the call is refused in any other view. */
+  selection?: number;
+
   async start() {
     try {
+      // Bound first, to the computer shown now, this chat and this provider: a switch from here on ends the call.
+      this.handle = (await api.beginLiveVoice(this.state.chatId, { provider: this.state.provider, ...(this.azureOrigin && { azureOrigin: this.azureOrigin }), ...(this.selection !== undefined && { selection: this.selection }) })).handle;
+      if (this.ended) return this.stop();
       this.mic = await microphone();
       if (this.ended) return this.stop();
       this.ctx = new AudioContext();
@@ -885,7 +897,7 @@ class LiveCall {
       pc.addEventListener("icegatheringstatechange", () => pc.iceGatheringState === "complete" && (clearTimeout(timer), resolve()));
     });
     if (this.ended) return this.stop();
-    const session = await api.startLiveVoice(this.state.chatId, { sdp: pc.localDescription!.sdp });
+    const session = await api.startLiveVoice(this.state.chatId, { sdp: pc.localDescription!.sdp, handle: this.handle ?? undefined });
     this.session = session;
     if (this.ended) return this.stop();
     if (this.session.kind !== "webrtc") throw new Error("Live voice sent a reply Botkins can't read.");
@@ -896,8 +908,11 @@ class LiveCall {
       if (event.sessionId !== this.session?.id) return;
       if (event.type === "say") {
         if (!codex) this.later(event.text, (message) => channel.readyState === "open" && channel.send(JSON.stringify(message)));
-      } else if (!codex) return;
-      else if (event.type === "ended") event.reason ? this.fail(new Error(event.reason)) : this.end();
+      } else if (event.type === "ended") {
+        // A Codex session ends in the main process; a call on another computer ends here when the window moves away
+        // from it (desktop/remote-live.mjs). Either way the microphone and the connection close now.
+        if (codex || event.reason) event.reason ? this.fail(new Error(event.reason)) : this.end();
+      }
     });
     await pc.setRemoteDescription({ type: "answer", sdp: this.session.sdp });
   }
@@ -1006,7 +1021,7 @@ class LiveCall {
   // ── The socket kinds: "openai-ws", "gemini-ws", "elevenlabs-ws" ──
 
   async socket() {
-    const session = await api.startLiveVoice(this.state.chatId, {});
+    const session = await api.startLiveVoice(this.state.chatId, { handle: this.handle ?? undefined });
     this.session = session;
     if (this.ended) return this.stop();
     this.player = new PcmPlayer(this.ctx!);
@@ -1045,7 +1060,10 @@ class LiveCall {
     } else throw new Error("Live voice sent a reply Botkins can't read.");
     this.ws = ws;
     this.off = api.onLiveVoice((event: LiveVoiceEvent) => {
-      if (event.sessionId === session.id && event.type === "say") this.later(event.text, (message) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(message)));
+      if (event.sessionId !== session.id) return;
+      if (event.type === "say") this.later(event.text, (message) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(message)));
+      // The call ended here (another computer's call, after a switch): close the microphone and the socket now.
+      else if (event.type === "ended") event.reason ? this.fail(new Error(event.reason)) : this.end();
     });
     ws.onerror = () => this.fail(new Error("The live voice couldn't connect. Check your network and try again."));
     ws.onclose = (e) => {
@@ -1331,8 +1349,12 @@ class LiveCall {
     this.pc = null;
     this.mic = null;
     const endedSession = this.session;
+    const endedHandle = this.handle;
+    this.handle = null;
     this.session = null;
     if (endedSession) void api.endLiveVoice(endedSession.id).catch(() => {});
+    // Ended before it had a session: its binding goes, so a start still on its way is refused.
+    else if (endedHandle) void api.endLiveVoice(endedHandle).catch(() => {});
     else if (call === this && (this.state.provider === "codex" || speaksOpenAi(this.state.provider))) void api.endLiveVoice("").catch(() => {});
   }
 }

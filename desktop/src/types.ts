@@ -10,7 +10,8 @@ import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/c
 import type { SpaceContent, SpaceNotify, SpaceShareInput, SpaceStart, SpaceSummary } from "./spaces";
 import type { HotMessage } from "./hotState";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
-export type SkillUpload = { filename: string; data: string; replace?: string[] };
+/** `hostId`: the computer in use when it was picked; the upload goes there or nowhere (desktop/remote-dialogs.mjs). */
+export type SkillUpload = { filename: string; data: string; replace?: string[]; hostId?: string };
 export type SkillImportResult = { added: string[]; conflicts: string[] };
 export type CatalogSkill = { id: string; source: string; skillId: string; name: string; installs: number; available: boolean; installed?: string };
 /** Where a featured skill comes from: its repository at a pinned commit, its license and who wrote it. */
@@ -1669,6 +1670,8 @@ export type State = {
   /** Which computer's workspace this is: null for this one, else the paired computer in use. */
   remote?: {
     using: { id: string; name: string; state: "idle" | "connecting" | "online" | "offline" | "revoked"; route: "direct" | "relay" | null; version: string | null; capabilities: string[]; member?: true; team?: string } | null;
+    /** Goes up when the window moves to another computer or view; a voice action begun in one view is refused in another. */
+    selection?: number;
     /** True when operating all connected computers together in one view. */
     unified?: boolean;
     /** Saved user preference for operating all computers in one view. */
@@ -2444,6 +2447,8 @@ declare global {
       /** Asks for a folder: a skill is copied in; a folder of skills or a plugin is linked. null when cancelled. */
       /** A plugin folder is installed as a plugin, switched off (`id`, `enabled: false`); it is never linked as a folder of skills. */
       addSkillFolder(): Promise<{ kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean } | null>;
+      /** The same, for a folder chosen with the folder browser on the computer in use (another computer has no dialog here). */
+      addSkillFolderAt(path: string): Promise<{ kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean } | null>;
       removeSkillFolder(id: string): Promise<void>;
       revealSkill(name: string): Promise<void>;
       /** Which skills (names) and MCP servers (ids) one bot leaves out. */
@@ -2595,7 +2600,9 @@ declare global {
       exportWiki(
         request:
           | { format: "zip"; paths?: string[]; title: string; everything?: boolean }
-          | { format: "html" | "pdf"; html: string; title: string },
+          | { format: "html" | "pdf"; html: string; title: string }
+          // Another computer in use lays out its own pages (desktop/remote-dialogs.mjs): it is sent their paths.
+          | { format: "zip" | "html" | "pdf"; paths: string[]; title: string },
       ): Promise<string | null>;
       /** Shows the file the last export saved, in Finder or Explorer. */
       revealWikiExport(): Promise<void>;
@@ -2747,7 +2754,11 @@ declare global {
       /** For Azure, `model` is the model whose voices are wanted ("" is the standard voices); without it, the saved one. */
       voiceOptions(kind: "stt" | "tts" | "live", provider: string, model?: string): Promise<VoiceOptions>;
       /** A recording from the microphone, as text (not for "This computer"). */
-      transcribe(bytes: Uint8Array, format: "wav" | "m4a" | "mp3" | "webm", language?: string): Promise<{ text: string }>;
+      transcribe(bytes: Uint8Array, format: "wav" | "m4a" | "mp3" | "webm", language?: string, options?: { handle?: string }): Promise<{ text: string }>;
+      /** Binds a recording before the microphone opens: to the computer shown now (another computer's speech-to-text), and its provider. */
+      beginDictation(options: { provider: string; selection?: number }): Promise<{ handle: string }>;
+      /** Lets go of a recording's binding (cancelled). */
+      endDictation(handle: string): Promise<void>;
       /** { device: true }: speak it with the page's own voices. Otherwise the audio, in parts. */
       speak(text: string, options?: { voice?: string; speed?: number; botId?: string }): Promise<{ device: true } | { parts: { audio: Uint8Array; format: "mp3" | "wav" }[] }>;
       /** Settings › Voice › Local models (desktop/desktop/speech/). */
@@ -2772,7 +2783,12 @@ declare global {
       /** Starts the system's own dictation into the focused field (macOS). started is false where there is none. */
       startDictation(): Promise<{ started: boolean; platform: string }>;
       /** { prepare: true } readies this window for WebRTC, before the offer is made. */
-      startLiveVoice(chatId: string, options?: { sdp?: string; prepare?: boolean }): Promise<DeskLiveSession>;
+      /**
+       * Binds a live call before the microphone opens: on another computer, to that computer and connection, the chat and the
+       * chosen provider (and Azure resource). Its handle goes with the start; a switch or End before then makes the start fail.
+       */
+      beginLiveVoice(chatId: string, options: { provider: string; azureOrigin?: string; selection?: number }): Promise<{ handle: string }>;
+      startLiveVoice(chatId: string, options?: { sdp?: string; prepare?: boolean; handle?: string }): Promise<DeskLiveSession>;
       /** Runs a tool the live voice called (ask_bot): resolves with the bot's reply, ready to speak. */
       liveVoiceTranscript(sessionId: string, text: string, final: boolean, options?: { item?: string; replace?: boolean; started?: boolean; role?: "user" | "assistant" }): Promise<void>;
       liveVoiceTool(sessionId: string, name: string, args: Record<string, unknown>): Promise<string>;
@@ -3676,7 +3692,7 @@ export type PhoneLink = {
   /** The name phones show for this computer. */
   name: string;
   addresses: { address: string; kind: "lan" | "tailnet" | "loopback" | "link"; interface: string }[];
-  devices: { id: string; name: string; person?: string; platform: string; kind?: "phone" | "desktop" | "gadget" | "browser"; gadget?: GadgetInfo; browser?: { enabled: boolean; mode: "all" | "group"; browser?: string; profile?: string; version?: string }; createdAt: number; lastSeenAt: number; connected: boolean; canNotify?: boolean }[];
+  devices: { id: string; name: string; person?: string; platform: string; kind?: "phone" | "desktop" | "gadget" | "browser"; gadget?: GadgetInfo; browser?: { enabled: boolean; mode: "all" | "group"; browser?: string; profile?: string; version?: string }; createdAt: number; lastSeenAt: number; connected: boolean; canNotify?: boolean; /** The device this window is (another computer in use, "owner-host-v1"). */ current?: boolean }[];
   /** The link has "gadget-settings-v1": a gadget's page with its settings, Wi-Fi and restart, and `gadget` on each gadget above. */
   gadgetSettings?: boolean;
   /** An open pairing code. `qr` is the code's link as one SVG path in a square of `size` units. */

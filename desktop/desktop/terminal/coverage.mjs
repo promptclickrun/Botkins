@@ -480,7 +480,7 @@ export const WORKSPACE = {
   ...each("revealProject revealSkill revealWiki revealWikiExport openChatPath openLink openAppRelease", no("window")), // opens a folder, a file or a link on the computer's screen
   ...each("copyText copyReply", no("window")), // the clipboard
   ...each("exportTemplate importTemplate exportUsage saveUsageExport exportWiki", no("window")), // a save or open dialog; the text forms have commands
-  ...each("startDictation startLiveVoice endLiveVoice liveVoiceTool liveVoiceTranscript previewLiveVoice recordVoiceLine transcribe speak", no("window")), // the window's microphone and speaker
+  ...each("startDictation beginLiveVoice startLiveVoice endLiveVoice liveVoiceTool liveVoiceTranscript previewLiveVoice recordVoiceLine transcribe beginDictation endDictation speak", no("window")), // the window's microphone and speaker
   ...each("testNotification requestScreenPermission allowLocalNetwork grantMacTool setPhoneScreen computerUseStatus requestComputerUsePermission nativeBrowserStatus", no("window")), // a notification or a permission the system asks for on the screen
   // ── What only the window uses to draw itself ──
   ...each("sidePane stepDetail frameAnswer frameOpenLink linkPreview previewChatPath thumbnailChatPath inspectChatPaths artifacts.thumbnail warmChat", no("window's own")),
@@ -496,6 +496,12 @@ export const LINK = {
   "link.devices.pairStart": cmd("pair"),
   "link.devices.pairCancel": cmd("pair"),
   "link.host.rename": cmd("hosts rename"),
+  // This computer's phone access, as an owner's other device manages it ("owner-host-v1"). The same as `status`, `relay on|reset` here.
+  "link.host.status": cmd("status"),
+  "link.host.setRelay": cmd("relay on"),
+  "link.host.resetRelay": cmd("relay reset"),
+  // The screen's level is the window's choice here (setPhoneScreen); from an owner's other device it is that device's.
+  "link.host.setScreen": no("phone's own"),
   // Gadgets (desktop/link/gadget.mjs). A person names one from a cable; the rest are a gadget's own calls,
   // which only a paired gadget makes, as a phone makes its own.
   "link.gadgets.add": cmd("gadgets add"),
@@ -548,6 +554,8 @@ export const LINK = {
   ...each("link.frame.chat link.frame.page", no("phone's own")),
   ...each("link.voice.endLive link.voice.key link.voice.live link.voice.options link.voice.previewLive link.voice.set link.voice.speak link.voice.transcribe", no("phone's own")),
   ...each("link.voice.models.list link.voice.models.plan link.voice.models.status", cmd("voice models list")),
+  // Where a recording would go: read by a window or phone when it starts recording ("stt-destination-v1").
+  "link.voice.sttDestination": no("phone's own"),
   "link.voice.models.install": cmd("voice models install"),
   "link.voice.models.cancel": cmd("voice models cancel"),
   "link.voice.models.remove": cmd("voice models remove"),

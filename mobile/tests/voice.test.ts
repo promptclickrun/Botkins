@@ -875,7 +875,7 @@ test("live with OpenAI and the caller's offer: the computer posts it with the re
   voice.setKey("openai", KEY);
   voice.set({ live: { provider: "openai", voice: "cedar" } });
   const session = await voice.live({ sdp: offer, instructions: "Be brief.", tools: TOOLS });
-  assert.deepEqual(session, { id: "rtc_abc123", kind: "webrtc", sdp: answer });
+  assert.deepEqual(session, { id: "rtc_abc123", kind: "webrtc", sdp: answer, provider: "openai" });
   const seen = net.last();
   assert.equal(seen.headers.get("authorization"), "Bearer " + KEY);
   const form = seen.body as FormData;
@@ -927,6 +927,9 @@ test("live with OpenAI and no offer: a short-lived secret and the session.update
   assert.deepEqual(body.session.audio.output, { format: { type: "audio/pcm", rate: 24000 }, voice: "marin" });
   assert.equal(session.kind, "openai-ws");
   assert.equal(session.url, "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1");
+  // "live-endpoint-v1": the provider, and its own address for an offer a client makes itself with this short-lived secret.
+  assert.equal(session.provider, "openai");
+  assert.equal(session.calls, "https://api.openai.com/v1/realtime/calls");
   assert.equal(session.token, "ek_short_lived_secret_value");
   assert.equal(session.expiresAt, NOW + 600_000);
   assert.match(session.id, /^live-/);
@@ -1083,7 +1086,7 @@ test("live with Codex goes through the app's helper, and ends there", async () =
   await assert.rejects(voice.live({ provider: "codex" }), { message: "Live voice with Codex needs a connection offer." });
   voice.set({ live: { provider: "codex", voice: "marin" } });
   const session = await voice.live({ sdp: "v=0 offer", instructions: "Hi", tools: TOOLS });
-  assert.deepEqual(session, { id: "codex-1", kind: "webrtc", sdp: "v=0 codex answer" });
+  assert.deepEqual(session, { id: "codex-1", kind: "webrtc", sdp: "v=0 codex answer", provider: "codex" });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].sdp, "v=0 offer");
   assert.equal(calls[0].voice, "marin");
@@ -1132,7 +1135,7 @@ test("a ChatGPT sign-in made under Model providers counts for phones and for liv
   // A live call asks Codex itself first, so a sign-in a moment ago counts.
   codex.codexSays = true;
   voice.set({ live: { provider: "codex" } });
-  assert.deepEqual(await voice.live({ sdp: "v=0 offer" }), { id: "codex-2", kind: "webrtc", sdp: "v=0 codex answer" });
+  assert.deepEqual(await voice.live({ sdp: "v=0 offer" }), { id: "codex-2", kind: "webrtc", sdp: "v=0 codex answer", provider: "codex" });
 });
 
 test("live: input is checked, and a session of another provider ends without calling Codex", async () => {
@@ -1208,7 +1211,7 @@ test("a key stays with the address it was given for, and Codex is told whom the 
   const codex = { signedIn: () => true, live: async (input: any) => (calls.push(input), { sdp: "v=0\r\nanswer", id: "live-1" }), end() {}, voices: async () => [{ id: "juniper", name: "Juniper" }, { id: "bad id!" }, "maple"] };
   const withCodex = make({}, { adapter: () => ({ codex }) }).voice;
   const session = await withCodex.live({ provider: "codex", sdp: "v=0\r\noffer", instructions: "Be brief.", tools: [], about: { chatId: "chat-1", botId: "bot-1", botName: "Pip" } });
-  assert.deepEqual(session, { id: "live-1", kind: "webrtc", sdp: "v=0\r\nanswer" });
+  assert.deepEqual(session, { id: "live-1", kind: "webrtc", sdp: "v=0\r\nanswer", provider: "codex" });
   assert.deepEqual({ chatId: calls[0].chatId, botId: calls[0].botId, botName: calls[0].botName }, { chatId: "chat-1", botId: "bot-1", botName: "Pip" });
   assert.deepEqual(await withCodex.options("live", "codex"), { models: [], voices: [{ id: "juniper", name: "Juniper" }] });
 });
@@ -1714,7 +1717,7 @@ test("live on Azure over WebRTC: the computer posts the offer to the resource wi
   voice.set({ live: { provider: "azure" }, providers: { azure: SPEECH } });
   voice.setKey("azure", AZURE_KEY);
   const session = await voice.live({ sdp: OFFER, instructions: "Be brief.", tools: TOOLS });
-  assert.deepEqual(session, { id: "rtc_az123", kind: "webrtc", sdp: ANSWER });
+  assert.deepEqual(session, { id: "rtc_az123", kind: "webrtc", sdp: ANSWER, provider: "azure" });
   const seen = net.last();
   assert.equal(seen.url.href, "https://contoso.cognitiveservices.azure.com/openai/v1/realtime/calls");
   assert.equal(seen.headers.get("api-key"), AZURE_KEY);

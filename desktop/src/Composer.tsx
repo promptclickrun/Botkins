@@ -43,6 +43,8 @@ const NO_REFS: RailRef[] = [];
 type Props = {
   botId: string;
   chatId?: string;
+  /** The window's view generation (state.remote.selection), for the voice buttons: an action is bound to the view it was made in. */
+  selection?: number;
   listPulls?: boolean;
   sourceKey: string;
   draft: string;
@@ -97,6 +99,7 @@ function CommandIcon({ kind }: { kind: DraftCommand["kind"] }) {
 export default function Composer({
   botId,
   chatId,
+  selection,
   listPulls,
   sourceKey,
   draft,
@@ -240,7 +243,7 @@ export default function Composer({
   }, [listId, mentionAt, mentioning]);
   const quote = reply?.quote || "";
   // Dictation and Live Voice (src/ComposerVoice.tsx).
-  const voice = useComposerVoice({ chatId, bot: members?.length || textOnly ? undefined : { id: botId, look: botLook }, botName, botVoice, draft, change, input, startChat });
+  const voice = useComposerVoice({ selection, chatId, bot: members?.length || textOnly ? undefined : { id: botId, look: botLook }, botName, botVoice, draft, change, input, startChat });
   // Enter guides an active reply. Queue explicitly saves a separate turn.
   const hasContent = !!draft.trim() || !!command || mentions.length > 0 || refs.length > 0;
   const ready = hasContent || files.length > 0;

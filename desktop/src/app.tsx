@@ -919,7 +919,11 @@ function App() {
         return;
       }
       if (command === "copy") {
-        await api.copyReply(id);
+        // Another computer's chat: the reply is the one this window shows, copied to this computer's clipboard.
+        const here = state?.chats.find((c) => c.id === id);
+        const shown = state?.remote?.using || (here?.hostId ?? "local") !== "local" ? [...(here?.messages ?? [])].reverse().find((m) => m.role === "assistant" && !m.interim && m.text)?.text : undefined;
+        if (shown) await api.copyText(shown);
+        else await api.copyReply(id);
         clear();
         return;
       }
@@ -1031,6 +1035,7 @@ function App() {
       {strip.length > 0 && <WorkerStrip rows={strip} bots={state!.bots} open={openWorker} />}
       <Composer
         key={key}
+        selection={state!.remote?.selection}
         botId={(agent ?? target).id}
         chatId={key === "home" ? undefined : key}
         listPulls={key !== "home" && !!chat?.projectId && !memberHost && (!state?.remote?.using || state.remote.using.capabilities.includes("prs-v1"))}
