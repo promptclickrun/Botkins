@@ -8,7 +8,6 @@ import { IDLE_SLEEP_MS } from "../../link-host/avatar-activity.mjs";
 import type { Bot, ChatSchedule, ChatSummary, ModelInfo, ProviderStatus, Scope, SkillInfo, Workflow, WorkflowRun } from "@/link/types";
 import { byId } from "./byId";
 import { api, callHost, watchChat } from "./link";
-import { usePrefs } from "./prefs";
 import { type ChatView, type PhoneParts, useApp } from "./store";
 import { can } from "./team";
 import { activeSettingsHostId, shouldCommitHostList } from "./unified";
@@ -126,10 +125,10 @@ const inFlight = new Map<string, Promise<void>>();
 const askedSeq: Record<"models" | "providers" | "skills", number> = { models: 0, providers: 0, skills: 0 };
 
 function currentAskedHostId(): string | null {
-  const { unified, pairing } = useApp.getState();
+  const { unified, pairing, settingsHostId } = useApp.getState();
   return activeSettingsHostId({
     unified,
-    settingsHost: usePrefs.getState().settingsHost,
+    settingsHost: settingsHostId,
     primaryHostId: pairing?.serverId ?? null,
   });
 }
@@ -145,7 +144,7 @@ function useAsked<T>(
 ): T | undefined {
   const unified = useApp((state) => state.unified);
   const primaryHostId = useApp((state) => state.pairing?.serverId ?? null);
-  const settingsHost = usePrefs((s) => s.settingsHost);
+  const settingsHost = useApp((state) => state.settingsHostId);
   const targetHostId = activeSettingsHostId({ unified, settingsHost, primaryHostId });
   const value = useApp((state) => (state[hostKeyOf(name)] === targetHostId ? state[name] : undefined)) as T | undefined;
   const online = useOnline();

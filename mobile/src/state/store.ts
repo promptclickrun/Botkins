@@ -37,6 +37,8 @@ export type AppState = {
   unified: boolean;
   /** Per-computer status while unified mode is enabled. */
   unifiedHosts: UnifiedHostStatus[];
+  /** Active host-scoped Settings target (mirrors prefs.settingsHost so pure store consumers don't need to import expo-backed prefs). */
+  settingsHostId: string | null;
   link: LinkState;
   /** How the phone reaches the computer right now: null while there is no session. */
   route: LinkRoute | null;
@@ -76,6 +78,7 @@ export const useApp = create<AppState>(() => ({
   pairings: [],
   unified: false,
   unifiedHosts: [],
+  settingsHostId: null,
   link: "connecting",
   route: null,
   synced: false,
