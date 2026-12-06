@@ -342,3 +342,61 @@ test("attachment chips stay clipped inside the glass when many files are attache
   assert.ok(Number(style.borderRadius) > 0 && Number(style.borderRadius) < corner, "the row's clip is rounded inside the glass's corner");
   assert.ok(inset + Number(style.borderRadius) <= corner, "the row's rounded clip stays within the glass's corner curve");
 });
+
+test("SuggestionList rows use RNGH ScrollView and Touchable so first tap attaches /, @, and # items immediately", async (t) => {
+  const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
+  let haptics = 0;
+  const SuggestionsMod = phoneModule("../src/features/chat/Suggestions", {
+    "lucide-react-native": iconProxy,
+    "react-native": {
+      ActivityIndicator: "ActivityIndicator",
+      StyleSheet: { hairlineWidth: 0.5 },
+      View: "View",
+    },
+    "react-native-gesture-handler": {
+      ScrollView: (p: RenderedProps) => el("RNGHScrollView", p, p.children as never),
+      Touchable: (p: RenderedProps) => el("RNGHTouchable", p, p.children as never),
+    },
+    "./compose": { matchCommandOptions: () => [], toDraftCommand: (x: unknown) => x, findTrigger: () => null, MAX_MENTIONS: 12, mentionKey: () => "" },
+    "@/state/link": { api: {} },
+    "@/ui": {
+      BotAvatar: "BotAvatar",
+      haptic: { select: () => { haptics++; }, tap: () => {} },
+      radius: { sm: 10, md: 14, lg: 20, xl: 28, pill: 999 },
+      space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, huge: 32 },
+      T: "T",
+      useTheme: () => ({
+        colors: { surface: "#fff", lineStrong: "#ccc", sunken: "#eee", muted: "#666" },
+      }),
+    },
+  });
+
+  const picked: string[] = [];
+  const options = [
+    { key: "project:p1", group: "Projects", title: "Botkins", subtitle: "This chat's project", leading: "Icon", mention: { kind: "project", id: "p1", label: "Botkins" } },
+    { key: "bot:b1", group: "Bots", title: "Glory", subtitle: "Coding partner", leading: "Icon", ref: { kind: "bot", id: "b1", name: "Glory" } },
+    { key: "pr:42", group: "Pull requests", title: "#42 Fix picker", subtitle: "open", leading: "Icon", ref: { kind: "pr", number: 42, title: "Fix picker", url: "https://example.com/42" } },
+  ];
+
+  const screen = await mount(
+    el(SuggestionsMod.SuggestionList, {
+      options,
+      onPick: (opt: { key: string }) => picked.push(opt.key),
+      label: "Mention a project, page, file or pull request",
+    }),
+  );
+  t.after(screen.unmount);
+
+  const scroller = screen.root.root.find((n) => n.type === ("RNGHScrollView" as never));
+  assert.equal(scroller.props.keyboardShouldPersistTaps, "always");
+  assert.equal(scroller.props.keyboardDismissMode, "none");
+
+  const rows = screen.root.root.findAll((n) => n.type === ("RNGHTouchable" as never));
+  assert.equal(rows.length, 3, "every suggestion row uses native RNGH Touchable instead of RN Pressable");
+
+  await act(async () => {
+    (rows[0].props.onPress as () => void)();
+  });
+  assert.deepEqual(picked, ["project:p1"]);
+  assert.equal(haptics, 1);
+});
