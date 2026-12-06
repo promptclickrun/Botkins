@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createChatViewport, latestMessageKeys } from "../src/features/chat/scroll";
 import { test } from "node:test";
 import type { BoardItem, Bot, ModelInfo, RunSummary } from "../src/link/types";
-import { applyCommandOption, arrived, boardMessage, boardQuote, composeSlashPrompt, findSlashSubcommand, findTrigger, joinDictation, matchCommandOptions, mentionKey, queuedActionLabel, resolveCommandOptions, stripTrigger, teammates, toDraftCommand, tokenOf, toInput, waitingCopies, withBoardQuote } from "../src/features/chat/compose";
+import { applyCommandOption, arrived, boardMessage, boardQuote, composeSlashPrompt, findSlashSubcommand, findTrigger, joinDictation, matchCommandOptions, mentionKey, queuedActionLabel, resolveCommandOptions, stripTrigger, teammates, toDraftCommand, toInput, waitingCopies, withBoardQuote } from "../src/features/chat/compose";
 import { chatRuns, contextParts, contextPercent, contextTone, tokens, usageSummary } from "../src/features/chat/contextMath";
 import { contextFact, effortRows, modelFacts } from "../src/features/models/facts";
 import { completeUpTo } from "../link-host/parts.mjs";
@@ -77,13 +77,10 @@ test("subcommands: typed '/skill sub' up to three levels, rail options carry the
   assert.deepEqual(applyCommandOption(skill, options[1]).options, [{ name: "tomorrow", description: "Tomorrow" }]);
 });
 
-test("a record reads #label in the text, as on the desktop, and is sent without its label", () => {
+test("a record is keyed and sent without its label", () => {
   const file = { kind: "file" as const, path: "/work/notes.md", label: "notes.md" };
   const project = { kind: "project" as const, id: "p1", label: "Website" };
   const epic = { kind: "task" as const, id: "e1", label: "Billing Overhaul", taskKind: "epic" as const };
-  assert.equal(tokenOf(file), "#notes.md");
-  assert.equal(tokenOf(project), "#Website");
-  assert.equal(tokenOf(epic), "#Billing Overhaul");
   assert.equal(mentionKey(file), "file:/work/notes.md");
   assert.equal(mentionKey(epic), "task:e1");
   assert.deepEqual(toInput(file), { kind: "file", path: "/work/notes.md" });

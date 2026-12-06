@@ -5,17 +5,17 @@ import {
   MAX_MENTIONS,
   MentionChips,
   MentionMenu,
+  RefChips,
   findTrigger,
   mentionKey,
   mentionOptions,
   toInput,
-  tokenOf,
   useMentionables,
   useProjectPulls,
   type DraftMention,
 } from "./MentionMenu";
 import type { Attachment, Bot, BotLook, BotVoice, Capability, MentionInput } from "./types";
-import { draftPulls } from "../desktop/remote/client/pr-reference";
+import { addRef, MAX_RAIL_REFS, refKey, type RailRef } from "./shared/composerRail";
 import {
   filterSlashOptions,
   sharedCatalogCache,
@@ -37,6 +37,7 @@ import ProviderIcon, { hasProviderMark } from "./ProviderIcon";
 export const QuoteContext = createContext<{ quote: string; setQuote: (q: string | ((current: string) => string)) => void } | null>(null);
 
 const NO_MENTIONS: DraftMention[] = [];
+const NO_REFS: RailRef[] = [];
 
 type Props = {
   botId: string;
@@ -63,9 +64,12 @@ type Props = {
   people?: { id: string; name: string; hint?: string }[];
   /** Called when the user starts or stops typing in a multi-person chat. */
   onTyping?: (active: boolean) => void;
-  /** Records picked with "@" and "#", kept with the draft. */
+  /** Records picked with "@" and "#", kept with the draft as rail chips. */
   mentions?: DraftMention[];
   setMentions?: (list: DraftMention[]) => void;
+  /** People, bots and pull requests picked with "@" and "#": rail chips, joined to the text only when sent. */
+  refs?: RailRef[];
+  setRefs?: (list: RailRef[]) => void;
   /** Slash command, skill, or tool picked with "/", kept as a rail attachment with the draft. */
   command?: DraftCommand | null;
   setCommand?: (command: DraftCommand | null) => void;
@@ -107,6 +111,8 @@ export default function Composer({
   onTyping,
   mentions = NO_MENTIONS,
   setMentions = () => {},
+  refs = NO_REFS,
+  setRefs = () => {},
   command = null,
   setCommand = () => {},
   botName,
@@ -114,7 +120,6 @@ export default function Composer({
   botVoice,
   startChat,
 }: Props) {
-  const references = chatId ? draftPulls(draft) : [];
   const [focused, focus] = useState(false);
   const [dismissed, dismiss] = useState(false);
   const [choices, setChoices] = useState<Capability[]>(() => sharedCatalogCache.peek(botId, chatId, sourceKey)?.choices ?? []);
@@ -168,14 +173,8 @@ export default function Composer({
   const [attachError, setAttachError] = useState("");
   const [dragging, setDragging] = useState(false);
   const reply = useContext(QuoteContext);
-  // Tokens just inserted, so the menu stays closed right after a pick.
-  const [picked, setPicked] = useState<string[]>([]);
   const trigger = findTrigger(draft, caret);
-  const triggerOpen =
-    focused &&
-    !dismissed &&
-    !!trigger &&
-    !picked.some((t) => (trigger.sigil + trigger.query).startsWith(t));
+  const triggerOpen = focused && !dismissed && !!trigger;
   const found = useMentionables(triggerOpen && (trigger?.sigil === "#" || trigger?.sigil === "@"), chatId, botId);
   const pulls = useProjectPulls(listPulls && triggerOpen && trigger?.sigil === "#" ? chatId : undefined, trigger?.query ?? "");
   const mentionChoices = trigger ? mentionOptions(trigger.sigil, trigger.query, found.data, members, pulls.value?.items, people, teammates) : [];
@@ -185,6 +184,7 @@ export default function Composer({
   function pickMention(i: number) {
     const choice = mentionChoices[i];
     if (!choice || !trigger) return;
+    // A pick goes on the rail; the typed "@query" or "#query" leaves the message box.
     const m = choice.mention;
     if (m && !mentions.some((x) => mentionKey(x) === mentionKey(m))) {
       if (mentions.length >= MAX_MENTIONS) {
@@ -193,11 +193,19 @@ export default function Composer({
       }
       setMentions([...mentions, m]);
     }
-    const text = choice.token + " ";
-    const next = draft.slice(0, trigger.start) + text + draft.slice(caret);
+    if (choice.ref) {
+      const list = addRef(refs, choice.ref);
+      if (!list) {
+        setAttachError("Add up to " + MAX_RAIL_REFS + " people, bots or pull requests to one message.");
+        return;
+      }
+      setRefs(list);
+    }
+    const before = draft.slice(0, trigger.start);
+    const after = draft.slice(caret);
+    const next = /\s$/.test(before) || !before ? before + after.replace(/^ /, "") : before + after;
     change(next);
-    setPicked((p) => [...p, choice.token + " "]);
-    const at = trigger.start + text.length;
+    const at = before.length;
     setCaret(at);
     setIndex(0);
     placeCaret.current = { at, value: next };
@@ -212,11 +220,6 @@ export default function Composer({
     el.focus();
     el.setSelectionRange(want.at, want.at);
   }, [draft]);
-  // A mention whose text left the message goes with it.
-  useEffect(() => {
-    if (mentions.some((m) => !draft.includes(tokenOf(m)))) setMentions(mentions.filter((m) => draft.includes(tokenOf(m))));
-    if (!draft) setPicked([]);
-  }, [draft, mentions]);
   useEffect(() => {
     if (mentioning) document.getElementById(listId + "-x" + mentionAt)?.scrollIntoView({ block: "nearest" });
   }, [listId, mentionAt, mentioning]);
@@ -224,7 +227,7 @@ export default function Composer({
   // Dictation and Live Voice (src/ComposerVoice.tsx).
   const voice = useComposerVoice({ chatId, bot: members?.length ? undefined : { id: botId, look: botLook }, botName, botVoice, draft, change, input, startChat });
   // Enter guides an active reply. Queue explicitly saves a separate turn.
-  const hasContent = !!draft.trim() || !!command;
+  const hasContent = !!draft.trim() || !!command || mentions.length > 0 || refs.length > 0;
   const ready = hasContent || files.length > 0;
   function addFiles(list: Attachment[]) {
     if (members?.length) {
@@ -266,7 +269,7 @@ export default function Composer({
         dispatched = true;
         setFiles([]);
         setMentions([]);
-        setPicked([]);
+        setRefs([]);
         setAttachError("");
         reply?.setQuote("");
       });
@@ -406,7 +409,7 @@ export default function Composer({
       }}
     >
       {voice.strip}
-      {(quote || command || files.length > 0 || mentions.length > 0 || references.length > 0 || attachError) && (
+      {(quote || command || files.length > 0 || mentions.length > 0 || refs.length > 0 || attachError) && (
         <div className="composer-extras">
           {quote && (
             <div className="reply-quote">
@@ -417,7 +420,7 @@ export default function Composer({
               </button>
             </div>
           )}
-          {(command || files.length > 0 || mentions.length > 0 || references.length > 0) && (
+          {(command || files.length > 0 || mentions.length > 0 || refs.length > 0) && (
             <div className="composer-chips">
           {command && (
             <ul className="attach-chips command-chips" aria-label="Command">
@@ -440,11 +443,7 @@ export default function Composer({
               </li>
             </ul>
           )}
-          {references.length > 0 && <ul className="attach-chips" aria-label="Pull request references">
-            {references.map(({ url, label }) => <li key={url} className="mention-chip">
-              <a className="mention-open pr-reference" href={url} onClick={(event) => { event.preventDefault(); void window.botkins.openLink(url); }}>{label}</a>
-            </li>)}
-          </ul>}
+          <RefChips list={refs} remove={(ref) => setRefs(refs.filter((x) => refKey(x) !== refKey(ref)))} openLink={(url) => void window.botkins.openLink(url)} />
           <MentionChips list={mentions} remove={(m) => setMentions(mentions.filter((x) => x !== m))} />
           {files.length > 0 && (
             <ul className="attach-chips" aria-label="Attachments">
@@ -522,8 +521,9 @@ export default function Composer({
           onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
+            // Backspace at the very start takes the last chip off the rail.
             if (
-              command &&
+              (command || mentions.length || refs.length) &&
               e.key === "Backspace" &&
               !e.metaKey &&
               !e.ctrlKey &&
@@ -532,7 +532,9 @@ export default function Composer({
               e.currentTarget.selectionEnd === 0
             ) {
               e.preventDefault();
-              setCommand(null);
+              if (refs.length) setRefs(refs.slice(0, -1));
+              else if (mentions.length) setMentions(mentions.slice(0, -1));
+              else setCommand(null);
               return;
             }
             if (mentioning && !visible) {
