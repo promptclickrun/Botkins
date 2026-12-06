@@ -40,6 +40,10 @@ test("routeMobileCall routes testProjectRouting solely by projectId, never inspe
   const remoteProjectId = idForHost("hostB", "proj2", "hostA");
   const remoteRouted = routeMobileCall("testProjectRouting", [remoteProjectId, "plain sample"], ctx);
   assert.deepEqual(remoteRouted, { kind: "single", hostId: "hostB", args: ["proj2", "plain sample"] });
+  // Scoped host absent from pool must keep hostId="hostB" (never falling back to primaryId="hostA") so link.ts rejects with offline before any RPC.
+  const onlyA = { primaryId: "hostA", poolIds: ["hostA"], settingsHostId: "hostA" };
+  const absentRouted = routeMobileCall("testProjectRouting", [remoteProjectId, "sensitive sample"], onlyA);
+  assert.deepEqual(absentRouted, { kind: "single", hostId: "hostB", args: ["proj2", "sensitive sample"] });
 });
 
 test("the demo: a Decision model, a project's routing and Test routing over the link", async (t) => {

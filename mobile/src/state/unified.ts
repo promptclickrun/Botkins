@@ -1139,15 +1139,21 @@ export function routeMobileCall(
   }
 
   // `testProjectRouting(projectId, message, model?)` -> route solely by projectId, never inspecting free-text `message`.
+  // If projectId is scoped to a host not in the pool, fail before any RPC rather than falling back to primaryId.
   if (method === "testProjectRouting") {
     const [projectId, message, model] = args;
     const parsed = typeof projectId === "string" ? parseScopedId(projectId) : null;
-    const hostId = parsed && ctx.poolIds.includes(parsed.hostId) ? parsed.hostId : ctx.primaryId;
-    const rawProjectId = parsed && hostId === parsed.hostId ? parsed.rawId : projectId;
+    if (parsed) {
+      return {
+        kind: "single",
+        hostId: parsed.hostId,
+        args: [parsed.rawId, message, ...(model !== undefined ? [model] : [])],
+      };
+    }
     return {
       kind: "single",
-      hostId,
-      args: [rawProjectId, message, ...(model !== undefined ? [model] : [])],
+      hostId: ctx.primaryId,
+      args: [projectId, message, ...(model !== undefined ? [model] : [])],
     };
   }
 
