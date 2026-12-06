@@ -343,7 +343,8 @@ test("cancelTool ends one hung call with its reason, kills the command, and the 
   const events = [];
   session.on(e => {
     events.push(e);
-    if (e.type === "tool.execution_start") setTimeout(() => void session.cancelTool(e.data.toolCallId, "Stopped: no progress."), 50);
+    // Fire-and-forget like workspace.mjs: a timer that lands after teardown must not fail the file.
+    if (e.type === "tool.execution_start") setTimeout(() => void session.cancelTool(e.data.toolCallId, "Stopped: no progress.").catch(() => {}), 50);
   });
   let told = "";
   faux.setResponses([
