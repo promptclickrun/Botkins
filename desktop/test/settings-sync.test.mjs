@@ -149,8 +149,7 @@ test("appearance maps cleanly between desktop and mobile", () => {
     textSizePicked: true,
     agentMessages: "bubbles",
     agentBubbleColor: "#2563eb",
-    avatarAnimations: false,
-  });
+  }, "Animations stays per device and is not mapped");
 
   const back = mobilePrefsToHostAppearance(
     { mode: "light", lightTheme: "tidepool", darkTheme: "tidepool", backdrop: "grid", font: "mono", textSize: 14, agentMessages: "canvas", agentBubbleColor: "theme", avatarAnimations: true },
@@ -165,7 +164,6 @@ test("appearance maps cleanly between desktop and mobile", () => {
     textSize: "small",
     agentMessages: "canvas",
     agentBubble: "theme",
-    avatarAnimations: true,
   });
 });
 

@@ -183,7 +183,7 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
   assert.equal(prefsStore.getState().textSize, 18);
   assert.equal(prefsStore.getState().agentMessages, "bubbles");
   assert.equal(prefsStore.getState().agentBubbleColor, "#2563eb");
-  assert.equal(prefsStore.getState().avatarAnimations, false);
+  assert.equal(prefsStore.getState().avatarAnimations, true, "Animations stays per device: the computer's switch never moves the phone's");
   assert.deepEqual(prefsStore.getState().bar, ["market", "chats"]);
   assert.equal(chatStore.getState().steps, "folded");
   assert.equal(chatStore.getState().thinking, "hide");
@@ -192,10 +192,10 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
   assert.equal(chatStore.getState().timestamps, true);
 
   // User changes on mobile push back to the host.
-  prefsStub.setPrefs({ mode: "light", backdrop: "grid" });
+  prefsStub.setPrefs({ mode: "light", backdrop: "grid", avatarAnimations: false });
   chatStub.setChatPrefs({ steps: "failed", updates: true });
   assert.equal(pushed.length, 2);
-  assert.deepEqual(pushed[0], { appearance: { theme: "light", backdrop: "grid" } });
+  assert.deepEqual(pushed[0], { appearance: { theme: "light", backdrop: "grid" } }, "the phone's Animations switch is not sent");
   assert.deepEqual(pushed[1], { chatDisplay: { steps: "failed", updates: true }, showUpdates: true });
 });
 
