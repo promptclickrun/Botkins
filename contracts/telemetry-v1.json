@@ -1,0 +1,1129 @@
+{
+  "$comment": "Canonical Botkins telemetry schema v1. The Worker (telemetry/src/schema.ts) enforces it; the apps mirror it. Edit both together: telemetry/test/schema.test.mjs fails when they differ. Never loosen a pattern without a privacy review.",
+  "version": 1,
+  "limits": {
+    "minEvents": 1,
+    "maxEvents": 50,
+    "maxWireBytes": 65536,
+    "maxDecompressedBytes": 262144,
+    "maxAgeMs": 604800000,
+    "maxFutureMs": 3600000,
+    "maxFrames": 64,
+    "maxFramesJsonChars": 8192
+  },
+  "publicSources": [
+    "desktop",
+    "host",
+    "mobile"
+  ],
+  "rpcOnlySources": [
+    "relay"
+  ],
+  "types": {
+    "ms": {
+      "kind": "integer",
+      "min": 0,
+      "max": 86400000
+    },
+    "count": {
+      "kind": "integer",
+      "min": 0,
+      "max": 100000
+    },
+    "bool": {
+      "kind": "boolean"
+    },
+    "version": {
+      "kind": "pattern",
+      "pattern": "^[0-9]{1,4}(\\.[0-9]{1,4}){0,3}$"
+    },
+    "code": {
+      "kind": "pattern",
+      "pattern": "^[a-z0-9_]{1,64}$"
+    },
+    "uuid": {
+      "kind": "pattern",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "hexuuid": {
+      "kind": "pattern",
+      "pattern": "^[0-9a-fA-F-]{32,36}$",
+      "normalize": "lowercase"
+    },
+    "frames": {
+      "kind": "frames",
+      "entry": {
+        "b": {
+          "type": "hexuuid"
+        },
+        "o": {
+          "type": "offset",
+          "min": 0
+        }
+      }
+    }
+  },
+  "context": {
+    "desktop": {
+      "appVersion": {
+        "type": "version"
+      },
+      "build": {
+        "type": "pattern",
+        "pattern": "^[0-9]{1,7}$"
+      },
+      "os": {
+        "type": "enum",
+        "values": [
+          "macos",
+          "windows",
+          "linux",
+          "ios",
+          "ipados",
+          "android",
+          "other"
+        ]
+      },
+      "osVersion": {
+        "type": "version"
+      },
+      "arch": {
+        "type": "enum",
+        "values": [
+          "arm64",
+          "x64",
+          "other"
+        ]
+      },
+      "deviceClass": {
+        "type": "enum",
+        "values": [
+          "desktop",
+          "server",
+          "phone",
+          "tablet"
+        ]
+      },
+      "channel": {
+        "type": "enum",
+        "values": [
+          "dev",
+          "release",
+          "testflight",
+          "store"
+        ]
+      }
+    },
+    "host": {
+      "appVersion": {
+        "type": "version"
+      },
+      "build": {
+        "type": "pattern",
+        "pattern": "^[0-9]{1,7}$"
+      },
+      "os": {
+        "type": "enum",
+        "values": [
+          "macos",
+          "windows",
+          "linux",
+          "ios",
+          "ipados",
+          "android",
+          "other"
+        ]
+      },
+      "osVersion": {
+        "type": "version"
+      },
+      "arch": {
+        "type": "enum",
+        "values": [
+          "arm64",
+          "x64",
+          "other"
+        ]
+      },
+      "deviceClass": {
+        "type": "enum",
+        "values": [
+          "desktop",
+          "server",
+          "phone",
+          "tablet"
+        ]
+      },
+      "channel": {
+        "type": "enum",
+        "values": [
+          "dev",
+          "release",
+          "testflight",
+          "store"
+        ]
+      }
+    },
+    "mobile": {
+      "appVersion": {
+        "type": "version"
+      },
+      "build": {
+        "type": "pattern",
+        "pattern": "^[0-9]{1,7}$"
+      },
+      "os": {
+        "type": "enum",
+        "values": [
+          "macos",
+          "windows",
+          "linux",
+          "ios",
+          "ipados",
+          "android",
+          "other"
+        ]
+      },
+      "osVersion": {
+        "type": "version"
+      },
+      "arch": {
+        "type": "enum",
+        "values": [
+          "arm64",
+          "x64",
+          "other"
+        ]
+      },
+      "deviceClass": {
+        "type": "enum",
+        "values": [
+          "desktop",
+          "server",
+          "phone",
+          "tablet"
+        ]
+      },
+      "channel": {
+        "type": "enum",
+        "values": [
+          "dev",
+          "release",
+          "testflight",
+          "store"
+        ]
+      }
+    }
+  },
+  "events": {
+    "desktop": {
+      "app.opened": {
+        "props": {
+          "coldStart": {
+            "type": "bool"
+          }
+        }
+      },
+      "session.ended": {
+        "props": {
+          "durationMs": {
+            "type": "ms"
+          },
+          "foregroundMs": {
+            "type": "ms"
+          }
+        }
+      },
+      "feature.used": {
+        "props": {
+          "feature": {
+            "type": "enum",
+            "required": true,
+            "values": [
+              "chat_sent",
+              "chat_created",
+              "bot_created",
+              "routine_created",
+              "routine_run",
+              "task_created",
+              "workflow_run",
+              "space_opened",
+              "panel_created",
+              "wiki_edited",
+              "voice_dictation",
+              "voice_live",
+              "voice_read_aloud",
+              "screen_viewed",
+              "computer_use",
+              "browser_used",
+              "plugin_installed",
+              "skill_installed",
+              "mcp_added",
+              "marketplace_opened",
+              "phone_paired",
+              "team_invite",
+              "feedback_sent",
+              "settings_opened",
+              "search_opened",
+              "file_attached",
+              "export_used",
+              "widget_opened",
+              "notification_opened",
+              "share_sheet"
+            ]
+          }
+        }
+      },
+      "perf.launch": {
+        "props": {
+          "ms": {
+            "type": "ms",
+            "required": true
+          }
+        }
+      },
+      "perf.reconnect": {
+        "props": {
+          "ms": {
+            "type": "ms"
+          },
+          "attempts": {
+            "type": "count"
+          },
+          "outcome": {
+            "type": "enum",
+            "values": [
+              "ok",
+              "failed"
+            ]
+          },
+          "route": {
+            "type": "enum",
+            "values": [
+              "direct",
+              "relay"
+            ]
+          }
+        }
+      },
+      "error": {
+        "props": {
+          "code": {
+            "type": "enum",
+            "required": true,
+            "values": [
+              "econnreset",
+              "econnrefused",
+              "etimedout",
+              "enotfound",
+              "ehostunreach",
+              "enetunreach",
+              "eai_again",
+              "epipe",
+              "enoent",
+              "eacces",
+              "eperm",
+              "enospc",
+              "ebusy",
+              "eexist",
+              "emfile",
+              "enfile",
+              "eisdir",
+              "enotdir",
+              "einval",
+              "erofs",
+              "ecanceled",
+              "err_invalid_arg_type",
+              "err_invalid_url",
+              "err_network",
+              "aborterror",
+              "timeouterror",
+              "typeerror",
+              "rangeerror",
+              "syntaxerror",
+              "referenceerror",
+              "urierror",
+              "domexception",
+              "error",
+              "unknown"
+            ]
+          },
+          "stage": {
+            "type": "enum",
+            "values": [
+              "unhandled_rejection",
+              "save",
+              "load",
+              "connect",
+              "sync",
+              "turn",
+              "render",
+              "startup",
+              "shutdown",
+              "other"
+            ]
+          }
+        }
+      },
+      "crash": {
+        "props": {
+          "kind": {
+            "type": "enum",
+            "required": true,
+            "values": [
+              "main",
+              "renderer",
+              "gpu",
+              "utility",
+              "host",
+              "js",
+              "native"
+            ]
+          },
+          "reason": {
+            "type": "enum",
+            "values": [
+              "abnormal_exit",
+              "killed",
+              "crashed",
+              "oom",
+              "launch_failed",
+              "integrity_failure",
+              "econnreset",
+              "econnrefused",
+              "etimedout",
+              "enotfound",
+              "ehostunreach",
+              "enetunreach",
+              "eai_again",
+              "epipe",
+              "enoent",
+              "eacces",
+              "eperm",
+              "enospc",
+              "ebusy",
+              "eexist",
+              "emfile",
+              "enfile",
+              "eisdir",
+              "enotdir",
+              "einval",
+              "erofs",
+              "ecanceled",
+              "err_invalid_arg_type",
+              "err_invalid_url",
+              "err_network",
+              "aborterror",
+              "timeouterror",
+              "typeerror",
+              "rangeerror",
+              "syntaxerror",
+              "referenceerror",
+              "urierror",
+              "domexception",
+              "error",
+              "unknown"
+            ]
+          },
+          "exceptionType": {
+            "type": "count"
+          },
+          "exceptionCode": {
+            "type": "count"
+          },
+          "signal": {
+            "type": "count"
+          },
+          "frames": {
+            "type": "frames"
+          }
+        }
+      },
+      "hang": {
+        "props": {
+          "kind": {
+            "type": "enum",
+            "required": true,
+            "values": [
+              "event_loop",
+              "renderer",
+              "js",
+              "native"
+            ]
+          },
+          "durationMs": {
+            "type": "ms"
+          },
+          "frames": {
+            "type": "frames"
+          }
+        }
+      },
+      "telemetry.toggled": {
+        "props": {
+          "enabled": {
+            "type": "bool"
+          }
+        }
+      },
+      "host.started": {
+        "props": {}
+      },
+      "turn.completed": {
+        "props": {
+          "durationMs": {
+            "type": "ms"
+          },
+          "firstTokenMs": {
+            "type": "ms"
+          },
+          "toolCalls": {
+            "type": "count"
+          },
+          "toolFailures": {
+            "type": "count"
+          },
+          "outcome": {
+            "type": "enum",
+            "values": [
+              "ok",
+              "failed",
+              "stopped",
+              "interrupted"
+            ]
+          },
+          "harness": {
+            "type": "enum",
+            "values": [
+              "botkins",
+              "copilot",
+              "claude",
+              "codex",
+              "opencode",
+              "pi",
+              "omp",
+              "gemini",
+              "goose",
+              "keyed",
+              "acp",
+              "hermes",
+              "openclaw",
+              "custom"
+            ]
+          },
+          "kind": {
+            "type": "enum",
+            "values": [
+              "chat",
+              "group",
+              "routine",
+              "task",
+              "panel",
+              "workflow",
+              "other"
+            ]
+          }
+        }
+      }
+    },
+    "host": {
+      "app.opened": {
+        "props": {
+          "coldStart": {
+            "type": "bool"
+          }
+        }
+      },
+      "session.ended": {
+        "props": {
+          "durationMs": {
+            "type": "ms"
+          },
+          "foregroundMs": {
+            "type": "ms"
+          }
+        }
+      },
+      "feature.used": {
+        "props": {
+          "feature": {
+            "type": "enum",
+            "required": true,
+            "values": [
+              "chat_sent",
+              "chat_created",
+              "bot_created",
+              "routine_created",
+              "routine_run",
+              "task_created",
+              "workflow_run",
+              "space_opened",
+              "panel_created",
+              "wiki_edited",
+              "voice_dictation",
+              "voice_live",
+              "voice_read_aloud",
+              "screen_viewed",
+              "computer_use",
+              "browser_used",
+              "plugin_installed",
+              "skill_installed",
+              "mcp_added",
+              "marketplace_opened",
+              "phone_paired",
+              "team_invite",
+              "feedback_sent",
+              "settings_opened",
+              "search_opened",
+              "file_attached",
+              "export_used",
+              "widget_opened",
+              "notification_opened",
+              "share_sheet"
+            ]
+          }
+        }
+      },
+      "perf.launch": {
+        "props": {
+          "ms": {
+            "type": "ms",
+            "required": true
+          }
+        }
+      },
+      "perf.reconnect": {
+        "props": {
+          "ms": {
+            "type": "ms"
+          },
+          "attempts": {
+            "type": "count"
+          },
+          "outcome": {
+            "type": "enum",
+            "values": [
+              "ok",
+              "failed"
+            ]
+          },
+          "route": {
+            "type": "enum",
+            "values": [
+              "direct",
+              "relay"
+            ]
+          }
+        }
+      },
+      "error": {
+        "props": {
+          "code": {
+            "type": "enum",
+            "required": true,
+            "values": [
+              "econnreset",
+              "econnrefused",
+              "etimedout",
+              "enotfound",
+              "ehostunreach",
+              "enetunreach",
+              "eai_again",
+              "epipe",
+              "enoent",
+              "eacces",
+              "eperm",
+              "enospc",
+              "ebusy",
+              "eexist",
+              "emfile",
+              "enfile",
+              "eisdir",
+              "enotdir",
+              "einval",
+              "erofs",
+              "ecanceled",
+              "err_invalid_arg_type",
+              "err_invalid_url",
+              "err_network",
+              "aborterror",
+              "timeouterror",
+              "typeerror",
+              "rangeerror",
+              "syntaxerror",
+              "referenceerror",
+              "urierror",
+              "domexception",
+              "error",
+              "unknown"
+            ]
+          },
+          "stage": {
+            "type": "enum",
+            "values": [
+              "unhandled_rejection",
+              "save",
+              "load",
+              "connect",
+              "sync",
+              "turn",
+              "render",
+              "startup",
+              "shutdown",
+              "other"
+            ]
+          }
+        }
+      },
+      "crash": {
+        "props": {
+          "kind": {
+            "type": "enum",
+            "required": true,
+            "values": [
+              "main",
+              "renderer",
+              "gpu",
+              "utility",
+              "host",
+              "js",
+              "native"
+            ]
+          },
+          "reason": {
+            "type": "enum",
+            "values": [
+              "abnormal_exit",
+              "killed",
+              "crashed",
+              "oom",
+              "launch_failed",
+              "integrity_failure",
+              "econnreset",
+              "econnrefused",
+              "etimedout",
+              "enotfound",
+              "ehostunreach",
+              "enetunreach",
+              "eai_again",
+              "epipe",
+              "enoent",
+              "eacces",
+              "eperm",
+              "enospc",
+              "ebusy",
+              "eexist",
+              "emfile",
+              "enfile",
+              "eisdir",
+              "enotdir",
+              "einval",
+              "erofs",
+              "ecanceled",
+              "err_invalid_arg_type",
+              "err_invalid_url",
+              "err_network",
+              "aborterror",
+              "timeouterror",
+              "typeerror",
+              "rangeerror",
+              "syntaxerror",
+              "referenceerror",
+              "urierror",
+              "domexception",
+              "error",
+              "unknown"
+            ]
+          },
+          "exceptionType": {
+            "type": "count"
+          },
+          "exceptionCode": {
+            "type": "count"
+          },
+          "signal": {
+            "type": "count"
+          },
+          "frames": {
+            "type": "frames"
+          }
+        }
+      },
+      "hang": {
+        "props": {
+          "kind": {
+            "type": "enum",
+            "required": true,
+            "values": [
+              "event_loop",
+              "renderer",
+              "js",
+              "native"
+            ]
+          },
+          "durationMs": {
+            "type": "ms"
+          },
+          "frames": {
+            "type": "frames"
+          }
+        }
+      },
+      "telemetry.toggled": {
+        "props": {
+          "enabled": {
+            "type": "bool"
+          }
+        }
+      },
+      "host.started": {
+        "props": {}
+      },
+      "turn.completed": {
+        "props": {
+          "durationMs": {
+            "type": "ms"
+          },
+          "firstTokenMs": {
+            "type": "ms"
+          },
+          "toolCalls": {
+            "type": "count"
+          },
+          "toolFailures": {
+            "type": "count"
+          },
+          "outcome": {
+            "type": "enum",
+            "values": [
+              "ok",
+              "failed",
+              "stopped",
+              "interrupted"
+            ]
+          },
+          "harness": {
+            "type": "enum",
+            "values": [
+              "botkins",
+              "copilot",
+              "claude",
+              "codex",
+              "opencode",
+              "pi",
+              "omp",
+              "gemini",
+              "goose",
+              "keyed",
+              "acp",
+              "hermes",
+              "openclaw",
+              "custom"
+            ]
+          },
+          "kind": {
+            "type": "enum",
+            "values": [
+              "chat",
+              "group",
+              "routine",
+              "task",
+              "panel",
+              "workflow",
+              "other"
+            ]
+          }
+        }
+      }
+    },
+    "mobile": {
+      "app.opened": {
+        "props": {
+          "coldStart": {
+            "type": "bool"
+          }
+        }
+      },
+      "session.ended": {
+        "props": {
+          "durationMs": {
+            "type": "ms"
+          },
+          "foregroundMs": {
+            "type": "ms"
+          }
+        }
+      },
+      "feature.used": {
+        "props": {
+          "feature": {
+            "type": "enum",
+            "required": true,
+            "values": [
+              "chat_sent",
+              "chat_created",
+              "bot_created",
+              "routine_created",
+              "routine_run",
+              "task_created",
+              "workflow_run",
+              "space_opened",
+              "panel_created",
+              "wiki_edited",
+              "voice_dictation",
+              "voice_live",
+              "voice_read_aloud",
+              "screen_viewed",
+              "computer_use",
+              "browser_used",
+              "plugin_installed",
+              "skill_installed",
+              "mcp_added",
+              "marketplace_opened",
+              "phone_paired",
+              "team_invite",
+              "feedback_sent",
+              "settings_opened",
+              "search_opened",
+              "file_attached",
+              "export_used",
+              "widget_opened",
+              "notification_opened",
+              "share_sheet"
+            ]
+          }
+        }
+      },
+      "perf.launch": {
+        "props": {
+          "ms": {
+            "type": "ms",
+            "required": true
+          }
+        }
+      },
+      "perf.reconnect": {
+        "props": {
+          "ms": {
+            "type": "ms"
+          },
+          "attempts": {
+            "type": "count"
+          },
+          "outcome": {
+            "type": "enum",
+            "values": [
+              "ok",
+              "failed"
+            ]
+          },
+          "route": {
+            "type": "enum",
+            "values": [
+              "direct",
+              "relay"
+            ]
+          }
+        }
+      },
+      "error": {
+        "props": {
+          "code": {
+            "type": "enum",
+            "required": true,
+            "values": [
+              "econnreset",
+              "econnrefused",
+              "etimedout",
+              "enotfound",
+              "ehostunreach",
+              "enetunreach",
+              "eai_again",
+              "epipe",
+              "enoent",
+              "eacces",
+              "eperm",
+              "enospc",
+              "ebusy",
+              "eexist",
+              "emfile",
+              "enfile",
+              "eisdir",
+              "enotdir",
+              "einval",
+              "erofs",
+              "ecanceled",
+              "err_invalid_arg_type",
+              "err_invalid_url",
+              "err_network",
+              "aborterror",
+              "timeouterror",
+              "typeerror",
+              "rangeerror",
+              "syntaxerror",
+              "referenceerror",
+              "urierror",
+              "domexception",
+              "error",
+              "unknown"
+            ]
+          },
+          "stage": {
+            "type": "enum",
+            "values": [
+              "unhandled_rejection",
+              "save",
+              "load",
+              "connect",
+              "sync",
+              "turn",
+              "render",
+              "startup",
+              "shutdown",
+              "other"
+            ]
+          }
+        }
+      },
+      "crash": {
+        "props": {
+          "kind": {
+            "type": "enum",
+            "required": true,
+            "values": [
+              "main",
+              "renderer",
+              "gpu",
+              "utility",
+              "host",
+              "js",
+              "native"
+            ]
+          },
+          "reason": {
+            "type": "enum",
+            "values": [
+              "abnormal_exit",
+              "killed",
+              "crashed",
+              "oom",
+              "launch_failed",
+              "integrity_failure",
+              "econnreset",
+              "econnrefused",
+              "etimedout",
+              "enotfound",
+              "ehostunreach",
+              "enetunreach",
+              "eai_again",
+              "epipe",
+              "enoent",
+              "eacces",
+              "eperm",
+              "enospc",
+              "ebusy",
+              "eexist",
+              "emfile",
+              "enfile",
+              "eisdir",
+              "enotdir",
+              "einval",
+              "erofs",
+              "ecanceled",
+              "err_invalid_arg_type",
+              "err_invalid_url",
+              "err_network",
+              "aborterror",
+              "timeouterror",
+              "typeerror",
+              "rangeerror",
+              "syntaxerror",
+              "referenceerror",
+              "urierror",
+              "domexception",
+              "error",
+              "unknown"
+            ]
+          },
+          "exceptionType": {
+            "type": "count"
+          },
+          "exceptionCode": {
+            "type": "count"
+          },
+          "signal": {
+            "type": "count"
+          },
+          "frames": {
+            "type": "frames"
+          }
+        }
+      },
+      "hang": {
+        "props": {
+          "kind": {
+            "type": "enum",
+            "required": true,
+            "values": [
+              "event_loop",
+              "renderer",
+              "js",
+              "native"
+            ]
+          },
+          "durationMs": {
+            "type": "ms"
+          },
+          "frames": {
+            "type": "frames"
+          }
+        }
+      },
+      "telemetry.toggled": {
+        "props": {
+          "enabled": {
+            "type": "bool"
+          }
+        }
+      },
+      "app.backgrounded": {
+        "props": {
+          "foregroundMs": {
+            "type": "ms"
+          }
+        }
+      }
+    },
+    "relay": {
+      "feedback.sent": {
+        "props": {
+          "result": {
+            "type": "code",
+            "required": true
+          },
+          "status": {
+            "type": "count"
+          },
+          "source": {
+            "type": "enum",
+            "values": [
+              "app",
+              "website"
+            ]
+          }
+        }
+      },
+      "push.sent": {
+        "props": {
+          "result": {
+            "type": "code",
+            "required": true
+          },
+          "count": {
+            "type": "count"
+          }
+        }
+      }
+    }
+  }
+}

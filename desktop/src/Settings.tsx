@@ -36,7 +36,7 @@ import {
 } from "lucide-react";
 import { TAB_LABELS } from "./settingsLayout";
 import { GlassTabBar } from "./GlisseUI";
-import type { AppUpdate, AppInfo, Bot, MarketAgentTemplate, Preferences, State, NotificationSettings } from "./types";
+import type { AppUpdate, AppInfo, TelemetryStatus, Bot, MarketAgentTemplate, Preferences, State, NotificationSettings } from "./types";
 import ModelPicker from "./ModelPicker";
 import ModelHolds from "./ModelHolds";
 import { useModelCatalog } from "./providers";
@@ -612,12 +612,14 @@ function Feedback() {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [sent, setSent] = useState<{ number: number; url: string } | null>(null);
+  // Checked by default: the issue then lists the version, the OS, the Object ID and the Device ID.
+  const [diagnostics, setDiagnostics] = useState(true);
   const ready = title.trim().length >= 4 && body.trim().length >= 4 && !busy;
   async function send() {
     setBusy(true);
     setProblem("");
     try {
-      setSent(await api.sendFeedback({ kind, title: title.trim(), body: body.trim() }));
+      setSent(await api.sendFeedback({ kind, title: title.trim(), body: body.trim(), diagnostics }));
       setTitle("");
       setBody("");
     } catch (error) { setProblem(errorText(error)); }
@@ -635,7 +637,7 @@ function Feedback() {
   );
   return (
     <Group
-      footer="Opens a public GitHub issue with your app version and platform. Leave out anything private."
+      footer={diagnostics ? "Opens a public GitHub issue with your text, app version, OS, Object ID and Device ID. Leave out anything private." : "Opens a public GitHub issue with your text only. Leave out anything private."}
       actions={<button type="button" className="set-button primary" disabled={!ready} onClick={() => void send()}>{busy ? "Sending\u2026" : kind === "bug" ? "Report bug" : "Send request"}</button>}
     >
       <Row label="Kind">
@@ -650,7 +652,23 @@ function Feedback() {
       <Row label={kind === "bug" ? "What happened" : "Details"} help={problem || undefined} stacked>
         {(id, describedBy) => <textarea id={id} aria-describedby={describedBy} rows={8} value={body} maxLength={8000} placeholder={kind === "bug" ? "What you did, what you expected, and what happened instead." : "What it would let you do"} onChange={(e) => setBody(e.target.value)} />}
       </Row>
+      <label className="set-check">
+        <input type="checkbox" checked={diagnostics} onChange={(e) => setDiagnostics(e.target.checked)} />
+        You agree to include app analytics for diagnostics
+      </label>
     </Group>
+  );
+}
+
+/** One random id with a Copy button (Settings › About). */
+function IdRow({ label, help, value, copied, onCopy }: { label: string; help: string; value: string; copied: boolean; onCopy: () => void }) {
+  return (
+    <Row label={label} help={help}>
+      {(id, describedBy) => <div className="set-buttons">
+        <code className="set-id" aria-describedby={describedBy}>{value}</code>
+        <button id={id} type="button" className="set-button" aria-label={"Copy " + label} onClick={onCopy}>{copied ? "Copied" : "Copy"}</button>
+      </div>}
+    </Row>
   );
 }
 
@@ -680,8 +698,18 @@ function About() {
     : status === "checking" ? "Checking GitHub…" : status === "downloading" ? "Downloading update…" : status === "restarting" ? "Restarting after the current request…" : "";
   useEffect(() => {
     api.appInfo().then(setInfo).catch(() => {});
+    api.telemetryStatus().then(setTelemetry).catch(() => {});
   }, []);
+  const [telemetry, setTelemetry] = useState<TelemetryStatus>();
+  const [copied, setCopied] = useState("");
+  const copy = (what: string, value: string) => {
+    void api.copyText(value).then(() => {
+      setCopied(what);
+      window.setTimeout(() => setCopied((now) => (now === what ? "" : now)), 1500);
+    }, () => {});
+  };
   const platform: Record<string, string> = { darwin: "macOS", win32: "Windows", linux: "Linux" };
+  const lockedWhy = telemetry?.locked === "DO_NOT_TRACK" ? "Off because DO_NOT_TRACK is set on this computer." : telemetry?.locked === "BOTKINS_TELEMETRY" ? "Off because BOTKINS_TELEMETRY=0 is set on this computer." : telemetry?.locked === "config" ? "Off in this computer's config." : "";
   return (
     <>
       <div className="set-about">
@@ -711,6 +739,25 @@ function About() {
         <ValueRow label="Chromium" value={info?.chrome ?? "…"} />
         <ValueRow label="Platform" value={info ? platform[info.platform] ?? info.platform : "…"} />
       </Group>
+      {telemetry && (
+        <Group
+          title="Privacy"
+          footer="Botkins sends no personal data: never what you or your bots write, file names, names, emails or addresses. The IDs are random and not made from your account or this computer."
+        >
+          <SwitchRow
+            label="Share usage and diagnostics"
+            help={lockedWhy || "Which features are used, how long the app is open, timings, errors, crashes and hangs. Turning it off stops sending at once."}
+            checked={telemetry.enabled}
+            disabled={!!telemetry.locked}
+            onChange={async (on) => {
+              try { setTelemetry(await api.setTelemetry(on)); }
+              catch (error) { setProblem(errorText(error)); }
+            }}
+          />
+          <IdRow label="Object ID" help="You, across your computers and phones." value={telemetry.objectId} copied={copied === "object"} onCopy={() => copy("object", telemetry.objectId)} />
+          <IdRow label="Device ID" help="This computer." value={telemetry.deviceId} copied={copied === "device"} onCopy={() => copy("device", telemetry.deviceId)} />
+        </Group>
+      )}
     </>
   );
 }

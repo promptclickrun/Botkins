@@ -116,8 +116,8 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
     words: "harness botkins pi omp copilot sdk provider cli codex claude code opencode tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
   },
   experimental: { label: "Experimental", about: "Early features in preview.", words: "proactive beta" },
-  feedback: { label: "Send feedback", about: "Report a bug or request a feature.", words: "bug feature issue report" },
-  about: { label: "About", about: "Version, updates, and feedback.", words: "version update electron chromium platform" },
+  feedback: { label: "Send feedback", about: "Report a bug or request a feature.", words: "bug feature issue report diagnostics" },
+  about: { label: "About", about: "Version, updates, privacy, and feedback.", words: "version update electron chromium platform privacy telemetry analytics usage diagnostics object id device id" },
 };
 
 /** The side-list entry a page sits under. */

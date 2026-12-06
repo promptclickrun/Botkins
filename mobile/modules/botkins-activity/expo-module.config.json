@@ -1,4 +1,4 @@
 {
   "platforms": ["apple"],
-  "apple": { "modules": ["BotkinsActivityModule", "BotkinsShortcutsModule", "BotkinsEnergyModule"], "appDelegateSubscribers": ["BotkinsAnswersAppDelegate"] }
+  "apple": { "modules": ["BotkinsActivityModule", "BotkinsShortcutsModule", "BotkinsEnergyModule", "BotkinsDiagnosticsModule"], "appDelegateSubscribers": ["BotkinsAnswersAppDelegate"] }
 }

@@ -7,6 +7,7 @@ import * as Application from "expo-application";
 import { File, Paths } from "expo-file-system";
 import { type CrashNote, crashNote, parseCrashNote } from "./crashNote";
 import { showToast } from "./store";
+import { recordCrash } from "./telemetry";
 
 const file = () => new File(Paths.document, "last-crash.json");
 
@@ -75,7 +76,10 @@ export function watchForCrashes(): void {
     crashHandler({
       dev: __DEV__,
       before,
-      keep: (error) => keepCrash(error, "error"),
+      keep: (error) => {
+        keepCrash(error, "error");
+        recordCrash(error);
+      },
       tell: () => showToast("Something went wrong. Settings › About has the details.", "error"),
     }),
   );

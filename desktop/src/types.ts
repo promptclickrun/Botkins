@@ -2697,8 +2697,15 @@ declare global {
       installAppUpdate(): Promise<AppUpdate>;
       openAppRelease(): Promise<void>;
       appInfo(): Promise<AppInfo>;
-      /** A bug report or feature request becomes an issue on the Botkins repo, sent by this computer. */
-      sendFeedback(report: { kind: "bug" | "feature"; title: string; body: string }): Promise<{ number: number; url: string }>;
+      /**
+       * A bug report or feature request becomes an issue on the Botkins repo, sent by this computer. `diagnostics`
+       * (default true: "You agree to include app analytics for diagnostics") adds the version, the OS, the Object ID
+       * and the Device ID; false leaves all four out.
+       */
+      sendFeedback(report: { kind: "bug" | "feature"; title: string; body: string; diagnostics?: boolean }): Promise<{ number: number; url: string }>;
+      /** Usage and diagnostics ("telemetry-v1", docs/telemetry.md): the switch and the random ids. */
+      telemetryStatus(): Promise<TelemetryStatus>;
+      setTelemetry(on: boolean): Promise<TelemetryStatus>;
       // Phone access (Settings › Phone). State.phones.revision goes up when phoneLink() may have changed.
       phoneLink(): Promise<PhoneLink>;
       setPhoneLink(enabled: boolean): Promise<PhoneLink>;
@@ -3734,6 +3741,16 @@ export type AppUpdate = {
   last?: { at: string; from: string; to: string; ok: boolean; message?: string };
 };
 export type AppInfo = { version: string; electron: string; chrome: string; platform: string };
+/** Usage and diagnostics on a computer (desktop/telemetry.mjs). `locked` names what keeps it off for good. */
+export type TelemetryStatus = {
+  enabled: boolean;
+  chosen: boolean;
+  locked: "DO_NOT_TRACK" | "BOTKINS_TELEMETRY" | "config" | null;
+  objectId: string;
+  deviceId: string;
+  source: "desktop" | "host";
+  trial?: boolean;
+};
 export type BackdropId = "clean" | "mesh" | "botkins" | "grid";
 export type Appearance = {
   /** System, light or dark. */

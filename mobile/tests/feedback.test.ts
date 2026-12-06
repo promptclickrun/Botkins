@@ -46,7 +46,7 @@ test("a phone's report is signed by the computer and comes back as the issue", a
   const { link, parts, seen, call, done } = await setup();
   try {
     assert.ok(parts.meta.capabilities.includes("feedback-v1"));
-    const answer = await call("link.feedback.send", { kind: "bug", title: "List jumps", body: "Opening a chat scrolls to the top.", app: "Botkins iOS", version: "0.17.16", platform: "iOS 26.1" });
+    const answer = await call("link.feedback.send", { kind: "bug", title: "List jumps", body: "Opening a chat scrolls to the top.", diagnostics: true, app: "Botkins iOS", version: "0.17.16", platform: "iOS 26.1" });
     assert.deepEqual(answer, { number: 7, url: "https://github.com/promptclickrun/Botkins/issues/7" });
     assert.equal(seen.length, 1);
     assert.equal(seen[0]!.url, "https://relay.test/v1/feedback");
