@@ -1,0 +1,311 @@
+/* A project's workspace ("project-chat-v1", src/ProjectWorkspace.tsx): threads, the open chat, context. */
+.project-workspace > .pw-threads,
+.project-workspace > .pw-context {
+  flex: none;
+  height: 100%;
+  overflow-y: auto;
+  background: var(--canvas);
+}
+.project-workspace > .pw-threads {
+  display: block;
+  width: 248px;
+  padding: 16px 8px 24px;
+  border-right: 1px solid var(--line);
+}
+.project-workspace > .pw-context {
+  width: 280px;
+  padding: 16px;
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+/* The chat sits between the two rails. */
+.project-workspace > :not(.pw-threads):not(.pw-context) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.project-workspace > .pw-context:last-child {
+  flex: none;
+}
+@media (max-width: 1100px) {
+  .project-workspace > .pw-context {
+    display: none;
+  }
+}
+
+.pw-rail-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 12px;
+}
+.pw-project-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink);
+  font: 700 17px/22px var(--font-display);
+  text-align: left;
+  cursor: pointer;
+}
+.pw-project-name span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pw-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  color: var(--line-strong);
+  background: currentColor;
+}
+.pw-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.project-workspace .pw-pinned,
+.project-workspace .pw-thread {
+  width: 100%;
+  height: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink);
+  font: 400 14px/20px var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.pw-pinned {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.pw-pinned span:not(.pw-status) {
+  flex: 1 1 auto;
+}
+.pw-project-name:hover,
+.pw-icon:hover,
+.pw-pinned:hover,
+.pw-thread:hover,
+.pw-project-name:focus-visible,
+.pw-icon:focus-visible,
+.pw-pinned:focus-visible,
+.pw-thread:focus-visible {
+  background: var(--hover);
+}
+.pw-pinned.current,
+.pw-thread.current {
+  background: var(--accent-soft);
+}
+.project-workspace .pw-group {
+  margin-top: 12px;
+}
+.pw-group ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pw-label {
+  margin: 0;
+  padding: 4px 10px;
+  color: var(--muted);
+  font: 700 12px/16px var(--font-body);
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+.pw-avatar-gap {
+  flex: none;
+  width: 24px;
+}
+.pw-thread-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pw-thread-title,
+.pw-thread-sub {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pw-thread-sub {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+.pw-status {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 7px;
+  font: 600 12px/16px var(--font-body);
+}
+.pw-status.working {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.pw-status.needs-you {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.pw-empty {
+  margin: 12px 10px;
+  color: var(--muted);
+  font: 400 13px/18px var(--font-body);
+}
+
+.project-workspace .pw-card {
+  margin: 0;
+  padding: 12px 14px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.pw-card-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+.pw-card-head:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.pw-card-icon {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.pw-card-title {
+  flex: 1 1 auto;
+  text-align: left;
+  font: 600 16px/22px var(--font-body);
+}
+.pw-text {
+  margin: 0;
+  color: var(--ink-2, var(--ink));
+  font: 400 14px/20px var(--font-body);
+  overflow-wrap: anywhere;
+}
+.pw-muted {
+  color: var(--muted);
+}
+.pw-mono {
+  font: 400 13px/19px var(--font-mono);
+}
+.pw-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font: 400 14px/20px var(--font-body);
+}
+.pw-counts b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* The agent for the next message in a project chat, beside the model in the composer. */
+.composer-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  padding: 0 10px 0 4px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 600 14px/20px var(--font-body);
+  cursor: pointer;
+}
+.composer-agent span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.composer-agent:hover,
+.composer-agent:focus-visible {
+  border-color: var(--line-strong);
+}
+.agent-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  min-width: 220px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--radius);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+.agent-menu button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink);
+  font: 400 14px/20px var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.agent-menu button[aria-checked="true"] {
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.agent-menu button:hover,
+.agent-menu button:focus-visible {
+  background: var(--hover);
+}
+.agent-menu small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+/* Under a person's message in a project chat: who it went to. */
+.message-agent {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font: 400 12px/16px var(--font-body);
+  text-align: right;
+}

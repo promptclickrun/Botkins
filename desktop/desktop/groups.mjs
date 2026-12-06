@@ -6,6 +6,16 @@ import { randomUUID } from "node:crypto";
 export const GROUP_MIN = 2;
 export const GROUP_MAX = 6;
 
+/** Adds a bot to a project chat's members, so it keeps its own session there. Returns true when it was new. */
+export function addProjectMember(chat, botId) {
+  chat.botIds ??= [];
+  chat.members ??= {};
+  if (chat.botIds.includes(botId)) return false;
+  chat.botIds.push(botId);
+  chat.members[botId] ??= { seen: 0, established: false };
+  return true;
+}
+
 export function createGroupChat(ws, botIds, title) {
   if (!Array.isArray(botIds) || new Set(botIds).size !== botIds.length)
     throw new Error("Choose each bot once.");
@@ -29,7 +39,11 @@ export function createGroupChat(ws, botIds, title) {
   return chat.id;
 }
 
-export const isGroup = (chat) => Array.isArray(chat?.botIds) && chat.botIds.length >= GROUP_MIN;
+/**
+ * A group chat: two to six bots, or a project's own chat ("project-chat-v1"), whose members are the bots
+ * the person has picked there, one message at a time. Both keep a session per member.
+ */
+export const isGroup = (chat) => chat?.projectChat === true || (Array.isArray(chat?.botIds) && chat.botIds.length >= GROUP_MIN);
 /** The Copilot session id for one member of a group chat. */
 export const memberSessionId = (chat, botId) => chat.id + "-" + botId;
 
@@ -50,6 +64,30 @@ export function responders(chat, bots, text) {
     found.push([at, bot]);
   }
   return found.length ? found.sort((a, b) => a[0] - b[0]).map(([, b]) => b) : members;
+}
+
+/**
+ * Who answers a message in a project chat: the one agent the person picked for it, else the agent of the
+ * person's last message there, else the chat's first bot. Never every member: a project chat is one
+ * conversation that the person hands to one agent at a time.
+ */
+export function projectResponder(chat, bots, agentId) {
+  for (const id of [agentId, chat.lastAgent, chat.botId]) {
+    const bot = id && bots.find((b) => b.id === id);
+    if (bot) return bot;
+  }
+  return null;
+}
+
+/** The standing instructions a bot gets in a project chat, on top of its own. */
+export function projectChatInstructions(bot, members, project) {
+  const others = members.filter((b) => b.id !== bot.id).map((b) => b.name + " (" + b.role + ")");
+  return (
+    "\nYou are " + bot.name + " in the project chat of the project \"" + (project?.name ?? "this project") + "\": one conversation where the person picks which agent answers each message. " +
+    (others.length ? "Other agents who answered here before: " + others.join(", ") + ". " : "") +
+    "Messages arrive labeled with who wrote them. Reply only as yourself, and build on what was already said instead of repeating it. " +
+    "Use the project's notes and tasks to keep its work in one place."
+  );
 }
 
 /** The standing instructions a member gets on top of its own. */

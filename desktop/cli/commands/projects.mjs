@@ -355,6 +355,19 @@ export const projectsCommands = {
           context.print(done, (result) => "Committed " + result.commit + " in " + safe(result.name) + ": " + count(result.files, "file") + ".");
         },
       },
+      talk: {
+        summary: "Open the project's own chat, or send it a message for one agent",
+        usage: "botkins projects talk <project> [<message>…] [--bot <bot>] [--model <model>]",
+        options: { bot: { type: "string", value: "bot", about: "The agent that answers (name or id). Without it, the agent of the last message there" }, model: { type: "string", value: "model", about: "The model for this one message (an id from `botkins models`). Without it, the agent's own" } },
+        details: "A project has one chat of its own, where you pick the agent, and its model, for each message. The chat is made the first time. With no message this sends nothing and prints the chat's id; read it with `botkins chat read <id>`. A message is plain text, never a script command.",
+        async run(context) {
+          if (!context.args.length) throw usage("Name the project (its name or id).");
+          const [ref, ...words] = context.args;
+          const options = { ...(context.options.bot && { bot: context.options.bot }), ...(context.options.model && { model: context.options.model }), ...(words.length && { message: words.join(" ") }) };
+          const talked = await context.client.call("projects.talk", ref, options);
+          context.print(talked, (result) => (words.length ? "Sent to " + safe(result.agent?.name ?? "the agent") + " in the chat of " : "The chat of ") + safe(result.project.name) + ": " + result.chatId + ".");
+        },
+      },
       chat: {
         summary: "Open a chat in a project for one bot, or for a group of bots",
         usage: "botkins projects chat <project> --bot <bot>… [--folder <path>] [--mode <mode>] [--yes]",

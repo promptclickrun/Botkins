@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUp, Square, BrainCircuit, ChevronDown, Plus, X, File, Folder, Quote, Sparkles, SquareSlash, Wrench } from "lucide-react";
 import { Button, Glass } from "glisse";
 import {
@@ -81,6 +81,10 @@ type Props = {
   botVoice?: BotVoice;
   /** Makes a chat to talk in when there is none yet (the home composer). */
   startChat?: () => Promise<string>;
+  /** In a project chat: the picker of the agent the next message goes to, beside the model ("project-chat-v1"). */
+  agent?: ReactNode;
+  /** Text only, with no files to attach (a project chat, like a group). */
+  textOnly?: boolean;
 };
 
 function CommandIcon({ kind }: { kind: DraftCommand["kind"] }) {
@@ -119,6 +123,8 @@ export default function Composer({
   botLook,
   botVoice,
   startChat,
+  agent,
+  textOnly,
 }: Props) {
   const [focused, focus] = useState(false);
   const [dismissed, dismiss] = useState(false);
@@ -225,13 +231,13 @@ export default function Composer({
   }, [listId, mentionAt, mentioning]);
   const quote = reply?.quote || "";
   // Dictation and Live Voice (src/ComposerVoice.tsx).
-  const voice = useComposerVoice({ chatId, bot: members?.length ? undefined : { id: botId, look: botLook }, botName, botVoice, draft, change, input, startChat });
+  const voice = useComposerVoice({ chatId, bot: members?.length || textOnly ? undefined : { id: botId, look: botLook }, botName, botVoice, draft, change, input, startChat });
   // Enter guides an active reply. Queue explicitly saves a separate turn.
   const hasContent = !!draft.trim() || !!command || mentions.length > 0 || refs.length > 0;
   const ready = hasContent || files.length > 0;
   function addFiles(list: Attachment[]) {
-    if (members?.length) {
-      setAttachError("Group chats take text only.");
+    if (members?.length || textOnly) {
+      setAttachError(textOnly ? "The project chat takes text only. Send files in a thread." : "Group chats take text only.");
       return;
     }
     setAttachError("");
@@ -597,7 +603,7 @@ export default function Composer({
         {/* Under the field, one row: + and the model at the left; dictate and the main button
             (talk, send or stop) at the right. */}
         <div className="composer-bar">
-          {!members?.length && (
+          {!members?.length && !textOnly && (
           <button
             type="button"
             className="composer-model composer-attach"
@@ -613,6 +619,7 @@ export default function Composer({
             <Plus size={19} />
           </button>
           )}
+          {agent}
           {pickModel && (
             <button
               type="button"
