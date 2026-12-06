@@ -136,11 +136,14 @@ test("the receipt under the answer", () => {
   assert.equal(receiptLine({ steps: 0, onlyThinking: false }), "Show work");
 });
 
-test("the capsule shows only while the island is out of view", () => {
-  assert.equal(capsuleShown({ working: true, island: true, islandInView: true }), false);
-  assert.equal(capsuleShown({ working: true, island: true, islandInView: false }), true);
-  assert.equal(capsuleShown({ working: true, island: false, islandInView: true }), true, "without the island it shows as before");
-  assert.equal(capsuleShown({ working: false, island: true, islandInView: false }), false);
+test("the capsule shows only while scrolled up and the island is out of view", () => {
+  assert.equal(capsuleShown({ working: true, island: true, islandInView: true, away: false }), false);
+  assert.equal(capsuleShown({ working: true, island: true, islandInView: false, away: false }), false, "never shows while at the bottom, even before the island measures");
+  assert.equal(capsuleShown({ working: true, island: true, islandInView: true, away: true }), false);
+  assert.equal(capsuleShown({ working: true, island: true, islandInView: false, away: true }), true);
+  assert.equal(capsuleShown({ working: true, island: false, islandInView: true, away: false }), false, "without the island it still waits until scrolled up");
+  assert.equal(capsuleShown({ working: true, island: false, islandInView: true, away: true }), true, "without the island it shows when scrolled up");
+  assert.equal(capsuleShown({ working: false, island: true, islandInView: false, away: true }), false);
 
   // The list runs on under the message box, so "in view" is worked out from the scroll offset and the island's height.
   assert.equal(islandAboveDock({ offset: 0, height: 160 }), true, "at the latest the island sits right above the message box");

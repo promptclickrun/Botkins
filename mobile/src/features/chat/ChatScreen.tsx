@@ -527,6 +527,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   // The newest message is out of view: the button that goes back to it shows.
   const { latest } = viewport;
   const awayNow = useStore(latest.controls, state => state.away);
+  const tuckedNow = useStore(latest.controls, state => state.tucked);
   // Where a message being scrolled to sits once it is there: 0.5 is the middle; 1 its top at the top (the list is inverted).
   const viewPosition = useRef(0.5);
   // How far from the list's edge it sits: a reply shown from its beginning clears the bar and banners over the list (room.top).
@@ -872,7 +873,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
       />
       <ScrollToLatest
         bottom={room.bottom + space.sm}
-        shown={awayNow}
+        shown={awayNow && tuckedNow}
         onPress={() => followLatest(!still)}
       />
     </View>
@@ -936,15 +937,17 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const steerable = useApp((state) => !!state.parts.live?.steerable?.[chatId]);
   const workerCount = useWorkingCount(chatId);
   const working = streaming || !!turnRun;
-  // With the island (Steps or Thinking Open) the capsule shows only while the island is scrolled out of view.
+  // The status line above the message box shows only while scrolled up into history (matching the
+  // carousel tuck), so it never appears over the newest message or live island when sending.
   const [viewport] = useState(createChatViewport);
   useEffect(() => () => viewport.dispose(), [viewport]);
   const island = useChatPrefs(islandOn);
+  const scrolledUp = useStore(viewport.latest.controls, (state) => state.away && state.tucked);
   // Worked out against the message box while the island is the newest row; else by the list's viewability.
   const islandAbove = useStore(viewport.island);
   const islandRow = useStore(viewport.rows, (rows) => !!turnRun && rows.has("f:" + turnRun.id));
   const islandInView = islandAbove ?? islandRow;
-  const showCapsule = capsuleShown({ working, island: island && !!turnRun, islandInView });
+  const showCapsule = capsuleShown({ working, island: island && !!turnRun, islandInView, away: scrolledUp });
   const group = !!chat?.botIds && chat.botIds.length > 1;
   const canChat = useCan("agents", "chat");
 

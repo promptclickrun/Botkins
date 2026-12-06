@@ -120,7 +120,9 @@ export function receiptLine({ took, steps, onlyThinking }: { took?: number; step
 }
 
 /**
- * The glass capsule over the message box while a turn runs. With the island it shows only when the
- * island is out of view (scrolled away), so the two never say the same thing at once.
+ * The quiet status line over the message box while a turn runs. It shows only when the person has
+ * scrolled up into history (away from the latest content, matching the carousel tuck) and any live
+ * island is out of view, so it never flashes or overlaps the live island when a new message is sent.
  */
-export const capsuleShown = ({ working, island, islandInView }: { working: boolean; island: boolean; islandInView: boolean }): boolean => working && (!island || !islandInView);
+export const capsuleShown = ({ working, island, islandInView, away }: { working: boolean; island: boolean; islandInView: boolean; away: boolean }): boolean =>
+  working && away && (!island || !islandInView);

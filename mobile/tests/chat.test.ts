@@ -252,8 +252,11 @@ test("both controls wait for the last pixel of a tall reply to pass the composer
   latest.scrolled(1501);
   assert.deepEqual(latest.controls.getState(), { away: false, tucked: false });
   latest.endDrag(1501, false);
-  latest.measure("reply", 900); // a layout change can reveal the arrow, but cannot tuck the carousel
+  latest.measure("reply", 900); // a layout change without scrolling back cannot tuck the carousel or pop the arrow
   assert.deepEqual(latest.controls.getState(), { away: true, tucked: false });
+  latest.jumpToMessage(); // programmatic jumps into history tuck and show the arrow once scrolled past the latest message
+  latest.scrolled(1200);
+  assert.deepEqual(latest.controls.getState(), { away: true, tucked: true });
   latest.followLatest();
   latest.scrolled(1400);
   assert.deepEqual(latest.controls.getState(), { away: false, tucked: false });
