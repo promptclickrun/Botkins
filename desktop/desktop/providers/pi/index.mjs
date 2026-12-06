@@ -19,7 +19,7 @@ import { PiPackages } from "./packages.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -39,6 +39,7 @@ import { NativeDialogs } from "./dialogs.mjs";
 import { DETAIL, INVENTORY, MORE, RESULT } from "./extension-shared.mjs";
 import { PLAN_INSTRUCTIONS, planFromOmpPhases, planSignature, planToOmpPhases, toTodoResult, updatePlanTool } from "./plan.mjs";
 import { PiSse } from "./sse.mjs";
+import { sweepOld } from "../../disk-health.mjs";
 
 export const PI_ID = "pi";
 export const OMP_ID = "omp";
@@ -1727,18 +1728,19 @@ export class PiProvider extends ModelProvider {
     super();
     const program = RUNTIMES[runtime];
     if (!program) throw new Error("Unknown Pi-compatible harness " + runtime);
+    if (typeof dataDir !== "string" || !dataDir) throw new Error(program.name + " needs a dataDir: Botkins keeps harness data only in its data folder, never in the temporary folder.");
     Object.assign(this, {
       runtime,
       program,
       id: program.id,
       name: program.name,
       description: program.description,
-      dataDir: dataDir ?? join(tmpdir(), "botkins-" + runtime),
+      dataDir,
       bridge,
       binary,
       baseEnv: env,
     });
-    this.sessions = new SessionStore(dataDir && join(this.dataDir, "sessions.json"));
+    this.sessions = new SessionStore(join(this.dataDir, "sessions.json"));
     // Botkins session id → { folder, plan }: in-memory plan mirror alongside sessions.json.
     this.plans = new Map();
     // Botkins session id → { rpc, ref, key, file, folder, session, timer, plan, state }: one process per conversation.
@@ -1766,11 +1768,25 @@ export class PiProvider extends ModelProvider {
       delete record.plan;
     });
   }
+  /**
+   * The process's temporary folder, on the data folder's disk: Pi spills long tool output there
+   * (and a bot's shell under Pi inherits it). The temporary folder is often memory with a per-user
+   * quota. Leftovers a day old are removed the first time a session starts.
+   */
+  tmpEnv() {
+    const tmp = join(this.dataDir, "tmp");
+    if (!this.tmpReady) {
+      mkdirSync(tmp, { recursive: true, mode: 0o700 });
+      sweepOld(tmp);
+      this.tmpReady = true;
+    }
+    return process.platform === "win32" ? { TMP: tmp, TEMP: tmp } : { TMPDIR: tmp };
+  }
   async installPackage(source, dir) {
     const file = await this.locate();
     if (!file) throw new Error("Install Pi on this computer in Settings › General › Harness first.");
     const env = await cliEnv({
-      PI_CODING_AGENT_DIR: dir, PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
+      ...this.tmpEnv(), PI_CODING_AGENT_DIR: dir, PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
       // Older Pi versions can ask npm for a global install. Keep that prefix inside staging too.
       npm_config_prefix: join(dir, "npm"), npm_config_registry: "https://registry.npmjs.org",
     }, this.baseEnv);
@@ -1929,6 +1945,7 @@ export class PiProvider extends ModelProvider {
     const wanted = level(session.model.reasoningEffort);
     const args = this.launchArgs(live, spec, target, wanted, packages);
     const env = await cliEnv({
+      ...this.tmpEnv(),
       PI_CODING_AGENT_DIR: live.agentDir,
       ...(this.runtime === OMP_ID && {
         // Keep inherited named profiles and overlays from redirecting an embedded Botkins run

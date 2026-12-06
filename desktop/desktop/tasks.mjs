@@ -11,6 +11,8 @@
 //              (or archived, or gone); its message then carries their results. Start now is the
 //              person's own choice, and does not wait.
 import { randomUUID } from "node:crypto";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { bindRailStep } from "./activity.mjs";
 import { MAX_ATTACHMENTS, validateAttachments } from "./canvas.mjs";
 import { defineTool } from "./providers/provider.mjs";
@@ -87,6 +89,27 @@ export class Tasks {
       Object.assign(task, { status: "blocked", problem: "Botkins closed before this task finished." });
     }
     ws.events?.on("turn", ({ run }) => (run.taskId || run.chatTaskId) && this.finished(run));
+    // A task's scratch folder goes when the task is done; a task sent back keeps it.
+    ws.events?.on("task.status", ({ task, to }) => (to === "done" || to === "archived") && this.clearScratch(task));
+  }
+  /**
+   * A task's own scratch folder, for clones, worktrees, builds and downloads: on the data folder's
+   * disk, never /tmp (often memory with a per-user quota, which bots filled and which ended the
+   * harness host). Answers null when the workspace has no folder of its own.
+   */
+  scratchFolder(task) {
+    if (!this.ws.dir || !/^[\w-]+$/.test(String(task?.id ?? ""))) return null;
+    return join(this.ws.dir, "scratch", "tasks", task.id);
+  }
+  /** Removes a task's scratch folder. A git worktree in it is left registered and pruned by git later. */
+  clearScratch(task) {
+    const folder = this.scratchFolder(task);
+    if (!folder) return;
+    try {
+      rmSync(folder, { recursive: true, force: true, maxRetries: 2 });
+    } catch (error) {
+      console.error("Task scratch folder:", error.message);
+    }
   }
   /** True when a working task's run was stopped by the person and its chat is currently idle in the grace window. */
   isStoppedIdle(task) {
@@ -454,6 +477,7 @@ export class Tasks {
     const task = this.get(id);
     if (task.status === "working" && !this.isStoppedIdle(task)) throw new Error("Stop the task's chat before deleting it.");
     this.clearPendingReviews(task.id);
+    this.clearScratch(task);
     this.ws.state.tasks = this.all.filter((t) => t !== task);
     // Nothing waits on a task that is gone, or is a part of it.
     for (const other of this.all) {
@@ -478,6 +502,17 @@ export class Tasks {
         this.clearPendingReviews(task.id);
       }
     }
+  }
+  /** The brief's line on where scratch work goes. Made when the task starts. */
+  scratchLine(task) {
+    const folder = this.scratchFolder(task);
+    if (!folder) return "";
+    try {
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+    } catch {
+      return "";
+    }
+    return "\n\nScratch folder: " + folder + ". Put clones, worktrees, builds and downloads for this task there, not in /tmp. It is removed when the task is done; anything to keep goes in the repository, a pull request or your files folder.";
   }
   /** Builds the prompt for a fresh start or a follow-up resume after request-changes / reopen. */
   prompt(task, { resuming = false } = {}) {
@@ -524,6 +559,7 @@ export class Tasks {
       (epic ? "\nEpic: " + epic.title + (epicBody ? "\n\nEpic details:\n" + epicBody : "") : "") +
       (task.body ? "\n\nDetails:\n" + task.body : "") +
       attachedNote +
+      this.scratchLine(task) +
       (task.pendingNote?.text ? "\n\nFeedback:\n" + task.pendingNote.text : "") +
       (task.result ? "\n\nPrevious result:\n" + task.result : "") +
       this.handedOver(task) +

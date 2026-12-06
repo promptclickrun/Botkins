@@ -31,7 +31,6 @@ import {
   rmSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 import { Panels, textField } from "./panels.mjs";
@@ -182,6 +181,7 @@ import { taskLimits } from "./task-limits.mjs";
 import { Proactive } from "./proactive.mjs";
 import { HillClimber } from "./hill-climber.mjs";
 import { Reminders } from "./reminders.mjs";
+import { sweepOld } from "./disk-health.mjs";
 import { proposalsFrom } from "./proactive-learning.mjs";
 import { Templates } from "./templates.mjs";
 import { currentBotBundle, templateBundle } from "./link/template-bundle.mjs";
@@ -310,6 +310,9 @@ export class Workspace {
    */
   constructor(dir, providers, notify, options) {
     mkdirSync(dir, { recursive: true });
+    // Leftovers of background checks and Claude Code runs that a crash or a kill left behind.
+    sweepOld(join(dir, "scratch", "checks"));
+    sweepOld(join(dir, "harness", "claude-tmp"));
     // Every credential is kept in the vault (desktop/vault.mjs). `vaultKey` is the operating
     // system's secret storage for the vault's key; without it the key is a file in the data folder.
     this.vault = new Vault(dir, options?.vaultKey);
@@ -2123,6 +2126,7 @@ export class Workspace {
       "You are " + bot.name + ", " + bot.role + ". You are working in Botkins." +
       (chat.helper ? "" : BOTKINS_MAP) +
       HARNESS_NOTICES +
+      (chat.helper ? "" : scratchGuidance(this.dir)) +
       (chat.helper ? "" : "\nConfirm an action only after its tool succeeds." + clarificationMessage(this.state.settings) + ROUTINE_CONFIRM) +
       (interactive
         ? REACTION_GUIDANCE +
@@ -2971,7 +2975,10 @@ export class Workspace {
     if (check || summarize) {
       task.summarizing = summarize;
       const prefix = summarize ? "compact-" : "proactive-";
-      const folder = task.temporaryFolder = mkdtempSync(join(tmpdir(), "botkins-check-"));
+      // On the data folder's disk, never the temporary folder; removed when the turn ends, and swept on start.
+      const checks = join(this.dir, "scratch", "checks");
+      mkdirSync(checks, { recursive: true, mode: 0o700 });
+      const folder = task.temporaryFolder = mkdtempSync(join(checks, "botkins-check-"));
       return provider.openSession({
         sessionId: prefix + randomUUID(), established: false, hasReplies: false, temporary: true, sourcesOnly: true,
         folder, coding: false, model: hosted?.model ?? choice, ...(hosted && { inference: hosted.inference }),
@@ -5608,6 +5615,10 @@ const MENTION_LIMIT = 100;
 // carries only what a model must know before it picks a tool. Same text on every harness.
 const BOTKINS_MAP =
   "\n\n## Botkins\nBotkins runs a team of bots on the person's computers; the desktop and phone apps show the same chats. Depending on what is switched on, your tools reach: chat surfaces (cards, apps, a side pane), spaces (pages of panels; Today is the person's own, with a Feed, Ideas and Goals board), routines, workflows and the Task Board, memory, your profile, the shared wiki, working notes on tasks and projects, and past chats, teammates and subagents, the person's other computers (node hosts), their browser (extension), apps on this computer (computer use), their phone (calendar, contacts, health, location, photos, music, mail) and Mac (iMessage, Mail), the vault, and plugins, skills, MCP tools and Composio apps. Use only the tools offered this turn.";
+// Bots made clones and worktrees in /tmp and left them; on a computer whose /tmp is memory with a
+// per-user quota that filled it and ended the harness host. Same text on every harness.
+export const scratchGuidance = (dir) =>
+  "\nFor scratch work (clones, worktrees, builds, downloads) use " + join(dir, "scratch") + ", or a task's own scratch folder when its brief names one, not /tmp, and remove what you made when you are done.";
 const ROUTINE_CONFIRM =
   "\n\n## Routines\nBefore routine_create, confirm only what the person hasn't said: cadence and timezone, where results go (deliver) and whether it notifies; say what you set after. Pick the cheapest kind: a script with followUp when a check (a status, a file, an API, a count) decides whether there is anything to say; a script alone when its output is the result; instructions only when each run needs judgment or writing; today_routine to keep one panel fresh (it updates silently and alerts only on failure). When Botkins has the event (a task's status, a routine finishing, a chat message, a webhook, GitHub), use a Workflow (workflow_create) instead of polling. Never poll with instructions that answer [SILENT] most runs.";
 // Model SDKs (Claude Code, Codex, Pi) attach their own context notes to turns, often at the end of a tool result.

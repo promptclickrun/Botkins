@@ -88,6 +88,8 @@ export async function examine({ paths, client, env, fetcher = fetch, node = proc
     checks.push(check("Service", true, "Running, version " + seen.version + ", Node.js " + seen.node + "."));
     const loop = seen.health?.eventLoop;
     if (loop) checks.push(check("Event loop", loop.ok !== false ? true : null, (loop.stalls ? loop.stalls + " stall(s) of 1 s or more since start" + (loop.window ? ", " + loop.window.stalls + " in the last " + loop.window.minutes + " min" : "") : "No stalls of 1 s or more since start") + (loop.sleeps ? "; " + loop.sleeps + " sleep(s) of the computer not counted." : "."), loop.ok === false ? "See `botkins doctor --json` for the minute-by-minute delays." : undefined));
+    const full = seen.health?.disk;
+    if (full) checks.push(check("Disk space", full.length === 0, full.length ? full.map((problem) => problem.message).join(" ") : "Botkins has written its files with no full disk or quota.", full.length ? "Free space on that disk, or raise this user's quota there. Stale clones and worktrees under /tmp are a common cause." : undefined));
     const socketMode = existsSync(paths.socket) ? mode(paths.socket) : null;
     checks.push(check("Control socket", socketMode === null || (socketMode & 0o077) === 0, socketMode === null ? paths.socket : paths.socket + " is mode " + socketMode.toString(8) + (socketMode & 0o077 ? ": other users can reach the service." : ", this user only."), socketMode !== null && socketMode & 0o077 ? "chmod 600 '" + paths.socket + "'" : undefined));
     checks.push(check("Secrets at rest", seen.vault.locked ? false : seen.secrets.source === "file" ? null : true, seen.vault.locked ? "The credential vault can't be opened with this host key." : "The vault's key and the phone link's are wrapped by the host key from the " + seen.secrets.where + "." + (seen.secrets.source === "file" ? " A key file protects a copy of the data folder only when it is kept outside it." : ""), seen.vault.locked ? "Put the earlier host key back, or reset the vault from a paired phone (Settings › Credentials)." : undefined));
@@ -224,6 +226,7 @@ export const service = {
             ["Workspace", status.workspace.bots + " bots, " + status.workspace.chats + " chats, " + status.workspace.routines + " routines" + (status.workspace.working ? ", " + status.workspace.working + " working" : "") + (status.workspace.waiting ? ", " + status.workspace.waiting + " waiting for an answer" : "")],
             ["Secrets", status.vault.locked ? color.red("vault locked") : "wrapped by the " + status.secrets.where],
             ["Memory", status.memory.rssMb + " MB"],
+            ...(status.disk ?? []).map((problem) => ["Disk", color.red(problem.message)]),
             // How the install that left this version ended, with what it had to say.
             ...(status.update?.last ? [["Last update", status.update.last.ok ? "from " + status.update.last.from + " to " + status.update.last.to + (status.update.last.message ? ". " + status.update.last.message : "") : (status.update.last.message ?? "The update to " + status.update.last.to + " didn't finish, so " + status.update.last.from + " is back.")]] : []),
             ["Data folder", status.dataDir],
