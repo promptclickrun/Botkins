@@ -225,6 +225,9 @@ test("teammate tool labels, inputs, outputs, reasoning, and helper messages scru
 
   const run = ws.state.runs[0];
   const ask = run.teamwork[0];
+  const tmAgent = run.agents[0];
+  assert.ok(ask.message && !ask.message.includes(secret), "teammate ask.message must be scrubbed before persistence");
+  assert.ok(tmAgent.prompt && !tmAgent.prompt.includes(secret), "teammate agent.prompt must be scrubbed before persistence");
   assert.ok(ask.steps?.[0]?.label && !ask.steps[0].label.includes(secret), "teammate tool label must be scrubbed before persistence");
   assert.ok(ask.steps?.[0]?.input && !ask.steps[0].input.includes(secret), "teammate tool input must be scrubbed before persistence");
   assert.ok(ask.steps?.[0]?.output && !ask.steps[0].output.includes(secret), "teammate tool output must be scrubbed before persistence");
@@ -319,7 +322,7 @@ test("subagent tool labels, inputs, and reasoning scrub active secrets before pe
       return { data: { content: `Result saw ${secret}` } };
     }
     if (!options.prompt.includes("result")) {
-      await session.tool("subagent_run", { task: "Scan repo", label: "Scanner" });
+      await session.tool("subagent_run", { task: `Scan repo using ${secret}`, label: "Scanner" });
     }
     return { data: { content: "Done" } };
   });
@@ -331,6 +334,7 @@ test("subagent tool labels, inputs, and reasoning scrub active secrets before pe
   const run = ws.state.runs[0];
   const agent = run.agents[0];
   const subStep = run.steps.find((s) => s.id === "t-sub-1");
+  assert.ok(agent.prompt && !agent.prompt.includes(secret), "subagent agent.prompt must be scrubbed before persistence");
   assert.ok(subStep?.label && !subStep.label.includes(secret), "subagent step label must be scrubbed before persistence");
   assert.ok(subStep?.input && !subStep.input.includes(secret), "subagent step input must be scrubbed before persistence");
   assert.ok(agent.reasoning?.[0]?.text && !agent.reasoning[0].text.includes(secret), "subagent reasoning must be scrubbed before persistence");

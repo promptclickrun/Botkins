@@ -318,6 +318,17 @@ export function filterRunForWorkerLedger<
                 }
                 const ae = (matchedAsks[0].expecting ?? "").trim();
                 if ((ce || ae) && ce !== ae) return false;
+                let cr = "";
+                if (typeof cand.output === "string" && cand.output.trim().startsWith("{")) {
+                  try {
+                    const co = JSON.parse(cand.output) as Record<string, unknown>;
+                    if (typeof co?.reply === "string") cr = co.reply.trim();
+                  } catch {
+                    // ignore unparseable output
+                  }
+                }
+                const ar = (matchedAsks[0].reply ?? "").trim();
+                if (cr && ar && cr !== ar) return false;
                 return true;
               } catch {
                 return false;

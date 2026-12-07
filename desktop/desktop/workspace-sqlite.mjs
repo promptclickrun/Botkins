@@ -325,11 +325,12 @@ function serializeObjectExcept(obj, omitA, omitB) {
  * Strip `input`, `output`, and transient lazy marker `more` from a step before storing its
  * metadata JSON column.
  */
-function stepMetaJson(step) {
+function stepMetaJson(step, scrub) {
+  const clean = (value) => (typeof value === "string" && value && typeof scrub === "function" ? scrub(value) : value);
   const meta = {};
   for (const key of Object.keys(step)) {
     if (key === "input" || key === "output" || key === "more") continue;
-    meta[key] = step[key];
+    meta[key] = key === "label" || key === "progress" ? clean(step[key]) : step[key];
   }
   return JSON.stringify(meta);
 }
@@ -1779,7 +1780,7 @@ export class SqliteWorkspaceStore {
     const input = typeof step.input === "string" ? (this.scrubStepOutput ? this.scrubStepOutput(step.input) : step.input) : null;
     const rawOutput = typeof step.output === "string" ? step.output : null;
     const output = rawOutput !== null && this.scrubStepOutput ? this.scrubStepOutput(rawOutput) : rawOutput;
-    const meta = stepMetaJson(step);
+    const meta = stepMetaJson(step, this.scrubStepOutput);
 
     if (lazy) {
       const keepInput = lazy.inputDeferred && step.input === undefined ? 1 : 0;

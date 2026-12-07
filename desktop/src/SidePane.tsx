@@ -226,7 +226,7 @@ export default function SidePane({
     () => (activityRun ? chat.messages.flatMap((m, i) => (m.interim && !isVoiceTranscriptInterim(m) && m.runId === activityRun.id && m.text.trim() ? [{ key: "interim-" + i, at: m.time ?? activityRun.time, text: m.text }] : [])) : []),
     [chat.messages, activityRun?.id],
   );
-  const hasActivity = !!activityRun && (storySteps(activityRun.steps, activityRun).length > 0 || !!activityRun.reasoning?.some((t) => t.text.trim()) || updates.length > 0 || (!!filteredActivityRun && hasDispatches(filteredActivityRun)));
+  const hasActivity = !!filteredActivityRun && (storySteps(filteredActivityRun.steps, filteredActivityRun).length > 0 || !!filteredActivityRun.reasoning?.some((t) => t.text.trim()) || updates.length > 0 || hasDispatches(filteredActivityRun));
   // The Computer tab is there once the card's Computer control button opened it.
   const [computerTab, setComputerTab] = useState(false);
   // An artifact picked on the card, shown in the Artifacts tab as a click in the chat shows one.

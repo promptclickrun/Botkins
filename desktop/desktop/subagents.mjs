@@ -377,7 +377,7 @@ export class Subagents {
         agentName: spec.label,
         agentDisplayName: spec.label,
         agentDescription: spec.readonly ? "Read-only subagent" : "Botkins subagent",
-        prompt: spec.body,
+        prompt: this.ws.scrubOutput(spec.body),
       },
     });
     const agent = run.agents.find((a) => a.id === id);

@@ -454,9 +454,15 @@ export class Teamwork {
     if (remote && sessionKind !== "chat") throw new Error("A teammate on another computer answers in its chat session only.");
     // Checked before anything is recorded, so an ask with no work item to tie to is refused whole.
     const holder = remote ? null : this.sessionHolder(chat, run, helper, sessionKind);
+    const optional = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 2000) : undefined);
     const body = message.trim();
+    const rawExpecting = optional(expecting);
+    const rawConstraints = optional(constraints);
     const asks = (run.teamwork ??= []);
-    const earlier = asks.find((a) => a.botId === helper.id && a.remote?.hostId === remote?.hostId && a.message === body && (a.session ?? "chat") === sessionKind && (a.constraints ?? "") === String(constraints ?? "").trim().slice(0, 2000) && (a.expecting ?? "") === String(expecting ?? "").trim().slice(0, 2000));
+    const safeBody = this.ws.scrubOutput(body);
+    const safeExpecting = rawExpecting ? this.ws.scrubOutput(rawExpecting) : undefined;
+    const safeConstraints = rawConstraints ? this.ws.scrubOutput(rawConstraints) : undefined;
+    const earlier = asks.find((a) => a.botId === helper.id && a.remote?.hostId === remote?.hostId && a.message === safeBody && (a.session ?? "chat") === sessionKind && (a.constraints ?? "") === (safeConstraints ?? "") && (a.expecting ?? "") === (safeExpecting ?? ""));
     const pending = () => JSON.stringify({ teammate: helper.name, message: `Teammate ${helper.name} is still working. Their reply will come back to this chat.` });
     if (earlier) {
       if (earlier.error) throw new Error(helper.name + " couldn't answer: " + earlier.error);
@@ -464,7 +470,6 @@ export class Teamwork {
     }
     // Node calls have no per-reply limit; only teammate asks, which each start a model turn, count here.
     if (asks.filter((a) => !String(a.botId).startsWith("node:")).length >= MAX_ASKS) throw new Error("You can ask teammates up to " + MAX_ASKS + " times in one reply. Answer with what you have.");
-    const optional = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 2000) : undefined);
     const from = {
       kind: "bot",
       botId: bot.id,
@@ -478,16 +483,16 @@ export class Teamwork {
       fromBotId: bot.id,
       from,
       ...(remote && { remote }),
-      message: body,
+      message: safeBody,
       ...(sessionKind !== "chat" && { session: sessionKind }),
-      ...(optional(expecting) && { expecting: optional(expecting) }),
-      ...(optional(constraints) && { constraints: optional(constraints) }),
+      ...(safeExpecting && { expecting: safeExpecting }),
+      ...(safeConstraints && { constraints: safeConstraints }),
       status: "waiting",
       started: Date.now(),
     };
     const content = body +
-      (entry.expecting ? "\n\nWhat they need back: " + entry.expecting : "") +
-      (optional(constraints) ? "\n\nConstraints: " + optional(constraints) : "");
+      (rawExpecting ? "\n\nWhat they need back: " + rawExpecting : "") +
+      (rawConstraints ? "\n\nConstraints: " + rawConstraints : "");
     if (remote && content.length > MESSAGE_MAX) throw new Error("Keep the whole remote request within 16,000 characters.");
     bindRailStep(run, entry, { toolName: "ask_teammate", toolCallId: invocation?.toolCallId, args: rawArgs });
     asks.push(entry);
@@ -503,7 +508,7 @@ export class Teamwork {
       id: entry.id,
       childWork: true,
       name: helper.name,
-      prompt: body,
+      prompt: entry.message,
       started: entry.started,
       status: "Running",
       stoppable: true,
