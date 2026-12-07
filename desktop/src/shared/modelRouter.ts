@@ -95,6 +95,9 @@ export type RouteStep = {
   finished?: number;
   /** "stopped": the turn ended or Botkins closed while the step ran. */
   status: "running" | "done" | "failed" | "stopped" | "skipped" | "accepted" | "rejected";
+  /** A decision: the model the turn then runs on (by id), and its reasoning effort. `model` is the Decision model itself. */
+  chose?: string;
+  choseEffort?: string;
   /** A decision: the pattern it chose and why; a failover: "quota" or "signed_out". */
   pattern?: RouterPattern;
   reason?: string;
@@ -179,7 +182,7 @@ const WHY_TEXT: Record<string, string> = {
   "hard-work": "hard work",
   "needs-frontier": "needs a frontier model",
   "needs-balanced": "needs a workhorse model",
-  "parent-fits": "the chat's model is enough",
+  "parent-fits": "no handoff needed",
   "no-scores": "no scores from the Decision model",
   "plan-mode": "Plan mode keeps one model",
   plugins: "a plugin runs for this bot",
@@ -204,10 +207,15 @@ export function handoffLine(step: RouteStep, name: (model: string) => string = (
   const failed = step.status === "failed";
   if (step.status === "stopped") return step.kind === "decision" ? "Router stopped before it chose" : step.kind === "judge" ? "Judging stopped" : who + " was stopped";
   switch (step.kind) {
-    case "decision":
-      if (step.status === "skipped" || failed) return "Router stayed on the chat's model" + (step.reason ? " · " + reasonWords(step.reason) : "");
+    case "decision": {
+      const why = step.reason ? " · " + reasonWords(step.reason) : "";
+      // The model the turn actually runs on, named: "Botkins Router" alone tells the person nothing.
+      const picked = step.chose ? name(step.chose) + (step.choseEffort ? " (" + step.choseEffort + ")" : "") : "";
+      if (step.status === "skipped" || failed) return (picked ? "Router stayed on " + picked : "Router stayed on the chat's model") + why;
       if (live) return "Router is choosing";
-      return "Router chose " + (PATTERN_TEXT[step.pattern ?? "single"] ?? step.pattern) + (step.reason ? " · " + reasonWords(step.reason) : "");
+      const pattern = PATTERN_TEXT[step.pattern ?? "single"] ?? step.pattern;
+      return (picked ? "Router picked " + picked + " · " + pattern : "Router chose " + pattern) + why;
+    }
     case "judge": {
       const p = typeof step.p === "number" ? " (" + step.p.toFixed(2) + ")" : "";
       if (live) return "Judging the draft";
