@@ -138,13 +138,32 @@ struct ShortcutAgent: AppEntity {
     return ["host": String(id[..<split]), "bot": String(id[id.index(after: split)...])]
   }
 
+  /// The agent's own computer wins: a shortcut saved before it had a Computer still runs where it did.
+  /// "Primary bot" runs on the chosen computer.
+  func fields(computer: ShortcutHost?) throws -> [String: String] {
+    let own = fields
+    guard let computer, computer.id != ShortcutHost.current.id else { return own }
+    if let host = own["host"] {
+      guard host == computer.id else { throw ShortcutError.message("Choose an agent from the selected computer.") }
+      return own
+    }
+    return computer.fields
+  }
+
   struct AgentQuery: EntityQuery {
+    // One picker serves both actions; whichever is being edited fills its dependency.
+    @IntentParameterDependency<SendBotkinsChat>(\.$computer) var send
+    @IntentParameterDependency<StartBotkinsVoiceChat>(\.$computer) var voice
+    private func host() -> String? {
+      guard let id = send?.computer?.id ?? voice?.computer?.id, id != ShortcutHost.current.id else { return nil }
+      return id
+    }
     private func agents(_ catalog: Catalog) -> [ShortcutAgent] {
       catalog.bots.map { ShortcutAgent(id: catalog.host + "|" + $0.id, name: $0.name, computer: catalog.name) }
     }
     func defaultResult() async -> ShortcutAgent? { .primary }
     func suggestedEntities() async throws -> [ShortcutAgent] {
-      let catalog = try await Catalog.load()
+      let catalog = try await Catalog.load(host: host())
       let primary = ShortcutAgent(id: "primary", name: "Primary bot", computer: catalog.bots.first?.name)
       return [primary] + agents(catalog)
     }
@@ -182,12 +201,13 @@ struct ShortcutModel: AppEntity {
   }
 
   struct ModelQuery: EntityQuery {
-    @IntentParameterDependency<SendBotkinsChat>(\.$agent) var intent
+    @IntentParameterDependency<SendBotkinsChat>(\.$computer, \.$agent) var intent
     private func models(_ catalog: Catalog) -> [ShortcutModel] {
       catalog.models.map { ShortcutModel(host: catalog.host, key: $0.key, name: $0.name, provider: $0.provider, label: $0.label, efforts: $0.efforts) }
     }
     func suggestedEntities() async throws -> [ShortcutModel] {
-      models(try await Catalog.load(host: intent?.agent.fields["host"], models: true))
+      let fields = (try? intent?.agent.fields(computer: intent?.computer)) ?? intent?.agent.fields
+      return models(try await Catalog.load(host: fields?["host"], models: true))
     }
     func entities(for identifiers: [String]) async throws -> [ShortcutModel] {
       var options: [ShortcutModel] = []
@@ -256,13 +276,13 @@ struct ShortcutWorkflow: AppEntity {
 
 @available(iOS 17.0, *)
 struct ThinkingLevels: DynamicOptionsProvider {
-  @IntentParameterDependency<SendBotkinsChat>(\.$agent, \.$model) var intent
+  @IntentParameterDependency<SendBotkinsChat>(\.$computer, \.$agent, \.$model) var intent
   func results() async throws -> ItemCollection<String> {
     let levels: [String]
     if let model = intent?.model {
       levels = model.efforts
     } else {
-      let agent = intent?.agent.fields ?? [:]
+      let agent = (try? intent?.agent.fields(computer: intent?.computer)) ?? intent?.agent.fields ?? [:]
       let catalog = try await Catalog.load(host: agent["host"], models: true)
       let bot = agent["bot"].map { id in catalog.bots.first { $0.id == id } } ?? catalog.bots.first
       levels = catalog.models.first { $0.key == bot?.model }?.efforts ?? []

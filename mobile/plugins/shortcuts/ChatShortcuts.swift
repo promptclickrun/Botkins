@@ -146,6 +146,8 @@ struct SendBotkinsChat: AppIntent {
 
   @Parameter(title: "Prompt", requestValueDialog: "What would you like to send?", inputConnectionBehavior: .connectToPreviousIntentResult)
   var prompt: String
+  @Parameter(title: "Computer", description: "Which paired computer’s agents to list. Leave empty for the computer in use.")
+  var computer: ShortcutHost?
   @Parameter(title: "Agent") var agent: ShortcutAgent
   @Parameter(title: "Attachments", description: "Photos, videos, or files to send with the prompt.", supportedTypeIdentifiers: ["public.item"])
   var attachments: [IntentFile]?
@@ -157,6 +159,7 @@ struct SendBotkinsChat: AppIntent {
 
   static var parameterSummary: some ParameterSummary {
     Summary("Send \(\.$prompt) to \(\.$agent)") {
+      \.$computer
       \.$attachments
       \.$model
       \.$effort
@@ -166,7 +169,7 @@ struct SendBotkinsChat: AppIntent {
   }
 
   func perform() async throws -> some IntentResult & ReturnsValue<String> {
-    var fields = agent.fields
+    var fields = try agent.fields(computer: computer)
     if let model {
       if let host = fields["host"], host != model.host {
         throw ShortcutError.message("Choose a model from the agent’s computer.")
@@ -198,11 +201,17 @@ struct StartBotkinsVoiceChat: AppIntent {
   static let openAppWhenRun = true
   static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
 
+  @Parameter(title: "Computer", description: "Which paired computer’s agents to list. Leave empty for the computer in use.")
+  var computer: ShortcutHost?
   @Parameter(title: "Agent") var agent: ShortcutAgent
-  static var parameterSummary: some ParameterSummary { Summary("Start a voice chat with \(\.$agent)") }
+  static var parameterSummary: some ParameterSummary {
+    Summary("Start a voice chat with \(\.$agent)") {
+      \.$computer
+    }
+  }
 
   func perform() async throws -> some IntentResult {
-    var fields = agent.fields
+    var fields = try agent.fields(computer: computer)
     fields["action"] = "voice"
     _ = try await runShortcut(fields)
     return .result()
