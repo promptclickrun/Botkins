@@ -122,7 +122,7 @@ import { backgroundField } from "./startup.mjs";
 import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, Harness, harnessField } from "./harness/index.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
 import { friendlyModel } from "./modelnames.mjs";
-import { modelSwitchMessage } from "./model-switch.mjs";
+import { isModelSwitch, modelSwitchMessage } from "./model-switch.mjs";
 import { isContentFilterError } from "./providers/content-filter.mjs";
 import { ModelHolds, capabilityParity, hasImages, holdEnds, holdKindOf, normalizeBackup, sameChoice, turnNeeds } from "./providers/failover.mjs";
 import { meterLimit } from "./modeldetails.mjs";
@@ -3627,7 +3627,8 @@ export class Workspace {
       pluginHooks: hooks,
       ...(pluginAuthorized && { pluginAuthorized }),
       pluginRevision: this.plugins.generation,
-      history: () => chat.helper ? (chat.helperMessages ?? []) : (chat.compacted ? chat.messages.slice(chat.compacted.through) : chat.messages ?? []),
+      // Model-switch dividers are lines in the chat for people, never part of what a model reads.
+      history: () => chat.helper ? (chat.helperMessages ?? []) : (chat.compacted ? chat.messages.slice(chat.compacted.through) : chat.messages ?? []).filter((m) => !isModelSwitch(m)),
       nativeDialogs: !!run && !chat.helper && !run.scheduleId && !run.taskId && !run.panelId && !run.reaction,
       handlers: handlers || null,
     });
