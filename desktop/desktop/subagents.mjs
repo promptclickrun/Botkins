@@ -357,6 +357,7 @@ export class Subagents {
       enforceReadonly: spec.readonly === true,
       routerWorker: spec.routerWorker === true,
       ...(spec.parentAgentId && { parentAgentId: spec.parentAgentId }),
+      ...(typeof spec.folder === "string" && spec.folder && { folderOverride: spec.folder }),
       expecting: optionalText(spec.expecting),
       constraints: optionalText(spec.constraints),
     });

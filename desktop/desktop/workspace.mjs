@@ -295,6 +295,11 @@ let exitHooked = false;
  * The agent a person picked for one message in a project chat: `{ botId, model? }`. The model is a model
  * choice (`ModelChoice`), checked against the catalog when the agent's turn starts. Returns undefined for none.
  */
+/** Where a member's catch-up starts at the earliest across its harnesses (memberTurn's `unseenFrom`, widest case). */
+function memberUnseenFrom(member) {
+  const throughs = Object.values(member?.sessions ?? {}).map((s) => s?.through).filter(Number.isFinite);
+  return Math.min(member?.seen ?? 0, ...throughs);
+}
 export function projectAgentChoice(value) {
   if (value == null) return undefined;
   if (typeof value !== "object" || Array.isArray(value) || typeof value.botId !== "string" || !value.botId || value.botId.length > 256)
@@ -4860,6 +4865,8 @@ export class Workspace {
     task.clock ??= turnClock();
     const compacting = !run.reaction && COMPACT_COMMAND.test(String(prompt ?? "").trim());
     if (compacting) run.command = "compact";
+    // A policy the run came with (routed work that started it), kept apart from the one its first routed speaker sets.
+    if (!compacting && !("routerInherited" in run)) run.routerInherited = policyField(run.routerPolicy) ?? null;
     const failures = run.failures ?? [];
     let failureEnding = "failed";
     try {
@@ -4887,7 +4894,15 @@ export class Workspace {
             this.save();
             continue;
           }
-          const text = await this.memberTurn(chat, bot, members, run, task);
+          // Botkins Router, per speaker: each one whose model is the router gets its own decision and pattern.
+          const routed = await this.routeSpeaker(chat, bot, prompt, run, task);
+          if (task.stopped || this.closing || task.retry) break;
+          let text;
+          try {
+            text = await this.memberTurn(chat, bot, members, run, task, routed);
+          } finally {
+            if (routed?.record) routed.record.requestsTo = run.usage?.requests?.length ?? 0;
+          }
           if (task.stopped || this.closing || task.retry) break;
           const silentTail = isSilent(text || task.stream);
           if (silentTail && !hasCommittedInterim(chat, run, task)) {
@@ -4896,6 +4911,7 @@ export class Workspace {
           } else this.commitAssistantReply(chat, run, task, silentTail ? "" : text, bot);
           if (task.route?.choice) this.holds.succeeded(this.withProvider(task.route.choice));
           markSeen(chat, bot.id);
+          this.settleSpeaker(chat, run, bot.id);
           this.save();
         } catch (error) {
           if (task.stopped || this.closing) break;
@@ -4911,10 +4927,13 @@ export class Workspace {
               : task.filterDetail ?? task.failoverDetail ?? error.message,
           });
           run.failures = failures;
+          this.settleSpeaker(chat, run, bot.id);
           this.save();
         }
       }
       if ((this.closing || task.retry) && !task.stopped) return;
+      // The run's own policy (usage by job) is its first routed speaker's, as its trace is.
+      if (run.router && run.routers?.includes(run.router)) run.routerPolicy = { level: run.router.level, job: run.router.job, depth: run.router.depth ?? 0 };
       if (failures.length) {
         run.failures = failures;
         run.detail = failures
@@ -5081,12 +5100,93 @@ export class Workspace {
     }
   }
   /** The model a project chat's member answers with: the one picked for this message, else the coordinator's setting. */
+  /**
+   * The Botkins Router policy of one speaker in a group or Project chat, or null. The same precedence as a one-bot chat
+   * (Router.policyFor), with the speaker's own choices: the model picked for this message, else the coordinator's model,
+   * is explicit (a real model is never routed); then the chat's router choice; then the bot's router choice; then an
+   * inherited job policy; then a workspace default that is the router (a bot with a real model of its own keeps it).
+   */
+  speakerRouterPolicy(chat, bot, run) {
+    if (!routerReady(this.state.settings)) return null;
+    const inherited = policyField(run.routerInherited);
+    const policy = (choice, source = "choice") => ({ level: levelOf(choice), job: inherited?.job ?? run.routerPolicy?.job ?? run.id, depth: inherited?.depth ?? 0, source });
+    const picked = run.agent?.botId === bot.id ? run.agent.model : undefined;
+    const coordinator = !picked && chat.projectChat ? this.projects.projectOf(chat)?.coordinator : undefined;
+    const explicit = picked ?? (chat.projectChat ? this.coordinator.defaultModel(this.projects.projectOf(chat), bot.id) : undefined);
+    if (explicit) {
+      if (!isRouterChoice(explicit)) return null;
+      // A coordinator's thinking level is the effort of the model the router picks, never the router's own level.
+      const base = coordinator?.botId === bot.id ? coordinator.model ?? bot.model ?? this.state.settings.model : explicit;
+      return policy(isRouterChoice(base) ? base : explicit);
+    }
+    // The chat's own model: the router routes every speaker without a model of its own; a real model is never routed.
+    if (chat.model) return isRouterChoice(chat.model) ? policy(chat.model) : null;
+    if (isRouterChoice(bot.model)) return policy(bot.model);
+    if (inherited) return { ...inherited, source: "inherited" };
+    if (bot.model) return null;
+    return isRouterChoice(this.state.settings.model) ? policy(this.state.settings.model) : null;
+  }
+  /**
+   * Routes one speaker of a group or Project turn (desktop/router.mjs prepare, per speaker): a decision call, a sticky
+   * model kept on the speaker's own member record, and Cascade or Critique workers whose result goes to that speaker
+   * alone. Returns { model, note, record } for memberTurn, or null when the speaker isn't routed. A retry, a recovery, a
+   * reaction or a proactive check keeps the route it has, as in a one-bot chat.
+   */
+  async routeSpeaker(chat, bot, prompt, run, task) {
+    const existing = run.routers?.find((r) => r.botId === bot.id);
+    const member = ((chat.members ??= {})[bot.id] ??= { seen: 0, established: false });
+    const realModel = (pick, effort) => pick?.model ? { model: pick.model, ...(pick.provider && { provider: pick.provider }), ...(pick.source && { source: pick.source }), ...((effort ?? pick.reasoningEffort) && { reasoningEffort: effort ?? pick.reasoningEffort }) } : undefined;
+    // A coordinator's own thinking level still applies to the model the router runs it on (projectModel).
+    const project = chat.projectChat ? this.projects.projectOf(chat) : null;
+    const thinking = project?.coordinator?.botId === bot.id ? project.coordinator.thinking : undefined;
+    const own = (record) => ({ level: record.level, job: record.job, depth: record.depth ?? 0 });
+    // A retry of this turn keeps this speaker's route and its workers' result: nothing is decided or run again.
+    if (existing) {
+      run.routerPolicy = own(existing);
+      return { model: realModel(member.router?.choice ?? existing.parent, thinking), note: existing.note ?? "", record: existing };
+    }
+    // What work this speaker hands on follows: its own policy below, else what the run came with.
+    const fallBack = () => {
+      if (run.routerInherited) run.routerPolicy = { ...run.routerInherited };
+      else if (run.routers?.length) delete run.routerPolicy;
+      return null;
+    };
+    // A speaker recovered mid-reply keeps the model it ran on (openSession); one that hadn't started routes as usual.
+    if ((task.recovering && run.recovery?.botId === bot.id) || run.reaction || run.recovery?.proactiveCheck || task.typedScript) return fallBack();
+    const policy = this.speakerRouterPolicy(chat, bot, run);
+    if (!policy) return fallBack();
+    const note = await this.router.prepare(chat, bot, typeof prompt === "string" ? prompt : "", run, task, {
+      holder: member,
+      policy,
+      policyNow: () => this.speakerRouterPolicy(chat, bot, run),
+      // Route by what reaches this speaker's model (memberTurn) and run its workers where it works.
+      attachments: chat.projectChat ? this.unseenProjectAttachments(chat, bot, task, memberUnseenFrom(member)) : [],
+      folder: this.speakerFolder(bot),
+    });
+    const record = run.routers?.find((r) => r.botId === bot.id);
+    if (!record) return fallBack();
+    return { model: realModel(member.router?.choice ?? record.parent, thinking), note: note || "", record };
+  }
+  /** The folder a group or Project speaker's session works in (openSession: a group member works in its bot's folder). */
+  speakerFolder(bot) {
+    const folder = join(this.dir, "files", bot.id);
+    mkdirSync(folder, { recursive: true });
+    return folder;
+  }
+  /** A routed speaker's trace on its own reply and its saving in the ledger, once (Router.settle). */
+  settleSpeaker(chat, run, botId) {
+    const record = run.routers?.find((r) => r.botId === botId);
+    if (!record || record.settled) return;
+    record.requestsTo ??= run.usage?.requests?.length ?? 0;
+    this.router.settle(chat, run, record);
+    record.settled = true;
+  }
   async projectModel(chat, bot, run) {
     const picked = run.agent?.botId === bot.id ? run.agent.model : undefined;
     let choice = picked ?? this.coordinator.defaultModel(this.projects.projectOf(chat), bot.id);
     // A routed bot's coordinator thinking level applies to the model the router runs it on (desktop/router.mjs).
     if (isRouterChoice(choice)) {
-      const real = this.router.resolve({ ...choice, reasoningEffort: undefined }, chat);
+      const real = this.router.resolve({ ...choice, reasoningEffort: undefined }, chat.members?.[bot.id] ?? chat);
       const effort = ["lite", "balanced", "ultra"].includes(choice.reasoningEffort) ? undefined : choice.reasoningEffort;
       choice = real ? { ...real, ...(effort && { reasoningEffort: effort }) } : null;
     }
@@ -5234,7 +5334,7 @@ export class Workspace {
     }
   }
   /** One member's reply inside a group turn. Returns its text. */
-  async memberTurn(chat, bot, members, run, task) {
+  async memberTurn(chat, bot, members, run, task, routed = null) {
     chat.members ??= {};
     const member = (chat.members[bot.id] ??= { seen: 0, established: false });
     if (member.established && !member.sessions) {
@@ -5254,9 +5354,13 @@ export class Workspace {
       ...(chat.channel && { channel: chat.channel }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: chat.fastMode,
+      // A real model chosen for the whole chat: every member without a model of its own for this message runs on it.
+      ...(chat.model && !isRouterChoice(chat.model) && { model: chat.model }),
       // In a project chat, the model the person picked for this message (else the bot's own).
       // Else the coordinator's own model and thinking, when this bot coordinates the project (desktop/coordinator.mjs).
       ...(chat.projectChat && await this.projectModel(chat, bot, run)),
+      // The Botkins Router's pick for this speaker this turn (routeSpeaker) wins over its static fallback.
+      ...(routed?.model && { model: routed.model }),
       groupInstructions: chat.projectChat ? projectChatInstructions(bot, members, this.projects.projectOf(chat)) + this.coordinator.instructions(bot, chat) : groupInstructions(bot, members),
       // The group's project gives each member its context and to-do tools, never a folder.
       projectId: chat.projectId,
@@ -5386,7 +5490,7 @@ export class Workspace {
       // real session attachments so the answering agent sees images and files directly.
       const attachments = chat.projectChat ? this.unseenProjectAttachments(chat, bot, task, unseenFrom) : undefined;
       const { text } = await this.sendTurn(session, run, task, bot, {
-        prompt: catchUpText + handoff,
+        prompt: catchUpText + (routed?.note || "") + handoff,
         ...(attachments?.length && { attachments }),
       });
       if (task.stopped) return "";

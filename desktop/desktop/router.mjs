@@ -871,12 +871,17 @@ export class Router {
       if (isRouterChoice(chat.model)) { const f = real(chat.model, chat); if (f) chat.model = f; else delete chat.model; }
       if (chat.planModel === ROUTER_MODEL) delete chat.planModel;
       delete chat.router;
+      for (const member of Object.values(chat.members ?? {})) delete member?.router;
     }
   }
   /** Sticky bindings to a model taken out of the pool are dropped: the next turn picks again. */
   dropStale() {
     const keys = new Set((this.settings?.pool ?? []).map(poolKey));
-    for (const chat of this.ws.state.chats) if (chat.router?.choice && !keys.has(poolKey(chat.router.choice))) delete chat.router;
+    for (const chat of this.ws.state.chats) {
+      if (chat.router?.choice && !keys.has(poolKey(chat.router.choice))) delete chat.router;
+      // Each speaker of a group or Project chat keeps its own sticky model (Workspace.routeSpeaker).
+      for (const member of Object.values(chat.members ?? {})) if (member?.router?.choice && !keys.has(poolKey(member.router.choice))) delete member.router;
+    }
   }
 
   /** The decision for a turn: { scores, decision } or { fallback } with the reason. Never throws. */
@@ -978,32 +983,51 @@ export class Router {
    * the parent is the one step that writes. Records what it did on `run.router`. Never throws: anything that goes
    * wrong leaves the turn on its sticky model.
    */
-  async prepare(chat, bot, prompt, run, task) {
-    const policy = this.policyFor(chat, run);
+  async prepare(chat, bot, prompt, run, task, speaker = null) {
+    // A group or Project chat routes each speaker on its own (Workspace.routeSpeaker): `speaker` gives the record that
+    // holds that speaker's sticky model (`holder.router`), its policy and how to read the policy again. Its trace goes
+    // on `run.routers` (one per speaker) and its worker result comes back as the return value, never on task.context,
+    // so the next speaker in the same turn never gets it.
+    const policyNow = speaker?.policyNow ?? (() => this.policyFor(chat, run));
+    const policy = speaker ? speaker.policy : this.policyFor(chat, run);
     if (!policy) return;
+    const h = speaker?.holder ?? chat;
+    // What reaches this speaker's model (a Project speaker also gets files it catches up on), and where it works.
+    const delivered = speaker?.attachments;
+    const folder = speaker?.folder;
     const { level, job, depth } = policy;
     const router = this.settings;
     // A whole trace from the start: any early end still says what ran (the parent alone) and why.
-    const record = (run.router = { level, at: Date.now(), pattern: "single", workers: [], spend: { input: 0, output: 0 }, job, ...(depth && { depth }), ...(policy.source === "inherited" && { inherited: true }) });
-    // The policy this run hands on to the work it starts (subagents, teammates, tasks).
-    run.routerPolicy = { level, job, depth };
+    const record = { level, at: Date.now(), pattern: "single", workers: [], spend: { input: 0, output: 0 }, job, ...(depth && { depth }), ...(policy.source === "inherited" && { inherited: true }) };
+    if (speaker) {
+      Object.assign(record, { botId: bot.id, requestsFrom: run.usage?.requests?.length ?? 0 });
+      (run.routers ??= []).push(record);
+      // The run's own trace is its first routed speaker's; each reply still gets its own (settle).
+      run.router ??= record;
+      // Work this speaker hands on (subagents, teammates, tasks) follows this speaker's policy, not an earlier one's.
+      run.routerPolicy = { level, job, depth };
+    } else {
+      run.router = record;
+      // The policy this run hands on to the work it starts (subagents, teammates, tasks).
+      run.routerPolicy = { level, job, depth };
+    }
     // Still this turn's, with the same router settings and the same policy: else nothing more starts.
-    const live = () => !task.stopped && !task.ended && !this.ws.closing && this.ws.active.get(chat.id) === task && this.settings === router && routerReady(this.ws.state.settings) && this.policyFor(chat, run)?.level === level;
+    const live = () => !task.stopped && !task.ended && !this.ws.closing && this.ws.active.get(chat.id) === task && this.settings === router && routerReady(this.ws.state.settings) && policyNow()?.level === level;
     try {
       const catalog = await this.ws.models().catch(() => null);
       if (!live()) return void (record.reason = "superseded");
       const env = this.env(catalog ?? []);
       const message = chat.messages.find((m) => m.role === "user" && m.runId === run.id);
-      const attachments = message?.attachments ?? task.attachments ?? [];
+      const attachments = delivered ?? message?.attachments ?? task.attachments ?? [];
       // What the turn uses, so every model it runs on (the parent and each worker) can do it: pictures need vision.
       // The turn's own tool list is only known once its session opens: a pool model that says it has no tools is
       // never picked for a chat that has them (a bot always has its tools).
       const needs = turnNeeds({ tools: ["*"], files: true, images: hasImages(attachments) });
       task.routerNeeds = needs;
       const decisionModel = this.ws.state.settings.decisionModel;
-      const decided = routeStep(run, { kind: "decision", ...(decisionModel?.model && { model: decisionModel.model }), ...(decisionModel?.provider && { provider: decisionModel.provider }) });
+      const decided = routeStep(run, { kind: "decision", ...(speaker && { botId: bot.id }), ...(decisionModel?.model && { model: decisionModel.model }), ...(decisionModel?.provider && { provider: decisionModel.provider }) });
       this.ws.saveSoon?.(run);
-      const scored = await this.score(chat, prompt, level, { runId: run.id, attachments: message?.attachments?.length ?? 0, project: this.ws.projects?.projectOf?.(chat)?.name });
+      const scored = await this.score(chat, prompt, level, { runId: run.id, attachments: delivered ? delivered.length : message?.attachments?.length ?? 0, project: this.ws.projects?.projectOf?.(chat)?.name });
       finishStep(decided, {
         ...(scored.fallback ? { status: "skipped", reason: scored.fallback } : { status: "done" }),
         ...(scored.decision && { input: scored.decision.input, ...(scored.decision.output && { output: scored.decision.output }) }),
@@ -1019,23 +1043,23 @@ export class Router {
       // Track scope / complexity shifts: if consecutive turns require a higher tier, OR the decision model flags a
       // clear scope shift into higher-tier or different-domain work, break stickiness and promote the session model.
       const neededTier = scores ? requiredTier(scores, level) : LEVELS[level].parent;
-      const stickyTier = chat.router?.tier;
+      const stickyTier = h.router?.tier;
       let complexityShift = false;
-      if (chat.router && scores) {
+      if (h.router && scores) {
         const tierHigher = (RANK[neededTier] ?? 1) > (RANK[stickyTier] ?? 1);
         const shiftP = scores.scopeShift ?? 0;
-        const explicitScopeJump = shiftP >= 0.65 && (tierHigher || (domain !== "general" && chat.router.domain && chat.router.domain !== domain && (modelAffinity(chat.router.choice)[domain] ?? 5) < 8));
+        const explicitScopeJump = shiftP >= 0.65 && (tierHigher || (domain !== "general" && h.router.domain && h.router.domain !== domain && (modelAffinity(h.router.choice)[domain] ?? 5) < 8));
         if (tierHigher) {
-          chat.router.escalateStreak = (chat.router.escalateStreak ?? 0) + 1;
+          h.router.escalateStreak = (h.router.escalateStreak ?? 0) + 1;
           // On Ultra or an explicit scope-shift signal, promote right away instead of staying stuck on a weaker model.
-          if (chat.router.escalateStreak >= COMPLEXITY_SHIFT_TURNS || explicitScopeJump || (level === "ultra" && neededTier === "frontier" && hard)) {
+          if (h.router.escalateStreak >= COMPLEXITY_SHIFT_TURNS || explicitScopeJump || (level === "ultra" && neededTier === "frontier" && hard)) {
             complexityShift = true;
           }
         } else if (explicitScopeJump) {
           complexityShift = true;
-          chat.router.escalateStreak = 0;
+          h.router.escalateStreak = 0;
         } else {
-          chat.router.escalateStreak = 0;
+          h.router.escalateStreak = 0;
         }
       }
       // The parent: kept while it holds, picked again at a natural boundary or scope/complexity shift.
@@ -1044,7 +1068,7 @@ export class Router {
       //   frontier picks `neededTier` directly.
       // - Otherwise it starts at `LEVELS[level].parent`, using benchmark task affinity (`domain` + `level`) so UI/UX,
       //   architecture, and debugging/review land on the best-fit model in that tier instead of always the cheapest one.
-      const broke = stickyBreak(chat, level, router, env, needs, { minContext, complexityShift });
+      const broke = stickyBreak(h, level, router, env, needs, { minContext, complexityShift });
       if (broke) {
         const isFreshTask = policy.source === "inherited" && !!run.taskId;
         const promoteToNeeded = isFreshTask || broke === "complexity-shift" || (level === "ultra" && neededTier === "frontier");
@@ -1054,27 +1078,27 @@ export class Router {
           pick(router, targetTier, env, { needs, domain, level });
         if (found) {
           const effort = effortFor(level, found.offered, { hard, role: isFreshTask ? "child" : "parent" });
-          chat.router = { choice: selectionOf(found, effort), tier: found.tier, level, domain, boundary: boundaryOf(chat), escalateStreak: 0, at: Date.now() };
+          h.router = { choice: selectionOf(found, effort), tier: found.tier, level, domain, boundary: boundaryOf(h), escalateStreak: 0, at: Date.now() };
           record.boundary = broke;
         } else {
           record.fallback ??= "no-pool-model";
           // A sticky model this turn can't use (a picture on a text-only model, context limit, or gone) is never kept.
-          if (["capability", "context", "pool", "held", "off", "missing"].includes(broke)) delete chat.router;
+          if (["capability", "context", "pool", "held", "off", "missing"].includes(broke)) delete h.router;
         }
-      } else if (chat.router?.choice && scores) {
+      } else if (h.router?.choice && scores) {
         // Keep the sticky model (prompt cache intact), but adjust its reasoning effort per turn when hardness changes.
-        const offered = env.catalog.find((m) => m.id === chat.router.choice.model && m.provider === chat.router.choice.provider);
+        const offered = env.catalog.find((m) => m.id === h.router.choice.model && m.provider === h.router.choice.provider);
         if (offered) {
           const nextEffort = effortFor(level, offered, { hard, role: "parent" });
-          if (nextEffort && nextEffort !== chat.router.choice.reasoningEffort) {
-            chat.router = { ...chat.router, choice: { ...chat.router.choice, reasoningEffort: nextEffort } };
+          if (nextEffort && nextEffort !== h.router.choice.reasoningEffort) {
+            h.router = { ...h.router, choice: { ...h.router.choice, reasoningEffort: nextEffort } };
           }
         }
-        if (domain !== "general") chat.router.domain = domain;
+        if (domain !== "general") h.router.domain = domain;
       }
-      record.parent = chat.router?.choice ? { ...chat.router.choice, role: "parent" } : this.resolve(routerChoice(level), chat);
+      record.parent = h.router?.choice ? { ...h.router.choice, role: "parent" } : this.resolve(routerChoice(level), h);
       if (domain !== "general") record.domain = domain;
-      const parentTier = chat.router?.tier ?? LEVELS[level].parent;
+      const parentTier = h.router?.tier ?? LEVELS[level].parent;
       const chosen = choosePattern(scores, level, parentTier, { depth });
       record.reason = chosen.reason;
       if (chosen.limit) Object.assign(record, { limit: chosen.limit, wanted: chosen.wanted });
@@ -1106,16 +1130,22 @@ export class Router {
       // Draft/revise/escalate workers on top-level turns can edit workspace files under the chat's normal
       // approval rules, while Critique reviewers remain strictly read-only.
       const allowWorkerWrites = chat.mode !== "plan" && !task.readOnlyWorker && this.ws.effectiveApproval?.(chat) !== "read";
-      const result = await this.runPattern(chat, bot, run, task, { router, env, needs, minContext, chosen, ctx, prompt: scrubbedPrompt, level, parentTier, scores, record, live, allowWorkerWrites });
+      const result = await this.runPattern(chat, bot, run, task, { router, env, needs, minContext, chosen, ctx, prompt: scrubbedPrompt, level, parentTier, scores, record, live, allowWorkerWrites, folder });
       if (!live() || !result) return;
-      task.context = (task.context || "") + parentNote({ pattern: record.pattern, result: this.scrub(result), models: record.workers.map((w) => w.model), applied: allowWorkerWrites });
+      const note = parentNote({ pattern: record.pattern, result: this.scrub(result), models: record.workers.map((w) => w.model), applied: allowWorkerWrites });
+      if (speaker) {
+        // Kept with the record for a retry of this turn (never saved: it is the turn's own working data).
+        Object.defineProperty(record, "note", { value: note, writable: true, configurable: true, enumerable: false });
+        return note;
+      }
+      task.context = (task.context || "") + note;
     } catch (error) {
       record.fallback ??= "router-error";
       console.error("Botkins Router:", error?.message ?? error);
     } finally {
       // A decision still open here ended with the turn's preparation (superseded or an error).
       for (const step of run.route ?? []) if (step.status === "running") Object.assign(step, { status: "skipped", finished: Date.now() });
-      record.parent ??= this.resolve(routerChoice(level), chat) ?? undefined;
+      record.parent ??= this.resolve(routerChoice(level), h) ?? undefined;
       try {
         this.ws.save();
       } catch (error) {
@@ -1138,12 +1168,12 @@ export class Router {
     if (scored.scores) record.scores = scored.scores;
   }
   /** Runs Cascade or Critique (Critique falls back to Cascade without two reviewers). Returns the result, or null. */
-  async runPattern(chat, bot, run, task, { router, env, needs, minContext = 0, chosen, ctx, prompt, level, parentTier, scores, record, live, allowWorkerWrites = false, allowCascadeWrites = false, parentAgentId }) {
+  async runPattern(chat, bot, run, task, { router, env, needs, minContext = 0, chosen, ctx, prompt, level, parentTier, scores, record, live, allowWorkerWrites = false, allowCascadeWrites = false, parentAgentId, folder }) {
     const writable = allowWorkerWrites || allowCascadeWrites;
     const hard = isHardTurn(scores);
     const domain = taskDomain(scores);
     const run1 = (c, body, role, label, { writable: w = false, waitMs } = {}) =>
-      live() ? this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard, role })), body: this.scrub(body), label, role, tier: c.tier, writable: w, ...(waitMs && { waitMs }), ...(parentAgentId && { parentAgentId }) }, record) : Promise.resolve(null);
+      live() ? this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard, role })), body: this.scrub(body), label, role, tier: c.tier, writable: w, ...(waitMs && { waitMs }), ...(parentAgentId && { parentAgentId }), ...(folder && { folder }) }, record) : Promise.resolve(null);
     run1.live = live;
     run1.run = run;
     let result = null;
@@ -1168,6 +1198,8 @@ export class Router {
         routerWorker: true,
         ...(spec.waitMs && { waitMs: spec.waitMs }),
         ...(spec.parentAgentId && { parentAgentId: spec.parentAgentId }),
+        // A worker works where its parent does (a Project speaker works in its own bot folder, not the project's).
+        ...(spec.folder && { folder: spec.folder }),
       });
     } finally {
       const helper = done?.id ? run.agents?.find((a) => a.id === done.id) : undefined;
@@ -1367,9 +1399,11 @@ export class Router {
    * After a routed turn: the trace on its reply and one record in the decision-savings ledger (kind "router") with
    * the estimated saving against the frontier reference model. Never throws.
    */
-  settle(chat, run) {
-    const r = run.router;
+  settle(chat, run, r = run.router) {
     if (!r) return;
+    // One speaker of a group or Project turn: only its own requests count, and its trace goes on its own reply.
+    const speaker = r.botId && run.routers?.includes(r);
+    const requests = speaker ? (run.usage?.requests ?? []).slice(r.requestsFrom ?? 0, r.requestsTo) : run.usage?.requests;
     try {
       const frontier = (this.settings?.pool ?? []).find((e) => e.tier === "frontier") ?? null;
       // Preserve null when any decision call ran without a known API price (never coerce unknown decision spend to $0).
@@ -1378,17 +1412,17 @@ export class Router {
         ? this.ws.decisionApiCost?.({ model: r.decisionModel?.model, input: r.spend.input, output: r.spend.output, reported: r.spend.cost })
         : 0;
       const decisionCost = hasDecisionSpend ? (Number.isFinite(rawDecisionApi) && !r.spend.unpriced ? rawDecisionApi : null) : 0;
-      const saving = routerSaving(run.usage?.requests, frontier, { decisionCost });
+      const saving = routerSaving(requests, frontier, { decisionCost });
       r.routedTokens = saving.routedTokens;
       r.savedTokens = saving.savedTokens;
       r.savedUsd = saving.savedUsd;
       r.overheadUsd = saving.overheadUsd;
       const trace = routerTrace({ ...r, decision: r.decisionModel ? { model: r.decisionModel.model, ...(r.decision?.latencyMs !== undefined && { latencyMs: r.decision.latencyMs }) } : undefined });
-      const reply = chat.messages.findLast?.((m) => m.role === "assistant" && m.runId === run.id && !m.interim);
+      const reply = chat.messages.findLast?.((m) => m.role === "assistant" && m.runId === run.id && !m.interim && (!speaker || m.botId === r.botId));
       if (reply) reply.router = trace;
       if (r.decisionModel || saving.routedTokens) {
         this.ws.recordDecisionUsage?.(
-          { provider: r.decisionModel?.provider, model: r.decisionModel?.model, kind: "router", input: r.spend.input, output: r.spend.output, ...(Number.isFinite(r.spend.cost) && { cost: r.spend.cost }), latencyMs: r.decision?.latencyMs, botId: run.agent?.botId ?? chat.botId, ...(chat.projectId && { projectId: chat.projectId }) },
+          { provider: r.decisionModel?.provider, model: r.decisionModel?.model, kind: "router", input: r.spend.input, output: r.spend.output, ...(Number.isFinite(r.spend.cost) && { cost: r.spend.cost }), latencyMs: r.decision?.latencyMs, botId: (speaker && r.botId) || (run.agent?.botId ?? chat.botId), ...(chat.projectId && { projectId: chat.projectId }) },
           { saving: { routedTokens: saving.routedTokens, savedTokens: saving.savedTokens, savedUsd: saving.savedUsd, model: saving.frontier, pattern: r.pattern, ...(r.job && { job: r.job }) } },
         );
       }
