@@ -100,6 +100,6 @@ test("the chat history draws no agent rail: ChatScreen, Island and FoldRow no lo
     assert.equal(/AgentMessageRail|IncomingAgentRail/.test(source), false, file);
   }
   // Both platforms draw agent-call and model-handoff dividers with the one ChatDivider.
-  assert.match(readFileSync(join(dir, "ChatScreen.tsx"), "utf8"), /<ChatDivider line=\{item\.text\}/);
+  assert.match(readFileSync(join(dir, "ChatScreen.tsx"), "utf8"), /<ChatDivider text=\{item\.text\}/);
   assert.match(readFileSync(join(dir, "TurnRoute.tsx"), "utf8"), /export function HandoffDivider[\s\S]*<ChatDivider /);
 });
