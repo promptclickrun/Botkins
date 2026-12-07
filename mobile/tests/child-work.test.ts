@@ -9,14 +9,22 @@ import {
   chatWorkersLine,
   childWorkGroups,
   elapsedWords,
+  filterRunForWorkerLedger,
   kindWords,
   latestWords,
   modelWords,
+  reasoningWords,
+  stepDurationWords,
+  workerSpecWords,
   workersByChat,
+  workersLedgerStats,
   workersOf,
   workingCount,
   type ChildWorkRow,
 } from "../src/features/chat/childWork";
+import { chatTimeline, type TurnPrefs } from "../src/features/chat/turn";
+import { storyChapters, storySteps } from "../src/features/chat/activityStory";
+import { islandLines } from "../src/features/chat/islandModel";
 
 const T0 = 1_700_000_000_000;
 const row = (over: Partial<ChildWorkRow> & Pick<ChildWorkRow, "id">): ChildWorkRow => ({ kind: "subagent", label: over.id, chatId: "c1", runId: "r1", botId: "alfie", status: "running", started: T0, steps: 0, ...over });
@@ -88,4 +96,196 @@ test("the demo computer lists a helper as a worker and opens it with its steps",
   const open = await demo.call("childWorkDetail", [chat.id, "sub-1"], {});
   assert.equal(open.prompt, "Scan it");
   assert.deepEqual(open.log.map((s: { label: string }) => s.label), ["Read a file"]);
+});
+
+test("ledger formatting shows model + reasoning effort when reported, omits when absent, and summarizes statuses", () => {
+  assert.equal(reasoningWords("high"), "High");
+  assert.equal(reasoningWords("xhigh"), "Max");
+  assert.equal(reasoningWords(undefined), "");
+  assert.equal(workerSpecWords(row({ id: "a", model: "openai/gpt-5.3-codex", reasoningEffort: "high" })), "gpt-5.3-codex · High");
+  assert.equal(workerSpecWords(row({ id: "b", model: "anthropic/claude-sonnet-4-6" })), "claude-sonnet-4-6");
+  assert.equal(
+    workersLedgerStats([
+      row({ id: "1", status: "running" }),
+      row({ id: "2", status: "waiting" }),
+      row({ id: "3", status: "done" }),
+      row({ id: "4", status: "failed" }),
+    ]),
+    "1 running · 1 needs you · 1 done · 1 failed",
+  );
+  assert.equal(stepDurationWords({ started: T0, finished: T0 + 180 }), "180ms");
+  assert.equal(stepDurationWords({ started: T0, finished: T0 + 2400 }), "2s");
+  assert.equal(stepDurationWords({ started: T0, finished: T0 + 65_000 }), "1m 5s");
+  assert.equal(stepDurationWords({ started: T0 }), "");
+});
+
+test("filterRunForWorkerLedger removes duplicate ledger workers while keeping background commands, node calls, and task handoffs", () => {
+  const run = {
+    id: "r1",
+    chatId: "c1",
+    time: T0,
+    status: "Working" as const,
+    agents: [
+      { id: "sub-1", name: "Scanner", status: "Running" as const, started: T0 },
+      { id: "tm-1", name: "Scout", status: "Running" as const, started: T0 + 50 },
+    ],
+    steps: [
+      { id: "cmd-1", name: "bash", label: "npm run dev", status: "Running" as const, started: T0 + 100, background: true },
+      { id: "own-1", name: "read", label: "Read index.ts", status: "Done" as const, started: T0 + 10, finished: T0 + 20 },
+    ],
+    teamwork: [
+      { id: "tm-1", botId: "scout", message: "Check", status: "working" as const, started: T0 + 50 },
+      { id: "node-1", botId: "node:proj", remote: { hostId: "h1", hostName: "Mac", botName: "Proj" }, message: "List files", status: "working" as const, started: T0 + 80 },
+    ],
+    taskHandoffs: [
+      { id: "th-1", taskId: "t1", botId: "glory", title: "Ship patch", status: "working" as const, started: T0 + 90 },
+    ],
+  };
+
+  const filtered = filterRunForWorkerLedger(run, new Set(["sub-1", "tm-1"]));
+  assert.equal(filtered.agents, undefined, "ledger-covered agents are stripped");
+  assert.deepEqual(filtered.teamwork?.map((a) => a.id), ["node-1"], "node call stays while ledger-covered teammate ask is stripped");
+  assert.equal(filtered.taskHandoffs?.length, 1, "task handoff stays");
+
+  const prefs: TurnPrefs = { steps: "show", thinking: "show", foldFinishedSteps: true };
+  const items = chatTimeline({
+    messages: [{ role: "user", text: "Go", time: T0, runId: "r1" }],
+    from: 0,
+    runs: {},
+    running: run,
+    timeline: true,
+    group: false,
+    prefs,
+    ledgerWorkerIds: new Set(["sub-1", "tm-1"]),
+  });
+  const crew = items.find((i) => i.kind === "crew");
+  assert.ok(crew && crew.kind === "crew", "background command still renders a crew card");
+  assert.equal(crew.line, "1 command · 1 working", "crew card only shows the non-ledger background command");
+  const rail = items.find((i) => i.kind === "agent-rail");
+  assert.ok(rail && rail.kind === "agent-rail", "non-ledger node call and task handoff keep their inline rail");
+  assert.deepEqual(rail.run.teamwork?.map((a) => a.id), ["node-1"]);
+  assert.equal(rail.run.taskHandoffs?.length, 1);
+
+  // When a run only has ledger-covered workers, neither CrewCard, AgentMessageRail, nor helper child steps duplicate them.
+  const onlyWorkers = {
+    id: "r2",
+    chatId: "c1",
+    time: T0,
+    status: "Working" as const,
+    agents: [
+      { id: "sub-1", name: "Scanner", status: "Running" as const, started: T0 },
+      { id: "tm-1", name: "Scout", status: "Running" as const, started: T0 + 50 },
+    ],
+    steps: [
+      { id: "own-1", name: "bash", label: "Run npm test", status: "Done" as const, started: T0 + 10, finished: T0 + 20 },
+      { id: "sub-step-1", agentId: "sub-1", name: "read", label: "Read secret.ts", status: "Done" as const, started: T0 + 15, finished: T0 + 18 },
+    ],
+    teamwork: [{ id: "tm-1", botId: "scout", message: "Check", status: "working" as const, started: T0 + 50 }],
+  };
+  const deduped = chatTimeline({
+    messages: [{ role: "user", text: "Go", time: T0, runId: "r2" }],
+    from: 0,
+    runs: {},
+    running: onlyWorkers,
+    timeline: true,
+    group: false,
+    prefs,
+    ledgerWorkerIds: new Set(["sub-1", "tm-1"]),
+  });
+  assert.equal(deduped.some((i) => i.kind === "crew"), false, "no duplicate inline CrewCard");
+  assert.equal(deduped.some((i) => i.kind === "agent-rail"), false, "no duplicate inline AgentMessageRail");
+  assert.equal(deduped.some((i) => i.kind === "live" && i.steps.some((s) => s.id === "own-1")), true, "bot's own non-worker activity stays intact");
+  assert.equal(deduped.some((i) => i.kind === "live" && i.steps.some((s) => s.id === "sub-step-1")), false, "ledger-covered subagent steps do not duplicate inline");
+});
+
+test("filterRunForWorkerLedger strips ask_teammate rail steps for ledger workers without resurrecting raw duplicate steps in ActivityPanel, island, or mobile fold", () => {
+  const run = {
+    id: "r-tm",
+    chatId: "c1",
+    time: T0,
+    finished: T0 + 500,
+    status: "Completed" as const,
+    agents: [
+      { id: "tm-1", name: "Scout", status: "Done" as const, started: T0 + 20, finished: T0 + 400 },
+      { id: "tm-legacy", name: "Glory", status: "Done" as const, started: T0 + 30, finished: T0 + 420 },
+    ],
+    steps: [
+      { id: "own-1", name: "read", label: "Read README.md", status: "Done" as const, started: T0 + 10, finished: T0 + 15 },
+      { id: "call-tm-1", name: "ask_teammate", label: "ask_teammate", status: "Done" as const, started: T0 + 20, finished: T0 + 400 },
+      {
+        id: "call-tm-legacy",
+        name: "ask_teammate",
+        label: "ask_teammate",
+        input: JSON.stringify({ teammate: "Glory", message: "Check legacy ask" }),
+        status: "Done" as const,
+        started: T0 + 30,
+        finished: T0 + 420,
+      },
+      { id: "call-tm-failed", name: "ask_teammate", label: "ask_teammate", status: "Failed" as const, started: T0 + 40, finished: T0 + 50 },
+      { id: "call-node-1", name: "list_node_files", label: "list_node_files", status: "Done" as const, started: T0 + 60, finished: T0 + 90 },
+    ],
+    teamwork: [
+      { id: "tm-1", toolCallId: "call-tm-1", botId: "scout", message: "Check build", status: "answered" as const, started: T0 + 20, finished: T0 + 400 },
+      { id: "tm-legacy", botId: "glory", message: "Check legacy ask", status: "answered" as const, started: T0 + 30, finished: T0 + 420 },
+      { id: "node-1", toolCallId: "call-node-1", botId: "node:proj", remote: { hostId: "h1", hostName: "Mac", botName: "Proj" }, message: "List files", status: "answered" as const, started: T0 + 60, finished: T0 + 90 },
+    ],
+  };
+
+  const filtered = filterRunForWorkerLedger(run, new Set(["tm-1", "tm-legacy"]));
+  // ActivityPanel / storyChapters / storySteps on filteredRun must NOT show raw ask_teammate duplicates for stripped workers.
+  const visibleStoryIds = storySteps(filtered.steps, filtered).map((s) => s.id);
+  assert.deepEqual(visibleStoryIds, ["own-1", "call-tm-failed"], "filtered ActivityPanel keeps own and failed steps, drops ledger ask_teammate and rail-covered node step");
+  const chapterStepIds = storyChapters(filtered).flatMap((c) => c.steps.map((s) => s.id));
+  assert.deepEqual(chapterStepIds, ["own-1", "call-tm-failed"]);
+
+  // Live mobile island on filteredRun must not show raw ask_teammate duplicates either.
+  const islandStepIds = islandLines(filtered, { steps: true, thoughts: false })
+    .filter((l) => l.kind === "step")
+    .map((l) => l.step.id);
+  assert.deepEqual(islandStepIds, ["own-1", "call-tm-failed"]);
+
+  // Finished mobile fold must not include raw ask_teammate steps or duplicate ledger teammate dispatches.
+  const prefs: TurnPrefs = { steps: "show", thinking: "show", foldFinishedSteps: true };
+  const items = chatTimeline({
+    messages: [
+      { role: "user", text: "Check", time: T0, runId: "r-tm" },
+      { role: "assistant", text: "Done", time: T0 + 500, runId: "r-tm" },
+    ],
+    from: 0,
+    runs: { "r-tm": run },
+    running: null,
+    timeline: true,
+    group: false,
+    prefs,
+    ledgerWorkerIds: new Set(["tm-1", "tm-legacy"]),
+  });
+  const fold = items.find((i) => i.kind === "fold");
+  assert.ok(fold && fold.kind === "fold");
+  const foldStepIds = fold.entries.filter((e) => e.kind === "step").map((e) => e.step.id);
+  assert.deepEqual(foldStepIds, ["own-1", "call-tm-failed"]);
+  assert.deepEqual(fold.run.teamwork?.map((a) => a.id), ["node-1"], "fold run retains only non-ledger node call");
+  assert.equal(fold.run.steps?.some((s) => s.id === "call-tm-1" || s.id === "call-tm-legacy"), false, "fold run does not carry raw stripped ask_teammate steps");
+});
+
+test("workersOf and workersByChat isolate Main chat workers by activeFork", () => {
+  const list = [
+    row({ id: "w-a", chatId: "main-1", forkId: "fork-a", started: T0 }),
+    row({ id: "w-b", chatId: "main-1", forkId: "fork-b", started: T0 + 10 }),
+    row({ id: "w-default", chatId: "main-1", started: T0 + 20 }),
+    row({ id: "w-other", chatId: "c2", started: T0 + 30 }),
+  ];
+  assert.deepEqual(
+    workersOf(list, "main-1", { main: true, activeFork: "fork-b" }).map((r) => r.id),
+    ["w-b"],
+  );
+  assert.deepEqual(
+    workersOf(list, "main-1", { main: true, activeFork: undefined }).map((r) => r.id),
+    ["w-default"],
+  );
+  const byChat = workersByChat(list, [
+    { id: "main-1", main: true, activeFork: "fork-a" },
+    { id: "c2" },
+  ]);
+  assert.deepEqual(byChat.get("main-1")?.map((r) => r.id), ["w-a"]);
+  assert.deepEqual(byChat.get("c2")?.map((r) => r.id), ["w-other"]);
 });

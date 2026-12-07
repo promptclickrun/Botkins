@@ -19,6 +19,7 @@ import type { RouteStep } from "@/features/models/modelRouter";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
 import { crewOf, finishedCrewLine } from "./activityStory";
 import { finishedDispatchesLine, hasDispatches, hasLiveDispatches, isAnswerReceipt } from "./agentRailModel";
+import { filterRunForWorkerLedger } from "./childWork";
 import { crewFace } from "./crew";
 import { type FoldEntry, foldLine, foldParts, liveLine, type StepsChoice, stepCount } from "./fold";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
@@ -134,6 +135,8 @@ export type TimelineInput = {
   ownership?: MessageOwnership;
   /** Keeps an active leaf row in the structural list while its body is still empty. */
   livePlaceholder?: boolean;
+  /** Worker ids already shown in the chat's top Workers ledger, so inline CrewCard / AgentMessageRail omit them. */
+  ledgerWorkerIds?: ReadonlySet<string>;
 };
 
 export type MessageOwnership = {
@@ -489,12 +492,17 @@ export function chatTimeline(input: TimelineInput): Item[] {
   const visibleRunSteps = (run: Run) =>
     (run.steps ?? []).filter(
       (step) =>
+        !(step.agentId && input.ledgerWorkerIds?.has(step.agentId)) &&
         !isStepCoveredByRail(step, run) &&
         !isBridgeWrapperTool(step.name) &&
         !(isLookupStep(step) && step.status !== "Failed"),
     );
-  const hasAgentRail = (run: Run) => !!(run.teamwork?.length || run.taskHandoffs?.length);
-  const agentRailItem = (run: Run): Item => ({ kind: "agent-rail", key: "ar:" + run.id, run });
+  const inlineRunOf = (run: Run) => filterRunForWorkerLedger(run, input.ledgerWorkerIds);
+  const hasAgentRail = (run: Run) => {
+    const filtered = inlineRunOf(run);
+    return !!(filtered.teamwork?.length || filtered.taskHandoffs?.length);
+  };
+  const agentRailItem = (run: Run): Item => ({ kind: "agent-rail", key: "ar:" + run.id, run: inlineRunOf(run) });
   /** Under a turn under way, in every mode: its status line, which becomes the fold line where the turn folds. */
   const statusLine = (run: Run): Item => {
     const count = visibleRunSteps(run).length;
@@ -561,7 +569,9 @@ export function chatTimeline(input: TimelineInput): Item[] {
       entries.push({ at: panel.createdAt, order: 3, kind: "screen", panel });
     }
     // While the turn runs, its crew card sits where the first helper or command started.
-    const crew = crewItem(run, isLive);
+    // Workers already listed in the chat's top Workers ledger are omitted here.
+    const inlineRun = inlineRunOf(run);
+    const crew = crewItem(inlineRun, isLive);
     if (crew && isLive) entries.push({ at: crew.at, order: 4, kind: "crew", item: crew });
     entries.push(...handoffEntries(run));
     entries.sort((a, b) => a.at - b.at || a.order - b.order);
@@ -676,9 +686,9 @@ export function chatTimeline(input: TimelineInput): Item[] {
     // "Kept going" sits just before the reply the computer kept going for, so it reads as what happened next.
     items.push(...kept());
     if (!group) replies.forEach((i, n) => items.push(messageItem(i, { end: n === replies.length - 1 })));
-    const crewRaw = crewOf(run);
+    const crewRaw = crewOf(inlineRun);
     const crewDone = crewRaw && crewRaw.running === 0 ? finishedCrewLine(crewRaw) : "";
-    if (visibleRunSteps(run).length || run.agents?.length || run.todos?.length || run.summary || crewRaw ||
+    if (visibleRunSteps(run).length || inlineRun.agents?.length || run.todos?.length || run.summary || crewRaw ||
         (showThinking && run.reasoning?.length) || (showUpdates && inside.some((i) => messages[i].interim))) {
       items.push({ kind: "activity", key: "activity:" + run.id, runId: run.id, ...(crewDone && { label: ["Turn activity", crewDone].join(" · ") }) });
     }
@@ -776,15 +786,16 @@ export function chatTimeline(input: TimelineInput): Item[] {
       replies.forEach((i, n) => items.push(messageItem(i, { end: n === replies.length - 1 })));
     }
     if (group) items.push(...kept());
-    const crewRaw = crewOf(run);
+    const inlineRun = inlineRunOf(run);
+    const crewRaw = crewOf(inlineRun);
     const crewDone = crewRaw && crewRaw.running === 0 ? finishedCrewLine(crewRaw) : "";
-    const crew = crewRaw && crewRaw.running > 0 ? crewItem(run, false) : undefined;
-    const dispatchesPresent = hasDispatches(run);
-    const dispatchesLive = dispatchesPresent && hasLiveDispatches(run);
-    const dispatchesDone = dispatchesPresent && !dispatchesLive ? finishedDispatchesLine(run) : "";
+    const crew = crewRaw && crewRaw.running > 0 ? crewItem(inlineRun, false) : undefined;
+    const dispatchesPresent = hasDispatches(inlineRun);
+    const dispatchesLive = dispatchesPresent && hasLiveDispatches(inlineRun);
+    const dispatchesDone = dispatchesPresent && !dispatchesLive ? finishedDispatchesLine(inlineRun) : "";
     const extraDone = [crewDone, dispatchesDone].filter(Boolean).join(" · ");
     const counted = own.length;
-    if (fold.some((entry) => entry.kind !== "person") || run.agents?.length || run.todos?.length || run.summary || crewRaw || dispatchesDone) {
+    if (fold.some((entry) => entry.kind !== "person") || inlineRun.agents?.length || run.todos?.length || run.summary || crewRaw || dispatchesDone) {
       const took = run.finished ? run.finished - run.time : run.usage?.durationMs;
       const onlyThinking = fold.length > 0 && fold.every((entry) => entry.kind === "thought") && !extraDone;
       const facts = { took, steps: counted, onlyThinking };
@@ -793,7 +804,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
       const line = [baseLine === "Show work" && extraDone ? "" : baseLine, extraDone].filter(Boolean).join(" · ") || baseLine;
       const lead = parts.lead === "Show work" && extraDone ? "" : parts.lead;
       const count = [parts.count, extraDone].filter(Boolean).join(" · ");
-      items.push({ kind: "fold", key: "f:" + run.id, run, entries: fold, live: false, line, lead, count, ...(island && { island: true as const }) });
+      items.push({ kind: "fold", key: "f:" + run.id, run: inlineRun, entries: fold, live: false, line, lead, count, ...(island && { island: true as const }) });
     }
     if (crew) items.push(crew);
     if (dispatchesLive) items.push(agentRailItem(run));

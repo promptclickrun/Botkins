@@ -15,9 +15,8 @@ import { isAbsolute, resolve } from "node:path";
 import { defineTool } from "./providers/provider.mjs";
 import { recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
-import { bounded } from "./child-work.mjs";
+import { bounded, recordChildReasoning, turnLive } from "./child-work.mjs";
 import { validateSelection } from "./preferences.mjs";
-import { turnLive } from "./child-work.mjs";
 
 /** What a subagent_run child is called to a plugin hook (`agentType`, `agentName`); a Copilot `task` child says its agent type. */
 export const SUBAGENT_TYPE = "botkins-subagent";
@@ -378,11 +377,17 @@ export class Subagents {
         agentName: spec.label,
         agentDisplayName: spec.label,
         agentDescription: spec.readonly ? "Read-only subagent" : "Botkins subagent",
-        prompt: spec.body,
+        prompt: this.ws.scrubOutput(spec.body),
       },
     });
     const agent = run.agents.find((a) => a.id === id);
-    Object.assign(agent, { childWork: true, stoppable: true, model: record.model ?? modelName(this.ws.effectiveModel(chat)) });
+    const effective = spec.modelOverride ?? this.ws.effectiveModel(chat);
+    Object.assign(agent, {
+      childWork: true,
+      stoppable: true,
+      model: record.model ?? modelName(effective),
+      ...(effective?.reasoningEffort && { reasoningEffort: effective.reasoningEffort }),
+    });
     task = this.ws.childWork.begin(chat, run, task, id, "Subagent", spec.label);
     // Mark the actual child task before openSession so workspace.policyFor() & sessionTools() enforce read-only
     // tool filtering (both direct tools and deferred tool_call) on real Critique reviewers.
@@ -434,6 +439,8 @@ export class Subagents {
         record.session = session;
         (task.helpers ??= new Set()).add(session);
         if (over()) throw new Error("Subagent stopped.");
+        const liveModel = await session.currentModel?.().catch(() => null);
+        if (liveModel?.reasoningEffort && !agent.reasoningEffort) agent.reasoningEffort = liveModel.reasoningEffort;
 
         off = session.on((event) => {
           this.ws.artifactEvents.tool(chat, bot.id, run, event);
@@ -442,6 +449,8 @@ export class Subagents {
             if (recordCanvas(run, chat, task, { ...event, agentId: id })) this.ws.notify();
           } else if (event.type === "assistant.usage") {
             recordCanvas(run, null, null, { ...event, agentId: id });
+          } else if ((event.type === "assistant.reasoning_delta" || event.type === "assistant.reasoning") && !event.agentId) {
+            if (recordChildReasoning(agent, event, { scrubText: (text) => this.ws.scrubOutput(text) })) this.ws.notify();
           } else if (event.type?.startsWith("tool.")) {
             recordActivity(run, { ...event, agentId: id }, this.ws.notify, { scrubText: (text) => this.ws.scrubOutput(text) });
           }
@@ -468,7 +477,7 @@ export class Subagents {
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
         if (typeof stopped?.modifiedResponse === "string" && stopped.modifiedResponse) text = stopped.modifiedResponse;
 
-        record.reply = text.slice(0, RESULT_MAX);
+        record.reply = this.ws.scrubOutput(text).slice(0, RESULT_MAX);
         record.status = "Done";
         record.finished = Date.now();
         recordCanvas(run, chat, task, {
@@ -486,7 +495,7 @@ export class Subagents {
             // Preserve original error if recovery fails.
           }
           if (typeof recovered === "string" && recovered.trim()) {
-            record.reply = recovered.trim().slice(0, RESULT_MAX);
+            record.reply = this.ws.scrubOutput(recovered.trim()).slice(0, RESULT_MAX);
             record.status = "Done";
             record.finished = Date.now();
             recordCanvas(run, chat, task, {
@@ -501,7 +510,7 @@ export class Subagents {
         if (session) await session.abort().catch(() => {});
         const cancelled = record.stoppedByTool || task.stopped || task.ended;
         record.status = cancelled ? "Stopped" : "Failed";
-        record.error = String(error?.message || error || "Failed").slice(0, 600);
+        record.error = this.ws.scrubOutput(String(error?.message || error || "Failed")).slice(0, 600);
         record.finished = Date.now();
         if (cancelled) {
           recordCanvas(run, chat, task, {

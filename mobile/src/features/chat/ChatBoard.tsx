@@ -615,7 +615,7 @@ export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bo
   const me = myself(usePart("meta"));
   // Subagents and teammates under their chat ("child-work-v1"), looked up once for the list.
   const childWork = useChildWork();
-  const workers = useMemo(() => (childWork ? workersByChat(childWork) : undefined), [childWork]);
+  const workers = useMemo(() => (childWork ? workersByChat(childWork, [...chats, ...archived]) : undefined), [childWork, chats, archived]);
   const allBots = useMemo(() => [...bots.values()], [bots]);
   const prompt = useTextPrompt();
   const [dragging, setDragging] = useState<string | null>(null);

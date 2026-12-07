@@ -1,15 +1,28 @@
 // Subagents and teammate workers ("child-work-v1") on the phone: a worker's mark, its rows under
-// the parent chat in Threads, and the "Out working" strip above a chat's message box. Everything
-// here holds still: no shimmer, no moving avatar. The plain logic is shared (childWork.ts).
+// the parent chat in Threads, and the top Workers ledger (Concept C) pinned below the chat header.
+// Everything here holds still: no shimmer, no moving avatar. The plain logic is shared (childWork.ts).
 import { router } from "expo-router";
 import { ChevronDown, ChevronRight } from "lucide-react-native";
-import { memo, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { memo, useEffect, useState } from "react";
+import { Platform, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import type { Bot } from "@/link/types";
-import { useCapability, usePart } from "@/state/hooks";
-import { Badge, BotAvatar, Chip, Dot, space, T, Tap, type Tone, useOnShow, useTheme } from "@/ui";
-import { CHILD_WORK_CAP, chatWorkersLine, elapsedWords, isWorking, workersOf, type ChildWorkRow, type ChildWorkStatus } from "./childWork";
+import { useCapability, useChat, usePart } from "@/state/hooks";
+import { Badge, BotAvatar, Dot, space, T, Tap, type Tone, useOnShow, useTheme } from "@/ui";
+import {
+  CHILD_WORK_CAP,
+  chatWorkersLine,
+  elapsedWords,
+  isWorking,
+  latestWords,
+  workerSpecWords,
+  workersLedgerStats,
+  workersOf,
+  type ChildWorkRow,
+  type ChildWorkStatus,
+} from "./childWork";
 import { useElapsedClock } from "./useElapsedClock";
+
+const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
 /** A status's tone on the phone. Running reads in info blue, as its dot does: Ink's accent is grey. */
 export const DOT: Record<ChildWorkStatus, Tone> = { running: "info", waiting: "warning", done: "success", failed: "danger", stopped: "neutral" };
@@ -71,34 +84,139 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots }: { rows:
   );
 });
 
-/** "Out working": the chat's workers that still work, above its message box. A tap opens one. */
-/** How many helpers are still out working for a chat: the slot over the message box counts them (ComposerSlot). */
-export function useWorkingCount(chatId: string): number {
+/** All workers for one chat (running, waiting, and recent finished), scoped to the active fork on Main chats. */
+export function useChatWorkers(chatId: string): ChildWorkRow[] {
   const list = useChildWork();
-  return workersOf(list, chatId).filter(isWorking).length;
+  const chat = useChat(chatId);
+  return workersOf(list, chatId, chat);
 }
 
-export function WorkerStrip({ chatId, bots }: { chatId: string; bots: readonly Bot[] }) {
-  const list = useChildWork();
-  const rows = workersOf(list, chatId);
-  const working = rows.filter(isWorking);
+/**
+ * Concept C: one pinned top "Workers" bar with tight 2-line ledger rows directly underneath.
+ * Shows every worker for this chat with model + reasoning, latest step/status, step count,
+ * and elapsed time. Collapses via Hide / Show (N). Tap any row to open its WorkerThread sheet.
+ */
+export const WorkerLedger = memo(function WorkerLedger({ chatId, bots, maxHeight }: { chatId: string; bots: readonly Bot[]; maxHeight?: number }) {
+  const { colors } = useTheme();
+  const { height: windowHeight } = useWindowDimensions();
+  const rows = useChatWorkers(chatId);
+  const chat = useChat(chatId);
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    setHidden(false);
+  }, [chatId, chat?.activeFork]);
   const onShow = useOnShow();
-  useElapsedClock(working.length > 0 && onShow);
-  if (!working.length) return null;
-  const finished = rows.length - working.length;
+  const hasLive = rows.some(isWorking);
+  const now = useElapsedClock(hasLive && onShow);
+  if (!rows.length) return null;
+  const stats = workersLedgerStats(rows);
+  // Keep the expanded ledger bounded relative to available chat height so landscape or
+  // keyboard-open phones always keep readable chat space beneath the pinned ledger.
+  const maxListHeight = maxHeight ?? Math.max(64, Math.min(224, Math.round(windowHeight * 0.28)));
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: space.sm, alignItems: "center", paddingRight: space.lg }} accessibilityLabel="Out working for this chat">
-      <T variant="caption" weight="700" color="muted" style={{ letterSpacing: 0.6 }}>
-        OUT WORKING
-      </T>
-      {working.map((row) => (
-        <Chip key={row.id} label={row.label + " · " + (row.status === "waiting" ? "needs you" : elapsedWords(row))} leading={<WorkerMark row={row} bots={bots} size={16} />} onPress={() => openWorker(row)} />
-      ))}
-      {finished > 0 && (
-        <T variant="footnote" color="muted">
-          {finished + " finished"}
+    <View
+      accessibilityLabel={"Workers for this chat, " + stats}
+      style={{
+        backgroundColor: colors.surface,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: colors.line,
+      }}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: space.sm,
+          paddingHorizontal: space.md,
+          paddingVertical: space.xs + 2,
+          borderBottomWidth: hidden ? 0 : StyleSheet.hairlineWidth,
+          borderBottomColor: colors.line,
+        }}
+      >
+        <T variant="footnote" weight="700" color="ink">
+          Workers
         </T>
+        <T variant="caption" color="muted" numberOfLines={1} style={{ flex: 1, fontVariant: ["tabular-nums"] }}>
+          {stats}
+        </T>
+        <Tap
+          onPress={() => setHidden((v) => !v)}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: !hidden }}
+          accessibilityLabel={hidden ? `Show ${rows.length} workers` : "Hide workers"}
+          hitSlop={8}
+          style={{ paddingHorizontal: space.xs + 2, paddingVertical: 2 }}
+        >
+          <T variant="caption" weight="600" color="muted">
+            {hidden ? `Show (${rows.length})` : "Hide"}
+          </T>
+        </Tap>
+      </View>
+      {!hidden && (
+        <ScrollView style={{ maxHeight: maxListHeight }} nestedScrollEnabled keyboardShouldPersistTaps="handled" bounces={false}>
+          {rows.map((row, idx) => {
+            const spec = workerSpecWords(row);
+            const last = idx === rows.length - 1;
+            return (
+              <Tap
+                key={row.id}
+                onPress={() => openWorker(row)}
+                feel="select"
+                sink={1}
+                accessibilityLabel={`${row.label}, ${spec}, ${latestWords(row)}`}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: space.sm,
+                  paddingHorizontal: space.md,
+                  paddingVertical: space.xs + 3,
+                  borderBottomWidth: last ? 0 : StyleSheet.hairlineWidth,
+                  borderBottomColor: colors.line,
+                }}
+              >
+                <Dot tone={DOT[row.status]} size={7} />
+                <WorkerMark row={row} bots={bots} size={20} />
+                <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                  <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.xs + 2 }}>
+                    <T variant="subhead" weight="600" color="ink" numberOfLines={1} style={{ flexShrink: 1 }}>
+                      {row.label}
+                    </T>
+                    <T
+                      variant="caption"
+                      color="muted"
+                      numberOfLines={1}
+                      style={{ flex: 1, fontFamily: MONO, fontSize: 11 }}
+                    >
+                      {spec}
+                    </T>
+                  </View>
+                  <T
+                    variant="caption"
+                    color={row.status === "failed" ? "danger" : "muted"}
+                    numberOfLines={1}
+                  >
+                    {latestWords(row)}
+                  </T>
+                </View>
+                <View style={{ alignItems: "flex-end", gap: 1 }}>
+                  <T
+                    variant="caption"
+                    weight={row.status === "waiting" ? "600" : "500"}
+                    color={row.status === "waiting" ? "warning" : "ink2"}
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {row.status === "waiting" ? "Needs you" : `${row.steps} ${row.steps === 1 ? "step" : "steps"}`}
+                  </T>
+                  <T variant="caption" color="muted" style={{ fontSize: 11, fontVariant: ["tabular-nums"] }}>
+                    {elapsedWords(row, now)}
+                  </T>
+                </View>
+                <ChevronRight size={14} color={colors.muted} strokeWidth={2.2} />
+              </Tap>
+            );
+          })}
+        </ScrollView>
       )}
-    </ScrollView>
+    </View>
   );
-}
+});

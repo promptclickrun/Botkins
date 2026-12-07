@@ -161,6 +161,7 @@ test("an opened work receipt shows the entire update alongside its steps", async
     "expo-router": {}, "@/state/chatPrefs": prefs, "@/ui": { ...uiStub, tint: () => "" }, "@/ui/Shimmer": { Shimmer: "Shimmer" },
     "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
     "./Aside": { UpdateBody }, "./WorkRows": { stepIcon: () => "StepIcon" }, "./useElapsedClock": {},
+    "./workers": { useChatWorkers: () => [] },
   });
   const run = { id: "receipt-long", time: 100, status: "Completed" };
   const entries = [

@@ -19,6 +19,8 @@ import { ScreenPanel } from "./ScreenSettings";
 import { ComputerScreenGate } from "./ComputerScreen";
 import { AddToProjectDialog, canAddToProject } from "./ProjectExtras";
 import { ActivityPanel, CrewPanel, canStopHelpers, type InspectTarget } from "./ActivityInspector";
+import { showsWorkers, WorkerInspectorPanel } from "./ChildWork";
+import { filterRunForWorkerLedger, workersOf, type ChildWorkRow } from "./shared/childWork";
 import type { ChatFiles } from "./ChatFileLink";
 import { crewOf, storySteps, type StoryUpdate } from "./activityStory";
 import { hasDispatches } from "./agentRailModel";
@@ -118,10 +120,13 @@ const ACTIVITY = "activity";
 const CREW = "crew";
 // A turn's route (TurnRoute.tsx): the tab a turn's tag opens, on that turn.
 const ROUTE = "route";
+const WORKER = "worker";
 // The computer the bots work on (ComputerPanel.tsx): a local tab the card's Computer control button opens.
 const COMPUTER = "computer";
 /** What the chat asked the pane to show: a tab, a turn and what to select in it. A new `seq` asks again. */
 export type Inspect = InspectTarget & { tab: typeof ACTIVITY | typeof CREW | typeof ROUTE };
+/** One worker selected from the chat's top Workers ledger, shown in the side pane. */
+export type InspectWorker = { workerId: string; seq: number };
 const tabId = (chatId: string, id: string) => "pane-tab-" + chatId + "-" + id;
 const bodyId = (chatId: string, id: string) => "pane-body-" + chatId + "-" + id;
 
@@ -140,6 +145,7 @@ export default function SidePane({
   preview,
   pull,
   inspect,
+  inspectWorker,
   latestRunId,
   details,
   files,
@@ -166,6 +172,8 @@ export default function SidePane({
   pull?: { url: string };
   /** A click in the chat on a turn's work: the Activity or Crew tab, on that turn. */
   inspect?: Inspect;
+  /** A click on a worker in the top Workers ledger: opens its Worker inspector tab. */
+  inspectWorker?: InspectWorker;
   /** The chat's latest turn: what Activity and Crew show until something in the chat is clicked. */
   latestRunId?: string;
   /** What Details shows about the chat itself (ChatSide.tsx). */
@@ -188,11 +196,20 @@ export default function SidePane({
   useEffect(() => { if (pull) setPicked("pull"); }, [pull]);
   // Which turn each of Activity and Crew shows, and what was clicked to open it.
   const [targets, setTargets] = useState<{ activity?: InspectTarget; crew?: InspectTarget; route?: InspectTarget }>(() => (inspect ? { [inspect.tab]: inspect } : {}));
+  const [selectedWorkerId, setSelectedWorkerId] = useState<string | undefined>(() => inspectWorker?.workerId);
   useEffect(() => {
     if (!inspect) return;
     setTargets((old) => ({ ...old, [inspect.tab]: inspect }));
     setPicked(inspect.tab);
   }, [inspect?.seq]);
+  useEffect(() => {
+    if (!inspectWorker) return;
+    setSelectedWorkerId(inspectWorker.workerId);
+    setPicked(WORKER);
+  }, [inspectWorker?.seq]);
+  const chatWorkers = useMemo(() => (showsWorkers(state) ? workersOf(state.childWork, chat.id, chat) : []), [state.childWork, state.remote?.using, chat.id, chat.main, chat.activeFork]);
+  const chatWorkerIds = useMemo(() => new Set(chatWorkers.map((w) => w.id)), [chatWorkers]);
+  const workerRow: ChildWorkRow | undefined = (selectedWorkerId ? chatWorkers.find((w) => w.id === selectedWorkerId) : undefined) ?? chatWorkers[0];
   const runOf = (id?: string) => (id ? state.runs.find((r) => r.id === id && r.chatId === chat.id) : undefined);
   const latestRun = runOf(latestRunId);
   const activityRun = runOf(targets.activity?.runId) ?? latestRun;
@@ -201,13 +218,15 @@ export default function SidePane({
   const routeRun = runOf(targets.route?.runId);
   const { models } = useModelCatalog();
   const defaultProvider = useDefaultProvider();
-  const crew = useMemo(() => (crewRun ? crewOf(crewRun) : null), [crewRun?.steps, crewRun?.agents]);
+  const filteredActivityRun = useMemo(() => (activityRun ? filterRunForWorkerLedger(activityRun, chatWorkerIds) : undefined), [activityRun, chatWorkerIds]);
+  const filteredCrewRun = useMemo(() => (crewRun ? filterRunForWorkerLedger(crewRun, chatWorkerIds) : undefined), [crewRun, chatWorkerIds]);
+  const crew = useMemo(() => (filteredCrewRun ? crewOf(filteredCrewRun) : null), [filteredCrewRun]);
   // The turn's updates: what the bot wrote before it moved on, keyed as the chat keys them.
   const updates = useMemo<StoryUpdate[]>(
     () => (activityRun ? chat.messages.flatMap((m, i) => (m.interim && !isVoiceTranscriptInterim(m) && m.runId === activityRun.id && m.text.trim() ? [{ key: "interim-" + i, at: m.time ?? activityRun.time, text: m.text }] : [])) : []),
     [chat.messages, activityRun?.id],
   );
-  const hasActivity = !!activityRun && (storySteps(activityRun.steps, activityRun).length > 0 || !!activityRun.reasoning?.some((t) => t.text.trim()) || updates.length > 0 || hasDispatches(activityRun));
+  const hasActivity = !!filteredActivityRun && (storySteps(filteredActivityRun.steps, filteredActivityRun).length > 0 || !!filteredActivityRun.reasoning?.some((t) => t.text.trim()) || updates.length > 0 || hasDispatches(filteredActivityRun));
   // The Computer tab is there once the card's Computer control button opened it.
   const [computerTab, setComputerTab] = useState(false);
   // An artifact picked on the card, shown in the Artifacts tab as a click in the chat shows one.
@@ -224,10 +243,11 @@ export default function SidePane({
   // A tab that is gone shows Details instead, or in a group chat the newest panel.
   const shownPanel = panels.find((p) => p.id === wanted) ?? (group ? panels.filter(p => p.kind !== "screen").at(-1) : undefined);
   const front =
-    wanted === "pull" && pull ? "pull" : wanted === ARTIFACTS ? ARTIFACTS : wanted === COMPUTER && computerTab ? COMPUTER : wanted === ACTIVITY && hasActivity ? ACTIVITY : wanted === CREW && crew ? CREW : wanted === ROUTE && routeRun ? ROUTE : shownPanel?.id ?? (group ? ARTIFACTS : DETAILS);
-  const inspecting = front === ACTIVITY || front === CREW || front === ROUTE;
+    wanted === "pull" && pull ? "pull" : wanted === ARTIFACTS ? ARTIFACTS : wanted === COMPUTER && computerTab ? COMPUTER : wanted === WORKER && workerRow ? WORKER : wanted === ACTIVITY && hasActivity ? ACTIVITY : wanted === CREW && crew ? CREW : wanted === ROUTE && routeRun ? ROUTE : shownPanel?.id ?? (group ? ARTIFACTS : DETAILS);
+  const inspecting = front === ACTIVITY || front === CREW || front === ROUTE || front === WORKER;
   const tabs: { id: string; panel?: PanePanel }[] = [
     ...(group ? [] : [{ id: DETAILS }]),
+    ...(workerRow ? [{ id: WORKER }] : []),
     ...(hasActivity ? [{ id: ACTIVITY }] : []),
     ...(crew ? [{ id: CREW }] : []),
     ...(routeRun ? [{ id: ROUTE }] : []),
@@ -240,7 +260,7 @@ export default function SidePane({
   const botOf = (id: string) => state.bots.find((b) => b.id === id);
 
   const select = (id: string) => {
-    if (id === ARTIFACTS || id === "pull" || id === ACTIVITY || id === CREW || id === ROUTE || id === COMPUTER) { setPicked(id); return; }
+    if (id === ARTIFACTS || id === "pull" || id === ACTIVITY || id === CREW || id === ROUTE || id === WORKER || id === COMPUTER) { setPicked(id); return; }
     const panelId = id === DETAILS ? null : id;
     setPicked(panelId);
     paneAction(chat.id, "select", panelId);
@@ -356,8 +376,8 @@ export default function SidePane({
               {tabs.map(({ id, panel }) => {
                 const selected = id === front;
                 const who = panel ? botOf(panel.botId) : undefined;
-                const Icon = panel ? KIND_ICONS[panel.kind] : id === ARTIFACTS ? File : id === COMPUTER ? Monitor : id === ACTIVITY ? ListTree : id === CREW ? Users : id === ROUTE ? GitFork : Info;
-                const title = panel ? panel.title : id === "pull" ? "Pull request" : id === ARTIFACTS ? "Artifacts" : id === COMPUTER ? "Computer" : id === ACTIVITY ? "Activity" : id === CREW ? "Crew" : id === ROUTE ? "Route" : "Details";
+                const Icon = panel ? KIND_ICONS[panel.kind] : id === ARTIFACTS ? File : id === COMPUTER ? Monitor : id === WORKER ? Users : id === ACTIVITY ? ListTree : id === CREW ? Users : id === ROUTE ? GitFork : Info;
+                const title = panel ? panel.title : id === "pull" ? "Pull request" : id === ARTIFACTS ? "Artifacts" : id === COMPUTER ? "Computer" : id === WORKER ? (workerRow?.label ?? "Worker") : id === ACTIVITY ? "Activity" : id === CREW ? "Crew" : id === ROUTE ? "Route" : "Details";
                 const name = title + (panel ? ", " + KIND_NAMES[panel.kind].toLowerCase() + " from " + (who?.name ?? "a removed bot") : "") + (panel?.pinned ? ", pinned" : "") + (panel?.unseen && !selected ? ", new" : "");
                 return (
                   <div key={id} className={"pane-tab" + (selected ? " selected" : "") + (panel?.pinned ? " pinned" : "")}>
@@ -458,33 +478,38 @@ export default function SidePane({
           </Body>
         )}
         {front === "pull" && pull && <Body chatId={chat.id} id="pull" tabs><PullRequestPanel key={pull.url} url={pull.url} /></Body>}
-        {front === ACTIVITY && activityRun && (
+        {front === WORKER && workerRow && (
+          <Body chatId={chat.id} id={WORKER} tabs={showTabs} className="inspect">
+            <WorkerInspectorPanel state={state} row={workerRow} />
+          </Body>
+        )}
+        {front === ACTIVITY && filteredActivityRun && (
           <Body chatId={chat.id} id={ACTIVITY} tabs={showTabs} className="inspect">
             <ActivityPanel
-              key={activityRun.id}
-              run={activityRun}
+              key={filteredActivityRun.id}
+              run={filteredActivityRun}
               updates={updates}
               files={files}
               bots={state.bots}
               tasks={state.tasks}
               openChat={openChat}
-              target={targets.activity?.runId === activityRun.id ? targets.activity : undefined}
-              onCrew={crew && crewRun?.id === activityRun.id ? (id) => {
-                if (id) setTargets((old) => ({ ...old, crew: { runId: activityRun.id, select: id, seq: (old.crew?.seq ?? 0) + 1 } }));
+              target={targets.activity?.runId === filteredActivityRun.id ? targets.activity : undefined}
+              onCrew={crew && filteredCrewRun?.id === filteredActivityRun.id ? (id) => {
+                if (id) setTargets((old) => ({ ...old, crew: { runId: filteredActivityRun.id, select: id, seq: (old.crew?.seq ?? 0) + 1 } }));
                 setPicked(CREW);
               } : undefined}
             />
           </Body>
         )}
-        {front === CREW && crewRun && (
+        {front === CREW && filteredCrewRun && (
           <Body chatId={chat.id} id={CREW} tabs={showTabs} className="inspect">
             <CrewPanel
-              key={crewRun.id}
-              run={crewRun}
+              key={filteredCrewRun.id}
+              run={filteredCrewRun}
               chatId={chat.id}
               botName={bot.name}
               botFace={<BotAvatar bot={bot} size={16} badge={false} />}
-              target={targets.crew?.runId === crewRun.id ? targets.crew : undefined}
+              target={targets.crew?.runId === filteredCrewRun.id ? targets.crew : undefined}
               canStop={canStopHelpers(state.remote?.using)}
             />
           </Body>

@@ -29,11 +29,13 @@ import { Shimmer } from "@/ui/Shimmer";
 import { AgentMessageRail } from "./AgentMessageRail";
 import { hasDispatches } from "./agentRailModel";
 import { UpdateBody } from "./Aside";
+import { filterRunForWorkerLedger } from "./childWork";
 import type { FoldHold } from "./FoldRow";
 import { type IslandLine, islandFacts, islandLabel, islandLines, islandWindow, reasoningTail, REASONING_LINES, thinkingHeading, thoughtParts } from "./islandModel";
 import type { Item } from "./turn";
 import { stepLabel } from "./turn";
 import { useElapsedClock } from "./useElapsedClock";
+import { useChatWorkers } from "./workers";
 import { stepIcon } from "./WorkRows";
 
 // The mockup's measures (board.css, .island).
@@ -324,24 +326,29 @@ function LiveIsland({ chatId, bot, group, run, inView, hold, onHeight }: { chatI
   // A request of this chat waits on the person: amber, still, the clock paused.
   const request = useApp((state) => state.parts.live?.requests?.find((entry) => entry.chatId === chatId)?.title);
   const waiting = request !== undefined;
-  const steps = run.steps;
-  const reasoning = run.reasoning;
+  const chatWorkers = useChatWorkers(chatId);
+  const ledgerWorkerIds = useMemo(() => new Set(chatWorkers.map((w) => w.id)), [chatWorkers]);
+  const viewRun = useMemo(() => filterRunForWorkerLedger(run, ledgerWorkerIds), [run, ledgerWorkerIds]);
+  const steps = viewRun.steps;
+  const reasoning = viewRun.reasoning;
+  const teamwork = viewRun.teamwork;
+  const taskHandoffs = viewRun.taskHandoffs;
   const waitingStepId = waiting ? steps?.findLast((step) => step.status === "Running")?.id : undefined;
   const wait: Wait | undefined = waiting && !waitingStepId ? { kind: "wait", key: "wait", text: request || "an answer" } : undefined;
   // Build only the list or preview the person opened.
   const shown = useMemo(() => {
     if (open || (!stepsOpen && thinkingOpen)) return undefined;
-    const lines: (IslandLine | Wait)[] = islandLines({ steps, reasoning }, { steps: stepsOpen, thoughts: thinkingOpen });
+    const lines: (IslandLine | Wait)[] = islandLines({ steps, reasoning, teamwork, taskHandoffs }, { steps: stepsOpen, thoughts: thinkingOpen });
     return islandWindow(wait ? [...lines, wait] : lines);
-  }, [open, steps, reasoning, stepsOpen, thinkingOpen, wait?.text]);
+  }, [open, steps, reasoning, teamwork, taskHandoffs, stepsOpen, thinkingOpen, wait?.text]);
   const every = useMemo(() => {
     if (!open) return [];
-    const lines: Line[] = islandLines({ steps, reasoning }, { steps: true, thoughts: thinking !== "hide" });
+    const lines: Line[] = islandLines({ steps, reasoning, teamwork, taskHandoffs }, { steps: true, thoughts: thinking !== "hide" });
     return wait ? [...lines, wait] : lines;
-  }, [open, steps, reasoning, thinking, wait?.text]);
+  }, [open, steps, reasoning, teamwork, taskHandoffs, thinking, wait?.text]);
   const tail = useMemo(() => (!open && !stepsOpen && thinkingOpen ? reasoningTail(reasoning) : undefined), [open, stepsOpen, thinkingOpen, reasoning]);
   const label = islandLabel({ name: group ? undefined : bot?.name, waiting, heading: thinkingOpen ? thinkingHeading({ steps, reasoning }) : undefined });
-  const helpers = useMemo(() => new Map(run.agents?.map((agent) => [agent.id, agent.name])), [run.agents]);
+  const helpers = useMemo(() => new Map(viewRun.agents?.map((agent) => [agent.id, agent.name])), [viewRun.agents]);
   const lineHeight = Math.round(type.footnote.lineHeight * Math.min(fontScale, 1.35));
 
   return (

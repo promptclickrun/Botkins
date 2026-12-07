@@ -1,10 +1,11 @@
-// Subagents and teammate workers ("child-work-v1") in the window: a worker's read-only thread,
-// its rows under the parent chat in Threads, Activity's Workers table and the strip above a chat's
-// message box. The plain logic is shared with the phone (src/shared/childWork.ts).
+// Subagents and teammate workers ("child-work-v1") in the window: the top WorkerLedger dock above
+// a chat, a worker's tabbed inspector/thread (Steps, Tools, Chat activity), its rows under the
+// parent chat in Threads, and Activity's Workers table. The plain logic is shared with the phone
+// (src/shared/childWork.ts).
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Square, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
-import { useNow } from "./ChatActivity";
+import { StepDetailBody, useNow } from "./ChatActivity";
 import { useAsk } from "./Pages";
 import RequestPanel from "./RequestPanel";
 import {
@@ -16,13 +17,18 @@ import {
   kindWords,
   latestWords,
   modelWords,
+  reasoningWords,
   statusTone,
   statusWords,
+  stepDurationWords,
+  workerSpecWords,
+  workersLedgerStats,
   workingCount,
   type ChildWorkFilter,
   type ChildWorkRow,
+  type ChildWorkStepView,
 } from "./shared/childWork";
-import type { Bot, ChildWorkDetail, State } from "./types";
+import type { Bot, ChildWorkDetail, State, Step } from "./types";
 import "./childwork.css";
 
 /** Whether this window shows workers: the computer in use has "child-work-v1" and sent the list. */
@@ -112,129 +118,409 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots, selected,
   );
 });
 
-/* ------------------------------------------------------------------ the chat strip */
+/* ------------------------------------------------------------------ the top worker ledger */
 
-/** "Out working": the chat's workers that still work, above its message box. Finished ones are a count. */
-export function WorkerStrip({ rows, bots, open }: { rows: ChildWorkRow[]; bots: Bot[]; open: (row: ChildWorkRow) => void }) {
-  const working = rows.filter(isWorking);
-  useNow(working.length > 0);
-  if (!working.length) return null;
-  const finished = rows.length - working.length;
+/**
+ * Concept C: one pinned top "Workers" bar with tight 2-line ledger rows directly underneath.
+ * Shows every worker for the chat (running, waiting, and recent finished) with model + reasoning,
+ * latest step/status, step count, and elapsed time. Collapses via Hide / Show (N).
+ */
+export function WorkerLedger({
+  rows,
+  bots,
+  selectedId,
+  open,
+}: {
+  rows: ChildWorkRow[];
+  bots: Bot[];
+  selectedId?: string;
+  open: (row: ChildWorkRow) => void;
+}) {
+  const [hidden, setHidden] = useState(false);
+  const working = rows.some(isWorking);
+  const now = useNow(working);
+  if (!rows.length) return null;
+  const stats = workersLedgerStats(rows);
   return (
-    <div className="cw-strip" role="group" aria-label="Out working for this chat">
-      <span className="cw-strip-label">Out working</span>
-      {working.map((row) => (
-        <button type="button" key={row.id} className={"cw-pill" + (row.status === "waiting" ? " waiting" : "")} onClick={() => open(row)} title={latestWords(row)}>
-          <WorkerMark row={row} bots={bots} size={16} />
-          <span className="cw-pill-name">{row.label}</span>
-          <span className="cw-pill-time">{row.status === "waiting" ? "needs you" : elapsedWords(row)}</span>
+    <section className="cw-ledger" aria-label="Workers for this chat">
+      <div className="cw-ledger-top">
+        <span className="cw-ledger-title">Workers</span>
+        <span className="cw-ledger-stats">{stats}</span>
+        <button
+          type="button"
+          className="cw-ledger-toggle"
+          aria-expanded={!hidden}
+          onClick={() => setHidden((v) => !v)}
+        >
+          {hidden ? `Show (${rows.length})` : "Hide"}
         </button>
-      ))}
-      {finished > 0 && <span className="cw-strip-more">{finished} finished</span>}
-    </div>
+      </div>
+      {!hidden && (
+        <div className="cw-ledger-list" role="list">
+          {rows.map((row) => {
+            const spec = workerSpecWords(row);
+            const selected = row.id === selectedId;
+            return (
+              <button
+                type="button"
+                role="listitem"
+                key={row.id}
+                className={"cw-ledger-row " + row.status + (selected ? " selected" : "")}
+                aria-current={selected ? "true" : undefined}
+                onClick={() => open(row)}
+                title={`${row.label} · ${spec} · ${latestWords(row)}`}
+              >
+                <Dot row={row} />
+                <WorkerMark row={row} bots={bots} size={20} />
+                <span className="cw-ledger-main">
+                  <span className="cw-ledger-l1">
+                    <span className="cw-ledger-name">{row.label}</span>
+                    <span className="cw-ledger-model">{spec}</span>
+                  </span>
+                  <span className="cw-ledger-l2">{latestWords(row)}</span>
+                </span>
+                <span className="cw-ledger-right">
+                  <span className={"cw-ledger-steps" + (row.status === "waiting" ? " waiting" : "")}>
+                    {row.status === "waiting" ? "Needs you" : `${row.steps} ${row.steps === 1 ? "step" : "steps"}`}
+                  </span>
+                  <span className="cw-ledger-time">{elapsedWords(row, now)}</span>
+                </span>
+                <ChevronRight size={14} className="cw-ledger-chev" aria-hidden="true" />
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 
-/* ------------------------------------------------------------------ a worker's thread */
+/* ------------------------------------------------------------------ worker detail (inspector + full thread) */
 
-/**
- * A worker as a read-only thread: what it was asked, its steps oldest first, any request it waits
- * on, and its result. A breadcrumb leads back to the parent chat; Stop is in the header.
- */
-export function WorkerThread({ state, row, back }: { state: State; row: ChildWorkRow; back: () => void }) {
+type DetailTab = "steps" | "tools" | "chat";
+
+function useWorkerDetail(row: ChildWorkRow) {
   const [detail, setDetail] = useState<ChildWorkDetail | null>();
   const [failed, setFailed] = useState<string>();
-  const now = useNow(isWorking(row));
-  const { stop, node, error, stopping } = useStopWorker();
-  const parent = state.chats.find((c) => c.id === row.chatId);
-  const parentBot = state.bots.find((b) => b.id === (row.botId ?? parent?.botId));
-  // The steps change while it works: read it again when its step count or status changes.
+  const [retrySeq, setRetrySeq] = useState(0);
+  const working = isWorking(row);
+  // Reset cached detail when switching to a different worker so stale data never lingers.
+  useEffect(() => {
+    setDetail(undefined);
+    setFailed(undefined);
+  }, [row.chatId, row.id]);
   useEffect(() => {
     let live = true;
-    setFailed(undefined);
     const read = window.botkins.childWorkDetail;
     if (typeof read !== "function") {
       setFailed("Update Botkins to see what this worker did.");
       return;
     }
-    read(row.chatId, row.id).then(
-      (d) => live && setDetail(d),
-      (e) => live && setFailed(plainError(e)),
-    );
+    const fetchDetail = () => {
+      read(row.chatId, row.id).then(
+        (d) => {
+          if (!live) return;
+          setFailed(undefined);
+          setDetail(d);
+        },
+        (e) => {
+          if (!live) return;
+          setFailed(plainError(e));
+        },
+      );
+    };
+    fetchDetail();
+    // While the worker runs, reasoning, intent, or tool progress can update without changing step count.
+    const timer = working ? setInterval(fetchDetail, 2000) : undefined;
     return () => {
       live = false;
+      if (timer) clearInterval(timer);
     };
-  }, [row.chatId, row.id, row.steps, row.status]);
+  }, [row.chatId, row.id, row.steps, row.status, row.latest?.id, row.latest?.status, row.intent, row.finished, working, retrySeq]);
+  const retry = () => {
+    setFailed(undefined);
+    setRetrySeq((n) => n + 1);
+  };
+  return { detail, failed, retry };
+}
+
+function StepIconGlyph({ status }: { status?: string }) {
+  if (status === "Done") return <Check size={13} className="ok" aria-hidden="true" />;
+  if (status === "Running") return <i className="cw-dot running" aria-hidden="true" />;
+  if (status === "Stopped") return <Ban size={13} aria-hidden="true" />;
+  return <X size={13} className="bad" aria-hidden="true" />;
+}
+
+function toStep(step: ChildWorkStepView): Step {
+  return {
+    id: step.id,
+    name: step.name ?? step.label,
+    ...(step.source && { source: step.source }),
+    label: step.label,
+    status: (step.status as Step["status"]) ?? "Done",
+    started: step.started ?? 0,
+    ...(step.finished && { finished: step.finished }),
+    ...(step.more && { more: true }),
+  };
+}
+
+function WorkerStepCard({
+  step,
+  chatId,
+  runId,
+  showToolBadge,
+}: {
+  step: ChildWorkStepView;
+  chatId: string;
+  runId: string;
+  showToolBadge?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const canExpand = !!step.more;
+  const dur = stepDurationWords(step);
+  const clock = step.started ? new Date(step.started).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+  const timeText = showToolBadge ? dur || clock : clock || dur;
+  return (
+    <li className={"cw-step-card" + (expanded ? " open" : "")}>
+      {canExpand ? (
+        <button type="button" className="cw-step-head" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          <StepIconGlyph status={step.status} />
+          <span className="cw-step-body">
+            {showToolBadge ? (
+              <>
+                <span className="cw-model-chip">{step.name ?? step.label}</span>
+                {step.label !== step.name && <span className="cw-step-sub">{step.label}</span>}
+              </>
+            ) : (
+              <>
+                <span className="cw-step-title">{step.label}</span>
+                {step.name && step.name !== step.label && <span className="cw-step-sub">{step.name}</span>}
+              </>
+            )}
+          </span>
+          {timeText && <time className="cw-step-time">{timeText}</time>}
+          {expanded ? <ChevronDown size={13} className="cw-step-chev" aria-hidden="true" /> : <ChevronRight size={13} className="cw-step-chev" aria-hidden="true" />}
+        </button>
+      ) : (
+        <div className="cw-step-head static">
+          <StepIconGlyph status={step.status} />
+          <span className="cw-step-body">
+            {showToolBadge ? (
+              <>
+                <span className="cw-model-chip">{step.name ?? step.label}</span>
+                {step.label !== step.name && <span className="cw-step-sub">{step.label}</span>}
+              </>
+            ) : (
+              <>
+                <span className="cw-step-title">{step.label}</span>
+                {step.name && step.name !== step.label && <span className="cw-step-sub">{step.name}</span>}
+              </>
+            )}
+          </span>
+          {timeText && <time className="cw-step-time">{timeText}</time>}
+        </div>
+      )}
+      {expanded && canExpand && (
+        <div className="cw-step-detail">
+          <StepDetailBody step={toStep(step)} chatId={chatId} runId={runId} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** Shared body of a worker's detail view: header specs, Steps / Tools / Chat activity tabs, and Stop footer. */
+function WorkerDetailBody({
+  state,
+  row,
+  compact,
+  back,
+  backLabel,
+}: {
+  state: State;
+  row: ChildWorkRow;
+  compact?: boolean;
+  back?: () => void;
+  backLabel?: string;
+}) {
+  const { detail, failed, retry } = useWorkerDetail(row);
+  const [tab, setTab] = useState<DetailTab>("steps");
+  const now = useNow(isWorking(row));
+  const { stop, node, error, stopping } = useStopWorker();
+  const parent = state.chats.find((c) => c.id === row.chatId);
+  const parentBot = state.bots.find((b) => b.id === (row.botId ?? parent?.botId));
   const requests = state.requests.filter((r) => row.requests?.includes(r.id));
   const parentName = parentBot?.name ?? "The bot";
+  const effort = reasoningWords(row.reasoningEffort);
+  const steps = detail?.log ?? [];
+  const toolSteps = steps.filter((s) => !!s.name || !!s.more);
+  const reasoning = detail?.reasoning ?? [];
+  const messages = detail?.messages ?? [];
+  const hasChatEntries = !!(detail?.prompt || detail?.result || reasoning.length || messages.length);
+
   return (
-    <section className="cw-thread" aria-label={row.label}>
+    <section className={"cw-thread" + (compact ? " compact" : "")} aria-label={row.label}>
       <div className="cw-thread-head" role="group" aria-label="Worker">
-        <WorkerMark row={row} bots={state.bots} size={36} />
+        <WorkerMark row={row} bots={state.bots} size={compact ? 28 : 36} />
         <div className="cw-thread-title">
-          <button type="button" className="cw-crumb" onClick={back}>
-            <ChevronLeft size={14} aria-hidden="true" />
-            {parent?.title || "Parent chat"}
-          </button>
+          {back && !compact && (
+            <button type="button" className="cw-crumb" onClick={back}>
+              <ChevronLeft size={14} aria-hidden="true" />
+              {backLabel || parent?.title || "Parent chat"}
+            </button>
+          )}
           <h2>{row.label}</h2>
-          <p className="cw-thread-sub">
-            {kindWords(row)} of {parentName} · {modelWords(row)} · {elapsedWords(row, now)}
-            {detail?.log ? " · " + detail.log.length + (detail.log.length === 1 ? " step" : " steps") : ""}
-          </p>
+          <div className="cw-specs">
+            <StatusBadge row={row} />
+            <span className="cw-spec-elapsed">{elapsedWords(row, now)}</span>
+            <span className="cw-model-chip">{modelWords(row)}</span>
+            {effort && <span className="cw-effort-tag">Reasoning: {effort}</span>}
+          </div>
         </div>
-        <StatusBadge row={row} />
-        {row.stoppable && isWorking(row) && (
+        {!compact && row.stoppable && isWorking(row) && (
           <button type="button" className="secondary danger" disabled={stopping === row.id} onClick={() => void stop(row, parentName)}>
             <Square size={13} aria-hidden="true" />
             {stopping === row.id ? "Stopping…" : "Stop"}
           </button>
         )}
       </div>
-      {error && <p role="alert" className="cw-error">{error}</p>}
-      <ol className="cw-log">
-        {detail?.prompt && (
-          <li className="cw-ev task">
-            <span className="cw-ev-label">{parentName} asked</span>
-            <p>{detail.prompt}</p>
-          </li>
-        )}
-        {detail?.log.map((step) => (
-          <li key={step.id} className="cw-ev">
-            {step.status === "Done" ? <Check size={13} className="ok" aria-hidden="true" /> : step.status === "Running" ? <i className="cw-dot running" aria-hidden="true" /> : step.status === "Stopped" ? <Ban size={13} aria-hidden="true" /> : <X size={13} className="bad" aria-hidden="true" />}
-            <span className="cw-ev-text">{step.label}</span>
-            {step.started && <time>{new Date(step.started).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>}
-          </li>
-        ))}
-        {requests.map((req) => (
-          <li key={req.id} className="cw-ev request">
-            <RequestPanel req={req} count={1} bot={row.label} />
-          </li>
-        ))}
-        {(row.status === "failed" || row.status === "stopped") && row.detail && (
-          <li className="cw-ev ended">
-            <CircleAlert size={13} aria-hidden="true" />
-            <span className="cw-ev-text">{row.detail}</span>
-          </li>
-        )}
-        {detail?.result && (
-          <li className="cw-ev result">
-            <span className="cw-ev-label">Result</span>
-            <p>{detail.result}</p>
-          </li>
-        )}
-        {detail === undefined && !failed && <li className="cw-ev muted">Loading…</li>}
-        {detail === null && <li className="cw-ev muted">This worker's record is gone.</li>}
-        {failed && <li className="cw-ev muted">{failed}</li>}
-      </ol>
-      <footer className="cw-thread-foot">
-        <span>A worker thread is read-only. Talk to {parentName} in the parent chat.</span>
-        <button type="button" className="secondary" onClick={back}>
-          Open parent chat
+
+      <div className="cw-detail-tabs" role="tablist" aria-label="Worker detail sections">
+        <button type="button" role="tab" className="cw-detail-tab" aria-selected={tab === "steps"} onClick={() => setTab("steps")}>
+          Steps ({detail ? steps.length : row.steps})
         </button>
+        <button type="button" role="tab" className="cw-detail-tab" aria-selected={tab === "tools"} onClick={() => setTab("tools")}>
+          Tools ({detail ? toolSteps.length : row.steps})
+        </button>
+        <button type="button" role="tab" className="cw-detail-tab" aria-selected={tab === "chat"} onClick={() => setTab("chat")}>
+          Chat activity
+        </button>
+      </div>
+
+      {error && <p role="alert" className="cw-error cw-detail-err">{error}</p>}
+      {failed && (
+        <div role="alert" className="cw-detail-err cw-retry-bar">
+          <span className="cw-error">{failed}</span>
+          <button type="button" className="secondary" onClick={retry}>Retry</button>
+        </div>
+      )}
+
+      <div className="cw-detail-scroll">
+        {tab === "steps" && (
+          <ol className="cw-log">
+            {requests.map((req) => (
+              <li key={req.id} className="cw-ev request">
+                <RequestPanel req={req} count={1} bot={row.label} />
+              </li>
+            ))}
+            {detail?.prompt && (
+              <li className="cw-ev task">
+                <span className="cw-ev-label">Task brief</span>
+                <p>{detail.prompt}</p>
+              </li>
+            )}
+            {steps.map((step) => (
+              <WorkerStepCard key={step.id} step={step} chatId={row.chatId} runId={row.runId} />
+            ))}
+            {(row.status === "failed" || row.status === "stopped") && row.detail && (
+              <li className="cw-ev ended">
+                <CircleAlert size={13} aria-hidden="true" />
+                <span className="cw-ev-text">{row.detail}</span>
+              </li>
+            )}
+            {detail && !steps.length && !requests.length && !detail.prompt && (
+              <li className="cw-ev muted">{isWorking(row) ? "No steps yet." : "No steps were recorded."}</li>
+            )}
+            {detail === undefined && !failed && <li className="cw-ev muted">Loading…</li>}
+            {detail === null && <li className="cw-ev muted">This worker's record is gone.</li>}
+          </ol>
+        )}
+
+        {tab === "tools" && (
+          <ol className="cw-log">
+            {toolSteps.map((step) => (
+              <WorkerStepCard key={step.id} step={step} chatId={row.chatId} runId={row.runId} showToolBadge />
+            ))}
+            {detail && !toolSteps.length && (
+              <li className="cw-ev muted">{isWorking(row) ? "No tool calls yet." : "No tool calls recorded."}</li>
+            )}
+            {detail === undefined && !failed && <li className="cw-ev muted">Loading…</li>}
+            {detail === null && <li className="cw-ev muted">This worker's record is gone.</li>}
+          </ol>
+        )}
+
+        {tab === "chat" && (
+          <ol className="cw-log">
+            {detail?.prompt && (
+              <li className="cw-ev task">
+                <span className="cw-ev-label">{parentName} asked</span>
+                <p>{detail.prompt}</p>
+              </li>
+            )}
+            {reasoning.map((r) => (
+              <li key={r.id} className="cw-ev thought">
+                <span className="cw-ev-label">Reasoning</span>
+                <p>{r.text}</p>
+              </li>
+            ))}
+            {messages.map((m, idx) => (
+              <li key={idx} className={"cw-ev " + (m.role === "assistant" ? "result" : "task")}>
+                <span className="cw-ev-label">{m.role === "assistant" ? row.label : `${parentName} → ${row.label}`}</span>
+                <p>{m.text}</p>
+              </li>
+            ))}
+            {detail?.result && !messages.some((m) => m.role === "assistant" && m.text.trim() === detail.result?.trim()) && (
+              <li className="cw-ev result">
+                <span className="cw-ev-label">{row.label} · result</span>
+                <p>{detail.result}</p>
+              </li>
+            )}
+            {(row.status === "failed" || row.status === "stopped") && row.detail && (
+              <li className="cw-ev ended">
+                <CircleAlert size={13} aria-hidden="true" />
+                <span className="cw-ev-text">{row.detail}</span>
+              </li>
+            )}
+            {detail && !hasChatEntries && !(row.status === "failed" || row.status === "stopped") && (
+              <li className="cw-ev muted">{isWorking(row) ? "Waiting for response…" : "No chat activity recorded."}</li>
+            )}
+            {detail === undefined && !failed && <li className="cw-ev muted">Loading…</li>}
+            {detail === null && <li className="cw-ev muted">This worker's record is gone.</li>}
+          </ol>
+        )}
+      </div>
+
+      <footer className="cw-thread-foot">
+        <span>{kindWords(row)} of {parentName} · read-only</span>
+        {compact && row.stoppable && isWorking(row) ? (
+          <button type="button" className="secondary danger" disabled={stopping === row.id} onClick={() => void stop(row, parentName)}>
+            <Square size={13} aria-hidden="true" />
+            {stopping === row.id ? "Stopping…" : "Stop worker"}
+          </button>
+        ) : !compact && back ? (
+          <button type="button" className="secondary" onClick={back}>
+            Open parent chat
+          </button>
+        ) : (
+          <StatusBadge row={row} />
+        )}
       </footer>
       {node}
     </section>
   );
+}
+
+/** Side-pane inspector for one worker selected from the chat's top Workers ledger. */
+export function WorkerInspectorPanel({ state, row }: { state: State; row: ChildWorkRow }) {
+  return <WorkerDetailBody key={row.id} state={state} row={row} compact />;
+}
+
+/**
+ * A worker as a read-only thread (reached from Threads or Activity): breadcrumb back to the parent
+ * chat, tabbed Steps / Tools / Chat activity, and Stop in the header.
+ */
+export function WorkerThread({ state, row, back }: { state: State; row: ChildWorkRow; back: () => void }) {
+  return <WorkerDetailBody key={row.id} state={state} row={row} back={back} />;
 }
 
 /* ------------------------------------------------------------------ Activity */
@@ -316,7 +602,7 @@ function WorkerTableRow({ row, bots, now, chat, open, stop, stopping }: { row: C
           </span>
         </span>
       </td>
-      <td className={row.model ? "cw-model" : "cw-model none"} title={modelWords(row)}>{modelWords(row)}</td>
+      <td className={row.model ? "cw-model" : "cw-model none"} title={workerSpecWords(row)}>{workerSpecWords(row)}</td>
       <td>
         <StatusBadge row={row} />
         <span className="cw-time">{elapsedWords(row, now)}</span>

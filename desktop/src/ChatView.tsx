@@ -100,7 +100,9 @@ import ContextDetails from "./ContextDetails";
 import { chatLine, runningApi, type CostRun } from "./shared/costMeter";
 import { BotAvatar, activityLabel, botActivity, chatActivity, useOutcome } from "./Avatar";
 import type { ChatDetails } from "./ChatSide";
-import SidePane, { paneAction, useNarrow, usePaneAsk, type Inspect } from "./SidePane";
+import SidePane, { paneAction, useNarrow, usePaneAsk, type Inspect, type InspectWorker } from "./SidePane";
+import { showsWorkers, WorkerLedger } from "./ChildWork";
+import { filterRunForWorkerLedger, workersOf, type ChildWorkRow } from "./shared/childWork";
 import ComputerScreen from "./ComputerScreen";
 import { chatDefault, ModelBadge, modelLabel, useDefaultProvider } from "./ModelPicker";
 import { useModelCatalog } from "./providers";
@@ -528,7 +530,15 @@ function ChatViewBody({
   const [gallery, setGallery] = useState<(MediaGalleryOpen & { chatId: string })>();
   // A click on a turn's work: the side pane's Activity or Crew tab on that turn (ActivityInspector.tsx).
   const [inspect, setInspect] = useState<Inspect & { chatId: string }>();
+  // A click on a worker in the top Workers ledger: opens its Worker inspector in the side pane.
+  const [inspectWorker, setInspectWorker] = useState<InspectWorker & { chatId: string }>();
   const inspectSeq = useRef(0);
+  const chatWorkers = useMemo(() => (showsWorkers(state) ? workersOf(state.childWork, chat.id, chat) : []), [state.childWork, state.remote?.using, chat.id, chat.main, chat.activeFork]);
+  const chatWorkerIds = useMemo(() => new Set(chatWorkers.map((w) => w.id)), [chatWorkers]);
+  const openLedgerWorker = useCallback((row: ChildWorkRow) => {
+    setInspectWorker({ chatId: chat.id, workerId: row.id, seq: ++inspectSeq.current });
+    showPaneNow.current(true);
+  }, [chat.id]);
   // Crew cards the person opened, by turn. Folded is the default: a folded card never repaints.
   const [crewOpen, setCrewOpen] = useState<ReadonlySet<string>>(() => new Set());
   const panels = chat.pane?.panels ?? [];
@@ -569,7 +579,14 @@ function ChatViewBody({
   const routeNow = useRef((runId: string, key?: string) => {});
   routeNow.current = (runId, key) => {
     const step = key?.startsWith("step-") ? runs.get(runId)?.steps?.find((s) => "step-" + s.id === key) : undefined;
-    if (step?.agentId) return inspectNow.current("crew", runId, step.agentId);
+    if (step?.agentId) {
+      if (chatWorkerIds.has(step.agentId)) {
+        setInspectWorker({ chatId: chat.id, workerId: step.agentId, seq: ++inspectSeq.current });
+        showPane(true);
+        return;
+      }
+      return inspectNow.current("crew", runId, step.agentId);
+    }
     if (step?.background) return inspectNow.current("crew", runId, step.id);
     inspectNow.current("activity", runId, key);
   };
@@ -1429,6 +1446,10 @@ function ChatViewBody({
     // Older hosts send the currently streaming thought before they publish timed reasoning.
     const orderedRun = live && !run.reasoning?.length && liveThinking?.trim()
       ? { ...run, reasoning: [{ id: "live", text: liveThinking, started: run.time }] } : run;
+    // Workers already shown in the chat's top Workers ledger are omitted from inline CrewCard,
+    // AgentMessageRail, and inline helper step rows so they aren't duplicated in the transcript.
+    // Background commands, node calls, task handoffs, and older runs outside the ledger stay inline.
+    const inlineRun = filterRunForWorkerLedger(run, chatWorkerIds);
     const timelineEvents = orderedRunEvents(orderedRun, chat.messages, { includeReplies: group, includeHelperSteps: true });
     const lastActiveInterimKey = latestActiveInterimKey(timelineEvents, live);
     for (const event of timelineEvents) {
@@ -1483,22 +1504,21 @@ function ChatViewBody({
         events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body: timelineMessage(event.value, event.index, undefined, entryIndex), fold: marker, details: marker });
       } else {
         if (isStepCoveredByRail(event.value, run)) continue;
+        if (event.value.agentId && chatWorkerIds.has(event.value.agentId)) continue;
         const body = <WorkSteps steps={[event.value]} live={onIt} onOpen={(step) => routeNow.current(run.id, "step-" + step.id)} />;
         events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body: showStep(event.value) ? body : null, fold: body, details: body });
       }
     }
-    // The crew card stays in the feed while the turn runs or while any background command is still
-    // running. Once finished, its summary folds into the turn's fold or receipt line.
-    const crewInfo = crewCardProps(run);
+    const crewInfo = crewCardProps(inlineRun);
     const crewRunning = !!crewInfo && crewInfo.crew.running > 0;
     const crewFinished = !live && crewInfo && !crewRunning ? finishedCrewLine(crewInfo.crew) : undefined;
-    const dispatchInfo = buildTurnDispatches(run, { bots: state.bots, tasks: state.tasks });
+    const dispatchInfo = buildTurnDispatches(inlineRun, { bots: state.bots, tasks: state.tasks });
     const dispatchesRunning = !!dispatchInfo?.live;
     const foldDispatches = !!dispatchInfo && !live && !dispatchesRunning && (folded || islandMode);
     const dispatchesFinished = foldDispatches ? dispatchInfo.receiptLine : undefined;
     const receiptExtra = [crewFinished, dispatchesFinished].filter(Boolean).join(" · ") || undefined;
     const crewCard = crewInfo && (live || crewRunning) ? (
-      <CrewCard key={"crew-" + run.id} run={run} line={crewInfo.line} marks={crewInfo.marks} open={crewOpen.has(run.id)} toggle={toggleCrew} openMember={openMember} botName={bot.name} canStop={canStop} />
+      <CrewCard key={"crew-" + run.id} run={inlineRun} line={crewInfo.line} marks={crewInfo.marks} open={crewOpen.has(run.id)} toggle={toggleCrew} openMember={openMember} botName={bot.name} canStop={canStop} />
     ) : null;
     if (crewCard && live) {
       const at = events.findIndex((event) => event.at > crewInfo!.crew.at);
@@ -1519,7 +1539,7 @@ function ChatViewBody({
     const count = storySteps(allSteps, run).length;
     const foldedDispatchRail = foldDispatches ? (
       <AgentMessageRail
-        run={run}
+        run={inlineRun}
         bots={state.bots}
         tasks={state.tasks}
         openChat={openChat}
@@ -1544,7 +1564,7 @@ function ChatViewBody({
       .map((event) => <Fragment key={event.key}>{event.body}</Fragment>);
     const endingLabel = run.ending === "timed-out" ? "Timed out" : run.ending === "interrupted" ? "Interrupted" : run.ending === "stopped" ? "Stopped" : run.ending === "failed" ? "Needs you" : "";
     const countLabel = count ? count + (count === 1 ? " step" : " steps") : undefined;
-    const hasActivity = !!olderWork || !!crewFinished || !!dispatchesFinished || activityEvents.length > 0 || !!run.agents?.length || !!run.todos?.length;
+    const hasActivity = !!olderWork || !!crewFinished || !!dispatchesFinished || activityEvents.length > 0 || !!inlineRun.agents?.length || !!run.todos?.length;
     const hasFailedDispatch = foldDispatches && (dispatchInfo?.failedCount ?? 0) > 0;
     // The bot speaking now leads a turn under way; a finished turn keeps the face of its own last speaker.
     const currentBot = group ? (live ? speaker : undefined) ?? state.bots.find((b) => b.id === run.speakers?.at(-1)) : bot;
@@ -1661,7 +1681,7 @@ function ChatViewBody({
           />
         ) : !live && group && !canInlineFold && (folded || hasActivity) && fold}
         {group && !live && crewRunning && crewCard}
-        {!foldDispatches && <AgentMessageRail run={run} bots={state.bots} tasks={state.tasks} openChat={openChat} />}
+        {!foldDispatches && <AgentMessageRail run={inlineRun} bots={state.bots} tasks={state.tasks} openChat={openChat} />}
         <RunCards
           run={run}
           prefill={prefill}
@@ -1850,6 +1870,15 @@ function ChatViewBody({
           />
         </div>
       </div>
+      {chatWorkers.length > 0 && (
+        <WorkerLedger
+          key={chat.id + ":" + (chat.activeFork ?? "")}
+          rows={chatWorkers}
+          bots={state.bots}
+          selectedId={paneShown && inspectWorker?.chatId === chat.id ? inspectWorker.workerId : undefined}
+          open={openLedgerWorker}
+        />
+      )}
       <div className="messages-wrap">
         <ChatFind
           root={scroller}
@@ -2412,7 +2441,7 @@ function ChatViewBody({
       </div>
       {paneShown && narrow && <div className="pane-scrim" aria-hidden="true" onClick={closePane} />}
       {paneShown && (
-        <SidePane key={chat.id} inspect={inspect?.chatId === chat.id ? inspect : undefined} latestRunId={latest?.id} pull={pull?.chatId === chat.id ? pull : undefined} preview={preview?.chatId === chat.id ? preview : undefined} state={state} chat={chat} bot={bot} face={face} group={group} drawer={narrow} close={closePane} openComputer={openComputer} openRoutines={openRoutines} openBot={openBot} openChat={openChat} details={chatDetails} files={files} newThread={newThread} canTalk={!!composer && !group} watching={!!watching} />
+        <SidePane key={chat.id} inspect={inspect?.chatId === chat.id ? inspect : undefined} inspectWorker={inspectWorker?.chatId === chat.id ? inspectWorker : undefined} latestRunId={latest?.id} pull={pull?.chatId === chat.id ? pull : undefined} preview={preview?.chatId === chat.id ? preview : undefined} state={state} chat={chat} bot={bot} face={face} group={group} drawer={narrow} close={closePane} openComputer={openComputer} openRoutines={openRoutines} openBot={openBot} openChat={openChat} details={chatDetails} files={files} newThread={newThread} canTalk={!!composer && !group} watching={!!watching} />
       )}
       {computer && !computer.member && computer.state === "online" && onScreen && watching?.hostId === computer.id && watching.chatId === chat.id &&
         <ComputerScreen key={computer.id + "/" + chat.id} host={computer} close={closeComputer} />}

@@ -1,7 +1,7 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
 import type { RouteStep, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "../../../desktop/src/shared/modelRouter";
-import type { ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
+import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
@@ -2556,7 +2556,7 @@ export type WorkflowRun = {
 export type ChildWork = ChildWorkRow;
 export type ChildWorkStep = ChildWorkStepView;
 /** One worker in full, for its Open view. A step's tool text comes from `stepDetail` with the row's `runId`. */
-export type ChildWorkDetail = ChildWork & { prompt?: string; result?: string; log: ChildWorkStep[] };
+export type ChildWorkDetail = ChildWorkDetailView;
 
 export type Parts = {
   meta: Meta;

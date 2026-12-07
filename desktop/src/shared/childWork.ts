@@ -4,17 +4,31 @@
 // matches `ChildWork` in each app's types (desktop/desktop/child-work.mjs makes the rows).
 
 export type ChildWorkStatus = "running" | "waiting" | "done" | "failed" | "stopped";
-export type ChildWorkStepView = { id: string; label: string; status?: string; started?: number; finished?: number };
+export type ChildWorkStepView = {
+  id: string;
+  name?: string;
+  source?: string;
+  label: string;
+  status?: string;
+  started?: number;
+  finished?: number;
+  more?: boolean;
+};
+export type ChildWorkReasoning = { id: string; text: string; started: number; finished?: number };
+export type ChildWorkMessage = { role: "user" | "assistant"; text: string; time?: number };
 export type ChildWorkRow = {
   id: string;
   kind: "subagent" | "teammate" | "helper";
   label: string;
   chatId: string;
   runId: string;
+  forkId?: string;
+  taskId?: string;
   botId?: string;
   workerBotId?: string;
   host?: string;
   model?: string;
+  reasoningEffort?: string;
   status: ChildWorkStatus;
   started: number;
   finished?: number;
@@ -25,6 +39,13 @@ export type ChildWorkRow = {
   stoppable?: boolean;
   /** The ids of the requests it waits on (`status` "waiting"): they are among the chat's requests. */
   requests?: string[];
+};
+export type ChildWorkDetailView = ChildWorkRow & {
+  prompt?: string;
+  result?: string;
+  reasoning?: ChildWorkReasoning[];
+  messages?: ChildWorkMessage[];
+  log: ChildWorkStepView[];
 };
 
 export const CHILD_WORK_CAP = "child-work-v1";
@@ -63,6 +84,60 @@ export function modelWords(row: Pick<ChildWorkRow, "model" | "host">): string {
   return row.host ? "Runs on " + row.host : "Model not reported";
 }
 
+const EFFORT_LABELS: Record<string, string> = {
+  none: "Off",
+  off: "Off",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Max",
+  max: "Max",
+  lite: "Lite",
+  balanced: "Balanced",
+  ultra: "Ultra",
+};
+
+/** Short human-readable reasoning effort ("High", "Medium", "Max"), or empty when unreported. */
+export function reasoningWords(effort?: string): string {
+  const raw = effort?.trim();
+  if (!raw) return "";
+  return EFFORT_LABELS[raw.toLowerCase()] ?? raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
+/** Combined inline spec for the compact worker ledger ("gpt-5.3-codex · High", or just the model when reasoning wasn't reported). */
+export function workerSpecWords(row: Pick<ChildWorkRow, "model" | "host" | "reasoningEffort">): string {
+  const model = modelWords(row);
+  const effort = reasoningWords(row.reasoningEffort);
+  return effort ? `${model} · ${effort}` : model;
+}
+
+/** Compact header rollup for the top Workers ledger: "2 running · 1 needs you · 1 done". */
+export function workersLedgerStats(rows: readonly ChildWorkRow[]): string {
+  const running = rows.filter((r) => r.status === "running").length;
+  const waiting = rows.filter((r) => r.status === "waiting").length;
+  const done = rows.filter((r) => r.status === "done").length;
+  const failed = rows.filter((r) => r.status === "failed").length;
+  const stopped = rows.filter((r) => r.status === "stopped").length;
+  const parts: string[] = [];
+  if (running) parts.push(`${running} running`);
+  if (waiting) parts.push(`${waiting} needs you`);
+  if (done) parts.push(`${done} done`);
+  if (failed) parts.push(`${failed} failed`);
+  if (stopped) parts.push(`${stopped} stopped`);
+  return parts.join(" · ");
+}
+
+/** Duration for a single step ("88ms", "2s", "1m 4s"), or empty when unfinished/unknown. */
+export function stepDurationWords(step: Pick<ChildWorkStepView, "started" | "finished">): string {
+  if (!step.started || !step.finished) return "";
+  const ms = Math.max(0, step.finished - step.started);
+  if (ms < 1000) return `${ms}ms`;
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
 /** How long it ran, or has run so far: "45s", "4m 12s", "1h 5m". */
 export function elapsedWords(row: Pick<ChildWorkRow, "started" | "finished">, now = Date.now()): string {
   const seconds = Math.max(0, Math.round(((row.finished ?? now) - row.started) / 1000));
@@ -77,22 +152,40 @@ export function latestWords(row: ChildWorkRow): string {
   return row.latest?.label ?? row.intent ?? (isWorking(row) ? "Starting" : row.steps + (row.steps === 1 ? " step" : " steps"));
 }
 
-/** One chat's workers, working ones first, each part newest first. */
-export function workersOf(list: readonly ChildWorkRow[] | undefined, chatId: string): ChildWorkRow[] {
-  const mine = (list ?? []).filter((row) => row.chatId === chatId);
+/**
+ * One chat's workers, working ones first, each part newest first.
+ * When `chat` is a Main chat with `activeFork`, only workers belonging to that fork are returned.
+ */
+export function workersOf(
+  list: readonly ChildWorkRow[] | undefined,
+  chatId: string,
+  activeFork?: { main?: boolean; activeFork?: string },
+): ChildWorkRow[] {
+  const mine = (list ?? []).filter((row) => {
+    if (row.chatId !== chatId) return false;
+    if (activeFork?.main) return row.forkId === activeFork.activeFork;
+    return true;
+  });
   const newest = (a: ChildWorkRow, b: ChildWorkRow) => b.started - a.started;
   return [...mine.filter(isWorking).sort(newest), ...mine.filter((row) => !isWorking(row)).sort(newest)];
 }
 
-/** Every chat that has workers, by chat id, for a list of chats to look up once. */
-export function workersByChat(list: readonly ChildWorkRow[] | undefined): Map<string, ChildWorkRow[]> {
+/**
+ * Every chat that has workers, by chat id, for a list of chats to look up once.
+ * When `chats` is supplied, Main chats only show workers from their currently active fork.
+ */
+export function workersByChat(
+  list: readonly ChildWorkRow[] | undefined,
+  chats?: readonly { id: string; main?: boolean; activeFork?: string }[],
+): Map<string, ChildWorkRow[]> {
+  const chatById = chats ? new Map(chats.map((c) => [c.id, c])) : undefined;
+  const ids = new Set<string>();
+  for (const row of list ?? []) ids.add(row.chatId);
   const out = new Map<string, ChildWorkRow[]>();
-  for (const row of list ?? []) {
-    const chat = out.get(row.chatId);
-    if (chat) chat.push(row);
-    else out.set(row.chatId, [row]);
+  for (const id of ids) {
+    const rows = workersOf(list, id, chatById?.get(id));
+    if (rows.length) out.set(id, rows);
   }
-  for (const [id] of out) out.set(id, workersOf(list, id));
   return out;
 }
 
@@ -132,3 +225,130 @@ export function childWorkGroups(list: readonly ChildWorkRow[] | undefined, filte
 
 /** How many workers run or wait now, for a filter chip's count. */
 export const workingCount = (list: readonly ChildWorkRow[] | undefined) => (list ?? []).filter(isWorking).length;
+
+/**
+ * Returns a view of `run` with any teammate asks, helper agents, and rail-covered steps already
+ * covered by the top Workers ledger (`workerIds`) stripped out, so inline CrewCard,
+ * AgentMessageRail, ActivityPanel, and mobile folds only render non-ledger items (background
+ * commands, node calls, task handoffs, or older runs) without re-exposing raw `ask_teammate`
+ * tool steps whose teamwork entry was filtered out.
+ */
+export function filterRunForWorkerLedger<
+  R extends {
+    agents?: ReadonlyArray<{ id: string }>;
+    teamwork?: ReadonlyArray<{ id: string; toolCallId?: string; botId?: string; message?: string; expecting?: string; reply?: string; remote?: { hostId?: string; botName?: string } }>;
+    steps?: ReadonlyArray<{ id: string; name?: string; status?: string; source?: string; agentId?: string; input?: string; output?: string }>;
+  },
+>(
+  run: R,
+  workerIds?: ReadonlySet<string>,
+): R {
+  if (!workerIds?.size) return run;
+  const agents = run.agents?.filter((a) => !workerIds.has(a.id));
+  const strippedAsks = run.teamwork?.filter((a) => workerIds.has(a.id)) ?? [];
+  const teamwork = run.teamwork?.filter((a) => !workerIds.has(a.id));
+  const sameAgents = (agents?.length ?? 0) === (run.agents?.length ?? 0);
+  const sameTeamwork = (teamwork?.length ?? 0) === (run.teamwork?.length ?? 0);
+  const strippedStepIds = new Set<string>();
+  for (const ask of strippedAsks) {
+    if (ask.toolCallId) strippedStepIds.add(ask.toolCallId);
+  }
+  const steps = run.steps?.filter((step) => {
+    if (step.agentId && workerIds.has(step.agentId)) return false;
+    if (step.status === "Failed" || step.source) return true;
+    if (strippedStepIds.has(step.id)) return false;
+    // Legacy teammate asks without `toolCallId`: match unambiguously against the stripped ask,
+    // mirroring `activityModel.isUnambiguousLegacyAskMatch` so ambiguous duplicates stay visible.
+    if (strippedAsks.length && String(step.name ?? "").trim().toLowerCase() === "ask_teammate" && typeof step.input === "string") {
+      try {
+        const parsed = JSON.parse(step.input) as Record<string, unknown>;
+        const msg = typeof parsed?.message === "string" ? parsed.message.trim() : "";
+        if (msg) {
+          const teammate = typeof parsed?.teammate === "string" ? parsed.teammate.trim().replace(/^@/, "").toLowerCase() : "";
+          const host = typeof parsed?.host === "string" ? parsed.host.trim() : "";
+          const expecting = typeof parsed?.expecting === "string" ? parsed.expecting.trim() : "";
+          let reply = "";
+          if (typeof step.output === "string" && step.output.trim().startsWith("{")) {
+            try {
+              const out = JSON.parse(step.output) as Record<string, unknown>;
+              if (typeof out?.reply === "string") reply = out.reply.trim();
+            } catch {
+              // ignore unparseable output
+            }
+          }
+          const compatible = (ask: (typeof strippedAsks)[number]) => {
+            if (ask.toolCallId) return false;
+            if ((ask.message ?? "").trim() !== msg) return false;
+            const askHost = (ask.remote?.hostId ?? "").trim();
+            if (askHost !== host) return false;
+            if (askHost) {
+              if (!teammate) return false;
+              const targets = [ask.botId, ask.remote?.botName]
+                .filter((v): v is string => typeof v === "string" && !!v.trim())
+                .map((v) => v.trim().toLowerCase());
+              if (!targets.includes(teammate)) return false;
+            }
+            const askExpecting = (ask.expecting ?? "").trim();
+            if ((expecting || askExpecting) && expecting !== askExpecting) return false;
+            const askReply = (ask.reply ?? "").trim();
+            if (reply && askReply && reply !== askReply) return false;
+            return true;
+          };
+          const matchedAsks = (run.teamwork ?? []).filter(compatible);
+          if (matchedAsks.length === 1 && workerIds.has(matchedAsks[0].id)) {
+            const exactIds = new Set((run.teamwork ?? []).map((a) => a.toolCallId).filter((v): v is string => !!v));
+            const matchingSteps = (run.steps ?? []).filter((cand) => {
+              if (!cand || cand.source || cand.status === "Failed" || exactIds.has(cand.id)) return false;
+              if (String(cand.name ?? "").trim().toLowerCase() !== "ask_teammate" || typeof cand.input !== "string") return false;
+              try {
+                const cp = JSON.parse(cand.input) as Record<string, unknown>;
+                const cm = typeof cp?.message === "string" ? cp.message.trim() : "";
+                const ch = typeof cp?.host === "string" ? cp.host.trim() : "";
+                const ce = typeof cp?.expecting === "string" ? cp.expecting.trim() : "";
+                const ct = typeof cp?.teammate === "string" ? cp.teammate.trim().replace(/^@/, "").toLowerCase() : "";
+                if (cm !== (matchedAsks[0].message ?? "").trim()) return false;
+                const ah = (matchedAsks[0].remote?.hostId ?? "").trim();
+                if (ch !== ah) return false;
+                if (ah) {
+                  if (!ct) return false;
+                  const targets = [matchedAsks[0].botId, matchedAsks[0].remote?.botName]
+                    .filter((v): v is string => typeof v === "string" && !!v.trim())
+                    .map((v) => v.trim().toLowerCase());
+                  if (!targets.includes(ct)) return false;
+                }
+                const ae = (matchedAsks[0].expecting ?? "").trim();
+                if ((ce || ae) && ce !== ae) return false;
+                let cr = "";
+                if (typeof cand.output === "string" && cand.output.trim().startsWith("{")) {
+                  try {
+                    const co = JSON.parse(cand.output) as Record<string, unknown>;
+                    if (typeof co?.reply === "string") cr = co.reply.trim();
+                  } catch {
+                    // ignore unparseable output
+                  }
+                }
+                const ar = (matchedAsks[0].reply ?? "").trim();
+                if (cr && ar && cr !== ar) return false;
+                return true;
+              } catch {
+                return false;
+              }
+            });
+            if (matchingSteps.length === 1 && matchingSteps[0].id === step.id) return false;
+          }
+        }
+      } catch {
+        // Unparseable legacy step input stays visible.
+      }
+    }
+    return true;
+  });
+  const sameSteps = (steps?.length ?? 0) === (run.steps?.length ?? 0);
+  if (sameAgents && sameTeamwork && sameSteps) return run;
+  return {
+    ...run,
+    ...(agents && agents.length ? { agents } : { agents: undefined }),
+    ...(teamwork && teamwork.length ? { teamwork } : { teamwork: undefined }),
+    ...(run.steps !== undefined ? { steps } : {}),
+  };
+}

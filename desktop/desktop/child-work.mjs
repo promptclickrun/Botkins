@@ -81,21 +81,61 @@ export class ChildWork {
 /** How long a finished child stays in the list, and how many finished ones it keeps at most. */
 export const CHILD_WORK_KEEP_MS = 24 * 60 * 60 * 1000;
 export const CHILD_WORK_KEEP = 40;
+const CHILD_REASONING_CAP = 8000;
 const STATUS = { Running: "running", Done: "done", Failed: "failed", Stopped: "stopped", Interrupted: "failed" };
 const clip = (text, max) => (typeof text === "string" && text ? (text.length > max ? text.slice(0, max - 1) + "\u2026" : text) : undefined);
-const stepView = (step) => ({ id: step.id, label: clip(step.label ?? step.name, 200) ?? "Step", status: step.status, ...(step.started && { started: step.started }), ...(step.finished && { finished: step.finished }) });
+const stepView = (step, scrub) => {
+  const clean = (value) => (typeof value === "string" && value && typeof scrub === "function" ? scrub(value) : value);
+  return {
+    id: step.id,
+    ...(step.name && { name: clip(clean(step.name), 80) }),
+    ...(step.source && { source: clip(clean(step.source), 80) }),
+    label: clip(clean(step.label ?? step.name), 200) ?? "Step",
+    status: step.status,
+    ...(step.started && { started: step.started }),
+    ...(step.finished && { finished: step.finished }),
+    ...(step.more || step.input || step.output ? { more: true } : {}),
+  };
+};
+
+/** Records reasoning events for one child worker (subagent or teammate ask), capped per worker. */
+export function recordChildReasoning(holder, { type, data } = {}, { scrubText } = {}) {
+  if (!holder || !data?.reasoningId) return false;
+  const clean = (value) => (typeof value === "string" && value && typeof scrubText === "function" ? scrubText(value) : value);
+  holder.reasoning ??= [];
+  let entry = holder.reasoning.find((r) => r.id === data.reasoningId);
+  if (!entry) {
+    for (const r of holder.reasoning) r.finished ??= Date.now();
+    entry = { id: data.reasoningId, text: "", started: Date.now() };
+    holder.reasoning.push(entry);
+  }
+  const used = holder.reasoning.reduce((n, r) => n + r.text.length, 0);
+  const room = Math.max(0, CHILD_REASONING_CAP - (used - entry.text.length));
+  if (type === "assistant.reasoning_delta") {
+    entry.text = clean((entry.text + (data.deltaContent || "")).slice(0, room));
+  } else {
+    if (typeof data.content === "string" && data.content.trim()) entry.text = clean(data.content.slice(0, room));
+    entry.finished = Date.now();
+  }
+  return true;
+}
 
 /**
  * Every subagent and teammate worker that runs now or ended lately, newest first, for Activity and
  * Threads ("child-work-v1"). It is read from the runs, so nothing new is saved: a child is the
  * run's `agents` entry, and a teammate's steps are its `teamwork` ask. A finished child stays for
  * CHILD_WORK_KEEP_MS, and at most CHILD_WORK_KEEP of them are kept.
+ * For Main chats with legacy saved forks, runs belonging to inactive forks are omitted so workers
+ * from another fork never bleed into the active fork or Threads/Activity.
  */
 export function childWorkList(ws, now = Date.now()) {
   const liveRuns = new Set([...ws.childWork.live.values()].map(({ task }) => task.run?.id));
+  const chatById = new Map((ws.state.chats ?? []).map((chat) => [chat.id, chat]));
   const running = [], finished = [];
   for (const run of ws.state.runs) {
     if (!run.agents?.length) continue;
+    const chat = chatById.get(run.chatId);
+    if (chat?.main && run.forkId !== chat.activeFork) continue;
     if ((run.finished ?? run.time) < now - CHILD_WORK_KEEP_MS && run.status !== "Working" && !liveRuns.has(run.id)) continue;
     for (const agent of run.agents) {
       const row = childRow(ws, run, agent);
@@ -116,6 +156,7 @@ function childRow(ws, run, agent) {
   const status = open.length ? "waiting" : STATUS[agent.status] ?? "running";
   const last = steps.at(-1);
   const detail = status === "failed" || status === "stopped" ? clip(agent.detail ?? ask?.error, 300) : undefined;
+  const scrub = (value) => (typeof value === "string" && value && typeof ws.scrubOutput === "function" ? ws.scrubOutput(value) : value);
   return {
     id: agent.id,
     kind: ask ? "teammate" : agent.childWork ? "subagent" : "helper",
@@ -128,31 +169,81 @@ function childRow(ws, run, agent) {
     ...(ask && { workerBotId: ask.botId }),
     ...(ask?.remote && { host: ask.remote.hostName }),
     ...(agent.model && { model: agent.model }),
+    ...(agent.reasoningEffort && { reasoningEffort: agent.reasoningEffort }),
     status,
     started: agent.started,
     ...(agent.finished && { finished: agent.finished }),
-    ...(clip(agent.intent ?? ask?.intent, 200) && { intent: clip(agent.intent ?? ask?.intent, 200) }),
-    ...(last && { latest: stepView(last) }),
+    ...(clip(scrub(agent.intent ?? ask?.intent), 200) && { intent: clip(scrub(agent.intent ?? ask?.intent), 200) }),
+    ...(last && { latest: stepView(last, scrub) }),
     steps: steps.length,
-    ...(detail && { detail }),
+    ...(detail && { detail: scrub(detail) }),
     ...(agent.stoppable && { stoppable: true }),
     // The requests it waits on, by id: the worker's view shows them where it answers them.
     ...(open.length && { requests: open.map((view) => view.id) }),
   };
 }
 
-/** One child in full, for its Open view: the task it was given, every step (without tool text: `stepDetail` reads that) and its result. */
+/** One child in full, for its Open view: the task it was given, every step (without tool text: `stepDetail` reads that), any captured reasoning, and its result. */
 export function childWorkDetail(ws, chatId, id) {
-  const run = ws.state.runs.find((entry) => entry.chatId === chatId && entry.agents?.some((agent) => agent.id === id));
+  const chat = ws.state.chats.find((entry) => entry.id === chatId);
+  const run = ws.state.runs.find(
+    (entry) =>
+      entry.chatId === chatId &&
+      (!chat?.main || entry.forkId === chat.activeFork) &&
+      entry.agents?.some((agent) => agent.id === id),
+  );
   if (!run) return null;
   const agent = run.agents.find((entry) => entry.id === id);
   const ask = run.teamwork?.find((entry) => entry.id === id);
   const steps = ask ? ask.steps ?? [] : (run.steps ?? []).filter((step) => step.agentId === id);
+  const scrub = (value) => (typeof value === "string" && value && typeof ws.scrubOutput === "function" ? ws.scrubOutput(value) : value);
+  const rawReasoning = (ask?.reasoning ?? agent.reasoning ?? []).filter((r) => typeof r?.text === "string" && r.text.trim());
+  const reasoning = rawReasoning.map((r) => ({ id: r.id, text: clip(scrub(r.text), 4000) ?? "", started: r.started, ...(r.finished && { finished: r.finished }) }));
+  // Only include messages that belong to this specific teammate ask. Never read the shared chat-wide
+  // helper transcript for fresh or scoped (project/task/epic) asks, or across multiple asks in a chat.
+  let askMessages;
+  if (ask && !ask.remote) {
+    if (Array.isArray(ask.messages) && ask.messages.length) {
+      askMessages = ask.messages;
+    } else if (!ask.session || ask.session === "chat") {
+      // Legacy asks recorded before askId/ask.messages existed: only match messages tagged with this askId,
+      // or fall back to chat.helpers[botId] strictly when no other ask shares that helper session and
+      // the message falls within this ask's [started, finished] window.
+      const helperMessages = chat?.helpers?.[ask.botId]?.messages;
+      if (Array.isArray(helperMessages) && helperMessages.length) {
+        const tagged = helperMessages.filter((m) => m?.askId === ask.id);
+        if (tagged.length) {
+          askMessages = tagged;
+        } else {
+          const endBound = typeof agent.finished === "number" ? agent.finished + 1000 : Number.POSITIVE_INFINITY;
+          askMessages = helperMessages.filter(
+            (m) =>
+              !m?.askId &&
+              typeof m?.text === "string" &&
+              m.text.trim() &&
+              typeof m.time === "number" &&
+              m.time >= agent.started - 1000 &&
+              m.time <= endBound,
+          );
+        }
+      }
+    }
+  }
+  const recentMessages = Array.isArray(askMessages) && askMessages.length
+    ? askMessages
+        .filter((m) => typeof m?.text === "string" && m.text.trim())
+        .slice(-12)
+        .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", text: clip(scrub(m.text), 4000) ?? "", ...(m.time && { time: m.time }) }))
+    : undefined;
+  const prompt = scrub(ask?.message ?? agent.prompt);
+  const result = scrub(ask?.reply ?? agent.result);
   return {
     ...childRow(ws, run, agent),
-    ...((ask?.message ?? agent.prompt) && { prompt: ask?.message ?? agent.prompt }),
-    ...((ask?.reply ?? agent.result) && { result: ask?.reply ?? agent.result }),
-    log: steps.map(stepView),
+    ...(prompt && { prompt }),
+    ...(result && { result }),
+    ...(reasoning.length && { reasoning }),
+    ...(recentMessages?.length && { messages: recentMessages }),
+    log: steps.map((step) => stepView(step, scrub)),
   };
 }
 

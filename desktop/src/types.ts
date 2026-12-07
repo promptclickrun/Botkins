@@ -4,7 +4,7 @@ import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSen
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
 import type { RouteStep, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "./shared/modelRouter";
 export type { RouterSetting, RouterStatus, RouterTrace } from "./shared/modelRouter";
-import type { ChildWorkRow, ChildWorkStepView } from "./shared/childWork";
+import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView } from "./shared/childWork";
 import type { RoutineRunDetail, RoutineRunList } from "./shared/routineRuns";
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "./shared/askCard";
 import type { Calls, ScreenFrame, ScreenInfo, ScreenInput } from "../desktop/remote/client/types";
@@ -1267,7 +1267,7 @@ export type TeamPerson = {
 export type ChildWork = ChildWorkRow;
 export type ChildWorkStep = ChildWorkStepView;
 /** One worker in full, for its Open view. A step's tool text comes from `stepDetail` with the row's `runId`. */
-export type ChildWorkDetail = ChildWork & { prompt?: string; result?: string; log: ChildWorkStep[] };
+export type ChildWorkDetail = ChildWorkDetailView;
 
 export type OwnerTeam = { name: string; roles: TeamRole[]; groups: TeamGroup[]; members: TeamMember[]; invites: TeamInvite[]; requests: TeamRequest[]; /** With "team-people-v1": the owner first, then each member. */ people?: TeamPerson[]; /** With "spaces-v1": members may share spaces by link. */ linkSharing?: boolean };
 export type MemberTeam = {

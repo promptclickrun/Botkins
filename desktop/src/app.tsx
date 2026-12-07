@@ -1,5 +1,5 @@
-import { showsWorkers, WorkerStrip, WorkerThread } from "./ChildWork";
-import { workersOf, type ChildWorkRow } from "./shared/childWork";
+import { showsWorkers, WorkerThread } from "./ChildWork";
+import type { ChildWorkRow } from "./shared/childWork";
 import { getFaces, setFaces } from "./downloadedFaces";
 import { resolveAccessibleSpace } from "../desktop/link/a2ui.mjs";
 import { missingDownloadedFaceIds } from "../desktop/link/settings-sync.mjs";
@@ -1028,11 +1028,7 @@ function App() {
       ? chat!.botIds!.map((id) => state!.bots.find((b) => b.id === id)!).filter(Boolean)
       : undefined;
     const chatTeammates = !isGroupChat && !projectChat ? teammatesForBot(state!.bots, target.id, state!.settings.teamwork) : undefined;
-    // Who is still out working for this chat ("child-work-v1"), just above its message box.
-    const strip = key !== "home" && showsWorkers(state!) ? workersOf(state!.childWork, key) : [];
     return (
-      <>
-      {strip.length > 0 && <WorkerStrip rows={strip} bots={state!.bots} open={openWorker} />}
       <Composer
         key={key}
         selection={state!.remote?.selection}
@@ -1081,7 +1077,6 @@ function App() {
         people={chatPeople.length ? chatPeople : undefined}
         onTyping={canTyping ? (active) => void api["link.chat.typing"](key, active).catch(() => {}) : undefined}
       />
-      </>
     );
   }
   // The welcome shows on first launch and whenever no model provider that is on is connected. A workspace

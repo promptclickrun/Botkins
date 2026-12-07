@@ -1796,7 +1796,7 @@ const ChatList = memo(function ChatList({
 }) {
   const [folded, setFolded] = useState(() => new Set(foldedChatSections));
   // Subagents and teammates under their chat ("child-work-v1"), looked up once for the list.
-  const byChat = useMemo(() => (workers && showsWorkers(state) ? workersByChat(state.childWork) : undefined), [workers, state]);
+  const byChat = useMemo(() => (workers && showsWorkers(state) ? workersByChat(state.childWork, state.chats) : undefined), [workers, state]);
   const menu = useMenu();
   const dialogs = useAsk();
   const sectionForm = useSectionForm(state, sectionFail(actions), confirmSectionDelete(dialogs.ask));

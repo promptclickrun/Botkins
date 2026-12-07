@@ -11,7 +11,7 @@
 // - A teammate can't ask further teammates, so requests never loop.
 // - Up to 8 asks per reply, and the same message is never sent to the same teammate twice.
 // - Anything a teammate needs approved is asked in the chat it was called from.
-import { bounded } from "./child-work.mjs";
+import { bounded, recordChildReasoning, turnLive } from "./child-work.mjs";
 import { randomUUID } from "node:crypto";
 import { defineTool } from "./providers/provider.mjs";
 import { isGroup } from "./groups.mjs";
@@ -21,7 +21,6 @@ import { canUseProject } from "./access.mjs";
 import { bindRailStep, recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
-import { turnLive } from "./child-work.mjs";
 
 export const MAX_TEAM = 16;
 export const MAX_ASKS = 8;
@@ -455,9 +454,15 @@ export class Teamwork {
     if (remote && sessionKind !== "chat") throw new Error("A teammate on another computer answers in its chat session only.");
     // Checked before anything is recorded, so an ask with no work item to tie to is refused whole.
     const holder = remote ? null : this.sessionHolder(chat, run, helper, sessionKind);
+    const optional = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 2000) : undefined);
     const body = message.trim();
+    const rawExpecting = optional(expecting);
+    const rawConstraints = optional(constraints);
     const asks = (run.teamwork ??= []);
-    const earlier = asks.find((a) => a.botId === helper.id && a.remote?.hostId === remote?.hostId && a.message === body && (a.session ?? "chat") === sessionKind && (a.constraints ?? "") === String(constraints ?? "").trim().slice(0, 2000) && (a.expecting ?? "") === String(expecting ?? "").trim().slice(0, 2000));
+    const safeBody = this.ws.scrubOutput(body);
+    const safeExpecting = rawExpecting ? this.ws.scrubOutput(rawExpecting) : undefined;
+    const safeConstraints = rawConstraints ? this.ws.scrubOutput(rawConstraints) : undefined;
+    const earlier = asks.find((a) => a.botId === helper.id && a.remote?.hostId === remote?.hostId && a.message === safeBody && (a.session ?? "chat") === sessionKind && (a.constraints ?? "") === (safeConstraints ?? "") && (a.expecting ?? "") === (safeExpecting ?? ""));
     const pending = () => JSON.stringify({ teammate: helper.name, message: `Teammate ${helper.name} is still working. Their reply will come back to this chat.` });
     if (earlier) {
       if (earlier.error) throw new Error(helper.name + " couldn't answer: " + earlier.error);
@@ -465,7 +470,6 @@ export class Teamwork {
     }
     // Node calls have no per-reply limit; only teammate asks, which each start a model turn, count here.
     if (asks.filter((a) => !String(a.botId).startsWith("node:")).length >= MAX_ASKS) throw new Error("You can ask teammates up to " + MAX_ASKS + " times in one reply. Answer with what you have.");
-    const optional = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 2000) : undefined);
     const from = {
       kind: "bot",
       botId: bot.id,
@@ -479,16 +483,16 @@ export class Teamwork {
       fromBotId: bot.id,
       from,
       ...(remote && { remote }),
-      message: body,
+      message: safeBody,
       ...(sessionKind !== "chat" && { session: sessionKind }),
-      ...(optional(expecting) && { expecting: optional(expecting) }),
-      ...(optional(constraints) && { constraints: optional(constraints) }),
+      ...(safeExpecting && { expecting: safeExpecting }),
+      ...(safeConstraints && { constraints: safeConstraints }),
       status: "waiting",
       started: Date.now(),
     };
     const content = body +
-      (entry.expecting ? "\n\nWhat they need back: " + entry.expecting : "") +
-      (optional(constraints) ? "\n\nConstraints: " + optional(constraints) : "");
+      (rawExpecting ? "\n\nWhat they need back: " + rawExpecting : "") +
+      (rawConstraints ? "\n\nConstraints: " + rawConstraints : "");
     if (remote && content.length > MESSAGE_MAX) throw new Error("Keep the whole remote request within 16,000 characters.");
     bindRailStep(run, entry, { toolName: "ask_teammate", toolCallId: invocation?.toolCallId, args: rawArgs });
     asks.push(entry);
@@ -500,20 +504,30 @@ export class Teamwork {
     task = this.ws.childWork.begin(chat, run, parent, entry.id, "Teammate", helper.name);
     const chosen = remote ? undefined : helper.model ?? this.ws.state.settings.model;
     const model = chosen?.provider === "botkins-router" ? this.ws.router?.resolve(chosen) : chosen;
-    const agent = { id: entry.id, childWork: true, name: helper.name, prompt: body, started: entry.started, status: "Running", stoppable: true, ...(model?.model && { model: (model.provider ? model.provider + "/" : "") + model.model }) };
+    const agent = {
+      id: entry.id,
+      childWork: true,
+      name: helper.name,
+      prompt: entry.message,
+      started: entry.started,
+      status: "Running",
+      stoppable: true,
+      ...(model?.model && { model: (model.provider ? model.provider + "/" : "") + model.model }),
+      ...(model?.reasoningEffort && { reasoningEffort: model.reasoningEffort }),
+    };
     (run.agents ??= []).push(agent);
     const work = async () => {
     try {
       // One teammate works on one ask at a time; a second ask to it waits its turn.
       const reply = remote
         ? await remoteReply(this.ws, bot, chat, run, task, entry, content, pin)
-        : await this.ws.locked(holder.sessionId, () => this.helperTurn(chat, bot, helper, run, task, entry, prompt, holder));
-      entry.reply = reply.slice(0, REPLY_MAX);
+        : await this.ws.locked(holder.sessionId, () => this.helperTurn(chat, bot, helper, run, task, entry, prompt, holder, agent));
+      entry.reply = this.ws.scrubOutput(reply).slice(0, REPLY_MAX);
       entry.status = "answered";
       return JSON.stringify({ teammate: helper.name, reply: entry.reply });
     } catch (error) {
       entry.status = task.stopped || task.ended ? "stopped" : "failed";
-      entry.error = String(error.message).slice(0, 600);
+      entry.error = this.ws.scrubOutput(String(error.message)).slice(0, 600);
       throw new Error(helper.name + " couldn't answer: " + entry.error);
     } finally {
       entry.finished = Date.now();
@@ -685,7 +699,7 @@ export class Teamwork {
     void Promise.allSettled(sessions.map(([id, provider]) => this.ws.providers.get(provider).deleteSession(id)));
   }
   /** One teammate's work on one ask, in the session `holder` names (sessionHolder). Returns its reply. */
-  async helperTurn(chat, asker, helper, run, task, entry, prompt, holder = this.sessionHolder(chat, run, helper, "chat")) {
+  async helperTurn(chat, asker, helper, run, task, entry, prompt, holder = this.sessionHolder(chat, run, helper, "chat"), agent = null) {
     const stopped = () => new Error("the reply was stopped");
     const over = () => task.stopped || task.ended;
     if (over()) throw stopped();
@@ -739,36 +753,55 @@ export class Teamwork {
     };
     let session, off, rootEventId;
     let failed = false;
-    try {
-      session = await this.ws.openSession(view, helper, run, task);
-      (task.helpers ??= new Set()).add(session);
-      if (over()) throw stopped();
-      off = session.on((event) => {
-        this.ws.artifactEvents.tool(chat, asker.id, run, event, entry);
-        if (event.type === "user.message" && !event.agentId && rootEventId == null) rootEventId = event.id;
-        this.ws.compacted(session, event);
-        if (event.type === "assistant.intent" && !event.agentId) {
-          entry.intent = String(event.data?.intent ?? "").slice(0, 200);
-          this.ws.notify();
-        } else if (event.type === "assistant.usage")
-          // The teammate's tokens count toward the turn, without renaming the turn's model.
-          recordCanvas(run, null, null, { ...event, agentId: event.agentId ?? "teammate" });
-        else recordActivity(entry, event, this.ws.notify);
-      });
-      const { text } = await session.send({ prompt });
-      if (over()) throw stopped();
-      if (!text) throw new Error("no reply came back");
+    const recordExchange = (rawReply) => {
+      const safePrompt = this.ws.scrubOutput(prompt);
+      const safeText = this.ws.scrubOutput(rawReply);
+      const replyTime = Date.now();
       // Record the teammate's exchange so switching harnesses hands off what this helper already discussed.
+      // Tag each message with `askId` and keep a per-ask scrubbed copy on `entry.messages` so
+      // childWorkDetail never mixes asks or reads another session scope's transcript.
       record.messages ??= [];
       const from = entry.from ?? { kind: "bot", botId: asker.id, name: asker.name, chatId: chat.id, via: "teamwork" };
-      record.messages.push({ role: "user", text: prompt, time: entry.started, from }, { role: "assistant", text, time: Date.now() });
+      record.messages.push(
+        { role: "user", text: safePrompt, time: entry.started, from, askId: entry.id },
+        { role: "assistant", text: safeText, time: replyTime, askId: entry.id },
+      );
       if (record.messages.length > 40) record.messages.splice(0, record.messages.length - 40);
+      entry.messages = [
+        { role: "user", text: safePrompt, time: entry.started },
+        { role: "assistant", text: safeText, time: replyTime },
+      ];
       const helperProviderId = session.providerId ?? record.sessionProvider;
       if (helperProviderId && record.sessions?.[helperProviderId]) {
         record.sessions[helperProviderId].through = record.messages.length;
       }
       this.ws.save();
-      return text;
+      return safeText;
+    };
+    try {
+      session = await this.ws.openSession(view, helper, run, task);
+      (task.helpers ??= new Set()).add(session);
+      if (over()) throw stopped();
+      const liveModel = await session.currentModel?.().catch(() => null);
+      if (agent && liveModel?.reasoningEffort && !agent.reasoningEffort) agent.reasoningEffort = liveModel.reasoningEffort;
+      off = session.on((event) => {
+        this.ws.artifactEvents.tool(chat, asker.id, run, event, entry);
+        if (event.type === "user.message" && !event.agentId && rootEventId == null) rootEventId = event.id;
+        this.ws.compacted(session, event);
+        if (event.type === "assistant.intent" && !event.agentId) {
+          entry.intent = this.ws.scrubOutput(String(event.data?.intent ?? "")).slice(0, 200);
+          this.ws.notify();
+        } else if (event.type === "assistant.usage")
+          // The teammate's tokens count toward the turn, without renaming the turn's model.
+          recordCanvas(run, null, null, { ...event, agentId: event.agentId ?? "teammate" });
+        else if ((event.type === "assistant.reasoning_delta" || event.type === "assistant.reasoning") && !event.agentId) {
+          if (recordChildReasoning(entry, event, { scrubText: (text) => this.ws.scrubOutput(text) })) this.ws.notify();
+        } else recordActivity(entry, event, this.ws.notify, { scrubText: (text) => this.ws.scrubOutput(text) });
+      });
+      const { text } = await session.send({ prompt });
+      if (over()) throw stopped();
+      if (!text) throw new Error("no reply came back");
+      return recordExchange(text);
     } catch (error) {
       if (error?.code === "BOTKINS_SESSION_LOST") {
         let recovered;
@@ -777,7 +810,10 @@ export class Teamwork {
         } catch {
           // A disconnected journal cannot be recovered here; preserve the original error.
         }
-        if (typeof recovered === "string" && recovered.trim()) return recovered.trim();
+        if (typeof recovered === "string" && recovered.trim()) {
+          if (over()) throw stopped();
+          return recordExchange(recovered.trim());
+        }
       }
       failed = true;
       if (session) await session.abort().catch(() => {});
