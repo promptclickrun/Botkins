@@ -2,8 +2,8 @@
 // a chat, a worker's tabbed inspector/thread (Steps, Tools, Chat activity), its rows under the
 // parent chat in Threads, and Activity's Workers table. The plain logic is shared with the phone
 // (src/shared/childWork.ts).
-import { memo, useEffect, useState, type ReactNode } from "react";
-import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Square, X } from "lucide-react";
+import { memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Orbit, Square, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { StepDetailBody, useNow } from "./ChatActivity";
 import { useAsk } from "./Pages";
@@ -121,9 +121,8 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots, selected,
 /* ------------------------------------------------------------------ the top worker ledger */
 
 /**
- * Concept C: one pinned top "Workers" bar with tight 2-line ledger rows directly underneath.
- * Shows every worker for the chat (running, waiting, and recent finished) with model + reasoning,
- * latest step/status, step count, and elapsed time. Collapses via Hide / Show (N).
+ * A compact composer dock opens the worker list without shrinking the transcript.
+ * The list includes active and recent finished workers with model, effort and activity.
  */
 export function WorkerLedger({
   rows,
@@ -136,39 +135,60 @@ export function WorkerLedger({
   selectedId?: string;
   open: (row: ChildWorkRow) => void;
 }) {
-  const [hidden, setHidden] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const listId = useId();
   const working = rows.some(isWorking);
-  const now = useNow(working);
-  if (!rows.length) return null;
+  const now = useNow(working && expanded);
+  useEffect(() => {
+    if (!expanded) return;
+    const pointer = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setExpanded(false);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setExpanded(false);
+        trigger.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", pointer);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", pointer);
+      document.removeEventListener("keydown", key);
+    };
+  }, [expanded]);
+  // Finished workers remain available in Threads and Activity, without a permanent dock.
+  if (!working) return null;
   const stats = workersLedgerStats(rows);
+  const attention = rows.some((row) => row.status === "waiting");
   return (
-    <section className="cw-ledger" aria-label="Workers for this chat">
-      <div className="cw-ledger-top">
-        <span className="cw-ledger-title">Workers</span>
-        <span className="cw-ledger-stats">{stats}</span>
-        <button
-          type="button"
-          className="cw-ledger-toggle"
-          aria-expanded={!hidden}
-          onClick={() => setHidden((v) => !v)}
-        >
-          {hidden ? `Show (${rows.length})` : "Hide"}
-        </button>
-      </div>
-      {!hidden && (
-        <div className="cw-ledger-list" role="list">
+    <div className="cw-dock" ref={root}>
+      <button ref={trigger} type="button" className="cw-dock-trigger" aria-label={`Workers, ${stats}${attention ? ", needs your attention" : ""}`} aria-expanded={expanded} aria-controls={expanded ? listId : undefined} title={attention ? "Workers need your attention" : "Workers"} onClick={() => setExpanded((v) => !v)}>
+        <svg className="cw-dock-shape" viewBox="0 0 70 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 33 C10 33 15 29 15 22 A20 20 0 0 1 55 22 C55 29 60 33 70 33 L70 34 H0 Z" /></svg>
+        <Orbit className="cw-dock-icon" size={19} aria-hidden="true" />
+        {attention && <span className="cw-dock-attention" aria-hidden="true" />}
+      </button>
+      {expanded && (
+        <section className="cw-ledger" id={listId} aria-label="Workers for this chat">
+          <div className="cw-ledger-top">
+            <span className="cw-ledger-title">Workers</span>
+            <span className="cw-ledger-stats">{stats}</span>
+          </div>
+          <div className="cw-ledger-list">
           {rows.map((row) => {
             const spec = workerSpecWords(row);
             const selected = row.id === selectedId;
             return (
               <button
                 type="button"
-                role="listitem"
                 key={row.id}
                 className={"cw-ledger-row " + row.status + (selected ? " selected" : "")}
                 aria-current={selected ? "true" : undefined}
-                onClick={() => open(row)}
-                title={`${row.label} · ${spec} · ${latestWords(row)}`}
+                onClick={() => { setExpanded(false); open(row); }}
+                title={`${row.label} · ${spec} · ${statusWords[row.status]} · ${latestWords(row)}`}
               >
                 <Dot row={row} />
                 <WorkerMark row={row} bots={bots} size={20} />
@@ -189,9 +209,10 @@ export function WorkerLedger({
               </button>
             );
           })}
-        </div>
+          </div>
+        </section>
       )}
-    </section>
+    </div>
   );
 }
 

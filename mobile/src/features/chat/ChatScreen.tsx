@@ -913,7 +913,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const keyboardHeight = useKeyboardState((state) => state.height);
   const visibleChatHeight = Math.max(240, screenHeight - (keyboardUp ? keyboardHeight : insets.bottom) - insets.top - 120);
   const requestRoom = Math.max(200, Math.min(screenHeight * 0.6, screenHeight - (keyboardUp ? keyboardHeight : insets.bottom) - insets.top - 168));
-  const ledgerMaxHeight = Math.max(64, Math.min(224, Math.round(visibleChatHeight * 0.28)));
+  const ledgerMaxHeight = Math.max(88, Math.min(280, Math.round(visibleChatHeight * 0.42)));
   const chat = useChat(chatId);
   const context = useApp((state) => chatContext(state, chat));
   const { forChat, setPin, loaded: phonePinsLoaded } = useMessagePins();
@@ -1394,6 +1394,21 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const hasSlot = slotCounts.requests > 0 || slotCounts.side || slotCounts.queued > 0;
   const listDock = restingDockHeight({ composerDock, slotDock, hasSlot, pad: space.xs });
   const room = { top: topBar + banners, dock: listDock + todoRoom, bottom: dock + todoRoom };
+  // Anchor the workers modal just above the composer when the keyboard is down; when the keyboard
+  // is up, keep the sheet clear of the keyboard without adding composerDock on top of it (and the
+  // trigger also dismisses the keyboard on open). When the composer is hidden (voice call, host
+  // dispatch, or read-only), skip rendering a floating dock; active workers remain reachable from Threads.
+  const workerDockBottom = bottomInset + composerDock + space.sm;
+  const workerDockKeyboard = keyboardUp ? keyboardHeight : 0;
+  const workerDock = (
+    <WorkerLedger
+      chatId={chatId}
+      bots={allBots}
+      maxHeight={ledgerMaxHeight}
+      bottomOffset={workerDockBottom}
+      keyboardHeight={workerDockKeyboard}
+    />
+  );
   const chatColumn = (
     <MessageLink.Provider value={showPulls ? openMessageLink : openLink}>
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
@@ -1424,7 +1439,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         {paneId && !!bar && <Frost edge="top" whole={topFrost.whole} end={topFrost.end} duration={TUCK.ms} />}
         {paneId && header}
         <View onLayout={(event) => setBanners(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", top: topBar, left: 0, right: 0 }}>
-          <WorkerLedger chatId={chatId} bots={allBots} maxHeight={ledgerMaxHeight} />
           <RoutineBanner chat={chat} />
           <ChatFindBar chatId={chatId} />
           <View style={{ paddingHorizontal: space.lg }}>
@@ -1489,6 +1503,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                     placeholder={projectChat ? "Message the project…" : "Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}
                     model={model}
                     agent={projectChat ? <AgentChip agents={agents} value={agentBot} coordinatorId={coordinator?.botId} pick={(botId) => pickAgent(chatId, { botId, model: undefined })} /> : undefined}
+                    dock={workerDock}
                     onModel={projectChat && agentBot ? () => {
                       holdMessageModel(nextAgent?.model ?? null, (picked) => pickAgent(chatId, { botId: agentBot.id, model: picked ?? undefined }));
                       router.push({ pathname: "/chat/model", params: { scope: "message", id: agentBot.id } });

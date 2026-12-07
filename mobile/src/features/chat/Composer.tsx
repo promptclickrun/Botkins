@@ -129,19 +129,22 @@ function SendButton({
   );
 }
 
-function ComposerSurface({ expansion, children }: { expansion: SharedValue<number>; children: ReactNode }) {
+function ComposerSurface({ expansion, dock, children }: { expansion: SharedValue<number>; dock?: ReactNode; children: ReactNode }) {
   const paneWidth = useSharedValue(COMPRESSED_WIDTH);
   const size = useAnimatedStyle(() => ({
     width: expansion.value === 1 ? "100%" : COMPRESSED_WIDTH + Math.max(0, paneWidth.value - COMPRESSED_WIDTH) * expansion.value,
   }));
   return (
     <View onLayout={({ nativeEvent }) => { paneWidth.value = nativeEvent.layout.width; }} hitSlop={COMPOSER_EDGE_SLOP} style={{ alignItems: "center" }}>
-      <Animated.View testID="composer-surface" hitSlop={COMPOSER_EDGE_SLOP} style={[{ maxWidth: "100%" }, size]}>
-        {/* Glass sits behind the content so its rounded clip never blocks off-center taps on Send. */}
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          <Glass style={{ flex: 1, borderRadius: 24 }} />
+      <Animated.View testID="composer-dock-anchor" hitSlop={COMPOSER_EDGE_SLOP} style={[{ maxWidth: "100%" }, size]}>
+        {dock}
+        <View testID="composer-surface" hitSlop={COMPOSER_EDGE_SLOP}>
+          {/* Glass sits behind the content so its rounded clip never blocks off-center taps on Send. */}
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Glass style={{ flex: 1, borderRadius: 24 }} />
+          </View>
+          {children}
         </View>
-        {children}
       </Animated.View>
     </View>
   );
@@ -298,6 +301,7 @@ export function Composer({
   placeholder,
   model,
   agent,
+  dock,
   onModel,
   allowFiles,
   textOnly,
@@ -326,6 +330,8 @@ export function Composer({
   model: ModelPill;
   /** In a project chat: who the next message goes to, drawn before the model ("project-chat-v1"). */
   agent?: ReactNode;
+  /** Optional in-bounds dock rendered in real layout space directly above the composer pill (e.g. active workers dock). */
+  dock?: ReactNode;
   /** In a project chat: the model is picked for the next message, not saved on the chat. */
   onModel?: () => void;
   /** Allows attaching files even when `group` is true (a project's own chat). */
@@ -703,7 +709,7 @@ export function Composer({
         />
       )}
       {/* The message box floats over the chat on glass (T3 Code's look): the chat scrolls under it. */}
-      <ComposerSurface expansion={expansion}>
+      <ComposerSurface expansion={expansion} dock={dock}>
         {pinned && <PinnedCard item={pinned} onRemove={() => onUnpin?.()} />}
         {!!quote && <QuoteBar text={quote} onRemove={() => onUnquote?.()} />}
         {chips && (
