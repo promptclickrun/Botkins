@@ -1807,6 +1807,10 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       return { focused, ...(focused && viewing && { chatId: viewing }) };
     },
     snapshot: () => workspace.snapshot(),
+    chat: (id) => workspace.state.chats.find((chat) => chat.id === id) ?? null,
+    chats: () => workspace.state.chats,
+    bot: (id) => workspace.state.bots.find((bot) => bot.id === id) ?? null,
+    bots: () => workspace.state.bots,
     // Optional context for a live voice: bounded bot profile files and the person's chosen name;
     // no location is read on the desktop without a separate permissioned source. The link says
     // when a team member is asking (`memberId`): they get nothing from the owner's notes.

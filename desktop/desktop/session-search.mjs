@@ -8,9 +8,9 @@
 // bot's, a chat of a project it can't use, a chat the turn's people aren't in, a host dispatch or a
 // scratch space. The window and the command line search as the owner: every chat but those last two.
 //
-// Fast enough to need no index on disk: the lowercase text of each message is kept in a WeakMap keyed
-// by the message object, so a search is one pass of `includes` over what is already in memory, and a
-// changed or removed message falls out of the cache by itself.
+// Uses the SQLite FTS5 trigram index (`messages_fts`) when synced so searches stay millisecond-fast
+// even on multi-GB workspaces, falling back to an in-memory WeakMap scan for unsaved/active chats,
+// short (<3-code-point) terms, title-only matches, or non-SQLite stores with identical ranking.
 import { defineTool } from "./providers/provider.mjs";
 import { canUseProject } from "./access.mjs";
 import { conversations } from "./link/main-chat.mjs";
@@ -77,23 +77,36 @@ export class SessionSearch {
     return Array.isArray(chat?.botIds) && chat.botIds.length ? chat.botIds : chat?.botId ? [chat.botId] : [];
   }
 
+  /** Chat IDs of tasks created by `bot` (it reviews that work, so it may search/read those chats). */
+  delegatedChatIds(bot) {
+    if (!bot) return null;
+    const out = new Set();
+    for (const t of this.ws.state.tasks ?? []) {
+      if (t.createdBy === bot.id && t.chatId) out.add(t.chatId);
+    }
+    return out;
+  }
+
+  /** O(1) authorization check for a single chat, avoiding full-workspace scans on `read()` / single-chat `search()`. */
+  canSearchChat(chat, { bot, people, delegated } = {}) {
+    if (!chat || chat.temporary || chat.hostDispatch || chat.helper) return false;
+    if (bot) {
+      const del = delegated ?? this.delegatedChatIds(bot);
+      if (!this.botsOf(chat).includes(bot.id) && !del.has(chat.id)) return false;
+      if (chat.projectId && !canUseProject(this.ws.state, bot, chat.projectId)) return false;
+    }
+    if (people?.length && !people.every((person) => this.ws.inChat(chat.id, person))) return false;
+    return true;
+  }
+
   /**
    * The chats that may be searched. `bot` keeps the chats that bot answers in and whose project it may
    * use, plus the chats of tasks it handed out (it reviews that work, so it may read it); `people`
    * keeps the chats every one of them is in ("owner" or a member's id).
    */
   searchable({ bot, people } = {}) {
-    const state = this.ws.state;
-    const delegated = bot ? new Set((state.tasks ?? []).filter((t) => t.createdBy === bot.id && t.chatId).map((t) => t.chatId)) : null;
-    return state.chats.filter((chat) => {
-      if (chat.temporary || chat.hostDispatch || chat.helper) return false;
-      if (bot) {
-        if (!this.botsOf(chat).includes(bot.id) && !delegated.has(chat.id)) return false;
-        if (chat.projectId && !canUseProject(state, bot, chat.projectId)) return false;
-      }
-      if (people?.length && !people.every((person) => this.ws.inChat(chat.id, person))) return false;
-      return true;
-    });
+    const delegated = this.delegatedChatIds(bot);
+    return this.ws.state.chats.filter((chat) => this.canSearchChat(chat, { bot, people, delegated }));
   }
 
   /**
@@ -107,52 +120,115 @@ export class SessionSearch {
     const until = timeOf(before, "before");
     const max = Math.max(1, Math.min(LIMIT_MAX, Number.isInteger(limit) ? limit : LIMIT));
     if (role != null && !["user", "assistant"].includes(role)) throw new Error("role is user or assistant.");
-    const botName = (id) => this.ws.state.bots.find((b) => b.id === id)?.name ?? null;
+    const botNames = new Map((this.ws.state.bots ?? []).map((b) => [b.id, b.name]));
+    const botName = (id) => botNames.get(id) ?? null;
     const hits = [];
-    let chats = 0;
-    for (const chat of this.searchable({ bot, people })) {
-      if (chatId && chat.id !== chatId) continue;
-      if (skipChatId && chat.id === skipChatId) continue;
-      const title = String(chat.title ?? "").toLowerCase();
-      const inTitle = words.filter((w) => title.includes(w));
+    const matchedChats = new Set();
+
+    const scoreMessage = (chat, conv, message, index, inTitle) => {
+      if (!message || (message.role !== "user" && message.role !== "assistant")) return false;
+      if (role && message.role !== role) return false;
+      const time = Number(message.time) || 0;
+      if ((from && time < from) || (until && time >= until)) return false;
+      const low = textOf(message);
+      if (!low) return false;
+      let score = 0;
+      for (const w of words) {
+        if (low.includes(w)) score += 3 + Math.min(low.split(w).length - 2, 4);
+        else if (inTitle.includes(w)) score += 2;
+        else return false;
+      }
+      hits.push({
+        score,
+        time,
+        chatId: chat.id,
+        title: chat.title ?? "",
+        bot: botName(chat.botId),
+        ...(conv !== chat && { fork: conv.activeFork ?? true }),
+        index,
+        role: message.role,
+        snippet: words.some((w) => low.includes(w)) ? snippet(message.text, low, words) : clip(flat(message.text), SNIPPET),
+      });
+      return true;
+    };
+
+    const scanChat = (chat, inTitle) => {
       let found = false;
       for (const conv of conversations(chat)) {
         const list = conv.messages ?? [];
         for (let index = 0; index < list.length; index++) {
-          const message = list[index];
-          if (message.role !== "user" && message.role !== "assistant") continue;
-          if (role && message.role !== role) continue;
-          const time = Number(message.time) || 0;
-          if ((from && time < from) || (until && time >= until)) continue;
-          const low = textOf(message);
-          if (!low) continue;
-          let score = 0;
-          let all = true;
-          for (const w of words) {
-            if (low.includes(w)) score += 3 + Math.min(low.split(w).length - 2, 4);
-            else if (inTitle.includes(w)) score += 2;
-            else {
-              all = false;
-              break;
-            }
-          }
-          if (!all) continue;
-          found = true;
-          hits.push({
-            score,
-            time,
-            chatId: chat.id,
-            title: chat.title ?? "",
-            bot: botName(chat.botId),
-            ...(conv !== chat && { fork: conv.activeFork ?? true }),
-            index,
-            role: message.role,
-            snippet: words.some((w) => low.includes(w)) ? snippet(message.text, low, words) : clip(flat(message.text), SNIPPET),
-          });
+          if (scoreMessage(chat, conv, list[index], index, inTitle)) found = true;
         }
       }
-      if (found) chats++;
+      if (found) matchedChats.add(chat.id);
+    };
+
+    const candidateChats = chatId
+      ? (() => {
+          const single = this.ws.state.chats.find((c) => c.id === chatId);
+          return single && this.canSearchChat(single, { bot, people }) ? [single] : [];
+        })()
+      : this.searchable({ bot, people });
+
+    const sqlite = this.ws.sqlite;
+    const useFts = Boolean(!this.ws.fullSavePending && sqlite && typeof sqlite.hasMessagesFts === "function" && sqlite.hasMessagesFts());
+    const trigramTerms = (list) => list.filter((w) => !w.includes("\0") && [...w].length >= 3);
+    const allTrigramWords = trigramTerms(words);
+    const plainFtsChats = new Map();
+    const partialFtsChats = [];
+
+    for (const chat of candidateChats) {
+      if (skipChatId && chat.id === skipChatId) continue;
+      const title = String(chat.title ?? "").toLowerCase();
+      const inTitle = words.filter((w) => title.includes(w));
+      const hasForks = Boolean(chat.savedForks && Object.keys(chat.savedForks).length > 0);
+      const ftsEligible =
+        useFts &&
+        !hasForks &&
+        !this.ws.active?.has(chat.id) &&
+        sqlite.isChatMessagesSynced(chat);
+
+      if (!ftsEligible || inTitle.length === words.length) {
+        scanChat(chat, inTitle);
+      } else if (inTitle.length === 0) {
+        if (allTrigramWords.length > 0) plainFtsChats.set(chat.id, { chat, inTitle });
+        else scanChat(chat, inTitle);
+      } else {
+        const missingTrigram = trigramTerms(words.filter((w) => !inTitle.includes(w)));
+        if (missingTrigram.length > 0) partialFtsChats.push({ chat, inTitle, missingTrigram });
+        else scanChat(chat, inTitle);
+      }
     }
+
+    if (plainFtsChats.size > 0) {
+      const rows = sqlite.searchMessagesFts(allTrigramWords, {
+        chatId: chatId && plainFtsChats.size === 1 ? chatId : undefined,
+      });
+      if (rows === null) {
+        for (const { chat, inTitle } of plainFtsChats.values()) scanChat(chat, inTitle);
+      } else {
+        for (const { chatId: cid, seq } of rows) {
+          const entry = plainFtsChats.get(cid);
+          if (!entry) continue;
+          const msg = entry.chat.messages?.[seq];
+          if (scoreMessage(entry.chat, entry.chat, msg, seq, entry.inTitle)) matchedChats.add(cid);
+        }
+      }
+    }
+
+    for (const { chat, inTitle, missingTrigram } of partialFtsChats) {
+      const rows = sqlite.searchMessagesFts(missingTrigram, { chatId: chat.id });
+      if (rows === null) {
+        scanChat(chat, inTitle);
+      } else {
+        for (const { seq } of rows) {
+          const msg = chat.messages?.[seq];
+          if (scoreMessage(chat, chat, msg, seq, inTitle)) matchedChats.add(chat.id);
+        }
+      }
+    }
+
+    const chats = matchedChats.size;
     // Newest first among equals; a week of age costs about one match.
     const now = Date.now();
     const rank = (h) => h.score - (now - h.time) / (7 * 864e5);
@@ -172,7 +248,8 @@ export class SessionSearch {
 
   /** Some messages of one chat around a message index (from session_search), or its newest ones. */
   read(chatId, { bot, people, around, count = READ_COUNT } = {}) {
-    const chat = this.searchable({ bot, people }).find((c) => c.id === chatId);
+    const candidate = chatId ? this.ws.state.chats.find((c) => c.id === chatId) : null;
+    const chat = candidate && this.canSearchChat(candidate, { bot, people }) ? candidate : null;
     if (!chat) throw new Error("There is no chat " + JSON.stringify(String(chatId ?? "").slice(0, 80)) + " you can read. Use the chatId from session_search.");
     const list = chat.messages ?? [];
     const n = Math.max(1, Math.min(READ_MAX, Number.isInteger(count) ? count : READ_COUNT));

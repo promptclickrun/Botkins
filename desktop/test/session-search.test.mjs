@@ -132,3 +132,123 @@ test("a bot finds the chats of tasks it handed out, and no other task chats", (t
   assert.match(call(tools, "session_read", { chatId: handed }).messages.at(-1).text, /version 42/);
   assert.throws(() => tools.get("session_read").handler({ chatId: notMine }), /no chat/);
 });
+
+test("SQLite FTS5 search matches brute-force scan across edge cases, forks, and unsaved messages", (t) => {
+  const { ws, say } = setup(t);
+  const c1 = ws.createChat("pip", "Control #250");
+  say(
+    c1,
+    ["user", "Investigate CAFÉ / relay/cost:bar spikes 🔥", Date.parse("2026-11-01")],
+    ["assistant", "Fixed relay worker timeout in PR #250", Date.parse("2026-11-02")]
+  );
+  const c2 = ws.createChat("pip", "Forked Thread");
+  say(c2, ["user", "Main branch note", Date.parse("2026-11-03")]);
+  ws.chat(c2).savedForks = [
+    { id: "f1", name: "Old fork", messages: [{ role: "assistant", text: "Fork-only secret xylophone", time: Date.parse("2026-11-03") }] },
+  ];
+  const c3 = ws.createChat("pip", "Short Words & Title Only");
+  say(c3, ["user", "ai ok", Date.parse("2026-11-04")]);
+
+  // Persist to SQLite so FTS5 index is populated and synced.
+  ws.save();
+  assert.equal(ws.sqlite?.hasMessagesFts(), true);
+  assert.equal(ws.sqlite?.isChatMessagesSynced(ws.chat(c1)), true);
+
+  // Append an unsaved message in memory to verify stale-chat fallback merges seamlessly.
+  say(c3, ["assistant", "Unsaved memory-only zeppelin message", Date.parse("2026-11-05")]);
+  assert.equal(ws.sqlite?.isChatMessagesSynced(ws.chat(c3)), false);
+
+  const queries = [
+    { q: "#250" },
+    { q: "relay/cost:bar" },
+    { q: '"relay worker"' },
+    { q: "café" },
+    { q: "🔥" },
+    { q: "ai ok" },
+    { q: "control #250" },
+    { q: "title only" },
+    { q: "xylophone" },
+    { q: "zeppelin" },
+    { q: "relay", opts: { role: "assistant" } },
+    { q: "relay", opts: { since: "2026-11-02" } },
+    { q: "relay", opts: { before: "2026-11-02" } },
+    { q: "relay", opts: { chatId: c1 } },
+  ];
+
+  const savedSqlite = ws.sqlite;
+  for (const { q, opts } of queries) {
+    const ftsRes = ws.sessionSearch.search(q, opts);
+    ws.sqlite = null;
+    const scanRes = ws.sessionSearch.search(q, opts);
+    ws.sqlite = savedSqlite;
+    assert.deepEqual(ftsRes, scanRes, `FTS5 result mismatch for query ${JSON.stringify(q)} (${JSON.stringify(opts ?? {})})`);
+  }
+});
+
+test("400-chat / 20,000-message session_search and session_read perform 0 LinkHost snapshots and stay fast", async (t) => {
+  const { ws, turn } = setup(t);
+  const { LinkHost } = await import("../desktop/link/index.mjs");
+  const baseTime = Date.parse("2026-10-01T00:00:00Z");
+  let targetChatId = "";
+  for (let i = 0; i < 400; i++) {
+    const id = ws.createChat("pip", `Session ${i}`);
+    const chat = ws.chat(id);
+    chat.messages = [];
+    for (let m = 0; m < 50; m++) {
+      const isNeedle = i === 273 && m === 37;
+      if (isNeedle) targetChatId = id;
+      chat.messages.push({
+        role: m % 2 === 0 ? "user" : "assistant",
+        text: isNeedle
+          ? "Needle token: quartz-kestrel-94821 resolved the event loop stall"
+          : `Routine log entry chat=${i} message=${m} status=ok payload=standard-update`,
+        time: baseTime + (i * 50 + m) * 1000,
+      });
+    }
+  }
+  const activeId = ws.createChat("pip", "Active Chat");
+  ws.save();
+
+  let snapshotCalls = 0;
+  const linkDir = mkdtempSync(join(tmpdir(), "botkins-link-scale-"));
+  t.after(() => rmSync(linkDir, { recursive: true, force: true }));
+  const link = new LinkHost({
+    dir: join(linkDir, "link"),
+    backend: {
+      info: () => ({ app: "botkins", version: "0.0.0", platform: process.platform }),
+      snapshot: () => {
+        snapshotCalls++;
+        return ws.snapshot();
+      },
+      chat: (id) => ws.state.chats.find((c) => c.id === id) ?? null,
+      chats: () => ws.state.chats,
+      bot: (id) => ws.state.bots.find((b) => b.id === id) ?? null,
+      bots: () => ws.state.bots,
+      call: () => null,
+      subscribe: () => () => {},
+    },
+    port: 0,
+  });
+  t.after(() => link.stop());
+  ws.peopleOf = (chatId) => link.chatPeople(chatId);
+  snapshotCalls = 0; // ignore one-time LinkHost constructor bootstrap
+
+  const tools = turn(activeId, "pip");
+  const t0 = performance.now();
+  const found = call(tools, "session_search", { query: "quartz-kestrel-94821" });
+  const searchMs = performance.now() - t0;
+
+  const t1 = performance.now();
+  const read = call(tools, "session_read", { chatId: targetChatId, around: 37, count: 10 });
+  const readMs = performance.now() - t1;
+
+  t.diagnostic(`400 chats / 20,000 msgs: session_search=${searchMs.toFixed(2)}ms, session_read=${readMs.toFixed(2)}ms, snapshotCalls=${snapshotCalls}`);
+  assert.equal(snapshotCalls, 0, "session_search and session_read must never trigger LinkHost backend.snapshot()");
+  assert.equal(found.results.length, 1);
+  assert.equal(found.results[0].chatId, targetChatId);
+  assert.equal(found.results[0].index, 37);
+  assert.equal(read.messages.length, 10);
+  assert.ok(searchMs < 500, `expected fast FTS5 session_search (<500ms), got ${searchMs.toFixed(2)}ms`);
+  assert.ok(readMs < 100, `expected O(1) session_read (<100ms), got ${readMs.toFixed(2)}ms`);
+});
+

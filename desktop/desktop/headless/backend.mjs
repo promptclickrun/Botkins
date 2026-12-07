@@ -209,6 +209,10 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
     info: () => ({ app: "botkins", version, platform: "linux" }),
     displayStatus: () => available ? { available: true, kind: "xvfb" } : { available: false, note: "The virtual display is unavailable." },
     snapshot: () => snapshot,
+    chat: (id) => (snapshot?.chats ?? []).find((chat) => chat.id === id) ?? null,
+    chats: () => snapshot?.chats ?? [],
+    bot: (id) => (snapshot?.bots ?? []).find((bot) => bot.id === id) ?? null,
+    bots: () => snapshot?.bots ?? [],
     subscribe(listener) {
       changes.on("change", listener);
       return () => changes.off("change", listener);

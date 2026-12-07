@@ -190,3 +190,97 @@ test("a link host opens a pairing without a phone, and calls outside the list st
   await link.setEnabled(false);
   assert.equal(link.status().listening, false);
 });
+
+test("LinkHost hot paths use direct backend chat/bot accessors without calling backend.snapshot()", async (t) => {
+  const bots = [
+    { id: "pip", name: "Pip", voice: { tts: { provider: "openai", voice: "nova" } } },
+    { id: "scout", name: "Scout" },
+  ];
+  const chats = [
+    { id: "c1", botId: "pip", createdBy: "owner", title: "One" },
+    { id: "c2", botId: "scout", createdBy: "m1", title: "Two" },
+  ];
+  let snapshotCalls = 0;
+  const backend = {
+    info: () => ({ app: "botkins", version: "0.0.0", platform: process.platform }),
+    snapshot: () => {
+      snapshotCalls++;
+      return { bots, chats, runs: [] };
+    },
+    chat: (id) => chats.find((c) => c.id === id) ?? null,
+    chats: () => chats,
+    bot: (id) => bots.find((b) => b.id === id) ?? null,
+    bots: () => bots,
+    call: () => null,
+    subscribe: () => () => {},
+  };
+  const link = new LinkHost({ dir: join(tempDir(t), "link-nosnap"), backend, port: 0 });
+  t.after(() => link.stop());
+  snapshotCalls = 0; // ignore one-time constructor bootstrap in push.start/spaceAlerts.start
+
+  assert.deepEqual(link.chatPeople("c1"), { createdBy: "owner", invited: [] });
+  assert.equal(link.inChat("c1", "owner"), true);
+  assert.equal(link.inChat("c2", "owner"), false);
+  assert.equal(link.notifiesOwner("c1"), true);
+  assert.equal(link.botVoice("pip")?.tts?.voice, "nova");
+  assert.equal(link.botVoice("scout"), null);
+  assert.ok(Array.isArray(await link.loginNames("c1", "https://example.com")));
+  assert.equal(snapshotCalls, 0, "direct accessors must avoid full workspace snapshots on hot paths");
+
+  // Legacy backend without direct accessors still falls back cleanly to snapshot().
+  let fallbackSnapshots = 0;
+  const legacy = new LinkHost({
+    dir: join(tempDir(t), "link-fallback"),
+    backend: {
+      info: () => ({ app: "botkins", version: "0.0.0", platform: process.platform }),
+      snapshot: () => {
+        fallbackSnapshots++;
+        return { bots, chats, runs: [] };
+      },
+      call: () => null,
+      subscribe: () => () => {},
+    },
+    port: 0,
+  });
+  t.after(() => legacy.stop());
+  fallbackSnapshots = 0;
+  assert.equal(legacy.inChat("c1", "owner"), true);
+  assert.equal(legacy.botVoice("pip")?.tts?.voice, "nova");
+  assert.ok(fallbackSnapshots >= 2, "legacy backend falls back to snapshot()");
+
+  // Throwing direct accessors (e.g. MockBackend.bot/chat) return undefined without falling back to snapshot().
+  let throwingSnapshots = 0;
+  const throwingLink = new LinkHost({
+    dir: join(tempDir(t), "link-throwing"),
+    backend: {
+      info: () => ({ app: "botkins", version: "0.0.0", platform: process.platform }),
+      snapshot: () => {
+        throwingSnapshots++;
+        return { bots, chats, runs: [] };
+      },
+      chat: (id) => {
+        const hit = chats.find((c) => c.id === id);
+        if (!hit) throw new Error("This chat no longer exists.");
+        return hit;
+      },
+      bot: (id) => {
+        const hit = bots.find((b) => b.id === id);
+        if (!hit) throw new Error("This bot no longer exists.");
+        return hit;
+      },
+      call: () => null,
+      subscribe: () => () => {},
+    },
+    port: 0,
+  });
+  t.after(() => throwingLink.stop());
+  throwingSnapshots = 0;
+  assert.equal(throwingLink.chatOf("missing-chat"), undefined);
+  assert.equal(throwingLink.chatOf(""), undefined);
+  assert.equal(throwingLink.botOf("missing-bot"), undefined);
+  assert.equal(throwingLink.botOf(null), undefined);
+  assert.equal(throwingLink.chatOf("c1")?.id, "c1");
+  assert.equal(throwingLink.botOf("pip")?.id, "pip");
+  assert.equal(throwingSnapshots, 0, "throwing direct accessors must not fall back to snapshot()");
+});
+

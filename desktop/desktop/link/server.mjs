@@ -346,7 +346,7 @@ export class LinkHost extends EventEmitter {
       uploads: this.uploads,
       changed: () => this.changed(),
       onTools: () => this.emit("tools"),
-      botName: (id) => (this.backend.snapshot().bots ?? []).find((bot) => bot.id === id)?.name,
+      botName: (id) => this.botOf(id)?.name,
       log: (line) => this.log(line),
     });
     this.browser = new BrowserTools({
@@ -568,8 +568,8 @@ export class LinkHost extends EventEmitter {
     // Live typing state per (chatId, sourceId), purely in memory ("chat-typing-v1").
     this.typing = new ChatTyping({ changed: () => { this.changed(); this.emit("typing"); } });
     // Each person's sections for their chats ("chat-sections-v1", chat-sections.mjs).
-    this.chatSections = new ChatSections({ team: () => this.store.data.team, setTeam: (team) => this.setTeam(team), chats: () => this.backend.snapshot().chats });
-    this.messagePins = new MessagePins({ team: () => this.store.data.team, setTeam: (team) => this.setTeam(team), chats: () => this.backend.snapshot().chats });
+    this.chatSections = new ChatSections({ team: () => this.store.data.team, setTeam: (team) => this.setTeam(team), chats: () => this.chatsOf() });
+    this.messagePins = new MessagePins({ team: () => this.store.data.team, setTeam: (team) => this.setTeam(team), chats: () => this.chatsOf() });
     // Spaces ("spaces-v1"): how each is shared and each person's view of the list (spaces.mjs).
     this.spaces = new Spaces({
       records: () => {
@@ -682,7 +682,7 @@ export class LinkHost extends EventEmitter {
   /** A bot's own voice (`bot.voice`, as the app saved it), or null: the bot is unknown or uses the shared settings. */
   botVoice(botId) {
     if (typeof botId !== "string" || !botId) return null;
-    const bot = (this.backend.snapshot().bots ?? []).find((item) => item.id === botId);
+    const bot = this.botOf(botId);
     return cleanBotVoice(bot?.voice);
   }
 
@@ -694,15 +694,14 @@ export class LinkHost extends EventEmitter {
    */
   async liveVoice({ chatId, botId, provider, sdp, context } = {}, principal, deviceId) {
     const { location } = liveContextOf(context);
-    const state = this.backend.snapshot();
-    const chat = (state.chats ?? []).find((item) => item.id === chatId);
-    const bot = (state.bots ?? []).find((item) => item.id === botId);
+    const chat = this.chatOf(chatId);
+    const bot = this.botOf(botId);
     if (!chat || !bot) throw new Failure("That chat is gone.");
     // The voice speaks for a bot of this chat, with that bot's voice: never another bot's against this chat.
     if (chat.botId !== bot.id && !(chat.botIds ?? []).includes(bot.id)) throw new Failure("That bot isn't in this chat.");
     // A member's call says so: the app leaves the owner's own notes out of what it hands over.
     const notes = await this.liveNotes(chat.id, bot.id, principal?.kind === "member" ? principal.memberId : undefined);
-    const instructions = liveInstructions({ bot, messages: chat.messages ?? [], bots: state.bots ?? [], notes, location });
+    const instructions = liveInstructions({ bot, messages: chat.messages ?? [], bots: this.botsOf(), notes, location });
     const author = principal?.kind === "member" ? { memberId: principal.memberId, name: principal.name } : undefined;
     const session = await this.voice.live({ provider, sdp, instructions, tools: [ASK_BOT], about: { chatId: chat.id, botId: bot.id, botName: bot.name, ...(deviceId && { deviceId }), ...(author && { author }) }, override: cleanBotVoice(bot.voice)?.live });
     return { ...session, tools: [ASK_BOT] };
@@ -2083,7 +2082,36 @@ export class LinkHost extends EventEmitter {
     return { kind: "member", memberId, name: member?.name ?? "", groupId: member?.groupId };
   }
   chatOf(chatId) {
+    if (!chatId) return undefined;
+    if (typeof this.backend.chat === "function") {
+      try {
+        return this.backend.chat(chatId) ?? undefined;
+      } catch {
+        // Backends such as MockBackend throw when an id is missing; callers expect undefined.
+        return undefined;
+      }
+    }
     return (this.backend.snapshot().chats ?? []).find((chat) => chat.id === chatId);
+  }
+  chatsOf() {
+    if (typeof this.backend.chats === "function") return this.backend.chats() ?? [];
+    return this.backend.snapshot().chats ?? [];
+  }
+  botOf(botId) {
+    if (!botId) return undefined;
+    if (typeof this.backend.bot === "function") {
+      try {
+        return this.backend.bot(botId) ?? undefined;
+      } catch {
+        // Backends such as MockBackend throw when an id is missing; callers expect undefined.
+        return undefined;
+      }
+    }
+    return (this.backend.snapshot().bots ?? []).find((bot) => bot.id === botId);
+  }
+  botsOf() {
+    if (typeof this.backend.bots === "function") return this.backend.bots() ?? [];
+    return this.backend.snapshot().bots ?? [];
   }
   /** Only an existing private owner chat may discover credential metadata matching a site or query. */
   async loginNames(chatId, origin, options = {}) {
@@ -2141,8 +2169,7 @@ export class LinkHost extends EventEmitter {
   }
   inviteToChat(chatId, person) {
     const team = this.store.data.team;
-    const state = this.backend.snapshot();
-    const chat = (state.chats ?? []).find((item) => item.id === chatId);
+    const chat = this.chatOf(chatId);
     if (!chat) throw new Failure("That chat is no longer available.");
     if (chat.hostDispatch) throw new Failure("A cross-host Teamwork chat is private to the owner.");
     if (chat.main) throw new Failure("Main chat stays private. Invite people to a new chat instead.");
@@ -2151,10 +2178,10 @@ export class LinkHost extends EventEmitter {
     const people = chatPeople(team, chat);
     if (people.createdBy === person || people.invited.includes(person)) return people.invited;
     // An invite never widens a role: the person's role has to allow the chat's bot.
-    if (person !== OWNER && authorize(this.principalOfMember(person), team, "link.messages", [chatId, 0], { chat: () => ({ ...chat, createdBy: person }), bot: (id) => (state.bots ?? []).find((bot) => bot.id === id) })) throw new Failure("That person's role can't use this chat's bot. Change their role in Team settings first.");
+    if (person !== OWNER && authorize(this.principalOfMember(person), team, "link.messages", [chatId, 0], { chat: () => ({ ...chat, createdBy: person }), bot: (id) => this.botOf(id) })) throw new Failure("That person's role can't use this chat's bot. Change their role in Team settings first.");
     if (people.invited.length + 1 >= MAX_CHAT_PEOPLE) throw new Failure("A chat holds up to " + MAX_CHAT_PEOPLE + " people.");
     // Chats that are gone leave the list when it is next changed.
-    const known = new Set((state.chats ?? []).map((item) => item.id));
+    const known = new Set(this.chatsOf().map((item) => item.id));
     const chats = Object.fromEntries(Object.entries(team.chats ?? {}).filter(([id]) => known.has(id)));
     chats[chatId] = [...people.invited, person];
     this.setTeam({ ...team, chats });
@@ -2797,8 +2824,7 @@ export class LinkHost extends EventEmitter {
       return stepDetail(this.backend.snapshot(), chatId, runId, stepId);
     }
     if (method === "link.setLook") {
-      const bots = this.backend.snapshot().bots ?? [];
-      if (!bots.some((bot) => bot.id === args[0])) throw new Error("This bot no longer exists.");
+      if (!this.botOf(args[0])) throw new Error("This bot no longer exists.");
       // An app that keeps looks on its bots saves it there; otherwise the link keeps it.
       if (typeof this.backend.setLook === "function") await this.backend.setLook(args[0], cleanLook(args[1]));
       else this.store.setLook(args[0], args[1]);
