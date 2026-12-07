@@ -84,16 +84,19 @@ export const CHILD_WORK_KEEP = 40;
 const CHILD_REASONING_CAP = 8000;
 const STATUS = { Running: "running", Done: "done", Failed: "failed", Stopped: "stopped", Interrupted: "failed" };
 const clip = (text, max) => (typeof text === "string" && text ? (text.length > max ? text.slice(0, max - 1) + "\u2026" : text) : undefined);
-const stepView = (step) => ({
-  id: step.id,
-  ...(step.name && { name: clip(step.name, 80) }),
-  ...(step.source && { source: clip(step.source, 80) }),
-  label: clip(step.label ?? step.name, 200) ?? "Step",
-  status: step.status,
-  ...(step.started && { started: step.started }),
-  ...(step.finished && { finished: step.finished }),
-  ...(step.more || step.input || step.output ? { more: true } : {}),
-});
+const stepView = (step, scrub) => {
+  const clean = (value) => (typeof value === "string" && value && typeof scrub === "function" ? scrub(value) : value);
+  return {
+    id: step.id,
+    ...(step.name && { name: clip(clean(step.name), 80) }),
+    ...(step.source && { source: clip(clean(step.source), 80) }),
+    label: clip(clean(step.label ?? step.name), 200) ?? "Step",
+    status: step.status,
+    ...(step.started && { started: step.started }),
+    ...(step.finished && { finished: step.finished }),
+    ...(step.more || step.input || step.output ? { more: true } : {}),
+  };
+};
 
 /** Records reasoning events for one child worker (subagent or teammate ask), capped per worker. */
 export function recordChildReasoning(holder, { type, data } = {}, { scrubText } = {}) {
@@ -171,7 +174,7 @@ function childRow(ws, run, agent) {
     started: agent.started,
     ...(agent.finished && { finished: agent.finished }),
     ...(clip(scrub(agent.intent ?? ask?.intent), 200) && { intent: clip(scrub(agent.intent ?? ask?.intent), 200) }),
-    ...(last && { latest: stepView(last) }),
+    ...(last && { latest: stepView(last, scrub) }),
     steps: steps.length,
     ...(detail && { detail: scrub(detail) }),
     ...(agent.stoppable && { stoppable: true }),
@@ -240,7 +243,7 @@ export function childWorkDetail(ws, chatId, id) {
     ...(result && { result }),
     ...(reasoning.length && { reasoning }),
     ...(recentMessages?.length && { messages: recentMessages }),
-    log: steps.map(stepView),
+    log: steps.map((step) => stepView(step, scrub)),
   };
 }
 

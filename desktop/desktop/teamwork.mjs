@@ -748,6 +748,31 @@ export class Teamwork {
     };
     let session, off, rootEventId;
     let failed = false;
+    const recordExchange = (rawReply) => {
+      const safePrompt = this.ws.scrubOutput(prompt);
+      const safeText = this.ws.scrubOutput(rawReply);
+      const replyTime = Date.now();
+      // Record the teammate's exchange so switching harnesses hands off what this helper already discussed.
+      // Tag each message with `askId` and keep a per-ask scrubbed copy on `entry.messages` so
+      // childWorkDetail never mixes asks or reads another session scope's transcript.
+      record.messages ??= [];
+      const from = entry.from ?? { kind: "bot", botId: asker.id, name: asker.name, chatId: chat.id, via: "teamwork" };
+      record.messages.push(
+        { role: "user", text: safePrompt, time: entry.started, from, askId: entry.id },
+        { role: "assistant", text: safeText, time: replyTime, askId: entry.id },
+      );
+      if (record.messages.length > 40) record.messages.splice(0, record.messages.length - 40);
+      entry.messages = [
+        { role: "user", text: safePrompt, time: entry.started },
+        { role: "assistant", text: safeText, time: replyTime },
+      ];
+      const helperProviderId = session.providerId ?? record.sessionProvider;
+      if (helperProviderId && record.sessions?.[helperProviderId]) {
+        record.sessions[helperProviderId].through = record.messages.length;
+      }
+      this.ws.save();
+      return safeText;
+    };
     try {
       session = await this.ws.openSession(view, helper, run, task);
       (task.helpers ??= new Set()).add(session);
@@ -771,29 +796,7 @@ export class Teamwork {
       const { text } = await session.send({ prompt });
       if (over()) throw stopped();
       if (!text) throw new Error("no reply came back");
-      const safePrompt = this.ws.scrubOutput(prompt);
-      const safeText = this.ws.scrubOutput(text);
-      const replyTime = Date.now();
-      // Record the teammate's exchange so switching harnesses hands off what this helper already discussed.
-      // Tag each message with `askId` and keep a per-ask scrubbed copy on `entry.messages` so
-      // childWorkDetail never mixes asks or reads another session scope's transcript.
-      record.messages ??= [];
-      const from = entry.from ?? { kind: "bot", botId: asker.id, name: asker.name, chatId: chat.id, via: "teamwork" };
-      record.messages.push(
-        { role: "user", text: safePrompt, time: entry.started, from, askId: entry.id },
-        { role: "assistant", text: safeText, time: replyTime, askId: entry.id },
-      );
-      if (record.messages.length > 40) record.messages.splice(0, record.messages.length - 40);
-      entry.messages = [
-        { role: "user", text: safePrompt, time: entry.started },
-        { role: "assistant", text: safeText, time: replyTime },
-      ];
-      const helperProviderId = session.providerId ?? record.sessionProvider;
-      if (helperProviderId && record.sessions?.[helperProviderId]) {
-        record.sessions[helperProviderId].through = record.messages.length;
-      }
-      this.ws.save();
-      return safeText;
+      return recordExchange(text);
     } catch (error) {
       if (error?.code === "BOTKINS_SESSION_LOST") {
         let recovered;
@@ -802,7 +805,10 @@ export class Teamwork {
         } catch {
           // A disconnected journal cannot be recovered here; preserve the original error.
         }
-        if (typeof recovered === "string" && recovered.trim()) return recovered.trim();
+        if (typeof recovered === "string" && recovered.trim()) {
+          if (over()) throw stopped();
+          return recordExchange(recovered.trim());
+        }
       }
       failed = true;
       if (session) await session.abort().catch(() => {});

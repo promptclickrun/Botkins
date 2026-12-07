@@ -1776,7 +1776,7 @@ export class SqliteWorkspaceStore {
     const status = typeof step.status === "string" ? step.status : null;
     const started = Number.isFinite(step.started) ? step.started : null;
     const finished = Number.isFinite(step.finished) ? step.finished : null;
-    const input = typeof step.input === "string" ? step.input : null;
+    const input = typeof step.input === "string" ? (this.scrubStepOutput ? this.scrubStepOutput(step.input) : step.input) : null;
     const rawOutput = typeof step.output === "string" ? step.output : null;
     const output = rawOutput !== null && this.scrubStepOutput ? this.scrubStepOutput(rawOutput) : rawOutput;
     const meta = stepMetaJson(step);

@@ -196,13 +196,20 @@ test("child-work-v1 is advertised only with its calls", () => {
   assert.ok(linkCapabilities().includes("child-work-v1"), "the Link's own methods include both calls");
 });
 
-test("teammate tool output, reasoning, and helper messages scrub active secrets before persistence and in childWorkDetail/stepDetail", async (t) => {
+test("teammate tool labels, inputs, outputs, reasoning, and helper messages scrub active secrets before persistence and in childWorkDetail/stepDetail", async (t) => {
   const secret = "sk-live-super-secret-token-987654";
   const { ws } = setup(t, async (id, options, session) => {
     if (id.includes("-team-")) {
       session.emit({ type: "assistant.reasoning_delta", data: { reasoningId: "r-tm", deltaContent: `Checking key ${secret} now` } });
       session.emit({ type: "assistant.reasoning", data: { reasoningId: "r-tm", content: `Final thought with ${secret}` } });
-      session.emit({ type: "tool.execution_start", data: { toolCallId: "t-tm-1", toolName: "bash", arguments: { command: "echo ok" } } });
+      session.emit({
+        type: "tool.execution_start",
+        data: {
+          toolCallId: "t-tm-1",
+          toolName: "bash",
+          arguments: { command: `curl -H "X-Key: ${secret}" https://example.com`, description: `Run with ${secret}` },
+        },
+      });
       session.emit({ type: "tool.execution_complete", data: { toolCallId: "t-tm-1", success: true, result: { content: `output=${secret}` } } });
       return { data: { content: `Done using ${secret}` } };
     }
@@ -218,6 +225,8 @@ test("teammate tool output, reasoning, and helper messages scrub active secrets 
 
   const run = ws.state.runs[0];
   const ask = run.teamwork[0];
+  assert.ok(ask.steps?.[0]?.label && !ask.steps[0].label.includes(secret), "teammate tool label must be scrubbed before persistence");
+  assert.ok(ask.steps?.[0]?.input && !ask.steps[0].input.includes(secret), "teammate tool input must be scrubbed before persistence");
   assert.ok(ask.steps?.[0]?.output && !ask.steps[0].output.includes(secret), "teammate tool output must be scrubbed before persistence");
   assert.ok(ask.reasoning?.[0]?.text && !ask.reasoning[0].text.includes(secret), "teammate reasoning must be scrubbed before persistence");
   assert.ok(ask.reply && !ask.reply.includes(secret), "teammate reply must be scrubbed before persistence");
@@ -227,19 +236,86 @@ test("teammate tool output, reasoning, and helper messages scrub active secrets 
   const helperMsgs = chat.helpers[ask.botId].messages;
   assert.ok(helperMsgs.length && !helperMsgs.some((m) => m.text.includes(secret)), "persisted helper messages must not contain secrets");
 
+  const listRow = ws.snapshot().childWork.find((r) => r.id === ask.id);
+  assert.ok(listRow?.latest?.label && !listRow.latest.label.includes(secret), "childWork snapshot latest label must not leak secrets");
+
   const detail = ws.childWorkDetail(chatId, ask.id);
   assert.ok(!JSON.stringify(detail).includes(secret), "childWorkDetail must not leak secrets");
 
   const stepPayload = ws.stepDetail(chatId, run.id, "t-tm-1");
-  assert.ok(stepPayload?.output && !stepPayload.output.includes(secret), "stepDetail must not leak secrets");
+  assert.ok(stepPayload?.input && !stepPayload.input.includes(secret), "stepDetail input must not leak secrets");
+  assert.ok(stepPayload?.output && !stepPayload.output.includes(secret), "stepDetail output must not leak secrets");
 });
 
-test("subagent reasoning scrubs active secrets before persistence and in childWorkDetail", async (t) => {
+test("teammate BOTKINS_SESSION_LOST recovery scrubs recovered reply and records per-ask transcript", async (t) => {
+  const secret = "sk-recovered-secret-token-445566";
+  let helperEventId = "";
+  const isHelper = (id) => id.includes("-team-") || id.includes("-fresh-");
+  const fake = fakeClient(
+    async () => ({ data: { content: "unused" } }),
+    {
+      send: async (id, _options, session) => {
+        if (!isHelper(id)) {
+          const messageId = id + ":request";
+          session.emit({ type: "user.message", id: id + ":root", data: { messageId } });
+          const keepAlive = setInterval(() => session.emit({ type: "assistant.intent", data: { intent: "Waiting for Scout" } }), 5);
+          try {
+            const ask = JSON.parse(await session.tool("ask_teammate", { teammate: "Scout", message: `Recover with ${secret}`, session: "fresh" }));
+            session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: "Recovered: " + ask.reply } });
+            session.emit({ type: "session.idle", data: { mode: "interactive" } });
+            return messageId;
+          } finally {
+            clearInterval(keepAlive);
+          }
+        }
+        helperEventId = id + ":root";
+        session.emit({ type: "user.message", id: helperEventId, data: { messageId: id + ":request" } });
+        throw Object.assign(new Error("simulated lost session"), { code: "BOTKINS_SESSION_LOST" });
+      },
+      events: (id) =>
+        isHelper(id)
+          ? [
+              { type: "user.message", id: helperEventId, data: { messageId: id + ":request" } },
+              { type: "assistant.message", data: { originatingMessageId: id + ":request", content: `Recovered answer ${secret}` } },
+              { type: "assistant.turn_end", data: {} },
+            ]
+          : [],
+    },
+  );
+  const ws = new Workspace(join(tempDir(t), "data"), fake.client, () => {});
+  ws.activeSecrets = () => [secret];
+
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "Ask Scout");
+  await tick(50);
+
+  const run = ws.state.runs[0];
+  const ask = run.teamwork[0];
+  assert.equal(ask.status, "answered");
+  assert.ok(ask.reply && !ask.reply.includes(secret), "recovered reply must be scrubbed");
+  assert.equal(ask.messages?.length, 2, "recovered ask records per-ask transcript");
+  assert.ok(!ask.messages.some((m) => m.text.includes(secret)), "recovered per-ask transcript must be scrubbed");
+
+  const detail = ws.childWorkDetail(chatId, ask.id);
+  assert.equal(detail.messages?.length, 2, "childWorkDetail exposes recovered per-ask transcript even for fresh asks");
+  assert.ok(!JSON.stringify(detail).includes(secret), "recovered childWorkDetail must not leak secrets");
+});
+
+test("subagent tool labels, inputs, and reasoning scrub active secrets before persistence and in childWorkDetail", async (t) => {
   const secret = "ghp_subagent_secret_value_123456";
   const { ws } = setup(t, async (id, options, session) => {
     if (id.includes("-sub-")) {
       session.emit({ type: "assistant.reasoning_delta", data: { reasoningId: "r-sub", deltaContent: `Found ${secret}` } });
       session.emit({ type: "assistant.reasoning", data: { reasoningId: "r-sub", content: `Reasoning saw ${secret}` } });
+      session.emit({
+        type: "tool.execution_start",
+        data: {
+          toolCallId: "t-sub-1",
+          toolName: "bash",
+          arguments: { command: `echo ${secret}`, description: `Check ${secret}` },
+        },
+      });
+      session.emit({ type: "tool.execution_complete", data: { toolCallId: "t-sub-1", success: true, result: { content: `ok ${secret}` } } });
       return { data: { content: `Result saw ${secret}` } };
     }
     if (!options.prompt.includes("result")) {
@@ -254,8 +330,14 @@ test("subagent reasoning scrubs active secrets before persistence and in childWo
 
   const run = ws.state.runs[0];
   const agent = run.agents[0];
+  const subStep = run.steps.find((s) => s.id === "t-sub-1");
+  assert.ok(subStep?.label && !subStep.label.includes(secret), "subagent step label must be scrubbed before persistence");
+  assert.ok(subStep?.input && !subStep.input.includes(secret), "subagent step input must be scrubbed before persistence");
   assert.ok(agent.reasoning?.[0]?.text && !agent.reasoning[0].text.includes(secret), "subagent reasoning must be scrubbed before persistence");
   assert.ok(agent.result && !agent.result.includes(secret), "subagent result must be scrubbed before persistence");
+
+  const listRow = ws.snapshot().childWork.find((r) => r.id === agent.id);
+  assert.ok(listRow?.latest?.label && !listRow.latest.label.includes(secret), "subagent snapshot latest label must not leak secrets");
 
   const detail = ws.childWorkDetail(chatId, agent.id);
   assert.ok(!JSON.stringify(detail).includes(secret), "subagent childWorkDetail must not leak secrets");

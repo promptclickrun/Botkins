@@ -227,23 +227,117 @@ export function childWorkGroups(list: readonly ChildWorkRow[] | undefined, filte
 export const workingCount = (list: readonly ChildWorkRow[] | undefined) => (list ?? []).filter(isWorking).length;
 
 /**
- * Returns a view of `run` with any teammate asks or helper agents already covered by the top
- * Workers ledger (`workerIds`) stripped out, so inline CrewCard / AgentMessageRail only render
- * non-ledger items (background commands, node calls, task handoffs, or older runs).
+ * Returns a view of `run` with any teammate asks, helper agents, and rail-covered steps already
+ * covered by the top Workers ledger (`workerIds`) stripped out, so inline CrewCard,
+ * AgentMessageRail, ActivityPanel, and mobile folds only render non-ledger items (background
+ * commands, node calls, task handoffs, or older runs) without re-exposing raw `ask_teammate`
+ * tool steps whose teamwork entry was filtered out.
  */
-export function filterRunForWorkerLedger<R extends { agents?: ReadonlyArray<{ id: string }>; teamwork?: ReadonlyArray<{ id: string }> }>(
+export function filterRunForWorkerLedger<
+  R extends {
+    agents?: ReadonlyArray<{ id: string }>;
+    teamwork?: ReadonlyArray<{ id: string; toolCallId?: string; botId?: string; message?: string; expecting?: string; reply?: string; remote?: { hostId?: string; botName?: string } }>;
+    steps?: ReadonlyArray<{ id: string; name?: string; status?: string; source?: string; agentId?: string; input?: string; output?: string }>;
+  },
+>(
   run: R,
   workerIds?: ReadonlySet<string>,
 ): R {
   if (!workerIds?.size) return run;
   const agents = run.agents?.filter((a) => !workerIds.has(a.id));
+  const strippedAsks = run.teamwork?.filter((a) => workerIds.has(a.id)) ?? [];
   const teamwork = run.teamwork?.filter((a) => !workerIds.has(a.id));
   const sameAgents = (agents?.length ?? 0) === (run.agents?.length ?? 0);
   const sameTeamwork = (teamwork?.length ?? 0) === (run.teamwork?.length ?? 0);
-  if (sameAgents && sameTeamwork) return run;
+  const strippedStepIds = new Set<string>();
+  for (const ask of strippedAsks) {
+    if (ask.toolCallId) strippedStepIds.add(ask.toolCallId);
+  }
+  const steps = run.steps?.filter((step) => {
+    if (step.agentId && workerIds.has(step.agentId)) return false;
+    if (step.status === "Failed" || step.source) return true;
+    if (strippedStepIds.has(step.id)) return false;
+    // Legacy teammate asks without `toolCallId`: match unambiguously against the stripped ask,
+    // mirroring `activityModel.isUnambiguousLegacyAskMatch` so ambiguous duplicates stay visible.
+    if (strippedAsks.length && String(step.name ?? "").trim().toLowerCase() === "ask_teammate" && typeof step.input === "string") {
+      try {
+        const parsed = JSON.parse(step.input) as Record<string, unknown>;
+        const msg = typeof parsed?.message === "string" ? parsed.message.trim() : "";
+        if (msg) {
+          const teammate = typeof parsed?.teammate === "string" ? parsed.teammate.trim().replace(/^@/, "").toLowerCase() : "";
+          const host = typeof parsed?.host === "string" ? parsed.host.trim() : "";
+          const expecting = typeof parsed?.expecting === "string" ? parsed.expecting.trim() : "";
+          let reply = "";
+          if (typeof step.output === "string" && step.output.trim().startsWith("{")) {
+            try {
+              const out = JSON.parse(step.output) as Record<string, unknown>;
+              if (typeof out?.reply === "string") reply = out.reply.trim();
+            } catch {
+              // ignore unparseable output
+            }
+          }
+          const compatible = (ask: (typeof strippedAsks)[number]) => {
+            if (ask.toolCallId) return false;
+            if ((ask.message ?? "").trim() !== msg) return false;
+            const askHost = (ask.remote?.hostId ?? "").trim();
+            if (askHost !== host) return false;
+            if (askHost) {
+              if (!teammate) return false;
+              const targets = [ask.botId, ask.remote?.botName]
+                .filter((v): v is string => typeof v === "string" && !!v.trim())
+                .map((v) => v.trim().toLowerCase());
+              if (!targets.includes(teammate)) return false;
+            }
+            const askExpecting = (ask.expecting ?? "").trim();
+            if ((expecting || askExpecting) && expecting !== askExpecting) return false;
+            const askReply = (ask.reply ?? "").trim();
+            if (reply && askReply && reply !== askReply) return false;
+            return true;
+          };
+          const matchedAsks = (run.teamwork ?? []).filter(compatible);
+          if (matchedAsks.length === 1 && workerIds.has(matchedAsks[0].id)) {
+            const exactIds = new Set((run.teamwork ?? []).map((a) => a.toolCallId).filter((v): v is string => !!v));
+            const matchingSteps = (run.steps ?? []).filter((cand) => {
+              if (!cand || cand.source || cand.status === "Failed" || exactIds.has(cand.id)) return false;
+              if (String(cand.name ?? "").trim().toLowerCase() !== "ask_teammate" || typeof cand.input !== "string") return false;
+              try {
+                const cp = JSON.parse(cand.input) as Record<string, unknown>;
+                const cm = typeof cp?.message === "string" ? cp.message.trim() : "";
+                const ch = typeof cp?.host === "string" ? cp.host.trim() : "";
+                const ce = typeof cp?.expecting === "string" ? cp.expecting.trim() : "";
+                const ct = typeof cp?.teammate === "string" ? cp.teammate.trim().replace(/^@/, "").toLowerCase() : "";
+                if (cm !== (matchedAsks[0].message ?? "").trim()) return false;
+                const ah = (matchedAsks[0].remote?.hostId ?? "").trim();
+                if (ch !== ah) return false;
+                if (ah) {
+                  if (!ct) return false;
+                  const targets = [matchedAsks[0].botId, matchedAsks[0].remote?.botName]
+                    .filter((v): v is string => typeof v === "string" && !!v.trim())
+                    .map((v) => v.trim().toLowerCase());
+                  if (!targets.includes(ct)) return false;
+                }
+                const ae = (matchedAsks[0].expecting ?? "").trim();
+                if ((ce || ae) && ce !== ae) return false;
+                return true;
+              } catch {
+                return false;
+              }
+            });
+            if (matchingSteps.length === 1 && matchingSteps[0].id === step.id) return false;
+          }
+        }
+      } catch {
+        // Unparseable legacy step input stays visible.
+      }
+    }
+    return true;
+  });
+  const sameSteps = (steps?.length ?? 0) === (run.steps?.length ?? 0);
+  if (sameAgents && sameTeamwork && sameSteps) return run;
   return {
     ...run,
     ...(agents && agents.length ? { agents } : { agents: undefined }),
     ...(teamwork && teamwork.length ? { teamwork } : { teamwork: undefined }),
+    ...(run.steps !== undefined ? { steps } : {}),
   };
 }

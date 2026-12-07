@@ -171,8 +171,8 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
           name: inner.name,
           via: "tool_call",
           ...(backgroundShell(inner.name, undefined, inner.args) && { background: true }),
-          label: toolLabel(inner.name, inner.args),
-          input: displayValue(inner.args, 12000),
+          label: clean(toolLabel(inner.name, inner.args)),
+          input: clean(displayValue(inner.args, 12000)),
           status: "Running",
           started: now,
           lastActivity: now,
@@ -218,11 +218,11 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
       if (step.status !== "Running") return;
       const name = data.mcpToolName || data.toolName || step.name;
       const args = data.arguments && typeof data.arguments === "object" && Object.keys(data.arguments).length ? data.arguments : null;
-      const input = args ? displayValue(args, 12000) : step.input;
+      const input = args ? clean(displayValue(args, 12000)) : step.input;
       const source = data.mcpServerName ?? step.source;
       const via = data.via ?? step.via;
       if (name === step.name && source === step.source && input === step.input && via === step.via) return;
-      Object.assign(step, { name, source, ...(via && { via }), input, label: args ? toolLabel(name, args) : step.label, lastActivity: Date.now() });
+      Object.assign(step, { name, source, ...(via && { via }), input, label: args ? clean(toolLabel(name, args)) : step.label, lastActivity: Date.now() });
       resolvePendingRailEntries(run, step);
       notify();
       return;
@@ -237,8 +237,8 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
       source: data.mcpServerName,
       ...(data.via && { via: data.via }),
       ...(backgroundShell(name, data.mcpServerName, data.arguments) && { background: true }),
-      label: toolLabel(name, data.arguments),
-      input: displayValue(data.arguments, 12000),
+      label: clean(toolLabel(name, data.arguments)),
+      input: clean(displayValue(data.arguments, 12000)),
       status: "Running",
       started: now,
       lastActivity: now,
