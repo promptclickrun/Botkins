@@ -569,7 +569,7 @@ test("ordinary teammate ask without model override works even if catalog lookup 
 });
 
 test("Fusion parity: plugins and long prompts (>4KB) still run Cascade/Critique; Cascade drafters can write while Critique reviewers stay read-only", async (t) => {
-  const { ws } = setup(t, { answer: byWords });
+  const { ws, log } = setup(t, { answer: byWords });
   await ws.setRouter({ enabled: true, pool });
   // Simulate a bot with an active plugin attached (keep other plugin hooks intact).
   ws.plugins = Object.assign(Object.create(Object.getPrototypeOf(ws.plugins)), ws.plugins, { hasFor: () => true });
@@ -589,6 +589,9 @@ test("Fusion parity: plugins and long prompts (>4KB) still run Cascade/Critique;
   assert.equal(cascadeRun.router.held, undefined, "neither plugins nor 5KB prompt held Cascade back");
   assert.equal(cascadeRun.router.pattern, "cascade");
   assert.ok(spawned.length >= 2 && spawned.every((s) => s.readOnly === false), "Cascade drafter and escalator run writable under chat permissions");
+  const parentPrompt = log.sent.filter((s) => !/Subagent:/.test(s.prompt)).at(-1)?.prompt ?? "";
+  assert.match(parentPrompt, /Default to trusting verified work without re-reading every file/);
+  assert.match(parentPrompt, /Spot-check only the make-or-break details/);
 
   // Critique reviewers must remain strictly read-only even with approval = all.
   spawned.length = 0;
