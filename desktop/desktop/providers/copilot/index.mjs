@@ -645,7 +645,7 @@ class CopilotSession extends ProviderSession {
       return result;
     }
     if (typeof this.sdk.rpc?.commands?.invoke === "function") {
-      await timed("compact", () => this.sdk.rpc.commands.invoke({ name: "compact", args: "" }));
+      await timed("compact", () => this.sdk.rpc.commands.invoke({ name: "compact", input: "" }));
       return;
     }
     throw new Error("Copilot could not compact this conversation.");
