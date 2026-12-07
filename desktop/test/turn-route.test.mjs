@@ -34,6 +34,15 @@ test("each handoff reads as what happened, live and after", () => {
   assert.equal(handoffLine({ id: "d", kind: "decision", started: 0, status: "skipped", reason: "no-decision-model" }), "Router stayed on the chat's model · no Decision model");
 });
 
+test("the decision divider names the model the turn runs on, never just 'the chat's model'", () => {
+  const single = { id: "d1", kind: "decision", model: "dec", started: 0, finished: 1, status: "done", pattern: "single", reason: "parent-fits", chose: "mid-1", choseEffort: "medium" };
+  assert.equal(handoffLine(single, name), "Router picked Mid (medium) · Single · no handoff needed");
+  assert.equal(handoffLine({ ...single, pattern: "cascade", reason: "needs-frontier", choseEffort: undefined }, name), "Router picked Mid · Cascade · needs a frontier model");
+  assert.equal(handoffLine({ ...single, status: "skipped", reason: "no-scores" }, name), "Router stayed on Mid (medium) · no scores from the Decision model");
+  // A turn saved before the pick was recorded still reads.
+  assert.equal(handoffLine({ ...single, chose: undefined, choseEffort: undefined }, name), "Router chose Single · no handoff needed");
+});
+
 test("the tag names the model, the mode, the router and any failover; nothing when nothing is known", () => {
   assert.equal(turnTag(run, name), "Mid · Plan · Router Balanced · Cascade · Failover");
   assert.equal(turnTag({ id: "x", time: 0, status: "Completed", model: { model: "mid-1" } }, name), "Mid");

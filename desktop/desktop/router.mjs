@@ -1225,6 +1225,9 @@ export class Router {
         if (domain !== "general") h.router.domain = domain;
       }
       record.parent = h.router?.choice ? { ...h.router.choice, role: "parent" } : this.resolve(routerChoice(level), h);
+      // The divider names the model the turn runs on, not just the pattern.
+      // Only on a step that finished here: a decision Stop already closed stays as it was.
+      if ((decided?.status === "done" || decided?.status === "skipped") && record.parent?.model) Object.assign(decided, { chose: record.parent.model, ...(record.parent.reasoningEffort && { choseEffort: record.parent.reasoningEffort }) });
       this.noteParentSwitch(chat, run, level, env.catalog, speaker ? { holder: h, botId: bot?.id } : undefined);
       if (domain !== "general") record.domain = domain;
       const parentTier = this.stickyTier(h, router) ?? LEVELS[level].parent;
