@@ -1187,8 +1187,9 @@ export class Workspace {
     const pinned = this.turnPin(chat, "dispatchModel");
     if (pinned && !chat.model) chosen = pinned.selection;
     // A chat that runs routed work under an inherited policy (a task or pipeline stage started from a routed job):
-    // the router's sticky pick for it, while nobody chose a model for the chat or its bot (Router.policyFor).
-    else if (!isRouterChoice(chosen) && this.turnPin(chat, "routerPolicy") && !chat.model && !this.bot(chat.botId)?.model && routerReady(this.state.settings)) chosen = routerChoice(chat.routerPolicy.level);
+    // the router's pick for it wins over the assignee bot's default and workspace default (Router.policyFor),
+    // while never overriding an explicit model on this chat or mutating the bot's own model setting.
+    else if (!isRouterChoice(chosen) && this.turnPin(chat, "routerPolicy") && !chat.model && routerReady(this.state.settings)) chosen = routerChoice(chat.routerPolicy.level);
     const model = isRouterChoice(chosen) ? this.router.resolve(chosen, chat) ?? chosen : chosen;
     const bot = this.bot(chat.botId);
     const fastMode = chat.fastMode ?? bot.fastMode ?? this.state.settings.fastMode;

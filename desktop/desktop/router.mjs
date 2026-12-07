@@ -85,15 +85,13 @@ export const ROLES = ["parent", "draft", "escalate", "review", "revise", "child"
  *   Lite asks for near-certain hard, high-stakes work and a frontier need; Ultra asks for much less.
  * - `efforts[role]`: the reasoning efforts to try, in order, for each role (the first the model offers wins);
  *   `hard` lists are used when the decision model scored deep reasoning or debugging.
- * - `jobWorkers`: the most bounded workers (drafts, judges' subjects, reviews, revisions) one job may run across
- *   its turns, children and tasks. Past it, every step of the job runs Single, and the trace says so.
  * These are the tested policy thresholds (test/router.test.mjs, test/router-policy.test.mjs). No provider or model
  * is named: tiers come from the person's own pool.
  */
 export const LEVELS = Object.freeze({
   // Lite: cheapest that works. A fast parent, frontier only when the decision model is very sure it is needed.
   lite: {
-    parent: "fast", frontierAt: 0.8, balancedAt: 0.6, accept: 0.6, critiqueAt: 0.9, critiqueNeeds: "frontier", jobWorkers: 6,
+    parent: "fast", frontierAt: 0.8, balancedAt: 0.6, accept: 0.6, critiqueAt: 0.9, critiqueNeeds: "frontier",
     efforts: {
       parent: { low: ["low", "minimal", "medium"], high: ["medium", "low"] },
       draft: { low: ["minimal", "low"], high: ["low", "medium"] },
@@ -105,7 +103,7 @@ export const LEVELS = Object.freeze({
   },
   // Balanced: a workhorse parent; Cascade escalates to frontier when the work needs it, Critique for large, risky work.
   balanced: {
-    parent: "balanced", frontierAt: 0.6, balancedAt: 0.4, accept: 0.75, critiqueAt: 0.75, critiqueNeeds: "balanced", jobWorkers: 10,
+    parent: "balanced", frontierAt: 0.6, balancedAt: 0.4, accept: 0.75, critiqueAt: 0.75, critiqueNeeds: "balanced",
     efforts: {
       parent: { low: ["low", "medium"], high: ["high", "medium"] },
       draft: { low: ["low", "medium"], high: ["medium", "high"] },
@@ -117,7 +115,7 @@ export const LEVELS = Object.freeze({
   },
   // Ultra: a strong parent, Critique for hard work.
   ultra: {
-    parent: "balanced", frontierAt: 0.45, balancedAt: 0.2, accept: 0.85, critiqueAt: 0.6, critiqueNeeds: "balanced", jobWorkers: 16,
+    parent: "balanced", frontierAt: 0.45, balancedAt: 0.2, accept: 0.85, critiqueAt: 0.6, critiqueNeeds: "balanced",
     efforts: {
       parent: { low: ["medium", "high"], high: ["high", "xhigh", "medium"] },
       draft: { low: ["medium", "high"], high: ["high", "xhigh", "medium"] },
@@ -129,10 +127,10 @@ export const LEVELS = Object.freeze({
   },
 });
 /**
- * How deep routed work may nest. The routed turn is depth 0; a subagent, teammate ask or task it starts is 1; one
- * those start is 2. At MAX_DEPTH a step runs Single on its level's model, and nothing it starts inherits the policy.
+ * Safety bound on recursive router delegation depth so a runaway loop cannot nest forever. Routine multi-level
+ * orchestration (chat -> epic/task -> subtasks -> teammates/subagents) keeps full model routing and patterns.
  */
-export const MAX_DEPTH = 2;
+export const MAX_DEPTH = 8;
 
 const clip = (text, max) => {
   const s = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : "";
@@ -266,10 +264,9 @@ export function requiredTier(scores, level) {
 /**
  * The pattern for a turn: `{ pattern, required, reason }`. Single when the sticky parent's tier meets what the work
  * needs; Critique for hard, large work past the level's bar (every level has one, Lite's is the highest); Cascade when
- * the work needs more than the parent. `depth` at MAX_DEPTH or more, and a job past its worker budget
- * (`budgetLeft` below 2), keep it Single and say why in `limit`.
+ * the work needs more than the parent. `depth` at MAX_DEPTH or more keeps it Single and says why in `limit`.
  */
-export function choosePattern(scores, level, parentTier, { depth = 0, budgetLeft = Infinity } = {}) {
+export function choosePattern(scores, level, parentTier, { depth = 0 } = {}) {
   const required = requiredTier(scores, level);
   const bar = LEVELS[level] ?? LEVELS.balanced;
   if (!scores) return { pattern: "single", required, reason: "no-scores" };
@@ -279,12 +276,6 @@ export function choosePattern(scores, level, parentTier, { depth = 0, budgetLeft
   else if ((RANK[required] ?? 1) > (RANK[parentTier] ?? 1)) chosen = { pattern: "cascade", required, reason: "needs-" + required };
   else return { pattern: "single", required, reason: "parent-fits" };
   if (depth >= MAX_DEPTH) return { pattern: "single", required, reason: chosen.reason, limit: "depth", wanted: chosen.pattern };
-  // Critique needs a draft, two reviews and a revision; Cascade a draft and an escalation at most.
-  const cost = chosen.pattern === "critique" ? 4 : 2;
-  if (budgetLeft < cost) {
-    if (chosen.pattern === "critique" && budgetLeft >= 2) return { pattern: "cascade", required, reason: chosen.reason, limit: "job-budget", wanted: "critique" };
-    return { pattern: "single", required, reason: chosen.reason, limit: "job-budget", wanted: chosen.pattern };
-  }
   return chosen;
 }
 
@@ -313,13 +304,16 @@ export function policyField(value) {
   const depth = Number.isInteger(value.depth) && value.depth >= 0 ? Math.min(value.depth, MAX_DEPTH) : 0;
   return { level: value.level, job: value.job, depth };
 }
-/** The policy a child of `policy` inherits, or null when the job is at its depth limit (the child is not routed). */
+/**
+ * The policy a child of `policy` inherits. Stays active across multi-level project/task orchestration; once depth
+ * reaches MAX_DEPTH it clamps there so model routing still works while recursive Critique/Cascade fan-out stops.
+ */
 export function childPolicy(policy) {
   const p = policyField(policy);
-  if (!p || p.depth + 1 > MAX_DEPTH) return null;
-  return { ...p, depth: p.depth + 1 };
+  if (!p) return null;
+  return { ...p, depth: Math.min(p.depth + 1, MAX_DEPTH) };
 }
-/** How many bounded workers a job has run, from the saved runs (so a restart doesn't reset it). */
+/** How many bounded workers a job has run, from the saved runs (for job telemetry/reporting). */
 export function jobWorkers(runs, job) {
   if (!job) return 0;
   let n = 0;
@@ -369,14 +363,19 @@ export function pick(router, tier, env, options = {}) {
   return null;
 }
 
-/** Up to `count` reviewers on different providers from each other and from `drafter`: reviewer tier first, then frontier, then balanced. */
+/**
+ * Up to `count` reviewers on different providers from each other and from `drafter`: reviewer tier first, then
+ * frontier, then balanced. Never falls back to `fast` models, and skips models that infer as `fast` unless they were
+ * explicitly assigned the `reviewer` tier in the pool.
+ */
 export function reviewers(router, env, { drafter, count = 2, needs } = {}) {
   const out = [];
   const used = new Set([drafter?.entry?.provider]);
+  const strongEnough = (c, tier) => tier === "reviewer" || inferTier(c.offered ?? c.entry) !== "fast";
   for (const tier of ["reviewer", "frontier", "balanced"]) {
     for (const c of candidates(router, tier, env, { needs, exclude: [drafter?.entry].filter(Boolean) })) {
       if (out.length >= count) return out;
-      if (used.has(c.entry.provider)) continue;
+      if (!strongEnough(c, tier) || used.has(c.entry.provider)) continue;
       used.add(c.entry.provider);
       out.push({ ...c, tier });
     }
@@ -385,6 +384,7 @@ export function reviewers(router, env, { drafter, count = 2, needs } = {}) {
   for (const tier of ["reviewer", "frontier", "balanced"]) {
     for (const c of candidates(router, tier, env, { needs, exclude: [drafter?.entry, ...out.map((o) => o.entry)].filter(Boolean) })) {
       if (out.length >= count) return out;
+      if (!strongEnough(c, tier)) continue;
       out.push({ ...c, tier });
     }
   }
@@ -567,8 +567,6 @@ export class Router {
     this.ws = ws;
     this.decide = decider;
     this.setQueue = Promise.resolve();
-    // Workers a dispatch has planned but not yet run, per job: children dispatched side by side can't overrun the budget.
-    this.reserved = new Map();
   }
   get settings() {
     return this.ws.state.settings.router ?? null;
@@ -737,32 +735,43 @@ export class Router {
   }
 
   /**
-   * The router policy a turn runs under, or null: the chat's own router choice (a new job, depth 0), else a policy
-   * inherited from the routed work that started it (run.routerPolicy from a task, stage or child chat), while the
-   * router is on. A chat whose owner chose a real model never routes: explicit choices win over inherited policy.
+   * The router policy a turn runs under, or null:
+   * 1. A run pinned to an explicit dispatch model (`run.dispatchModel`, e.g. `task_create` model) does not route its
+   *    own turn, though `run.routerPolicy` is still kept on the run so job accounting and child tasks stay linked.
+   * 2. An explicit router choice on the chat, routine default, or bot wins over an inherited policy.
+   * 3. An explicit real model on the chat itself (`chat.model`) wins over an inherited policy.
+   * 4. An inherited job policy (`run.routerPolicy`, from a routed chat/task/pipeline) wins over the assignee bot's
+   *    default model and the workspace default, so established agents get routed per task without changing their
+   *    own default model.
+   * 5. Otherwise, if the workspace default itself is the router, start a new depth-0 routed job.
    */
   policyFor(chat, run) {
     if (!routerReady(this.ws.state.settings)) return null;
-    const chosen = this.ws.chosenModel(chat);
-    if (isRouterChoice(chosen)) {
-      const inherited = policyField(run?.routerPolicy);
-      // A routed chat that is itself routed work (a task chat whose bot chose the router) stays in the job it belongs to.
-      return { level: levelOf(chosen), job: inherited?.job ?? run.id, depth: inherited?.depth ?? 0, source: "choice" };
-    }
+    if (run?.dispatchModel && !chat.model) return null;
+    const routine = !!this.ws.state.settings.routineModel && !!chat.schedules?.some((entry) => entry.routine);
+    const bot = this.ws.bot(chat.botId);
     const inherited = policyField(run?.routerPolicy);
-    if (!inherited) return null;
-    // Only where nobody chose a model for this chat or its bot: those choices win over an inherited policy.
-    if (chat.model || this.ws.bot(chat.botId)?.model) return null;
-    return { ...inherited, source: "inherited" };
+    // Explicit chat-level choice always wins first.
+    if (chat.model) {
+      return isRouterChoice(chat.model)
+        ? { level: levelOf(chat.model), job: inherited?.job ?? run.id, depth: inherited?.depth ?? 0, source: "choice" }
+        : null;
+    }
+    // Routine default (for routine chats) or a bot that explicitly chose Botkins Router itself.
+    const scoped = (routine ? this.ws.state.settings.routineModel : undefined) ?? (isRouterChoice(bot?.model) ? bot.model : undefined);
+    if (isRouterChoice(scoped)) {
+      return { level: levelOf(scoped), job: inherited?.job ?? run.id, depth: inherited?.depth ?? 0, source: "choice" };
+    }
+    // Inherited job policy beats both the assignee bot's default model and the workspace default.
+    if (inherited) return { ...inherited, source: "inherited" };
+    // Non-inherited turn: fall back to the chat's normal chosenModel (bot default, then workspace default).
+    const chosen = this.ws.chosenModel(chat);
+    if (isRouterChoice(chosen)) return { level: levelOf(chosen), job: run.id, depth: 0, source: "choice" };
+    return null;
   }
   /** Whether a turn routes: a one-bot chat with a router policy (its own choice or inherited). */
   routes(chat, run) {
     return !!this.policyFor(chat, run);
-  }
-  /** Bounded workers the job has left: its level's budget less what it ran (saved runs, so a restart counts). */
-  budgetLeft(policy) {
-    const max = (LEVELS[policy.level] ?? LEVELS.balanced).jobWorkers;
-    return Math.max(0, max - jobWorkers(this.ws.state.runs, policy.job) - (this.reserved.get(policy.job) ?? 0));
   }
 
   /**
@@ -806,13 +815,17 @@ export class Router {
       if (!live()) return void (record.reason = "superseded");
 
       // The parent: kept while it holds, picked again only at a natural boundary.
+      // For a fresh routed task or pipeline stage (an inherited turn on its first message or boundary), pick the tier
+      // the task actually needs (fast / balanced / frontier) and matching reasoning effort directly, just like
+      // Copilot Fusion picks the right model per task, instead of pinning every task to the level's baseline tier.
       const broke = stickyBreak(chat, level, router, env, needs);
       if (broke) {
-        // The parent is the level's own tier, whatever this first turn needs: it stays for the whole session, so a
-        // hard opening turn escalates through Cascade instead of pinning every later turn to a frontier model.
-        const found = pick(router, LEVELS[level].parent, env, { needs });
+        const isFreshTask = policy.source === "inherited" && !!run.taskId;
+        const targetTier = isFreshTask && scores ? requiredTier(scores, level) : LEVELS[level].parent;
+        const found = pick(router, targetTier, env, { needs });
         if (found) {
-          const effort = effortFor(level, found.offered, { hard: (scores?.reasoning ?? 0) >= 0.6, role: "parent" });
+          const hard = (scores?.reasoning ?? 0) >= 0.6 || (scores?.debugging ?? 0) >= 0.6;
+          const effort = effortFor(level, found.offered, { hard, role: isFreshTask ? "child" : "parent" });
           chat.router = { choice: selectionOf(found, effort), tier: found.tier, level, boundary: boundaryOf(chat), at: Date.now() };
           record.boundary = broke;
         } else {
@@ -823,7 +836,7 @@ export class Router {
       }
       record.parent = chat.router?.choice ? { ...chat.router.choice, role: "parent" } : this.resolve(routerChoice(level), chat);
       const parentTier = chat.router?.tier ?? LEVELS[level].parent;
-      const chosen = choosePattern(scores, level, parentTier, { depth, budgetLeft: this.budgetLeft(policy) });
+      const chosen = choosePattern(scores, level, parentTier, { depth });
       record.reason = chosen.reason;
       if (chosen.limit) Object.assign(record, { limit: chosen.limit, wanted: chosen.wanted });
       record.pattern = "single";
@@ -976,33 +989,50 @@ export class Router {
 
   /**
    * The model, reasoning effort and pattern for one piece of work a routed turn hands on (a subagent or a teammate
-   * ask): `{ selection, pattern, policy, trace }` or null when the router doesn't apply (no inherited policy, the job
-   * at its depth limit, or the router off). A choice the orchestrator made for this dispatch, or the owner's explicit
-   * choice for the target, wins (see docs/router-effort-policy.md): then `selection` is that choice and the trace says
-   * why. Pure of side effects except the decision call; never throws. A choice the catalog can't run fails before this.
+   * ask): `{ selection, pattern, policy, trace }` or null when the router doesn't apply (no inherited policy, or the
+   * router off).
    *
-   * `opts`: { body, attachments?, explicit?: { selection?, effort?, pattern? }, ownerChoice?, kind, readonly? }.
+   * Precedence:
+   * 1. An explicit model passed on this dispatch (`explicit.selection`) wins. If `explicit.pattern` is also given
+   *    (cascade or critique), we still build a complete preWork plan so the pattern actually runs.
+   * 2. Otherwise, the router scores this specific task and picks the best pool model + reasoning effort + pattern
+   *    for it, even when dispatching to an established teammate whose own default model is set (the bot's default
+   *    is never mutated). The only exception is a dedicated review/auditor specialist bot with an explicit model
+   *    (`keepSpecialistModel`), whose review model is preserved unless overridden on this dispatch.
+   *
+   * Pure of side effects except the decision call; never throws. A choice the catalog can't run fails before this.
+   * `opts`: { body, attachments?, explicit?: { selection?, effort?, pattern?, level? }, keepSpecialistModel?, kind, readonly? }.
    */
   async planDispatch(parentRun, opts) {
     const parent = policyField(parentRun?.routerPolicy);
     if (!parent || !routerReady(this.ws.state.settings)) return null;
     const policy = childPolicy(parent);
-    const trace = { level: parent.level, job: parent.job, depth: Math.min(parent.depth + 1, MAX_DEPTH), dispatch: opts.kind, pattern: "single", workers: [], spend: { input: 0, output: 0 } };
-    if (!policy) return { selection: null, pattern: "single", policy: null, trace: { ...trace, limit: "depth", reason: "depth-limit" } };
     const level = opts.explicit?.level ?? parent.level;
     const effective = { ...policy, level };
-    trace.level = level;
-    // Explicit choices: this dispatch's, then the owner's for the target. Neither is changed by the router.
-    if (opts.explicit?.selection) {
-      return { selection: opts.explicit.selection, pattern: opts.explicit.pattern ?? "single", policy: effective, trace: { ...trace, reason: "dispatch-choice", parent: { ...opts.explicit.selection, role: "child" } } };
-    }
-    if (opts.ownerChoice && !isRouterChoice(opts.ownerChoice)) {
-      return { selection: null, pattern: opts.explicit?.pattern ?? "single", policy: effective, trace: { ...trace, reason: "owner-choice" } };
-    }
+    const trace = { level, job: effective.job, depth: effective.depth, dispatch: opts.kind, pattern: "single", workers: [], spend: { input: 0, output: 0 } };
     const router = this.settings;
+    const needs = turnNeeds({ tools: ["*"], files: true, images: hasImages(opts.attachments) });
+    // Helper to build a complete pattern plan when a pinned model also asks for Cascade or Critique.
+    const pinnedPlan = async (selection, reason) => {
+      const forced = opts.explicit?.pattern;
+      if (!forced || forced === "single") {
+        return { selection, pattern: "single", policy: effective, trace: { ...trace, reason, ...(selection && { parent: { ...selection, role: "child" } }) } };
+      }
+      const catalog = await this.ws.models().catch(() => []);
+      const env = this.env(catalog);
+      const limited = effective.depth >= MAX_DEPTH;
+      const baseTier = selection ? inferTier({ id: selection.model }) : LEVELS[level].parent;
+      const forcedTier = forced === "cascade" ? TIER_OF_RANK[Math.max(1, RANK[baseTier] ?? 1)] : baseTier;
+      const chosen = limited
+        ? { pattern: "single", required: forcedTier, reason, limit: "depth", wanted: forced }
+        : { pattern: forced, required: forcedTier, reason: "dispatch-pattern" };
+      Object.assign(trace, { reason: chosen.reason, ...(chosen.limit && { limit: chosen.limit, wanted: chosen.wanted }), ...(selection && { parent: { ...selection, role: "child", tier: baseTier } }) });
+      return { selection, pattern: chosen.pattern, chosen, policy: effective, trace, env, needs, level, scores: null, tier: baseTier };
+    };
+    if (opts.explicit?.selection) return pinnedPlan(opts.explicit.selection, "dispatch-choice");
+    if (opts.keepSpecialistModel && !isRouterChoice(opts.keepSpecialistModel)) return pinnedPlan(null, "specialist-model");
     const catalog = await this.ws.models().catch(() => []);
     const env = this.env(catalog);
-    const needs = turnNeeds({ tools: ["*"], files: true, images: hasImages(opts.attachments) });
     const scored = await this.score({ messages: [] }, opts.body ?? "", level, { attachments: opts.attachments?.length ?? 0 });
     this.noteDecision(trace, scored);
     const scores = scored.scores ?? null;
@@ -1012,20 +1042,18 @@ export class Router {
     const hard = (scores?.reasoning ?? 0) >= 0.6 || (scores?.debugging ?? 0) >= 0.6;
     const effort = opts.explicit?.effort && (found.offered.efforts ?? []).includes(opts.explicit.effort) ? opts.explicit.effort : effortFor(level, found.offered, { hard, role: "child" });
     const selection = selectionOf(found, effort);
-    // The child's own pattern: its tier against its scores, the depth and the job's budget. A forced pattern from the
-    // dispatch still meets the limits.
-    let chosen = choosePattern(scores, level, found.tier, { depth: effective.depth, budgetLeft: this.budgetLeft(effective) });
+    // The child's own pattern: compare required work against the level's baseline parent tier so hard delegated tasks
+    // can also use Cascade/Critique instead of always staying Single just because `found.tier === required`.
+    const baselineTier = LEVELS[level].parent;
+    let chosen = choosePattern(scores, level, baselineTier, { depth: effective.depth });
     if (opts.explicit?.pattern) {
       const forced = opts.explicit.pattern;
-      const limited = forced !== "single" && (effective.depth >= MAX_DEPTH || this.budgetLeft(effective) < (forced === "critique" ? 4 : 2));
+      const limited = forced !== "single" && effective.depth >= MAX_DEPTH;
       const forcedTier = forced === "cascade" ? TIER_OF_RANK[Math.max(1, RANK[found.tier] ?? 1)] : found.tier;
-      chosen = limited ? { pattern: "single", required, reason: "dispatch-pattern", limit: effective.depth >= MAX_DEPTH ? "depth" : "job-budget", wanted: forced } : { pattern: forced, required: forcedTier, reason: "dispatch-pattern" };
+      chosen = limited ? { pattern: "single", required, reason: "dispatch-pattern", limit: "depth", wanted: forced } : { pattern: forced, required: forcedTier, reason: "dispatch-pattern" };
     }
     Object.assign(trace, { reason: chosen.reason, ...(chosen.limit && { limit: chosen.limit, wanted: chosen.wanted }), parent: { ...selection, role: "child", tier: found.tier }, ...(scores && { scores }) });
-    const reserve = chosen.pattern === "critique" ? 4 : chosen.pattern === "cascade" ? 2 : 0;
-    if (reserve) this.reserved.set(effective.job, (this.reserved.get(effective.job) ?? 0) + reserve);
-    return {
-      reserve, selection, pattern: chosen.pattern, chosen, policy: effective, trace, env, needs, level, scores, tier: found.tier };
+    return { selection, pattern: chosen.pattern, chosen, policy: effective, trace, env, needs, level, scores, tier: found.tier };
   }
 
   /**
@@ -1034,7 +1062,7 @@ export class Router {
    * step that writes. Returns the note to add to the child's task, or "" when nothing was prepared.
    */
   async preWork(chat, bot, run, task, plan, { body, attachments = [] }) {
-    if (!plan || plan.pattern === "single") return "";
+    if (!plan || plan.pattern === "single" || !plan.chosen || !plan.env) return "";
     const router = this.settings;
     const record = plan.trace;
     const live = () => !task.stopped && !task.ended && !this.ws.closing && turnLive(this.ws, chat, task) && this.settings === router && routerReady(this.ws.state.settings);
@@ -1049,12 +1077,6 @@ export class Router {
    */
   settleDispatch(run, plan, childId) {
     if (!plan?.trace) return null;
-    if (plan.reserve && !plan.released) {
-      plan.released = true;
-      const left = (this.reserved.get(plan.policy.job) ?? 0) - plan.reserve;
-      if (left > 0) this.reserved.set(plan.policy.job, left);
-      else this.reserved.delete(plan.policy.job);
-    }
     const trace = routerTrace({ ...plan.trace, decision: plan.trace.decisionModel ? { model: plan.trace.decisionModel.model } : undefined });
     const agent = run.agents?.find((a) => a.id === childId);
     if (agent) agent.router = { ...trace, workers: plan.trace.workers?.length ?? 0 };
@@ -1062,7 +1084,15 @@ export class Router {
     if (ask) ask.router = trace;
     const t = plan.trace;
     if (t.decisionModel) {
-      this.ws.recordDecisionUsage?.({ provider: t.decisionModel.provider, model: t.decisionModel.model, kind: "router", input: t.spend.input, output: t.spend.output, ...(Number.isFinite(t.spend.cost) && { cost: t.spend.cost }), latencyMs: t.decision?.latencyMs, botId: run.agent?.botId }, { saving: { routedTokens: 0, savedTokens: 0, savedUsd: 0, pattern: t.pattern, job: t.job } });
+      const hasDecisionSpend = t.spend.input > 0 || t.spend.output > 0;
+      const rawApi = hasDecisionSpend
+        ? this.ws.decisionApiCost?.({ model: t.decisionModel.model, input: t.spend.input, output: t.spend.output, reported: t.spend.cost })
+        : 0;
+      const dispatchCost = hasDecisionSpend ? (Number.isFinite(rawApi) && !t.spend.unpriced ? rawApi : null) : 0;
+      this.ws.recordDecisionUsage?.(
+        { provider: t.decisionModel.provider, model: t.decisionModel.model, kind: "router", input: t.spend.input, output: t.spend.output, ...(Number.isFinite(t.spend.cost) && { cost: t.spend.cost }), latencyMs: t.decision?.latencyMs, botId: run.agent?.botId },
+        { saving: { routedTokens: 0, savedTokens: 0, savedUsd: dispatchCost === null ? null : -dispatchCost, pattern: t.pattern, job: t.job } },
+      );
     }
     this.ws.save?.();
     return trace;

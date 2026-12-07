@@ -125,7 +125,7 @@ const FALLBACK_TEXT: Record<string, string> = {
   "no-pool-model": "no pool model available",
   "too-few-reviewers": "too few reviewers",
 };
-const LIMIT_TEXT: Record<string, string> = { depth: "nested too deep", "job-budget": "job's worker budget reached" };
+const LIMIT_TEXT: Record<string, string> = { depth: "recursion depth reached" };
 
 export const isRouterChoice = (choice?: { provider?: string } | null) => choice?.provider === ROUTER_PROVIDER;
 

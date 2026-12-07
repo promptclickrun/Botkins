@@ -1109,13 +1109,14 @@ export class Tasks {
   }
   /**
    * What a task's run takes from how it was made (docs/router-effort-policy.md): the model and effort it was given, and
-   * the Botkins Router policy of the routed job that made it, while the router is on. A task's own model wins over the
-   * policy; the owner's model choice for the task's chat wins over both (Workspace.effectiveModel).
+   * the Botkins Router policy of the routed job that made it, while the router is on. Both can travel together: an
+   * explicit task model runs this task's turn on that model while keeping `routerPolicy` so the job's usage and any
+   * subtasks stay linked to the same routed job.
    */
   dispatchOptions(task) {
     const out = {};
     if (task.model) out.dispatchModel = task.model;
-    else if (task.routerPolicy && routerReady(this.ws.state.settings)) out.routerPolicy = task.routerPolicy;
+    if (task.routerPolicy && routerReady(this.ws.state.settings)) out.routerPolicy = task.routerPolicy;
     return out;
   }
   /** Starts a task in its own chat. Called by the dispatcher or by Start now. */
@@ -1794,8 +1795,9 @@ export class Tasks {
           const explicitProjectId = projectByRef(project, forBot);
           const projectId = explicitProjectId !== undefined ? explicitProjectId : (here && forBot && canUseProject(this.ws.state, forBot, here) ? here.id : undefined);
           const chosenModel = effectiveKind === "epic" ? {} : await taskModel(rawArgs, assignedBotId);
-          // A task made by a routed turn belongs to its job: it inherits the Botkins Router policy, one level deeper
-          // (desktop/router.mjs childPolicy; none past the depth limit). A model chosen for the task wins when it runs.
+          // A task made by a routed turn belongs to its job: it inherits the Botkins Router policy so every task
+          // started from the session can be routed per task (desktop/router.mjs childPolicy). A model explicitly
+          // chosen for the task wins for its own run while still keeping job linkage.
           const inherited = effectiveKind !== "epic" && run.routerPolicy && routerReady(this.ws.state.settings) ? childPolicy(run.routerPolicy) : null;
           const id = this.save(
             {

@@ -12,59 +12,61 @@ level can run every pattern. The level sets how hard the work must be before Bot
 - **Job**: the routed run that began the work, and every run, child and task started from it. Its id is the id of
   that first run (`routerPolicy.job`).
 - **Policy**: `{ level, job, depth }`. It is on `run.routerPolicy`, `task.routerPolicy` and, while an inherited turn
-  runs, `chat.routerPolicy`. The routed reply has depth 0. Work that it starts has depth 1. Work that a depth-1 step
-  starts has depth 2.
+  runs, `chat.routerPolicy`. The routed reply has depth 0. Work that it starts has depth 1, and multi-level task
+  trees keep carrying the policy so every task and subtask gets routed per task.
 - **Pattern**:
   - **Single**: one model answers.
   - **Cascade**: a cheaper model drafts, the decision model judges the draft, and a stronger model takes over when
     the draft is not good enough.
   - **Critique**: a model drafts, two different reviewers check the draft in parallel, and the drafter revises.
+    Reviewers come from `reviewer`, `frontier` or `balanced` tiers only (never `fast` models).
 - **Role**: the part that a model plays in a step: parent, draft, escalate, review, revise or child. Each role gets
   its own reasoning effort.
 
 ## How a step chooses its pattern
 
-`choosePattern(scores, level, parentTier, { depth, budgetLeft })` makes the choice. The inputs are the decision
-model's scores, the level's thresholds (`LEVELS`), the depth and the job's remaining worker budget. These are the
-thresholds:
+`choosePattern(scores, level, parentTier, { depth })` makes the choice. The inputs are the decision model's scores,
+the level's thresholds (`LEVELS`) and the depth. These are the thresholds:
 
-| Level    | Parent tier | Critique when hardness ≥ | ...and the work needs at least | Job worker budget | Efforts (examples)                                           |
-| -------- | ----------- | ------------------------ | ------------------------------ | ----------------- | ------------------------------------------------------------ |
-| Lite     | fast        | 0.90                     | frontier                       | 6                 | draft minimal or low, review low, escalate low to medium     |
-| Balanced | balanced    | 0.75                     | balanced                       | 10                | draft low or medium, review medium, escalate medium to high  |
-| Ultra    | balanced    | 0.60                     | balanced                       | 16                | draft medium or high, review high or xhigh, escalate xhigh   |
+| Level    | Parent tier | Critique when hardness ≥ | ...and the work needs at least | Efforts (examples)                                           |
+| -------- | ----------- | ------------------------ | ------------------------------ | ------------------------------------------------------------ |
+| Lite     | fast        | 0.90                     | frontier                       | draft minimal or low, review low, escalate low to medium     |
+| Balanced | balanced    | 0.75                     | balanced                       | draft low or medium, review medium, escalate medium to high  |
+| Ultra    | balanced    | 0.60                     | balanced                       | draft medium or high, review high or xhigh, escalate xhigh   |
 
 - `hardness` is the higher of two values: complexity, or code or debugging work that also needs reasoning.
 - Simple work stays Single at every level.
 - Cascade runs only when the work needs a tier above the parent's tier.
+- Fresh routed tasks and pipeline stages pick the tier that task actually needs (`requiredTier`) directly at start,
+  with matching reasoning effort, rather than pinning every task to the level's baseline parent tier.
 - Reasoning effort: `effortFor(level, model, { role, hard })` returns the first effort in the level's list for that
   role that the model offers. If the model offers no effort levels, the step uses none, and the trace shows none.
 - No provider or model is named anywhere in the policy. Tiers come from the person's own pool.
 
 ## Limits
 
-- **Depth**: `MAX_DEPTH = 2`. A step at depth 2 runs Single. Work that it starts does not inherit the policy, so it
-  runs as it would with the router off.
-- **Job budget**: `LEVELS[level].jobWorkers` is the maximum number of bounded workers (drafts, escalations, reviews
-  and revisions) for the whole job. The count comes from the saved runs, so a restart does not reset it. When the
-  budget is too low, Critique becomes Cascade, and Cascade becomes Single. Dispatches that run at the same time
-  reserve their workers first, so parallel children cannot go over the budget.
-- When a limit changes the plan, the trace records it: `limit: "depth" | "job-budget"` and `wanted: <pattern>`. The
-  line under the reply shows "held: ...".
-- Existing caps still apply: 16 subagents per reply, 8 in parallel, and a limited number of teammate asks per reply.
-  Subagents cannot start subagents.
+- **No artificial job worker budget**: a session that spawns 6, 7, 8 or more tasks, subtasks or teammate asks can
+  route every one of them with Single, Cascade or Critique as each task needs.
+- **Recursion depth guard**: `MAX_DEPTH = 8` prevents runaway recursive loops. At depth 8, recursive Cascade/Critique
+  fan-out stops (the step still picks the right model and effort and runs Single), and `childPolicy` clamps at depth
+  8 so downstream tasks still stay routed instead of falling back to unrouted defaults.
+- When the depth limit changes the plan, the trace records it: `limit: "depth"` and `wanted: <pattern>`. The line
+  under the reply shows "held: recursion depth reached".
+- Existing platform limits still apply (e.g. 16 subagents per reply, 8 in parallel, 8 teammate asks per reply,
+  subagents cannot start subagents).
 
 ## Precedence (who picks the model)
 
 From highest to lowest:
 
-| # | Source                                                                                                                       | Applies to                       |
-| - | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| 1 | The owner's model choice for the target chat (`chat.model`)                                                                  | task chats, stage chats          |
-| 2 | This dispatch's own choice: `model`, `reasoning_effort` or `pattern` on `subagent_run` or `ask_teammate`, or `model` and `reasoning_effort` on `task_create` and `task_update` | the one child or task |
-| 3 | The owner's choice for the target: the teammate's or assignee's bot model, or the Default subagents model                    | the bot's own runs               |
-| 4 | The inherited router policy (the router picks the model, effort and pattern)                                                 | routed jobs only                 |
-| 5 | The workspace default model                                                                                                  | everything else                  |
+| # | Source                                                                                                                                                | Applies to                       |
+| - | ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| 1 | The owner's model choice for the specific target chat (`chat.model`)                                                                                  | task chats, stage chats          |
+| 2 | This dispatch's own explicit choice: `model`, `reasoning_effort` or `pattern` on `subagent_run` or `ask_teammate`, or `model`/`reasoning_effort` on `task_create`/`task_update` | the one child or task |
+| 3 | A dedicated review/security specialist bot's configured model (`role` matches review/security/audit) when asked as a teammate without an explicit override | specialist teammate asks         |
+| 4 | The inherited router policy (the router scores this specific task/ask and picks its model, effort and pattern; wins over established agents' default models and the workspace default) | routed jobs only |
+| 5 | The target bot's default model or Default subagents model                                                                                             | non-routed runs                  |
+| 6 | The workspace default model                                                                                                                           | everything else                  |
 
 Notes:
 

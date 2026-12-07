@@ -548,7 +548,12 @@ export function jobUsage(state, job) {
   for (const run of runs) if (run.usage) add(totals, run);
   let estimate = 0;
   let priced = true;
-  const decisions = (state.decisionCalls ?? []).filter((call) => call.job === job).length;
+  const jobDecisions = (state.decisionCalls ?? []).filter((call) => call.job === job);
+  const decisions = jobDecisions.length;
+  const decisionTokens = jobDecisions.reduce((acc, call) => ({ input: acc.input + (call.input || 0), output: acc.output + (call.output || 0) }), { input: 0, output: 0 });
+  const decisionApiCost = jobDecisions.every((call) => Number.isFinite(call.apiCost))
+    ? Math.round(jobDecisions.reduce((n, call) => n + call.apiCost, 0) * 1e9) / 1e9
+    : null;
   const trace = runs.map((run) => {
     const r = run.router;
     if (r && (r.savedUsd === null || r.savedUsd === undefined)) priced = false;
@@ -571,6 +576,13 @@ export function jobUsage(state, job) {
       ...((run.teamwork ?? []).some((a) => a.router) && { teammates: run.teamwork.filter((a) => a.router).map((a) => ({ id: a.id, botId: a.botId, ...a.router })) }),
     };
   });
+  // Delegated dispatch decision calls (subagents/teammates) record their own negative decision cost in
+  // `state.decisionCalls` with `routedTokens === 0`; fold them into the job estimate once.
+  for (const call of jobDecisions) {
+    if ((call.routedTokens || 0) > 0) continue;
+    if (!Number.isFinite(call.savedUsd)) priced = false;
+    else estimate += call.savedUsd;
+  }
   const routed = runs.filter((r) => r.router).length;
   return {
     job,
@@ -578,6 +590,7 @@ export function jobUsage(state, job) {
     totals,
     trace,
     decisionCalls: decisions,
+    decisionSpend: { input: decisionTokens.input, output: decisionTokens.output, apiCost: decisionApiCost },
     estimate: routed ? { estimated: true, savedUsd: priced ? Math.round(estimate * 1e9) / 1e9 : null, note: "Estimated against the frontier pool model, including decision, judge, reviewer and revision calls. It can be negative." } : null,
   };
 }

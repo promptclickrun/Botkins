@@ -72,21 +72,20 @@ test("per-role effort: each role at each level gets its own reasoning effort, an
   for (const level of ROUTER_LEVELS) for (const role of ["parent", "draft", "escalate", "review", "revise", "child"]) assert.ok(LEVELS[level].efforts[role], level + "/" + role);
 });
 
-test("limits: depth and the job's worker budget hold a step to Single (or Critique to Cascade) and say why", () => {
+test("depth guard: recursive pattern fan-out stops at MAX_DEPTH while policy keeps propagating for model routing", () => {
   assert.deepEqual(
     { ...choosePattern(HUGE, "ultra", "balanced", { depth: MAX_DEPTH }) },
     { pattern: "single", required: "frontier", reason: "hard-work", limit: "depth", wanted: "critique" },
   );
-  const tight = choosePattern(HUGE, "ultra", "balanced", { budgetLeft: 3 });
-  assert.equal(tight.pattern, "cascade");
-  assert.equal(tight.limit, "job-budget");
-  assert.equal(choosePattern(NEEDS_FRONTIER, "balanced", "balanced", { budgetLeft: 1 }).pattern, "single");
-  // The policy itself: checked, one level deeper per hand-off, none past the limit.
+  // Multi-level tasks below MAX_DEPTH still get full Cascade and Critique without an arbitrary worker cap.
+  assert.equal(choosePattern(HUGE, "ultra", "balanced", { depth: 3 }).pattern, "critique");
+  assert.equal(choosePattern(NEEDS_FRONTIER, "balanced", "balanced", { depth: 4 }).pattern, "cascade");
+  // The policy itself: checked, increments depth and clamps at MAX_DEPTH so model routing never silently turns off.
   assert.equal(policyField({ level: "turbo", job: "x" }), null);
   assert.equal(policyField({ level: "lite", job: "" }), null);
   assert.deepEqual(childPolicy({ level: "lite", job: "j", depth: 0 }), { level: "lite", job: "j", depth: 1 });
-  assert.equal(childPolicy({ level: "lite", job: "j", depth: MAX_DEPTH }), null, "the chain ends at the depth limit");
-  // The budget is counted from saved runs, so a restart doesn't reset it.
+  assert.deepEqual(childPolicy({ level: "lite", job: "j", depth: MAX_DEPTH }), { level: "lite", job: "j", depth: MAX_DEPTH }, "at MAX_DEPTH, clamps so model routing stays on");
+  // jobWorkers still reports total bounded workers across saved runs for telemetry.
   const runs = [{ id: "j", router: { workers: [{}, {}] }, agents: [{ router: { workers: 3 } }] }, { id: "t", routerPolicy: { job: "j" }, router: { workers: [{}] } }, { id: "other", router: { workers: [{}] } }];
   assert.equal(jobWorkers(runs, "j"), 6);
 });
@@ -337,27 +336,35 @@ test("routed parent → established teammate: per-ask model and effort, own warm
   assert.equal(JSON.stringify(ws.bot("scout")), before, "the teammate bot is unchanged");
 });
 
-test("owner's choice for a teammate wins over inherited policy; a remote teammate refuses per-ask models", async (t) => {
+test("established teammate with a default model still gets routed per ask; dedicated reviewer specialist keeps its review model", async (t) => {
   const { ws, log } = setup(t, {
     answer: byWords,
     reply: async (entry, session) => {
       if (entry.id.includes("-team-")) return "ok";
-      if (/ask scout/.test(entry.prompt)) {
-        await session.tool("ask_teammate", { teammate: "Scout", message: "a hard question" });
+      if (/ask team/.test(entry.prompt)) {
+        await session.tool("ask_teammate", { teammate: "Scout", message: "a simple lookup of one constant" });
+        await session.tool("ask_teammate", { teammate: "Reviewer", message: "a simple lookup of one constant" });
         return "done";
       }
     },
   });
   await ws.setRouter({ enabled: true, pool });
-  await ws.setModel("bot", "scout", { provider: "copilot", model: "small-1" });
+  // Established non-reviewer bot has a frontier default model: routed simple ask should still pick the cheap fast model.
+  await ws.setModel("bot", "scout", { provider: "copilot", model: "big-1" });
+  // Dedicated reviewer bot with a deliberate review model keeps its model unless overridden.
+  ws.state.bots.push({ id: "reviewer", name: "Reviewer", role: "Code reviewer", instructions: "Review carefully.", model: { provider: "copilot", model: "big-1" } });
   const chat = ws.createChat("pip");
-  await ws.setModel("chat", chat, routerChoice("ultra"));
-  await ws.send(chat, "ask scout");
+  await ws.setModel("chat", chat, routerChoice("lite"));
+  await ws.send(chat, "ask team");
   await settle(ws);
   const run = ws.state.runs.find((r) => r.chatId === chat && r.router);
-  assert.equal(run.teamwork[0].router.reason ?? "owner-choice", "owner-choice");
-  assert.ok(log.sent.filter((s) => s.id.includes("-team-scout")).every((s) => s.model === "small-1"));
-  assert.deepEqual(ws.bot("scout").model, { provider: "copilot", model: "small-1" });
+  const scoutAsk = run.teamwork.find((a) => a.botId === "scout");
+  const revAsk = run.teamwork.find((a) => a.botId === "reviewer");
+  assert.ok(scoutAsk?.router);
+  assert.equal(revAsk?.router?.reason, "specialist-model");
+  assert.ok(log.sent.filter((s) => s.id.includes("-team-scout")).every((s) => s.model === "small-1"), "established coding bot was routed to fast model for simple work");
+  assert.ok(log.sent.filter((s) => s.id.includes("-team-reviewer")).every((s) => s.model === "big-1"), "specialist reviewer kept its configured review model");
+  assert.deepEqual(ws.bot("scout").model, { provider: "copilot", model: "big-1" }, "scout's own default model was not mutated");
 });
 
 test("routed parent → task → pipeline stage: the policy persists on the task, survives a restart and runs the stage routed; a task model wins", async (t) => {
@@ -408,21 +415,22 @@ test("routed parent → task → pipeline stage: the policy persists on the task
   assert.equal(taskRun.router.inherited, true);
   assert.equal(ws2.bot("scout").model, undefined, "the bot's default is untouched");
   assert.equal(ws2.chat(taskRun.chatId).routerPolicy, undefined, "the inherited hold ended with the turn");
-  // The pinned task runs on its own model and effort, not the router's.
+  // The pinned task runs on its own model and effort, not the router's, while staying linked to the job.
   const p2 = ws2.state.tasks.find((x) => x.title === "pinned follow-up");
   ws2.tasks.start(p2.id);
   await settle(ws2);
   const pinnedRun = ws2.state.runs.find((r) => r.taskId === p2.id);
   assert.equal(pinnedRun.router, undefined, "an explicit task model is not routed");
+  assert.equal(pinnedRun.routerPolicy?.job, parentRun.id, "pinned task keeps job linkage");
   assert.equal(log.sent.filter((s) => s.prompt.includes("pinned follow-up")).at(-1)?.model, "small-1");
-  // The whole job's usage, once.
+  // The whole job's usage, once (parent + routed task + pinned task).
   const job = jobUsage(ws2.state, parentRun.id);
-  assert.equal(job.runs, 2);
+  assert.equal(job.runs, 3);
   assert.ok(job.trace.some((x) => x.taskId === again.id && x.depth === 1));
-  assert.equal(job.totals.turns, 2);
-  // A pipeline stage of the routed task carries the policy in its turn.
+  assert.equal(job.totals.turns, 3);
+  // A pipeline stage of the routed task carries the policy in its turn; a pinned task carries both dispatchModel and job policy.
   assert.deepEqual(ws2.tasks.dispatchOptions(again), { routerPolicy: again.routerPolicy });
-  assert.deepEqual(ws2.tasks.dispatchOptions(p2), { dispatchModel: p2.model });
+  assert.deepEqual(ws2.tasks.dispatchOptions(p2), { dispatchModel: p2.model, routerPolicy: p2.routerPolicy });
   await ws2.setRouter({ enabled: false });
   assert.deepEqual(ws2.tasks.dispatchOptions(again), {}, "router off: nothing is inherited");
 });
@@ -450,27 +458,114 @@ function fakeSession(config, log) {
   return session;
 }
 
-test("a routed job can't multiply without limit: the worker budget caps a fan-out and the trace says so", async (t) => {
-  const { ws } = setup(t, {
+test("a routed session with 8+ tasks routes every task independently (even for bots with frontier defaults) with no artificial worker cap", async (t) => {
+  const { ws, log } = setup(t, {
     answer: byWords,
     reply: async (entry, session) => {
-      if (/fan out/.test(entry.prompt)) {
-        await session.tool("subagent_run", { tasks: Array.from({ length: 6 }, (_, i) => ({ task: "a huge job number " + i })) });
-        return "fanned";
+      if (/spawn eight tasks/.test(entry.prompt)) {
+        for (let i = 0; i < 8; i++) {
+          const hard = i % 2 === 1;
+          await session.tool("task_create", {
+            title: (hard ? "hard" : "simple") + " task " + i,
+            details: hard ? "a hard scheduler bug fix #" + i : "a simple rename #" + i,
+            assignee: "scout",
+            status: "later",
+          });
+        }
+        return "created 8";
       }
     },
   });
   await ws.setRouter({ enabled: true, pool });
+  // Established bot has a frontier default model: tasks from a routed session must still be routed per task.
+  await ws.setModel("bot", "scout", { provider: "copilot", model: "big-1" });
   const chat = ws.createChat("pip");
   await ws.setModel("chat", chat, routerChoice("lite"));
-  await ws.send(chat, "fan out");
+  await ws.send(chat, "spawn eight tasks");
   await settle(ws);
-  const run = ws.state.runs.find((r) => r.chatId === chat && r.router);
-  const planned = run.agents.filter((a) => a.router && /^Subagent/.test(a.name));
-  assert.equal(planned.length, 6);
-  assert.ok(planned.some((a) => a.router.limit === "job-budget"), "some children were held by the budget");
-  const workers = jobWorkers(ws.state.runs, run.id);
-  assert.ok(workers <= LEVELS.lite.jobWorkers, "Lite's budget held: " + workers);
+  const parentRun = ws.state.runs.find((r) => r.chatId === chat && r.router);
+  const created = ws.state.tasks.filter((x) => x.title.includes("task "));
+  assert.equal(created.length, 8);
+  for (const item of created) {
+    assert.deepEqual(item.routerPolicy, { level: "lite", job: parentRun.id, depth: 1 });
+    ws.tasks.start(item.id);
+    await settle(ws);
+  }
+  const simpleRuns = ws.state.runs.filter((r) => r.taskId && ws.state.tasks.find((x) => x.id === r.taskId)?.title.startsWith("simple"));
+  const hardRuns = ws.state.runs.filter((r) => r.taskId && ws.state.tasks.find((x) => x.id === r.taskId)?.title.startsWith("hard"));
+  assert.equal(simpleRuns.length, 4);
+  assert.equal(hardRuns.length, 4);
+  assert.ok(simpleRuns.every((r) => r.router?.parent?.model === "small-1"), "every simple task routed to small-1 instead of scout's frontier default");
+  assert.ok(hardRuns.every((r) => r.router?.parent?.model === "big-1"), "every hard task picked big-1 directly without hitting a worker cap");
+  assert.ok(ws.state.runs.every((r) => r.router?.limit !== "job-budget"), "no arbitrary job-budget cap stopped later tasks");
+  assert.deepEqual(ws.bot("scout").model, { provider: "copilot", model: "big-1" }, "bot default untouched");
+});
+
+test("workspace router default does not override an inherited Lite job or a pinned task; explicit model + pattern runs preWork", async (t) => {
+  const { ws, log } = setup(t, {
+    answer: byWords,
+    reply: async (entry, session) => {
+      if (/make pinned and sub/.test(entry.prompt)) {
+        await session.tool("subagent_run", { task: "a hard patch", model: "copilot/mid-1", pattern: "cascade" });
+        await session.tool("task_create", { title: "lite child task", details: "a simple check", assignee: "scout", status: "later" });
+        await session.tool("task_create", { title: "pinned child task", details: "a hard fix", assignee: "scout", status: "later", model: "copilot/small-1" });
+        return "done";
+      }
+    },
+  });
+  await ws.setRouter({ enabled: true, pool });
+  // Workspace default is Ultra router, while this chat explicitly runs Lite.
+  await ws.setModel("global", null, routerChoice("ultra"));
+  const chat = ws.createChat("pip");
+  await ws.setModel("chat", chat, routerChoice("lite"));
+  await ws.send(chat, "make pinned and sub");
+  await settle(ws);
+  const parentRun = ws.state.runs.find((r) => r.chatId === chat && r.router);
+  const sub = parentRun.agents.find((a) => a.router && a.name === "Subagent");
+  assert.equal(sub.router.pattern, "cascade", "explicit model + explicit pattern still ran Cascade preWork");
+  assert.ok(parentRun.agents.some((a) => /^Router · /.test(a.name)), "preWork worker actually executed");
+  const liteTask = ws.state.tasks.find((x) => x.title === "lite child task");
+  const pinnedTask = ws.state.tasks.find((x) => x.title === "pinned child task");
+  ws.tasks.start(liteTask.id);
+  await settle(ws);
+  ws.tasks.start(pinnedTask.id);
+  await settle(ws);
+  const liteRun = ws.state.runs.find((r) => r.taskId === liteTask.id);
+  const pinnedRun = ws.state.runs.find((r) => r.taskId === pinnedTask.id);
+  assert.equal(liteRun.router.level, "lite", "inherited Lite policy was not overwritten by workspace Ultra default");
+  assert.equal(pinnedRun.router, undefined, "pinned task did not run router even with workspace router default");
+  assert.equal(log.sent.filter((s) => s.prompt.includes("pinned child task")).at(-1)?.model, "small-1");
+});
+
+test("API parent + API worker on another provider never double-counts charged cost", () => {
+  const run = { model: { provider: "openrouter", model: "mid-1" }, usage: undefined };
+  recordCanvas(run, null, null, { type: "assistant.usage", data: { model: "claude-sonnet-4-5", inputTokens: 1_000_000, outputTokens: 0 } });
+  recordCanvas(run, null, null, { type: "assistant.usage", agentId: "sub-1", data: { model: "gpt-4o-mini", inputTokens: 1_000_000, outputTokens: 0, workerProvider: "openai", cost: 0.15 } });
+  const state = { bots: [{ id: "b", name: "B" }], chats: [{ id: "c", botId: "b" }], runs: [{ ...run, id: "r", chatId: "c", time: Date.now(), status: "Completed" }] };
+  const report = usageReport(state, { days: 1 });
+  const parentOwn = run.usage.cost;
+  const workerOwn = run.usage.workers.api.cost;
+  assert.equal(Math.round((parentOwn + workerOwn) * 1e6) / 1e6, Math.round(report.totals.cost * 1e6) / 1e6, "total cost equals parent + worker once");
+  assert.ok(parentOwn < run.usage.apiCost, "parent own cost excludes cross-provider worker apiCost");
+});
+
+test("ordinary teammate ask without model override works even if catalog lookup fails", async (t) => {
+  const { ws } = setup(t, {
+    answer: byWords,
+    reply: async (entry, session) => {
+      if (entry.id.includes("-team-")) return "teammate ok";
+      if (/ask scout plain/.test(entry.prompt)) {
+        const res = JSON.parse(await session.tool("ask_teammate", { teammate: "Scout", message: "quick check" }));
+        return res.reply;
+      }
+    },
+  });
+  const chat = ws.createChat("pip");
+  ws.models = async () => { throw new Error("catalog offline"); };
+  await ws.send(chat, "ask scout plain");
+  await settle(ws);
+  const reply = ws.chat(chat).messages.findLast((m) => m.role === "assistant");
+  assert.equal(reply.text, "teammate ok");
 });
 
 test("an attachment's needs filter a dispatched child's model: a picture never goes to a text-only model", async (t) => {

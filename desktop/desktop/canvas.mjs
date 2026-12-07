@@ -110,7 +110,11 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
       if (billing === BILLING.api) {
         // A Copilot runtime's figure is AI credits, never what a key provider charged.
         if (Number.isFinite(data.cost) && !Number.isFinite(data.aiCredits)) u.reportedCost = Math.round(((u.reportedCost || 0) + data.cost) * 1e11) / 1e11;
-        const charged = Number.isFinite(u.reportedCost) ? u.reportedCost : u.priced ? u.apiCost : undefined;
+        // Worker requests on other providers live in `u.workers` (and their apiCost is also in `u.apiCost`),
+        // so exclude them from the parent's own API charge to avoid double counting in `usage.mjs`.
+        const workerApi = Object.values(u.workers ?? {}).reduce((n, w) => n + (w.priced !== false ? w.apiCost || 0 : 0), 0);
+        const ownApi = Math.max(0, Math.round(((u.apiCost || 0) - workerApi) * 1e9) / 1e9);
+        const charged = Number.isFinite(u.reportedCost) ? u.reportedCost : u.priced ? ownApi : undefined;
         if (charged === undefined) delete u.cost;
         else u.cost = charged;
       }

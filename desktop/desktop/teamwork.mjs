@@ -464,21 +464,7 @@ export class Teamwork {
     const body = message.trim();
     const rawExpecting = optional(expecting);
     const rawConstraints = optional(constraints);
-    // The model for this ask (docs/router-effort-policy.md): one named here, else the teammate's own model if its owner
-    // chose one, else what the router's job policy picks, else the workspace default. Nothing here changes the bot.
-    const named = remote ? undefined : await this.dispatchModel(rawModel, effort);
-    const plan = remote ? null : await this.ws.router?.planDispatch(run, {
-      kind: "teammate",
-      body,
-      attachments: task.attachments,
-      explicit: { ...(named && { selection: named }), ...(effort && { effort }), ...(rawPattern && { pattern: rawPattern }) },
-      ownerChoice: helper.model ?? null,
-    });
-    if (!plan && rawPattern && rawPattern !== "single") throw new Error("pattern needs a Botkins Router chat. Leave it out here.");
-    let selection = named ?? plan?.selection ?? undefined;
-    if (effort && !selection) selection = await this.dispatchModel(null, effort, helper.model ?? this.ws.state.settings.model);
-    // Checked before anything is recorded, so an ask with no work item to tie to is refused whole.
-    const holder = remote ? null : this.routedHolder(this.sessionHolder(chat, run, helper, sessionKind), helper, selection);
+    // Check duplicate ask and turn limit before any async model lookup or router decision call.
     const asks = (run.teamwork ??= []);
     const safeBody = this.ws.scrubOutput(body);
     const safeExpecting = rawExpecting ? this.ws.scrubOutput(rawExpecting) : undefined;
@@ -491,6 +477,27 @@ export class Teamwork {
     }
     // Node calls have no per-reply limit; only teammate asks, which each start a model turn, count here.
     if (asks.filter((a) => !String(a.botId).startsWith("node:")).length >= MAX_ASKS) throw new Error("You can ask teammates up to " + MAX_ASKS + " times in one reply. Answer with what you have.");
+    // The model for this ask (docs/router-effort-policy.md): one named here wins; otherwise in a routed job the
+    // router picks the best model, reasoning effort and pattern for this specific ask (without changing the
+    // teammate's default). Dedicated review/security specialist bots keep their configured review model unless
+    // explicitly overridden on this ask.
+    const named = !remote && rawModel ? await this.dispatchModel(rawModel, effort) : undefined;
+    const isReviewerBot = /\b(review|reviewer|security|audit|auditor)\b/i.test(String(helper.role ?? ""));
+    const plan = remote ? null : await this.ws.router?.planDispatch(run, {
+      kind: "teammate",
+      body,
+      attachments: task.attachments,
+      explicit: { ...(named && { selection: named }), ...(effort && { effort }), ...(rawPattern && { pattern: rawPattern }) },
+      ...(isReviewerBot && helper.model && { keepSpecialistModel: helper.model }),
+    });
+    if (!plan && rawPattern && rawPattern !== "single") throw new Error("pattern needs a Botkins Router chat. Leave it out here.");
+    let selection = named ?? plan?.selection ?? undefined;
+    if (effort && !selection) selection = await this.dispatchModel(null, effort, helper.model ?? this.ws.state.settings.model);
+    // Re-check turn liveness after async catalog/router awaits so Stop during planning never starts a teammate.
+    if (task.stopped || this.ws.closing || !turnLive(this.ws, chat, task))
+      throw new Error("This turn is no longer active");
+    // Checked before anything is recorded, so an ask with no work item to tie to is refused whole.
+    const holder = remote ? null : this.routedHolder(this.sessionHolder(chat, run, helper, sessionKind), helper, selection);
     const from = {
       kind: "bot",
       botId: bot.id,
@@ -728,9 +735,11 @@ export class Teamwork {
    * model or effort the catalog doesn't offer fails here, so an ask never says it ran on something it didn't.
    */
   async dispatchModel(raw, effort, base) {
+    const hasRaw = typeof raw === "string" && raw.trim().length > 0;
+    if (!hasRaw && !base) return undefined;
     const catalog = await this.ws.models();
     let pickd;
-    if (typeof raw === "string" && raw.trim()) {
+    if (hasRaw) {
       const lower = raw.trim().toLowerCase();
       const live = catalog.filter((m) => m.available !== false && m.provider !== "botkins-router");
       const match = live.find((m) => (m.provider + "/" + m.id).toLowerCase() === lower) ?? live.find((m) => m.id.toLowerCase() === lower) ?? live.find((m) => m.name?.toLowerCase() === lower);

@@ -297,8 +297,9 @@ export class Subagents {
       const label = cleanLine(item.label, LABEL_MAX) || (isBatch ? `Subagent ${i + 1}` : "Subagent");
       if (item.pattern !== undefined && !ROUTER_PATTERNS.includes(item.pattern)) throw new Error(`Subagent #${i + 1}: pattern is single, cascade or critique.`);
       const effort = optionalText(item.reasoning_effort, 20);
-      // Precedence (docs/router-effort-policy.md): a model named here, then the Default subagents model the owner set,
-      // then the router policy this turn inherited, then the parent chat's model.
+      // Precedence (docs/router-effort-policy.md): a model named on this dispatch wins; otherwise in a routed job
+      // the router picks the best pool model, reasoning effort and pattern for this subagent task; outside a routed
+      // job the Default subagents model or the parent chat's model applies.
       const named = await resolveSubagentModel(this.ws, item.model, effort);
       const ownerDefault = named ? undefined : await this.defaultModel();
       let modelOverride = named ?? ownerDefault;
@@ -308,10 +309,9 @@ export class Subagents {
         body,
         attachments: task.attachments,
         explicit: { ...(named && { selection: named }), ...(effort && { effort }), ...(item.pattern && { pattern: item.pattern }) },
-        ownerChoice: ownerDefault ?? null,
       });
       if (plan?.selection && !named) modelOverride = plan.selection;
-      // An effort with no model named: the default or parent model must offer it, else say so (never claim it ran).
+      // An effort with no model named: the routed, default or parent model must offer it, else say so (never claim it ran).
       if (effort && !named) modelOverride = await withEffort(this.ws, modelOverride ?? this.ws.effectiveModel(chat), effort);
       if (!plan && item.pattern && item.pattern !== "single") throw new Error(`Subagent #${i + 1}: pattern needs a Botkins Router chat. Leave it out here.`);
       const folderOverride = resolveSubagentFolder(this.ws, chat, item.cwd);
