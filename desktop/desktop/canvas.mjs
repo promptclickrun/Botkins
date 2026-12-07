@@ -154,6 +154,11 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
   return false;
 }
 
+/** A turn's handoffs still open when it ends, or when Botkins starts again after closing mid-turn, were cut off. */
+export function closeRoute(run, now = Date.now()) {
+  for (const step of run.route ?? []) if (step.status === "running") Object.assign(step, { status: "stopped", finished: now });
+}
+
 /** Closes open reasoning and helpers when a turn ends. */
 export function finishCanvas(run) {
   const now = Date.now();
@@ -162,6 +167,7 @@ export function finishCanvas(run) {
   if (!run.reasoning?.length) delete run.reasoning;
   // Nothing can be stopped on its own once the reply is over.
   for (const step of run.steps ?? []) delete step.stoppable;
+  closeRoute(run, now);
   // A helper still running here was cut off by the end of the reply. Nothing says it failed.
   for (const a of run.agents ?? []) {
     if (a.childWork && a.status === "Running") continue;

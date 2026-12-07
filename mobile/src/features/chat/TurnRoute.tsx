@@ -13,7 +13,7 @@ import { useApp } from "@/state/store";
 import { duration } from "@/state/time";
 import { EmptyState, Group, Label, Row, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { handoffLine, LEVEL_TEXT, reasonWords, routeRows, turnTag, type RouteStep } from "@/features/models/modelRouter";
-import { openWorker } from "./workers";
+import { helperSheet } from "./HelperRail";
 
 /** A model id as its name, from the catalog when it has it. */
 function useRouteName() {
@@ -111,7 +111,7 @@ export default function TurnRoute() {
               title={row.role + (row.model ? " · " + name(row.model) + (row.effort ? " " + row.effort : "") : "")}
               subtitle={row.line + (row.tokens ? " · " + row.tokens.toLocaleString("en-US") + " tokens" : "")}
               value={row.ms !== undefined ? duration(row.ms) : row.status === "running" ? "Running" : undefined}
-              onPress={row.agentId ? () => openWorker({ chatId, id: row.agentId! }) : undefined}
+              onPress={row.agentId && run.agents?.some((a) => a.id === row.agentId) ? () => router.push(helperSheet(chatId, run.id, row.agentId!)) : undefined}
             />
           ))
         ) : (

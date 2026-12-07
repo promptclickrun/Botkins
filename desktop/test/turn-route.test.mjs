@@ -2,7 +2,8 @@
 // (src/shared/modelRouter.ts), which the computer and the phone both draw.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handoffLine, routeRows, turnTag } from "../src/shared/modelRouter.ts";
+import { handoffLine, handoffSlot, routeRows, turnTag } from "../src/shared/modelRouter.ts";
+import { closeRoute } from "../desktop/canvas.mjs";
 
 const name = (id) => ({ "small-1": "Small", "big-1": "Big", "mid-1": "Mid" })[id] ?? id;
 const run = {
@@ -51,4 +52,27 @@ test("the inspector lists handoffs in the order they started, then the reply, wi
   const live = routeRows({ ...run, status: "Working", finished: undefined }, name).at(-1);
   assert.equal(live.status, "running");
   assert.equal(live.ms, undefined);
+});
+
+test("a handoff the turn's end cut off reads as stopped, never as running", () => {
+  const cut = { id: "r", time: 0, status: "Interrupted", route: [{ id: "draft-1", kind: "draft", model: "small-1", started: 5, status: "running" }] };
+  closeRoute(cut, 50);
+  assert.deepEqual([cut.route[0].status, cut.route[0].finished], ["stopped", 50]);
+  assert.equal(handoffLine(cut.route[0], name), "Small was stopped");
+});
+
+test("a turn routed before handoffs were recorded keeps its workers in the tag and the inspector", () => {
+  const old = { id: "o", time: 0, finished: 10, status: "Completed", model: { model: "mid-1" }, router: { level: "balanced", pattern: "cascade", workers: [{ model: "small-1", role: "draft", ok: false }, { model: "big-1", role: "escalate", reasoningEffort: "high" }] } };
+  assert.equal(turnTag(old, name), "Mid · Router Balanced · Cascade · Small → Big");
+  const rows = routeRows(old, name);
+  assert.deepEqual(rows.map((r) => [r.kind, r.model, r.status]), [["draft", "small-1", "failed"], ["escalate", "big-1", "done"], ["reply", "mid-1", "done"]]);
+  assert.equal(rows[1].effort, "high");
+  assert.equal(rows[0].ms, undefined, "no times are made up for an older turn");
+});
+
+test("a handoff goes before the work it started at the same moment, and after what came before it", () => {
+  const events = [{ at: 1 }, { at: 5 }, { at: 9 }];
+  assert.equal(handoffSlot(events, 5), 1);
+  assert.equal(handoffSlot(events, 6), 2);
+  assert.equal(handoffSlot(events, 10), 3);
 });

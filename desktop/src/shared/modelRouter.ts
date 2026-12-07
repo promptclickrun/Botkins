@@ -70,7 +70,8 @@ export type RouteStep = {
   to?: string;
   started: number;
   finished?: number;
-  status: "running" | "done" | "failed" | "skipped" | "accepted" | "rejected";
+  /** "stopped": the turn ended or Botkins closed while the step ran. */
+  status: "running" | "done" | "failed" | "stopped" | "skipped" | "accepted" | "rejected";
   /** A decision: the pattern it chose and why; a failover: "quota" or "signed_out". */
   pattern?: RouterPattern;
   reason?: string;
@@ -174,6 +175,7 @@ export function handoffLine(step: RouteStep, name: (model: string) => string = (
   const who = step.model ? name(step.model) : "A model";
   const live = step.status === "running";
   const failed = step.status === "failed";
+  if (step.status === "stopped") return step.kind === "decision" ? "Router stopped before it chose" : step.kind === "judge" ? "Judging stopped" : who + " was stopped";
   switch (step.kind) {
     case "decision":
       if (step.status === "skipped" || failed) return "Router stayed on the chat's model" + (step.reason ? " · " + reasonWords(step.reason) : "");
@@ -202,14 +204,24 @@ export function handoffLine(step: RouteStep, name: (model: string) => string = (
   }
 }
 
+/** Where a handoff that started at `at` goes in a turn's time-ordered events: a handoff starts its work, so on a tie it goes first. */
+export const handoffSlot = (events: readonly { at: number }[], at: number) => {
+  const i = events.findIndex((event) => event.at >= at);
+  return i < 0 ? events.length : i;
+};
+
 /** The tag at the end of a turn: "Claude Sonnet 4.5 · Plan · Router Balanced · Cascade". Empty when nothing is known. */
 export function turnTag(run: RoutedRun, name: (model: string) => string = (m) => m): string {
+  const workers = !run.route?.length ? (run.router?.workers ?? []) : [];
   const parts: string[] = [];
   if (run.model?.model) parts.push(name(run.model.model));
   if (run.mode) parts.push(MODE_TEXT[run.mode]);
   if (run.router) parts.push("Router " + (LEVEL_TEXT[run.router.level]?.label ?? run.router.level), PATTERN_TEXT[run.router.pattern] ?? run.router.pattern);
   const failovers = (run.route ?? []).filter((s) => s.kind === "failover").length;
   if (failovers) parts.push(failovers === 1 ? "Failover" : failovers + " failovers");
+  // An older routed turn: its workers' models, as its router line said them.
+  const names = workers.map((w) => name(w.model)).filter((m, i, all) => all.indexOf(m) === i);
+  if (names.length) parts.push(names.join(" → "));
   return parts.join(" · ");
 }
 
@@ -219,6 +231,15 @@ export type RouteRow = { key: string; role: string; kind: RouteStepKind | "reply
 /** The rows of a turn's route: its handoffs in the order they started, then the reply on the chat's own model. */
 export function routeRows(run: RoutedRun, name: (model: string) => string = (m) => m): RouteRow[] {
   const steps = [...(run.route ?? [])].sort((a, b) => a.started - b.started);
+  // A turn routed before handoffs were recorded keeps only its workers (`run.router.workers`): no times, no order beyond theirs.
+  if (!steps.length && run.router?.workers?.length) {
+    const legacy: RouteRow[] = run.router.workers.map((w, i) => {
+      const kind = (Object.keys(ROLE_TEXT).find((k) => w.role?.startsWith(k)) ?? "draft") as RouteStepKind;
+      const ok = w.ok !== false;
+      return { key: "worker-" + i, role: w.role ? w.role[0].toUpperCase() + w.role.slice(1) : stepRole(kind), kind, model: w.model, ...(w.reasoningEffort && { effort: w.reasoningEffort }), ...(w.tier && { tier: w.tier }), status: ok ? "done" : "failed", line: handoffLine({ id: "w" + i, kind, model: w.model, started: 0, status: ok ? "done" : "failed" }, name) };
+    });
+    return run.model?.model ? [...legacy, ...replyRow(run, run.time)] : legacy;
+  }
   const rows: RouteRow[] = steps.map((s) => ({
     key: s.id,
     role: stepRole(s.kind),
@@ -232,22 +253,25 @@ export function routeRows(run: RoutedRun, name: (model: string) => string = (m) 
     ...((s.input || s.output) && { tokens: (s.input ?? 0) + (s.output ?? 0) }),
     ...(s.agentId && { agentId: s.agentId }),
   }));
-  if (run.model?.model) {
-    // The reply is written after the last handoff ended; its time is known only once the turn ended.
-    const from = Math.max(run.time, ...steps.map((s) => s.finished ?? s.started));
-    const done = run.status !== "Working";
-    rows.push({
-      key: "reply",
-      role: stepRole("reply"),
-      kind: "reply",
-      model: run.model.model,
-      ...(run.model.reasoningEffort && { effort: run.model.reasoningEffort }),
-      status: !done ? "running" : run.status === "Completed" ? "done" : "failed",
-      line: (run.router ? "The chat's own model wrote the reply" : "Wrote the reply") + (run.router?.boundary && run.router.boundary !== "new" ? " · picked again: " + run.router.boundary : ""),
-      ...(done && run.finished !== undefined && { ms: Math.max(0, run.finished - from) }),
-    });
-  }
+  // The reply is written after the last handoff ended; its time is known only once the turn ended.
+  rows.push(...replyRow(run, Math.max(run.time, ...steps.map((s) => s.finished ?? s.started))));
   return rows;
+}
+
+/** The reply's row, on the chat's own model, timed from `from` to the turn's end. None when the model isn't known. */
+function replyRow(run: RoutedRun, from: number): RouteRow[] {
+  if (!run.model?.model) return [];
+  const done = run.status !== "Working";
+  return [{
+    key: "reply",
+    role: stepRole("reply"),
+    kind: "reply",
+    model: run.model.model,
+    ...(run.model.reasoningEffort && { effort: run.model.reasoningEffort }),
+    status: !done ? "running" : run.status === "Completed" ? "done" : "failed",
+    line: (run.router ? "The chat's own model wrote the reply" : "Wrote the reply") + (run.router?.boundary && run.router.boundary !== "new" ? " · picked again: " + run.router.boundary : ""),
+    ...(done && run.finished !== undefined && { ms: Math.max(0, run.finished - from) }),
+  }];
 }
 
 /** A fuller hover or long-press text: why, the boundary, the decision model and the tokens saved. */

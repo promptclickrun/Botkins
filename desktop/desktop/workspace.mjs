@@ -135,6 +135,7 @@ import { MAX_CONTINUATIONS, mergedPrompt, nextMove, openSteps, takeBatch } from 
 import { recordActivity } from "./activity.mjs";
 import {
   compactionTranscript,
+  closeRoute,
   finishCanvas,
   mainTranscript,
   earlierConversation,
@@ -685,6 +686,8 @@ export class Workspace {
           if (step.status === "Running") step.status = "Interrupted";
         }
         for (const agent of run.agents ?? []) delete agent.stoppable;
+        // A handoff under way when Botkins closed never ends: a recovered turn doesn't route again.
+        closeRoute(run);
         // Teammates that were still working when Botkins closed (desktop/teamwork.mjs).
         for (const ask of run.teamwork ?? []) {
           if (ask.status === "waiting" || ask.status === "working") ask.status = "stopped";

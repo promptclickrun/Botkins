@@ -1,5 +1,5 @@
 import { routedLabel } from "./shared/projectCoordinator";
-import { routerDetail, routerLabel } from "./shared/modelRouter";
+import { handoffSlot, routerDetail, routerLabel } from "./shared/modelRouter";
 import { HandoffDivider, TurnTag, handoffDividers } from "./TurnRoute";
 import AlertActions, { hasProactiveTeam } from "./AlertActions";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
@@ -1504,9 +1504,8 @@ function ChatViewBody({
     }
     // Each handoff between models is a divider where it started, live and after the turn.
     for (const step of handoffDividers(run)) {
-      const at = events.findIndex((event) => event.at > step.started);
       const divider = <HandoffDivider key={"handoff-" + step.id} step={step} name={routeName} />;
-      events.splice(at < 0 ? events.length : at, 0, { kind: "handoff", at: step.started, order: 0, key: "handoff-" + run.id + "-" + step.id, body: divider, fold: null, details: null });
+      events.splice(handoffSlot(events, step.started), 0, { kind: "handoff", at: step.started, order: 0, key: "handoff-" + run.id + "-" + step.id, body: divider, fold: null, details: null });
     }
     const activityEvents = events.filter((event) => event.kind !== "reply" && event.kind !== "step" && event.kind !== "interim-canvas" && event.kind !== "handoff");
     // Older records can have a summary and distinct tool names without individual call records.

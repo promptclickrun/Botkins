@@ -392,13 +392,13 @@ type Entry =
   | { at: number; order: 2; kind: "step"; step: Step; key: string }
   | { at: number; order: 3; kind: "screen"; panel: PanePanel }
   | { at: number; order: 4; kind: "crew"; item: Item }
-  | { at: number; order: 5; kind: "handoff"; step: RouteStep };
+  | { at: number; order: -1; kind: "handoff"; step: RouteStep };
 
 const timeOf = (value: number | undefined) => (typeof value === "number" && Number.isFinite(value) ? value : Number.POSITIVE_INFINITY);
 const clean = (text: string) => text.replace(/^\s+|\s+$/g, "");
 const covered = (reply: string, text: string) => !!reply && reply.includes(clean(text));
 /** A turn's handoffs that are dividers in the chat. A failover already has its own line there. */
-const handoffEntries = (run: Run): Entry[] => (run.route ?? []).filter((step) => step.kind !== "failover").map((step) => ({ at: step.started, order: 5, kind: "handoff", step }));
+const handoffEntries = (run: Run): Entry[] => (run.route ?? []).filter((step) => step.kind !== "failover").map((step) => ({ at: step.started, order: -1, kind: "handoff", step }));
 const handoffItem = (run: Run, step: RouteStep): Item => ({ kind: "handoff", key: "h" + run.id + ":" + step.id, step });
 
 /** A turn's crew card, or nothing when it started no helper or background command. */
@@ -504,7 +504,10 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const isLive = !!run && run.id === current?.id;
     const starts = mine.filter((i) => messages[i].role === "user" && messages[i].runId === runId && personOf(messages[i]) === undefined);
     const start = starts[0];
-    const allReplies = mine.filter((i) => i !== start && !isProtocol(i) && personOf(messages[i]) === undefined && !messages[i].interim);
+    const said = mine.filter((i) => i !== start && !isProtocol(i) && personOf(messages[i]) === undefined && !messages[i].interim);
+    // A Botkins line (a failover: "… so Claude is answering instead") is drawn where it came, live and after, not held
+    // with the reply. Only a finished turn whose sole output is such a line (a script, /compact) keeps it as its reply.
+    const allReplies = isLive || said.some((i) => messages[i].role !== "command") ? said.filter((i) => messages[i].role !== "command") : said;
     // A run the computer kept going has a reply for each turn. Those before the last are drawn where they came
     // (all of them while it runs: the live text is the next one), and the last is the run's reply.
     const early = run?.continued && !group ? (isLive ? allReplies : allReplies.slice(0, -1)) : [];
@@ -744,6 +747,8 @@ export function chatTimeline(input: TimelineInput): Item[] {
         }
         textUpTo(personKey(message));
         if (!group) shown.push(messageItem(entry.index));
+        // A Botkins line stays in the chat and is no person's line in the fold.
+        if (message.role === "command") continue;
         // An earlier turn's reply is drawn where it came, and is no person's line in the fold.
         // The island's list holds steps and thoughts only: the person's own words are in the chat.
         if (early.includes(entry.index) || island) continue;

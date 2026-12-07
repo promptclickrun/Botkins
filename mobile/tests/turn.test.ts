@@ -936,3 +936,26 @@ test("a turn's handoffs are dividers where they started, live and once folded; a
   const folded = shape(chatTimeline(input({ messages: [...messages, { role: "assistant", text: "Fixed", runId: "r1", time: at(9) }], runs: { r1: done }, prefs: { foldFinishedSteps: true } })));
   assert.deepEqual(folded.filter((s) => s.startsWith("handoff") || s.startsWith("assistant")), ["handoff:decision-1", "handoff:escalate-2", "assistant:Fixed"]);
 });
+
+test("a failover line shows where it came while the turn runs and after, and a handoff comes before the work it started", () => {
+  const messages: Message[] = [
+    { role: "user", text: "Fix it", runId: "r1", time: at(0) },
+    { role: "command", plain: true, text: "A reached its usage limit, so B is answering instead.", runId: "r1", time: at(4) },
+  ];
+  const route: Run["route"] = [{ id: "draft-1", kind: "draft", model: "small", started: at(2), status: "running" }];
+  // A step that started at the same moment as its handoff.
+  const live = shape(chatTimeline(input({ messages, running: run({ route, steps: [step("a", 2)] }) })));
+  // The handoff goes before the step it started at the same moment; the failover line shows while the turn runs.
+  assert.deepEqual(live.slice(0, 4), ["user:Fix it", "handoff:draft-1", "steps:a", "command:A reached its usage limit, so B is answering instead."]);
+  const done = run({ status: "Completed", finished: at(9), route: [{ ...route[0], status: "done", finished: at(3) }], steps: [step("a", 2)] });
+  const after = [...messages, { role: "assistant" as const, text: "Fixed", runId: "r1", time: at(8) }];
+  for (const foldFinishedSteps of [false, true]) {
+    const items = shape(chatTimeline(input({ messages: after, runs: { r1: done }, prefs: { foldFinishedSteps } })));
+    const at_ = (k: string) => items.findIndex((s) => s.startsWith(k));
+    assert.ok(at_("command:") >= 0 && at_("command:") < at_("assistant:Fixed"), "the failover line comes before the reply: " + items.join(" | "));
+    assert.equal(items.filter((s) => s.startsWith("command:")).length, 1);
+  }
+  // A turn whose only output is a Botkins line still has it as its reply.
+  const onlyLine = shape(chatTimeline(input({ messages: [messages[0], { ...messages[1], text: "Summarized." }], runs: { r1: run({ status: "Completed", finished: at(5) }) } })));
+  assert.ok(onlyLine.includes("command:Summarized."));
+});

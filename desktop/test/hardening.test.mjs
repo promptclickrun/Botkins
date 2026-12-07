@@ -405,3 +405,22 @@ test("a session opens only after disconnects in progress have finished", async (
   await closing;
   assert.deepEqual(order, ["disconnect starts", "disconnect done", "create"]);
 });
+
+test("a handoff left running by a crash is closed when Botkins starts, even for a turn it goes on with", (t) => {
+  const { ws, open } = setup(t);
+  const id = ws.createChat("pip");
+  // The person's message is there, so the turn is recovered (and recovery never routes again).
+  ws.chat(id).messages.push({ role: "user", text: "fix it", runId: "r2", time: 1 });
+  ws.state.runs.unshift({
+    id: "r2", chatId: id, title: "x", time: 1, status: "Working", detail: "",
+    route: [
+      { id: "decision-1", kind: "decision", started: 1, finished: 2, status: "done" },
+      { id: "draft-2", kind: "draft", model: "small-1", started: 3, status: "running" },
+    ],
+  });
+  ws.save();
+  const run = open().state.runs.find((r) => r.id === "r2");
+  assert.equal(run.route[0].status, "done");
+  assert.equal(run.route[1].status, "stopped");
+  assert.ok(run.route[1].finished >= 3);
+});
