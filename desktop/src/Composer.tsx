@@ -36,6 +36,8 @@ import ProviderIcon, { hasProviderMark } from "./ProviderIcon";
 
 /** A reply's quoted text, set by a message's Reply action in ChatView. */
 export const QuoteContext = createContext<{ quote: string; setQuote: (q: string | ((current: string) => string)) => void } | null>(null);
+/** A chat may attach a control to the message box itself. */
+export const ComposerDockContext = createContext<ReactNode>(null);
 
 const NO_MENTIONS: DraftMention[] = [];
 const NO_REFS: RailRef[] = [];
@@ -193,6 +195,7 @@ export default function Composer({
   const [attachError, setAttachError] = useState("");
   const [dragging, setDragging] = useState(false);
   const reply = useContext(QuoteContext);
+  const composerDock = useContext(ComposerDockContext);
   const trigger = findTrigger(draft, caret);
   const triggerOpen = focused && !dismissed && !!trigger;
   const found = useMentionables(triggerOpen && (trigger?.sigil === "#" || trigger?.sigil === "@"), chatId, botId);
@@ -493,6 +496,8 @@ export default function Composer({
           )}
         </div>
       )}
+      <div className={composerDock && !voice.docked ? "cw-composer-anchor has-worker-dock" : "cw-composer-anchor"}>
+      {!voice.docked && composerDock}
       <Glass className="composer-glass" hidden={voice.docked}>
       <form
         className="composer"
@@ -695,6 +700,7 @@ export default function Composer({
         </div>
       </form>
       </Glass>
+      </div>
       {mentioning && !visible && (
         <MentionMenu
           id={listId}

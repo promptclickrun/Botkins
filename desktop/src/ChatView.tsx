@@ -71,7 +71,7 @@ import { ActivityIsland, IslandReceipt } from "./ActivityIsland";
 import { runActivityMenuSummary } from "./island";
 import { ChapterSummary, CrewCard, canStopHelpers, crewCardProps } from "./ActivityInspector";
 import { finishedCrewLine, storyChapters, storySteps, type StoryUpdate } from "./activityStory";
-import { QuoteContext } from "./Composer";
+import { ComposerDockContext, QuoteContext } from "./Composer";
 import { MentionChips } from "./MentionMenu";
 import { AgentMessageRail, IncomingAgentRail } from "./AgentMessageRail";
 import { ProjectResultCard } from "./ProjectResultCard";
@@ -102,7 +102,7 @@ import { BotAvatar, activityLabel, botActivity, chatActivity, useOutcome } from 
 import type { ChatDetails } from "./ChatSide";
 import SidePane, { paneAction, useNarrow, usePaneAsk, type Inspect, type InspectWorker } from "./SidePane";
 import { showsWorkers, WorkerLedger } from "./ChildWork";
-import { filterRunForWorkerLedger, workersOf, type ChildWorkRow } from "./shared/childWork";
+import { filterRunForWorkerLedger, isWorking, workersOf, type ChildWorkRow } from "./shared/childWork";
 import ComputerScreen from "./ComputerScreen";
 import { chatDefault, ModelBadge, modelLabel, useDefaultProvider } from "./ModelPicker";
 import { useModelCatalog } from "./providers";
@@ -1870,15 +1870,6 @@ function ChatViewBody({
           />
         </div>
       </div>
-      {chatWorkers.length > 0 && (
-        <WorkerLedger
-          key={chat.id + ":" + (chat.activeFork ?? "")}
-          rows={chatWorkers}
-          bots={state.bots}
-          selectedId={paneShown && inspectWorker?.chatId === chat.id ? inspectWorker.workerId : undefined}
-          open={openLedgerWorker}
-        />
-      )}
       <div className="messages-wrap">
         <ChatFind
           root={scroller}
@@ -2435,7 +2426,17 @@ function ChatViewBody({
             onOpen={latest ? () => inspectNow.current("activity", latest.id) : undefined}
           />
         )}
-        <QuoteContext.Provider value={{ quote, setQuote }}>{composer}</QuoteContext.Provider>
+        <ComposerDockContext.Provider value={chatWorkers.some(isWorking) ? (
+          <WorkerLedger
+            key={chat.id + ":" + (chat.activeFork ?? "")}
+            rows={chatWorkers}
+            bots={state.bots}
+            selectedId={paneShown && inspectWorker?.chatId === chat.id ? inspectWorker.workerId : undefined}
+            open={openLedgerWorker}
+          />
+        ) : null}>
+          <QuoteContext.Provider value={{ quote, setQuote }}>{composer}</QuoteContext.Provider>
+        </ComposerDockContext.Provider>
       </div>
       {menu && <MessageDrawer key={`${menu.index}-${menu.cardCapture?.title ?? ""}`} target={drawerFor(menu.message, menu.index, menu.cardCapture)} close={() => setMenu(undefined)} />}
       </div>
