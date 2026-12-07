@@ -2239,3 +2239,12 @@ button.set-row.set-row-link:focus-visible {
   min-width: 0;
   cursor: pointer;
 }
+/* A pool model's roles: one chip each, any number on (Balanced + Frontier + Reviewer). */
+.router-roles {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+}
+.router-roles .chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

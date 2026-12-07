@@ -5,10 +5,12 @@ import { Switch } from "glisse";
 import { ChevronRight } from "lucide-react";
 import ProviderIcon from "./ProviderIcon";
 import { Group } from "./SettingsRows";
-import { LEVEL_TEXT, ROUTER_LEVELS, ROUTER_TIERS, TIER_TEXT, changePool, poolGroups, routerSetupNote, type RouterModel, type RouterSetting, type RouterStatus, type RouterTier } from "./shared/modelRouter";
+import { LEVEL_TEXT, ROUTER_LEVELS, ROUTER_TIERS, TIER_TEXT, applyPoolEdit, entryRoles, poolGroups, removeQuestion, routerSetupNote, toggleRole, type PoolChange, type RouterModel, type RouterModelEdit, type RouterSetting, type RouterStatus, type RouterTier } from "./shared/modelRouter";
 import type { State } from "./types";
 
 const api = window.botkins;
+/** The short word on each role chip; the long label and what it does are its tooltip. */
+const ROLE_CHIP: Record<RouterTier, string> = { fast: "Fast", balanced: "Balanced", frontier: "Frontier", reviewer: "Reviewer" };
 const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 
 /** Whether this computer (or the one being used) can show the router. */
@@ -34,23 +36,35 @@ export function RouterSettings({ state, fail, openDecision }: { state: State; fa
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => api.routerStatus!().then(setStatus).catch((e) => fail(clean(e))), [fail]);
   useEffect(() => void load(), [load, state.settings.router, state.settings.decisionModel]);
-  async function save(patch: Partial<RouterSetting>) {
-    setBusy(true);
+  async function send(patch: Partial<RouterSetting> | { edit: RouterModelEdit }) {
     try {
-      setStatus(await api.setRouter!(patch));
+      return await api.setRouter!(patch);
     } catch (e) {
       fail(clean(e));
-    } finally {
-      setBusy(false);
+      return undefined;
     }
+  }
+  async function save(patch: Partial<RouterSetting>) {
+    setBusy(true);
+    const next = await send(patch);
+    if (next) setStatus(next);
+    setBusy(false);
   }
   if (!status) return <p className="pw-muted">Loading Botkins Router…</p>;
   const note = routerSetupNote(status);
-  const togglePool = (m: RouterModel, change: { inPool?: boolean; tier?: RouterTier }) => {
-    const pool = changePool(status.pool, m, change);
-    // The last model out turns the router off with it.
-    void save({ pool, ...(status.enabled && !pool.length && { enabled: false }) });
+  /** Every pool change: unticking a model and turning off its last role take the same confirmed removal path. */
+  const editPool = async (m: RouterModel, change: PoolChange) => {
+    const shown = status;
+    setBusy(true);
+    try {
+      // The chips change on the frame they're pressed. The computer refuses an edit to what changed since it was
+      // shown; then the page loads its status again, never an older copy.
+      await applyPoolEdit({ shown, model: m, change, send, show: setStatus, refresh: () => void load(), latest: () => api.routerStatus!(), confirmRemove: (x) => window.confirm(removeQuestion(x, shown)) });
+    } finally {
+      setBusy(false);
+    }
   };
+  const toggleRoleOf = (m: RouterModel, role: RouterTier) => void editPool(m, { roles: m.inPool ? toggleRole(entryRoles(m), role) : [role] });
   return (
     <>
       <Group
@@ -92,7 +106,7 @@ export function RouterSettings({ state, fail, openDecision }: { state: State; fa
           </div>
         ))}
       </Group>
-      <Group title="Model pool" footer="Only the models you tick are used. Roles are guessed from each model's name; change any. Held or unavailable models are skipped until they are back.">
+      <Group title="Model pool" footer="Only the models you tick are used. Give a model one or more roles: a model that is Balanced and Frontier works at either level, and a Reviewer never checks its own draft. Roles are guessed from each model's name; change any. Held or unavailable models are skipped until they are back.">
         {poolGroups(status.models).map((g) => (
           <section key={g.provider} className="router-provider" aria-label={g.name}>
             <h4 className="router-provider-head">
@@ -103,7 +117,7 @@ export function RouterSettings({ state, fail, openDecision }: { state: State; fa
             {g.models.map((m) => (
               <div key={m.provider + "/" + m.model} className={"set-row router-model" + (m.available ? "" : " off")}>
                 <label className="router-pick">
-                  <input type="checkbox" checked={m.inPool} disabled={busy || (!m.available && !m.inPool)} onChange={(e) => togglePool(m, { inPool: e.target.checked })} />
+                  <input type="checkbox" checked={m.inPool} disabled={busy || (!m.available && !m.inPool)} onChange={(e) => void editPool(m, { inPool: e.target.checked })} />
                   <span className="set-label">
                     <span className="set-name">{m.name}</span>
                     <small>
@@ -111,14 +125,24 @@ export function RouterSettings({ state, fail, openDecision }: { state: State; fa
                     </small>
                   </span>
                 </label>
-                <select className="record-select" aria-label={"Role of " + m.name} value={m.tier} disabled={busy || !m.inPool} onChange={(e) => togglePool(m, { tier: e.target.value as RouterTier })}>
-                  {ROUTER_TIERS.map((t) => (
-                    <option key={t} value={t}>
-                      {TIER_TEXT[t].label}
-                      {t === m.suggestedTier ? " (suggested)" : ""}
-                    </option>
-                  ))}
-                </select>
+                <div className="chip-row router-roles" role="group" aria-label={"Roles of " + m.name}>
+                  {ROUTER_TIERS.map((t) => {
+                    const on = m.inPool && entryRoles(m).includes(t);
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        className="chip"
+                        aria-pressed={on}
+                        disabled={busy || (!m.available && !m.inPool)}
+                        title={TIER_TEXT[t].about + (t === m.suggestedTier ? " Suggested for this model." : "")}
+                        onClick={() => toggleRoleOf(m, t)}
+                      >
+                        {ROLE_CHIP[t]}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             ))}
           </section>

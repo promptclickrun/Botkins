@@ -9,8 +9,11 @@ export const ROUTER_TIERS = ["fast", "balanced", "frontier", "reviewer"] as cons
 export type RouterTier = (typeof ROUTER_TIERS)[number];
 export type RouterPattern = "single" | "cascade" | "critique";
 
-/** One pool model as saved. */
-export type RouterPoolEntry = { provider: string; model: string; source?: string; tier: RouterTier };
+/**
+ * One pool model as saved. `tier` is its primary role and always equals `roles[0]`; `roles` is there only when it has
+ * more than one, so an older client that reads `tier` alone still works. Read roles with `entryRoles`.
+ */
+export type RouterPoolEntry = { provider: string; model: string; source?: string; tier: RouterTier; roles?: RouterTier[] };
 /** The router setting as saved (`settings.router`). Off by default. */
 export type RouterSetting = { enabled: boolean; pool: RouterPoolEntry[]; preferPlan: boolean };
 /** A model the router could use, as `routerStatus` lists it. */
@@ -22,13 +25,23 @@ export type RouterModel = {
   source?: string;
   available: boolean;
   inPool: boolean;
+  /** Its primary role: `roles[0]`. */
   tier: RouterTier;
+  /** Every role it has in the pool (or the suggested one when it is out). Older computers leave it out. */
+  roles?: RouterTier[];
   suggestedTier: RouterTier;
   billing: "plan" | "api" | "credits" | "local";
   held?: { kind: string; until: number };
 };
 /** What Settings shows: the setting, the Decision model it pairs with, and every model it could use. */
-export type RouterStatus = RouterSetting & { decisionModel: { provider: string; model: string } | null; ready: boolean; levels: RouterLevel[]; models: RouterModel[] };
+export type RouterStatus = RouterSetting & {
+  decisionModel: { provider: string; model: string } | null;
+  ready: boolean;
+  levels: RouterLevel[];
+  models: RouterModel[];
+  /** The computer takes `setRouter({ edit })`: one model's roles, refused when what the device showed has changed. Older computers leave it out. */
+  atomicEdits?: boolean;
+};
 /** A model a routed turn ran on. */
 export type RouterRunModel = { provider?: string; model: string; reasoningEffort?: string; role?: string; tier?: string; ok?: boolean };
 /** The trace kept on a routed reply (`message.router`). */
@@ -127,6 +140,7 @@ const FALLBACK_TEXT: Record<string, string> = {
   "decision-malformed": "Decision model answer unclear",
   "no-pool-model": "no pool model available",
   "too-few-reviewers": "too few reviewers",
+  "no-distinct-escalation": "no stronger model to escalate to",
 };
 const LIMIT_TEXT: Record<string, string> = { depth: "recursion depth reached" };
 
@@ -317,20 +331,155 @@ export function poolGroups(models: RouterModel[]): { provider: string; name: str
   return out;
 }
 
-/** The pool after toggling one model in or out, or changing its tier. */
-export function changePool(pool: RouterPoolEntry[], model: RouterModel, change: { inPool?: boolean; tier?: RouterTier }): RouterPoolEntry[] {
+/**
+ * The roles of a pool entry or a listed model, in order, the first being its primary `tier`. The one place Settings
+ * reads roles: an entry saved before multi-role (`tier` only) has that one role.
+ */
+export function entryRoles(entry: { tier?: RouterTier; roles?: RouterTier[] } | null | undefined): RouterTier[] {
+  const roles = (entry?.roles ?? []).filter((r) => (ROUTER_TIERS as readonly string[]).includes(r));
+  if (roles.length) return [...new Set(roles)];
+  return entry?.tier && (ROUTER_TIERS as readonly string[]).includes(entry.tier) ? [entry.tier] : [];
+}
+
+/** A pool entry with these roles: `tier` is `roles[0]`, and `roles` is kept only when there is more than one. */
+function withRoles(entry: RouterPoolEntry, roles: RouterTier[]): RouterPoolEntry {
+  const { roles: _old, ...rest } = entry;
+  return { ...rest, tier: roles[0], ...(roles.length > 1 && { roles }) };
+}
+
+/** The roles a model has after turning one role on or off. Turning off its last role leaves none (out of the pool). */
+export function toggleRole(roles: RouterTier[], role: RouterTier): RouterTier[] {
+  if (roles.includes(role)) return roles.filter((r) => r !== role);
+  // Kept in the fixed order Fast, Balanced, Frontier, Reviewer, after the first: the primary role never moves.
+  const [first, ...rest] = roles;
+  if (!first) return [role];
+  return [first, ...ROUTER_TIERS.filter((t) => t !== first && (rest.includes(t) || t === role))];
+}
+
+/**
+ * The pool after toggling one model in or out, setting its single role (`tier`, as older screens do), or setting all
+ * its roles (`roles`). An empty `roles` takes it out of the pool.
+ */
+export function changePool(pool: RouterPoolEntry[], model: RouterModel, change: { inPool?: boolean; tier?: RouterTier; roles?: RouterTier[] }): RouterPoolEntry[] {
   const same = (e: RouterPoolEntry) => e.provider === model.provider && e.model === model.model;
   const has = pool.some(same);
-  if (change.inPool === false) return pool.filter((e) => !same(e));
-  if (change.inPool === true && !has) return [...pool, { provider: model.provider, model: model.model, ...(model.source && { source: model.source }), tier: change.tier ?? model.tier }];
-  if (change.tier) return pool.map((e) => (same(e) ? { ...e, tier: change.tier! } : e));
+  if (change.inPool === false || (change.roles && !change.roles.length)) return pool.filter((e) => !same(e));
+  const roles = change.roles ? entryRoles({ roles: change.roles }) : change.tier ? [change.tier] : null;
+  if (!has && (change.inPool === true || roles)) {
+    const start = roles ?? (entryRoles(model).length ? entryRoles(model) : [model.tier]);
+    return [...pool, withRoles({ provider: model.provider, model: model.model, ...(model.source && { source: model.source }), tier: start[0] }, start)];
+  }
+  if (roles) return pool.map((e) => (same(e) ? withRoles(e, roles) : e));
   return pool;
 }
+
+/** A pool change on one model: in or out, a single role (older screens), or all its roles (empty takes it out). */
+export type PoolChange = { inPool?: boolean; tier?: RouterTier; roles?: RouterTier[] };
+
+/** The status as it shows right after a pool change, before the computer answers. */
+export function optimisticStatus(status: RouterStatus, model: RouterModel, pool: RouterPoolEntry[]): RouterStatus {
+  const same = (x: { provider: string; model: string }) => x.provider === model.provider && x.model === model.model;
+  const entry = pool.find(same);
+  return { ...status, pool, models: status.models.map((x) => (same(x) ? { ...x, inPool: !!entry, ...(entry && { tier: entry.tier, roles: entryRoles(entry) }) } : x)) };
+}
+
+/** A change to one model's roles, checked by the computer against what the device showed (`setRouter({ edit })`). */
+export type RouterModelEdit = {
+  provider: string;
+  model: string;
+  source?: string;
+  roles: RouterTier[];
+  /** What the person saw. `turnsOff`: the confirmation warned that this removal turns the router off. */
+  expect: { roles: RouterTier[]; enabled: boolean; turnsOff?: boolean };
+};
+
+/**
+ * One pool edit from Settings, on the desktop and the phone alike. Taking a model out (unticking it, or turning off
+ * its last role) asks `confirmRemove` first and sends nothing when the person cancels.
+ *
+ * On a computer whose status says `atomicEdits` it sends one model's new roles with what the person saw (its
+ * roles then, and whether the router was on); the computer changes only that model, keeps every other entry as it is
+ * now, and refuses when what was shown has changed since. Without it (an older computer) it loads the computer's
+ * status after the dialog (`latest()`) and sends the whole pool built from that, so a pool changed while the dialog
+ * was open isn't overwritten. It sends nothing, and shows that fresh status, when the model's own membership or
+ * roles changed meanwhile, or (for a removal) the router's on/off did.
+ *
+ * Either way, a removal turns the router off only when the confirmation said so (`removeQuestion` warns when the
+ * model shown is the last one): one that became the last model meanwhile is refused, and the person confirms again.
+ *
+ * The new state shows at once. When the save fails, `refresh()` loads the computer's status again, never a snapshot
+ * that may be stale. `send` resolves to the computer's status, or undefined (or a rejection) when it refused.
+ * Resolves to the computer's status after the edit, or undefined when nothing is known yet (cancelled or reloading).
+ */
+export async function applyPoolEdit({
+  shown,
+  model,
+  change,
+  send,
+  show,
+  refresh,
+  latest,
+  confirmRemove,
+}: {
+  /** The status on screen when the person chose. */
+  shown: RouterStatus;
+  model: RouterModel;
+  change: PoolChange;
+  send: (patch: Partial<RouterSetting> | { edit: RouterModelEdit }) => Promise<RouterStatus | undefined>;
+  show: (status: RouterStatus) => void;
+  /** Loads the computer's status again (after a refused save). */
+  refresh: () => void;
+  /** The computer's status, loaded after the dialog (whole-pool fallback); undefined when it can't be read. */
+  latest: () => Promise<RouterStatus | undefined>;
+  confirmRemove: (model: RouterModel) => boolean | Promise<boolean>;
+}): Promise<RouterStatus | undefined> {
+  const atomic = shown.atomicEdits === true;
+  const same = (e: { provider: string; model: string }) => e.provider === model.provider && e.model === model.model;
+  const before = shown.pool.find(same);
+  const pool = changePool(shown.pool, model, change);
+  const after = pool.find(same);
+  const removing = !!before && !after;
+  if (removing && !(await confirmRemove(model))) return undefined;
+  // What the confirmation said: the router turns off with this removal.
+  const warned = removing && turnsOff(shown);
+  const base = atomic ? shown : await latest().catch(() => undefined);
+  if (!base) {
+    refresh();
+    return undefined;
+  }
+  if (!atomic) {
+    const nowEntry = base.pool.find(same);
+    const sameRoles = (a: RouterTier[], b: RouterTier[]) => a.length === b.length && a.every((r, i) => r === b[i]);
+    const moved = !sameRoles(nowEntry ? entryRoles(nowEntry) : [], before ? entryRoles(before) : []) || (removing && base.enabled !== shown.enabled);
+    // The last model out now, when the person wasn't warned of it: confirm the new consequence first.
+    const newlyLast = removing && turnsOff(base) && !warned;
+    if (moved || newlyLast) {
+      show(base);
+      return undefined;
+    }
+  }
+  const nextPool = atomic ? pool : changePool(base.pool, model, change);
+  show(optimisticStatus(base, model, nextPool));
+  const patch = atomic
+    ? { edit: { provider: model.provider, model: model.model, ...(model.source && { source: model.source }), roles: after ? entryRoles(after) : [], expect: { roles: before ? entryRoles(before) : [], enabled: shown.enabled, ...(warned && { turnsOff: true }) } } }
+    : { pool: nextPool, ...(base.enabled && !nextPool.length && { enabled: false }) };
+  const next = await send(patch).catch(() => undefined);
+  if (next) show(next);
+  else refresh();
+  return next;
+}
+
+/** Whether taking a model out of this pool turns the router off: it is on, with one model left. */
+const turnsOff = (status: Pick<RouterStatus, "pool" | "enabled">) => status.enabled && status.pool.length === 1;
+
+/** The question before a model leaves the pool. Its last model out also turns the router off, and it says so. */
+export const removeQuestion = (model: RouterModel, status: Pick<RouterStatus, "pool" | "enabled">) =>
+  "Remove " + model.name + " from the Router pool? Routed chats stop using it." + (turnsOff(status) ? " It is the last model, so Botkins Router turns off." : "");
 
 /** What the router is missing before it can run, in words, or "" when it can. */
 export function routerSetupNote(status: Pick<RouterStatus, "enabled" | "pool" | "decisionModel">): string {
   if (!status.pool.length) return "Add at least one model to the pool.";
   if (!status.decisionModel) return "Set a Decision model, or every turn stays on one model.";
-  if (!status.pool.some((e) => e.tier === "frontier")) return "Add a Frontier model so hard work can escalate.";
+  if (!status.pool.some((e) => entryRoles(e).includes("frontier"))) return "Add a Frontier model so hard work can escalate.";
   return "";
 }

@@ -44,6 +44,46 @@ export const MAX_POOL = 48;
 export const PATTERNS = ["single", "cascade", "critique"];
 const RANK = { fast: 0, balanced: 1, frontier: 2 };
 const TIER_OF_RANK = ["fast", "balanced", "frontier"];
+/** Reasoning efforts from least to most, to tell whether an escalation on the same model asks for more. */
+const EFFORT_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+const effortRank = (effort) => (effort ? EFFORT_ORDER.indexOf(effort) : -1);
+
+/**
+ * The roles of a pool entry, in order, the first being its primary `tier`. The one place routing and Settings read
+ * an entry's roles: an entry saved before multi-role (`tier` only) has that one role.
+ */
+export function entryRoles(entry) {
+  const roles = Array.isArray(entry?.roles) ? entry.roles.filter((r) => ROUTER_TIERS.includes(r)) : [];
+  if (roles.length) return [...new Set(roles)];
+  return ROUTER_TIERS.includes(entry?.tier) ? [entry.tier] : [];
+}
+/** Whether a pool entry has a role. */
+export const hasRole = (entry, tier) => entryRoles(entry).includes(tier);
+/** An entry's strongest ranked role (fast < balanced < frontier), or undefined when it is only a reviewer. */
+export function topTier(entry) {
+  const ranked = entryRoles(entry).filter((r) => r in RANK);
+  return ranked.length ? ranked.reduce((a, b) => (RANK[b] > RANK[a] ? b : a)) : undefined;
+}
+/**
+ * Roles as saved, checked: `roles` and the legacy `tier` read the same way every time. Values that aren't roles are
+ * dropped, duplicates removed, first-seen order kept (so 1 to 4 roles). When an older client changed `tier` away from
+ * `roles[0]` (it doesn't know `roles`), its `tier` is the newer choice and stands alone. Returns null when neither is
+ * given, and throws when a role was given but none is valid.
+ */
+export function normalizeRoles(entry) {
+  const hasRoles = entry?.roles !== undefined;
+  if (hasRoles && !Array.isArray(entry.roles)) fail("A pool model's roles are a list.");
+  if (entry?.tier !== undefined && !ROUTER_TIERS.includes(entry.tier)) fail("A pool model's role is fast, balanced, frontier or reviewer.");
+  const roles = hasRoles ? [...new Set(entry.roles.filter((r) => ROUTER_TIERS.includes(r)))] : [];
+  if (hasRoles && !roles.length) fail("Give each pool model at least one role: fast, balanced, frontier or reviewer.");
+  if (entry?.tier !== undefined && (!roles.length || roles[0] !== entry.tier)) return [entry.tier];
+  return roles.length ? roles : null;
+}
+/** A pool entry with its roles: `tier` is always `roles[0]`; `roles` is kept only when there is more than one. */
+export const withRoles = (entry, roles) => {
+  const { roles: _old, tier: _tier, ...rest } = entry;
+  return { ...rest, tier: roles[0], ...(roles.length > 1 && { roles: [...roles] }) };
+};
 const MAX_MESSAGE = 4000;
 const MAX_WORKER_MESSAGE = 16000;
 const MAX_LINE = 500;
@@ -255,12 +295,12 @@ export function routerField(value) {
     const model = typeof entry.model === "string" ? entry.model.trim() : "";
     if (!provider || !model || provider.length > 64 || model.length > 200 || /[\u0000-\u001f]/.test(provider + model)) fail("Each pool model names its provider and model.");
     if (provider === ROUTER_PROVIDER) fail("Botkins Router can't be in its own pool.");
-    if (entry.tier !== undefined && !ROUTER_TIERS.includes(entry.tier)) fail("A pool model's role is fast, balanced, frontier or reviewer.");
+    const roles = normalizeRoles(entry) ?? [inferTier({ id: model })];
     if (entry.source !== undefined && (typeof entry.source !== "string" || entry.source.length > 64)) fail("A pool model's source is a short name.");
     const key = provider + "/" + model;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ provider, model, ...(entry.source && { source: entry.source }), tier: entry.tier ?? inferTier({ id: model }) });
+    out.push(withRoles({ provider, model, ...(entry.source && { source: entry.source }) }, roles));
   }
   return { enabled: value.enabled === true, pool: out, preferPlan: value.preferPlan === true };
 }
@@ -452,7 +492,7 @@ export function candidates(router, tier, env, { needs, exclude = [], minContext 
   const skip = new Set(exclude.map(poolKey));
   const out = [];
   for (const entry of router?.pool ?? []) {
-    if (entry.tier !== tier || skip.has(poolKey(entry))) continue;
+    if (!hasRole(entry, tier) || skip.has(poolKey(entry))) continue;
     const offered = env.catalog.find((m) => m.id === entry.model && m.provider === entry.provider && (!entry.source || !m.source || m.source === entry.source));
     if (!offered || offered.available === false || decisionOnly(offered)) continue;
     const provider = env.providers.byId?.get?.(entry.provider) ?? env.providers.for(entry);
@@ -523,12 +563,14 @@ export function pick(router, tier, env, options = {}) {
 export function reviewers(router, env, { drafter, count = 2, needs, domain, level } = {}) {
   const out = [];
   const used = new Set([drafter?.entry?.provider]);
+  // A model with several roles shows up under each: it reviews at most once per pass, and never its own draft.
+  const taken = (c) => out.some((o) => poolKey(o.entry) === poolKey(c.entry)) || (drafter?.entry && poolKey(c.entry) === poolKey(drafter.entry));
   const strongEnough = (c, tier) => tier === "reviewer" || inferTier(c.offered ?? c.entry) !== "fast";
   const reviewDomain = domain === "frontend" ? "frontend" : "debug_review";
   for (const tier of ["reviewer", "frontier", "balanced"]) {
     for (const c of candidates(router, tier, env, { needs, exclude: [drafter?.entry].filter(Boolean), domain: reviewDomain, level: level ?? "balanced" })) {
       if (out.length >= count) return out;
-      if (!strongEnough(c, tier) || used.has(c.entry.provider)) continue;
+      if (!strongEnough(c, tier) || used.has(c.entry.provider) || taken(c)) continue;
       used.add(c.entry.provider);
       out.push({ ...c, tier });
     }
@@ -537,7 +579,7 @@ export function reviewers(router, env, { drafter, count = 2, needs, domain, leve
   for (const tier of ["reviewer", "frontier", "balanced"]) {
     for (const c of candidates(router, tier, env, { needs, exclude: [drafter?.entry, ...out.map((o) => o.entry)].filter(Boolean), domain: reviewDomain, level: level ?? "balanced" })) {
       if (out.length >= count) return out;
-      if (!strongEnough(c, tier)) continue;
+      if (!strongEnough(c, tier) || taken(c)) continue;
       out.push({ ...c, tier });
     }
   }
@@ -606,10 +648,10 @@ export function fallbackChoice(router, level, { chat, providers, holds } = {}) {
       ? list
       : [...list].sort((a, b) => (modelAffinity(b).quality ?? 5) - (modelAffinity(a).quality ?? 5));
   const ordered = [
-    ...byQuality(pool.filter((e) => e.tier === parent)),
-    ...byQuality(pool.filter((e) => e.tier === "balanced")),
-    ...byQuality(pool.filter((e) => e.tier === "frontier")),
-    ...pool.filter((e) => e.tier === "fast"),
+    ...byQuality(pool.filter((e) => hasRole(e, parent))),
+    ...byQuality(pool.filter((e) => hasRole(e, "balanced"))),
+    ...byQuality(pool.filter((e) => hasRole(e, "frontier"))),
+    ...pool.filter((e) => hasRole(e, "fast")),
     ...pool,
   ];
   const found = ordered.find(usable) ?? ordered[0];
@@ -669,7 +711,7 @@ export function parentNote({ pattern, result, models, applied = false }) {
  */
 export function routerGuidance(level, pool = []) {
   if (!ROUTER_LEVELS.includes(level)) return "";
-  const tiers = [...new Set(pool.map((e) => e?.tier).filter(Boolean))];
+  const tiers = [...new Set(pool.flatMap((e) => entryRoles(e)))];
   const poolNote = tiers.length ? ` Available pool tiers: ${tiers.join(", ")}.` : "";
   return (
     "\n\n## Botkins Router\n" +
@@ -793,6 +835,7 @@ export class Router {
       .map((m) => {
         const key = m.provider + "/" + m.id;
         const held = this.ws.holds?.heldFor?.({ provider: m.provider, model: m.id });
+        const roles = inPool.has(key) ? entryRoles(inPool.get(key)) : [inferTier(m)];
         return {
           provider: m.provider,
           providerName: m.providerName ?? m.provider,
@@ -801,13 +844,15 @@ export class Router {
           ...(m.source && { source: m.source }),
           available: m.available !== false,
           inPool: inPool.has(key),
-          tier: inPool.get(key)?.tier ?? inferTier(m),
+          tier: roles[0],
+          roles,
           suggestedTier: inferTier(m),
           billing: billingOf({ provider: m.provider }),
           ...(held && { held: { kind: held.kind, until: held.until } }),
         };
       });
-    return { ...router, decisionModel: settings.decisionModel ?? null, ready: routerReady(settings), levels: ROUTER_LEVELS, models };
+    // atomicEdits: setRouter takes `{ edit }` (editModel), so a device never has to send the whole pool to change one model.
+    return { ...router, decisionModel: settings.decisionModel ?? null, ready: routerReady(settings), levels: ROUTER_LEVELS, models, atomicEdits: true };
   }
   /**
    * Changes the router setting. A patch of { enabled?, pool?, preferPlan? }. Serialized and rebased on the latest
@@ -816,6 +861,12 @@ export class Router {
    */
   set(patch) {
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) fail("Botkins Router settings are an object.");
+    if (patch.edit !== undefined) {
+      if (Object.keys(patch).length !== 1) fail("A Router model edit goes alone.");
+      const run = this.setQueue.then(() => this.editModel(patch.edit));
+      this.setQueue = run.catch(() => {});
+      return run;
+    }
     const run = this.setQueue.then(async () => {
       // Validate requested pool models up front (async catalog read happens before committing).
       let validatedPool;
@@ -849,6 +900,57 @@ export class Router {
     });
     this.setQueue = run.catch(() => {});
     return run;
+  }
+  /**
+   * One pool model's roles, changed on the latest settings (`atomicEdits` in status): `{ provider, model, source?,
+   * roles, expect: { roles, enabled } }`. Empty `roles` takes the model out. Every other pool entry stays as it is now,
+   * so a model another device added meanwhile is kept. `expect` is what the person saw when they chose: the model's
+   * roles then (empty when it was out) and whether the router was on. When either changed since, nothing changes and
+   * it fails, so the device loads the pool again. Its last model out turns the router off with it, but only with
+   * `expect.turnsOff: true`, which says the person was warned of that when they confirmed: a removal that became the
+   * last one meanwhile (another device took the others out) is refused before anything changes. Runs in setQueue.
+   */
+  async editModel(edit) {
+    if (!edit || typeof edit !== "object" || Array.isArray(edit)) fail("Choose a Router model to change.");
+    const provider = typeof edit.provider === "string" ? edit.provider.trim() : "";
+    const model = typeof edit.model === "string" ? edit.model.trim() : "";
+    if (!provider || !model) fail("Choose a Router model to change.");
+    if (!Array.isArray(edit.roles) || !Array.isArray(edit.expect?.roles) || typeof edit.expect?.enabled !== "boolean") fail("Say the model's roles and what was shown.");
+    const roles = edit.roles.length ? normalizeRoles({ roles: edit.roles }) : [];
+    const latest = routerField(this.ws.state.settings.router);
+    const key = provider + "/" + model;
+    const now = latest.pool.find((e) => poolKey(e) === key);
+    const same = (a, b) => a.length === b.length && a.every((r, i) => r === b[i]);
+    if (!same(now ? entryRoles(now) : [], [...new Set(edit.expect.roles)]) || latest.enabled !== edit.expect.enabled) {
+      const error = new Error("The Router pool changed on another device. It has been loaded again: check it and try once more.");
+      error.code = "CONFLICT";
+      throw error;
+    }
+    if (roles.length && !now) {
+      const catalog = await this.ws.models();
+      const offered = catalog.find((m) => m.id === model && m.provider === provider);
+      if (!offered) fail(key + " isn't offered by a switched-on provider.");
+      if (decisionOnly(offered)) fail(offered.name + " is a decision model: it can't answer a chat.");
+    }
+    // The catalog read awaited: edit the pool as it is now, never as it was before.
+    const fresh = routerField(this.ws.state.settings.router);
+    if (!roles.length && fresh.enabled && fresh.pool.length === 1 && fresh.pool.some((e) => poolKey(e) === key) && edit.expect.turnsOff !== true) {
+      const error = new Error("This is now the last model in the Router pool, so removing it turns Botkins Router off. It has been loaded again: confirm once more.");
+      error.code = "CONFLICT";
+      throw error;
+    }
+    const pool = !roles.length
+      ? fresh.pool.filter((e) => poolKey(e) !== key)
+      : fresh.pool.some((e) => poolKey(e) === key)
+        ? fresh.pool.map((e) => (poolKey(e) === key ? withRoles(e, roles) : e))
+        : [...fresh.pool, withRoles({ provider, model, ...(typeof edit.source === "string" && edit.source && { source: edit.source }) }, roles)];
+    const next = routerField({ ...fresh, pool, enabled: fresh.enabled && pool.length > 0 });
+    if (!next.enabled && fresh.enabled) this.release(fresh);
+    this.ws.state.settings.router = next;
+    if (next.enabled) this.dropStale();
+    this.ws.clearCatalogs?.();
+    this.ws.save();
+    return this.status();
   }
   /** Every scope that chose the router gets a real model again (the router was switched off). */
   release(router = this.settings) {
@@ -1069,7 +1171,7 @@ export class Router {
       // Track scope / complexity shifts: if consecutive turns require a higher tier, OR the decision model flags a
       // clear scope shift into higher-tier or different-domain work, break stickiness and promote the session model.
       const neededTier = scores ? requiredTier(scores, level) : LEVELS[level].parent;
-      const stickyTier = h.router?.tier;
+      const stickyTier = this.stickyTier(h, router);
       let complexityShift = false;
       if (h.router && scores) {
         const tierHigher = (RANK[neededTier] ?? 1) > (RANK[stickyTier] ?? 1);
@@ -1125,7 +1227,7 @@ export class Router {
       record.parent = h.router?.choice ? { ...h.router.choice, role: "parent" } : this.resolve(routerChoice(level), h);
       this.noteParentSwitch(chat, run, level, env.catalog, speaker ? { holder: h, botId: bot?.id } : undefined);
       if (domain !== "general") record.domain = domain;
-      const parentTier = h.router?.tier ?? LEVELS[level].parent;
+      const parentTier = this.stickyTier(h, router) ?? LEVELS[level].parent;
       const chosen = choosePattern(scores, level, parentTier, { depth });
       record.reason = chosen.reason;
       if (chosen.limit) Object.assign(record, { limit: chosen.limit, wanted: chosen.wanted });
@@ -1181,6 +1283,18 @@ export class Router {
       }
     }
   }
+  /**
+   * The tier a chat's sticky model works at: the tier it was picked for, or its strongest role when higher. A model
+   * that is both Balanced and Frontier already meets frontier work, so the turn stays Single on it rather than
+   * escalating from that model to the same model.
+   */
+  stickyTier(chat, router = this.settings) {
+    const s = chat?.router;
+    if (!s) return undefined;
+    const entry = s.choice ? (router?.pool ?? []).find((e) => poolKey(e) === poolKey(s.choice)) : undefined;
+    const top = topTier(entry);
+    return top && (RANK[top] ?? -1) > (RANK[s.tier] ?? -1) ? top : s.tier;
+  }
   /** Notes a decision call on a trace: its model, tokens, price and latency, or why it fell back. */
   noteDecision(record, scored) {
     if (scored.decision) {
@@ -1205,7 +1319,7 @@ export class Router {
     run1.run = run;
     let result = null;
     if (chosen.pattern === "critique") result = await this.critique(router, env, { needs, minContext, chosen, ctx, run1, record, domain, level, writable });
-    if (result === null) result = await this.cascade(router, env, { needs, minContext, chosen, ctx, prompt, level, parentTier, run1, record, writable, domain });
+    if (result === null) result = await this.cascade(router, env, { needs, minContext, chosen, ctx, prompt, level, parentTier, run1, record, writable, domain, hard });
     return result;
   }
   /** One router worker, on a pool model, through the subagent pipeline. Returns its reply text, or null when it failed. */
@@ -1242,13 +1356,26 @@ export class Router {
    * whether the draft is good enough, and a stronger model takes over when it falls short. Works across Lite,
    * Balanced, and Ultra (including Balanced/Ultra where a balanced model drafts and a frontier model escalates).
    */
-  async cascade(router, env, { needs, minContext = 0, chosen, ctx, prompt, level, run1, record, writable = false, domain }) {
+  async cascade(router, env, { needs, minContext = 0, chosen, ctx, prompt, level, run1, record, writable = false, domain, hard = false }) {
     const required = RANK[chosen.required] ?? 1;
     const draftRank = Math.max(required - 1, 0);
     const pickWithContext = (tier, exclude = [], opts = {}) =>
       pick(router, tier, env, { needs, minContext, exclude, domain, level, ...opts }) ?? pick(router, tier, env, { needs, exclude, domain, level, ...opts });
     const drafter = required > 0 ? pickWithContext(TIER_OF_RANK[draftRank], [], { preferCheap: level === "lite" }) : null;
-    const strong = pickWithContext(chosen.required, drafter ? [drafter.entry] : [], { preferCheap: false });
+    let strong = pickWithContext(chosen.required, drafter ? [drafter.entry] : [], { preferCheap: false });
+    // A drafter that also holds the escalation role (Balanced + Frontier): another model of that tier takes over
+    // when there is one; else the same model only when it is asked for more reasoning; else there is nothing to
+    // escalate to, and the turn stays Single on its own model.
+    if (drafter && drafter.tier !== chosen.required && hasRole(drafter.entry, chosen.required) && strong?.tier !== chosen.required) {
+      const draftEffort = effortFor(level, drafter.offered, { hard, role: "draft" });
+      const escalateEffort = effortFor(level, drafter.offered, { hard, role: "escalate" });
+      if (effortRank(escalateEffort) > effortRank(draftEffort)) strong = { ...drafter, tier: chosen.required };
+      else {
+        record.pattern = "single";
+        record.fallback ??= "no-distinct-escalation";
+        return null;
+      }
+    }
     record.pattern = "cascade";
     let draft = null;
     if (drafter && drafter.tier !== strong?.tier) {
@@ -1432,7 +1559,7 @@ export class Router {
     const speaker = r.botId && run.routers?.includes(r);
     const requests = speaker ? (run.usage?.requests ?? []).slice(r.requestsFrom ?? 0, r.requestsTo) : run.usage?.requests;
     try {
-      const frontier = (this.settings?.pool ?? []).find((e) => e.tier === "frontier") ?? null;
+      const frontier = (this.settings?.pool ?? []).find((e) => hasRole(e, "frontier")) ?? null;
       // Preserve null when any decision call ran without a known API price (never coerce unknown decision spend to $0).
       const hasDecisionSpend = !!r.decisionModel && (r.spend.input > 0 || r.spend.output > 0);
       const rawDecisionApi = hasDecisionSpend

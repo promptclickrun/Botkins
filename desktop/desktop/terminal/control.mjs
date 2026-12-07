@@ -631,7 +631,8 @@ export function controlApi(service) {
     },
     /**
      * Botkins Router ("model-router-v1", desktop/router.mjs): with no patch, its settings, pool and the models it can
-     * use; with one ({ enabled?, preferPlan?, add?: [ref], remove?: [ref], tier?: { ref: tier } }) it changes them.
+     * use; with one ({ enabled?, preferPlan?, add?: [ref], remove?: [ref], tier?: { ref: tier }, roles?: { ref: [tier] } })
+     * it changes them. `roles` replaces a model's roles (the first is its primary); `tier` is the older single role.
      */
     "models.router": async ([patch]) => {
       if (patch == null) return workspace.routerStatus();
@@ -654,8 +655,16 @@ export function controlApi(service) {
         const entry = pool.find((e) => key(e) === ref || e.model === ref);
         if (!entry) throw new ControlError(ref + " isn't in the Router pool. Add it with --add first.", "NOT_FOUND");
         entry.tier = String(tier);
+        delete entry.roles;
       }
-      const change = { ...(patch.add || patch.remove || patch.tier ? { pool } : {}), ...(patch.enabled !== undefined && { enabled: patch.enabled === true }), ...(patch.preferPlan !== undefined && { preferPlan: patch.preferPlan === true }) };
+      for (const [ref, roles] of Object.entries(patch.roles ?? {})) {
+        const entry = pool.find((e) => key(e) === ref || e.model === ref);
+        if (!entry) throw new ControlError(ref + " isn't in the Router pool. Add it with --add first.", "NOT_FOUND");
+        if (!Array.isArray(roles) || !roles.length) throw new ControlError("Give " + ref + " at least one role.", "BAD_ARGUMENT");
+        entry.roles = roles.map(String);
+        entry.tier = entry.roles[0];
+      }
+      const change = { ...(patch.add || patch.remove || patch.tier || patch.roles ? { pool } : {}), ...(patch.enabled !== undefined && { enabled: patch.enabled === true }), ...(patch.preferPlan !== undefined && { preferPlan: patch.preferPlan === true }) };
       try {
         return await workspace.setRouter(change);
       } catch (error) {

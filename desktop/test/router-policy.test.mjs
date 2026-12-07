@@ -21,6 +21,7 @@ import {
   routerChoice,
   routerSaving,
   routerLabel,
+  Router,
 } from "../desktop/router.mjs";
 import { recordCanvas } from "../desktop/canvas.mjs";
 import { jobUsage, usageReport } from "../desktop/usage.mjs";
@@ -681,4 +682,55 @@ test("an attachment's needs filter a dispatched child's model: a picture never g
   const child = log.sent.find((s) => /describe the picture/.test(s.prompt) && /Subagent:/.test(s.prompt));
   assert.ok(child);
   assert.ok(["see-1", "big-1"].includes(child.model), "a vision model took the child: " + child.model);
+});
+
+// ── router-multi-role: the engine with one model in several tiers ──────────────────────────────
+
+/** A Router on a stub workspace whose workers only record what they were asked to run. */
+function cascadeRig(pool, catalog) {
+  const providers = new Map(["claude", "codex", "copilot"].map((id) => [id, { id, name: id, capabilities: {} }]));
+  const env = { catalog, providers: { byId: providers, for: (c) => providers.get(c.provider), isEnabled: () => true }, holds: null, price: { cost: () => 1 } };
+  const router = new Router({ state: { settings: { router: pool, decisionModel: null } }, saveSoon() {} });
+  router.judge = async () => ({ accept: false, p: 0.2 });
+  const ran = [];
+  const run1 = async (c, _body, role) => (ran.push({ model: c.entry.model, role, effort: effortFor("balanced", c.offered, { role }) }), "answer from " + c.entry.model);
+  run1.live = () => true;
+  run1.run = { route: [] };
+  const record = () => ({ workers: [], spend: { input: 0, output: 0 } });
+  return { router, env, ran, run1, record };
+}
+
+test("router-multi-role: Cascade never escalates from a model to the same model at the same effort", async () => {
+  const flat = [{ provider: "claude", id: "big-1", name: "Big", available: true }];
+  const solo = { enabled: true, pool: [{ provider: "claude", model: "big-1", tier: "balanced", roles: ["balanced", "frontier"] }] };
+  const a = cascadeRig(solo, flat);
+  const rec = a.record();
+  const out = await a.router.cascade(solo, a.env, { chosen: { pattern: "cascade", required: "frontier" }, ctx: "do it", prompt: "do it", level: "balanced", run1: a.run1, record: rec });
+  assert.equal(out, null, "nothing to escalate to: the parent answers alone");
+  assert.equal(a.ran.length, 0, "no pointless draft and no same-model escalation");
+  assert.equal(rec.pattern, "single");
+  assert.equal(rec.fallback, "no-distinct-escalation");
+
+  // The same model asked for more reasoning is a real escalation.
+  const efforts = [{ provider: "claude", id: "big-1", name: "Big", available: true, efforts: ["low", "medium", "high"] }];
+  const b = cascadeRig(solo, efforts);
+  await b.router.cascade(solo, b.env, { chosen: { pattern: "cascade", required: "frontier" }, ctx: "x", prompt: "x", level: "balanced", run1: b.run1, record: b.record() });
+  assert.deepEqual(b.ran.map((r) => [r.model, r.role]), [["big-1", "draft"], ["big-1", "escalate"]]);
+  assert.ok(["low", "minimal", "medium", "high"].indexOf(b.ran[1].effort) > ["low", "minimal", "medium", "high"].indexOf(b.ran[0].effort), "the escalation asks for more effort");
+
+  // With another frontier model in the pool, that one takes over.
+  const two = { enabled: true, pool: [...solo.pool, { provider: "codex", model: "gpt-big", tier: "frontier" }] };
+  const c = cascadeRig(two, [...flat, { provider: "codex", id: "gpt-big", name: "GPT Big", available: true }]);
+  await c.router.cascade(two, c.env, { chosen: { pattern: "cascade", required: "frontier" }, ctx: "x", prompt: "x", level: "balanced", run1: c.run1, record: c.record() });
+  assert.deepEqual(c.ran.map((r) => [r.model, r.role]), [["big-1", "draft"], ["gpt-big", "escalate"]]);
+});
+
+test("router-multi-role: a sticky model that is also Frontier meets frontier work, so the turn stays Single on it", () => {
+  const pool = { enabled: true, pool: [{ provider: "claude", model: "big-1", tier: "balanced", roles: ["balanced", "frontier"] }, { provider: "claude", model: "mid-1", tier: "balanced" }] };
+  const router = new Router({ state: { settings: { router: pool } } });
+  const on = (model) => ({ router: { choice: { provider: "claude", model }, tier: "balanced", level: "balanced", boundary: 0 } });
+  assert.equal(router.stickyTier(on("big-1")), "frontier");
+  assert.equal(choosePattern(NEEDS_FRONTIER, "balanced", router.stickyTier(on("big-1"))).pattern, "single", "no escalation from Big to Big");
+  assert.equal(router.stickyTier(on("mid-1")), "balanced", "a single-role model keeps the tier it was picked for");
+  assert.equal(choosePattern(NEEDS_FRONTIER, "balanced", router.stickyTier(on("mid-1"))).pattern, "cascade");
 });

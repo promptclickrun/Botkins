@@ -11,8 +11,10 @@ import { api, attempt, callHost } from "@/state/link";
 import { useApp } from "@/state/store";
 import { activeSettingsHostId, shouldCommitHostList } from "@/state/unified";
 import { EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, space, T, useTheme } from "@/ui";
-import { changePool, LEVEL_TEXT, poolGroups, ROUTER_LEVELS, ROUTER_TIERS, routerSetupNote, TIER_TEXT, type RouterModel, type RouterSetting, type RouterStatus, type RouterTier } from "./modelRouter";
+import { applyPoolEdit, entryRoles, LEVEL_TEXT, poolGroups, removeQuestion, ROUTER_LEVELS, ROUTER_TIERS, routerSetupNote, TIER_TEXT, toggleRole, type PoolChange, type RouterModel, type RouterModelEdit, type RouterSetting, type RouterStatus, type RouterTier } from "./modelRouter";
 
+/** A pool model's roles, in words. */
+const rolesText = (m: RouterModel) => entryRoles(m).map((t) => TIER_TEXT[t].label).join(" + ");
 const billingWord = (m: RouterModel) => (m.billing === "plan" ? "Plan" : m.billing === "local" ? "Local" : m.billing === "credits" ? "Credits" : "API");
 
 /** The router's status for the settings computer, and its saves. Status is tagged with its host so a save never crosses computers. */
@@ -47,25 +49,64 @@ function useRouterStatus() {
   }, [load, targetHostId, settings?.router, settings?.decisionModel]);
   const status = loaded && loaded.hostId === targetHostId ? loaded.status : undefined;
   const boundHostId = status ? targetHostId : null;
+  /** Sends one patch to the computer this page shows. Undefined when it refused or the page moved on. */
+  const send = (reqHost: string | null, patch: Partial<RouterSetting> | { edit: RouterModelEdit }) =>
+    attempt(
+      unified
+        ? reqHost
+          ? callHost<RouterStatus>(reqHost, "setRouter", patch)
+          : Promise.reject(new Error("Computer changed while loading. Reopen this page and try again."))
+        : api.setRouter(patch),
+    );
+  /** Whether a request begun for `reqHost` as number `seq` may still change the screen. */
+  const current = (reqHost: string | null, seq: number) => shouldCommitHostList({ requestHostId: reqHost, currentHostId: targetHostRef.current, requestSeq: seq, latestSeq: loadSeqRef.current });
   const save = async (patch: Partial<RouterSetting>) => {
     setBusy(true);
     const reqHost = boundHostId;
     const seq = ++loadSeqRef.current;
-    const req = unified
-      ? reqHost
-        ? callHost<RouterStatus>(reqHost, "setRouter", patch)
-        : Promise.reject(new Error("Computer changed while loading. Reopen this page and try again."))
-      : api.setRouter(patch);
-    const next = await attempt(req);
-    if (next && shouldCommitHostList({ requestHostId: reqHost, currentHostId: targetHostRef.current, requestSeq: seq, latestSeq: loadSeqRef.current })) {
-      setLoaded({ hostId: reqHost, status: next });
-    }
+    const next = await send(reqHost, patch);
+    if (next && current(reqHost, seq)) setLoaded({ hostId: reqHost, status: next });
     setBusy(false);
   };
-  const change = (m: RouterModel, c: { inPool?: boolean; tier?: RouterTier }) => {
+  /** Taking a model out (its menu item, or its last role) asks first: one path for both. */
+  const confirmRemove = (m: RouterModel, base: RouterStatus) =>
+    new Promise<boolean>((resolve) =>
+      Alert.alert("Remove from pool?", removeQuestion(m, base), [
+        { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+        { text: "Remove from pool", style: "destructive", onPress: () => resolve(true) },
+      ], { cancelable: true, onDismiss: () => resolve(false) }),
+    );
+  const change = async (m: RouterModel, c: PoolChange) => {
     if (!status) return;
-    const pool = changePool(status.pool, m, c);
-    void save({ pool, ...(status.enabled && !pool.length && { enabled: false }) });
+    const reqHost = boundHostId;
+    const shown = status;
+    setBusy(true);
+    let seq = ++loadSeqRef.current;
+    // Anything this edit shows, sends or reloads happens only while the page still shows the same computer and no
+    // newer request has started: after a switch, nothing is sent.
+    const stillHere = () => current(reqHost, seq);
+    const show = (s: RouterStatus) => {
+      if (stillHere()) setLoaded({ hostId: reqHost, status: s });
+    };
+    const read = (): Promise<RouterStatus | undefined> => (unified ? (reqHost ? callHost<RouterStatus>(reqHost, "routerStatus") : Promise.resolve(undefined)) : api.routerStatus());
+    await applyPoolEdit({
+      shown,
+      model: m,
+      change: c,
+      confirmRemove: (x) => confirmRemove(x, shown),
+      show,
+      // A refused edit loads the same computer's status again, never an older copy.
+      refresh: () => {
+        if (stillHere()) void attempt(read()).then((s) => s && show(s));
+      },
+      latest: async () => (stillHere() ? read() : undefined),
+      send: async (patch) => {
+        if (!stillHere()) return undefined;
+        seq = ++loadSeqRef.current;
+        return send(reqHost, patch);
+      },
+    });
+    setBusy(false);
   };
   const gate = !on ? "Update Botkins on your computer to use Botkins Router" : !canManage ? "The computer's owner sets up Botkins Router" : null;
   return { gate, status, busy, online, save, change };
@@ -131,7 +172,7 @@ export default function Router() {
   );
 }
 
-/** Models › Botkins Router › a provider: its models, each in or out of the pool with a tier. */
+/** Models › Botkins Router › a provider: its models, each in or out of the pool with one or more roles. */
 export function RouterPool() {
   const { provider } = useLocalSearchParams<{ provider?: string }>();
   const { colors } = useTheme();
@@ -142,13 +183,6 @@ export function RouterPool() {
   if (!status) return <Page title={title}><Loading /></Page>;
   if (!group) return <Page title={title}><EmptyState title="This provider has no models now" /></Page>;
   const live = online && !busy;
-  const remove = (m: RouterModel) => {
-    const last = status.enabled && status.pool.length === 1;
-    Alert.alert("Remove " + m.name + " from the pool?", last ? "It's the last model, so Botkins Router turns off." : undefined, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Remove", style: "destructive", onPress: () => change(m, { inPool: false }) },
-    ]);
-  };
   return (
     <Page title={title}>
       <Group>
@@ -158,14 +192,14 @@ export function RouterPool() {
             <Row
               title={m.name}
               titleLines={2}
-              subtitle={[m.inPool ? TIER_TEXT[m.tier].label : "Not in pool", billingWord(m), !m.available && "Unavailable", m.held && "On hold"].filter(Boolean).join(" · ")}
+              subtitle={[m.inPool ? rolesText(m) : "Not in pool", billingWord(m), !m.available && "Unavailable", m.held && "On hold"].filter(Boolean).join(" · ")}
               subtitleLines={2}
               trailing={m.inPool ? <Check size={18} color={colors.accent} strokeWidth={2.6} /> : undefined}
               chevron
               disabled={!live || !canAdd}
             />
           );
-          if (!live || !canAdd) return <Row key={m.provider + "/" + m.model} title={m.name} titleLines={2} subtitle={[m.inPool ? TIER_TEXT[m.tier].label : "Not in pool", billingWord(m), !m.available && "Unavailable", m.held && "On hold"].filter(Boolean).join(" · ")} subtitleLines={2} trailing={m.inPool ? <Check size={18} color={colors.accent} strokeWidth={2.6} /> : undefined} disabled />;
+          if (!live || !canAdd) return <Row key={m.provider + "/" + m.model} title={m.name} titleLines={2} subtitle={[m.inPool ? rolesText(m) : "Not in pool", billingWord(m), !m.available && "Unavailable", m.held && "On hold"].filter(Boolean).join(" · ")} subtitleLines={2} trailing={m.inPool ? <Check size={18} color={colors.accent} strokeWidth={2.6} /> : undefined} disabled />;
           return (
             <MenuView
               key={m.provider + "/" + m.model}
@@ -181,15 +215,16 @@ export function RouterPool() {
                   title: TIER_TEXT[t].label,
                   subtitle: TIER_TEXT[t].about + (t === m.suggestedTier ? " · Suggested" : ""),
                   attributes: { disabled: !canAdd },
-                  state: m.inPool && m.tier === t ? ("on" as const) : ("off" as const),
+                  state: m.inPool && entryRoles(m).includes(t) ? ("on" as const) : ("off" as const),
                 })),
               ]}
               onPressAction={({ nativeEvent }) => {
                 if (nativeEvent.event === "pool") {
-                  if (m.inPool) remove(m);
-                  else change(m, { inPool: true });
+                  void change(m, { inPool: !m.inPool });
                 } else {
-                  change(m, { inPool: true, tier: nativeEvent.event.slice(5) as RouterTier });
+                  // Roles toggle: a model can be Balanced and Frontier at once. Its last role off takes it out, which asks first.
+                  const role = nativeEvent.event.slice(5) as RouterTier;
+                  void change(m, m.inPool ? { roles: toggleRole(entryRoles(m), role) } : { inPool: true, roles: [role] });
                 }
               }}
               shouldOpenOnLongPress={false}
