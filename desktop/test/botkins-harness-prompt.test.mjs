@@ -17,6 +17,7 @@ test("the Botkins harness prompt names the Botkins harness, not Pi", () => {
   const out = botkinsHarnessPrompt(PI, "You are Testy.");
   assert.ok(out.startsWith("You are a coding assistant running inside " + HARNESS_IDENTITY + ". Help users"));
   assert.doesNotMatch(out, /inside pi\b/i);
+  assert.doesNotMatch(out, /\bpi sdk\b/i);
   assert.doesNotMatch(out, /PI_\*/);
   assert.doesNotMatch(out, /<docs>|Pi documentation/);
   assert.match(out, /<rules>\n- Use read to examine files instead of cat or sed\.\n- Be concise in your responses\n<\/rules>/);

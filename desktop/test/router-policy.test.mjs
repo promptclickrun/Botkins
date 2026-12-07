@@ -422,7 +422,7 @@ test("routed parent → task → pipeline stage: the policy persists on the task
   const pinnedRun = ws2.state.runs.find((r) => r.taskId === p2.id);
   assert.equal(pinnedRun.router, undefined, "an explicit task model is not routed");
   assert.equal(pinnedRun.routerPolicy?.job, parentRun.id, "pinned task keeps job linkage");
-  assert.equal(log.sent.filter((s) => s.prompt.includes("pinned follow-up")).at(-1)?.model, "small-1");
+  assert.equal(log.sent.find((s) => s.id.startsWith(pinnedRun.chatId))?.model, "small-1");
   // The whole job's usage, once (parent + routed task + pinned task).
   const job = jobUsage(ws2.state, parentRun.id);
   assert.equal(job.runs, 3);
@@ -566,6 +566,81 @@ test("ordinary teammate ask without model override works even if catalog lookup 
   await settle(ws);
   const reply = ws.chat(chat).messages.findLast((m) => m.role === "assistant");
   assert.equal(reply.text, "teammate ok");
+});
+
+test("Fusion parity: plugins and long prompts (>4KB) still run Cascade/Critique; Cascade drafters can write while Critique reviewers stay read-only", async (t) => {
+  const { ws } = setup(t, { answer: byWords });
+  await ws.setRouter({ enabled: true, pool });
+  // Simulate a bot with an active plugin attached (keep other plugin hooks intact).
+  ws.plugins = Object.assign(Object.create(Object.getPrototypeOf(ws.plugins)), ws.plugins, { hasFor: () => true });
+  const chat = ws.createChat("pip");
+  ws.chat(chat).approval = "all";
+  await ws.setModel("chat", chat, routerChoice("balanced"));
+  const spawned = [];
+  const origOpen = ws.openSession.bind(ws);
+  ws.openSession = async (view, bot, run, task) => {
+    if (view?.subagent) spawned.push({ label: view.title, readOnly: !!view.readOnlyWorker, model: view.model?.model });
+    return origOpen(view, bot, run, task);
+  };
+  // Prompt over 4KB (old MAX_MESSAGE) with plugins enabled: must still run Cascade, and drafter/escalator are writable.
+  await ws.send(chat, "hard bug fix " + "x".repeat(5000));
+  await settle(ws);
+  const cascadeRun = ws.state.runs.find((r) => r.chatId === chat);
+  assert.equal(cascadeRun.router.held, undefined, "neither plugins nor 5KB prompt held Cascade back");
+  assert.equal(cascadeRun.router.pattern, "cascade");
+  assert.ok(spawned.length >= 2 && spawned.every((s) => s.readOnly === false), "Cascade drafter and escalator run writable under chat permissions");
+
+  // Critique reviewers must remain strictly read-only even with approval = all.
+  spawned.length = 0;
+  await ws.setModel("chat", chat, routerChoice("ultra"));
+  await ws.send(chat, "huge distributed storage redesign");
+  await settle(ws);
+  assert.ok(spawned.some((s) => s.label.includes("Review 1") && s.readOnly === true), "Critique reviewers stay strictly read-only");
+  assert.ok(spawned.some((s) => s.label.includes("Review 2") && s.readOnly === true), "second Critique reviewer stays strictly read-only");
+});
+
+test("Fusion parity: sustained complexity shift breaks stickiness, context window filters candidates & shows conservative router limit, and routed chats include balanced router guidance", async (t) => {
+  const { ws } = setup(t, { answer: byWords });
+  const origModels = ws.providers.models.bind(ws.providers);
+  ws.providers.models = async () =>
+    (await origModels()).map((m) => ({
+      ...m,
+      contextWindow: m.id === "small-1" ? 32_000 : m.id === "mid-1" ? 128_000 : 200_000,
+    }));
+  await ws.setRouter({ enabled: true, pool });
+  // Virtual router catalog entry exposes the conservative (smallest) pool contextWindow.
+  const catalog = await ws.models();
+  const routerModel = catalog.find((m) => m.provider === "botkins-router");
+  assert.equal(routerModel.contextWindow, 32_000);
+
+  // Routed chat gets concise balanced builder + orchestrator guidance; non-routed chat does not.
+  const routedChat = ws.createChat("pip");
+  const plainChat = ws.createChat("pip");
+  await ws.setModel("chat", routedChat, routerChoice("lite"));
+  const routedInstr = ws.instructionsFor(ws.chat(routedChat), ws.bot("pip"));
+  const plainInstr = ws.instructionsFor(ws.chat(plainChat), ws.bot("pip"));
+  assert.match(routedInstr, /## Botkins Router/);
+  assert.match(routedInstr, /builder and an orchestrator/i);
+  assert.match(routedInstr, /Do not dispatch trivial work/i);
+  assert.doesNotMatch(plainInstr, /## Botkins Router/);
+
+  // Two consecutive hard turns on a Lite chat promote the sticky parent across a complexity shift.
+  await ws.send(routedChat, "simple greeting");
+  await settle(ws);
+  assert.equal(ws.chat(routedChat).router.tier, "fast");
+  await ws.send(routedChat, "first hard problem");
+  await settle(ws);
+  assert.equal(ws.chat(routedChat).router.tier, "fast", "one hard turn keeps sticky parent warm");
+  await ws.send(routedChat, "second hard problem");
+  await settle(ws);
+  assert.equal(ws.chat(routedChat).router.tier, "frontier", "sustained complexity shift promoted sticky parent");
+
+  // Context window filtering: a sticky small-1 model breaks when active context exceeds 32k.
+  ws.chat(routedChat).router = { choice: { provider: "copilot", model: "small-1" }, tier: "fast", level: "lite", boundary: 0 };
+  ws.chat(routedChat).context = { current: 40_000 };
+  await ws.send(routedChat, "simple follow-up in huge thread");
+  await settle(ws);
+  assert.notEqual(ws.chat(routedChat).router.choice.model, "small-1", "model whose context window is too small is skipped");
 });
 
 test("an attachment's needs filter a dispatched child's model: a picture never goes to a text-only model", async (t) => {

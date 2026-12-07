@@ -501,9 +501,9 @@ export class Subagents {
         const started = await hook("onSubagentStart", {});
         if (over()) throw new Error("Subagent stopped.");
         const extra = typeof started?.additionalContext === "string" && started.additionalContext.trim() ? started.additionalContext.trim() + "\n\n" : "";
-        // A routed child that runs Cascade or Critique: read-only drafts and reviews first, handed to it as data; the
-        // child is then the one step that may write (desktop/router.mjs preWork). Its trace is on the parent run.
-        const prepared = spec.plan && spec.plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, spec.plan, { body: spec.body, attachments: task.attachments }).catch(() => "") : "";
+        // A routed child that runs Cascade or Critique: Cascade drafts/escalates (writable when this subagent is
+        // not readonly), Critique drafts and reviews read-only (desktop/router.mjs preWork). Its trace is on the parent run.
+        const prepared = spec.plan && spec.plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, spec.plan, { body: spec.body, attachments: task.attachments, readonly: spec.readonly === true }).catch(() => "") : "";
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
         const rawPrompt = extra + (whose ? whose + "\n" : "") + this.childTask(spec) + prepared;
         const prompt = spec.routerWorker ? this.ws.scrubOutput(rawPrompt) : rawPrompt;

@@ -297,7 +297,7 @@ test("a routed chat stays on one sticky parent across turns (one decision call p
   assert.ok(ws.state.decisionCalls.some((c) => c.kind === "router"));
 });
 
-test("Cascade: hard work goes to a frontier worker, the parent stays cached and writes the one reply", async (t) => {
+test("Cascade: balanced drafts first, judge decides, escalates to frontier on rejection, parent stays cached", async (t) => {
   const { ws, log } = setup(t, { answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }) });
   ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
   await ws.setRouter({ enabled: true, pool });
@@ -307,19 +307,21 @@ test("Cascade: hard work goes to a frontier worker, the parent stays cached and 
   ws.chat(chat.id).router = { choice: { provider: "copilot", model: "mid-1", reasoningEffort: "low" }, tier: "balanced", level: "balanced", boundary: 0 };
   await ws.send(chat.id, "find the race in the scheduler and fix it");
   await settle(ws);
-  const worker = log.sent.find((s) => /Subagent:/.test(s.prompt));
-  assert.ok(worker, "a worker ran");
-  assert.equal(worker.model, "big-1");
+  const workers = log.sent.filter((s) => /Subagent:/.test(s.prompt));
+  assert.equal(workers.length, 2, "draft worker then frontier escalation worker ran");
+  assert.equal(workers[0].model, "mid-1", "efficient balanced model drafted first");
+  assert.equal(workers[1].model, "big-1", "judge rejected draft and escalated to frontier");
   const parent = log.sent.filter((s) => !/Subagent:/.test(s.prompt)).at(-1);
   assert.equal(parent.model, "mid-1", "the parent kept its sticky model");
   assert.match(parent.prompt, /Botkins Router: cascade/);
   assert.match(parent.prompt, /answer from/);
   const run = ws.state.runs[0];
   assert.equal(run.router.pattern, "cascade");
+  assert.equal(run.router.escalated, "judge-rejected");
   assert.equal(ws.chat(chat.id).childWork, undefined, "the worker's result is never delivered again");
-  // The turn's route: the decision, then the worker, each finished, in order.
+  // The turn's route: the decision, draft, judge, then escalate, each finished, in order.
   const kinds = run.route.map((s) => s.kind);
-  assert.equal(kinds[0], "decision");
+  assert.deepEqual(kinds, ["decision", "draft", "judge", "escalate"]);
   assert.equal(run.route[0].pattern, "cascade");
   assert.ok(run.route.slice(1).some((s) => s.model === "big-1" && s.status === "done" && s.agentId), "the frontier worker is a finished step linked to its helper: " + kinds.join(", "));
   assert.ok(run.route.every((s, i) => s.status !== "running" && s.finished >= s.started && (i === 0 || s.started >= run.route[i - 1].started)));
@@ -407,9 +409,10 @@ test("no gap in features: a picture moves a routed chat off a text-only model, a
   assert.equal(ws.chat(chat.id).router.choice.model, "see-1", "a model that takes pictures answers");
   const parent = log.sent.filter((s) => !/Subagent:/.test(s.prompt)).at(-1);
   assert.equal(parent.model, "see-1");
-  const worker = log.sent.find((s) => /Subagent:/.test(s.prompt));
-  assert.ok(worker && worker.prompt.includes(picture), "the worker is given the attached file");
-  assert.equal(worker.model, "big-1", "the frontier worker takes pictures too");
+  const workers = log.sent.filter((s) => /Subagent:/.test(s.prompt));
+  assert.ok(workers.length >= 2 && workers.every((w) => w.prompt.includes(picture)), "every worker is given the attached file");
+  assert.equal(workers[0].model, "see-1", "the balanced drafter takes pictures");
+  assert.equal(workers[1].model, "big-1", "the frontier escalation worker takes pictures too");
 });
 
 test("/model router and subagent_run model \"router\" work like any model", async (t) => {

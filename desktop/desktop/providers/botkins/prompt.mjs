@@ -1,7 +1,7 @@
 import { botkinsPrompt } from "../pi/extension-shared.mjs";
 
 /** How the Botkins harness names itself in the opening line of the system prompt. */
-export const HARNESS_IDENTITY = "the Botkins harness, the agent runtime Botkins runs in-process (built on the Pi SDK)";
+export const HARNESS_IDENTITY = "the Botkins harness inside the Botkins Agent app";
 
 // Pi's own opener (1.x wording and the earlier "expert ... operating inside pi" one).
 const PI_OPENER = /\b(?:running|operating) inside pi, a coding agent harness\b/i;
