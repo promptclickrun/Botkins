@@ -255,8 +255,10 @@ export function routeRows(run: RoutedRun, name: (model: string) => string = (m) 
     ...((s.input || s.output) && { tokens: (s.input ?? 0) + (s.output ?? 0) }),
     ...(s.agentId && { agentId: s.agentId }),
   }));
-  // The reply is written after the last handoff ended; its time is known only once the turn ended.
-  rows.push(...replyRow(run, Math.max(run.time, ...steps.map((s) => s.finished ?? s.started))));
+  // The reply is written after the last handoff ended. When a handoff's end isn't known (a restart closed it), neither
+  // is when the reply began: Botkins may have been closed for hours in between.
+  const ends = steps.map((s) => s.finished);
+  rows.push(...replyRow(run, ends.every((end) => end !== undefined) ? Math.max(run.time, ...(ends as number[])) : undefined));
   return rows;
 }
 

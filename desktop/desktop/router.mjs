@@ -43,6 +43,15 @@ const MAX_DRAFT = 12000;
 const MAX_FEEDBACK = 4000;
 /** The most handoffs a turn's route keeps (`run.route`). */
 const MAX_ROUTE = 24;
+/**
+ * Ends a handoff with what its result said: status, end, tokens, ids. Returns whether it did. A step the turn's
+ * end already closed (Stop, an error, a restart) is left exactly as it was: a result that comes later changes nothing.
+ */
+export function finishStep(step, fields) {
+  if (!step || step.status !== "running") return false;
+  Object.assign(step, { finished: Date.now(), ...fields });
+  return true;
+}
 /** How a worker's handoff ended, from its subagent record: done, stopped (cancelled or cut off), or failed. */
 export const settled = (done) => (done?.status === "Done" ? "done" : done?.status === "Stopped" ? "stopped" : "failed");
 /** A worker's label ("Review 2") as its kind of handoff. */
@@ -625,11 +634,10 @@ export class Router {
       const decided = routeStep(run, { kind: "decision", ...(decisionModel?.model && { model: decisionModel.model }), ...(decisionModel?.provider && { provider: decisionModel.provider }) });
       this.ws.saveSoon?.(run);
       const scored = await this.score(chat, prompt, level, { runId: run.id, attachments: message?.attachments?.length ?? 0, project: this.ws.projects?.projectOf?.(chat)?.name });
-      if (decided) {
-        if (scored.decision) Object.assign(decided, { input: scored.decision.input, ...(scored.decision.output && { output: scored.decision.output }) });
-        // A turn that ended while the decision was out already closed its step: that stays as it was.
-        if (decided.status === "running") Object.assign(decided, { finished: Date.now(), ...(scored.fallback ? { status: "skipped", reason: scored.fallback } : { status: "done" }) });
-      }
+      finishStep(decided, {
+        ...(scored.fallback ? { status: "skipped", reason: scored.fallback } : { status: "done" }),
+        ...(scored.decision && { input: scored.decision.input, ...(scored.decision.output && { output: scored.decision.output }) }),
+      });
       if (scored.decision) {
         record.decisionModel = { provider: scored.decision.provider, model: scored.decision.model };
         record.spend.input += scored.decision.input;
@@ -721,9 +729,8 @@ export class Router {
       done = await this.ws.subagents.runWorker(chat, bot, run, task, { label: "Router · " + spec.label, body: spec.body, modelOverride: spec.selection, readonly: spec.readonly, routerWorker: true });
     } finally {
       const helper = done?.id ? run.agents?.find((a) => a.id === done.id) : undefined;
-      Object.assign(step, { ...(done?.id && { agentId: done.id }), ...(helper?.input && { input: helper.input }), ...(helper?.output && { output: helper.output }) });
-      // A step the turn's end already closed keeps that; a stopped worker is stopped, not failed.
-      if (step.status === "running") Object.assign(step, { finished: Date.now(), status: settled(done) });
+      // A stopped worker is stopped, not failed.
+      finishStep(step, { status: settled(done), ...(done?.id && { agentId: done.id }), ...(helper?.input && { input: helper.input }), ...(helper?.output && { output: helper.output }) });
       this.ws.saveSoon?.(run);
     }
     record.workers.push({ ...spec.selection, role: spec.label.toLowerCase(), tier: spec.tier, ok: done?.status === "Done" });
@@ -747,9 +754,15 @@ export class Router {
         this.ws.saveSoon?.(run1.run);
         const before = { input: record.spend.input, output: record.spend.output };
         const verdict = await this.judge(prompt, draft, level, record.spend);
-        Object.assign(judged, { ...(record.spend.input > before.input && { input: record.spend.input - before.input }), ...(record.spend.output > before.output && { output: record.spend.output - before.output }) });
-        if (judged.status === "running") Object.assign(judged, { finished: Date.now(), status: verdict ? (verdict.accept ? "accepted" : "rejected") : "failed", ...(verdict && { p: verdict.p }) });
+        const counted = finishStep(judged, {
+          status: verdict ? (verdict.accept ? "accepted" : "rejected") : "failed",
+          ...(verdict && { p: verdict.p }),
+          ...(record.spend.input > before.input && { input: record.spend.input - before.input }),
+          ...(record.spend.output > before.output && { output: record.spend.output - before.output }),
+        });
         this.ws.saveSoon?.(run1.run);
+        // A verdict that came after the turn was stopped is not the turn's: the route and the trace leave it out.
+        if (!counted) return null;
         record.judge = verdict ? { accepted: verdict.accept, p: verdict.p } : { accepted: false, error: true };
         if (verdict?.accept) return draft;
       }

@@ -2,6 +2,7 @@
 // and a reasoning effort for each turn with one Decision Model call; the parent chat stays on one sticky model so its
 // cache stays warm; Cascade and Critique run on bounded workers; every failure fails open; savings are recorded.
 import test from "node:test";
+import { closeRoute } from "../desktop/canvas.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -482,6 +483,30 @@ test("turning the router off while a turn is scoring starts no worker, and empty
   await ws.setRouter({ enabled: false, pool: [] });
   assert.equal(isRouterChoice(ws.state.settings.model), false, "the default is a real model again");
   assert.equal(ws.state.settings.model.model, "small-1", "the old pool's model was used");
+});
+
+test("a decision that answers after the turn's handoffs were closed (Stop) changes nothing on its step", async (t) => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const { ws } = setup(t, { answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }) });
+  ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
+  await ws.setRouter({ enabled: true, pool });
+  const chatId = ws.createChat("pip");
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  ws.chat(chatId).router = { choice: { provider: "copilot", model: "mid-1" }, tier: "balanced", level: "balanced", boundary: 0 };
+  const score = ws.router.score.bind(ws.router);
+  ws.router.score = async (...args) => { const result = await score(...args); await gate; return result; };
+  void ws.send(chatId, "fix the scheduler race");
+  for (let i = 0; i < 5; i++) await tick();
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  const step = run.route.find((s) => s.kind === "decision");
+  assert.equal(step.status, "running");
+  // What Stop does at the turn's end (finishCanvas), while the decision is still out.
+  closeRoute(run, 123);
+  const closed = structuredClone(step);
+  release();
+  await settle(ws);
+  assert.deepEqual(step, closed, "no status, end, tokens or reason from the late answer");
 });
 
 test("a reviewer can't write, even where the chat says always allow", async (t) => {

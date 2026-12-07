@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { handoffLine, handoffSlot, routeRows, turnTag } from "../src/shared/modelRouter.ts";
 import { closeRoute } from "../desktop/canvas.mjs";
-import { settled } from "../desktop/router.mjs";
+import { finishStep, settled } from "../desktop/router.mjs";
 
 const name = (id) => ({ "small-1": "Small", "big-1": "Big", "mid-1": "Mid" })[id] ?? id;
 const run = {
@@ -99,4 +99,24 @@ test("only a completed turn's reply has a time", () => {
   const base = { id: "r", time: 0, finished: 10, model: { model: "mid-1" }, route: [{ id: "d", kind: "decision", started: 0, finished: 2, status: "done" }] };
   assert.equal(routeRows({ ...base, status: "Completed" }).at(-1).ms, 8);
   assert.equal(routeRows({ ...base, status: "Interrupted" }).at(-1).ms, undefined);
+});
+
+test("a worker's or judge's result that comes after the step was closed changes nothing on it", () => {
+  const worker = { id: "draft-1", kind: "draft", started: 1, status: "running" };
+  const judge = { id: "judge-2", kind: "judge", started: 2, status: "running" };
+  const run = { route: [worker, judge] };
+  closeRoute(run, 9);
+  const before = structuredClone(run.route);
+  assert.equal(finishStep(worker, { status: "done", agentId: "sub-1", input: 50, output: 5 }), false);
+  assert.equal(finishStep(judge, { status: "accepted", p: 0.9, input: 10 }), false);
+  assert.deepEqual(run.route, before);
+  const open = { id: "x", kind: "draft", started: 1, status: "running" };
+  assert.equal(finishStep(open, { status: "done", agentId: "sub-2" }), true);
+  assert.equal(open.agentId, "sub-2");
+  assert.ok(open.finished >= 1);
+});
+
+test("a completed turn whose last handoff has no known end shows no reply time", () => {
+  const recovered = { id: "r", time: 0, finished: 10_000_000, status: "Completed", model: { model: "mid-1" }, route: [{ id: "d", kind: "draft", started: 5, status: "stopped" }] };
+  assert.equal(routeRows(recovered).at(-1).ms, undefined);
 });
