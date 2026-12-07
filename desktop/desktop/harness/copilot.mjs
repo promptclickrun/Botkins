@@ -147,30 +147,40 @@ export function choiceSchema(schema) {
 }
 
 /**
- * The request's text with its tools' schemas cleaned (cleanSchema), for each API's tool shape, or
- * the text as it came when no schema needed it. Chat Completions, the API Copilot serves Gemini
- * on, also gets its anyOf and oneOf in the shape Gemini takes (choiceSchema).
+ * The request's text with its tools' schemas cleaned (cleanSchema) and unsupported Responses fields
+ * stripped (Copilot Responses rejects `prompt_cache_retention` on models like `mai-code-2`), for each
+ * API's tool shape, or the text as it came when no change was needed. Chat Completions, the API Copilot
+ * serves Gemini on, also gets its anyOf and oneOf in the shape Gemini takes (choiceSchema).
  */
 export function copilotBody(api, body, text) {
-  if (!Array.isArray(body?.tools)) return text;
+  if (!body || typeof body !== "object") return text;
   let changed = false;
-  const tools = body.tools.map((tool) => {
-    if (!tool || typeof tool !== "object") return tool;
-    if (api === "messages" && tool.input_schema) {
-      const next = cleanSchema(tool.input_schema);
-      return next === tool.input_schema ? tool : ((changed = true), { ...tool, input_schema: next });
-    }
-    if (api === "completions" && tool.function?.parameters) {
-      const next = choiceSchema(cleanSchema(tool.function.parameters));
-      return next === tool.function.parameters ? tool : ((changed = true), { ...tool, function: { ...tool.function, parameters: next } });
-    }
-    if (api === "responses" && tool.parameters) {
-      const next = cleanSchema(tool.parameters);
-      return next === tool.parameters ? tool : ((changed = true), { ...tool, parameters: next });
-    }
-    return tool;
-  });
-  return changed ? JSON.stringify({ ...body, tools }) : text;
+  let out = body;
+  if (api === "responses" && "prompt_cache_retention" in out) {
+    const { prompt_cache_retention: _drop, ...rest } = out;
+    out = rest;
+    changed = true;
+  }
+  if (Array.isArray(out.tools)) {
+    const tools = out.tools.map((tool) => {
+      if (!tool || typeof tool !== "object") return tool;
+      if (api === "messages" && tool.input_schema) {
+        const next = cleanSchema(tool.input_schema);
+        return next === tool.input_schema ? tool : ((changed = true), { ...tool, input_schema: next });
+      }
+      if (api === "completions" && tool.function?.parameters) {
+        const next = choiceSchema(cleanSchema(tool.function.parameters));
+        return next === tool.function.parameters ? tool : ((changed = true), { ...tool, function: { ...tool.function, parameters: next } });
+      }
+      if (api === "responses" && tool.parameters) {
+        const next = cleanSchema(tool.parameters);
+        return next === tool.parameters ? tool : ((changed = true), { ...tool, parameters: next });
+      }
+      return tool;
+    });
+    if (changed) out = { ...out, tools };
+  }
+  return changed ? JSON.stringify(out) : text;
 }
 
 /** The address of a Copilot API endpoint, on the host the lent request was for. */

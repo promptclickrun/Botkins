@@ -138,6 +138,10 @@ export function childWorkList(ws, now = Date.now()) {
     if (chat?.main && run.forkId !== chat.activeFork) continue;
     if ((run.finished ?? run.time) < now - CHILD_WORK_KEEP_MS && run.status !== "Working" && !liveRuns.has(run.id)) continue;
     for (const agent of run.agents) {
+      // Nested Router pre-work workers (Draft/Review/Revise/Escalate) launched on behalf of a parent subagent
+      // or teammate ask roll up into that parent task's single row instead of showing duplicate rows (with the
+      // parent stuck on "Starting").
+      if (agent.parentAgentId && run.agents.some((parent) => parent.id === agent.parentAgentId)) continue;
       const row = childRow(ws, run, agent);
       if (row.status === "running" || row.status === "waiting") running.push(row);
       else if ((row.finished ?? row.started) >= now - CHILD_WORK_KEEP_MS) finished.push(row);
@@ -150,13 +154,25 @@ export function childWorkList(ws, now = Date.now()) {
 /** One child as the list shows it. `waiting` means it waits on a request the person has to answer. */
 function childRow(ws, run, agent) {
   const ask = run.teamwork?.find((entry) => entry.id === agent.id);
-  const steps = ask ? ask.steps ?? [] : (run.steps ?? []).filter((step) => step.agentId === agent.id);
+  const nested = (run.agents ?? []).filter((entry) => entry.parentAgentId === agent.id);
+  const nestedIds = nested.length ? new Set(nested.map((entry) => entry.id)) : null;
+  const ownSteps = ask ? ask.steps ?? [] : (run.steps ?? []).filter((step) => step.agentId === agent.id);
+  const nestedSteps = nestedIds ? (run.steps ?? []).filter((step) => nestedIds.has(step.agentId)) : [];
+  const steps = nestedSteps.length ? [...nestedSteps, ...ownSteps].sort((a, b) => (a.started ?? 0) - (b.started ?? 0)) : ownSteps;
   const live = ws.childWork.live.get(agent.id);
-  const open = live ? ws.interactions.openFor(live.task) : [];
+  const nestedOpen = nested.flatMap((entry) => {
+    const childLive = ws.childWork.live.get(entry.id);
+    return childLive ? ws.interactions.openFor(childLive.task) : [];
+  });
+  const open = [...(live ? ws.interactions.openFor(live.task) : []), ...nestedOpen];
   const status = open.length ? "waiting" : STATUS[agent.status] ?? "running";
   const last = steps.at(-1);
+  const activeNested = nested.findLast((entry) => (STATUS[entry.status] ?? "running") === "running");
   const detail = status === "failed" || status === "stopped" ? clip(agent.detail ?? ask?.error, 300) : undefined;
   const scrub = (value) => (typeof value === "string" && value && typeof ws.scrubOutput === "function" ? ws.scrubOutput(value) : value);
+  const intent =
+    clip(scrub(agent.intent ?? ask?.intent), 200) ??
+    (activeNested ? clip(scrub(activeNested.intent) ?? activeNested.name, 200) : undefined);
   return {
     id: agent.id,
     kind: ask ? "teammate" : agent.childWork ? "subagent" : "helper",
@@ -173,7 +189,7 @@ function childRow(ws, run, agent) {
     status,
     started: agent.started,
     ...(agent.finished && { finished: agent.finished }),
-    ...(clip(scrub(agent.intent ?? ask?.intent), 200) && { intent: clip(scrub(agent.intent ?? ask?.intent), 200) }),
+    ...(intent && { intent }),
     ...(last && { latest: stepView(last, scrub) }),
     steps: steps.length,
     ...(detail && { detail: scrub(detail) }),
@@ -195,7 +211,10 @@ export function childWorkDetail(ws, chatId, id) {
   if (!run) return null;
   const agent = run.agents.find((entry) => entry.id === id);
   const ask = run.teamwork?.find((entry) => entry.id === id);
-  const steps = ask ? ask.steps ?? [] : (run.steps ?? []).filter((step) => step.agentId === id);
+  const nestedIds = new Set((run.agents ?? []).filter((entry) => entry.parentAgentId === id).map((entry) => entry.id));
+  const ownSteps = ask ? ask.steps ?? [] : (run.steps ?? []).filter((step) => step.agentId === id);
+  const nestedSteps = nestedIds.size ? (run.steps ?? []).filter((step) => nestedIds.has(step.agentId)) : [];
+  const steps = nestedSteps.length ? [...nestedSteps, ...ownSteps].sort((a, b) => (a.started ?? 0) - (b.started ?? 0)) : ownSteps;
   const scrub = (value) => (typeof value === "string" && value && typeof ws.scrubOutput === "function" ? ws.scrubOutput(value) : value);
   const rawReasoning = (ask?.reasoning ?? agent.reasoning ?? []).filter((r) => typeof r?.text === "string" && r.text.trim());
   const reasoning = rawReasoning.map((r) => ({ id: r.id, text: clip(scrub(r.text), 4000) ?? "", started: r.started, ...(r.finished && { finished: r.finished }) }));
