@@ -178,6 +178,10 @@ test("Coordinator direct routing records the avoided Coordinator triage turn as 
   await settle(ws);
   assert.equal(fake.calls.length, 1);
   assert.equal(ws.chat(chatId).messages.at(-1).botId, "scout");
+  // The coordinator handed the turn to Scout: an agent call, with a row in the chat's Workers notch.
+  const routedRun = ws.state.runs.find((r) => r.chatId === chatId && r.calls?.length);
+  assert.deepEqual(routedRun.calls.map((c) => [c.botId, c.fromBotId, c.via, c.status]), [["scout", "pip", "routed", "done"]]);
+  assert.ok(ws.snapshot().childWork.some((row) => row.chatId === chatId && row.kind === "agent" && row.workerBotId === "scout"));
   const call = ws.state.decisionCalls.at(-1);
   assert.equal(call.kind, "route");
   assert.equal(call.surface, "coordinator");

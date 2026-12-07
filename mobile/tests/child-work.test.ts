@@ -161,10 +161,9 @@ test("filterRunForWorkerLedger removes duplicate ledger workers while keeping ba
   const crew = items.find((i) => i.kind === "crew");
   assert.ok(crew && crew.kind === "crew", "background command still renders a crew card");
   assert.equal(crew.line, "1 command · 1 working", "crew card only shows the non-ledger background command");
-  const rail = items.find((i) => i.kind === "agent-rail");
-  assert.ok(rail && rail.kind === "agent-rail", "non-ledger node call and task handoff keep their inline rail");
-  assert.deepEqual(rail.run.teamwork?.map((a) => a.id), ["node-1"]);
-  assert.equal(rail.run.taskHandoffs?.length, 1);
+  // Agent calls are dividers in the chat, never a rail card: the node call and the task handoff each draw one.
+  assert.equal(items.some((i) => (i.kind as string) === "agent-rail"), false, "no inline agent rail");
+  assert.ok(items.filter((i) => i.kind === "call").length >= 2, "node call and task handoff each draw a call divider");
 
   // When a run only has ledger-covered workers, neither CrewCard, AgentMessageRail, nor helper child steps duplicate them.
   const onlyWorkers = {
@@ -193,9 +192,11 @@ test("filterRunForWorkerLedger removes duplicate ledger workers while keeping ba
     ledgerWorkerIds: new Set(["sub-1", "tm-1"]),
   });
   assert.equal(deduped.some((i) => i.kind === "crew"), false, "no duplicate inline CrewCard");
-  assert.equal(deduped.some((i) => i.kind === "agent-rail"), false, "no duplicate inline AgentMessageRail");
-  assert.equal(deduped.some((i) => i.kind === "live" && i.steps.some((s) => s.id === "own-1")), true, "bot's own non-worker activity stays intact");
-  assert.equal(deduped.some((i) => i.kind === "live" && i.steps.some((s) => s.id === "sub-step-1")), false, "ledger-covered subagent steps do not duplicate inline");
+  assert.equal(deduped.some((i) => (i.kind as string) === "agent-rail"), false, "no inline agent rail");
+  // The ask's "called" divider splits the turn: the bot's own step before it is a row of its own.
+  const shownSteps = deduped.flatMap((i) => (i.kind === "live" || i.kind === "work" ? i.steps : []));
+  assert.equal(shownSteps.some((s) => s.id === "own-1"), true, "bot's own non-worker activity stays intact");
+  assert.equal(shownSteps.some((s) => s.id === "sub-step-1"), false, "ledger-covered subagent steps do not duplicate inline");
 });
 
 test("filterRunForWorkerLedger strips ask_teammate rail steps for ledger workers without resurrecting raw duplicate steps in ActivityPanel, island, or mobile fold", () => {

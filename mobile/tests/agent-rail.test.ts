@@ -183,12 +183,12 @@ test("mobile chatTimeline mixed run: hides correlated rail calls, keeps uncovere
     prefs: { steps: "show", thinking: "show", foldFinishedSteps: false },
   });
 
-  const rails = items.filter((item) => item.kind === "agent-rail");
-  assert.equal(rails.length, 1, "one agent-rail item emitted for the run");
+  // Agent calls are dividers in the chat now (the Workers notch holds their runs), never a rail card.
+  assert.equal(items.some((item) => (item.kind as string) === "agent-rail"), false, "no agent rail in the chat history");
+  assert.ok(items.some((item) => item.kind === "call"), "each agent call draws its dividers");
   const workItems = items.filter((item) => item.kind === "work");
-  assert.equal(workItems.length, 1);
   assert.deepEqual(
-    workItems[0].steps.map((s) => s.id),
+    workItems.flatMap((w) => w.steps).map((s) => s.id),
     ["s1", "s4", "s5"],
     "delegated calls appear once via rail card while uncovered & failed task_create steps remain visible",
   );
@@ -251,9 +251,9 @@ test("mobile legacy rail entries without toolCallId preserve unprovable or ambig
     group: false,
     prefs: { steps: "show", thinking: "show", foldFinishedSteps: false },
   });
+  // Call dividers sit between the steps where each call was sent, so the steps can fall into more than one row.
   const workItems = items.filter((item) => item.kind === "work");
-  assert.equal(workItems.length, 1);
-  assert.deepEqual(workItems[0].steps.map((s) => s.id), ["s-self", "s-unprovable", "s-ask-dup-1", "s-ask-dup-2"]);
+  assert.deepEqual(workItems.flatMap((w) => w.steps).map((s) => s.id), ["s-self", "s-unprovable", "s-ask-dup-1", "s-ask-dup-2"]);
 
   const phoneWork = formatFeedWork(legacyRun);
   const linkParts = baseParts({ runs: [legacyRun] }, {});
@@ -531,7 +531,7 @@ test("alternating node calls and asks consolidate into one collapsed Option B ca
   assert.equal(screen.root.root.findAll((n) => n.props?.accessibilityLabel === "Message to system.run on Mac Studio, Answered" && n.props?.accessible).length, 0);
 });
 
-test("chatTimeline folds finished dispatches into the turn receipt (Option A) and keeps live dispatches visible (Option B)", () => {
+test("chatTimeline draws agent calls as dividers, folded or not, and never as a rail card", () => {
   const finishedInterleaved: Run = {
     id: "r-folded",
     chatId: "c1",
@@ -540,13 +540,8 @@ test("chatTimeline folds finished dispatches into the turn receipt (Option A) an
     finished: T0 + 18_000,
     status: "Completed",
     steps: [{ id: "s1", name: "read_file", label: "Read config", status: "Done", started: T0 + 100, finished: T0 + 400 }],
-    teamwork: [
-      nodeAsk("n1", "answered"),
-      { id: "a1", botId: "glory", message: "Audit", status: "answered", reply: "All clear", started: T0 + 500, finished: T0 + 1000 },
-      nodeAsk("n2", "answered"),
-    ],
+    teamwork: [{ id: "a1", botId: "glory", fromBotId: "alfie", message: "Audit", status: "answered", reply: "All clear", started: T0 + 500, finished: T0 + 1000 }],
   };
-  // Finished + folded (island on): zero standalone agent-rail items; receipt appends dispatch summary.
   const foldedPrefs = { thinking: "show" as const, steps: "open" as const, foldFinishedSteps: true, island: true };
   const foldedItems = chatTimeline({
     messages: [
@@ -557,39 +552,15 @@ test("chatTimeline folds finished dispatches into the turn receipt (Option A) an
     runs: { "r-folded": finishedInterleaved },
     group: false,
     prefs: foldedPrefs,
+    bots: [{ id: "alfie", name: "Alfie" }, { id: "glory", name: "Glory" }],
   });
-  assert.equal(foldedItems.filter((i) => i.kind === "agent-rail").length, 0, "finished dispatches fold into receipt");
-  const foldItem = foldedItems.find((i) => i.kind === "fold");
-  assert.ok(foldItem && foldItem.kind === "fold");
-  assert.match(foldItem.line, /1 ask · 2 node calls/);
+  assert.equal(foldedItems.some((i) => (i.kind as string) === "agent-rail"), false);
+  const calls = foldedItems.filter((i): i is Extract<typeof i, { kind: "call" }> => i.kind === "call");
+  assert.deepEqual(calls.map((c) => c.text), ["Alfie called Glory", "Glory responded"]);
+  const reply = foldedItems.findIndex((i) => i.kind === "message" && i.message.role === "assistant");
+  assert.ok(foldedItems.indexOf(calls[1]) < reply, "the dividers sit before the reply that came after them");
 
-  // Dispatch-only finished turn (0 steps, 0 thoughts) still folds into a receipt with no standalone rail.
-  const dispatchOnly: Run = {
-    id: "r-only",
-    chatId: "c1",
-    title: "Ask team",
-    time: T0,
-    finished: T0 + 5_000,
-    status: "Completed",
-    teamwork: [{ id: "a-fail", botId: "glory", message: "Ping", status: "failed", error: "Timeout", started: T0, finished: T0 + 5_000 }],
-  };
-  const dispatchOnlyItems = chatTimeline({
-    messages: [
-      { role: "user", text: "Ping Glory", runId: "r-only", time: T0 },
-      { role: "assistant", text: "Glory timed out.", runId: "r-only", time: T0 + 5_000 },
-    ],
-    from: 0,
-    runs: { "r-only": dispatchOnly },
-    group: false,
-    prefs: foldedPrefs,
-  });
-  assert.equal(dispatchOnlyItems.filter((i) => i.kind === "agent-rail").length, 0);
-  const onlyFold = dispatchOnlyItems.find((i) => i.kind === "fold");
-  assert.ok(onlyFold && onlyFold.kind === "fold");
-  assert.match(onlyFold.line, /1 ask · 1 failed/);
-  assert.equal(inlineFoldLabel(onlyFold).failed, true, "failed folded dispatch tints the inline receipt");
-
-  // Finished turn whose task handoff is still working keeps its Option B card visible until done.
+  // A task still working: its call divider shows, its end divider not yet.
   const liveHandoff: Run = {
     id: "r-live-task",
     chatId: "c1",
@@ -599,7 +570,6 @@ test("chatTimeline folds finished dispatches into the turn receipt (Option A) an
     status: "Completed",
     taskHandoffs: [{ id: "th1", taskId: "t1", botId: "glory", fromBotId: "alfie", title: "Ship PR", status: "working", started: T0 }],
   };
-  assert.equal(hasLiveDispatches(liveHandoff), true);
   const liveHandoffItems = chatTimeline({
     messages: [
       { role: "user", text: "Hand off", runId: "r-live-task", time: T0 },
@@ -609,6 +579,7 @@ test("chatTimeline folds finished dispatches into the turn receipt (Option A) an
     runs: { "r-live-task": liveHandoff },
     group: false,
     prefs: foldedPrefs,
+    bots: [{ id: "alfie", name: "Alfie" }, { id: "glory", name: "Glory" }],
   });
-  assert.equal(liveHandoffItems.filter((i) => i.kind === "agent-rail").length, 1, "active task handoff stays visible as Option B card");
+  assert.deepEqual(liveHandoffItems.filter((i) => i.kind === "call").map((i) => (i as { text: string }).text), ["Alfie called Glory"]);
 });

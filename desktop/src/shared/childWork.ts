@@ -18,7 +18,8 @@ export type ChildWorkReasoning = { id: string; text: string; started: number; fi
 export type ChildWorkMessage = { role: "user" | "assistant"; text: string; time?: number };
 export type ChildWorkRow = {
   id: string;
-  kind: "subagent" | "teammate" | "helper";
+  /** agent: a bot called to answer a group or project turn. task: a Task Board task handed to another bot. */
+  kind: "subagent" | "teammate" | "helper" | "agent" | "task";
   label: string;
   chatId: string;
   runId: string;
@@ -73,7 +74,9 @@ export const statusTone: Record<ChildWorkStatus, "accent" | "warning" | "positiv
 
 /** What kind of worker it is, in words. */
 export const kindWords = (row: Pick<ChildWorkRow, "kind" | "host">) =>
-  row.kind === "teammate" ? (row.host ? "Teammate on " + row.host : "Teammate") : row.kind === "subagent" ? "Subagent" : "Helper";
+  row.kind === "teammate"
+    ? row.host ? "Teammate on " + row.host : "Teammate"
+    : row.kind === "subagent" ? "Subagent" : row.kind === "agent" ? "Agent" : row.kind === "task" ? "Task" : "Helper";
 
 /**
  * The model a worker runs on, short: "gpt-5.2" for "openai/gpt-5.2". A teammate on another

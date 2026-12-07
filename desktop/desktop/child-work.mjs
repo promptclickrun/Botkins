@@ -132,23 +132,116 @@ export function childWorkList(ws, now = Date.now()) {
   const liveRuns = new Set([...ws.childWork.live.values()].map(({ task }) => task.run?.id));
   const chatById = new Map((ws.state.chats ?? []).map((chat) => [chat.id, chat]));
   const running = [], finished = [];
+  const place = (row) => {
+    if (row.status === "running" || row.status === "waiting") running.push(row);
+    else if ((row.finished ?? row.started) >= now - CHILD_WORK_KEEP_MS) finished.push(row);
+  };
   for (const run of ws.state.runs) {
-    if (!run.agents?.length) continue;
+    if (!run.agents?.length && !run.calls?.length && !run.taskHandoffs?.length) continue;
     const chat = chatById.get(run.chatId);
     if (chat?.main && run.forkId !== chat.activeFork) continue;
-    if ((run.finished ?? run.time) < now - CHILD_WORK_KEEP_MS && run.status !== "Working" && !liveRuns.has(run.id)) continue;
-    for (const agent of run.agents) {
+    const old = (run.finished ?? run.time) < now - CHILD_WORK_KEEP_MS && run.status !== "Working" && !liveRuns.has(run.id);
+    // A task handed to another bot outlives the turn that made it: its row stays while the task works.
+    for (const handoff of run.taskHandoffs ?? []) {
+      const row = handoffRow(ws, run, handoff);
+      if (row && (!old || row.status === "running")) place(row);
+    }
+    if (old) continue;
+    for (const call of run.calls ?? []) place(callRow(ws, run, call));
+    for (const agent of run.agents ?? []) {
       // Nested Router pre-work workers (Draft/Review/Revise/Escalate) launched on behalf of a parent subagent
       // or teammate ask roll up into that parent task's single row instead of showing duplicate rows (with the
       // parent stuck on "Starting").
       if (agent.parentAgentId && run.agents.some((parent) => parent.id === agent.parentAgentId)) continue;
-      const row = childRow(ws, run, agent);
-      if (row.status === "running" || row.status === "waiting") running.push(row);
-      else if ((row.finished ?? row.started) >= now - CHILD_WORK_KEEP_MS) finished.push(row);
+      place(childRow(ws, run, agent));
     }
   }
   const newest = (a, b) => (b.finished ?? b.started) - (a.finished ?? a.started);
   return [...running.sort((a, b) => b.started - a.started), ...finished.sort(newest).slice(0, CHILD_WORK_KEEP)];
+}
+
+const scrubber = (ws) => (value) => (typeof value === "string" && value && typeof ws.scrubOutput === "function" ? ws.scrubOutput(value) : value);
+const CALL_STATUS = { running: "running", done: "done", failed: "failed", stopped: "stopped" };
+/** A task's board status as a worker's: still on it, answered, or ended without an answer. */
+const TASK_STATUS = { later: "running", ready: "running", working: "running", review: "running", blocked: "failed", done: "done", archived: "stopped" };
+
+/** A member's steps and thinking in a group or project turn: the ones it made (desktop/workspace.mjs memberTurn tags them). */
+const callSteps = (run, call) => (run.steps ?? []).filter((step) => step.botId === call.botId && !step.agentId);
+
+/**
+ * A bot that answered a turn because it was called: an @mention, or a project chat handing the
+ * turn to it (`run.calls`, desktop/workspace.mjs). It is a worker row like any other.
+ */
+function callRow(ws, run, call) {
+  const scrub = scrubber(ws);
+  const steps = callSteps(run, call);
+  const last = steps.at(-1);
+  const chat = ws.state.chats.find((entry) => entry.id === run.chatId);
+  const active = ws.active?.get(run.chatId);
+  const live = call.status === "running" && active?.run === run;
+  const waiting = live && active.speaker === call.botId && ws.interactions.openFor(active).length > 0;
+  const status = waiting ? "waiting" : live ? "running" : CALL_STATUS[call.status] === "running" ? "stopped" : CALL_STATUS[call.status] ?? "done";
+  const failure = run.failures?.find((f) => f.botId === call.botId)?.detail;
+  const intent = live && active.speaker === call.botId ? clip(scrub(active.intent), 200) : undefined;
+  return {
+    id: call.id,
+    kind: "agent",
+    label: clip(ws.state.bots.find((b) => b.id === call.botId)?.name, 80) ?? "Agent",
+    chatId: run.chatId,
+    runId: run.id,
+    ...(run.forkId && { forkId: run.forkId }),
+    botId: chat?.botId,
+    workerBotId: call.botId,
+    ...(call.model && { model: call.model }),
+    ...(call.reasoningEffort && { reasoningEffort: call.reasoningEffort }),
+    status,
+    started: call.started,
+    ...(call.finished && { finished: call.finished }),
+    ...(intent && { intent }),
+    ...(last && { latest: stepView(last, scrub) }),
+    steps: steps.length,
+    ...(status === "failed" && failure && { detail: clip(scrub(failure), 300) }),
+    // Stop ends the turn the call is part of: it is the person's turn, answered by this bot.
+    ...(live && { stoppable: true }),
+    ...(waiting && { requests: ws.interactions.openFor(active).map((view) => view.id) }),
+  };
+}
+
+/** The newest run of a task's own chat: the work the called bot does for it. */
+const taskRun = (ws, task) => (task?.chatId ? ws.state.runs.find((r) => r.chatId === task.chatId) : undefined);
+
+/** A task this chat's bot handed to another bot on the Task Board (`run.taskHandoffs`). Null when the task is gone. */
+function handoffRow(ws, run, handoff) {
+  const task = ws.tasks?.get?.(handoff.taskId);
+  if (!task) return null;
+  const scrub = scrubber(ws);
+  const work = taskRun(ws, task);
+  const steps = work?.steps ?? [];
+  const last = steps.at(-1);
+  const chat = ws.state.chats.find((entry) => entry.id === run.chatId);
+  const working = !!task.chatId && ws.active?.get(task.chatId)?.run === work && work?.status === "Working";
+  const status = TASK_STATUS[task.status] ?? "running";
+  const ended = status !== "running";
+  return {
+    id: handoff.id,
+    kind: "task",
+    label: clip(scrub(task.title), 80) ?? "Task",
+    chatId: run.chatId,
+    runId: run.id,
+    ...(run.forkId && { forkId: run.forkId }),
+    taskId: task.id,
+    botId: chat?.botId,
+    workerBotId: handoff.botId,
+    ...(work?.model?.model && { model: (work.model.provider ? work.model.provider + "/" : "") + work.model.model }),
+    ...(work?.model?.reasoningEffort && { reasoningEffort: work.model.reasoningEffort }),
+    status,
+    started: handoff.started,
+    ...(ended && { finished: handoff.finished ?? task.updatedAt ?? handoff.started }),
+    ...(last && { latest: stepView(last, scrub) }),
+    steps: steps.length,
+    ...(status === "failed" && task.problem && { detail: clip(scrub(task.problem), 300) }),
+    ...(working && { stoppable: true }),
+  };
 }
 
 /** One child as the list shows it. `waiting` means it waits on a request the person has to answer. */
@@ -202,12 +295,12 @@ function childRow(ws, run, agent) {
 /** One child in full, for its Open view: the task it was given, every step (without tool text: `stepDetail` reads that), any captured reasoning, and its result. */
 export function childWorkDetail(ws, chatId, id) {
   const chat = ws.state.chats.find((entry) => entry.id === chatId);
-  const run = ws.state.runs.find(
-    (entry) =>
-      entry.chatId === chatId &&
-      (!chat?.main || entry.forkId === chat.activeFork) &&
-      entry.agents?.some((agent) => agent.id === id),
-  );
+  const mine = (entry) => entry.chatId === chatId && (!chat?.main || entry.forkId === chat.activeFork);
+  const callRun = ws.state.runs.find((entry) => mine(entry) && entry.calls?.some((call) => call.id === id));
+  if (callRun) return callDetail(ws, callRun, callRun.calls.find((call) => call.id === id));
+  const handoffRun = ws.state.runs.find((entry) => mine(entry) && entry.taskHandoffs?.some((h) => h.id === id));
+  if (handoffRun) return handoffDetail(ws, handoffRun, handoffRun.taskHandoffs.find((h) => h.id === id));
+  const run = ws.state.runs.find((entry) => mine(entry) && entry.agents?.some((agent) => agent.id === id));
   if (!run) return null;
   const agent = run.agents.find((entry) => entry.id === id);
   const ask = run.teamwork?.find((entry) => entry.id === id);
@@ -263,6 +356,47 @@ export function childWorkDetail(ws, chatId, id) {
     ...(reasoning.length && { reasoning }),
     ...(recentMessages?.length && { messages: recentMessages }),
     log: steps.map((step) => stepView(step, scrub)),
+  };
+}
+
+/** A called bot's turn in full: what it was asked, its steps and thinking, and what it said. */
+function callDetail(ws, run, call) {
+  const scrub = scrubber(ws);
+  const chat = ws.state.chats.find((entry) => entry.id === run.chatId);
+  const asked = chat?.messages.find((m) => m.runId === run.id && m.role === "user" && !m.interim);
+  const said = (chat?.messages ?? []).filter((m) => m.runId === run.id && m.role === "assistant" && m.botId === call.botId && !m.interim);
+  const reasoning = (run.reasoning ?? [])
+    .filter((r) => r.botId === call.botId && typeof r.text === "string" && r.text.trim())
+    .map((r) => ({ id: r.id, text: clip(scrub(r.text), 4000) ?? "", started: r.started, ...(r.finished && { finished: r.finished }) }));
+  const prompt = scrub(asked?.text);
+  const result = scrub(said.map((m) => m.text).join("\n\n"));
+  return {
+    ...callRow(ws, run, call),
+    ...(prompt && { prompt: clip(prompt, 4000) }),
+    ...(result && { result: clip(result, 8000) }),
+    ...(reasoning.length && { reasoning }),
+    log: callSteps(run, call).map((step) => stepView(step, scrub)),
+  };
+}
+
+/** A handed-off task in full: the task as given, its own chat's steps, and its result. */
+function handoffDetail(ws, run, handoff) {
+  const row = handoffRow(ws, run, handoff);
+  if (!row) return null;
+  const scrub = scrubber(ws);
+  const task = ws.tasks.get(handoff.taskId);
+  const work = taskRun(ws, task);
+  const prompt = scrub([task.title, task.body].filter(Boolean).join("\n\n"));
+  const result = scrub(task.result);
+  // The steps run in the task's own chat, which this chat's people may not see: no tool text crosses over (`more` is left off).
+  return {
+    ...row,
+    ...(prompt && { prompt: clip(prompt, 4000) }),
+    ...(result && { result: clip(result, 8000) }),
+    log: (work?.steps ?? []).map((step) => {
+      const { more: _more, ...view } = stepView(step, scrub);
+      return view;
+    }),
   };
 }
 

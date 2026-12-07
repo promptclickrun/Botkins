@@ -712,6 +712,16 @@
   color: var(--ink-2, var(--ink));
   font-weight: 600;
 }
+/* A message another bot sent into this chat: its divider, then its words as plain text (IncomingAgentMessage). */
+.incoming-call-body {
+  margin: 4px 0 10px;
+  color: var(--ink);
+}
+.incoming-call-title {
+  display: block;
+  margin-bottom: 2px;
+  font-weight: 600;
+}
 .turn-tag {
   display: inline-flex;
   align-items: center;

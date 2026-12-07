@@ -16,8 +16,6 @@ import { create } from "zustand";
 import type { Bot, Run } from "@/link/types";
 import { BotAvatar, space, T, Tap, useTheme } from "@/ui";
 import { Aside } from "./Aside";
-import { AgentMessageRail } from "./AgentMessageRail";
-import { hasDispatches } from "./agentRailModel";
 import { workWidth } from "./bits";
 import { type FoldEntry } from "./fold";
 import { type Item } from "./turn";
@@ -58,11 +56,6 @@ export function FoldBody({ chatId, run, entries, bot, bots }: { chatId: string; 
   }
   return (
     <Animated.View entering={FadeIn.duration(160)} style={{ gap: space.sm, marginTop: space.sm }}>
-      {hasDispatches(run) && bots && (
-        <View style={{ paddingLeft: FACE_INDENT }}>
-          <AgentMessageRail run={run} bots={bots} embedded defaultOpen={groups.length === 0} />
-        </View>
-      )}
       {groups.map((group) => {
         const first = group[0];
         if (first.kind === "step")

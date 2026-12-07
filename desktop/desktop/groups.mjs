@@ -67,6 +67,36 @@ export function responders(chat, bots, text) {
 }
 
 /**
+ * A bot called to answer a group or project turn (`run.calls`): the person's @mention, their pick of
+ * another agent, or the coordinator handing the turn on. Each is a row in the chat's Workers notch
+ * and two dividers in the chat ("Alfie called Glory", "Glory responded"; desktop/src/shared/agentCalls.ts).
+ * The id is stable, so a reload or a reconnect finds the same call and never adds one twice.
+ */
+export function beginCall(run, bot, caller, now = Date.now()) {
+  const id = run.id + ":call:" + bot.id;
+  const calls = (run.calls ??= []);
+  const found = calls.find((call) => call.id === id);
+  if (found) return found.status === "running" ? found : undefined;
+  const call = { id, botId: bot.id, via: caller.via, ...(caller.fromBotId && { fromBotId: caller.fromBotId }), ...(caller.fromName && { fromName: caller.fromName }), status: "running", started: now };
+  calls.push(call);
+  return call;
+}
+
+/** Ends a running call once: a later end (the turn's own, a restart) leaves one that already ended alone. */
+export function endCall(call, status, finished = Date.now()) {
+  if (!call || call.status !== "running") return;
+  call.status = status;
+  if (finished !== undefined) call.finished = finished;
+}
+
+/** The model the called bot answered on, as the turn recorded it. */
+export function noteCallModel(call, model) {
+  if (!call || !model?.model) return;
+  call.model = (model.provider ? model.provider + "/" : "") + model.model;
+  if (model.reasoningEffort) call.reasoningEffort = model.reasoningEffort;
+}
+
+/**
  * Who answers a message in a project chat: the one agent the person picked for it, else the agent of the
  * person's last message there, else the chat's first bot. Never every member: a project chat is one
  * conversation that the person hands to one agent at a time.

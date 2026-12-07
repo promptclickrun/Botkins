@@ -1,5 +1,6 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
+import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
 import type { RouteStep, RouterModelEdit, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "../../../desktop/src/shared/modelRouter";
 import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
@@ -1012,6 +1013,8 @@ export type TaskHandoff = {
   status: TaskStatus | "archived";
   chatId?: string;
   started: number;
+  /** When the task first ended (done or archived): where its "responded" divider goes. */
+  finished?: number;
 };
 export type PanelBlock =
   | { type: "markdown"; text: string }
@@ -1096,6 +1099,8 @@ export type Run = RunSummary & {
   failures?: { botId: string; detail: string }[];
   teamwork?: TeamAsk[];
   taskHandoffs?: TaskHandoff[];
+  /** Bots called to answer this group or project turn (an @mention, a pick, the coordinator's routing). */
+  calls?: AgentCall[];
   /** How a turn ended without finishing ("turn-timeline-v1"). Missing: the phone reads it from `status` and `detail`. */
   ending?: "failed" | "timed-out" | "interrupted" | "stopped";
   /** The turn's plan when it ended: how many steps are open, of how many. Older computers send none. */

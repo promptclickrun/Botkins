@@ -179,6 +179,9 @@ import {
   projectChatInstructions,
   projectResponder,
   responders,
+  beginCall,
+  endCall,
+  noteCallModel,
 } from "./groups.mjs";
 import { Apps } from "./apps.mjs";
 import { createComposio } from "./composio.mjs";
@@ -703,6 +706,7 @@ export class Workspace {
         for (const agent of run.agents ?? []) delete agent.stoppable;
         // A handoff under way when Botkins closed never ends: a recovered turn doesn't route again.
         closeRoute(run, undefined);
+        for (const call of run.calls ?? []) endCall(call, "stopped", undefined);
         // Teammates that were still working when Botkins closed (desktop/teamwork.mjs).
         for (const ask of run.teamwork ?? []) {
           if (ask.status === "waiting" || ask.status === "working") ask.status = "stopped";
@@ -4888,11 +4892,41 @@ export class Workspace {
     const bot = projectResponder(chat, members, preferred);
     return bot ? [bot] : [];
   }
+  /**
+   * Who called the bots that answer this group turn, when one did: the person's @mention of a bot,
+   * or the project's coordinator handing the turn to another agent. Null for a plain turn of all members.
+   */
+  callerOf(chat, prompt, run, task, order) {
+    if (!order.length || run.reaction || run.coordinatorWake) return null;
+    const person = task.author?.name || "You";
+    if (chat.projectChat) {
+      // Routed by the project's decision model: the coordinator called the agent.
+      if (run.routing?.specialist && run.routing.botId === order[0].id) {
+        const coordinator = this.coordinator.botOf(this.projects.projectOf(chat));
+        return coordinator && coordinator.id !== order[0].id ? { via: "routed", fromBotId: coordinator.id } : null;
+      }
+      // The person picked another agent than the chat's own for this message.
+      return run.agent?.botId && run.agent.botId !== chat.botId ? { via: "project", fromName: person } : null;
+    }
+    // Named with an @mention: only the bots it names answer, so each was called. Without one every member answers in turn.
+    const members = (chat.botIds ?? []).filter((id) => this.state.bots.some((b) => b.id === id)).length;
+    return /(^|\s)@/.test(String(prompt ?? "")) && order.length < members ? { via: "mention", fromName: person } : null;
+  }
+  /** Stops a task this chat's bot handed to another bot: the turn working on it in the task's own chat. */
+  stopHandedTask(chatId, id) {
+    const run = this.state.runs.find((r) => r.chatId === chatId && r.taskHandoffs?.some((h) => h.id === id));
+    if (!run) return false;
+    const task = this.tasks.get(run.taskHandoffs.find((h) => h.id === id).taskId);
+    if (!task?.chatId || !this.active.has(task.chatId)) throw new Error("That task isn't working right now.");
+    void this.stop(task.chatId);
+    return true;
+  }
   async executeGroupTurn(chat, prompt, run, task) {
     const bots = this.state.bots;
     const members = chat.botIds.map((id) => bots.find((b) => b.id === id)).filter(Boolean);
     const order = this.speakersOf(chat, prompt, run, task.author);
     run.speakers = order.map((b) => b.id);
+    const caller = this.callerOf(chat, prompt, run, task, order);
     // The / menu and side questions can't borrow a member session mid-turn.
     task.opened(null);
     // Where the wait before the first reply goes: each phase is the first member's to reach it (desktop/turn-timing.mjs).
@@ -4909,6 +4943,7 @@ export class Workspace {
         if (run.recovery?.silentMembers?.includes(bot.id)) continue;
         if (chat.messages.some((m) => m.runId === run.id && (compacting ? m.role === "command" : m.role === "assistant") && !m.interim && m.botId === bot.id) || failures.some((f) => f.botId === bot.id)) continue;
         Object.assign(task, { speaker: bot.id, stream: "", streamTime: undefined, committedMessage: undefined, thinking: "", intent: "", streamMessage: undefined, streamBreak: false });
+        const call = caller && !compacting ? beginCall(run, bot, caller) : undefined;
         this.notify();
         try {
           if (compacting) {
@@ -4937,12 +4972,14 @@ export class Workspace {
           } finally {
             if (routed?.record) routed.record.requestsTo = run.usage?.requests?.length ?? 0;
           }
+          if (call) noteCallModel(call, run.model);
           if (task.stopped || this.closing || task.retry) break;
           const silentTail = isSilent(text || task.stream);
           if (silentTail && !hasCommittedInterim(chat, run, task)) {
             (run.recovery.silentMembers ??= []).push(bot.id);
             task.stream = "";
           } else this.commitAssistantReply(chat, run, task, silentTail ? "" : text, bot);
+          endCall(call, "done");
           if (task.route?.choice) this.holds.succeeded(this.withProvider(task.route.choice));
           markSeen(chat, bot.id);
           this.settleSpeaker(chat, run, bot.id);
@@ -4953,6 +4990,7 @@ export class Workspace {
           delete task.failoverDetail;
           if ((await this.retryFiltered(error, chat, bot, run, task)) || (await this.retryHeld(error, chat, bot, run, task)) || this.retryConnection(error, run, task)) break;
           commitInterim(chat, run, task);
+          endCall(call, "failed");
           failureEnding = turnEnding(error);
           failures.push({
             botId: bot.id,
@@ -5004,6 +5042,7 @@ export class Workspace {
       delete run.recovery;
       delete run.stopRequested;
       if (task.stopped) { run.status = "Stopped"; run.ending = "stopped"; }
+      for (const call of run.calls ?? []) endCall(call, "stopped");
       if (run.status === "Needs you") run.ending ??= "failed";
       if (run.ending) commitInterim(chat, run, task);
       if (!run.noOutput && !hiddenRun(run) && hasPendingRunA2uiSurfaces(run)) {
@@ -6129,6 +6168,12 @@ export class Workspace {
   async stopHelper(chatId, id) {
     if (typeof id !== "string" || !id) throw new Error("Choose a helper or a command to stop.");
     if (this.childWork.stop(chatId, id)) return;
+    const called = this.active.get(chatId)?.run?.calls?.find((call) => call.id === id);
+    if (called) {
+      if (called.status !== "running") throw new Error("That agent already answered.");
+      return this.stop(chatId);
+    }
+    if (this.stopHandedTask(chatId, id)) return;
     const task = this.active.get(chatId);
     const run = task?.run;
     if (!task || task.stopped || !run || run.status !== "Working") throw new Error("This chat isn't working on a turn right now.");

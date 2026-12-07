@@ -398,7 +398,11 @@ export class Tasks {
   syncHandoffs(task) {
     for (const r of this.ws.state.runs) {
       const handoff = r.taskHandoffs?.find((h) => h.taskId === task.id);
-      if (handoff) Object.assign(handoff, { status: task.status, ...(task.chatId && { chatId: task.chatId }) });
+      if (!handoff) continue;
+      Object.assign(handoff, { status: task.status, ...(task.chatId && { chatId: task.chatId }) });
+      // When the task first ended, so its "responded" divider in the chat that handed it off keeps its place.
+      if (task.status === "done" || task.status === "archived") handoff.finished ??= Date.now();
+      else delete handoff.finished;
     }
   }
   /** The tasks a task waits on that are not finished yet: neither Done nor archived. One that was deleted is waited on no more. */
