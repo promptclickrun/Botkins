@@ -1367,11 +1367,19 @@ export function decisionArgs(method, args) {
 }
 
 const ROUTER_TIERS = ["fast", "balanced", "frontier", "reviewer"];
-/** Botkins Router calls ("model-router-v1"), cut to their shape: none, or a patch of { enabled?, pool?, preferPlan? }. The computer checks the rest. */
+/** Botkins Router calls ("model-router-v1"), cut to their shape: none, a patch of { enabled?, pool?, preferPlan? }, or { edit } of one model. The computer checks the rest. */
 export function routerArgs(method, args) {
   if (!ROUTER_METHODS.includes(method)) return null;
   if (method === "routerStatus") return [];
   const p = args[0];
+  // One model's roles against what the device showed ("model-router-edit-v1"): the computer checks it is still so.
+  if (p && typeof p === "object" && !Array.isArray(p) && p.edit !== undefined) {
+    const e = p.edit;
+    const roleList = (list) => Array.isArray(list) && list.length <= ROUTER_TIERS.length && list.every((r) => ROUTER_TIERS.includes(r));
+    if (Object.keys(p).length !== 1 || !e || typeof e !== "object" || Array.isArray(e) || typeof e.provider !== "string" || !/^[\w.-]{1,64}$/.test(e.provider) || typeof e.model !== "string" || !e.model || e.model.length > 200 || e.model.includes("\0") || (e.source !== undefined && (typeof e.source !== "string" || e.source.length > 64)) || !roleList(e.roles) || !e.expect || typeof e.expect !== "object" || !roleList(e.expect.roles) || typeof e.expect.enabled !== "boolean" || (e.expect.turnsOff !== undefined && typeof e.expect.turnsOff !== "boolean"))
+      throw new Error("Choose a Router model and its roles.");
+    return [{ edit: { provider: e.provider, model: e.model, ...(e.source && { source: e.source }), roles: [...new Set(e.roles)], expect: { roles: [...new Set(e.expect.roles)], enabled: e.expect.enabled, ...(e.expect.turnsOff === true && { turnsOff: true }) } } }];
+  }
   if (!p || typeof p !== "object" || Array.isArray(p) || Object.keys(p).some((k) => !["enabled", "pool", "preferPlan"].includes(k))) throw new Error("Choose Botkins Router settings.");
   if (p.enabled !== undefined && typeof p.enabled !== "boolean") throw new Error("Turn Botkins Router on or off.");
   if (p.preferPlan !== undefined && typeof p.preferPlan !== "boolean") throw new Error("Choose whether to prefer plan models.");
@@ -1379,9 +1387,11 @@ export function routerArgs(method, args) {
   if (p.pool !== undefined) {
     if (!Array.isArray(p.pool) || p.pool.length > 48) throw new Error("Choose up to 48 Router models.");
     out.pool = p.pool.map((e) => {
-      if (!e || typeof e !== "object" || typeof e.provider !== "string" || !/^[\w.-]{1,64}$/.test(e.provider) || typeof e.model !== "string" || !e.model || e.model.length > 200 || e.model.includes("\0") || (e.tier !== undefined && !ROUTER_TIERS.includes(e.tier)) || (e.source !== undefined && (typeof e.source !== "string" || e.source.length > 64)))
-        throw new Error("Choose a Router model and its role.");
-      return { provider: e.provider, model: e.model, ...(e.source && { source: e.source }), ...(e.tier && { tier: e.tier }) };
+      // `roles` (1 to 4 of the four) is multi-role; `tier` alone is an older device's single role. Both pass on.
+      const badRoles = e?.roles !== undefined && (!Array.isArray(e.roles) || !e.roles.length || e.roles.length > ROUTER_TIERS.length || e.roles.some((r) => !ROUTER_TIERS.includes(r)));
+      if (!e || typeof e !== "object" || typeof e.provider !== "string" || !/^[\w.-]{1,64}$/.test(e.provider) || typeof e.model !== "string" || !e.model || e.model.length > 200 || e.model.includes("\0") || (e.tier !== undefined && !ROUTER_TIERS.includes(e.tier)) || badRoles || (e.source !== undefined && (typeof e.source !== "string" || e.source.length > 64)))
+        throw new Error("Choose a Router model and its roles.");
+      return { provider: e.provider, model: e.model, ...(e.source && { source: e.source }), ...(e.tier && { tier: e.tier }), ...(e.roles && { roles: [...new Set(e.roles)] }) };
     });
   }
   return [out];

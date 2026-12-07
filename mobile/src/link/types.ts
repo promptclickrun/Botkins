@@ -1,6 +1,6 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
-import type { RouteStep, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "../../../desktop/src/shared/modelRouter";
+import type { RouteStep, RouterModelEdit, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "../../../desktop/src/shared/modelRouter";
 import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
@@ -3289,7 +3289,7 @@ export type Calls = {
   decisionModels(): DecisionModelEntry[];
   /** Botkins Router ("model-router-v1", owner only): its settings and pool, and changing them. */
   routerStatus(): RouterStatus;
-  setRouter(patch: Partial<RouterSetting>): RouterStatus;
+  setRouter(patch: Partial<RouterSetting> | { edit: RouterModelEdit }): RouterStatus;
   testProjectRouting(projectId: string, message: string, model?: DecisionModel): RoutingTest;
   projectBrief(projectId: string): ProjectBrief;
   /** Replaces the project's Brief ("" empties it). */

@@ -16,6 +16,22 @@ const fileText = (path) => {
   }
 };
 /** The words of --reading-provider and --live-provider. */
+const ROUTER_ROLES = ["fast", "balanced", "frontier", "reviewer"];
+/**
+ * `--role provider/model=balanced,frontier` (repeatable, also for the same model) as { ref: [roles] }, in the order
+ * given, duplicates dropped. The first role is the model's primary role.
+ */
+export function routerRoles(values) {
+  const out = {};
+  for (const each of values) {
+    const at = each.lastIndexOf("=");
+    const list = at < 1 ? [] : each.slice(at + 1).split(",").map((r) => r.trim()).filter(Boolean);
+    if (!list.length || list.some((r) => !ROUTER_ROLES.includes(r))) throw usage("Give --role as provider/model=role, with roles from fast, balanced, frontier and reviewer (comma-separated or repeated).");
+    const ref = each.slice(0, at);
+    out[ref] = [...new Set([...(out[ref] ?? []), ...list])];
+  }
+  return out;
+}
 const VOICE_SECTIONS = { reading: "tts", live: "live" };
 /** A bot's voice of its own, from --reading-* and --live-* (a change to what it has: "" goes back to Settings › Voice), or null for --same-voice. */
 function voiceOf(options) {
@@ -560,7 +576,7 @@ export const workspace = {
   },
   models: {
     summary: "List the models the signed-in providers offer",
-    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--compaction <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--decision <provider/model|none> [--sensitivity <conservative|balanced>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]] | botkins models decisions | botkins models router [--on | --off] [--add <provider/model>]... [--remove <provider/model>]... [--tier <provider/model>=<fast|balanced|frontier|reviewer>]... [--prefer-plan <yes|no>]",
+    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--compaction <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--decision <provider/model|none> [--sensitivity <conservative|balanced>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]] | botkins models decisions | botkins models router [--on | --off] [--add <provider/model>]... [--remove <provider/model>]... [--role <provider/model>=<role>[,<role>...]]... [--tier <provider/model>=<role>]... [--prefer-plan <yes|no>]",
     options: {
       model: { type: "string", value: "provider/model|inherit", about: "Set the model of the chat named by --chat" },
       speed: { type: "string", value: "mode", about: "Set fast mode. Fast and Ultrafast use your plan allowance much faster" },
@@ -578,7 +594,8 @@ export const workspace = {
       off: { type: "boolean", about: "With router: turn Botkins Router off. Every chat, bot and default that chose it goes back to a real model" },
       add: { type: "string", multiple: true, value: "provider/model", about: "With router: add this model to the Router pool (repeat for more)" },
       remove: { type: "string", multiple: true, value: "provider/model", about: "With router: take this model out of the Router pool" },
-      tier: { type: "string", multiple: true, value: "provider/model=role", about: "With router: give a pool model its role: fast, balanced, frontier or reviewer" },
+      role: { type: "string", multiple: true, value: "provider/model=role[,role]", about: "With router: give a pool model one or more roles (fast, balanced, frontier, reviewer), comma-separated or repeated. These replace its roles; the first is its primary role" },
+      tier: { type: "string", multiple: true, value: "provider/model=role", about: "With router: give a pool model a single role (older form of --role): fast, balanced, frontier or reviewer" },
       "prefer-plan": { type: "string", value: "yes|no", about: "With router: on a tie, prefer models your plan or a local runtime includes over metered API models" },
       clear: { type: "string", value: "hold", about: "With holds: end this hold early (its HOLD from `botkins models holds`), so the next turn tries that model again" },
       yes: { type: "boolean", about: "With holds --clear: don't ask first" },
@@ -587,7 +604,7 @@ export const workspace = {
     async run(context) {
       const o = context.options;
       if (context.args.length && !["holds", "decisions", "router"].includes(context.args[0])) throw usage("`botkins models` takes options, `holds`, `decisions` or `router`.");
-      if (context.args[0] !== "router" && (o.on || o.off || o.add || o.remove || o.tier || o["prefer-plan"] !== undefined)) throw usage("--on, --off, --add, --remove, --tier and --prefer-plan go with `botkins models router`.");
+      if (context.args[0] !== "router" && (o.on || o.off || o.add || o.remove || o.role || o.tier || o["prefer-plan"] !== undefined)) throw usage("--on, --off, --add, --remove, --role, --tier and --prefer-plan go with `botkins models router`.");
       if (context.args[0] === "router") {
         if (o.on && o.off) throw usage("Choose --on or --off.");
         if (o["prefer-plan"] !== undefined && !["yes", "no"].includes(o["prefer-plan"])) throw usage("--prefer-plan is yes or no.");
@@ -597,13 +614,15 @@ export const workspace = {
           if (at < 1 || !["fast", "balanced", "frontier", "reviewer"].includes(each.slice(at + 1))) throw usage("Give --tier as provider/model=fast, balanced, frontier or reviewer.");
           tier[each.slice(0, at)] = each.slice(at + 1);
         }
-        const patch = { ...(o.on && { enabled: true }), ...(o.off && { enabled: false }), ...(o.add?.length && { add: o.add }), ...(o.remove?.length && { remove: o.remove }), ...(Object.keys(tier).length && { tier }), ...(o["prefer-plan"] !== undefined && { preferPlan: o["prefer-plan"] === "yes" }) };
+        const roles = routerRoles(o.role ?? []);
+        for (const ref of Object.keys(roles)) if (ref in tier) throw usage("Give " + ref + " its roles with --role or --tier, not both.");
+        const patch = { ...(o.on && { enabled: true }), ...(o.off && { enabled: false }), ...(o.add?.length && { add: o.add }), ...(o.remove?.length && { remove: o.remove }), ...(Object.keys(tier).length && { tier }), ...(Object.keys(roles).length && { roles }), ...(o["prefer-plan"] !== undefined && { preferPlan: o["prefer-plan"] === "yes" }) };
         return void context.print(await context.client.call("models.router", Object.keys(patch).length ? patch : null), (r) =>
           [
             "Botkins Router is " + (r.enabled ? "on" : "off") + (r.ready ? "" : r.enabled ? " (no pool models yet)" : "") + ". Levels: lite, balanced, ultra (choose with --default router --effort <level>, or --chat <id> --model router --effort <level>).",
             r.decisionModel ? "Decision model: " + r.decisionModel.provider + "/" + r.decisionModel.model + "." : "No Decision model: routed turns stay on their sticky model. Set one with --decision.",
             "Prefer plan models on a tie: " + (r.preferPlan ? "yes" : "no") + ".",
-            r.pool.length ? table(["POOL MODEL", "ROLE"], r.pool.map((e) => [e.provider + "/" + e.model, e.tier])) : "The pool is empty. Add models with --add <provider/model>.",
+            r.pool.length ? table(["POOL MODEL", "ROLES"], r.pool.map((e) => [e.provider + "/" + e.model, (e.roles?.length ? e.roles : [e.tier]).join(", ")])) : "The pool is empty. Add models with --add <provider/model>.",
           ].join("\n"),
         );
       }

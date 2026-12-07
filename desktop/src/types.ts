@@ -2,7 +2,7 @@ import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from ".
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
-import type { RouteStep, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "./shared/modelRouter";
+import type { RouteStep, RouterModelEdit, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "./shared/modelRouter";
 export type { RouterSetting, RouterStatus, RouterTrace } from "./shared/modelRouter";
 import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView } from "./shared/childWork";
 import type { RoutineRunDetail, RoutineRunList } from "./shared/routineRuns";
@@ -2222,7 +2222,7 @@ declare global {
       decisionModels?(): Promise<DecisionModelEntry[]>;
       /** Botkins Router ("model-router-v1"): its settings and pool, and changing them. */
       routerStatus?(): Promise<RouterStatus>;
-      setRouter?(patch: Partial<RouterSetting>): Promise<RouterStatus>;
+      setRouter?(patch: Partial<RouterSetting> | { edit: RouterModelEdit }): Promise<RouterStatus>;
       testProjectRouting?(projectId: string, message: string, model?: DecisionModel): Promise<RoutingTest>;
       startProjectThread?(projectId: string, options: { botId: string; prompt: string; where?: "worktree" | "checkout" | "chat"; title?: string }): Promise<{ chatId: string; where: string; branch?: string }>;
       /** Jobs (desktop/jobs.mjs): where a project's jobs start, and the setup commands of its repository. */

@@ -12,6 +12,7 @@ import {
   candidates,
   choosePattern,
   effortFor,
+  entryRoles,
   fallbackChoice,
   inferTier,
   isHardTurn,
@@ -32,6 +33,8 @@ import { decisionCall, decisionSummary } from "../desktop/decision-savings.mjs";
 import { authorize } from "../desktop/link/team.mjs";
 import { routerArgs } from "../desktop/link/methods.mjs";
 import { Pricer, parseRateTable } from "../desktop/pricing/index.mjs";
+import { changePool, entryRoles as uiRoles, toggleRole } from "../src/shared/modelRouter.ts";
+import { routerRoles } from "../cli/commands/workspace.mjs";
 
 const KEY = "sk-or-secret-0123456789";
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -814,4 +817,311 @@ test("scope-shift promotion and per-turn effort adjustment on sticky parent", as
   const lastRun = ws.state.runs[0];
   assert.equal(lastRun.router.boundary, "complexity-shift");
   assert.equal(lastRun.router.domain, "frontend");
+});
+
+// ── router-multi-role: one pool model can hold several roles (Balanced + Frontier + Reviewer) ──────────────
+
+const MULTI = {
+  enabled: true,
+  preferPlan: false,
+  pool: [
+    { provider: "copilot", model: "small-1", tier: "fast" },
+    { provider: "claude", model: "big-1", tier: "balanced", roles: ["balanced", "frontier", "reviewer"] },
+    { provider: "codex", model: "gpt-big", tier: "frontier", roles: ["frontier", "reviewer"] },
+    { provider: "openrouter", model: "rev-1", tier: "reviewer" },
+  ],
+};
+
+test("router-multi-role: roles normalize the same way every time and save with tier = roles[0]", () => {
+  const saved = routerField({ pool: [{ provider: "claude", model: "big-1", roles: ["frontier", "balanced", "frontier", "boss", "reviewer"] }] });
+  assert.deepEqual(saved.pool[0], { provider: "claude", model: "big-1", tier: "frontier", roles: ["frontier", "balanced", "reviewer"] }, "duplicates and non-roles dropped, first-seen order kept");
+  assert.deepEqual(routerField(saved), saved, "saving again changes nothing");
+  assert.deepEqual(routerField({ pool: [{ provider: "claude", model: "big-1", roles: ["balanced"] }] }).pool[0], { provider: "claude", model: "big-1", tier: "balanced" }, "one role is written as tier alone");
+  assert.deepEqual(routerField({ pool: [{ provider: "claude", model: "big-1", tier: "balanced", roles: ["balanced", "frontier"] }] }).pool[0].roles, ["balanced", "frontier"], "tier and roles together agree");
+  assert.throws(() => routerField({ pool: [{ provider: "claude", model: "x", roles: ["boss"] }] }), /at least one role/, "no valid role is rejected, never defaulted");
+  assert.throws(() => routerField({ pool: [{ provider: "claude", model: "x", roles: [] }] }), /at least one role/);
+  assert.throws(() => routerField({ pool: [{ provider: "claude", model: "x", roles: "frontier" }] }), /list/);
+  assert.throws(() => routerField({ pool: [{ provider: "claude", model: "x", tier: "boss", roles: ["frontier"] }] }), /role/);
+});
+
+test("router-multi-role: a legacy tier-only entry reads and saves back unchanged, and an older client's tier edit wins", () => {
+  const legacy = { enabled: true, preferPlan: false, pool: [{ provider: "claude", model: "mid-1", tier: "balanced" }] };
+  assert.deepEqual(routerField(legacy), legacy, "a file from before multi-role loads with no change");
+  assert.deepEqual(entryRoles(legacy.pool[0]), ["balanced"]);
+  assert.deepEqual(uiRoles(legacy.pool[0]), ["balanced"], "Settings shows its one role chip on");
+  assert.equal(candidates(legacy, "balanced", env())[0].entry.model, "mid-1", "it routes as before");
+  // An older client only rewrites `tier`; when that no longer matches roles[0] it is the newer choice.
+  const edited = routerField({ pool: [{ provider: "claude", model: "big-1", tier: "reviewer", roles: ["balanced", "frontier"] }] });
+  assert.deepEqual(edited.pool[0], { provider: "claude", model: "big-1", tier: "reviewer" });
+});
+
+test("router-multi-role: one model works as Balanced at one level and Frontier at another", () => {
+  const e = env();
+  assert.ok(candidates(MULTI, "balanced", e).some((c) => c.entry.model === "big-1"));
+  assert.ok(candidates(MULTI, "frontier", e).some((c) => c.entry.model === "big-1"));
+  assert.ok(candidates(MULTI, "reviewer", e).some((c) => c.entry.model === "big-1"));
+  const solo = { enabled: true, pool: [{ provider: "claude", model: "big-1", tier: "balanced", roles: ["balanced", "frontier"] }] };
+  assert.deepEqual([pick(solo, "balanced", e).tier, pick(solo, "balanced", e).entry.model], ["balanced", "big-1"]);
+  assert.deepEqual([pick(solo, "frontier", e).tier, pick(solo, "frontier", e).entry.model], ["frontier", "big-1"], "picked as frontier, not stepped down");
+  assert.equal(fallbackChoice(solo, "ultra", { providers: e.providers, holds: e.holds }).model, "big-1");
+});
+
+test("router-multi-role: a model reviews other models' drafts, never its own, and at most once per pass", () => {
+  const e = env();
+  const drafter = pick(MULTI, "frontier", e);
+  for (const d of [drafter, { entry: MULTI.pool[1] }, { entry: MULTI.pool[2] }]) {
+    const team = reviewers(MULTI, e, { drafter: d, count: 3 });
+    assert.ok(team.every((r) => r.entry.model !== d.entry.model), d.entry.model + " never reviews its own draft");
+    assert.equal(new Set(team.map((r) => r.entry.provider + "/" + r.entry.model)).size, team.length, "no model twice in one pass");
+  }
+  const byGpt = reviewers(MULTI, e, { drafter: { entry: MULTI.pool[2] }, count: 2 });
+  assert.ok(byGpt.some((r) => r.entry.model === "big-1"), "Balanced + Frontier + Reviewer reviews another model's draft");
+});
+
+test("router-multi-role: chips toggle roles, keep the primary first, and the last one off takes the model out", () => {
+  assert.deepEqual(toggleRole(["balanced"], "frontier"), ["balanced", "frontier"]);
+  assert.deepEqual(toggleRole(["frontier", "reviewer"], "fast"), ["frontier", "fast", "reviewer"], "the primary stays first");
+  assert.deepEqual(toggleRole(["balanced", "frontier"], "balanced"), ["frontier"]);
+  assert.deepEqual(toggleRole(["balanced"], "balanced"), []);
+  const m = { provider: "claude", providerName: "Claude", model: "big-1", name: "Big", available: true, inPool: true, tier: "balanced", roles: ["balanced"], suggestedTier: "frontier", billing: "plan" };
+  const pool = [{ provider: "claude", model: "big-1", tier: "balanced" }];
+  assert.deepEqual(changePool(pool, m, { roles: ["balanced", "frontier"] }), [{ provider: "claude", model: "big-1", tier: "balanced", roles: ["balanced", "frontier"] }]);
+  assert.deepEqual(changePool(pool, m, { roles: [] }), [], "no roles left: out of the pool");
+  assert.deepEqual(changePool([], { ...m, inPool: false }, { roles: ["reviewer"] }), [{ provider: "claude", model: "big-1", tier: "reviewer" }], "a role on a model out of the pool adds it");
+  assert.deepEqual(changePool(pool, m, { tier: "frontier" }), [{ provider: "claude", model: "big-1", tier: "frontier" }], "the older single-role change still works");
+});
+
+test("router-multi-role: Link passes roles and the legacy tier; the CLI takes --role comma-separated or repeated", () => {
+  assert.deepEqual(routerArgs("setRouter", [{ pool: [{ provider: "claude", model: "big-1", tier: "balanced", roles: ["balanced", "frontier", "balanced"] }] }]), [{ pool: [{ provider: "claude", model: "big-1", tier: "balanced", roles: ["balanced", "frontier"] }] }]);
+  assert.deepEqual(routerArgs("setRouter", [{ pool: [{ provider: "claude", model: "mid-1", tier: "balanced" }] }]), [{ pool: [{ provider: "claude", model: "mid-1", tier: "balanced" }] }]);
+  assert.throws(() => routerArgs("setRouter", [{ pool: [{ provider: "claude", model: "x", roles: ["boss"] }] }]));
+  assert.throws(() => routerArgs("setRouter", [{ pool: [{ provider: "claude", model: "x", roles: [] }] }]));
+  assert.throws(() => routerArgs("setRouter", [{ pool: [{ provider: "claude", model: "x", roles: "frontier" }] }]));
+  assert.deepEqual(routerRoles(["claude/big-1=balanced,frontier", "claude/big-1=reviewer", "codex/gpt-big=frontier"]), { "claude/big-1": ["balanced", "frontier", "reviewer"], "codex/gpt-big": ["frontier"] });
+  assert.throws(() => routerRoles(["claude/big-1=boss"]), /--role/);
+  assert.throws(() => routerRoles(["claude/big-1"]), /--role/);
+});
+
+test("router-multi-role: status lists every role and the primary tier of each model", async () => {
+  const { Router } = await import("../desktop/router.mjs");
+  const ws = { state: { settings: { router: MULTI } }, holds: null, models: async () => env().catalog };
+  const status = await new Router(ws).status();
+  const big = status.models.find((m) => m.model === "big-1");
+  assert.deepEqual([big.tier, big.roles], ["balanced", ["balanced", "frontier", "reviewer"]]);
+  const mid = status.models.find((m) => m.model === "mid-1");
+  assert.deepEqual([mid.inPool, mid.roles], [false, [mid.tier]], "a model out of the pool shows its suggested role");
+});
+
+/** A Router on a stub workspace with the test catalog: set() runs for real. */
+async function hostRouter(router) {
+  const { Router } = await import("../desktop/router.mjs");
+  const ws = { state: { settings: { router }, bots: [], chats: [] }, holds: null, providers: null, models: async () => env().catalog, save() {}, clearCatalogs() {} };
+  return { r: new Router(ws), ws };
+}
+const shownModel = (id, roles, inPool = true) => ({ provider: "claude", providerName: "Claude", model: id, name: id, available: true, inPool, tier: roles[0], ...(roles.length > 1 && { roles }), suggestedTier: roles[0], billing: "plan" });
+
+const TWO = () => [{ provider: "claude", model: "big-1", tier: "balanced" }, { provider: "claude", model: "mid-1", tier: "balanced" }];
+const edit = (shown, model, change, over = {}) => ({ shown, model, change, send: () => Promise.resolve(undefined), show: () => {}, refresh: () => {}, latest: () => Promise.resolve(undefined), confirmRemove: () => true, ...over });
+
+test("router-multi-role: removing A while another device turns [A] into [A, B] keeps B and leaves the Router on", async () => {
+  const { applyPoolEdit } = await import("../src/shared/modelRouter.ts");
+  for (const atomic of [true, false]) {
+    const { r, ws } = await hostRouter({ enabled: true, preferPlan: false, pool: [{ provider: "claude", model: "big-1", tier: "balanced" }] });
+    const shown = { ...(await r.status()), ...(!atomic && { atomicEdits: undefined }) };
+    const a = shown.models.find((m) => m.model === "big-1");
+    const sent = [];
+    await applyPoolEdit(edit(shown, a, { inPool: false }, {
+      // While the dialog is open another device adds mid-1 (B).
+      confirmRemove: async () => (await r.set({ pool: TWO() }), true),
+      send: (patch) => (sent.push(patch), r.set(patch)),
+      latest: () => r.status(),
+    }));
+    const now = ws.state.settings.router;
+    assert.deepEqual(now.pool.map((e) => e.model), ["mid-1"], (atomic ? "edit" : "whole pool") + ": A out, B survives");
+    assert.equal(now.enabled, true, "the Router stays on");
+    assert.equal(sent.length, 1);
+    assert.ok(atomic ? sent[0].edit : !("enabled" in sent[0]), "never sends {pool: [], enabled: false}");
+  }
+});
+
+test("router-multi-role: an edit to what changed since it was shown is refused, and the page reloads the computer's status", async () => {
+  const { applyPoolEdit } = await import("../src/shared/modelRouter.ts");
+  const { r, ws } = await hostRouter({ enabled: true, preferPlan: false, pool: TWO() });
+  const shown = await r.status();
+  const a = shown.models.find((m) => m.model === "big-1");
+  const refreshed = [];
+  const shownStates = [];
+  const out = await applyPoolEdit(edit(shown, a, { inPool: false }, {
+    // Another device gives A a second role meanwhile.
+    confirmRemove: async () => (await r.set({ pool: [{ provider: "claude", model: "big-1", tier: "balanced", roles: ["balanced", "frontier"] }, TWO()[1]] }), true),
+    send: (patch) => r.set(patch),
+    show: (s) => shownStates.push(s),
+    refresh: () => refreshed.push(1),
+  }));
+  assert.equal(out, undefined);
+  assert.deepEqual(ws.state.settings.router.pool[0].roles, ["balanced", "frontier"], "the newer roles stay");
+  assert.equal(refreshed.length, 1, "the computer's status is loaded again");
+  assert.ok(shownStates.every((s) => s !== shown), "the stale snapshot is never put back");
+  await assert.rejects(r.set({ edit: { provider: "claude", model: "mid-1", roles: [], expect: { roles: ["balanced"], enabled: false } } }), /changed on another device/, "on/off changed too");
+});
+
+test("router-multi-role: a refused role edit shows the computer's state again and never rides along with the next one", async () => {
+  const { applyPoolEdit } = await import("../src/shared/modelRouter.ts");
+  const { r, ws } = await hostRouter({ enabled: true, preferPlan: false, pool: TWO() });
+  let shown = await r.status();
+  const big = shown.models.find((m) => m.model === "big-1");
+  const seen = [];
+  let reloads = 0;
+  // Edit A (big-1 gains Frontier) is refused.
+  await applyPoolEdit(edit(shown, big, { roles: ["balanced", "frontier"] }, { send: () => Promise.reject(new Error("no")), show: (s) => seen.push(s), refresh: async () => (reloads++, (shown = await r.status())) }));
+  assert.deepEqual(seen[0].models.find((m) => m.model === "big-1").roles, ["balanced", "frontier"], "the chip shows at once");
+  assert.equal(reloads, 1, "then the computer's status is loaded again");
+  await tick();
+  assert.deepEqual(shown.models.find((m) => m.model === "big-1").roles, ["balanced"], "A is back to what the computer has");
+  // Edit B (mid-1 gains Reviewer) is accepted and carries only mid-1.
+  const mid = shown.models.find((m) => m.model === "mid-1");
+  const sent = [];
+  const after = await applyPoolEdit(edit(shown, mid, { roles: ["balanced", "reviewer"] }, { send: (p) => (sent.push(p), r.set(p)), show: (s) => seen.push(s) }));
+  assert.deepEqual(sent[0].edit, { provider: "claude", model: "mid-1", roles: ["balanced", "reviewer"], expect: { roles: ["balanced"], enabled: true } });
+  assert.deepEqual(ws.state.settings.router.pool[0], { provider: "claude", model: "big-1", tier: "balanced" }, "A stays unchanged at the computer");
+  assert.deepEqual(after.models.find((m) => m.model === "big-1").roles, ["balanced"], "and on screen");
+});
+
+test("router-multi-role: unticking a model and turning off its last role share one confirmation; cancel sends nothing", async () => {
+  const { applyPoolEdit, removeQuestion } = await import("../src/shared/modelRouter.ts");
+  for (const change of [{ inPool: false }, { roles: [] }]) {
+    const { r, ws } = await hostRouter({ enabled: true, preferPlan: false, pool: [{ provider: "claude", model: "big-1", tier: "balanced" }] });
+    const shown = await r.status();
+    const big = shown.models.find((m) => m.model === "big-1");
+    const asked = [];
+    const sent = [];
+    const send = (p) => (sent.push(p), r.set(p));
+    const shownStates = [];
+    const kept = await applyPoolEdit(edit(shown, big, change, { send, show: (s) => shownStates.push(s), confirmRemove: (m) => (asked.push(removeQuestion(m, shown)), false) }));
+    assert.equal(asked.length, 1, JSON.stringify(change) + " asks");
+    assert.match(asked[0], /last model, so Botkins Router turns off/);
+    assert.deepEqual([sent.length, kept, shownStates.length], [0, undefined, 0], "cancel sends no patch and puts back no snapshot");
+    await applyPoolEdit(edit(shown, big, change, { send }));
+    assert.equal(sent.length, 1, "confirm sends one");
+    assert.deepEqual([ws.state.settings.router.pool, ws.state.settings.router.enabled], [[], false], "the last model out turns the router off");
+  }
+  let asked = 0;
+  const { r } = await hostRouter({ enabled: true, preferPlan: false, pool: TWO() });
+  const shown = await r.status();
+  await applyPoolEdit(edit(shown, shown.models.find((m) => m.model === "big-1"), { roles: ["frontier"] }, { send: (p) => r.set(p), confirmRemove: () => (asked++, true) }));
+  assert.equal(asked, 0, "changing roles never asks");
+});
+
+test("router-multi-role: when the computer can't be read after the dialog (whole-pool, or the phone moved to another computer) nothing is sent", async () => {
+  const { applyPoolEdit } = await import("../src/shared/modelRouter.ts");
+  const { r } = await hostRouter({ enabled: true, preferPlan: false, pool: TWO() });
+  const shown = { ...(await r.status()), atomicEdits: undefined };
+  const sent = [];
+  let reloads = 0;
+  await applyPoolEdit(edit(shown, shown.models.find((m) => m.model === "big-1"), { inPool: false }, { send: (p) => (sent.push(p), r.set(p)), latest: async () => undefined, refresh: () => reloads++ }));
+  assert.deepEqual([sent.length, reloads], [0, 1]);
+  // Whole pool: the router was switched off meanwhile, so a removal is refused and the newer state shows.
+  const off = { ...(await r.status()), enabled: false };
+  const seen = [];
+  await applyPoolEdit(edit(shown, shown.models.find((m) => m.model === "big-1"), { inPool: false }, { send: (p) => (sent.push(p), r.set(p)), latest: async () => off, show: (s) => seen.push(s) }));
+  assert.deepEqual([sent.length, seen.at(-1)], [0, off]);
+});
+
+test("Link: a one-model Router edit is cut to its shape", () => {
+  const ok = { edit: { provider: "claude", model: "big-1", roles: ["balanced", "frontier", "balanced"], expect: { roles: ["balanced"], enabled: true } } };
+  assert.deepEqual(routerArgs("setRouter", [ok]), [{ edit: { provider: "claude", model: "big-1", roles: ["balanced", "frontier"], expect: { roles: ["balanced"], enabled: true } } }]);
+  assert.throws(() => routerArgs("setRouter", [{ ...ok, enabled: false }]), /Router model/);
+  assert.throws(() => routerArgs("setRouter", [{ edit: { ...ok.edit, roles: ["boss"] } }]));
+  assert.throws(() => routerArgs("setRouter", [{ edit: { ...ok.edit, expect: { roles: [] } } }]));
+});
+
+test("router-multi-role: removing A after another device took B out is refused until the person confirms the Router turns off", async () => {
+  const { applyPoolEdit, removeQuestion } = await import("../src/shared/modelRouter.ts");
+  for (const atomic of [true, false]) {
+    const { r, ws } = await hostRouter({ enabled: true, preferPlan: false, pool: TWO() });
+    const routed = { id: "c1", model: { provider: "botkins-router", model: "router", reasoningEffort: "balanced" }, messages: [] };
+    ws.state.chats.push(routed);
+    const view = async () => ({ ...(await r.status()), ...(!atomic && { atomicEdits: undefined }) });
+    const shown = await view();
+    const a = shown.models.find((m) => m.model === "big-1");
+    const asked = [];
+    const sent = [];
+    const seen = [];
+    let reloads = 0;
+    const first = await applyPoolEdit(edit(shown, a, { inPool: false }, {
+      // While the dialog is open another device takes mid-1 (B) out.
+      confirmRemove: async (m) => (asked.push(removeQuestion(m, shown)), await r.set({ pool: [TWO()[0]] }), true),
+      send: (p) => (sent.push(p), r.set(p)),
+      show: (s) => seen.push(s),
+      refresh: () => reloads++,
+      latest: view,
+    }));
+    const label = atomic ? "edit" : "whole pool";
+    assert.doesNotMatch(asked[0], /turns off/, "the first question didn't warn");
+    assert.equal(first, undefined, label + ": refused");
+    assert.deepEqual(ws.state.settings.router.pool.map((e) => e.model), ["big-1"], label + ": A survives");
+    assert.equal(ws.state.settings.router.enabled, true, label + ": the Router stays on");
+    assert.equal(routed.model.provider, "botkins-router", label + ": routed chats keep the Router");
+    assert.ok(atomic ? sent.length === 1 && !sent[0].edit.expect.turnsOff : sent.length === 0, label + ": no consent was sent");
+    assert.ok(atomic ? reloads === 1 : seen.at(-1)?.pool.length === 1, label + ": the fresh pool shows");
+    // The second time the question warns, and that consent removes A.
+    const fresh = await view();
+    const again = [];
+    await applyPoolEdit(edit(fresh, fresh.models.find((m) => m.model === "big-1"), { inPool: false }, { confirmRemove: (m) => (again.push(removeQuestion(m, fresh)), true), send: (p) => (sent.push(p), r.set(p)), latest: view }));
+    assert.match(again[0], /last model, so Botkins Router turns off/);
+    assert.deepEqual([ws.state.settings.router.pool, ws.state.settings.router.enabled], [[], false], label + ": a warned confirmation succeeds");
+    assert.notEqual(routed.model.provider, "botkins-router", label + ": routed chats move to a real model");
+  }
+  // At the computer: no turnsOff, no removal of the last model.
+  const { r } = await hostRouter({ enabled: true, preferPlan: false, pool: [TWO()[0]] });
+  await assert.rejects(r.set({ edit: { provider: "claude", model: "big-1", roles: [], expect: { roles: ["balanced"], enabled: true } } }), /last model/);
+});
+
+test("router-multi-role: an older computer's whole-pool edit sends nothing when the model itself changed meanwhile, and keeps an unrelated addition", async () => {
+  const { applyPoolEdit } = await import("../src/shared/modelRouter.ts");
+  const legacy = (r) => async () => ({ ...(await r.status()), atomicEdits: undefined });
+  // A goes Balanced -> Frontier on another device during the confirmation: the removal is not sent.
+  {
+    const { r, ws } = await hostRouter({ enabled: true, preferPlan: false, pool: TWO() });
+    const shown = await legacy(r)();
+    const sent = [];
+    const seen = [];
+    await applyPoolEdit(edit(shown, shown.models.find((m) => m.model === "big-1"), { inPool: false }, {
+      confirmRemove: async () => (await r.set({ pool: [{ provider: "claude", model: "big-1", tier: "frontier" }, TWO()[1]] }), true),
+      send: (p) => (sent.push(p), r.set(p)),
+      show: (s) => seen.push(s),
+      latest: legacy(r),
+    }));
+    assert.equal(sent.length, 0, "nothing sent");
+    assert.equal(ws.state.settings.router.pool[0].tier, "frontier", "the newer role stays");
+    assert.equal(seen.at(-1).pool[0].tier, "frontier", "the fresh state shows");
+  }
+  // A role edit on A, with A changed meanwhile: also not sent.
+  {
+    const { r } = await hostRouter({ enabled: true, preferPlan: false, pool: TWO() });
+    const shown = await legacy(r)();
+    const sent = [];
+    await applyPoolEdit(edit(shown, shown.models.find((m) => m.model === "big-1"), { roles: ["balanced", "reviewer"] }, {
+      send: async (p) => (sent.push(p), r.set(p)),
+      latest: async () => (await r.set({ pool: [{ provider: "claude", model: "big-1", tier: "balanced", roles: ["balanced", "frontier"] }, TWO()[1]] }), legacy(r)()),
+    }));
+    assert.equal(sent.length, 0);
+  }
+  // An unrelated addition of B meanwhile: A's edit goes through and B survives.
+  {
+    const { r, ws } = await hostRouter({ enabled: true, preferPlan: false, pool: [TWO()[0]] });
+    const shown = await legacy(r)();
+    await applyPoolEdit(edit(shown, shown.models.find((m) => m.model === "big-1"), { roles: ["balanced", "frontier"] }, {
+      send: (p) => r.set(p),
+      latest: async () => (await r.set({ pool: TWO() }), legacy(r)()),
+    }));
+    assert.deepEqual(ws.state.settings.router.pool, [{ provider: "claude", model: "big-1", tier: "balanced", roles: ["balanced", "frontier"] }, TWO()[1]]);
+  }
+});
+
+test("Link: a Router edit carries the consent to turn the Router off, and only as a yes", () => {
+  const e = { provider: "claude", model: "big-1", roles: [], expect: { roles: ["balanced"], enabled: true, turnsOff: true } };
+  assert.equal(routerArgs("setRouter", [{ edit: e }])[0].edit.expect.turnsOff, true);
+  assert.equal(routerArgs("setRouter", [{ edit: { ...e, expect: { ...e.expect, turnsOff: false } } }])[0].edit.expect.turnsOff, undefined);
+  assert.throws(() => routerArgs("setRouter", [{ edit: { ...e, expect: { ...e.expect, turnsOff: "yes" } } }]));
 });
