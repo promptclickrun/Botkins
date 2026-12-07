@@ -50,12 +50,15 @@ export type RouterTrace = {
   /** The routed job this belongs to (the run that began it), and how far down from it. */
   job?: string;
   depth?: number;
+  /** Primary task domain used for benchmark-informed model affinity, when specialized. */
+  domain?: "frontend" | "architecture" | "debug_review" | "general";
 };
 
 /** What the router noted on a run while it worked (`run.router`, desktop/router.mjs): the trace's facts and a few more. */
 export type RouterRun = Partial<RouterTrace> & {
   level: RouterLevel;
   pattern: RouterPattern;
+  domain?: "frontend" | "architecture" | "debug_review" | "general";
   judge?: { accepted: boolean; p?: number; error?: boolean };
   held?: string;
   routedTokens?: number;

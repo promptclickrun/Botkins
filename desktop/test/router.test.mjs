@@ -14,7 +14,9 @@ import {
   effortFor,
   fallbackChoice,
   inferTier,
+  isHardTurn,
   isRouterChoice,
+  modelAffinity,
   pick,
   requiredTier,
   reviewers,
@@ -24,6 +26,7 @@ import {
   routerReady,
   routerSaving,
   stickyBreak,
+  taskDomain,
 } from "../desktop/router.mjs";
 import { decisionCall, decisionSummary } from "../desktop/decision-savings.mjs";
 import { authorize } from "../desktop/link/team.mjs";
@@ -89,7 +92,8 @@ test("the setting is off by default, checked, and never holds the router or a ba
   const deduped = routerField({ pool: [{ provider: "claude", model: "a" }, { provider: "claude", model: "a" }] });
   assert.equal(deduped.pool.length, 1);
   assert.equal(inferTier({ id: "claude-opus-5-5" }), "frontier");
-  assert.equal(inferTier({ id: "gemini-4-neon" }), "fast");
+  assert.equal(inferTier({ id: "gemini-4-neon" }), "balanced");
+  assert.equal(inferTier({ id: "gemini-4-hydrogen" }), "fast");
   assert.equal(inferTier({ id: "claude-sonnet-5-5" }), "balanced");
   assert.equal(inferTier({ id: "claude-haiku-5" }), "fast");
 });
@@ -100,7 +104,8 @@ test("the level and the scores pick the cheapest pattern that meets the bar", ()
   assert.equal(requiredTier(scores({ tierP: { fast: 0.1, balanced: 0.3, frontier: 0.6 } }), "lite"), "balanced", "Lite escalates only when very sure");
   assert.equal(choosePattern(scores(), "balanced", "balanced").pattern, "single", "the parent fits");
   assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 } }), "balanced", "balanced").pattern, "cascade");
-  assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 }, complexity: 0.7 }), "balanced", "balanced").pattern, "cascade", "Balanced's Critique bar is higher than Ultra's");
+  assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 }, complexity: 0.55 }), "balanced", "balanced").pattern, "cascade", "Balanced's Critique bar is higher than Ultra's");
+  assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 }, complexity: 0.55 }), "ultra", "balanced").pattern, "critique", "Ultra critiques moderately hard work that Balanced cascades");
   assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 }, complexity: 0.9 }), "balanced", "balanced").pattern, "critique", "Balanced runs Critique for large, risky work");
   assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 }, complexity: 0.9 }), "ultra", "balanced").pattern, "critique");
   assert.equal(choosePattern(null, "ultra", "balanced").pattern, "single", "no scores: the sticky parent alone");
@@ -674,4 +679,139 @@ test("Sentinel P1: unpriced decision call preserves null USD saving and separate
   assert.equal(run.router.savedUsd, null, "settle preserves null savedUsd when decision call has no known price");
   assert.equal(run.router.routedTokens, 11000);
   assert.equal(run.router.savedTokens, 0);
+});
+
+test("benchmark task affinity ranks UI/UX & architecture vs debug/review models and Lite stays cheapest", () => {
+  const realPool = [
+    { provider: "codex", model: "gpt-6.1-terra", tier: "balanced" },
+    { provider: "codex", model: "gpt-6.2-sol", tier: "balanced" },
+    { provider: "copilot", model: "gemini-4-neon", tier: "balanced" },
+    { provider: "claude", model: "sonnet", tier: "balanced" },
+    { provider: "claude", model: "opus", tier: "frontier" },
+    { provider: "codex", model: "gpt-6.2-astra", tier: "frontier" },
+    { provider: "copilot", model: "gemini-4-carbon", tier: "reviewer" },
+    { provider: "claude", model: "fable", tier: "reviewer" },
+    { provider: "copilot", model: "gpt-6-luna", tier: "fast" },
+  ];
+  const catalog = realPool.map((e) => ({ id: e.model, provider: e.provider, name: e.model, available: true, vision: true, efforts: ["low", "medium", "high"] }));
+  const env = {
+    catalog,
+    providers: { for: (e) => ({ id: e.provider }), isEnabled: () => true },
+    holds: { heldFor: () => null },
+  };
+  const router = { enabled: true, pool: realPool, preferPlan: true };
+
+  // Frontend/UI: Gemini 4 Neon wins balanced, Opus wins frontier, Gemini 4 Carbon wins reviewer.
+  assert.equal(candidates(router, "balanced", env, { domain: "frontend", level: "balanced" })[0].entry.model, "gemini-4-neon");
+  assert.equal(candidates(router, "frontier", env, { domain: "frontend", level: "ultra" })[0].entry.model, "opus");
+  assert.equal(candidates(router, "reviewer", env, { domain: "frontend", level: "ultra" })[0].entry.model, "gemini-4-carbon");
+
+  // Architecture: Opus wins frontier, Gemini 4 Neon / GPT-6.2 Sol lead balanced.
+  assert.equal(candidates(router, "frontier", env, { domain: "architecture", level: "ultra" })[0].entry.model, "opus");
+  assert.equal(candidates(router, "balanced", env, { domain: "architecture", level: "balanced" })[0].entry.model, "gemini-4-neon");
+
+  // Debugging / PR review / backend wiring: GPT-6.2 Astra wins frontier, GPT-6.2 Sol wins balanced.
+  assert.equal(candidates(router, "frontier", env, { domain: "debug_review", level: "ultra" })[0].entry.model, "gpt-6.2-astra");
+  assert.equal(candidates(router, "balanced", env, { domain: "debug_review", level: "balanced" })[0].entry.model, "gpt-6.2-sol");
+
+  // Lite stays cheapest-first (gpt-6.1-terra in balanced) while Ultra general prefers quality over cheapest.
+  assert.equal(candidates(router, "balanced", env, { domain: "general", level: "lite" })[0].entry.model, "gpt-6.1-terra");
+  assert.notEqual(candidates(router, "balanced", env, { domain: "general", level: "ultra" })[0].entry.model, "gpt-6.1-terra");
+
+  // Unrecognized models fall back to neutral affinity (5) and still sort cleanly without errors.
+  assert.equal(modelAffinity({ id: "custom-model-x" }).frontend, 5);
+  assert.equal(inferTier({ id: "gpt-6.1-terra" }), "balanced");
+  assert.equal(inferTier({ id: "gemini-4-neon" }), "balanced");
+  assert.equal(inferTier({ id: "gemini-4-carbon" }), "frontier");
+  assert.equal(inferTier({ id: "gpt-6.2-astra" }), "frontier");
+  assert.equal(inferTier({ id: "gpt-6-luna" }), "fast");
+});
+
+test("calibrated thresholds: realistic Decision-1.1 scores trigger Cascade/Critique while trivial fast commands stay Single", () => {
+  // Real Alfie Main chat turn: "read the code and mock up better options" (frontierP=0.248, reasoning=0.484, code=0.429).
+  const uiRedesign = { tier: "balanced", tierP: { fast: 0.08, balanced: 0.67, frontier: 0.248 }, domain: "frontend", domainP: { frontend: 0.8, general: 0.2 }, reasoning: 0.484, code: 0.429, debugging: 0.08, tools: 0.72, complexity: 0.42 };
+  assert.equal(requiredTier(uiRedesign, "ultra"), "frontier");
+  assert.equal(choosePattern(uiRedesign, "ultra", "balanced").pattern, "cascade");
+  assert.equal(isHardTurn(uiRedesign), true);
+  assert.equal(taskDomain(uiRedesign), "frontend");
+
+  // Real PR review turn (frontierP=0.32, reasoning=0.597, code=0.73, debugging=0.42, complexity=0.726).
+  const prReview = { tier: "balanced", tierP: { fast: 0.04, balanced: 0.64, frontier: 0.32 }, domain: "debug_review", domainP: { debug_review: 0.85, general: 0.15 }, reasoning: 0.597, code: 0.73, debugging: 0.42, tools: 0.79, complexity: 0.726 };
+  assert.equal(requiredTier(prReview, "balanced"), "frontier");
+  assert.equal(choosePattern(prReview, "balanced", "balanced").pattern, "critique");
+  assert.equal(choosePattern(prReview, "ultra", "balanced").pattern, "critique");
+
+  // Short operational command ("Unlock my front door") with high stakes complexity but clear fast tier and no code/debug/reasoning stays Single.
+  const unlockDoor = { tier: "fast", tierP: { fast: 0.66, balanced: 0.31, frontier: 0.03 }, reasoning: 0.07, code: 0.01, debugging: 0.01, tools: 0.9, complexity: 0.58 };
+  assert.equal(requiredTier(unlockDoor, "ultra"), "balanced");
+  assert.equal(choosePattern(unlockDoor, "ultra", "balanced").pattern, "single");
+  assert.equal(isHardTurn(unlockDoor), false);
+});
+
+test("scope-shift promotion and per-turn effort adjustment on sticky parent", async (t) => {
+  const realModels = [
+    { id: "gpt-6.1-terra", name: "GPT 6.1 Terra", supportedReasoningEfforts: ["low", "medium", "high"] },
+    { id: "gemini-4-neon", name: "Gemini 4 Neon", supportedReasoningEfforts: ["low", "medium", "high"] },
+    { id: "opus", name: "Claude Opus", supportedReasoningEfforts: ["low", "medium", "high"] },
+    { id: "gpt-6.2-astra", name: "GPT 6.2 Astra", supportedReasoningEfforts: ["low", "medium", "high"] },
+  ];
+  const realPool = [
+    { provider: "copilot", model: "gpt-6.1-terra", tier: "balanced" },
+    { provider: "copilot", model: "gemini-4-neon", tier: "balanced" },
+    { provider: "copilot", model: "opus", tier: "frontier" },
+    { provider: "copilot", model: "gpt-6.2-astra", tier: "frontier" },
+  ];
+  let step = 0;
+  const answersSeq = [
+    // Turn 1: simple balanced question -> binds balanced parent at low effort
+    {
+      tier: { type: "choice", choice: "balanced", probabilities: { fast: 0.3, balanced: 0.65, frontier: 0.05 } },
+      domain: { type: "choice", choice: "general", probabilities: { frontend: 0.1, architecture: 0.1, debug_review: 0.1, general: 0.7 } },
+      reasoning: { noul: 0.15 }, code: { noul: 0.1 }, debugging: { noul: 0.05 }, tools: { noul: 0.2 }, complexity: { noul: 0.15 }, scopeShift: { noul: 0.05 },
+    },
+    // Turn 2: harder balanced debugging turn (no scopeShift yet) -> keeps sticky model but bumps effort low -> high
+    {
+      tier: { type: "choice", choice: "balanced", probabilities: { fast: 0.05, balanced: 0.8, frontier: 0.15 } },
+      domain: { type: "choice", choice: "debug_review", probabilities: { frontend: 0.05, architecture: 0.1, debug_review: 0.75, general: 0.1 } },
+      reasoning: { noul: 0.5 }, code: { noul: 0.45 }, debugging: { noul: 0.55 }, tools: { noul: 0.7 }, complexity: { noul: 0.35 }, scopeShift: { noul: 0.2 },
+    },
+    // Turn 3: clear scope shift into complex UI/architecture redesign -> breaks stickiness in 1 turn and promotes to frontier Opus!
+    {
+      tier: { type: "choice", choice: "frontier", probabilities: { fast: 0.02, balanced: 0.38, frontier: 0.6 } },
+      domain: { type: "choice", choice: "frontend", probabilities: { frontend: 0.85, architecture: 0.1, debug_review: 0.03, general: 0.02 } },
+      reasoning: { noul: 0.65 }, code: { noul: 0.7 }, debugging: { noul: 0.1 }, tools: { noul: 0.8 }, complexity: { noul: 0.55 }, scopeShift: { noul: 0.82 },
+    },
+  ];
+  const { ws } = setup(t, {
+    models: realModels,
+    answer: () => ({
+      answers: answersSeq[Math.min(step++, answersSeq.length - 1)],
+      usage: { input_tokens: 200, output_tokens: 10 },
+    }),
+  });
+  ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
+  await ws.setRouter({ enabled: true, pool: realPool, preferPlan: true });
+  const chatId = ws.createChat("pip");
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  const chat = ws.chat(chatId);
+
+  // Turn 1: starts on balanced at low effort
+  await ws.send(chatId, "What version is running?");
+  await settle(ws);
+  assert.equal(chat.router.choice.reasoningEffort, "low");
+  const initialModel = chat.router.choice.model;
+
+  // Turn 2: stays sticky on initialModel but promotes reasoning effort to high
+  await ws.send(chatId, "Check why the parser fails on edge case X");
+  await settle(ws);
+  assert.equal(chat.router.choice.model, initialModel, "keeps sticky parent model when tier matches");
+  assert.equal(chat.router.choice.reasoningEffort, "high", "bumps effort per turn when turn is hard");
+
+  // Turn 3: explicit scopeShift into frontier frontend redesign breaks stickiness in 1 turn and promotes to Opus
+  await ws.send(chatId, "Redesign the entire dashboard UI and layout");
+  await settle(ws);
+  assert.equal(chat.router.choice.model, "opus", "scope shift into frontier frontend promotes to Opus");
+  const lastRun = ws.state.runs[0];
+  assert.equal(lastRun.router.boundary, "complexity-shift");
+  assert.equal(lastRun.router.domain, "frontend");
 });
