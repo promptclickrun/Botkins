@@ -4,7 +4,18 @@
 // matches `ChildWork` in each app's types (desktop/desktop/child-work.mjs makes the rows).
 
 export type ChildWorkStatus = "running" | "waiting" | "done" | "failed" | "stopped";
-export type ChildWorkStepView = { id: string; label: string; status?: string; started?: number; finished?: number };
+export type ChildWorkStepView = {
+  id: string;
+  name?: string;
+  source?: string;
+  label: string;
+  status?: string;
+  started?: number;
+  finished?: number;
+  more?: boolean;
+};
+export type ChildWorkReasoning = { id: string; text: string; started: number; finished?: number };
+export type ChildWorkMessage = { role: "user" | "assistant"; text: string; time?: number };
 export type ChildWorkRow = {
   id: string;
   kind: "subagent" | "teammate" | "helper";
@@ -15,6 +26,7 @@ export type ChildWorkRow = {
   workerBotId?: string;
   host?: string;
   model?: string;
+  reasoningEffort?: string;
   status: ChildWorkStatus;
   started: number;
   finished?: number;
@@ -25,6 +37,13 @@ export type ChildWorkRow = {
   stoppable?: boolean;
   /** The ids of the requests it waits on (`status` "waiting"): they are among the chat's requests. */
   requests?: string[];
+};
+export type ChildWorkDetailView = ChildWorkRow & {
+  prompt?: string;
+  result?: string;
+  reasoning?: ChildWorkReasoning[];
+  messages?: ChildWorkMessage[];
+  log: ChildWorkStepView[];
 };
 
 export const CHILD_WORK_CAP = "child-work-v1";
@@ -61,6 +80,60 @@ export const kindWords = (row: Pick<ChildWorkRow, "kind" | "host">) =>
 export function modelWords(row: Pick<ChildWorkRow, "model" | "host">): string {
   if (row.model) return row.model.includes("/") ? row.model.slice(row.model.indexOf("/") + 1) : row.model;
   return row.host ? "Runs on " + row.host : "Model not reported";
+}
+
+const EFFORT_LABELS: Record<string, string> = {
+  none: "Off",
+  off: "Off",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Max",
+  max: "Max",
+  lite: "Lite",
+  balanced: "Balanced",
+  ultra: "Ultra",
+};
+
+/** Short human-readable reasoning effort ("High", "Medium", "Max"), or empty when unreported. */
+export function reasoningWords(effort?: string): string {
+  const raw = effort?.trim();
+  if (!raw) return "";
+  return EFFORT_LABELS[raw.toLowerCase()] ?? raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
+/** Combined inline spec for the compact worker ledger ("gpt-5.3-codex · High", or just the model when reasoning wasn't reported). */
+export function workerSpecWords(row: Pick<ChildWorkRow, "model" | "host" | "reasoningEffort">): string {
+  const model = modelWords(row);
+  const effort = reasoningWords(row.reasoningEffort);
+  return effort ? `${model} · ${effort}` : model;
+}
+
+/** Compact header rollup for the top Workers ledger: "2 running · 1 needs you · 1 done". */
+export function workersLedgerStats(rows: readonly ChildWorkRow[]): string {
+  const running = rows.filter((r) => r.status === "running").length;
+  const waiting = rows.filter((r) => r.status === "waiting").length;
+  const done = rows.filter((r) => r.status === "done").length;
+  const failed = rows.filter((r) => r.status === "failed").length;
+  const stopped = rows.filter((r) => r.status === "stopped").length;
+  const parts: string[] = [];
+  if (running) parts.push(`${running} running`);
+  if (waiting) parts.push(`${waiting} needs you`);
+  if (done) parts.push(`${done} done`);
+  if (failed) parts.push(`${failed} failed`);
+  if (stopped) parts.push(`${stopped} stopped`);
+  return parts.join(" · ");
+}
+
+/** Duration for a single step ("88ms", "2s", "1m 4s"), or empty when unfinished/unknown. */
+export function stepDurationWords(step: Pick<ChildWorkStepView, "started" | "finished">): string {
+  if (!step.started || !step.finished) return "";
+  const ms = Math.max(0, step.finished - step.started);
+  if (ms < 1000) return `${ms}ms`;
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
 /** How long it ran, or has run so far: "45s", "4m 12s", "1h 5m". */
@@ -132,3 +205,25 @@ export function childWorkGroups(list: readonly ChildWorkRow[] | undefined, filte
 
 /** How many workers run or wait now, for a filter chip's count. */
 export const workingCount = (list: readonly ChildWorkRow[] | undefined) => (list ?? []).filter(isWorking).length;
+
+/**
+ * Returns a view of `run` with any teammate asks or helper agents already covered by the top
+ * Workers ledger (`workerIds`) stripped out, so inline CrewCard / AgentMessageRail only render
+ * non-ledger items (background commands, node calls, task handoffs, or older runs).
+ */
+export function filterRunForWorkerLedger<R extends { agents?: ReadonlyArray<{ id: string }>; teamwork?: ReadonlyArray<{ id: string }> }>(
+  run: R,
+  workerIds?: ReadonlySet<string>,
+): R {
+  if (!workerIds?.size) return run;
+  const agents = run.agents?.filter((a) => !workerIds.has(a.id));
+  const teamwork = run.teamwork?.filter((a) => !workerIds.has(a.id));
+  const sameAgents = (agents?.length ?? 0) === (run.agents?.length ?? 0);
+  const sameTeamwork = (teamwork?.length ?? 0) === (run.teamwork?.length ?? 0);
+  if (sameAgents && sameTeamwork) return run;
+  return {
+    ...run,
+    ...(agents && agents.length ? { agents } : { agents: undefined }),
+    ...(teamwork && teamwork.length ? { teamwork } : { teamwork: undefined }),
+  };
+}

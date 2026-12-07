@@ -19,11 +19,13 @@ import { showToast, useApp } from "@/state/store";
 import { Button, T, Tap, useOnShow, useTheme } from "@/ui";
 import { Shimmer } from "@/ui/Shimmer";
 import { type CrewMember, crewOf, isLive } from "./activityStory";
+import { filterRunForWorkerLedger } from "./childWork";
 import { StepMark, workWidth } from "./bits";
 import { clockOffset } from "./crew";
 import { commandSheet, helperSheet } from "./HelperRail";
 import type { Item } from "./turn";
 import { useElapsedClock } from "./useElapsedClock";
+import { useChatWorkers } from "./workers";
 
 export const STOP_HELPER = "stop-helper-v1";
 const RADIUS = 20;
@@ -127,7 +129,9 @@ export const CrewCard = memo(function CrewCard({ chatId, item, rows }: { chatId:
 function CrewList({ chatId, runId, turnLive, rowKey, rows }: { chatId: string; runId: string; turnLive: boolean; rowKey: string; rows?: Rows }) {
   const { colors } = useTheme();
   const run = useRun(chatId, runId);
-  const crew = useMemo(() => (run ? crewOf(run) : null), [run]);
+  const chatWorkers = useChatWorkers(chatId);
+  const ledgerIds = useMemo(() => new Set(chatWorkers.map((w) => w.id)), [chatWorkers]);
+  const crew = useMemo(() => (run ? crewOf(filterRunForWorkerLedger(run, ledgerIds)) : null), [run, ledgerIds]);
   // Its clocks and shimmer run only while the chat is on show and the card is on screen.
   const inView = useStore(rows ?? NO_ROWS, (seen) => !rows || seen.has(rowKey));
   const onShow = useOnShow() && inView;

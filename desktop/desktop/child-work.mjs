@@ -81,9 +81,40 @@ export class ChildWork {
 /** How long a finished child stays in the list, and how many finished ones it keeps at most. */
 export const CHILD_WORK_KEEP_MS = 24 * 60 * 60 * 1000;
 export const CHILD_WORK_KEEP = 40;
+const CHILD_REASONING_CAP = 8000;
 const STATUS = { Running: "running", Done: "done", Failed: "failed", Stopped: "stopped", Interrupted: "failed" };
 const clip = (text, max) => (typeof text === "string" && text ? (text.length > max ? text.slice(0, max - 1) + "\u2026" : text) : undefined);
-const stepView = (step) => ({ id: step.id, label: clip(step.label ?? step.name, 200) ?? "Step", status: step.status, ...(step.started && { started: step.started }), ...(step.finished && { finished: step.finished }) });
+const stepView = (step) => ({
+  id: step.id,
+  ...(step.name && { name: clip(step.name, 80) }),
+  ...(step.source && { source: clip(step.source, 80) }),
+  label: clip(step.label ?? step.name, 200) ?? "Step",
+  status: step.status,
+  ...(step.started && { started: step.started }),
+  ...(step.finished && { finished: step.finished }),
+  ...(step.more || step.input || step.output ? { more: true } : {}),
+});
+
+/** Records reasoning events for one child worker (subagent or teammate ask), capped per worker. */
+export function recordChildReasoning(holder, { type, data } = {}) {
+  if (!holder || !data?.reasoningId) return false;
+  holder.reasoning ??= [];
+  let entry = holder.reasoning.find((r) => r.id === data.reasoningId);
+  if (!entry) {
+    for (const r of holder.reasoning) r.finished ??= Date.now();
+    entry = { id: data.reasoningId, text: "", started: Date.now() };
+    holder.reasoning.push(entry);
+  }
+  const used = holder.reasoning.reduce((n, r) => n + r.text.length, 0);
+  const room = Math.max(0, CHILD_REASONING_CAP - (used - entry.text.length));
+  if (type === "assistant.reasoning_delta") {
+    entry.text = (entry.text + (data.deltaContent || "")).slice(0, room);
+  } else {
+    if (typeof data.content === "string" && data.content.trim()) entry.text = data.content.slice(0, room);
+    entry.finished = Date.now();
+  }
+  return true;
+}
 
 /**
  * Every subagent and teammate worker that runs now or ended lately, newest first, for Activity and
@@ -128,6 +159,7 @@ function childRow(ws, run, agent) {
     ...(ask && { workerBotId: ask.botId }),
     ...(ask?.remote && { host: ask.remote.hostName }),
     ...(agent.model && { model: agent.model }),
+    ...(agent.reasoningEffort && { reasoningEffort: agent.reasoningEffort }),
     status,
     started: agent.started,
     ...(agent.finished && { finished: agent.finished }),
@@ -141,17 +173,29 @@ function childRow(ws, run, agent) {
   };
 }
 
-/** One child in full, for its Open view: the task it was given, every step (without tool text: `stepDetail` reads that) and its result. */
+/** One child in full, for its Open view: the task it was given, every step (without tool text: `stepDetail` reads that), any captured reasoning, and its result. */
 export function childWorkDetail(ws, chatId, id) {
   const run = ws.state.runs.find((entry) => entry.chatId === chatId && entry.agents?.some((agent) => agent.id === id));
   if (!run) return null;
   const agent = run.agents.find((entry) => entry.id === id);
   const ask = run.teamwork?.find((entry) => entry.id === id);
   const steps = ask ? ask.steps ?? [] : (run.steps ?? []).filter((step) => step.agentId === id);
+  const rawReasoning = (ask?.reasoning ?? agent.reasoning ?? []).filter((r) => typeof r?.text === "string" && r.text.trim());
+  const reasoning = rawReasoning.map((r) => ({ id: r.id, text: clip(r.text, 4000) ?? "", started: r.started, ...(r.finished && { finished: r.finished }) }));
+  const chat = ws.state.chats.find((entry) => entry.id === chatId);
+  const helperMessages = ask && !ask.remote ? chat?.helpers?.[ask.botId]?.messages : undefined;
+  const recentMessages = Array.isArray(helperMessages) && helperMessages.length
+    ? helperMessages
+        .filter((m) => typeof m?.text === "string" && m.text.trim() && (typeof m.time !== "number" || m.time >= agent.started - 1000))
+        .slice(-12)
+        .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", text: clip(m.text, 4000) ?? "", ...(m.time && { time: m.time }) }))
+    : undefined;
   return {
     ...childRow(ws, run, agent),
     ...((ask?.message ?? agent.prompt) && { prompt: ask?.message ?? agent.prompt }),
     ...((ask?.reply ?? agent.result) && { result: ask?.reply ?? agent.result }),
+    ...(reasoning.length && { reasoning }),
+    ...(recentMessages?.length && { messages: recentMessages }),
     log: steps.map(stepView),
   };
 }

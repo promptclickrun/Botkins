@@ -11,7 +11,7 @@
 // - A teammate can't ask further teammates, so requests never loop.
 // - Up to 8 asks per reply, and the same message is never sent to the same teammate twice.
 // - Anything a teammate needs approved is asked in the chat it was called from.
-import { bounded } from "./child-work.mjs";
+import { bounded, recordChildReasoning, turnLive } from "./child-work.mjs";
 import { randomUUID } from "node:crypto";
 import { defineTool } from "./providers/provider.mjs";
 import { isGroup } from "./groups.mjs";
@@ -21,7 +21,6 @@ import { canUseProject } from "./access.mjs";
 import { bindRailStep, recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
-import { turnLive } from "./child-work.mjs";
 
 export const MAX_TEAM = 16;
 export const MAX_ASKS = 8;
@@ -500,14 +499,24 @@ export class Teamwork {
     task = this.ws.childWork.begin(chat, run, parent, entry.id, "Teammate", helper.name);
     const chosen = remote ? undefined : helper.model ?? this.ws.state.settings.model;
     const model = chosen?.provider === "botkins-router" ? this.ws.router?.resolve(chosen) : chosen;
-    const agent = { id: entry.id, childWork: true, name: helper.name, prompt: body, started: entry.started, status: "Running", stoppable: true, ...(model?.model && { model: (model.provider ? model.provider + "/" : "") + model.model }) };
+    const agent = {
+      id: entry.id,
+      childWork: true,
+      name: helper.name,
+      prompt: body,
+      started: entry.started,
+      status: "Running",
+      stoppable: true,
+      ...(model?.model && { model: (model.provider ? model.provider + "/" : "") + model.model }),
+      ...(model?.reasoningEffort && { reasoningEffort: model.reasoningEffort }),
+    };
     (run.agents ??= []).push(agent);
     const work = async () => {
     try {
       // One teammate works on one ask at a time; a second ask to it waits its turn.
       const reply = remote
         ? await remoteReply(this.ws, bot, chat, run, task, entry, content, pin)
-        : await this.ws.locked(holder.sessionId, () => this.helperTurn(chat, bot, helper, run, task, entry, prompt, holder));
+        : await this.ws.locked(holder.sessionId, () => this.helperTurn(chat, bot, helper, run, task, entry, prompt, holder, agent));
       entry.reply = reply.slice(0, REPLY_MAX);
       entry.status = "answered";
       return JSON.stringify({ teammate: helper.name, reply: entry.reply });
@@ -685,7 +694,7 @@ export class Teamwork {
     void Promise.allSettled(sessions.map(([id, provider]) => this.ws.providers.get(provider).deleteSession(id)));
   }
   /** One teammate's work on one ask, in the session `holder` names (sessionHolder). Returns its reply. */
-  async helperTurn(chat, asker, helper, run, task, entry, prompt, holder = this.sessionHolder(chat, run, helper, "chat")) {
+  async helperTurn(chat, asker, helper, run, task, entry, prompt, holder = this.sessionHolder(chat, run, helper, "chat"), agent = null) {
     const stopped = () => new Error("the reply was stopped");
     const over = () => task.stopped || task.ended;
     if (over()) throw stopped();
@@ -743,6 +752,8 @@ export class Teamwork {
       session = await this.ws.openSession(view, helper, run, task);
       (task.helpers ??= new Set()).add(session);
       if (over()) throw stopped();
+      const liveModel = await session.currentModel?.().catch(() => null);
+      if (agent && liveModel?.reasoningEffort && !agent.reasoningEffort) agent.reasoningEffort = liveModel.reasoningEffort;
       off = session.on((event) => {
         this.ws.artifactEvents.tool(chat, asker.id, run, event, entry);
         if (event.type === "user.message" && !event.agentId && rootEventId == null) rootEventId = event.id;
@@ -753,7 +764,9 @@ export class Teamwork {
         } else if (event.type === "assistant.usage")
           // The teammate's tokens count toward the turn, without renaming the turn's model.
           recordCanvas(run, null, null, { ...event, agentId: event.agentId ?? "teammate" });
-        else recordActivity(entry, event, this.ws.notify);
+        else if ((event.type === "assistant.reasoning_delta" || event.type === "assistant.reasoning") && !event.agentId) {
+          if (recordChildReasoning(entry, event)) this.ws.notify();
+        } else recordActivity(entry, event, this.ws.notify);
       });
       const { text } = await session.send({ prompt });
       if (over()) throw stopped();

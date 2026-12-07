@@ -1,4 +1,4 @@
-import { useWorkingCount, WorkerStrip } from "./workers";
+import { useChatWorkers, WorkerLedger } from "./workers";
 import { ComposerSlot } from "./ComposerSlot";
 import { randomUUID } from "expo-crypto";
 import { MenuView } from "@react-native-menu/menu";
@@ -579,6 +579,8 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   }, [stepsPref, thinkingPref, updatesPref, foldFinishedSteps]);
   // A new step, steer, or page seals the current text into history using the latest snapshot.
   // Body-only changes reach the active row directly and leave this list untouched.
+  const chatWorkers = useChatWorkers(chatId);
+  const ledgerWorkerIds = useMemo(() => new Set(chatWorkers.map((w) => w.id)), [chatWorkers]);
   const structural = useMemo(() => {
     const state = useApp.getState();
     const body = state.texts[chatId];
@@ -593,8 +595,9 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
       screens: panesOn ? view.pane?.panels?.filter((panel) => panel.kind === "screen") : undefined,
       // Whole-reply mode can receive reasoning before it receives any reply text.
       livePlaceholder: streamOpen || (!!underWay(runPart) && prefs.thinking === "show" && !prefs.island),
+      ledgerWorkerIds,
     });
-  }, [chatId, view, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen]);
+  }, [chatId, view, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen, ledgerWorkerIds]);
   // A person's message right after another of theirs shows no name or badge again (chatSides.ts).
   const me = myself(usePart("meta"));
   const continuing = useMemo(() => continuingKeys(structural, me), [structural, me]);
@@ -938,7 +941,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const requests = useMemo(() => liveRequests?.filter((request) => request.chatId === chatId) ?? [], [liveRequests, chatId]);
   const queued = useApp((state) => state.parts.live?.queued[chatId]);
   const steerable = useApp((state) => !!state.parts.live?.steerable?.[chatId]);
-  const workerCount = useWorkingCount(chatId);
   const working = streaming || !!turnRun;
   // The status line above the message box shows only while scrolled up into history (matching the
   // carousel tuck), so it never appears over the newest message or live island when sending.
@@ -1386,8 +1388,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const project = projects?.find((item) => item.id === chat.projectId);
   const book = shape.pose === "book" && shape.fold && project?.folder && (!paneId || !!onList) ? shape.fold : null;
   const todoRoom = canChat && hasTodos ? CAPSULE + space.sm : 0;
-  const slotCounts = { requests: canChat ? requests.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: canChat && !chat.hostDispatch ? workerCount : 0 };
-  const hasSlot = slotCounts.requests > 0 || slotCounts.side || slotCounts.queued > 0 || slotCounts.workers > 0;
+  const slotCounts = { requests: canChat ? requests.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: 0 };
+  const hasSlot = slotCounts.requests > 0 || slotCounts.side || slotCounts.queued > 0;
   const listDock = restingDockHeight({ composerDock, slotDock, hasSlot, pad: space.xs });
   const room = { top: topBar + banners, dock: listDock + todoRoom, bottom: dock + todoRoom };
   const chatColumn = (
@@ -1420,6 +1422,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         {paneId && !!bar && <Frost edge="top" whole={topFrost.whole} end={topFrost.end} duration={TUCK.ms} />}
         {paneId && header}
         <View onLayout={(event) => setBanners(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", top: topBar, left: 0, right: 0 }}>
+          <WorkerLedger chatId={chatId} bots={allBots} />
           <RoutineBanner chat={chat} />
           <ChatFindBar chatId={chatId} />
           <View style={{ paddingHorizontal: space.lg }}>
@@ -1452,7 +1455,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                     </View>
                   ) : undefined,
                   queue: canChat && queued?.length ? <Queued chatId={chatId} items={queued} steerable={steerable} working={working} /> : undefined,
-                  workers: <View style={{ paddingHorizontal: space.md }}><WorkerStrip chatId={chatId} bots={allBots} /></View>,
                 }}
               />
             </View>

@@ -57,6 +57,84 @@ test("a running subagent is a row with its label, model, status and latest step;
   assert.equal(ws.childWorkDetail(chatId, agent.id).result, "Found it");
 });
 
+test("childWorkDetail projects reasoningEffort, captured reasoning, step tool metadata and teammate chat messages without inventing missing data", async (t) => {
+  const { ws } = setup(t);
+  const chatId = ws.createChat("pip");
+  const now = Date.now();
+  const chat = ws.state.chats.find((c) => c.id === chatId);
+  chat.helpers = {
+    scout: {
+      messages: [
+        { role: "user", text: "Message from Pip:\nCheck the build", time: now - 1500 },
+        { role: "assistant", text: "Build is green", time: now - 500 },
+      ],
+    },
+  };
+  ws.state.runs.unshift({
+    id: "r-detail",
+    chatId,
+    time: now - 2000,
+    status: "Working",
+    agents: [
+      {
+        id: "sub-1",
+        childWork: true,
+        name: "Code reviewer",
+        model: "openai/gpt-5.3-codex",
+        reasoningEffort: "high",
+        prompt: "Review the diff",
+        status: "Running",
+        started: now - 2000,
+        reasoning: [{ id: "r1", text: "Checking edge cases in child-work.mjs", started: now - 1800, finished: now - 1700 }],
+      },
+      {
+        id: "tm-1",
+        childWork: true,
+        name: "Scout",
+        model: "anthropic/claude-sonnet-4-6",
+        prompt: "Check the build",
+        status: "Done",
+        started: now - 1600,
+        finished: now - 400,
+      },
+    ],
+    steps: [
+      { id: "st-1", agentId: "sub-1", name: "read", label: "Read desktop/desktop/child-work.mjs", status: "Done", started: now - 1900, finished: now - 1850, input: "{\"path\":\"child-work.mjs\"}", output: "ok" },
+    ],
+    teamwork: [
+      {
+        id: "tm-1",
+        botId: "scout",
+        message: "Check the build",
+        reply: "Build is green",
+        status: "answered",
+        started: now - 1600,
+        finished: now - 400,
+        steps: [{ id: "ts-1", name: "bash", label: "Run tests", status: "Done", started: now - 1200, finished: now - 600, output: "pass" }],
+      },
+    ],
+  });
+
+  const rows = ws.snapshot().childWork;
+  const subRow = rows.find((r) => r.id === "sub-1");
+  const tmRow = rows.find((r) => r.id === "tm-1");
+  assert.equal(subRow.reasoningEffort, "high");
+  assert.equal(tmRow.reasoningEffort, undefined, "unreported reasoning effort stays omitted");
+
+  const subDetail = ws.childWorkDetail(chatId, "sub-1");
+  assert.equal(subDetail.log[0].name, "read");
+  assert.equal(subDetail.log[0].more, true);
+  assert.equal(subDetail.reasoning[0].text, "Checking edge cases in child-work.mjs");
+  assert.equal(subDetail.messages, undefined, "subagent has no separate helper transcript");
+
+  const tmDetail = ws.childWorkDetail(chatId, "tm-1");
+  assert.equal(tmDetail.log[0].name, "bash");
+  assert.equal(tmDetail.log[0].more, true);
+  assert.equal(tmDetail.reasoning, undefined);
+  assert.equal(tmDetail.messages.length, 2);
+  assert.equal(tmDetail.messages[1].text, "Build is green");
+});
+
 test("a teammate worker is a row with its worker bot, and a stop through stopHelper marks it stopped", async (t) => {
   const gate = Promise.withResolvers();
   const { ws } = setup(t, async (id, options, session) => {

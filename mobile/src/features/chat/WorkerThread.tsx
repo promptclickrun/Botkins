@@ -1,24 +1,39 @@
-// One subagent or teammate worker as a read-only thread (route /chat/worker, a page;
-// "child-work-v1"): a breadcrumb back to the parent chat, what it was asked, its steps oldest
-// first, a request it waits on, and its result. Stop is in the header while it can be stopped.
-// The desktop app shows the same (desktop/src/ChildWork.tsx, WorkerThread).
+// One subagent or teammate worker as a read-only detail sheet (route /chat/worker, a page;
+// "child-work-v1"): model + reasoning specs, Steps / Tools / Chat activity tabs, inline approvals,
+// expandable step details via link.step, and Stop in the footer while stoppable.
+// The desktop app shows the same (desktop/src/ChildWork.tsx, WorkerInspectorPanel / WorkerThread).
 import { useLocalSearchParams } from "expo-router";
 import { ChevronLeft, CircleDashed } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { ChildWorkDetail, Step } from "@/link/types";
+import type { ChildWorkDetail, ChildWorkStep, Step } from "@/link/types";
 import { api } from "@/state/link";
 import { useBots, useChat, useWatchedChat } from "@/state/hooks";
 import { useApp } from "@/state/store";
-import { Badge, Button, EmptyState, Label, Page, space, T, Tap, useOnShow, useTheme } from "@/ui";
-import { StepMark } from "./bits";
-import { elapsedWords, isWorking, kindWords, modelWords, statusWords } from "./childWork";
+import { Badge, Button, EmptyState, Group, Label, Page, radius, space, T, Tap, useOnShow, useTheme } from "@/ui";
+import { elapsedWords, isWorking, kindWords, modelWords, reasoningWords, statusWords, stepDurationWords } from "./childWork";
 import { confirmStop } from "./CrewCard";
 import { openChat } from "./navigate";
 import { RequestPanel } from "./RequestPanel";
+import { StepRow } from "./RunActivity";
 import { useElapsedClock } from "./useElapsedClock";
 import { DOT, useChildWork, WorkerMark } from "./workers";
+
+type WorkerTab = "steps" | "tools" | "chat";
+
+function toStep(step: ChildWorkStep): Step {
+  return {
+    id: step.id,
+    name: step.name ?? step.label,
+    ...(step.source && { source: step.source }),
+    label: step.label,
+    status: (step.status as Step["status"]) ?? "Done",
+    started: step.started ?? 0,
+    ...(step.finished && { finished: step.finished }),
+    ...(step.more && { more: true }),
+  };
+}
 
 export default function WorkerThread() {
   const { colors } = useTheme();
@@ -33,6 +48,8 @@ export default function WorkerThread() {
   const now = useElapsedClock(!!row && isWorking(row) && onShow);
   const liveRequests = useApp((state) => state.parts.live?.requests);
   const [detail, setDetail] = useState<ChildWorkDetail | null>();
+  const [tab, setTab] = useState<WorkerTab>("steps");
+
   // The steps change while it works: read it again when its step count or status changes.
   useEffect(() => {
     if (!chatId || !id) return;
@@ -55,8 +72,23 @@ export default function WorkerThread() {
 
   const parentName = parentBot?.name ?? "The bot";
   const requests = (liveRequests ?? []).filter((request) => row.requests?.includes(request.id));
-  const bubble = { backgroundColor: colors.surface, borderRadius: 16, paddingHorizontal: space.md, paddingVertical: space.sm + 2, gap: 4 } as const;
+  const effort = reasoningWords(row.reasoningEffort);
+  const steps = detail?.log ?? [];
+  const toolSteps = steps.filter((s) => !!s.name || !!s.more);
+  const reasoning = detail?.reasoning ?? [];
+  const messages = detail?.messages ?? [];
+  const hasChatEntries = !!(detail?.prompt || detail?.result || reasoning.length || messages.length);
+  const bubble = {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.line,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm + 2,
+    gap: 4,
+  } as const;
   const back = () => openChat(row.chatId);
+
   return (
     <Page
       title={
@@ -68,14 +100,14 @@ export default function WorkerThread() {
             </T>
           </Tap>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-            <WorkerMark row={row} bots={bots} size={32} />
+            <WorkerMark row={row} bots={bots} size={30} />
             <T variant="title2" accessibilityRole="header" numberOfLines={1} style={{ flex: 1 }}>
               {row.label}
             </T>
           </View>
         </View>
       }
-      caption={kindWords(row) + " of " + parentName + " · " + modelWords(row) + " · " + elapsedWords(row, now)}
+      caption={kindWords(row) + " of " + parentName + " · read-only"}
       footer={
         <View style={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: insets.bottom + space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, gap: space.sm }}>
           {row.stoppable && isWorking(row) && <Button title="Stop worker" variant="danger" wide onPress={() => confirmStop(row.chatId, row.id, row.label, "helper")} />}
@@ -83,59 +115,196 @@ export default function WorkerThread() {
         </View>
       }
     >
-      <View style={{ flexDirection: "row", gap: space.sm }}>
-        <Badge label={statusWords[row.status]} tone={DOT[row.status]} />
-      </View>
-      {!!detail?.prompt && (
-        <View style={{ gap: space.xs }}>
-          <Label>{parentName + " asked"}</Label>
-          <View style={[bubble, { backgroundColor: colors.sunken }]}>
-            <T variant="callout" selectable>
-              {detail.prompt}
-            </T>
-          </View>
+      {/* Model, reasoning effort, status, and elapsed specs */}
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.xs + 2 }}>
+        <Badge label={`${statusWords[row.status]} · ${elapsedWords(row, now)}`} tone={DOT[row.status]} />
+        <View style={{ backgroundColor: colors.sunken, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 }}>
+          <T variant="caption" color="ink2" style={{ fontFamily: "Menlo", fontSize: 11 }}>
+            {modelWords(row)}
+          </T>
         </View>
-      )}
-      <View style={{ gap: space.xs }}>
-        <Label>{detail ? (detail.log.length === 1 ? "1 step" : detail.log.length + " steps") : "Steps"}</Label>
-        {detail === undefined ? (
-          <T variant="footnote" color="muted">Loading…</T>
-        ) : detail === null ? (
-          <T variant="footnote" color="muted">Couldn't read this worker's steps.</T>
-        ) : detail.log.length === 0 ? (
-          <T variant="footnote" color="muted">{isWorking(row) ? "No steps yet." : "No steps."}</T>
-        ) : (
-          detail.log.map((step) => (
-            <View key={step.id} style={[bubble, { flexDirection: "row", alignItems: "center", gap: space.sm }]}>
-              <StepMark status={(step.status ?? "Done") as Step["status"]} size={14} />
-              <T variant="footnote" style={{ flex: 1 }} selectable>
-                {step.label}
-              </T>
-            </View>
-          ))
+        {!!effort && (
+          <T variant="caption" color="muted" weight="500">
+            {"Reasoning: " + effort}
+          </T>
         )}
       </View>
-      {requests.map((request) => (
-        <RequestPanel key={request.id} request={request} bot={parentBot} maxHeight={420} />
-      ))}
-      {(row.status === "failed" || row.status === "stopped") && !!row.detail && (
-        <T variant="callout" color={row.status === "failed" ? "danger" : "muted"} selectable>
-          {row.detail}
-        </T>
-      )}
-      {!!detail?.result && (
-        <View style={{ gap: space.xs }}>
-          <Label>Result</Label>
-          <View style={[bubble, { backgroundColor: colors.successSoft }]}>
-            <T variant="callout" selectable>
-              {detail.result}
-            </T>
+
+      {/* Concept C detail tabs: Steps / Tools / Chat activity */}
+      <View
+        accessibilityRole="tablist"
+        style={{
+          flexDirection: "row",
+          gap: space.xs,
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: colors.line,
+          paddingBottom: space.xs + 2,
+        }}
+      >
+        {(
+          [
+            ["steps", `Steps (${detail ? steps.length : row.steps})`],
+            ["tools", `Tools (${detail ? toolSteps.length : row.steps})`],
+            ["chat", "Chat activity"],
+          ] as const
+        ).map(([key, label]) => {
+          const selected = tab === key;
+          return (
+            <Tap
+              key={key}
+              onPress={() => setTab(key)}
+              feel="select"
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
+              style={{
+                paddingHorizontal: space.sm + 2,
+                paddingVertical: space.xs + 2,
+                borderRadius: radius.sm,
+                backgroundColor: selected ? colors.accentSoft : "transparent",
+              }}
+            >
+              <T variant="footnote" weight="600" color={selected ? "ink" : "muted"}>
+                {label}
+              </T>
+            </Tap>
+          );
+        })}
+      </View>
+
+      {tab === "steps" && (
+        <View style={{ gap: space.md }}>
+          {requests.map((request) => (
+            <RequestPanel key={request.id} request={request} bot={parentBot} maxHeight={420} />
+          ))}
+          {!!detail?.prompt && (
+            <View style={{ gap: space.xs }}>
+              <Label>Task brief</Label>
+              <View style={[bubble, { backgroundColor: colors.sunken }]}>
+                <T variant="callout" selectable>
+                  {detail.prompt}
+                </T>
+              </View>
+            </View>
+          )}
+          <View style={{ gap: space.xs }}>
+            {detail === undefined ? (
+              <T variant="footnote" color="muted">Loading…</T>
+            ) : detail === null ? (
+              <T variant="footnote" color="muted">Couldn't read this worker's steps.</T>
+            ) : steps.length === 0 ? (
+              <T variant="footnote" color="muted">{isWorking(row) ? "No steps yet." : "No steps were recorded."}</T>
+            ) : (
+              <Group>
+                {steps.map((step) => (
+                  <StepRow key={step.id} step={toStep(step)} chatId={row.chatId} runId={row.runId} />
+                ))}
+              </Group>
+            )}
           </View>
+          {(row.status === "failed" || row.status === "stopped") && !!row.detail && (
+            <T variant="callout" color={row.status === "failed" ? "danger" : "muted"} selectable>
+              {row.detail}
+            </T>
+          )}
         </View>
       )}
-      <T variant="footnote" color="muted">
-        {"A worker thread is read-only. Talk to " + parentName + " in the parent chat."}
-      </T>
+
+      {tab === "tools" && (
+        <View style={{ gap: space.xs }}>
+          {detail === undefined ? (
+            <T variant="footnote" color="muted">Loading…</T>
+          ) : detail === null ? (
+            <T variant="footnote" color="muted">Couldn't read this worker's tool calls.</T>
+          ) : toolSteps.length === 0 ? (
+            <T variant="footnote" color="muted">{isWorking(row) ? "No tool calls yet." : "No tool calls recorded."}</T>
+          ) : (
+            <Group>
+              {toolSteps.map((step) => {
+                const dur = stepDurationWords(step);
+                const toolName = step.name ?? step.label;
+                return (
+                  <View key={step.id}>
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.lg, paddingTop: space.sm }}>
+                      <View style={{ backgroundColor: colors.sunken, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 }}>
+                        <T variant="caption" color="ink2" style={{ fontFamily: "Menlo", fontSize: 11 }}>
+                          {toolName}
+                        </T>
+                      </View>
+                      {!!dur && (
+                        <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                          {dur}
+                        </T>
+                      )}
+                    </View>
+                    <StepRow step={toStep(step)} chatId={row.chatId} runId={row.runId} />
+                  </View>
+                );
+              })}
+            </Group>
+          )}
+        </View>
+      )}
+
+      {tab === "chat" && (
+        <View style={{ gap: space.md }}>
+          {detail === undefined ? (
+            <T variant="footnote" color="muted">Loading…</T>
+          ) : detail === null ? (
+            <T variant="footnote" color="muted">Couldn't read this worker's activity.</T>
+          ) : (
+            <>
+              {!!detail.prompt && (
+                <View style={{ gap: space.xs }}>
+                  <Label>{parentName + " asked"}</Label>
+                  <View style={[bubble, { backgroundColor: colors.sunken }]}>
+                    <T variant="callout" selectable>
+                      {detail.prompt}
+                    </T>
+                  </View>
+                </View>
+              )}
+              {reasoning.map((entry) => (
+                <View key={entry.id} style={{ gap: space.xs }}>
+                  <Label>Reasoning</Label>
+                  <View style={bubble}>
+                    <T variant="footnote" color="ink2" selectable>
+                      {entry.text}
+                    </T>
+                  </View>
+                </View>
+              ))}
+              {messages.map((message, idx) => (
+                <View key={idx} style={{ gap: space.xs }}>
+                  <Label>{message.role === "assistant" ? row.label : `${parentName} → ${row.label}`}</Label>
+                  <View style={[bubble, message.role === "assistant" ? { backgroundColor: colors.successSoft } : { backgroundColor: colors.sunken }]}>
+                    <T variant="callout" selectable>
+                      {message.text}
+                    </T>
+                  </View>
+                </View>
+              ))}
+              {!!detail.result && !messages.some((m) => m.role === "assistant" && m.text.trim() === detail.result?.trim()) && (
+                <View style={{ gap: space.xs }}>
+                  <Label>{row.label + " · result"}</Label>
+                  <View style={[bubble, { backgroundColor: colors.successSoft }]}>
+                    <T variant="callout" selectable>
+                      {detail.result}
+                    </T>
+                  </View>
+                </View>
+              )}
+              {(row.status === "failed" || row.status === "stopped") && !!row.detail && (
+                <T variant="callout" color={row.status === "failed" ? "danger" : "muted"} selectable>
+                  {row.detail}
+                </T>
+              )}
+              {!hasChatEntries && !(row.status === "failed" || row.status === "stopped") && (
+                <T variant="footnote" color="muted">{isWorking(row) ? "Waiting for response…" : "No chat activity recorded."}</T>
+              )}
+            </>
+          )}
+        </View>
+      )}
     </Page>
   );
 }

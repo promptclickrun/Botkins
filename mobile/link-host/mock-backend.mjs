@@ -1867,7 +1867,23 @@ export class MockBackend {
       const last = steps.at(-1);
       const botId = this.state.chats.find((chat) => chat.id === run.chatId)?.botId;
       const model = agent.model ?? this.state.bots.find((bot) => bot.id === botId)?.model;
-      return { id: agent.id, kind: "subagent", label: agent.name, chatId: run.chatId, runId: run.id, botId, ...(model?.model && { model: model.provider + "/" + model.model }), status: status[agent.status] ?? "running", started: agent.started, ...(agent.finished && { finished: agent.finished }), ...(last && { latest: { id: last.id, label: last.label ?? last.name, status: last.status } }), steps: steps.length, ...(agent.stoppable && { stoppable: true }) };
+      const reasoningEffort = agent.reasoningEffort ?? model?.reasoningEffort;
+      return {
+        id: agent.id,
+        kind: "subagent",
+        label: agent.name,
+        chatId: run.chatId,
+        runId: run.id,
+        botId,
+        ...(model?.model && { model: model.provider + "/" + model.model }),
+        ...(reasoningEffort && { reasoningEffort }),
+        status: status[agent.status] ?? "running",
+        started: agent.started,
+        ...(agent.finished && { finished: agent.finished }),
+        ...(last && { latest: { id: last.id, ...(last.name && { name: last.name }), label: last.label ?? last.name, status: last.status, ...(last.started && { started: last.started }), ...(last.finished && { finished: last.finished }), ...(last.input || last.output ? { more: true } : {}) } }),
+        steps: steps.length,
+        ...(agent.stoppable && { stoppable: true }),
+      };
     })).filter((row) => row.status === "running" || (row.finished ?? row.started) > now() - 86_400_000);
   }
   childWorkDetail(chatId, id) {
@@ -1875,7 +1891,21 @@ export class MockBackend {
     const row = this.childWorkRows().find((one) => one.id === id && one.chatId === chatId);
     if (!run || !row) return null;
     const agent = run.agents.find((one) => one.id === id);
-    return { ...row, ...(agent.prompt && { prompt: agent.prompt }), ...(agent.result && { result: agent.result }), log: (run.steps ?? []).filter((step) => step.agentId === id).map((step) => ({ id: step.id, label: step.label ?? step.name, status: step.status })) };
+    return {
+      ...row,
+      ...(agent.prompt && { prompt: agent.prompt }),
+      ...(agent.result && { result: agent.result }),
+      log: (run.steps ?? []).filter((step) => step.agentId === id).map((step) => ({
+        id: step.id,
+        ...(step.name && { name: step.name }),
+        ...(step.source && { source: step.source }),
+        label: step.label ?? step.name,
+        status: step.status,
+        ...(step.started && { started: step.started }),
+        ...(step.finished && { finished: step.finished }),
+        ...(step.input || step.output ? { more: true } : {}),
+      })),
+    };
   }
   /**
    * What a live voice may know of the bot and the person (server.mjs `liveNotes`): the person's
