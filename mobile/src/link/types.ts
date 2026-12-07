@@ -1,6 +1,6 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
-import type { RouterSetting, RouterStatus, RouterTrace } from "../../../desktop/src/shared/modelRouter";
+import type { RouteStep, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "../../../desktop/src/shared/modelRouter";
 import type { ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
@@ -1067,6 +1067,12 @@ export type RunSummary = {
 };
 export type Run = RunSummary & {
   model?: ModelChoice;
+  /** Botkins Router ("model-router-v1"): what it decided and ran for this turn. */
+  router?: RouterRun;
+  /** Every handoff of this turn in order: router decisions and workers, a judge's verdict, failovers. */
+  route?: RouteStep[];
+  /** The chat's mode for this turn when it was not the default. */
+  mode?: TurnMode;
   usedTools?: string[];
   steps?: Step[];
   cards?: Card[];

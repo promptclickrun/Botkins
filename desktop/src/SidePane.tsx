@@ -3,7 +3,7 @@
 // table, a website in the app's own viewer, or the Screen panel. The tabs live in the chat's state,
 // so a phone sees the same ones; what the person does with them goes back through sidePane().
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
-import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, File, FileAudio, FileImage, FileText, FileVideo, Folder, Globe, Info, ListTree, Maximize2, Monitor, MonitorUp, Pin, RotateCw, Smartphone, Table2, TriangleAlert, Users, X } from "lucide-react";
+import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, GitFork, File, FileAudio, FileImage, FileText, FileVideo, Folder, Globe, Info, ListTree, Maximize2, Monitor, MonitorUp, Pin, RotateCw, Smartphone, Table2, TriangleAlert, Users, X } from "lucide-react";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { PullRequestPanel } from "./PullRequestPanel";
 import ChatSide, { type CardComputer, type ChatDetails } from "./ChatSide";
@@ -23,6 +23,9 @@ import type { ChatFiles } from "./ChatFileLink";
 import { crewOf, storySteps, type StoryUpdate } from "./activityStory";
 import { hasDispatches } from "./agentRailModel";
 import { isVoiceTranscriptInterim } from "./chatTimeline";
+import { RoutePanel } from "./TurnRoute";
+import { modelLabel, useDefaultProvider } from "./ModelPicker";
+import { useModelCatalog } from "./providers";
 import type { Artifact, Bot, Chat, PanePanel, State } from "./types";
 import "./blocks.css";
 import "./sidepane.css";
@@ -113,10 +116,12 @@ const ARTIFACTS = "artifacts";
 // The turn's work (ActivityInspector.tsx): local tabs, like Artifacts, for the chat's latest turn or the one clicked in the chat.
 const ACTIVITY = "activity";
 const CREW = "crew";
+// A turn's route (TurnRoute.tsx): the tab a turn's tag opens, on that turn.
+const ROUTE = "route";
 // The computer the bots work on (ComputerPanel.tsx): a local tab the card's Computer control button opens.
 const COMPUTER = "computer";
 /** What the chat asked the pane to show: a tab, a turn and what to select in it. A new `seq` asks again. */
-export type Inspect = InspectTarget & { tab: typeof ACTIVITY | typeof CREW };
+export type Inspect = InspectTarget & { tab: typeof ACTIVITY | typeof CREW | typeof ROUTE };
 const tabId = (chatId: string, id: string) => "pane-tab-" + chatId + "-" + id;
 const bodyId = (chatId: string, id: string) => "pane-body-" + chatId + "-" + id;
 
@@ -182,7 +187,7 @@ export default function SidePane({
   useEffect(() => setPicked(undefined), [active, askSeq]);
   useEffect(() => { if (pull) setPicked("pull"); }, [pull]);
   // Which turn each of Activity and Crew shows, and what was clicked to open it.
-  const [targets, setTargets] = useState<{ activity?: InspectTarget; crew?: InspectTarget }>(() => (inspect ? { [inspect.tab]: inspect } : {}));
+  const [targets, setTargets] = useState<{ activity?: InspectTarget; crew?: InspectTarget; route?: InspectTarget }>(() => (inspect ? { [inspect.tab]: inspect } : {}));
   useEffect(() => {
     if (!inspect) return;
     setTargets((old) => ({ ...old, [inspect.tab]: inspect }));
@@ -192,6 +197,10 @@ export default function SidePane({
   const latestRun = runOf(latestRunId);
   const activityRun = runOf(targets.activity?.runId) ?? latestRun;
   const crewRun = runOf(targets.crew?.runId) ?? latestRun;
+  // The Route tab is there only once a turn's tag opened it, and shows that turn.
+  const routeRun = runOf(targets.route?.runId);
+  const { models } = useModelCatalog();
+  const defaultProvider = useDefaultProvider();
   const crew = useMemo(() => (crewRun ? crewOf(crewRun) : null), [crewRun?.steps, crewRun?.agents]);
   // The turn's updates: what the bot wrote before it moved on, keyed as the chat keys them.
   const updates = useMemo<StoryUpdate[]>(
@@ -215,12 +224,13 @@ export default function SidePane({
   // A tab that is gone shows Details instead, or in a group chat the newest panel.
   const shownPanel = panels.find((p) => p.id === wanted) ?? (group ? panels.filter(p => p.kind !== "screen").at(-1) : undefined);
   const front =
-    wanted === "pull" && pull ? "pull" : wanted === ARTIFACTS ? ARTIFACTS : wanted === COMPUTER && computerTab ? COMPUTER : wanted === ACTIVITY && hasActivity ? ACTIVITY : wanted === CREW && crew ? CREW : shownPanel?.id ?? (group ? ARTIFACTS : DETAILS);
-  const inspecting = front === ACTIVITY || front === CREW;
+    wanted === "pull" && pull ? "pull" : wanted === ARTIFACTS ? ARTIFACTS : wanted === COMPUTER && computerTab ? COMPUTER : wanted === ACTIVITY && hasActivity ? ACTIVITY : wanted === CREW && crew ? CREW : wanted === ROUTE && routeRun ? ROUTE : shownPanel?.id ?? (group ? ARTIFACTS : DETAILS);
+  const inspecting = front === ACTIVITY || front === CREW || front === ROUTE;
   const tabs: { id: string; panel?: PanePanel }[] = [
     ...(group ? [] : [{ id: DETAILS }]),
     ...(hasActivity ? [{ id: ACTIVITY }] : []),
     ...(crew ? [{ id: CREW }] : []),
+    ...(routeRun ? [{ id: ROUTE }] : []),
     { id: ARTIFACTS },
     ...(computerTab ? [{ id: COMPUTER }] : []),
     ...(pull ? [{ id: "pull" }] : []),
@@ -230,7 +240,7 @@ export default function SidePane({
   const botOf = (id: string) => state.bots.find((b) => b.id === id);
 
   const select = (id: string) => {
-    if (id === ARTIFACTS || id === "pull" || id === ACTIVITY || id === CREW || id === COMPUTER) { setPicked(id); return; }
+    if (id === ARTIFACTS || id === "pull" || id === ACTIVITY || id === CREW || id === ROUTE || id === COMPUTER) { setPicked(id); return; }
     const panelId = id === DETAILS ? null : id;
     setPicked(panelId);
     paneAction(chat.id, "select", panelId);
@@ -346,8 +356,8 @@ export default function SidePane({
               {tabs.map(({ id, panel }) => {
                 const selected = id === front;
                 const who = panel ? botOf(panel.botId) : undefined;
-                const Icon = panel ? KIND_ICONS[panel.kind] : id === ARTIFACTS ? File : id === COMPUTER ? Monitor : id === ACTIVITY ? ListTree : id === CREW ? Users : Info;
-                const title = panel ? panel.title : id === "pull" ? "Pull request" : id === ARTIFACTS ? "Artifacts" : id === COMPUTER ? "Computer" : id === ACTIVITY ? "Activity" : id === CREW ? "Crew" : "Details";
+                const Icon = panel ? KIND_ICONS[panel.kind] : id === ARTIFACTS ? File : id === COMPUTER ? Monitor : id === ACTIVITY ? ListTree : id === CREW ? Users : id === ROUTE ? GitFork : Info;
+                const title = panel ? panel.title : id === "pull" ? "Pull request" : id === ARTIFACTS ? "Artifacts" : id === COMPUTER ? "Computer" : id === ACTIVITY ? "Activity" : id === CREW ? "Crew" : id === ROUTE ? "Route" : "Details";
                 const name = title + (panel ? ", " + KIND_NAMES[panel.kind].toLowerCase() + " from " + (who?.name ?? "a removed bot") : "") + (panel?.pinned ? ", pinned" : "") + (panel?.unseen && !selected ? ", new" : "");
                 return (
                   <div key={id} className={"pane-tab" + (selected ? " selected" : "") + (panel?.pinned ? " pinned" : "")}>
@@ -476,6 +486,19 @@ export default function SidePane({
               botFace={<BotAvatar bot={bot} size={16} badge={false} />}
               target={targets.crew?.runId === crewRun.id ? targets.crew : undefined}
               canStop={canStopHelpers(state.remote?.using)}
+            />
+          </Body>
+        )}
+        {front === ROUTE && routeRun && (
+          <Body chatId={chat.id} id={ROUTE} tabs={showTabs} className="inspect">
+            <RoutePanel
+              key={routeRun.id}
+              run={routeRun}
+              name={(id) => modelLabel({ model: id }, models, defaultProvider)}
+              openAgent={crewOf(routeRun) ? (id) => {
+                setTargets((old) => ({ ...old, crew: { runId: routeRun.id, select: id, seq: (old.crew?.seq ?? 0) + 1 } }));
+                setPicked(CREW);
+              } : undefined}
             />
           </Body>
         )}

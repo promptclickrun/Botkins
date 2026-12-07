@@ -156,7 +156,7 @@ import { Jobs } from "./jobs.mjs";
 import { Coordinator, COORDINATOR_WAKE_NOTE } from "./coordinator.mjs";
 import { decisionModelField, routedTrace, writeDecisionLog } from "./decisions.mjs";
 import { avoidedTurn, decisionApiCost, decisionCall, markAvoided, storeDecisionCall } from "./decision-savings.mjs";
-import { Router, isRouterChoice, routerChoice, routerReady, ROUTER_SCOPES } from "./router.mjs";
+import { Router, isRouterChoice, routeStep, routerChoice, routerReady, ROUTER_SCOPES } from "./router.mjs";
 import { Pipelines } from "./pipelines.mjs";
 import {
   catchUp,
@@ -4248,6 +4248,9 @@ export class Workspace {
   }
   async turn(chat, bot, prompt, run, task) {
     if (run.routePending) await this.routeTurn(chat, prompt, run, task);
+    // The chat's mode for this turn, for the tag at its end. The default leaves nothing.
+    if (chat.mode === "plan" || chat.mode === "yolo") run.mode = chat.mode;
+    else delete run.mode;
     // Botkins Router (desktop/router.mjs): only for a one-bot chat that chose it, with the router on. A retry, a
     // recovery, a reaction, a proactive check or a script keeps the route it has.
     if (!isGroup(chat) && !task.recovering && !run.router && !run.reaction && !run.recovery?.proactiveCheck && !task.typedScript && this.router.active(this.chosenModel(chat)))
@@ -4573,6 +4576,8 @@ export class Workspace {
     const now = Date.now();
     (run.steps ??= []).push({ id: "botkins-note-failover-" + randomUUID(), name: "Botkins", label: line, status: "Done", started: now, finished: now, ...(isGroup(chat) && { botId: bot.id }) });
     (run.fallbacks ??= []).push({ botId: bot.id, from: switched.from, to: switched.to, reason: kind });
+    // The same handoff in the turn's route: a divider in the chat and a row in its inspector.
+    routeStep(run, { kind: "failover", from: switched.from, to: switched.to, reason: kind, status: "done", finished: now, ...(plan.choice?.model && { model: plan.choice.model }), ...(plan.choice?.provider && { provider: plan.choice.provider }) });
     Object.assign(task, { retry: true, keepSessionOnRetry: true, retryReason: "failover" });
     this.save();
     return true;

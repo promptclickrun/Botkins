@@ -1,5 +1,6 @@
 import { routedLabel } from "./shared/projectCoordinator";
 import { routerDetail, routerLabel } from "./shared/modelRouter";
+import { HandoffDivider, TurnTag, handoffDividers } from "./TurnRoute";
 import AlertActions, { hasProactiveTeam } from "./AlertActions";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
 import WorkflowActionCard from "./WorkflowActionCard";
@@ -463,6 +464,22 @@ function ChatViewBody({
     });
     return last;
   }, [usageLine, chat.messages]);
+  // The last finished reply of each turn: where its tag goes.
+  const turnReplyOf = useMemo(() => {
+    const last = new Map<string, number>();
+    chat.messages.forEach((message, index) => {
+      if (message.role === "assistant" && !message.interim && !isSilentMessage(message) && message.runId) last.set(message.runId, index);
+    });
+    return last;
+  }, [chat.messages]);
+  const routeName = (id: string) => modelLabel({ model: id }, models, defaultProvider);
+  // The tag under a turn's last reply: its model, mode and route. A click opens the Route tab on that turn.
+  const turnTagUnder = (m: Message, index: number) => {
+    if (m.role !== "assistant" || !m.runId || turnReplyOf.get(m.runId) !== index) return null;
+    const run = runs.get(m.runId);
+    if (!run || run.status === "Working") return null;
+    return <TurnTag run={run} name={routeName} open={() => inspectNow.current("route", run.id)} />;
+  };
   const usageUnder = (m: Message, index: number) => {
     if (!usageLine || m.role !== "assistant" || !m.runId || lastReplyOfRun.get(m.runId) !== index) return null;
     const run = runs.get(m.runId);
@@ -1379,6 +1396,7 @@ function ChatViewBody({
       )}
       {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
       <Reactions state={state} message={m} botId={chat.botId} />
+      {turnTagUnder(m, index)}
       {usageUnder(m, index)}
       {footer ?? actions(m, index)}
     </article>
@@ -1395,7 +1413,7 @@ function ChatViewBody({
     // shimmers (T3 Code's look): the running step, or the lead while no step runs in view.
     const onIt = run.status === "Working" && !turnWaits;
     const showStep = (step: NonNullable<typeof run.steps>[number]) => !isStepCoveredByRail(step, run) && ((stepsMode === "open" && !islandMode) || (stepsMode === "failed" && step.status === "Failed"));
-    type Event = { kind: RunTimelineEvent["kind"] | "crew" | "interim-canvas"; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
+    type Event = { kind: RunTimelineEvent["kind"] | "crew" | "interim-canvas" | "handoff"; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
     const events: Event[] = [];
     // The turn's updates for the island's receipt, where they fold with the thinking once it ended.
     const receiptUpdates: IslandUpdate[] = [];
@@ -1484,7 +1502,13 @@ function ChatViewBody({
       const at = events.findIndex((event) => event.at > crewInfo!.crew.at);
       events.splice(at < 0 ? events.length : at, 0, { kind: "crew", at: crewInfo!.crew.at, order: 0, key: "crew-" + run.id, body: crewCard, fold: null, details: null });
     }
-    const activityEvents = events.filter((event) => event.kind !== "reply" && event.kind !== "step" && event.kind !== "interim-canvas");
+    // Each handoff between models is a divider where it started, live and after the turn.
+    for (const step of handoffDividers(run)) {
+      const at = events.findIndex((event) => event.at > step.started);
+      const divider = <HandoffDivider key={"handoff-" + step.id} step={step} name={routeName} />;
+      events.splice(at < 0 ? events.length : at, 0, { kind: "handoff", at: step.started, order: 0, key: "handoff-" + run.id + "-" + step.id, body: divider, fold: null, details: null });
+    }
+    const activityEvents = events.filter((event) => event.kind !== "reply" && event.kind !== "step" && event.kind !== "interim-canvas" && event.kind !== "handoff");
     // Older records can have a summary and distinct tool names without individual call records.
     const olderWork = !allSteps.length && (run.summary || run.usedTools?.length)
       ? <div className="timeline-legacy-work">{run.summary && <p>{run.summary}</p>}{!!run.usedTools?.length && <ul>{run.usedTools.map((name) => <li key={name}>{name}</li>)}</ul>}</div>
@@ -1515,7 +1539,7 @@ function ChatViewBody({
     // Person messages and surfaced interim media/A2UI remain in the transcript even when the bot's
     // work is folded. They are part of the conversation, not activity hidden behind the work summary.
     const personBody = events
-      .filter((event) => event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas")
+      .filter((event) => event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff")
       .map((event) => <Fragment key={event.key}>{event.body}</Fragment>);
     const endingLabel = run.ending === "timed-out" ? "Timed out" : run.ending === "interrupted" ? "Interrupted" : run.ending === "stopped" ? "Stopped" : run.ending === "failed" ? "Needs you" : "";
     const countLabel = count ? count + (count === 1 ? " step" : " steps") : undefined;
@@ -1589,7 +1613,7 @@ function ChatViewBody({
     };
     const groupTranscript = group
       ? events.map((event) => {
-          const visible = event.kind === "reply" || live || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas";
+          const visible = event.kind === "reply" || live || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff";
           if (!visible) return <Fragment key={event.key}>{null}</Fragment>;
           if (event.kind === "reply" && event.reply) {
             return <Fragment key={event.key}>{timelineMessage(event.reply.message, event.reply.index, replyFooterFor(event.reply.message, event.reply.index), entryIndex)}</Fragment>;
@@ -2166,12 +2190,12 @@ function ChatViewBody({
                     )}
                       {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
                       <Reactions state={state} message={m} botId={chat.botId} />
-                      {/* Botkins Router ("model-router-v1"): one quiet line on how this reply was made. */}
-                      {m.role === "assistant" && m.router && (
+                      {/* The turn's tag; a reply from before it keeps the router's quiet line. */}
+                      {turnTagUnder(m, i) ?? (m.role === "assistant" && m.router && (
                         <small className="message-router" title={routerDetail(m.router) || undefined}>
-                          {routerLabel(m.router, (id) => modelLabel({ model: id }, models, defaultProvider))}
+                          {routerLabel(m.router, routeName)}
                         </small>
-                      )}
+                      ))}
                       {usageUnder(m, i)}
                       {actions(m, i)}
                     </>}

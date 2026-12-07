@@ -15,6 +15,7 @@
 import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
 import { a2uiPromptKind } from "../../../link-host/a2ui-prompt.mjs";
 import type { Message, PanePanel, Reasoning, Run, Step, Subagent } from "@/link/types";
+import type { RouteStep } from "@/features/models/modelRouter";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
 import { crewOf, finishedCrewLine } from "./activityStory";
 import { finishedDispatchesLine, hasDispatches, hasLiveDispatches, isAnswerReceipt } from "./agentRailModel";
@@ -75,6 +76,8 @@ export type Item =
   | { kind: "ended"; key: string; run: Run; ending: Ending; /** The newest turn, and nothing under way: Try again is offered. */ retry: boolean }
   /** The computer gave the bot more turns in this run by itself: "↻ Kept going: 3 plan steps were open" (keep.ts). */
   | { kind: "kept"; key: string; run: Run; line: string }
+  /** One handoff between models in a turn: a thin divider where it started. */
+  | { kind: "handoff"; key: string; step: RouteStep }
   /**
    * The helpers and background commands a turn started (activityStory.ts `crewOf`), as one card. It
    * holds only what its folded row draws, so a helper's next step doesn't draw the row again; the
@@ -388,11 +391,15 @@ type Entry =
   | { at: number; order: 1; kind: "message"; index: number }
   | { at: number; order: 2; kind: "step"; step: Step; key: string }
   | { at: number; order: 3; kind: "screen"; panel: PanePanel }
-  | { at: number; order: 4; kind: "crew"; item: Item };
+  | { at: number; order: 4; kind: "crew"; item: Item }
+  | { at: number; order: 5; kind: "handoff"; step: RouteStep };
 
 const timeOf = (value: number | undefined) => (typeof value === "number" && Number.isFinite(value) ? value : Number.POSITIVE_INFINITY);
 const clean = (text: string) => text.replace(/^\s+|\s+$/g, "");
 const covered = (reply: string, text: string) => !!reply && reply.includes(clean(text));
+/** A turn's handoffs that are dividers in the chat. A failover already has its own line there. */
+const handoffEntries = (run: Run): Entry[] => (run.route ?? []).filter((step) => step.kind !== "failover").map((step) => ({ at: step.started, order: 5, kind: "handoff", step }));
+const handoffItem = (run: Run, step: RouteStep): Item => ({ kind: "handoff", key: "h" + run.id + ":" + step.id, step });
 
 /** A turn's crew card, or nothing when it started no helper or background command. */
 export function crewItem(run: Run, live: boolean): (Item & { kind: "crew" }) | undefined {
@@ -547,6 +554,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
     // While the turn runs, its crew card sits where the first helper or command started.
     const crew = crewItem(run, isLive);
     if (crew && isLive) entries.push({ at: crew.at, order: 4, kind: "crew", item: crew });
+    entries.push(...handoffEntries(run));
     entries.sort((a, b) => a.at - b.at || a.order - b.order);
 
     // The text this phone noted for the turn, cut where things came (an older computer only).
@@ -630,6 +638,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
       parts++;
       if (entry.kind === "message") items.push(messageItem(entry.index, { end: group && entry.index === replies.at(-1) }));
       else if (entry.kind === "crew") items.push(entry.item);
+      else if (entry.kind === "handoff") items.push(handoffItem(run, entry.step));
       else items.push({ kind: "screen", key: "s" + entry.panel.id, panel: entry.panel });
     }
 
@@ -687,6 +696,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
         placed.add(panel.id);
         entries.push({ at: panel.createdAt, order: 3, kind: "screen", panel });
       }
+    entries.push(...handoffEntries(run));
     entries.sort((a, b) => a.at - b.at || a.order - b.order);
 
     // The text this phone noted for the turn (an older computer only), cut where things came.
@@ -716,6 +726,10 @@ export function chatTimeline(input: TimelineInput): Item[] {
         const said = entry.thought.text.trim();
         if (said) fold.push({ kind: "thought", key: entry.key, text: said });
       } else if (entry.kind === "screen") shown.push({ kind: "screen", key: "s" + entry.panel.id, panel: entry.panel });
+      // A handoff stays in the chat when the work folds: it is part of how the reply came to be.
+      else if (entry.kind === "handoff") {
+        if (!group) shown.push(handoffItem(run, entry.step));
+      }
       else if (entry.kind === "message") {
         const message = messages[entry.index];
         if (message.interim) {

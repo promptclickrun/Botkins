@@ -691,3 +691,55 @@
   font: 400 12px/16px var(--font-body);
 }
 
+
+/* A turn's route (TurnRoute.tsx): a divider for each handoff between models, and the
+   turn's tag under its reply. Quiet by design: muted text and hairlines, no motion. */
+.handoff-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+  color: var(--muted);
+  font: 400 calc(12px * var(--text-scale)) / 16px var(--font-body);
+}
+.handoff-divider::before,
+.handoff-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.handoff-divider.live span {
+  color: var(--ink-2, var(--ink));
+  font-weight: 600;
+}
+.turn-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2, var(--ink));
+  font: 500 calc(12px * var(--text-scale)) / 18px var(--font-body);
+  cursor: pointer;
+}
+.turn-tag > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.turn-tag:hover,
+.turn-tag:focus-visible {
+  border-color: var(--line-strong);
+}
+.turn-tag:focus-visible {
+  outline: 2px solid var(--line-strong);
+  outline-offset: 2px;
+}
+.turn-tag-count {
+  flex: none;
+  color: var(--muted);
+}

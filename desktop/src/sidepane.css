@@ -557,3 +557,102 @@
 .computer-stage.controlling { touch-action: none; }
 .computer-stage video, .computer-stage img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; }
 .computer-stage > p { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; }
+
+/* The Route tab (TurnRoute.tsx): a turn's handoffs in order, then why. */
+.route-panel {
+  padding: 14px;
+  font-size: calc(13px * var(--text-scale));
+}
+.route-panel h3 {
+  margin: 0 0 2px;
+  font: 600 calc(14px * var(--text-scale)) / 1.3 var(--font-body);
+}
+.route-sub {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.route-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.route-rows li + li {
+  border-top: 1px solid var(--line);
+}
+.route-row {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  width: 100%;
+  padding: 7px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button.route-row {
+  cursor: pointer;
+  border-radius: 6px;
+}
+button.route-row:hover,
+button.route-row:focus-visible {
+  background: var(--sunken);
+}
+button.route-row:focus-visible {
+  outline: 2px solid var(--line-strong);
+  outline-offset: 1px;
+}
+.route-dot {
+  width: 10px;
+  height: 10px;
+  margin-top: 4px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+}
+.route-dot.done,
+.route-dot.accepted {
+  background: var(--ink);
+}
+.route-dot.failed,
+.route-dot.rejected {
+  border-color: var(--danger);
+}
+.route-dot.skipped {
+  border-color: var(--muted);
+  border-radius: 2px;
+}
+.route-main small,
+.route-meta small {
+  display: block;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.route-meta {
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.route-why {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: calc(12px * var(--text-scale));
+}
+.route-why div {
+  display: grid;
+  grid-template-columns: minmax(90px, auto) 1fr;
+  gap: 10px;
+}
+.route-why dt {
+  color: var(--muted);
+}
+.route-why dd {
+  margin: 0;
+}

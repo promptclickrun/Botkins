@@ -54,6 +54,8 @@ function shape(items: Item[]): string[] {
         return "open:" + item.line + (item.again ? " (continue)" : "");
       case "crew":
         return "crew:" + item.line;
+      case "handoff":
+        return "handoff:" + item.step.id;
     }
   });
 }
@@ -919,3 +921,18 @@ test("promoted A2UI card renders on the main chat canvas (never inside a fold) a
   }
 });
 
+
+test("a turn's handoffs are dividers where they started, live and once folded; a failover is not one", () => {
+  const route: Run["route"] = [
+    { id: "decision-1", kind: "decision", started: at(1), finished: at(2), status: "done", pattern: "cascade" },
+    { id: "escalate-2", kind: "escalate", model: "big", started: at(5), status: "running" },
+    { id: "failover-3", kind: "failover", from: "A", to: "B", started: at(6), finished: at(6), status: "done" },
+  ];
+  const messages: Message[] = [{ role: "user", text: "Fix it", runId: "r1", time: at(0) }];
+  const live = shape(chatTimeline(input({ messages, running: run({ route, steps: [step("a", 3)] }) })));
+  assert.deepEqual(live.filter((s) => s.startsWith("handoff") || s.startsWith("steps") || s.startsWith("work")).slice(0, 3), ["handoff:decision-1", "steps:a", "handoff:escalate-2"]);
+  assert.ok(!live.includes("handoff:failover-3"));
+  const done = run({ status: "Completed", finished: at(9), route: route.map((s) => ({ ...s, status: "done" as const, finished: s.finished ?? at(8) })), steps: [step("a", 3)] });
+  const folded = shape(chatTimeline(input({ messages: [...messages, { role: "assistant", text: "Fixed", runId: "r1", time: at(9) }], runs: { r1: done }, prefs: { foldFinishedSteps: true } })));
+  assert.deepEqual(folded.filter((s) => s.startsWith("handoff") || s.startsWith("assistant")), ["handoff:decision-1", "handoff:escalate-2", "assistant:Fixed"]);
+});

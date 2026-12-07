@@ -315,6 +315,12 @@ test("Cascade: hard work goes to a frontier worker, the parent stays cached and 
   const run = ws.state.runs[0];
   assert.equal(run.router.pattern, "cascade");
   assert.equal(ws.chat(chat.id).childWork, undefined, "the worker's result is never delivered again");
+  // The turn's route: the decision, then the worker, each finished, in order.
+  const kinds = run.route.map((s) => s.kind);
+  assert.equal(kinds[0], "decision");
+  assert.equal(run.route[0].pattern, "cascade");
+  assert.ok(run.route.slice(1).some((s) => s.model === "big-1" && s.status === "done" && s.agentId), "the frontier worker is a finished step linked to its helper: " + kinds.join(", "));
+  assert.ok(run.route.every((s, i) => s.status !== "running" && s.finished >= s.started && (i === 0 || s.started >= run.route[i - 1].started)));
 });
 
 test("Critique (Ultra): a draft, two diverse reviewers in parallel, a revision, one reply", async (t) => {
@@ -332,6 +338,9 @@ test("Critique (Ultra): a draft, two diverse reviewers in parallel, a revision, 
   assert.equal(ws.state.runs[0].router.pattern, "critique");
   const replies = ws.chat(chat.id).messages.filter((m) => m.role === "assistant");
   assert.equal(replies.length, 1, "one unified reply");
+  const route = ws.state.runs[0].route.map((s) => s.kind);
+  assert.deepEqual(route.filter((k) => k !== "review"), ["decision", "draft", "revise"].filter((k) => route.includes(k)));
+  assert.equal(route.filter((k) => k === "review").length, 2, "both reviewers are handoffs");
 });
 
 test("fail-open: a decision error leaves the turn on its sticky model and says why", async (t) => {
@@ -346,6 +355,11 @@ test("fail-open: a decision error leaves the turn on its sticky model and says w
   const reply = ws.chat(chat.id).messages.findLast((m) => m.role === "assistant");
   assert.match(reply.text, /^answer from/);
   assert.ok(reply.router.fallback, "the trace says it fell back");
+  // The decision still shows as a handoff that stayed on the chat's model, with the reason.
+  const decided = ws.state.runs[0].route[0];
+  assert.equal(decided.kind, "decision");
+  assert.equal(decided.status, "skipped");
+  assert.ok(decided.reason);
   // With no Decision model at all, the same.
   delete ws.state.settings.decisionModel;
   await ws.send(chat.id, "again");

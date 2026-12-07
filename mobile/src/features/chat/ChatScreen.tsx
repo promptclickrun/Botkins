@@ -66,6 +66,7 @@ import { CrewCard } from "./CrewCard";
 import { LiveTurn, TurnText, WorkPart } from "./LiveTurn";
 import { CAPSULE, StatusCapsule } from "./StatusCapsule";
 import { EndedNote, KeptNote, OpenNote, type MessageActions, MessageRow, UserBubble, WorkLine } from "./Messages";
+import { HandoffDivider } from "./TurnRoute";
 import { buildMessageReminderInput, formatReminderConfirmation } from "./messageReminder";
 import { MessageDates } from "./MessageDates";
 import { type FoldHold, FoldRow } from "./FoldRow";
@@ -476,6 +477,8 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
     <WorkLine chatId={chatId} runId={item.runId} label={item.label ?? "Turn activity"} />
   ) : item.kind === "ended" ? (
     <EndedNote run={item.run} ending={item.ending} retry={item.retry} />
+  ) : item.kind === "handoff" ? (
+    <HandoffDivider step={item.step} />
   ) : item.kind === "kept" ? (
     <KeptNote line={item.line} />
   ) : item.kind === "open" ? (

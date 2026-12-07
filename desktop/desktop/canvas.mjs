@@ -85,6 +85,12 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
       }
       if (data.duration) u.durationMs = (u.durationMs || 0) + data.duration;
       if (!agentId && data.model) u.model = data.model;
+      // A helper's own tokens, for the turn's route: only what its model reported.
+      const helper = agentId ? run.agents?.find((a) => a.id === agentId) : undefined;
+      if (helper) {
+        helper.input = (helper.input || 0) + (data.inputTokens || 0) + (data.cacheReadTokens || 0) + (data.cacheWriteTokens || 0);
+        helper.output = (helper.output || 0) + (data.outputTokens || 0);
+      }
       return true;
     }
     case "session.usage_info": {
