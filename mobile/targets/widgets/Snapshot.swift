@@ -143,6 +143,27 @@ struct Snapshot: Decodable {
   var ordered: [(id: String, computer: Computer)] {
     computers.map { ($0.key, $0.value) }.sorted { a, b in a.id == inUse ? true : b.id == inUse ? false : a.computer.name < b.computer.name }
   }
+
+  /// One Botkin in a widget, with the computer it lives on.
+  struct CrewSlot: Identifiable {
+    let host: String
+    let bot: Bot
+    var id: String { host + "|" + bot.id }
+  }
+
+  /// The Botkins a widget shows. `computer` is "inUse" (or nil), "all" or a computer's id; `picked`
+  /// are "<computer>|<bot>" ids in the person's order. Picked Botkins that are on the computer are kept,
+  /// and when none of them are, every Botkin on it is shown. `name` is the computer to label the
+  /// widget with: set when one computer is shown and more than one is paired.
+  func crew(computer: String?, picked: [String]) -> (slots: [CrewSlot], name: String?) {
+    let all = computer == "all"
+    let host = all ? nil : (computer == nil || computer == "inUse") ? inUse : computer
+    let shown = ordered.filter { all || $0.id == host }
+    let every = shown.flatMap { id, computer in computer.bots.map { CrewSlot(host: id, bot: $0) } }
+    let chosen = picked.compactMap { id in every.first { $0.id == id } }
+    let name = !all && computers.count > 1 ? shown.first?.computer.name : nil
+    return (chosen.isEmpty ? every : chosen, name)
+  }
 }
 
 // ── Links into the app (src/features/open) ────────────────────────────────────────────────────
