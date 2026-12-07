@@ -294,3 +294,23 @@ test("a group message that @mentions every member calls each of them; a message 
   t.after(() => again.close());
   assert.deepEqual(callView(again, chatId), before, "a reload keeps the two rows and one pair per speaker");
 });
+
+test("a call's model shows on its row while the bot works, and stays when the turn fails", async (t) => {
+  const gate = Promise.withResolvers();
+  const fake = fakeClient(async () => ({ data: { content: await gate.promise } }), { current: () => ({ modelId: "model-x", reasoningEffort: "high" }) });
+  const ws = new Workspace(join(tempDir(t), "data"), fake.client, () => {});
+  const chatId = ws.createGroupChat(["pip", "scout"]);
+  const sent = ws.send(chatId, "@Scout think");
+  await tick(30);
+  const running = childWorkList(ws).find((r) => r.chatId === chatId);
+  assert.equal(running.status, "running");
+  assert.match(running.model, /model-x$/, "the model is on the row before the reply");
+  assert.equal(running.reasoningEffort, "high");
+  gate.reject(Object.assign(new Error("boom"), { code: "PROVIDER_ERROR" }));
+  await sent;
+  await tick(30);
+  const failed = childWorkList(ws).find((r) => r.id === running.id);
+  assert.equal(failed.status, "failed");
+  assert.match(failed.model, /model-x$/, "a failed call keeps the model it ran on");
+  assert.equal(failed.reasoningEffort, "high");
+});

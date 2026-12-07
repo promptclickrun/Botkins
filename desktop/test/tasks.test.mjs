@@ -1299,3 +1299,61 @@ test("every bot is told to keep scratch work off /tmp", (t) => {
   const chat = ws.chat(ws.state.chats.find((c) => c.botId === bot.id)?.id ?? ws.state.chats[0].id);
   assert.match(JSON.stringify(ws.instructionParts(chat, bot).fixed), /scratch work \(clones, worktrees, builds, downloads\) use .*scratch.*not \/tmp/);
 });
+
+// A task handed off from a chat (`run.taskHandoffs`): its Workers notch row and end divider in the chat that handed it off
+// (desktop/child-work.mjs, src/shared/agentCalls.ts).
+const handOff = (ws, id, botId) => {
+  const origin = ws.createChat(botId);
+  const run = { id: "r-origin-" + id, chatId: origin, time: Date.now(), finished: Date.now(), status: "Completed", taskHandoffs: [{ id: "h-" + id, taskId: id, botId, fromBotId: botId, title: "t", status: ws.tasks.get(id).status, started: Date.now() }] };
+  ws.state.runs.push(run);
+  return { origin, run };
+};
+
+test("a handed-off task that is deleted drops its notch row; the list never throws and other rows stay", async (t) => {
+  const { childWorkList } = await import("../desktop/child-work.mjs");
+  const { ws, tasks, pip } = setup(t);
+  const gone = tasks.save({ title: "Gone soon", botId: pip, status: "later" });
+  const kept = tasks.save({ title: "Kept", botId: pip, status: "later" });
+  const a = handOff(ws, gone, pip);
+  const b = handOff(ws, kept, pip);
+  assert.equal(childWorkList(ws).filter((r) => r.kind === "task").length, 2);
+  tasks.remove(gone);
+  assert.doesNotThrow(() => ws.snapshot());
+  const rows = ws.snapshot().childWork.filter((r) => r.kind === "task");
+  assert.deepEqual(rows.map((r) => r.id), ["h-" + kept], "the other handoff is still listed");
+  assert.equal(ws.childWorkDetail(a.origin, "h-" + gone), null, "a deleted task's row has no detail");
+  assert.equal(ws.childWorkDetail(b.origin, "h-" + kept).id, "h-" + kept);
+  await assert.rejects(ws.stopHelper(a.origin, "h-" + gone), /isn't working/);
+});
+
+test("Stop on a handed-off task from the chat that handed it off: the row and divider read stopped, in the grace period and after", async (t) => {
+  const { childWorkList } = await import("../desktop/child-work.mjs");
+  const { callDividers } = await import("../src/shared/agentCalls.ts");
+  const { ws, tasks, pip, waitForSend } = setupControllable(t);
+  const id = tasks.save({ title: "Long job", botId: pip, status: "ready" });
+  tasks.tick();
+  await waitForSend(1);
+  assert.equal(tasks.get(id).status, "working");
+  const { origin, run } = handOff(ws, id, pip);
+  tasks.syncHandoffs(tasks.get(id));
+  const row = () => childWorkList(ws).find((r) => r.id === "h-" + id);
+  assert.equal(row().status, "running");
+  assert.equal(row().stoppable, true);
+
+  await ws.stopHelper(origin, "h-" + id);
+  await settle(ws);
+  assert.equal(tasks.get(id).status, "working", "the board keeps its grace period");
+  assert.equal(typeof tasks.get(id).stoppedAt, "number");
+  assert.equal(row().status, "stopped", "but the origin row reads stopped, not running");
+  const ended = () => callDividers(run, ws.state.bots).map((d) => d.text);
+  assert.deepEqual(ended(), ["Pip called Pip", "Pip stopped"]);
+  const at = run.taskHandoffs[0].finished;
+  assert.equal(typeof at, "number");
+
+  tasks.tick(tasks.get(id).stoppedAt + STOP_IDLE_MS);
+  assert.equal(tasks.get(id).status, "blocked");
+  assert.equal(tasks.get(id).problem, "Stopped");
+  assert.equal(row().status, "stopped", "after the grace period: still stopped, not failed");
+  assert.deepEqual(ended(), ["Pip called Pip", "Pip stopped"]);
+  assert.equal(run.taskHandoffs[0].finished, at, "the end divider keeps its place");
+});

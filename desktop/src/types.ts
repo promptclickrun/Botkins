@@ -1086,8 +1086,10 @@ export type TaskHandoff = {
   status: TaskStatus | "archived";
   chatId?: string;
   started: number;
-  /** When the task first ended (done or archived): where its "responded" divider goes. */
+  /** When the task first ended (done, blocked, stopped or archived): where its end divider goes. */
   finished?: number;
+  /** The person stopped the task's turn: the chat that handed it off says "stopped", in the board's grace period and after. */
+  stopped?: boolean;
 };
 export type Reasoning = {
   id: string;

@@ -210,9 +210,14 @@ function callRow(ws, run, call) {
 /** The newest run of a task's own chat: the work the called bot does for it. */
 const taskRun = (ws, task) => (task?.chatId ? ws.state.runs.find((r) => r.chatId === task.chatId) : undefined);
 
+/** The task a handoff gave, or undefined once it was deleted. Never throws, unlike `Tasks.get`. */
+const handedTask = (ws, handoff) => ws.state.tasks?.find((t) => t.id === handoff.taskId);
+/** The person stopped the task's turn: Working in the board's grace period, Blocked "Stopped" after it. */
+export const taskStopped = (task) => (task.status === "working" && task.stoppedAt != null) || (task.status === "blocked" && task.problem === "Stopped");
+
 /** A task this chat's bot handed to another bot on the Task Board (`run.taskHandoffs`). Null when the task is gone. */
 function handoffRow(ws, run, handoff) {
-  const task = ws.tasks?.get?.(handoff.taskId);
+  const task = handedTask(ws, handoff);
   if (!task) return null;
   const scrub = scrubber(ws);
   const work = taskRun(ws, task);
@@ -220,7 +225,8 @@ function handoffRow(ws, run, handoff) {
   const last = steps.at(-1);
   const chat = ws.state.chats.find((entry) => entry.id === run.chatId);
   const working = !!task.chatId && ws.active?.get(task.chatId)?.run === work && work?.status === "Working";
-  const status = TASK_STATUS[task.status] ?? "running";
+  // A stopped task reads stopped on the row that handed it off, in the grace period and after it.
+  const status = handoff.stopped || taskStopped(task) ? "stopped" : TASK_STATUS[task.status] ?? "running";
   const ended = status !== "running";
   return {
     id: handoff.id,
@@ -384,7 +390,7 @@ function handoffDetail(ws, run, handoff) {
   const row = handoffRow(ws, run, handoff);
   if (!row) return null;
   const scrub = scrubber(ws);
-  const task = ws.tasks.get(handoff.taskId);
+  const task = handedTask(ws, handoff);
   const work = taskRun(ws, task);
   const prompt = scrub([task.title, task.body].filter(Boolean).join("\n\n"));
   const result = scrub(task.result);

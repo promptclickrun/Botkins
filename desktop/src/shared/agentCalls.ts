@@ -29,7 +29,7 @@ type CallRun = {
   speakers?: string[];
   calls?: readonly AgentCall[];
   teamwork?: ReadonlyArray<{ id: string; botId: string; fromBotId?: string; status: string; started: number; finished?: number; remote?: { botName?: string } }>;
-  taskHandoffs?: ReadonlyArray<{ id: string; botId: string; fromBotId?: string; status: string; started: number; finished?: number }>;
+  taskHandoffs?: ReadonlyArray<{ id: string; botId: string; fromBotId?: string; status: string; started: number; finished?: number; stopped?: boolean }>;
 };
 
 /** One divider: `at` is where it goes in the turn's time order. `id` stays the same across reloads. */
@@ -40,8 +40,8 @@ const nameOf = (bots: readonly Named[], id: string | undefined, fallback: string
 /** The second divider's word: an answer, or how the call ended without one. */
 const endWord = (status: string) => (status === "failed" ? "failed" : status === "stopped" ? "stopped" : "responded");
 
-/** A task handoff ends when the task is done or put away; until then it still works. */
-const TASK_ENDED: Record<string, "done" | "stopped"> = { done: "done", archived: "stopped" };
+/** A task handoff ends when the task is done, blocked or put away; until then it still works. */
+const TASK_ENDED: Record<string, "done" | "failed" | "stopped"> = { done: "done", blocked: "failed", archived: "stopped" };
 /** An ask ends when it is answered, failed or stopped. */
 const ASK_ENDED: Record<string, "done" | "failed" | "stopped"> = { answered: "done", failed: "failed", stopped: "stopped" };
 
@@ -67,7 +67,7 @@ export function callDividers(run: CallRun, bots: readonly Named[], person = "You
     add(ask.id, nameOf(bots, ask.fromBotId ?? run.botId, "A bot"), to, ask.started, ASK_ENDED[ask.status], ask.finished);
   }
   for (const handoff of run.taskHandoffs ?? []) {
-    add(handoff.id, nameOf(bots, handoff.fromBotId ?? run.botId, "A bot"), nameOf(bots, handoff.botId, "A bot"), handoff.started, TASK_ENDED[handoff.status], handoff.finished);
+    add(handoff.id, nameOf(bots, handoff.fromBotId ?? run.botId, "A bot"), nameOf(bots, handoff.botId, "A bot"), handoff.started, handoff.stopped ? "stopped" : TASK_ENDED[handoff.status], handoff.finished);
   }
   // Same moment: a call's start before its end, then the order the calls were recorded in.
   return out.map((d, i) => ({ d, i })).sort((a, b) => a.d.at - b.d.at || a.i - b.i).map(({ d }) => d);

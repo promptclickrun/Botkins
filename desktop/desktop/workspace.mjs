@@ -4916,7 +4916,8 @@ export class Workspace {
   stopHandedTask(chatId, id) {
     const run = this.state.runs.find((r) => r.chatId === chatId && r.taskHandoffs?.some((h) => h.id === id));
     if (!run) return false;
-    const task = this.tasks.get(run.taskHandoffs.find((h) => h.id === id).taskId);
+    const taskId = run.taskHandoffs.find((h) => h.id === id).taskId;
+    const task = this.state.tasks?.find((t) => t.id === taskId);
     if (!task?.chatId || !this.active.has(task.chatId)) throw new Error("That task isn't working right now.");
     void this.stop(task.chatId);
     return true;
@@ -4944,6 +4945,8 @@ export class Workspace {
         if (chat.messages.some((m) => m.runId === run.id && (compacting ? m.role === "command" : m.role === "assistant") && !m.interim && m.botId === bot.id) || failures.some((f) => f.botId === bot.id)) continue;
         Object.assign(task, { speaker: bot.id, stream: "", streamTime: undefined, committedMessage: undefined, thinking: "", intent: "", streamMessage: undefined, streamBreak: false });
         const call = caller && !compacting ? beginCall(run, bot, caller) : undefined;
+        // memberTurn notes the model on this call as soon as the session says it (also on a retry).
+        task.call = call;
         this.notify();
         try {
           if (compacting) {
@@ -5487,6 +5490,8 @@ export class Workspace {
         const harness = task.route?.runner ?? provider;
         run.model = { ...current, ...(provider && { provider }), ...(harness && { harness }) };
       }
+      // The called bot's row shows its model while it works, and keeps it if the turn fails.
+      if (task.call?.botId === bot.id) noteCallModel(task.call, run.model);
       const handleMemberEvent = (event) => {
         const { type, data, agentId } = event;
         this.compacted(session, event);
