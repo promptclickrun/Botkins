@@ -25,14 +25,14 @@ function useRouteName() {
  * A thin centred line between two rules: a handoff between models, a model switch, an agent call. One component
  * for every divider, the same as the computer's ChatDivider. It is not a message: nothing copies or sends it.
  */
-export function ChatDivider({ line, live, spoken }: { line: string; live?: boolean; spoken?: string }) {
+export function ChatDivider({ text, live = false, spoken }: { text: string; live?: boolean; spoken?: string }) {
   const { colors } = useTheme();
   const rule = { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.line };
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 24 }} accessible accessibilityLabel={spoken ?? line}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 24 }} accessible accessibilityLabel={spoken ?? text}>
       <View style={rule} />
       <T variant="caption" color={live ? "ink2" : "muted"} numberOfLines={2} style={{ flexShrink: 1, textAlign: "center", fontWeight: live ? "600" : "400" }}>
-        {line}
+        {text}
       </T>
       <View style={rule} />
     </View>
@@ -42,7 +42,7 @@ export function ChatDivider({ line, live, spoken }: { line: string; live?: boole
 /** One handoff as a divider in the chat. */
 export function HandoffDivider({ step }: { step: RouteStep }) {
   const name = useRouteName();
-  return <ChatDivider line={handoffLine(step, name)} live={step.status === "running"} />;
+  return <ChatDivider text={handoffLine(step, name)} live={step.status === "running"} />;
 }
 
 /** The route's page for a turn. */

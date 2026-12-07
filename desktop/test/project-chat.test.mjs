@@ -552,3 +552,48 @@ test("/compact in a routed project chat compacts without a router decision, a wo
   assert.equal(compactRun.routers, undefined);
   assert.equal(compactRun.route, undefined, "no route step either");
 });
+
+test("a routed group or Project speaker's sticky switch: one divider naming that speaker's real models, kept on its own record", async (t) => {
+  const { ws, routerChoice } = await routerSetup(t);
+  const id = ws.createGroupChat(["pip", "scout"], "Pair");
+  await ws.setModel("chat", id, routerChoice("balanced"));
+  await ws.send(id, "easy for pip and scout");
+  await routerSettle(ws);
+  const chat = ws.chat(id);
+  const dividers = () => chat.messages.filter((m) => m.modelSwitch?.cause === "router");
+  assert.equal(dividers().length, 0, "first picks make no divider");
+  assert.ok(chat.members.pip.routerShown && chat.members.scout.routerShown, "each speaker keeps what was shown on its own record");
+  assert.equal(chat.routerShown, undefined, "never on the chat itself");
+  // Pip's sticky model leaves the pool; scout keeps its own.
+  const was = chat.members.pip.router.choice;
+  const scoutWas = chat.members.scout.router.choice;
+  await ws.setRouter({ pool: ROUTER_POOL.filter((e) => e.model !== was.model) });
+  await ws.send(id, "easy again for pip and scout");
+  await routerSettle(ws);
+  const lines = dividers();
+  const pipLines = lines.filter((m) => m.botId === "pip");
+  assert.equal(pipLines.length, 1, "exactly one divider for pip's switch");
+  assert.equal(pipLines[0].modelSwitch.from.model, was.model);
+  assert.notEqual(pipLines[0].modelSwitch.to.model, was.model);
+  assert.doesNotMatch(pipLines[0].text, /Botkins Router/, "real parent models, not the Router label");
+  if (scoutWas.model !== was.model) assert.equal(lines.filter((m) => m.botId === "scout").length, 0, "scout's own sticky model didn't move");
+  // It comes after the person's message and just ahead of pip's own reply in that turn.
+  const ask = chat.messages.findIndex((m) => m.role === "user" && m.text === "easy again for pip and scout");
+  const runId = chat.messages[ask].runId;
+  const at = chat.messages.indexOf(pipLines[0]);
+  const pipReply = chat.messages.findIndex((m) => m.role === "assistant" && m.runId === runId && m.botId === "pip");
+  assert.ok(ask < at && at === pipReply - 1, "person's message, then the divider, then pip's reply");
+  // Each speaker that moved gets its own divider, just ahead of its own reply.
+  for (const line of lines) {
+    const reply = chat.messages.findIndex((m) => m.role === "assistant" && m.runId === runId && m.botId === line.botId);
+    assert.equal(chat.messages.indexOf(line), reply - 1, line.botId + "'s divider sits just ahead of its reply");
+  }
+  // It stays after a reload.
+  ws.flushSave();
+  const again = new Workspace(ws.dir, async () => ({}), () => {});
+  assert.deepEqual(again.chat(id).messages.filter((m) => m.modelSwitch).map((m) => m.botId + ":" + m.text), lines.map((m) => m.botId + ":" + m.text));
+  // The person picks a model: every speaker's shown record starts afresh.
+  await ws.setModel("chat", id, { model: "model-a", provider: "copilot" });
+  assert.equal(chat.members.pip.routerShown, undefined);
+  assert.equal(chat.members.scout.routerShown, undefined);
+});

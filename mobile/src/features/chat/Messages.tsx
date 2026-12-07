@@ -881,7 +881,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     );
   }
   // A model switch: "<previous> → <selected>" as a divider, where it happened.
-  if (isModelSwitch(message)) return <ChatDivider line={modelSwitchLine(message)} spoken={modelSwitchSpoken(message)} />;
+  if (isModelSwitch(message)) return <ChatDivider text={modelSwitchLine(message)} spoken={modelSwitchSpoken(message)} />;
   if (message.role === "command") {
     const hasSurfaces = !!message.a2uiSurfaces?.length;
     return (

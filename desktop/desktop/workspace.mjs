@@ -1319,8 +1319,10 @@ export class Workspace {
       const line = modelSwitchMessage(from, to, { catalog, cause });
       if (!line) continue;
       chat.messages.push(line);
-      // The person's own switch is the line they saw last: the router's next pick starts afresh (Router.noteParentSwitch).
+      // The person's own switch is the line they saw last: the router's next pick starts afresh (Router.noteParentSwitch),
+      // for the chat and for each speaker of a group or Project chat.
       delete chat.routerShown;
+      for (const member of Object.values(chat.members ?? {})) if (member) delete member.routerShown;
     }
   }
   async applyModelCommand(session, chat, value) {

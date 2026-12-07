@@ -2062,7 +2062,7 @@ function ChatViewBody({
             if (isSilentMessage(rawM)) return null;
             // A model switch: "<previous> → <selected>" as a divider, where it happened.
             if (isModelSwitch(rawM))
-              return <ChatDivider key={i} id={`message-${chat.id}-${loadedFrom + i}`} line={modelSwitchLine(rawM)} spoken={modelSwitchSpoken(rawM)} />;
+              return <ChatDivider key={i} id={`message-${chat.id}-${loadedFrom + i}`} text={modelSwitchLine(rawM)} spoken={modelSwitchSpoken(rawM)} />;
             const rawInterim = !!rawM.interim && !isVoiceTranscriptInterim(rawM);
             let m = rawM;
             let interim = rawInterim;

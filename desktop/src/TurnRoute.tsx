@@ -16,17 +16,17 @@ type Name = (model: string) => string;
  * ("Claude Sonnet 4.5 → GPT-6.2 Sol"), an agent call. One component for every divider, so they all look alike.
  * Never sent to a model or copied: it is not a message. `spoken` is what a screen reader says when it differs.
  */
-export function ChatDivider({ line, live, spoken, id }: { line: string; live?: boolean; spoken?: string; id?: string }) {
+export function ChatDivider({ text, live = false, spoken, id }: { text: string; live?: boolean; spoken?: string; id?: string }) {
   return (
     <div id={id} className={"handoff-divider" + (live ? " live" : "")} role="note" aria-label={spoken}>
-      <span>{line}</span>
+      <span>{text}</span>
     </div>
   );
 }
 
 /** One handoff as a divider in the chat. */
 export function HandoffDivider({ step, name }: { step: RouteStep; name: Name }) {
-  return <ChatDivider line={handoffLine(step, name)} live={step.status === "running"} />;
+  return <ChatDivider text={handoffLine(step, name)} live={step.status === "running"} />;
 }
 
 /** The dividers of a turn's handoffs that the chat shows: a failover already has its own line there. */
