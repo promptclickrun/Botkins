@@ -301,6 +301,20 @@ const usageText = (report) =>
     ...(report.topChats?.length ? ["", "Most expensive chats:", table(["CHAT", "BOT", "TURNS", "API PRICE"], report.topChats.map((row) => [safe(row.title), safe(row.botName), row.turns, apiPrice(row)]))] : []),
     ...(report.tips?.length ? ["", "Where to save:", ...report.tips.map((tip) => "- " + safe(tip.text))] : []),
   ].join("\n");
+/** A Botkins Router job's usage as text: its totals, then one line per run with its level, depth, pattern and models. */
+function jobText(job) {
+  const money = (n) => (n === null || n === undefined ? "-" : "$" + (Math.abs(n) < 0.01 ? n.toFixed(4) : n.toFixed(2)));
+  const lines = ["Job " + job.job + ": " + job.runs + " run" + (job.runs === 1 ? "" : "s") + ", " + job.totals.input + " in, " + job.totals.output + " out, API price " + money(job.totals.apiPriced ? job.totals.apiCost : null)];
+  for (const [kind, b] of Object.entries(job.totals.billing ?? {})) lines.push("  " + kind + ": API price " + money(b.apiPriced ? b.apiCost : null) + (b.priced ? ", charged " + money(b.cost) : ""));
+  if (job.estimate) lines.push("  Estimated saving vs frontier: " + money(job.estimate.savedUsd) + " (estimate, includes router overhead; can be negative)");
+  for (const step of job.trace) {
+    const models = [step.parent?.model, ...(step.workers ?? []).map((w) => w.model + (w.reasoningEffort ? "/" + w.reasoningEffort : "") + " " + w.role)].filter(Boolean).join(", ");
+    lines.push("  " + "  ".repeat(step.depth) + (step.taskId ? "task " + step.taskId : "run " + step.runId) + ": " + [step.level, step.pattern, step.limit && "limit " + step.limit, step.fallback && "fallback " + step.fallback].filter(Boolean).join(" · ") + (models ? " · " + models : ""));
+    for (const child of [...(step.children ?? []), ...(step.teammates ?? [])]) lines.push("  " + "  ".repeat(step.depth + 1) + (child.botId ? "teammate " + child.botId : "subagent " + child.id) + ": " + [child.pattern, child.parent?.model, child.reason, child.limit && "limit " + child.limit].filter(Boolean).join(" · "));
+  }
+  return lines.join("\n");
+}
+
 const chatText = (chat) =>
   [
     safe(chat.title) + " (" + safe(chat.botName) + "): " + count(chat.totals.turns, "turn", "turns") + ", API price " + apiPrice(chat.totals) + ".",
@@ -364,6 +378,15 @@ const usageGroup = {
         const n = context.options.limit === undefined ? undefined : Number(context.options.limit);
         if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 500)) throw usage("--limit is a whole number from 1 to 500.");
         context.print(await context.client.call("usage.chat", context.args[0], ...(n ? [{ limit: n }] : [])), chatText);
+      },
+    },
+    job: {
+      summary: "A Botkins Router job's whole cost: its turns, subagents, teammates, tasks and stages, counted once, with each step's trace",
+      usage: "botkins usage job <id>",
+      details: "The id is the routed run that began the job. The saving is an estimate against the frontier pool model, includes router overhead and can be negative; a part with no known price makes it unknown (-), never $0.",
+      async run(context) {
+        if (context.args.length !== 1) throw usage("Name the job by its id (the routed run that began it).");
+        context.print(await context.client.call("usage.job", context.args[0]), jobText);
       },
     },
     prices: {

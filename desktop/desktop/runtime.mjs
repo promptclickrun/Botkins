@@ -4,6 +4,7 @@
 // `host` (desktop/host/index.mjs): Electron's in the desktop app (desktop/main.mjs builds it), a
 // headless one in the terminal host (`botkins serve`). A host without something says so with
 // `unavailable`, and the call fails with that sentence instead of a crash.
+import { validateSelection } from "./preferences.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -24,7 +25,7 @@ import { ACP_AGENTS } from "./providers/acp/agents.mjs";
 import { ToolBridge } from "./providers/toolbridge.mjs";
 import { tickChatSchedules } from "./schedules.mjs";
 import { Notifier } from "./notify.mjs";
-import { chatUsage, usageCsv, usageFilters, usageReport, usageTurns } from "./usage.mjs";
+import { chatUsage, jobUsage, usageCsv, usageFilters, usageReport, usageTurns } from "./usage.mjs";
 import { priceInfo, pricer } from "./pricing/index.mjs";
 import { USAGE_EXPORT, USAGE_RANGE, usageExportFile } from "./usage-export.mjs";
 import { friendlyName as modelFriendlyName } from "./modelnames.mjs";
@@ -668,6 +669,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     usage: (days, options) => usageReport(workspace.state, { days, timeZone: zone(), ...usageOptions(options), range: usageRange(options) }),
     // "usage-cost-v2": the per-turn ledger, one chat's breakdown (the /cost data) and the Prices view (desktop/usage.mjs, pricing/index.mjs).
     usageTurns: (options) => usageTurns(workspace.state, { chatId: options?.chatId, botId: options?.botId, limit: options?.limit }),
+    jobUsage: (jobId) => jobUsage(workspace.state, jobId),
     chatUsage: (chatId, options) => {
       const found = chatUsage(workspace.state, String(chatId), { limit: options?.limit });
       if (!found) throw new Error("There is no chat with that id.");
@@ -1070,7 +1072,12 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     "link.chat.typing": (chatId, typing) => link?.setTyping?.("owner", "host", chatId, typing) ?? null,
     linkPreview: (url) => (workspace.state.settings.linkPreviews ? linkPreviews.preview(String(url)) : null),
     // Tasks board (desktop/tasks.mjs)
-    saveTask: (data) => workspace.tasks.save(data),
+    // routerPolicy is Botkins' own (a routed job's task): the owner's app sets a model, checked against the catalog.
+    saveTask: async (data) => {
+      const { routerPolicy: _policy, ...rest } = data && typeof data === "object" && !Array.isArray(data) ? data : {};
+      if (rest.model) rest.model = validateSelection(await workspace.models(), rest.model);
+      return workspace.tasks.save(rest);
+    },
     moveTask: (id, status, options, person = "owner") => workspace.tasks.move(id, status, { ...(options && typeof options === "object" ? options : {}), by: person === "owner" ? (options?.by ?? "person") : person }),
     reviewTask: (id, decision, note = "", person = "owner") => workspace.tasks.review(id, decision, { actor: { kind: "person", id: person || "owner" }, note }),
     taskNotes: (id) => workspace.tasks.notesForTask(id),

@@ -157,7 +157,16 @@ import { Jobs } from "./jobs.mjs";
 import { Coordinator, COORDINATOR_WAKE_NOTE } from "./coordinator.mjs";
 import { decisionModelField, routedTrace, writeDecisionLog } from "./decisions.mjs";
 import { avoidedTurn, decisionApiCost, decisionCall, markAvoided, storeDecisionCall } from "./decision-savings.mjs";
-import { Router, isRouterChoice, routeStep, routerChoice, routerReady, ROUTER_SCOPES } from "./router.mjs";
+import { Router, isRouterChoice, policyField, routeStep, routerChoice, routerReady, ROUTER_SCOPES } from "./router.mjs";
+
+/** A model selection's shape ({ provider, model, source?, reasoningEffort? }), or null. Checked against the catalog where it was chosen. */
+const selectionShape = (v) => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const text = (x, max) => (typeof x === "string" && x && x.length <= max ? x : undefined);
+  const model = text(v.model, 200), provider = text(v.provider, 60);
+  if (!model || !provider || provider === "botkins-router") return null;
+  return { provider, model, ...(text(v.source, 60) && { source: v.source }), ...(text(v.reasoningEffort, 20) && { reasoningEffort: v.reasoningEffort }) };
+};
 import { Pipelines } from "./pipelines.mjs";
 import {
   catchUp,
@@ -1172,11 +1181,27 @@ export class Workspace {
    * provider, harness and session sees a real model; chosenModel is what the person picked.
    */
   effectiveModel(chat) {
-    const chosen = this.chosenModel(chat);
+    let chosen = this.chosenModel(chat);
+    // A model chosen for the work this chat runs now (task_create's model and reasoning_effort): it wins over the
+    // bot's and the workspace's defaults, never over a model the owner chose for this chat. Held only for that run.
+    const pinned = this.turnPin(chat, "dispatchModel");
+    if (pinned && !chat.model) chosen = pinned.selection;
+    // A chat that runs routed work under an inherited policy (a task or pipeline stage started from a routed job):
+    // the router's pick for it wins over the assignee bot's default and workspace default (Router.policyFor),
+    // while never overriding an explicit model on this chat or mutating the bot's own model setting.
+    else if (!isRouterChoice(chosen) && this.turnPin(chat, "routerPolicy") && !chat.model && routerReady(this.state.settings)) chosen = routerChoice(chat.routerPolicy.level);
     const model = isRouterChoice(chosen) ? this.router.resolve(chosen, chat) ?? chosen : chosen;
     const bot = this.bot(chat.botId);
     const fastMode = chat.fastMode ?? bot.fastMode ?? this.state.settings.fastMode;
     return fastMode ? { ...model, fastMode } : model;
+  }
+  /** A chat's hold for one run (`{ runId, ... }`), while that run still works; a stale one left by a crash is dropped. */
+  turnPin(chat, key) {
+    const pin = chat?.[key];
+    if (!pin?.runId) return null;
+    if (this.state.runs.some((r) => r.id === pin.runId && r.status === "Working")) return pin;
+    delete chat[key];
+    return null;
   }
   /** The model choice a chat names (its own, its routine's default, its bot's, else the default), before the router resolves it. */
   chosenModel(chat) {
@@ -1485,7 +1510,14 @@ export class Workspace {
   }
   send(chatId, text, options = {}) {
     if (this.closing) throw new Error("Botkins is closing");
-    const { attachments: files, quote: rawQuote, mentions: rawMentions, voiceId, clientMessageId, author, from, also: rawAlso, proactiveCheck, merged: rawMerged, allowScript, keepTitle, agent: rawAgent, ...context } = options;
+    const { attachments: files, quote: rawQuote, mentions: rawMentions, voiceId, clientMessageId, author, from, also: rawAlso, proactiveCheck, merged: rawMerged, allowScript, keepTitle, agent: rawAgent, routerPolicy: rawPolicy, dispatchModel: rawDispatchModel, ...context } = options;
+    // The Botkins Router policy routed work hands on (a task, a pipeline stage): checked, and only from Botkins itself
+    // (the Link drops it: link/methods.mjs). A member's or a channel's message never carries one.
+    const routerPolicy = !author?.memberId ? policyField(rawPolicy) : null;
+    if (routerPolicy) context.routerPolicy = routerPolicy;
+    // A model a task was given for its own runs (task_create, checked there): same rule.
+    const dispatchModel = !author?.memberId ? selectionShape(rawDispatchModel) : null;
+    if (dispatchModel) context.dispatchModel = dispatchModel;
     // People whose limits apply to this turn beside the chat's maker and the message's writer:
     // someone else wrote text that runs in it (a routine's prompt on a panel that another person
     // refreshes). Members only: the owner narrows nothing.
@@ -1772,6 +1804,9 @@ export class Workspace {
       ...(this.mentions.resolve(chat, options.mentions, options.author).list.length && { mentions: options.mentions }),
       ...(options.author && { author: options.author }),
       ...(chat.projectChat && options.agent && { agent: projectAgentChoice(options.agent) }),
+      // A routed job's policy or a task's own model waits with its message (send checks both again).
+      ...(!options.author?.memberId && policyField(options.routerPolicy) && { routerPolicy: policyField(options.routerPolicy) }),
+      ...(!options.author?.memberId && selectionShape(options.dispatchModel) && { dispatchModel: selectionShape(options.dispatchModel) }),
     };
     const list = this.queues.get(chat.id) ?? [];
     if (list.filter((q) => !q.taskReviewId).length >= 20) throw new Error("Up to 20 messages can wait at once.");
@@ -1917,6 +1952,8 @@ export class Workspace {
         voiceId: next.voiceId,
         clientMessageId: next.clientMessageId,
         ...(next.agent && { agent: next.agent }),
+        ...(next.routerPolicy && { routerPolicy: next.routerPolicy }),
+        ...(next.dispatchModel && { dispatchModel: next.dispatchModel }),
         ...(rest.length && { merged: rest }),
       }).catch((err) => console.error("Queued turn:", err.message));
       if (next.taskReviewId) this.tasks?.creatorReviewStarted(next.taskReviewId, chatId);
@@ -4255,10 +4292,20 @@ export class Workspace {
     // The chat's mode for this turn, for the tag at its end. The default leaves nothing.
     if (chat.mode === "plan" || chat.mode === "yolo") run.mode = chat.mode;
     else delete run.mode;
+    // A model chosen for this run (task_create): held on the chat for this run only (effectiveModel), never the bot's.
+    if (run.dispatchModel && !isGroup(chat)) chat.dispatchModel = { selection: run.dispatchModel, runId: run.id };
     // Botkins Router (desktop/router.mjs): only for a one-bot chat that chose it, with the router on. A retry, a
     // recovery, a reaction, a proactive check or a script keeps the route it has.
-    if (!isGroup(chat) && !task.recovering && !run.router && !run.reaction && !run.recovery?.proactiveCheck && !task.typedScript && this.router.active(this.chosenModel(chat)))
+    // Routed work it started (a task, a pipeline stage) carries the job's policy on `run.routerPolicy` and routes too,
+    // unless someone chose a model for its chat or bot (Router.policyFor). Nothing else is routed.
+    if (!isGroup(chat) && !task.recovering && !run.router && !run.reaction && !run.recovery?.proactiveCheck && !task.typedScript && this.router.routes(chat, run)) {
+      // An inherited policy holds the chat on the router's pick only while this routed turn runs (effectiveModel).
+      const policy = this.router.policyFor(chat, run);
+      if (policy?.source === "inherited") chat.routerPolicy = { level: policy.level, runId: run.id };
+      // Routed work started from a chat that chose the router itself still belongs to its job.
+      else if (policy && !run.routerPolicy) run.routerPolicy = { level: policy.level, job: policy.job, depth: policy.depth };
       await this.router.prepare(chat, bot, typeof prompt === "string" ? prompt : "", run, task);
+    }
     await this.locked(chat.id, () =>
       isGroup(chat)
         ? this.executeGroupTurn(chat, prompt, run, task)
@@ -5794,6 +5841,8 @@ export class Workspace {
       // A turn that went well ends its model's quota hold and its provider's sign-out (failover.mjs).
       if (run.status === "Completed" && task.route?.choice) this.holds.succeeded(this.withProvider(task.route.choice));
       // A routed turn's trace and its estimated saving (desktop/router.mjs).
+      if (chat.routerPolicy?.runId === run.id) delete chat.routerPolicy;
+      if (chat.dispatchModel?.runId === run.id) delete chat.dispatchModel;
       if (run.router && !run.router.settled && (run.status === "Completed" || run.status === "Needs you")) {
         this.router.settle(chat, run);
         run.router.settled = true;

@@ -207,5 +207,17 @@ export function holderSessions(holder, defaultSessionId, defaultProviderId = "co
       out.push([id, providerId]);
     }
   }
+  // A teammate's warm sessions on models the Botkins Router picked for it (desktop/teamwork.mjs routedHolder):
+  // each keeps its own session id, so deleting the holder deletes them too.
+  for (const route of Object.values(holder?.routes ?? {})) {
+    if (!route?.sessionId) continue;
+    for (const pair of holderSessions(route, route.sessionId, defaultProviderId)) {
+      const key = pair[1] + "\0" + pair[0];
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(pair);
+      }
+    }
+  }
   return out;
 }

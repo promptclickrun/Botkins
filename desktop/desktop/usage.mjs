@@ -116,16 +116,32 @@ function add(total, run) {
     total.apiCost = Math.round((total.apiCost + api) * 1e9) / 1e9;
     total.apiPriced++;
   }
-  // Each billing kind apart: their spends are never added into one.
+  // Each billing kind apart: their spends are never added into one. A worker on another provider (a routed
+  // subagent or teammate, `usage.workers`) is under its own kind; its list price is in the run's apiCost once,
+  // so it is moved, not added again.
+  const workers = Object.entries(u.workers ?? {});
+  const moved = workers.reduce((n, [, w]) => n + (w.priced !== false ? w.apiCost || 0 : 0), 0);
   const kind = (total.billing[billingOfRun(run)] ??= blankBilling());
   kind.turns++;
   if (api !== null) {
-    kind.apiCost = Math.round((kind.apiCost + api) * 1e9) / 1e9;
+    kind.apiCost = Math.round((kind.apiCost + api - moved) * 1e9) / 1e9;
     kind.apiPriced++;
   }
   if (cost !== null) {
     kind.cost += cost;
     kind.priced++;
+  }
+  for (const [name, w] of workers) {
+    const other = (total.billing[name] ??= blankBilling());
+    if (w.priced !== false) {
+      other.apiCost = Math.round((other.apiCost + (w.apiCost || 0)) * 1e9) / 1e9;
+      other.apiPriced++;
+    }
+    if (Number.isFinite(w.cost) && (name === "api" || name === "credits")) {
+      other.cost += w.cost;
+      other.priced++;
+      total.cost += w.cost;
+    }
   }
   if (credits !== null) kind.aiCredits += credits;
   // Fast mode, long-context tiers and what the cache saved, at API price (pricing/index.mjs addRequest).
@@ -513,6 +529,70 @@ export function usageTurns(state, { chatId, botId, limit = 20 } = {}) {
     .toSorted((a, b) => b.time - a.time)
     .slice(0, most)
     .map((run) => turnRow(run, state));
+}
+
+/**
+ * One routed job's usage (Botkins Router, desktop/router.mjs): every run that carries the job's policy
+ * (`run.routerPolicy.job`), plus the run that began it, each counted once. A subagent's or teammate's
+ * requests are on the run that started it, so they count once with it; a task or pipeline stage
+ * started from the job is its own run with the same job. `trace` lists each run's level, depth,
+ * pattern, models and efforts, and why it was limited or fell back. `estimate` is the summed router
+ * estimate against a frontier baseline: it includes judges, reviewers and revisions, can be negative,
+ * and is null when any part has no known price. Null for a job with no runs.
+ */
+export function jobUsage(state, job) {
+  if (typeof job !== "string" || !job) return null;
+  const runs = state.runs.filter((run) => run.id === job || run.routerPolicy?.job === job).toSorted((a, b) => a.time - b.time);
+  if (!runs.length) return null;
+  const totals = blank();
+  for (const run of runs) if (run.usage) add(totals, run);
+  let estimate = 0;
+  let priced = true;
+  const jobDecisions = (state.decisionCalls ?? []).filter((call) => call.job === job);
+  const decisions = jobDecisions.length;
+  const decisionTokens = jobDecisions.reduce((acc, call) => ({ input: acc.input + (call.input || 0), output: acc.output + (call.output || 0) }), { input: 0, output: 0 });
+  const decisionApiCost = jobDecisions.every((call) => Number.isFinite(call.apiCost))
+    ? Math.round(jobDecisions.reduce((n, call) => n + call.apiCost, 0) * 1e9) / 1e9
+    : null;
+  const trace = runs.map((run) => {
+    const r = run.router;
+    if (r && (r.savedUsd === null || r.savedUsd === undefined)) priced = false;
+    else if (r) estimate += r.savedUsd;
+    return {
+      runId: run.id,
+      chatId: run.chatId,
+      ...(run.taskId && { taskId: run.taskId }),
+      ...(run.pipelineStageId && { stageId: run.pipelineStageId }),
+      depth: run.routerPolicy?.depth ?? 0,
+      level: r?.level ?? run.routerPolicy?.level ?? null,
+      pattern: r?.pattern ?? null,
+      ...(r?.parent && { parent: r.parent }),
+      ...(r?.workers?.length && { workers: r.workers }),
+      ...(r?.reason && { reason: r.reason }),
+      ...(r?.limit && { limit: r.limit }),
+      ...(r?.fallback && { fallback: r.fallback }),
+      ...(r?.escalated && { escalated: r.escalated }),
+      ...((run.agents ?? []).some((a) => a.router) && { children: run.agents.filter((a) => a.router).map((a) => ({ id: a.id, ...a.router })) }),
+      ...((run.teamwork ?? []).some((a) => a.router) && { teammates: run.teamwork.filter((a) => a.router).map((a) => ({ id: a.id, botId: a.botId, ...a.router })) }),
+    };
+  });
+  // Delegated dispatch decision calls (subagents/teammates) record their own negative decision cost in
+  // `state.decisionCalls` with `routedTokens === 0`; fold them into the job estimate once.
+  for (const call of jobDecisions) {
+    if ((call.routedTokens || 0) > 0) continue;
+    if (!Number.isFinite(call.savedUsd)) priced = false;
+    else estimate += call.savedUsd;
+  }
+  const routed = runs.filter((r) => r.router).length;
+  return {
+    job,
+    runs: runs.length,
+    totals,
+    trace,
+    decisionCalls: decisions,
+    decisionSpend: { input: decisionTokens.input, output: decisionTokens.output, apiCost: decisionApiCost },
+    estimate: routed ? { estimated: true, savedUsd: priced ? Math.round(estimate * 1e9) / 1e9 : null, note: "Estimated against the frontier pool model, including decision, judge, reviewer and revision calls. It can be negative." } : null,
+  };
 }
 
 /**

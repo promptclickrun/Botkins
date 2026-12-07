@@ -280,7 +280,8 @@ export class Pipelines {
     const from = task.status;
     const resuming = task.stageRun?.stageId === stage.id || !!task.pendingNote;
     const prompt = this.prompt(task, stage, { resuming });
-    const turn = { taskId: task.id, pipelineStageId: stage.id, title: "Task · " + stage.name + " · " + task.title.slice(0, 70) };
+    // A routed job's task carries its Botkins Router policy (or its own model) into every stage it runs (tasks.mjs dispatchOptions).
+    const turn = { taskId: task.id, pipelineStageId: stage.id, title: "Task · " + stage.name + " · " + task.title.slice(0, 70), ...this.ws.tasks.dispatchOptions(task) };
     const where = action.where === "worktree" || action.kind === "ship" ? "worktree" : "chat";
     let chatId;
     try {

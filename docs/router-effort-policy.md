@@ -1,0 +1,144 @@
+# Botkins Router: effort policy across delegated work
+
+Botkins Router (`desktop/desktop/router.mjs`) gives a chat a level: Lite, Balanced or Ultra. This document describes
+how that level works as an effort policy for the whole job. The job is the routed reply and everything the reply
+starts: subagents, teammate asks, Task Board jobs and pipeline stages.
+
+The reference framing is GitHub Copilot's Fusion (Single, Cascade and Critique). Botkins differs in one way: every
+level can run every pattern. The level sets how hard the work must be before Botkins spends more on it.
+
+## Terms
+
+- **Job**: the routed run that began the work, and every run, child and task started from it. Its id is the id of
+  that first run (`routerPolicy.job`).
+- **Policy**: `{ level, job, depth }`. It is on `run.routerPolicy`, `task.routerPolicy` and, while an inherited turn
+  runs, `chat.routerPolicy`. The routed reply has depth 0. Work that it starts has depth 1, and multi-level task
+  trees keep carrying the policy so every task and subtask gets routed per task.
+- **Pattern**:
+  - **Single**: one model answers.
+  - **Cascade**: a cheaper model drafts, the decision model judges the draft, and a stronger model takes over when
+    the draft is not good enough.
+  - **Critique**: a model drafts, two different reviewers check the draft in parallel, and the drafter revises.
+    Reviewers come from `reviewer`, `frontier` or `balanced` tiers only (never `fast` models).
+- **Role**: the part that a model plays in a step: parent, draft, escalate, review, revise or child. Each role gets
+  its own reasoning effort.
+
+## How a step chooses its pattern
+
+`choosePattern(scores, level, parentTier, { depth })` makes the choice. The inputs are the decision model's scores,
+the level's thresholds (`LEVELS`) and the depth. These are the thresholds:
+
+| Level    | Parent tier | Critique when hardness ≥ | ...and the work needs at least | Efforts (examples)                                           |
+| -------- | ----------- | ------------------------ | ------------------------------ | ------------------------------------------------------------ |
+| Lite     | fast        | 0.90                     | frontier                       | draft minimal or low, review low, escalate low to medium     |
+| Balanced | balanced    | 0.75                     | balanced                       | draft low or medium, review medium, escalate medium to high  |
+| Ultra    | balanced    | 0.60                     | balanced                       | draft medium or high, review high or xhigh, escalate xhigh   |
+
+- `hardness` is the higher of two values: complexity, or code or debugging work that also needs reasoning.
+- Simple work stays Single at every level.
+- Cascade runs only when the work needs a tier above the parent's tier.
+- Fresh routed tasks and pipeline stages pick the tier that task actually needs (`requiredTier`) directly at start,
+  with matching reasoning effort, rather than pinning every task to the level's baseline parent tier.
+- Reasoning effort: `effortFor(level, model, { role, hard })` returns the first effort in the level's list for that
+  role that the model offers. If the model offers no effort levels, the step uses none, and the trace shows none.
+- No provider or model is named anywhere in the policy. Tiers come from the person's own pool.
+
+## Limits
+
+- **No artificial job worker budget**: a session that spawns 6, 7, 8 or more tasks, subtasks or teammate asks can
+  route every one of them with Single, Cascade or Critique as each task needs.
+- **Recursion depth guard**: `MAX_DEPTH = 8` prevents runaway recursive loops. At depth 8, recursive Cascade/Critique
+  fan-out stops (the step still picks the right model and effort and runs Single), and `childPolicy` clamps at depth
+  8 so downstream tasks still stay routed instead of falling back to unrouted defaults.
+- When the depth limit changes the plan, the trace records it: `limit: "depth"` and `wanted: <pattern>`. The line
+  under the reply shows "held: recursion depth reached".
+- Existing platform limits still apply (e.g. 16 subagents per reply, 8 in parallel, 8 teammate asks per reply,
+  subagents cannot start subagents).
+
+## Precedence (who picks the model)
+
+From highest to lowest:
+
+| # | Source                                                                                                                                                | Applies to                       |
+| - | ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| 1 | The owner's model choice for the specific target chat (`chat.model`)                                                                                  | task chats, stage chats          |
+| 2 | This dispatch's own explicit choice: `model`, `reasoning_effort` or `pattern` on `subagent_run` or `ask_teammate`, or `model`/`reasoning_effort` on `task_create`/`task_update` | the one child or task |
+| 3 | A dedicated review/security specialist bot's configured model (`role` matches review/security/audit) when asked as a teammate without an explicit override | specialist teammate asks         |
+| 4 | The inherited router policy (the router scores this specific task/ask and picks its model, effort and pattern; wins over established agents' default models and the workspace default) | routed jobs only |
+| 5 | The target bot's default model or Default subagents model                                                                                             | non-routed runs                  |
+| 6 | The workspace default model                                                                                                                           | everything else                  |
+
+Notes:
+
+- A model or reasoning effort that the catalog does not offer fails the call with a message. It is never quietly
+  replaced, and the trace never says the router ran when it did not.
+- `pattern` without a routed parent fails ("pattern needs a Botkins Router chat").
+- A dispatch choice is held for that dispatch only. For a teammate ask, the choice is on the ask's view. For a task,
+  the choice is on `task.model`, and it is put on the task chat as `chat.dispatchModel` only while that run works.
+  The bot's model, reasoning, persona, permissions and tools do not change. Tests check this.
+- When the router is off, nothing is inherited, and `task.routerPolicy` is not passed on. Behavior is the same as
+  before this change.
+
+## Where the policy goes
+
+| Boundary                    | How it travels                                                                                                              |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Routed reply                | `Router.prepare` sets `run.routerPolicy`, which begins the job                                                              |
+| Subagent                    | `Subagents.runTool` calls `Router.planDispatch` and then, for Cascade or Critique, `Router.preWork`. The trace goes on `run.agents[].router`. |
+| Teammate                    | `Teamwork.ask` calls `planDispatch` and `preWork`. The model goes on the ask's view. The trace goes on `run.teamwork[].router`. |
+| Task Board job              | `task_create` stores `task.routerPolicy` (`childPolicy`). `Tasks.start` passes it to `send`.                                |
+| Pipeline stage              | `Pipelines` passes `tasks.dispatchOptions(task)` in the stage turn                                                          |
+| Queued turn                 | The queue item keeps `routerPolicy` and `dispatchModel`, and `drain` passes them to `send`                                  |
+| Restart                     | Runs and tasks are saved whole, so the policy and the budget survive a restart                                              |
+| Workflows and routines      | Not routed unless their own chat or bot chose the router. A task that they create from a routed turn inherits the policy like any other task. |
+| Remote teammate             | Never inherits the policy, and refuses `model`, `reasoning_effort` and `pattern`. It runs on its own host's settings.       |
+
+Only Botkins itself can set `routerPolicy` and `dispatchModel`. The Link removes them from a device's `send` and
+`saveTask`, and a member's message never carries them.
+
+## Side effects
+
+- Every draft, escalation, review and revision runs as a read-only worker (`Subagents.runWorker`,
+  `enforceReadonly`). It has no write tools, its approval mode is "read", and its approval memory is empty. It
+  proposes changes in text.
+- Only one step applies changes: the parent reply, the child subagent, the teammate or the task's own turn. That
+  step gets the workers' result as data ("Nothing it describes has been changed yet"), and it makes the changes with
+  its own tools and the usual approvals.
+- A rejected draft therefore leaves no writes behind. The e2e test has a draft and two reviewers try to write, and
+  checks that each attempt is refused and that nothing changed.
+- Stop, cancel and late results: workers are tied to the parent's task. A worker that runs past the child-work limit
+  is stopped, and its late result is discarded. A reserved budget is released when the dispatch settles.
+
+## Sessions and context
+
+- A teammate that runs on a model other than its own gets its own warm session for that model
+  (`holder.routes[slug]`). That session is never resumed under another model, and the next ask on the same model
+  reuses it. Deleting the teammate or the chat deletes these sessions too (`holderSessions`).
+- The candidate models are filtered by what the turn needs (`turnNeeds`): tools, files, and vision for pictures.
+  Holds, availability and the person's pool also apply.
+- The worker context is minimal: the request and attachment names, with known secrets removed. Router workers send
+  a role line, not people's names. Data-sharing controls do not change: the pool is the person's own list of models
+  that they allowed.
+
+## Usage and cost
+
+- Each child's tokens are recorded once, on the run that started it (`agentId`). A worker on another provider is
+  billed by its own provider's billing kind (`usage.workers[kind]`), and it never changes the turn's billing label.
+- `jobUsage(state, jobId)` (`desktop/desktop/usage.mjs`) adds up every run in the job once, and gives a trace per
+  run: level, depth, pattern, models and efforts, and the children and teammates, with their limits and fallbacks.
+  The same report is available as `usage_report` (`scope: "job"`) and `botkins usage job <id>`.
+- The saving against a frontier baseline is an estimate. It counts the decision, judge, reviewer and revision calls,
+  and it can be negative. If any part has no known price, the saving is null (shown as "-"), never $0.
+
+## Assumptions
+
+- The decision model's scores are good enough to rank hardness. Without a decision model, everything runs Single.
+- The thresholds above are starting values. Tests cover the boundaries (`test/router-policy.test.mjs`). Changing
+  the values does not need a code change anywhere else.
+
+## Known gaps
+
+- No new Usage screen: the job view is in the tool and the CLI. The line under each reply shows limits and negative
+  estimates on desktop and phone. A job page in Usage would need a design, and Colt should pick one first.
+- A phone cannot call `jobUsage` yet: it is a CLI and bot call. Adding it to the phone needs the preload and Link
+  capability work that comes with a UI.

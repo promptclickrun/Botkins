@@ -117,7 +117,7 @@ box 'botkins bots add Nova --role "Editor" --instructions "Be brief." --model gr
 box 'botkins chat Nova -m "Say hello from the terminal"'
 
 step "The address a phone can reach (this computer, through the container's published port), then a restart to take it up"
-box "botkins config set link.port $port_link && botkins config set link.addresses 127.0.0.1 && botkins service restart && sleep 4 && botkins status --json | grep -o '\"uptimeSeconds\":[0-9]*'"
+box "botkins config set link.port $port_link && botkins config set link.addresses 127.0.0.1 && botkins service restart --yes && sleep 4 && botkins status --json | grep -o '\"uptimeSeconds\":[0-9]*'"
 
 step "Pair a phone on the local network: the terminal shows a QR code, the code and the link"
 box 'botkins pair --no-wait' | sed -n '1,4p;/^Pair a phone/,$p' | sed 's/\(Code  *\).*/\1[shown at the terminal]/; s/\(Link  *\).*/\1[shown at the terminal]/'

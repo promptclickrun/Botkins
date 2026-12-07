@@ -100,7 +100,8 @@ test("the level and the scores pick the cheapest pattern that meets the bar", ()
   assert.equal(requiredTier(scores({ tierP: { fast: 0.1, balanced: 0.3, frontier: 0.6 } }), "lite"), "balanced", "Lite escalates only when very sure");
   assert.equal(choosePattern(scores(), "balanced", "balanced").pattern, "single", "the parent fits");
   assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 } }), "balanced", "balanced").pattern, "cascade");
-  assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 }, complexity: 0.9 }), "balanced", "balanced").pattern, "cascade", "Critique is Ultra's");
+  assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 }, complexity: 0.7 }), "balanced", "balanced").pattern, "cascade", "Balanced's Critique bar is higher than Ultra's");
+  assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 }, complexity: 0.9 }), "balanced", "balanced").pattern, "critique", "Balanced runs Critique for large, risky work");
   assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 }, complexity: 0.9 }), "ultra", "balanced").pattern, "critique");
   assert.equal(choosePattern(null, "ultra", "balanced").pattern, "single", "no scores: the sticky parent alone");
   assert.equal(effortFor("lite", { efforts: ["low", "high"] }), "low");

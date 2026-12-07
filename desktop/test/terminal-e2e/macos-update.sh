@@ -97,7 +97,7 @@ record_of() {
 step "Build the tarball for this Mac, make versions B and C from it, and sign all three with a key made for this run"
 sw_vers | tr '\n' ' '; echo; node --version; uptime | sed 's/.*load/load/'
 mkdir -p "$work/build" "$work/release" "$BOTKINS_DATA_DIR"
-(cd "$desktop" && node scripts/package-terminal.mjs --only "$target" --out "$work/build" | tail -n 1)
+(cd "$desktop" && BOTKINS_SKIP_CUA_DRIVER_DOWNLOAD=1 BOTKINS_SKIP_PTTS_DOWNLOAD=1 BOTKINS_SKIP_SHERPA_DOWNLOAD=1 node scripts/package-terminal.mjs --only "$target" --out "$work/build" | tail -n 1)
 mkdir -m 700 "$work/gnupg"
 export GNUPGHOME=$work/gnupg
 gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "Botkins e2e test key <e2e@example.invalid>" ed25519 sign 1d 2>/dev/null

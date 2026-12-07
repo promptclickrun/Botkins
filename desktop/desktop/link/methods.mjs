@@ -928,7 +928,8 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
     return args;
   }
   if (method === "send" && args[2] && typeof args[2] === "object") {
-    const { attachments, mentions, ...options } = args[2];
+    // routerPolicy and dispatchModel are Botkins' own (routed work handing on its policy and model): never from a device.
+    const { attachments, mentions, routerPolicy: _policy, dispatchModel: _model, ...options } = args[2];
     const own = [];
     for (const item of Array.isArray(attachments) ? attachments : []) {
       const path = uploads?.ownFile(deviceId, item?.path);

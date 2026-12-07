@@ -366,6 +366,13 @@ export function prefsApi({ workspace, handlers }) {
       if (o.limit !== undefined && (!Number.isInteger(o.limit) || o.limit < 1 || o.limit > 500)) throw bad("--limit is a whole number from 1 to 500.");
       return handlers.usageTurns({ ...(typeof o.chatId === "string" && { chatId: o.chatId }), ...(typeof o.botId === "string" && { botId: o.botId }), ...(o.limit && { limit: o.limit }) });
     },
+    /** A Botkins Router job's usage and trace (usage.mjs jobUsage): [jobId]. */
+    "usage.job": ([jobId]) => {
+      if (typeof jobId !== "string" || !jobId || jobId.length > 80) throw bad("Name the job by its id (the routed run that began it).");
+      const report = handlers.jobUsage(jobId);
+      if (!report) throw bad("There is no Botkins Router job with that id.");
+      return report;
+    },
     /** One chat's breakdown, the /cost data: [chatId, { limit? }]. */
     "usage.chat": ([chatId, options]) => {
       if (typeof chatId !== "string" || !chatId) throw bad("Name the chat by its id (`botkins chats list` shows them).");
