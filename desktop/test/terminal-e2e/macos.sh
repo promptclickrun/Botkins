@@ -88,7 +88,7 @@ run devices list --json
 
 step "Restart: launchd starts it again, and the paired phone finds everything as it was"
 before=$(pid_of)
-run service restart
+run service restart --yes
 for _ in $(seq 1 30); do now=$(pid_of); [ -n "$now" ] && [ "$now" != "$before" ] && break; sleep 1; done
 echo "pid $before → $(pid_of)"
 phone --pairing "$work/pairing-lan.json" --via lan --bot Nova --message "Still there after a restart?" | tee "$work/after-restart.json"
