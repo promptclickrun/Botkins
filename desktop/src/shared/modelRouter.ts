@@ -478,8 +478,8 @@ export const removeQuestion = (model: RouterModel, status: Pick<RouterStatus, "p
 
 /** What the router is missing before it can run, in words, or "" when it can. */
 export function routerSetupNote(status: Pick<RouterStatus, "enabled" | "pool" | "decisionModel">): string {
-  if (!status.pool.length) return "Choose at least one model for the pool.";
-  if (!status.decisionModel) return "No Decision model is set: routed chats stay on one model and skip Cascade and Critique. Set one under Decision model.";
-  if (!status.pool.some((e) => entryRoles(e).includes("frontier"))) return "Add a Frontier model so hard work can escalate, and savings can be estimated.";
+  if (!status.pool.length) return "Add at least one model to the pool.";
+  if (!status.decisionModel) return "Set a Decision model, or every turn stays on one model.";
+  if (!status.pool.some((e) => entryRoles(e).includes("frontier"))) return "Add a Frontier model so hard work can escalate.";
   return "";
 }
