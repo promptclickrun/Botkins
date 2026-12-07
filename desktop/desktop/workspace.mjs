@@ -179,6 +179,7 @@ import {
   projectChatInstructions,
   projectResponder,
   responders,
+  mentioned,
   beginCall,
   endCall,
   noteCallModel,
@@ -4903,14 +4904,13 @@ export class Workspace {
       // Routed by the project's decision model: the coordinator called the agent.
       if (run.routing?.specialist && run.routing.botId === order[0].id) {
         const coordinator = this.coordinator.botOf(this.projects.projectOf(chat));
-        return coordinator && coordinator.id !== order[0].id ? { via: "routed", fromBotId: coordinator.id } : null;
+        if (coordinator && coordinator.id !== order[0].id) return { via: "routed", fromBotId: coordinator.id };
       }
-      // The person picked another agent than the chat's own for this message.
-      return run.agent?.botId && run.agent.botId !== chat.botId ? { via: "project", fromName: person } : null;
+      // Every project chat turn is one agent called to answer it: the person's pick, the last agent, or the chat's own.
+      return { via: "project", fromName: person };
     }
-    // Named with an @mention: only the bots it names answer, so each was called. Without one every member answers in turn.
-    const members = (chat.botIds ?? []).filter((id) => this.state.bots.some((b) => b.id === id)).length;
-    return /(^|\s)@/.test(String(prompt ?? "")) && order.length < members ? { via: "mention", fromName: person } : null;
+    // Only the bots a message names explicitly are called. With no @mention every member answers in turn, uncalled.
+    return mentioned(chat, this.state.bots, prompt).length ? { via: "mention", fromName: person } : null;
   }
   /** Stops a task this chat's bot handed to another bot: the turn working on it in the task's own chat. */
   stopHandedTask(chatId, id) {

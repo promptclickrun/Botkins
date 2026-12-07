@@ -53,8 +53,19 @@ export const memberSessionId = (chat, botId) => chat.id + "-" + botId;
  */
 export function responders(chat, bots, text) {
   const members = chat.botIds.map((id) => bots.find((b) => b.id === id)).filter(Boolean);
-  if (/(^|\s)@(everyone|all)\b/i.test(text)) return members;
-  const lower = text.toLowerCase();
+  const named = mentioned(chat, bots, text);
+  return named.length ? named : members;
+}
+
+/**
+ * The members a message names, in the order it names them: "@everyone" or "@all" names them all,
+ * else each "@Name". Empty when it names nobody (then every member answers, uncalled).
+ */
+export function mentioned(chat, bots, text) {
+  const members = (chat.botIds ?? []).map((id) => bots.find((b) => b.id === id)).filter(Boolean);
+  const said = String(text ?? "");
+  if (/(^|\s)@(everyone|all)\b/i.test(said)) return members;
+  const lower = said.toLowerCase();
   const found = [];
   for (const bot of [...members].sort((a, b) => b.name.length - a.name.length)) {
     const at = lower.indexOf("@" + bot.name.toLowerCase());
@@ -63,7 +74,7 @@ export function responders(chat, bots, text) {
     if (after && /[\p{L}\p{N}_]/u.test(after)) continue;
     found.push([at, bot]);
   }
-  return found.length ? found.sort((a, b) => a[0] - b[0]).map(([, b]) => b) : members;
+  return found.sort((a, b) => a[0] - b[0]).map(([, b]) => b);
 }
 
 /**

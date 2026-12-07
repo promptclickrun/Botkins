@@ -32,7 +32,7 @@ export function ChatDivider({ text, live = false, spoken }: { text: string; live
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 24 }} accessible accessibilityLabel={spoken ?? text}>
       <View style={rule} />
       <T variant="caption" color={live ? "ink2" : "muted"} numberOfLines={2} style={{ flexShrink: 1, textAlign: "center", fontWeight: live ? "600" : "400" }}>
-        {text}
+        {line}
       </T>
       <View style={rule} />
     </View>
@@ -42,7 +42,7 @@ export function ChatDivider({ text, live = false, spoken }: { text: string; live
 /** One handoff as a divider in the chat. */
 export function HandoffDivider({ step }: { step: RouteStep }) {
   const name = useRouteName();
-  return <ChatDivider text={handoffLine(step, name)} live={step.status === "running"} />;
+  return <ChatDivider line={handoffLine(step, name)} live={step.status === "running"} />;
 }
 
 /** The route's page for a turn. */

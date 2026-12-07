@@ -26,7 +26,7 @@ export function ChatDivider({ text, live = false, spoken, id }: { text: string; 
 
 /** One handoff as a divider in the chat. */
 export function HandoffDivider({ step, name }: { step: RouteStep; name: Name }) {
-  return <ChatDivider text={handoffLine(step, name)} live={step.status === "running"} />;
+  return <ChatDivider line={handoffLine(step, name)} live={step.status === "running"} />;
 }
 
 /** The dividers of a turn's handoffs that the chat shows: a failover already has its own line there. */

@@ -218,3 +218,79 @@ test("the desktop chat history draws no worker or agent rail: ChatView uses divi
   const route = readFileSync(new URL("../src/TurnRoute.tsx", import.meta.url), "utf8");
   assert.match(route, /export function HandoffDivider[^]*<ChatDivider /, "model handoffs share the same divider");
 });
+
+/** The workspace's dividers for one chat, as both apps draw them, plus each call's row and reply. */
+function callView(ws, chatId) {
+  const runs = ws.state.runs.filter((r) => r.chatId === chatId);
+  const dividers = runs.flatMap((run) => callDividers(run, ws.state.bots, "You").map((d) => d.id + "|" + d.text));
+  const rows = childWorkList(ws).filter((row) => row.chatId === chatId).map((row) => row.id + "|" + row.kind + "|" + row.workerBotId + "|" + row.status).sort();
+  return { dividers, rows };
+}
+
+test("an ordinary project chat turn is a call to its own agent: one row, one called/responded pair, the same after a reload", async (t) => {
+  const dir = tempDir(t);
+  const fake = fakeClient(async (id) => ({ data: { content: "Reply from " + id.split("-").at(-1) } }));
+  const ws = new Workspace(join(dir, "data"), fake.client, () => {});
+  const projectId = ws.projects.create({ name: "Site" });
+  const chatId = ws.projects.projectChat(projectId, "pip");
+  await ws.send(chatId, "What is next on the site?");
+  await tick(20);
+
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.equal(run.agent, undefined, "no agent was picked: the chat's own answered");
+  assert.deepEqual(run.calls.map((c) => [c.id, c.botId, c.via, c.status]), [[run.id + ":call:pip", "pip", "project", "done"]]);
+  const reply = ws.chat(chatId).messages.filter((m) => m.role === "assistant");
+  assert.equal(reply.length, 1);
+  assert.equal(reply[0].botId, "pip");
+  assert.equal(reply[0].text, "Reply from pip");
+
+  const before = callView(ws, chatId);
+  assert.deepEqual(before.rows, [run.id + ":call:pip|agent|pip|done"]);
+  assert.deepEqual(before.dividers, [run.id + ":call:pip:called|You called Pip", run.id + ":call:pip:ended|Pip responded"]);
+  assert.equal(ws.childWorkDetail(chatId, run.id + ":call:pip").result, "Reply from pip");
+
+  // The agent the person picks for a message is a call too, from the same path.
+  ws.save?.();
+  ws.close();
+  const again = new Workspace(join(dir, "data"), fake.client, () => {});
+  t.after(() => again.close());
+  assert.deepEqual(callView(again, chatId), before, "a reload shows the same row and the same one pair of dividers");
+  assert.equal(again.chat(chatId).messages.filter((m) => m.role === "assistant")[0].text, "Reply from pip");
+});
+
+test("a group message that @mentions every member calls each of them; a message naming nobody calls nobody", async (t) => {
+  const dir = tempDir(t);
+  const fake = fakeClient(async (id) => ({ data: { content: "Reply from " + id.split("-").at(-1) } }));
+  const ws = new Workspace(join(dir, "data"), fake.client, () => {});
+  const chatId = ws.createGroupChat(["pip", "scout"]);
+  await ws.send(chatId, "@Pip @Scout both of you, please");
+  await tick(20);
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.deepEqual(run.speakers, ["pip", "scout"]);
+  assert.deepEqual(run.calls.map((c) => [c.id, c.botId, c.via, c.status]), [
+    [run.id + ":call:pip", "pip", "mention", "done"],
+    [run.id + ":call:scout", "scout", "mention", "done"],
+  ]);
+  const replies = ws.chat(chatId).messages.filter((m) => m.role === "assistant").map((m) => [m.botId, m.text]);
+  assert.deepEqual(replies, [["pip", "Reply from pip"], ["scout", "Reply from scout"]]);
+
+  const before = callView(ws, chatId);
+  assert.deepEqual(before.rows, [run.id + ":call:pip|agent|pip|done", run.id + ":call:scout|agent|scout|done"]);
+  for (const [id, name] of [["pip", "Pip"], ["scout", "Scout"]]) {
+    assert.equal(before.dividers.filter((d) => d.endsWith("|You called " + name)).length, 1, name + " called once");
+    assert.equal(before.dividers.filter((d) => d.endsWith("|" + name + " responded")).length, 1, name + " responded once");
+    assert.ok(before.dividers.indexOf(run.id + ":call:" + id + ":called|You called " + name) < before.dividers.indexOf(run.id + ":call:" + id + ":ended|" + name + " responded"));
+  }
+
+  // "@everyone" names them all as well; a message with no mention keeps the plain group turn.
+  await ws.send(chatId, "Thanks both");
+  await tick(20);
+  const plain = ws.state.runs.find((r) => r.chatId === chatId && r.id !== run.id);
+  assert.deepEqual(plain.speakers, ["pip", "scout"]);
+  assert.equal(plain.calls, undefined, "no mention, no call");
+
+  ws.close();
+  const again = new Workspace(join(dir, "data"), fake.client, () => {});
+  t.after(() => again.close());
+  assert.deepEqual(callView(again, chatId), before, "a reload keeps the two rows and one pair per speaker");
+});
