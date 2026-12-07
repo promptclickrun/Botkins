@@ -12,7 +12,9 @@
 // - Up to 8 asks per reply, and the same message is never sent to the same teammate twice.
 // - Anything a teammate needs approved is asked in the chat it was called from.
 import { bounded, recordChildReasoning, turnLive } from "./child-work.mjs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { validateSelection } from "./preferences.mjs";
+import { ROUTER_PATTERNS } from "./router.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { isGroup } from "./groups.mjs";
 import { OutgoingDispatches, normalizeHostId, peerCapabilities, peerRoster, remoteJob, remoteReply, remoteTeamworkAllowed, requireRemoteTurn } from "./remote-teamwork.mjs";
@@ -413,6 +415,9 @@ export class Teamwork {
             message: { type: "string", description: "What you need them to do, with the facts they need." },
             expecting: { type: "string", description: "What you need back, such as a short summary, a list or a decision." },
             constraints: { type: "string", description: "Limits their answer must respect." },
+            model: { type: "string", description: "Optional model for this ask only (\"provider/model\" or its name). The teammate's own model setting doesn't change." },
+            reasoning_effort: { type: "string", description: "Optional reasoning effort for this ask's model (e.g. low, medium, high), when the model offers it." },
+            pattern: { type: "string", enum: ROUTER_PATTERNS, description: "Only in a Botkins Router chat: single, cascade (a cheaper read-only draft first) or critique (a read-only draft and two reviews first) before the teammate answers. Left out, the router picks." },
             session: {
               type: "string",
               enum: ASK_SESSIONS,
@@ -427,7 +432,7 @@ export class Teamwork {
     ].map((t) => (t.family ? t : { ...t, family: "teamwork" }));
   }
   async ask(chat, bot, run, task, rawArgs, invocation) {
-    const { host, teammate, message, expecting, constraints, session: rawSession } = rawArgs;
+    const { host, teammate, message, expecting, constraints, session: rawSession, model: rawModel, reasoning_effort: rawEffort, pattern: rawPattern } = rawArgs;
     if (!run || task.stopped || this.ws.closing || !turnLive(this.ws, chat, task))
       throw new Error("This turn is no longer active");
     const team = this.roster(bot, chat);
@@ -452,12 +457,28 @@ export class Teamwork {
     const sessionKind = rawSession ?? "chat";
     if (!ASK_SESSIONS.includes(sessionKind)) throw new Error("Choose a session: " + ASK_SESSIONS.join(", ") + ".");
     if (remote && sessionKind !== "chat") throw new Error("A teammate on another computer answers in its chat session only.");
-    // Checked before anything is recorded, so an ask with no work item to tie to is refused whole.
-    const holder = remote ? null : this.sessionHolder(chat, run, helper, sessionKind);
+    if (rawPattern !== undefined && !ROUTER_PATTERNS.includes(rawPattern)) throw new Error("pattern is single, cascade or critique.");
+    const effort = typeof rawEffort === "string" && rawEffort.trim() ? rawEffort.trim().slice(0, 20) : undefined;
+    if (remote && (rawModel || effort || rawPattern)) throw new Error("A teammate on another computer runs on its own model there: leave out model, reasoning_effort and pattern.");
     const optional = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 2000) : undefined);
     const body = message.trim();
     const rawExpecting = optional(expecting);
     const rawConstraints = optional(constraints);
+    // The model for this ask (docs/router-effort-policy.md): one named here, else the teammate's own model if its owner
+    // chose one, else what the router's job policy picks, else the workspace default. Nothing here changes the bot.
+    const named = remote ? undefined : await this.dispatchModel(rawModel, effort);
+    const plan = remote ? null : await this.ws.router?.planDispatch(run, {
+      kind: "teammate",
+      body,
+      attachments: task.attachments,
+      explicit: { ...(named && { selection: named }), ...(effort && { effort }), ...(rawPattern && { pattern: rawPattern }) },
+      ownerChoice: helper.model ?? null,
+    });
+    if (!plan && rawPattern && rawPattern !== "single") throw new Error("pattern needs a Botkins Router chat. Leave it out here.");
+    let selection = named ?? plan?.selection ?? undefined;
+    if (effort && !selection) selection = await this.dispatchModel(null, effort, helper.model ?? this.ws.state.settings.model);
+    // Checked before anything is recorded, so an ask with no work item to tie to is refused whole.
+    const holder = remote ? null : this.routedHolder(this.sessionHolder(chat, run, helper, sessionKind), helper, selection);
     const asks = (run.teamwork ??= []);
     const safeBody = this.ws.scrubOutput(body);
     const safeExpecting = rawExpecting ? this.ws.scrubOutput(rawExpecting) : undefined;
@@ -502,7 +523,7 @@ export class Teamwork {
     const prompt = (whose ? whose + "\n" : "") + "Message from " + bot.name + " (" + bot.role + "):\n" + content;
     const parent = task;
     task = this.ws.childWork.begin(chat, run, parent, entry.id, "Teammate", helper.name);
-    const chosen = remote ? undefined : helper.model ?? this.ws.state.settings.model;
+    const chosen = remote ? undefined : selection ?? helper.model ?? this.ws.state.settings.model;
     const model = chosen?.provider === "botkins-router" ? this.ws.router?.resolve(chosen) : chosen;
     const agent = {
       id: entry.id,
@@ -515,13 +536,16 @@ export class Teamwork {
       ...(model?.model && { model: (model.provider ? model.provider + "/" : "") + model.model }),
       ...(model?.reasoningEffort && { reasoningEffort: model.reasoningEffort }),
     };
+    if (plan) entry.router = { level: plan.trace.level, depth: plan.trace.depth, pattern: plan.pattern };
     (run.agents ??= []).push(agent);
     const work = async () => {
     try {
       // One teammate works on one ask at a time; a second ask to it waits its turn.
+      // A routed ask that runs Cascade or Critique: read-only drafts and reviews first, handed to the teammate as data.
+      const prepared = plan && plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, plan, { body: content, attachments: task.attachments }).catch(() => "") : "";
       const reply = remote
         ? await remoteReply(this.ws, bot, chat, run, task, entry, content, pin)
-        : await this.ws.locked(holder.sessionId, () => this.helperTurn(chat, bot, helper, run, task, entry, prompt, holder, agent));
+        : await this.ws.locked(holder.sessionId, () => this.helperTurn(chat, bot, helper, run, task, entry, prompt + prepared, holder, agent, { selection }));
       entry.reply = this.ws.scrubOutput(reply).slice(0, REPLY_MAX);
       entry.status = "answered";
       return JSON.stringify({ teammate: helper.name, reply: entry.reply });
@@ -535,6 +559,7 @@ export class Teamwork {
       for (const step of entry.steps ?? []) if (step.status === "Running") step.status = "Interrupted";
       Object.assign(agent, { status: entry.status === "answered" ? "Done" : task.stopped ? "Stopped" : "Failed", finished: entry.finished, result: entry.reply, detail: entry.error });
       delete agent.stoppable;
+      if (plan) this.ws.router?.settleDispatch(run, plan, entry.id);
       this.ws.childWork.finish(chat, entry.id, entry.reply ?? entry.error);
     }
     };
@@ -698,8 +723,39 @@ export class Teamwork {
     const sessions = gone.flatMap(([key, record]) => holderSessions(record, key, def));
     void Promise.allSettled(sessions.map(([id, provider]) => this.ws.providers.get(provider).deleteSession(id)));
   }
+  /**
+   * A model chosen for one ask (a name, with an effort) checked against the catalog, or `base` with `effort` set. A
+   * model or effort the catalog doesn't offer fails here, so an ask never says it ran on something it didn't.
+   */
+  async dispatchModel(raw, effort, base) {
+    const catalog = await this.ws.models();
+    let pickd;
+    if (typeof raw === "string" && raw.trim()) {
+      const lower = raw.trim().toLowerCase();
+      const live = catalog.filter((m) => m.available !== false && m.provider !== "botkins-router");
+      const match = live.find((m) => (m.provider + "/" + m.id).toLowerCase() === lower) ?? live.find((m) => m.id.toLowerCase() === lower) ?? live.find((m) => m.name?.toLowerCase() === lower);
+      if (!match) throw new Error("Unknown model \u201c" + raw.trim().slice(0, 80) + "\u201d for this ask.");
+      pickd = { provider: match.provider, model: match.id, ...(match.source && { source: match.source }) };
+    } else if (base) pickd = base.provider === "botkins-router" ? this.ws.router?.resolve(base) : base;
+    if (!pickd?.model) return undefined;
+    return validateSelection(catalog, { ...pickd, ...(effort && { reasoningEffort: effort }) });
+  }
+  /**
+   * The session an ask runs in when it runs on a model other than the teammate's own: its own warm session for that
+   * model, kept beside the teammate's usual one (`record.routes`), so a session never goes on under another model and
+   * the next ask on the same model finds it warm. A one-shot ("fresh") stays a one-shot.
+   */
+  routedHolder(holder, helper, selection) {
+    if (!holder || !selection?.model || holder.fresh) return holder;
+    const own = helper.model?.provider === "botkins-router" ? this.ws.router?.resolve(helper.model) : helper.model ?? this.ws.state.settings.model;
+    if (own && own.provider === selection.provider && own.model === selection.model && (own.reasoningEffort ?? null) === (selection.reasoningEffort ?? null)) return holder;
+    const slug = createHash("sha256").update([selection.provider ?? "", selection.model, selection.source ?? "", selection.reasoningEffort ?? ""].join("\0")).digest("hex").slice(0, 12);
+    const sessionId = holder.sessionId + "-m-" + slug;
+    const record = ((holder.record.routes ??= {})[slug] ??= { established: false, sessionId });
+    return { sessionId, record };
+  }
   /** One teammate's work on one ask, in the session `holder` names (sessionHolder). Returns its reply. */
-  async helperTurn(chat, asker, helper, run, task, entry, prompt, holder = this.sessionHolder(chat, run, helper, "chat"), agent = null) {
+  async helperTurn(chat, asker, helper, run, task, entry, prompt, holder = this.sessionHolder(chat, run, helper, "chat"), agent = null, { selection } = {}) {
     const stopped = () => new Error("the reply was stopped");
     const over = () => task.stopped || task.ended;
     if (over()) throw stopped();
@@ -720,6 +776,8 @@ export class Teamwork {
       projectId: chat.projectId,
       folder: chat.folder,
       helper: true,
+      // This ask's model (named, or the router's pick): on the view only, never on the bot.
+      ...(selection && { model: selection }),
       extraInstructions: this.helperNote(),
       get restartSession() { return record.restartSession; },
       set restartSession(value) { record.restartSession = value; },
@@ -791,10 +849,13 @@ export class Teamwork {
         if (event.type === "assistant.intent" && !event.agentId) {
           entry.intent = this.ws.scrubOutput(String(event.data?.intent ?? "")).slice(0, 200);
           this.ws.notify();
-        } else if (event.type === "assistant.usage")
-          // The teammate's tokens count toward the turn, without renaming the turn's model.
-          recordCanvas(run, null, null, { ...event, agentId: event.agentId ?? "teammate" });
-        else if ((event.type === "assistant.reasoning_delta" || event.type === "assistant.reasoning") && !event.agentId) {
+        } else if (event.type === "assistant.usage") {
+          // The teammate's tokens count toward the turn, without renaming the turn's model. On another provider than
+          // the turn's, they are billed as that provider bills them (canvas.mjs).
+          const provider = session.providerId ?? (selection ? this.ws.providers.for?.(selection)?.id : undefined);
+          const own = provider && provider !== run.model?.provider ? { ...event, data: { ...event.data, workerProvider: provider } } : event;
+          recordCanvas(run, null, null, { ...own, agentId: event.agentId ?? "teammate" });
+        } else if ((event.type === "assistant.reasoning_delta" || event.type === "assistant.reasoning") && !event.agentId) {
           if (recordChildReasoning(entry, event, { scrubText: (text) => this.ws.scrubOutput(text) })) this.ws.notify();
         } else recordActivity(entry, event, this.ws.notify, { scrubText: (text) => this.ws.scrubOutput(text) });
       });

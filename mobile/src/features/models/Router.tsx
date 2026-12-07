@@ -75,7 +75,7 @@ export default function Router() {
       </Group>
       <T variant="footnote" color="muted" style={{ marginTop: -space.md, paddingHorizontal: space.lg }}>
         {note ||
-          "Choose “Botkins Router” as a chat's, bot's or default model, at Lite, Balanced or Ultra. A chat stays on one model to keep its cache warm; harder work goes to a stronger model in the background, and at Ultra two other models check it. You get one reply, and attachments, tools and files work as usual."}
+          "Choose “Botkins Router” as a chat's, bot's or default model, at Lite, Balanced or Ultra. A chat stays on one model to keep its cache warm; harder work goes to a stronger model in the background, and large, risky work gets two other models to check it. Subagents, teammates and tasks it starts follow the same level. You get one reply, and attachments, tools and files work as usual."}
       </T>
       <Label>Levels</Label>
       <Group>

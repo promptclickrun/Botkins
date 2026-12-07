@@ -17,6 +17,7 @@ import { recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
 import { bounded, recordChildReasoning, turnLive } from "./child-work.mjs";
 import { validateSelection } from "./preferences.mjs";
+import { ROUTER_PATTERNS } from "./router.mjs";
 
 /** What a subagent_run child is called to a plugin hook (`agentType`, `agentName`); a Copilot `task` child says its agent type. */
 export const SUBAGENT_TYPE = "botkins-subagent";
@@ -50,7 +51,7 @@ const cleanLine = (value, max) =>
 const optionalText = (value, max = 2000) => (typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined);
 
 /** Resolves an optional model override string (e.g. "gemini-4-neon" or "copilot/gemini-4-neon") against Botkins' catalog. */
-async function resolveSubagentModel(ws, spec) {
+async function resolveSubagentModel(ws, spec, effort) {
   if (spec === undefined || spec === null || spec === "") return undefined;
   const raw = typeof spec === "string" ? spec.trim() : "";
   if (!raw) return undefined;
@@ -71,8 +72,17 @@ async function resolveSubagentModel(ws, spec) {
       .join(", ");
     throw new Error(`Unknown subagent model "${raw}". Available models include: ${sample || "none"}.`);
   }
-  return validateSelection(catalog, { provider: match.provider, model: match.id });
+  return validateSelection(catalog, { provider: match.provider, model: match.id, ...(effort && { reasoningEffort: effort }) });
 }
+
+/**
+ * A selection with this reasoning effort, when its model offers it. A model that doesn't fails here, so a turn never
+ * says it ran at an effort it didn't. The router's virtual model is resolved first.
+ */
+async function withEffort(ws, selection, effort) {
+  const real = selection?.provider === "botkins-router" ? ws.router?.resolve(selection) : selection;
+  if (!real?.model) throw new Error("Name a model to set reasoning_effort on.");
+  return validateSelection(await ws.models(), { provider: real.provider, model: real.model, ...(real.source && { source: real.source }), reasoningEffort: effort });}
 
 /** Resolves an optional working folder override, ensuring it exists and is a directory. */
 function resolveSubagentFolder(ws, chat, cwd) {
@@ -164,6 +174,8 @@ export class Subagents {
             model: { type: "string", description: "Optional model for this worker, from any provider switched on here (e.g. 'gemini-4-neon' or 'openrouter/qwen/qwen3-coder'). Defaults to the default subagents model when one is set, else the current chat model. Pick a cheaper model for simple work." },
             cwd: { type: "string", description: "Optional working directory for the subagent." },
             readonly: { type: "boolean", description: "When true, instructs the subagent to only inspect/read and make no modifications." },
+            reasoning_effort: { type: "string", description: "Optional reasoning effort for this worker's model (e.g. low, medium, high), when the model offers it." },
+            pattern: { type: "string", enum: ROUTER_PATTERNS, description: "Only in a Botkins Router chat: single, cascade (a cheaper read-only draft first, then this worker) or critique (a read-only draft and two reviews first). Left out, the router picks." },
             expecting: { type: "string", description: "Expected output shape (e.g. 'one-line summary', 'JSON list')." },
             constraints: { type: "string", description: "Constraints the subagent must respect." },
             async: { type: "boolean", description: "When true, start in the background and return subagent IDs immediately." },
@@ -178,6 +190,8 @@ export class Subagents {
                   model: { type: "string", description: "Optional model override for this subagent." },
                   cwd: { type: "string", description: "Optional working directory for this subagent." },
                   readonly: { type: "boolean", description: "Read-only mode for this subagent." },
+                  reasoning_effort: { type: "string", description: "Optional reasoning effort for this subagent's model." },
+                  pattern: { type: "string", enum: ROUTER_PATTERNS, description: "Only in a Botkins Router chat: single, cascade or critique for this subagent." },
                   expecting: { type: "string", description: "Expected output shape." },
                   constraints: { type: "string", description: "Constraints for this subagent." },
                 },
@@ -263,7 +277,7 @@ export class Subagents {
     const specs = isBatch
       ? args.tasks
       : typeof args.task === "string" && args.task.trim()
-        ? [{ task: args.task, label: args.label, model: args.model, cwd: args.cwd, readonly: args.readonly, expecting: args.expecting, constraints: args.constraints }]
+        ? [{ task: args.task, label: args.label, model: args.model, cwd: args.cwd, readonly: args.readonly, expecting: args.expecting, constraints: args.constraints, reasoning_effort: args.reasoning_effort, pattern: args.pattern }]
         : null;
     if (!specs) throw new Error("Provide `task` (for one subagent) or a non-empty `tasks` array (for parallel subagents).");
     if (specs.length > MAX_PARALLEL) throw new Error(`You can launch at most ${MAX_PARALLEL} parallel subagents in one call.`);
@@ -281,10 +295,28 @@ export class Subagents {
       if (!body) throw new Error(`Subagent #${i + 1} is missing a non-empty task.`);
       if (body.length > TASK_MAX) throw new Error(`Keep each subagent task under ${TASK_MAX.toLocaleString("en-US")} characters.`);
       const label = cleanLine(item.label, LABEL_MAX) || (isBatch ? `Subagent ${i + 1}` : "Subagent");
-      // A named model wins; without one the Default subagents model, then the parent chat's (effectiveModel).
-      const modelOverride = (await resolveSubagentModel(this.ws, item.model)) ?? (await this.defaultModel());
+      if (item.pattern !== undefined && !ROUTER_PATTERNS.includes(item.pattern)) throw new Error(`Subagent #${i + 1}: pattern is single, cascade or critique.`);
+      const effort = optionalText(item.reasoning_effort, 20);
+      // Precedence (docs/router-effort-policy.md): a model named here, then the Default subagents model the owner set,
+      // then the router policy this turn inherited, then the parent chat's model.
+      const named = await resolveSubagentModel(this.ws, item.model, effort);
+      const ownerDefault = named ? undefined : await this.defaultModel();
+      let modelOverride = named ?? ownerDefault;
+      // The Botkins Router: the job's policy picks this child's model, effort and pattern (desktop/router.mjs).
+      const plan = await this.ws.router?.planDispatch(run, {
+        kind: "subagent",
+        body,
+        attachments: task.attachments,
+        explicit: { ...(named && { selection: named }), ...(effort && { effort }), ...(item.pattern && { pattern: item.pattern }) },
+        ownerChoice: ownerDefault ?? null,
+      });
+      if (plan?.selection && !named) modelOverride = plan.selection;
+      // An effort with no model named: the default or parent model must offer it, else say so (never claim it ran).
+      if (effort && !named) modelOverride = await withEffort(this.ws, modelOverride ?? this.ws.effectiveModel(chat), effort);
+      if (!plan && item.pattern && item.pattern !== "single") throw new Error(`Subagent #${i + 1}: pattern needs a Botkins Router chat. Leave it out here.`);
       const folderOverride = resolveSubagentFolder(this.ws, chat, item.cwd);
       prepared.push({
+        plan,
         body,
         label,
         modelOverride,
@@ -298,6 +330,7 @@ export class Subagents {
     this._assertActive(chat, run, task);
 
     const handles = prepared.map((spec) => this._spawn(chat, bot, run, task, bucket, spec));
+    // A routed child that runs Cascade or Critique: its read-only pre-work then the child (see _spawn's `plan`).
 
     if (args.async === true) {
       const launched = handles.map((h) => ({ id: h.id, label: h.label, status: h.status, ...(h.model && { model: h.model }) }));
@@ -448,7 +481,10 @@ export class Subagents {
           if (event.type === "assistant.intent" && !event.agentId) {
             if (recordCanvas(run, chat, task, { ...event, agentId: id })) this.ws.notify();
           } else if (event.type === "assistant.usage") {
-            recordCanvas(run, null, null, { ...event, agentId: id });
+            // A worker on another provider is billed as that provider bills it (canvas.mjs), never as the parent.
+            const provider = spec.modelOverride?.provider;
+            const own = provider && provider !== run.model?.provider ? { ...event, data: { ...event.data, workerProvider: provider } } : event;
+            recordCanvas(run, null, null, { ...own, agentId: id });
           } else if ((event.type === "assistant.reasoning_delta" || event.type === "assistant.reasoning") && !event.agentId) {
             if (recordChildReasoning(agent, event, { scrubText: (text) => this.ws.scrubOutput(text) })) this.ws.notify();
           } else if (event.type?.startsWith("tool.")) {
@@ -465,7 +501,11 @@ export class Subagents {
         const started = await hook("onSubagentStart", {});
         if (over()) throw new Error("Subagent stopped.");
         const extra = typeof started?.additionalContext === "string" && started.additionalContext.trim() ? started.additionalContext.trim() + "\n\n" : "";
-        const rawPrompt = extra + (whose ? whose + "\n" : "") + this.childTask(spec);
+        // A routed child that runs Cascade or Critique: read-only drafts and reviews first, handed to it as data; the
+        // child is then the one step that may write (desktop/router.mjs preWork). Its trace is on the parent run.
+        const prepared = spec.plan && spec.plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, spec.plan, { body: spec.body, attachments: task.attachments }).catch(() => "") : "";
+        if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
+        const rawPrompt = extra + (whose ? whose + "\n" : "") + this.childTask(spec) + prepared;
         const prompt = spec.routerWorker ? this.ws.scrubOutput(rawPrompt) : rawPrompt;
         let { text } = await session.send({ prompt });
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
@@ -536,6 +576,7 @@ export class Subagents {
     };
 
     record.promise = execute().then((result) => {
+      if (spec.plan) this.ws.router?.settleDispatch(run, spec.plan, id);
       this.ws.childWork.finish(chat, id, result);
       return result;
     });

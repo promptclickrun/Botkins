@@ -154,7 +154,9 @@ export function decisionCall(entry, { avoided = null, saving = null, now = Date.
     };
     call.routedTokens = routedTokens;
     call.savedTokens = avoidedTokens;
-    call.savedUsd = finite(saving.savedUsd) ? Math.max(0, round(saving.savedUsd)) : null;
+    // A router estimate can be negative: its judges, reviewers and revisions may cost more than they save.
+    call.savedUsd = finite(saving.savedUsd) ? round(saving.savedUsd) : null;
+    if (saving.job) call.job = clip(saving.job, 80);
   }
   return call;
 }
@@ -215,7 +217,7 @@ function addCall(total, call) {
     total.routingSavedTokens += Math.max(0, call.savedTokens || 0);
     total.routingRoutedTokens += Math.max(0, call.routedTokens ?? call.avoided.routedTokens ?? 0);
     if (finite(call.savedUsd)) {
-      total.routingSavedUsd = round(total.routingSavedUsd + Math.max(0, call.savedUsd));
+      total.routingSavedUsd = round(total.routingSavedUsd + (call.avoided.basis === "router" ? call.savedUsd : Math.max(0, call.savedUsd)));
       total.savedPriced++;
     } else total.savedUnpriced++;
   }

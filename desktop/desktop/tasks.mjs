@@ -11,6 +11,18 @@
 //              (or archived, or gone); its message then carries their results. Start now is the
 //              person's own choice, and does not wait.
 import { randomUUID } from "node:crypto";
+import { childPolicy, policyField, routerReady } from "./router.mjs";
+import { validateSelection } from "./preferences.mjs";
+
+/** A task's own model ({ provider, model, source?, reasoningEffort? }), shape-checked. The tool checks it against the catalog. */
+function taskModelField(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("A task's model is { provider, model }.");
+  const text = (x, max) => (typeof x === "string" && x.trim() && x.length <= max ? x.trim() : undefined);
+  const model = text(value.model, 200), provider = text(value.provider, 60);
+  if (!model || !provider) throw new Error("A task's model is { provider, model }.");
+  if (provider === "botkins-router") throw new Error("Give a task a real model, or leave model out for the Botkins Router to pick.");
+  return { provider, model, ...(text(value.source, 60) && { source: value.source.trim() }), ...(text(value.reasoningEffort, 20) && { reasoningEffort: value.reasoningEffort.trim() }) };
+}
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { bindRailStep } from "./activity.mjs";
@@ -572,6 +584,8 @@ export class Tasks {
     attachments,
     pipelineId,
     verifier,
+    model,
+    routerPolicy,
   }, createdBy = "person") {
     if (botId != null) this.ws.bot(botId);
     if (orchestratorBotId != null) this.ws.bot(orchestratorBotId);
@@ -590,6 +604,10 @@ export class Tasks {
     const checkedAttachments = attachments !== undefined ? validateAttachments(attachments) : undefined;
     // Who runs a pipeline's Verify stage when it names no bot ("task-pipelines-v1"): a bot or a person.
     const checkedVerifier = verifier !== undefined ? this.checkActor(verifier, "verifier") : undefined;
+    // The model and reasoning effort the task's own runs use (task_create, checked against the catalog there), and the
+    // Botkins Router policy of the routed job that made it. Neither changes the bot it is given to.
+    const checkedModel = model === null ? null : model !== undefined ? taskModelField(model) : undefined;
+    const checkedPolicy = routerPolicy !== undefined ? policyField(routerPolicy) : undefined;
     if (pipelineId !== undefined && pipelineId !== null && this.ws.pipelines) this.ws.pipelines.get(pipelineId);
     const now = Date.now();
     if (id) {
@@ -632,6 +650,10 @@ export class Tasks {
       if (checkedVerifier !== undefined) {
         if (checkedVerifier) task.verifier = checkedVerifier;
         else delete task.verifier;
+      }
+      if (checkedModel !== undefined) {
+        if (checkedModel) task.model = checkedModel;
+        else delete task.model;
       }
       if (checkedOrchestrator !== undefined) {
         if (checkedOrchestrator === null) {
@@ -769,6 +791,8 @@ export class Tasks {
       ...(checkedTargetDate && { targetDate: checkedTargetDate }),
       ...(checkedAttachments?.length && { attachments: checkedAttachments }),
       ...(checkedVerifier && { verifier: checkedVerifier }),
+      ...(effectiveKind !== "epic" && checkedModel && { model: checkedModel }),
+      ...(checkedPolicy && { routerPolicy: checkedPolicy }),
       ...(effectiveKind === "epic" && pipelineId && { pipelineId }),
       createdAt: now,
       updatedAt: now,
@@ -1083,6 +1107,17 @@ export class Tasks {
     const found = scriptInvocation(this.ws, text);
     return found && { ...found, text };
   }
+  /**
+   * What a task's run takes from how it was made (docs/router-effort-policy.md): the model and effort it was given, and
+   * the Botkins Router policy of the routed job that made it, while the router is on. A task's own model wins over the
+   * policy; the owner's model choice for the task's chat wins over both (Workspace.effectiveModel).
+   */
+  dispatchOptions(task) {
+    const out = {};
+    if (task.model) out.dispatchModel = task.model;
+    else if (task.routerPolicy && routerReady(this.ws.state.settings)) out.routerPolicy = task.routerPolicy;
+    return out;
+  }
   /** Starts a task in its own chat. Called by the dispatcher or by Start now. */
   start(id) {
     const task = this.get(id);
@@ -1120,7 +1155,7 @@ export class Tasks {
           }
         }
       }
-      turn = this.ws.send(chatId, messageText, { taskId: task.id, title: "Task · " + task.title.slice(0, 90), ...(sender && { from: sender }), ...(invoked && { allowScript: true }), ...(startAttachments.length && { attachments: startAttachments }) });
+      turn = this.ws.send(chatId, messageText, { taskId: task.id, title: "Task · " + task.title.slice(0, 90), ...(sender && { from: sender }), ...(invoked && { allowScript: true }), ...(startAttachments.length && { attachments: startAttachments }), ...this.dispatchOptions(task) });
     } catch (error) {
       Object.assign(task, { chatId, status: "blocked", problem: error.message, updatedAt: Date.now() });
       this.recordHistory(task, from, "blocked", { by: "system", note: error.message });
@@ -1624,6 +1659,8 @@ export class Tasks {
         ...(t.kind !== "epic" && { bot: this.botName(t.botId) ?? "anyone" }),
         ...(assigneeActor && { assignee: actorView(assigneeActor) }),
         createdBy: t.createdBy === "person" ? "person" : (this.botName(t.createdBy) ?? t.createdBy),
+        ...(t.model && { model: t.model.provider + "/" + t.model.model + (t.model.reasoningEffort ? " (" + t.model.reasoningEffort + ")" : "") }),
+        ...(t.routerPolicy && { router: t.routerPolicy.level + (t.routerPolicy.depth ? ", depth " + t.routerPolicy.depth : "") }),
         ...(t.review && { review: t.review }),
         ...(orchActor && { orchestrator: this.actorLabel(orchActor) ?? orchActor.id, orchestratorActor: actorView(orchActor) }),
         ...(reviewerActors.length > 0 && { reviewers: reviewerActors.map(actorView) }),
@@ -1669,6 +1706,31 @@ export class Tasks {
       attachments: { type: "array", items: string, maxItems: MAX_ATTACHMENTS, description: "Optional full paths to existing files (such as plans or specs) to attach to this task or Epic (up to " + MAX_ATTACHMENTS + "). An empty list clears them." },
       pipeline: { type: "string", description: "A task pipeline by name or id (such as \"Software\": Spec, Build in a git worktree, Review, Verify, Ship). On an Epic, its new child tasks move through it; on a task, it moves through it from the first stage. Left out, a task follows its Epic's or project's pipeline, if any. \"none\" uses the plain lanes." },
       verifier: actorParamSchema("Bot or person who runs a pipeline's Verify stage (defaults to the assignee)."),
+      model: { type: "string", description: "Optional model for this task's own runs (\"provider/model\" or its name); the assigned bot's model setting doesn't change. An empty string clears it." },
+      reasoning_effort: { type: "string", description: "Optional reasoning effort for this task's model (e.g. low, medium, high), when the model offers it." },
+    };
+    /**
+     * A task's model from `model` and `reasoning_effort`, checked against the catalog: { selection } or { clear } or {}.
+     * An effort alone applies to the assignee's own model. A model or effort the catalog lacks fails the call.
+     */
+    const taskModel = async ({ model, reasoning_effort: effort }, assigneeBotId) => {
+      if (model === "" || model === null) return { clear: true };
+      const wantEffort = typeof effort === "string" && effort.trim() ? effort.trim() : undefined;
+      if (model === undefined && !wantEffort) return {};
+      const catalog = await this.ws.models();
+      let base;
+      if (typeof model === "string" && model.trim()) {
+        const lower = model.trim().toLowerCase();
+        const live = catalog.filter((m) => m.available !== false && m.provider !== "botkins-router");
+        const match = live.find((m) => (m.provider + "/" + m.id).toLowerCase() === lower) ?? live.find((m) => m.id.toLowerCase() === lower) ?? live.find((m) => m.name?.toLowerCase() === lower);
+        if (!match) throw new Error("Unknown model \u201c" + model.trim().slice(0, 80) + "\u201d for this task.");
+        base = { provider: match.provider, model: match.id, ...(match.source && { source: match.source }) };
+      } else {
+        const own = this.ws.state.bots.find((b) => b.id === assigneeBotId)?.model ?? this.ws.state.settings.model;
+        base = own?.provider === "botkins-router" ? this.ws.router?.resolve(own) : own;
+        if (!base?.model) throw new Error("Name a model to set reasoning_effort on.");
+      }
+      return { selection: validateSelection(catalog, { ...base, ...(wantEffort && { reasoningEffort: wantEffort }) }) };
     };
     const pipelineRef = (ref, projectId) => (ref === undefined || !this.ws.pipelines ? undefined : this.ws.pipelines.byRef(ref, projectId ?? null));
     return [
@@ -1697,6 +1759,7 @@ export class Tasks {
         ["title"],
         async (rawArgs, call) => {
           const { title, details, kind, bot: name, assignee, priority, status, review, orchestrator, reviewer, reviewers, review_rule: reviewRule, target_date: targetDate, project, attachments, pipeline, verifier } = rawArgs;
+          if (kind === "epic" && (rawArgs.model !== undefined || rawArgs.reasoning_effort !== undefined)) throw new Error("An Epic runs nothing itself: give its child tasks a model instead.");
           const tied = tiesFrom(rawArgs);
           if (created >= PER_TURN) throw new Error("Create at most ten tasks per reply.");
           if (this.all.filter((t) => !["done", "archived"].includes(t.status)).length >= MAX_OPEN)
@@ -1730,6 +1793,10 @@ export class Tasks {
           const forBot = this.ws.state.bots.find((b) => b.id === (assignedBotId ?? bot.id));
           const explicitProjectId = projectByRef(project, forBot);
           const projectId = explicitProjectId !== undefined ? explicitProjectId : (here && forBot && canUseProject(this.ws.state, forBot, here) ? here.id : undefined);
+          const chosenModel = effectiveKind === "epic" ? {} : await taskModel(rawArgs, assignedBotId);
+          // A task made by a routed turn belongs to its job: it inherits the Botkins Router policy, one level deeper
+          // (desktop/router.mjs childPolicy; none past the depth limit). A model chosen for the task wins when it runs.
+          const inherited = effectiveKind !== "epic" && run.routerPolicy && routerReady(this.ws.state.settings) ? childPolicy(run.routerPolicy) : null;
           const id = this.save(
             {
               title,
@@ -1749,6 +1816,8 @@ export class Tasks {
               ...(attachments !== undefined && { attachments }),
               ...(pipeline !== undefined && { pipelineId: pipelineRef(pipeline, projectId) }),
               ...(verifier !== undefined && { verifier: actorByRef(verifier, "verifier") }),
+              ...(chosenModel.selection && { model: chosenModel.selection }),
+              ...(inherited && { routerPolicy: inherited }),
               ...tied,
             },
             bot.id,
@@ -1820,7 +1889,7 @@ export class Tasks {
           ...ties,
         },
         ["id"],
-        async ({ id, title, details, kind, priority, status, bot: botRef, assignee, review, orchestrator, reviewer, reviewers, review_rule: reviewRule, target_date: targetDate, project, note, depends_on: waits, parent, attachments, pipeline, verifier, stage }) => {
+        async ({ id, title, details, kind, priority, status, bot: botRef, assignee, review, orchestrator, reviewer, reviewers, review_rule: reviewRule, target_date: targetDate, project, note, depends_on: waits, parent, attachments, pipeline, verifier, stage, model, reasoning_effort }) => {
           const t = this.get(id);
           if (!this.canManage(bot, t)) throw new Error("You can only change your own tasks, or tasks you created or orchestrate.");
           const orchRef = orchestrator !== undefined ? orchestrator : (reviewers === undefined ? reviewer : undefined);
@@ -1961,6 +2030,14 @@ export class Tasks {
           if (retie) {
             if (t.status === "working" && t.id !== run.chatTaskId && !this.isStoppedIdle(t)) throw new Error("That task is running.");
             this.tie(t, this.links(t.id, t.botId, { ...tiesFrom({ depends_on: waits, parent }), ...(nextProjectId !== undefined && { projectId: nextProjectId }) }), bot.id);
+            t.updatedAt = Date.now();
+          }
+          if ((model !== undefined || reasoning_effort !== undefined) && t.id !== run.taskId) {
+            if (t.kind === "epic") throw new Error("An Epic runs nothing itself: give its child tasks a model instead.");
+            if (t.status === "working" && !this.isStoppedIdle(t)) throw new Error("That task is running. Change its model when it stops.");
+            const next = await taskModel({ model, reasoning_effort }, t.botId);
+            if (next.clear) delete t.model;
+            else if (next.selection) t.model = next.selection;
             t.updatedAt = Date.now();
           }
           if (verifier !== undefined && t.id !== run.taskId) {

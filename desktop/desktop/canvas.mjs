@@ -61,6 +61,34 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
       u.cacheRead = (u.cacheRead || 0) + (data.cacheReadTokens || 0);
       u.cacheWrite = (u.cacheWrite || 0) + (data.cacheWriteTokens || 0);
       // Who pays (pricing/index.mjs billingOf): a plan's turn stays a plan's whichever harness ran it.
+      // A worker (a subagent or teammate, `agentId`) on another provider is billed as its own provider bills it
+      // (`workerProvider`, set by the one who started it): it never relabels the turn, and its cost is kept apart.
+      if (agentId && data.workerProvider) {
+        const kind = data.billing ?? billingOf({ provider: data.workerProvider, metered: data.metered === true, local: data.local === true, credits: Number.isFinite(data.aiCredits) });
+        const rows = Array.isArray(data.requests) && data.requests.length ? data.requests : [data];
+        // Tokens were added to the turn above; the price goes to the worker's own billing kind.
+        const part = ((u.workers ??= {})[kind] ??= { requests: 0, apiCost: 0, priced: true });
+        let listed = 0;
+        for (const each of rows) {
+          const row = requestRow({ ...each, model: each.model ?? data.model });
+          row.agent = String(agentId).slice(0, 40);
+          row.billing = kind;
+          addRequest(u, row);
+          part.requests++;
+          if (row.cost === null) part.priced = false;
+          else {
+            listed += row.cost;
+            part.apiCost = Math.round((part.apiCost + row.cost) * 1e9) / 1e9;
+          }
+        }
+        // Real USD charged by a key provider (its own figure, else list price) or credits: never a plan or local model's.
+        if (kind === BILLING.api || kind === BILLING.credits) {
+          const charged = Number.isFinite(data.cost) ? data.cost : part.priced ? listed : undefined;
+          if (charged !== undefined) part.cost = Math.round(((part.cost || 0) + charged) * 1e11) / 1e11;
+        }
+        if (data.duration) u.durationMs = (u.durationMs || 0) + data.duration;
+        return true;
+      }
       const billing = data.billing ?? billingOf({ provider: run.model?.provider, metered: data.metered === true, local: data.local === true, credits: Number.isFinite(data.aiCredits) });
       u.billing = billing;
       // Every model request priced at API list price, then summed (pricing/index.mjs). A request the
@@ -69,7 +97,10 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
       const rows = Array.isArray(data.requests) && data.requests.length ? data.requests : [data];
       for (const each of rows) {
         const used = planned ? speedLedger.used({ provider: run.model.provider, session: chat?.sessionId ?? chat?.id, model: each.model ?? data.model, since: run.time }) : null;
-        addRequest(u, requestRow({ ...each, model: each.model ?? data.model, ...(used && { speed: used.speed, ...(used.model && { resolvedModel: used.model }) }) }));
+        const row = requestRow({ ...each, model: each.model ?? data.model, ...(used && { speed: used.speed, ...(used.model && { resolvedModel: used.model }) }) });
+        // A worker on the turn's own provider: its rows say whose they are, for the router's estimate.
+        if (agentId) row.agent = String(agentId).slice(0, 40);
+        addRequest(u, row);
       }
       // `cost` is real USD charged: a key's own figure (else the API price), Copilot credits at
       // $0.01. A plan or a local model charges nothing per token, so it records none, and never

@@ -172,7 +172,7 @@ test("usage_report: own chat and bot always; another bot and the workspace only 
   const owner = { ...turn, owner: true };
   assert.equal(usageAnswer(state, owner, { scope: "workspace", days: 7, group: "week" }).report.group, "week");
   assert.equal(usageAnswer(state, owner, { scope: "bot", botId: "alfie", days: 90 }).report.totals.turns, 8);
-  assert.throws(() => usageAnswer(state, owner, { scope: "everything" }), /turn, chat, bot or workspace/);
+  assert.throws(() => usageAnswer(state, owner, { scope: "everything" }), /turn, chat, bot, workspace or job/);
   assert.throws(() => usageAnswer(state, owner, { scope: "bot", days: 3 }), /1, 7, 30 or 90/);
   // The JSON is the command line's: a report is usageReport's, a chat is chatUsage's.
   assert.deepEqual(usageAnswer(state, owner, { scope: "workspace", days: 30 }).report, usageReport(state, { days: 30, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));

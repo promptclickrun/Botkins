@@ -10,10 +10,10 @@
 // `botWritten` says: not a member's, a channel's, a routine's, a task's, a helper's or a panel's.
 import { defineTool } from "./providers/provider.mjs";
 import { botWritten } from "./hill-climber.mjs";
-import { chatUsage, USAGE_GROUPS, USAGE_RANGES, usageReport, usageTurns } from "./usage.mjs";
+import { chatUsage, jobUsage, USAGE_GROUPS, USAGE_RANGES, usageReport, usageTurns } from "./usage.mjs";
 import { turnLive } from "./child-work.mjs";
 
-export const USAGE_SCOPES = ["turn", "chat", "bot", "workspace"];
+export const USAGE_SCOPES = ["turn", "chat", "bot", "workspace", "job"];
 
 /** Whether a turn is the owner's own, in a private chat of theirs (no invited members). */
 export function ownerTurn(chat, run, task, ws) {
@@ -34,7 +34,7 @@ function externalTurn(chat, task) {
  */
 export function usageAnswer(state, { bot, chat, run, owner, external = false }, args = {}, { now = Date.now(), timeZone } = {}) {
   const scope = args.scope ?? "chat";
-  if (!USAGE_SCOPES.includes(scope)) throw new Error("scope is turn, chat, bot or workspace.");
+  if (!USAGE_SCOPES.includes(scope)) throw new Error("scope is turn, chat, bot, workspace or job.");
   const days = args.days ?? 30;
   if (!USAGE_RANGES.includes(days)) throw new Error("days is 1, 7, 30 or 90.");
   const group = args.group ?? "day";
@@ -42,6 +42,15 @@ export function usageAnswer(state, { bot, chat, run, owner, external = false }, 
   if (scope === "workspace") {
     if (!owner) throw new Error("The workspace's usage can be read only in the owner's own chat.");
     return { scope, report: usageReport(state, { days, now, timeZone, group }) };
+  }
+  if (scope === "job") {
+    // A Botkins Router job: this turn's own job by default. Its runs span chats and bots, so another job is the owner's.
+    const job = args.jobId ?? run?.routerPolicy?.job;
+    if (!job) throw new Error("This turn isn't part of a Botkins Router job. Give jobId.");
+    if (job !== run?.routerPolicy?.job && !owner) throw new Error("Another job's usage can be read only in the owner's own chat.");
+    const report = jobUsage(state, job);
+    if (!report) throw new Error("There is no Botkins Router job with that id.");
+    return { scope, ...report };
   }
   if (scope === "bot") {
     const botId = args.botId ?? bot.id;
@@ -68,13 +77,14 @@ export function usageTools(ws, bot, chat, run, task) {
     defineTool("usage_report", {
       family: "usage",
       description:
-        "Read what turns cost at API list price, with tokens, cache hit rate, billing kind (plan, api, credits, local) and fast mode. scope: turn (this chat's newest finished turn), chat (a chat's totals and last 20 turns), bot (a bot's report over days), workspace (every bot; only in the owner's own chat). Read-only. Billing kinds are never added together; a model with no known price has apiCost null. bot and workspace reports include `decisions` when the Decision model ran: its calls, their API price, and the estimated tokens and USD saved (routingSavedTokens, routingSavedUsd) by Coordinator routing, skipped wakes and Workflow step gates.",
+        "Read what turns cost at API list price, with tokens, cache hit rate, billing kind (plan, api, credits, local) and fast mode. scope: turn (this chat's newest finished turn), chat (a chat's totals and last 20 turns), bot (a bot's report over days), workspace (every bot; only in the owner's own chat), job (a Botkins Router job's whole cost across its turns, subagents, teammates, tasks and stages, with each step's level, pattern, models and efforts, counted once; this turn's job by default). Read-only. Billing kinds are never added together; a model with no known price has apiCost null. bot and workspace reports include `decisions` when the Decision model ran: its calls, their API price, and the estimated tokens and USD saved (routingSavedTokens, routingSavedUsd) by Coordinator routing, skipped wakes and Workflow step gates.",
       parameters: {
         type: "object",
         properties: {
           scope: { type: "string", enum: USAGE_SCOPES, description: "What to report. Default chat." },
           chatId: { type: "string", description: "For turn or chat: the chat. Default this chat." },
           botId: { type: "string", description: "For bot: the bot. Default you." },
+          jobId: { type: "string", description: "For job: the Botkins Router job (the id of the routed run that began it). Default this turn's." },
           days: { type: "integer", enum: USAGE_RANGES, description: "For bot or workspace: 1 (today), 7, 30 or 90. Default 30." },
           group: { type: "string", enum: USAGE_GROUPS, description: "For bot or workspace: group the series by day, week or month. Default day." },
         },

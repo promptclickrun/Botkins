@@ -42,7 +42,14 @@ export type RouterTrace = {
   boundary?: string;
   decision?: { model: string; latencyMs?: number };
   savedTokens?: number;
+  /** An estimate against the frontier pool model, with the router's own overhead. Can be negative; null when unpriced. */
   savedUsd?: number | null;
+  /** Why the pattern was held back (nesting depth or the job's worker budget), and what it would have been. */
+  limit?: string;
+  wanted?: RouterPattern;
+  /** The routed job this belongs to (the run that began it), and how far down from it. */
+  job?: string;
+  depth?: number;
 };
 
 /** What the router noted on a run while it worked (`run.router`, desktop/router.mjs): the trace's facts and a few more. */
@@ -102,11 +109,11 @@ export const TIER_TEXT: Record<RouterTier, { label: string; about: string }> = {
   fast: { label: "Fast / Draft", about: "Cheap and quick: chat, lookups and first drafts." },
   balanced: { label: "Balanced / Workhorse", about: "Everyday coding, analysis and tool use." },
   frontier: { label: "Frontier / Escalation", about: "Hard reasoning and tricky debugging. Used when the work needs it." },
-  reviewer: { label: "Reviewer", about: "Checks drafts in Critique (Ultra)." },
+  reviewer: { label: "Reviewer", about: "Checks drafts in Critique." },
 };
 export const LEVEL_TEXT: Record<RouterLevel, { label: string; about: string }> = {
-  lite: { label: "Lite", about: "Cheapest that works. Escalates only when the work clearly needs it." },
-  balanced: { label: "Balanced", about: "A workhorse model, escalating to frontier for hard work (Cascade)." },
+  lite: { label: "Lite", about: "Cheapest that works. Escalates or adds reviewers only when the work clearly needs it." },
+  balanced: { label: "Balanced", about: "A workhorse model, escalating to frontier for hard work (Cascade) and adding reviewers for large, risky work (Critique)." },
   ultra: { label: "Ultra", about: "A strong model, and for hard work a draft checked by two reviewers (Critique)." },
 };
 const PATTERN_TEXT: Record<RouterPattern, string> = { single: "Single", cascade: "Cascade", critique: "Critique" };
@@ -118,6 +125,7 @@ const FALLBACK_TEXT: Record<string, string> = {
   "no-pool-model": "no pool model available",
   "too-few-reviewers": "too few reviewers",
 };
+const LIMIT_TEXT: Record<string, string> = { depth: "nested too deep", "job-budget": "job's worker budget reached" };
 
 export const isRouterChoice = (choice?: { provider?: string } | null) => choice?.provider === ROUTER_PROVIDER;
 
@@ -132,7 +140,9 @@ export function routerLabel(trace: RouterTrace, name: (model: string) => string 
   const unique = models.filter((m, i) => models.indexOf(m) === i);
   if (unique.length) parts.push(unique.join(" → "));
   if (trace.fallback) parts.push("fell back: " + (FALLBACK_TEXT[trace.fallback] ?? trace.fallback.replace(/-/g, " ")));
-  if (typeof trace.savedUsd === "number" && trace.savedUsd > 0) parts.push("saved ~" + usd(trace.savedUsd));
+  if (trace.limit) parts.push("held: " + (LIMIT_TEXT[trace.limit] ?? trace.limit.replace(/-/g, " ")));
+  if (typeof trace.savedUsd === "number" && trace.savedUsd > 0) parts.push("saved ~" + usd(trace.savedUsd) + " (est.)");
+  else if (typeof trace.savedUsd === "number" && trace.savedUsd < 0) parts.push("~" + usd(-trace.savedUsd) + " more (est.)");
   return parts.join(" · ");
 }
 
@@ -285,6 +295,8 @@ function replyRow(run: RoutedRun, from: number | undefined): RouteRow[] {
 export function routerDetail(trace: RouterTrace): string {
   const lines: string[] = [];
   if (trace.reason) lines.push("Why: " + trace.reason.replace(/-/g, " "));
+  if (trace.limit && trace.wanted) lines.push("Wanted " + (PATTERN_TEXT[trace.wanted] ?? trace.wanted) + ", held to " + (PATTERN_TEXT[trace.pattern] ?? trace.pattern) + ": " + (LIMIT_TEXT[trace.limit] ?? trace.limit));
+  if (trace.depth) lines.push("Delegated work, " + trace.depth + (trace.depth === 1 ? " step" : " steps") + " from the routed reply");
   if (trace.boundary && trace.boundary !== "new") lines.push("Parent model picked again: " + trace.boundary);
   if (trace.decision) lines.push("Decided by " + trace.decision.model + (trace.decision.latencyMs !== undefined ? " in " + trace.decision.latencyMs + " ms" : ""));
   if (typeof trace.savedTokens === "number" && trace.savedTokens > 0) lines.push("Est. " + trace.savedTokens.toLocaleString("en-US") + " tokens not run on the frontier model");

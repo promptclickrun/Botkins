@@ -55,7 +55,7 @@ export function RouterSettings({ state, fail, openDecision }: { state: State; fa
     <>
       <Group
         title="Botkins Router"
-        footer="A virtual model you can choose for any chat, bot or default. For each turn, your Decision model scores the work and Botkins picks the cheapest pattern and model from your pool. A chat stays on one model so its prompt cache stays warm; harder work goes to a stronger model in the background (Cascade), and at Ultra a draft is checked by two other models (Critique). You get one reply. Attachments, tools and files work as with any model."
+        footer="A virtual model you can choose for any chat, bot or default. For each turn, your Decision model scores the work and Botkins picks the cheapest pattern and model from your pool. A chat stays on one model so its prompt cache stays warm; harder work goes to a stronger model in the background (Cascade), and large, risky work gets a draft checked by two other models (Critique): Lite asks the most of the work before it does that, Ultra the least. Subagents, teammates and tasks the reply starts follow the same level. You get one reply. Attachments, tools and files work as with any model."
       >
         <div className="switch-row">
           <label htmlFor="router-on">
