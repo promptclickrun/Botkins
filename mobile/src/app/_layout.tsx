@@ -176,6 +176,8 @@ export default function RootLayout() {
               <Stack.Screen name="chat/model" options={tall} />
               <Stack.Screen name="node-approval" options={tall} />
               <Stack.Screen name="chat/activity" options={tall} />
+              {/* A turn's route: every handoff between models. src/features/chat/TurnRoute.tsx. */}
+              <Stack.Screen name="chat/route" options={tall} />
               <Stack.Screen name="chat/helper" options={tall} />
               {/* A subagent or teammate worker as a read-only thread ("child-work-v1"): src/features/chat/WorkerThread.tsx. */}
               <Stack.Screen name="chat/worker" />

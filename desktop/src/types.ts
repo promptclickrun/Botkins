@@ -2,7 +2,7 @@ import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from ".
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
-import type { RouterSetting, RouterStatus, RouterTrace } from "./shared/modelRouter";
+import type { RouteStep, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "./shared/modelRouter";
 export type { RouterSetting, RouterStatus, RouterTrace } from "./shared/modelRouter";
 import type { ChildWorkRow, ChildWorkStepView } from "./shared/childWork";
 import type { RoutineRunDetail, RoutineRunList } from "./shared/routineRuns";
@@ -670,6 +670,12 @@ export type SimulatorInputAction =
   | { kind: "key"; key: "home" | "back" | "lock" | "enter" | "backspace" | "volume_up" | "volume_down" };
 export type Run = {
   forkId?: string;
+  /** Botkins Router ("model-router-v1"): what it decided and ran for this turn. */
+  router?: RouterRun;
+  /** Every handoff of this turn in order: router decisions and workers, a judge's verdict, failovers. */
+  route?: RouteStep[];
+  /** The chat's mode for this turn when it was not the default. */
+  mode?: TurnMode;
   ending?: "failed" | "timed-out" | "interrupted" | "stopped";
   /** The turn's plan when it ended: how many steps are open, of how many. */
   plan?: { open: number; total: number };

@@ -15,6 +15,7 @@
 import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
 import { a2uiPromptKind } from "../../../link-host/a2ui-prompt.mjs";
 import type { Message, PanePanel, Reasoning, Run, Step, Subagent } from "@/link/types";
+import type { RouteStep } from "@/features/models/modelRouter";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
 import { crewOf, finishedCrewLine } from "./activityStory";
 import { finishedDispatchesLine, hasDispatches, hasLiveDispatches, isAnswerReceipt } from "./agentRailModel";
@@ -75,6 +76,8 @@ export type Item =
   | { kind: "ended"; key: string; run: Run; ending: Ending; /** The newest turn, and nothing under way: Try again is offered. */ retry: boolean }
   /** The computer gave the bot more turns in this run by itself: "↻ Kept going: 3 plan steps were open" (keep.ts). */
   | { kind: "kept"; key: string; run: Run; line: string }
+  /** One handoff between models in a turn: a thin divider where it started. */
+  | { kind: "handoff"; key: string; step: RouteStep }
   /**
    * The helpers and background commands a turn started (activityStory.ts `crewOf`), as one card. It
    * holds only what its folded row draws, so a helper's next step doesn't draw the row again; the
@@ -388,11 +391,17 @@ type Entry =
   | { at: number; order: 1; kind: "message"; index: number }
   | { at: number; order: 2; kind: "step"; step: Step; key: string }
   | { at: number; order: 3; kind: "screen"; panel: PanePanel }
-  | { at: number; order: 4; kind: "crew"; item: Item };
+  | { at: number; order: 4; kind: "crew"; item: Item }
+  | { at: number; order: -1; kind: "handoff"; step: RouteStep };
 
 const timeOf = (value: number | undefined) => (typeof value === "number" && Number.isFinite(value) ? value : Number.POSITIVE_INFINITY);
 const clean = (text: string) => text.replace(/^\s+|\s+$/g, "");
 const covered = (reply: string, text: string) => !!reply && reply.includes(clean(text));
+/** A turn's handoffs that are dividers in the chat. A failover already has its own line there. */
+const handoffEntries = (run: Run): Entry[] => (run.route ?? []).filter((step) => step.kind !== "failover").map((step) => ({ at: step.started, order: -1, kind: "handoff", step }));
+/** The id start of the step a failover leaves beside its line in the chat (desktop/workspace.mjs retryHeld). */
+const FAILOVER_NOTE = "botkins-note-failover-";
+const handoffItem = (run: Run, step: RouteStep): Item => ({ kind: "handoff", key: "h" + run.id + ":" + step.id, step });
 
 /** A turn's crew card, or nothing when it started no helper or background command. */
 export function crewItem(run: Run, live: boolean): (Item & { kind: "crew" }) | undefined {
@@ -465,7 +474,11 @@ export function chatTimeline(input: TimelineInput): Item[] {
   const showThinking = prefs.thinking !== "hide";
   const openUpdates = prefs.updates !== undefined ? prefs.updates : prefs.thinking === "show";
   const showUpdates = prefs.updates ?? showThinking;
-  const canvasSteps = (steps: Step[]) => prefs.steps === "show" ? (island ? [] : steps) : prefs.steps === "failed" ? steps.filter((step) => step.status === "Failed") : [];
+  // A failover's note step says what its line in the chat already says: the chat draws the line only. Activity keeps both.
+  const canvasSteps = (all: Step[]) => {
+    const steps = all.filter((step) => !step.id.startsWith(FAILOVER_NOTE));
+    return prefs.steps === "show" ? (island ? [] : steps) : prefs.steps === "failed" ? steps.filter((step) => step.status === "Failed") : [];
+  };
   /** The newest part of the turn under way. With a run, nothing to draw means no row: the status line under it is the bot's face. */
   const live = (run: Run | undefined, steps: Step[], thinking: string, text: string, liveFrom = 0, reasoningIds?: string[], bodyMode: "raw" | "segment" = "segment"): Item[] => {
     const visible = canvasSteps(steps);
@@ -497,7 +510,10 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const isLive = !!run && run.id === current?.id;
     const starts = mine.filter((i) => messages[i].role === "user" && messages[i].runId === runId && personOf(messages[i]) === undefined);
     const start = starts[0];
-    const allReplies = mine.filter((i) => i !== start && !isProtocol(i) && personOf(messages[i]) === undefined && !messages[i].interim);
+    const said = mine.filter((i) => i !== start && !isProtocol(i) && personOf(messages[i]) === undefined && !messages[i].interim);
+    // A Botkins line (a failover: "… so Claude is answering instead") is drawn where it came, live and after, not held
+    // with the reply. Only a finished turn whose sole output is such a line (a script, /compact) keeps it as its reply.
+    const allReplies = isLive || said.some((i) => messages[i].role !== "command") ? said.filter((i) => messages[i].role !== "command") : said;
     // A run the computer kept going has a reply for each turn. Those before the last are drawn where they came
     // (all of them while it runs: the live text is the next one), and the last is the run's reply.
     const early = run?.continued && !group ? (isLive ? allReplies : allReplies.slice(0, -1)) : [];
@@ -547,6 +563,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
     // While the turn runs, its crew card sits where the first helper or command started.
     const crew = crewItem(run, isLive);
     if (crew && isLive) entries.push({ at: crew.at, order: 4, kind: "crew", item: crew });
+    entries.push(...handoffEntries(run));
     entries.sort((a, b) => a.at - b.at || a.order - b.order);
 
     // The text this phone noted for the turn, cut where things came (an older computer only).
@@ -630,6 +647,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
       parts++;
       if (entry.kind === "message") items.push(messageItem(entry.index, { end: group && entry.index === replies.at(-1) }));
       else if (entry.kind === "crew") items.push(entry.item);
+      else if (entry.kind === "handoff") items.push(handoffItem(run, entry.step));
       else items.push({ kind: "screen", key: "s" + entry.panel.id, panel: entry.panel });
     }
 
@@ -687,6 +705,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
         placed.add(panel.id);
         entries.push({ at: panel.createdAt, order: 3, kind: "screen", panel });
       }
+    entries.push(...handoffEntries(run));
     entries.sort((a, b) => a.at - b.at || a.order - b.order);
 
     // The text this phone noted for the turn (an older computer only), cut where things came.
@@ -716,6 +735,10 @@ export function chatTimeline(input: TimelineInput): Item[] {
         const said = entry.thought.text.trim();
         if (said) fold.push({ kind: "thought", key: entry.key, text: said });
       } else if (entry.kind === "screen") shown.push({ kind: "screen", key: "s" + entry.panel.id, panel: entry.panel });
+      // A handoff stays in the chat when the work folds: it is part of how the reply came to be.
+      else if (entry.kind === "handoff") {
+        if (!group) shown.push(handoffItem(run, entry.step));
+      }
       else if (entry.kind === "message") {
         const message = messages[entry.index];
         if (message.interim) {
@@ -730,6 +753,8 @@ export function chatTimeline(input: TimelineInput): Item[] {
         }
         textUpTo(personKey(message));
         if (!group) shown.push(messageItem(entry.index));
+        // A Botkins line stays in the chat and is no person's line in the fold.
+        if (message.role === "command") continue;
         // An earlier turn's reply is drawn where it came, and is no person's line in the fold.
         // The island's list holds steps and thoughts only: the person's own words are in the chat.
         if (early.includes(entry.index) || island) continue;

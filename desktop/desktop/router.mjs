@@ -41,6 +41,33 @@ const MAX_LINE = 500;
 const MAX_RECENT = 4;
 const MAX_DRAFT = 12000;
 const MAX_FEEDBACK = 4000;
+/** The most handoffs a turn's route keeps (`run.route`). */
+const MAX_ROUTE = 24;
+/**
+ * Ends a handoff with what its result said: status, end, tokens, ids. Returns whether it did. A step the turn's
+ * end already closed (Stop, an error, a restart) is left exactly as it was: a result that comes later changes nothing.
+ */
+export function finishStep(step, fields) {
+  if (!step || step.status !== "running") return false;
+  Object.assign(step, { finished: Date.now(), ...fields });
+  return true;
+}
+/** How a worker's handoff ended, from its subagent record: done, stopped (cancelled or cut off), or failed. */
+export const settled = (done) => (done?.status === "Done" ? "done" : done?.status === "Stopped" ? "stopped" : "failed");
+/** A worker's label ("Review 2") as its kind of handoff. */
+const STEP_KIND = { draft: "draft", escalate: "escalate", frontier: "frontier", review: "review", revise: "revise" };
+
+/**
+ * Adds one handoff to a turn's route (`run.route`), which the chat draws as a divider and the
+ * route inspector lists. Returns the step, to be finished in place. Older handoffs past MAX_ROUTE are not kept.
+ */
+export function routeStep(run, step) {
+  const route = (run.route ??= []);
+  const entry = { id: step.kind + "-" + (route.length + 1), started: Date.now(), status: "running", ...step };
+  route.push(entry);
+  if (route.length > MAX_ROUTE) route.splice(0, route.length - MAX_ROUTE);
+  return entry;
+}
 
 /** How each level picks and when it escalates. */
 export const LEVELS = Object.freeze({
@@ -603,7 +630,14 @@ export class Router {
       // never picked for a chat that has them (a bot always has its tools).
       const needs = turnNeeds({ tools: ["*"], files: true, images: hasImages(attachments) });
       task.routerNeeds = needs;
+      const decisionModel = this.ws.state.settings.decisionModel;
+      const decided = routeStep(run, { kind: "decision", ...(decisionModel?.model && { model: decisionModel.model }), ...(decisionModel?.provider && { provider: decisionModel.provider }) });
+      this.ws.saveSoon?.(run);
       const scored = await this.score(chat, prompt, level, { runId: run.id, attachments: message?.attachments?.length ?? 0, project: this.ws.projects?.projectOf?.(chat)?.name });
+      finishStep(decided, {
+        ...(scored.fallback ? { status: "skipped", reason: scored.fallback } : { status: "done" }),
+        ...(scored.decision && { input: scored.decision.input, ...(scored.decision.output && { output: scored.decision.output }) }),
+      });
       if (scored.decision) {
         record.decisionModel = { provider: scored.decision.provider, model: scored.decision.model };
         record.spend.input += scored.decision.input;
@@ -637,16 +671,23 @@ export class Router {
       const chosen = choosePattern(scores, level, parentTier);
       record.reason = chosen.reason;
       record.pattern = "single";
+      if (decided?.status === "done") Object.assign(decided, { pattern: chosen.pattern, ...(chosen.reason && { reason: chosen.reason }) });
+      this.ws.saveSoon?.(run);
       if (chosen.pattern === "single") return;
       // Workers only where they can't do less than the parent would (else the parent alone answers, and says why):
       // never for a command, a recovery or a script; never in Plan mode (a worker can't hold to a plan); never when a
       // plugin runs for the bot (its hooks are set up by the parent's session); never when the request is longer than a
       // worker is given (a constraint at its end could be cut off).
-      if (task.recovering || task.typedScript || /^\//.test(prompt.trim())) return void (record.reason = "command");
+      if (task.recovering || task.typedScript || /^\//.test(prompt.trim())) {
+        if (decided?.status === "done") Object.assign(decided, { pattern: "single", reason: "command" });
+        return void (record.reason = "command");
+      }
       const held = chat.mode === "plan" ? "plan-mode" : this.ws.plugins?.hasFor?.(bot.id) ? "plugins" : prompt.length > MAX_MESSAGE ? "long-request" : null;
       if (held) {
         record.held = held;
         record.reason = held;
+        // The decision wanted workers, but this turn can't hand off: the divider says so instead.
+        if (decided?.status === "done") Object.assign(decided, { pattern: "single", reason: held });
         return;
       }
       // Scrub prompt and recent lines before constructing worker context so a known vault secret in chat history
@@ -657,6 +698,7 @@ export class Router {
       const hard = (scores.reasoning ?? 0) >= 0.6 || (scores.debugging ?? 0) >= 0.6;
       const run1 = (c, body, label, readonly = false) => (live() ? this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard })), body: this.scrub(body), label, readonly, tier: c.tier }, record) : Promise.resolve(null));
       run1.live = live;
+      run1.run = run;
       let result = null;
       if (chosen.pattern === "critique") result = await this.critique(router, env, { needs, chosen, ctx, prompt: scrubbedPrompt, level, run1, record });
       if (result === null && chosen.pattern !== "single") result = await this.cascade(router, env, { needs, chosen, ctx, prompt: scrubbedPrompt, level, parentTier, run1, record });
@@ -666,6 +708,8 @@ export class Router {
       record.fallback ??= "router-error";
       console.error("Botkins Router:", error?.message ?? error);
     } finally {
+      // A decision still open here ended with the turn's preparation (superseded or an error).
+      for (const step of run.route ?? []) if (step.status === "running") Object.assign(step, { status: "skipped", finished: Date.now() });
       record.parent ??= this.resolve(this.ws.chosenModel(chat), chat) ?? undefined;
       try {
         this.ws.save();
@@ -677,7 +721,18 @@ export class Router {
   }
   /** One worker, on a pool model, through the subagent pipeline. Returns its reply text, or null when it failed. */
   async work(chat, bot, run, task, spec, record) {
-    const done = await this.ws.subagents.runWorker(chat, bot, run, task, { label: "Router · " + spec.label, body: spec.body, modelOverride: spec.selection, readonly: spec.readonly, routerWorker: true });
+    const { model, provider, reasoningEffort } = spec.selection;
+    const step = routeStep(run, { kind: STEP_KIND[spec.label.split(" ")[0].toLowerCase()] ?? "draft", model, ...(provider && { provider }), ...(reasoningEffort && { reasoningEffort }), ...(spec.tier && { tier: spec.tier }) });
+    this.ws.saveSoon?.(run);
+    let done = null;
+    try {
+      done = await this.ws.subagents.runWorker(chat, bot, run, task, { label: "Router · " + spec.label, body: spec.body, modelOverride: spec.selection, readonly: spec.readonly, routerWorker: true });
+    } finally {
+      const helper = done?.id ? run.agents?.find((a) => a.id === done.id) : undefined;
+      // A stopped worker is stopped, not failed.
+      finishStep(step, { status: settled(done), ...(done?.id && { agentId: done.id }), ...(helper?.input && { input: helper.input }), ...(helper?.output && { output: helper.output }) });
+      this.ws.saveSoon?.(run);
+    }
     record.workers.push({ ...spec.selection, role: spec.label.toLowerCase(), tier: spec.tier, ok: done?.status === "Done" });
     return done?.status === "Done" && typeof done.reply === "string" && done.reply.trim() ? done.reply : null;
   }
@@ -694,7 +749,20 @@ export class Router {
       draft = await run1(drafter, draftTask(ctx), "Draft");
       if (draft) draft = this.scrub(draft);
       if (draft && run1.live()) {
+        const decision = this.ws.state.settings.decisionModel;
+        const judged = routeStep(run1.run, { kind: "judge", ...(decision?.model && { model: decision.model }), ...(decision?.provider && { provider: decision.provider }) });
+        this.ws.saveSoon?.(run1.run);
+        const before = { input: record.spend.input, output: record.spend.output };
         const verdict = await this.judge(prompt, draft, level, record.spend);
+        const counted = finishStep(judged, {
+          status: verdict ? (verdict.accept ? "accepted" : "rejected") : "failed",
+          ...(verdict && { p: verdict.p }),
+          ...(record.spend.input > before.input && { input: record.spend.input - before.input }),
+          ...(record.spend.output > before.output && { output: record.spend.output - before.output }),
+        });
+        this.ws.saveSoon?.(run1.run);
+        // A verdict that came after the turn was stopped is not the turn's: the route and the trace leave it out.
+        if (!counted) return null;
         record.judge = verdict ? { accepted: verdict.accept, p: verdict.p } : { accepted: false, error: true };
         if (verdict?.accept) return draft;
       }

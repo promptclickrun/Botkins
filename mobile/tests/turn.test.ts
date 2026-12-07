@@ -54,6 +54,8 @@ function shape(items: Item[]): string[] {
         return "open:" + item.line + (item.again ? " (continue)" : "");
       case "crew":
         return "crew:" + item.line;
+      case "handoff":
+        return "handoff:" + item.step.id;
     }
   });
 }
@@ -919,3 +921,56 @@ test("promoted A2UI card renders on the main chat canvas (never inside a fold) a
   }
 });
 
+
+test("a turn's handoffs are dividers where they started, live and once folded; a failover is not one", () => {
+  const route: Run["route"] = [
+    { id: "decision-1", kind: "decision", started: at(1), finished: at(2), status: "done", pattern: "cascade" },
+    { id: "escalate-2", kind: "escalate", model: "big", started: at(5), status: "running" },
+    { id: "failover-3", kind: "failover", from: "A", to: "B", started: at(6), finished: at(6), status: "done" },
+  ];
+  const messages: Message[] = [{ role: "user", text: "Fix it", runId: "r1", time: at(0) }];
+  const live = shape(chatTimeline(input({ messages, running: run({ route, steps: [step("a", 3)] }) })));
+  assert.deepEqual(live.filter((s) => s.startsWith("handoff") || s.startsWith("steps") || s.startsWith("work")).slice(0, 3), ["handoff:decision-1", "steps:a", "handoff:escalate-2"]);
+  assert.ok(!live.includes("handoff:failover-3"));
+  const done = run({ status: "Completed", finished: at(9), route: route.map((s) => ({ ...s, status: "done" as const, finished: s.finished ?? at(8) })), steps: [step("a", 3)] });
+  const folded = shape(chatTimeline(input({ messages: [...messages, { role: "assistant", text: "Fixed", runId: "r1", time: at(9) }], runs: { r1: done }, prefs: { foldFinishedSteps: true } })));
+  assert.deepEqual(folded.filter((s) => s.startsWith("handoff") || s.startsWith("assistant")), ["handoff:decision-1", "handoff:escalate-2", "assistant:Fixed"]);
+});
+
+test("a failover line shows where it came while the turn runs and after, and a handoff comes before the work it started", () => {
+  const messages: Message[] = [
+    { role: "user", text: "Fix it", runId: "r1", time: at(0) },
+    { role: "command", plain: true, text: "A reached its usage limit, so B is answering instead.", runId: "r1", time: at(4) },
+  ];
+  const route: Run["route"] = [{ id: "draft-1", kind: "draft", model: "small", started: at(2), status: "running" }];
+  // A step that started at the same moment as its handoff.
+  const live = shape(chatTimeline(input({ messages, running: run({ route, steps: [step("a", 2)] }) })));
+  // The handoff goes before the step it started at the same moment; the failover line shows while the turn runs.
+  assert.deepEqual(live.slice(0, 4), ["user:Fix it", "handoff:draft-1", "steps:a", "command:A reached its usage limit, so B is answering instead."]);
+  const done = run({ status: "Completed", finished: at(9), route: [{ ...route[0], status: "done", finished: at(3) }], steps: [step("a", 2)] });
+  const after = [...messages, { role: "assistant" as const, text: "Fixed", runId: "r1", time: at(8) }];
+  for (const foldFinishedSteps of [false, true]) {
+    const items = shape(chatTimeline(input({ messages: after, runs: { r1: done }, prefs: { foldFinishedSteps } })));
+    const at_ = (k: string) => items.findIndex((s) => s.startsWith(k));
+    assert.ok(at_("command:") >= 0 && at_("command:") < at_("assistant:Fixed"), "the failover line comes before the reply: " + items.join(" | "));
+    assert.equal(items.filter((s) => s.startsWith("command:")).length, 1);
+  }
+  // A turn whose only output is a Botkins line still has it as its reply.
+  const onlyLine = shape(chatTimeline(input({ messages: [messages[0], { ...messages[1], text: "Summarized." }], runs: { r1: run({ status: "Completed", finished: at(5) }) } })));
+  assert.ok(onlyLine.includes("command:Summarized."));
+});
+
+test("with steps open, a failover shows once in the chat: its line, not also its note step", () => {
+  const line = "A reached its usage limit, so B is answering instead.";
+  const messages: Message[] = [
+    { role: "user", text: "Fix it", runId: "r1", time: at(0) },
+    { role: "command", plain: true, text: line, runId: "r1", time: at(4) },
+  ];
+  const note = step("botkins-note-failover-x", 4, { name: "Botkins", label: line });
+  const items = chatTimeline(input({ messages, running: run({ steps: [step("a", 2), note] }) }));
+  const shown = shape(items);
+  assert.equal(shown.filter((s) => s.startsWith("command:")).length, 1);
+  const drawnSteps = items.flatMap((item) => (item.kind === "work" || item.kind === "live" ? item.steps.map((s) => s.id) : []));
+  assert.ok(drawnSteps.includes("a"));
+  assert.ok(!drawnSteps.includes(note.id), "the note step isn't drawn beside its line: " + shown.join(" | "));
+});

@@ -2,6 +2,7 @@
 // and a reasoning effort for each turn with one Decision Model call; the parent chat stays on one sticky model so its
 // cache stays warm; Cascade and Critique run on bounded workers; every failure fails open; savings are recorded.
 import test from "node:test";
+import { closeRoute } from "../desktop/canvas.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -315,6 +316,12 @@ test("Cascade: hard work goes to a frontier worker, the parent stays cached and 
   const run = ws.state.runs[0];
   assert.equal(run.router.pattern, "cascade");
   assert.equal(ws.chat(chat.id).childWork, undefined, "the worker's result is never delivered again");
+  // The turn's route: the decision, then the worker, each finished, in order.
+  const kinds = run.route.map((s) => s.kind);
+  assert.equal(kinds[0], "decision");
+  assert.equal(run.route[0].pattern, "cascade");
+  assert.ok(run.route.slice(1).some((s) => s.model === "big-1" && s.status === "done" && s.agentId), "the frontier worker is a finished step linked to its helper: " + kinds.join(", "));
+  assert.ok(run.route.every((s, i) => s.status !== "running" && s.finished >= s.started && (i === 0 || s.started >= run.route[i - 1].started)));
 });
 
 test("Critique (Ultra): a draft, two diverse reviewers in parallel, a revision, one reply", async (t) => {
@@ -332,6 +339,9 @@ test("Critique (Ultra): a draft, two diverse reviewers in parallel, a revision, 
   assert.equal(ws.state.runs[0].router.pattern, "critique");
   const replies = ws.chat(chat.id).messages.filter((m) => m.role === "assistant");
   assert.equal(replies.length, 1, "one unified reply");
+  const route = ws.state.runs[0].route.map((s) => s.kind);
+  assert.deepEqual(route.filter((k) => k !== "review"), ["decision", "draft", "revise"].filter((k) => route.includes(k)));
+  assert.equal(route.filter((k) => k === "review").length, 2, "both reviewers are handoffs");
 });
 
 test("fail-open: a decision error leaves the turn on its sticky model and says why", async (t) => {
@@ -346,6 +356,11 @@ test("fail-open: a decision error leaves the turn on its sticky model and says w
   const reply = ws.chat(chat.id).messages.findLast((m) => m.role === "assistant");
   assert.match(reply.text, /^answer from/);
   assert.ok(reply.router.fallback, "the trace says it fell back");
+  // The decision still shows as a handoff that stayed on the chat's model, with the reason.
+  const decided = ws.state.runs[0].route[0];
+  assert.equal(decided.kind, "decision");
+  assert.equal(decided.status, "skipped");
+  assert.ok(decided.reason);
   // With no Decision model at all, the same.
   delete ws.state.settings.decisionModel;
   await ws.send(chat.id, "again");
@@ -468,6 +483,30 @@ test("turning the router off while a turn is scoring starts no worker, and empty
   await ws.setRouter({ enabled: false, pool: [] });
   assert.equal(isRouterChoice(ws.state.settings.model), false, "the default is a real model again");
   assert.equal(ws.state.settings.model.model, "small-1", "the old pool's model was used");
+});
+
+test("a decision that answers after the turn's handoffs were closed (Stop) changes nothing on its step", async (t) => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const { ws } = setup(t, { answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }) });
+  ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
+  await ws.setRouter({ enabled: true, pool });
+  const chatId = ws.createChat("pip");
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  ws.chat(chatId).router = { choice: { provider: "copilot", model: "mid-1" }, tier: "balanced", level: "balanced", boundary: 0 };
+  const score = ws.router.score.bind(ws.router);
+  ws.router.score = async (...args) => { const result = await score(...args); await gate; return result; };
+  void ws.send(chatId, "fix the scheduler race");
+  for (let i = 0; i < 5; i++) await tick();
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  const step = run.route.find((s) => s.kind === "decision");
+  assert.equal(step.status, "running");
+  // What Stop does at the turn's end (finishCanvas), while the decision is still out.
+  closeRoute(run, 123);
+  const closed = structuredClone(step);
+  release();
+  await settle(ws);
+  assert.deepEqual(step, closed, "no status, end, tokens or reason from the late answer");
 });
 
 test("a reviewer can't write, even where the chat says always allow", async (t) => {

@@ -245,6 +245,12 @@ test("a rate-limited turn goes on once on the backup model, says so, and the cha
   assert.match(note?.text ?? "", /^copilot One has reached its usage limit \(Botkins tries it again in 6 hours\), so claude One is answering instead\.$/);
   assert.deepEqual(run.fallbacks, [{ botId: ws.chat(id).botId, from: "copilot One", to: "claude One", reason: "quota" }]);
   assert.ok(run.steps.some((step) => step.id.startsWith("botkins-note-failover-")));
+  // The same handoff is in the turn's route, for its tag and inspector.
+  const failover = run.route?.find((step) => step.kind === "failover");
+  assert.equal(failover?.from, "copilot One");
+  assert.equal(failover?.to, "claude One");
+  assert.equal(failover?.reason, "quota");
+  assert.equal(failover?.status, "done");
   assert.equal(b.prompts[0], a.prompts[0], "the backup answers the request as it was");
   assert.equal(b.specs[0].model.reasoningEffort, "high", "a level the backup offers is carried over");
 

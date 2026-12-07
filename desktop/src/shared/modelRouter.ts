@@ -45,6 +45,59 @@ export type RouterTrace = {
   savedUsd?: number | null;
 };
 
+/** What the router noted on a run while it worked (`run.router`, desktop/router.mjs): the trace's facts and a few more. */
+export type RouterRun = Partial<RouterTrace> & {
+  level: RouterLevel;
+  pattern: RouterPattern;
+  judge?: { accepted: boolean; p?: number; error?: boolean };
+  held?: string;
+  routedTokens?: number;
+};
+
+/** One handoff of a turn (`run.route`): a router decision or worker, a judge's verdict, or a failover. */
+export type RouteStepKind = "decision" | "draft" | "judge" | "escalate" | "frontier" | "review" | "revise" | "failover";
+export type RouteStep = {
+  id: string;
+  kind: RouteStepKind;
+  /** The model that did this step. For a failover, the model it moved to. */
+  model?: string;
+  provider?: string;
+  reasoningEffort?: string;
+  tier?: string;
+  /** A failover's model it moved from, as a name. */
+  from?: string;
+  /** A failover's model it moved to, as a name, when known. */
+  to?: string;
+  started: number;
+  finished?: number;
+  /** "stopped": the turn ended or Botkins closed while the step ran. */
+  status: "running" | "done" | "failed" | "stopped" | "skipped" | "accepted" | "rejected";
+  /** A decision: the pattern it chose and why; a failover: "quota" or "signed_out". */
+  pattern?: RouterPattern;
+  reason?: string;
+  /** A judge's confidence that the draft is good enough, 0 to 1. */
+  p?: number;
+  /** A worker's subagent id, to open it in Activity. */
+  agentId?: string;
+  /** Tokens, only when the model reported them. */
+  input?: number;
+  output?: number;
+};
+/** A turn's chat mode when it is not the default. */
+export type TurnMode = "plan" | "yolo";
+/** The parts of a run the route reads. */
+export type RoutedRun = {
+  id: string;
+  time: number;
+  finished?: number;
+  status: string;
+  model?: { model: string; provider?: string; reasoningEffort?: string };
+  mode?: TurnMode;
+  router?: RouterRun;
+  route?: RouteStep[];
+  usage?: { input?: number; output?: number; cost?: number; apiCost?: number };
+};
+
 export const TIER_TEXT: Record<RouterTier, { label: string; about: string }> = {
   fast: { label: "Fast / Draft", about: "Cheap and quick: chat, lookups and first drafts." },
   balanced: { label: "Balanced / Workhorse", about: "Everyday coding, analysis and tool use." },
@@ -81,6 +134,151 @@ export function routerLabel(trace: RouterTrace, name: (model: string) => string 
   if (trace.fallback) parts.push("fell back: " + (FALLBACK_TEXT[trace.fallback] ?? trace.fallback.replace(/-/g, " ")));
   if (typeof trace.savedUsd === "number" && trace.savedUsd > 0) parts.push("saved ~" + usd(trace.savedUsd));
   return parts.join(" · ");
+}
+
+const MODE_TEXT: Record<TurnMode, string> = { plan: "Plan", yolo: "YOLO" };
+const ROLE_TEXT: Record<RouteStepKind | "reply", string> = {
+  decision: "Decision",
+  draft: "Draft",
+  judge: "Judge",
+  escalate: "Escalate",
+  frontier: "Frontier",
+  review: "Review",
+  revise: "Revise",
+  failover: "Failover",
+  reply: "Reply",
+};
+const WHY_TEXT: Record<string, string> = {
+  "hard-work": "hard work",
+  "needs-frontier": "needs a frontier model",
+  "needs-balanced": "needs a workhorse model",
+  "parent-fits": "the chat's model is enough",
+  "no-scores": "no scores from the Decision model",
+  "plan-mode": "Plan mode keeps one model",
+  plugins: "a plugin runs for this bot",
+  "long-request": "the request is too long to hand off",
+  command: "a command or a retry",
+  superseded: "the turn moved on",
+  quota: "usage limit reached",
+  signed_out: "provider not signed in",
+};
+/** A reason code in words: "needs-frontier" reads "needs a frontier model". */
+export const reasonWords = (reason?: string) => (reason ? WHY_TEXT[reason] ?? FALLBACK_TEXT[reason] ?? reason.replace(/-/g, " ") : "");
+export const modeLabel = (mode?: TurnMode) => (mode ? MODE_TEXT[mode] : "");
+export const stepRole = (kind: RouteStepKind | "reply") => ROLE_TEXT[kind] ?? kind;
+
+/**
+ * The divider a handoff leaves in the chat: "Claude Haiku 4.5 is drafting", "Draft judged not enough (0.41)",
+ * "Claude Opus 4.5 took over". `name` turns a model id into its name.
+ */
+export function handoffLine(step: RouteStep, name: (model: string) => string = (m) => m): string {
+  const who = step.model ? name(step.model) : "A model";
+  const live = step.status === "running";
+  const failed = step.status === "failed";
+  if (step.status === "stopped") return step.kind === "decision" ? "Router stopped before it chose" : step.kind === "judge" ? "Judging stopped" : who + " was stopped";
+  switch (step.kind) {
+    case "decision":
+      if (step.status === "skipped" || failed) return "Router stayed on the chat's model" + (step.reason ? " · " + reasonWords(step.reason) : "");
+      if (live) return "Router is choosing";
+      return "Router chose " + (PATTERN_TEXT[step.pattern ?? "single"] ?? step.pattern) + (step.reason ? " · " + reasonWords(step.reason) : "");
+    case "judge": {
+      const p = typeof step.p === "number" ? " (" + step.p.toFixed(2) + ")" : "";
+      if (live) return "Judging the draft";
+      return step.status === "accepted" ? "Draft accepted" + p : step.status === "rejected" ? "Draft judged not enough" + p : "The draft couldn't be judged";
+    }
+    case "draft":
+      return live ? who + " is drafting" : failed ? who + " couldn't draft" : who + " drafted";
+    case "escalate":
+      return live ? who + " is taking over" : failed ? who + " couldn't take over" : who + " took over";
+    case "frontier":
+      return live ? who + " is on it" : failed ? who + " couldn't do it" : who + " did the work";
+    case "review":
+      return live ? who + " is reviewing" : failed ? who + "'s review failed" : who + " reviewed the draft";
+    case "revise":
+      return live ? who + " is revising" : failed ? who + " couldn't revise" : who + " revised the draft";
+    case "failover": {
+      const from = step.from || "The model";
+      const to = step.to || who;
+      return from + (step.reason === "quota" ? " reached its usage limit" : step.reason === "signed_out" ? "'s provider isn't signed in" : " couldn't answer") + ", so " + to + " took over";
+    }
+  }
+}
+
+/** Where a handoff that started at `at` goes in a turn's time-ordered events: a handoff starts its work, so on a tie it goes first. */
+export const handoffSlot = (events: readonly { at: number; kind?: string }[], at: number) => {
+  // After any handoff already placed at the same moment, so handoffs keep the order they were recorded in.
+  const i = events.findIndex((event) => event.at > at || (event.at === at && event.kind !== "handoff"));
+  return i < 0 ? events.length : i;
+};
+
+/** The tag at the end of a turn: "Claude Sonnet 4.5 · Plan · Router Balanced · Cascade". Empty when nothing is known. */
+export function turnTag(run: RoutedRun, name: (model: string) => string = (m) => m): string {
+  const workers = !run.route?.length ? (run.router?.workers ?? []) : [];
+  const parts: string[] = [];
+  if (run.model?.model) parts.push(name(run.model.model));
+  if (run.mode) parts.push(MODE_TEXT[run.mode]);
+  if (run.router) parts.push("Router " + (LEVEL_TEXT[run.router.level]?.label ?? run.router.level), PATTERN_TEXT[run.router.pattern] ?? run.router.pattern);
+  const failovers = (run.route ?? []).filter((s) => s.kind === "failover").length;
+  if (failovers) parts.push(failovers === 1 ? "Failover" : failovers + " failovers");
+  // An older routed turn: its workers' models, as its router line said them.
+  const names = workers.map((w) => name(w.model)).filter((m, i, all) => all.indexOf(m) === i);
+  if (names.length) parts.push(names.join(" → "));
+  return parts.join(" · ");
+}
+
+/** One row of a turn's route as the inspector lists it: each handoff in order, then the reply. */
+export type RouteRow = { key: string; role: string; kind: RouteStepKind | "reply"; model?: string; effort?: string; tier?: string; status: RouteStep["status"]; line: string; ms?: number; tokens?: number; agentId?: string };
+
+/** The rows of a turn's route: its handoffs in the order they started, then the reply on the chat's own model. */
+export function routeRows(run: RoutedRun, name: (model: string) => string = (m) => m): RouteRow[] {
+  const steps = [...(run.route ?? [])].sort((a, b) => a.started - b.started);
+  // A turn routed before handoffs were recorded keeps only its workers (`run.router.workers`): no times, no order beyond theirs.
+  if (!steps.length && run.router?.workers?.length) {
+    const legacy: RouteRow[] = run.router.workers.map((w, i) => {
+      const kind = (Object.keys(ROLE_TEXT).find((k) => w.role?.startsWith(k)) ?? "draft") as RouteStepKind;
+      const ok = w.ok !== false;
+      return { key: "worker-" + i, role: w.role ? w.role[0].toUpperCase() + w.role.slice(1) : stepRole(kind), kind, model: w.model, ...(w.reasoningEffort && { effort: w.reasoningEffort }), ...(w.tier && { tier: w.tier }), status: ok ? "done" : "failed", line: handoffLine({ id: "w" + i, kind, model: w.model, started: 0, status: ok ? "done" : "failed" }, name) };
+    });
+    // Its workers' times weren't kept, so the reply's own time isn't known either.
+    return [...legacy, ...replyRow(run, undefined)];
+  }
+  const rows: RouteRow[] = steps.map((s) => ({
+    key: s.id,
+    role: stepRole(s.kind),
+    kind: s.kind,
+    ...(s.model && { model: s.model }),
+    ...(s.reasoningEffort && { effort: s.reasoningEffort }),
+    ...(s.tier && { tier: s.tier }),
+    status: s.status,
+    line: handoffLine(s, name),
+    ...(s.finished !== undefined && { ms: Math.max(0, s.finished - s.started) }),
+    ...((s.input || s.output) && { tokens: (s.input ?? 0) + (s.output ?? 0) }),
+    ...(s.agentId && { agentId: s.agentId }),
+  }));
+  // The reply is written after the last handoff ended. When a handoff's end isn't known (a restart closed it), neither
+  // is when the reply began: Botkins may have been closed for hours in between.
+  const ends = steps.map((s) => s.finished);
+  rows.push(...replyRow(run, ends.every((end) => end !== undefined) ? Math.max(run.time, ...(ends as number[])) : undefined));
+  return rows;
+}
+
+/**
+ * The reply's row, on the chat's own model, timed from `from` to the turn's end. None when the model isn't known.
+ * A time is given only when it was measured: a turn that completed, from a known start.
+ */
+function replyRow(run: RoutedRun, from: number | undefined): RouteRow[] {
+  if (!run.model?.model) return [];
+  const done = run.status !== "Working";
+  return [{
+    key: "reply",
+    role: stepRole("reply"),
+    kind: "reply",
+    model: run.model.model,
+    ...(run.model.reasoningEffort && { effort: run.model.reasoningEffort }),
+    status: !done ? "running" : run.status === "Completed" ? "done" : "failed",
+    line: (run.router ? "The chat's own model wrote the reply" : "Wrote the reply") + (run.router?.boundary && run.router.boundary !== "new" ? " · picked again: " + run.router.boundary : ""),
+    ...(run.status === "Completed" && from !== undefined && run.finished !== undefined && { ms: Math.max(0, run.finished - from) }),
+  }];
 }
 
 /** A fuller hover or long-press text: why, the boundary, the decision model and the tokens saved. */
