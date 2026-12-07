@@ -379,10 +379,12 @@ test("usage: filters and groups, the turns, one chat, and prices with set and un
   if (!workspace.state.bots.length) workspace.state.bots.push(bot);
   workspace.state.chats.push({ id: "c1", botId: bot.id, title: "Chat one", messages: [] });
   const priced = { input: 1000, output: 100, cacheRead: 9000, cacheWrite: 0, model: "claude-opus-5-5", apiCost: 0.1, priced: true, billing: "plan", requestCount: 2 };
+  // Keep all fixture runs inside today's calendar day regardless of the host's local clock (e.g. UTC 00:xx on CI).
+  const now = Date.now();
   workspace.state.runs.push(
-    { id: "p1", chatId: "c1", time: Date.now() - 3600_000, status: "Done", title: "A", usage: priced },
-    { id: "k1", chatId: "c1", time: Date.now() - 7200_000, status: "Done", title: "B", usage: { ...priced, billing: "api", cost: 0.05, apiCost: 0.05 } },
-    { id: "u1", chatId: "c1", time: Date.now() - 9000_000, status: "Done", title: "C", usage: { ...priced, model: "mystery-9", priced: false, apiCost: undefined, billing: "api" } },
+    { id: "p1", chatId: "c1", time: now - 10_000, status: "Done", title: "A", usage: priced },
+    { id: "k1", chatId: "c1", time: now - 20_000, status: "Done", title: "B", usage: { ...priced, billing: "api", cost: 0.05, apiCost: 0.05 } },
+    { id: "u1", chatId: "c1", time: now - 30_000, status: "Done", title: "C", usage: { ...priced, model: "mystery-9", priced: false, apiCost: undefined, billing: "api" } },
   );
   const plan = await botkins(["usage", "show", "--days", "1", "--billing", "plan", "--group", "week"]);
   assert.equal(plan.exit, 0, plan.err);
