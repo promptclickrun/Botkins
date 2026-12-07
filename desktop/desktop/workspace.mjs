@@ -20,6 +20,8 @@ const MAIN_RESET = /^\/(?:new|clear)\s*$/i;
 const RELOAD_TOOLS = /^\/reload-tools\s*$/i;
 /** "/cost [turns|day|week|month]" is answered here from the usage reports, with no model turn, also during a reply (Workspace.costCommand). */
 const COST_COMMAND = /^\/cost(?:\s+(\S+))?\s*$/i;
+/** "/compact" typed in a chat compacts the session(s) instead of sending "/compact" as a prompt. */
+const COMPACT_COMMAND = /^\/compact(?:\s|$)/i;
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { findHumanMentions } from "./human-mentions.mjs";
 import { stripVTControlCharacters } from "node:util";
@@ -1525,9 +1527,9 @@ export class Workspace {
       if (!fallback.length) throw new Error("Your team role can't use any bot in this project chat.");
     }
     // Opted into a decision model ("decision-routing-v1", desktop/decisions.mjs): a message to nobody in particular may go
-    // to a specialist instead. It is decided when the turn starts (turn), so sending stays instant. A picked agent, or an
-    // @name of one of the project's bots in the text, skips it.
-    const routeAuto = !!coordinatorId && !context.reaction && !context.taskId && context.scheduleId == null && this.coordinator.wantsRoute(this.projects.projectOf(chat), prompt, author);
+    // to a specialist instead. It is decided when the turn starts (turn), so sending stays instant. A picked agent, a slash
+    // command (such as /compact), or an @name of one of the project's bots in the text, skips it.
+    const routeAuto = !!coordinatorId && !context.reaction && !context.taskId && context.scheduleId == null && !COMPACT_COMMAND.test(prompt.trim()) && this.coordinator.wantsRoute(this.projects.projectOf(chat), prompt, author);
     const bot = this.state.bots.find((b) => b.id === chat.botId);
     // A chat in a project refuses new turns when one of its bots lost access (desktop/access.mjs).
     this.access.assertChat(chat, this.projects.botsOf(chat));
@@ -4790,16 +4792,35 @@ export class Workspace {
     task.opened(null);
     // Where the wait before the first reply goes: each phase is the first member's to reach it (desktop/turn-timing.mjs).
     task.clock ??= turnClock();
+    const compacting = !run.reaction && COMPACT_COMMAND.test(String(prompt ?? "").trim());
+    if (compacting) run.command = "compact";
     const failures = run.failures ?? [];
     let failureEnding = "failed";
     try {
       for (const bot of order) {
         if (task.stopped || this.closing) break;
         if (run.recovery?.silentMembers?.includes(bot.id)) continue;
-        if (chat.messages.some((m) => m.runId === run.id && m.role === "assistant" && !m.interim && m.botId === bot.id) || failures.some((f) => f.botId === bot.id)) continue;
+        if (chat.messages.some((m) => m.runId === run.id && (compacting ? m.role === "command" : m.role === "assistant") && !m.interim && m.botId === bot.id) || failures.some((f) => f.botId === bot.id)) continue;
         Object.assign(task, { speaker: bot.id, stream: "", streamTime: undefined, committedMessage: undefined, thinking: "", intent: "", streamMessage: undefined, streamBreak: false });
         this.notify();
         try {
+          if (compacting) {
+            const commandText = await this.compactGroupMember(chat, bot, members, run, task);
+            if (task.stopped || this.closing || task.retry) break;
+            if (commandText) {
+              chat.messages.push({
+                role: "command",
+                plain: true,
+                time: Date.now(),
+                runId: run.id,
+                botId: bot.id,
+                text: commandText,
+              });
+            }
+            markSeen(chat, bot.id);
+            this.save();
+            continue;
+          }
           const text = await this.memberTurn(chat, bot, members, run, task);
           if (task.stopped || this.closing || task.retry) break;
           const silentTail = isSilent(text || task.stream);
@@ -5038,6 +5059,113 @@ export class Workspace {
     }
     for (const file of task.attachments ?? []) add(file);
     return out;
+  }
+  /**
+   * Runs /compact for one member of a group or project chat. Uses the provider's native
+   * `session.compact()` (or `resolvePrompt("/compact", ...)` when a session only exposes slash
+   * resolution), never forwarding `/compact` as a conversational prompt to the model.
+   */
+  async compactGroupMember(chat, bot, members, run, task) {
+    chat.members ??= {};
+    const member = (chat.members[bot.id] ??= { seen: 0, established: false });
+    if (member.established && !member.sessions) {
+      const legacyProvider = member.sessionProvider ?? this.providers.default.id;
+      member.sessions = { [legacyProvider]: { ...(member.sessionFolder !== undefined && { folder: member.sessionFolder }), through: member.seen ?? 0 } };
+    }
+    const view = {
+      id: chat.id,
+      sessionId: memberSessionId(chat, bot.id),
+      botId: bot.id,
+      title: chat.title,
+      approval: chat.approval,
+      ...(chat.channel && { channel: chat.channel }),
+      messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
+      fastMode: chat.fastMode,
+      ...(chat.projectChat && await this.projectModel(chat, bot, run)),
+      groupInstructions: chat.projectChat ? projectChatInstructions(bot, members, this.projects.projectOf(chat)) + this.coordinator.instructions(bot, chat) : groupInstructions(bot, members),
+      projectId: chat.projectId,
+      ...(chat.projectChat && { projectChat: true }),
+      group: true,
+      get restartSession() { return member.restartSession; },
+      set restartSession(value) { member.restartSession = value; },
+      get sessionFolder() { return member.sessionFolder; },
+      set sessionFolder(value) { member.sessionFolder = value; },
+      get sessions() { return member.sessions; },
+      set sessions(value) { member.sessions = value; },
+      get forkContext() { return member.forkContext; },
+      set forkContext(value) {
+        if (value === undefined) delete member.forkContext;
+        else member.forkContext = value;
+      },
+      get established() { return member.established; },
+      set established(value) { member.established = value; },
+      get sessionProvider() { return member.sessionProvider; },
+      set sessionProvider(value) { member.sessionProvider = value; },
+      get approvals() { return chat.approvals; },
+      set approvals(value) { chat.approvals = value; },
+    };
+    const wasEstablished = !!member.established;
+    if (!wasEstablished) {
+      return chat.projectChat ? "Nothing to compact yet." : bot.name + ": Nothing to compact yet.";
+    }
+    let session, unsubscribe;
+    let failed = false;
+    try {
+      session = await this.openSession(view, bot, run, task);
+      task.clock?.mark("opened");
+      task.firstMember ??= { harness: task.route?.via ?? (task.route?.hosted ? "copilot" : session.providerId ?? null), model: task.route?.choice?.model ?? null, resumed: session.resumed ?? null };
+      task.session = session;
+      if (task.stopped) return "";
+      const current = await session.currentModel();
+      const chosen = task.route?.choice;
+      if (task.route?.hosted && chosen) {
+        run.model = { model: chosen.model, provider: this.providers.for(chosen).id, ...(current?.reasoningEffort && { reasoningEffort: current.reasoningEffort }), harness: task.route.via ?? "copilot" };
+      } else if (current) {
+        const provider = chosen ? this.providers.for(chosen).id : member.sessionProvider;
+        const harness = task.route?.runner ?? provider;
+        run.model = { ...current, ...(provider && { provider }), ...(harness && { harness }) };
+      }
+      unsubscribe = this.listen(session, run, (event) => {
+        this.compacted(session, event);
+        if (event.type === "session.usage_info" || event.type === "assistant.usage") {
+          if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey))) this.notify();
+        }
+      });
+      if (typeof session.compact === "function") {
+        await session.compact();
+      } else if (typeof session.resolvePrompt === "function") {
+        const effect = await session.resolvePrompt("/compact", run, chat, this);
+        if (effect?.kind === "agent-prompt") {
+          throw new Error("This model provider can't compact a conversation.");
+        }
+        if (session.promptKey) this.sessionPrompts.stale(session.promptKey);
+        const text = stripVTControlCharacters(String(effect?.text ?? effect?.message ?? "The conversation so far was summarized.")).trim();
+        const memberProviderId = session.providerId ?? member.sessionProvider;
+        if (memberProviderId && member.sessions?.[memberProviderId]) {
+          member.sessions[memberProviderId].through = chat.messages.length;
+        }
+        return chat.projectChat
+          ? (text || "The conversation so far was summarized.")
+          : bot.name + ": " + (text || "The conversation so far was summarized.");
+      } else {
+        throw new Error("This model provider can't compact a conversation.");
+      }
+      if (session.promptKey) this.sessionPrompts.stale(session.promptKey);
+      const memberProviderId = session.providerId ?? member.sessionProvider;
+      if (memberProviderId && member.sessions?.[memberProviderId]) {
+        member.sessions[memberProviderId].through = chat.messages.length;
+      }
+      return chat.projectChat ? "The conversation so far was summarized." : bot.name + ": The conversation so far was summarized.";
+    } catch (error) {
+      failed = true;
+      if (session) await session.abort().catch(() => {});
+      throw error;
+    } finally {
+      unsubscribe?.();
+      this.artifactEvents.end(run.id);
+      if (session) await session.close({ discard: failed && !task.stopped });
+      if (task.session === session) task.session = undefined;
+    }
   }
   /** One member's reply inside a group turn. Returns its text. */
   async memberTurn(chat, bot, members, run, task) {
