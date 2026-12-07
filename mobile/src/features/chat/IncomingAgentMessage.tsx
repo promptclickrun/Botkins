@@ -14,7 +14,7 @@ export function IncomingAgentMessage({ message, bots, calledBotId }: { message: 
   const { title, body } = readableAgentBody(message.text, message.from.via);
   return (
     <View style={{ gap: space.xs }}>
-      <ChatDivider line={incomingCallLine(message.from, calledBotId, [...bots.values()])} />
+      <ChatDivider text={incomingCallLine(message.from, calledBotId, [...bots.values()])} />
       {!!title && title !== body && <T variant="footnote" style={{ fontWeight: "600" }}>{title}</T>}
       <Markdown text={body} />
     </View>

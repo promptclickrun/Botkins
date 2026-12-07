@@ -14,7 +14,7 @@ export function IncomingAgentMessage({ message, bots, calledBotId, files, id }: 
   const { title, body } = readableAgentBody(message.text, message.from.via);
   return (
     <div id={id} className="incoming-call">
-      <ChatDivider line={incomingCallLine(message.from, calledBotId, bots)} />
+      <ChatDivider text={incomingCallLine(message.from, calledBotId, bots)} />
       <article className="incoming-call-body">
         {title && title !== body && <b className="incoming-call-title">{title}</b>}
         <RichText text={body} files={files} />

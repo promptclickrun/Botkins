@@ -1529,7 +1529,7 @@ function ChatViewBody({
       events.splice(handoffSlot(events, step.started), 0, { kind: "handoff", at: step.started, order: 0, key: "handoff-" + run.id + "-" + step.id, body: divider, fold: null, details: null });
     }
     for (const call of callDividers(run, state.bots)) {
-      const divider = <ChatDivider key={"call-" + call.id} line={call.text} live={call.live} />;
+      const divider = <ChatDivider key={"call-" + call.id} text={call.text} live={call.live} />;
       events.splice(dividerSlot(events, call.at), 0, { kind: "call", at: call.at, order: 0, key: "call-" + run.id + "-" + call.id, body: divider, fold: null, details: null });
     }
     const activityEvents = events.filter((event) => event.kind !== "reply" && event.kind !== "step" && event.kind !== "interim-canvas" && event.kind !== "handoff" && event.kind !== "call");

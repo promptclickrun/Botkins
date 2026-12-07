@@ -471,7 +471,7 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
   ) : item.kind === "crew" ? (
     <CrewCard chatId={chatId} item={item} rows={viewport.rows} />
   ) : item.kind === "call" ? (
-    <ChatDivider line={item.text} live={item.live} />
+    <ChatDivider text={item.text} live={item.live} />
   ) : item.kind === "activity" ? (
     <WorkLine chatId={chatId} runId={item.runId} label={item.label ?? "Turn activity"} />
   ) : item.kind === "ended" ? (
