@@ -164,7 +164,7 @@ test("filterRunForWorkerLedger removes duplicate ledger workers while keeping ba
   assert.deepEqual(rail.run.teamwork?.map((a) => a.id), ["node-1"]);
   assert.equal(rail.run.taskHandoffs?.length, 1);
 
-  // When a run only has ledger-covered workers, neither CrewCard nor AgentMessageRail duplicates them.
+  // When a run only has ledger-covered workers, neither CrewCard, AgentMessageRail, nor helper child steps duplicate them.
   const onlyWorkers = {
     id: "r2",
     chatId: "c1",
@@ -174,7 +174,10 @@ test("filterRunForWorkerLedger removes duplicate ledger workers while keeping ba
       { id: "sub-1", name: "Scanner", status: "Running" as const, started: T0 },
       { id: "tm-1", name: "Scout", status: "Running" as const, started: T0 + 50 },
     ],
-    steps: [{ id: "own-1", name: "bash", label: "Run npm test", status: "Done" as const, started: T0 + 10, finished: T0 + 20 }],
+    steps: [
+      { id: "own-1", name: "bash", label: "Run npm test", status: "Done" as const, started: T0 + 10, finished: T0 + 20 },
+      { id: "sub-step-1", agentId: "sub-1", name: "read", label: "Read secret.ts", status: "Done" as const, started: T0 + 15, finished: T0 + 18 },
+    ],
     teamwork: [{ id: "tm-1", botId: "scout", message: "Check", status: "working" as const, started: T0 + 50 }],
   };
   const deduped = chatTimeline({
@@ -190,4 +193,28 @@ test("filterRunForWorkerLedger removes duplicate ledger workers while keeping ba
   assert.equal(deduped.some((i) => i.kind === "crew"), false, "no duplicate inline CrewCard");
   assert.equal(deduped.some((i) => i.kind === "agent-rail"), false, "no duplicate inline AgentMessageRail");
   assert.equal(deduped.some((i) => i.kind === "live" && i.steps.some((s) => s.id === "own-1")), true, "bot's own non-worker activity stays intact");
+  assert.equal(deduped.some((i) => i.kind === "live" && i.steps.some((s) => s.id === "sub-step-1")), false, "ledger-covered subagent steps do not duplicate inline");
+});
+
+test("workersOf and workersByChat isolate Main chat workers by activeFork", () => {
+  const list = [
+    row({ id: "w-a", chatId: "main-1", forkId: "fork-a", started: T0 }),
+    row({ id: "w-b", chatId: "main-1", forkId: "fork-b", started: T0 + 10 }),
+    row({ id: "w-default", chatId: "main-1", started: T0 + 20 }),
+    row({ id: "w-other", chatId: "c2", started: T0 + 30 }),
+  ];
+  assert.deepEqual(
+    workersOf(list, "main-1", { main: true, activeFork: "fork-b" }).map((r) => r.id),
+    ["w-b"],
+  );
+  assert.deepEqual(
+    workersOf(list, "main-1", { main: true, activeFork: undefined }).map((r) => r.id),
+    ["w-default"],
+  );
+  const byChat = workersByChat(list, [
+    { id: "main-1", main: true, activeFork: "fork-a" },
+    { id: "c2" },
+  ]);
+  assert.deepEqual(byChat.get("main-1")?.map((r) => r.id), ["w-a"]);
+  assert.deepEqual(byChat.get("c2")?.map((r) => r.id), ["w-other"]);
 });

@@ -22,6 +22,8 @@ export type ChildWorkRow = {
   label: string;
   chatId: string;
   runId: string;
+  forkId?: string;
+  taskId?: string;
   botId?: string;
   workerBotId?: string;
   host?: string;
@@ -150,22 +152,40 @@ export function latestWords(row: ChildWorkRow): string {
   return row.latest?.label ?? row.intent ?? (isWorking(row) ? "Starting" : row.steps + (row.steps === 1 ? " step" : " steps"));
 }
 
-/** One chat's workers, working ones first, each part newest first. */
-export function workersOf(list: readonly ChildWorkRow[] | undefined, chatId: string): ChildWorkRow[] {
-  const mine = (list ?? []).filter((row) => row.chatId === chatId);
+/**
+ * One chat's workers, working ones first, each part newest first.
+ * When `chat` is a Main chat with `activeFork`, only workers belonging to that fork are returned.
+ */
+export function workersOf(
+  list: readonly ChildWorkRow[] | undefined,
+  chatId: string,
+  activeFork?: { main?: boolean; activeFork?: string },
+): ChildWorkRow[] {
+  const mine = (list ?? []).filter((row) => {
+    if (row.chatId !== chatId) return false;
+    if (activeFork?.main) return row.forkId === activeFork.activeFork;
+    return true;
+  });
   const newest = (a: ChildWorkRow, b: ChildWorkRow) => b.started - a.started;
   return [...mine.filter(isWorking).sort(newest), ...mine.filter((row) => !isWorking(row)).sort(newest)];
 }
 
-/** Every chat that has workers, by chat id, for a list of chats to look up once. */
-export function workersByChat(list: readonly ChildWorkRow[] | undefined): Map<string, ChildWorkRow[]> {
+/**
+ * Every chat that has workers, by chat id, for a list of chats to look up once.
+ * When `chats` is supplied, Main chats only show workers from their currently active fork.
+ */
+export function workersByChat(
+  list: readonly ChildWorkRow[] | undefined,
+  chats?: readonly { id: string; main?: boolean; activeFork?: string }[],
+): Map<string, ChildWorkRow[]> {
+  const chatById = chats ? new Map(chats.map((c) => [c.id, c])) : undefined;
+  const ids = new Set<string>();
+  for (const row of list ?? []) ids.add(row.chatId);
   const out = new Map<string, ChildWorkRow[]>();
-  for (const row of list ?? []) {
-    const chat = out.get(row.chatId);
-    if (chat) chat.push(row);
-    else out.set(row.chatId, [row]);
+  for (const id of ids) {
+    const rows = workersOf(list, id, chatById?.get(id));
+    if (rows.length) out.set(id, rows);
   }
-  for (const [id] of out) out.set(id, workersOf(list, id));
   return out;
 }
 

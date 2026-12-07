@@ -912,10 +912,11 @@ export class Workspace {
         if (output === undefined && stored.output !== undefined) output = stored.output;
       }
     }
+    const clean = (text) => (typeof text === "string" && text ? this.scrubOutput(text) : text);
     const clipText = (text) => (maxChars && typeof text === "string" && text.length > maxChars ? text.slice(0, maxChars - 1) + "…" : text);
     return {
-      ...(input && { input: clipText(input) }),
-      ...(output && { output: clipText(output) }),
+      ...(input && { input: clipText(clean(input)) }),
+      ...(output && { output: clipText(clean(output)) }),
     };
   }
   /** One subagent or teammate worker in full: its task, its steps and its result (`childWorkList` lists them). */

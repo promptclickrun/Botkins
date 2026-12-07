@@ -533,7 +533,7 @@ function ChatViewBody({
   // A click on a worker in the top Workers ledger: opens its Worker inspector in the side pane.
   const [inspectWorker, setInspectWorker] = useState<InspectWorker & { chatId: string }>();
   const inspectSeq = useRef(0);
-  const chatWorkers = useMemo(() => (showsWorkers(state) ? workersOf(state.childWork, chat.id) : []), [state.childWork, state.remote?.using, chat.id]);
+  const chatWorkers = useMemo(() => (showsWorkers(state) ? workersOf(state.childWork, chat.id, chat) : []), [state.childWork, state.remote?.using, chat.id, chat.main, chat.activeFork]);
   const chatWorkerIds = useMemo(() => new Set(chatWorkers.map((w) => w.id)), [chatWorkers]);
   const openLedgerWorker = useCallback((row: ChildWorkRow) => {
     setInspectWorker({ chatId: chat.id, workerId: row.id, seq: ++inspectSeq.current });
@@ -579,7 +579,14 @@ function ChatViewBody({
   const routeNow = useRef((runId: string, key?: string) => {});
   routeNow.current = (runId, key) => {
     const step = key?.startsWith("step-") ? runs.get(runId)?.steps?.find((s) => "step-" + s.id === key) : undefined;
-    if (step?.agentId) return inspectNow.current("crew", runId, step.agentId);
+    if (step?.agentId) {
+      if (chatWorkerIds.has(step.agentId)) {
+        setInspectWorker({ chatId: chat.id, workerId: step.agentId, seq: ++inspectSeq.current });
+        showPane(true);
+        return;
+      }
+      return inspectNow.current("crew", runId, step.agentId);
+    }
     if (step?.background) return inspectNow.current("crew", runId, step.id);
     inspectNow.current("activity", runId, key);
   };
@@ -1439,6 +1446,10 @@ function ChatViewBody({
     // Older hosts send the currently streaming thought before they publish timed reasoning.
     const orderedRun = live && !run.reasoning?.length && liveThinking?.trim()
       ? { ...run, reasoning: [{ id: "live", text: liveThinking, started: run.time }] } : run;
+    // Workers already shown in the chat's top Workers ledger are omitted from inline CrewCard,
+    // AgentMessageRail, and inline helper step rows so they aren't duplicated in the transcript.
+    // Background commands, node calls, task handoffs, and older runs outside the ledger stay inline.
+    const inlineRun = filterRunForWorkerLedger(run, chatWorkerIds);
     const timelineEvents = orderedRunEvents(orderedRun, chat.messages, { includeReplies: group, includeHelperSteps: true });
     const lastActiveInterimKey = latestActiveInterimKey(timelineEvents, live);
     for (const event of timelineEvents) {
@@ -1493,14 +1504,11 @@ function ChatViewBody({
         events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body: timelineMessage(event.value, event.index, undefined, entryIndex), fold: marker, details: marker });
       } else {
         if (isStepCoveredByRail(event.value, run)) continue;
+        if (event.value.agentId && chatWorkerIds.has(event.value.agentId)) continue;
         const body = <WorkSteps steps={[event.value]} live={onIt} onOpen={(step) => routeNow.current(run.id, "step-" + step.id)} />;
         events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body: showStep(event.value) ? body : null, fold: body, details: body });
       }
     }
-    // Workers already shown in the chat's top Workers ledger are omitted from inline CrewCard and
-    // AgentMessageRail so they aren't duplicated in the transcript. Background commands, node calls,
-    // task handoffs, and older runs outside the ledger stay inline.
-    const inlineRun = filterRunForWorkerLedger(run, chatWorkerIds);
     const crewInfo = crewCardProps(inlineRun);
     const crewRunning = !!crewInfo && crewInfo.crew.running > 0;
     const crewFinished = !live && crewInfo && !crewRunning ? finishedCrewLine(crewInfo.crew) : undefined;
@@ -1864,6 +1872,7 @@ function ChatViewBody({
       </div>
       {chatWorkers.length > 0 && (
         <WorkerLedger
+          key={chat.id + ":" + (chat.activeFork ?? "")}
           rows={chatWorkers}
           bots={state.bots}
           selectedId={paneShown && inspectWorker?.chatId === chat.id ? inspectWorker.workerId : undefined}

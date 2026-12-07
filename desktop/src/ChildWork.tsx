@@ -202,23 +202,46 @@ type DetailTab = "steps" | "tools" | "chat";
 function useWorkerDetail(row: ChildWorkRow) {
   const [detail, setDetail] = useState<ChildWorkDetail | null>();
   const [failed, setFailed] = useState<string>();
+  const [retrySeq, setRetrySeq] = useState(0);
+  const working = isWorking(row);
+  // Reset cached detail when switching to a different worker so stale data never lingers.
+  useEffect(() => {
+    setDetail(undefined);
+    setFailed(undefined);
+  }, [row.chatId, row.id]);
   useEffect(() => {
     let live = true;
-    setFailed(undefined);
     const read = window.botkins.childWorkDetail;
     if (typeof read !== "function") {
       setFailed("Update Botkins to see what this worker did.");
       return;
     }
-    read(row.chatId, row.id).then(
-      (d) => live && setDetail(d),
-      (e) => live && setFailed(plainError(e)),
-    );
+    const fetchDetail = () => {
+      read(row.chatId, row.id).then(
+        (d) => {
+          if (!live) return;
+          setFailed(undefined);
+          setDetail(d);
+        },
+        (e) => {
+          if (!live) return;
+          setFailed(plainError(e));
+        },
+      );
+    };
+    fetchDetail();
+    // While the worker runs, reasoning, intent, or tool progress can update without changing step count.
+    const timer = working ? setInterval(fetchDetail, 2000) : undefined;
     return () => {
       live = false;
+      if (timer) clearInterval(timer);
     };
-  }, [row.chatId, row.id, row.steps, row.status]);
-  return { detail, failed };
+  }, [row.chatId, row.id, row.steps, row.status, row.latest?.id, row.latest?.status, row.intent, row.finished, working, retrySeq]);
+  const retry = () => {
+    setFailed(undefined);
+    setRetrySeq((n) => n + 1);
+  };
+  return { detail, failed, retry };
 }
 
 function StepIconGlyph({ status }: { status?: string }) {
@@ -320,7 +343,7 @@ function WorkerDetailBody({
   back?: () => void;
   backLabel?: string;
 }) {
-  const { detail, failed } = useWorkerDetail(row);
+  const { detail, failed, retry } = useWorkerDetail(row);
   const [tab, setTab] = useState<DetailTab>("steps");
   const now = useNow(isWorking(row));
   const { stop, node, error, stopping } = useStopWorker();
@@ -375,6 +398,12 @@ function WorkerDetailBody({
       </div>
 
       {error && <p role="alert" className="cw-error cw-detail-err">{error}</p>}
+      {failed && (
+        <div role="alert" className="cw-detail-err cw-retry-bar">
+          <span className="cw-error">{failed}</span>
+          <button type="button" className="secondary" onClick={retry}>Retry</button>
+        </div>
+      )}
 
       <div className="cw-detail-scroll">
         {tab === "steps" && (
@@ -404,7 +433,6 @@ function WorkerDetailBody({
             )}
             {detail === undefined && !failed && <li className="cw-ev muted">Loading…</li>}
             {detail === null && <li className="cw-ev muted">This worker's record is gone.</li>}
-            {failed && <li className="cw-ev muted">{failed}</li>}
           </ol>
         )}
 
@@ -418,7 +446,6 @@ function WorkerDetailBody({
             )}
             {detail === undefined && !failed && <li className="cw-ev muted">Loading…</li>}
             {detail === null && <li className="cw-ev muted">This worker's record is gone.</li>}
-            {failed && <li className="cw-ev muted">{failed}</li>}
           </ol>
         )}
 
@@ -459,7 +486,6 @@ function WorkerDetailBody({
             )}
             {detail === undefined && !failed && <li className="cw-ev muted">Loading…</li>}
             {detail === null && <li className="cw-ev muted">This worker's record is gone.</li>}
-            {failed && <li className="cw-ev muted">{failed}</li>}
           </ol>
         )}
       </div>

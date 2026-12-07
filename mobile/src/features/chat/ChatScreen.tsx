@@ -911,7 +911,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // A bot's request leaves room for the bar above it and the composer below it, also over the keyboard.
   const keyboardUp = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
+  const visibleChatHeight = Math.max(240, screenHeight - (keyboardUp ? keyboardHeight : insets.bottom) - insets.top - 120);
   const requestRoom = Math.max(200, Math.min(screenHeight * 0.6, screenHeight - (keyboardUp ? keyboardHeight : insets.bottom) - insets.top - 168));
+  const ledgerMaxHeight = Math.max(64, Math.min(224, Math.round(visibleChatHeight * 0.28)));
   const chat = useChat(chatId);
   const context = useApp((state) => chatContext(state, chat));
   const { forChat, setPin, loaded: phonePinsLoaded } = useMessagePins();
@@ -1422,7 +1424,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         {paneId && !!bar && <Frost edge="top" whole={topFrost.whole} end={topFrost.end} duration={TUCK.ms} />}
         {paneId && header}
         <View onLayout={(event) => setBanners(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", top: topBar, left: 0, right: 0 }}>
-          <WorkerLedger chatId={chatId} bots={allBots} />
+          <WorkerLedger chatId={chatId} bots={allBots} maxHeight={ledgerMaxHeight} />
           <RoutineBanner chat={chat} />
           <ChatFindBar chatId={chatId} />
           <View style={{ paddingHorizontal: space.lg }}>

@@ -3,10 +3,10 @@
 // Everything here holds still: no shimmer, no moving avatar. The plain logic is shared (childWork.ts).
 import { router } from "expo-router";
 import { ChevronDown, ChevronRight } from "lucide-react-native";
-import { memo, useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { memo, useEffect, useState } from "react";
+import { Platform, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import type { Bot } from "@/link/types";
-import { useCapability, usePart } from "@/state/hooks";
+import { useCapability, useChat, usePart } from "@/state/hooks";
 import { Badge, BotAvatar, Dot, space, T, Tap, type Tone, useOnShow, useTheme } from "@/ui";
 import {
   CHILD_WORK_CAP,
@@ -21,6 +21,8 @@ import {
   type ChildWorkStatus,
 } from "./childWork";
 import { useElapsedClock } from "./useElapsedClock";
+
+const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
 /** A status's tone on the phone. Running reads in info blue, as its dot does: Ink's accent is grey. */
 export const DOT: Record<ChildWorkStatus, Tone> = { running: "info", waiting: "warning", done: "success", failed: "danger", stopped: "neutral" };
@@ -82,10 +84,11 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots }: { rows:
   );
 });
 
-/** All workers for one chat (running, waiting, and recent finished), or empty when unavailable. */
+/** All workers for one chat (running, waiting, and recent finished), scoped to the active fork on Main chats. */
 export function useChatWorkers(chatId: string): ChildWorkRow[] {
   const list = useChildWork();
-  return workersOf(list, chatId);
+  const chat = useChat(chatId);
+  return workersOf(list, chatId, chat);
 }
 
 /**
@@ -93,15 +96,23 @@ export function useChatWorkers(chatId: string): ChildWorkRow[] {
  * Shows every worker for this chat with model + reasoning, latest step/status, step count,
  * and elapsed time. Collapses via Hide / Show (N). Tap any row to open its WorkerThread sheet.
  */
-export const WorkerLedger = memo(function WorkerLedger({ chatId, bots }: { chatId: string; bots: readonly Bot[] }) {
+export const WorkerLedger = memo(function WorkerLedger({ chatId, bots, maxHeight }: { chatId: string; bots: readonly Bot[]; maxHeight?: number }) {
   const { colors } = useTheme();
+  const { height: windowHeight } = useWindowDimensions();
   const rows = useChatWorkers(chatId);
+  const chat = useChat(chatId);
   const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    setHidden(false);
+  }, [chatId, chat?.activeFork]);
   const onShow = useOnShow();
   const hasLive = rows.some(isWorking);
   const now = useElapsedClock(hasLive && onShow);
   if (!rows.length) return null;
   const stats = workersLedgerStats(rows);
+  // Keep the expanded ledger bounded relative to available chat height so landscape or
+  // keyboard-open phones always keep readable chat space beneath the pinned ledger.
+  const maxListHeight = maxHeight ?? Math.max(64, Math.min(224, Math.round(windowHeight * 0.28)));
   return (
     <View
       accessibilityLabel={"Workers for this chat, " + stats}
@@ -142,7 +153,7 @@ export const WorkerLedger = memo(function WorkerLedger({ chatId, bots }: { chatI
         </Tap>
       </View>
       {!hidden && (
-        <ScrollView style={{ maxHeight: 224 }} keyboardShouldPersistTaps="handled" bounces={false}>
+        <ScrollView style={{ maxHeight: maxListHeight }} nestedScrollEnabled keyboardShouldPersistTaps="handled" bounces={false}>
           {rows.map((row, idx) => {
             const spec = workerSpecWords(row);
             const last = idx === rows.length - 1;
@@ -174,7 +185,7 @@ export const WorkerLedger = memo(function WorkerLedger({ chatId, bots }: { chatI
                       variant="caption"
                       color="muted"
                       numberOfLines={1}
-                      style={{ flex: 1, fontFamily: "Menlo", fontSize: 11 }}
+                      style={{ flex: 1, fontFamily: MONO, fontSize: 11 }}
                     >
                       {spec}
                     </T>

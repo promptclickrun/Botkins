@@ -195,3 +195,169 @@ test("child-work-v1 is advertised only with its calls", () => {
   assert.equal(linkCapabilities(new Set(["stopHelper", "childWorkDetail"])).includes("child-work-v1"), true);
   assert.ok(linkCapabilities().includes("child-work-v1"), "the Link's own methods include both calls");
 });
+
+test("teammate tool output, reasoning, and helper messages scrub active secrets before persistence and in childWorkDetail/stepDetail", async (t) => {
+  const secret = "sk-live-super-secret-token-987654";
+  const { ws } = setup(t, async (id, options, session) => {
+    if (id.includes("-team-")) {
+      session.emit({ type: "assistant.reasoning_delta", data: { reasoningId: "r-tm", deltaContent: `Checking key ${secret} now` } });
+      session.emit({ type: "assistant.reasoning", data: { reasoningId: "r-tm", content: `Final thought with ${secret}` } });
+      session.emit({ type: "tool.execution_start", data: { toolCallId: "t-tm-1", toolName: "bash", arguments: { command: "echo ok" } } });
+      session.emit({ type: "tool.execution_complete", data: { toolCallId: "t-tm-1", success: true, result: { content: `output=${secret}` } } });
+      return { data: { content: `Done using ${secret}` } };
+    }
+    if (!options.prompt.includes("result")) {
+      await session.tool("ask_teammate", { teammate: "Scout", message: `Check token ${secret}` });
+    }
+    return { data: { content: "All set" } };
+  });
+  ws.activeSecrets = () => [secret];
+
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "Ask Scout to verify");
+
+  const run = ws.state.runs[0];
+  const ask = run.teamwork[0];
+  assert.ok(ask.steps?.[0]?.output && !ask.steps[0].output.includes(secret), "teammate tool output must be scrubbed before persistence");
+  assert.ok(ask.reasoning?.[0]?.text && !ask.reasoning[0].text.includes(secret), "teammate reasoning must be scrubbed before persistence");
+  assert.ok(ask.reply && !ask.reply.includes(secret), "teammate reply must be scrubbed before persistence");
+  assert.ok(ask.messages?.length && !ask.messages.some((m) => m.text.includes(secret)), "per-ask messages must be scrubbed");
+
+  const chat = ws.state.chats.find((c) => c.id === chatId);
+  const helperMsgs = chat.helpers[ask.botId].messages;
+  assert.ok(helperMsgs.length && !helperMsgs.some((m) => m.text.includes(secret)), "persisted helper messages must not contain secrets");
+
+  const detail = ws.childWorkDetail(chatId, ask.id);
+  assert.ok(!JSON.stringify(detail).includes(secret), "childWorkDetail must not leak secrets");
+
+  const stepPayload = ws.stepDetail(chatId, run.id, "t-tm-1");
+  assert.ok(stepPayload?.output && !stepPayload.output.includes(secret), "stepDetail must not leak secrets");
+});
+
+test("subagent reasoning scrubs active secrets before persistence and in childWorkDetail", async (t) => {
+  const secret = "ghp_subagent_secret_value_123456";
+  const { ws } = setup(t, async (id, options, session) => {
+    if (id.includes("-sub-")) {
+      session.emit({ type: "assistant.reasoning_delta", data: { reasoningId: "r-sub", deltaContent: `Found ${secret}` } });
+      session.emit({ type: "assistant.reasoning", data: { reasoningId: "r-sub", content: `Reasoning saw ${secret}` } });
+      return { data: { content: `Result saw ${secret}` } };
+    }
+    if (!options.prompt.includes("result")) {
+      await session.tool("subagent_run", { task: "Scan repo", label: "Scanner" });
+    }
+    return { data: { content: "Done" } };
+  });
+  ws.activeSecrets = () => [secret];
+
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "Scan");
+
+  const run = ws.state.runs[0];
+  const agent = run.agents[0];
+  assert.ok(agent.reasoning?.[0]?.text && !agent.reasoning[0].text.includes(secret), "subagent reasoning must be scrubbed before persistence");
+  assert.ok(agent.result && !agent.result.includes(secret), "subagent result must be scrubbed before persistence");
+
+  const detail = ws.childWorkDetail(chatId, agent.id);
+  assert.ok(!JSON.stringify(detail).includes(secret), "subagent childWorkDetail must not leak secrets");
+});
+
+test("teammate childWorkDetail isolates messages per ask and across fresh/scoped sessions", (t) => {
+  const { ws } = setup(t);
+  const chatId = ws.createChat("pip");
+  const now = Date.now();
+  const chat = ws.state.chats.find((c) => c.id === chatId);
+  chat.helpers = {
+    scout: {
+      messages: [
+        { role: "user", text: "Ask 1 prompt", time: now - 5000, askId: "tm-1" },
+        { role: "assistant", text: "Ask 1 reply", time: now - 4500, askId: "tm-1" },
+        { role: "user", text: "Ask 2 prompt", time: now - 3000, askId: "tm-2" },
+        { role: "assistant", text: "Ask 2 reply", time: now - 2500, askId: "tm-2" },
+      ],
+    },
+  };
+  ws.state.runs.unshift({
+    id: "r-iso",
+    chatId,
+    time: now - 6000,
+    status: "Done",
+    agents: [
+      { id: "tm-1", childWork: true, name: "Scout", status: "Done", started: now - 5000, finished: now - 4400 },
+      { id: "tm-2", childWork: true, name: "Scout", status: "Done", started: now - 3000, finished: now - 2400 },
+      { id: "tm-fresh", childWork: true, name: "Scout", status: "Done", started: now - 2000, finished: now - 1500 },
+      { id: "tm-proj", childWork: true, name: "Scout", status: "Done", started: now - 1400, finished: now - 1000 },
+    ],
+    teamwork: [
+      { id: "tm-1", botId: "scout", message: "Ask 1", reply: "Ask 1 reply", status: "answered", started: now - 5000, finished: now - 4400 },
+      { id: "tm-2", botId: "scout", message: "Ask 2", reply: "Ask 2 reply", status: "answered", started: now - 3000, finished: now - 2400 },
+      {
+        id: "tm-fresh",
+        botId: "scout",
+        session: "fresh",
+        message: "Fresh ask",
+        reply: "Fresh reply",
+        status: "answered",
+        started: now - 2000,
+        finished: now - 1500,
+        messages: [
+          { role: "user", text: "Fresh ask", time: now - 2000 },
+          { role: "assistant", text: "Fresh reply", time: now - 1500 },
+        ],
+      },
+      {
+        id: "tm-proj",
+        botId: "scout",
+        session: "project",
+        message: "Project ask",
+        reply: "Project reply",
+        status: "answered",
+        started: now - 1400,
+        finished: now - 1000,
+      },
+    ],
+  });
+
+  const d1 = ws.childWorkDetail(chatId, "tm-1");
+  assert.deepEqual(d1.messages.map((m) => m.text), ["Ask 1 prompt", "Ask 1 reply"], "ask 1 never pulls ask 2 messages");
+
+  const d2 = ws.childWorkDetail(chatId, "tm-2");
+  assert.deepEqual(d2.messages.map((m) => m.text), ["Ask 2 prompt", "Ask 2 reply"], "ask 2 never pulls ask 1 messages");
+
+  const dFresh = ws.childWorkDetail(chatId, "tm-fresh");
+  assert.deepEqual(dFresh.messages.map((m) => m.text), ["Fresh ask", "Fresh reply"], "fresh ask shows only its own exchange");
+
+  const dProj = ws.childWorkDetail(chatId, "tm-proj");
+  assert.equal(dProj.messages, undefined, "scoped project ask without per-ask messages never falls back to chat helper transcript");
+});
+
+test("Main chat fork isolation: childWorkList and childWorkDetail exclude workers from inactive forks", (t) => {
+  const { ws } = setup(t);
+  const chatId = ws.createChat("pip");
+  const chat = ws.state.chats.find((c) => c.id === chatId);
+  chat.main = true;
+  chat.activeFork = "fork-b";
+  const now = Date.now();
+  ws.state.runs.unshift(
+    {
+      id: "run-fork-a",
+      chatId,
+      forkId: "fork-a",
+      time: now - 5000,
+      status: "Done",
+      agents: [{ id: "w-fork-a", childWork: true, name: "Fork A worker", status: "Done", started: now - 5000, finished: now - 4000 }],
+    },
+    {
+      id: "run-fork-b",
+      chatId,
+      forkId: "fork-b",
+      time: now - 2000,
+      status: "Done",
+      agents: [{ id: "w-fork-b", childWork: true, name: "Fork B worker", status: "Done", started: now - 2000, finished: now - 1000 }],
+    },
+  );
+
+  const list = ws.snapshot().childWork;
+  assert.deepEqual(list.map((r) => r.id), ["w-fork-b"]);
+  assert.equal(ws.childWorkDetail(chatId, "w-fork-a"), null, "inactive fork worker detail must not be readable");
+  assert.equal(ws.childWorkDetail(chatId, "w-fork-b")?.id, "w-fork-b");
+});

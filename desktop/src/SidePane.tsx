@@ -19,8 +19,8 @@ import { ScreenPanel } from "./ScreenSettings";
 import { ComputerScreenGate } from "./ComputerScreen";
 import { AddToProjectDialog, canAddToProject } from "./ProjectExtras";
 import { ActivityPanel, CrewPanel, canStopHelpers, type InspectTarget } from "./ActivityInspector";
-import { WorkerInspectorPanel } from "./ChildWork";
-import { workersOf, type ChildWorkRow } from "./shared/childWork";
+import { showsWorkers, WorkerInspectorPanel } from "./ChildWork";
+import { filterRunForWorkerLedger, workersOf, type ChildWorkRow } from "./shared/childWork";
 import type { ChatFiles } from "./ChatFileLink";
 import { crewOf, storySteps, type StoryUpdate } from "./activityStory";
 import { hasDispatches } from "./agentRailModel";
@@ -207,7 +207,8 @@ export default function SidePane({
     setSelectedWorkerId(inspectWorker.workerId);
     setPicked(WORKER);
   }, [inspectWorker?.seq]);
-  const chatWorkers = useMemo(() => workersOf(state.childWork, chat.id), [state.childWork, chat.id]);
+  const chatWorkers = useMemo(() => (showsWorkers(state) ? workersOf(state.childWork, chat.id, chat) : []), [state.childWork, state.remote?.using, chat.id, chat.main, chat.activeFork]);
+  const chatWorkerIds = useMemo(() => new Set(chatWorkers.map((w) => w.id)), [chatWorkers]);
   const workerRow: ChildWorkRow | undefined = (selectedWorkerId ? chatWorkers.find((w) => w.id === selectedWorkerId) : undefined) ?? chatWorkers[0];
   const runOf = (id?: string) => (id ? state.runs.find((r) => r.id === id && r.chatId === chat.id) : undefined);
   const latestRun = runOf(latestRunId);
@@ -217,13 +218,15 @@ export default function SidePane({
   const routeRun = runOf(targets.route?.runId);
   const { models } = useModelCatalog();
   const defaultProvider = useDefaultProvider();
-  const crew = useMemo(() => (crewRun ? crewOf(crewRun) : null), [crewRun?.steps, crewRun?.agents]);
+  const filteredActivityRun = useMemo(() => (activityRun ? filterRunForWorkerLedger(activityRun, chatWorkerIds) : undefined), [activityRun, chatWorkerIds]);
+  const filteredCrewRun = useMemo(() => (crewRun ? filterRunForWorkerLedger(crewRun, chatWorkerIds) : undefined), [crewRun, chatWorkerIds]);
+  const crew = useMemo(() => (filteredCrewRun ? crewOf(filteredCrewRun) : null), [filteredCrewRun]);
   // The turn's updates: what the bot wrote before it moved on, keyed as the chat keys them.
   const updates = useMemo<StoryUpdate[]>(
     () => (activityRun ? chat.messages.flatMap((m, i) => (m.interim && !isVoiceTranscriptInterim(m) && m.runId === activityRun.id && m.text.trim() ? [{ key: "interim-" + i, at: m.time ?? activityRun.time, text: m.text }] : [])) : []),
     [chat.messages, activityRun?.id],
   );
-  const hasActivity = !!activityRun && (storySteps(activityRun.steps, activityRun).length > 0 || !!activityRun.reasoning?.some((t) => t.text.trim()) || updates.length > 0 || hasDispatches(activityRun));
+  const hasActivity = !!activityRun && (storySteps(activityRun.steps, activityRun).length > 0 || !!activityRun.reasoning?.some((t) => t.text.trim()) || updates.length > 0 || (!!filteredActivityRun && hasDispatches(filteredActivityRun)));
   // The Computer tab is there once the card's Computer control button opened it.
   const [computerTab, setComputerTab] = useState(false);
   // An artifact picked on the card, shown in the Artifacts tab as a click in the chat shows one.
@@ -480,33 +483,33 @@ export default function SidePane({
             <WorkerInspectorPanel state={state} row={workerRow} />
           </Body>
         )}
-        {front === ACTIVITY && activityRun && (
+        {front === ACTIVITY && filteredActivityRun && (
           <Body chatId={chat.id} id={ACTIVITY} tabs={showTabs} className="inspect">
             <ActivityPanel
-              key={activityRun.id}
-              run={activityRun}
+              key={filteredActivityRun.id}
+              run={filteredActivityRun}
               updates={updates}
               files={files}
               bots={state.bots}
               tasks={state.tasks}
               openChat={openChat}
-              target={targets.activity?.runId === activityRun.id ? targets.activity : undefined}
-              onCrew={crew && crewRun?.id === activityRun.id ? (id) => {
-                if (id) setTargets((old) => ({ ...old, crew: { runId: activityRun.id, select: id, seq: (old.crew?.seq ?? 0) + 1 } }));
+              target={targets.activity?.runId === filteredActivityRun.id ? targets.activity : undefined}
+              onCrew={crew && filteredCrewRun?.id === filteredActivityRun.id ? (id) => {
+                if (id) setTargets((old) => ({ ...old, crew: { runId: filteredActivityRun.id, select: id, seq: (old.crew?.seq ?? 0) + 1 } }));
                 setPicked(CREW);
               } : undefined}
             />
           </Body>
         )}
-        {front === CREW && crewRun && (
+        {front === CREW && filteredCrewRun && (
           <Body chatId={chat.id} id={CREW} tabs={showTabs} className="inspect">
             <CrewPanel
-              key={crewRun.id}
-              run={crewRun}
+              key={filteredCrewRun.id}
+              run={filteredCrewRun}
               chatId={chat.id}
               botName={bot.name}
               botFace={<BotAvatar bot={bot} size={16} badge={false} />}
-              target={targets.crew?.runId === crewRun.id ? targets.crew : undefined}
+              target={targets.crew?.runId === filteredCrewRun.id ? targets.crew : undefined}
               canStop={canStopHelpers(state.remote?.using)}
             />
           </Body>

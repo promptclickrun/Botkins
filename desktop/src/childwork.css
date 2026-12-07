@@ -295,6 +295,15 @@
   color: var(--ink);
 }
 .cw-detail-err { padding: 0 14px; }
+.cw-retry-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.cw-retry-bar .cw-error { margin: 0; }
 .cw-detail-scroll {
   flex: 1 1 auto;
   min-height: 0;

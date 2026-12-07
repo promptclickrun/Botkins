@@ -450,7 +450,7 @@ export class Subagents {
           } else if (event.type === "assistant.usage") {
             recordCanvas(run, null, null, { ...event, agentId: id });
           } else if ((event.type === "assistant.reasoning_delta" || event.type === "assistant.reasoning") && !event.agentId) {
-            if (recordChildReasoning(agent, event)) this.ws.notify();
+            if (recordChildReasoning(agent, event, { scrubText: (text) => this.ws.scrubOutput(text) })) this.ws.notify();
           } else if (event.type?.startsWith("tool.")) {
             recordActivity(run, { ...event, agentId: id }, this.ws.notify, { scrubText: (text) => this.ws.scrubOutput(text) });
           }
@@ -477,7 +477,7 @@ export class Subagents {
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
         if (typeof stopped?.modifiedResponse === "string" && stopped.modifiedResponse) text = stopped.modifiedResponse;
 
-        record.reply = text.slice(0, RESULT_MAX);
+        record.reply = this.ws.scrubOutput(text).slice(0, RESULT_MAX);
         record.status = "Done";
         record.finished = Date.now();
         recordCanvas(run, chat, task, {
@@ -495,7 +495,7 @@ export class Subagents {
             // Preserve original error if recovery fails.
           }
           if (typeof recovered === "string" && recovered.trim()) {
-            record.reply = recovered.trim().slice(0, RESULT_MAX);
+            record.reply = this.ws.scrubOutput(recovered.trim()).slice(0, RESULT_MAX);
             record.status = "Done";
             record.finished = Date.now();
             recordCanvas(run, chat, task, {
@@ -510,7 +510,7 @@ export class Subagents {
         if (session) await session.abort().catch(() => {});
         const cancelled = record.stoppedByTool || task.stopped || task.ended;
         record.status = cancelled ? "Stopped" : "Failed";
-        record.error = String(error?.message || error || "Failed").slice(0, 600);
+        record.error = this.ws.scrubOutput(String(error?.message || error || "Failed")).slice(0, 600);
         record.finished = Date.now();
         if (cancelled) {
           recordCanvas(run, chat, task, {

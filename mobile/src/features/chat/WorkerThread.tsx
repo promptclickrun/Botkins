@@ -5,7 +5,7 @@
 import { useLocalSearchParams } from "expo-router";
 import { ChevronLeft, CircleDashed } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ChildWorkDetail, ChildWorkStep, Step } from "@/link/types";
 import { api } from "@/state/link";
@@ -19,6 +19,8 @@ import { RequestPanel } from "./RequestPanel";
 import { StepRow } from "./RunActivity";
 import { useElapsedClock } from "./useElapsedClock";
 import { DOT, useChildWork, WorkerMark } from "./workers";
+
+const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
 type WorkerTab = "steps" | "tools" | "chat";
 
@@ -48,20 +50,46 @@ export default function WorkerThread() {
   const now = useElapsedClock(!!row && isWorking(row) && onShow);
   const liveRequests = useApp((state) => state.parts.live?.requests);
   const [detail, setDetail] = useState<ChildWorkDetail | null>();
+  const [failed, setFailed] = useState(false);
+  const [retrySeq, setRetrySeq] = useState(0);
   const [tab, setTab] = useState<WorkerTab>("steps");
+  const working = !!row && isWorking(row);
 
-  // The steps change while it works: read it again when its step count or status changes.
+  // Reset cached detail when opening a different worker so stale data never flashes.
+  useEffect(() => {
+    setDetail(undefined);
+    setFailed(false);
+  }, [chatId, id]);
+
+  // Refetch on step/status/intent changes and poll while running so reasoning and progress stay fresh.
   useEffect(() => {
     if (!chatId || !id) return;
     let live = true;
-    api.childWorkDetail(chatId, id).then(
-      (next) => live && setDetail(next),
-      () => live && setDetail(null),
-    );
+    const fetchDetail = () => {
+      api.childWorkDetail(chatId, id).then(
+        (next) => {
+          if (!live) return;
+          setFailed(false);
+          setDetail(next);
+        },
+        () => {
+          if (!live) return;
+          setFailed(true);
+        },
+      );
+    };
+    fetchDetail();
+    const timer = working && onShow ? setInterval(fetchDetail, 2000) : undefined;
     return () => {
       live = false;
+      if (timer) clearInterval(timer);
     };
-  }, [chatId, id, row?.steps, row?.status]);
+  }, [chatId, id, row?.steps, row?.status, row?.latest?.id, row?.latest?.status, row?.intent, row?.finished, working, onShow, retrySeq]);
+
+  const retry = () => {
+    setFailed(false);
+    setRetrySeq((n) => n + 1);
+  };
 
   if (!row)
     return (
@@ -119,7 +147,7 @@ export default function WorkerThread() {
       <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.xs + 2 }}>
         <Badge label={`${statusWords[row.status]} · ${elapsedWords(row, now)}`} tone={DOT[row.status]} />
         <View style={{ backgroundColor: colors.sunken, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 }}>
-          <T variant="caption" color="ink2" style={{ fontFamily: "Menlo", fontSize: 11 }}>
+          <T variant="caption" color="ink2" style={{ fontFamily: MONO, fontSize: 11 }}>
             {modelWords(row)}
           </T>
         </View>
@@ -171,6 +199,19 @@ export default function WorkerThread() {
         })}
       </View>
 
+      {failed && (
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, paddingHorizontal: space.md, paddingVertical: space.xs + 2, borderRadius: radius.sm, backgroundColor: colors.dangerSoft }}>
+          <T variant="footnote" color="danger" style={{ flex: 1 }}>
+            Couldn't refresh worker details.
+          </T>
+          <Tap onPress={retry} accessibilityRole="button" accessibilityLabel="Retry loading worker details" hitSlop={8}>
+            <T variant="footnote" weight="600" color="danger">
+              Retry
+            </T>
+          </Tap>
+        </View>
+      )}
+
       {tab === "steps" && (
         <View style={{ gap: space.md }}>
           {requests.map((request) => (
@@ -187,11 +228,11 @@ export default function WorkerThread() {
             </View>
           )}
           <View style={{ gap: space.xs }}>
-            {detail === undefined ? (
+            {detail === undefined && !failed ? (
               <T variant="footnote" color="muted">Loading…</T>
             ) : detail === null ? (
-              <T variant="footnote" color="muted">Couldn't read this worker's steps.</T>
-            ) : steps.length === 0 ? (
+              <T variant="footnote" color="muted">This worker's record is gone.</T>
+            ) : detail === undefined ? null : steps.length === 0 ? (
               <T variant="footnote" color="muted">{isWorking(row) ? "No steps yet." : "No steps were recorded."}</T>
             ) : (
               <Group>
@@ -211,11 +252,11 @@ export default function WorkerThread() {
 
       {tab === "tools" && (
         <View style={{ gap: space.xs }}>
-          {detail === undefined ? (
+          {detail === undefined && !failed ? (
             <T variant="footnote" color="muted">Loading…</T>
           ) : detail === null ? (
-            <T variant="footnote" color="muted">Couldn't read this worker's tool calls.</T>
-          ) : toolSteps.length === 0 ? (
+            <T variant="footnote" color="muted">This worker's record is gone.</T>
+          ) : detail === undefined ? null : toolSteps.length === 0 ? (
             <T variant="footnote" color="muted">{isWorking(row) ? "No tool calls yet." : "No tool calls recorded."}</T>
           ) : (
             <Group>
@@ -226,7 +267,7 @@ export default function WorkerThread() {
                   <View key={step.id}>
                     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.lg, paddingTop: space.sm }}>
                       <View style={{ backgroundColor: colors.sunken, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 }}>
-                        <T variant="caption" color="ink2" style={{ fontFamily: "Menlo", fontSize: 11 }}>
+                        <T variant="caption" color="ink2" style={{ fontFamily: MONO, fontSize: 11 }}>
                           {toolName}
                         </T>
                       </View>
@@ -247,11 +288,11 @@ export default function WorkerThread() {
 
       {tab === "chat" && (
         <View style={{ gap: space.md }}>
-          {detail === undefined ? (
+          {detail === undefined && !failed ? (
             <T variant="footnote" color="muted">Loading…</T>
           ) : detail === null ? (
-            <T variant="footnote" color="muted">Couldn't read this worker's activity.</T>
-          ) : (
+            <T variant="footnote" color="muted">This worker's record is gone.</T>
+          ) : detail === undefined ? null : (
             <>
               {!!detail.prompt && (
                 <View style={{ gap: space.xs }}>

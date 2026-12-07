@@ -517,12 +517,12 @@ export class Teamwork {
       const reply = remote
         ? await remoteReply(this.ws, bot, chat, run, task, entry, content, pin)
         : await this.ws.locked(holder.sessionId, () => this.helperTurn(chat, bot, helper, run, task, entry, prompt, holder, agent));
-      entry.reply = reply.slice(0, REPLY_MAX);
+      entry.reply = this.ws.scrubOutput(reply).slice(0, REPLY_MAX);
       entry.status = "answered";
       return JSON.stringify({ teammate: helper.name, reply: entry.reply });
     } catch (error) {
       entry.status = task.stopped || task.ended ? "stopped" : "failed";
-      entry.error = String(error.message).slice(0, 600);
+      entry.error = this.ws.scrubOutput(String(error.message)).slice(0, 600);
       throw new Error(helper.name + " couldn't answer: " + entry.error);
     } finally {
       entry.finished = Date.now();
@@ -759,29 +759,41 @@ export class Teamwork {
         if (event.type === "user.message" && !event.agentId && rootEventId == null) rootEventId = event.id;
         this.ws.compacted(session, event);
         if (event.type === "assistant.intent" && !event.agentId) {
-          entry.intent = String(event.data?.intent ?? "").slice(0, 200);
+          entry.intent = this.ws.scrubOutput(String(event.data?.intent ?? "")).slice(0, 200);
           this.ws.notify();
         } else if (event.type === "assistant.usage")
           // The teammate's tokens count toward the turn, without renaming the turn's model.
           recordCanvas(run, null, null, { ...event, agentId: event.agentId ?? "teammate" });
         else if ((event.type === "assistant.reasoning_delta" || event.type === "assistant.reasoning") && !event.agentId) {
-          if (recordChildReasoning(entry, event)) this.ws.notify();
-        } else recordActivity(entry, event, this.ws.notify);
+          if (recordChildReasoning(entry, event, { scrubText: (text) => this.ws.scrubOutput(text) })) this.ws.notify();
+        } else recordActivity(entry, event, this.ws.notify, { scrubText: (text) => this.ws.scrubOutput(text) });
       });
       const { text } = await session.send({ prompt });
       if (over()) throw stopped();
       if (!text) throw new Error("no reply came back");
+      const safePrompt = this.ws.scrubOutput(prompt);
+      const safeText = this.ws.scrubOutput(text);
+      const replyTime = Date.now();
       // Record the teammate's exchange so switching harnesses hands off what this helper already discussed.
+      // Tag each message with `askId` and keep a per-ask scrubbed copy on `entry.messages` so
+      // childWorkDetail never mixes asks or reads another session scope's transcript.
       record.messages ??= [];
       const from = entry.from ?? { kind: "bot", botId: asker.id, name: asker.name, chatId: chat.id, via: "teamwork" };
-      record.messages.push({ role: "user", text: prompt, time: entry.started, from }, { role: "assistant", text, time: Date.now() });
+      record.messages.push(
+        { role: "user", text: safePrompt, time: entry.started, from, askId: entry.id },
+        { role: "assistant", text: safeText, time: replyTime, askId: entry.id },
+      );
       if (record.messages.length > 40) record.messages.splice(0, record.messages.length - 40);
+      entry.messages = [
+        { role: "user", text: safePrompt, time: entry.started },
+        { role: "assistant", text: safeText, time: replyTime },
+      ];
       const helperProviderId = session.providerId ?? record.sessionProvider;
       if (helperProviderId && record.sessions?.[helperProviderId]) {
         record.sessions[helperProviderId].through = record.messages.length;
       }
       this.ws.save();
-      return text;
+      return safeText;
     } catch (error) {
       if (error?.code === "BOTKINS_SESSION_LOST") {
         let recovered;

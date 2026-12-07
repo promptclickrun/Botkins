@@ -492,6 +492,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
   const visibleRunSteps = (run: Run) =>
     (run.steps ?? []).filter(
       (step) =>
+        !(step.agentId && input.ledgerWorkerIds?.has(step.agentId)) &&
         !isStepCoveredByRail(step, run) &&
         !isBridgeWrapperTool(step.name) &&
         !(isLookupStep(step) && step.status !== "Failed"),
