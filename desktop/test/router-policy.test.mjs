@@ -237,7 +237,7 @@ test("router off: nothing inherits, no decision call, subagents and tasks run as
   assert.ok(log.sent.filter(isWorker).every((s) => s.model === "mid-1"), "the child runs on the parent's model");
 });
 
-test("routed parent → subagent: the child inherits the job, picks its own model and effort, and its Critique pre-work is read-only", async (t) => {
+test("routed parent → subagent: the child inherits the job, picks its own model and effort, its Critique drafter/reviser can write while reviewers stay read-only, and nested pre-work rolls up into one Workers row", async (t) => {
   const { ws, log } = setup(t, {
     answer: byWords,
     reply: async (entry, session) => {
@@ -263,14 +263,21 @@ test("routed parent → subagent: the child inherits the job, picks its own mode
   assert.equal(simple.router.depth, 1);
   assert.equal(huge.router.pattern, "critique", "a huge child runs Critique");
   assert.ok(huge.router.workers >= 3, "draft, reviews (and maybe revise) ran for it");
-  // Its draft and reviews ran read-only, and the child itself is the one that answered.
+  // Nested Critique workers are tagged with the parent subagent's id; reviewers stay strictly read-only
+  // while the drafter/reviser inherit workspace write capability.
   const preWork = run.agents.filter((a) => /^Router · /.test(a.name));
   assert.ok(preWork.length >= 3);
-  const reviewOpened = log.opened.filter((o) => preWork.some((p) => o.id.includes(p.id)));
-  assert.ok(reviewOpened.length >= 3);
-  for (const o of reviewOpened) assert.ok(!o.tools.some((name) => ["todo_add", "todo_update", "task_create", "memory_save"].includes(name)), "read-only workers have no write tools: " + o.tools.join(","));
+  for (const p of preWork) assert.equal(p.parentAgentId, huge.id, "nested Router pre-work links to its parent subagent");
+  const reviewAgents = preWork.filter((a) => /^Router · Review /.test(a.name));
+  assert.equal(reviewAgents.length, 2, "two parallel reviewers ran");
+  const reviewOpened = log.opened.filter((o) => reviewAgents.some((p) => o.id.includes(p.id)));
+  assert.equal(reviewOpened.length, 2);
+  for (const o of reviewOpened) assert.ok(!o.tools.some((name) => ["todo_add", "todo_update", "task_create", "memory_save"].includes(name)), "Critique reviewers stay read-only: " + o.tools.join(","));
   const childPrompt = log.sent.find((s) => /a huge migration/.test(s.prompt) && /Subagent: Subagent 2/.test(s.prompt));
-  assert.match(childPrompt.prompt, /Nothing it describes has been changed yet/);
+  assert.match(childPrompt.prompt, /local edits and checks were run under this chat's permissions/);
+  // Workers list deduplicates nested pre-work into the parent subagent's single row (2 rows total, not 5+).
+  const rows = ws.snapshot().childWork.filter((r) => r.chatId === chat);
+  assert.equal(rows.length, 2, "only one Workers row per subagent task (no duplicate Router · Draft/Review rows)");
   // The bot's own default is untouched.
   assert.equal(ws.bot("pip").model, undefined);
 });

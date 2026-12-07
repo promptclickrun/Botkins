@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 import { CALLER, ClaudePool, PlanError, QUIET, assemble, claudeTurn, cliArgs, extraBody, frames, listedTools, runEnvironment, sessionIdFor, startedUp, thinkingLevel, toolNames, toolSchema } from "../desktop/harness/claude.mjs";
 import { CHATGPT_URL, chatgptSignIn, chatgptTurn, completeOutput, planRequest } from "../desktop/harness/chatgpt.mjs";
+import { copilotBody } from "../desktop/harness/copilot.mjs";
 import { Gateway } from "../desktop/harness/gateway.mjs";
 import { HARNESSES, Harness, PI_PLANS, harnessField, piModel, planModel } from "../desktop/harness/index.mjs";
 import { until as soon } from "./quiet-turns.mjs";
@@ -1624,4 +1625,14 @@ test("hosted Claude fast mode reaches both waiting and cold Claude processes", a
     assert.equal(result.status, 200);
     assert.equal(log().settings.fastMode, true);
   }
+});
+
+test("copilotBody strips unsupported prompt_cache_retention on Responses requests (e.g. mai-code-2)", () => {
+  const payload = { model: "mai-code-2", input: [], prompt_cache_retention: "24h" };
+  const raw = JSON.stringify(payload);
+  const cleaned = JSON.parse(copilotBody("responses", payload, raw));
+  assert.equal("prompt_cache_retention" in cleaned, false);
+  assert.equal(cleaned.model, "mai-code-2");
+  // Non-responses APIs and requests without prompt_cache_retention remain untouched.
+  assert.equal(copilotBody("messages", payload, raw), raw);
 });

@@ -344,8 +344,8 @@ export class Subagents {
 
   /**
    * One bounded worker of the Botkins Router (desktop/router.mjs): a child on `spec.modelOverride` with `spec.body` as
-   * its whole context, shown in Activity like any subagent, waited for within the child-work limit. Resolves its
-   * summary ({ status, reply?, error? }); never throws for a failed child.
+   * its whole context, shown in Activity like any subagent, waited for within the child-work limit (or `spec.waitMs`
+   * when given). Resolves its summary ({ status, reply?, error? }); never throws for a failed child.
    */
   async runWorker(chat, bot, run, task, spec) {
     this._assertActive(chat, run, task);
@@ -356,14 +356,16 @@ export class Subagents {
       readonly: spec.readonly === true,
       enforceReadonly: spec.readonly === true,
       routerWorker: spec.routerWorker === true,
+      ...(spec.parentAgentId && { parentAgentId: spec.parentAgentId }),
       expecting: optionalText(spec.expecting),
       constraints: optionalText(spec.constraints),
     });
     // The parent's Stop (and a forced end) stops this worker with it: it is part of the parent's turn.
     const link = { abort: () => (this.ws.childWork.stop(chat.id, handle.id), handle.abort()) };
     (task.helpers ??= new Set()).add(link);
+    const limitMs = Math.max(this.ws.childWork.waitMs, Number(spec.waitMs) || 0);
     try {
-      await bounded(handle.promise, this.ws.childWork.waitMs, () => null);
+      await bounded(handle.promise, limitMs, () => null);
     } finally {
       task.helpers.delete(link);
     }
@@ -418,6 +420,7 @@ export class Subagents {
     Object.assign(agent, {
       childWork: true,
       stoppable: true,
+      ...(spec.parentAgentId && { parentAgentId: spec.parentAgentId }),
       model: record.model ?? modelName(effective),
       ...(effective?.reasoningEffort && { reasoningEffort: effective.reasoningEffort }),
     });
@@ -501,9 +504,11 @@ export class Subagents {
         const started = await hook("onSubagentStart", {});
         if (over()) throw new Error("Subagent stopped.");
         const extra = typeof started?.additionalContext === "string" && started.additionalContext.trim() ? started.additionalContext.trim() + "\n\n" : "";
-        // A routed child that runs Cascade or Critique: Cascade drafts/escalates (writable when this subagent is
-        // not readonly), Critique drafts and reviews read-only (desktop/router.mjs preWork). Its trace is on the parent run.
-        const prepared = spec.plan && spec.plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, spec.plan, { body: spec.body, attachments: task.attachments, readonly: spec.readonly === true }).catch(() => "") : "";
+        // A routed child that runs Cascade or Critique: drafters/escalators/revisers can write when this subagent
+        // is not readonly, while Critique reviewers stay strictly read-only. Tag nested Router workers with
+        // `parentAgentId: id` so the Workers list rolls them into this task's single row instead of showing
+        // duplicate rows with the parent stuck on "Starting".
+        const prepared = spec.plan && spec.plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, spec.plan, { body: spec.body, attachments: task.attachments, readonly: spec.readonly === true, parentAgentId: id }).catch(() => "") : "";
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
         const rawPrompt = extra + (whose ? whose + "\n" : "") + this.childTask(spec) + prepared;
         const prompt = spec.routerWorker ? this.ws.scrubOutput(rawPrompt) : rawPrompt;

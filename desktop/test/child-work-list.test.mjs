@@ -447,3 +447,36 @@ test("Main chat fork isolation: childWorkList and childWorkDetail exclude worker
   assert.equal(ws.childWorkDetail(chatId, "w-fork-a"), null, "inactive fork worker detail must not be readable");
   assert.equal(ws.childWorkDetail(chatId, "w-fork-b")?.id, "w-fork-b");
 });
+
+test("nested Router pre-work rolls up into the parent worker row instead of showing duplicate Starting rows", (t) => {
+  const { ws } = setup(t);
+  const chatId = ws.createChat("pip");
+  const now = Date.now();
+  ws.state.runs.unshift({
+    id: "run-rollup",
+    chatId,
+    time: now - 5000,
+    status: "Working",
+    agents: [
+      { id: "sub-parent", childWork: true, name: "Voice lookup controls", status: "Running", model: "codex/gpt-6.2-astra", started: now - 5000 },
+      { id: "sub-draft", childWork: true, parentAgentId: "sub-parent", name: "Router · Draft", status: "Done", model: "codex/gpt-6.2-sol", started: now - 4900, finished: now - 2000 },
+      { id: "sub-rev1", childWork: true, parentAgentId: "sub-parent", name: "Router · Review 1", status: "Running", model: "claude/fable", started: now - 1900 },
+    ],
+    steps: [
+      { id: "s1", agentId: "sub-draft", name: "read", label: "read voice.ts", status: "Done", started: now - 4500, finished: now - 4400 },
+      { id: "s2", agentId: "sub-rev1", name: "grep", label: "grep cancelVoice", status: "Running", started: now - 1500 },
+    ],
+  });
+
+  const rows = ws.snapshot().childWork.filter((r) => r.chatId === chatId);
+  assert.equal(rows.length, 1, "single row per task; nested pre-work rows are folded in");
+  assert.equal(rows[0].id, "sub-parent");
+  assert.equal(rows[0].label, "Voice lookup controls");
+  assert.equal(rows[0].steps, 2, "steps from nested pre-work roll up so row does not sit at 0 / Starting");
+  assert.equal(rows[0].latest?.label, "grep cancelVoice");
+  assert.equal(rows[0].intent, "Router · Review 1");
+
+  const detail = ws.childWorkDetail(chatId, "sub-parent");
+  assert.equal(detail?.log.length, 2, "childWorkDetail includes rolled-up pre-work steps in chronological order");
+  assert.deepEqual(detail?.log.map((s) => s.label), ["read voice.ts", "grep cancelVoice"]);
+});

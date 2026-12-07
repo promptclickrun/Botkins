@@ -548,8 +548,9 @@ export class Teamwork {
     const work = async () => {
     try {
       // One teammate works on one ask at a time; a second ask to it waits its turn.
-      // A routed ask that runs Cascade or Critique: read-only drafts and reviews first, handed to the teammate as data.
-      const prepared = plan && plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, plan, { body: content, attachments: task.attachments }).catch(() => "") : "";
+      // Tag nested Router pre-work workers with `parentAgentId: entry.id` so the Workers list rolls them
+      // into this teammate's single row instead of showing duplicate rows (with the teammate stuck on "Starting").
+      const prepared = plan && plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, plan, { body: content, attachments: task.attachments, parentAgentId: entry.id }).catch(() => "") : "";
       const reply = remote
         ? await remoteReply(this.ws, bot, chat, run, task, entry, content, pin)
         : await this.ws.locked(holder.sessionId, () => this.helperTurn(chat, bot, helper, run, task, entry, prompt + prepared, holder, agent, { selection }));
