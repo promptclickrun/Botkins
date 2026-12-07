@@ -122,6 +122,7 @@ import { backgroundField } from "./startup.mjs";
 import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, Harness, harnessField } from "./harness/index.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
 import { friendlyModel } from "./modelnames.mjs";
+import { modelSwitchMessage } from "./model-switch.mjs";
 import { isContentFilterError } from "./providers/content-filter.mjs";
 import { ModelHolds, capabilityParity, hasImages, holdEnds, holdKindOf, normalizeBackup, sameChoice, turnNeeds } from "./providers/failover.mjs";
 import { meterLimit } from "./modeldetails.mjs";
@@ -1284,6 +1285,8 @@ export class Workspace {
             ? this.chat(id)
             : null;
     if (!target) throw new Error("Unknown model scope");
+    // What each chat this change reaches runs on now, for its "<previous> → <selected>" divider (noteModelSwitches).
+    const before = this.chosenModels(scope, id);
     if (value !== undefined || fastMode === undefined) {
       if (selection) target.model = selection;
       else if (scope !== "global") delete target.model;
@@ -1292,14 +1295,39 @@ export class Workspace {
     }
     if (fastMode === null) delete target.fastMode;
     else if (fastMode !== undefined) target.fastMode = fastMode;
+    await this.noteModelSwitches(before, scope === "chat" ? "picker" : "bot-default");
     this.clearCatalogs();
     this.save();
   }
+  /**
+   * The chats a model change in `scope` reaches, each with the model it names now: the chat itself, or for a bot
+   * every chat of it with no model of its own. Helpers, temporary and group chats get no divider.
+   */
+  chosenModels(scope, id) {
+    const reached = scope === "chat" ? [this.chat(id)].filter(Boolean) : scope === "bot" ? this.state.chats.filter((c) => c.botId === id && !c.model) : [];
+    // A chat with no messages yet (one just opened or made) has nothing to divide.
+    return reached.filter((c) => c.messages?.length && !c.helper && !c.temporary && !isGroup(c)).map((chat) => ({ chat, choice: this.chosenModel(chat) }));
+  }
+  /** One "<previous> → <selected>" divider in each chat whose model a change moved (desktop/model-switch.mjs). */
+  async noteModelSwitches(before, cause) {
+    const moved = before.map(({ chat, choice }) => ({ chat, from: choice, to: this.chosenModel(chat) }));
+    if (!moved.length) return;
+    const catalog = await this.models().catch(() => []);
+    for (const { chat, from, to } of moved) {
+      const line = modelSwitchMessage(from, to, { catalog, cause });
+      if (!line) continue;
+      chat.messages.push(line);
+      // The person's own switch is the line they saw last: the router's next pick starts afresh (Router.noteParentSwitch).
+      delete chat.routerShown;
+    }
+  }
   async applyModelCommand(session, chat, value) {
+    const before = this.chosenModels("chat", chat.id);
     // /model router: the chat routes from its next turn, which picks its sticky model (desktop/router.mjs).
     if (isRouterChoice(value) || (value?.model === "router" && !value.provider && routerReady(this.state.settings))) {
       if (!routerReady(this.state.settings)) throw new Error("Turn on Botkins Router and choose its models in Settings › Models first.");
       chat.model = routerChoice(value.reasoningEffort ?? "balanced");
+      await this.noteModelSwitches(before, "command");
       this.clearCatalogs();
       return;
     }
@@ -1309,6 +1337,7 @@ export class Workspace {
     if (this.harness.runner(selection, via) === this.providers.get(chat.sessionProvider))
       await session.switchModel(via ? (await this.harness.session(selection, via)).model : selection);
     chat.model = selection;
+    await this.noteModelSwitches(before, "command");
     this.clearCatalogs();
   }
   clearApprovals(chatId) {

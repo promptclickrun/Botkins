@@ -377,6 +377,8 @@ export type Message = {
   voiceCaption?: string;
   /** The text only repeats this message's A2UI cards (for notifications and search): show just the cards. */
   textFromCards?: boolean;
+  /** A "<previous> → <selected>" model-switch divider (a "command" line, never sent to a model). */
+  modelSwitch?: { from: ModelSwitchSide; to: ModelSwitchSide; cause?: "picker" | "command" | "bot-default" | "router" };
   role: "assistant" | "user" | "command";
   text: string;
   mentions?: Mention[];
@@ -3962,3 +3964,6 @@ export type BotLearning = {
 export type LearnedSkill = { name: string; description: string; instructions: string; at?: string; verdict?: "watching" | "kept" | "reverted"; changeId?: string };
 /** What setBotLearning changes: only what it names. maxChanges null goes back to the computer's default. */
 export type LearningPatch = { on?: boolean; report?: boolean; maxChanges?: number | null; forgetSkill?: string; reset?: true };
+
+/** One side of a model-switch divider: the choice and its label as the model picker names it. */
+export type ModelSwitchSide = { model: string; provider?: string; reasoningEffort?: string; label: string };

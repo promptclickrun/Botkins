@@ -1,6 +1,7 @@
 import { routedLabel } from "./shared/projectCoordinator";
 import { handoffSlot, routerDetail, routerLabel } from "./shared/modelRouter";
-import { HandoffDivider, TurnTag, handoffDividers } from "./TurnRoute";
+import { ChatDivider, HandoffDivider, TurnTag, handoffDividers } from "./TurnRoute";
+import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./shared/modelSwitch";
 import AlertActions, { hasProactiveTeam } from "./AlertActions";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
 import WorkflowActionCard from "./WorkflowActionCard";
@@ -2059,6 +2060,9 @@ function ChatViewBody({
             if (entry.kind === "timeline") return renderTimeline(entry.run, entryIndex);
             const { message: rawM, index: i } = entry;
             if (isSilentMessage(rawM)) return null;
+            // A model switch: "<previous> → <selected>" as a divider, where it happened.
+            if (isModelSwitch(rawM))
+              return <ChatDivider key={i} id={`message-${chat.id}-${loadedFrom + i}`} line={modelSwitchLine(rawM)} spoken={modelSwitchSpoken(rawM)} />;
             const rawInterim = !!rawM.interim && !isVoiceTranscriptInterim(rawM);
             let m = rawM;
             let interim = rawInterim;

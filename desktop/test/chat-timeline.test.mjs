@@ -238,3 +238,28 @@ test("latestActiveInterimKey marks only the newest non-empty interim while a run
 });
 
 
+
+test("model-switch dividers stay standalone, in order, between the turns they came between", async () => {
+  const { isModelSwitch, modelSwitchLine } = await import("../src/shared/modelSwitch.ts");
+  const side = (model, label) => ({ model, label });
+  const divider = (from, to, time) => ({ role: "command", plain: true, time, text: from + " → " + to, modelSwitch: { from: side(from, from), to: side(to, to), cause: "picker" } });
+  const r1 = { ...run, id: "r1", time: 100, finished: 120, steps: [] };
+  const r2 = { ...run, id: "r2", time: 200, finished: 220, steps: [] };
+  const messages = [
+    { role: "user", text: "first", runId: "r1", time: 100 },
+    { role: "assistant", text: "one", runId: "r1", time: 110 },
+    divider("A", "B", 150),
+    divider("B", "C", 160),
+    { role: "user", text: "second", runId: "r2", time: 200 },
+    { role: "assistant", text: "two", runId: "r2", time: 210 },
+  ];
+  const entries = chatDisplayEntries(messages, new Map([["r1", r1], ["r2", r2]]));
+  const picture = entries.map((e) => (e.kind === "timeline" ? "turn:" + e.run.id : isModelSwitch(e.message) ? "switch:" + modelSwitchLine(e.message) : e.message.role));
+  assert.deepEqual(picture, ["user", "turn:r1", "switch:A → B", "switch:B → C", "user", "turn:r2"]);
+  // Never part of a turn's own events.
+  assert.equal(orderedRunEvents(r1, messages, { includeReplies: true }).some((e) => e.value?.modelSwitch), false);
+  // A chat saved before dividers existed has none and draws as before.
+  assert.equal(chatDisplayEntries(messages.filter((m) => !m.modelSwitch), new Map([["r1", r1], ["r2", r2]])).length, 4);
+  // A side with no label still names its model.
+  assert.equal(modelSwitchLine({ modelSwitch: { from: { model: "mid-1", label: "" }, to: side("big-1", "Big") } }), "mid-1 → Big");
+});

@@ -974,3 +974,23 @@ test("with steps open, a failover shows once in the chat: its line, not also its
   assert.ok(drawnSteps.includes("a"));
   assert.ok(!drawnSteps.includes(note.id), "the note step isn't drawn beside its line: " + shown.join(" | "));
 });
+
+test("model-switch dividers: their own rows, in order, never inside a turn's fold", () => {
+  const divider = (from: string, to: string, seconds: number): Message => ({ role: "command", plain: true, time: at(seconds), text: from + " → " + to, modelSwitch: { from: { model: from, label: from }, to: { model: to, label: to }, cause: "picker" } });
+  const r1 = run({ id: "r1", status: "Completed", finished: at(5), steps: [step("a", 1)] });
+  const r2 = run({ id: "r2", status: "Completed", time: at(20), finished: at(25), steps: [step("b", 21)] });
+  const messages: Message[] = [
+    { role: "user", text: "first", runId: "r1", time: at(0) },
+    { role: "assistant", text: "one", runId: "r1", time: at(4) },
+    divider("A", "B", 10),
+    divider("B", "C", 11),
+    { role: "user", text: "second", runId: "r2", time: at(20) },
+    { role: "assistant", text: "two", runId: "r2", time: at(24) },
+  ];
+  for (const foldFinishedSteps of [false, true]) {
+    const items = chatTimeline(input({ messages, runs: { r1, r2 }, timeline: true, prefs: { foldFinishedSteps } }));
+    const rows = items.filter((item) => item.kind === "message").map((item) => (item.kind === "message" ? item.message.text : ""));
+    assert.deepEqual(rows.filter((t) => t.includes("→")), ["A → B", "B → C"], "both dividers, in order");
+    assert.ok(rows.indexOf("one") < rows.indexOf("A → B") && rows.indexOf("B → C") < rows.indexOf("second"), rows.join(" | "));
+  }
+});

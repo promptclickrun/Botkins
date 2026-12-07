@@ -1,5 +1,5 @@
 // A turn's route on the phone, the same as the computer's (desktop/src/TurnRoute.tsx):
-// - HandoffDivider: one thin centred line in the chat where a handoff between models happened.
+// - ChatDivider: one thin centred line in the chat; HandoffDivider and the model-switch divider both use it.
 // - TurnTag: the pressable tag under a turn's reply: its model, mode and route. It opens TurnRoute.
 // - TurnRoute (route /chat/route): every handoff of the turn in order, then the reply, then why.
 // Words come from desktop/src/shared/modelRouter.ts, which both apps use.
@@ -21,21 +21,28 @@ function useRouteName() {
   return (id: string) => modelName({ model: id }, models);
 }
 
-/** One handoff as a divider in the chat. It is not a message: nothing copies, reads aloud or sends it. */
-export function HandoffDivider({ step }: { step: RouteStep }) {
+/**
+ * A thin centred line between two rules: a handoff between models, a model switch, an agent call. One component
+ * for every divider, the same as the computer's ChatDivider. It is not a message: nothing copies or sends it.
+ */
+export function ChatDivider({ line, live, spoken }: { line: string; live?: boolean; spoken?: string }) {
   const { colors } = useTheme();
-  const name = useRouteName();
-  const line = handoffLine(step, name);
   const rule = { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.line };
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 24 }} accessible accessibilityLabel={line}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 24 }} accessible accessibilityLabel={spoken ?? line}>
       <View style={rule} />
-      <T variant="caption" color={step.status === "running" ? "ink2" : "muted"} numberOfLines={2} style={{ flexShrink: 1, textAlign: "center", fontWeight: step.status === "running" ? "600" : "400" }}>
+      <T variant="caption" color={live ? "ink2" : "muted"} numberOfLines={2} style={{ flexShrink: 1, textAlign: "center", fontWeight: live ? "600" : "400" }}>
         {line}
       </T>
       <View style={rule} />
     </View>
   );
+}
+
+/** One handoff as a divider in the chat. */
+export function HandoffDivider({ step }: { step: RouteStep }) {
+  const name = useRouteName();
+  return <ChatDivider line={handoffLine(step, name)} live={step.status === "running"} />;
 }
 
 /** The route's page for a turn. */

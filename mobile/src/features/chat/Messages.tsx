@@ -2,7 +2,8 @@
 // and the line for a turn that ended without finishing. Which rows there are, in which order, is turn.ts.
 import { routedLabel } from "@/features/projects/coordinator";
 import { routerLabel, turnTag } from "@/features/models/modelRouter";
-import { TurnTag } from "./TurnRoute";
+import { ChatDivider, TurnTag } from "./TurnRoute";
+import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./modelSwitch";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { BookOpen, Check, CheckSquare, ChevronDown, ChevronRight, CircleAlert, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, Layers, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
@@ -879,6 +880,8 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       </SwipeRow>
     );
   }
+  // A model switch: "<previous> → <selected>" as a divider, where it happened.
+  if (isModelSwitch(message)) return <ChatDivider line={modelSwitchLine(message)} spoken={modelSwitchSpoken(message)} />;
   if (message.role === "command") {
     const hasSurfaces = !!message.a2uiSurfaces?.length;
     return (

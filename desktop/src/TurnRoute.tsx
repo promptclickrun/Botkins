@@ -1,6 +1,7 @@
 // A turn's route: every handoff between models in one turn, as Botkins Router and model
 // failover made them (desktop/router.mjs, desktop/workspace.mjs retryHeld; `run.route`).
-// - HandoffDivider: one thin centred line in the chat where a handoff happened, live while the turn runs.
+// - ChatDivider: one thin centred line in the chat; HandoffDivider (a handoff, live while the turn runs) and the
+//   model-switch divider (src/shared/modelSwitch.ts) both use it.
 // - TurnTag: the button under a turn's reply: its model, its mode and how it was routed. It opens RoutePanel.
 // - RoutePanel: the side pane's Route tab: each handoff in order with its model, time and tokens, then why.
 // Words come from src/shared/modelRouter.ts, which the phone uses too.
@@ -10,13 +11,22 @@ import { handoffLine, LEVEL_TEXT, reasonWords, routeRows, routerDetail, turnTag,
 
 type Name = (model: string) => string;
 
-/** One handoff as a divider in the chat. Never sent to a model, copied or read aloud: it is not a message. */
-export function HandoffDivider({ step, name }: { step: RouteStep; name: Name }) {
+/**
+ * A thin centred line in the chat between two rules: a handoff between models, a model switch
+ * ("Claude Sonnet 4.5 → GPT-6.2 Sol"), an agent call. One component for every divider, so they all look alike.
+ * Never sent to a model or copied: it is not a message. `spoken` is what a screen reader says when it differs.
+ */
+export function ChatDivider({ line, live, spoken, id }: { line: string; live?: boolean; spoken?: string; id?: string }) {
   return (
-    <div className={"handoff-divider" + (step.status === "running" ? " live" : "")} role="note">
-      <span>{handoffLine(step, name)}</span>
+    <div id={id} className={"handoff-divider" + (live ? " live" : "")} role="note" aria-label={spoken}>
+      <span>{line}</span>
     </div>
   );
+}
+
+/** One handoff as a divider in the chat. */
+export function HandoffDivider({ step, name }: { step: RouteStep; name: Name }) {
+  return <ChatDivider line={handoffLine(step, name)} live={step.status === "running"} />;
 }
 
 /** The dividers of a turn's handoffs that the chat shows: a failover already has its own line there. */

@@ -308,7 +308,8 @@ export function quotedPrompt(prompt, quote) {
 export function forkTranscript(messages, botName, cap = 30000) {
   const lines = [];
   for (const m of messages) {
-    if (!m.text?.trim()) continue;
+    // A model-switch divider is a line in the chat, never part of the conversation a model reads.
+    if (!m.text?.trim() || m.modelSwitch) continue;
     const who = m.role === "user" ? "User" : m.role === "command" ? "Command" : botName;
     let text = m.text.trim();
     if (m.quote) text = "(replying to: " + m.quote.trim().slice(0, 400) + ")\n" + text;
@@ -365,7 +366,8 @@ export function compactionTranscript(chat, botName, { end = chat.messages?.lengt
   const seenRuns = new Set();
   const lines = [];
   for (const m of messages) {
-    if (!m.text?.trim()) continue;
+    // A model-switch divider is a line in the chat, never part of the conversation a model reads.
+    if (!m.text?.trim() || m.modelSwitch) continue;
     const who = m.role === "user" ? "User" : m.role === "command" ? "Command" : botName;
     let text = m.text.trim();
     if (m.quote) text = "(replying to: " + m.quote.trim().slice(0, 400) + ")\n" + text;
