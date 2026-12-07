@@ -78,6 +78,15 @@ export class WorkspaceWriter {
     turn.from = Math.min(turn.from, Math.max(0, index));
   }
 
+  // A row inserted or changed at `index` (a model-switch divider put ahead of the turn's own message): the next
+  // checkpoint replaces the suffix from there, so the saved prefix never misses it or repeats a shifted row.
+  rowsChanged(run, index) {
+    const turn = this.turns.get(run);
+    if (!turn || !Number.isSafeInteger(index) || index < 0) return;
+    turn.from = Math.min(turn.from, index);
+    this.dirty.add(run);
+  }
+
   checkpoint(indexMessages) {
     mkdirSync(this.directory, { recursive: true, mode: 0o700 });
     for (const run of this.dirty) {

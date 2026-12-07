@@ -186,3 +186,26 @@ test("A → B → C: two dividers in order, the same after a restart", async (t)
   assert.deepEqual(lines(again, id), ["Mid → Small", "Small → Big"]);
   assert.deepEqual(again.chat(id).messages.map((m) => m.text), order);
 });
+
+test("an explicit pick in a Project or group chat records one divider; a bot default leaves them alone", async (t) => {
+  const { open } = setup(t);
+  const ws = open();
+  const id = await chatWithHistory(ws);
+  Object.assign(ws.chat(id), { projectChat: true, projectId: "p1", botIds: ["pip", "scout"] });
+  await ws.setModel("chat", id, { model: "small-1", provider: "copilot" });
+  assert.deepEqual(lines(ws, id), ["Mid → Small"], "exactly one divider for the chat-level change");
+  await ws.setModel("chat", id, { model: "small-1", provider: "copilot" });
+  assert.equal(dividers(ws, id).length, 1, "the same model again: no divider");
+  ws.flushSave();
+  assert.deepEqual(lines(open(), id), ["Mid → Small"], "kept after a reload");
+  // A group chat with no model of its own is not moved by one bot's default.
+  const group = await chatWithHistory(ws);
+  Object.assign(ws.chat(group), { botIds: ["pip", "scout"] });
+  await ws.setModel("bot", "pip", { model: "big-1", provider: "copilot" });
+  assert.equal(dividers(ws, group).length, 0);
+  // A Project chat with no messages yet has nothing to divide.
+  const empty = ws.createChat("pip");
+  Object.assign(ws.chat(empty), { projectChat: true, projectId: "p1" });
+  await ws.setModel("chat", empty, { model: "big-1", provider: "copilot" });
+  assert.equal(dividers(ws, empty).length, 0);
+});

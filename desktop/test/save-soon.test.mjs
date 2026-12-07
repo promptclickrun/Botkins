@@ -173,3 +173,32 @@ test("a partial voice insertion or correction before the checkpoint boundary kee
   ws.recordVoiceLine(chatId, "older", "Starting to speak", false);
   checkpoint(" continued");
 });
+
+test("a model-switch divider put ahead of a turn's saved message survives a checkpoint-only reload", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const dir = tempDir(t);
+  const ready = Promise.withResolvers();
+  const { client } = fakeClient((_id, _options, session) => {
+    ready.resolve(session);
+    return new Promise(() => {});
+  });
+  const ws = new Workspace(dir, client, () => {}, { storage: "json" });
+  const chatId = ws.createChat("pip");
+  void ws.send(chatId, "Run on the new model");
+  const session = await ready.promise;
+  // The full save holds the active turn's user row last; the checkpoint boundary sits after it.
+  ws.save();
+  const chat = ws.chat(chatId);
+  const run = ws.active.get(chatId).run;
+  const at = chat.messages.findIndex(m => m.role === "user" && m.runId === run.id);
+  ws.router.noteParentSwitch(Object.assign(chat, { routerShown: { level: "balanced", choice: { model: "mid-1", provider: "copilot" } }, router: { choice: { model: "big-1", provider: "copilot" } } }), run, "balanced", []);
+  assert.equal(chat.messages[at].modelSwitch?.cause, "router");
+  // Only a checkpoint follows: no other full save.
+  ws.active.get(chatId).nextCheckpoint = 0;
+  session.emit({ type: "assistant.message_delta", data: { deltaContent: "draft" } });
+  t.mock.timers.tick(750);
+  const saved = readWorkspace(join(dir, "workspace.json")).chats.find(c => c.id === chatId).messages;
+  const turn = saved.filter(m => m.modelSwitch || m.runId === run.id);
+  assert.deepEqual(turn.map(m => (m.modelSwitch ? "divider" : m.role)), ["divider", "user"], "exactly [divider, user] for that turn");
+  assert.equal(saved.filter(m => m.role === "user" && m.runId === run.id).length, 1, "the user row is never repeated");
+});

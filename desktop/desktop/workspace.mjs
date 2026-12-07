@@ -1301,12 +1301,14 @@ export class Workspace {
   }
   /**
    * The chats a model change in `scope` reaches, each with the model it names now: the chat itself, or for a bot
-   * every chat of it with no model of its own. Helpers, temporary and group chats get no divider.
+   * every one-bot chat of it with no model of its own. Helpers and temporary chats get no divider.
    */
   chosenModels(scope, id) {
-    const reached = scope === "chat" ? [this.chat(id)].filter(Boolean) : scope === "bot" ? this.state.chats.filter((c) => c.botId === id && !c.model) : [];
+    // The person's own pick for a chat reaches it whatever kind it is (a group or Project chat too). A bot's default
+    // reaches only its one-bot chats: a group chat speaks with several bots' models.
+    const reached = scope === "chat" ? [this.chat(id)].filter(Boolean) : scope === "bot" ? this.state.chats.filter((c) => c.botId === id && !c.model && !isGroup(c)) : [];
     // A chat with no messages yet (one just opened or made) has nothing to divide.
-    return reached.filter((c) => c.messages?.length && !c.helper && !c.temporary && !isGroup(c)).map((chat) => ({ chat, choice: this.chosenModel(chat) }));
+    return reached.filter((c) => c.messages?.length && !c.helper && !c.temporary).map((chat) => ({ chat, choice: this.chosenModel(chat) }));
   }
   /** One "<previous> → <selected>" divider in each chat whose model a change moved (desktop/model-switch.mjs). */
   async noteModelSwitches(before, cause) {
