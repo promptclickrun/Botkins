@@ -155,7 +155,7 @@ struct ShortcutAgent: AppEntity {
     @IntentParameterDependency<SendBotkinsChat>(\.$computer) var send
     @IntentParameterDependency<StartBotkinsVoiceChat>(\.$computer) var voice
     private func host() -> String? {
-      guard let id = send?.computer?.id ?? voice?.computer?.id, id != ShortcutHost.current.id else { return nil }
+      guard let id = send?.computer.id ?? voice?.computer.id, id != ShortcutHost.current.id else { return nil }
       return id
     }
     private func agents(_ catalog: Catalog) -> [ShortcutAgent] {
@@ -201,12 +201,14 @@ struct ShortcutModel: AppEntity {
   }
 
   struct ModelQuery: EntityQuery {
-    @IntentParameterDependency<SendBotkinsChat>(\.$computer, \.$agent) var intent
+    // Separate dependencies: an empty optional Computer must not hide the chosen Agent.
+    @IntentParameterDependency<SendBotkinsChat>(\.$agent) var intent
+    @IntentParameterDependency<SendBotkinsChat>(\.$computer) var chosen
     private func models(_ catalog: Catalog) -> [ShortcutModel] {
       catalog.models.map { ShortcutModel(host: catalog.host, key: $0.key, name: $0.name, provider: $0.provider, label: $0.label, efforts: $0.efforts) }
     }
     func suggestedEntities() async throws -> [ShortcutModel] {
-      let fields = (try? intent?.agent.fields(computer: intent?.computer)) ?? intent?.agent.fields
+      let fields = (try? intent?.agent.fields(computer: chosen?.computer)) ?? intent?.agent.fields
       return models(try await Catalog.load(host: fields?["host"], models: true))
     }
     func entities(for identifiers: [String]) async throws -> [ShortcutModel] {
@@ -276,13 +278,16 @@ struct ShortcutWorkflow: AppEntity {
 
 @available(iOS 17.0, *)
 struct ThinkingLevels: DynamicOptionsProvider {
-  @IntentParameterDependency<SendBotkinsChat>(\.$computer, \.$agent, \.$model) var intent
+  // One dependency per parameter: an empty optional one would hide the others.
+  @IntentParameterDependency<SendBotkinsChat>(\.$agent) var intent
+  @IntentParameterDependency<SendBotkinsChat>(\.$model) var picked
+  @IntentParameterDependency<SendBotkinsChat>(\.$computer) var chosen
   func results() async throws -> ItemCollection<String> {
     let levels: [String]
-    if let model = intent?.model {
+    if let model = picked?.model {
       levels = model.efforts
     } else {
-      let agent = (try? intent?.agent.fields(computer: intent?.computer)) ?? intent?.agent.fields ?? [:]
+      let agent = (try? intent?.agent.fields(computer: chosen?.computer)) ?? intent?.agent.fields ?? [:]
       let catalog = try await Catalog.load(host: agent["host"], models: true)
       let bot = agent["bot"].map { id in catalog.bots.first { $0.id == id } } ?? catalog.bots.first
       levels = catalog.models.first { $0.key == bot?.model }?.efforts ?? []
