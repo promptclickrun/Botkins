@@ -624,3 +624,75 @@ test("a lazily loaded finished step's input is read from SQLite when artifact hi
   assert.equal(step.more, true);
   assert.equal(ws.stepDetail("c1", "r1", "s1", { maxChars: 0 }).input, input, "maxChars 0 returns the whole input");
 });
+
+test("messages_fts backfills pre-FTS databases, tracks edits/deletes incrementally, and survives VACUUM", (t) => {
+  const dir = tempDir(t);
+  const dbPath = join(dir, WORKSPACE_DB_FILENAME);
+  const store = new SqliteWorkspaceStore(dbPath);
+  const state = {
+    bots: [{ id: "pip", name: "Pip", role: "Helper", instructions: "Help.", face: "idle" }],
+    chats: [
+      {
+        id: "c1",
+        botId: "pip",
+        title: "Browser Extension",
+        time: 1000,
+        messages: [
+          { role: "user", text: "Check PR #250 for the relay worker", time: 1001 },
+          { role: "assistant", text: "Deployed café telemetry over tailscale", time: 1002 },
+        ],
+      },
+      {
+        id: "c2",
+        botId: "pip",
+        title: "Disk Cleanup",
+        time: 2000,
+        messages: [{ role: "user", text: "Free space on internal APFS volume", time: 2001 }],
+      },
+    ],
+    runs: [],
+    settings: {},
+  };
+  store.save(state, new Map());
+  assert.equal(store.hasMessagesFts(), true, "FTS5 trigram table should be available on Node SQLite");
+
+  // Simulate a pre-FTS workspace.db by dropping FTS tables and the backfill flag.
+  store.db.exec("DROP TABLE messages_fts; DROP TABLE messages_fts_doc; DELETE FROM kv WHERE key = '__messages_fts_v1';");
+  store.close();
+
+  const reopened = new SqliteWorkspaceStore(dbPath);
+  t.after(() => reopened.close());
+  assert.equal(reopened.hasMessagesFts(), true);
+  assert.deepEqual(
+    reopened.searchMessagesFts(["#250", "relay worker"]),
+    [{ chatId: "c1", seq: 0 }],
+    "streaming backfill indexes existing messages on open"
+  );
+  assert.deepEqual(
+    reopened.searchMessagesFts(["café", "tailscale"]),
+    [{ chatId: "c1", seq: 1 }],
+    "unicode case folding works via FTS5 trigram index"
+  );
+
+  // Incremental append, in-place edit, and chat deletion.
+  const loaded = reopened.load();
+  loaded.chats[0].messages[0].text = "Updated PR #999 for the fast indexer";
+  loaded.chats[0].messages.push({ role: "user", text: "Brand new appended sentinel phrase", time: 1003 });
+  loaded.chats.splice(1, 1); // delete c2
+  reopened.save(loaded, new Map());
+
+  assert.deepEqual(reopened.searchMessagesFts(["#250"]), [], "edited message's old text is removed from FTS");
+  assert.deepEqual(reopened.searchMessagesFts(["#999", "fast indexer"]), [{ chatId: "c1", seq: 0 }]);
+  assert.deepEqual(reopened.searchMessagesFts(["sentinel phrase"]), [{ chatId: "c1", seq: 2 }]);
+  assert.deepEqual(reopened.searchMessagesFts(["apfs volume"]), [], "deleted chat's FTS rows are removed");
+
+  // VACUUM must preserve doc_id -> FTS rowid alignment for search, subsequent edits, and truncation.
+  reopened.db.exec("VACUUM;");
+  assert.deepEqual(reopened.searchMessagesFts(["sentinel phrase"]), [{ chatId: "c1", seq: 2 }]);
+  loaded.chats[0].messages[2].text = "Post-vacuum rewritten sentinel phrase";
+  loaded.chats[0].messages.splice(1, 1); // truncate tail/middle (shifts seq 2 -> seq 1)
+  reopened.save(loaded, new Map());
+  assert.deepEqual(reopened.searchMessagesFts(["tailscale"]), [], "deleted row after VACUUM is removed from FTS");
+  assert.deepEqual(reopened.searchMessagesFts(["post-vacuum rewritten"]), [{ chatId: "c1", seq: 1 }]);
+});
+

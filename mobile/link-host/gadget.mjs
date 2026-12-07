@@ -432,8 +432,7 @@ export class Gadgets {
   add(input) {
     const { publicKey, name, board, botId } = cleanIntroduction(input);
     const host = this.host;
-    const bots = host.backend.snapshot().bots ?? [];
-    if (botId && !bots.some((bot) => bot.id === botId)) throw new Failure("This bot no longer exists.");
+    if (botId && !host.botOf(botId)) throw new Failure("This bot no longer exists.");
     // A key no session could ever be opened with (a low-order point) is refused here, in words.
     try {
       agree(host.store.data.keys, publicKey);
@@ -463,9 +462,11 @@ export class Gadgets {
   }
 
   /** The gadget's chat as the app has it now, with its messages. Undefined when it has none, or it is gone. */
-  chatOf(device, state = this.host.backend.snapshot()) {
+  chatOf(device, state) {
     const id = device.gadget?.chatId;
-    return id ? (state.chats ?? []).find((chat) => chat.id === id && !chat.hostDispatch) : undefined;
+    if (!id) return undefined;
+    const chat = state ? (state.chats ?? []).find((item) => item.id === id) : this.host.chatOf(id);
+    return chat && !chat.hostDispatch ? chat : undefined;
   }
   /** The two parts a gadget follows, each with a version that changes only when its content does. */
   view(device, parts) {
@@ -541,7 +542,7 @@ export class Gadgets {
     const device = this.gadget(id);
     const { botId, ...rest } = patch && typeof patch === "object" ? patch : {};
     if (botId !== undefined) {
-      if (typeof botId !== "string" || !(this.host.backend.snapshot().bots ?? []).some((bot) => bot.id === botId)) throw new Failure("This bot no longer exists.");
+      if (typeof botId !== "string" || !this.host.botOf(botId)) throw new Failure("This bot no longer exists.");
     }
     // Checked whole before anything is kept, so a bad value changes nothing.
     const clean = cleanSettings(rest);
@@ -574,17 +575,16 @@ export class Gadgets {
   }
   /** Another bot, another chat, or a new chat with the next thing said. */
   set(device, input) {
-    const state = this.host.backend.snapshot();
     const patch = {};
     if (typeof input?.botId === "string") {
-      if (!(state.bots ?? []).some((bot) => bot.id === input.botId)) throw new Failure("This bot no longer exists.");
+      if (!this.host.botOf(input.botId)) throw new Failure("This bot no longer exists.");
       patch.botId = input.botId;
       // The chat was with the bot before.
       patch.chatId = null;
     }
     if (typeof input?.chatId === "string") {
-      const chat = (state.chats ?? []).find((item) => item.id === input.chatId && !item.hostDispatch);
-      if (!chat) throw new Failure("This chat no longer exists.");
+      const chat = this.host.chatOf(input.chatId);
+      if (!chat || chat.hostDispatch) throw new Failure("This chat no longer exists.");
       patch.chatId = chat.id;
       patch.botId = chat.botId;
     }
@@ -692,7 +692,7 @@ export class Gadgets {
     const host = this.host;
     const id = String(input?.reply ?? "");
     const at = id.lastIndexOf(":");
-    const chat = (host.backend.snapshot().chats ?? []).find((item) => item.id === id.slice(0, at));
+    const chat = at > 0 ? host.chatOf(id.slice(0, at)) : undefined;
     const message = at > 0 ? chat?.messages?.[Number(id.slice(at + 1))] : undefined;
     if (!message || message.role !== "assistant") throw new Failure("That reply is gone.");
     const { parts } = this.words(message.text);

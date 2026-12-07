@@ -559,8 +559,13 @@ function importStateIntoDb(db, state) {
       DELETE FROM bots;
       DELETE FROM bot_tool_policy;
       DELETE FROM tool_usage;
-      DELETE FROM kv WHERE key NOT LIKE '\\_\\_%' ESCAPE '\\';
+      DELETE FROM kv WHERE key NOT LIKE '\\_\\_%' ESCAPE '\\' OR key = '__messages_fts_v1';
     `);
+    try {
+      db.exec("DELETE FROM messages_fts; DELETE FROM messages_fts_doc;");
+    } catch {
+      // FTS5 tables are created lazily on open() and may not exist yet during initial migration.
+    }
 
     const botSeen = new Set();
     for (let i = 0; i < (state.bots ?? []).length; i++) {
@@ -1178,6 +1183,88 @@ export class SqliteWorkspaceStore {
     } catch {
       this._hasFts5 = false;
     }
+
+    // Optional FTS5 trigram index for fast substring/phrase session_search over `messages`.
+    // Backed by an explicit integer `doc_id` mapping table (`messages_fts_doc`) so rowids remain
+    // stable across `VACUUM` and deletes/updates stay O(1).
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS messages_fts_doc (
+          doc_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          chat_id TEXT NOT NULL,
+          seq INTEGER NOT NULL,
+          UNIQUE (chat_id, seq)
+        );
+        CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+          chat_id UNINDEXED,
+          seq UNINDEXED,
+          body,
+          tokenize='trigram'
+        );
+      `);
+      this._stmt.selectMsgFtsDoc = db.prepare(
+        "SELECT doc_id FROM messages_fts_doc WHERE chat_id = ? AND seq = ?",
+      );
+      this._stmt.insertMsgFtsDoc = db.prepare(
+        "INSERT INTO messages_fts_doc (chat_id, seq) VALUES (?, ?)",
+      );
+      this._stmt.deleteMsgFtsDoc = db.prepare(
+        "DELETE FROM messages_fts_doc WHERE chat_id = ? AND seq = ?",
+      );
+      this._stmt.deleteMsgFtsDocsFrom = db.prepare(
+        "DELETE FROM messages_fts_doc WHERE chat_id = ? AND seq >= ?",
+      );
+      this._stmt.deleteMsgFtsDocsChat = db.prepare(
+        "DELETE FROM messages_fts_doc WHERE chat_id = ?",
+      );
+      this._stmt.insertMsgFts = db.prepare(
+        "INSERT INTO messages_fts (rowid, chat_id, seq, body) VALUES (?, ?, ?, ?)",
+      );
+      this._stmt.deleteMsgFtsByRowid = db.prepare(
+        "DELETE FROM messages_fts WHERE rowid = ?",
+      );
+      this._stmt.deleteMsgFtsFrom = db.prepare(
+        "DELETE FROM messages_fts WHERE rowid IN (SELECT doc_id FROM messages_fts_doc WHERE chat_id = ? AND seq >= ?)",
+      );
+      this._stmt.deleteMsgFtsChat = db.prepare(
+        "DELETE FROM messages_fts WHERE rowid IN (SELECT doc_id FROM messages_fts_doc WHERE chat_id = ?)",
+      );
+      this._stmt.searchMsgFts = db.prepare(
+        "SELECT chat_id, seq FROM messages_fts WHERE messages_fts MATCH ?",
+      );
+      this._stmt.searchMsgFtsInChat = db.prepare(
+        "SELECT chat_id, seq FROM messages_fts WHERE messages_fts MATCH ? AND chat_id = ?",
+      );
+      this._hasMessagesFts = true;
+
+      // One-time backfill for existing workspaces upgrading to messages_fts.
+      // Guarded by a `__`-prefixed kv marker (ignored by `load()` and `exportStateFromDb()`,
+      // and cleared on full `importStateIntoDb()` re-imports).
+      if (this._stmt.selectKv.get("__messages_fts_v1")?.value !== "1") {
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          db.exec("DELETE FROM messages_fts; DELETE FROM messages_fts_doc;");
+          const backfillStmt = db.prepare(
+            "SELECT chat_id, seq, json_extract(data, '$.text') AS text FROM messages WHERE role IN ('user', 'assistant')",
+          );
+          const rows = typeof backfillStmt.iterate === "function" ? backfillStmt.iterate() : backfillStmt.all();
+          for (const row of rows) {
+            if (typeof row.text !== "string" || !row.text.length) continue;
+            const docId = Number(this._stmt.insertMsgFtsDoc.run(row.chat_id, row.seq).lastInsertRowid);
+            this._stmt.insertMsgFts.run(docId, row.chat_id, row.seq, row.text.toLowerCase());
+          }
+          this._stmt.upsertKv.run("__messages_fts_v1", "1");
+          db.exec("COMMIT");
+        } catch (error) {
+          try {
+            db.exec("ROLLBACK");
+          } catch {}
+          throw error;
+        }
+      }
+    } catch {
+      this._hasMessagesFts = false;
+    }
   }
 
   /**
@@ -1632,6 +1719,10 @@ export class SqliteWorkspaceStore {
         chat.archived ? 1 : 0,
         serializeObjectExcept(chat, "messages", "schedules"),
       );
+      if (this._hasMessagesFts) {
+        this._stmt.deleteMsgFtsChat.run(chatId);
+        this._stmt.deleteMsgFtsDocsChat.run(chatId);
+      }
       const msgSnaps = [];
       const msgs = Array.isArray(chat.messages) ? chat.messages : [];
       for (let m = 0; m < msgs.length; m++) {
@@ -1644,6 +1735,7 @@ export class SqliteWorkspaceStore {
           Number.isFinite(msg?.time) ? msg.time : null,
           JSON.stringify(msg),
         );
+        this._syncMessageFts(chatId, m, msg);
         msgSnaps.push(snapshotValue(msg));
       }
       let schedSnaps = null;
@@ -1703,6 +1795,7 @@ export class SqliteWorkspaceStore {
           Number.isFinite(msg?.time) ? msg.time : null,
           JSON.stringify(msg),
         );
+        this._syncMessageFts(chatId, m, msg);
         prevMsgs[m] = snapshotValue(msg);
       }
     }
@@ -1717,10 +1810,15 @@ export class SqliteWorkspaceStore {
           Number.isFinite(msg?.time) ? msg.time : null,
           JSON.stringify(msg),
         );
+        this._syncMessageFts(chatId, m, msg);
         prevMsgs.push(snapshotValue(msg));
       }
     } else if (msgs.length < prevMsgs.length) {
       this._stmt.deleteMsgsFrom.run(chatId, msgs.length);
+      if (this._hasMessagesFts) {
+        this._stmt.deleteMsgFtsFrom.run(chatId, msgs.length);
+        this._stmt.deleteMsgFtsDocsFrom.run(chatId, msgs.length);
+      }
       prevMsgs.length = msgs.length;
     }
 
@@ -2236,6 +2334,10 @@ export class SqliteWorkspaceStore {
     for (const oldChatId of this._chatsSnap.keys()) {
       if (!nextChatIds.has(oldChatId)) {
         this._stmt.deleteChat.run(oldChatId);
+        if (this._hasMessagesFts) {
+          this._stmt.deleteMsgFtsChat.run(oldChatId);
+          this._stmt.deleteMsgFtsDocsChat.run(oldChatId);
+        }
         this._chatsSnap.delete(oldChatId);
         this._chatSortKey.delete(oldChatId);
       }
@@ -2583,6 +2685,68 @@ export class SqliteWorkspaceStore {
         if (out.length >= cap) break;
       }
       return out;
+    } catch {
+      return null;
+    }
+  }
+
+  _syncMessageFts(chatId, seq, msg) {
+    if (!this._hasMessagesFts) return;
+    const prev = this._stmt.selectMsgFtsDoc.get(chatId, seq);
+    if (prev) this._stmt.deleteMsgFtsByRowid.run(prev.doc_id);
+    const indexable =
+      (msg?.role === "user" || msg?.role === "assistant") &&
+      typeof msg?.text === "string" &&
+      msg.text.length > 0;
+    if (indexable) {
+      const docId = prev
+        ? prev.doc_id
+        : Number(this._stmt.insertMsgFtsDoc.run(chatId, seq).lastInsertRowid);
+      this._stmt.insertMsgFts.run(docId, chatId, seq, msg.text.toLowerCase());
+    } else if (prev) {
+      this._stmt.deleteMsgFtsDoc.run(chatId, seq);
+    }
+  }
+
+  /** Whether the SQLite FTS5 trigram index for chat messages is available. */
+  hasMessagesFts() {
+    return !this.closed && !!this._hasMessagesFts && !!this.db;
+  }
+
+  /**
+   * O(1) check whether a chat's in-memory `messages` array matches what is currently synced in SQLite
+   * (so `session_search` can use `messages_fts` safely without missing unsaved appends/edits/truncations).
+   */
+  isChatMessagesSynced(chat) {
+    if (!this.hasMessagesFts() || !chat?.id) return false;
+    const tracker = this._chatsSnap.get(chat.id);
+    if (!tracker) return false;
+    const msgs = Array.isArray(chat.messages) ? chat.messages : [];
+    const prev = tracker.msgSnaps;
+    if (prev.length !== msgs.length) return false;
+    if (msgs.length === 0) return true;
+    return sameSnapshot(prev[0], msgs[0]) && sameSnapshot(prev[msgs.length - 1], msgs[msgs.length - 1]);
+  }
+
+  /**
+   * Query the `messages_fts` trigram index for candidate `{ chatId, seq }` message hits matching all
+   * terms with >= 3 Unicode code points. Returns `null` when FTS5 cannot answer (caller falls back).
+   */
+  searchMessagesFts(terms, { chatId } = {}) {
+    if (!this.hasMessagesFts()) return null;
+    const trigramTerms = [];
+    for (const raw of Array.isArray(terms) ? terms : []) {
+      if (typeof raw !== "string" || raw.includes("\0")) continue;
+      const low = raw.toLowerCase();
+      if ([...low].length >= 3) trigramTerms.push(low);
+    }
+    if (!trigramTerms.length) return null;
+    const matchQuery = trigramTerms.map((t) => `"${t.replace(/"/g, '""')}"`).join(" ");
+    try {
+      const rows = chatId
+        ? this._stmt.searchMsgFtsInChat.all(matchQuery, String(chatId))
+        : this._stmt.searchMsgFts.all(matchQuery);
+      return rows.map((row) => ({ chatId: row.chat_id, seq: Number(row.seq) }));
     } catch {
       return null;
     }
