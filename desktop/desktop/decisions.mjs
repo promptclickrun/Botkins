@@ -170,7 +170,12 @@ function checkAnswer(key, question, answer) {
 export async function decide({ endpoint, model, state, questions, fetch: fetcher = globalThis.fetch, timeoutMs = DECISION_TIMEOUT_MS, now = Date.now }) {
   if (!endpoint?.url) throw Object.assign(new Error("The decision model's provider isn't set up."), { code: "DECISION_UNAVAILABLE" });
   // Botkins speaks "noul" on the wire; "boolean" is accepted as its other name.
-  const wire = Object.fromEntries(Object.entries(questions).map(([key, q]) => [key, { ...q, type: q.type === "boolean" ? "noul" : q.type }]));
+  const wire = Object.fromEntries(
+    Object.entries(questions).map(([key, q]) => {
+      const { optional: _opt, ...rest } = q;
+      return [key, { ...rest, type: q.type === "boolean" ? "noul" : q.type }];
+    }),
+  );
   const started = now();
   let response;
   try {
@@ -200,7 +205,10 @@ export async function decide({ endpoint, model, state, questions, fetch: fetcher
   if (!body || typeof body !== "object" || !body.answers || typeof body.answers !== "object")
     throw Object.assign(new Error("The decision model's answer had no answers."), { code: "DECISION_MALFORMED" });
   const answers = {};
-  for (const [key, question] of Object.entries(wire)) answers[key] = checkAnswer(key, question, body.answers[key]);
+  for (const [key, question] of Object.entries(wire)) {
+    if (body.answers[key] === undefined && questions[key]?.optional) continue;
+    answers[key] = checkAnswer(key, question, body.answers[key]);
+  }
   const u = body.usage ?? {};
   const usage = {
     input: Number.isFinite(u.input_tokens) ? u.input_tokens : Number.isFinite(u.prompt_tokens) ? u.prompt_tokens : 0,

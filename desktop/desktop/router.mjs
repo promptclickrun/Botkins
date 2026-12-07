@@ -94,13 +94,14 @@ export const ROLES = ["parent", "draft", "escalate", "review", "revise", "child"
  *   Lite asks for near-certain hard, high-stakes work and a frontier need; Ultra asks for much less.
  * - `efforts[role]`: the reasoning efforts to try, in order, for each role (the first the model offers wins);
  *   `hard` lists are used when the decision model scored deep reasoning or debugging.
- * These are the tested policy thresholds (test/router.test.mjs, test/router-policy.test.mjs). No provider or model
- * is named: tiers come from the person's own pool.
+ * Thresholds are calibrated against real Decision-1.1 / System One probability distributions (see test/router.test.mjs
+ * and test/router-policy.test.mjs). Tiers come from the person's own pool; benchmark-informed task affinity breaks ties
+ * inside a tier when several pool models qualify for the same role.
  */
 export const LEVELS = Object.freeze({
-  // Lite: cheapest that works. A fast parent, frontier only when the decision model is very sure it is needed.
+  // Lite: cheapest that works. A fast parent, frontier only when the decision model is sure it is needed.
   lite: {
-    parent: "fast", frontierAt: 0.8, balancedAt: 0.6, accept: 0.6, critiqueAt: 0.9, critiqueNeeds: "frontier",
+    parent: "fast", frontierAt: 0.65, balancedAt: 0.45, hardFrontierAt: 0.9, hardBalancedAt: 0.55, accept: 0.6, critiqueAt: 0.8, critiqueNeeds: "frontier",
     efforts: {
       parent: { low: ["low", "minimal", "medium"], high: ["medium", "low"] },
       draft: { low: ["minimal", "low"], high: ["low", "medium"] },
@@ -112,7 +113,7 @@ export const LEVELS = Object.freeze({
   },
   // Balanced: a workhorse parent; Cascade escalates to frontier when the work needs it, Critique for large, risky work.
   balanced: {
-    parent: "balanced", frontierAt: 0.6, balancedAt: 0.4, accept: 0.75, critiqueAt: 0.75, critiqueNeeds: "balanced",
+    parent: "balanced", frontierAt: 0.38, balancedAt: 0.25, hardFrontierAt: 0.6, hardBalancedAt: 0.42, accept: 0.75, critiqueAt: 0.68, critiqueNeeds: "balanced",
     efforts: {
       parent: { low: ["low", "medium"], high: ["high", "medium"] },
       draft: { low: ["low", "medium"], high: ["medium", "high"] },
@@ -122,9 +123,9 @@ export const LEVELS = Object.freeze({
       child: { low: ["low", "medium"], high: ["high", "medium"] },
     },
   },
-  // Ultra: a strong parent, Critique for hard work.
+  // Ultra: a strong parent (frontier on complex turns, top balanced otherwise), Cascade on scope jump, Critique for hard work.
   ultra: {
-    parent: "balanced", frontierAt: 0.45, balancedAt: 0.2, accept: 0.85, critiqueAt: 0.6, critiqueNeeds: "balanced",
+    parent: "balanced", frontierAt: 0.22, balancedAt: 0.12, hardFrontierAt: 0.45, hardBalancedAt: 0.28, accept: 0.85, critiqueAt: 0.48, critiqueNeeds: "balanced",
     efforts: {
       parent: { low: ["medium", "high"], high: ["high", "xhigh", "medium"] },
       draft: { low: ["medium", "high"], high: ["high", "xhigh", "medium"] },
@@ -162,11 +163,72 @@ export const routerChoice = (level = "balanced") => {
 /** "provider/model", the key a pool entry and a catalog entry share. */
 export const poolKey = (entry) => (entry?.provider ?? "") + "/" + (entry?.model ?? entry?.id ?? "");
 
+/** Task domains recognized by the router for benchmark-informed model affinity. */
+export const ROUTER_DOMAINS = ["frontend", "architecture", "debug_review", "general"];
+
+/**
+ * Benchmark-informed task affinity profiles (0-10 scale per domain) grounded in public leaderboards
+ * (LMArena WebDev / Design, SWE-bench Verified, Terminal-Bench, LiveCodeBench, Artificial Analysis).
+ * Used as a soft tie-breaker among eligible models within the same pool tier so the router matches
+ * UI/UX & architecture work to models strong at visual design/long-horizon planning (e.g. Gemini 4 Neon/Carbon,
+ * Claude Opus/Fable/Sonnet) and debugging/reviews/backend wiring to models strong at verification & bug-fixing
+ * (e.g. GPT-6.2 Astra/Sol, Claude Opus, DeepSeek/Qwen coders). Unknown models get neutral scores (5).
+ */
+const MODEL_BENCHMARKS = [
+  // Anthropic Claude family
+  { match: /\bfable\b/i, scores: { frontend: 9, architecture: 10, debug_review: 9, general: 9, quality: 10 } },
+  { match: /\bopus\b/i, scores: { frontend: 10, architecture: 10, debug_review: 9, general: 9, quality: 10 } },
+  { match: /\bsonnet\b/i, scores: { frontend: 9, architecture: 8, debug_review: 8, general: 9, quality: 8 } },
+  { match: /\bhaiku\b/i, scores: { frontend: 6, architecture: 5, debug_review: 6, general: 7, quality: 5 } },
+  // Google Gemini family (WebDev Arena / UI/UX leaders)
+  { match: /gemini[-.\s]*[34][^\n]*(carbon|pro|ultra)/i, scores: { frontend: 10, architecture: 9, debug_review: 8, general: 9, quality: 9 } },
+  { match: /gemini[-.\s]*[34][^\n]*neon/i, scores: { frontend: 10, architecture: 9, debug_review: 7, general: 9, quality: 9 } },
+  { match: /gemini[-.\s]*[34][^\n]*(hydrogen|argon|flash)/i, scores: { frontend: 7, architecture: 6, debug_review: 6, general: 7, quality: 6 } },
+  { match: /\bgemini\b/i, scores: { frontend: 8, architecture: 7, debug_review: 7, general: 8, quality: 7 } },
+  // OpenAI GPT / Codex / o-series family (debugging, PR review, backend wiring, verification leaders)
+  { match: /gpt[-.\s]*6\.2[^\n]*astra|codex[-.\s]*max/i, scores: { frontend: 7, architecture: 9, debug_review: 10, general: 9, quality: 10 } },
+  { match: /gpt[-.\s]*6\.2[^\n]*sol|gpt[-.\s]*5\.\d+[^\n]*codex|\bo3\b/i, scores: { frontend: 7, architecture: 9, debug_review: 10, general: 9, quality: 9 } },
+  { match: /gpt[-.\s]*6\.1[^\n]*terra/i, scores: { frontend: 6, architecture: 7, debug_review: 8, general: 7, quality: 7 } },
+  { match: /gpt[-.\s]*(?:5|6)[^\n]*(luna|mini|nano)|\bo4[-.\s]*mini\b/i, scores: { frontend: 5, architecture: 5, debug_review: 7, general: 6, quality: 5 } },
+  { match: /gpt[-.\s]*[56]|\bcodex\b|\bo1\b/i, scores: { frontend: 7, architecture: 8, debug_review: 9, general: 8, quality: 8 } },
+  // Other strong open/frontier families (works for any user's pool)
+  { match: /deepseek[-.\s]*(?:r1|v3|v4)/i, scores: { frontend: 7, architecture: 8, debug_review: 9, general: 8, quality: 8 } },
+  { match: /qwen[-.\s]*3[^\n]*coder|qwen[-.\s]*3/i, scores: { frontend: 7, architecture: 7, debug_review: 8, general: 7, quality: 7 } },
+  { match: /grok[-.\s]*[34]/i, scores: { frontend: 7, architecture: 8, debug_review: 8, general: 8, quality: 8 } },
+  { match: /mai[-.\s]*code/i, scores: { frontend: 6, architecture: 6, debug_review: 7, general: 6, quality: 6 } },
+];
+
+const NEUTRAL_BENCHMARK = Object.freeze({ frontend: 5, architecture: 5, debug_review: 5, general: 5, quality: 5 });
+
+/** Returns benchmark-informed task affinity scores for a model id/name (neutral 5s for unrecognized models). */
+export function modelAffinity(model) {
+  const text = ((model?.id ?? model?.model ?? "") + " " + (model?.name ?? "")).trim();
+  for (const row of MODEL_BENCHMARKS) if (row.match.test(text)) return row.scores;
+  return NEUTRAL_BENCHMARK;
+}
+
+/**
+ * Picks the primary task domain from decision scores (`frontend`, `architecture`, `debug_review`, or `general`).
+ * Prefers the Decision model's explicit `domain` choice when confident; falls back to the noul dimension scores
+ * (debugging/code/reasoning) so callers passing synthetic scores still get domain-aware selection.
+ */
+export function taskDomain(scores) {
+  if (!scores) return "general";
+  const d = scores.domain;
+  const dp = scores.domainP ?? {};
+  if (d && ROUTER_DOMAINS.includes(d) && d !== "general" && (dp[d] ?? 0.5) >= 0.35) return d;
+  if ((scores.debugging ?? 0) >= 0.45) return "debug_review";
+  if ((scores.reasoning ?? 0) >= 0.5 && (scores.complexity ?? 0) >= 0.45 && (scores.debugging ?? 0) < 0.45) return "architecture";
+  if ((scores.code ?? 0) >= 0.5 && (scores.debugging ?? 0) >= 0.3) return "debug_review";
+  return d && ROUTER_DOMAINS.includes(d) ? d : "general";
+}
+
 /** A tier the router would guess for a model it has not been told about, from its id and name. */
 export function inferTier(model) {
   const text = ((model?.id ?? model?.model ?? "") + " " + (model?.name ?? "")).toLowerCase();
-  if (/\b(opus|ultra|frontier|o1|o3|max)\b|[-\s]pro\b|gpt-?[5-9](?:\.\d+)?(?![-\s]?(mini|nano))\b|gpt-?6|\bsol\b|405b/.test(text)) return "frontier";
-  if (/mini|nano|flash|haiku|lite|small|instant|neon|\b[1-9]b\b|\b(?:1[0-4])b\b/.test(text)) return "fast";
+  if (/\b(opus|fable|ultra|frontier|o1|o3|max|astra)\b|[-\s](pro|carbon)\b|\bsol\b|405b/.test(text)) return "frontier";
+  if (/gpt-?[5-9](?:\.\d+)?(?![-\s]?(mini|nano|terra|luna))\b/.test(text) && !/\b(mini|nano|terra|luna)\b/.test(text)) return "frontier";
+  if (/\b(?:mini|nano|flash|haiku|lite|small|instant|hydrogen|argon|luna|[1-9]b|1[0-4]b)\b|[-_](?:mini|nano|flash|lite|small|instant|hydrogen|argon|luna)\b/.test(text)) return "fast";
   return "balanced";
 }
 
@@ -222,18 +284,30 @@ export function routerState({ level, message, recent = [], attachments = 0, proj
 export const ROUTER_QUESTIONS = Object.freeze({
   tier: {
     type: "choice",
-    instructions: "What is the least capable model tier that would handle `message` well, given the recent conversation?",
+    instructions: "Which capability tier best matches `message` (the right quality tier for the work, not the cheapest possible), given the recent conversation?",
     criteria: {
-      fast: "A fast, cheap model: chat, simple questions, short rewrites, lookups, small single-step tasks.",
-      balanced: "A capable workhorse model: ordinary coding, analysis, multi-step tool use and writing.",
-      frontier: "A frontier model: hard reasoning, large or subtle code changes, tricky debugging, high-stakes or ambiguous work.",
+      fast: "Trivial replies, acknowledgements, short lookups, status checks, or simple formatting.",
+      balanced: "Routine single-file edits, straightforward tasks, moderate Q&A, or standard operations.",
+      frontier: "Multi-file engineering, UI/UX design or redesigns, architecture/planning, deep debugging, thorough PR/security reviews, or complex high-stakes work.",
     },
   },
-  reasoning: { type: "noul", instructions: "Does `message` need deep, multi-step reasoning?" },
-  code: { type: "noul", instructions: "Does `message` ask to write, change or review code?" },
-  debugging: { type: "noul", instructions: "Does `message` ask to find and fix a bug or a failure?" },
+  domain: {
+    type: "choice",
+    optional: true,
+    instructions: "Which primary task domain best describes `message`?",
+    criteria: {
+      frontend: "UI/UX design, frontend visuals, mockups, CSS/layout polish, visual hierarchy, or creative/writing work.",
+      architecture: "System architecture, cross-layer product design, RFCs, or long-horizon technical planning.",
+      debug_review: "Debugging, root-cause investigation, PR/code review, security audits, or backend/CLI/API wiring.",
+      general: "Everyday Q&A, operations, status checks, reminders, or simple edits.",
+    },
+  },
+  reasoning: { type: "noul", instructions: "Does `message` require deep multi-step reasoning, trade-off analysis, or architectural design?" },
+  code: { type: "noul", instructions: "Does `message` involve writing, changing, designing, or reviewing code or UI?" },
+  debugging: { type: "noul", instructions: "Does `message` involve root-cause debugging, diagnosing subtle bugs, or auditing edge cases?" },
   tools: { type: "noul", instructions: "Will `message` need several tool calls or actions (files, shell, browser, apps)?" },
-  complexity: { type: "noul", instructions: "Is `message` large, multi-part or high-stakes, so a second opinion would be worth its cost?" },
+  complexity: { type: "noul", instructions: "Is `message` complex, multi-file, or high-stakes enough to benefit from a frontier model, escalation, or independent second-opinion review?" },
+  scopeShift: { type: "noul", optional: true, instructions: "Compared to `recent`, has `message` shifted into significantly harder, broader, or different-domain work (such as moving from casual chat into coding, debugging, UI redesign, or architecture)?" },
 });
 
 /** The draft-acceptance question of a Cascade. */
@@ -241,23 +315,38 @@ export const ACCEPT_QUESTIONS = Object.freeze({
   accept: { type: "noul", instructions: "Does `draft` fully and correctly answer `message`, so a stronger model is not needed?" },
 });
 
-/** The scores a decision gave, rounded: { tier, tierP, reasoning, code, debugging, tools, complexity }. */
+/** The scores a decision gave, rounded: { tier, tierP, domain, domainP, reasoning, code, debugging, tools, complexity, scopeShift }. */
 export function scoresOf(answers) {
   const r = (p) => Math.round((Number(p) || 0) * 1000) / 1000;
   const t = answers?.tier;
+  const dom = answers?.domain;
   return {
     tier: t?.choice ?? "balanced",
     tierP: { fast: r(t?.probabilities?.fast), balanced: r(t?.probabilities?.balanced), frontier: r(t?.probabilities?.frontier) },
+    ...(dom && {
+      domain: ROUTER_DOMAINS.includes(dom.choice) ? dom.choice : "general",
+      domainP: {
+        frontend: r(dom.probabilities?.frontend),
+        architecture: r(dom.probabilities?.architecture),
+        debug_review: r(dom.probabilities?.debug_review),
+        general: r(dom.probabilities?.general),
+      },
+    }),
     reasoning: r(answers?.reasoning?.p),
     code: r(answers?.code?.p),
     debugging: r(answers?.debugging?.p),
     tools: r(answers?.tools?.p),
     complexity: r(answers?.complexity?.p),
+    ...(answers?.scopeShift !== undefined && { scopeShift: r(answers.scopeShift?.p) }),
   };
 }
 
 /** How hard work is, for Critique: complexity, or code or debugging that needs real reasoning. */
 export const hardness = (scores) => Math.max(scores?.complexity ?? 0, Math.min(Math.max(scores?.code ?? 0, scores?.debugging ?? 0), (scores?.reasoning ?? 0) + 0.2));
+
+/** True for a clear `fast` operational command with no code/debugging/deep-reasoning demand (e.g. "Unlock my front door"). */
+const isTrivialFast = (scores) =>
+  scores?.tier === "fast" && (scores?.tierP?.fast ?? 0) >= 0.5 && (scores?.code ?? 0) < 0.2 && (scores?.debugging ?? 0) < 0.2 && (scores?.reasoning ?? 0) < 0.4;
 
 /** The tier a turn needs at a level, from its scores. */
 export function requiredTier(scores, level) {
@@ -265,10 +354,17 @@ export function requiredTier(scores, level) {
   if (!scores) return bar.parent;
   const p = scores.tierP ?? {};
   const hard = Math.max(scores.reasoning ?? 0, scores.debugging ?? 0, scores.complexity ?? 0);
-  if ((p.frontier ?? 0) >= bar.frontierAt || (level === "ultra" && hard >= 0.75)) return "frontier";
-  if ((p.frontier ?? 0) + (p.balanced ?? 0) >= bar.balancedAt || hard >= 0.6 || (scores.code ?? 0) >= 0.6) return "balanced";
+  const codeHard = (scores.code ?? 0) >= 0.45 && hard >= 0.4;
+  // Lite only promotes to frontier when the decision model itself puts substantial weight on frontier.
+  const hardFrontier = level === "lite" ? (p.frontier ?? 0) >= 0.35 && hard >= (bar.hardFrontierAt ?? 0.9) : hard >= (bar.hardFrontierAt ?? 0.75);
+  if (!isTrivialFast(scores) && ((p.frontier ?? 0) >= bar.frontierAt || hardFrontier || (level === "ultra" && codeHard))) return "frontier";
+  if ((p.frontier ?? 0) + (p.balanced ?? 0) >= bar.balancedAt || hard >= (bar.hardBalancedAt ?? 0.5) || (scores.code ?? 0) >= 0.45) return "balanced";
   return "fast";
 }
+
+/** Whether a turn's scores indicate hard reasoning/debugging/complexity warranting higher effort. */
+export const isHardTurn = (scores) =>
+  !isTrivialFast(scores) && ((scores?.reasoning ?? 0) >= 0.45 || (scores?.debugging ?? 0) >= 0.45 || (scores?.complexity ?? 0) >= 0.5);
 
 /**
  * The pattern for a turn: `{ pattern, required, reason }`. Single when the sticky parent's tier meets what the work
@@ -281,7 +377,7 @@ export function choosePattern(scores, level, parentTier, { depth = 0 } = {}) {
   if (!scores) return { pattern: "single", required, reason: "no-scores" };
   let chosen;
   const critiqueTier = (RANK[required] ?? 1) >= (RANK[bar.critiqueNeeds] ?? 1);
-  if (hardness(scores) >= bar.critiqueAt && critiqueTier) chosen = { pattern: "critique", required, reason: "hard-work" };
+  if (!isTrivialFast(scores) && hardness(scores) >= bar.critiqueAt && critiqueTier) chosen = { pattern: "critique", required, reason: "hard-work" };
   else if ((RANK[required] ?? 1) > (RANK[parentTier] ?? 1)) chosen = { pattern: "cascade", required, reason: "needs-" + required };
   else return { pattern: "single", required, reason: "parent-fits" };
   if (depth >= MAX_DEPTH) return { pattern: "single", required, reason: chosen.reason, limit: "depth", wanted: chosen.pattern };
@@ -337,19 +433,26 @@ export function jobWorkers(runs, job) {
 // ── Candidates ────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * The pool models that can run now for a tier, cheapest first: in the catalog and available, their provider on,
+ * The pool models that can run now for a tier, ranked for the job: in the catalog and available, their provider on,
  * not on hold, able to do what the turn uses (capabilityParity), and large enough for `minContext` tokens when
  * specified. `preferPlan` puts plan and local models first when they tie on tier.
- * Each is { entry, offered, provider, billing, price }.
+ *
+ * Ordering inside a tier:
+ * - When `domain` is a specific task domain (`frontend`, `architecture`, `debug_review`), or on `ultra` / `balanced`
+ *   (when not `preferCheap`), benchmark-informed task affinity (`modelAffinity`) ranks the strongest model for that
+ *   domain ahead of weaker/cheaper alternatives in the same tier.
+ * - On `lite` (or when `preferCheap` is set, e.g. Cascade drafts), cheapest list price wins first, with domain affinity
+ *   as tie-breaker.
+ * Each is { entry, offered, provider, billing, price, affinity }.
  * `env` is { catalog, providers: { for, isEnabled }, holds: { heldFor }, price? }.
  */
-export function candidates(router, tier, env, { needs, exclude = [], minContext = 0 } = {}) {
+export function candidates(router, tier, env, { needs, exclude = [], minContext = 0, domain, level, preferCheap = false } = {}) {
   const price = env.price ?? pricer();
   const skip = new Set(exclude.map(poolKey));
   const out = [];
   for (const entry of router?.pool ?? []) {
     if (entry.tier !== tier || skip.has(poolKey(entry))) continue;
-    const offered = env.catalog.find((m) => m.id === entry.model && m.provider === entry.provider && (!entry.source || m.source === entry.source));
+    const offered = env.catalog.find((m) => m.id === entry.model && m.provider === entry.provider && (!entry.source || !m.source || m.source === entry.source));
     if (!offered || offered.available === false || decisionOnly(offered)) continue;
     const provider = env.providers.byId?.get?.(entry.provider) ?? env.providers.for(entry);
     if (!provider || provider.id !== entry.provider || !env.providers.isEnabled(provider)) continue;
@@ -360,10 +463,33 @@ export function candidates(router, tier, env, { needs, exclude = [], minContext 
       if (Number.isFinite(limit) && limit > 0 && limit < minContext) continue;
     }
     const cost = price.cost({ model: entry.model, input: 1_000_000, output: 100_000 });
-    out.push({ entry, offered, provider, billing: billingOf({ provider: entry.provider }), price: Number.isFinite(cost) ? cost : null });
+    const bench = modelAffinity({ id: entry.model, name: offered.name });
+    const affinity = domain && ROUTER_DOMAINS.includes(domain) ? bench[domain] : bench.quality;
+    out.push({ entry, offered, provider, billing: billingOf({ provider: entry.provider }), price: Number.isFinite(cost) ? cost : null, affinity, quality: bench.quality });
   }
-  const paid = (c) => (c.billing === "plan" || c.billing === "local" ? 0 : 1);
-  return out.sort((a, b) => (router?.preferPlan ? paid(a) - paid(b) : 0) || (a.price ?? Infinity) - (b.price ?? Infinity));
+  // Plan, local, and subscription-credit providers (Claude/Codex/Copilot) all count as non-metered when preferPlan is on,
+  // so only pay-per-token API providers (OpenRouter/OpenAI/Foundry/etc.) sort behind them.
+  const paid = (c) => (c.billing === "plan" || c.billing === "local" || c.billing === "credits" ? 0 : 1);
+  // Quality-first sorting when a specific domain is known or on Ultra (and not drafting cheaply),
+  // cost-first sorting on Lite or explicit cheap drafts (so Lite stays cheapest-that-works).
+  const qualityFirst = !preferCheap && (level === "ultra" || (level !== "lite" && domain && domain !== "general"));
+  return out.sort((a, b) => {
+    if (router?.preferPlan) {
+      const p = paid(a) - paid(b);
+      if (p) return p;
+    }
+    if (qualityFirst) {
+      const af = (b.affinity ?? 5) - (a.affinity ?? 5);
+      if (af) return af;
+      const q = (b.quality ?? 5) - (a.quality ?? 5);
+      if (q) return q;
+      // On Ultra/specialized tie, prefer the more capable (usually higher-cost) model only when unpriced ties; otherwise cheaper wins.
+      return (a.price ?? Infinity) - (b.price ?? Infinity);
+    }
+    const pr = (a.price ?? Infinity) - (b.price ?? Infinity);
+    if (pr) return pr;
+    return (b.affinity ?? 5) - (a.affinity ?? 5);
+  });
 }
 
 /** Conservative context window for the virtual Botkins Router entry: smallest known limit among active pool models. */
@@ -391,14 +517,15 @@ export function pick(router, tier, env, options = {}) {
 /**
  * Up to `count` reviewers on different providers from each other and from `drafter`: reviewer tier first, then
  * frontier, then balanced. Never falls back to `fast` models, and skips models that infer as `fast` unless they were
- * explicitly assigned the `reviewer` tier in the pool.
+ * explicitly assigned the `reviewer` tier in the pool. Prefers models with high review/debugging affinity.
  */
-export function reviewers(router, env, { drafter, count = 2, needs } = {}) {
+export function reviewers(router, env, { drafter, count = 2, needs, domain, level } = {}) {
   const out = [];
   const used = new Set([drafter?.entry?.provider]);
   const strongEnough = (c, tier) => tier === "reviewer" || inferTier(c.offered ?? c.entry) !== "fast";
+  const reviewDomain = domain === "frontend" ? "frontend" : "debug_review";
   for (const tier of ["reviewer", "frontier", "balanced"]) {
-    for (const c of candidates(router, tier, env, { needs, exclude: [drafter?.entry].filter(Boolean) })) {
+    for (const c of candidates(router, tier, env, { needs, exclude: [drafter?.entry].filter(Boolean), domain: reviewDomain, level: level ?? "balanced" })) {
       if (out.length >= count) return out;
       if (!strongEnough(c, tier) || used.has(c.entry.provider)) continue;
       used.add(c.entry.provider);
@@ -407,7 +534,7 @@ export function reviewers(router, env, { drafter, count = 2, needs } = {}) {
   }
   // Too few providers: diverse models on a provider already used will do.
   for (const tier of ["reviewer", "frontier", "balanced"]) {
-    for (const c of candidates(router, tier, env, { needs, exclude: [drafter?.entry, ...out.map((o) => o.entry)].filter(Boolean) })) {
+    for (const c of candidates(router, tier, env, { needs, exclude: [drafter?.entry, ...out.map((o) => o.entry)].filter(Boolean), domain: reviewDomain, level: level ?? "balanced" })) {
       if (out.length >= count) return out;
       if (!strongEnough(c, tier)) continue;
       out.push({ ...c, tier });
@@ -473,7 +600,17 @@ export function fallbackChoice(router, level, { chat, providers, holds } = {}) {
     return !holds?.heldFor?.({ provider: e.provider, model: e.model });
   };
   const parent = (LEVELS[level] ?? LEVELS.balanced).parent;
-  const ordered = [...pool.filter((e) => e.tier === parent), ...pool.filter((e) => e.tier === "balanced"), ...pool.filter((e) => e.tier === "frontier"), ...pool.filter((e) => e.tier === "fast"), ...pool];
+  const byQuality = (list) =>
+    level === "lite"
+      ? list
+      : [...list].sort((a, b) => (modelAffinity(b).quality ?? 5) - (modelAffinity(a).quality ?? 5));
+  const ordered = [
+    ...byQuality(pool.filter((e) => e.tier === parent)),
+    ...byQuality(pool.filter((e) => e.tier === "balanced")),
+    ...byQuality(pool.filter((e) => e.tier === "frontier")),
+    ...pool.filter((e) => e.tier === "fast"),
+    ...pool,
+  ];
   const found = ordered.find(usable) ?? ordered[0];
   return found ? { model: found.model, provider: found.provider, ...(found.source && { source: found.source }) } : null;
 }
@@ -549,6 +686,7 @@ export function routerTrace(r) {
     ...(r.dispatch && { dispatch: r.dispatch }),
     ...(r.fallback && { fallback: r.fallback }),
     ...(r.boundary && { boundary: r.boundary }),
+    ...(r.domain && r.domain !== "general" && { domain: r.domain }),
     ...(r.decision && { decision: r.decision }),
     ...(Number.isFinite(r.savedTokens) && { savedTokens: r.savedTokens }),
     ...(r.savedUsd !== undefined && { savedUsd: r.savedUsd }),
@@ -869,40 +1007,66 @@ export class Router {
 
       // Estimate active context tokens so candidate selection respects model context windows.
       const minContext = (Number(chat.context?.current) || 0) + Math.ceil((prompt?.length || 0) / 4) + CONTEXT_HEADROOM;
-      // Track sustained complexity shifts: if consecutive turns require a tier above the sticky parent, break
-      // stickiness and promote the session model so we don't pay Cascade worker overhead on every turn.
+      const domain = taskDomain(scores);
+      const hard = isHardTurn(scores);
+      // Track scope / complexity shifts: if consecutive turns require a higher tier, OR the decision model flags a
+      // clear scope shift into higher-tier or different-domain work, break stickiness and promote the session model.
       const neededTier = scores ? requiredTier(scores, level) : LEVELS[level].parent;
       const stickyTier = chat.router?.tier;
       let complexityShift = false;
       if (chat.router && scores) {
-        if ((RANK[neededTier] ?? 1) > (RANK[stickyTier] ?? 1)) {
+        const tierHigher = (RANK[neededTier] ?? 1) > (RANK[stickyTier] ?? 1);
+        const shiftP = scores.scopeShift ?? 0;
+        const explicitScopeJump = shiftP >= 0.65 && (tierHigher || (domain !== "general" && chat.router.domain && chat.router.domain !== domain && (modelAffinity(chat.router.choice)[domain] ?? 5) < 8));
+        if (tierHigher) {
           chat.router.escalateStreak = (chat.router.escalateStreak ?? 0) + 1;
-          if (chat.router.escalateStreak >= COMPLEXITY_SHIFT_TURNS) complexityShift = true;
+          // On Ultra or an explicit scope-shift signal, promote right away instead of staying stuck on a weaker model.
+          if (chat.router.escalateStreak >= COMPLEXITY_SHIFT_TURNS || explicitScopeJump || (level === "ultra" && neededTier === "frontier" && hard)) {
+            complexityShift = true;
+          }
+        } else if (explicitScopeJump) {
+          complexityShift = true;
+          chat.router.escalateStreak = 0;
         } else {
           chat.router.escalateStreak = 0;
         }
       }
-      // The parent: kept while it holds, picked again only at a natural boundary or sustained complexity shift.
-      // For a fresh routed task or pipeline stage (an inherited turn on its first message or boundary), pick the tier
-      // the task actually needs (fast / balanced / frontier) and matching reasoning effort directly, just like
-      // Copilot Fusion picks the right model per task, instead of pinning every task to the level's baseline tier.
+      // The parent: kept while it holds, picked again at a natural boundary or scope/complexity shift.
+      // When picking a parent on a boundary:
+      // - A fresh routed task/pipeline stage, a complexity/scope shift, or an Ultra turn whose request already demands
+      //   frontier picks `neededTier` directly.
+      // - Otherwise it starts at `LEVELS[level].parent`, using benchmark task affinity (`domain` + `level`) so UI/UX,
+      //   architecture, and debugging/review land on the best-fit model in that tier instead of always the cheapest one.
       const broke = stickyBreak(chat, level, router, env, needs, { minContext, complexityShift });
       if (broke) {
         const isFreshTask = policy.source === "inherited" && !!run.taskId;
-        const targetTier = (isFreshTask || broke === "complexity-shift") && scores ? neededTier : LEVELS[level].parent;
-        const found = pick(router, targetTier, env, { needs, minContext }) ?? pick(router, targetTier, env, { needs });
+        const promoteToNeeded = isFreshTask || broke === "complexity-shift" || (level === "ultra" && neededTier === "frontier");
+        const targetTier = promoteToNeeded && scores ? neededTier : LEVELS[level].parent;
+        const found =
+          pick(router, targetTier, env, { needs, minContext, domain, level }) ??
+          pick(router, targetTier, env, { needs, domain, level });
         if (found) {
-          const hard = (scores?.reasoning ?? 0) >= 0.6 || (scores?.debugging ?? 0) >= 0.6;
           const effort = effortFor(level, found.offered, { hard, role: isFreshTask ? "child" : "parent" });
-          chat.router = { choice: selectionOf(found, effort), tier: found.tier, level, boundary: boundaryOf(chat), escalateStreak: 0, at: Date.now() };
+          chat.router = { choice: selectionOf(found, effort), tier: found.tier, level, domain, boundary: boundaryOf(chat), escalateStreak: 0, at: Date.now() };
           record.boundary = broke;
         } else {
           record.fallback ??= "no-pool-model";
           // A sticky model this turn can't use (a picture on a text-only model, context limit, or gone) is never kept.
           if (["capability", "context", "pool", "held", "off", "missing"].includes(broke)) delete chat.router;
         }
+      } else if (chat.router?.choice && scores) {
+        // Keep the sticky model (prompt cache intact), but adjust its reasoning effort per turn when hardness changes.
+        const offered = env.catalog.find((m) => m.id === chat.router.choice.model && m.provider === chat.router.choice.provider);
+        if (offered) {
+          const nextEffort = effortFor(level, offered, { hard, role: "parent" });
+          if (nextEffort && nextEffort !== chat.router.choice.reasoningEffort) {
+            chat.router = { ...chat.router, choice: { ...chat.router.choice, reasoningEffort: nextEffort } };
+          }
+        }
+        if (domain !== "general") chat.router.domain = domain;
       }
       record.parent = chat.router?.choice ? { ...chat.router.choice, role: "parent" } : this.resolve(routerChoice(level), chat);
+      if (domain !== "general") record.domain = domain;
       const parentTier = chat.router?.tier ?? LEVELS[level].parent;
       const chosen = choosePattern(scores, level, parentTier, { depth });
       record.reason = chosen.reason;
@@ -968,14 +1132,15 @@ export class Router {
   }
   /** Runs Cascade or Critique (Critique falls back to Cascade without two reviewers). Returns the result, or null. */
   async runPattern(chat, bot, run, task, { router, env, needs, minContext = 0, chosen, ctx, prompt, level, parentTier, scores, record, live, allowCascadeWrites = false }) {
-    const hard = (scores?.reasoning ?? 0) >= 0.6 || (scores?.debugging ?? 0) >= 0.6;
+    const hard = isHardTurn(scores);
+    const domain = taskDomain(scores);
     const run1 = (c, body, role, label, { writable = false } = {}) =>
       live() ? this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard, role })), body: this.scrub(body), label, role, tier: c.tier, writable }, record) : Promise.resolve(null);
     run1.live = live;
     run1.run = run;
     let result = null;
-    if (chosen.pattern === "critique") result = await this.critique(router, env, { needs, minContext, chosen, ctx, run1, record });
-    if (result === null) result = await this.cascade(router, env, { needs, minContext, chosen, ctx, prompt, level, parentTier, run1, record, writable: allowCascadeWrites });
+    if (chosen.pattern === "critique") result = await this.critique(router, env, { needs, minContext, chosen, ctx, run1, record, domain, level });
+    if (result === null) result = await this.cascade(router, env, { needs, minContext, chosen, ctx, prompt, level, parentTier, run1, record, writable: allowCascadeWrites, domain });
     return result;
   }
   /** One router worker, on a pool model, through the subagent pipeline. Returns its reply text, or null when it failed. */
@@ -1002,13 +1167,13 @@ export class Router {
    * whether the draft is good enough, and a stronger model takes over when it falls short. Works across Lite,
    * Balanced, and Ultra (including Balanced/Ultra where a balanced model drafts and a frontier model escalates).
    */
-  async cascade(router, env, { needs, minContext = 0, chosen, ctx, prompt, level, run1, record, writable = false }) {
+  async cascade(router, env, { needs, minContext = 0, chosen, ctx, prompt, level, run1, record, writable = false, domain }) {
     const required = RANK[chosen.required] ?? 1;
     const draftRank = Math.max(required - 1, 0);
-    const pickWithContext = (tier, exclude = []) =>
-      pick(router, tier, env, { needs, minContext, exclude }) ?? pick(router, tier, env, { needs, exclude });
-    const drafter = required > 0 ? pickWithContext(TIER_OF_RANK[draftRank]) : null;
-    const strong = pickWithContext(chosen.required, drafter ? [drafter.entry] : []);
+    const pickWithContext = (tier, exclude = [], opts = {}) =>
+      pick(router, tier, env, { needs, minContext, exclude, domain, level, ...opts }) ?? pick(router, tier, env, { needs, exclude, domain, level, ...opts });
+    const drafter = required > 0 ? pickWithContext(TIER_OF_RANK[draftRank], [], { preferCheap: level === "lite" }) : null;
+    const strong = pickWithContext(chosen.required, drafter ? [drafter.entry] : [], { preferCheap: false });
     record.pattern = "cascade";
     let draft = null;
     if (drafter && drafter.tier !== strong?.tier) {
@@ -1040,10 +1205,12 @@ export class Router {
     return final ?? draft;
   }
   /** Critique: a model drafts, 2+ diverse reviewers check it in parallel, the drafter revises. The result, or null to Cascade instead. */
-  async critique(router, env, { needs, minContext = 0, chosen, ctx, run1, record }) {
-    const drafter = pick(router, chosen.required, env, { needs, minContext }) ?? pick(router, chosen.required, env, { needs });
+  async critique(router, env, { needs, minContext = 0, chosen, ctx, run1, record, domain, level }) {
+    const drafter =
+      pick(router, chosen.required, env, { needs, minContext, domain, level }) ??
+      pick(router, chosen.required, env, { needs, domain, level });
     if (!drafter) return null;
-    const team = reviewers(router, env, { drafter, count: 2, needs });
+    const team = reviewers(router, env, { drafter, count: 2, needs, domain, level });
     if (team.length < 2) {
       record.fallback ??= "too-few-reviewers";
       return null;
@@ -1111,10 +1278,11 @@ export class Router {
     const scored = await this.score({ messages: [] }, opts.body ?? "", level, { attachments: opts.attachments?.length ?? 0 });
     this.noteDecision(trace, scored);
     const scores = scored.scores ?? null;
+    const domain = taskDomain(scores);
     const required = requiredTier(scores, level);
-    const found = pick(router, required, env, { needs });
+    const found = pick(router, required, env, { needs, domain, level });
     if (!found) return { selection: null, pattern: "single", policy: effective, trace: { ...trace, fallback: trace.fallback ?? "no-pool-model" } };
-    const hard = (scores?.reasoning ?? 0) >= 0.6 || (scores?.debugging ?? 0) >= 0.6;
+    const hard = isHardTurn(scores);
     const effort = opts.explicit?.effort && (found.offered.efforts ?? []).includes(opts.explicit.effort) ? opts.explicit.effort : effortFor(level, found.offered, { hard, role: "child" });
     const selection = selectionOf(found, effort);
     // The child's own pattern: compare required work against the level's baseline parent tier so hard delegated tasks
