@@ -992,6 +992,9 @@ export class Router {
     const policy = speaker ? speaker.policy : this.policyFor(chat, run);
     if (!policy) return;
     const h = speaker?.holder ?? chat;
+    // What reaches this speaker's model (a Project speaker also gets files it catches up on), and where it works.
+    const delivered = speaker?.attachments;
+    const folder = speaker?.folder;
     const { level, job, depth } = policy;
     const router = this.settings;
     // A whole trace from the start: any early end still says what ran (the parent alone) and why.
@@ -1001,7 +1004,8 @@ export class Router {
       (run.routers ??= []).push(record);
       // The run's own trace is its first routed speaker's; each reply still gets its own (settle).
       run.router ??= record;
-      run.routerPolicy ??= { level, job, depth };
+      // Work this speaker hands on (subagents, teammates, tasks) follows this speaker's policy, not an earlier one's.
+      run.routerPolicy = { level, job, depth };
     } else {
       run.router = record;
       // The policy this run hands on to the work it starts (subagents, teammates, tasks).
@@ -1014,7 +1018,7 @@ export class Router {
       if (!live()) return void (record.reason = "superseded");
       const env = this.env(catalog ?? []);
       const message = chat.messages.find((m) => m.role === "user" && m.runId === run.id);
-      const attachments = message?.attachments ?? task.attachments ?? [];
+      const attachments = delivered ?? message?.attachments ?? task.attachments ?? [];
       // What the turn uses, so every model it runs on (the parent and each worker) can do it: pictures need vision.
       // The turn's own tool list is only known once its session opens: a pool model that says it has no tools is
       // never picked for a chat that has them (a bot always has its tools).
@@ -1023,7 +1027,7 @@ export class Router {
       const decisionModel = this.ws.state.settings.decisionModel;
       const decided = routeStep(run, { kind: "decision", ...(speaker && { botId: bot.id }), ...(decisionModel?.model && { model: decisionModel.model }), ...(decisionModel?.provider && { provider: decisionModel.provider }) });
       this.ws.saveSoon?.(run);
-      const scored = await this.score(chat, prompt, level, { runId: run.id, attachments: message?.attachments?.length ?? 0, project: this.ws.projects?.projectOf?.(chat)?.name });
+      const scored = await this.score(chat, prompt, level, { runId: run.id, attachments: delivered ? delivered.length : message?.attachments?.length ?? 0, project: this.ws.projects?.projectOf?.(chat)?.name });
       finishStep(decided, {
         ...(scored.fallback ? { status: "skipped", reason: scored.fallback } : { status: "done" }),
         ...(scored.decision && { input: scored.decision.input, ...(scored.decision.output && { output: scored.decision.output }) }),
@@ -1126,10 +1130,14 @@ export class Router {
       // Draft/revise/escalate workers on top-level turns can edit workspace files under the chat's normal
       // approval rules, while Critique reviewers remain strictly read-only.
       const allowWorkerWrites = chat.mode !== "plan" && !task.readOnlyWorker && this.ws.effectiveApproval?.(chat) !== "read";
-      const result = await this.runPattern(chat, bot, run, task, { router, env, needs, minContext, chosen, ctx, prompt: scrubbedPrompt, level, parentTier, scores, record, live, allowWorkerWrites });
+      const result = await this.runPattern(chat, bot, run, task, { router, env, needs, minContext, chosen, ctx, prompt: scrubbedPrompt, level, parentTier, scores, record, live, allowWorkerWrites, folder });
       if (!live() || !result) return;
       const note = parentNote({ pattern: record.pattern, result: this.scrub(result), models: record.workers.map((w) => w.model), applied: allowWorkerWrites });
-      if (speaker) return note;
+      if (speaker) {
+        // Kept with the record for a retry of this turn (never saved: it is the turn's own working data).
+        Object.defineProperty(record, "note", { value: note, writable: true, configurable: true, enumerable: false });
+        return note;
+      }
       task.context = (task.context || "") + note;
     } catch (error) {
       record.fallback ??= "router-error";
@@ -1160,12 +1168,12 @@ export class Router {
     if (scored.scores) record.scores = scored.scores;
   }
   /** Runs Cascade or Critique (Critique falls back to Cascade without two reviewers). Returns the result, or null. */
-  async runPattern(chat, bot, run, task, { router, env, needs, minContext = 0, chosen, ctx, prompt, level, parentTier, scores, record, live, allowWorkerWrites = false, allowCascadeWrites = false, parentAgentId }) {
+  async runPattern(chat, bot, run, task, { router, env, needs, minContext = 0, chosen, ctx, prompt, level, parentTier, scores, record, live, allowWorkerWrites = false, allowCascadeWrites = false, parentAgentId, folder }) {
     const writable = allowWorkerWrites || allowCascadeWrites;
     const hard = isHardTurn(scores);
     const domain = taskDomain(scores);
     const run1 = (c, body, role, label, { writable: w = false, waitMs } = {}) =>
-      live() ? this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard, role })), body: this.scrub(body), label, role, tier: c.tier, writable: w, ...(waitMs && { waitMs }), ...(parentAgentId && { parentAgentId }) }, record) : Promise.resolve(null);
+      live() ? this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard, role })), body: this.scrub(body), label, role, tier: c.tier, writable: w, ...(waitMs && { waitMs }), ...(parentAgentId && { parentAgentId }), ...(folder && { folder }) }, record) : Promise.resolve(null);
     run1.live = live;
     run1.run = run;
     let result = null;
@@ -1190,6 +1198,8 @@ export class Router {
         routerWorker: true,
         ...(spec.waitMs && { waitMs: spec.waitMs }),
         ...(spec.parentAgentId && { parentAgentId: spec.parentAgentId }),
+        // A worker works where its parent does (a Project speaker works in its own bot folder, not the project's).
+        ...(spec.folder && { folder: spec.folder }),
       });
     } finally {
       const helper = done?.id ? run.agents?.find((a) => a.id === done.id) : undefined;
