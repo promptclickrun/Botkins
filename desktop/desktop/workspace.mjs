@@ -4800,7 +4800,7 @@ export class Workspace {
       for (const bot of order) {
         if (task.stopped || this.closing) break;
         if (run.recovery?.silentMembers?.includes(bot.id)) continue;
-        if (chat.messages.some((m) => m.runId === run.id && (m.role === "assistant" || m.role === "command") && !m.interim && m.botId === bot.id) || failures.some((f) => f.botId === bot.id)) continue;
+        if (chat.messages.some((m) => m.runId === run.id && (compacting ? m.role === "command" : m.role === "assistant") && !m.interim && m.botId === bot.id) || failures.some((f) => f.botId === bot.id)) continue;
         Object.assign(task, { speaker: bot.id, stream: "", streamTime: undefined, committedMessage: undefined, thinking: "", intent: "", streamMessage: undefined, streamBreak: false });
         this.notify();
         try {
