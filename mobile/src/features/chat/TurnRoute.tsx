@@ -113,7 +113,9 @@ export default function TurnRoute() {
             <Row
               key={row.key}
               title={row.role + (row.model ? " · " + name(row.model) + (row.effort ? " " + row.effort : "") : "")}
+              titleLines={2}
               subtitle={row.line + (row.tokens ? " · " + row.tokens.toLocaleString("en-US") + " tokens" : "")}
+              subtitleLines={2}
               value={row.ms !== undefined ? duration(row.ms) : row.status === "running" ? "Running" : undefined}
               onPress={row.agentId && run.agents?.some((a) => a.id === row.agentId) ? () => router.push(helperSheet(chatId, run.id, row.agentId!)) : undefined}
             />
@@ -122,16 +124,16 @@ export default function TurnRoute() {
           <Row title="No handoffs in this turn" />
         )}
       </Group>
-      {why.length > 0 && (
-        <>
-          <Label>Why</Label>
-          <Group>
-            {why.map(([k, v]) => (
-              <Row key={k} title={k} value={v} />
-            ))}
-          </Group>
-        </>
-      )}
+          {why.length > 0 && (
+            <>
+              <Label>Why</Label>
+              <Group>
+                {why.map(([k, v]) => (
+                  <Row key={k} title={k} subtitle={v} subtitleLines={2} />
+                ))}
+              </Group>
+            </>
+          )}
     </Sheet>
   );
 }

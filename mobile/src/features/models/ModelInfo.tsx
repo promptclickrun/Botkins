@@ -7,6 +7,7 @@ import { useModels, usePart, useProviders } from "@/state/hooks";
 import { effortLabel, providerName } from "@/state/models";
 import { EmptyState, Group, Label, Loading, ProviderIcon, Row, Sheet, space, T } from "@/ui";
 import { effortRows, modelFacts } from "./facts";
+import { isRouterChoice, LEVEL_TEXT, type RouterLevel } from "./modelRouter";
 
 export default function ModelInfo() {
   const params = useLocalSearchParams<{ model?: string; provider?: string }>();
@@ -29,8 +30,13 @@ export default function ModelInfo() {
       </Sheet>
     );
 
+  const routerModel = isRouterChoice(model);
   const facts = modelFacts(model);
-  const levels = effortRows(model, effortLabel);
+  const levels = effortRows(model, effortLabel).map((level) =>
+    routerModel && level.level in LEVEL_TEXT
+      ? { ...level, note: level.note ?? LEVEL_TEXT[level.level as RouterLevel].about }
+      : level,
+  );
   const providerLabel = model.providerName ?? providerName(model.provider, models);
   return (
     <Sheet title="Model">
@@ -70,7 +76,7 @@ export default function ModelInfo() {
 
       {levels.length > 0 && (
         <View>
-          <Label>Thinking levels</Label>
+          <Label>{routerModel ? "Levels" : "Thinking levels"}</Label>
           <Group>
             {levels.map((level) => (
               <Row key={level.level} title={level.label} subtitle={level.note} subtitleLines={2} />

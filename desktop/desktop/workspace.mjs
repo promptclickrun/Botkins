@@ -1074,7 +1074,7 @@ export class Workspace {
   /** The Botkins Router as a catalog entry ("model-router-v1"): last, never recommended, its levels as its efforts. */
   routerEntry(catalog = []) {
     const contextWindow = routerContextWindow(this.state.settings.router, catalog);
-    return { id: "router", name: "Botkins Router", provider: "botkins-router", providerName: "Botkins", available: true, virtual: true, efforts: ["lite", "balanced", "ultra"], defaultEffort: "balanced", tools: true, ...(contextWindow && { contextWindow }), description: "Picks the cheapest model and pattern for each turn from your Router pool." };
+    return { id: "router", name: "Botkins Router", provider: "botkins-router", providerName: "Botkins", available: true, virtual: true, efforts: ["lite", "balanced", "ultra"], defaultEffort: "balanced", tools: true, ...(contextWindow && { contextWindow }), description: "Picks a model from your pool for each turn." };
   }
   /** Every model provider as Settings shows it (desktop/providers Providers.statuses). */
   async providerStatuses(refresh = false) {

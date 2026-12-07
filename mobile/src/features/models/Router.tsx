@@ -1,17 +1,22 @@
-// Models › Botkins Router ("model-router-v1", desktop/desktop/router.mjs) on the phone: the toggle, the Decision model it
-// pairs with, plan-first on ties, and the pool grouped by provider with each model's role. Owner only.
+// Models › Botkins Router ("model-router-v1", desktop/desktop/router.mjs) on the phone: the toggle, the Decision model,
+// plan-first on ties, the levels, and the pool as one row per provider. A provider's models are one tap deeper. Owner only.
 import { MenuView } from "@react-native-menu/menu";
+import { type Href, router, useLocalSearchParams } from "expo-router";
+import { Check } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert } from "react-native";
+import { DecisionModelRow } from "@/features/projects/DecisionRouting";
 import { useCan, useCapability, useOnline, usePart } from "@/state/hooks";
 import { api, attempt, callHost } from "@/state/link";
 import { useApp } from "@/state/store";
 import { activeSettingsHostId, shouldCommitHostList } from "@/state/unified";
-import { EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, space, T } from "@/ui";
+import { EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, space, T, useTheme } from "@/ui";
 import { changePool, LEVEL_TEXT, poolGroups, ROUTER_LEVELS, ROUTER_TIERS, routerSetupNote, TIER_TEXT, type RouterModel, type RouterSetting, type RouterStatus, type RouterTier } from "./modelRouter";
 
 const billingWord = (m: RouterModel) => (m.billing === "plan" ? "Plan" : m.billing === "local" ? "Local" : m.billing === "credits" ? "Credits" : "API");
 
-export default function Router() {
+/** The router's status for the settings computer, and its saves. Status is tagged with its host so a save never crosses computers. */
+function useRouterStatus() {
   const on = useCapability("model-router-v1");
   const canManage = useCan("settings", "manage");
   const online = useOnline();
@@ -23,7 +28,6 @@ export default function Router() {
   const targetHostRef = useRef<string | null>(targetHostId);
   targetHostRef.current = targetHostId;
   const loadSeqRef = useRef(0);
-  // Keep status tagged with the exact host that supplied it, so a pool save never sends host A's pool to host B.
   const [loaded, setLoaded] = useState<{ hostId: string | null; status: RouterStatus }>();
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => {
@@ -42,10 +46,7 @@ export default function Router() {
     load();
   }, [load, targetHostId, settings?.router, settings?.decisionModel]);
   const status = loaded && loaded.hostId === targetHostId ? loaded.status : undefined;
-  const boundHostId = loaded && loaded.hostId === targetHostId ? loaded.hostId : null;
-  if (!on) return <Page title="Botkins Router"><EmptyState title="Update Botkins on your computer to use Botkins Router" /></Page>;
-  if (!canManage) return <Page title="Botkins Router"><EmptyState title="The computer's owner sets up Botkins Router" /></Page>;
-  if (!status) return <Page title="Botkins Router"><Loading /></Page>;
+  const boundHostId = status ? targetHostId : null;
   const save = async (patch: Partial<RouterSetting>) => {
     setBusy(true);
     const reqHost = boundHostId;
@@ -62,56 +63,142 @@ export default function Router() {
     setBusy(false);
   };
   const change = (m: RouterModel, c: { inPool?: boolean; tier?: RouterTier }) => {
+    if (!status) return;
     const pool = changePool(status.pool, m, c);
     void save({ pool, ...(status.enabled && !pool.length && { enabled: false }) });
   };
+  const gate = !on ? "Update Botkins on your computer to use Botkins Router" : !canManage ? "The computer's owner sets up Botkins Router" : null;
+  return { gate, status, busy, online, save, change };
+}
+
+export default function Router() {
+  const { gate, status, busy, online, save } = useRouterStatus();
+  if (gate) return <Page title="Botkins Router"><EmptyState title={gate} /></Page>;
+  if (!status) return <Page title="Botkins Router"><Loading /></Page>;
   const note = routerSetupNote(status);
+  const groups = poolGroups(status.models);
   return (
     <Page title="Botkins Router">
       <Group>
-        <Row title="Use Botkins Router" subtitle="Off by default" toggled={status.enabled} disabled={busy || !online || (!status.enabled && !status.pool.length)} onToggle={(v) => void save({ enabled: v })} />
-        <Row title="Decision model" value={status.decisionModel ? status.decisionModel.model.split("/").pop() : "Not set"} subtitle="Set it on Models" />
-        <Row title="Prefer plan models on a tie" toggled={status.preferPlan} disabled={busy || !online} onToggle={(v) => void save({ preferPlan: v })} />
+        <Row
+          title="Use Botkins Router"
+          subtitle={status.pool.length + (status.pool.length === 1 ? " model" : " models") + " in pool"}
+          toggled={status.enabled}
+          disabled={busy || !online || (!status.enabled && !status.pool.length)}
+          onToggle={(v) => void save({ enabled: v })}
+        />
+        <DecisionModelRow canManage />
+        <Row
+          title="Prefer plan models"
+          subtitle="When two models tie"
+          toggled={status.preferPlan}
+          disabled={busy || !online}
+          onToggle={(v) => void save({ preferPlan: v })}
+        />
       </Group>
-      <T variant="footnote" color="muted" style={{ marginTop: -space.md, paddingHorizontal: space.lg }}>
-        {note ||
-          "Choose “Botkins Router” as a chat's, bot's or default model, at Lite, Balanced or Ultra. A chat stays on one model to keep its cache warm; harder work goes to a stronger model in the background, and large, risky work gets two other models to check it. Subagents, teammates and tasks it starts follow the same level. You get one reply, and attachments, tools and files work as usual."}
-      </T>
+      {!!note && (
+        <T variant="footnote" color="warning" style={{ marginTop: -space.md, paddingHorizontal: space.lg }}>
+          {note}
+        </T>
+      )}
       <Label>Levels</Label>
       <Group>
         {ROUTER_LEVELS.map((l) => (
           <Row key={l} title={LEVEL_TEXT[l].label} subtitle={LEVEL_TEXT[l].about} subtitleLines={2} />
         ))}
       </Group>
-      {poolGroups(status.models).map((g) => (
-        <Group key={g.provider}>
-          <Row leading={<ProviderIcon provider={g.provider} name={g.name} size={28} tile />} title={g.name} value={g.models.filter((m) => m.inPool).length + " of " + g.models.length} />
-          {g.models.map((m) => (
+      <T variant="footnote" color="muted" style={{ marginTop: -space.md, paddingHorizontal: space.lg }}>
+        Pick Botkins Router as a chat, bot or default model.
+      </T>
+      <Label>Pool</Label>
+      {groups.length ? (
+        <Group>
+          {groups.map((g) => (
+            <Row
+              key={g.provider}
+              leading={<ProviderIcon provider={g.provider} name={g.name} size={28} tile />}
+              title={g.name}
+              value={g.models.filter((m) => m.inPool).length + " of " + g.models.length}
+              chevron
+              onPress={() => router.push({ pathname: "/models/router-pool", params: { provider: g.provider } } as Href)}
+            />
+          ))}
+        </Group>
+      ) : (
+        <EmptyState title="Connect a model provider first" />
+      )}
+    </Page>
+  );
+}
+
+/** Models › Botkins Router › a provider: its models, each in or out of the pool with a tier. */
+export function RouterPool() {
+  const { provider } = useLocalSearchParams<{ provider?: string }>();
+  const { colors } = useTheme();
+  const { gate, status, busy, online, change } = useRouterStatus();
+  const group = status ? poolGroups(status.models).find((g) => g.provider === provider) : undefined;
+  const title = group?.name ?? "Pool";
+  if (gate) return <Page title={title}><EmptyState title={gate} /></Page>;
+  if (!status) return <Page title={title}><Loading /></Page>;
+  if (!group) return <Page title={title}><EmptyState title="This provider has no models now" /></Page>;
+  const live = online && !busy;
+  const remove = (m: RouterModel) => {
+    const last = status.enabled && status.pool.length === 1;
+    Alert.alert("Remove " + m.name + " from the pool?", last ? "It's the last model, so Botkins Router turns off." : undefined, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Remove", style: "destructive", onPress: () => change(m, { inPool: false }) },
+    ]);
+  };
+  return (
+    <Page title={title}>
+      <Group>
+        {group.models.map((m) => {
+          const canAdd = m.available || m.inPool;
+          const row = (
+            <Row
+              title={m.name}
+              titleLines={2}
+              subtitle={[m.inPool ? TIER_TEXT[m.tier].label : "Not in pool", billingWord(m), !m.available && "Unavailable", m.held && "On hold"].filter(Boolean).join(" · ")}
+              subtitleLines={2}
+              trailing={m.inPool ? <Check size={18} color={colors.accent} strokeWidth={2.6} /> : undefined}
+              chevron
+              disabled={!live || !canAdd}
+            />
+          );
+          if (!live || !canAdd) return <Row key={m.provider + "/" + m.model} title={m.name} titleLines={2} subtitle={[m.inPool ? TIER_TEXT[m.tier].label : "Not in pool", billingWord(m), !m.available && "Unavailable", m.held && "On hold"].filter(Boolean).join(" · ")} subtitleLines={2} trailing={m.inPool ? <Check size={18} color={colors.accent} strokeWidth={2.6} /> : undefined} disabled />;
+          return (
             <MenuView
               key={m.provider + "/" + m.model}
               title={m.name}
               actions={[
-                { id: "pool", title: m.inPool ? "Remove from pool" : "Add to pool", attributes: { disabled: !m.available && !m.inPool } },
-                ...ROUTER_TIERS.map((t) => ({ id: "tier:" + t, title: TIER_TEXT[t].label, subtitle: TIER_TEXT[t].about + (t === m.suggestedTier ? " (suggested)" : ""), state: m.inPool && m.tier === t ? ("on" as const) : ("off" as const) })),
+                {
+                  id: "pool",
+                  title: m.inPool ? "Remove from pool" : "Add to pool",
+                  attributes: { destructive: m.inPool, disabled: !canAdd },
+                },
+                ...ROUTER_TIERS.map((t) => ({
+                  id: "tier:" + t,
+                  title: TIER_TEXT[t].label,
+                  subtitle: TIER_TEXT[t].about + (t === m.suggestedTier ? " · Suggested" : ""),
+                  attributes: { disabled: !canAdd },
+                  state: m.inPool && m.tier === t ? ("on" as const) : ("off" as const),
+                })),
               ]}
               onPressAction={({ nativeEvent }) => {
-                if (nativeEvent.event === "pool") change(m, { inPool: !m.inPool });
-                else change(m, { inPool: true, tier: nativeEvent.event.slice(5) as RouterTier });
+                if (nativeEvent.event === "pool") {
+                  if (m.inPool) remove(m);
+                  else change(m, { inPool: true });
+                } else {
+                  change(m, { inPool: true, tier: nativeEvent.event.slice(5) as RouterTier });
+                }
               }}
               shouldOpenOnLongPress={false}
             >
-              <Row
-                title={(m.inPool ? "✓ " : "") + m.name}
-                subtitle={[billingWord(m), !m.available && "Unavailable", m.held && "On hold"].filter(Boolean).join(" · ")}
-                value={m.inPool ? TIER_TEXT[m.tier].label : undefined}
-                chevron
-                disabled={busy || !online}
-              />
+              {row}
             </MenuView>
-          ))}
-        </Group>
-      ))}
-      {!status.models.length && <EmptyState title="Connect a model provider first" />}
+          );
+        })}
+      </Group>
     </Page>
   );
 }
@@ -122,6 +209,16 @@ export function RouterEntryRow({ onPress }: { onPress: () => void }) {
   const settings = usePart("settings");
   if (!on) return null;
   const r = settings?.router;
-  const ready = !!r?.enabled && (r.pool?.length ?? 0) > 0;
-  return <Row title="Botkins Router" value={ready ? "On" : "Off"} subtitle={ready ? r!.pool.length + " models in the pool" : "Picks the cheapest model for each turn"} chevron onPress={onPress} />;
+  const count = r?.pool?.length ?? 0;
+  const ready = !!r?.enabled && count > 0;
+  return (
+    <Row
+      title="Botkins Router"
+      value={ready ? "On" : "Off"}
+      subtitle={ready ? count + (count === 1 ? " model" : " models") + " in pool" : "Picks a model for each turn"}
+      subtitleLines={2}
+      chevron
+      onPress={onPress}
+    />
+  );
 }

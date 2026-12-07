@@ -10,7 +10,8 @@ import { LinkHost } from "../link-host/index.mjs";
 import { decisionArgs, REMOTE_METHODS } from "../link-host/methods.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { TEAM_METHODS } from "../link-host/team.mjs";
-import { routedLabel, routingSummary } from "../src/features/projects/coordinator";
+import { routedLabel, routingSummary, SENSITIVITY_OPTIONS } from "../src/features/projects/coordinator";
+import { LEVEL_TEXT, ROUTER_LEVELS, ROUTER_TIERS, routerSetupNote, TIER_TEXT } from "../src/features/models/modelRouter";
 import { type FetchLike, LinkClient, pair } from "../src/link/client";
 import type { Bot, CoordinatorSetting, DecisionModelEntry, Project, RoutingTest } from "../src/link/types";
 import { activeSettingsHostId, idForHost, routeMobileCall, shouldCommitHostList } from "../src/state/unified";
@@ -40,6 +41,38 @@ test("mobile decision menu keys never contain NUL bytes so UIMenu on iOS NewArch
   assert.equal(coordSrc.includes("\\u0000"), false, "ProjectCoordinatorPage.tsx must not use NUL in MenuView action IDs");
   assert.equal(routingSrc.includes("\u0000"), false, "DecisionRouting.tsx must not contain raw NUL bytes");
   assert.equal(coordSrc.includes("\u0000"), false, "ProjectCoordinatorPage.tsx must not contain raw NUL bytes");
+});
+
+test("router and decision copy stays tight for mobile controls without truncating", () => {
+  for (const tier of ROUTER_TIERS) {
+    assert.ok(TIER_TEXT[tier].label.length <= 12, "tier label too wide: " + TIER_TEXT[tier].label);
+    assert.ok(TIER_TEXT[tier].about.length <= 45, "tier about too long: " + TIER_TEXT[tier].about);
+  }
+  for (const level of ROUTER_LEVELS) {
+    assert.ok(LEVEL_TEXT[level].label.length <= 12, "level label too wide: " + LEVEL_TEXT[level].label);
+    assert.ok(LEVEL_TEXT[level].about.length <= 45, "level about too long: " + LEVEL_TEXT[level].about);
+  }
+  for (const opt of SENSITIVITY_OPTIONS) {
+    assert.ok(opt.label.length <= 14, "sensitivity label too wide: " + opt.label);
+    assert.ok(opt.detail.length <= 45, "sensitivity detail too long: " + opt.detail);
+  }
+  assert.ok(routerSetupNote({ enabled: false, pool: [], decisionModel: null }).length <= 65);
+  assert.ok(routerSetupNote({ enabled: true, pool: [{ provider: "claude", model: "a", tier: "balanced" }], decisionModel: null }).length <= 65);
+  assert.ok(routerSetupNote({ enabled: true, pool: [{ provider: "claude", model: "a", tier: "balanced" }], decisionModel: { provider: "openrouter", model: "m" } }).length <= 65);
+  assert.equal(routerSetupNote({ enabled: true, pool: [{ provider: "claude", model: "a", tier: "frontier" }], decisionModel: { provider: "openrouter", model: "m" } }), "");
+});
+
+test("mobile router routes are wired and pool removal confirms before deleting", () => {
+  const { readFileSync } = require("node:fs") as typeof import("node:fs");
+  const layoutSrc = readFileSync(join(__dirname, "../src/app/_layout.tsx"), "utf8");
+  const routerSrc = readFileSync(join(__dirname, "../src/features/models/Router.tsx"), "utf8");
+  const pickerSrc = readFileSync(join(__dirname, "../src/features/models/ModelPicker.tsx"), "utf8");
+  assert.ok(layoutSrc.includes('name="models/router"'), "models/router screen registered");
+  assert.ok(layoutSrc.includes('name="models/router-pool"'), "models/router-pool screen registered");
+  assert.ok(routerSrc.includes("Alert.alert("), "removing a pool model asks for confirmation");
+  assert.ok(routerSrc.includes('pathname: "/models/router-pool"'), "pool providers drill into router-pool");
+  assert.ok(pickerSrc.includes("isRouterChoice(slider.model)"), "ModelPicker detects Botkins Router for Level control");
+  assert.ok(pickerSrc.includes("<Segmented"), "ModelPicker renders Segmented Level control for Botkins Router");
 });
 
 test("routeMobileCall routes testProjectRouting solely by projectId, never inspecting sample text", () => {

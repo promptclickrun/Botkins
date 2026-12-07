@@ -11,8 +11,9 @@ import { chooseModel, effectiveModel, effortLabel, findModel, groupModels, type 
 import { heldMessageModel } from "@/features/projects/projectChat";
 import { heldRoutineModel } from "@/features/work/routineModel";
 import { useProviderUsage } from "@/state/providerUsage";
-import { Badge, EmptyState, Group, haptic, IconButton, Label, Loading, ProviderIcon, radius, Row, Sheet, space, T, Tap, useTheme } from "@/ui";
+import { Badge, EmptyState, Group, haptic, IconButton, Label, Loading, ProviderIcon, radius, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { contextFact } from "./facts";
+import { isRouterChoice, LEVEL_TEXT, ROUTER_LEVELS, type RouterLevel } from "./modelRouter";
 import { fastCanChange, fastFlip, SLIDER, sliderTarget } from "./thinking";
 import { FastSwitch, ThinkingSlider } from "./ThinkingSlider";
 import { limitLine, limitTone, primaryLimit } from "./limits";
@@ -63,13 +64,13 @@ function Choice({
           {leading}
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexWrap: "wrap" }}>
-              <T variant="callout" weight={selected ? "600" : "500"} numberOfLines={1} style={{ flexShrink: 1 }}>
+              <T variant="callout" weight={selected ? "600" : "500"} numberOfLines={2} style={{ flexShrink: 1 }}>
                 {title}
               </T>
               {!!badge && <Badge label={badge} tone="accent" />}
             </View>
             {!!subtitle && (
-              <T variant="footnote" color="muted" numberOfLines={1}>
+              <T variant="footnote" color="muted" numberOfLines={2}>
                 {subtitle}
               </T>
             )}
@@ -254,58 +255,81 @@ function Picker() {
   // Even when the chat or bot is on "Use default", show the inherited model's slider so thinking can be
   // adjusted right away without picking a model first.
   const slider = sliderTarget(choice, chosen, inherited, inheritedModel);
+  const routerSlider = !!slider && isRouterChoice(slider.model);
+  const routerLevel = (routerSlider && ROUTER_LEVELS.includes(slider.level as RouterLevel) ? slider.level : "balanced") as RouterLevel;
+  const pickLevel = (next: string) => {
+    if (!slider) return;
+    if (slider.inherited) {
+      const inheritedEffort = inherited?.reasoningEffort ?? slider.model.defaultEffort;
+      if (next === inheritedEffort) {
+        setChoice(null);
+        return;
+      }
+    }
+    setChoice(chooseModel(slider.model, next === slider.model.defaultEffort ? undefined : next));
+  };
   const fastOn = effectiveSpeed !== "off";
   const savedEffective = savedSpeed ?? (scope === "global" ? "off" : inheritedSpeed);
-  const fast = speedAllowed && !!models?.length;
+  const fast = speedAllowed && !!models?.length && !routerSlider;
   const footer = (slider || activeModel || fast) ? (
     <View style={{ paddingTop: space.md, paddingHorizontal: space.xl, paddingBottom: insets.bottom + space.sm, gap: space.sm }}>
-      <View style={{ flexDirection: "row", gap: space.md }}>
-        <View style={{ flex: 1, gap: space.sm }}>
+      {routerSlider ? (
+        <View style={{ gap: space.sm }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-            <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Thinking</T>
-            {!!slider && (
-              <T variant="caption" numberOfLines={1}>
-                {effortLabel(slider.level) + (slider.inherited ? " · Default" : slider.level === slider.model.defaultEffort ? " · Default" : "")}
-              </T>
+            <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Level</T>
+            <T variant="caption" numberOfLines={1}>
+              {LEVEL_TEXT[routerLevel].label + (slider.inherited || routerLevel === slider.model.defaultEffort ? " · Default" : "")}
+            </T>
+          </View>
+          <Segmented
+            options={ROUTER_LEVELS.map((l) => ({ value: l, label: LEVEL_TEXT[l].label }))}
+            value={routerLevel}
+            onChange={pickLevel}
+          />
+          <T variant="footnote" color="muted" numberOfLines={2}>
+            {LEVEL_TEXT[routerLevel].about}
+          </T>
+        </View>
+      ) : (
+        <View style={{ flexDirection: "row", gap: space.md }}>
+          <View style={{ flex: 1, gap: space.sm }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+              <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Thinking</T>
+              {!!slider && (
+                <T variant="caption" numberOfLines={1}>
+                  {effortLabel(slider.level) + (slider.inherited ? " · Default" : slider.level === slider.model.defaultEffort ? " · Default" : "")}
+                </T>
+              )}
+            </View>
+            {slider ? (
+              <ThinkingSlider
+                levels={slider.levels}
+                value={slider.level}
+                usual={slider.model.defaultEffort}
+                bot={face}
+                // Dragging back to what was inherited restores "Use default"; picking the model's own
+                // default on an explicit choice saves no effort override so it follows the model.
+                onChange={pickLevel}
+              />
+            ) : (
+              <View style={{ height: SLIDER.height, justifyContent: "center" }}>
+                <T variant="subhead" color="muted">{activeModel ? "This model manages its own thinking." : "Follows the default."}</T>
+              </View>
             )}
           </View>
-          {slider ? (
-            <ThinkingSlider
-              levels={slider.levels}
-              value={slider.level}
-              usual={slider.model.defaultEffort}
-              bot={face}
-              // Dragging back to what was inherited restores "Use default"; picking the model's own
-              // default on an explicit choice saves no effort override so it follows the model.
-              onChange={(next) => {
-                if (slider.inherited) {
-                  const inheritedEffort = inherited?.reasoningEffort ?? slider.model.defaultEffort;
-                  if (next === inheritedEffort) {
-                    setChoice(null);
-                    return;
-                  }
-                }
-                setChoice(chooseModel(slider.model, next === slider.model.defaultEffort ? undefined : next));
-              }}
-            />
-          ) : (
-            <View style={{ height: SLIDER.height, justifyContent: "center" }}>
-              <T variant="subhead" color="muted">{activeModel ? "This model manages its own thinking." : "Follows the default."}</T>
+          {fast && (
+            <View style={{ gap: space.sm, alignItems: "center" }}>
+              <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Fast</T>
+              <FastSwitch
+                on={fastOn}
+                name={effortLabel(effectiveSpeed)}
+                disabled={!fastCanChange(speeds, effectiveSpeed)}
+                onChange={(on) => setSpeedEdit(fastFlip(on, speeds, savedEffective))}
+              />
             </View>
           )}
         </View>
-        {fast && (
-          <View style={{ gap: space.sm, alignItems: "center" }}>
-            <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Fast</T>
-            <FastSwitch
-              on={fastOn}
-              name={effortLabel(effectiveSpeed)}
-              disabled={!fastCanChange(speeds, effectiveSpeed)}
-              onChange={(on) => setSpeedEdit(fastFlip(on, speeds, savedEffective))}
-            />
-          </View>
-        )}
-      </View>
+      )}
       {fast && fastOn && <T variant="footnote" color={speeds?.[effectiveSpeed] ? "warning" : "muted"}>
         {speeds?.[effectiveSpeed] ? effortLabel(effectiveSpeed) + " uses your plan allowance much faster."
           : effortLabel(effectiveSpeed) + " is unavailable for this model. Turns use standard speed."}

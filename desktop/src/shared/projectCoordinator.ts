@@ -131,8 +131,8 @@ export function coordinatorSummary(setting: CoordinatorSetting | undefined | nul
 }
 
 export const SENSITIVITY_OPTIONS: { id: DecisionSensitivity; label: string; detail: string }[] = [
-  { id: "conservative", label: "Conservative", detail: "A specialist answers only when the decision model is at least 85% sure." },
-  { id: "balanced", label: "Balanced", detail: "A specialist answers when the decision model is at least 75% sure." },
+  { id: "conservative", label: "Conservative", detail: "Specialist answers at 85%+ confidence" },
+  { id: "balanced", label: "Balanced", detail: "Specialist answers at 75%+ confidence" },
 ];
 
 const REASONS: Record<string, string> = {
