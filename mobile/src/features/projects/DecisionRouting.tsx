@@ -5,7 +5,7 @@ import { MenuView } from "@react-native-menu/menu";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, Project, RoutingTest } from "@/link/types";
-import { useCapability, usePart } from "@/state/hooks";
+import { useCapability, useOnline, usePart } from "@/state/hooks";
 import { api, attempt, callHost } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
@@ -80,40 +80,89 @@ export const decisionMenuActions = (list: DecisionModelEntry[] | null, current: 
   }));
 };
 
-/** Settings › Models: the Decision model and its sensitivity. Off by default. */
-export function DecisionModelRows({ canManage }: { canManage: boolean }) {
+const nameIn = (list: DecisionModelEntry[] | null, m: DecisionModel) =>
+  list?.find((e) => e.provider === m.provider && e.model === m.model)?.name ?? decisionModelName(m.model);
+
+/** The Decision model row on its own: Settings › Models and Models › Botkins Router. */
+export function DecisionModelRow({ canManage }: { canManage: boolean }) {
   const on = useCapability("decision-routing-v1");
+  const online = useOnline();
   const settings = usePart("settings");
   const list = useDecisionModels(on && canManage);
   const [busy, setBusy] = useState(false);
   if (!on) return null;
-  const current = settings?.decisionModel ? decisionMenuKey(settings.decisionModel) : "";
-  const run = async (work: Promise<unknown>) => {
-    setBusy(true);
-    await attempt(work);
-    setBusy(false);
-  };
+  const dm = settings?.decisionModel;
+  const current = dm ? decisionMenuKey(dm) : "";
+  const live = canManage && online && !busy;
+  const row = (
+    <Row
+      title="Decision model"
+      subtitle={dm ? nameIn(list, dm) : "Off"}
+      subtitleLines={2}
+      chevron={canManage}
+      disabled={canManage && !live}
+    />
+  );
+  if (!live) return row;
+  return (
+    <MenuView
+      title="Decision model"
+      actions={[{ id: "", title: "Off", state: !current ? "on" : "off" }, ...decisionMenuActions(list, current)]}
+      onPressAction={async ({ nativeEvent }) => {
+        setBusy(true);
+        await attempt(api.setModel("decision", null, parseDecisionMenuKey(nativeEvent.event)));
+        setBusy(false);
+      }}
+      shouldOpenOnLongPress={false}
+    >
+      {row}
+    </MenuView>
+  );
+}
+
+/** Settings › Models: the Decision model and, once one is set, its sensitivity. */
+export function DecisionModelRows({ canManage }: { canManage: boolean }) {
+  const on = useCapability("decision-routing-v1");
+  const online = useOnline();
+  const settings = usePart("settings");
+  const [busy, setBusy] = useState(false);
+  if (!on) return null;
   const sensitivity = settings?.decisionSensitivity ?? "conservative";
-  const row = <Row title="Decision model" value={settings?.decisionModel ? decisionModelName(settings.decisionModel.model) : "Off"} chevron={canManage} disabled={busy} />;
+  const live = canManage && online && !busy;
+  const row = (
+    <Row
+      title="Sensitivity"
+      value={SENSITIVITY_OPTIONS.find((o) => o.id === sensitivity)?.label}
+      chevron
+      disabled={!live}
+    />
+  );
   return (
     <>
-      {canManage ? (
-        <MenuView title="Decision model" actions={[{ id: "", title: "Off", state: !current ? "on" : "off" }, ...decisionMenuActions(list, current)]} onPressAction={({ nativeEvent }) => void run(api.setModel("decision", null, parseDecisionMenuKey(nativeEvent.event)))} shouldOpenOnLongPress={false}>
-          {row}
-        </MenuView>
-      ) : (
-        row
-      )}
-      {settings?.decisionModel && canManage && (
-        <MenuView
-          title="Sensitivity"
-          actions={SENSITIVITY_OPTIONS.map((o) => ({ id: o.id, title: o.label, subtitle: o.detail, state: sensitivity === o.id ? ("on" as const) : ("off" as const) }))}
-          onPressAction={({ nativeEvent }) => void run(api.setPreferences({ decisionSensitivity: nativeEvent.event as DecisionSensitivity }))}
-          shouldOpenOnLongPress={false}
-        >
-          <Row title="Routing sensitivity" value={SENSITIVITY_OPTIONS.find((o) => o.id === sensitivity)?.label} chevron disabled={busy} />
-        </MenuView>
-      )}
+      <DecisionModelRow canManage={canManage} />
+      {settings?.decisionModel &&
+        canManage &&
+        (live ? (
+          <MenuView
+            title="Sensitivity"
+            actions={SENSITIVITY_OPTIONS.map((o) => ({
+              id: o.id,
+              title: o.label,
+              subtitle: o.detail,
+              state: sensitivity === o.id ? ("on" as const) : ("off" as const),
+            }))}
+            onPressAction={async ({ nativeEvent }) => {
+              setBusy(true);
+              await attempt(api.setPreferences({ decisionSensitivity: nativeEvent.event as DecisionSensitivity }));
+              setBusy(false);
+            }}
+            shouldOpenOnLongPress={false}
+          >
+            {row}
+          </MenuView>
+        ) : (
+          row
+        ))}
     </>
   );
 }
@@ -121,6 +170,7 @@ export function DecisionModelRows({ canManage }: { canManage: boolean }) {
 /** Project › Coordinator › Routing: inherit, a model of its own or off; sensitivity; wake gating; Test routing. */
 export function CoordinatorRoutingSection({ project, current, save, busy }: { project: Project; current: CoordinatorSetting; save: (next: CoordinatorSetting) => Promise<void>; busy: boolean }) {
   const on = useCapability("decision-routing-v1");
+  const online = useOnline();
   const settings = usePart("settings");
   const primaryHost = useApp((s) => s.pairing?.serverId ?? null);
   const projectHost = parseScopedId(project.id)?.hostId ?? primaryHost;
@@ -137,33 +187,51 @@ export function CoordinatorRoutingSection({ project, current, save, busy }: { pr
   const value = routing.model === "off" ? "off" : routing.model ? decisionMenuKey(routing.model) : "";
   const active = routing.model !== "off" && !!(routing.model ?? global);
   const sensitivity = routing.sensitivity ?? settings?.decisionSensitivity ?? "conservative";
+  const live = online && !busy;
+  const modelSubtitle =
+    routing.model === "off"
+      ? "Off for this project"
+      : routing.model
+        ? nameIn(list, routing.model)
+        : global
+          ? nameIn(list, global) + " (from Settings)"
+          : "From Settings (off)";
+  const modelRow = <Row title="Decision model" subtitle={modelSubtitle} subtitleLines={2} chevron disabled={!live} />;
+  const sensitivityRow = <Row title="Sensitivity" value={SENSITIVITY_OPTIONS.find((o) => o.id === sensitivity)?.label} chevron disabled={!live} />;
   return (
     <View style={{ gap: space.sm }}>
       <Label>Routing</Label>
       <Group>
-        <MenuView
-          title="Decision model"
-          actions={[
-            { id: "", title: global ? "From Settings (" + decisionModelName(global.model) + ")" : "From Settings (off)", state: !value ? "on" : "off" },
-            { id: "off", title: "Off for this project", state: value === "off" ? "on" : "off" },
-            ...decisionMenuActions(list, value),
-          ]}
-          onPressAction={({ nativeEvent }) => void update({ model: nativeEvent.event === "off" ? "off" : parseDecisionMenuKey(nativeEvent.event) ?? undefined })}
-          shouldOpenOnLongPress={false}
-        >
-          <Row title="Decision model" value={routing.model === "off" ? "Off" : routing.model ? decisionModelName(routing.model.model) : "From Settings"} chevron disabled={busy} />
-        </MenuView>
-        {active && (
+        {live ? (
           <MenuView
-            title="Sensitivity"
-            actions={SENSITIVITY_OPTIONS.map((o) => ({ id: o.id, title: o.label, subtitle: o.detail, state: sensitivity === o.id ? ("on" as const) : ("off" as const) }))}
-            onPressAction={({ nativeEvent }) => void update({ sensitivity: nativeEvent.event as DecisionSensitivity })}
+            title="Decision model"
+            actions={[
+              { id: "", title: global ? "From Settings (" + nameIn(list, global) + ")" : "From Settings (off)", state: !value ? "on" : "off" },
+              { id: "off", title: "Off for this project", state: value === "off" ? "on" : "off" },
+              ...decisionMenuActions(list, value),
+            ]}
+            onPressAction={({ nativeEvent }) => void update({ model: nativeEvent.event === "off" ? "off" : parseDecisionMenuKey(nativeEvent.event) ?? undefined })}
             shouldOpenOnLongPress={false}
           >
-            <Row title="Sensitivity" value={SENSITIVITY_OPTIONS.find((o) => o.id === sensitivity)?.label} chevron disabled={busy} />
+            {modelRow}
           </MenuView>
+        ) : (
+          modelRow
         )}
-        {active && <Row title="Gate result-card wakes" subtitle="Skip waking the coordinator for cards that need nothing" subtitleLines={2} toggled={!!routing.gateWakes} disabled={busy} onToggle={(v) => void update({ gateWakes: v })} />}
+        {active &&
+          (live ? (
+            <MenuView
+              title="Sensitivity"
+              actions={SENSITIVITY_OPTIONS.map((o) => ({ id: o.id, title: o.label, subtitle: o.detail, state: sensitivity === o.id ? ("on" as const) : ("off" as const) }))}
+              onPressAction={({ nativeEvent }) => void update({ sensitivity: nativeEvent.event as DecisionSensitivity })}
+              shouldOpenOnLongPress={false}
+            >
+              {sensitivityRow}
+            </MenuView>
+          ) : (
+            sensitivityRow
+          ))}
+        {active && <Row title="Skip idle wakes" subtitle="For result cards that need nothing" subtitleLines={2} toggled={!!routing.gateWakes} disabled={!live} onToggle={(v) => void update({ gateWakes: v })} />}
       </Group>
       <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
         {routingSummary(routing, global)}
@@ -191,7 +259,7 @@ function TestRouting({ project }: { project: Project }) {
       <Button title={busy ? "Testing…" : "Test routing"} variant="secondary" disabled={busy || !text.trim()} onPress={() => void test()} />
       {result && (
         <Group>
-          <Row title={(result.specialist ? "Routed to " : "Kept with ") + result.bot} subtitle={(result.specialist ? "" : routingReason(result.reason) + " · ") + decisionModelName(result.model) + " · " + result.latencyMs + " ms"} />
+          <Row title={(result.specialist ? "Routed to " : "Kept with ") + result.bot} titleLines={2} subtitle={(result.specialist ? "" : routingReason(result.reason) + " · ") + decisionModelName(result.model) + " · " + result.latencyMs + " ms"} subtitleLines={2} />
           {result.options.map((o) => (
             <View key={o.botId} style={{ paddingHorizontal: space.lg, paddingVertical: space.xs, gap: 4 }}>
               <View style={{ flexDirection: "row", justifyContent: "space-between" }}>

@@ -75,6 +75,7 @@ export default function Providers() {
     setRefreshing(false);
   };
 
+  // Every provider uses 2-line titles/subtitles on its settings rows when model names are long.
   return (
     <Page title="Models" onRefresh={reload} refreshing={refreshing}>
       <Group>
@@ -82,6 +83,7 @@ export default function Providers() {
           leading={<ProviderIcon provider={fallback.provider} name={fallback.providerLabel} size={36} tile />}
           title="Default model"
           subtitle={models ? fallback.label : undefined}
+          subtitleLines={2}
           chevron={canManage}
           onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "global" } }) : undefined}
         />
@@ -90,6 +92,7 @@ export default function Providers() {
             leading={<ProviderIcon provider={routines.provider} name={routines.providerLabel} size={36} tile />}
             title="Default routines model"
             subtitle={models ? (settings?.routineModel ? routines.label : "Not set") : undefined}
+            subtitleLines={2}
             chevron={canManage}
             onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "routines" } }) : undefined}
           />
@@ -99,6 +102,7 @@ export default function Providers() {
             leading={<ProviderIcon provider={subagents.provider} name={subagents.providerLabel} size={36} tile />}
             title="Default subagents model"
             subtitle={models ? (settings?.subagentModel ? subagents.label : "Not set") : undefined}
+            subtitleLines={2}
             chevron={canManage}
             onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "subagents" } }) : undefined}
           />
@@ -108,6 +112,7 @@ export default function Providers() {
             leading={<ProviderIcon provider={compaction.provider} name={compaction.providerLabel} size={36} tile />}
             title="Default compaction model"
             subtitle={models ? (settings?.compactionModel ? compaction.label : "Not set") : undefined}
+            subtitleLines={2}
             chevron={canManage}
             onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "compaction" } }) : undefined}
           />
@@ -170,6 +175,7 @@ export default function Providers() {
             leading={<ProviderIcon provider={backup.provider} name={backup.providerLabel} size={36} tile />}
             title="Backup model"
             subtitle={models ? (settings?.backupModel ? backup.label : "Not set") : undefined}
+            subtitleLines={2}
             chevron={canManage}
             onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "backup" } }) : undefined}
           />

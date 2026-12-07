@@ -90,7 +90,7 @@ export function CoordinatorContent({ project }: { project: Project }) {
                 }}
                 shouldOpenOnLongPress={false}
               >
-                <Row title="Model" value={model?.name ?? (current.model ? current.model.model : "The bot's own")} chevron disabled={busy} />
+                <Row title="Model" subtitle={model?.name ?? (current.model ? current.model.model : "The bot's own")} subtitleLines={2} chevron disabled={busy} />
               </MenuView>
               <MenuView
                 title="Thinking"

@@ -5,6 +5,7 @@ import type { ModelChoice } from "@/link/types";
 import { useModels } from "@/state/hooks";
 import { ProviderIcon, radius, T, Tap, useTheme } from "@/ui";
 import { describeChoice, shortName, useDefaultProvider } from "./shared";
+import { isRouterChoice } from "./modelRouter";
 
 export type ModelPillProps = { choice?: ModelChoice; onPress?: () => void; style?: StyleProp<ViewStyle> };
 
@@ -14,13 +15,14 @@ export function ModelPill({ choice, onPress, style }: ModelPillProps) {
   const defaultProvider = useDefaultProvider();
   const shown = describeChoice(choice, models, defaultProvider);
   const name = choice ? shortName(shown.name, shown.provider, models) : "Default model";
+  const routerModel = isRouterChoice(choice ?? { provider: shown.provider });
   return (
     <Tap
       onPress={onPress}
       feel="select"
       sink={0.95}
       hitSlop={8}
-      accessibilityLabel={"Model, " + shown.name + (shown.effort ? ", thinking " + shown.effort : "")}
+      accessibilityLabel={"Model, " + shown.name + (shown.effort ? (routerModel ? ", level " : ", thinking ") + shown.effort : "")}
       accessibilityHint="Changes the model"
       style={[{ height: 32, maxWidth: 260, paddingLeft: 10, paddingRight: 9, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" }, style]}
     >

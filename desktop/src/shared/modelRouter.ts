@@ -109,15 +109,15 @@ export type RoutedRun = {
 };
 
 export const TIER_TEXT: Record<RouterTier, { label: string; about: string }> = {
-  fast: { label: "Fast / Draft", about: "Cheap and quick: chat, lookups and first drafts." },
-  balanced: { label: "Balanced / Workhorse", about: "Everyday coding, analysis and tool use." },
-  frontier: { label: "Frontier / Escalation", about: "Hard reasoning and tricky debugging. Used when the work needs it." },
-  reviewer: { label: "Reviewer", about: "Checks drafts in Critique." },
+  fast: { label: "Fast", about: "Chat, lookups and first drafts" },
+  balanced: { label: "Balanced", about: "Everyday coding and tool use" },
+  frontier: { label: "Frontier", about: "Hard reasoning and escalations" },
+  reviewer: { label: "Reviewer", about: "Checks other models' drafts" },
 };
 export const LEVEL_TEXT: Record<RouterLevel, { label: string; about: string }> = {
-  lite: { label: "Lite", about: "Cheapest that works. Escalates or adds reviewers only when the work clearly needs it." },
-  balanced: { label: "Balanced", about: "A workhorse model, escalating to frontier for hard work (Cascade) and adding reviewers for large, risky work (Critique)." },
-  ultra: { label: "Ultra", about: "A strong model, and for hard work a draft checked by two reviewers (Critique)." },
+  lite: { label: "Lite", about: "Cheapest model that fits the work" },
+  balanced: { label: "Balanced", about: "Workhorse model, escalates hard work" },
+  ultra: { label: "Ultra", about: "Strong model, reviewed on hard work" },
 };
 const PATTERN_TEXT: Record<RouterPattern, string> = { single: "Single", cascade: "Cascade", critique: "Critique" };
 const FALLBACK_TEXT: Record<string, string> = {
@@ -329,8 +329,8 @@ export function changePool(pool: RouterPoolEntry[], model: RouterModel, change: 
 
 /** What the router is missing before it can run, in words, or "" when it can. */
 export function routerSetupNote(status: Pick<RouterStatus, "enabled" | "pool" | "decisionModel">): string {
-  if (!status.pool.length) return "Choose at least one model for the pool.";
-  if (!status.decisionModel) return "No Decision model is set: routed chats stay on one model and skip Cascade and Critique. Set one under Decision model.";
-  if (!status.pool.some((e) => e.tier === "frontier")) return "Add a Frontier model so hard work can escalate, and savings can be estimated.";
+  if (!status.pool.length) return "Add at least one model to the pool.";
+  if (!status.decisionModel) return "Set a Decision model, or every turn stays on one model.";
+  if (!status.pool.some((e) => e.tier === "frontier")) return "Add a Frontier model so hard work can escalate.";
   return "";
 }
