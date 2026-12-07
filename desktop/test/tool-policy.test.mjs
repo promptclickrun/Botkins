@@ -457,6 +457,24 @@ test("payments family defaults to off and is denied in all non-private/non-inter
   assert.equal(ws.policyFor(bot, chat, run, task, "payment_request"), "denied", "throwing peopleOf fails closed");
 });
 
+test("phone family is denied on routine and proactive turns even when set to always", (t) => {
+  const { ws } = makeWorkspace(t);
+  const bot = ws.state.bots[0];
+  const chatId = ws.createChat(bot.id);
+  const chat = ws.state.chats.find((c) => c.id === chatId);
+  const run = { id: "r-phone", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
+  const task = { stopped: false, ended: false };
+  ws.active.set(chat.id, task);
+
+  ws.setBotToolPolicy(bot.id, "phone", "always", { scope: "family" });
+  assert.equal(ws.policyFor(bot, chat, run, task, "phone_calendar_events", { family: "phone" }), "always", "interactive chat allows phone tools");
+  assert.equal(ws.policyFor(bot, chat, { ...run, scheduleId: "s1" }, task, "phone_calendar_events", { family: "phone" }), "denied", "routine run denies phone tools");
+  assert.equal(ws.policyFor(bot, chat, { ...run, proactive: true }, task, "phone_calendar_events", { family: "phone" }), "denied", "proactive run denies phone tools");
+  assert.equal(ws.policyFor(bot, chat, { ...run, recovery: { proactiveCheck: { sweep: true } } }, task, "phone_calendar_events", { family: "phone" }), "denied", "proactiveCheck run denies phone tools");
+  assert.equal(ws.policyFor(bot, { ...chat, schedules: [{ id: "s1", routine: true }] }, run, task, "phone_calendar_events", { family: "phone" }), "denied", "routine chat denies phone tools");
+  assert.equal(ws.policyFor(bot, chat, { ...run, taskId: "t1" }, task, "phone_calendar_events", { family: "phone" }), "always", "non-routine task run still allows read-only phone tools via policy");
+});
+
 function makeLinkFetch(overrides = {}) {
   let tokenPolls = 0;
   return async (url) => {

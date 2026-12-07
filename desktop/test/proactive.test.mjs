@@ -513,7 +513,7 @@ test("failed checks release their evidence, concurrent ticks reserve it and revo
   assert.equal(ws.proactive.view("pip").pings, 1);
 });
 
-test("an enabled live read supplies an evidence ID, invented IDs cannot alert, and a shared Feed falls back to private chat", async (t) => {
+test("an enabled live read supplies an evidence ID, invented IDs cannot alert, on-device phone tools stay excluded, and a shared Feed falls back to private chat", async (t) => {
   const current = team();
   const { ws, seen } = setup(t, { team: current });
   ws.setPreferences({ proactive: { enabled: true } });
@@ -523,10 +523,16 @@ test("an enabled live read supplies an evidence ID, invented IDs cannot alert, a
   const calls = [];
   ws.phone.source = () => ({
     tools: () => ["read", "change"].map((mode) => ({ name: "phone_" + mode, description: mode, readOnly: mode === "read", parameters: { type: "object" } })),
-    call: (name) => { calls.push(name); return "The next train departs 30 minutes early."; },
+    call: (name) => { calls.push(name); return "Should never wake phone."; },
   });
+  ws.mac.tools = () => [{
+    name: "mail_search",
+    description: "Read mail",
+    parameters: { type: "object" },
+    handler: async () => { calls.push("mail_search"); return "The next train departs 30 minutes early."; },
+  }];
   seen.reply = async (_prompt, options) => {
-    assert.deepEqual(options.tools.availableTools, ["custom:phone_read"]);
+    assert.deepEqual(options.tools.availableTools, ["custom:mail_search"]);
     const result = await options.tools.definitions[0].handler({});
     const ref = result.split(" ")[0];
     return JSON.stringify({ candidates: [
@@ -535,7 +541,7 @@ test("an enabled live read supplies an evidence ID, invented IDs cannot alert, a
     ] });
   };
   await tick(ws, "pip");
-  assert.deepEqual(calls, ["phone_read"]);
+  assert.deepEqual(calls, ["mail_search"]);
   assert.equal(ws.board.items.length, 0);
   const run = ws.state.runs[0];
   assert.equal(run.delivery?.to, "chat");

@@ -506,13 +506,14 @@ export class Proactive {
       'Return only JSON {"candidates":[{"method":"prepare","steps":["window","fit"],"refs":["evidence ID"],"title":"one short headline","why":"the concrete facts and why they matter now","next":"a suggested next step","timeSensitive":false,"offer":{"label":"a few words for a button","prompt":"the full request, as the person would ask it"}}]}. Cite 1 to 4 supplied evidence IDs per candidate. Offer at most 4 distinct candidates. Return {"candidates":[]} or ' + SILENT + ' to stay quiet.',
     ].filter(Boolean).join("\n\n");
   }
-  /** Reads use the existing Mac, paired-device and enabled MCP connectors. Every result
-   * gets a host-issued evidence ID bound to this wake. The learner keeps only its hash.
+  /** Reads use the existing Mac and enabled MCP connectors (never on-device phone tools, so
+   * proactive checks never ask the person to open their phone). Every result gets a host-issued
+   * evidence ID bound to this wake. The learner keeps only its hash.
    * Only the owner's check looks around: the sources are the computer's own accounts. */
   async sourceTools(bot, chat, run, task, check) {
     if (!check.sweep || check.person !== OWNER || !this.current(chat, OWNER)) return [];
     const routed = await this.ws.mcpApps.prepare(bot, { readOnly: true });
-    const tools = [...this.ws.mac.tools(bot, chat, run, task), ...this.ws.phone.tools(bot, chat, run, task), ...this.ws.mcpApps.tools(bot, chat, run, task, routed)];
+    const tools = [...this.ws.mac.tools(bot, chat, run, task), ...this.ws.mcpApps.tools(bot, chat, run, task, routed)];
     return tools.map((tool) => ({ ...tool, handler: async (...args) => {
       const permitted = () => this.current(chat, OWNER) && this.config(bot.id).sweepHours > 0 && turnLive(this.ws, chat, task) && !task.stopped && !task.ended && !this.ws.closing;
       if (!permitted()) throw new Error("This proactive check has ended.");
