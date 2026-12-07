@@ -50,14 +50,53 @@ struct BotkinEntity: AppEntity {
   var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)", subtitle: "\(computer)") }
 }
 
+/// A paired computer to take Botkins from, as the snapshot knows it. With unified view on, the
+/// snapshot has every paired computer's Botkins; this picks one of them, the one in use, or all.
+@available(iOS 17.0, *)
+struct ComputerEntity: AppEntity {
+  static let typeDisplayRepresentation: TypeDisplayRepresentation = "Computer"
+  static let defaultQuery = ComputerQuery()
+  static let inUse = Self(id: "inUse", name: "Computer in use")
+  static let all = Self(id: "all", name: "All computers")
+  /// "inUse", "all" or a computer's id
+  let id: String
+  let name: String
+  var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)", image: .init(systemName: "desktopcomputer")) }
+}
+
+@available(iOS 17.0, *)
+struct ComputerQuery: EntityQuery {
+  func entities(for identifiers: [String]) async throws -> [ComputerEntity] { all().filter { identifiers.contains($0.id) } }
+  func suggestedEntities() async throws -> [ComputerEntity] { all() }
+  func defaultResult() async -> ComputerEntity? { .inUse }
+  private func all() -> [ComputerEntity] {
+    let computers = (Snapshot.load()?.ordered ?? []).map { ComputerEntity(id: $0.id, name: $0.computer.name) }
+    return [.inUse] + (computers.count > 1 ? [.all] : []) + computers
+  }
+}
+
 @available(iOS 17.0, *)
 struct BotkinQuery: EntityQuery {
-  func entities(for identifiers: [String]) async throws -> [BotkinEntity] { all().filter { identifiers.contains($0.id) } }
-  func suggestedEntities() async throws -> [BotkinEntity] { all() }
-  func defaultResult() async -> BotkinEntity? { all().first }
-  private func all() -> [BotkinEntity] {
+  // The Botkin pickers list only the chosen computer's Botkins. Whichever widget or control is being
+  // edited fills its own dependency; the others stay nil.
+  @IntentParameterDependency<BotkinConfiguration>(\.$computer) var single
+  @IntentParameterDependency<CrewConfiguration>(\.$computer) var crew
+  @IntentParameterDependency<BotkinControlConfiguration>(\.$computer) var control
+
+  func entities(for identifiers: [String]) async throws -> [BotkinEntity] { every().filter { identifiers.contains($0.id) } }
+  func suggestedEntities() async throws -> [BotkinEntity] { shown() }
+  func defaultResult() async -> BotkinEntity? { shown().first }
+  private func shown() -> [BotkinEntity] {
+    let chosen = single?.computer.id ?? crew?.computer.id ?? control?.computer.id
+    return every(on: chosen)
+  }
+  /// Every Botkin, or those of one computer ("inUse", or a computer's id). No choice, or "all": every one.
+  private func every(on computer: String? = nil) -> [BotkinEntity] {
     guard let snapshot = Snapshot.load() else { return [] }
-    return snapshot.ordered.flatMap { id, computer in computer.bots.map { BotkinEntity(id: id + "|" + $0.id, name: $0.name, computer: computer.name, head: $0.head) } }
+    let host = computer == ComputerEntity.inUse.id ? snapshot.inUse : computer == ComputerEntity.all.id ? nil : computer
+    return snapshot.ordered.filter { host == nil || $0.id == host }.flatMap { id, computer in
+      computer.bots.map { BotkinEntity(id: id + "|" + $0.id, name: $0.name, computer: computer.name, head: $0.head) }
+    }
   }
 }
 
@@ -72,6 +111,7 @@ enum BotkinOpens: String, AppEnum {
 struct BotkinConfiguration: WidgetConfigurationIntent {
   static let title: LocalizedStringResource = "Botkin"
   static let description = IntentDescription("Opens one Botkin in a tap.")
+  @Parameter(title: "Computer", description: "Narrows the Botkin list to one paired computer.") var computer: ComputerEntity?
   @Parameter(title: "Botkin") var botkin: BotkinEntity?
   @Parameter(title: "Opens", default: .last) var opens: BotkinOpens
   @Parameter(title: "Show its plan", default: false) var plan: Bool
@@ -144,8 +184,9 @@ struct BotkinWidgetView: View {
   private var found: (host: String, computer: Snapshot.Computer, bot: Snapshot.Bot)? {
     guard let snapshot = entry.snapshot else { return nil }
     if let id = entry.configuration.botkin?.id { return snapshot.bot(id) }
-    guard let current = snapshot.current, let bot = current.computer.bots.first else { return nil }
-    return (current.id, current.computer, bot)
+    guard let first = snapshot.crew(computer: entry.configuration.computer?.id, picked: []).slots.first,
+          let computer = snapshot.computers[first.host] else { return nil }
+    return (first.host, computer, first.bot)
   }
 
   var body: some View {
@@ -313,24 +354,33 @@ struct MediumBotkin: View {
 // ── The crew ───────────────────────────────────────────────────────────────────────────────────
 
 @available(iOS 17.0, *)
-struct CrewEntry: TimelineEntry {
-  let date: Date
-  let snapshot: Snapshot?
+struct CrewConfiguration: WidgetConfigurationIntent {
+  static let title: LocalizedStringResource = "Botkins"
+  static let description = IntentDescription("Your Botkins at a glance, and what needs you.")
+  @Parameter(title: "Computer", description: "Whose Botkins to show. All computers shows every paired computer's.") var computer: ComputerEntity?
+  @Parameter(title: "Botkins", description: "Leave empty to show every Botkin on the computer.") var botkins: [BotkinEntity]?
 }
 
 @available(iOS 17.0, *)
-struct CrewProvider: TimelineProvider {
-  func placeholder(in context: Context) -> CrewEntry { CrewEntry(date: .now, snapshot: nil) }
-  func getSnapshot(in context: Context, completion: @escaping (CrewEntry) -> Void) { completion(CrewEntry(date: .now, snapshot: Snapshot.load())) }
-  func getTimeline(in context: Context, completion: @escaping (Timeline<CrewEntry>) -> Void) {
-    completion(Timeline(entries: [CrewEntry(date: .now, snapshot: Snapshot.load())], policy: .after(.now.addingTimeInterval(refresh))))
+struct CrewEntry: TimelineEntry {
+  let date: Date
+  let snapshot: Snapshot?
+  let configuration: CrewConfiguration
+}
+
+@available(iOS 17.0, *)
+struct CrewProvider: AppIntentTimelineProvider {
+  func placeholder(in context: Context) -> CrewEntry { CrewEntry(date: .now, snapshot: nil, configuration: CrewConfiguration()) }
+  func snapshot(for configuration: CrewConfiguration, in context: Context) async -> CrewEntry { CrewEntry(date: .now, snapshot: Snapshot.load(), configuration: configuration) }
+  func timeline(for configuration: CrewConfiguration, in context: Context) async -> Timeline<CrewEntry> {
+    Timeline(entries: [CrewEntry(date: .now, snapshot: Snapshot.load(), configuration: configuration)], policy: .after(.now.addingTimeInterval(refresh)))
   }
 }
 
 @available(iOS 17.0, *)
 struct CrewWidget: Widget {
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: "BotkinsCrew", provider: CrewProvider()) { entry in
+    AppIntentConfiguration(kind: "BotkinsCrew", intent: CrewConfiguration.self, provider: CrewProvider()) { entry in
       CrewView(entry: entry)
     }
     .configurationDisplayName("Botkins")
@@ -349,13 +399,13 @@ struct CrewView: View {
 
   var body: some View {
     Group {
-      if let current = entry.snapshot?.current, !current.computer.bots.isEmpty {
+      if let crew = entry.snapshot?.crew(computer: entry.configuration.computer?.id, picked: (entry.configuration.botkins ?? []).map(\.id)), !crew.slots.isEmpty {
         if family == .systemLarge {
-          LargeCrew(host: current.id, computer: current.computer, named: (entry.snapshot?.computers.count ?? 0) > 1)
+          LargeCrew(slots: crew.slots, name: crew.name)
         } else {
           HStack(alignment: .top, spacing: 0) {
-            ForEach(current.computer.bots.prefix(4), id: \.id) { bot in
-              Link(destination: Links.bot(bot.id, host: current.id)) { CrewMember(bot: bot, size: 62) }
+            ForEach(crew.slots.prefix(4)) { slot in
+              Link(destination: Links.bot(slot.bot.id, host: slot.host)) { CrewMember(bot: slot.bot, size: 62) }
                 .frame(maxWidth: .infinity)
             }
           }
@@ -390,19 +440,21 @@ struct CrewMember: View {
 
 @available(iOS 17.0, *)
 struct LargeCrew: View {
-  let host: String
-  let computer: Snapshot.Computer
-  let named: Bool
+  let slots: [Snapshot.CrewSlot]
+  /// The computer's name, shown when more than one is paired.
+  let name: String?
 
   var body: some View {
-    let asking = computer.bots.filter { $0.needsYou }.prefix(2)
+    let asking = slots.filter { $0.bot.needsYou }.prefix(2)
     VStack(alignment: .leading, spacing: 0) {
       HStack {
         Text(asking.isEmpty ? "Botkins" : "Needs you").font(.system(size: 13, weight: .semibold))
         Spacer()
-        if named { Text(computer.name).font(.system(size: 11)).foregroundStyle(.tertiary) }
+        if let name { Text(name).font(.system(size: 11)).foregroundStyle(.tertiary) }
       }
-      ForEach(Array(asking), id: \.id) { bot in
+      ForEach(Array(asking)) { slot in
+        let bot = slot.bot
+        let host = slot.host
         Link(destination: bot.chat.map { Links.chat($0.id, host: host) } ?? Links.bot(bot.id, host: host)) {
           HStack(spacing: 10) {
             face(bot, 34)
@@ -419,8 +471,8 @@ struct LargeCrew: View {
       }
       Spacer(minLength: 8)
       LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 12) {
-        ForEach(computer.bots.prefix(asking.isEmpty ? 9 : 6), id: \.id) { bot in
-          Link(destination: Links.bot(bot.id, host: host)) { CrewMember(bot: bot, size: 52) }
+        ForEach(slots.prefix(asking.isEmpty ? 9 : 6)) { slot in
+          Link(destination: Links.bot(slot.bot.id, host: slot.host)) { CrewMember(bot: slot.bot, size: 52) }
         }
       }
       Spacer(minLength: 0)

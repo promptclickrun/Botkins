@@ -9,6 +9,7 @@ import WidgetKit
 @available(iOS 18.0, *)
 struct BotkinControlConfiguration: ControlConfigurationIntent {
   static let title: LocalizedStringResource = "Botkin"
+  @Parameter(title: "Computer", description: "Narrows the Botkin list to one paired computer.") var computer: ComputerEntity?
   @Parameter(title: "Botkin") var botkin: BotkinEntity?
   @Parameter(title: "Opens", default: .last) var opens: BotkinOpens
 }
