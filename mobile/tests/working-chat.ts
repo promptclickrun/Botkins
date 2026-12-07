@@ -31,6 +31,7 @@ const motion = { duration() { return this; }, reduceMotion() { return this; } };
 const { Island } = phoneModule("../src/features/chat/Island", {
   "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
   "./Aside": { UpdateBody: "UpdateBody" },
+  "./workers": { useChatWorkers: () => [] },
   "react-native": native, "react-native-svg": svg, "lucide-react-native": { ChevronRight: "Chevron" }, "expo-router": router,
   "react-native-reanimated": { __esModule: true, default: { View: "View" }, FadeInDown: motion, LinearTransition: motion, ReduceMotion: {}, LayoutAnimationConfig: "Layout" },
   "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "show", thinking: "show" }) },

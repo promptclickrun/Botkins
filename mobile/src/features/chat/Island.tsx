@@ -357,7 +357,7 @@ function LiveIsland({ chatId, bot, group, run, inView, hold, onHeight }: { chatI
         waiting={waiting}
         header={
           <View ref={head} collapsable={false}>
-            <LiveHeader bot={bot} label={label} time={run.time} count={islandLines({ steps, reasoning, teamwork, taskHandoffs }, { steps: true, thoughts: false }).length} inView={inView} waiting={waiting} open={open} onPress={() => toggle(key)} />
+            <LiveHeader bot={bot} label={label} time={run.time} count={steps?.length ?? 0} inView={inView} waiting={waiting} open={open} onPress={() => toggle(key)} />
           </View>
         }
       >

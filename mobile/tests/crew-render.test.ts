@@ -39,6 +39,7 @@ test("a folded crew card reads no run and ticks no clock; open, it lists each me
     "./bits": { StepMark: "Mark", workWidth: {} },
     "./HelperRail": { commandSheet: () => "", helperSheet: () => "" },
     "./useElapsedClock": { useElapsedClock: (on: boolean) => (clocks.push(on), 10_000) },
+    "./workers": { useChatWorkers: () => [] },
   });
   const item = { kind: "crew", key: "c:r1", runId: "r1", line: "1 helper · 1 command · 2 working", marks: ["Running", "Running"], live: true, at: 1 };
   const screen = await mount(el(CrewCard, { chatId: "c1", item }));
@@ -89,6 +90,7 @@ test("after the turn ended, a background command still running keeps Stop on its
     "./bits": { StepMark: "Mark", workWidth: {} },
     "./HelperRail": { commandSheet: () => "", helperSheet: () => "" },
     "./useElapsedClock": { useElapsedClock: () => 60 },
+    "./workers": { useChatWorkers: () => [] },
   });
   const item = { kind: "crew", key: "c:r2", runId: "r2", line: "1 helper · 1 command · 1 working", marks: ["Done", "Running"], live: false, at: 1 };
   const screen = await mount(el(CrewCard, { chatId: "c2", item }));
