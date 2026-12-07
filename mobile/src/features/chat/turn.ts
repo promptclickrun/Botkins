@@ -399,6 +399,8 @@ const clean = (text: string) => text.replace(/^\s+|\s+$/g, "");
 const covered = (reply: string, text: string) => !!reply && reply.includes(clean(text));
 /** A turn's handoffs that are dividers in the chat. A failover already has its own line there. */
 const handoffEntries = (run: Run): Entry[] => (run.route ?? []).filter((step) => step.kind !== "failover").map((step) => ({ at: step.started, order: -1, kind: "handoff", step }));
+/** The id start of the step a failover leaves beside its line in the chat (desktop/workspace.mjs retryHeld). */
+const FAILOVER_NOTE = "botkins-note-failover-";
 const handoffItem = (run: Run, step: RouteStep): Item => ({ kind: "handoff", key: "h" + run.id + ":" + step.id, step });
 
 /** A turn's crew card, or nothing when it started no helper or background command. */
@@ -472,7 +474,11 @@ export function chatTimeline(input: TimelineInput): Item[] {
   const showThinking = prefs.thinking !== "hide";
   const openUpdates = prefs.updates !== undefined ? prefs.updates : prefs.thinking === "show";
   const showUpdates = prefs.updates ?? showThinking;
-  const canvasSteps = (steps: Step[]) => prefs.steps === "show" ? (island ? [] : steps) : prefs.steps === "failed" ? steps.filter((step) => step.status === "Failed") : [];
+  // A failover's note step says what its line in the chat already says: the chat draws the line only. Activity keeps both.
+  const canvasSteps = (all: Step[]) => {
+    const steps = all.filter((step) => !step.id.startsWith(FAILOVER_NOTE));
+    return prefs.steps === "show" ? (island ? [] : steps) : prefs.steps === "failed" ? steps.filter((step) => step.status === "Failed") : [];
+  };
   /** The newest part of the turn under way. With a run, nothing to draw means no row: the status line under it is the bot's face. */
   const live = (run: Run | undefined, steps: Step[], thinking: string, text: string, liveFrom = 0, reasoningIds?: string[], bodyMode: "raw" | "segment" = "segment"): Item[] => {
     const visible = canvasSteps(steps);

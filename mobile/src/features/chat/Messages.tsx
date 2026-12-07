@@ -935,8 +935,9 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         ))}
       <Reactions message={message} />
       {/* The turn's tag, under its last reply; a reply from before it keeps the router's quiet line. */}
-      {end && run && turnTag(run) ? (
-        <TurnTag chatId={chatId} run={run} />
+      {/* A group's run model may be another member's (a reply doesn't record its own): the tag leaves it out there. */}
+      {end && run && turnTag(group ? { ...run, model: undefined } : run) ? (
+        <TurnTag chatId={chatId} run={group ? { ...run, model: undefined } : run} />
       ) : !!message.router && (
         <T variant="footnote" color="muted" numberOfLines={2} accessibilityLabel={"How this reply was made: " + routerLabel(message.router)}>
           {routerLabel(message.router)}

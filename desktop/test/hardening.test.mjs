@@ -422,5 +422,5 @@ test("a handoff left running by a crash is closed when Botkins starts, even for 
   const run = open().state.runs.find((r) => r.id === "r2");
   assert.equal(run.route[0].status, "done");
   assert.equal(run.route[1].status, "stopped");
-  assert.ok(run.route[1].finished >= 3);
+  assert.equal(run.route[1].finished, undefined, "how long Botkins was closed is not known, so no end is made up");
 });

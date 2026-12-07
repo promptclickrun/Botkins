@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { handoffLine, handoffSlot, routeRows, turnTag } from "../src/shared/modelRouter.ts";
 import { closeRoute } from "../desktop/canvas.mjs";
+import { settled } from "../desktop/router.mjs";
 
 const name = (id) => ({ "small-1": "Small", "big-1": "Big", "mid-1": "Mid" })[id] ?? id;
 const run = {
@@ -56,6 +57,11 @@ test("the inspector lists handoffs in the order they started, then the reply, wi
 
 test("a handoff the turn's end cut off reads as stopped, never as running", () => {
   const cut = { id: "r", time: 0, status: "Interrupted", route: [{ id: "draft-1", kind: "draft", model: "small-1", started: 5, status: "running" }] };
+  // On a restart Botkins doesn't know when the turn stopped: no end is made up.
+  const restarted = structuredClone(cut);
+  closeRoute(restarted, undefined);
+  assert.deepEqual([restarted.route[0].status, restarted.route[0].finished], ["stopped", undefined]);
+  assert.equal(routeRows(restarted, name)[0].ms, undefined);
   closeRoute(cut, 50);
   assert.deepEqual([cut.route[0].status, cut.route[0].finished], ["stopped", 50]);
   assert.equal(handoffLine(cut.route[0], name), "Small was stopped");
@@ -68,6 +74,7 @@ test("a turn routed before handoffs were recorded keeps its workers in the tag a
   assert.deepEqual(rows.map((r) => [r.kind, r.model, r.status]), [["draft", "small-1", "failed"], ["escalate", "big-1", "done"], ["reply", "mid-1", "done"]]);
   assert.equal(rows[1].effort, "high");
   assert.equal(rows[0].ms, undefined, "no times are made up for an older turn");
+  assert.equal(rows.at(-1).ms, undefined, "nor for its reply: the workers' share of the turn isn't known");
 });
 
 test("a handoff goes before the work it started at the same moment, and after what came before it", () => {
@@ -75,4 +82,21 @@ test("a handoff goes before the work it started at the same moment, and after wh
   assert.equal(handoffSlot(events, 5), 1);
   assert.equal(handoffSlot(events, 6), 2);
   assert.equal(handoffSlot(events, 10), 3);
+  // Two handoffs at the same moment keep the order they were recorded in.
+  const placed = [{ at: 1 }, { at: 5 }];
+  for (const id of ["a", "b"]) placed.splice(handoffSlot(placed, 5), 0, { at: 5, kind: "handoff", id });
+  assert.deepEqual(placed.map((e) => e.id ?? e.at), [1, "a", "b", 5]);
+});
+
+test("a worker's handoff ends as its subagent did: a stopped worker is stopped, not failed", () => {
+  assert.equal(settled({ status: "Done" }), "done");
+  assert.equal(settled({ status: "Stopped" }), "stopped");
+  assert.equal(settled({ status: "Failed" }), "failed");
+  assert.equal(settled(null), "failed");
+});
+
+test("only a completed turn's reply has a time", () => {
+  const base = { id: "r", time: 0, finished: 10, model: { model: "mid-1" }, route: [{ id: "d", kind: "decision", started: 0, finished: 2, status: "done" }] };
+  assert.equal(routeRows({ ...base, status: "Completed" }).at(-1).ms, 8);
+  assert.equal(routeRows({ ...base, status: "Interrupted" }).at(-1).ms, undefined);
 });

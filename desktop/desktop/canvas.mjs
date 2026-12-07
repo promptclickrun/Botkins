@@ -154,9 +154,12 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
   return false;
 }
 
-/** A turn's handoffs still open when it ends, or when Botkins starts again after closing mid-turn, were cut off. */
-export function closeRoute(run, now = Date.now()) {
-  for (const step of run.route ?? []) if (step.status === "running") Object.assign(step, { status: "stopped", finished: now });
+/**
+ * A turn's handoffs still open when it ends, or when Botkins starts again after closing mid-turn, were cut off.
+ * `now` is when, if known: on a restart it isn't (Botkins may have been closed for hours), so no end is kept.
+ */
+export function closeRoute(run, now) {
+  for (const step of run.route ?? []) if (step.status === "running") Object.assign(step, { status: "stopped", ...(now !== undefined && { finished: now }) });
 }
 
 /** Closes open reasoning and helpers when a turn ends. */

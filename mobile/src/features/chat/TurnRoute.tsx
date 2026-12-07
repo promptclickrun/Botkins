@@ -7,7 +7,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { CircleDashed } from "lucide-react-native";
 import { StyleSheet, View } from "react-native";
 import type { Run } from "@/link/types";
-import { useModels, useWatchedChat } from "@/state/hooks";
+import { useChat, useModels, useWatchedChat } from "@/state/hooks";
 import { modelName } from "@/state/models";
 import { useApp } from "@/state/store";
 import { duration } from "@/state/time";
@@ -74,7 +74,11 @@ export function TurnTag({ chatId, run }: { chatId: string; run: Run }) {
 export default function TurnRoute() {
   const { chatId, runId } = useLocalSearchParams<{ chatId: string; runId: string }>();
   const chat = useWatchedChat(chatId);
-  const run = useApp((state) => state.chats[chatId]?.runs[runId]) ?? chat?.runs[runId];
+  const found = useApp((state) => state.chats[chatId]?.runs[runId]) ?? chat?.runs[runId];
+  // A group's run model may be another member's: a reply doesn't record its own, so it's left out there.
+  const botIds = useChat(chatId)?.botIds;
+  const group = !!botIds && botIds.length > 1;
+  const run = found && group ? { ...found, model: undefined } : found;
   const name = useRouteName();
   if (!run)
     return (

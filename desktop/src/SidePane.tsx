@@ -493,7 +493,7 @@ export default function SidePane({
           <Body chatId={chat.id} id={ROUTE} tabs={showTabs} className="inspect">
             <RoutePanel
               key={routeRun.id}
-              run={routeRun}
+              run={group ? { ...routeRun, model: undefined } : routeRun}
               name={(id) => modelLabel({ model: id }, models, defaultProvider)}
               openAgent={crewOf(routeRun) ? (id) => {
                 setTargets((old) => ({ ...old, crew: { runId: routeRun.id, select: id, seq: (old.crew?.seq ?? 0) + 1 } }));

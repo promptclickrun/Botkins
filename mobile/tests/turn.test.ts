@@ -959,3 +959,18 @@ test("a failover line shows where it came while the turn runs and after, and a h
   const onlyLine = shape(chatTimeline(input({ messages: [messages[0], { ...messages[1], text: "Summarized." }], runs: { r1: run({ status: "Completed", finished: at(5) }) } })));
   assert.ok(onlyLine.includes("command:Summarized."));
 });
+
+test("with steps open, a failover shows once in the chat: its line, not also its note step", () => {
+  const line = "A reached its usage limit, so B is answering instead.";
+  const messages: Message[] = [
+    { role: "user", text: "Fix it", runId: "r1", time: at(0) },
+    { role: "command", plain: true, text: line, runId: "r1", time: at(4) },
+  ];
+  const note = step("botkins-note-failover-x", 4, { name: "Botkins", label: line });
+  const items = chatTimeline(input({ messages, running: run({ steps: [step("a", 2), note] }) }));
+  const shown = shape(items);
+  assert.equal(shown.filter((s) => s.startsWith("command:")).length, 1);
+  const drawnSteps = items.flatMap((item) => (item.kind === "work" || item.kind === "live" ? item.steps.map((s) => s.id) : []));
+  assert.ok(drawnSteps.includes("a"));
+  assert.ok(!drawnSteps.includes(note.id), "the note step isn't drawn beside its line: " + shown.join(" | "));
+});

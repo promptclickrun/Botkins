@@ -687,7 +687,7 @@ export class Workspace {
         }
         for (const agent of run.agents ?? []) delete agent.stoppable;
         // A handoff under way when Botkins closed never ends: a recovered turn doesn't route again.
-        closeRoute(run);
+        closeRoute(run, undefined);
         // Teammates that were still working when Botkins closed (desktop/teamwork.mjs).
         for (const ask of run.teamwork ?? []) {
           if (ask.status === "waiting" || ask.status === "working") ask.status = "stopped";

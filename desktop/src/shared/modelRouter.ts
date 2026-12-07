@@ -205,8 +205,9 @@ export function handoffLine(step: RouteStep, name: (model: string) => string = (
 }
 
 /** Where a handoff that started at `at` goes in a turn's time-ordered events: a handoff starts its work, so on a tie it goes first. */
-export const handoffSlot = (events: readonly { at: number }[], at: number) => {
-  const i = events.findIndex((event) => event.at >= at);
+export const handoffSlot = (events: readonly { at: number; kind?: string }[], at: number) => {
+  // After any handoff already placed at the same moment, so handoffs keep the order they were recorded in.
+  const i = events.findIndex((event) => event.at > at || (event.at === at && event.kind !== "handoff"));
   return i < 0 ? events.length : i;
 };
 
@@ -238,7 +239,8 @@ export function routeRows(run: RoutedRun, name: (model: string) => string = (m) 
       const ok = w.ok !== false;
       return { key: "worker-" + i, role: w.role ? w.role[0].toUpperCase() + w.role.slice(1) : stepRole(kind), kind, model: w.model, ...(w.reasoningEffort && { effort: w.reasoningEffort }), ...(w.tier && { tier: w.tier }), status: ok ? "done" : "failed", line: handoffLine({ id: "w" + i, kind, model: w.model, started: 0, status: ok ? "done" : "failed" }, name) };
     });
-    return run.model?.model ? [...legacy, ...replyRow(run, run.time)] : legacy;
+    // Its workers' times weren't kept, so the reply's own time isn't known either.
+    return [...legacy, ...replyRow(run, undefined)];
   }
   const rows: RouteRow[] = steps.map((s) => ({
     key: s.id,
@@ -258,8 +260,11 @@ export function routeRows(run: RoutedRun, name: (model: string) => string = (m) 
   return rows;
 }
 
-/** The reply's row, on the chat's own model, timed from `from` to the turn's end. None when the model isn't known. */
-function replyRow(run: RoutedRun, from: number): RouteRow[] {
+/**
+ * The reply's row, on the chat's own model, timed from `from` to the turn's end. None when the model isn't known.
+ * A time is given only when it was measured: a turn that completed, from a known start.
+ */
+function replyRow(run: RoutedRun, from: number | undefined): RouteRow[] {
   if (!run.model?.model) return [];
   const done = run.status !== "Working";
   return [{
@@ -270,7 +275,7 @@ function replyRow(run: RoutedRun, from: number): RouteRow[] {
     ...(run.model.reasoningEffort && { effort: run.model.reasoningEffort }),
     status: !done ? "running" : run.status === "Completed" ? "done" : "failed",
     line: (run.router ? "The chat's own model wrote the reply" : "Wrote the reply") + (run.router?.boundary && run.router.boundary !== "new" ? " · picked again: " + run.router.boundary : ""),
-    ...(done && run.finished !== undefined && { ms: Math.max(0, run.finished - from) }),
+    ...(run.status === "Completed" && from !== undefined && run.finished !== undefined && { ms: Math.max(0, run.finished - from) }),
   }];
 }
 

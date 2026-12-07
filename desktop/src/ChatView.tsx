@@ -478,7 +478,9 @@ function ChatViewBody({
     if (m.role !== "assistant" || !m.runId || turnReplyOf.get(m.runId) !== index) return null;
     const run = runs.get(m.runId);
     if (!run || run.status === "Working") return null;
-    return <TurnTag run={run} name={routeName} open={() => inspectNow.current("route", run.id)} />;
+    // In a group chat each member's reply ran on its own model, and a reply doesn't record which: the run's last
+    // model may be another member's, so the tag leaves the model out rather than name the wrong one.
+    return <TurnTag run={group ? { ...run, model: undefined } : run} name={routeName} open={() => inspectNow.current("route", run.id)} />;
   };
   const usageUnder = (m: Message, index: number) => {
     if (!usageLine || m.role !== "assistant" || !m.runId || lastReplyOfRun.get(m.runId) !== index) return null;
