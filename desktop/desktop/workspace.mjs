@@ -157,7 +157,7 @@ import { Jobs } from "./jobs.mjs";
 import { Coordinator, COORDINATOR_WAKE_NOTE } from "./coordinator.mjs";
 import { decisionModelField, routedTrace, writeDecisionLog } from "./decisions.mjs";
 import { avoidedTurn, decisionApiCost, decisionCall, markAvoided, storeDecisionCall } from "./decision-savings.mjs";
-import { Router, isRouterChoice, policyField, routeStep, routerChoice, routerReady, ROUTER_SCOPES } from "./router.mjs";
+import { Router, isRouterChoice, levelOf, policyField, routeStep, routerChoice, routerContextWindow, routerGuidance, routerReady, ROUTER_SCOPES } from "./router.mjs";
 
 /** A model selection's shape ({ provider, model, source?, reasoningEffort? }), or null. Checked against the catalog where it was chosen. */
 const selectionShape = (v) => {
@@ -1069,11 +1069,12 @@ export class Workspace {
   }
   /** The models of every provider that is on and connected, in one list. Each entry names its provider. */
   models() {
-    return this.providers.models().then((catalog) => (routerReady(this.state.settings) ? [...catalog, this.routerEntry()] : catalog));
+    return this.providers.models().then((catalog) => (routerReady(this.state.settings) ? [...catalog, this.routerEntry(catalog)] : catalog));
   }
   /** The Botkins Router as a catalog entry ("model-router-v1"): last, never recommended, its levels as its efforts. */
-  routerEntry() {
-    return { id: "router", name: "Botkins Router", provider: "botkins-router", providerName: "Botkins", available: true, virtual: true, efforts: ["lite", "balanced", "ultra"], defaultEffort: "balanced", tools: true, description: "Picks the cheapest model and pattern for each turn from your Router pool." };
+  routerEntry(catalog = []) {
+    const contextWindow = routerContextWindow(this.state.settings.router, catalog);
+    return { id: "router", name: "Botkins Router", provider: "botkins-router", providerName: "Botkins", available: true, virtual: true, efforts: ["lite", "balanced", "ultra"], defaultEffort: "balanced", tools: true, ...(contextWindow && { contextWindow }), description: "Picks the cheapest model and pattern for each turn from your Router pool." };
   }
   /** Every model provider as Settings shows it (desktop/providers Providers.statuses). */
   async providerStatuses(refresh = false) {
@@ -2356,6 +2357,7 @@ export class Workspace {
         space: this.spaces.context(chat),
         team: this.teamwork.brief(bot, chat),
         subagents: this.subagents.brief(chat),
+        router: this.routerBrief(chat),
         wiki: this.wiki.context(),
         // How working notes work, where there is a project or a task to note on (desktop/notes.mjs). No note is in it.
         notes: this.notes.context(chat, bot),
@@ -2364,10 +2366,18 @@ export class Workspace {
       },
     };
   }
+  /** Concise Botkins Router guidance when a chat is actively using the router (direct choice or inherited policy). */
+  routerBrief(chat) {
+    if (!chat || chat.helper || chat.panelId || !routerReady(this.state.settings)) return "";
+    const pin = this.turnPin(chat, "routerPolicy");
+    const chosen = this.chosenModel(chat);
+    const level = isRouterChoice(chosen) ? levelOf(chosen) : pin?.level;
+    return level ? routerGuidance(level, this.state.settings.router?.pool) : "";
+  }
   /** The instructions a session is given, from instructionParts (without the memory, which is the session's `context`). */
   composeInstructions({ fixed, live }) {
     // (A record from before working notes has no `notes` part: its session is told of it as a change.)
-    return fixed.head + (fixed.deferredTools ?? "") + live.project + live.space + fixed.group + live.team + live.subagents + live.wiki + (live.notes ?? "") + (fixed.sessions ?? "") + fixed.extra + (fixed.channel ?? "") + fixed.profile + fixed.own;
+    return fixed.head + (fixed.deferredTools ?? "") + live.project + live.space + fixed.group + live.team + live.subagents + (live.router ?? "") + live.wiki + (live.notes ?? "") + (fixed.sessions ?? "") + fixed.extra + (fixed.channel ?? "") + fixed.profile + fixed.own;
   }
   /** What a bot is told at the start of a conversation, as it is now. */
   instructionsFor(chat, bot) {

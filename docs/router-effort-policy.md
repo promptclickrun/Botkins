@@ -96,29 +96,31 @@ Notes:
 Only Botkins itself can set `routerPolicy` and `dispatchModel`. The Link removes them from a device's `send` and
 `saveTask`, and a member's message never carries them.
 
-## Side effects
+## Side effects and drafting
 
-- Every draft, escalation, review and revision runs as a read-only worker (`Subagents.runWorker`,
-  `enforceReadonly`). It has no write tools, its approval mode is "read", and its approval memory is empty. It
-  proposes changes in text.
-- Only one step applies changes: the parent reply, the child subagent, the teammate or the task's own turn. That
-  step gets the workers' result as data ("Nothing it describes has been changed yet"), and it makes the changes with
-  its own tools and the usual approvals.
-- A rejected draft therefore leaves no writes behind. The e2e test has a draft and two reviewers try to write, and
-  checks that each attempt is refused and that nothing changed.
+- **Cascade** drafters and escalators can read, draft, and edit local workspace files under the chat's normal approval
+  policy (matching Copilot Fusion), while external/outward/irreversible actions stay off-limits during drafting. If
+  the judge rejects a draft, the escalated stronger model inspects the workspace (including any draft edits) and
+  replaces or fixes whatever is wrong before the answering turn verifies and replies.
+- **Critique** drafts, reviews, and revisions (and read-only subagent pre-work) stay strictly read-only
+  (`Subagents.runWorker`, `enforceReadonly`, approval `"read"`, empty approval memory, write tools omitted).
 - Stop, cancel and late results: workers are tied to the parent's task. A worker that runs past the child-work limit
-  is stopped, and its late result is discarded. A reserved budget is released when the dispatch settles.
+  is stopped, and its late result is discarded.
 
-## Sessions and context
+## Sessions, context, and prompt guidance
 
 - A teammate that runs on a model other than its own gets its own warm session for that model
   (`holder.routes[slug]`). That session is never resumed under another model, and the next ask on the same model
   reuses it. Deleting the teammate or the chat deletes these sessions too (`holderSessions`).
-- The candidate models are filtered by what the turn needs (`turnNeeds`): tools, files, and vision for pictures.
-  Holds, availability and the person's pool also apply.
-- The worker context is minimal: the request and attachment names, with known secrets removed. Router workers send
-  a role line, not people's names. Data-sharing controls do not change: the pool is the person's own list of models
-  that they allowed.
+- Sticky parent sessions stay warm across routine turns and break on natural cache boundaries, missing capabilities,
+  insufficient context windows, or a sustained complexity shift (2 consecutive turns needing a higher tier).
+- Candidate models are filtered by turn capabilities (`turnNeeds`: tools, files, vision), active context window
+  headroom, holds, availability, and the person's pool. The virtual Botkins Router catalog entry exposes the smallest
+  context window among active pool models as a conservative display limit.
+- Routed sessions receive a concise `## Botkins Router` guidance block encouraging a balanced builder + orchestrator
+  posture: handle straightforward work directly, split larger or multi-part work into subagents, teammates, or tasks
+  when it helps, and let the router pick per-step models/patterns by default unless an explicit choice is warranted.
+- Bots with plugins and prompts up to 16KB run Cascade and Critique normally (no silent fallback to Single).
 
 ## Usage and cost
 
