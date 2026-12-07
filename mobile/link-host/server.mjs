@@ -2082,7 +2082,15 @@ export class LinkHost extends EventEmitter {
     return { kind: "member", memberId, name: member?.name ?? "", groupId: member?.groupId };
   }
   chatOf(chatId) {
-    if (typeof this.backend.chat === "function") return this.backend.chat(chatId) ?? undefined;
+    if (!chatId) return undefined;
+    if (typeof this.backend.chat === "function") {
+      try {
+        return this.backend.chat(chatId) ?? undefined;
+      } catch {
+        // Backends such as MockBackend throw when an id is missing; callers expect undefined.
+        return undefined;
+      }
+    }
     return (this.backend.snapshot().chats ?? []).find((chat) => chat.id === chatId);
   }
   chatsOf() {
@@ -2090,7 +2098,15 @@ export class LinkHost extends EventEmitter {
     return this.backend.snapshot().chats ?? [];
   }
   botOf(botId) {
-    if (typeof this.backend.bot === "function") return this.backend.bot(botId) ?? undefined;
+    if (!botId) return undefined;
+    if (typeof this.backend.bot === "function") {
+      try {
+        return this.backend.bot(botId) ?? undefined;
+      } catch {
+        // Backends such as MockBackend throw when an id is missing; callers expect undefined.
+        return undefined;
+      }
+    }
     return (this.backend.snapshot().bots ?? []).find((bot) => bot.id === botId);
   }
   botsOf() {
