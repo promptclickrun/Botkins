@@ -18,6 +18,7 @@
 import { createHash } from "node:crypto";
 import { RESTRICTED_READ_ONLY_TOOLS } from "./channels/security.mjs";
 import { turnAccess } from "./team-turn.mjs";
+import { isRoutineChat } from "./link/routine-chat.mjs";
 
 export const TOOL_POLICY_CAPABILITY = "tool-policy-v1";
 export const TOOL_POLICY_SETTINGS = ["always", "deferred", "off"];
@@ -671,6 +672,10 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   if (isHelper || isPanelRefresh || isRoutine || isTask) {
     if (NON_INTERACTIVE_DENIED_FAMILIES.has(family)) return true;
   }
+
+  // Routines and proactive checks never get on-device phone tools (neither reads nor writes),
+  // so scheduled and proactive jobs never ask the person to open their phone.
+  if ((isRoutine || run?.proactive || run?.recovery?.proactiveCheck || isRoutineChat(chat)) && family === "phone") return true;
 
   // Routines and tasks cannot create new routines (prevents self-multiplying schedules)
   if ((isRoutine || isTask) && toolName === "routine_create") return true;

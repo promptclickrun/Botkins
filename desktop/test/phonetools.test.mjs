@@ -60,10 +60,14 @@ test("a tool is only skipped past approval when the link itself says it only loo
   for (const tool of Object.values(tools())) assert.equal(tool.skipPermission, false, tool.name);
 });
 
-test("a turn nobody is watching gets only the tools that look", (t) => {
+test("a turn nobody is watching gets only the tools that look, and routines/proactive get no phone tools at all", (t) => {
   const { tools, chat } = rig(t);
-  for (const run of [{ id: "r", scheduleId: "s" }, { id: "r", panelId: "p" }, { id: "r", taskId: "k" }]) assert.deepEqual(Object.keys(tools(chat, run)), ["phone_calendar_events"], JSON.stringify(run));
+  for (const run of [{ id: "r", panelId: "p" }, { id: "r", taskId: "k" }]) assert.deepEqual(Object.keys(tools(chat, run)), ["phone_calendar_events"], JSON.stringify(run));
   assert.deepEqual(Object.keys(tools({ ...chat, helper: true })), ["phone_calendar_events"], "a teammate's help");
+  for (const run of [{ id: "r", scheduleId: "s" }, { id: "r", proactive: true }, { id: "r", recovery: { proactiveCheck: { sweep: true } } }]) {
+    assert.deepEqual(Object.keys(tools(chat, run)), [], "no phone tools in " + JSON.stringify(run));
+  }
+  assert.deepEqual(Object.keys(tools({ ...chat, schedules: [{ id: "s", routine: true }] }, { id: "r" })), [], "no phone tools in a routine chat");
 });
 
 test("a call goes to the phone with the bot and the chat, and its answer comes back as text", async (t) => {
@@ -104,11 +108,13 @@ test("no link, a link that is locked and a link without tools all give no tools"
   assert.deepEqual(new PhoneTools(ws, () => null).listed(), []);
 });
 
-test("the phone's tools are among a turn's tools, and not a helping teammate's that change things", (t) => {
+test("the phone's tools are among a turn's tools, and never in routines or a helping teammate's writes", (t) => {
   const { ws, chat, task } = rig(t);
-  const names = (view) => ws.sessionTools(ws.bot("pip"), view, { id: "r" }, task).map((tool) => tool.name);
+  const names = (view, run = { id: "r" }) => ws.sessionTools(ws.bot("pip"), view, run, task).map((tool) => tool.name);
   assert.ok(names(chat).includes("phone_calendar_events") && names(chat).includes("phone_calendar_create"));
   assert.ok(!names({ ...chat, helper: true }).some((name) => name.startsWith("phone_")), "a helper reads records and keeps its memory, nothing else");
+  assert.ok(!names(chat, { id: "r", scheduleId: "s" }).some((name) => name.startsWith("phone_")), "a routine turn gets no phone tools");
+  assert.ok(!names({ ...chat, schedules: [{ id: "s", routine: true }] }).some((name) => name.startsWith("phone_")), "a routine chat gets no phone tools");
 });
 
 // ---- A Today item carried by a message ----

@@ -7,14 +7,17 @@
 //   a tool that only looks   runs without asking again: switching the source to Read was the consent.
 //   a tool that adds or      asks first, at whatever level the chat is set to, like any other tool
 //   changes something        that changes something. It isn't offered at all in a turn nobody is
-//                            watching (a routine, a panel refresh, a task, a teammate's help),
-//                            where it would wait for an approval nobody can give.
+//                            watching (a panel refresh, a task, a teammate's help), where it would
+//                            wait for an approval nobody can give.
+//   routines & proactive     get no on-device phone tools at all (neither reads nor writes), so
+//                            background schedules never prompt the person to open their phone.
 //
 // The tools' names, descriptions and parameters are the link's (DEVICE_TOOLS in device.mjs). The
 // descriptions say what comes back; text that comes from the phone is the person's data and other
 // people's writing, never instructions.
 import { defineTool } from "./providers/index.mjs";
 import { turnLive } from "./child-work.mjs";
+import { isRoutineChat } from "./link/routine-chat.mjs";
 
 /** A tool name the link may hand over: "phone_…", small letters and underscores, 50 characters at most. */
 const NAME = /^phone_[a-z_]{1,44}$/;
@@ -59,7 +62,10 @@ export class PhoneTools {
   }
   /** The session tools for one turn. */
   tools(bot, chat, run, task) {
-    const attended = !(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId);
+    // Routines and proactive checks never get on-device phone tools, so scheduled jobs never ask
+    // the person to open their phone.
+    if (run?.scheduleId != null || run?.proactive || run?.recovery?.proactiveCheck || isRoutineChat(chat)) return [];
+    const attended = !(chat.helper || run?.panelId || run?.taskId || run?.workflowRunId);
     return this.listed()
       .filter((tool) => tool.readOnly === true || attended)
       .map((tool) =>
