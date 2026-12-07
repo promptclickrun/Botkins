@@ -2461,6 +2461,11 @@ export class SqliteWorkspaceStore {
     if (run && this.turns.has(run)) this.dirtyTurns.add(run);
   }
 
+  /** Compatible with `WorkspaceWriter.rowsChanged`: the row-level sync rewrites shifted slots by itself. */
+  rowsChanged(run) {
+    if (run && this.turns.has(run)) this.dirtyTurns.add(run);
+  }
+
   /**
    * Flush only the dirty active turns (their run metadata, changed steps, and chat/messages)
    * directly into SQLite in one tiny transaction — zero JSON sidecar files needed, and crash-safe

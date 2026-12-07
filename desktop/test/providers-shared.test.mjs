@@ -222,6 +222,16 @@ test("session records remember which backend conversation belongs to a Botkins s
   assert.match(context, /Pip: Monday first\./);
   assert.doesNotMatch(context, /Tuesday/);
   assert.equal(transcriptContext({ history: () => [] }), "");
+  // A model-switch divider is never history, and one after the current message doesn't hide that message.
+  const divider = { role: "command", plain: true, text: "Mid → Big", modelSwitch: { from: { model: "mid-1", label: "Mid" }, to: { model: "big-1", label: "Big" } } };
+  const trailing = transcriptContext({ history: () => [{ role: "user", text: "Plan the week" }, { role: "assistant", text: "Monday first." }, { role: "user", text: "And Tuesday?" }, divider] }, "Pip");
+  assert.doesNotMatch(trailing, /And Tuesday\?/, "the current prompt is not sent again as history");
+  assert.doesNotMatch(trailing, /→/);
+  assert.match(trailing, /Monday first\./);
+  const middle = transcriptContext({ history: () => [{ role: "user", text: "Plan the week" }, divider, { role: "assistant", text: "Monday first." }, { role: "user", text: "And Tuesday?" }] }, "Pip");
+  assert.match(middle, /Plan the week/);
+  assert.match(middle, /Monday first\./);
+  assert.doesNotMatch(middle, /And Tuesday\?|→/);
 
   // A remote MCP server that signs in with OAuth gets its current token as a header.
   const asked = [];

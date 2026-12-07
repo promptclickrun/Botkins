@@ -92,7 +92,9 @@ export async function serversWithTokens(spec) {
  * message being answered now is left out.
  */
 export function transcriptContext(spec, botName = "Assistant") {
-  const messages = [...(spec.history?.() ?? [])];
+  // A model-switch divider is never part of the conversation: drop it first, so a divider put after the current
+  // message can't hide that message (which would send it twice: as history and as the prompt).
+  const messages = (spec.history?.() ?? []).filter((m) => !m?.modelSwitch);
   if (messages.at(-1)?.role === "user") messages.pop();
   return earlierConversation(forkTranscript(messages, botName));
 }

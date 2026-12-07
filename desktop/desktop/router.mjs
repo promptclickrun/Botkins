@@ -28,6 +28,7 @@ import { capabilityParity, hasImages, turnNeeds } from "./providers/failover.mjs
 import { billingOf, pricer } from "./pricing/index.mjs";
 import { meterLimit } from "./modeldetails.mjs";
 import { turnLive } from "./child-work.mjs";
+import { modelSwitchMessage } from "./model-switch.mjs";
 
 export const MODEL_ROUTER = "model-router-v1";
 /** The provider id of the virtual model. No real provider ever has it. */
@@ -874,6 +875,31 @@ export class Router {
       for (const member of Object.values(chat.members ?? {})) delete member?.router;
     }
   }
+  /**
+   * A divider when a parent moved to another model since the last routed turn the person saw at this level. In a
+   * one-bot chat the chat holds the sticky model; in a group or Project chat each speaker's member record does
+   * (`holder`, Workspace.routeSpeaker), and the divider names that speaker (`botId`). `routerShown` stays on the
+   * holder even when its sticky binding is dropped. A first pick and a level the person changed (their own divider
+   * says so) make none, and neither does an effort the router tunes per turn.
+   */
+  noteParentSwitch(chat, run, level, catalog = [], { holder = chat, botId } = {}) {
+    const now = holder.router?.choice;
+    if (!now?.model) return;
+    const shown = holder.routerShown;
+    holder.routerShown = { level, choice: { model: now.model, provider: now.provider, ...(now.reasoningEffort && { reasoningEffort: now.reasoningEffort }) } };
+    if (!shown?.choice?.model || shown.level !== level) return;
+    if (shown.choice.model === now.model && shown.choice.provider === now.provider) return;
+    const line = modelSwitchMessage(shown.choice, now, { catalog, cause: "router" });
+    if (!line) return;
+    if (botId) line.botId = botId;
+    // One-bot chat: just ahead of the person's message that runs on the new model. A speaker of a group or Project
+    // chat: here, after the speakers before it and just ahead of this speaker's own reply.
+    const at = botId ? -1 : chat.messages.findIndex((m) => m.role === "user" && m.runId === run.id);
+    const index = at < 0 ? chat.messages.length : at;
+    chat.messages.splice(index, 0, line);
+    // The turn's message may already be in the last full save: its checkpoint must start at the divider.
+    this.ws.writer?.rowsChanged?.(run, index);
+  }
   /** Sticky bindings to a model taken out of the pool are dropped: the next turn picks again. */
   dropStale() {
     const keys = new Set((this.settings?.pool ?? []).map(poolKey));
@@ -1097,6 +1123,7 @@ export class Router {
         if (domain !== "general") h.router.domain = domain;
       }
       record.parent = h.router?.choice ? { ...h.router.choice, role: "parent" } : this.resolve(routerChoice(level), h);
+      this.noteParentSwitch(chat, run, level, env.catalog, speaker ? { holder: h, botId: bot?.id } : undefined);
       if (domain !== "general") record.domain = domain;
       const parentTier = h.router?.tier ?? LEVELS[level].parent;
       const chosen = choosePattern(scores, level, parentTier, { depth });
