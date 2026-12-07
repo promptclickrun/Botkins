@@ -1,5 +1,6 @@
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+import type { AgentCall } from "./shared/agentCalls";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
 import type { RouteStep, RouterModelEdit, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "./shared/modelRouter";
@@ -736,6 +737,8 @@ export type Run = {
   teamwork?: TeamAsk[];
   /** Task Board jobs this bot created for another bot during this turn (desktop/tasks.mjs). */
   taskHandoffs?: TaskHandoff[];
+  /** Bots called to answer this group or project turn (an @mention, a pick, the coordinator's routing). */
+  calls?: AgentCall[];
 };
 export type WorkflowNodeKind = "trigger" | "agent" | "model" | "condition" | "approval" | "output";
 export type WorkflowTriggerKind = "task" | "schedule" | "manual" | "routine" | "chat" | "webhook" | "github" | "channel";
@@ -1083,6 +1086,10 @@ export type TaskHandoff = {
   status: TaskStatus | "archived";
   chatId?: string;
   started: number;
+  /** When the task first ended (done, blocked, stopped or archived): where its end divider goes. */
+  finished?: number;
+  /** The person stopped the task's turn: the chat that handed it off says "stopped", in the board's grace period and after. */
+  stopped?: boolean;
 };
 export type Reasoning = {
   id: string;

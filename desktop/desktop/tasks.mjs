@@ -10,6 +10,7 @@
 //   dependsOn  the tasks it waits on. The dispatcher starts it only when each of them is Done
 //              (or archived, or gone); its message then carries their results. Start now is the
 //              person's own choice, and does not wait.
+import { taskStopped } from "./child-work.mjs";
 import { randomUUID } from "node:crypto";
 import { childPolicy, policyField, routerReady } from "./router.mjs";
 import { validateSelection } from "./preferences.mjs";
@@ -398,7 +399,15 @@ export class Tasks {
   syncHandoffs(task) {
     for (const r of this.ws.state.runs) {
       const handoff = r.taskHandoffs?.find((h) => h.taskId === task.id);
-      if (handoff) Object.assign(handoff, { status: task.status, ...(task.chatId && { chatId: task.chatId }) });
+      if (!handoff) continue;
+      Object.assign(handoff, { status: task.status, ...(task.chatId && { chatId: task.chatId }) });
+      // Stopped by the person: the board keeps it Working for a grace period, then Blocked. The chat that handed it
+      // off says "stopped" all along (desktop/child-work.mjs taskStopped).
+      if (taskStopped(task)) handoff.stopped = true;
+      else delete handoff.stopped;
+      // When the task first ended, so its end divider in the chat that handed it off keeps its place.
+      if (task.status === "done" || task.status === "archived" || task.status === "blocked" || handoff.stopped) handoff.finished ??= Date.now();
+      else delete handoff.finished;
     }
   }
   /** The tasks a task waits on that are not finished yet: neither Done nor archived. One that was deleted is waited on no more. */
@@ -1348,6 +1357,7 @@ export class Tasks {
       if (!task) return;
       if (task.status === "working" && task.stoppedAt != null) {
         delete task.stoppedAt;
+        this.syncHandoffs(task);
         task.runId = run.id;
         task.updatedAt = Date.now();
         this.ws.save();
@@ -1471,6 +1481,7 @@ export class Tasks {
       // If no follow-up message arrives within `stopIdleMs`, `expireStopped` moves it to Blocked.
       if (task.stoppedAt != null) return;
       task.stoppedAt = now;
+      this.syncHandoffs(task);
       task.updatedAt = now;
       this.ws.save();
       return;

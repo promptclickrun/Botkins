@@ -18,7 +18,8 @@ import type { Message, PanePanel, Reasoning, Run, Step, Subagent } from "@/link/
 import type { RouteStep } from "@/features/models/modelRouter";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
 import { crewOf, finishedCrewLine } from "./activityStory";
-import { finishedDispatchesLine, hasDispatches, hasLiveDispatches, isAnswerReceipt } from "./agentRailModel";
+import { isAnswerReceipt } from "./agentRailModel";
+import { callDividers, type CallDivider } from "./agentCalls";
 import { filterRunForWorkerLedger } from "./childWork";
 import { crewFace } from "./crew";
 import { type FoldEntry, foldLine, foldParts, liveLine, type StepsChoice, stepCount } from "./fold";
@@ -86,8 +87,8 @@ export type Item =
    * once it ended, right under the turn's fold or receipt.
    */
   | { kind: "crew"; key: string; runId: string; line: string; marks: string[]; live: boolean; /** When the first of them started. */ at: number }
-  /** Outgoing bot-to-bot messages (teamwork asks, remote dispatches, Task Board handoffs) as T3 Code-style rail cards. */
-  | { kind: "agent-rail"; key: string; run: Run }
+  /** An agent call as a divider, the same as a model handoff's: "Alfie called Glory", "Glory responded" (agentCalls.ts). */
+  | { kind: "call"; key: string; text: string; live: boolean }
   /** A turn that ended with plan steps open and nothing went on: "Stopped with 2 open steps", with Continue on the newest turn. */
   | { kind: "open"; key: string; run: Run; line: string; /** The newest turn, and nothing under way: Continue is offered. */ again: boolean }
   | { kind: "live"; key: "live"; run?: Run; steps: Step[]; thinking: string; text: string; /** IDs of reasoning bodies in this active segment, after its last structural boundary. */ reasoningIds?: string[]; /** The body offset already represented by legacy text rows. */ liveFrom?: number; /** A group/fallback body is raw; a single-turn body starts after its cut and trims its leading separator. */ bodyMode?: "raw" | "segment"; /** Room under the text for the reply's row, so it stays put when it becomes the reply. */ reserve?: true }
@@ -135,8 +136,10 @@ export type TimelineInput = {
   ownership?: MessageOwnership;
   /** Keeps an active leaf row in the structural list while its body is still empty. */
   livePlaceholder?: boolean;
-  /** Worker ids already shown in the chat's top Workers ledger, so inline CrewCard / AgentMessageRail omit them. */
+  /** Worker ids already shown in the chat's Workers notch, so inline CrewCard omits them. */
   ledgerWorkerIds?: ReadonlySet<string>;
+  /** The bots, by id and name, for the agent-call dividers' words. */
+  bots?: ReadonlyArray<{ id: string; name: string }>;
 };
 
 export type MessageOwnership = {
@@ -395,7 +398,8 @@ type Entry =
   | { at: number; order: 2; kind: "step"; step: Step; key: string }
   | { at: number; order: 3; kind: "screen"; panel: PanePanel }
   | { at: number; order: 4; kind: "crew"; item: Item }
-  | { at: number; order: -1; kind: "handoff"; step: RouteStep };
+  | { at: number; order: -1; kind: "handoff"; step: RouteStep }
+  | { at: number; order: -1; kind: "call"; divider: CallDivider };
 
 const timeOf = (value: number | undefined) => (typeof value === "number" && Number.isFinite(value) ? value : Number.POSITIVE_INFINITY);
 const clean = (text: string) => text.replace(/^\s+|\s+$/g, "");
@@ -405,6 +409,9 @@ const handoffEntries = (run: Run): Entry[] => (run.route ?? []).filter((step) =>
 /** The id start of the step a failover leaves beside its line in the chat (desktop/workspace.mjs retryHeld). */
 const FAILOVER_NOTE = "botkins-note-failover-";
 const handoffItem = (run: Run, step: RouteStep): Item => ({ kind: "handoff", key: "h" + run.id + ":" + step.id, step });
+/** A turn's agent calls as dividers in the chat: where each was sent and where it answered. */
+const callEntries = (run: Run, bots: TimelineInput["bots"]): Entry[] => callDividers(run, bots ?? []).map((divider) => ({ at: divider.at, order: -1, kind: "call", divider }));
+const callItem = (run: Run, divider: CallDivider): Item => ({ kind: "call", key: "cd" + run.id + ":" + divider.id, text: divider.text, live: divider.live });
 
 /** A turn's crew card, or nothing when it started no helper or background command. */
 export function crewItem(run: Run, live: boolean): (Item & { kind: "crew" }) | undefined {
@@ -498,11 +505,6 @@ export function chatTimeline(input: TimelineInput): Item[] {
         !(isLookupStep(step) && step.status !== "Failed"),
     );
   const inlineRunOf = (run: Run) => filterRunForWorkerLedger(run, input.ledgerWorkerIds);
-  const hasAgentRail = (run: Run) => {
-    const filtered = inlineRunOf(run);
-    return !!(filtered.teamwork?.length || filtered.taskHandoffs?.length);
-  };
-  const agentRailItem = (run: Run): Item => ({ kind: "agent-rail", key: "ar:" + run.id, run: inlineRunOf(run) });
   /** Under a turn under way, in every mode: its status line, which becomes the fold line where the turn folds. */
   const statusLine = (run: Run): Item => {
     const count = visibleRunSteps(run).length;
@@ -573,7 +575,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const inlineRun = inlineRunOf(run);
     const crew = crewItem(inlineRun, isLive);
     if (crew && isLive) entries.push({ at: crew.at, order: 4, kind: "crew", item: crew });
-    entries.push(...handoffEntries(run));
+    entries.push(...handoffEntries(run), ...callEntries(run, input.bots));
     entries.sort((a, b) => a.at - b.at || a.order - b.order);
 
     // The text this phone noted for the turn, cut where things came (an older computer only).
@@ -658,6 +660,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
       if (entry.kind === "message") items.push(messageItem(entry.index, { end: group && entry.index === replies.at(-1) }));
       else if (entry.kind === "crew") items.push(entry.item);
       else if (entry.kind === "handoff") items.push(handoffItem(run, entry.step));
+      else if (entry.kind === "call") items.push(callItem(run, entry.divider));
       else items.push({ kind: "screen", key: "s" + entry.panel.id, panel: entry.panel });
     }
 
@@ -675,7 +678,6 @@ export function chatTimeline(input: TimelineInput): Item[] {
       const thinking = openThinking ? thoughts.map((thought) => thought.text.trim()).filter(Boolean).join("\n\n") || (!run.reasoning?.length ? (input.live?.thinking ?? "") : "") : "";
       items.push(...kept(), ...live(run, steps, thinking, group ? rest : rest.replace(/^\s+/, ""), offset, run.reasoning?.length ? thoughts.map((thought) => thought.id) : undefined, group ? "raw" : "segment"));
       items.push(statusLine(run));
-      if (hasAgentRail(run)) items.push(agentRailItem(run));
       return;
     }
     // A finished turn: its last part's work line, what it wrote before it ended, its reply, how it ended.
@@ -694,7 +696,6 @@ export function chatTimeline(input: TimelineInput): Item[] {
     }
     // Keep a crew card in the feed only while a helper or background command is still running.
     if (crew && crewRaw && crewRaw.running > 0) items.push(crew);
-    if (hasAgentRail(run)) items.push(agentRailItem(run));
     items.push(...note());
   };
 
@@ -715,7 +716,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
         placed.add(panel.id);
         entries.push({ at: panel.createdAt, order: 3, kind: "screen", panel });
       }
-    entries.push(...handoffEntries(run));
+    entries.push(...handoffEntries(run), ...callEntries(run, input.bots));
     entries.sort((a, b) => a.at - b.at || a.order - b.order);
 
     // The text this phone noted for the turn (an older computer only), cut where things came.
@@ -725,6 +726,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const fold: FoldEntry[] = [];
     const shown: Item[] = [];
     const groupSurfaced = new Map<number, Item>();
+    const groupCalls: { at: number; item: Item }[] = [];
     const seenFold = collectReplyMediaAndSurfaces(replies.map((i) => messages[i]));
     let offset = 0;
     // The bot's updates fold with its thinking, in the order they came: into the fold, or the island's receipt.
@@ -748,6 +750,11 @@ export function chatTimeline(input: TimelineInput): Item[] {
       // A handoff stays in the chat when the work folds: it is part of how the reply came to be.
       else if (entry.kind === "handoff") {
         if (!group) shown.push(handoffItem(run, entry.step));
+      }
+      // An agent call stays in the chat when the work folds, in a group chat too: it says who answered.
+      else if (entry.kind === "call") {
+        if (group) groupCalls.push({ at: entry.at, item: callItem(run, entry.divider) });
+        else shown.push(callItem(run, entry.divider));
       }
       else if (entry.kind === "message") {
         const message = messages[entry.index];
@@ -776,11 +783,15 @@ export function chatTimeline(input: TimelineInput): Item[] {
     if (showUpdates && noted && !replies.length && clean(rest)) update({ kind: "text", key: "t" + run.id + ":" + offset, text: clean(rest) });
     if (group) {
       const said = [...inside, ...replies].filter((i) => !isProtocol(i) && (!messages[i].interim || groupSurfaced.has(i))).sort((a, b) => a - b);
+      // Each member's reply goes after the divider that called it and before the one that says it answered.
+      let call = 0;
       for (const i of said) {
+        while (call < groupCalls.length && groupCalls[call].at <= timeOf(messages[i].time)) items.push(groupCalls[call++].item);
         const surfaced = groupSurfaced.get(i);
         if (surfaced) items.push(surfaced);
         else items.push(messageItem(i, { end: i === replies.at(-1) }));
       }
+      while (call < groupCalls.length) items.push(groupCalls[call++].item);
     } else {
       items.push(...shown, ...kept());
       replies.forEach((i, n) => items.push(messageItem(i, { end: n === replies.length - 1 })));
@@ -790,12 +801,9 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const crewRaw = crewOf(inlineRun);
     const crewDone = crewRaw && crewRaw.running === 0 ? finishedCrewLine(crewRaw) : "";
     const crew = crewRaw && crewRaw.running > 0 ? crewItem(inlineRun, false) : undefined;
-    const dispatchesPresent = hasDispatches(inlineRun);
-    const dispatchesLive = dispatchesPresent && hasLiveDispatches(inlineRun);
-    const dispatchesDone = dispatchesPresent && !dispatchesLive ? finishedDispatchesLine(inlineRun) : "";
-    const extraDone = [crewDone, dispatchesDone].filter(Boolean).join(" · ");
+    const extraDone = crewDone;
     const counted = own.length;
-    if (fold.some((entry) => entry.kind !== "person") || inlineRun.agents?.length || run.todos?.length || run.summary || crewRaw || dispatchesDone) {
+    if (fold.some((entry) => entry.kind !== "person") || inlineRun.agents?.length || run.todos?.length || run.summary || crewRaw) {
       const took = run.finished ? run.finished - run.time : run.usage?.durationMs;
       const onlyThinking = fold.length > 0 && fold.every((entry) => entry.kind === "thought") && !extraDone;
       const facts = { took, steps: counted, onlyThinking };
@@ -807,7 +815,6 @@ export function chatTimeline(input: TimelineInput): Item[] {
       items.push({ kind: "fold", key: "f:" + run.id, run: inlineRun, entries: fold, live: false, line, lead, count, ...(island && { island: true as const }) });
     }
     if (crew) items.push(crew);
-    if (dispatchesLive) items.push(agentRailItem(run));
     items.push(...note());
   };
 
@@ -909,8 +916,6 @@ function itemTime(item: Item): number {
       return Number.POSITIVE_INFINITY;
     case "fold":
       return item.live ? Number.POSITIVE_INFINITY : (item.run.finished ?? Number.NaN);
-    case "agent-rail":
-      return item.run.teamwork?.[0]?.started ?? item.run.taskHandoffs?.[0]?.started ?? item.run.time;
     default:
       return Number.NaN;
   }

@@ -2,6 +2,8 @@ import { routedLabel } from "./shared/projectCoordinator";
 import { handoffSlot, routerDetail, routerLabel } from "./shared/modelRouter";
 import { ChatDivider, HandoffDivider, TurnTag, handoffDividers } from "./TurnRoute";
 import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./shared/modelSwitch";
+import { callDividers, dividerSlot } from "./shared/agentCalls";
+import { IncomingAgentMessage } from "./IncomingAgentMessage";
 import AlertActions, { hasProactiveTeam } from "./AlertActions";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
 import WorkflowActionCard from "./WorkflowActionCard";
@@ -74,9 +76,8 @@ import { ChapterSummary, CrewCard, canStopHelpers, crewCardProps } from "./Activ
 import { finishedCrewLine, storyChapters, storySteps, type StoryUpdate } from "./activityStory";
 import { ComposerDockContext, QuoteContext } from "./Composer";
 import { MentionChips } from "./MentionMenu";
-import { AgentMessageRail, IncomingAgentRail } from "./AgentMessageRail";
 import { ProjectResultCard } from "./ProjectResultCard";
-import { answerReceiptLabel, buildTurnDispatches, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
+import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { isStepCoveredByRail } from "./activityModel";
 import RequestPanel from "./RequestPanel";
 import { LinkPreviewCard, useReadAloud } from "./Extras";
@@ -1325,13 +1326,12 @@ function ChatViewBody({
 
   const timelineMessage = (m: Message, index: number, footer?: ReactNode, entryIndex?: number) =>
     isAgentMessage(m) ? (
-      <IncomingAgentRail
+      <IncomingAgentMessage
         key={`timeline-message-${index}`}
         id={`message-${chat.id}-${loadedFrom + index}`}
         message={m}
         bots={state.bots}
-        accessibleChatIds={accessibleChatIds}
-        openChat={openChat}
+        calledBotId={chat.botId}
         files={files}
       />
     ) : isAnswerReceipt(m, chat.messages[index - 1]) ? (
@@ -1433,7 +1433,7 @@ function ChatViewBody({
     // shimmers (T3 Code's look): the running step, or the lead while no step runs in view.
     const onIt = run.status === "Working" && !turnWaits;
     const showStep = (step: NonNullable<typeof run.steps>[number]) => !isStepCoveredByRail(step, run) && ((stepsMode === "open" && !islandMode) || (stepsMode === "failed" && step.status === "Failed"));
-    type Event = { kind: RunTimelineEvent["kind"] | "crew" | "interim-canvas" | "handoff"; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
+    type Event = { kind: RunTimelineEvent["kind"] | "crew" | "interim-canvas" | "handoff" | "call"; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
     const events: Event[] = [];
     // The turn's updates for the island's receipt, where they fold with the thinking once it ended.
     const receiptUpdates: IslandUpdate[] = [];
@@ -1447,9 +1447,9 @@ function ChatViewBody({
     // Older hosts send the currently streaming thought before they publish timed reasoning.
     const orderedRun = live && !run.reasoning?.length && liveThinking?.trim()
       ? { ...run, reasoning: [{ id: "live", text: liveThinking, started: run.time }] } : run;
-    // Workers already shown in the chat's top Workers ledger are omitted from inline CrewCard,
-    // AgentMessageRail, and inline helper step rows so they aren't duplicated in the transcript.
-    // Background commands, node calls, task handoffs, and older runs outside the ledger stay inline.
+    // Workers already in the chat's Workers notch are omitted from the inline CrewCard and helper
+    // step rows so they aren't duplicated in the transcript. Agent calls are dividers (callDividers).
+    // Background commands and older runs outside the notch stay inline.
     const inlineRun = filterRunForWorkerLedger(run, chatWorkerIds);
     const timelineEvents = orderedRunEvents(orderedRun, chat.messages, { includeReplies: group, includeHelperSteps: true });
     const lastActiveInterimKey = latestActiveInterimKey(timelineEvents, live);
@@ -1513,11 +1513,9 @@ function ChatViewBody({
     const crewInfo = crewCardProps(inlineRun);
     const crewRunning = !!crewInfo && crewInfo.crew.running > 0;
     const crewFinished = !live && crewInfo && !crewRunning ? finishedCrewLine(crewInfo.crew) : undefined;
-    const dispatchInfo = buildTurnDispatches(inlineRun, { bots: state.bots, tasks: state.tasks });
-    const dispatchesRunning = !!dispatchInfo?.live;
-    const foldDispatches = !!dispatchInfo && !live && !dispatchesRunning && (folded || islandMode);
-    const dispatchesFinished = foldDispatches ? dispatchInfo.receiptLine : undefined;
-    const receiptExtra = [crewFinished, dispatchesFinished].filter(Boolean).join(" · ") || undefined;
+    // Agent calls (asks, task handoffs, @mentions, project picks) are rows in the Workers notch and
+    // dividers here: "Alfie called Glory" where each was sent, "Glory responded" where it answered.
+    const receiptExtra = crewFinished || undefined;
     const crewCard = crewInfo && (live || crewRunning) ? (
       <CrewCard key={"crew-" + run.id} run={inlineRun} line={crewInfo.line} marks={crewInfo.marks} open={crewOpen.has(run.id)} toggle={toggleCrew} openMember={openMember} botName={bot.name} canStop={canStop} />
     ) : null;
@@ -1530,7 +1528,11 @@ function ChatViewBody({
       const divider = <HandoffDivider key={"handoff-" + step.id} step={step} name={routeName} />;
       events.splice(handoffSlot(events, step.started), 0, { kind: "handoff", at: step.started, order: 0, key: "handoff-" + run.id + "-" + step.id, body: divider, fold: null, details: null });
     }
-    const activityEvents = events.filter((event) => event.kind !== "reply" && event.kind !== "step" && event.kind !== "interim-canvas" && event.kind !== "handoff");
+    for (const call of callDividers(run, state.bots)) {
+      const divider = <ChatDivider key={"call-" + call.id} text={call.text} live={call.live} />;
+      events.splice(dividerSlot(events, call.at), 0, { kind: "call", at: call.at, order: 0, key: "call-" + run.id + "-" + call.id, body: divider, fold: null, details: null });
+    }
+    const activityEvents = events.filter((event) => event.kind !== "reply" && event.kind !== "step" && event.kind !== "interim-canvas" && event.kind !== "handoff" && event.kind !== "call");
     // Older records can have a summary and distinct tool names without individual call records.
     const olderWork = !allSteps.length && (run.summary || run.usedTools?.length)
       ? <div className="timeline-legacy-work">{run.summary && <p>{run.summary}</p>}{!!run.usedTools?.length && <ul>{run.usedTools.map((name) => <li key={name}>{name}</li>)}</ul>}</div>
@@ -1538,22 +1540,11 @@ function ChatViewBody({
     const elapsed = run.finished === undefined ? run.usage?.durationMs : run.finished - run.time;
     // The bot's own steps, as the island's receipt and the Activity tab count them: a helper's steps are the crew card's.
     const count = storySteps(allSteps, run).length;
-    const foldedDispatchRail = foldDispatches ? (
-      <AgentMessageRail
-        run={inlineRun}
-        bots={state.bots}
-        tasks={state.tasks}
-        openChat={openChat}
-        embedded
-        defaultOpen={!count && !activityEvents.length && !olderWork}
-      />
-    ) : null;
     // The fold opened in place: the turn's chapters, one line each, folded dispatches, and the person's own messages.
     // Details opens the whole story in the side pane.
     const eventBody = (
       <>
         <FoldChapters run={run} updates={receiptUpdates} thoughts={showThinking} open={openerFor(run.id)} files={files} />
-        {foldedDispatchRail}
         {olderWork}
         {activityEvents.filter((event) => event.kind === "person" || event.kind === "command").map((event) => <Fragment key={event.key}>{event.fold}</Fragment>)}
       </>
@@ -1561,12 +1552,11 @@ function ChatViewBody({
     // Person messages and surfaced interim media/A2UI remain in the transcript even when the bot's
     // work is folded. They are part of the conversation, not activity hidden behind the work summary.
     const personBody = events
-      .filter((event) => event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff")
+      .filter((event) => event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call")
       .map((event) => <Fragment key={event.key}>{event.body}</Fragment>);
     const endingLabel = run.ending === "timed-out" ? "Timed out" : run.ending === "interrupted" ? "Interrupted" : run.ending === "stopped" ? "Stopped" : run.ending === "failed" ? "Needs you" : "";
     const countLabel = count ? count + (count === 1 ? " step" : " steps") : undefined;
-    const hasActivity = !!olderWork || !!crewFinished || !!dispatchesFinished || activityEvents.length > 0 || !!inlineRun.agents?.length || !!run.todos?.length;
-    const hasFailedDispatch = foldDispatches && (dispatchInfo?.failedCount ?? 0) > 0;
+    const hasActivity = !!olderWork || !!crewFinished || activityEvents.length > 0 || !!inlineRun.agents?.length || !!run.todos?.length;
     // The bot speaking now leads a turn under way; a finished turn keeps the face of its own last speaker.
     const currentBot = group ? (live ? speaker : undefined) ?? state.bots.find((b) => b.id === run.speakers?.at(-1)) : bot;
     // What the working bot is doing, as the header says it, without the trailing dots: "Coding".
@@ -1597,7 +1587,6 @@ function ChatViewBody({
         todoRail={run === latest && todoBesideFold && todoRail}
         avatar={stillFace(20)}
         count={countLabel}
-        failed={hasFailedDispatch}
         onDetails={openerFor(run.id)}
         onToggle={disclosed}
       />
@@ -1607,7 +1596,7 @@ function ChatViewBody({
       if (canInlineReceipt) {
         return (
           <div className="msg-footer">
-            <IslandReceipt inline run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} failed={foldDispatches && (dispatchInfo?.failedCount ?? 0) > 0} dispatches={foldedDispatchRail} onToggle={disclosed} onOpen={openerFor(run.id)} />
+            <IslandReceipt inline run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />
             {actions(message, index)}
           </div>
         );
@@ -1617,8 +1606,7 @@ function ChatViewBody({
           <TimelineFold
             key="completed-fold"
             inline
-            failed={hasFailedDispatch}
-            inlineActions={actions(message, index)}
+                inlineActions={actions(message, index)}
             line={line}
             live={false}
             since={run.time}
@@ -1635,7 +1623,7 @@ function ChatViewBody({
     };
     const groupTranscript = group
       ? events.map((event) => {
-          const visible = event.kind === "reply" || live || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff";
+          const visible = event.kind === "reply" || live || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call";
           if (!visible) return <Fragment key={event.key}>{null}</Fragment>;
           if (event.kind === "reply" && event.reply) {
             return <Fragment key={event.key}>{timelineMessage(event.reply.message, event.reply.index, replyFooterFor(event.reply.message, event.reply.index), entryIndex)}</Fragment>;
@@ -1664,7 +1652,7 @@ function ChatViewBody({
             {renderAssistantBody(currentBot ?? bot, <LiveReply updates={updates} files={files} follow={follow} />)}
           </article>
         )}
-        {islandMode && !live && !canInlineReceipt && <IslandReceipt run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} failed={foldDispatches && (dispatchInfo?.failedCount ?? 0) > 0} dispatches={foldedDispatchRail} onToggle={disclosed} onOpen={openerFor(run.id)} />}
+        {islandMode && !live && !canInlineReceipt && <IslandReceipt run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />}
         {islandMode && !live && crewRunning && crewCard}
         {islandMode && live ? (
           <ActivityIsland
@@ -1682,7 +1670,6 @@ function ChatViewBody({
           />
         ) : !live && group && !canInlineFold && (folded || hasActivity) && fold}
         {group && !live && crewRunning && crewCard}
-        {!foldDispatches && <AgentMessageRail run={inlineRun} bots={state.bots} tasks={state.tasks} openChat={openChat} />}
         <RunCards
           run={run}
           prefill={prefill}
@@ -1996,13 +1983,12 @@ function ChatViewBody({
               return message.projectCard ? (
                 <ProjectResultCard key={historic.from + i} id={`message-${chat.id}-${historic.from + i}`} card={message.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} />
               ) : isAgentMessage(message) ? (
-                <IncomingAgentRail
+                <IncomingAgentMessage
                   key={historic.from + i}
                   id={`message-${chat.id}-${historic.from + i}`}
                   message={message}
                   bots={state.bots}
-                  accessibleChatIds={accessibleChatIds}
-                  openChat={openChat}
+                  calledBotId={chat.botId}
                   files={files}
                 />
               ) : isAnswerReceipt(message, historic.messages[i - 1]) ? (
@@ -2092,12 +2078,11 @@ function ChatViewBody({
                   m.projectCard ? (
                     <ProjectResultCard id={`message-${chat.id}-${loadedFrom + i}`} card={m.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} />
                   ) : isAgentMessage(m) ? (
-                    <IncomingAgentRail
+                    <IncomingAgentMessage
                       id={`message-${chat.id}-${loadedFrom + i}`}
                       message={m}
                       bots={state.bots}
-                      accessibleChatIds={accessibleChatIds}
-                      openChat={openChat}
+                      calledBotId={chat.botId}
                       files={files}
                     />
                   ) : isAnswerReceipt(m, chat.messages[i - 1]) ? (

@@ -60,13 +60,12 @@ import { RECORDS_ONLY_TEXT, withRail } from "./rail";
 import { sessionTodos, todoLabel } from "../../../link-host/session-todos";
 import { openTodoSheet } from "./todoSheetOpen";
 import { latestTurn } from "./helpers";
-import { AgentMessageRail } from "./AgentMessageRail";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { CrewCard } from "./CrewCard";
 import { LiveTurn, TurnText, WorkPart } from "./LiveTurn";
 import { CAPSULE, StatusCapsule } from "./StatusCapsule";
 import { EndedNote, KeptNote, OpenNote, type MessageActions, MessageRow, UserBubble, WorkLine } from "./Messages";
-import { HandoffDivider } from "./TurnRoute";
+import { ChatDivider, HandoffDivider } from "./TurnRoute";
 import { buildMessageReminderInput, formatReminderConfirmation } from "./messageReminder";
 import { MessageDates } from "./MessageDates";
 import { type FoldHold, FoldRow } from "./FoldRow";
@@ -471,8 +470,8 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
     <ScreenCard chatId={chatId} panel={item.panel} inView={inView} onOpen={() => openPanel(item.panel.id)} />
   ) : item.kind === "crew" ? (
     <CrewCard chatId={chatId} item={item} rows={viewport.rows} />
-  ) : item.kind === "agent-rail" ? (
-    <AgentMessageRail run={item.run} bots={bots} onOpenChat={openChat} />
+  ) : item.kind === "call" ? (
+    <ChatDivider text={item.text} live={item.live} />
   ) : item.kind === "activity" ? (
     <WorkLine chatId={chatId} runId={item.runId} label={item.label ?? "Turn activity"} />
   ) : item.kind === "ended" ? (
@@ -581,6 +580,8 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   // Body-only changes reach the active row directly and leave this list untouched.
   const chatWorkers = useChatWorkers(chatId);
   const ledgerWorkerIds = useMemo(() => new Set(chatWorkers.map((w) => w.id)), [chatWorkers]);
+  // The names in the agent-call dividers ("Alfie called Glory").
+  const timelineBots = useBots();
   const structural = useMemo(() => {
     const state = useApp.getState();
     const body = state.texts[chatId];
@@ -596,8 +597,9 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
       // Whole-reply mode can receive reasoning before it receives any reply text.
       livePlaceholder: streamOpen || (!!underWay(runPart) && prefs.thinking === "show" && !prefs.island),
       ledgerWorkerIds,
+      bots: timelineBots,
     });
-  }, [chatId, view, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen, ledgerWorkerIds]);
+  }, [chatId, view, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen, ledgerWorkerIds, timelineBots]);
   // A person's message right after another of theirs shows no name or badge again (chatSides.ts).
   const me = myself(usePart("meta"));
   const continuing = useMemo(() => continuingKeys(structural, me), [structural, me]);

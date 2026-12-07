@@ -53,8 +53,19 @@ export const memberSessionId = (chat, botId) => chat.id + "-" + botId;
  */
 export function responders(chat, bots, text) {
   const members = chat.botIds.map((id) => bots.find((b) => b.id === id)).filter(Boolean);
-  if (/(^|\s)@(everyone|all)\b/i.test(text)) return members;
-  const lower = text.toLowerCase();
+  const named = mentioned(chat, bots, text);
+  return named.length ? named : members;
+}
+
+/**
+ * The members a message names, in the order it names them: "@everyone" or "@all" names them all,
+ * else each "@Name". Empty when it names nobody (then every member answers, uncalled).
+ */
+export function mentioned(chat, bots, text) {
+  const members = (chat.botIds ?? []).map((id) => bots.find((b) => b.id === id)).filter(Boolean);
+  const said = String(text ?? "");
+  if (/(^|\s)@(everyone|all)\b/i.test(said)) return members;
+  const lower = said.toLowerCase();
   const found = [];
   for (const bot of [...members].sort((a, b) => b.name.length - a.name.length)) {
     const at = lower.indexOf("@" + bot.name.toLowerCase());
@@ -63,7 +74,37 @@ export function responders(chat, bots, text) {
     if (after && /[\p{L}\p{N}_]/u.test(after)) continue;
     found.push([at, bot]);
   }
-  return found.length ? found.sort((a, b) => a[0] - b[0]).map(([, b]) => b) : members;
+  return found.sort((a, b) => a[0] - b[0]).map(([, b]) => b);
+}
+
+/**
+ * A bot called to answer a group or project turn (`run.calls`): the person's @mention, their pick of
+ * another agent, or the coordinator handing the turn on. Each is a row in the chat's Workers notch
+ * and two dividers in the chat ("Alfie called Glory", "Glory responded"; desktop/src/shared/agentCalls.ts).
+ * The id is stable, so a reload or a reconnect finds the same call and never adds one twice.
+ */
+export function beginCall(run, bot, caller, now = Date.now()) {
+  const id = run.id + ":call:" + bot.id;
+  const calls = (run.calls ??= []);
+  const found = calls.find((call) => call.id === id);
+  if (found) return found.status === "running" ? found : undefined;
+  const call = { id, botId: bot.id, via: caller.via, ...(caller.fromBotId && { fromBotId: caller.fromBotId }), ...(caller.fromName && { fromName: caller.fromName }), status: "running", started: now };
+  calls.push(call);
+  return call;
+}
+
+/** Ends a running call once: a later end (the turn's own, a restart) leaves one that already ended alone. */
+export function endCall(call, status, finished = Date.now()) {
+  if (!call || call.status !== "running") return;
+  call.status = status;
+  if (finished !== undefined) call.finished = finished;
+}
+
+/** The model the called bot answered on, as the turn recorded it. */
+export function noteCallModel(call, model) {
+  if (!call || !model?.model) return;
+  call.model = (model.provider ? model.provider + "/" : "") + model.model;
+  if (model.reasoningEffort) call.reasoningEffort = model.reasoningEffort;
 }
 
 /**

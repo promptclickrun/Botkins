@@ -36,7 +36,7 @@ import { McpAppCard } from "./McpAppCard";
 import { WorkflowActionCard } from "./WorkflowActionCard";
 import { A2uiSurface } from "./A2uiSurface";
 import { readAloudText } from "./readAloudText";
-import { IncomingAgentRail } from "./AgentMessageRail";
+import { IncomingAgentMessage } from "./IncomingAgentMessage";
 import { ProjectResultCard } from "@/features/projects/ProjectResultCard";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { useChatPeople } from "./ChatPeopleLook";
@@ -859,7 +859,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   if (message.projectCard) return <ProjectResultCard card={message.projectCard} bots={bots} onOpenChat={onOpenChat} />;
   if (message.role === "user") {
     if (isAgentMessage(message)) {
-      return <IncomingAgentRail message={message} bots={bots} onOpenChat={onOpenChat} />;
+      return <IncomingAgentMessage message={message} bots={bots} calledBotId={chatBot} />;
     }
     if (item.receipt || isAnswerReceipt(message)) {
       const label = answerReceiptLabel(message);

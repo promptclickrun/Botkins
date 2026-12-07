@@ -26,8 +26,6 @@ import { useApp } from "@/state/store";
 import { duration } from "@/state/time";
 import { BotAvatar, T, Tap, tint, useTheme } from "@/ui";
 import { Shimmer } from "@/ui/Shimmer";
-import { AgentMessageRail } from "./AgentMessageRail";
-import { hasDispatches } from "./agentRailModel";
 import { UpdateBody } from "./Aside";
 import { filterRunForWorkerLedger } from "./childWork";
 import type { FoldHold } from "./FoldRow";
@@ -429,11 +427,6 @@ export function IslandReceiptExpanded({
         waiting={false}
         header={<Header label={line} facts="" open onPress={onClose} face={<Face waiting={false} done />} shimmer={false} tone="muted" hint="Shows less" />}
       >
-        {hasDispatches(run) && bots && (
-          <View style={{ paddingHorizontal: 2, paddingBottom: lines.length ? 6 : 2 }}>
-            <AgentMessageRail run={run} bots={bots} embedded defaultOpen={lines.length === 0} />
-          </View>
-        )}
         <FullList chatId={chatId} run={run} lines={lines} onLess={onClose} />
       </Card>
     </View>
@@ -483,11 +476,6 @@ function Receipt({ chatId, run, line, entries, bots, hold }: { chatId: string; r
           </View>
         }
       >
-        {hasDispatches(run) && bots && (
-          <View style={{ paddingHorizontal: 2, paddingBottom: lines.length ? 6 : 2 }}>
-            <AgentMessageRail run={run} bots={bots} embedded defaultOpen={lines.length === 0} />
-          </View>
-        )}
         <FullList chatId={chatId} run={run} lines={lines} onLess={() => toggle(key)} />
       </Card>
     </View>
