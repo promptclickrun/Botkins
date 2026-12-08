@@ -581,7 +581,7 @@ export class McpApps {
     for (const [id, upstream] of this.upstreams) {
       if (!String(id).startsWith(prefix)) continue;
       this.upstreams.delete(id);
-      void upstream.close();
+      (this.pending ??= []).push(Promise.resolve().then(() => upstream.close()));
     }
     this.dropSlots(prefix);
     this.catalog.removePrefix("plugin-mcp:" + pluginId + ":");
@@ -636,7 +636,8 @@ export class McpApps {
   }
   /**
    * Stops for good: no new connection or list starts after this, lists in flight write nothing when they end,
-   * and every connection closes. `idle()` settles once the lists that were in flight have ended.
+   * and every connection closes (a program's transport is stopped). Returns, as `idle()` does, a promise that
+   * settles once those connections have closed and the lists in flight have ended (bounded).
    */
   close() {
     this.closing = true;
@@ -644,8 +645,9 @@ export class McpApps {
     this.spans?.flush();
     this.pending = [...(this.pending ?? []), ...this.listing.values(), ...this.relisting.values()];
     this.dropSlots("");
-    for (const upstream of this.upstreams.values()) void upstream.close();
+    for (const upstream of this.upstreams.values()) this.pending.push(Promise.resolve().then(() => upstream.close()));
     this.upstreams.clear();
+    return this.idle();
   }
   /** Closes every connection, as the idle sweep would; the catalog and later calls are untouched. */
   disconnect() {
@@ -661,8 +663,8 @@ export class McpApps {
     return Promise.race([
       Promise.allSettled(this.pending ?? []),
       new Promise((resolve) => {
+        // Kept referenced: whoever awaits the drain must get an answer even when nothing else keeps Node alive.
         timer = setTimeout(resolve, ms);
-        timer.unref?.();
       }),
     ]).then(() => clearTimeout(timer));
   }

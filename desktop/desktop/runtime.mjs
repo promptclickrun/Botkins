@@ -2216,14 +2216,15 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       closeWorkspaceSocket?.();
       workspace.interactions.cancel(undefined, { detached: true, keep: true });
       workspace.connects.close();
-      workspace.mcpApps.close();
+      // MCP programs are stopped and their lists drained (at most 5 s) before Botkins exits.
+      const mcpClosed = workspace.mcpApps.close();
       workspace.workflows?.githubAuth?.stop();
       clearInterval(timer);
       clearInterval(announcing);
       for (const timer of checking) clearTimeout(timer);
       voiceDesk.close();
       workspace.flushSave();
-      return Promise.allSettled([nativeBrowser.close(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close(), telemetryClosed]).then((results) => {
+      return Promise.allSettled([nativeBrowser.close(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close(), telemetryClosed, mcpClosed]).then((results) => {
         // Turns that ended while everything stopped wrote with `save`; anything still waiting goes now.
         workspace.close();
         return results;

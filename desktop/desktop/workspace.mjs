@@ -845,8 +845,9 @@ export class Workspace {
     for (const entry of this.emotes.values()) clearTimeout(entry.timer);
     this.emotes.clear();
     this.flushSave();
-    // MCP connections close and no list starts after this (their programs write nothing more into the folder).
-    this.mcpApps?.close();
+    // MCP connections close and no list starts after this. The drain is kept as `mcpClosed`: a caller that
+    // removes the folder afterwards awaits it, so no program it started still writes there.
+    this.mcpClosed = this.mcpApps?.close();
     this.sqlite?.close();
   }
   /**

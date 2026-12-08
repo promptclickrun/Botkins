@@ -315,7 +315,7 @@ function catalogSetup(t, { dir = mkdtempSync(join(tmpdir(), "botkins-mcp-catalog
   t.after(async () => {
     for (const ws of opened) {
       ws.close();
-      await ws.mcpApps.idle();
+      await ws.mcpClosed;
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -599,6 +599,7 @@ test("a tool that changed while the person was asked is not run, and an uninstal
   ws.mcpApps.upstreams.set(plugin.id, { key: "k", list: [tool("old")], close: async () => void closed++ });
   ws.mcpApps.forgetPlugin("alpha");
   assert.equal(ws.mcpApps.upstreams.has(plugin.id), false);
+  await ws.mcpApps.idle();
   assert.equal(closed, 1);
 });
 
@@ -650,4 +651,33 @@ test("after close() a list in flight writes nothing, list_changed starts nothing
   assert.equal(await ws.mcpApps.relist(ws.integrations.servers[0]), null);
   await assert.rejects(ws.mcpApps.fetchList(ws.integrations.servers[0]), /stopping/);
   assert.equal(connects, 1, "nothing connected after close()");
+});
+
+test("uninstalling a plugin mid-list drops its list and queued re-list, closes its connection, and writes no row", async (t) => {
+  const { make } = catalogSetup(t);
+  const ws = make();
+  const plugin = { id: "plugin-mcp:alpha:files", name: "files", _directConfig: { type: "stdio", command: "x" }, enabled: true };
+  ws.plugins.records.push({ preview: { id: "alpha" } });
+  let finish;
+  let connects = 0;
+  let closed = 0;
+  ws.mcpApps.connect = () => (connects++, { key: "k", list: null, close: async () => void closed++, tools: () => new Promise((resolve) => (finish = resolve)) });
+  const listing = ws.mcpApps.fetchList(plugin).catch(() => null);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(typeof finish, "function", "the list is in flight");
+  ws.mcpApps.upstreams.get(plugin.id).onListChanged();
+  const queued = ws.mcpApps.relisting.get(ws.mcpApps.identity(plugin).id + " " + ws.mcpApps.identity(plugin).key);
+  assert.ok(queued, "a re-list waits behind the list");
+  ws.plugins.records.splice(ws.plugins.records.findIndex((r) => r.preview.id === "alpha"), 1);
+  ws.mcpApps.forgetPlugin("alpha");
+  assert.equal(ws.mcpApps.upstreams.has(plugin.id), false);
+  assert.equal(ws.mcpApps.listing.size + ws.mcpApps.relisting.size, 0);
+  finish([tool("read")]);
+  await listing;
+  assert.equal(await queued, null, "the queued re-list lists nothing");
+  await ws.mcpApps.idle();
+  assert.equal(closed, 1);
+  assert.equal(connects, 1, "no connection started after the uninstall");
+  assert.equal(ws.mcpApps.catalog.toolsFor(plugin.id), null);
+  assert.equal(ws.sqlite.db.prepare("SELECT COUNT(*) AS n FROM mcp_tool_catalog WHERE server_id = ?").get(plugin.id).n, 0);
 });
