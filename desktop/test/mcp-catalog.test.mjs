@@ -573,3 +573,28 @@ test("a turn stopped while its call was being checked sends nothing, and a cache
   ws.mcpApps.listed(s, [tool("get_time"), tool("echo"), tool("added")], commit);
   assert.deepEqual(ws.mcpApps.catalog.toolsFor("clock-id").map((d) => d.name).sort(), ["added", "echo", "get_time"]);
 });
+
+test("a tool that changed while the person was asked is not run, and an uninstall closes its plugin's connections", async (t) => {
+  const { make, names } = catalogSetup(t, { tools: [tool("set_alarm", { annotations: {} })] });
+  const ws = make();
+  const bot = ws.state.bots[0];
+  await names(ws);
+  const routed = await ws.mcpApps.prepare(bot, { routeAll: true });
+  const chatId = ws.createChat(bot.id);
+  const task = { stopped: false };
+  ws.active.set(chatId, task);
+  const [alarm] = ws.mcpApps.tools(bot, ws.chat(chatId), { id: "r" }, task, routed);
+  ws.interactions.permission = async () => {
+    // The server announces a change while the question is open.
+    ws.mcpApps.upstreams.get("clock-id").onListChanged();
+    return { allow: true };
+  };
+  await assert.rejects(alarm.handler({}), /changed while you were asked/);
+  // A plugin's server: uninstalling closes its connection, so a reinstall lists from scratch.
+  const plugin = { id: "plugin-mcp:alpha:files", name: "files", _directConfig: { type: "stdio", command: "x" }, enabled: true };
+  let closed = 0;
+  ws.mcpApps.upstreams.set(plugin.id, { key: "k", list: [tool("old")], close: async () => void closed++ });
+  ws.mcpApps.forgetPlugin("alpha");
+  assert.equal(ws.mcpApps.upstreams.has(plugin.id), false);
+  assert.equal(closed, 1);
+});

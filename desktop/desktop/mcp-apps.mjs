@@ -557,10 +557,24 @@ export class McpApps {
       this.generations.set(id, (this.generations.get(id) ?? 0) + 1);
       this.catalog.remove(id);
     }
+    const held = this.upstreams.get(server.id);
+    if (held) {
+      this.upstreams.delete(server.id);
+      void held.close();
+    }
   }
   /** A plugin was uninstalled: the rows of all its servers go. */
   forgetPlugin(pluginId) {
     this.generations.set("plugin:" + pluginId, (this.generations.get("plugin:" + pluginId) ?? 0) + 1);
+    // Its connections and their lists go too: a reinstall starts from first contact.
+    const prefix = "plugin-mcp:" + pluginId + ":";
+    for (const [id, upstream] of this.upstreams) {
+      if (!String(id).startsWith(prefix)) continue;
+      this.upstreams.delete(id);
+      void upstream.close();
+    }
+    for (const slot of [...this.listing.keys()]) if (slot.startsWith(prefix)) this.listing.delete(slot);
+    for (const slot of [...this.relisting.keys()]) if (slot.startsWith(prefix)) this.relisting.delete(slot);
     this.catalog.removePrefix("plugin-mcp:" + pluginId + ":");
   }
   /** Rows of integration servers that no longer exist (removed while an older version ran) go at start. */
@@ -862,9 +876,9 @@ export class McpApps {
       if (!decision.allow) throw new Error("The person didn't allow " + label + ".");
       // What was approved goes only where it was approved for, and only while the turn still runs.
       alive();
-      if (!commit()) throw new Error(server.name + " changed while you were asked, so " + tool.name + " wasn't run.");
-      // Closed while the person was asked (idle): the same settings connect again for the call.
-      if (upstream.closed) upstream = this.upstream(server);
+      // Nothing about the tool may have moved while the person was asked: the settings, the connection, and its list.
+      if (!commit() || upstream.closed || this.upstreams.get(server.id) !== upstream || upstream.list !== live || this.relisting.get(slot))
+        throw new Error(server.name + " changed while you were asked, so " + tool.name + " wasn't run. Try it again.");
     }
     let result;
     try {

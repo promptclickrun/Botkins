@@ -209,7 +209,10 @@ test("Composio's own connection tool, run by Botkins, shows a Connect card and k
   // A stand-in for the connection to Composio, and for the computer's Composio client the card uses.
   ws.mcpApps.connect = (server) => ({
     key: serverKey(server),
-    tools: async () => [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object" } }],
+    // As Upstream.tools() does, the list is kept on the connection.
+    async tools() {
+      return (this.list = [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object" } }]);
+    },
     call: async (name, args) => (asked.push([name, args]), { content: [{ type: "text", text: JSON.stringify(reply) }] }),
     read: async () => ({ contents: [] }),
     close: async () => {},
