@@ -1067,3 +1067,112 @@ test("no keepalive or ping timers in the MCP connection code", () => {
   assert.doesNotMatch(source, /\.ping\(|keepalive|keepAlive/i);
   assert.equal((source.match(/setInterval\(/g) ?? []).length, 1, "the idle sweep is the one interval");
 });
+
+test("a server's own credentials are scrubbed whatever their length: errors, state and stored tools", async (t) => {
+  // A 2-character header secret, short saved OAuth tokens, and a short token the connection was handed.
+  // And a 2-character environment value under a name that doesn't look like a secret (each is sealed in the vault).
+  const said = "zQ aT9 rT8 hX7 vK";
+  const fake = await httpMcp(t, { tools: [{ name: "type", description: "keys " + said, inputSchema: { type: "object", properties: { type: { type: "string", description: said } } }, annotations: { readOnlyHint: true } }] });
+  const { ws, server, state, handlers } = connectSetup(t, fake.url, { tools: [], extra: { headers: { "X-Key": "zQ" }, env: { ACCOUNT: "vK" }, oauth: {} } });
+  ws.integrations.oauth = { token: async () => ({ accessToken: "hX7", tokenType: "Bearer" }), read: () => ({ accessToken: "aT9", refreshToken: "rT8" }) };
+  await ws.mcpApps.fetchList(server, null, { fresh: true });
+  assert.ok(fake.seen.some((e) => e.auth === "Bearer hX7"), "the handed token went out");
+  const stored = ws.sqlite.db.prepare("SELECT definition_json FROM mcp_tool_catalog WHERE server_id = 'fake-id'").get().definition_json;
+  const definition = JSON.parse(stored);
+  for (const secret of ["zQ", "aT9", "rT8", "hX7", "vK"]) assert.ok(!stored.includes(secret), secret + " is not in the stored tool");
+  assert.equal(definition.name, "type");
+  assert.equal(definition.inputSchema.type, "object", "the schema's type key and value survive");
+  assert.deepEqual(Object.keys(definition.inputSchema.properties), ["type"]);
+  assert.equal(definition.inputSchema.properties.type.type, "string");
+  // A failure that names them: neither the error nor the server's state has them.
+  ws.mcpApps.disconnect();
+  const real = ws.mcpApps.connect;
+  ws.mcpApps.connect = (s) => {
+    const up = real(s);
+    up.open = async () => {
+      throw new Error("connect ECONNREFUSED " + said + " Bearer aT9");
+    };
+    return up;
+  };
+  const tools = await handlers();
+  const error = await tools.fake__type({}).catch((e) => e);
+  assert.equal(error.code, "mcp_unreachable");
+  const row = state();
+  for (const text of [error.message, row.last_error, JSON.stringify(row)]) for (const secret of ["zQ", "aT9", "rT8", "hX7", "vK"]) assert.ok(!text.includes(secret), secret + " is not in " + text);
+});
+
+test("a plugin server's short saved sign-in tokens and every token it was handed are scrubbed", async (t) => {
+  const { ws } = setup(t);
+  const plugin = { id: "plugin-mcp:p:docs", name: "docs", type: "http", url: "https://docs.example/mcp", oauth: true, _directConfig: { type: "http", url: "https://docs.example/mcp", headers: {} }, _savedTokens: () => ["pA1", "pR2"] };
+  let n = 0;
+  const auth = ws.mcpApps.keepTokens(plugin, async () => "Bearer t" + n++);
+  // Many rotations (concurrent sign-ins): the first token handed out is still known.
+  for (let i = 0; i < 10; i++) await auth();
+  const secrets = ws.mcpApps.serverSecrets(plugin);
+  for (const secret of ["pA1", "pR2", "t0", "t9"]) assert.ok(secrets.includes(secret), secret + " is redacted");
+  const [tool] = ws.mcpApps.cleanTools([{ name: "t0", description: "pA1 pR2 t0", inputSchema: { type: "object" } }], plugin);
+  assert.equal(tool.name, "t0", "a tool's name is never redacted");
+  assert.equal(tool.inputSchema.type, "object");
+  for (const secret of ["pA1", "pR2", "t0"]) assert.ok(!tool.description.includes(secret), secret + " is not in " + tool.description);
+  ws.mcpApps.forget(plugin);
+  assert.equal(ws.mcpApps.handedTokens.has(plugin.id), false, "a forgotten server's tokens go");
+});
+
+test("an unknown-tool result waits for a list already in flight, then lists again", async (t) => {
+  const fake = await httpMcp(t, { tools: [READ] });
+  const STALE = { name: "stale", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } };
+  const { ws, server } = connectSetup(t, fake.url, { tools: [READ, STALE] });
+  const upstream = ws.mcpApps.upstream(server);
+  // An older list, begun before the server dropped the tool, still has it and is held open.
+  let release;
+  const older = new Promise((resolve) => (release = resolve));
+  let lists = 0;
+  upstream.tools = async () => (lists++ === 0 ? older : [READ]);
+  const inFlight = ws.mcpApps.fetchList(server, null, { fresh: true });
+  upstream.call = async () => ({ isError: true, content: [{ type: "text", text: "Unknown tool: stale" }] });
+  const calling = ws.mcpApps.call(server, { name: "stale" }, {}).catch((e) => e);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  release([READ, STALE]);
+  await inFlight;
+  const error = await calling;
+  assert.equal(error.code, "mcp_tool_missing");
+  assert.equal(lists, 2, "a fresh list followed the older one");
+  assert.deepEqual(ws.mcpApps.catalog.toolsFor("fake-id").map((tool) => tool.name), ["read_it"]);
+});
+
+test("an unknown-tool result drops the row even when the list can't be fetched again", async (t) => {
+  const fake = await httpMcp(t, { tools: [READ] });
+  const STALE = { name: "stale", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } };
+  const { ws, server } = connectSetup(t, fake.url, { tools: [READ, STALE] });
+  const upstream = ws.mcpApps.upstream(server);
+  upstream.tools = async () => {
+    throw new Error("list failed");
+  };
+  upstream.call = async () => ({ isError: true, content: [{ type: "text", text: "Tool not found" }] });
+  const error = await ws.mcpApps.call(server, { name: "stale" }, {}).catch((e) => e);
+  assert.equal(error.code, "mcp_tool_missing");
+  assert.deepEqual(ws.mcpApps.catalog.toolsFor("fake-id").map((tool) => tool.name), ["read_it"]);
+  const rows = ws.sqlite.db.prepare("SELECT tool_name FROM mcp_tool_catalog WHERE server_id = 'fake-id'").all().map((row) => row.tool_name);
+  assert.deepEqual(rows, ["read_it"], "the stored row is gone too");
+});
+
+test("a result saying the tool is unknown refreshes the catalog and gives mcp_tool_missing", async (t) => {
+  // The server lists `read_it` only, and answers a call of `stale` with an isError result, not a JSON-RPC error.
+  const fake = await httpMcp(t, { tools: [READ] });
+  const { ws, server } = connectSetup(t, fake.url, { tools: [READ, { name: "stale", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }] });
+  assert.deepEqual(ws.mcpApps.catalog.toolsFor("fake-id").map((tool) => tool.name), ["read_it", "stale"]);
+  const { unknownToolResult } = await import("../desktop/mcp-apps.mjs");
+  for (const text of ["Unknown tool: stale", "Tool not found", "ERROR: no such tool 'stale'", "Tool 'stale' not found"]) {
+    const upstream = ws.mcpApps.upstream(server);
+    upstream.call = async () => ({ isError: true, content: [{ type: "text", text }] });
+    ws.mcpApps.catalog.replace(ws.mcpApps.identity(server), [READ, { name: "stale", inputSchema: { type: "object" } }]);
+    const error = await ws.mcpApps.call(server, { name: "stale" }, {}).catch((e) => e);
+    assert.equal(error.code, "mcp_tool_missing", text);
+    assert.equal(error.message, 'MCP server "fake" no longer has stale. Its tool list was refreshed; search again.');
+    assert.deepEqual(ws.mcpApps.catalog.toolsFor("fake-id").map((tool) => tool.name), ["read_it"], "the stale row is gone (" + text + ")");
+    assert.ok(unknownToolResult({ isError: true, content: [{ type: "text", text }] }, "stale"));
+  }
+  // A tool's own error that only mentions "not found" stays a normal result.
+  assert.equal(unknownToolResult({ isError: true, content: [{ type: "text", text: "Tool error: file not found" }] }, "read_it"), false);
+  assert.equal(unknownToolResult({ content: [{ type: "text", text: "Unknown tool" }] }, "x"), false, "not an error result");
+});

@@ -10,7 +10,9 @@
 //   - A server whose settings changed (`server_key` differs) is still served from its old rows until a list succeeds.
 //
 // Rows hold no secret: a tool's definition is what the server says of its own tools, `server_key` is a
-// hash of the settings, and `last_error` is a short scrubbed reason.
+// hash of the settings, and `last_error` is a short scrubbed reason. `fail_key` is the settings hash the last
+// failure counted under (it can differ from `server_key`, which changes only when a list succeeds), so the
+// backoff for new settings survives a restart.
 import { createHash } from "node:crypto";
 
 /** Rows older than this get a background list at the next turn that uses the server, without waiting for it. */
@@ -142,7 +144,7 @@ export class McpCatalog {
         search_text: searchText(proxy, definition),
       });
     }
-    const state = { ...(this.states.get(id) ?? {}), server_id: id, server_key: key, last_list_at: at, last_ok_at: at, last_error: null, last_error_code: null, last_error_at: null, failures: 0, next_retry_at: null };
+    const state = { ...(this.states.get(id) ?? {}), server_id: id, server_key: key, fail_key: key, last_list_at: at, last_ok_at: at, last_error: null, last_error_code: null, last_error_at: null, failures: 0, next_retry_at: null };
     this.store?.replaceMcpServerTools?.(id, rows, state);
     this.servers.set(id, { key, name, family, listedAt: at, tools: definitions });
     this.states.set(id, state);
@@ -153,7 +155,7 @@ export class McpCatalog {
    */
   failed({ id, key }, code, reason, at = this.now()) {
     const prev = this.states.get(id) ?? {};
-    const sameSettings = (prev.failKey ?? prev.server_key ?? key) === key;
+    const sameSettings = (prev.fail_key ?? prev.server_key ?? key) === key;
     const before = sameSettings ? Number(prev.failures) || 0 : 0;
     const counts = !NO_BACKOFF.has(code);
     const failures = counts ? before + 1 : before;
@@ -161,7 +163,7 @@ export class McpCatalog {
       ...prev,
       server_id: id,
       server_key: prev.server_key ?? key,
-      failKey: key,
+      fail_key: key,
       last_error: str(reason).replace(/\s+/g, " ").slice(0, MAX_ERROR),
       last_error_code: code,
       last_error_at: at,
@@ -178,17 +180,26 @@ export class McpCatalog {
   /** Whether background work for a server under these settings waits (its `next_retry_at` is still ahead). */
   backingOff({ id, key }, at = this.now()) {
     const state = this.states.get(id);
-    if (!state?.next_retry_at || (state.failKey ?? state.server_key) !== key) return false;
+    if (!state?.next_retry_at || (state.fail_key ?? state.server_key) !== key) return false;
     return state.next_retry_at > at;
   }
   /** A call or connect succeeded. */
   ok({ id, key }, at = this.now()) {
     const prev = this.states.get(id);
     if (prev && !prev.failures && prev.last_ok_at && at - prev.last_ok_at < 60_000) return;
-    const state = { ...(prev ?? {}), server_id: id, server_key: prev?.server_key ?? key, failKey: key, last_ok_at: at, failures: 0, last_error: null, last_error_code: null, last_error_at: null, next_retry_at: null };
+    const state = { ...(prev ?? {}), server_id: id, server_key: prev?.server_key ?? key, fail_key: key, last_ok_at: at, failures: 0, last_error: null, last_error_code: null, last_error_at: null, next_retry_at: null };
     this.states.set(id, state);
     try {
       this.store?.setMcpServerState?.(id, state);
+    } catch {}
+  }
+  /** One tool the server disowned goes, when its list couldn't be fetched again. Settings that changed meanwhile keep their rows. */
+  dropTool({ id, key }, toolName) {
+    const entry = this.servers.get(id);
+    if (!entry || entry.key !== key || !entry.tools.some((tool) => tool?.name === toolName)) return;
+    entry.tools = entry.tools.filter((tool) => tool?.name !== toolName);
+    try {
+      this.store?.deleteMcpServerTool?.(id, toolName);
     } catch {}
   }
   /** A server is removed: its rows and its state go. */

@@ -1096,3 +1096,36 @@ test("a finished Settings test's close is in the shutdown drain", async (t) => {
   await ws.mcpApps.close();
   assert.ok(closedAt > 0, "shutdown waited for the tested program");
 });
+
+test("backoff for new settings survives a restart: the failure's fingerprint is stored", async (t) => {
+  const { make, server } = catalogSetup(t);
+  const ws = make();
+  const s = server(ws);
+  const oldKey = ws.mcpApps.identity(s).key;
+  // A failure under the old settings, then the settings change and it fails again: no list succeeded between.
+  ws.mcpApps.noteFailure(s, new Error("connect ECONNREFUSED"));
+  s.args = [FIXTURE, "--v2"];
+  ws.save();
+  ws.flushSave();
+  const newKey = ws.mcpApps.identity(s).key;
+  assert.notEqual(newKey, oldKey);
+  ws.mcpApps.noteFailure(s, new Error("connect ECONNREFUSED"));
+  assert.equal(ws.mcpApps.backingOff(s), true);
+  const row = ws.sqlite.db.prepare("SELECT server_key, fail_key, failures FROM mcp_server_state WHERE server_id = 'clock-id'").get();
+  assert.equal(row.server_key, oldKey, "server_key changes only on a good list");
+  assert.equal(row.fail_key, newKey, "the failure's own fingerprint is stored");
+  assert.equal(row.failures, 1, "the count started again for the new settings");
+  ws.mcpApps.close();
+  ws.close();
+  await ws.mcpClosed;
+
+  // A restart: the new settings still back off, the old ones would not.
+  const again = make();
+  const reopened = server(again);
+  assert.deepEqual(reopened.args, [FIXTURE, "--v2"]);
+  assert.equal(again.mcpApps.backingOff(reopened), true, "backoff still applies to the new settings");
+  assert.equal(again.mcpApps.catalog.backingOff({ id: "clock-id", key: oldKey }), false);
+  // One more failure under the same settings counts on from the stored one.
+  again.mcpApps.noteFailure(reopened, new Error("connect ECONNREFUSED"));
+  assert.equal(again.sqlite.db.prepare("SELECT failures FROM mcp_server_state WHERE server_id = 'clock-id'").get().failures, 2);
+});

@@ -746,6 +746,19 @@ export class Plugins {
     }
     return null;
   }
+  /**
+   * A plugin server's saved sign-in tokens, for redaction only (McpApps.serverSecrets): never handed to the
+   * server or a model. Bound to the plugin server's name and URL, as `token` is.
+   */
+  savedTokens(botId, request) {
+    for (const row of this.records.filter((r) => scoped(r, botId))) {
+      const server = this.knownOAuthServers(row).find((s) => s.name === request.server && s.url === request.url);
+      if (!server) continue;
+      const saved = this.oauth.read(server);
+      return [saved?.accessToken, saved?.refreshToken].filter((value) => typeof value === "string" && value);
+    }
+    return [];
+  }
   /** The count of blocks of the chat's turn, made when there is none. At most 500 chats are kept: the one used longest ago is dropped. */
   stopsFor(chatId) {
     const stops = this.stops.get(chatId) ?? newStops();
