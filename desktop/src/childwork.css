@@ -74,30 +74,53 @@
 /* Keep the worker list above transcript controls, below drawers and dialogs. */
 .composewrap:has(.cw-dock-trigger[aria-expanded="true"]) { z-index: 6; }
 .cw-dock { position: absolute; inset: 0 0 auto; height: 30px; z-index: 4; pointer-events: none; }
+/* The Workers notch: on the top-left edge, clear of Send/Stop. Width is set inline (124 idle,
+   142 with a count) so running and waiting match. It holds still: no pulse, no spinner. */
 .cw-dock-trigger {
   position: absolute;
-  right: 22px;
+  left: 22px;
   bottom: -1px;
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   pointer-events: auto;
-  width: 70px;
-  height: 34px;
-  padding: 0;
+  width: 124px;
+  height: 36px;
+  padding: 4px 0 0;
   color: var(--ink-2);
   background: transparent;
   border: 0;
+  animation: none;
+  transition: none;
 }
 .cw-dock-shape { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .cw-dock-shape path { fill: var(--lg-glass); stroke: var(--lg-edge); stroke-width: 1; }
-.cw-dock-icon { position: relative; }
+.cw-dock-trigger > :not(.cw-dock-shape) { position: relative; flex: none; }
+.cw-dock-label { font-size: 13px; font-weight: 600; line-height: 18px; }
+.cw-dock-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--info-soft);
+  color: var(--info);
+}
+.cw-dock-trigger.idle { color: var(--muted); }
+.cw-dock-trigger.waiting { color: var(--warning); }
+.cw-dock-trigger.waiting .cw-dock-shape path { fill: color-mix(in srgb, var(--warning-soft) 92%, transparent); stroke: color-mix(in srgb, var(--warning) 45%, transparent); }
+.cw-dock-trigger.waiting .cw-dock-count { background: var(--warning); color: var(--warning-soft); }
 .cw-dock-trigger:hover, .cw-dock-trigger:focus-visible, .cw-dock-trigger[aria-expanded="true"] { color: var(--ink); background: transparent; }
-.cw-dock-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 22px; }
-.cw-dock-attention { position: absolute; right: 23px; top: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); box-shadow: 0 0 0 2px var(--surface); }
+.cw-dock-trigger.waiting:hover, .cw-dock-trigger.waiting:focus-visible, .cw-dock-trigger.waiting[aria-expanded="true"] { color: var(--warning); }
+.cw-dock-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 16px 16px 4px 4px; }
 .cw-ledger {
   position: absolute;
-  right: 0;
+  left: 0;
   bottom: calc(100% + 8px);
   width: min(468px, 100%);
   pointer-events: auto;

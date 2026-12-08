@@ -1,11 +1,12 @@
 // Focused behavioral tests for the mobile composer-anchored Workers dock
 // (src/features/chat/workers.tsx, Composer.tsx dock slot, and ChatScreen.tsx placement):
-// 1. Hides completely when only completed/failed/stopped workers exist; when any worker is active,
-//    shows active + completed workers together inside the opened modal, while ThreadWorkers keeps
-//    both active and completed workers reachable from Threads (including when composer is hidden).
-// 2. Reserves real in-bounds layout space (34–44px) above the composer pill (never negative `top`),
-//    keeps bottom hitSlop at 0 so Send is never overlapped, keeps accessible >=44pt touch target,
-//    shows attention dot only when waiting, and ticks the elapsed clock only while open.
+// 1. The notch: hidden with no workers; idle (muted "Workers", no count) with only finished ones;
+//    a static info-blue count while running; amber "needs you" when one waits, at the running
+//    width. Active + completed workers show together inside the opened modal, while ThreadWorkers
+//    keeps both reachable from Threads (including when composer is hidden).
+// 2. Reserves real in-bounds layout space (34–44px) above the composer pill's top-left edge (never
+//    negative `top`), keeps bottom hitSlop at 0 so the composer is never overlapped, keeps a
+//    >=36pt-tall touch target, and ticks the elapsed clock only while open.
 // 3. Conditionally mounts Modal with portrait/landscape supportedOrientations, dismisses the
 //    software keyboard on open, clamps bottom padding and list height to available viewport height
 //    without double-counting offsets or clipping rows, and closes cleanly via trigger, backdrop,
@@ -60,7 +61,7 @@ function loadWorkers(initial: {
 
   const mod = phoneModule("../src/features/chat/workers", {
     "expo-router": { router: { push: (target: unknown) => pushed.push(target) } },
-    "lucide-react-native": { ChevronDown: "ChevronDown", ChevronRight: "ChevronRight", Orbit: "Orbit" },
+    "lucide-react-native": { ChevronDown: "ChevronDown", ChevronRight: "ChevronRight" },
     "react-native": {
       Keyboard: { dismiss: () => { keyboardDismisses++; } },
       Modal: (p: Record<string, unknown>) => el("Modal", p, p.visible ? (p.children as never) : null),
@@ -88,6 +89,8 @@ function loadWorkers(initial: {
       Dot: (p: Record<string, unknown>) => el("Dot", p),
       Glass: (p: Record<string, unknown>) => el("Glass", p, p.children as never),
       lift: () => ({ shadowOpacity: 0.12 }),
+      PipIcon: (p: Record<string, unknown>) => el("PipIcon", p),
+      tint: (hex: string, a: number) => `${hex}@${a}`,
       space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, huge: 32 },
       T: (p: Record<string, unknown>) => el("T", p, p.children as never),
       Tap: (p: Record<string, unknown>) => el("Tap", p, p.children as never),
@@ -102,6 +105,9 @@ function loadWorkers(initial: {
           sunken: "#ededea",
           line: "#e7e7e4",
           warning: "#7a5200",
+          warningSoft: "#f5ecd6",
+          info: "#27536f",
+          infoSoft: "#e0eaf0",
           danger: "#9b231c",
           scrim: "rgba(0,0,0,0.28)",
         },
@@ -119,7 +125,17 @@ function loadWorkers(initial: {
   return { mod, store, pushed, clocks, getKeyboardDismisses: () => keyboardDismisses };
 }
 
-test("WorkerLedger renders nothing when a chat has only completed, failed, or stopped workers", async (t) => {
+const byId = (screen: Awaited<ReturnType<typeof mount>>, id: string) =>
+  screen.root.root.findAll((n) => typeof n.type === "string" && n.props.testID === id);
+const textOf = (node: { children: unknown[] }): string =>
+  node.children.map((c) => (typeof c === "string" ? c : textOf(c as { children: unknown[] }))).join("");
+
+test("WorkerLedger notch is hidden with no workers and idle (muted, no count) with only finished ones", async (t) => {
+  const none = loadWorkers();
+  const empty = await mount(el(none.mod.WorkerLedger, { chatId: "c1", bots: [] }));
+  t.after(empty.unmount);
+  assert.equal(empty.root.toJSON(), null, "a chat that never had workers shows no notch");
+
   const { mod } = loadWorkers({
     workers: [
       row({ id: "done-1", status: "done", finished: T0 + 10_000 }),
@@ -131,7 +147,18 @@ test("WorkerLedger renders nothing when a chat has only completed, failed, or st
   const screen = await mount(el(mod.WorkerLedger, { chatId: "c1", bots: [] }));
   t.after(screen.unmount);
 
-  assert.equal(screen.root.toJSON(), null, "dock hides when no worker is running or waiting");
+  const [trigger] = byId(screen, "worker-dock-trigger");
+  assert.ok(trigger, "the idle notch shows while the chat has finished workers");
+  assert.equal(trigger.props.accessibilityLabel, "Workers");
+  assert.equal(trigger.props.accessibilityRole, "button");
+  assert.equal(flattenStyle(trigger.props.style).minWidth, 112);
+  assert.equal(byId(screen, "worker-dock-count").length, 0, "idle has no count");
+  assert.equal(byId(screen, "worker-dock-wait-fill").length, 0);
+  const label = trigger.find((n) => n.type === ("T" as never));
+  assert.equal(textOf(label as never), "Workers");
+  assert.equal(label.props.color, "#666", "idle label is muted");
+  assert.equal(label.props.weight, "600");
+  assert.equal(trigger.find((n) => n.type === ("PipIcon" as never)).props.color, "#666");
   assert.deepEqual(mod.activeWorkersOf([
     row({ id: "r", status: "running" }),
     row({ id: "w", status: "waiting" }),
@@ -158,27 +185,29 @@ test("WorkerLedger reserves in-bounds layout space, avoids Send hitSlop overlap,
   const slotStyle = flattenStyle(slot.props.style);
   assert.ok(Number(slotStyle.height) >= 34 && Number(slotStyle.height) <= 44, `slot height must reserve 34–44px, got ${String(slotStyle.height)}`);
   assert.equal(slot.props.pointerEvents, "box-none");
-  assert.equal(slotStyle.justifyContent, "flex-end");
-  assert.ok(Number(slotStyle.paddingRight) > 0, "trigger aligns toward the top-right edge");
+  assert.equal(slotStyle.justifyContent, "flex-start");
+  assert.equal(slotStyle.paddingLeft, 22, "notch sits 22pt in from the composer's top-left edge");
+  assert.equal(slotStyle.paddingRight, undefined, "nothing sits above Send/Stop");
 
   const trigger = slot.find((n) => typeof n.type === "string" && n.props.testID === "worker-dock-trigger");
   const triggerStyle = flattenStyle(trigger.props.style);
   assert.notEqual(triggerStyle.position, "absolute", "trigger stays in normal flow within ancestor bounds");
   assert.equal(triggerStyle.top, undefined, "trigger never uses negative top outside parent bounds");
   const hitSlop = trigger.props.hitSlop as { top: number; bottom: number; left: number; right: number };
-  assert.equal(hitSlop.bottom, 0, "bottom hitSlop must be 0 so it never overlaps Send below");
-  assert.ok(Number(triggerStyle.width) + hitSlop.left + hitSlop.right >= 44, "accessible >=44pt touch width");
-  assert.ok(Number(triggerStyle.height) + hitSlop.top + hitSlop.bottom >= 44, "accessible >=44pt touch height");
+  assert.equal(hitSlop.bottom, 0, "bottom hitSlop must be 0 so it never overlaps the composer's + below");
+  assert.ok(Number(triggerStyle.height) >= 36, "touch target is at least 36pt tall");
+  assert.equal(triggerStyle.minWidth, 128, "waiting uses the same width as running");
   assert.equal(trigger.props.accessibilityRole, "button");
   assert.deepEqual(trigger.props.accessibilityState, { expanded: false });
-  assert.match(String(trigger.props.accessibilityLabel), /1 running/);
-  assert.match(String(trigger.props.accessibilityLabel), /1 needs you/);
-  assert.match(String(trigger.props.accessibilityLabel), /1 done/);
-  assert.match(String(trigger.props.accessibilityLabel), /needs your attention/);
+  assert.equal(trigger.props.accessibilityLabel, "Workers, 1 needs you", "waiting wins over running");
+  assert.equal(byId(screen, "worker-dock-wait-fill").length, 1, "amber fill while one needs you");
+  const [count] = byId(screen, "worker-dock-count");
+  assert.equal(flattenStyle(count.props.style).backgroundColor, "#7a5200", "filled warning count");
+  assert.equal(textOf(count as never), "1");
+  assert.equal(count.find((n) => n.type === ("T" as never)).props.color, "#f5ecd6");
 
   // Modal is conditionally unmounted when closed (no invisible native Modal host when closed).
   assert.equal(screen.root.root.findAll((n) => n.type === ("Modal" as never)).length, 0, "Modal stays unmounted while closed");
-  assert.equal(screen.root.root.findAll((n) => typeof n.type === "string" && n.props.testID === "worker-dock-attention").length, 1);
   assert.deepEqual(clocks, [false], "elapsed clock stays paused while dock modal is closed");
 
   // Open modal via trigger -> dismisses keyboard and mounts Modal with portrait + landscape support.
@@ -247,14 +276,28 @@ test("WorkerLedger reserves in-bounds layout space, avoids Send hitSlop overlap,
   assert.equal(screen.root.root.findAll((n) => n.type === ("Modal" as never)).length, 0);
   assert.deepEqual(pushed, [{ pathname: "/chat/worker", params: { chatId: "c1", id: "w-done" } }]);
 
-  // Waiting dot disappears when no worker is waiting; dock disappears when all finish.
+  // Running only: a static info-blue count, the same width; idle when all finish; hidden with none.
   await act(async () => {
-    store.setState({ workers: [row({ id: "w-run", status: "running" })] });
+    store.setState({ workers: [row({ id: "w-run", status: "running" }), row({ id: "w-run2", status: "running" })] });
   });
-  assert.equal(screen.root.root.findAll((n) => typeof n.type === "string" && n.props.testID === "worker-dock-attention").length, 0);
+  const running = byId(screen, "worker-dock-trigger")[0];
+  assert.equal(running.props.accessibilityLabel, "Workers, 2 running");
+  assert.equal(flattenStyle(running.props.style).minWidth, 128);
+  assert.equal(byId(screen, "worker-dock-wait-fill").length, 0);
+  const [runCount] = byId(screen, "worker-dock-count");
+  assert.equal(flattenStyle(runCount.props.style).backgroundColor, "#e0eaf0");
+  assert.equal(runCount.find((n) => n.type === ("T" as never)).props.color, "#27536f");
+  assert.equal(textOf(runCount as never), "2");
+  assert.equal(JSON.stringify(screen.root.toJSON()).match(/Animated|BreathDot|TurningRing|Shimmer/), null, "the notch never animates");
 
   await act(async () => {
     store.setState({ workers: [row({ id: "w-run", status: "done", finished: T0 + 40_000 })] });
+  });
+  assert.equal(byId(screen, "worker-dock-trigger")[0].props.accessibilityLabel, "Workers");
+  assert.equal(byId(screen, "worker-dock-count").length, 0);
+
+  await act(async () => {
+    store.setState({ workers: [] });
   });
   assert.equal(screen.root.toJSON(), null);
 });
