@@ -33,9 +33,9 @@ export function deferralFor(spec, tools) {
 
   const deferred = tools.filter((tool) => tool.defer === "auto" && !BRIDGE_TOOL_NAMES.has(tool.name));
   const always = tools.filter((tool) => !deferred.includes(tool));
-  // The harness sends Claude requests to the gateway exactly as Pi does, so it takes Pi's answer.
+  // The harness sends Claude requests to the gateway as Pi does; under "auto" it defers as the Botkins harness.
   const mode = resolveDeferralMode({
-    providerId: "pi",
+    providerId: "botkins",
     model: spec.model ?? null,
     settings: { toolLoading: spec.toolLoading ?? "deferred" },
     hasDeferred: deferred.length > 0,

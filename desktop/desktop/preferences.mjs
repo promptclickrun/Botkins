@@ -331,7 +331,7 @@ export const defaultSettings = {
   proactive: defaultProactive,
   // Automatic workspace pruning (desktop/workspace-prune.mjs). Off by default.
   workspacePrune: { ...defaultWorkspacePrune },
-  // Global tool loading mode: "always" (default, send all allowed tools up front) or "deferred" (on-demand tools behind tool_search).
+  // Global tool loading mode: "auto" (default: on demand on the Botkins harness, all up front elsewhere), "always" or "deferred" on every harness.
   toolLoading: DEFAULT_TOOL_LOADING,
   // The Botkins harness's model meter: one line about the turn's context, tokens and API price at the end of
   // the last tool result of each round (providers/botkins/capabilities/meter.capability.mjs). "auto" (the
@@ -650,7 +650,7 @@ export function changeSettings(settings, patch) {
         break;
       case "toolLoading":
         if (!TOOL_LOADING_VALUES.includes(value))
-          throw new Error("Choose always or deferred for tool loading.");
+          throw new Error("Choose auto, always or deferred for tool loading.");
         next.toolLoading = value;
         break;
       case "macTools":

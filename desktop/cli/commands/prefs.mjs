@@ -102,7 +102,7 @@ const KEYS = [
   ["workspacePrune.keepDays", "1 to 3650", "Days of run history to keep before auto-pruning"],
   ["workspacePrune.mode", "trim | delete", "How auto-pruning compacts old runs: trim or delete"],
   ["modelMeter", "auto | on | off", "The Botkins harness's model meter after each tool round: auto (on for frontier models, the default), on or off"],
-  ["toolLoading", "always | deferred", "How tools load on a turn across every harness and model: always (default) or deferred (on-demand behind tool_search)"],
+  ["toolLoading", "auto | always | deferred", "How tools load on a turn: auto (default: on demand on the Botkins harness, up front elsewhere), always or deferred on every harness"],
 ];
 /** The keys, for the help of `preferences set`. */
 export const PREFERENCE_KEYS = KEYS.map(([key]) => key);

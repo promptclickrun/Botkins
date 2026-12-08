@@ -37,7 +37,7 @@ test("how a turn ended and what started it", () => {
 
 test("each row says how its turns went: typical time, first token, tools and endings", () => {
   const all = report();
-  assert.deepEqual(all.totals.performance, { medianMs: 30_000, firstTokenMs: 1200, firstTokenSamples: 2, toolsPerTurn: 1, finished: 2, failed: 1, stopped: 1, interrupted: 0 });
+  assert.deepEqual(all.totals.performance, { medianMs: 30_000, firstTokenMs: 1200, firstTokenSamples: 2, firstPromptTokens: null, firstPromptSamples: 0, toolSchemaTokens: null, toolSchemaSamples: 0, toolsPerTurn: 1, finished: 2, failed: 1, stopped: 1, interrupted: 0 });
   const botkins = all.byHarness.find((row) => row.harness === "botkins");
   assert.deepEqual([botkins.performance.medianMs, botkins.performance.firstTokenMs, botkins.performance.firstTokenSamples, botkins.performance.toolsPerTurn], [40_000, 1200, 2, 1]);
   const codex = all.byHarness.find((row) => row.harness === "codex");
@@ -47,7 +47,7 @@ test("each row says how its turns went: typical time, first token, tools and end
   assert.equal(all.byHour[14].turns, 4, "started at 14:00 UTC");
   assert.deepEqual(all.byDay.at(-1).harnessTokens, { botkins: 220, codex: 220 });
   const none = usageReport({ ...state, runs: [] }, { days: 7, now, timeZone: "UTC" });
-  assert.deepEqual(none.totals.performance, { medianMs: null, firstTokenMs: null, firstTokenSamples: 0, toolsPerTurn: null, finished: 0, failed: 0, stopped: 0, interrupted: 0 });
+  assert.deepEqual(none.totals.performance, { medianMs: null, firstTokenMs: null, firstTokenSamples: 0, firstPromptTokens: null, firstPromptSamples: 0, toolSchemaTokens: null, toolSchemaSamples: 0, toolsPerTurn: null, finished: 0, failed: 0, stopped: 0, interrupted: 0 });
 });
 
 const tools = (extra = {}) => ({
@@ -63,7 +63,7 @@ test("a view's CSV is the table its tab shows; the full report's is every turn",
   const harnesses = await usageExportFile({ days: 7, tab: "harnesses", scope: "view", format: "csv" }, tools());
   assert.equal(harnesses.name, "botkins-usage-7d-harnesses.csv");
   const rows = harnesses.text.trim().split("\n");
-  assert.match(rows[0], /^harness,label,turns,.*,cache_hit_rate,.*,median_turn_ms,median_first_token_ms,tools_per_turn,finished,failed,stopped,interrupted$/);
+  assert.match(rows[0], /^harness,label,turns,.*,cache_hit_rate,.*,median_turn_ms,median_first_token_ms,median_first_prompt_tokens,median_tool_schema_tokens,tools_per_turn,finished,failed,stopped,interrupted$/);
   assert.equal(rows.length, 3);
   const narrowed = await usageExportFile({ days: 7, tab: "models", scope: "view", format: "csv", harness: "codex" }, tools());
   assert.equal(narrowed.name, "botkins-usage-7d-models-codex.csv");
@@ -146,4 +146,44 @@ test("the compiled export layout was made from the shared sources as they are no
   const hash = createHash("sha256");
   for (const name of [...files].sort()) hash.update(name + "\n").update(readFileSync(join(root, name)));
   assert.equal(/^\/\/ sources: ([0-9a-f]{64})$/m.exec(made)[1], hash.digest("hex"), "run `node scripts/build-usage-export.mjs` after changing how an export looks");
+});
+
+test("prompt-size-v1: Usage › Harnesses and usage_report read first-prompt tokens, tool-schema tokens and TTFT from the same run records; missing is unavailable, not 0", async () => {
+  const { usageAnswer } = await import("../desktop/usage-tool.mjs");
+  const { COMPARE_COLUMNS, compareRows } = await import("../src/shared/usageView.ts");
+  const req = (input, cacheRead, cacheWrite) => ({ model: "opus", input, cacheRead, cacheWrite, output: 10 });
+  const fixture = {
+    bots: [{ id: "pip", name: "Pip" }],
+    chats: [{ id: "c1", botId: "pip", title: "One" }],
+    runs: [
+      run("p1", { model: { model: "opus", provider: "claude", harness: "botkins" }, firstTokenMs: 4000, toolSchema: { mode: "claude-gateway", loading: "deferred", tools: 24, chars: 36_000, tokens: 9000 }, usage: { input: 100, output: 10, cacheRead: 900, cacheWrite: 0, requests: [req(345, 14_531, 18_536), req(2, 33_000, 1000)] } }),
+      run("p2", { model: { model: "opus", provider: "claude", harness: "botkins" }, firstTokenMs: 6000, toolSchema: { mode: "claude-gateway", loading: "deferred", tools: 26, chars: 44_000, tokens: 11_000 }, usage: { input: 100, output: 10, cacheRead: 900, cacheWrite: 0, requests: [req(10, 40_000, 2000)] } }),
+      // A Pi turn records none of the three: each reads as unavailable.
+      run("p3", { model: { model: "opus", provider: "claude", harness: "pi" }, usage: { input: 100, output: 10, cacheRead: 900, cacheWrite: 0 } }),
+    ],
+  };
+  const direct = usageReport(fixture, { days: 7, now, timeZone: "UTC" });
+  const viaTool = usageAnswer(fixture, { bot: { id: "pip" }, chat: { id: "c1", botId: "pip", messages: [] }, run: { id: "x" }, owner: true }, { scope: "workspace", days: 7 }, { now, timeZone: "UTC" }).report;
+  for (const report of [direct, viaTool]) {
+    const botkins = report.byHarness.find((row) => row.harness === "botkins").performance;
+    assert.deepEqual(
+      [botkins.firstPromptTokens, botkins.firstPromptSamples, botkins.toolSchemaTokens, botkins.toolSchemaSamples, botkins.firstTokenMs, botkins.firstTokenSamples],
+      [Math.round((33_412 + 42_010) / 2), 2, 10_000, 2, 5000, 2],
+    );
+    const pi = report.byHarness.find((row) => row.harness === "pi").performance;
+    assert.deepEqual([pi.firstPromptTokens, pi.firstPromptSamples, pi.toolSchemaTokens, pi.toolSchemaSamples, pi.firstTokenMs], [null, 0, null, 0, null], "nothing recorded is null, never 0");
+  }
+  assert.deepEqual(viaTool.byHarness, direct.byHarness, "the tool and the screen read the same rows");
+  const rows = compareRows(direct, "harnesses");
+  const cell = (id, harness) => COMPARE_COLUMNS.find((c) => c.id === id).value(rows.find((r) => r.key === harness).totals);
+  assert.equal(cell("toolSchema", "botkins"), "10K (2)");
+  assert.equal(cell("toolSchema", "pi"), "—");
+  assert.equal(cell("firstPrompt", "pi"), "—");
+  const csv = await usageExportFile({ days: 7, tab: "harnesses", scope: "view", format: "csv" }, tools({ state: fixture }));
+  const [head, ...lines] = csv.text.trim().split("\n");
+  const cols = head.split(",");
+  const pi = lines.find((line) => line.startsWith("pi,")).split(",");
+  assert.equal(pi[cols.indexOf("median_tool_schema_tokens")], "", "the CSV leaves an unavailable value empty");
+  const bk = lines.find((line) => line.startsWith("botkins,")).split(",");
+  assert.equal(bk[cols.indexOf("median_tool_schema_tokens")], "10000");
 });

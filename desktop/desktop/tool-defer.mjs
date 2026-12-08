@@ -334,10 +334,28 @@ export function formatDeferredPromptLine(deferredToolsOrFamilies, { mode = "brid
   return line;
 }
 
-export const TOOL_LOADING_VALUES = ["always", "deferred"];
-export const DEFAULT_TOOL_LOADING = "always";
-/** Normalizes the global tool loading setting: existing installs default to `"always"` unless `"deferred"` was explicitly chosen. */
-export const toolLoadingField = (value) => (value === "deferred" ? "deferred" : DEFAULT_TOOL_LOADING);
+export const TOOL_LOADING_VALUES = ["auto", "always", "deferred"];
+/**
+ * The global tool loading setting with no choice made: `"auto"`, which is `"deferred"` on the
+ * Botkins harness and `"always"` on every other harness (toolLoadingFor). An install that saved
+ * `"always"` or `"deferred"` keeps it: an earlier version wrote `"always"` into every install, so
+ * a saved `"always"` can't be told from an intentional one and is kept as a choice.
+ */
+export const DEFAULT_TOOL_LOADING = "auto";
+/** The harnesses whose turns load tools on demand under `"auto"`. */
+export const AUTO_DEFERRED_HARNESSES = new Set(["botkins"]);
+/** Normalizes the saved global tool loading setting: `"always"`, `"deferred"`, else `"auto"`. */
+export const toolLoadingField = (value) => (TOOL_LOADING_VALUES.includes(value) ? value : DEFAULT_TOOL_LOADING);
+/**
+ * The tool loading a turn on `harnessId` (the runner's provider id: "botkins", "pi", "copilot",
+ * "claude", ...) really gets: `"always"` or `"deferred"`. An explicit setting applies to every
+ * harness; `"auto"` defers on the Botkins harness only.
+ */
+export function toolLoadingFor(settings, harnessId = "") {
+  const value = toolLoadingField(settings?.toolLoading);
+  if (value !== "auto") return value;
+  return AUTO_DEFERRED_HARNESSES.has(String(harnessId ?? "")) ? "deferred" : "always";
+}
 
 /**
  * Resolve how deferred tools should be exposed on this turn:
@@ -346,13 +364,13 @@ export const toolLoadingField = (value) => (value === "deferred" ? "deferred" : 
  *    client-side `tool_search` returning `tool_reference` blocks (Copilot, Pi, OMP on Claude plan)
  *  - `"bridge"`: send only `"always"` tools directly + `tool_search` / `tool_get` / `tool_call` bridge
  *
- * Driven strictly by the global `settings.toolLoading` setting (`"always"` default, `"deferred"` opt-in)
- * across every harness and model. Native Copilot / Claude Code tool search are never selected by default
+ * Driven by the global `settings.toolLoading` setting through toolLoadingFor: `"auto"` (the default)
+ * defers on the Botkins harness only, `"always"` and `"deferred"` apply to every harness. Native Copilot / Claude Code tool search are never selected by default
  * because they mutate the active tool list mid-session and invalidate prompt caches.
  */
 export function resolveDeferralMode({ providerId = "", model = null, settings = null, hasDeferred = false } = {}) {
   if (!hasDeferred) return "all";
-  if (toolLoadingField(settings?.toolLoading) !== "deferred") return "all";
+  if (toolLoadingFor(settings, providerId) !== "deferred") return "all";
 
   const source = typeof model === "object" && model ? String(model.source ?? "") : "";
   const isClaudeGateway =
@@ -672,4 +690,24 @@ export function createClaudeGatewaySearchTool({
       };
     },
   });
+}
+
+/** Characters per token for the tool-schema estimate: a JSON schema runs about four characters a token. */
+export const SCHEMA_CHARS_PER_TOKEN = 4;
+/**
+ * The tool schemas a session's first request carries in full ("prompt-size-v1"): the listed tools
+ * less those found on demand (in the Claude gateway mode every tool is listed and the deferred ones
+ * go `defer_loading`; in the bridge mode they aren't listed at all). Returns
+ * { mode, loading, tools, chars, tokens } where `tokens` is an estimate (chars / 4), `mode` the
+ * deferral mode and `loading` the effective setting ("always" | "deferred").
+ */
+export function eagerToolSchema(listed, prepared, onDemand = new Set(), loading = "always") {
+  let tools = 0;
+  let chars = 0;
+  for (const tool of Array.isArray(listed) ? listed : []) {
+    if (!tool?.name || onDemand.has(tool.name)) continue;
+    tools++;
+    chars += JSON.stringify({ name: tool.name, description: tool.description ?? "", parameters: tool.parameters ?? {} }).length;
+  }
+  return { mode: prepared?.mode ?? "all", loading, tools, chars, tokens: Math.round(chars / SCHEMA_CHARS_PER_TOKEN) };
 }

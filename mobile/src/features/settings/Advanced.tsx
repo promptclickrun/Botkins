@@ -16,7 +16,7 @@ export default function Advanced() {
   const nativeBrowser = useCapability("native-browser-v1");
   const owner = meta?.you?.kind !== "member";
   const name = meta?.name?.trim() || "your computer";
-  const loading = settings?.toolLoading === "deferred" ? "On demand" : settings?.toolLoading === "always" ? "Always" : undefined;
+  const loading = settings?.toolLoading === "deferred" ? "On demand" : settings?.toolLoading === "always" ? "Always" : settings?.toolLoading === "auto" ? "Auto" : undefined;
   return (
     <Page title="Advanced">
       <Group>

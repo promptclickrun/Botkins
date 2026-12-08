@@ -86,8 +86,10 @@ import {
   createClaudeGatewaySearchTool,
   createDeferralBridge,
   formatDeferredPromptLine,
+  eagerToolSchema,
   recentToolsForRun,
   resolveDeferralMode,
+  toolLoadingFor,
 } from "./tool-defer.mjs";
 import { Vault } from "./vault.mjs";
 import { Frames } from "./frames.mjs";
@@ -590,7 +592,8 @@ export class Workspace {
       this.state.settings.autoCompactPercent = AUTO_COMPACT_PERCENT_DEFAULT;
       this.state.settings.compactKeepPercent = COMPACT_KEEP_PERCENT_DEFAULT;
     }
-    // Migrate existing installs to Always unless Deferred was explicitly chosen, and remove legacy per-model overrides.
+    // A saved Always or Deferred is kept (an earlier version saved Always into every install, so it reads as a
+    // choice); a missing or unknown value is Auto (tool-defer.mjs toolLoadingFor). Legacy per-model overrides go.
     this.state.settings.toolLoading = toolLoadingField(this.state.settings.toolLoading);
     if (Object.hasOwn(this.state.settings, "modelToolLoading")) {
       delete this.state.settings.modelToolLoading;
@@ -1178,7 +1181,7 @@ export class Workspace {
     }
     if (patch && Object.hasOwn(patch, "toolLoading")) {
       this.sessionPrompts?.staleWhere(() => true);
-      if (toolLoadingField(this.state.settings.toolLoading) === "deferred") {
+      if (toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred") {
         this.mcpApps?.warm({ routeAll: true });
       }
     }
@@ -3219,10 +3222,13 @@ export class Workspace {
     // The bot's MCP servers start beside the harness and the plugins below, not after them.
     const access = this.accessForTurn(chat, task);
     const check = run?.recovery?.proactiveCheck;
-    const isDeferred = toolLoadingField(this.state.settings.toolLoading) === "deferred";
+    // Tool loading depends on the harness that runs the turn (tool-defer.mjs toolLoadingFor). The MCP
+    // servers start before the runner is known, on the default harness's answer; a turn whose runner
+    // answers otherwise prepares them again below.
+    const expectDeferred = toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred";
     const allowMcpServer = (server) => this.mcpServerPolicy(bot, typeof server === "string" ? server : server?.name).setting !== "off";
-    const routing = access.mcp && !check && !task?.compactRequested
-      ? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer })
+    let routing = access.mcp && !check && !task?.compactRequested
+      ? this.mcpApps.prepare(bot, { routeAll: expectDeferred, allowServer: allowMcpServer })
       : null;
     routing?.catch(() => {});
     const previous = task?.recovering && run?.recovery?.botId === bot.id ? run.recovery.route : null;
@@ -3234,6 +3240,8 @@ export class Workspace {
       previous ? (previous.via ?? (previous.hosted ? "copilot" : null)) : undefined,
       { sessionId: claudeSessionKey },
     );
+    const isDeferred = toolLoadingFor(this.state.settings, provider.id) === "deferred";
+    if (routing && isDeferred !== expectDeferred) routing = null;
     if (task && !chat.helper) {
       task.gateway = hosted ? this.harness.gateway.server : null;
       // `runner` is the program the turn goes through, for Work and Usage (usage.mjs harnessOf).
@@ -3540,6 +3548,8 @@ export class Workspace {
     const listed = prompt.record.tools.map((tool) => tool.name);
     const tools = this.stableTools(prompt, current, allowMcp);
     const onDemand = new Set([...loading].filter(([, how]) => how === "deferred").map(([name]) => name));
+    // The tool schemas the model gets in full on its first request, for Usage (usage.mjs, "prompt-size-v1").
+    if (run && !chat.helper) run.toolSchema = eagerToolSchema(tools, prepared, onDemand, toolLoadingFor(this.state.settings, provider.id));
     // Tools the session found on demand before count as its own when a turn lacks them, as listed ones do.
     const had = Object.entries(prompt.record.loading ?? {}).filter(([, how]) => how === "deferred").map(([name]) => name);
     this.toolsFor(prompt, [...new Set([...listed, ...had])], current, { onDemand, seen });
@@ -3811,7 +3821,7 @@ export class Workspace {
     const parts = this.instructionParts(chat, bot, { deferredToolsLine });
     const rest = [
       provider.id, model?.model ?? "", model?.source ?? "",
-      toolLoadingField(this.state.settings.toolLoading),
+      toolLoadingFor(this.state.settings, provider.id),
       // A space's panels are listed as the turn's people may see them: other people, another prompt.
       chat.spaceId ? this.turnPeople(chat).people.toSorted() : null,
       // Channel tool profile changes must always open a fresh session with the new tool list.
@@ -4037,7 +4047,7 @@ export class Workspace {
   async warmRoute(chat, bot) {
     try {
       if (this.accessForTurn(chat, null).mcp) {
-        const routeAll = toolLoadingField(this.state.settings.toolLoading) === "deferred";
+        const routeAll = toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred";
         const allowServer = (server) => this.mcpServerPolicy(bot, server?.name).setting !== "off";
         void this.mcpApps.prepare(bot, { routeAll, allowServer }).catch(() => {});
       }
@@ -4053,7 +4063,7 @@ export class Workspace {
    */
   async warmUp() {
     if (this.closing) return;
-    this.mcpApps.warm({ routeAll: toolLoadingField(this.state.settings.toolLoading) === "deferred" });
+    this.mcpApps.warm({ routeAll: toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred" });
     try {
       // Whether the default harness's program is here: Settings then shows the one that runs.
       await this.harness.checkPrograms();

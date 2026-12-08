@@ -54,8 +54,8 @@ function cell(v: unknown) {
 }
 const csvOf = (rows: unknown[][]) => rows.map((r) => r.map(cell).join(",")).join("\n") + "\n";
 const num = (value: number | null | undefined) => (typeof value === "number" ? value : "");
-const totalsCells = (t: Report["totals"]) => [t.turns, t.input, t.output, t.cacheRead, t.cacheWrite ?? "", num(t.cacheHitRate), t.priced ? t.cost : "", t.aiCredits || "", num(t.performance?.medianMs), num(t.performance?.firstTokenMs), num(t.performance?.toolsPerTurn), t.performance?.finished ?? "", t.performance?.failed ?? "", t.performance?.stopped ?? "", t.performance?.interrupted ?? ""];
-const TOTALS_HEAD = ["turns", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cache_hit_rate", "cost_usd", "ai_credits", "median_turn_ms", "median_first_token_ms", "tools_per_turn", "finished", "failed", "stopped", "interrupted"];
+const totalsCells = (t: Report["totals"]) => [t.turns, t.input, t.output, t.cacheRead, t.cacheWrite ?? "", num(t.cacheHitRate), t.priced ? t.cost : "", t.aiCredits || "", num(t.performance?.medianMs), num(t.performance?.firstTokenMs), num(t.performance?.firstPromptTokens), num(t.performance?.toolSchemaTokens), num(t.performance?.toolsPerTurn), t.performance?.finished ?? "", t.performance?.failed ?? "", t.performance?.stopped ?? "", t.performance?.interrupted ?? ""];
+const TOTALS_HEAD = ["turns", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cache_hit_rate", "cost_usd", "ai_credits", "median_turn_ms", "median_first_token_ms", "median_first_prompt_tokens", "median_tool_schema_tokens", "tools_per_turn", "finished", "failed", "stopped", "interrupted"];
 
 /** The table a tab shows, as CSV: Overview is its days, a breakdown its rows, Activity its sources and hours, limits each limit. */
 export function tabCsv(report: Report, tab: UsageTab, limits: LimitsCard[] = []) {

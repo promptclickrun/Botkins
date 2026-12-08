@@ -115,7 +115,7 @@ export const PREFERENCES = {
   "workspacePrune.keepDays": { type: "int", min: MIN_KEEP_DAYS, max: MAX_KEEP_DAYS, about: "Days of run history to keep before auto-pruning (1 to 3650)" },
   "workspacePrune.mode": choice(PRUNE_MODES, "How auto-pruning compacts old runs: trim (drop tool inputs/outputs) or delete (remove old runs)"),
   modelMeter: choice(MODEL_METER_VALUES, "The Botkins harness's model meter, a line about context, tokens and API price after each tool round: auto (on for frontier models, the default), on or off"),
-  toolLoading: choice(TOOL_LOADING_VALUES, "How tools load on a turn across every harness and model: always (all allowed tools up front, the default) or deferred (on-demand tools behind tool_search)"),
+  toolLoading: choice(TOOL_LOADING_VALUES, "How tools load on a turn: auto (the default: on demand behind tool_search on the Botkins harness, all up front on other harnesses), always (all allowed tools up front on every harness) or deferred (on-demand tools behind tool_search on every harness)"),
 };
 /** What each choice of the preference `harness` is, in a sentence. */
 export const HARNESS_ABOUT = {

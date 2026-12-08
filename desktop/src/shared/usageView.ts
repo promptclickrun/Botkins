@@ -36,6 +36,12 @@ export type Performance = {
   medianMs: number | null;
   firstTokenMs: number | null;
   firstTokenSamples?: number;
+  /** Median prompt tokens of a turn's first model request ("prompt-size-v1"); null when no turn recorded it. */
+  firstPromptTokens?: number | null;
+  firstPromptSamples?: number;
+  /** Median tool-schema tokens a first request carried in full, an estimate; null when no turn recorded it. */
+  toolSchemaTokens?: number | null;
+  toolSchemaSamples?: number;
   toolsPerTurn: number | null;
   finished: number;
   failed: number;
@@ -213,6 +219,14 @@ const firstTokenText = (t: Totals) => {
   const n = t.performance?.firstTokenSamples;
   return typeof n === "number" && n > 0 && n < 5 ? `${text} (${n})` : text;
 };
+/** A token median with its sample count when low (n < 5), or "—" when no turn recorded it (unavailable, never 0). */
+const sampledTokens = (value: number | null | undefined, n: number | undefined) => {
+  if (value == null) return "—";
+  const text = tokens(value);
+  return typeof n === "number" && n > 0 && n < 5 ? `${text} (${n})` : text;
+};
+const firstPromptText = (t: Totals) => sampledTokens(t.performance?.firstPromptTokens, t.performance?.firstPromptSamples);
+const toolSchemaText = (t: Totals) => sampledTokens(t.performance?.toolSchemaTokens, t.performance?.toolSchemaSamples);
 /** The columns of a comparison table, with how each reads a row. */
 export const COMPARE_COLUMNS: { id: string; label: string; value: (t: Totals) => string; measure?: (t: Totals) => number | null }[] = [
   { id: "turns", label: "Turns", value: (t) => count(t.turns), measure: (t) => t.turns },
@@ -222,6 +236,8 @@ export const COMPARE_COLUMNS: { id: string; label: string; value: (t: Totals) =>
   { id: "perTurn", label: "Cost / turn", value: costPerTurn },
   { id: "typical", label: "Typical turn", value: (t) => duration(t.performance?.medianMs), measure: (t) => t.performance?.medianMs ?? null },
   { id: "first", label: "First token", value: firstTokenText, measure: (t) => t.performance?.firstTokenMs ?? null },
+  { id: "firstPrompt", label: "First prompt", value: firstPromptText, measure: (t) => t.performance?.firstPromptTokens ?? null },
+  { id: "toolSchema", label: "Tool schemas", value: toolSchemaText, measure: (t) => t.performance?.toolSchemaTokens ?? null },
   { id: "tools", label: "Tools / turn", value: toolsPerTurn },
   { id: "clean", label: "Clean finish", value: cleanShare },
 ];
@@ -549,6 +565,14 @@ function mergePerformance(entries: { turns: number; perf?: Performance }[]): Per
   let medianWeighted = 0;
   let firstTokenSamples = 0;
   let firstTokenWeighted = 0;
+  const prompt = { samples: 0, weighted: 0 };
+  const schema = { samples: 0, weighted: 0 };
+  const addSampled = (acc: { samples: number; weighted: number }, value: number | null | undefined, n: number | undefined) => {
+    if (typeof value === "number" && Number.isFinite(value) && typeof n === "number" && n > 0) {
+      acc.weighted += value * n;
+      acc.samples += n;
+    }
+  };
   let toolsWeight = 0;
   let toolsWeighted = 0;
   let finished = 0;
@@ -566,6 +590,8 @@ function mergePerformance(entries: { turns: number; perf?: Performance }[]): Per
       firstTokenWeighted += p.firstTokenMs * fts;
       firstTokenSamples += fts;
     }
+    addSampled(prompt, p.firstPromptTokens, p.firstPromptSamples);
+    addSampled(schema, p.toolSchemaTokens, p.toolSchemaSamples);
     if (typeof p.toolsPerTurn === "number" && Number.isFinite(p.toolsPerTurn)) {
       toolsWeighted += p.toolsPerTurn * w;
       toolsWeight += w;
@@ -579,6 +605,10 @@ function mergePerformance(entries: { turns: number; perf?: Performance }[]): Per
     medianMs: medianWeight ? Math.round(medianWeighted / medianWeight) : null,
     firstTokenMs: firstTokenSamples ? Math.round(firstTokenWeighted / firstTokenSamples) : null,
     ...(firstTokenSamples ? { firstTokenSamples } : {}),
+    firstPromptTokens: prompt.samples ? Math.round(prompt.weighted / prompt.samples) : null,
+    firstPromptSamples: prompt.samples,
+    toolSchemaTokens: schema.samples ? Math.round(schema.weighted / schema.samples) : null,
+    toolSchemaSamples: schema.samples,
     toolsPerTurn: toolsWeight ? Math.round((toolsWeighted / toolsWeight) * 10) / 10 : null,
     finished,
     failed,

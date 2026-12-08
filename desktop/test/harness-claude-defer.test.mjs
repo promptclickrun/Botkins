@@ -884,9 +884,10 @@ test("Workspace reconciles session.usage_info with gateway sent-tool usage throu
   assert.equal(nonClaude.data.toolDefinitionsTokens, 53_500);
 });
 
-test("toolLoading Always (default) sends no defer_loading, includes On demand tools eagerly, and respects Off", (t) => {
+test("toolLoading Always (an explicit choice) sends no defer_loading, includes On demand tools eagerly on every harness, and respects Off", (t) => {
   const ws = makeWorkspace(t);
-  assert.equal(ws.state.settings.toolLoading, "always");
+  assert.equal(ws.state.settings.toolLoading, "auto");
+  ws.setPreferences({ toolLoading: "always" });
   const bot = ws.state.bots[0];
   const chat = ws.chat(ws.createChat(bot.id));
   const run = { id: "r-always", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
@@ -901,6 +902,8 @@ test("toolLoading Always (default) sends no defer_loading, includes On demand to
     ["copilot", { model: "gpt-5.4", source: "copilot" }],
     ["claude", { model: "claude-sonnet-4-6" }],
     ["codex", { model: "gpt-5.4" }],
+    ["botkins", { model: "claude-sonnet-4-6", source: "botkins-claude" }],
+    ["botkins", { model: "gpt-5.4", source: "chatgpt" }],
   ]) {
     const prep = ws.prepareTurnTools(bot, chat, run, null, {
       provider: { id: providerId },

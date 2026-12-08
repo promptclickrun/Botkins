@@ -131,10 +131,12 @@ export function CompactOnResumeSettings({ settings, change, fail }: Props) {
 }
 
 const TOOL_LOADING_CHOICES: { id: NonNullable<Values["toolLoading"]>; name: string }[] = [
+  { id: "auto", name: "Auto" },
   { id: "always", name: "Always" },
   { id: "deferred", name: "Deferred" },
 ];
 const TOOL_LOADING_HELP: Record<NonNullable<Values["toolLoading"]>, string> = {
+  auto: "The Botkins harness loads extra tools only when a bot searches for them. Other harnesses load every allowed tool up front.",
   always: "Loads every allowed tool up front. Tools you turned off stay off.",
   deferred: "Loads extra tools only when a bot searches for them.",
 };
@@ -153,7 +155,7 @@ const MODEL_METER_HELP: Record<NonNullable<Values["modelMeter"]>, string> = {
 /** Settings › General › Harness: one harness for every plan (the Copilot SDK), or each provider's own. */
 export function HarnessSettings({ settings, change, fail, setup = true, windows = false }: Props & { setup?: boolean; windows?: boolean }) {
   const harness = settings.harness ?? "botkins";
-  const toolLoading = settings.toolLoading ?? "always";
+  const toolLoading = settings.toolLoading ?? "auto";
   const toolTimeout = settings.toolCallTimeoutMinutes ?? 15;
   const timeoutChoices = TOOL_TIMEOUT_CHOICES.includes(toolTimeout)
     ? TOOL_TIMEOUT_CHOICES
