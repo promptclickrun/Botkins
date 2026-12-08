@@ -4,8 +4,9 @@ Botkins Router (`desktop/desktop/router.mjs`) gives a chat a level: Lite, Balanc
 how that level works as an effort policy for the whole job. The job is the routed reply and everything the reply
 starts: subagents, teammate asks, Task Board jobs and pipeline stages.
 
-The reference framing is GitHub Copilot's Fusion (Single, Cascade and Critique). Botkins differs in one way: every
-level can run every pattern. The level sets how hard the work must be before Botkins spends more on it.
+The reference framing is GitHub Copilot's Fusion (Single, Cascade and Critique). Since Router v2.1 a workflow
+(Cascade or Critique) runs only for work that is both verifiable and long. Each level has its own rule table that
+says which workflow it may use.
 
 ## Terms
 
@@ -18,25 +19,54 @@ level can run every pattern. The level sets how hard the work must be before Bot
   - **Single**: one model answers.
   - **Cascade**: a cheaper model drafts, the decision model judges the draft, and a stronger model takes over when
     the draft is not good enough.
-  - **Critique**: a model drafts, two different reviewers check the draft in parallel, and the drafter revises.
+  - **Critique**: a model drafts, 1 to 3 different reviewers (the rule's `critics`) check the draft in parallel, and
+    the drafter revises.
     Reviewers come from `reviewer`, `frontier` or `balanced` tiers only (never `fast` models).
 - **Role**: the part that a model plays in a step: parent, draft, escalate, review, revise or child. Each role gets
   its own reasoning effort.
 
 ## How a step chooses its pattern
 
-`choosePattern(scores, level, parentTier, { depth })` makes the choice. The inputs are the decision model's scores,
-the level's thresholds (`LEVELS`) and the depth. These are the thresholds:
+Two stages choose the plan, in `router.mjs`:
 
-| Level    | Parent tier | Critique when hardness ≥ | ...and the work needs at least | Efforts (examples)                                           |
-| -------- | ----------- | ------------------------ | ------------------------------ | ------------------------------------------------------------ |
-| Lite     | fast        | 0.90                     | frontier                       | draft minimal or low, review low, escalate low to medium     |
-| Balanced | balanced    | 0.75                     | balanced                       | draft low or medium, review medium, escalate medium to high  |
-| Ultra    | balanced    | 0.60                     | balanced                       | draft medium or high, review high or xhigh, escalate xhigh   |
+1. **Route** (`route`, `requiredTier`, `candidates`): the decision scores and the level's bars give the tier the work
+   needs. The pool gives the models that can run it per tier: capable of what the turn uses (a picture needs
+   vision), large enough for the context. Inside a tier the cheapest model wins, then the person's pool order.
+2. **Orchestrate** (`orchestrate`): the level's ordered rule table. The first rule whose `when` matches gives
+   `{ pattern, root, efforts, critics }`. Every table ends with a catch-all Single rule.
+   - `root` (optional on a rule): the tier the parent runs on for that turn. A rule that names one moves the sticky
+     parent there (trace `boundary: "rule-root"`, a cache break); without one the parent stays where it is.
+   - `efforts` (optional on a rule): per-role `low` and/or `high` lists that replace the level's for that turn. The
+     parent, every worker and a dispatched child take their effort from them (`effortFor(..., { efforts })`).
+   - `critics`: how many reviewers a Critique asks for (1 to 3).
+
+The tables are data: `desktop/desktop/router-policy/{lite,balanced,ultra}.json`, each with a `version`. They are
+checked once at startup (`validatePolicy`) against the capability dims, patterns, tiers, roles and efforts. A file
+that is missing, doesn't parse or fails a check leaves that level on the built-in table (`BUILTIN_POLICY`), and one
+error names the file and the field. To try a policy without a rebuild, point `BOTKINS_ROUTER_POLICY_DIR` at a folder
+of the three files. Every routed trace, fallbacks and depth-limited ones included, saves the `rule`
+that fired and the `policyVersion`.
+
+Rule inputs:
+
+- `verifiable`: the turn will use tools and make changes that can be checked. The decision model answers it in the
+  same call as the other scores. When it doesn't, it is rebuilt: `tools >= 0.5` and `max(code, debugging) >= 0.5`.
+- `long`: expected multi-step work: `tools >= 0.5` and `complexity >= 0.5`.
+- `trivial`: a clear fast command with no code, debugging or deep reasoning.
+- `needsAboveRoot`, `rootBelow`, `minRequired` and `min` (dims and `hardness`) narrow a rule further.
+
+The shipped tables:
+
+| Level    | Root tier | Rules, in order                                                                                      |
+| -------- | --------- | ---------------------------------------------------------------------------------------------------- |
+| Lite     | fast      | Cascade for verifiable, long work past the root; else Single. Never Critique.                        |
+| Balanced | balanced  | Critique (1 critic) for verifiable, long multi-file work (complexity and hardness ≥ 0.85); Cascade for verifiable, long work past the root; else Single. |
+| Ultra    | balanced  | Critique (2 critics) for verifiable, long work with hardness ≥ 0.70; Cascade for verifiable, long work past a root below frontier; else Single. |
 
 - `hardness` is the higher of two values: complexity, or code or debugging work that also needs reasoning.
-- Simple work stays Single at every level.
-- Cascade runs only when the work needs a tier above the parent's tier.
+- A turn without tools, and a short verifiable turn, run Single at every level.
+- Every policy change is scored with the replay harness first (`desktop/test/router-replay.mjs`,
+  `docs/router-replay-baseline.md`).
 - Fresh routed tasks and pipeline stages pick the tier that task actually needs (`requiredTier`) directly at start,
   with matching reasoning effort, rather than pinning every task to the level's baseline parent tier.
 - Reasoning effort: `effortFor(level, model, { role, hard })` returns the first effort in the level's list for that
@@ -135,8 +165,8 @@ Only Botkins itself can set `routerPolicy` and `dispatchModel`. The Link removes
 ## Assumptions
 
 - The decision model's scores are good enough to rank hardness. Without a decision model, everything runs Single.
-- The thresholds above are starting values. Tests cover the boundaries (`test/router-policy.test.mjs`). Changing
-  the values does not need a code change anywhere else.
+- The tables above are starting values tuned on replay. Tests cover the boundaries (`test/router-policy.test.mjs`,
+  `test/router-policy-table.test.mjs`). Changing a table needs no code change, only a new `version` and a replay.
 
 ## Known gaps
 

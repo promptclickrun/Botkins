@@ -1,0 +1,91 @@
+{
+  "version": "lite-2.1.0",
+  "level": "lite",
+  "parent": "fast",
+  "frontierAt": 0.65,
+  "balancedAt": 0.45,
+  "hardFrontierAt": 0.9,
+  "hardBalancedAt": 0.55,
+  "accept": 0.6,
+  "efforts": {
+    "parent": {
+      "low": [
+        "low",
+        "minimal",
+        "medium"
+      ],
+      "high": [
+        "medium",
+        "low"
+      ]
+    },
+    "draft": {
+      "low": [
+        "minimal",
+        "low"
+      ],
+      "high": [
+        "low",
+        "medium"
+      ]
+    },
+    "escalate": {
+      "low": [
+        "low",
+        "medium"
+      ],
+      "high": [
+        "medium",
+        "high"
+      ]
+    },
+    "review": {
+      "low": [
+        "low",
+        "minimal"
+      ],
+      "high": [
+        "low",
+        "medium"
+      ]
+    },
+    "revise": {
+      "low": [
+        "low",
+        "medium"
+      ],
+      "high": [
+        "medium",
+        "low"
+      ]
+    },
+    "child": {
+      "low": [
+        "low",
+        "minimal",
+        "medium"
+      ],
+      "high": [
+        "medium",
+        "low"
+      ]
+    }
+  },
+  "rules": [
+    {
+      "id": "lite.cascade-verifiable",
+      "when": {
+        "verifiable": true,
+        "long": true,
+        "trivial": false,
+        "needsAboveRoot": true
+      },
+      "pattern": "cascade"
+    },
+    {
+      "id": "lite.single",
+      "when": {},
+      "pattern": "single"
+    }
+  ]
+}

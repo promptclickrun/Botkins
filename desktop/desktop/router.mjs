@@ -29,6 +29,9 @@ import { billingOf, pricer } from "./pricing/index.mjs";
 import { meterLimit } from "./modeldetails.mjs";
 import { turnLive } from "./child-work.mjs";
 import { modelSwitchMessage } from "./model-switch.mjs";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const MODEL_ROUTER = "model-router-v1";
 /** The provider id of the virtual model. No real provider ever has it. */
@@ -130,53 +133,215 @@ export const ROUTER_PATTERNS = ["single", "cascade", "critique"];
 /** The roles a model plays in a routed job. Each gets its own reasoning effort. */
 export const ROLES = ["parent", "draft", "escalate", "review", "revise", "child"];
 /**
- * How each level picks and when it escalates. Every level can run Single, Cascade or Critique; the bars differ.
- * - `critiqueAt`: how hard (max of complexity, and code or debugging with reasoning) work must be before Critique.
- *   Lite asks for near-certain hard, high-stakes work and a frontier need; Ultra asks for much less.
+ * Router policy (v2.1): one ordered decision table per level, kept as versioned data in router-policy/<level>.json
+ * and checked at startup against the known capability dims, patterns, tiers, roles and efforts (validatePolicy).
+ * A file that is missing, doesn't parse or fails a check leaves that level on BUILTIN_POLICY below, with one logged
+ * error naming the file and the field. Every routed trace carries the `rule` that fired and its `policyVersion`.
+ *
+ * A level is:
+ * - `parent`: the tier a fresh sticky parent starts at. `frontierAt`, `balancedAt`, `hardFrontierAt`,
+ *   `hardBalancedAt`: the Route bars (requiredTier). `accept`: the Cascade judge's bar.
  * - `efforts[role]`: the reasoning efforts to try, in order, for each role (the first the model offers wins);
- *   `hard` lists are used when the decision model scored deep reasoning or debugging.
- * Thresholds are calibrated against real Decision-1.1 / System One probability distributions (see test/router.test.mjs
- * and test/router-policy.test.mjs). Tiers come from the person's own pool; benchmark-informed task affinity breaks ties
- * inside a tier when several pool models qualify for the same role.
+ *   `high` lists are used when the decision model scored deep reasoning or debugging.
+ * - `rules`: Orchestrate. The first rule whose `when` matches gives `{ pattern, root, efforts, critics }`: `root` (optional)
+ *   is the tier the parent runs on for that turn, `efforts` (optional) overrides the level's lists for some roles. `when` can ask for
+ *   `verifiable`, `long` and `trivial` (true or false), `needsAboveRoot` (the work needs a higher tier than the
+ *   sticky parent), `rootBelow` (the parent's tier is below this one), `minRequired` (the work needs at least this
+ *   tier) and `min` (capability dims and `hardness` at least these scores). An empty `when` always matches: every
+ *   table ends with that catch-all Single rule.
+ * Workflows (Cascade, Critique) need a turn that is both verifiable and long (docs/router-replay-baseline.md and
+ * the Router v2 spec); a short or chat-only turn runs Single at every level.
  */
-export const LEVELS = Object.freeze({
-  // Lite: cheapest that works. A fast parent, frontier only when the decision model is sure it is needed.
+const EFFORTS_OF = (rows) => Object.fromEntries(ROLES.map((role, i) => [role, { low: rows[i][0], high: rows[i][1] }]));
+const WORKFLOW_GATE = { verifiable: true, long: true, trivial: false };
+export const BUILTIN_POLICY = Object.freeze({
+  // Lite: cheapest that works. Single on a fast root; Cascade only for long, verifiable work the root can't meet.
   lite: {
-    parent: "fast", frontierAt: 0.65, balancedAt: 0.45, hardFrontierAt: 0.9, hardBalancedAt: 0.55, accept: 0.6, critiqueAt: 0.8, critiqueNeeds: "frontier",
-    efforts: {
-      parent: { low: ["low", "minimal", "medium"], high: ["medium", "low"] },
-      draft: { low: ["minimal", "low"], high: ["low", "medium"] },
-      escalate: { low: ["low", "medium"], high: ["medium", "high"] },
-      review: { low: ["low", "minimal"], high: ["low", "medium"] },
-      revise: { low: ["low", "medium"], high: ["medium", "low"] },
-      child: { low: ["low", "minimal", "medium"], high: ["medium", "low"] },
-    },
+    version: "builtin-2.1", level: "lite",
+    parent: "fast", frontierAt: 0.65, balancedAt: 0.45, hardFrontierAt: 0.9, hardBalancedAt: 0.55, accept: 0.6,
+    efforts: EFFORTS_OF([
+      [["low", "minimal", "medium"], ["medium", "low"]],
+      [["minimal", "low"], ["low", "medium"]],
+      [["low", "medium"], ["medium", "high"]],
+      [["low", "minimal"], ["low", "medium"]],
+      [["low", "medium"], ["medium", "low"]],
+      [["low", "minimal", "medium"], ["medium", "low"]],
+    ]),
+    rules: [
+      { id: "lite.cascade-verifiable", when: { ...WORKFLOW_GATE, needsAboveRoot: true }, pattern: "cascade" },
+      { id: "lite.single", when: {}, pattern: "single" },
+    ],
   },
-  // Balanced: a workhorse parent; Cascade escalates to frontier when the work needs it, Critique for large, risky work.
+  // Balanced: a workhorse root; Cascade for verifiable work past it, Critique (1 critic) for long multi-file work.
   balanced: {
-    parent: "balanced", frontierAt: 0.38, balancedAt: 0.25, hardFrontierAt: 0.6, hardBalancedAt: 0.42, accept: 0.75, critiqueAt: 0.68, critiqueNeeds: "balanced",
-    efforts: {
-      parent: { low: ["low", "medium"], high: ["high", "medium"] },
-      draft: { low: ["low", "medium"], high: ["medium", "high"] },
-      escalate: { low: ["medium", "high"], high: ["high", "medium"] },
-      review: { low: ["medium", "low"], high: ["medium", "high"] },
-      revise: { low: ["medium", "low"], high: ["high", "medium"] },
-      child: { low: ["low", "medium"], high: ["high", "medium"] },
-    },
+    version: "builtin-2.1", level: "balanced",
+    parent: "balanced", frontierAt: 0.38, balancedAt: 0.25, hardFrontierAt: 0.6, hardBalancedAt: 0.42, accept: 0.75,
+    efforts: EFFORTS_OF([
+      [["low", "medium"], ["high", "medium"]],
+      [["low", "medium"], ["medium", "high"]],
+      [["medium", "high"], ["high", "medium"]],
+      [["medium", "low"], ["medium", "high"]],
+      [["medium", "low"], ["high", "medium"]],
+      [["low", "medium"], ["high", "medium"]],
+    ]),
+    rules: [
+      { id: "balanced.critique-multi-file", when: { ...WORKFLOW_GATE, minRequired: "balanced", min: { complexity: 0.85, hardness: 0.85 } }, pattern: "critique", critics: 1 },
+      { id: "balanced.cascade-verifiable", when: { ...WORKFLOW_GATE, needsAboveRoot: true }, pattern: "cascade" },
+      { id: "balanced.single", when: {}, pattern: "single" },
+    ],
   },
-  // Ultra: a strong parent (frontier on complex turns, top balanced otherwise), Cascade on scope jump, Critique for hard work.
+  // Ultra: a strong root; Critique (2 critics) for long verifiable work, Cascade only while the root is below frontier.
   ultra: {
-    parent: "balanced", frontierAt: 0.22, balancedAt: 0.12, hardFrontierAt: 0.45, hardBalancedAt: 0.28, accept: 0.85, critiqueAt: 0.48, critiqueNeeds: "balanced",
-    efforts: {
-      parent: { low: ["medium", "high"], high: ["high", "xhigh", "medium"] },
-      draft: { low: ["medium", "high"], high: ["high", "xhigh", "medium"] },
-      escalate: { low: ["high", "medium"], high: ["xhigh", "high", "medium"] },
-      review: { low: ["high", "medium"], high: ["xhigh", "high", "medium"] },
-      revise: { low: ["high", "medium"], high: ["xhigh", "high", "medium"] },
-      child: { low: ["medium", "high"], high: ["high", "xhigh", "medium"] },
-    },
+    version: "builtin-2.1", level: "ultra",
+    parent: "balanced", frontierAt: 0.22, balancedAt: 0.12, hardFrontierAt: 0.45, hardBalancedAt: 0.28, accept: 0.85,
+    efforts: EFFORTS_OF([
+      [["medium", "high"], ["high", "xhigh", "medium"]],
+      [["medium", "high"], ["high", "xhigh", "medium"]],
+      [["high", "medium"], ["xhigh", "high", "medium"]],
+      [["high", "medium"], ["xhigh", "high", "medium"]],
+      [["high", "medium"], ["xhigh", "high", "medium"]],
+      [["medium", "high"], ["high", "xhigh", "medium"]],
+    ]),
+    rules: [
+      { id: "ultra.critique-verifiable", when: { ...WORKFLOW_GATE, minRequired: "balanced", min: { hardness: 0.7 } }, pattern: "critique", critics: 2 },
+      { id: "ultra.cascade-below-frontier", when: { ...WORKFLOW_GATE, needsAboveRoot: true, rootBelow: "frontier" }, pattern: "cascade" },
+      { id: "ultra.single", when: {}, pattern: "single" },
+    ],
   },
 });
+
+/** The capability dims a rule may read: the decision scores, plus `hardness`. */
+export const POLICY_DIMS = ["reasoning", "code", "debugging", "tools", "complexity", "scopeShift", "verifiable", "hardness"];
+const WHEN_KEYS = ["verifiable", "long", "trivial", "needsAboveRoot", "rootBelow", "minRequired", "min"];
+const LEVEL_KEYS = ["version", "level", "parent", "frontierAt", "balancedAt", "hardFrontierAt", "hardBalancedAt", "accept", "efforts", "rules", "notes"];
+/** Most critics a rule may ask for (the Router v2 spec: 1 to 3 by level). */
+export const MAX_CRITICS = 3;
+
+/**
+ * Checks one level's policy. Returns the list of problems as `field: what is wrong` (empty when it is valid). Every
+ * field is checked: a misspelled key is an error too, so a typo can never silently turn a rule off.
+ */
+export function validatePolicy(policy, level) {
+  const errors = [];
+  const bad = (field, what) => errors.push(field + ": " + what);
+  if (!policy || typeof policy !== "object" || Array.isArray(policy)) return ["(root): is not an object"];
+  for (const key of Object.keys(policy)) if (!LEVEL_KEYS.includes(key)) bad(key, "is not a policy field");
+  if (typeof policy.version !== "string" || !policy.version.trim() || policy.version.length > 64) bad("version", "is a short non-empty string");
+  if (policy.level !== level) bad("level", "is " + JSON.stringify(policy.level) + ", expected " + JSON.stringify(level));
+  const validTier = (v) => typeof v === "string" && Object.hasOwn(RANK, v);
+  if (!validTier(policy.parent)) bad("parent", "is fast, balanced or frontier");
+  for (const key of ["frontierAt", "balancedAt", "hardFrontierAt", "hardBalancedAt", "accept"]) {
+    if (typeof policy[key] !== "number" || !(policy[key] >= 0 && policy[key] <= 1)) bad(key, "is a number from 0 to 1");
+  }
+  if (!policy.efforts || typeof policy.efforts !== "object" || Array.isArray(policy.efforts)) bad("efforts", "is an object of roles");
+  else {
+    for (const key of Object.keys(policy.efforts)) if (!ROLES.includes(key)) bad("efforts." + key, "is not a role");
+    for (const role of ROLES) {
+      const row = policy.efforts[role];
+      if (!row || typeof row !== "object" || Array.isArray(row)) {
+        bad("efforts." + role, "is missing");
+        continue;
+      }
+      for (const key of Object.keys(row)) if (key !== "low" && key !== "high") bad("efforts." + role + "." + key, "is not low or high");
+      for (const key of ["low", "high"]) {
+        const list = row[key];
+        if (!Array.isArray(list) || !list.length || list.length > EFFORT_ORDER.length) bad("efforts." + role + "." + key, "is a non-empty list of efforts");
+        else list.forEach((e, i) => EFFORT_ORDER.includes(e) || bad("efforts." + role + "." + key + "[" + i + "]", JSON.stringify(e) + " is not one of " + EFFORT_ORDER.join(", ")));
+      }
+    }
+  }
+  if (!Array.isArray(policy.rules) || !policy.rules.length || policy.rules.length > 32) bad("rules", "is a list of 1 to 32 rules");
+  else {
+    const ids = new Set();
+    policy.rules.forEach((rule, i) => {
+      const at = "rules[" + i + "]";
+      if (!rule || typeof rule !== "object" || Array.isArray(rule)) return bad(at, "is not an object");
+      for (const key of Object.keys(rule)) if (!["id", "when", "pattern", "critics", "root", "efforts", "notes"].includes(key)) bad(at + "." + key, "is not a rule field");
+      if (rule.root !== undefined && !validTier(rule.root)) bad(at + ".root", "is fast, balanced or frontier");
+      if (rule.efforts !== undefined) {
+        if (!rule.efforts || typeof rule.efforts !== "object" || Array.isArray(rule.efforts)) bad(at + ".efforts", "is an object of roles");
+        else for (const [role, row] of Object.entries(rule.efforts)) {
+          if (!ROLES.includes(role)) bad(at + ".efforts." + role, "is not a role");
+          else if (!row || typeof row !== "object" || Array.isArray(row) || !Object.keys(row).length) bad(at + ".efforts." + role, "is an object with low and/or high");
+          else for (const [key, list] of Object.entries(row)) {
+            if (key !== "low" && key !== "high") bad(at + ".efforts." + role + "." + key, "is not low or high");
+            else if (!Array.isArray(list) || !list.length || list.length > EFFORT_ORDER.length) bad(at + ".efforts." + role + "." + key, "is a non-empty list of efforts");
+            else list.forEach((e, i) => EFFORT_ORDER.includes(e) || bad(at + ".efforts." + role + "." + key + "[" + i + "]", JSON.stringify(e) + " is not one of " + EFFORT_ORDER.join(", ")));
+          }
+        }
+      }
+      if (typeof rule.id !== "string" || !/^[a-z0-9][a-z0-9.-]{0,63}$/.test(rule.id)) bad(at + ".id", "is a short lowercase id");
+      else if (ids.has(rule.id)) bad(at + ".id", JSON.stringify(rule.id) + " is used twice");
+      else ids.add(rule.id);
+      if (!PATTERNS.includes(rule.pattern)) bad(at + ".pattern", "is one of " + PATTERNS.join(", "));
+      if (rule.pattern === "critique" && !(Number.isInteger(rule.critics) && rule.critics >= 1 && rule.critics <= MAX_CRITICS)) bad(at + ".critics", "is 1 to " + MAX_CRITICS + " for Critique");
+      if (rule.pattern !== "critique" && rule.critics !== undefined) bad(at + ".critics", "is only for Critique");
+      // Workflows only where checks pay: Cascade and Critique need a verifiable, long turn.
+      if (rule.pattern !== "single" && (rule.when?.verifiable !== true || rule.when?.long !== true)) bad(at + ".when", "a " + rule.pattern + " rule needs verifiable: true and long: true");
+      const when = rule.when;
+      if (!when || typeof when !== "object" || Array.isArray(when)) return bad(at + ".when", "is an object");
+      for (const key of Object.keys(when)) if (!WHEN_KEYS.includes(key)) bad(at + ".when." + key, "is not a rule input");
+      for (const key of ["verifiable", "long", "trivial", "needsAboveRoot"]) if (when[key] !== undefined && typeof when[key] !== "boolean") bad(at + ".when." + key, "is true or false");
+      for (const key of ["rootBelow", "minRequired"]) if (when[key] !== undefined && !validTier(when[key])) bad(at + ".when." + key, "is fast, balanced or frontier");
+      if (when.min !== undefined) {
+        if (!when.min || typeof when.min !== "object" || Array.isArray(when.min)) bad(at + ".when.min", "is an object of dims");
+        else for (const [dim, v] of Object.entries(when.min)) {
+          if (!POLICY_DIMS.includes(dim)) bad(at + ".when.min." + dim, "is not a capability dim (" + POLICY_DIMS.join(", ") + ")");
+          else if (typeof v !== "number" || !(v >= 0 && v <= 1)) bad(at + ".when.min." + dim, "is a number from 0 to 1");
+        }
+      }
+    });
+    const last = policy.rules.at(-1);
+    if (last && (last.pattern !== "single" || Object.keys(last.when ?? {}).length)) bad("rules[" + (policy.rules.length - 1) + "]", "the last rule is a catch-all Single (when: {})");
+    if (level === "lite" && policy.rules.some((r) => r?.pattern === "critique")) bad("rules", "Lite never runs Critique");
+  }
+  return errors;
+}
+
+const deepFreeze = (o) => {
+  if (o && typeof o === "object") {
+    for (const v of Object.values(o)) deepFreeze(v);
+    Object.freeze(o);
+  }
+  return o;
+};
+
+/**
+ * The policy tables from a folder of <level>.json files. A level whose file is missing, doesn't parse or fails a
+ * check keeps BUILTIN_POLICY's table, and `log` gets one line naming the file and the first fields at fault.
+ * Never throws.
+ */
+export function loadPolicies(dir, { log = (line) => console.error(line), read = (path) => readFileSync(path, "utf8") } = {}) {
+  const out = {};
+  for (const level of ROUTER_LEVELS) {
+    const file = join(dir, level + ".json");
+    let policy;
+    try {
+      policy = JSON.parse(read(file));
+    } catch (error) {
+      log("Botkins Router policy " + file + ": " + (error?.code === "ENOENT" ? "missing" : "doesn't parse (" + (error?.message ?? error) + ")") + "; using the built-in " + level + " table.");
+      out[level] = BUILTIN_POLICY[level];
+      continue;
+    }
+    try {
+      const errors = validatePolicy(policy, level);
+      if (errors.length) throw new Error(errors.slice(0, 5).join("; ") + (errors.length > 5 ? "; and " + (errors.length - 5) + " more" : ""));
+      out[level] = deepFreeze(policy);
+    } catch (error) {
+      log("Botkins Router policy " + file + ": " + error.message + "; using the built-in " + level + " table.");
+      out[level] = BUILTIN_POLICY[level];
+    }
+  }
+  return Object.freeze(out);
+}
+
+/** The shipped policy folder, next to this file. */
+export const POLICY_DIR = join(dirname(fileURLToPath(import.meta.url)), "router-policy");
+/**
+ * The live tables: router-policy/*.json (or the folder in BOTKINS_ROUTER_POLICY_DIR, to try a policy without a
+ * rebuild), checked once when this module loads (BUILTIN_POLICY for a bad file).
+ */
+export const LEVELS = loadPolicies(process.env.BOTKINS_ROUTER_POLICY_DIR || POLICY_DIR);
 /**
  * Safety bound on recursive router delegation depth so a runaway loop cannot nest forever. Routine multi-level
  * orchestration (chat -> epic/task -> subtasks -> teammates/subagents) keeps full model routing and patterns.
@@ -210,10 +375,9 @@ export const ROUTER_DOMAINS = ["frontend", "architecture", "debug_review", "gene
 /**
  * Benchmark-informed task affinity profiles (0-10 scale per domain) grounded in public leaderboards
  * (LMArena WebDev / Design, SWE-bench Verified, Terminal-Bench, LiveCodeBench, Artificial Analysis).
- * Used as a soft tie-breaker among eligible models within the same pool tier so the router matches
- * UI/UX & architecture work to models strong at visual design/long-horizon planning (e.g. Gemini 4 Neon/Carbon,
- * Claude Opus/Fable/Sonnet) and debugging/reviews/backend wiring to models strong at verification & bug-fixing
- * (e.g. GPT-6.2 Astra/Sol, Claude Opus, DeepSeek/Qwen coders). Unknown models get neutral scores (5).
+ * Since Router v2.1 it no longer breaks ties inside a tier (price, then pool order does; replay showed no gain).
+ * It is read only by the scope-jump check in Router.prepare: a domain change to work the sticky model is weaker at
+ * breaks stickiness. Unknown models get neutral scores (5).
  */
 const MODEL_BENCHMARKS = [
   // Anthropic Claude family
@@ -349,6 +513,7 @@ export const ROUTER_QUESTIONS = Object.freeze({
   tools: { type: "noul", instructions: "Will `message` need several tool calls or actions (files, shell, browser, apps)?" },
   complexity: { type: "noul", instructions: "Is `message` complex, multi-file, or high-stakes enough to benefit from a frontier model, escalation, or independent second-opinion review?" },
   scopeShift: { type: "noul", optional: true, instructions: "Compared to `recent`, has `message` shifted into significantly harder, broader, or different-domain work (such as moving from casual chat into coding, debugging, UI redesign, or architecture)?" },
+  verifiable: { type: "noul", optional: true, instructions: "Will `message` lead to code or file changes whose correctness can be checked (tests, a build, a type check, a reproducible result)?" },
 });
 
 /** The draft-acceptance question of a Cascade. */
@@ -378,6 +543,7 @@ export function scoresOf(answers) {
     debugging: r(answers?.debugging?.p),
     tools: r(answers?.tools?.p),
     complexity: r(answers?.complexity?.p),
+    ...(answers?.verifiable !== undefined && { verifiable: r(answers.verifiable?.p) }),
     ...(answers?.scopeShift !== undefined && { scopeShift: r(answers.scopeShift?.p) }),
   };
 }
@@ -390,8 +556,8 @@ const isTrivialFast = (scores) =>
   scores?.tier === "fast" && (scores?.tierP?.fast ?? 0) >= 0.5 && (scores?.code ?? 0) < 0.2 && (scores?.debugging ?? 0) < 0.2 && (scores?.reasoning ?? 0) < 0.4;
 
 /** The tier a turn needs at a level, from its scores. */
-export function requiredTier(scores, level) {
-  const bar = LEVELS[level] ?? LEVELS.balanced;
+export function requiredTier(scores, level, policy) {
+  const bar = policy ?? LEVELS[level] ?? LEVELS.balanced;
   if (!scores) return bar.parent;
   const p = scores.tierP ?? {};
   const hard = Math.max(scores.reasoning ?? 0, scores.debugging ?? 0, scores.complexity ?? 0);
@@ -407,32 +573,102 @@ export function requiredTier(scores, level) {
 export const isHardTurn = (scores) =>
   !isTrivialFast(scores) && ((scores?.reasoning ?? 0) >= 0.45 || (scores?.debugging ?? 0) >= 0.45 || (scores?.complexity ?? 0) >= 0.5);
 
+/** The bar a dim must clear for a rule input to be true. */
+const INPUT_BAR = 0.5;
 /**
- * The pattern for a turn: `{ pattern, required, reason }`. Single when the sticky parent's tier meets what the work
- * needs; Critique for hard, large work past the level's bar (every level has one, Lite's is the highest); Cascade when
- * the work needs more than the parent. `depth` at MAX_DEPTH or more keeps it Single and says why in `limit`.
+ * The rule inputs of a turn, from its decision scores:
+ * - `verifiable`: the turn will use tools and make changes that can be checked. The decision model's own `verifiable`
+ *   answer when it gave one, else tools >= 0.5 and max(code, debugging) >= 0.5.
+ * - `long`: expected multi-step work: tools >= 0.5 and complexity >= 0.5.
+ * - `trivial`: a clear fast command with no code, debugging or deep reasoning.
+ * `source` says which were answered by the decision model (`recorded`) and which were rebuilt here (`derived`).
+ * Replay (test/router-replay.mjs) uses this same rule on saved runs.
  */
-export function choosePattern(scores, level, parentTier, { depth = 0 } = {}) {
-  const required = requiredTier(scores, level);
-  const bar = LEVELS[level] ?? LEVELS.balanced;
-  if (!scores) return { pattern: "single", required, reason: "no-scores" };
-  let chosen;
-  const critiqueTier = (RANK[required] ?? 1) >= (RANK[bar.critiqueNeeds] ?? 1);
-  if (!isTrivialFast(scores) && hardness(scores) >= bar.critiqueAt && critiqueTier) chosen = { pattern: "critique", required, reason: "hard-work" };
-  else if ((RANK[required] ?? 1) > (RANK[parentTier] ?? 1)) chosen = { pattern: "cascade", required, reason: "needs-" + required };
-  else return { pattern: "single", required, reason: "parent-fits" };
-  if (depth >= MAX_DEPTH) return { pattern: "single", required, reason: chosen.reason, limit: "depth", wanted: chosen.pattern };
-  return chosen;
+export function ruleInputs(scores) {
+  if (!scores) return { verifiable: false, long: false, trivial: false, source: { verifiable: "derived", long: "derived" } };
+  const tools = scores.tools ?? 0;
+  const recorded = Number.isFinite(scores.verifiable);
+  return {
+    verifiable: recorded ? scores.verifiable >= INPUT_BAR : tools >= INPUT_BAR && Math.max(scores.code ?? 0, scores.debugging ?? 0) >= INPUT_BAR,
+    long: tools >= INPUT_BAR && (scores.complexity ?? 0) >= INPUT_BAR,
+    trivial: isTrivialFast(scores),
+    source: { verifiable: recorded ? "recorded" : "derived", long: "derived" },
+  };
+}
+
+/** Whether one rule's `when` matches a turn. An empty `when` always matches. */
+export function ruleMatches(when, { scores, inputs, required, parentTier }) {
+  if (!when) return true;
+  for (const key of ["verifiable", "long", "trivial"]) if (when[key] !== undefined && inputs[key] !== when[key]) return false;
+  if (when.needsAboveRoot !== undefined && ((RANK[required] ?? 1) > (RANK[parentTier] ?? 1)) !== when.needsAboveRoot) return false;
+  if (when.rootBelow !== undefined && !((RANK[parentTier] ?? 1) < RANK[when.rootBelow])) return false;
+  if (when.minRequired !== undefined && (RANK[required] ?? 1) < RANK[when.minRequired]) return false;
+  for (const [dim, bar] of Object.entries(when.min ?? {})) {
+    const value = dim === "hardness" ? hardness(scores) : scores?.[dim] ?? 0;
+    if (!(value >= bar)) return false;
+  }
+  return true;
+}
+
+/** Every role's effort lists for a rule: the rule's own overrides on top of the level's table. */
+export function rolesEfforts(table, rule) {
+  const out = {};
+  for (const role of ROLES) out[role] = { ...table.efforts[role], ...(rule?.efforts?.[role] ?? {}) };
+  return out;
 }
 
 /**
- * The reasoning effort to ask of a model for a role at a level: the first the model offers from the level's list for
- * that role, else none (a model with no levels gets none, and the trace shows none).
+ * Orchestrate: the plan for a turn from the level's ordered rule table. The first matching rule wins and gives
+ * `{ pattern, root, efforts, critics, required, reason, rule, policyVersion }`. `root` is the tier the parent runs
+ * on (the rule's own `root`, else the current one; `rootSet` says the rule named it), `efforts` every role's effort
+ * lists (the rule's overrides on the level's), and `required` the tier Route says the work needs.
+ * No scores (the decision call failed) is Single under the table's catch-all rule. `depth` at MAX_DEPTH or more keeps
+ * it Single and says what it wanted in `limit` and `wanted`.
  */
-export function effortFor(level, offered, { hard = false, role = "parent" } = {}) {
+export function orchestrate(scores, level, parentTier, { depth = 0, policy } = {}) {
+  const table = policy ?? LEVELS[level] ?? LEVELS.balanced;
+  const required = requiredTier(scores, level, table);
+  const last = table.rules.at(-1);
+  const plan = (rule) => ({ root: rule.root ?? (parentTier in RANK ? parentTier : table.parent), ...(rule.root && { rootSet: true }), efforts: rolesEfforts(table, rule) });
+  const base = { required, policyVersion: table.version };
+  if (!scores) return { ...base, ...plan(last), pattern: "single", reason: "no-scores", rule: last.id, critics: 0 };
+  const inputs = ruleInputs(scores);
+  const rule = table.rules.find((r) => ruleMatches(r.when, { scores, inputs, required, parentTier })) ?? last;
+  Object.assign(base, plan(rule));
+  const critics = rule.pattern === "critique" ? rule.critics : 0;
+  // The reason in words the trace already shows; a turn held to Single by the workflow gate says so.
+  const above = (RANK[required] ?? 1) > (RANK[parentTier] ?? 1);
+  const reason = rule.pattern === "critique" ? "hard-work" : rule.pattern === "cascade" ? "needs-" + required : above && !(inputs.verifiable && inputs.long) ? "short-or-unverifiable" : "parent-fits";
+  const chosen = { ...base, pattern: rule.pattern, reason, rule: rule.id, critics };
+  if (rule.pattern !== "single" && depth >= MAX_DEPTH) return { ...chosen, pattern: "single", critics: 0, limit: "depth", wanted: rule.pattern };
+  return chosen;
+}
+/** Critics for a Critique a dispatch asked for by name: the level's own Critique rule's count, else 2 (Lite has none). */
+export function forcedCritics(level) {
+  return (LEVELS[level] ?? LEVELS.balanced).rules.find((r) => r.pattern === "critique")?.critics ?? 2;
+}
+/** The pattern for a turn (Orchestrate). Kept under its older name for callers that only read the pattern. */
+export const choosePattern = orchestrate;
+
+/**
+ * Route: which pool models can run a turn, per tier, and the tier the work needs. Pure: the capability scores, the
+ * pool and the catalog in `env` give the answer. Each tier's list keeps only models that can do what the turn uses
+ * (`needs`: a picture needs vision) and fit `minContext`, ranked by price and then pool order (`candidates`).
+ */
+export function route(scores, level, router, env, { needs, minContext = 0, exclude = [] } = {}) {
+  const required = requiredTier(scores, level);
+  const eligible = Object.fromEntries(ROUTER_TIERS.map((tier) => [tier, candidates(router, tier, env, { needs, minContext, exclude })]));
+  return { required, eligible };
+}
+
+/**
+ * The reasoning effort to ask of a model for a role at a level: the first the model offers from the list for that role
+ * (the chosen rule's `efforts` when given, else the level's), else none (a model with no levels gets none, and the trace shows none).
+ */
+export function effortFor(level, offered, { hard = false, role = "parent", efforts: plan } = {}) {
   const efforts = Array.isArray(offered?.efforts) ? offered.efforts : [];
   if (!efforts.length) return undefined;
-  const table = (LEVELS[level] ?? LEVELS.balanced).efforts;
+  const table = plan ?? (LEVELS[level] ?? LEVELS.balanced).efforts;
   const wanted = (table[role] ?? table.parent)[hard ? "high" : "low"];
   return wanted.find((e) => efforts.includes(e));
 }
@@ -478,20 +714,16 @@ export function jobWorkers(runs, job) {
  * not on hold, able to do what the turn uses (capabilityParity), and large enough for `minContext` tokens when
  * specified. `preferPlan` puts plan and local models first when they tie on tier.
  *
- * Ordering inside a tier:
- * - When `domain` is a specific task domain (`frontend`, `architecture`, `debug_review`), or on `ultra` / `balanced`
- *   (when not `preferCheap`), benchmark-informed task affinity (`modelAffinity`) ranks the strongest model for that
- *   domain ahead of weaker/cheaper alternatives in the same tier.
- * - On `lite` (or when `preferCheap` is set, e.g. Cascade drafts), cheapest list price wins first, with domain affinity
- *   as tie-breaker.
- * Each is { entry, offered, provider, billing, price, affinity }.
+ * Ordering inside a tier (Router v2.1): list price first, then the person's pool order. The tier already says how
+ * strong a model is; the old regex benchmark table no longer breaks ties (replay could not show it helped).
+ * Each is { entry, offered, provider, billing, price }.
  * `env` is { catalog, providers: { for, isEnabled }, holds: { heldFor }, price? }.
  */
-export function candidates(router, tier, env, { needs, exclude = [], minContext = 0, domain, level, preferCheap = false } = {}) {
+export function candidates(router, tier, env, { needs, exclude = [], minContext = 0 } = {}) {
   const price = env.price ?? pricer();
   const skip = new Set(exclude.map(poolKey));
   const out = [];
-  for (const entry of router?.pool ?? []) {
+  for (const [order, entry] of (router?.pool ?? []).entries()) {
     if (!hasRole(entry, tier) || skip.has(poolKey(entry))) continue;
     const offered = env.catalog.find((m) => m.id === entry.model && m.provider === entry.provider && (!entry.source || !m.source || m.source === entry.source));
     if (!offered || offered.available === false || decisionOnly(offered)) continue;
@@ -504,32 +736,19 @@ export function candidates(router, tier, env, { needs, exclude = [], minContext 
       if (Number.isFinite(limit) && limit > 0 && limit < minContext) continue;
     }
     const cost = price.cost({ model: entry.model, input: 1_000_000, output: 100_000 });
-    const bench = modelAffinity({ id: entry.model, name: offered.name });
-    const affinity = domain && ROUTER_DOMAINS.includes(domain) ? bench[domain] : bench.quality;
-    out.push({ entry, offered, provider, billing: billingOf({ provider: entry.provider }), price: Number.isFinite(cost) ? cost : null, affinity, quality: bench.quality });
+    out.push({ entry, offered, provider, billing: billingOf({ provider: entry.provider }), price: Number.isFinite(cost) ? cost : null, order });
   }
   // Plan, local, and subscription-credit providers (Claude/Codex/Copilot) all count as non-metered when preferPlan is on,
   // so only pay-per-token API providers (OpenRouter/OpenAI/Foundry/etc.) sort behind them.
   const paid = (c) => (c.billing === "plan" || c.billing === "local" || c.billing === "credits" ? 0 : 1);
-  // Quality-first sorting when a specific domain is known or on Ultra (and not drafting cheaply),
-  // cost-first sorting on Lite or explicit cheap drafts (so Lite stays cheapest-that-works).
-  const qualityFirst = !preferCheap && (level === "ultra" || (level !== "lite" && domain && domain !== "general"));
   return out.sort((a, b) => {
     if (router?.preferPlan) {
       const p = paid(a) - paid(b);
       if (p) return p;
     }
-    if (qualityFirst) {
-      const af = (b.affinity ?? 5) - (a.affinity ?? 5);
-      if (af) return af;
-      const q = (b.quality ?? 5) - (a.quality ?? 5);
-      if (q) return q;
-      // On Ultra/specialized tie, prefer the more capable (usually higher-cost) model only when unpriced ties; otherwise cheaper wins.
-      return (a.price ?? Infinity) - (b.price ?? Infinity);
-    }
     const pr = (a.price ?? Infinity) - (b.price ?? Infinity);
     if (pr) return pr;
-    return (b.affinity ?? 5) - (a.affinity ?? 5);
+    return a.order - b.order;
   });
 }
 
@@ -558,17 +777,16 @@ export function pick(router, tier, env, options = {}) {
 /**
  * Up to `count` reviewers on different providers from each other and from `drafter`: reviewer tier first, then
  * frontier, then balanced. Never falls back to `fast` models, and skips models that infer as `fast` unless they were
- * explicitly assigned the `reviewer` tier in the pool. Prefers models with high review/debugging affinity.
+ * explicitly assigned the `reviewer` tier in the pool. Inside a tier: price, then pool order (candidates).
  */
-export function reviewers(router, env, { drafter, count = 2, needs, domain, level } = {}) {
+export function reviewers(router, env, { drafter, count = 2, needs } = {}) {
   const out = [];
   const used = new Set([drafter?.entry?.provider]);
   // A model with several roles shows up under each: it reviews at most once per pass, and never its own draft.
   const taken = (c) => out.some((o) => poolKey(o.entry) === poolKey(c.entry)) || (drafter?.entry && poolKey(c.entry) === poolKey(drafter.entry));
   const strongEnough = (c, tier) => tier === "reviewer" || inferTier(c.offered ?? c.entry) !== "fast";
-  const reviewDomain = domain === "frontend" ? "frontend" : "debug_review";
   for (const tier of ["reviewer", "frontier", "balanced"]) {
-    for (const c of candidates(router, tier, env, { needs, exclude: [drafter?.entry].filter(Boolean), domain: reviewDomain, level: level ?? "balanced" })) {
+    for (const c of candidates(router, tier, env, { needs, exclude: [drafter?.entry].filter(Boolean) })) {
       if (out.length >= count) return out;
       if (!strongEnough(c, tier) || used.has(c.entry.provider) || taken(c)) continue;
       used.add(c.entry.provider);
@@ -577,7 +795,7 @@ export function reviewers(router, env, { drafter, count = 2, needs, domain, leve
   }
   // Too few providers: diverse models on a provider already used will do.
   for (const tier of ["reviewer", "frontier", "balanced"]) {
-    for (const c of candidates(router, tier, env, { needs, exclude: [drafter?.entry, ...out.map((o) => o.entry)].filter(Boolean), domain: reviewDomain, level: level ?? "balanced" })) {
+    for (const c of candidates(router, tier, env, { needs, exclude: [drafter?.entry, ...out.map((o) => o.entry)].filter(Boolean) })) {
       if (out.length >= count) return out;
       if (!strongEnough(c, tier) || taken(c)) continue;
       out.push({ ...c, tier });
@@ -643,14 +861,11 @@ export function fallbackChoice(router, level, { chat, providers, holds } = {}) {
     return !holds?.heldFor?.({ provider: e.provider, model: e.model });
   };
   const parent = (LEVELS[level] ?? LEVELS.balanced).parent;
-  const byQuality = (list) =>
-    level === "lite"
-      ? list
-      : [...list].sort((a, b) => (modelAffinity(b).quality ?? 5) - (modelAffinity(a).quality ?? 5));
+  // Pool order inside each tier: the person's own order is the tie-break (no price is known here, synchronously).
   const ordered = [
-    ...byQuality(pool.filter((e) => hasRole(e, parent))),
-    ...byQuality(pool.filter((e) => hasRole(e, "balanced"))),
-    ...byQuality(pool.filter((e) => hasRole(e, "frontier"))),
+    ...pool.filter((e) => hasRole(e, parent)),
+    ...pool.filter((e) => hasRole(e, "balanced")),
+    ...pool.filter((e) => hasRole(e, "frontier")),
     ...pool.filter((e) => hasRole(e, "fast")),
     ...pool,
   ];
@@ -729,6 +944,8 @@ export function routerTrace(r) {
     parent: r.parent,
     ...(r.workers?.length && { workers: r.workers.slice(0, 6) }),
     ...(r.reason && { reason: r.reason }),
+    ...(r.rule && { rule: r.rule }),
+    ...(r.policyVersion && { policyVersion: r.policyVersion }),
     ...(r.limit && { limit: r.limit }),
     ...(r.wanted && { wanted: r.wanted }),
     ...(r.job && { job: r.job }),
@@ -1126,7 +1343,10 @@ export class Router {
     const { level, job, depth } = policy;
     const router = this.settings;
     // A whole trace from the start: any early end still says what ran (the parent alone) and why.
-    const record = { level, at: Date.now(), pattern: "single", workers: [], spend: { input: 0, output: 0 }, job, ...(depth && { depth }), ...(policy.source === "inherited" && { inherited: true }) };
+    // `rule` and `policyVersion` start at the level's catch-all Single: a fallback or an early end still says which
+    // table it ran under; Orchestrate overwrites them with the rule that fired.
+    const table = LEVELS[level] ?? LEVELS.balanced;
+    const record = { level, at: Date.now(), pattern: "single", rule: table.rules.at(-1).id, policyVersion: table.version, workers: [], spend: { input: 0, output: 0 }, job, ...(depth && { depth }), ...(policy.source === "inherited" && { inherited: true }) };
     if (speaker) {
       Object.assign(record, { botId: bot.id, requestsFrom: run.usage?.requests?.length ?? 0 });
       (run.routers ??= []).push(record);
@@ -1194,16 +1414,15 @@ export class Router {
       // When picking a parent on a boundary:
       // - A fresh routed task/pipeline stage, a complexity/scope shift, or an Ultra turn whose request already demands
       //   frontier picks `neededTier` directly.
-      // - Otherwise it starts at `LEVELS[level].parent`, using benchmark task affinity (`domain` + `level`) so UI/UX,
-      //   architecture, and debugging/review land on the best-fit model in that tier instead of always the cheapest one.
+      // - Otherwise it starts at `LEVELS[level].parent`. Inside a tier the cheapest model wins, then pool order.
       const broke = stickyBreak(h, level, router, env, needs, { minContext, complexityShift });
       if (broke) {
         const isFreshTask = policy.source === "inherited" && !!run.taskId;
         const promoteToNeeded = isFreshTask || broke === "complexity-shift" || (level === "ultra" && neededTier === "frontier");
         const targetTier = promoteToNeeded && scores ? neededTier : LEVELS[level].parent;
         const found =
-          pick(router, targetTier, env, { needs, minContext, domain, level }) ??
-          pick(router, targetTier, env, { needs, domain, level });
+          pick(router, targetTier, env, { needs, minContext }) ??
+          pick(router, targetTier, env, { needs });
         if (found) {
           const effort = effortFor(level, found.offered, { hard, role: isFreshTask ? "child" : "parent" });
           h.router = { choice: selectionOf(found, effort), tier: found.tier, level, domain, boundary: boundaryOf(h), escalateStreak: 0, at: Date.now() };
@@ -1231,8 +1450,25 @@ export class Router {
       this.noteParentSwitch(chat, run, level, env.catalog, speaker ? { holder: h, botId: bot?.id } : undefined);
       if (domain !== "general") record.domain = domain;
       const parentTier = this.stickyTier(h, router) ?? LEVELS[level].parent;
-      const chosen = choosePattern(scores, level, parentTier, { depth });
+      const chosen = orchestrate(scores, level, parentTier, { depth });
+      // A rule that names its root moves the parent to that tier for this turn (a cache break, so the trace says
+      // so); the parent's effort always follows the rule's efforts.
+      if (chosen.rootSet && chosen.root !== parentTier) {
+        const found = pick(router, chosen.root, env, { needs, minContext }) ?? pick(router, chosen.root, env, { needs });
+        if (found) {
+          h.router = { choice: selectionOf(found, effortFor(level, found.offered, { hard, role: "parent", efforts: chosen.efforts })), tier: found.tier, level, domain, boundary: boundaryOf(h), escalateStreak: 0, at: Date.now() };
+          record.boundary = "rule-root";
+          this.noteParentSwitch(chat, run, level, env.catalog, speaker ? { holder: h, botId: bot?.id } : undefined);
+        } else record.fallback ??= "no-root-model";
+      } else if (h.router?.choice) {
+        const offered = env.catalog.find((m) => m.id === h.router.choice.model && m.provider === h.router.choice.provider);
+        const effort = offered && effortFor(level, offered, { hard, role: "parent", efforts: chosen.efforts });
+        if (effort && effort !== h.router.choice.reasoningEffort) h.router = { ...h.router, choice: { ...h.router.choice, reasoningEffort: effort } };
+      }
+      record.parent = h.router?.choice ? { ...h.router.choice, role: "parent" } : record.parent;
+      if ((decided?.status === "done" || decided?.status === "skipped") && record.parent?.model) Object.assign(decided, { chose: record.parent.model, ...(record.parent.reasoningEffort && { choseEffort: record.parent.reasoningEffort }) });
       record.reason = chosen.reason;
+      Object.assign(record, { rule: chosen.rule, policyVersion: chosen.policyVersion });
       if (chosen.limit) Object.assign(record, { limit: chosen.limit, wanted: chosen.wanted });
       record.pattern = "single";
       if (decided?.status === "done") Object.assign(decided, { pattern: chosen.pattern, ...(chosen.reason && { reason: chosen.reason }) });
@@ -1262,7 +1498,7 @@ export class Router {
       // Draft/revise/escalate workers on top-level turns can edit workspace files under the chat's normal
       // approval rules, while Critique reviewers remain strictly read-only.
       const allowWorkerWrites = chat.mode !== "plan" && !task.readOnlyWorker && this.ws.effectiveApproval?.(chat) !== "read";
-      const result = await this.runPattern(chat, bot, run, task, { router, env, needs, minContext, chosen, ctx, prompt: scrubbedPrompt, level, parentTier, scores, record, live, allowWorkerWrites, folder });
+      const result = await this.runPattern(chat, bot, run, task, { router, env, needs, minContext, chosen, ctx, prompt: scrubbedPrompt, level, parentTier: this.stickyTier(h, router) ?? parentTier, scores, record, live, allowWorkerWrites, folder });
       if (!live() || !result) return;
       const note = parentNote({ pattern: record.pattern, result: this.scrub(result), models: record.workers.map((w) => w.model), applied: allowWorkerWrites });
       if (speaker) {
@@ -1311,19 +1547,25 @@ export class Router {
     if (scored.fallback) record.fallback ??= scored.fallback;
     if (scored.scores) record.scores = scored.scores;
   }
-  /** Runs Cascade or Critique (Critique falls back to Cascade without two reviewers). Returns the result, or null. */
+  /** Runs the chosen workflow. A failed Critique can cascade only if policy allows it or dispatch explicitly requested Critique. */
   async runPattern(chat, bot, run, task, { router, env, needs, minContext = 0, chosen, ctx, prompt, level, parentTier, scores, record, live, allowWorkerWrites = false, allowCascadeWrites = false, parentAgentId, folder }) {
     const writable = allowWorkerWrites || allowCascadeWrites;
     const hard = isHardTurn(scores);
-    const domain = taskDomain(scores);
     const run1 = (c, body, role, label, { writable: w = false, waitMs } = {}) =>
-      live() ? this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard, role })), body: this.scrub(body), label, role, tier: c.tier, writable: w, ...(waitMs && { waitMs }), ...(parentAgentId && { parentAgentId }), ...(folder && { folder }) }, record) : Promise.resolve(null);
+      live() ? this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard, role, efforts: chosen.efforts })), body: this.scrub(body), label, role, tier: c.tier, writable: w, ...(waitMs && { waitMs }), ...(parentAgentId && { parentAgentId }), ...(folder && { folder }) }, record) : Promise.resolve(null);
     run1.live = live;
     run1.run = run;
-    let result = null;
-    if (chosen.pattern === "critique") result = await this.critique(router, env, { needs, minContext, chosen, ctx, run1, record, domain, level, writable });
-    if (result === null) result = await this.cascade(router, env, { needs, minContext, chosen, ctx, prompt, level, parentTier, run1, record, writable, domain, hard });
-    return result;
+    if (chosen.pattern === "critique") {
+      const result = await this.critique(router, env, { needs, minContext, chosen, ctx, run1, record, writable });
+      if (result !== null) return result;
+      if (chosen.reason !== "dispatch-pattern") {
+        const context = { scores, inputs: ruleInputs(scores), required: chosen.required, parentTier };
+        const fallback = (LEVELS[level] ?? LEVELS.balanced).rules.find((r) => r.pattern !== "critique" && ruleMatches(r.when, context));
+        // The trace starts at Single. critique() changes it only after assembling a full team.
+        if (fallback?.pattern !== "cascade") return null;
+      }
+    }
+    return this.cascade(router, env, { needs, minContext, chosen, ctx, prompt, level, parentTier, run1, record, writable, hard });
   }
   /** One router worker, on a pool model, through the subagent pipeline. Returns its reply text, or null when it failed. */
   async work(chat, bot, run, task, spec, record) {
@@ -1359,19 +1601,19 @@ export class Router {
    * whether the draft is good enough, and a stronger model takes over when it falls short. Works across Lite,
    * Balanced, and Ultra (including Balanced/Ultra where a balanced model drafts and a frontier model escalates).
    */
-  async cascade(router, env, { needs, minContext = 0, chosen, ctx, prompt, level, run1, record, writable = false, domain, hard = false }) {
+  async cascade(router, env, { needs, minContext = 0, chosen, ctx, prompt, level, run1, record, writable = false, hard = false }) {
     const required = RANK[chosen.required] ?? 1;
     const draftRank = Math.max(required - 1, 0);
     const pickWithContext = (tier, exclude = [], opts = {}) =>
-      pick(router, tier, env, { needs, minContext, exclude, domain, level, ...opts }) ?? pick(router, tier, env, { needs, exclude, domain, level, ...opts });
-    const drafter = required > 0 ? pickWithContext(TIER_OF_RANK[draftRank], [], { preferCheap: level === "lite" }) : null;
-    let strong = pickWithContext(chosen.required, drafter ? [drafter.entry] : [], { preferCheap: false });
+      pick(router, tier, env, { needs, minContext, exclude, ...opts }) ?? pick(router, tier, env, { needs, exclude, ...opts });
+    const drafter = required > 0 ? pickWithContext(TIER_OF_RANK[draftRank], []) : null;
+    let strong = pickWithContext(chosen.required, drafter ? [drafter.entry] : []);
     // A drafter that also holds the escalation role (Balanced + Frontier): another model of that tier takes over
     // when there is one; else the same model only when it is asked for more reasoning; else there is nothing to
     // escalate to, and the turn stays Single on its own model.
     if (drafter && drafter.tier !== chosen.required && hasRole(drafter.entry, chosen.required) && strong?.tier !== chosen.required) {
-      const draftEffort = effortFor(level, drafter.offered, { hard, role: "draft" });
-      const escalateEffort = effortFor(level, drafter.offered, { hard, role: "escalate" });
+      const draftEffort = effortFor(level, drafter.offered, { hard, role: "draft", efforts: chosen.efforts });
+      const escalateEffort = effortFor(level, drafter.offered, { hard, role: "escalate", efforts: chosen.efforts });
       if (effortRank(escalateEffort) > effortRank(draftEffort)) strong = { ...drafter, tier: chosen.required };
       else {
         record.pattern = "single";
@@ -1409,14 +1651,16 @@ export class Router {
     const final = await run1(strong, draft ? escalateTask(ctx, draft, { writable }) : draftTask(ctx, { writable }), draft ? "escalate" : "draft", draft ? "Escalate" : "Frontier", { writable });
     return final ?? draft;
   }
-  /** Critique: a model drafts (writable under normal chat permissions when allowed), 2+ diverse read-only reviewers check it in parallel, and the drafter revises. Returns the result, or null to Cascade instead. */
-  async critique(router, env, { needs, minContext = 0, chosen, ctx, run1, record, domain, level, writable = false }) {
+  /** Critique: a model drafts, the rule's read-only reviewers check it in parallel, and the drafter revises. Returns the result, or null if unavailable. */
+  async critique(router, env, { needs, minContext = 0, chosen, ctx, run1, record, writable = false }) {
     const drafter =
-      pick(router, chosen.required, env, { needs, minContext, domain, level }) ??
-      pick(router, chosen.required, env, { needs, domain, level });
+      pick(router, chosen.required, env, { needs, minContext }) ??
+      pick(router, chosen.required, env, { needs });
     if (!drafter) return null;
-    const team = reviewers(router, env, { drafter, count: 2, needs, domain, level });
-    if (team.length < 2) {
+    // The rule says how many critics (Balanced 1, Ultra 2 or 3); a plan without a rule keeps the older two.
+    const critics = Number.isInteger(chosen.critics) && chosen.critics > 0 ? chosen.critics : 2;
+    const team = reviewers(router, env, { drafter, count: critics, needs });
+    if (team.length < critics) {
       record.fallback ??= "too-few-reviewers";
       return null;
     }
@@ -1460,14 +1704,15 @@ export class Router {
     const policy = childPolicy(parent);
     const level = opts.explicit?.level ?? parent.level;
     const effective = { ...policy, level };
-    const trace = { level, job: effective.job, depth: effective.depth, dispatch: opts.kind, pattern: "single", workers: [], spend: { input: 0, output: 0 } };
+    const table = LEVELS[level] ?? LEVELS.balanced;
+    const trace = { level, job: effective.job, depth: effective.depth, dispatch: opts.kind, pattern: "single", rule: table.rules.at(-1).id, policyVersion: table.version, workers: [], spend: { input: 0, output: 0 } };
     const router = this.settings;
     const needs = turnNeeds({ tools: ["*"], files: true, images: hasImages(opts.attachments) });
     // Helper to build a complete pattern plan when a pinned model also asks for Cascade or Critique.
     const pinnedPlan = async (selection, reason) => {
       const forced = opts.explicit?.pattern;
       if (!forced || forced === "single") {
-        return { selection, pattern: "single", policy: effective, trace: { ...trace, reason, ...(selection && { parent: { ...selection, role: "child" } }) } };
+        return { selection, pattern: "single", policy: effective, trace: { ...trace, reason, rule: "dispatch.single", ...(selection && { parent: { ...selection, role: "child" } }) } };
       }
       const catalog = await this.ws.models().catch(() => []);
       const env = this.env(catalog);
@@ -1475,9 +1720,9 @@ export class Router {
       const baseTier = selection ? inferTier({ id: selection.model }) : LEVELS[level].parent;
       const forcedTier = forced === "cascade" ? TIER_OF_RANK[Math.max(1, RANK[baseTier] ?? 1)] : baseTier;
       const chosen = limited
-        ? { pattern: "single", required: forcedTier, reason, limit: "depth", wanted: forced }
-        : { pattern: forced, required: forcedTier, reason: "dispatch-pattern" };
-      Object.assign(trace, { reason: chosen.reason, ...(chosen.limit && { limit: chosen.limit, wanted: chosen.wanted }), ...(selection && { parent: { ...selection, role: "child", tier: baseTier } }) });
+        ? { pattern: "single", required: forcedTier, reason, limit: "depth", wanted: forced, rule: "dispatch." + forced }
+        : { pattern: forced, required: forcedTier, reason: "dispatch-pattern", rule: "dispatch." + forced, critics: forcedCritics(level) };
+      Object.assign(trace, { reason: chosen.reason, rule: chosen.rule, ...(chosen.limit && { limit: chosen.limit, wanted: chosen.wanted }), ...(selection && { parent: { ...selection, role: "child", tier: baseTier } }) });
       return { selection, pattern: chosen.pattern, chosen, policy: effective, trace, env, needs, level, scores: null, tier: baseTier };
     };
     if (opts.explicit?.selection) return pinnedPlan(opts.explicit.selection, "dispatch-choice");
@@ -1487,24 +1732,26 @@ export class Router {
     const scored = await this.score({ messages: [] }, opts.body ?? "", level, { attachments: opts.attachments?.length ?? 0 });
     this.noteDecision(trace, scored);
     const scores = scored.scores ?? null;
-    const domain = taskDomain(scores);
     const required = requiredTier(scores, level);
-    const found = pick(router, required, env, { needs, domain, level });
-    if (!found) return { selection: null, pattern: "single", policy: effective, trace: { ...trace, fallback: trace.fallback ?? "no-pool-model" } };
-    const hard = isHardTurn(scores);
-    const effort = opts.explicit?.effort && (found.offered.efforts ?? []).includes(opts.explicit.effort) ? opts.explicit.effort : effortFor(level, found.offered, { hard, role: "child" });
-    const selection = selectionOf(found, effort);
     // The child's own pattern: compare required work against the level's baseline parent tier so hard delegated tasks
     // can also use Cascade/Critique instead of always staying Single just because `found.tier === required`.
     const baselineTier = LEVELS[level].parent;
-    let chosen = choosePattern(scores, level, baselineTier, { depth: effective.depth });
+    let chosen = orchestrate(scores, level, baselineTier, { depth: effective.depth });
+    // A fresh child runs at the tier its work needs, or at the rule's own root when the rule names one.
+    const childTier = chosen.rootSet ? chosen.root : required;
+    const found = pick(router, childTier, env, { needs });
+    if (!found) return { selection: null, pattern: "single", policy: effective, trace: { ...trace, fallback: trace.fallback ?? "no-pool-model" } };
+    const hard = isHardTurn(scores);
+    const effort = opts.explicit?.effort && (found.offered.efforts ?? []).includes(opts.explicit.effort) ? opts.explicit.effort : effortFor(level, found.offered, { hard, role: "child", efforts: chosen.efforts });
+    const selection = selectionOf(found, effort);
     if (opts.explicit?.pattern) {
       const forced = opts.explicit.pattern;
       const limited = forced !== "single" && effective.depth >= MAX_DEPTH;
       const forcedTier = forced === "cascade" ? TIER_OF_RANK[Math.max(1, RANK[found.tier] ?? 1)] : found.tier;
-      chosen = limited ? { pattern: "single", required, reason: "dispatch-pattern", limit: "depth", wanted: forced } : { pattern: forced, required: forcedTier, reason: "dispatch-pattern" };
+      const rule = "dispatch." + forced;
+      chosen = limited ? { pattern: "single", required, reason: "dispatch-pattern", limit: "depth", wanted: forced, rule } : { pattern: forced, required: forcedTier, reason: "dispatch-pattern", rule, critics: forcedCritics(level) };
     }
-    Object.assign(trace, { reason: chosen.reason, ...(chosen.limit && { limit: chosen.limit, wanted: chosen.wanted }), parent: { ...selection, role: "child", tier: found.tier }, ...(scores && { scores }) });
+    Object.assign(trace, { reason: chosen.reason, rule: chosen.rule, ...(chosen.limit && { limit: chosen.limit, wanted: chosen.wanted }), parent: { ...selection, role: "child", tier: found.tier }, ...(scores && { scores }) });
     return { selection, pattern: chosen.pattern, chosen, policy: effective, trace, env, needs, level, scores, tier: found.tier };
   }
 
@@ -1521,7 +1768,7 @@ export class Router {
     const live = () => !task.stopped && !task.ended && !this.ws.closing && turnLive(this.ws, chat, task) && this.settings === router && routerReady(this.ws.state.settings);
     const ctx = workerContext({ message: this.scrub(body), recent: [], attachments });
     const allowWorkerWrites = !readonly && chat.mode !== "plan" && !task.readOnlyWorker && this.ws.effectiveApproval?.(chat) !== "read";
-    const result = await this.runPattern(chat, bot, run, task, { router, env: plan.env, needs: plan.needs, chosen: plan.chosen, ctx, prompt: this.scrub(body), level: plan.level, parentTier: "none", scores: plan.scores, record, live, allowWorkerWrites, parentAgentId });
+    const result = await this.runPattern(chat, bot, run, task, { router, env: plan.env, needs: plan.needs, chosen: plan.chosen, ctx, prompt: this.scrub(body), level: plan.level, parentTier: plan.tier, scores: plan.scores, record, live, allowWorkerWrites, parentAgentId });
     if (!result || !live()) return "";
     return parentNote({ pattern: record.pattern, result: this.scrub(result), models: record.workers.map((w) => w.model), applied: allowWorkerWrites });
   }

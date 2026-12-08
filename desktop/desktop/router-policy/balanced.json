@@ -1,0 +1,104 @@
+{
+  "version": "balanced-2.1.0",
+  "level": "balanced",
+  "parent": "balanced",
+  "frontierAt": 0.38,
+  "balancedAt": 0.25,
+  "hardFrontierAt": 0.6,
+  "hardBalancedAt": 0.42,
+  "accept": 0.75,
+  "efforts": {
+    "parent": {
+      "low": [
+        "low",
+        "medium"
+      ],
+      "high": [
+        "high",
+        "medium"
+      ]
+    },
+    "draft": {
+      "low": [
+        "low",
+        "medium"
+      ],
+      "high": [
+        "medium",
+        "high"
+      ]
+    },
+    "escalate": {
+      "low": [
+        "medium",
+        "high"
+      ],
+      "high": [
+        "high",
+        "medium"
+      ]
+    },
+    "review": {
+      "low": [
+        "medium",
+        "low"
+      ],
+      "high": [
+        "medium",
+        "high"
+      ]
+    },
+    "revise": {
+      "low": [
+        "medium",
+        "low"
+      ],
+      "high": [
+        "high",
+        "medium"
+      ]
+    },
+    "child": {
+      "low": [
+        "low",
+        "medium"
+      ],
+      "high": [
+        "high",
+        "medium"
+      ]
+    }
+  },
+  "rules": [
+    {
+      "id": "balanced.critique-multi-file",
+      "when": {
+        "verifiable": true,
+        "long": true,
+        "trivial": false,
+        "minRequired": "balanced",
+        "min": {
+          "complexity": 0.85,
+          "hardness": 0.85
+        }
+      },
+      "pattern": "critique",
+      "critics": 1
+    },
+    {
+      "id": "balanced.cascade-verifiable",
+      "when": {
+        "verifiable": true,
+        "long": true,
+        "trivial": false,
+        "needsAboveRoot": true
+      },
+      "pattern": "cascade"
+    },
+    {
+      "id": "balanced.single",
+      "when": {},
+      "pattern": "single"
+    }
+  ]
+}

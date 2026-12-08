@@ -1,0 +1,110 @@
+{
+  "version": "ultra-2.1.0",
+  "level": "ultra",
+  "parent": "balanced",
+  "frontierAt": 0.22,
+  "balancedAt": 0.12,
+  "hardFrontierAt": 0.45,
+  "hardBalancedAt": 0.28,
+  "accept": 0.85,
+  "efforts": {
+    "parent": {
+      "low": [
+        "medium",
+        "high"
+      ],
+      "high": [
+        "high",
+        "xhigh",
+        "medium"
+      ]
+    },
+    "draft": {
+      "low": [
+        "medium",
+        "high"
+      ],
+      "high": [
+        "high",
+        "xhigh",
+        "medium"
+      ]
+    },
+    "escalate": {
+      "low": [
+        "high",
+        "medium"
+      ],
+      "high": [
+        "xhigh",
+        "high",
+        "medium"
+      ]
+    },
+    "review": {
+      "low": [
+        "high",
+        "medium"
+      ],
+      "high": [
+        "xhigh",
+        "high",
+        "medium"
+      ]
+    },
+    "revise": {
+      "low": [
+        "high",
+        "medium"
+      ],
+      "high": [
+        "xhigh",
+        "high",
+        "medium"
+      ]
+    },
+    "child": {
+      "low": [
+        "medium",
+        "high"
+      ],
+      "high": [
+        "high",
+        "xhigh",
+        "medium"
+      ]
+    }
+  },
+  "rules": [
+    {
+      "id": "ultra.critique-verifiable",
+      "when": {
+        "verifiable": true,
+        "long": true,
+        "trivial": false,
+        "minRequired": "balanced",
+        "min": {
+          "hardness": 0.7
+        }
+      },
+      "pattern": "critique",
+      "critics": 2
+    },
+    {
+      "id": "ultra.cascade-below-frontier",
+      "when": {
+        "verifiable": true,
+        "long": true,
+        "trivial": false,
+        "needsAboveRoot": true,
+        "rootBelow": "frontier"
+      },
+      "pattern": "cascade"
+    },
+    {
+      "id": "ultra.single",
+      "when": {},
+      "pattern": "single"
+    }
+  ]
+}

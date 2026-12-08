@@ -51,6 +51,9 @@ export type RouterTrace = {
   parent?: RouterRunModel;
   workers?: RouterRunModel[];
   reason?: string;
+  /** The policy rule that chose the pattern (router-policy/<level>.json), and that table's version. */
+  rule?: string;
+  policyVersion?: string;
   fallback?: string;
   boundary?: string;
   decision?: { model: string; latencyMs?: number };
@@ -183,6 +186,7 @@ const WHY_TEXT: Record<string, string> = {
   "needs-frontier": "needs a frontier model",
   "needs-balanced": "needs a workhorse model",
   "parent-fits": "no handoff needed",
+  "short-or-unverifiable": "short or not checkable, so one model",
   "no-scores": "no scores from the Decision model",
   "plan-mode": "Plan mode keeps one model",
   plugins: "a plugin runs for this bot",
