@@ -348,6 +348,7 @@ test("a slow healthy routed server reconnects after an idle sweep instead of dro
 
   // Simulate >15 min idle so sweep() closes the warm upstream, forcing a cold reconnect on the next turn.
   ws.mcpApps.sweep(Date.now() + 16 * 60_000);
+  await ws.mcpApps.idle();
   assert.equal(closed, 1);
 
   const copilot = ws.providers.byId.get("copilot");
@@ -607,4 +608,24 @@ test("sweep never changes served tools", async (t) => {
   ws.mcpApps.sweep();
   assert.deepEqual(await served(), before);
   assert.deepEqual(ws.mcpApps.knownTools(ws.state.mcpServers[0]).map((tool) => tool.name), ["get_time"]);
+});
+
+test("a view call rechecks access after its tool list: a server switched off meanwhile is not called", async (t) => {
+  const { ws, calls, turn, discovered } = setup(t);
+  await discovered();
+  const { chatId, run, tools } = await turn();
+  await tools.clock__get_time.handler({});
+  const card = run.mcpApps[0].id;
+  const server = ws.state.mcpServers[0];
+  // The list is asked again (as after a change the server announced), and the server is switched off while it runs.
+  const upstream = ws.mcpApps.upstreams.get(server.id);
+  upstream.list = null;
+  const list = upstream.tools.bind(upstream);
+  upstream.tools = async () => {
+    const tools = await list();
+    server.enabled = false;
+    return tools;
+  };
+  await assert.rejects(ws.mcpApps.callTool(chatId, card, "refresh_time", {}), /can't use clock( \/ refresh_time)? any more/);
+  assert.equal(calls("refresh_time"), 0, "the disabled server was not called");
 });

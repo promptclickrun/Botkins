@@ -1032,3 +1032,38 @@ test("removing a server or stopping Botkins closes its Settings test, even mid-l
   await testing2;
   void server;
 });
+
+test("a sign-in change closes a plugin's connection into that plugin's drain, so uninstall waits for it", async (t) => {
+  const { make } = catalogSetup(t);
+  const ws = make();
+  let closedAt = 0;
+  ws.mcpApps.upstreams.set("plugin-mcp:alpha:files", { server: { id: "plugin-mcp:alpha:files" }, key: "k", list: null, close: () => new Promise((resolve) => setTimeout(() => ((closedAt = Date.now()), resolve()), 80)) });
+  // A sign-in change of no particular plugin drops every connection ...
+  ws.releaseServerSessions();
+  assert.equal(ws.mcpApps.upstreams.size, 0);
+  // ... and the uninstall that comes next still waits for that close.
+  await ws.mcpApps.forgetPlugin("alpha");
+  assert.ok(closedAt > 0, "uninstall waited for the close the sign-in change began");
+});
+
+test("a failed handshake returns only after its program has exited, though the client closed the transport first", async (t) => {
+  const { dir, make } = catalogSetup(t);
+  const ws = make();
+  const pidFile = join(dir, "slow.pid");
+  // A program that exits with a 300 ms delay once its input closes. Its own handshake answer is a JSON-RPC error,
+  // so open() fails; the SDK's client.close() then closes the transport first, and a second close returns at once.
+  const script = [
+    "require('fs').writeFileSync(process.env.BOTKINS_TEST_PID, String(process.pid));",
+    "let buf='';process.stdin.on('data',(d)=>{buf+=d;const i=buf.indexOf('\\n');if(i<0)return;const m=JSON.parse(buf.slice(0,i));",
+    "process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:'no'}})+'\\n');});",
+    "process.stdin.on('end',()=>setTimeout(()=>process.exit(0),300));",
+    "setTimeout(()=>process.exit(9),5000);",
+  ].join("");
+  const slow = { id: "slow-id", name: "slow", type: "stdio", command: process.execPath, args: ["-e", script], env: {}, enabled: true };
+  ws.state.mcpServers.push(slow);
+  ws.integrations.open = () => ({ BOTKINS_TEST_PID: pidFile });
+  const up = ws.mcpApps.connect(slow);
+  await assert.rejects(up.open());
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  assert.equal(alive(pid), false, "the program had exited before open() returned its error");
+});

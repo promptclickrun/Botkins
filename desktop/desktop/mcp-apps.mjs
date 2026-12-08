@@ -192,6 +192,17 @@ export function failureOf(error, scrub = (text) => text) {
  * One connection to a server, made by Botkins with the official MCP client. It says it can show
  * views (the UI extension), pages through the server's tools and hears when they change.
  */
+/**
+ * A transport whose first close() is kept as `closed`: the SDK's stdio close waits for the program to exit,
+ * but every later call returns at once, so a caller that comes second awaits the first one instead.
+ */
+function keepClose(transport) {
+  const close = transport.close?.bind(transport);
+  if (!close) return transport;
+  transport.close = () => (transport.closed ??= Promise.resolve().then(close));
+  return transport;
+}
+
 export class Upstream {
   /** `config` is the server as the harness would get it (secrets read); `auth` gives a bearer token for a remote one. */
   constructor(server, config, { version = "0.0.0", auth, fetch = globalThis.fetch, spans = null } = {}) {
@@ -289,7 +300,7 @@ export class Upstream {
       const path = this.config.type === "stdio" ? await searchPath() : undefined;
       // Closed while it looked for the program: nothing is made or started.
       if (this.state !== "opening") throw new Error(this.server.name + " was disconnected. Try again.");
-      const transport = this.transport(path);
+      const transport = keepClose(this.transport(path));
       this.pendingClient = client;
       this.pendingTransport = transport;
       try {
@@ -339,7 +350,9 @@ export class Upstream {
       return Promise.race([Promise.resolve().then(work).catch(() => {}), new Promise((resolve) => (timer = setTimeout(resolve, CLOSE_MS)))]).finally(() => clearTimeout(timer));
     };
     await bounded(() => client?.close());
-    await bounded(() => transport?.close?.());
+    // The client's close called the transport's own (a stdio program's exit is awaited there); a second close
+    // returns at once, so it is that first close, kept by keepClose, that is awaited.
+    await bounded(() => transport?.closed ?? transport?.close?.());
   }
   /** The server's tools, every page of them (at most 20 pages). Concurrent callers share one pass. */
   async tools() {
@@ -496,7 +509,7 @@ export class McpApps {
     if (this.staleConfig(server)) throw new Error(server.name + " changed since this turn began, so it wasn't connected. Send the message again.");
     const held = this.upstreams.get(server.id);
     if (held && held.key === serverKey(server) && !held.closed) return held;
-    held?.close();
+    if (held) void this.retire(held);
     const made = this.connect(server);
     // tools/list_changed lists the server again and replaces its catalog rows.
     made.onListChanged = () => {
@@ -615,9 +628,21 @@ export class McpApps {
     if (pluginId) return this.dropPlugin(pluginId);
     this.authGeneration++;
     this.dropSlots("");
-    for (const upstream of this.upstreams.values()) (this.pending ??= []).push(Promise.resolve().then(() => upstream.close()));
+    for (const upstream of this.upstreams.values()) this.retire(upstream);
     this.upstreams.clear();
     return this.idle();
+  }
+  /**
+   * Every connection McpApps lets go of is closed here: the close lands in the drain of its plugin (if any)
+   * and in the shutdown drain, whatever let it go (a save, a sign-in change, uninstall, removal, the sweep).
+   */
+  retire(upstream) {
+    if (!upstream) return Promise.resolve();
+    const closing = Promise.resolve().then(() => upstream.close()).catch(() => {});
+    const pluginId = /^plugin-mcp:([^:]+):/.exec(String(upstream.server?.id ?? upstream.testOf ?? ""))?.[1];
+    if (pluginId) this.draining.set(pluginId, Promise.allSettled([this.draining.get(pluginId), closing]).then(() => {}));
+    (this.pending ??= []).push(closing);
+    return closing;
   }
   /** A plugin's servers: their guards fail, their lists in flight go, their connections close. Settles when they have. */
   dropPlugin(pluginId) {
@@ -627,7 +652,7 @@ export class McpApps {
     for (const [id, upstream] of this.upstreams) {
       if (!String(id).startsWith(prefix)) continue;
       this.upstreams.delete(id);
-      closing.push(upstream.close());
+      closing.push(this.retire(upstream));
     }
     // Lists and discovery of its servers still running end too (their connections just closed).
     for (const map of [this.listing, this.relisting, this.looking]) for (const [slot, work] of map) if (slot.startsWith(prefix)) closing.push(work);
@@ -731,7 +756,7 @@ export class McpApps {
     for (const upstream of this.tests) {
       if (id !== null && upstream.testOf !== id) continue;
       this.tests.delete(upstream);
-      closing.push(Promise.resolve().then(() => upstream.close()));
+      closing.push(this.retire(upstream));
     }
     (this.pending ??= []).push(...closing);
     return Promise.allSettled(closing).then(() => {});
@@ -747,7 +772,7 @@ export class McpApps {
     const held = this.upstreams.get(server.id);
     if (held) {
       this.upstreams.delete(server.id);
-      void held.close();
+      void this.retire(held);
     }
     void this.closeTests(String(server.id));
     // Its lists in flight are dropped too: the same server added again lists from scratch, never joins them.
@@ -796,14 +821,14 @@ export class McpApps {
       if (String(id).startsWith("plugin-mcp:")) {
         if (now - upstream.used > IDLE_MS) {
           this.upstreams.delete(id);
-          void upstream.close();
+          void this.retire(upstream);
         }
         continue;
       }
       const server = servers.get(id);
       if (!server?.enabled || upstream.key !== serverKey(server) || now - upstream.used > IDLE_MS) {
         this.upstreams.delete(id);
-        void upstream.close();
+        void this.retire(upstream);
       }
     }
   }
@@ -823,14 +848,14 @@ export class McpApps {
     this.spans?.flush();
     this.pending = [...(this.pending ?? []), ...this.listing.values(), ...this.relisting.values(), ...this.looking.values()];
     this.dropSlots("");
-    for (const upstream of this.upstreams.values()) this.pending.push(Promise.resolve().then(() => upstream.close()));
+    for (const upstream of this.upstreams.values()) this.retire(upstream);
     this.upstreams.clear();
     void this.closeTests();
     return this.idle();
   }
   /** Closes every connection, as the idle sweep would; the catalog and later calls are untouched. */
   disconnect() {
-    for (const upstream of this.upstreams.values()) void upstream.close();
+    for (const upstream of this.upstreams.values()) void this.retire(upstream);
     this.upstreams.clear();
   }
   /**
@@ -872,7 +897,7 @@ export class McpApps {
         this.remember(server, views, settings);
         if (!views && !upstream.usedForReads) {
           if (this.upstreams.get(server.id) === upstream) this.upstreams.delete(server.id);
-          await upstream.close();
+          await this.retire(upstream);
         }
       } catch {
         // A server that can't be reached is looked at again a while later, not at every turn.
@@ -880,7 +905,7 @@ export class McpApps {
           this.markFailed(server);
           this.upstreams.delete(server.id);
         }
-        await upstream?.close();
+        await this.retire(upstream);
       }
     })().finally(() => {
       if (this.looking.get(key) === work) this.looking.delete(key);
@@ -972,7 +997,7 @@ export class McpApps {
       const stale = this.upstreams.get(server.id);
       if (stale && !stale.list) {
         this.upstreams.delete(server.id);
-        void stale.close();
+        void this.retire(stale);
       }
     }
     // A server whose plugin changed (or that was removed) while routing waited is left out of this turn, not the turn failed.
@@ -997,7 +1022,7 @@ export class McpApps {
           this.markFailed(server);
           this.upstreams.delete(server.id);
         }
-        void upstream.close();
+        void this.retire(upstream);
         return null;
       },
     );
@@ -1309,10 +1334,17 @@ export class McpApps {
     const { server, upstream } = await this.origin(chat, card);
     if (typeof name !== "string" || !name) throw new Error("Name the tool.");
     if (args !== undefined && (typeof args !== "object" || args === null || Array.isArray(args) || JSON.stringify(args).length > MAX_ARGS)) throw new Error("Those arguments can't be sent.");
+    // Taken before any wait: the server's settings, sign-in and removal as they are now.
+    const commit = this.commitGuard(server);
     const tool = (await this.fetchList(server, upstream)).find((item) => item.name === name);
     if (!tool || !visibilityOf(tool).has("app")) throw new Error("This view can't use that tool.");
     const mode = this.ws.effectiveApproval ? this.ws.effectiveApproval(chat) : (chat.approval ?? this.ws.state.settings?.approval);
     if (tool.annotations?.readOnlyHint !== true && mode !== "all" && approved !== true) return { needsApproval: { tool: tool.name, title: clip(str(tool.title) || tool.name, 80), server: card.server } };
+    // Right before the call: the bot may still use the server, it is still on and as it was, and the connection is the held one.
+    await this.origin(chat, card);
+    const bot = this.ws.state.bots.find((item) => item.id === chat.botId);
+    const why = this.blocked(bot, chat, run, null, server, tool);
+    if (why || !commit() || this.upstreams.get(server.id) !== upstream || upstream.closed) throw new Error("This chat's bot can't use " + card.server + " / " + name + " any more" + (why ? " (it " + why + ")" : "") + ".");
     const result = await upstream.call(name, args, { turn: run?.id ?? null });
     return { result: { content: Array.isArray(result?.content) ? result.content : [], ...(result?.structuredContent && { structuredContent: result.structuredContent }), ...(result?._meta && { _meta: result._meta }), ...(result?.isError && { isError: true }) } };
   }
