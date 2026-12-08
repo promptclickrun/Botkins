@@ -72,8 +72,9 @@ export function previewKind(artifact: Pick<Artifact, "kind" | "mime" | "name">):
  */
 export function textView(artifact: Pick<Artifact, "kind" | "mime" | "name">): "page" | "markdown" | "code" | "text" | null {
   const kind = previewKind(artifact);
-  if (!isTextPreview(kind)) return null;
-  return kind !== "markdown" && isHtmlFile(artifact) ? "page" : (kind as "markdown" | "code" | "text");
+  // A page is a page whatever its kind says (an .xhtml sent as application/xhtml+xml is "other").
+  if (kind !== "markdown" && kind !== "folder" && isHtmlFile(artifact)) return "page";
+  return isTextPreview(kind) ? (kind as "markdown" | "code" | "text") : null;
 }
 
 /** Previews that read the file as text, at most `TEXT_LIMIT` of it. */

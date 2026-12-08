@@ -14,6 +14,7 @@ import { useCapability, useOnline, usePart } from "@/state/hooks";
 import { api } from "@/state/link";
 import { onComputerChange, useApp } from "@/state/store";
 import type { PathLinks } from "@/ui";
+import { readWholePage } from "../../../../desktop/src/shared/htmlFile";
 import { type Filter, inFilter, INLINE_PICTURE_MAX, INLINE_PICTURE_SHARP, type Known, kindOf, linkKey, mediaOf, type MessagePart, messageParts, PathResolver, TEXT_LIMIT, uniquePaths } from "./logic";
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
@@ -243,6 +244,15 @@ export async function readArtifact(id: string): Promise<Artifact> {
 export async function readText(id: string): Promise<{ text: string; cut: boolean }> {
   const chunk = await api["artifacts.read"](id, { offset: 0, length: TEXT_LIMIT });
   return { text: chunk.data ? fromUtf8(unb64u(chunk.data)) : "", cut: chunk.nextOffset !== null };
+}
+
+/** An HTML file whole, for its rendered preview (the rule is shared with the computer's window). */
+export async function readPage(id: string): Promise<{ text: string; whole: boolean }> {
+  const { bytes, whole } = await readWholePage(async (offset, length) => {
+    const chunk = await api["artifacts.read"](id, { offset, length });
+    return { data: chunk.data ? unb64u(chunk.data) : new Uint8Array(), nextOffset: chunk.nextOffset };
+  }, TEXT_LIMIT);
+  return { text: fromUtf8(bytes), whole };
 }
 
 // ---- Downloads into the phone's cache

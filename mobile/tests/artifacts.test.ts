@@ -7,7 +7,7 @@ import { MAX_ARTIFACT_CHUNK, MAX_RESOLVE_PATHS, REMOTE_METHODS, remoteArgs } fro
 import { detectPaths, isLinkablePath } from "../src/features/chat/paths";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import type { Artifact, ArtifactChunk, ArtifactPage } from "../src/link/types";
-import { isHtmlFile } from "../../desktop/src/shared/htmlFile";
+import { isHtmlFile, openRoute, PAGE_LIMIT, readWholePage } from "../../desktop/src/shared/htmlFile";
 import { batches, canSaveToPhotos, extOf, FILTERS, groupGalleryParts, inFilter, isBig, isMedia, isTextPreview, isVisualMedia, kindOf, type Known, linkedSpans, linkKey, mediaOf, messageParts, PathResolver, type PreviewKind, previewKind, rowLine, sizeWords, sourceWord, TEXT_LIMIT, textView, uniquePaths, visualMediaFromParts } from "../src/features/artifacts/logic";
 
 const said = (fn: () => unknown) => {
@@ -132,6 +132,7 @@ test("an HTML file opens as its rendered page, every other text file as before",
     [{ mime: "text/html", name: "index.html" }, "page"],
     [{ mime: "application/octet-stream", name: "Report.HTM" }, "page"],
     [{ mime: "text/plain", name: "page.xhtml" }, "page"],
+    [{ mime: "application/xhtml+xml", name: "page.xhtml" }, "page"],
     [{ mime: "text/html; charset=utf-8", name: "export" }, "page"],
     [{ mime: "text/javascript", name: "grant.mjs" }, "code"],
     [{ mime: "text/css", name: "site.css" }, "code"],
@@ -462,4 +463,28 @@ test("All › Files opens without a bot id: the page picks one and never waits o
   // The route All › Files opens takes no bot.
   const { PLACES } = await import("../src/features/all/places");
   assert.equal(PLACES.find((place) => place.id === "files")?.route, "/artifacts");
+});
+
+// A file read in pieces, as artifacts.read answers: nextOffset is null once the file ends.
+const reader = (size: number, piece = 512 * 1024) => async (offset: number, length: number) => {
+  const end = Math.min(size, offset + Math.min(length, piece));
+  return { data: new Uint8Array(end - offset).fill(60), nextOffset: end < size ? end : null };
+};
+
+test("an HTML file is drawn as a page only from its whole file", async () => {
+  for (const [size, whole] of [[10, true], [PAGE_LIMIT - 1, true], [PAGE_LIMIT, true], [PAGE_LIMIT + 1, false], [PAGE_LIMIT * 3, false]] as const) {
+    const read = await readWholePage(reader(size));
+    assert.equal(read.whole, whole, String(size));
+    assert.equal(read.bytes.length, Math.min(size, PAGE_LIMIT), String(size));
+  }
+  // A reply that makes no progress ends the read as incomplete, never as a whole page.
+  assert.equal((await readWholePage(async (offset) => ({ data: new Uint8Array(0), nextOffset: offset }))).whole, false);
+});
+
+test("Open on the computer shows an HTML file's page, and opens every other file as before", () => {
+  assert.equal(openRoute({ name: "report.html", path: "/out/report.html", mime: "text/html" }, false), "preview");
+  assert.equal(openRoute({ name: "report.htm" }, true), "preview");
+  assert.equal(openRoute({ name: "notes.txt", mime: "text/plain" }, false), "path");
+  assert.equal(openRoute({ name: "notes.txt", mime: "text/plain" }, true), "copy");
+  assert.equal(openRoute({ name: "a.html", url: "https://claude.ai/x" }, false), "link");
 });

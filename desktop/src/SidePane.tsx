@@ -17,7 +17,7 @@ import { isPanelFullscreenShortcut } from "./panelOpen";
 import { MOD } from "./places";
 import HtmlFrame from "./HtmlFrame";
 import LoadingGrid from "./LoadingGrid";
-import { isHtmlFile } from "./shared/htmlFile";
+import { isHtmlFile, openRoute, readWholePage } from "./shared/htmlFile";
 import { ScreenPanel } from "./ScreenSettings";
 import { ComputerScreenGate } from "./ComputerScreen";
 import { AddToProjectDialog, canAddToProject } from "./ProjectExtras";
@@ -636,7 +636,12 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
   // A file on another computer is copied here to open or save; its path means nothing on this one.
   const elsewhere = (item: Artifact) => !!state.remote?.using || item.id.startsWith("rh~");
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
-  const open = (item: Artifact) => void (item.url ? artifactApi().openLink(item.url) : elsewhere(item) ? artifactApi().artifactCopy(item.id, "open") : artifactApi().openChatPath(item.path, "open")).catch(fail);
+  const open = (item: Artifact) => {
+    const route = openRoute(item, elsewhere(item));
+    // An HTML file opens as its rendered page here, with its source a toggle away.
+    if (route === "preview") return void (setSelected(item), setSelectedLocal(false));
+    void (route === "link" ? artifactApi().openLink(item.url!) : route === "copy" ? artifactApi().artifactCopy(item.id, "open") : artifactApi().openChatPath(item.path, "open")).catch(fail);
+  };
   const reveal = (item: Artifact) => void artifactApi().openChatPath(item.path, "reveal").catch(fail);
   const save = (item: Artifact) => void artifactApi().artifactCopy(item.id, "save").catch(fail);
   const hasMore = botIds.some((botId) => !!nextCursors[botId]);
@@ -769,24 +774,25 @@ async function readPreviewBytes(item: Artifact, local: boolean, limit = item.siz
   return output;
 }
 
-/** The largest HTML file drawn as a page here (the computer keeps the same limit, frames.mjs MAX_FILE_PAGE). */
-const MAX_FILE_PAGE = 2 * 1024 * 1024;
-
 /** An HTML file: the page rendered in a view's sandbox (the same as a bot's view), or its source. */
 function PagePreview({ item, local }: { item: Artifact; local: boolean }) {
   const [shown, setShown] = useState<"page" | "source">("page");
-  const [read, setRead] = useState<{ text: string; frame?: string } | { error: string }>();
+  const [read, setRead] = useState<{ text: string; frame?: string; whole: boolean } | { error: string }>();
   const [tries, setTries] = useState(0);
   useEffect(() => {
     let disposed = false;
     let frame: string | undefined;
     setRead(undefined);
-    void readPreviewBytes(item, local, MAX_FILE_PAGE)
-      .then(async (bytes) => {
+    void readWholePage(async (offset, length) => {
+      const reply = local ? await window.botkins.previewChatPath(item.path, { offset, length }) : await artifactRead(item.id, { offset, length });
+      return { data: Uint8Array.from(atob(reply.data), (character) => character.charCodeAt(0)), nextOffset: reply.nextOffset };
+    })
+      .then(async ({ bytes, whole }) => {
         const text = new TextDecoder().decode(bytes);
-        frame = await window.botkins.openFilePage(text).catch(() => undefined);
+        // A page is drawn only from its whole file: a longer one shows its start as source.
+        frame = whole ? await window.botkins.openFilePage(text).catch(() => undefined) : undefined;
         if (disposed) return;
-        setRead({ text, frame });
+        setRead({ text, frame, whole });
       })
       .catch((e: unknown) => {
         if (!disposed) setRead({ error: e instanceof Error ? e.message : "Couldn't read this file." });
@@ -798,13 +804,14 @@ function PagePreview({ item, local }: { item: Artifact; local: boolean }) {
   }, [item.id, item.path, local, tries]);
   return (
     <div className="artifact-page">
-      <div className="artifact-page-toggle" role="tablist" aria-label="Show">
+      {read && "whole" in read && !read.whole && <p className="artifact-page-note">This page is larger than 2 MB, so it isn't drawn here. Its start is below; open or save it to see the whole page.</p>}
+      {(!read || "error" in read || read.whole) && <div className="artifact-page-toggle" role="tablist" aria-label="Show">
         {([["page", "Page"], ["source", "View source"]] as const).map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={shown === id} className={shown === id ? "selected" : ""} onClick={() => setShown(id)}>
             {label}
           </button>
         ))}
-      </div>
+      </div>}
       {!read ? (
         <LoadingGrid compact label={"Loading " + item.name} />
       ) : "error" in read ? (

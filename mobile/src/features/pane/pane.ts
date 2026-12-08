@@ -54,6 +54,19 @@ export function paneBody(panel: Pick<PanePanel, "kind" | "frame">): "page" | "pa
   return panel.kind;
 }
 
+/**
+ * Waiting for a view's page that the computer hasn't named: ask the computer for the chat again
+ * (`sync`, a fresh sync of the chats on screen, which brings the pane as it is now), then wait for
+ * the page up to `PAGE_WAIT_MS` in all. Resolves "synced" when the computer answered (the page
+ * shows as soon as the pane names it), "offline" when it didn't. Try again runs this again.
+ */
+export async function askForPage(sync: (ms: number) => Promise<boolean>, wait: (ms: number) => Promise<void>): Promise<"synced" | "offline"> {
+  const started = Date.now();
+  const answered = await sync(PAGE_WAIT_MS);
+  await wait(Math.max(0, PAGE_WAIT_MS - (Date.now() - started)));
+  return answered ? "synced" : "offline";
+}
+
 /** A website a panel may show: http or https, with no user name in it. Anything else is not opened. */
 export function paneUrl(url: string | undefined): string | null {
   if (!url || url.length > 2000) return null;

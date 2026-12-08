@@ -246,3 +246,19 @@ test("the app's own script in a view's frame takes WebRTC away too, as a second 
   // The app's bridge is given to the app's own page only, never to a frame.
   assert.ok(preload.includes("if (process.isMainFrame === true) {"));
 });
+
+test("data with the bridge's marker words stays data on the computer too", () => {
+  const data = { a: "__LOOK__", b: "__DATA__", c: "__MODE__" };
+  const page = framePage("<p>x</p>", data);
+  const code = /<script>([\s\S]*?)<\/script>/.exec(page)[1];
+  assert.doesNotThrow(() => new Function(code));
+  assert.ok(code.includes('const data = {"a":"__LOOK__","b":"__DATA__","c":"__MODE__"};'));
+  assert.ok(code.includes('const look = "app";'));
+});
+
+test("a page mixing its own colors with the app's variables is its own: light variables, no app colors sent in", () => {
+  const page = framePage("<style>body{background:#fff}.box{border-color:var(--line)}</style><p>Text</p>", null);
+  assert.ok(page.includes('const look = "own";'));
+  assert.ok(page.includes(":root{--ink:#000000;") && page.includes(":where(:root){color-scheme:light;color:#000}"));
+  assert.ok(page.includes('if (look !== "own") for (const [name, value] of Object.entries(m.colors || {}))'));
+});

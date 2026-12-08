@@ -1,7 +1,7 @@
 // When the phone opens or closes the side pane a bot asked for (src/features/pane/pane.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { paneBody, paneFront, paneMove, paneUrl } from "../src/features/pane/pane";
+import { askForPage, PAGE_WAIT_MS, paneBody, paneFront, paneMove, paneUrl } from "../src/features/pane/pane";
 import type { ChatPane, PanePanel } from "../src/link/types";
 
 const panel = (id: string, more: Partial<PanePanel> = {}): PanePanel => ({ id, kind: "table", title: id, botId: "bot", createdAt: 1, updatedAt: 1, ...more });
@@ -19,6 +19,16 @@ test("a custom view with no page named yet waits for it, never a blank sheet", (
   assert.equal(paneBody({ kind: "rich_ui", frame: "" }), "page-coming");
   assert.equal(paneBody({ kind: "table" }), "table");
   assert.equal(paneBody({ kind: "web" }), "web");
+});
+
+test("try again asks the computer for the chat again, then waits for the page", async () => {
+  const syncs: number[] = [];
+  const waits: number[] = [];
+  const wait = async (ms: number) => void waits.push(ms);
+  assert.equal(await askForPage(async (ms) => (syncs.push(ms), true), wait), "synced");
+  assert.equal(await askForPage(async () => false, wait), "offline");
+  assert.deepEqual(syncs, [PAGE_WAIT_MS], "each try is a real sync");
+  assert.ok(waits.every((ms) => ms >= 0 && ms <= PAGE_WAIT_MS));
 });
 
 test("the sheet opens only when a bot's ask rises", () => {

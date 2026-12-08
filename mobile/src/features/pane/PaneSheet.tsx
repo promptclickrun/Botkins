@@ -11,10 +11,10 @@ import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import type { PanePanel } from "@/link/types";
 import { useBots, usePart, useWatchedChat } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { api, attempt, freshSync } from "@/state/link";
 import { Blocks, Button, Chip, Dot, EmptyState, HtmlFrame, LoadingGrid, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { handToChat } from "./inbox";
-import { PAGE_WAIT_MS, paneBody, paneFront, paneUrl } from "./pane";
+import { askForPage, paneBody, paneFront, paneUrl } from "./pane";
 import { PaneDevice } from "./PaneDevice";
 import { PaneScreen } from "./PaneScreen";
 import { paneClosed, paneOpened } from "./usePane";
@@ -25,13 +25,18 @@ import { paneClosed, paneOpened } from "./usePane";
  */
 function PageComing() {
   const { colors } = useTheme();
-  const [waiting, setWaiting] = useState(true);
+  // Each try asks the computer for the chat again (a fresh sync), then waits for the page.
+  const [tries, setTries] = useState(0);
+  const [ended, setEnded] = useState<"synced" | "offline" | null>(null);
   useEffect(() => {
-    if (!waiting) return;
-    const timer = setTimeout(() => setWaiting(false), PAGE_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [waiting]);
-  if (waiting)
+    let live = true;
+    setEnded(null);
+    void askForPage(freshSync, (ms) => new Promise((done) => setTimeout(done, ms))).then((how) => live && setEnded(how));
+    return () => {
+      live = false;
+    };
+  }, [tries]);
+  if (!ended)
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
         <LoadingGrid label="Loading this view" />
@@ -41,9 +46,9 @@ function PageComing() {
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, margin: space.xl, padding: space.md, borderRadius: 12, backgroundColor: colors.sunken }} accessibilityRole="alert">
       <TriangleAlert size={18} color={colors.muted} strokeWidth={2} />
       <T variant="footnote" color="muted" style={{ flex: 1 }}>
-        This view didn't load.
+        {ended === "offline" ? "This view didn't load: the computer didn't answer." : "This view didn't load: the computer hasn't sent its page."}
       </T>
-      <Tap onPress={() => setWaiting(true)} accessibilityLabel="Try again" style={{ flexDirection: "row", alignItems: "center", gap: 5, minHeight: 30 }}>
+      <Tap onPress={() => setTries((n) => n + 1)} accessibilityLabel="Try again" style={{ flexDirection: "row", alignItems: "center", gap: 5, minHeight: 30 }}>
         <RefreshCw size={14} color={colors.ink} strokeWidth={2.2} />
         <T variant="footnote" weight="600">
           Try again

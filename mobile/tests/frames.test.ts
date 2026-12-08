@@ -10,7 +10,7 @@ import { LinkHost } from "../link-host/index.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { type FetchLike, LinkClient, pair } from "../src/link/client";
 import type { ChatDetail, Meta } from "../src/link/types";
-import { AnswerPace, FRAME_CSP, allowsLoad, clampHeight, frameColors, framePage, frameScript, inlineJson, readFrameMessage, STATE_LIMITS, STATE_PACE_MS, statePatch, StatePace } from "../src/ui/frame";
+import { AnswerPace, FRAME_CSP, NESTED_FRAME_GUARD, allowsLoad, clampHeight, frameColors, framePage, frameScript, inlineJson, readFrameMessage, STATE_LIMITS, STATE_PACE_MS, statePatch, StatePace } from "../src/ui/frame";
 
 const theme = { mode: "dark" as const, colors: frameColors({ ink: "#ffffff", muted: "#aaaaaa", surface: "#111111", sunken: "#000000", accent: "#ef9e78", line: "#333333" }) };
 
@@ -54,6 +54,34 @@ test("a page with no colors of its own takes the app's scheme, text color and a 
   }
   // Colors only from the app's variables are the app's look too.
   assert.equal(lookOf(framePage("<style>body{color:var(--ink);background:var(--surface)}</style>x", null, theme)), "app");
+});
+
+test("data with the bridge's marker words stays data, and the nested-frame guard runs in a script of its own", () => {
+  const data = { a: "__LOOK__", b: "__MODE__", c: "__DATA__" };
+  const page = framePage("<p>x</p>", data, theme);
+  // Each script parses, so the guard and the bridge both run.
+  const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+  assert.equal(scripts.length, 2);
+  assert.ok(scripts[0]!.includes(NESTED_FRAME_GUARD.trim()) && !scripts[0]!.includes("ReactNativeWebView"));
+  for (const code of scripts) assert.doesNotThrow(() => new Function(code), code.slice(0, 60));
+  assert.ok(scripts[1]!.includes("const data = " + inlineJson(data) + ";"));
+  assert.ok(scripts[1]!.includes('const look = "app";') && scripts[1]!.includes('let mode = "dark";'));
+});
+
+test("markup can't make a shadow root the nested-frame guard can't see", () => {
+  const page = framePage('<div><template shadowrootmode="open"><iframe src="about:blank"></iframe></template></div><template ShadowRoot="open"></template>', null, theme);
+  assert.ok(!/\sshadowroot/i.test(page.slice(page.indexOf("<body>"))));
+  assert.ok(page.includes('data-no-shadowrootmode="open"'));
+});
+
+test("a page that mixes its own colors with the app's variables keeps a light ground and light variables", () => {
+  const page = framePage("<style>body{background:#fff}.box{border-color:var(--line);color:var(--muted)}</style><p>Text</p>", null, theme);
+  assert.equal(/const look = "(\w+)";/.exec(page)?.[1], "own");
+  // The app's dark ink never reaches it: its variables are light, and the bridge doesn't send the app's.
+  assert.ok(page.includes(":root{--ink:#000000;"));
+  assert.ok(page.includes('if (look !== "own") for (const [name, value] of Object.entries(m.colors || {}))'));
+  // Words that set no color of the page's own leave it in the app's look.
+  assert.equal(/const look = "(\w+)";/.exec(framePage("<style>a{color:inherit;background:transparent}p{color:var(--muted) !important}</style>x", null, theme))?.[1], "app");
 });
 
 test("a page with colors of its own keeps them, on a light canvas of its own in a dark app", () => {
@@ -105,7 +133,7 @@ test("data can't end the script it is written into", () => {
   assert.ok(!json.includes("<") && !json.includes(">") && !json.includes("&") && !json.includes(String.fromCharCode(0x2028)));
   assert.deepEqual(JSON.parse(json), nasty);
   const page = framePage("<p>hi</p>", nasty, theme);
-  assert.equal(page.split("</script>").length, 2, "only the bridge's own script ends");
+  assert.equal(page.split("</script>").length, 3, "only the guard's and the bridge's own scripts end");
   // A color that isn't a color is left out of the style.
   const odd = framePage("<p>hi</p>", null, { mode: "light", colors: { "--ink": "red;}</style><script>x()</script>", "--muted": "#123456" } });
   assert.ok(!odd.includes("x()") && odd.includes("--muted:#123456"));

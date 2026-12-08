@@ -218,7 +218,7 @@ const BRIDGE = String.raw`(() => {
       mode = m.mode === "dark" ? "dark" : "light";
       root.dataset.theme = mode;
       if (look === "app") root.style.colorScheme = mode;
-      for (const [name, value] of Object.entries(m.colors || {})) if (/^--[a-z-]+$/.test(name)) root.style.setProperty(name, String(value));
+      if (look !== "own") for (const [name, value] of Object.entries(m.colors || {})) if (/^--[a-z-]+$/.test(name)) root.style.setProperty(name, String(value));
       for (const fn of themed) { try { fn(mode); } catch (e) {} }
     } else if (m.type === "state") {
       // Someone else changed the panel's state.
@@ -311,6 +311,19 @@ const frameInsets = (top?: number, bottom?: number) => {
  * `bottom` reserve room at the edges in that view so content starts below floating controls and
  * scrolls above the home indicator; the page can read them as `--inset-top` and `--inset-bottom`.
  */
+/**
+ * A page's markup with no way to make a shadow root while it is parsed (`<template shadowrootmode>`):
+ * the nested-frame guard watches the document and shadow roots made by code, not ones the parser
+ * makes, so a frame put inside one would be out of its sight. The computer does the same
+ * (desktop/view-guard.mjs unshadow).
+ */
+export const unshadow = (html: string): string => String(html).replace(/shadowroot/gi, "data-no-shadowroot");
+
+/** Fills the bridge's markers in one pass, so a marker's words inside the page's data are never replaced. */
+export function fillBridge(template: string, values: Record<string, string>): string {
+  return template.replace(/__([A-Z]+)__/g, (marker, name: string) => (Object.hasOwn(values, name) ? values[name]! : marker));
+}
+
 export function framePage(html: string, data: unknown, theme: FrameTheme, options: { fill?: boolean; top?: number; bottom?: number } = {}): string {
   const look: FrameLook = frameLook(html);
   const vars = Object.entries(theme.colors)
@@ -323,9 +336,11 @@ export function framePage(html: string, data: unknown, theme: FrameTheme, option
     '<meta name="viewport" content="width=device-width, initial-scale=1' + (options.fill ? "" : ", maximum-scale=1, user-scalable=no") + '">' +
     schemeMeta(html) +
     "<style>:root{" + vars + "}" + BASE_STYLE + lookStyle(look, theme.mode) + (options.fill ? frameInsets(options.top, options.bottom) : "html{overflow:hidden}") + "</style>" +
-    "<script>" + NESTED_FRAME_GUARD + "\n" + BRIDGE.replace("__DATA__", () => inlineJson(data)).replace("__MODE__", () => JSON.stringify(theme.mode)).replace("__LOOK__", () => JSON.stringify(look)) + "</script>";
+    // The guard runs in a script of its own, so nothing in the bridge's script can stop it.
+    "<script>" + NESTED_FRAME_GUARD + "</script>" +
+    "<script>" + fillBridge(BRIDGE, { DATA: inlineJson(data), MODE: JSON.stringify(theme.mode), LOOK: JSON.stringify(look) }) + "</script>";
   // The policy has to come before anything of the bot's, so the head is always the app's own.
-  return "<!doctype html><html><head>" + head + "</head><body>" + html + "</body></html>";
+  return "<!doctype html><html><head>" + head + "</head><body>" + unshadow(html) + "</body></html>";
 }
 
 export type FrameMessage =

@@ -532,6 +532,7 @@
 .artifact-page-toggle button.selected { background: var(--canvas); color: var(--ink); }
 .artifact-page-toggle button:active { transform: scale(0.96); background: color-mix(in srgb, var(--line) 60%, transparent); }
 .artifact-source { max-height: 420px; }
+.artifact-page-note { margin: 0; font-size: .74rem; color: var(--muted); }
 
 .pr-panel { overflow: auto; height: 100%; box-sizing: border-box; padding: 16px; overflow-wrap: anywhere; }
 .pr-panel h3 { margin: 22px 0 8px; }

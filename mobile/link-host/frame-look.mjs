@@ -15,17 +15,24 @@ const SCHEME_META = /<meta\b[^>]*\bname\s*=\s*["']?color-scheme\b/i;
 // The property, not the media feature (`prefers-color-scheme: dark` also ends in "color-scheme:").
 const SCHEME_RULE = /(^|[^\w-])color-scheme\s*:/i;
 const SCHEME_QUERY = /prefers-color-scheme/i;
-const APP_COLORS = /var\(\s*--(ink|muted|faint|paper|surface|sunken|raised|canvas|rail|accent|on-accent|line|active|bubble|success|warning|danger|info)\b/i;
-// `color:` or `background(-color):` as a declaration of its own (not `border-color:`), or the old
-// attributes that color a page.
-const OWN_COLORS = /(^|[\s;{"'])(color|background|background-color)\s*:|<body\b[^>]*\s(bgcolor|text)\s*=/i;
+// `color:` or `background(-color):` as a declaration of its own (not `border-color:`), with its value.
+const COLOR_DECLS = /(^|[\s;{"'])(color|background|background-color)\s*:\s*([^;}"'<>]*)/gi;
+// A value that sets no color of the page's own: the app's variables, or words that inherit one.
+const NOT_OWN = /^(\s|!important|inherit|initial|unset|revert|currentcolor|transparent|none|var\(\s*--[a-z-]+\s*\))*$/i;
+// The old attributes that color a page.
+const OLD_COLORS = /<body\b[^>]*\s(bgcolor|text)\s*=/i;
 
-/** @param {unknown} html @returns {"auto" | "app" | "own"} */
+/**
+ * A page that sets even one color of its own (a literal, not one of the app's variables) is "own",
+ * even when it uses the app's variables elsewhere: the app's ink must never land on its own ground.
+ * @param {unknown} html @returns {"auto" | "app" | "own"}
+ */
 export function frameLook(html) {
   const text = typeof html === "string" ? html : "";
   if (SCHEME_META.test(text) || SCHEME_RULE.test(text) || SCHEME_QUERY.test(text)) return "auto";
-  if (APP_COLORS.test(text)) return "app";
-  return OWN_COLORS.test(text) ? "own" : "app";
+  if (OLD_COLORS.test(text)) return "own";
+  for (const match of text.matchAll(COLOR_DECLS)) if (!NOT_OWN.test(match[3])) return "own";
+  return "app";
 }
 
 const META_CONTENT = /<meta\b[^>]*\bname\s*=\s*["']?color-scheme\b[^>]*>/i;
@@ -46,6 +53,9 @@ export function schemeMeta(html) {
   return SCHEME_RULE.test(text) ? "" : '<meta name="color-scheme" content="light dark">';
 }
 
+/** The Ink theme in light: the app's variables for a page that is light whatever the app's theme. */
+export const LIGHT_VARS = "--ink:#000000;--muted:#595959;--faint:#8a8a8a;--line:#e7e7e4;--line-strong:#cfcfcb;--paper:#f5f5f3;--surface:#f5f5f3;--canvas:#ffffff;--rail:#f7f7f5;--sunken:#ededea;--raised:#ffffff;--accent:#000000;--on-accent:#ffffff;--active:#ededea";
+
 /**
  * The CSS that themes the page, for a look. `mode` is the app's scheme now ("light" or "dark"), or
  * undefined when it isn't known yet (the computer's frame, told the mode once it is drawn).
@@ -53,7 +63,8 @@ export function schemeMeta(html) {
  */
 export function lookStyle(look, mode) {
   // A light canvas of the page's own: the web view behind it is clear, and the app may be dark.
-  if (look === "own") return ":where(:root){color-scheme:light;color:#000}:where(html){background:#fff}";
+  // The app's variables it uses keep light values too (the bridge doesn't send it the app's).
+  if (look === "own") return ":root{" + LIGHT_VARS + "}:where(:root){color-scheme:light;color:#000}:where(html){background:#fff}";
   if (look === "auto") return "";
   const scheme = mode === "dark" || mode === "light" ? mode : "light dark";
   return ":where(:root){color-scheme:" + scheme + ";color:var(--ink)}:where(html,body){background:transparent}";

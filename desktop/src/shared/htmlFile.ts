@@ -5,10 +5,60 @@
 const HTML_EXT = /\.(html?|xhtml)$/i;
 const HTML_MIME = /^(text\/html|application\/xhtml\+xml)\s*(;|$)/i;
 
+/** The largest HTML file drawn as a page (the computer serves no bigger, desktop/frames.mjs MAX_FILE_PAGE). */
+export const PAGE_LIMIT = 2 * 1024 * 1024;
+
+type Piece = { data: Uint8Array; nextOffset: number | null };
+
+/**
+ * An HTML file whole, for its rendered page: piece by piece, at most `PAGE_LIMIT`. A page is never
+ * drawn from part of its file: a longer one (or a read that stops making progress) is `whole: false`,
+ * with the bytes read so far for its source.
+ */
+export async function readWholePage(read: (offset: number, length: number) => Promise<Piece>, piece = 512 * 1024): Promise<{ bytes: Uint8Array; whole: boolean }> {
+  const parts: Uint8Array[] = [];
+  let offset = 0;
+  let total = 0;
+  let whole = false;
+  for (;;) {
+    // One byte past the limit tells a file of exactly PAGE_LIMIT from a longer one.
+    const reply = await read(offset, Math.min(piece, PAGE_LIMIT + 1 - total));
+    parts.push(reply.data);
+    total += reply.data.length;
+    if (total > PAGE_LIMIT) break;
+    if (reply.nextOffset === null) {
+      whole = true;
+      break;
+    }
+    if (!reply.data.length || reply.nextOffset <= offset) break;
+    offset = reply.nextOffset;
+  }
+  const size = Math.min(total, PAGE_LIMIT);
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    const take = part.subarray(0, size - at);
+    bytes.set(take, at);
+    at += take.length;
+  }
+  return { bytes, whole };
+}
+
 /** Whether a file is a web page to show rendered, with its source a toggle away. A folder never is. */
 export function isHtmlFile(file: { name?: string; path?: string; mime?: string; kind?: string }): boolean {
   if (file.kind === "folder") return false;
   if (HTML_MIME.test(file.mime ?? "")) return true;
   const base = (file.name || file.path || "").split(/[\\/]/).pop() ?? "";
   return HTML_EXT.test(base);
+}
+
+/**
+ * What Open does for an artifact in the window: an HTML file shows its rendered page in Artifacts;
+ * a claude.ai artifact opens its link; a file on another computer is copied here and opened; any other
+ * file opens in this computer's app for it.
+ */
+export function openRoute(item: { name?: string; path?: string; mime?: string; kind?: string; url?: string }, elsewhere: boolean): "preview" | "link" | "copy" | "path" {
+  if (item.url) return "link";
+  if (isHtmlFile(item)) return "preview";
+  return elsewhere ? "copy" : "path";
 }

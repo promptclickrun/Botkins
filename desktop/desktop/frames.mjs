@@ -60,7 +60,7 @@ const BRIDGE = String.raw`(() => {
       mode = m.mode === "dark" ? "dark" : "light";
       root.dataset.theme = mode;
       if (look === "app") root.style.colorScheme = mode;
-      for (const [name, value] of Object.entries(m.colors || {})) if (/^--[a-z-]+$/.test(name)) root.style.setProperty(name, String(value));
+      if (look !== "own") for (const [name, value] of Object.entries(m.colors || {})) if (/^--[a-z-]+$/.test(name)) root.style.setProperty(name, String(value));
       for (const fn of themed) fn(mode);
     } else if (m.type === "state") {
       // Someone else changed this panel's saved state.
@@ -175,7 +175,7 @@ const inline = (value) =>
 export function framePage(html, data) {
   // Light and dark: the page's own colors are never overridden (link/frame-look.mjs, shared with the phone).
   const look = frameLook(html);
-  const head = "<meta charset=\"utf-8\">" + schemeMeta(html) + "<style>" + BASE_STYLE + lookStyle(look) + "</style><script>" + BRIDGE.replace("__DATA__", () => inline(data)).replace("__LOOK__", () => JSON.stringify(look)) + "</script>";
+  const head = "<meta charset=\"utf-8\">" + schemeMeta(html) + "<style>" + BASE_STYLE + lookStyle(look) + "</style><script>" + BRIDGE.replace(/__(DATA|LOOK)__/g, (_, name) => (name === "DATA" ? inline(data) : JSON.stringify(look))) + "</script>";
   const at = /<head[^>]*>/i.exec(html) ?? /<html[^>]*>/i.exec(html);
   if (at) return html.slice(0, at.index + at[0].length) + head + html.slice(at.index + at[0].length);
   return "<!doctype html><html><head>" + head + "</head><body>" + html + "</body></html>";

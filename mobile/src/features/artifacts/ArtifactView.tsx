@@ -18,7 +18,7 @@ import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { Button, EmptyState, HtmlFrame, IconButton, Loading, Markdown, Page, radius, space, T, Tap, useTheme } from "@/ui";
 import { ArtifactThumb } from "./ArtifactBits";
-import { download, folderHref, readArtifact, readText, remembered, saveToPhotos, stopDownload, useDownloads, useThumbnail } from "./data";
+import { download, folderHref, readArtifact, readPage, readText, remembered, saveToPhotos, stopDownload, useDownloads, useThumbnail } from "./data";
 import { canSaveToPhotos, isBig, isTextPreview, type PreviewKind, previewKind, rowLine, sizeWords, textView } from "./logic";
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
@@ -202,21 +202,21 @@ export default function ArtifactView() {
 
 // ---- Text, Markdown and code: the first 512 KB, read as one piece
 
-function useFileText(artifact: Artifact) {
+function useFileText(artifact: Artifact, whole = false) {
   const online = useOnline();
   const [read, setRead] = useState<{ id: string; text?: string; cut?: boolean; error?: string }>();
   const [tries, setTries] = useState(0);
   useEffect(() => {
     if (!online) return;
     let live = true;
-    readText(artifact.id).then(
+    (whole ? readPage(artifact.id).then(({ text, whole: all }) => ({ text, cut: !all })) : readText(artifact.id)).then(
       ({ text, cut }) => live && setRead({ id: artifact.id, text, cut }),
       (error: unknown) => live && setRead({ id: artifact.id, error: errorText(error, "Couldn't read that file.") }),
     );
     return () => {
       live = false;
     };
-  }, [online, artifact.id, tries]);
+  }, [online, artifact.id, tries, whole]);
   return { now: read?.id === artifact.id ? read : undefined, retry: () => setTries((n) => n + 1) };
 }
 
@@ -252,14 +252,21 @@ function Toggle({ value, onChange }: { value: "page" | "source"; onChange: (next
 
 /** An HTML file: the page rendered in the same sandbox as a bot's view, or its source as code. */
 function PagePreview({ artifact }: { artifact: Artifact }) {
-  const { now, retry } = useFileText(artifact);
+  // The whole file, up to a page's limit: a page is never drawn from part of its file.
+  const { now, retry } = useFileText(artifact, true);
   const [shown, setShown] = useState<"page" | "source">("page");
-  const page = useMemo(() => (now?.text !== undefined ? { html: now.text, data: null } : undefined), [now?.text]);
+  const page = useMemo(() => (now?.text !== undefined && !now.cut ? { html: now.text, data: null } : undefined), [now?.text, now?.cut]);
   if (!now) return <Loading />;
   if (now.error || now.text === undefined) return <EmptyState icon={CircleAlert} title="Couldn't read this file" text={now.error} action="Try again" onAction={retry} />;
   return (
     <View style={{ flex: 1, gap: space.md }}>
-      <Toggle value={shown} onChange={setShown} />
+      {page ? (
+        <Toggle value={shown} onChange={setShown} />
+      ) : (
+        <T variant="footnote" color="muted">
+          This page is larger than 2 MB, so it isn't drawn here. Its start is below; download or share it to open the whole page.
+        </T>
+      )}
       {shown === "page" && page ? (
         <View style={{ flex: 1, marginHorizontal: -space.xl }}>
           <HtmlFrame frame={"file:" + artifact.id} page={page} height={480} title={artifact.name} fill />
