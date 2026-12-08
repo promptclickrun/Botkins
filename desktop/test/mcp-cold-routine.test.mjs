@@ -77,9 +77,10 @@ async function coldSetup(t) {
   const open = () => {
     const ws = new Workspace(dir, fakeClient().client, () => {}, { fetch, mcpApps: { firstListMs: FIRST_LIST_MS, connectGapMs: 50, log: (line) => logged.push(line) } });
     opened.push(ws);
-    ws.integrations.open = (map) => (map && "BOTKINS_TEST_LOG" in map ? env : { ...(map ?? {}) });
+    // Only the stdio server has an environment map (Composio has no headers): it gets the test's environment.
+    ws.integrations.open = (map) => (map ? env : {});
     if (!ws.integrations.servers.some((s) => s.id === "ha-id")) {
-      ws.state.mcpServers.push({ id: "ha-id", name: "Home Assistant", type: "stdio", command: process.execPath, args: [FIXTURE], env: { BOTKINS_TEST_LOG: "ref" }, enabled: true });
+      ws.state.mcpServers.push({ id: "ha-id", name: "Home Assistant", type: "stdio", command: process.execPath, args: [FIXTURE], env: {}, enabled: true });
       ws.state.mcpServers.push({ id: "composio", name: "composio", type: "http", url: MCP_URL, enabled: true });
       ws.save();
       ws.flushSave();
@@ -133,7 +134,7 @@ test("routine after 15+ min idle with every server cold sees and calls Home Assi
   assert.equal(toolLoadingFor(ws.state.settings, "botkins"), "deferred");
   let connects = 0;
   const connect = ws.mcpApps.connect;
-  ws.mcpApps.connect = (server) => (connects++, console.log("CONNECT", server.name, new Error().stack.split("\n").slice(2,7).join(" | ")), connect(server));
+  ws.mcpApps.connect = (server) => (connects++, connect(server));
 
   // 3. 16 minutes idle, then the sweep: nothing is connected.
   ws.mcpApps.sweep(Date.now() + 16 * 60_000);
@@ -167,8 +168,9 @@ test("routine after 15+ min idle with every server cold sees and calls Home Assi
   assert.equal(ha.unavailable, undefined);
   const comp = await search.handler({ query: "*", family: "composio" });
   assert.ok(comp.total_deferred > 0, "total_deferred is " + comp.total_deferred);
-  assert.equal(comp.family_total, 2);
-  assert.deepEqual(comp.tool_references.sort(), ["composio__COMPOSIO_MULTI_EXECUTE_TOOL", "composio__COMPOSIO_SEARCH_TOOLS"]);
+  // The Composio family also holds Botkins' own request_app_connection.
+  assert.equal(comp.family_total, comp.tool_references.length);
+  for (const name of ["composio__COMPOSIO_MULTI_EXECUTE_TOOL", "composio__COMPOSIO_SEARCH_TOOLS"]) assert.ok(comp.tool_references.includes(name), name + " is found");
 
   // 5. Both calls connect cold (each through the slow initialize) and return the fake's result.
   const handlers = Object.fromEntries(mcpTools.map((tool) => [tool.name, tool.handler]));
