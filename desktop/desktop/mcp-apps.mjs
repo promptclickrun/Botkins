@@ -481,9 +481,12 @@ export class McpApps {
     this.catalog.failed(ident, code ?? failure.code, failure.reason);
     this.log("mcp: " + server.name + " " + (code ?? failure.code) + " " + failure.reason);
   }
-  /** Settings added or edited a server: its first list starts now, in the background. */
+  /**
+   * Settings added or edited a server: its list starts now, in the background. A remote server only: a
+   * program on this computer starts only when it is tested or used (its first turn lists it, first contact).
+   */
   refresh(server) {
-    if (!server?.enabled) return;
+    if (!server?.enabled || server.type === "stdio") return;
     this.clearFailed(server.id);
     void this.fetchList(server).catch(() => this.markFailed(server));
   }
