@@ -21,9 +21,7 @@ await build({
     contents: [
       `export { InterimUpdate } from "./ChatActivity";`,
       `export { ActivityPanel, ChapterSummary } from "./ActivityInspector";`,
-      `export { IslandFullList } from "./ActivityIsland";`,
       `export { storyChapters } from "./activityStory";`,
-      `export { islandLines } from "./island";`,
     ].join("\n"),
     resolveDir: srcDir,
     loader: "ts",
@@ -76,7 +74,7 @@ try {
   try { unlinkSync(outFile); } catch {}
 }
 
-const { InterimUpdate, ActivityPanel, ChapterSummary, IslandFullList, storyChapters, islandLines } = mod;
+const { InterimUpdate, ActivityPanel, ChapterSummary, storyChapters } = mod;
 const sampleFiles = { chatId: "chat-1", botId: "pip", remote: false, revision: 1, preview() {} };
 const mediaLine = "Preview ready:\nMEDIA:/opt/data/files/pip/shot.png";
 const longUpdate = [
@@ -149,31 +147,4 @@ test("ChapterSummary renders full interim updates without truncation or a click-
   const updateOnlyHtml = renderToStaticMarkup(React.createElement(ChapterSummary, { chapters: updateOnly, open() {}, files: sampleFiles }));
   assert.ok(updateOnlyHtml.includes(longUpdate), "update-only chapters render full interim text directly");
   assert.doesNotMatch(updateOnlyHtml, /<button/, "update-only chapters do not require pressing a button to read the response");
-});
-
-test("IslandFullList renders interim updates in full instead of truncated clickable rows", () => {
-  const run = {
-    id: "run-2",
-    chatId: "chat-1",
-    time: 1000,
-    finished: 2000,
-    status: "Completed",
-    steps: [{ id: "s1", name: "view", label: "Read checkout.ts", status: "Done", started: 1200, finished: 1400 }],
-  };
-  const lines = islandLines(run, { thoughts: true, updates: [{ key: "interim-1", at: 1100, text: longUpdate }] });
-  const html = renderToStaticMarkup(
-    React.createElement(IslandFullList, {
-      lines,
-      chatId: "chat-1",
-      runId: "run-2",
-      files: sampleFiles,
-      close() {},
-      onOpen() {},
-    }),
-  );
-  assert.match(html, /class="island-item island-update"/);
-  assert.ok(html.includes(longUpdate), "IslandFullList renders the entire multi-paragraph update");
-  assert.match(html, /data-has-files="yes"/, "IslandFullList forwards ChatFiles to interim RichText");
-  const openButtons = html.match(/class="island-item-open"/g) ?? [];
-  assert.equal(openButtons.length, 1, "only the tool step renders a clickable open button");
 });
