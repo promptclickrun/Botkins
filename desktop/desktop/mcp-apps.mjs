@@ -406,13 +406,14 @@ export class McpApps {
   }
   /** The connection to a server, made again when its settings changed or it was closed. */
   upstream(server) {
+    if (this.closing) throw new Error(server.name + " was disconnected: Botkins is stopping.");
     const held = this.upstreams.get(server.id);
     if (held && held.key === serverKey(server) && !held.closed) return held;
     held?.close();
     const made = this.connect(server);
     // tools/list_changed lists the server again and replaces its catalog rows.
     made.onListChanged = () => {
-      if (this.upstreams.get(server.id) === made) void this.relist(server).catch(() => {});
+      if (!this.closing && this.upstreams.get(server.id) === made) void this.relist(server).catch(() => {});
     };
     this.upstreams.set(server.id, made);
     return made;
@@ -435,6 +436,7 @@ export class McpApps {
    * the server's state.
    */
   fetchList(server, upstream = null, { fresh = false } = {}) {
+    if (this.closing) return Promise.reject(new Error(server.name + " was disconnected: Botkins is stopping."));
     const ident = this.identity(server);
     const slot = ident.id + " " + ident.key;
     const held = this.listing.get(slot);
@@ -473,7 +475,7 @@ export class McpApps {
     // A list started later wins over one started earlier that ends after it (`ordered` lists only).
     const seq = ordered ? (this.listSeq = (this.listSeq ?? 0) + 1) : 0;
     return (write = true) => {
-      if (this.generation(ident.id) !== generation || !this.configured(server) || this.identity(server).key !== ident.key) return false;
+      if (this.closing || this.generation(ident.id) !== generation || !this.configured(server) || this.identity(server).key !== ident.key) return false;
       if (!ordered) return true;
       if (!write) return (this.lastListSeq.get(ident.id) ?? 0) <= seq;
       if ((this.lastListSeq.get(ident.id) ?? 0) > seq) return false;
@@ -509,6 +511,7 @@ export class McpApps {
    * re-list follows it; notifications that arrive meanwhile share that one re-list.
    */
   relist(server) {
+    if (this.closing) return Promise.resolve(null);
     const ident = this.identity(server);
     const slot = ident.id + " " + ident.key;
     const queued = this.relisting?.get(slot);
@@ -517,7 +520,7 @@ export class McpApps {
     const commit = this.commitGuard(server, ident);
     const work = (held ? held.catch(() => {}) : Promise.resolve()).then(() => {
       if (this.relisting.get(slot) === work) this.relisting.delete(slot);
-      // Removed (or its plugin reinstalled) while it waited: nothing is listed for it.
+      // Removed (or its plugin reinstalled, or Botkins stopping) while it waited: nothing is listed for it.
       if (!commit()) return null;
       return this.fetchList(server, null, { fresh: true });
     });
@@ -536,12 +539,14 @@ export class McpApps {
    * program on this computer starts only when it is tested or used (its first turn lists it, first contact).
    */
   refresh(server) {
+    if (this.closing) return;
     if (!server?.enabled || server.type === "stdio") return;
     this.clearFailed(server.id);
     void this.fetchList(server, null, { fresh: true }).catch(() => this.markFailed(server));
   }
   /** A list in the background, unless one runs or the server is in backoff: never waited on by a turn. */
   background(server) {
+    if (this.closing) return;
     const ident = this.identity(server);
     if (this.listing.has(ident.id + " " + ident.key) || this.inBackoff(server)) return;
     void this.fetchList(server, null, { fresh: true }).then(
@@ -629,11 +634,37 @@ export class McpApps {
     if (!server?.id) return null;
     return this.catalog.toolsFor(this.identity(server).id);
   }
+  /**
+   * Stops for good: no new connection or list starts after this, lists in flight write nothing when they end,
+   * and every connection closes. `idle()` settles once the lists that were in flight have ended.
+   */
   close() {
+    this.closing = true;
     clearInterval(this.timer);
     this.spans?.flush();
+    this.pending = [...(this.pending ?? []), ...this.listing.values(), ...this.relisting.values()];
+    this.dropSlots("");
     for (const upstream of this.upstreams.values()) void upstream.close();
     this.upstreams.clear();
+  }
+  /** Closes every connection, as the idle sweep would; the catalog and later calls are untouched. */
+  disconnect() {
+    for (const upstream of this.upstreams.values()) void upstream.close();
+    this.upstreams.clear();
+  }
+  /**
+   * Settles when the lists in flight at close() have ended (each fails fast once its connection closed), or
+   * after `ms` at most: a server that never answers can't hold up a shutdown. Their results are written nowhere.
+   */
+  idle(ms = 5_000) {
+    let timer;
+    return Promise.race([
+      Promise.allSettled(this.pending ?? []),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, ms);
+        timer.unref?.();
+      }),
+    ]).then(() => clearTimeout(timer));
   }
 
   /** Whether Botkins should own a server's calls: the Composio tool, or a server found to have views. */
@@ -644,6 +675,7 @@ export class McpApps {
   }
   /** Looks at a server's tools in the background, once per settings, and keeps whether it has views. */
   discover(server) {
+    if (this.closing) return;
     const key = server.id + " " + serverKey(server);
     if (this.known[server.id]?.key === serverKey(server) || this.looking.has(key) || this.inBackoff(server)) return;
     const work = (async () => {
@@ -740,6 +772,7 @@ export class McpApps {
    * timed-out first list. Settles to the tools, or null on failure (logged by `fetchList`).
    */
   firstList(server) {
+    if (this.closing) return null;
     const hadFailed = this.failed.has(server.id);
     if (this.inBackoff(server)) return null;
     const ident = this.identity(server);

@@ -845,6 +845,8 @@ export class Workspace {
     for (const entry of this.emotes.values()) clearTimeout(entry.timer);
     this.emotes.clear();
     this.flushSave();
+    // MCP connections close and no list starts after this (their programs write nothing more into the folder).
+    this.mcpApps?.close();
     this.sqlite?.close();
   }
   /**

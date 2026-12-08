@@ -314,10 +314,8 @@ function catalogSetup(t, { dir = mkdtempSync(join(tmpdir(), "botkins-mcp-catalog
   // The folder goes only after every workspace is closed and its MCP lists in flight have ended.
   t.after(async () => {
     for (const ws of opened) {
-      const pending = [...ws.mcpApps.listing.values(), ...ws.mcpApps.relisting.values()];
-      ws.mcpApps.close();
-      await Promise.race([Promise.allSettled(pending), new Promise((resolve) => setTimeout(resolve, 2_000))]);
       ws.close();
+      await ws.mcpApps.idle();
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -385,7 +383,7 @@ test("failed list keeps rows", async (t) => {
   assert.deepEqual(await names(ws), ["echo", "get_time"]);
   // The program can't start any more: a list fails, and nothing in the catalog changes.
   const s = server(ws);
-  ws.mcpApps.close();
+  ws.mcpApps.disconnect();
   ws.mcpApps.connect = (srv) => ({ key: "x", list: null, closed: false, tools: async () => { throw new Error("spawn ENOENT at https://user:pw@example.com/mcp?key=abc"); }, call: async () => { throw new Error("connect ECONNREFUSED"); }, close: async () => {} });
   await assert.rejects(ws.mcpApps.fetchList(s), /ENOENT/);
   assert.deepEqual(rows(ws), ["echo", "get_time"]);
@@ -554,7 +552,7 @@ test("a turn stopped while its call was being checked sends nothing, and a cache
   const task = { stopped: false };
   ws.active.set(chatId, task);
   // Cold: the call lists first, and the turn stops meanwhile.
-  ws.mcpApps.close();
+  ws.mcpApps.disconnect();
   let calls = 0;
   const real = ws.mcpApps.connect;
   ws.mcpApps.connect = (s) => {
@@ -627,4 +625,29 @@ test("a server removed while it is still connecting, and added again with the sa
   assert.equal(attempt, 2, "the new server made its own connection");
   assert.deepEqual(ws.mcpApps.catalog.toolsFor("composio").map((d) => d.name), ["COMPOSIO_SEARCH_TOOLS"]);
   assert.equal(ws.mcpApps.catalog.state("composio").failures, 0, "the old failure is not the new server's");
+});
+
+test("after close() a list in flight writes nothing, list_changed starts nothing, and idle() settles", async (t) => {
+  const { make, names } = catalogSetup(t);
+  const ws = make();
+  await names(ws);
+  let finish;
+  let connects = 0;
+  ws.mcpApps.connect = () => (connects++, { key: "k", list: null, close: async () => {}, tools: () => new Promise((resolve) => (finish = resolve)) });
+  ws.mcpApps.disconnect();
+  const inFlight = ws.mcpApps.fetchList(ws.integrations.servers[0], null, { fresh: true });
+  const held = ws.mcpApps.upstreams.get("clock-id");
+  ws.mcpApps.close();
+  // A server that never answers can't hold up idle().
+  const started = Date.now();
+  await ws.mcpApps.idle(100);
+  assert.ok(Date.now() - started < 1_000);
+  finish([tool("late")]);
+  await inFlight;
+  await ws.mcpApps.idle();
+  assert.deepEqual(ws.mcpApps.catalog.toolsFor("clock-id").map((d) => d.name).sort(), ["echo", "get_time"], "the late list wrote nothing");
+  held.onListChanged();
+  assert.equal(await ws.mcpApps.relist(ws.integrations.servers[0]), null);
+  await assert.rejects(ws.mcpApps.fetchList(ws.integrations.servers[0]), /stopping/);
+  assert.equal(connects, 1, "nothing connected after close()");
 });
