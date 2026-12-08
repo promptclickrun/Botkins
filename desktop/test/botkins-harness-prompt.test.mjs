@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { botkinsHarnessPrompt, HARNESS_IDENTITY, isGpt5PromptProfile } from "../desktop/providers/botkins/prompt.mjs";
+import {
+  botkinsHarnessPrompt,
+  HARNESS_IDENTITY,
+  isGpt5PromptProfile,
+  resolvePromptProfile,
+} from "../desktop/providers/botkins/prompt.mjs";
 import { botkinsPrompt } from "../desktop/providers/pi/extension-shared.mjs";
 import prompt, { promptOptionsFor } from "../desktop/providers/botkins/capabilities/prompt.capability.mjs";
 
@@ -23,8 +28,8 @@ test("Botkins harness prompt uses Botkins identity, 100-word brevity cap, coding
   assert.doesNotMatch(out, /PI_\*/);
   assert.doesNotMatch(out, /<docs>|Pi documentation/);
 
-  // Brevity + tool efficiency + code change rules + safety + exploration + persistence tail
   assert.match(out, /limit your response to 100 words or less\./);
+  assert.doesNotMatch(out, /Prioritize brevity/);
   assert.match(out, /\*\*USE PARALLEL TOOL CALLING\*\*/);
   assert.match(out, /<rules_for_code_changes>/);
   assert.match(out, /<linting_building_testing>/);
@@ -35,7 +40,7 @@ test("Botkins harness prompt uses Botkins identity, 100-word brevity cap, coding
   assert.match(out, /If an initial approach fails, try alternative tools or methods before concluding the task is impossible/);
   assert.match(out, /Powered by <model name="claude-sonnet-4\.5" id="claude-sonnet-4\.5" \/>/);
 
-  // Preserves Pi's dynamic blocks and appends bot instructions before the closing task_completion block
+  // Preserves Pi's dynamic blocks and places bot instructions before closing task_completion block
   assert.match(out, /<tools>\n- read: Read file contents/);
   assert.match(out, /<rules>\n- Use read to examine files instead of cat or sed\.\n- Be concise in your responses\n<\/rules>/);
   assert.ok(out.includes("<project_context>\nProject rules here.\n</project_context>"));
@@ -52,32 +57,148 @@ test("Botkins harness prompt uses Botkins identity, 100-word brevity cap, coding
   assert.ok(older.includes(HARNESS_IDENTITY));
 });
 
-test("unattended mode tells the model there is no user and forbids stopping to ask", () => {
-  const out = botkinsHarnessPrompt(PI, "You are Testy.", { unattended: true, coding: true });
+test("unattended mode tells the model there is no user, forbids stopping to ask, and omits interactive progress updates", () => {
+  const out = botkinsHarnessPrompt(PI, "You are Testy.", {
+    model: { model: "claude-opus-5.5" },
+    unattended: true,
+    coding: true,
+  });
   assert.match(out, /unattended mode and have no way to communicate with the user/);
   assert.match(out, /Do not stop to ask questions or request confirmation/);
   assert.doesNotMatch(out, /Ask for guidance if uncertain/);
+  assert.doesNotMatch(out, /<user_progress_updates>/);
   assert.match(out, /Do not stop to ask clarifying questions or request confirmation/);
 });
 
-test("GPT-5 profile switches tone, code-change rules, and editing constraints", () => {
-  assert.equal(isGpt5PromptProfile({ model: "gpt-5.4" }), true);
-  assert.equal(isGpt5PromptProfile("openai/gpt-5.2-codex"), true);
-  assert.equal(isGpt5PromptProfile("o3-mini"), true);
-  assert.equal(isGpt5PromptProfile({ model: "claude-opus-4.6" }), false);
+test("GPT family classification covers GPT-5 codex / 5.3+ / 5.6+ / 6 / 6.1 / 6.2 / future majors and leaves legacy GPT default", () => {
+  // Legacy GPT & o-series -> default 100-word profile (matching Copilot CLI)
+  for (const id of ["gpt-4.1", "gpt-4o", "gpt-5", "gpt-5-mini", "gpt-5.1", "gpt-5.2", "o3", "o4-mini"]) {
+    const p = resolvePromptProfile(id);
+    assert.equal(p.family, "default", `${id} should use default`);
+    assert.equal(p.gptProse, false, `${id} should not use gptProse`);
+  }
 
-  const out = botkinsHarnessPrompt(PI, "You are Testy.", { model: { model: "gpt-5.4" }, coding: true });
-  assert.match(out, /Lead with the outcome\/main result/);
-  assert.doesNotMatch(out, /limit your response to 100 words or less/);
-  assert.match(out, /<editing_constraints>/);
-  assert.match(out, /Surface errors explicitly/);
+  // GPT-5 codex & 5.3-5.5 -> gpt-modern prose without subagent_usage / simplicity
+  for (const id of ["gpt-5-codex", "gpt-5.1-codex", "openai/gpt-5.2-codex", "gpt-5.3-codex", "gpt-5.4", "gpt-5.5", "codex-mini"]) {
+    const p = resolvePromptProfile(id);
+    assert.equal(p.family, "gpt-modern", `${id} should use gpt-modern`);
+    assert.equal(p.gptProse, true);
+    assert.equal(p.gptSubagentDiscipline, false);
+    assert.equal(p.gptSimplicity, false);
+    assert.equal(isGpt5PromptProfile(id), true);
+  }
+
+  // GPT-5.6+ -> adds subagent_usage
+  for (const id of ["gpt-5.6-sol", "gpt-5.6-luna", "chatgpt/gpt-5.6-terra", "gpt-5.7-nova"]) {
+    const p = resolvePromptProfile(id);
+    assert.equal(p.family, "gpt-modern", `${id} should use gpt-modern`);
+    assert.equal(p.gptSubagentDiscipline, true, `${id} should enable subagent_usage`);
+    assert.equal(p.gptSimplicity, false);
+  }
+
+  // GPT-6, 6.1, 6.2, and future majors -> adds simplicity bullet + subagent_usage
+  for (const id of ["gpt-6", "gpt-6-astra", "gpt-6-sol", "gpt-6.1", "gpt-6.1-terra", "gpt-6.2-astra", "openai/gpt-6.3-orion", "gpt-7", "gpt-7.1-zenith"]) {
+    const p = resolvePromptProfile(id);
+    assert.equal(p.family, "gpt-modern", `${id} should use gpt-modern`);
+    assert.equal(p.gptProse, true);
+    assert.equal(p.gptSubagentDiscipline, true);
+    assert.equal(p.gptSimplicity, true, `${id} should enable simplicity rule`);
+  }
+
+  const g6 = botkinsHarnessPrompt(PI, "You are Testy.", { model: { model: "gpt-6.2-astra" }, coding: true });
+  assert.match(g6, /Lead with the outcome\/main result/);
+  assert.doesNotMatch(g6, /limit your response to 100 words or less/);
+  assert.match(g6, /<editing_constraints>/);
+  assert.match(g6, /Surface errors explicitly/);
+  assert.match(g6, /Prefer the simplest implementation that fully satisfies the request/);
+  assert.match(g6, /<subagent_usage>/);
+});
+
+test("Claude family classification covers Opus 4.8+, Opus/Sonnet/Haiku/Fable/Mythos 5+, and future Claude tiers", () => {
+  // Older Claude (<= 4.7) -> claude (standard 100w, no tight brevity / no progress block)
+  for (const id of ["claude-sonnet-4.5", "claude-opus-4.6", "claude-opus-4.7", "claude-3-7-sonnet", "claude-haiku-4-5"]) {
+    const p = resolvePromptProfile(id);
+    assert.equal(p.family, "claude", `${id} should be claude`);
+    assert.equal(p.tightBrevity, false);
+    assert.equal(p.progressStyle, "none");
+  }
+
+  // Modern Claude (Opus 4.8+, any 5+ tier including Fable, Mythos, future tiers, hyphen or dot versions)
+  for (const id of [
+    "claude-opus-4.8",
+    "claude-opus-4-8",
+    "claude-opus-5",
+    "claude-opus-5.5",
+    "anthropic/claude-opus-5-5",
+    "claude-sonnet-5",
+    "claude-sonnet-5.5",
+    "claude-haiku-5.5",
+    "claude-fable-5",
+    "claude-fable-5.2",
+    "claude-fable-5-2",
+    "claude-mythos-5.1",
+    "claude-nova-6.0",
+    "fable",
+    "mythos",
+  ]) {
+    const p = resolvePromptProfile(id);
+    assert.equal(p.family, "claude-modern", `${id} should be claude-modern`);
+    assert.equal(p.tightBrevity, true);
+    assert.equal(p.progressStyle, "claude");
+  }
+
+  const c55 = botkinsHarnessPrompt(PI, "You are Testy.", { model: { model: "claude-fable-5.2" }, coding: true });
+  assert.match(c55, /limit your response to 100 words or less\./);
+  assert.match(c55, /Prioritize brevity\. Default to the shortest possible response/);
+  assert.match(c55, /<user_progress_updates>/);
+  assert.match(c55, /Skip narration of routine, same-phase follow-through/);
+  assert.doesNotMatch(c55, /<reduce_aggressive_code_changes>/);
+});
+
+test("Gemini family classification covers Argon, Neon, Carbon, 3.5+, and future Gemini generations", () => {
+  // Older Gemini (< 3.5) -> gemini without aggressive-edit guard
+  for (const id of ["gemini-2.5-pro", "gemini-3-pro-preview", "gemini-3.1-pro"]) {
+    const p = resolvePromptProfile(id);
+    assert.equal(p.family, "gemini", `${id} should be gemini`);
+    assert.equal(p.reduceAggressiveEdits, false);
+    assert.equal(p.progressStyle, "none");
+  }
+
+  // Gemini 3.5+, Gemini 4 (Argon, Neon, Carbon, etc.), Gemini 5+, or unversioned codename
+  for (const id of [
+    "gemini-3.5-flash",
+    "gemini-3.8-flash",
+    "gemini-4-argon",
+    "gemini-4-neon",
+    "gemini-4-carbon",
+    "google/gemini-4.1-xenon",
+    "gemini-5-pro",
+    "gemini-neon",
+  ]) {
+    const p = resolvePromptProfile(id);
+    assert.equal(p.family, "gemini", `${id} should be gemini`);
+    assert.equal(p.reduceAggressiveEdits, true, `${id} should enable reduceAggressiveEdits`);
+    assert.equal(p.progressStyle, "gemini", `${id} should enable gemini progress updates`);
+  }
+
+  const gem = botkinsHarnessPrompt(PI, "You are Testy.", { model: { model: "gemini-4-neon" }, coding: true });
+  assert.match(gem, /limit your response to 100 words or less\./);
+  assert.match(gem, /<reduce_aggressive_code_changes>/);
+  assert.match(gem, /Prefer explanations over code changes/);
+  assert.match(gem, /Never make more than 8 tool calls in a row/);
 });
 
 test("sourcesOnly / non-coding sessions omit coding-only rules while keeping tone, safety, and persistence", () => {
-  const out = botkinsHarnessPrompt(PI, "You are Testy.", { sourcesOnly: true, coding: false, unattended: true });
+  const out = botkinsHarnessPrompt(PI, "You are Testy.", {
+    model: { model: "gemini-4-carbon" },
+    sourcesOnly: true,
+    coding: false,
+    unattended: true,
+  });
   assert.doesNotMatch(out, /<rules_for_code_changes>/);
   assert.doesNotMatch(out, /<linting_building_testing>/);
   assert.doesNotMatch(out, /<destructive_actions>/);
+  assert.doesNotMatch(out, /<reduce_aggressive_code_changes>/);
   assert.match(out, /unattended mode and have no way to communicate with the user/);
   assert.match(out, /<task_completion>/);
 });
@@ -92,11 +213,12 @@ test("the prompt capability passes session model, coding, sourcesOnly, and unatt
   const handlers = {};
   const session = {
     instructions: "You are Testy.",
-    model: { model: "claude-sonnet-4.5" },
+    model: { model: "gpt-6.1-sol" },
     spec: { coding: true, sourcesOnly: false, unattended: true },
   };
   prompt.extension({ on: (name, handler) => (handlers[name] = handler) }, { session });
   const { systemPrompt } = await handlers.before_agent_start({ systemPrompt: PI });
   assert.equal(systemPrompt, botkinsHarnessPrompt(PI, "You are Testy.", promptOptionsFor(session)));
   assert.match(systemPrompt, /unattended mode/);
+  assert.match(systemPrompt, /Prefer the simplest implementation/);
 });

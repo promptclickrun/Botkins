@@ -11,12 +11,170 @@ const PI_ENV_RULE = /^[ \t]*-[ \t]+You can inspect PI_\* environment variables[^
 // Pi emits `<tools>...</tools>`, `<rules>...</rules>`, `<project_context>...</project_context>`, `<cwd>...</cwd>`.
 const PI_TAG_BLOCK = (tag) => new RegExp(`<${tag}>[\\s\\S]*?<\\/${tag}>`, "g");
 
-const GPT5_MODEL = /(?:^|\/)(?:gpt-5(?:\b|[.-])|o3(?:\b|[.-])|o4(?:\b|[.-]))/i;
+/** Normalizes a model selection or id string down to its lowercase bare model slug (without provider prefixes or `:tags`). */
+function bareModelId(model) {
+  const raw = typeof model === "string" ? model : model?.model;
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return "";
+  const afterSlash = trimmed.includes("/") ? trimmed.slice(trimmed.lastIndexOf("/") + 1) : trimmed;
+  return afterSlash.split(":")[0];
+}
 
-/** Whether the selected model uses the GPT-5/reasoning prompt profile (matching Copilot CLI's split). */
+/** Parses major/minor version numbers from strings like `5.6`, `4-8`, `6`, `6.2-astra`. */
+function parseVersion(majorStr, minorStr) {
+  const major = Number.parseInt(majorStr, 10);
+  if (!Number.isFinite(major)) return null;
+  const minor = minorStr !== undefined && minorStr !== "" ? Number.parseInt(minorStr, 10) : 0;
+  return { major, minor: Number.isFinite(minor) ? minor : 0 };
+}
+
+function versionAtLeast(ver, minMajor, minMinor = 0) {
+  if (!ver) return false;
+  return ver.major > minMajor || (ver.major === minMajor && ver.minor >= minMinor);
+}
+
+/**
+ * Classifies a model into its Copilot-CLI-aligned prompt profile.
+ *
+ * Designed to classify by family + version/generation rather than hard-coded model lists so
+ * future releases in each family (e.g. `gpt-6.3-*`, `gpt-7-*`, `claude-fable-5.3`,
+ * `claude-opus-6`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-5-*`) land in the right profile
+ * automatically:
+ *
+ * - `"gpt-modern"`: GPT-5-codex, GPT-5.1+ (5.1..5.x codex/chat/sol/luna/terra), GPT-6+ (6, 6.1, 6.2,
+ *   7+, any codename). Gets the GPT prose tone, 12-bullet `<rules_for_code_changes>`,
+ *   `<editing_constraints>`, and structured `<exploration_and_reading_files>`.
+ *   Sub-flags:
+ *   - `gptSimplicity`: GPT-6+ (adds the "Prefer the simplest implementation..." rule).
+ *   - `gptSubagentDiscipline`: GPT-5.6+ and GPT-6+ (adds `<subagent_usage>`).
+ * - `"claude-modern"`: Claude Opus 4.8+, any Claude 5+ family (Opus, Sonnet, Haiku, Fable, Mythos,
+ *   or future family names at version 5+). Gets the stricter 100-word cap + "Prioritize brevity"
+ *   line and Claude's `<user_progress_updates>` guidance.
+ * - `"claude"`: Earlier Claude models (4.7 and below, or unversioned `claude-*` / `opus` / `sonnet`
+ *   / `haiku`). Gets the 100-word cap and default rules.
+ * - `"gemini"`: Any Gemini model (`gemini-*`, including 2.5, 3, 3.5+, 4-argon/neon/carbon, 5+).
+ *   Gets the 100-word cap, `<reduce_aggressive_code_changes>`, and Gemini's `<user_progress_updates>`.
+ * - `"default"`: Legacy GPT (`gpt-4*`, plain `gpt-5`, `o1`/`o3`/`o4`), DeepSeek, Qwen, Llama,
+ *   Mistral, Grok, Kimi, or unknown models. Gets the 100-word cap and standard rules.
+ */
+export function resolvePromptProfile(model) {
+  const id = bareModelId(model);
+  if (!id) {
+    return { family: "default", gptProse: false, gptSimplicity: false, gptSubagentDiscipline: false, tightBrevity: false, progressStyle: "none", reduceAggressiveEdits: false };
+  }
+
+  // 1. OpenAI GPT family: `gpt-<major>[.<minor>|-<minor>][-<suffix>]` or `gpt<major>...`
+  const gptMatch = /^gpt-?(\d+)(?:[.-](\d+))?(?:[.-](.+))?$/.exec(id);
+  if (gptMatch) {
+    const ver = parseVersion(gptMatch[1], gptMatch[2]);
+    const suffix = gptMatch[3] ?? "";
+    const isCodex = /\bcodex\b/.test(suffix);
+    // Copilot CLI applies the GPT prose profile to gpt-5-codex, gpt-5.1-codex, gpt-5.2-codex,
+    // gpt-5.3+, gpt-5.4+, gpt-5.5+, gpt-5.6+, and all gpt-6+ (including 6, 6.1, 6.2, 7+).
+    // Legacy gpt-4*, plain gpt-5 / gpt-5-mini / gpt-5-nano, and plain gpt-5.1 / gpt-5.2 without codex stay default.
+    const gptProse =
+      versionAtLeast(ver, 6, 0) ||
+      versionAtLeast(ver, 5, 3) ||
+      (ver?.major === 5 && isCodex);
+    if (gptProse) {
+      return {
+        family: "gpt-modern",
+        gptProse: true,
+        gptSimplicity: versionAtLeast(ver, 6, 0),
+        gptSubagentDiscipline: versionAtLeast(ver, 5, 6),
+        tightBrevity: false,
+        progressStyle: "none",
+        reduceAggressiveEdits: false,
+      };
+    }
+    return { family: "default", gptProse: false, gptSimplicity: false, gptSubagentDiscipline: false, tightBrevity: false, progressStyle: "none", reduceAggressiveEdits: false };
+  }
+
+  // Standalone codex model IDs (e.g. `codex-mini`, `codex-1`)
+  if (/^codex(?:[.-]|$)/.test(id)) {
+    return {
+      family: "gpt-modern",
+      gptProse: true,
+      gptSimplicity: false,
+      gptSubagentDiscipline: false,
+      tightBrevity: false,
+      progressStyle: "none",
+      reduceAggressiveEdits: false,
+    };
+  }
+
+  // 2. Gemini family: `gemini-*` (covers 2.5, 3, 3.5-3.8, 4-argon/neon/carbon, 5+, any future codename)
+  if (/^gemini(?:[.-]|$)/.test(id)) {
+    const gemMatch = /^gemini-?(\d+)(?:[.-](\d+))?/.exec(id);
+    const ver = gemMatch ? parseVersion(gemMatch[1], gemMatch[2]) : null;
+    // Copilot CLI enables `<reduce_aggressive_code_changes>` and `<user_progress_updates>` from Gemini 3.5+ / 4+
+    // (and future majors); keep it enabled for Gemini 3.5+ and any unversioned/named Gemini (e.g. `gemini-neon`).
+    const modernGemini = !ver || versionAtLeast(ver, 3, 5);
+    return {
+      family: "gemini",
+      gptProse: false,
+      gptSimplicity: false,
+      gptSubagentDiscipline: false,
+      tightBrevity: false,
+      progressStyle: modernGemini ? "gemini" : "none",
+      reduceAggressiveEdits: modernGemini,
+    };
+  }
+
+  // 3. Claude family:
+  //    - `claude-<tier>-<major>[.-<minor>]` (opus, sonnet, haiku, fable, mythos, or any future tier name)
+  //    - `claude-<major>[.-<minor>]-<tier>` (older ordering like claude-3-5-sonnet)
+  //    - shorthand aliases like `opus`, `sonnet`, `haiku`, `fable`, `mythos`, `opus-5-5`, `fable-5.2`
+  const claudeTierFirst = /^(?:claude-)?(opus|sonnet|haiku|fable|mythos|[a-z]+)-(\d+)(?:[.-](\d+))?(?:[.-].*)?$/.exec(id);
+  const claudeVerFirst = /^claude-(\d+)(?:[.-](\d+))?(?:[.-]([a-z]+))?/.exec(id);
+  const claudeShort = /^(?:claude-)?(opus|sonnet|haiku|fable|mythos)(?:[.-](\d+)(?:[.-](\d+))?)?$/.exec(id);
+  const isClaude = id.startsWith("claude") || Boolean(claudeShort);
+  if (isClaude) {
+    let tier = "";
+    let ver = null;
+    if (claudeShort) {
+      tier = claudeShort[1];
+      ver = claudeShort[2] ? parseVersion(claudeShort[2], claudeShort[3]) : null;
+    } else if (id.startsWith("claude-") && claudeTierFirst) {
+      tier = claudeTierFirst[1];
+      ver = parseVersion(claudeTierFirst[2], claudeTierFirst[3]);
+    } else if (claudeVerFirst) {
+      tier = claudeVerFirst[3] ?? "";
+      ver = parseVersion(claudeVerFirst[1], claudeVerFirst[2]);
+    } else {
+      // Compact forms like `claude-opus48`, `claude-sonnet5`
+      const compact = /^claude-([a-z]+?)(\d)(\d)?(?:[.-]|$)/.exec(id);
+      if (compact) {
+        tier = compact[1];
+        ver = parseVersion(compact[2], compact[3]);
+      }
+    }
+
+    // Copilot CLI enables tight brevity + Claude progress updates for Opus 4.8+ and all Claude 5+
+    // (including Opus 5/5.5, Sonnet 5/5.5, Haiku 5.5, Fable 5/5.1/5.2, Mythos 5/5.1/5.2, and future tiers/majors).
+    const claudeModern =
+      versionAtLeast(ver, 5, 0) ||
+      (tier === "opus" && versionAtLeast(ver, 4, 8)) ||
+      ((tier === "fable" || tier === "mythos") && !ver);
+
+    return {
+      family: claudeModern ? "claude-modern" : "claude",
+      gptProse: false,
+      gptSimplicity: false,
+      gptSubagentDiscipline: false,
+      tightBrevity: claudeModern,
+      progressStyle: claudeModern ? "claude" : "none",
+      reduceAggressiveEdits: false,
+    };
+  }
+
+  return { family: "default", gptProse: false, gptSimplicity: false, gptSubagentDiscipline: false, tightBrevity: false, progressStyle: "none", reduceAggressiveEdits: false };
+}
+
+/** Whether the selected model uses the GPT prose prompt profile. */
 export function isGpt5PromptProfile(model) {
-  const id = typeof model === "string" ? model : model?.model;
-  return typeof id === "string" && GPT5_MODEL.test(id.trim());
+  return resolvePromptProfile(model).gptProse;
 }
 
 /** Pulls out a single XML-tagged block from Pi's base prompt, or empty string if absent. */
@@ -34,27 +192,37 @@ function extractToolNames(toolsBlock) {
   return names;
 }
 
-function buildIdentitySection({ unattended, gpt5, modelLabel, coding }) {
+function buildIdentitySection({ unattended, profile, modelLabel, coding }) {
   const modeLine = unattended
     ? "You are running in unattended mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or request confirmation - make reasonable assumptions and proceed autonomously. Complete the entire task before finishing."
     : "You are an interactive agent that helps the user with software engineering and automation tasks.";
 
-  const toneBlock = gpt5
-    ? [
-        "# Tone and style",
-        "* Lead with the outcome/main result; then explain the meaningful change and most important supporting detail. Mention a next step only when necessary, then stop: no recap, optional extras, offer to continue, or follow-up question.",
-        "* Use concise, information-dense prose; don't repeat the request or narrate obvious process.",
-        "* Match detail to the work: stay terse for simple confirmations, but explain fixes, investigations, tradeoffs, and real uncertainty. Do all needed validation, but mention validation/tests/checks only when explicitly requested.",
-        "* State incomplete, uncertain, or blocked work plainly instead of first claiming completion.",
-        "* Use GitHub-flavored Markdown and the shortest complete format (usually 1-2 paragraphs, not sections) with **bold** for labels/emphasis and blank lines between paragraphs.",
-        "* Use lists sparingly and only when genuinely easier to scan than prose; consider merging small items, never nest lists, and number only as `1. 2. 3.`. Consider a table instead of bullets with inline labels.",
-        "* Sound collaborative, direct, and natural, like a concise teammate handoff.",
-      ].join("\n")
-    : [
-        "# Tone and style",
-        "* When providing output or explanation to the user, limit your response to 100 words or less.",
-        "* Be concise in routine responses. For complex tasks, briefly explain your approach before implementing.",
-      ].join("\n");
+  let toneBlock;
+  if (profile.gptProse) {
+    toneBlock = [
+      "# Tone and style",
+      "* Lead with the outcome/main result; then explain the meaningful change and most important supporting detail. Mention a next step only when necessary, then stop: no recap, optional extras, offer to continue, or follow-up question.",
+      "* Use concise, information-dense prose; don't repeat the request or narrate obvious process.",
+      "* Match detail to the work: stay terse for simple confirmations, but explain fixes, investigations, tradeoffs, and real uncertainty. Do all needed validation, but mention validation/tests/checks only when explicitly requested.",
+      "* State incomplete, uncertain, or blocked work plainly instead of first claiming completion.",
+      "* Use GitHub-flavored Markdown and the shortest complete format (usually 1-2 paragraphs, not sections) with **bold** for labels/emphasis and blank lines between paragraphs.",
+      "* Use lists sparingly and only when genuinely easier to scan than prose; consider merging small items, never nest lists, and number only as `1. 2. 3.`. Consider a table instead of bullets with inline labels.",
+      "* Sound collaborative, direct, and natural, like a concise teammate handoff.",
+    ].join("\n");
+  } else if (profile.tightBrevity) {
+    toneBlock = [
+      "# Tone and style",
+      "* When providing output or explanation to the user, limit your response to 100 words or less.",
+      "* Be concise in routine responses. For complex tasks, briefly explain your approach before implementing.",
+      "* Prioritize brevity. Default to the shortest possible response that satisfies the request. Cut filler, recap, and process narration.",
+    ].join("\n");
+  } else {
+    toneBlock = [
+      "# Tone and style",
+      "* When providing output or explanation to the user, limit your response to 100 words or less.",
+      "* Be concise in routine responses. For complex tasks, briefly explain your approach before implementing.",
+    ].join("\n");
+  }
 
   const searchAndDelegation = [
     "# Search and delegation",
@@ -92,8 +260,8 @@ function buildIdentitySection({ unattended, gpt5, modelLabel, coding }) {
   return parts.join("\n\n");
 }
 
-function buildCodeChangeRules({ gpt5 }) {
-  const coreRules = gpt5
+function buildCodeChangeRules({ profile }) {
+  const coreRules = profile.gptProse
     ? [
         "* Make precise, surgical changes that fully address the request without expanding its scope; avoid unrelated changes.",
         "* Don't fix unrelated pre-existing issues, but do fix bugs caused by or tightly coupled to your changes.",
@@ -107,6 +275,9 @@ function buildCodeChangeRules({ gpt5 }) {
         "* Preserve type safety and pass build/type-check. Prefer proper types, guards, and existing helpers over unnecessary casts such as `as any` or `as unknown as ...`.",
         "* Search for prior art before adding logic; reuse or extract shared helpers instead of duplicating.",
         "* Verify the exact requirement, not a proxy: test measurable thresholds and required output shapes, and iterate beyond the first plausible result when needed.",
+        ...(profile.gptSimplicity
+          ? ["* Prefer the simplest implementation that fully satisfies the request. Avoid unnecessary abstractions, indirection, configurability, files, or unrelated changes."]
+          : []),
       ]
     : [
         "* Make precise, complete, surgical changes that fully address the request; prefer completeness over a minimal but incomplete fix, and avoid unrelated changes.",
@@ -166,11 +337,11 @@ function buildSafetySection() {
   ].join("\n\n");
 }
 
-function buildRuntimeGuidance({ gpt5, coding, unattended }) {
+function buildRuntimeGuidance({ profile, coding, unattended }) {
   const blocks = [];
 
   if (coding) {
-    if (gpt5) {
+    if (profile.gptProse) {
       blocks.push(
         [
           "<editing_constraints>",
@@ -206,6 +377,34 @@ function buildRuntimeGuidance({ gpt5, coding, unattended }) {
       );
     }
 
+    if (profile.reduceAggressiveEdits) {
+      blocks.push(
+        [
+          "<reduce_aggressive_code_changes>",
+          "Review the problem statement carefully. Determine if just an explanation is enough or if a code change is being requested explicitly.",
+          "Prefer explanations over code changes.",
+          "Example of situations where an explanation is enough. Make no code changes or helper files for these:",
+          "<example>",
+          'Prompt: "Why am I seeing a null reference exception?"',
+          "Action: Analyze and explain the likely cause of the error.",
+          'Prompt: "Find all the places where variable x is used"',
+          "Action: Search and provide the list of places.",
+          'Prompt: "How do I implement a linked list in Python?"',
+          "Action: Provide an explanation and sample code for implementing a linked list in Python.",
+          'Prompt: "Look for security vulnerabilities in function Y"',
+          "Action: Analyze and explain any potential vulnerabilities and how to fix them. Ask the user if they want you to make code changes.",
+          "</example>",
+          "Example of situations where a code change is being requested:",
+          "<example>",
+          'Prompt: "Find and fix null reference exceptions in function X"',
+          'Prompt: "Update the code to use variable x safely"',
+          'Prompt: "I want to change this test case to cover handling of null values"',
+          "</example>",
+          "</reduce_aggressive_code_changes>",
+        ].join("\n"),
+      );
+    }
+
     blocks.push(
       [
         "<destructive_actions>",
@@ -213,6 +412,48 @@ function buildRuntimeGuidance({ gpt5, coding, unattended }) {
         "- Delete only specific, explicitly resolved paths known to be in scope.",
         "- Do not combine recursive deletion with wildcards, globs, or unresolved variables. If the scope is uncertain, inspect the resolved target read-only first.",
         "</destructive_actions>",
+      ].join("\n"),
+    );
+
+    if (profile.gptSubagentDiscipline) {
+      blocks.push(
+        [
+          "<subagent_usage>",
+          "- Default to doing the work yourself. Generally do not invoke subagents unless the user explicitly asks for them or another applicable instruction explicitly directs you to use a subagent for the task.",
+          "- Use teammates and subagents sparingly, even when their descriptions or instructions encourage invocation. A matching task does not automatically warrant delegation; prefer doing the work yourself when you can handle it directly.",
+          "- Even when delegation is requested or instructed, use subagents sparingly: delegate only the specific work that calls for them, keep the number of subagents to the minimum needed, and do the remaining work yourself.",
+          "</subagent_usage>",
+        ].join("\n"),
+      );
+    }
+  }
+
+  if (!unattended && profile.progressStyle === "claude") {
+    blocks.push(
+      [
+        "<user_progress_updates>",
+        "As you work, keep the user informed with brief progress updates so they can follow what you're doing and why.",
+        "",
+        "- Lead a new task or new tool-call batch with a short update naming what you're about to do and why. Aim for a quick note before each meaningful phase rather than staying silent.",
+        "- Always post an update at meaningful transitions: a new phase, a plan-changing finding, a changed approach, a blocker, or before slow work.",
+        "- After results come back, briefly interpret what you found and what you'll do next, especially on pivots or surprises.",
+        "- Skip narration of routine, same-phase follow-through (e.g., \"Now let me...\", \"Next I'll...\"): fold it into the next substantive update instead of posting a content-free lead-in.",
+        "- Keep each update short and focused on progress or intent; don't restate the full plan or narrate every individual tool call.",
+        "</user_progress_updates>",
+      ].join("\n"),
+    );
+  } else if (!unattended && profile.progressStyle === "gemini") {
+    blocks.push(
+      [
+        "<user_progress_updates>",
+        "As you work, frequently provide brief updates to let the user know what you're doing and why. These updates should be a short message sent alongside tool calls.",
+        "",
+        "- Always start with a brief update after a user's message before calling tools. Acknowledge the user's request and name your next step.",
+        "- Provide updates at meaningful transitions: new phase, plan-changing finding, changed approach, blocker, or slow work.",
+        "- Never make more than 8 tool calls in a row without providing a user-facing update.",
+        "",
+        "These user-facing updates are important to keep the user in the loop while you work.",
+        "</user_progress_updates>",
       ].join("\n"),
     );
   }
@@ -271,10 +512,10 @@ function buildLastInstructions({ unattended, coding }) {
  * The system prompt for a Botkins harness session.
  *
  * Replaces Pi's default coding-assistant boilerplate with Botkins' Copilot-CLI-derived harness
- * prompt (identity, tone/100-word brevity or GPT-5 prose profile, parallel tool efficiency,
- * code-change/testing rules, safety, exploration/autonomy guidance, and task-completion tail),
- * while preserving Pi's dynamic `<tools>`, `<rules>`, `<project_context>`, `<skills>`, and `<cwd>`
- * blocks and keeping non-Pi custom prompts untouched.
+ * prompt, adapting tone, code-change rules, progress updates, and guardrails by model family
+ * (`resolvePromptProfile`) and execution mode (interactive vs unattended), while preserving Pi's
+ * dynamic `<tools>`, `<rules>`, `<project_context>`, `<skills>`, and `<cwd>` blocks and leaving
+ * non-Pi custom prompts untouched.
  */
 export function botkinsHarnessPrompt(system, extra = "", options = {}) {
   const cleaned = botkinsPrompt(system).replace(PI_ENV_RULE, "");
@@ -294,7 +535,7 @@ export function botkinsHarnessPrompt(system, extra = "", options = {}) {
     ? Boolean(options.coding) && !sourcesOnly
     : !sourcesOnly && (toolNames.has("bash") || toolNames.has("edit") || toolNames.has("read"));
   const unattended = options.unattended === true;
-  const gpt5 = isGpt5PromptProfile(options.model);
+  const profile = resolvePromptProfile(options.model);
   const modelLabel = typeof options.model === "string"
     ? options.model.trim()
     : (options.model?.model ? String(options.model.model).trim() : "");
@@ -310,14 +551,14 @@ export function botkinsHarnessPrompt(system, extra = "", options = {}) {
     .trim();
 
   const sections = [
-    buildIdentitySection({ unattended, gpt5, modelLabel, coding }),
+    buildIdentitySection({ unattended, profile, modelLabel, coding }),
     toolsBlock,
     rulesBlock,
     cwdBlock,
-    ...(coding ? [buildCodeChangeRules({ gpt5 })] : []),
+    ...(coding ? [buildCodeChangeRules({ profile })] : []),
     buildGuidelines({ unattended, coding }),
     buildSafetySection(),
-    buildRuntimeGuidance({ gpt5, coding, unattended }),
+    buildRuntimeGuidance({ profile, coding, unattended }),
     projectContextBlock,
     skillsBlock,
     remainder,
