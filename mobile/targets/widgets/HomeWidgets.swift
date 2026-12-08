@@ -77,21 +77,17 @@ struct ComputerQuery: EntityQuery {
 
 @available(iOS 17.0, *)
 struct BotkinQuery: EntityQuery {
-  // The Botkin pickers list only the chosen computer's Botkins. Whichever widget or control is being
-  // edited fills its own dependency; the others stay nil.
+  // The Botkin pickers list only the chosen computer's Botkins. Whichever widget is being edited
+  // fills its own dependency; the other stays nil.
   @IntentParameterDependency<BotkinConfiguration>(\.$computer) var single
   @IntentParameterDependency<CrewConfiguration>(\.$computer) var crew
-  @IntentParameterDependency<BotkinControlConfiguration>(\.$computer) var control
 
-  func entities(for identifiers: [String]) async throws -> [BotkinEntity] { every().filter { identifiers.contains($0.id) } }
+  func entities(for identifiers: [String]) async throws -> [BotkinEntity] { Self.every().filter { identifiers.contains($0.id) } }
   func suggestedEntities() async throws -> [BotkinEntity] { shown() }
   func defaultResult() async -> BotkinEntity? { shown().first }
-  private func shown() -> [BotkinEntity] {
-    let chosen = single?.computer.id ?? crew?.computer.id ?? control?.computer.id
-    return every(on: chosen)
-  }
+  private func shown() -> [BotkinEntity] { Self.every(on: single?.computer.id ?? crew?.computer.id) }
   /// Every Botkin, or those of one computer ("inUse", or a computer's id). No choice, or "all": every one.
-  private func every(on computer: String? = nil) -> [BotkinEntity] {
+  static func every(on computer: String? = nil) -> [BotkinEntity] {
     guard let snapshot = Snapshot.load() else { return [] }
     let host = computer == ComputerEntity.inUse.id ? snapshot.inUse : computer == ComputerEntity.all.id ? nil : computer
     return snapshot.ordered.filter { host == nil || $0.id == host }.flatMap { id, computer in
