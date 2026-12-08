@@ -696,3 +696,35 @@ test("messages_fts backfills pre-FTS databases, tracks edits/deletes incremental
   assert.deepEqual(reopened.searchMessagesFts(["post-vacuum rewritten"]), [{ chatId: "c1", seq: 1 }]);
 });
 
+
+test("mcp catalog migration idempotent and untouched by rebuildToolCatalog", (t) => {
+  const dir = tempDir(t);
+  const store = new SqliteWorkspaceStore(dir);
+  const tables = () => store.db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'index') ORDER BY name").all().map((row) => row.name);
+  assert.ok(tables().includes("mcp_tool_catalog"));
+  assert.ok(tables().includes("mcp_server_state"));
+  assert.ok(tables().includes("idx_mcp_tool_catalog_proxy"));
+  const row = { server_key: "k1", server_name: "clock", tool_name: "get_time", proxy_name: "clock__get_time", family: "mcp:clock", short_description: "The time.", definition_json: '{"name":"get_time"}', hash: "h", listed_at: 1, search_text: "clock get time" };
+  store.replaceMcpServerTools("clock-id", [row], { server_key: "k1", last_list_at: 1, failures: 0 });
+  const counts = () => ["mcp_tool_catalog", "mcp_server_state", ...(store._hasMcpFts ? ["mcp_tool_catalog_fts"] : [])].map((name) => store.db.prepare("SELECT COUNT(*) AS n FROM " + name).get().n);
+  const before = counts();
+  assert.deepEqual(before.slice(0, 2), [1, 1]);
+  // A rebuild of the built-in catalog (which deletes every row not in its list) leaves the MCP tables alone.
+  store.rebuildToolCatalog([{ name: "memory_read", family: "memory", short_description: "Read memory.", full_definition_json: "{}", hash: "m" }]);
+  store.rebuildToolCatalog([]);
+  assert.deepEqual(counts(), before);
+  store.close();
+  // Opening the same database again, and running the migration on a database that has the tables, loses nothing.
+  openWorkspaceDb(join(dir, WORKSPACE_DB_FILENAME)).close();
+  const again = new SqliteWorkspaceStore(dir);
+  t.after(() => again.close());
+  const loaded = again.loadMcpCatalog();
+  assert.deepEqual(loaded.tools.map((r) => [r.server_id, r.tool_name, r.proxy_name]), [["clock-id", "get_time", "clock__get_time"]]);
+  assert.equal(loaded.states[0].server_key, "k1");
+  // A later list replaces the server's rows in one go: what it no longer returns is deleted, FTS too.
+  again.replaceMcpServerTools("clock-id", [{ ...row, tool_name: "echo", proxy_name: "clock__echo", hash: "e" }], { server_key: "k1", last_list_at: 2, failures: 0 });
+  assert.deepEqual(again.loadMcpCatalog().tools.map((r) => r.tool_name), ["echo"]);
+  if (again._hasMcpFts) assert.deepEqual(again.db.prepare("SELECT proxy_name FROM mcp_tool_catalog_fts").all().map((r) => r.proxy_name), ["clock__echo"]);
+  again.deleteMcpServer("clock-id");
+  assert.deepEqual(again.loadMcpCatalog(), { tools: [], states: [] });
+});

@@ -845,6 +845,9 @@ export class Workspace {
     for (const entry of this.emotes.values()) clearTimeout(entry.timer);
     this.emotes.clear();
     this.flushSave();
+    // MCP connections close and no list starts after this. The drain is kept as `mcpClosed`: a caller that
+    // removes the folder afterwards awaits it, so no program it started still writes there.
+    this.mcpClosed = this.mcpApps?.close();
     this.sqlite?.close();
   }
   /**
@@ -3438,7 +3441,8 @@ export class Workspace {
     }
     if (allowMcp && isDeferred && Object.keys(pluginMcpServers).length > 0) {
       const pluginExtraServers = Object.entries(pluginMcpServers).map(([name, cfg]) => ({
-        id: "plugin-mcp:" + name,
+        // The catalog's id: two plugins' servers of the same name never share rows.
+        id: "plugin-mcp:" + (pluginSpec.serverOrigins?.[name] ? pluginSpec.serverOrigins[name].pluginId + ":" + pluginSpec.serverOrigins[name].name : name),
         name,
         type: cfg.type ?? (cfg.command ? "stdio" : "http"),
         command: cfg.command,
@@ -3450,6 +3454,8 @@ export class Workspace {
         oauth: !!cfg.oauth,
         enabled: true,
         _directConfig: cfg,
+        // Taken with the config in Plugins.session(), before this turn's waits.
+        ...(typeof pluginSpec.serverTokens?.[name] === "string" && { _token: pluginSpec.serverTokens[name] }),
         ...(cfg.oauth && {
           _auth: async (reason) => {
             const token = await this.plugins.token(bot.id, { server: name, reason });
@@ -3467,7 +3473,7 @@ export class Workspace {
         if (!routed.has(name)) routed.set(name, entry);
       }
     }
-    // Every MCP server Botkins runs for the turn is ready, plugins' too (desktop/turn-timing.mjs).
+    // Every MCP server Botkins runs for the turn has its tools from the catalog, plugins' too (desktop/turn-timing.mjs).
     if (allowMcp) task?.clock?.mark("mcp");
     if (run && !run.panelId && !chat.helper && !access.member && !channelRestricted) {
       await this.claudeArtifacts.primeAvailability().catch(() => {});
@@ -3531,6 +3537,14 @@ export class Workspace {
       }
     }
     if (JSON.stringify(routes) !== routesBefore) this.sessionPrompts.save(prompt.key, prompt.record);
+    // A plugin saved, uninstalled or signed out of since Plugins.session() took this config goes to no harness either.
+    for (const name of Object.keys(pluginMcpServers)) {
+      const origin = pluginSpec.serverOrigins?.[name];
+      const token = pluginSpec.serverTokens?.[name];
+      if (!origin || typeof token !== "string") continue;
+      const id = "plugin-mcp:" + origin.pluginId + ":" + origin.name;
+      if (this.mcpApps.token({ id, name, _directConfig: pluginMcpServers[name] }) !== token) delete pluginMcpServers[name];
+    }
     const mcpServers = {
       ...ownServers,
       ...pluginMcpServers,
@@ -4237,8 +4251,10 @@ export class Workspace {
     return secrets.length ? scrub(text, secrets) : text;
   }
   /** Open sessions reconnect to their MCP servers: a sign-in changed, so what they hold is out of date. */
-  releaseServerSessions() {
+  releaseServerSessions({ pluginId = null } = {}) {
     this.clearCatalogs();
+    // Botkins' own MCP connections were made with the old sign-in too (only one plugin's, when it alone changed).
+    this.mcpApps?.authChanged({ pluginId });
     for (const provider of [...this.providers.list, ...this.providers.harnesses]) provider.releaseSessions({ busy: true }).catch(() => {});
   }
   /**

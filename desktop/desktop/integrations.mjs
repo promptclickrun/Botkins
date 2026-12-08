@@ -609,6 +609,8 @@ export class Integrations {
   removeServer(id) {
     const server = this.server(id);
     this.oauth.cancel(server.id);
+    // Its catalog rows go with it (taken before it leaves the list: Composio's id depends on it).
+    this.ws.mcpApps?.forget(server);
     this.ws.state.mcpServers = this.servers.filter((s) => s.id !== id);
     this.sweep();
     for (const bot of this.ws.state.bots) {
@@ -674,15 +676,19 @@ export class Integrations {
    */
   async testServer(id) {
     const server = this.server(id);
-    const upstream = this.ws.mcpApps.connect(server);
+    // Owned by McpApps: removing the server, or stopping Botkins, closes it mid-test.
+    const { upstream, release } = this.ws.mcpApps.testConnection(server);
+    // Taken before the wait: a list from settings the server no longer has is not kept.
+    const commit = this.ws.mcpApps.commitGuard?.(server, undefined, { ordered: true });
     try {
       const tools = await upstream.tools();
+      if (commit) this.ws.mcpApps.listed(server, tools, commit);
       return { status: "connected", tools: tools.map((tool) => tool.name) };
     } catch (error) {
       return { status: error?.status === 401 ? "needs-auth" : "failed", tools: [] };
     } finally {
       // The answer doesn't wait for a program the test started to stop.
-      void upstream.close();
+      void release();
     }
   }
 
