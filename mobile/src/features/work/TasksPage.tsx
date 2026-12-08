@@ -3,7 +3,6 @@
 import { router, useLocalSearchParams } from "expo-router";
 import {
   AlertTriangle,
-  Bookmark,
   Calendar,
   Check,
   ChevronDown,
@@ -11,11 +10,9 @@ import {
   CircleDashed,
   Layers,
   MessageCircle,
-  Pencil,
   Plus,
   RotateCcw,
   SlidersHorizontal,
-  Trash2,
   User,
 } from "lucide-react-native";
 import { Fragment, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -66,7 +63,8 @@ import {
   type TasksViewMode,
 } from "./taskViews";
 import { openTask, TaskRow } from "./Work";
-import { allFilters, isEmptyFilter, matchesTaskFilter, NO_LANE, presetActive, removeFilter, renameFilter, saveFilter, scopeOf, SWIMLANE_MODES, swimlanesOf, withPreset, type SavedTaskFilter, type TaskFilter } from "./factory";
+import { allFilters, isEmptyFilter, matchesTaskFilter, NO_LANE, presetActive, removeFilter, renameFilter, saveFilter, SWIMLANE_MODES, swimlanesOf, withPreset, type SavedTaskFilter, type SwimlaneMode, type TaskFilter } from "./factory";
+import { filterPicker, GlassPicker, projectPicker, swimlanePicker, TaskPickerRows } from "./TaskPickers";
 
 let lastStage: TaskStage | null = null;
 let lastMode: TasksViewMode = "board";
@@ -335,6 +333,19 @@ export default function TasksPage() {
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: () => setPrefs({ taskFilters: removeFilter(ownFilters, f.id) }) },
     ]);
+  const projectMenu = projectPicker(projects, projectFilter, activeAll.some((t) => !t.projectId));
+  const filterMenu = filterPicker({ presets, active: activePreset, empty: isEmptyFilter(conditions), canSave: canSaveFilters });
+  const laneMenu = swimlanePicker(SWIMLANE_MODES, swimlanes);
+  const pickFilter = (id: string) => {
+    if (id.startsWith("project:")) return setProjectFilter(id.slice("project:".length));
+    if (id.startsWith("lanes:")) return setPrefs({ taskSwimlanes: id.slice("lanes:".length) as SwimlaneMode });
+    if (id === "filter:all") return setConditions({});
+    if (id === "filter-save") return savePreset();
+    if (id === "filter-rename") return activePreset && renamePreset(activePreset);
+    if (id === "filter-delete") return activePreset && deletePreset(activePreset);
+    const preset = presets.find((f) => "filter:" + f.id === id);
+    if (preset && activePreset?.id !== preset.id) applyPreset(withPreset(currentFilter, preset.filter));
+  };
   // Swimlanes ("task-factory-v1"): the Board's list in rows by epic, assignee or priority.
   const swimRows = (list: BotTask[]) =>
     swimlanesOf(list, swimlanes, { epicTitle: (id) => epicMap.get(id)?.title, actorName: (a) => actorDisplayName(a, allBots, people) });
@@ -424,75 +435,14 @@ export default function TasksPage() {
             accessibilityLabel="Tasks view"
           />
 
-          {/* Project filter chips */}
-          {projects.length > 0 && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={{ marginHorizontal: -space.xl }}
-              contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
-            >
-              <Chip label="All projects" selected={!projectFilter} onPress={() => setProjectFilter("")} />
-              {projects.map((p) => (
-                <Chip
-                  key={p.id}
-                  label={p.name}
-                  selected={projectFilter === p.id}
-                  onPress={() => setProjectFilter((cur) => (cur === p.id ? "" : p.id))}
-                />
-              ))}
-              {activeAll.some((t) => !t.projectId) && (
-                <Chip
-                  label="No project"
-                  selected={projectFilter === "__none"}
-                  onPress={() => setProjectFilter((cur) => (cur === "__none" ? "" : "__none"))}
-                />
-              )}
-            </ScrollView>
-          )}
-
-          {/* Saved filters for Board & List ("task-factory-v1"): All, the built-in presets, the person's own, Save */}
-          {(mode === "board" || mode === "list") && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={{ marginHorizontal: -space.xl }}
-              contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
-            >
-              <Chip label="All" selected={isEmptyFilter(conditions)} onPress={() => setConditions({})} />
-              {presets.map((f) => (
-                <Chip
-                  key={f.id}
-                  label={f.name}
-                  icon={f.builtin ? undefined : Bookmark}
-                  selected={activePreset?.id === f.id}
-                  onPress={() => applyPreset(activePreset?.id === f.id ? scopeOf(currentFilter) : withPreset(currentFilter, f.filter))}
-                />
-              ))}
-              {activePreset && !activePreset.builtin && canSaveFilters && (
-                <>
-                  <Chip label="Rename" icon={Pencil} onPress={() => renamePreset(activePreset)} />
-                  <Chip label="Delete" icon={Trash2} onPress={() => deletePreset(activePreset)} />
-                </>
-              )}
-              {!activePreset && !isEmptyFilter(conditions) && canSaveFilters && <Chip label="Save filter" icon={Bookmark} onPress={savePreset} />}
-            </ScrollView>
-          )}
-          {mode === "board" && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={{ marginHorizontal: -space.xl }}
-              contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm, alignItems: "center" }}
-            >
-              <T variant="caption" weight="600" color="muted">
-                Swimlanes
-              </T>
-              {SWIMLANE_MODES.map((m) => (
-                <Chip key={m.id} label={m.label} selected={swimlanes === m.id} onPress={() => setPrefs({ taskSwimlanes: m.id })} />
-              ))}
-            </ScrollView>
-          )}
+          {/* Project, Filter and Swimlanes pickers ("task-factory-v1"): glass pills that open a menu, never a sideways scroll */}
+          <TaskPickerRows
+            project={projects.length > 0 && <GlassPicker testID="tasks-project" name="Project" value={projectMenu.label} actions={projectMenu.actions} onPick={pickFilter} />}
+            rest={[
+              (mode === "board" || mode === "list") && <GlassPicker key="filter" testID="tasks-filter" name="Filter" value={filterMenu.label} actions={filterMenu.actions} onPick={pickFilter} />,
+              mode === "board" && <GlassPicker key="lanes" testID="tasks-lanes" name="Swimlanes" value={laneMenu.value} label={laneMenu.label} actions={laneMenu.actions} onPick={pickFilter} />,
+            ]}
+          />
           {prompt.node}
 
           {/* BOARD VIEW */}
