@@ -272,6 +272,10 @@
   transform-origin: top left;
   animation: island-grow 0.38s var(--island-ease) both;
 }
+/* Room for a step's inspector, which covers the card. */
+.island-card.inspecting {
+  min-height: min(420px, 60vh);
+}
 .island-hd {
   display: flex;
   align-items: center;
@@ -582,13 +586,12 @@
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
-/* The inspector floats under its row, over the list: it never pushes the chat down. */
+/* The inspector covers the card it came from and scrolls inside it: it never pushes the chat
+ * down or hangs below the last message, where the chat can't scroll to it. */
 .island-insp {
   position: absolute;
-  left: 12px;
-  right: -6px;
+  inset: 0;
   z-index: 3;
-  max-height: min(420px, 60vh);
   padding: 14px;
   overflow: auto;
   border-radius: 14px;

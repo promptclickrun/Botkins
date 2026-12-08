@@ -159,12 +159,12 @@ function Chip({ state, label, outcome, since, measure, onClick }: { state: ChipS
 }
 
 /** A finished step in the card's list. */
-function StepRow({ step, fresh, selected, onSelect }: { step: Step; fresh: boolean; selected: boolean; onSelect: (el: HTMLElement) => void }) {
+function StepRow({ step, fresh, selected, onSelect }: { step: Step; fresh: boolean; selected: boolean; onSelect: () => void }) {
   const Icon = stepIcon(step);
   const failed = step.status === "Failed";
   return (
     <li className={fresh ? "new" : undefined}>
-      <button type="button" className={"island-step" + (selected ? " sel" : "") + (failed ? " failed" : "")} aria-expanded={selected} onClick={(e) => onSelect(e.currentTarget)}>
+      <button type="button" className={"island-step" + (selected ? " sel" : "") + (failed ? " failed" : "")} aria-expanded={selected} onClick={onSelect}>
         <span className="island-si" aria-hidden="true"><Icon size={14} /></span>
         <span className="island-step-text">{stepHeadline(step)}</span>
         {failed && <X size={12} className="island-failed" aria-label="Failed" />}
@@ -175,16 +175,19 @@ function StepRow({ step, fresh, selected, onSelect }: { step: Step; fresh: boole
 }
 
 /** The floating inspector for one step, over the list under its row. */
-function Inspector({ step, top, turnStart, turnMs, now, chatId, runId, close }: { step: Step; top: number; turnStart: number; turnMs: number; now: number; chatId?: string; runId?: string; close: () => void }) {
+function Inspector({ step, turnStart, turnMs, now, chatId, runId, close }: { step: Step; turnStart: number; turnMs: number; now: number; chatId?: string; runId?: string; close: () => void }) {
   const Icon = stepIcon(step);
   const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, [step.id]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && close();
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
   }, [close]);
   return (
-    <div ref={box} className="island-insp" style={{ top }} role="dialog" aria-label={stepHeadline(step)}>
+    <div ref={box} className="island-insp" role="dialog" aria-label={stepHeadline(step)}>
       <div className="island-insp-h">
         <span className="island-face small" aria-hidden="true"><Icon size={14} /></span>
         <span className="island-insp-t">
@@ -239,12 +242,12 @@ function Card({ run, who, subtitle, avatar, live, waiting, request, failed, labe
   const recent = useMemo(() => recentSteps(steps), [steps]);
   const done = steps.filter((step) => step.status !== "Running").length;
   const segments = progressSegments(steps, { now: end, waiting, finished: !live });
-  const [selected, setSelected] = useState<{ id: string; top: number }>();
+  const [selected, setSelected] = useState<string>();
   const seen = useRef(new Set(recent.map((step) => step.id)));
   useEffect(() => {
     for (const step of recent) seen.current.add(step.id);
   }, [recent]);
-  const shownStep = selected && steps.find((step) => step.id === selected.id);
+  const shownStep = selected && steps.find((step) => step.id === selected);
   const cost = costText(run);
   const [answering, setAnswering] = useState(false);
   const inline = !!request && answersInline(request);
@@ -264,7 +267,7 @@ function Card({ run, who, subtitle, avatar, live, waiting, request, failed, labe
   };
   const NowIcon = waiting ? Hand : running ? stepIcon(running) : last?.kind === "thought" ? Brain : null;
   return (
-    <section ref={seenRef} className="island-card" data-s={status.key} aria-label="Turn activity">
+    <section ref={seenRef} className={"island-card" + (shownStep ? " inspecting" : "")} data-s={status.key} aria-label="Turn activity">
       <div className="island-hd">
         <span className="island-face" aria-hidden="true">{avatar}</span>
         <span className="island-who">
@@ -308,8 +311,8 @@ function Card({ run, who, subtitle, avatar, live, waiting, request, failed, labe
               key={step.id}
               step={step}
               fresh={!seen.current.has(step.id)}
-              selected={selected?.id === step.id}
-              onSelect={(el) => setSelected(selected?.id === step.id ? undefined : { id: step.id, top: el.offsetTop + el.offsetHeight + 4 })}
+              selected={selected === step.id}
+              onSelect={() => setSelected(selected === step.id ? undefined : step.id)}
             />
           ))}
         </ul>
@@ -341,8 +344,8 @@ function Card({ run, who, subtitle, avatar, live, waiting, request, failed, labe
           <button type="button" className="island-gb" onClick={() => onOpen()}>Log<ArrowUpRight size={12} aria-hidden="true" /></button>
         )}
       </div>
-      {shownStep && selected && (
-        <Inspector step={shownStep} top={selected.top} turnStart={run.time} turnMs={turnMs} now={end} chatId={run.chatId} runId={run.id} close={() => setSelected(undefined)} />
+      {shownStep && (
+        <Inspector step={shownStep} turnStart={run.time} turnMs={turnMs} now={end} chatId={run.chatId} runId={run.id} close={() => setSelected(undefined)} />
       )}
     </section>
   );
