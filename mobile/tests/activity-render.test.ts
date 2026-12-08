@@ -153,6 +153,9 @@ test("an opened receipt is the finished card: the newest 3 steps, each opening i
   const screen = await mount(el(Island, { chatId: "c", group: false, inView: true, item: { kind: "fold", run: { id: "r", time: 0, finished: 6_000, status: "Completed", steps }, line: "Worked 6s · 5 steps", entries: [] } }));
   t.after(screen.unmount);
   const texts = () => screen.root.root.findAllByType("T" as never).map((node) => [node.props.children].flat().join(""));
+  // A finished turn is the one-row chip, whatever Steps and Thinking say; a tap opens the card.
+  assert.ok(!texts().includes("Finished in 6s"));
+  await act(async () => screen.root.root.findByType("Chip" as never).props.onPress());
   assert.ok(texts().includes("Finished in 6s"));
   assert.ok(texts().includes("5/5"));
   const rows = screen.root.root.findAllByType("Tap" as never).filter((node) => /^Read \d/.test(node.props.accessibilityLabel ?? ""));
@@ -203,10 +206,22 @@ test("a turn whose only activity was an update keeps its receipt, and Log opens 
   const item = { kind: "fold", run: { id: "r", time: 0, finished: 30_000, status: "Completed" }, line: "Worked 30s", entries: [{ kind: "text", key: "i1", text: "Halfway there" }] };
   const screen = await mount(el(Island, { chatId: "c", group: false, inView: true, item }));
   t.after(screen.unmount);
+  await act(async () => screen.root.root.findByType("Chip" as never).props.onPress());
   const log = screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityLabel === "Log");
   assert.ok(log, "the finished card has Log");
   await act(async () => log.props.onPress());
   assert.deepEqual(pushed, [{ pathname: "/chat/activity", params: { chatId: "c", runId: "r" } }]);
+});
+
+test("a finished turn is the one-row chip with Steps and Thinking Open, and a tap opens it", async (t) => {
+  const { Island } = islandModule({ "./useElapsedClock": { useElapsedClock: () => 0 }, "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "show", thinking: "show" }) } });
+  const steps = [{ id: "s0", name: "read", label: "Read 0", started: 0, finished: 500, status: "Done" }];
+  const screen = await mount(el(Island, { chatId: "c9", group: false, inView: true, item: { kind: "fold", run: { id: "r9", time: 0, finished: 6_000, status: "Completed", steps }, line: "Worked 6s · 1 step", entries: [] } }));
+  t.after(screen.unmount);
+  assert.equal(screen.root.root.findAllByType("Chip" as never).length, 1, "the finished turn is one row");
+  assert.equal(screen.root.root.findAllByType("StepDetail" as never).length, 0);
+  await act(async () => screen.root.root.findByType("Chip" as never).props.onPress());
+  assert.equal(screen.root.root.findAllByType("Chip" as never).length, 0, "a tap opens the card");
 });
 
 test("a covered conversation releases its reasoning and the focused sheet can read its own", async (t) => {

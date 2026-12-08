@@ -58,13 +58,16 @@ const grow = FadeIn.duration(260).easing(ease).reduceMotion(ReduceMotion.System)
  */
 export const useOpenIslands = create<Record<string, boolean>>(() => ({}));
 export const islandKey = (chatId: string, runId: string) => chatId + ":" + runId;
+/** The finished receipt's own key: a tap that opened the live card must not hold the receipt open. */
+export const receiptKey = (chatId: string, runId: string) => chatId + ":" + runId + ":done";
 /** Flip a turn's island from what it shows now (`open`). */
 export function flipIsland(key: string, open: boolean) {
   useOpenIslands.setState({ [key]: !open });
 }
 /** Whether a turn's island is open: the person's choice for it, else the default for these settings. */
-export function useIslandOpen(key: string, failed: boolean): boolean {
-  const byDefault = useChatPrefs((prefs) => islandExpandedByDefault({ steps: prefs.steps, thinking: prefs.thinking, failed }));
+export function useIslandOpen(key: string, failed: boolean, done = false): boolean {
+  // A finished turn folds to its one-row chip whatever Steps and Thinking say; only a tap on the receipt opens it.
+  const byDefault = useChatPrefs((prefs) => !done && islandExpandedByDefault({ steps: prefs.steps, thinking: prefs.thinking, failed }));
   const chosen = useOpenIslands((state) => state[key]);
   return islandOpen(chosen, byDefault);
 }
@@ -490,11 +493,11 @@ export function receiptChip(run: Pick<Run, "ending">, line: string, ending?: Isl
 
 /** A finished turn whose island stands on its own (no answer to sit under): the done chip, or the finished card. */
 function Receipt({ chatId, bot, group, run, line, ending }: { chatId: string; bot?: Bot; group: boolean; run: Run; line: string; ending?: IslandEnding }) {
-  const key = islandKey(chatId, run.id);
+  const key = receiptKey(chatId, run.id);
   // A turn that ended this session animates into its done chip; one drawn from history is still.
   const fresh = useRef(useApp.getState().running[chatId]?.id === run.id).current;
   const failed = !!run.steps?.some((step) => step.status === "Failed");
-  const open = useIslandOpen(key, failed);
+  const open = useIslandOpen(key, failed, true);
   const toggle = () => flipIsland(key, open);
   if (open) return <IslandReceiptExpanded chatId={chatId} bot={bot} group={group} run={run} line={line} ending={ending} onClose={toggle} />;
   const chip = receiptChip(run, line, ending);

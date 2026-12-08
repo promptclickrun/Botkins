@@ -47,7 +47,7 @@ import { accentOf, type PersonLook } from "./personLook";
 import { DOUBLE_TAP_MS, select, selectionTouch, useSelecting } from "./selecting";
 import { inlineFoldLabel, runActivityMenuSummary } from "./fold";
 import { flipFold, FoldBody, type FoldHold, useOpenFolds } from "./FoldRow";
-import { flipIsland, islandKey, IslandReceiptExpanded, receiptChip, useIslandOpen } from "./Island";
+import { flipIsland, IslandReceiptExpanded, receiptChip, receiptKey, useIslandOpen } from "./Island";
 import type { IslandEnding } from "./islandModel";
 import { IslandChip } from "./IslandChip";
 import { answerText, type Ending, type Item } from "./turn";
@@ -765,9 +765,9 @@ function ReplyFooter({
   const spoken = message.actionCard ? "" : readAloudText(message);
   const showReadAloud = !!spoken;
   const showStamp = timestamps && !!message.time;
-  // The island's receipt shares the live island's key, so a turn opened while it ran stays open once it ends.
-  const foldKey = fold ? (fold.island ? islandKey(chatId, fold.run.id) : chatId + ":" + fold.run.id) : "";
-  const openIsland = useIslandOpen(foldKey, !!fold?.run.steps?.some((step) => step.status === "Failed"));
+  // The receipt has its own key and starts folded to its one row, whatever Steps and Thinking are set to.
+  const foldKey = fold ? (fold.island ? receiptKey(chatId, fold.run.id) : chatId + ":" + fold.run.id) : "";
+  const openIsland = useIslandOpen(foldKey, !!fold?.run.steps?.some((step) => step.status === "Failed"), true);
   const openFold = useOpenFolds((state) => !!(fold && !fold.island && state[foldKey]));
   const open = fold?.island ? openIsland : openFold;
   // A turn that ended while this chat was open animates into its done chip; one from history is drawn still.
