@@ -212,6 +212,7 @@ import { Proactive } from "./proactive.mjs";
 import { HillClimber } from "./hill-climber.mjs";
 import { Reminders } from "./reminders.mjs";
 import { sweepOld } from "./disk-health.mjs";
+import { sweepRouterSandboxes } from "./router-sandbox.mjs";
 import { proposalsFrom } from "./proactive-learning.mjs";
 import { Templates } from "./templates.mjs";
 import { currentBotBundle, templateBundle } from "./link/template-bundle.mjs";
@@ -354,6 +355,8 @@ export class Workspace {
     // Leftovers of background checks and Claude Code runs that a crash or a kill left behind.
     sweepOld(join(dir, "scratch", "checks"));
     sweepOld(join(dir, "harness", "claude-tmp"));
+    // Botkins Router throwaway worktrees a closed app left behind (router-sandbox.mjs).
+    sweepRouterSandboxes(dir).catch(() => {});
     // Every credential is kept in the vault (desktop/vault.mjs). `vaultKey` is the operating
     // system's secret storage for the vault's key; without it the key is a file in the data folder.
     this.vault = new Vault(dir, options?.vaultKey);
@@ -1798,6 +1801,8 @@ export class Workspace {
       quote,
       author: message.author,
       also: message.also,
+      // A retried Botkins Router Cascade draft goes on in its own throwaway worktree (desktop/router.mjs planLegs).
+      ...(recovering && run.router?.plan?.sandbox && !run.router.plan.done && { routerSandbox: run.router.plan.sandbox }),
       context: extra ? (message.context || "") + "\n\n" + extra : message.context,
       // A reaction's prompt is in no message of the chat: a retry takes it from here.
       ...(run.reaction && { message }),
@@ -3234,7 +3239,7 @@ export class Workspace {
     routing?.catch(() => {});
     const previous = task?.recovering && run?.recovery?.botId === bot.id ? run.recovery.route : null;
     const choice = previous?.choice ?? this.effectiveModel(chat);
-    const claudeSessionKey = chat.temporary ? ("tmp-" + (chat.id ?? randomUUID())) : (chat.sessionId ?? chat.id);
+    const claudeSessionKey = chat.routerDraft ? chat.sessionId : chat.temporary ? ("tmp-" + (chat.id ?? randomUUID())) : (chat.sessionId ?? chat.id);
     // A recovered turn goes on where it ran; one saved before program harnesses says only whether Copilot hosted it.
     const { provider, hosted, via } = await this.runnerFor(
       choice,
@@ -3713,6 +3718,7 @@ export class Workspace {
     if (task.stopped || this.closing || !next) return text;
     if (next.replace) {
       task.stream = "";
+      record.replaced = true;
       return next.replace;
     }
     if (!next.revise) return text;
@@ -6141,6 +6147,9 @@ export class Workspace {
       } finally {
         if (task.temporaryFolder) rmSync(task.temporaryFolder, { recursive: true, force: true });
       }
+      const retrying = task.retry && !this.closing && !task.stopped && run.status === "Working";
+      // A routed turn's throwaway worktree goes with the turn, unless the turn is retried (it goes on in it).
+      if ((task.forceFinalized || this.closing) && !retrying && (run.router?.plan || task.routerSandbox)) await this.router.endTurn(run, task).catch(() => {});
       if (task.forceFinalized) return;
       if ((task.retry || this.closing) && !task.stopped && run.status === "Working") return;
       delete run.recovery;
@@ -6154,7 +6163,7 @@ export class Workspace {
       if (chat.dispatchModel?.runId === run.id) delete chat.dispatchModel;
       // A Cascade drafted in its own session and worktree: the chat's own session hears this turn next time, and the
       // worktree goes (nothing of it reached the chat's folder unless it was accepted or repaired).
-      if (task.routerSandbox) {
+      if (task.routerSandbox || run.router?.replaced) {
         const turnLines = chat.messages.filter((m) => m.runId === run.id && (m.role === "user" || m.role === "assistant") && !m.interim);
         const told = forkTranscript(turnLines, bot.name);
         if (told && !chat.temporary) chat.routerCatchUp = [chat.routerCatchUp, told].filter(Boolean).join("\n\n");

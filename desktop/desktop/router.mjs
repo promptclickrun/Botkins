@@ -1424,10 +1424,13 @@ export class Router {
     let timer;
     let text = null;
     let status = "failed";
+    let runner;
     const helper = { abort: async () => session?.abort?.().catch(() => {}) };
     try {
+      task?.helpers?.add?.(helper);
       if (task?.stopped || task?.ended) throw new Error("stopped");
       const { provider, hosted } = await ws.runnerFor(selection);
+      runner = provider?.id;
       if (!provider?.openSession) throw new Error("no provider");
       const folder = join(ws.dir, "scratch", "router-legs");
       mkdirSync(folder, { recursive: true });
@@ -1456,7 +1459,7 @@ export class Router {
       off = session.on?.((event) => {
         if (event?.type === "assistant.usage" && !event.agentId && event.data) usage.push(event.data);
       });
-      task?.helpers?.add?.(helper);
+      if (task?.stopped || task?.ended) throw new Error("stopped");
       const timeout = new Promise((_, reject) => (timer = setTimeout(() => reject(Object.assign(new Error("timed out"), { code: "LEG_TIMEOUT" })), timeoutMs)));
       const result = await Promise.race([session.send({ prompt }, timeoutMs), timeout]);
       const raw = typeof result?.text === "string" ? result.text.trim() : "";
@@ -1477,7 +1480,7 @@ export class Router {
       let output = 0;
       for (const data of usage) {
         const before = run.usage?.requests?.length ?? 0;
-        recordCanvas(run, chat, task, { type: "assistant.usage", agentId, data: { ...data, model: data.model ?? selection.model, workerProvider: selection.provider } });
+        recordCanvas(run, chat, task, { type: "assistant.usage", agentId, data: { ...data, model: data.model ?? selection.model, workerProvider: selection.provider ?? runner } });
         for (const row of (run.usage?.requests ?? []).slice(before)) row.role = role;
         input += data.inputTokens || 0;
         output += data.outputTokens || 0;
@@ -1564,6 +1567,7 @@ export class Router {
       if (box) {
         plan.sandbox = box;
         task.routerSandbox = box;
+        task.context = (task.context || "") + "\n\n[Botkins Router: you work in a copy of this project at " + box.folder + ". Use it, and relative paths, for every file and command: changes there reach the person's folder after review. Never write to the original folder directly.]";
       }
     }
     if (!plan.sandbox) plan.base = workFolder ? await snapshot(workFolder, scratch).catch(() => null) : null;
@@ -1598,7 +1602,7 @@ export class Router {
       const where = plan.sandbox ? plan.sandbox.path : plan.workFolder;
       const base = plan.sandbox?.base ?? plan.base;
       const now = base && where ? await snapshot(where, join(this.ws.dir, "scratch", "router")) : null;
-      const diff = this.scrub(base && now ? await diffTrees(where, base, now) : "");
+      const diff = this.scrub(base && now ? await diffTrees(where, base, now, { withhold: true }) : "");
       const evidence = { request, reply: this.scrub(said), diff, checks: this.scrub(lastCheckOutput(run, plan.startedAt)) };
       if (plan.pattern === "critique") {
         if (!diff.trim()) {

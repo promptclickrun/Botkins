@@ -22,7 +22,8 @@ import {
   revisePrompt,
   routerChoice,
 } from "../desktop/router.mjs";
-import { applySandbox, createSandbox, diffTrees, removeSandbox, snapshot } from "../desktop/router-sandbox.mjs";
+import { applySandbox, createSandbox, diffTrees, isSecretPath, removeSandbox, snapshot, sweepRouterSandboxes } from "../desktop/router-sandbox.mjs";
+import { symlinkSync, utimesSync } from "node:fs";
 import * as routerModule from "../desktop/router.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -171,6 +172,38 @@ test("sandbox: a copy of the folder as it is (uncommitted and untracked too); ap
   t.after(() => rmSync(plain, { recursive: true, force: true }));
   assert.equal(await createSandbox(plain, data, "run-2"), null);
   assert.equal(await snapshot(plain, join(data, "scratch")), null);
+});
+
+test("sandbox safety: the repo's textconv never runs, secret-looking files are withheld, symlinked folders map, old worktrees are swept", async (t) => {
+  const dir = repo(t);
+  const data = mkdtempSync(join(tmpdir(), "botkins-one-root-data-"));
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const marker = join(data, "textconv-ran");
+  writeFileSync(join(dir, ".gitattributes"), "*.js diff=up\n");
+  gitIn(dir, "config", "diff.up.textconv", "sh -c 'touch " + marker + "; cat \"$0\"'");
+  gitIn(dir, "add", "-A");
+  gitIn(dir, "commit", "-qm", "attrs");
+  const before = await snapshot(dir, join(data, "scratch"));
+  writeFileSync(join(dir, "app.js"), FIXED);
+  writeFileSync(join(dir, ".env"), "API_KEY=sk-live-123\n");
+  const after = await snapshot(dir, join(data, "scratch"));
+  const diff = await diffTrees(dir, before, after, { withhold: true });
+  assert.equal(existsSync(marker), false, "the repository's textconv program did not run");
+  assert.match(diff, /\+export const add = \(a, b\) => a \+ b;/);
+  assert.match(diff, /diff --git a\/\.env b\/\.env\n\(contents withheld/);
+  assert.doesNotMatch(diff, /sk-live-123/, "a secret in a new file never reaches a critic");
+  assert.ok(isSecretPath("config/id_ed25519") && isSecretPath("a/b/server.pem") && !isSecretPath("src/env.ts"));
+  // A folder reached through a symlink maps to the same place in the worktree.
+  const link = join(data, "link");
+  symlinkSync(dir, link);
+  const box = await createSandbox(link, data, "run-sym");
+  assert.equal(box.folder, box.path);
+  // A worktree a closed app left behind is swept and pruned.
+  const old = new Date(Date.now() - 2 * 60 * 60_000);
+  utimesSync(box.path, old, old);
+  await sweepRouterSandboxes(data);
+  assert.equal(existsSync(box.path), false);
+  assert.doesNotMatch(gitIn(dir, "worktree", "list"), /router-run-sym/);
 });
 
 // ── End to end, through a real Workspace ───────────────────────────────────────────────────────
@@ -467,6 +500,31 @@ test("Cascade fail-safe: Stop while the judge scores (after the draft wrote) app
   await settle(ws);
   assert.equal(readFileSync(join(folder, "app.js"), "utf8"), "export const add = (a, b) => a - b;\n", "an accepting score after Stop applies nothing");
   assert.equal(gitIn(folder, "status", "--porcelain").trim(), "");
+  assert.deepEqual(readdirSync(join(dataDir, "worktrees")).filter((n) => n.startsWith("router-")), []);
+});
+
+test("Cascade: a retried draft goes on in its own worktree; the worktree goes after", async (t) => {
+  const folder = repo(t);
+  const { ws, log, dataDir } = setup(t, { judge: "SCORE: 4\nok", ...CASCADE });
+  await ws.setRouter({ enabled: true, pool: balancedPool });
+  const chatId = cascadeChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  const send = ws.sendTurn.bind(ws);
+  let first = true;
+  ws.sendTurn = (...args) => {
+    if (first) {
+      first = false;
+      throw new Error("session is disconnected");
+    }
+    return send(...args);
+  };
+  await ws.send(chatId, "find the race in the scheduler and fix it");
+  await settle(ws);
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.equal(run.status, "Completed");
+  const roots = log.sent.filter((s) => s.kind === "root");
+  assert.ok(roots.length >= 1 && roots.every((r) => r.folder.startsWith(join(dataDir, "worktrees"))), "every attempt drafts in the worktree: " + roots.map((r) => r.folder));
+  assert.equal(readFileSync(join(folder, "app.js"), "utf8"), BROKEN, "applied once, after the judge");
   assert.deepEqual(readdirSync(join(dataDir, "worktrees")).filter((n) => n.startsWith("router-")), []);
 });
 

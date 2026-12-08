@@ -10,8 +10,8 @@
 //   the draft was accepted or repaired. `removeSandbox` removes the worktree and prunes it, on every ending.
 // Git runs with the repository's own programs off (projects.mjs SAFE, filter and merge drivers overridden).
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { ENV, filterOverrides, SAFE } from "./projects.mjs";
 
 const TIMEOUT_MS = 60_000;
@@ -78,11 +78,27 @@ export async function snapshot(dir, scratch) {
   }
 }
 
-/** The diff between two trees of `dir`'s repository (binary when asked), or "" when there is none. */
-export async function diffTrees(dir, from, to, { binary = false } = {}) {
+/** Files whose contents never go to another model (a critic or the judge): keys, env files, credentials. */
+const SECRET_PATH = /(^|\/)(\.env(\..*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|credentials(\.json)?|secrets?\.(json|ya?ml|toml)|.*\.(pem|key|p12|pfx|keystore|jks))$/i;
+export const isSecretPath = (path) => SECRET_PATH.test(path);
+
+/**
+ * The diff between two trees of `dir`'s repository (binary when asked), or "" when there is none. The repository's
+ * own diff programs never run (no external diff, no textconv). With `withhold`, a secret-looking file's change is
+ * named but its contents are left out (what critics and the judge read).
+ */
+export async function diffTrees(dir, from, to, { binary = false, withhold = false } = {}) {
   if (!from || !to || from === to) return "";
-  const r = await git(dir, ["diff", "--no-color", "--no-ext-diff", ...(binary ? ["--binary"] : []), from, to]);
-  return r.code === 0 ? r.stdout : "";
+  const r = await git(dir, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", ...(binary ? ["--binary"] : []), from, to]);
+  if (r.code !== 0) return "";
+  if (!withhold) return r.stdout;
+  return r.stdout
+    .split(/(?=^diff --git )/m)
+    .map((part) => {
+      const m = part.match(/^diff --git a\/(.+?) b\/(.+)$/m);
+      return m && (isSecretPath(m[1]) || isSecretPath(m[2])) ? "diff --git a/" + m[1] + " b/" + m[2] + "\n(contents withheld: a secret-looking file)\n" : part;
+    })
+    .join("");
 }
 
 /**
@@ -110,7 +126,11 @@ export async function createSandbox(dir, dataDir, id) {
     await removeSandbox({ root, path });
     return null;
   }
-  const rel = dir === root ? "" : dir.slice(root.length).replace(/^[\\/]+/, "");
+  let rel = "";
+  try {
+    rel = relative(realpathSync(root), realpathSync(dir));
+  } catch {}
+  if (rel.startsWith("..")) rel = "";
   return { root, path, base, folder: rel ? join(path, rel) : path };
 }
 
@@ -139,4 +159,29 @@ export async function removeSandbox(box) {
   if (box.root) await git(box.root, ["worktree", "remove", "--force", box.path]);
   rmSync(box.path, { recursive: true, force: true });
   if (box.root) await git(box.root, ["worktree", "prune"]);
+}
+
+/**
+ * Removes Botkins Router throwaway worktrees a closed app left behind (`<dataDir>/worktrees/router-*` older than an
+ * hour), and prunes them from their repository. Never throws.
+ */
+export async function sweepRouterSandboxes(dataDir, { olderThanMs = 60 * 60_000 } = {}) {
+  const parent = join(dataDir, "worktrees");
+  let names = [];
+  try {
+    names = readdirSync(parent).filter((n) => n.startsWith("router-"));
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const path = join(parent, name);
+    try {
+      if (Date.now() - statSync(path).mtimeMs < olderThanMs) continue;
+    } catch {
+      continue;
+    }
+    const common = await git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    const root = common.code === 0 ? common.stdout.trim().replace(/[\\/]\.git$/, "") : null;
+    await removeSandbox({ root: root && existsSync(root) ? root : null, path });
+  }
 }
