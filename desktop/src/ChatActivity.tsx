@@ -815,6 +815,19 @@ function Elapsed({ since }: { since: number }) {
  * "Worked for 41s · 5 steps" and a chevron, opening to the turn's chapters, with Details for the
  * whole story in the side pane.
  */
+/**
+ * A reply's footer row: what sits under the reply (its receipt, folded line or nothing) fills the row,
+ * and its actions float in at the right end on hover or focus.
+ */
+export function MessageFooter({ children, actions, className }: { children?: ReactNode; actions?: ReactNode; className?: string }) {
+  return (
+    <div className={(className ? className + " " : "") + "msg-footer"}>
+      <div className="msg-footer-main">{children}</div>
+      {actions}
+    </div>
+  );
+}
+
 export function TimelineFold({
   line,
   live = false,
@@ -846,7 +859,7 @@ export function TimelineFold({
   inline?: boolean;
   /** True when a folded dispatch failed in this turn: show a subtle alert icon instead of the check mark. */
   failed?: boolean;
-  /** Hover message actions rendered on the same baseline when `inline` is set. */
+  /** Hover message actions, floated in at the right end of the row when `inline` is set. */
   inlineActions?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -858,23 +871,32 @@ export function TimelineFold({
     onToggle?.();
     setOpen((value) => !value);
   };
+  const foldLine = (
+    <button className={"timeline-fold-line" + (failed ? " failed" : "")} aria-expanded={live ? undefined : open} onClick={toggle}>
+      {!live && (inline ? (
+        failed ? <CircleAlert size={13} className="fold-status-icon failed" aria-hidden="true" /> : <Check size={13} className="fold-status-icon" aria-hidden="true" />
+      ) : avatar)}
+      <span>
+        {line}
+        {live && since !== undefined && <> · <Elapsed since={since} /></>}
+        {count && " · " + count}
+      </span>
+      {!live && <ChevronRight size={inline ? 12 : 14} className="fold-chevron" aria-hidden="true" />}
+    </button>
+  );
   return (
     <section className={"timeline-fold" + (live ? " live" : "") + (inline ? " inline" : "")} aria-label={live ? "Turn status" : "Turn activity"}>
-      <div className="turn-rails">
-        <button className={"timeline-fold-line" + (failed ? " failed" : "")} aria-expanded={live ? undefined : open} onClick={toggle}>
-          {!live && (inline ? (
-            failed ? <CircleAlert size={13} className="fold-status-icon failed" aria-hidden="true" /> : <Check size={13} className="fold-status-icon" aria-hidden="true" />
-          ) : avatar)}
-          <span>
-            {line}
-            {live && since !== undefined && <> · <Elapsed since={since} /></>}
-            {count && " · " + count}
-          </span>
-          {!live && <ChevronRight size={inline ? 12 : 14} className="fold-chevron" aria-hidden="true" />}
-        </button>
-        {todoRail}
-        {inline && inlineActions}
-      </div>
+      {inline ? (
+        <MessageFooter className="turn-rails" actions={inlineActions}>
+          {foldLine}
+          {todoRail}
+        </MessageFooter>
+      ) : (
+        <div className="turn-rails">
+          {foldLine}
+          {todoRail}
+        </div>
+      )}
       {open && !live && (
         <div className="timeline-fold-body">
           {body}

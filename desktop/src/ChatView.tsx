@@ -61,6 +61,7 @@ import { ChatAttachments } from "./ChatMedia";
 import { MediaLightbox } from "./MediaGalleryModal";
 import {
   InterimUpdate,
+  MessageFooter,
   ReasoningUpdate,
   RunCards,
   TaskChip,
@@ -1298,6 +1299,12 @@ function ChatViewBody({
     );
   }
 
+  // A reply with nothing under it keeps the same footer row, so its actions float in at the same right-edge spot.
+  // A person's bubble keeps its own actions, under the bubble's right edge.
+  function restFooter(m: Message, i: number) {
+    return m.role === "user" ? actions(m, i) : <MessageFooter actions={actions(m, i)} />;
+  }
+
   function cardCaptureFromEvent(e: React.MouseEvent) {
     const el = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-card-capture]");
     if (!el) return undefined;
@@ -1427,7 +1434,7 @@ function ChatViewBody({
       <Reactions state={state} message={m} botId={chat.botId} />
       {turnTagUnder(m, index)}
       {usageUnder(m, index)}
-      {footer ?? actions(m, index)}
+      {footer ?? restFooter(m, index)}
     </article>
   );
 
@@ -1604,10 +1611,9 @@ function ChatViewBody({
       if (index !== lastReplyIndex) return undefined;
       if (canInlineReceipt) {
         return (
-          <div className="msg-footer">
+          <MessageFooter actions={actions(message, index)}>
             <IslandReceipt inline run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />
-            {actions(message, index)}
-          </div>
+          </MessageFooter>
         );
       }
       if (canInlineFold) {
@@ -1615,7 +1621,7 @@ function ChatViewBody({
           <TimelineFold
             key="completed-fold"
             inline
-                inlineActions={actions(message, index)}
+            inlineActions={actions(message, index)}
             line={line}
             live={false}
             since={run.time}
@@ -2218,7 +2224,7 @@ function ChatViewBody({
                         </small>
                       ))}
                       {usageUnder(m, i)}
-                      {actions(m, i)}
+                      {restFooter(m, i)}
                     </>}
                   </article>
                   )

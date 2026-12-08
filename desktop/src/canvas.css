@@ -376,10 +376,6 @@ article > .interim-update {
   align-items: center;
   gap: 6px;
 }
-.timeline-fold.inline .turn-rails {
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
 .turn-rails .canvas-chip {
   flex: none;
   white-space: nowrap;
@@ -425,18 +421,54 @@ article > .interim-update {
 .timeline-fold.inline .msg-actions {
   margin: 0;
 }
+/* The reply's footer: the receipt and its line take the whole row. The actions take no room at rest
+   and float in over its right end on hover or focus, with the end of the row faded out under them. */
 .msg-footer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  margin-top: 4px;
+}
+.msg-footer-main {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  margin-top: 4px;
+  flex: 1;
+  min-width: 0;
+  /* The mask stays until the actions have faded out, so the text never shows through them. */
+  transition: mask-image 0s 0.12s, -webkit-mask-image 0s 0.12s;
+  transition-behavior: allow-discrete;
 }
 .msg-footer > .msg-actions {
+  position: absolute;
+  top: 50%;
+  right: 0;
   margin: 0;
+  transform: translateY(-50%);
 }
-.msg-footer > .msg-actions:only-child {
+article:hover .msg-footer > .msg-footer-main,
+article:focus-within .msg-footer > .msg-footer-main {
+  transition-delay: 0s;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 150px), transparent calc(100% - 122px));
+  mask-image: linear-gradient(90deg, #000 calc(100% - 150px), transparent calc(100% - 122px));
+}
+/* An open receipt card fills the row: the actions go back under it, in the flow. */
+.msg-footer:has(.island-card) {
+  flex-wrap: wrap;
+}
+.msg-footer:has(.island-card) > .msg-footer-main {
+  flex-basis: 100%;
+}
+article .msg-footer:has(.island-card) > .msg-footer-main {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.msg-footer:has(.island-card) > .msg-actions {
+  position: static;
   margin-left: -6px;
+  transform: none;
 }
 .timeline-fold.live .timeline-fold-line {
   margin-top: 6px;
@@ -1179,10 +1211,6 @@ article {
   pointer-events: none;
   transition: opacity 0.12s;
 }
-article.assistant > .msg-actions,
-article.command > .msg-actions {
-  margin: 4px 0 0 -6px;
-}
 article.user > .msg-actions {
   position: absolute;
   top: 100%;
@@ -1193,6 +1221,12 @@ article:hover .msg-actions,
 article:focus-within .msg-actions {
   opacity: 1;
   pointer-events: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg-actions,
+  .msg-footer-main {
+    transition: none;
+  }
 }
 .msg-actions button {
   color: var(--muted);

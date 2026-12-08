@@ -65,11 +65,12 @@
     --island-shine: #fff;
   }
 }
-/* Finished: under the answer, or inline in the reply's footer beside its actions. */
+/* Finished: under the answer, or inline in the reply's footer, where it takes the whole row. */
 .island-slot.done {
   margin: -2px 0 14px;
 }
 .island-slot.inline {
+  flex: 1;
   margin: 0;
   min-width: 0;
 }
