@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Botkins Router replay: scores a router policy offline against saved routed runs.
 //
-//   node test/router-replay.mjs [--db <workspace.db>] [--policy builtin|<dir of lite/balanced/ultra.json>] [--json]
+//   node test/router-replay.mjs [--db <workspace.db>] [--policy legacy|builtin|shipped|<dir>] [--until <ISO time>] [--json]
 //   node test/router-replay.mjs --fixture <runs.json> [--policy ...] [--json]
 //
 // It opens workspace.db read-only, loads every run whose `runs.data` has a `router` trace, and replays the
@@ -180,31 +180,61 @@ export function estimate(m, level, pattern, critics, model) {
  * A policy, as replay reads it: `{ name, version, parent(level), required(scores, level), promote(level, needed,
  * scores), plan(scores, level, parentTier, inputs) -> { pattern, rule?, critics? } }`.
  */
-export function builtinPolicy() {
+const promote = (level, needed) => level === "ultra" && needed === "frontier";
+
+/**
+ * The policy on main before Router v2.1 (commit 9e93ff94), frozen here so every later table is compared with the
+ * same baseline: the same Route bars as today, and `choosePattern`'s Critique bars (`critiqueAt`, `critiqueNeeds`)
+ * with two reviewers and no verifiable or long gate.
+ */
+const LEGACY = {
+  lite: { critiqueAt: 0.8, critiqueNeeds: "frontier" },
+  balanced: { critiqueAt: 0.68, critiqueNeeds: "balanced" },
+  ultra: { critiqueAt: 0.48, critiqueNeeds: "balanced" },
+};
+export function legacyPolicy() {
+  const table = R.BUILTIN_POLICY;
   return {
-    name: "builtin",
-    version: "router.mjs LEVELS (main)",
-    parent: (level) => R.LEVELS[level].parent,
-    required: (scores, level) => R.requiredTier(scores, level),
-    promote: (level, needed) => level === "ultra" && needed === "frontier",
+    name: "legacy",
+    version: "main 9e93ff94 (pre-v2.1)",
+    parent: (level) => table[level].parent,
+    required: (scores, level) => R.requiredTier(scores, level, table[level]),
+    promote,
     plan: (scores, level, parentTier) => {
-      const chosen = R.choosePattern(scores, level, parentTier);
-      return { pattern: chosen.pattern, rule: chosen.reason, critics: chosen.pattern === "critique" ? 2 : 0 };
+      const required = R.requiredTier(scores, level, table[level]);
+      const bar = LEGACY[level];
+      const trivial = R.ruleInputs(scores).trivial;
+      if (!trivial && R.hardness(scores) >= bar.critiqueAt && RANK[required] >= RANK[bar.critiqueNeeds]) return { pattern: "critique", rule: "hard-work", critics: 2 };
+      if (RANK[required] > RANK[parentTier]) return { pattern: "cascade", rule: "needs-" + required, critics: 0 };
+      return { pattern: "single", rule: "parent-fits", critics: 0 };
     },
   };
 }
 
-/**
- * The rule inputs a run is replayed with. Saved runs have no `verifiable` or `long`, so both are rebuilt from the
- * saved scores: verifiable = tools >= 0.5 and max(code, debugging) >= 0.5; long = tools >= 0.5 and complexity >= 0.5.
- * A run whose scores carry `verifiable` (a decision model that answered it) uses that probability instead.
- */
-export function inputsOf(scores) {
-  const tools = scores.tools ?? 0;
-  const verifiable = Number.isFinite(scores.verifiable) ? scores.verifiable >= 0.5 : tools >= 0.5 && Math.max(scores.code ?? 0, scores.debugging ?? 0) >= 0.5;
-  const long = tools >= 0.5 && (scores.complexity ?? 0) >= 0.5;
-  return { verifiable, long, source: { verifiable: Number.isFinite(scores.verifiable) ? "recorded" : "derived", long: "derived" } };
+/** A policy from rule tables (`{ lite, balanced, ultra }`, as loadPolicies returns them). */
+export function tablePolicy(tables, name) {
+  return {
+    name,
+    version: R.ROUTER_LEVELS.map((l) => tables[l].version).join(" / "),
+    parent: (level) => tables[level].parent,
+    required: (scores, level) => R.requiredTier(scores, level, tables[level]),
+    promote,
+    plan: (scores, level, parentTier) => {
+      const chosen = R.orchestrate(scores, level, parentTier, { policy: tables[level] });
+      return { pattern: chosen.pattern, rule: chosen.rule, critics: chosen.critics };
+    },
+  };
 }
+/** The built-in fallback table in router.mjs. */
+export const builtinPolicy = () => tablePolicy(R.BUILTIN_POLICY, "builtin");
+
+/**
+ * The rule inputs a run is replayed with: router.mjs ruleInputs, the same rule a live turn uses. Saved runs have no
+ * `verifiable` or `long`, so both are rebuilt from the saved scores: verifiable = tools >= 0.5 and max(code,
+ * debugging) >= 0.5; long = tools >= 0.5 and complexity >= 0.5. A run whose scores carry `verifiable` (a decision
+ * model that answered it) uses that probability instead, and is marked recorded.
+ */
+export const inputsOf = (scores) => R.ruleInputs(scores);
 
 // ── Replay ─────────────────────────────────────────────────────────────────────────────────────────
 
@@ -319,17 +349,24 @@ function args(argv) {
   return out;
 }
 
-export async function policyFrom(spec) {
-  if (!spec || spec === "builtin") return builtinPolicy();
-  if (typeof R.filePolicy === "function") return R.filePolicy(resolve(spec));
-  throw new Error("This router.mjs has no policy files; use --policy builtin.");
+/** `legacy`, `builtin`, `shipped` (router-policy/*.json, the default) or a folder of <level>.json files. */
+export function policyFrom(spec = "shipped") {
+  if (spec === "legacy") return legacyPolicy();
+  if (spec === "builtin") return builtinPolicy();
+  const dir = spec === "shipped" ? R.POLICY_DIR : resolve(spec);
+  const problems = [];
+  const tables = R.loadPolicies(dir, { log: (line) => problems.push(line) });
+  if (problems.length) throw new Error(problems.join("\n"));
+  return tablePolicy(tables, spec === "shipped" ? "router-policy" : dir);
 }
 
 async function main() {
   const a = args(process.argv.slice(2));
+  const until = a.until ? Date.parse(a.until) : Infinity;
+  if (Number.isNaN(until)) throw new Error("--until takes an ISO time, such as 2026-12-08T03:24Z.");
   const source = a.fixture ? loadFixture(a.fixture) : loadDb(a.db ?? join(process.env.BOTKINS_DATA ?? join(homedir(), ".local/share/botkins/data"), "workspace.db"));
-  const policy = await policyFrom(a.policy);
-  const summary = summarize(replay(source.runs, policy));
+  const policy = policyFrom(a.policy);
+  const summary = summarize(replay(source.runs.filter((r) => !(r.time > until)), policy));
   process.stdout.write(a.json ? JSON.stringify(summary, null, 2) + "\n" : markdown(summary) + "\n");
 }
 

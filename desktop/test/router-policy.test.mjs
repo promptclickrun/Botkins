@@ -39,25 +39,34 @@ async function settle(ws) {
 }
 const scores = (o = {}) => ({ tier: "balanced", tierP: { fast: 0.2, balanced: 0.6, frontier: 0.2 }, reasoning: 0.2, code: 0.2, debugging: 0.1, tools: 0.2, complexity: 0.1, ...o });
 const SIMPLE = scores({ tierP: { fast: 0.9, balanced: 0.08, frontier: 0.02 }, code: 0, complexity: 0.05 });
-const NEEDS_FRONTIER = scores({ tierP: { fast: 0.02, balanced: 0.08, frontier: 0.9 }, complexity: 0.3 });
-const HUGE = scores({ tierP: { fast: 0, balanced: 0.05, frontier: 0.95 }, complexity: 0.95, code: 0.95, reasoning: 0.9 });
+// Long, verifiable work (tools, code, complexity): the only work the v2.1 tables send to a workflow.
+const NEEDS_FRONTIER = scores({ tierP: { fast: 0.02, balanced: 0.08, frontier: 0.9 }, complexity: 0.55, code: 0.8, tools: 0.85 });
+const HUGE = scores({ tierP: { fast: 0, balanced: 0.05, frontier: 0.95 }, complexity: 0.95, code: 0.95, reasoning: 0.9, tools: 0.9 });
 
 // ── Pure policy ────────────────────────────────────────────────────────────────────────────────
 
-test("matrix: every level can run Single, Cascade and Critique, and simple work stays Single", () => {
+test("matrix (v2.1): workflows only for long, verifiable work; Lite never critiques; simple work stays Single", () => {
   for (const level of ROUTER_LEVELS) {
     const parent = LEVELS[level].parent;
     assert.equal(choosePattern(SIMPLE, level, parent).pattern, "single", level + ": simple work is Single");
-    assert.equal(choosePattern(NEEDS_FRONTIER, level, parent).pattern, "cascade", level + ": work past the parent cascades");
-    assert.equal(choosePattern(HUGE, level, parent).pattern, "critique", level + ": huge, risky work gets Critique");
+    assert.equal(choosePattern(NEEDS_FRONTIER, level, parent).pattern, "cascade", level + ": long verifiable work past the parent");
+    assert.equal(choosePattern(HUGE, level, parent).pattern, level === "lite" ? "cascade" : "critique", level + ": huge, risky work");
   }
-  // The bars differ: Ultra critiques work Lite and Balanced only cascade.
-  const medium = scores({ tierP: { fast: 0.05, balanced: 0.25, frontier: 0.7 }, complexity: 0.65 });
-  assert.equal(choosePattern(medium, "ultra", "balanced").pattern, "critique");
-  assert.equal(choosePattern(medium, "balanced", "balanced").pattern, "cascade");
-  assert.equal(choosePattern(medium, "lite", "fast").pattern, "cascade");
-  // Lite needs a frontier need for Critique: hard work the decision model doesn't think needs frontier stays cheaper.
-  assert.notEqual(choosePattern(scores({ tierP: { fast: 0.3, balanced: 0.6, frontier: 0.1 }, complexity: 0.95 }), "lite", "fast").pattern, "critique");
+  // Critic counts come from the rule: Balanced 1, Ultra 2.
+  assert.equal(choosePattern(HUGE, "balanced", "balanced").critics, 1);
+  assert.equal(choosePattern(HUGE, "ultra", "balanced").critics, 2);
+  // The same hard work without tools (a chat turn) is Single at every level, and so is short verifiable work.
+  const noTools = { ...HUGE, tools: 0.1 };
+  const short = { ...HUGE, complexity: 0.3, reasoning: 0.2 };
+  for (const level of ROUTER_LEVELS) {
+    assert.equal(choosePattern(noTools, level, LEVELS[level].parent).pattern, "single", level + ": no tools is Single");
+    assert.equal(choosePattern(short, level, LEVELS[level].parent).pattern, "single", level + ": short verifiable work is Single");
+  }
+  // Ultra cascades long verifiable work under its Critique bar only while its root is below frontier.
+  const middling = { ...NEEDS_FRONTIER, reasoning: 0.1, complexity: 0.55, code: 0.6 };
+  assert.equal(choosePattern(middling, "ultra", "balanced").pattern, "cascade");
+  assert.equal(choosePattern(middling, "ultra", "balanced").rule, "ultra.cascade-below-frontier");
+  assert.equal(choosePattern(middling, "ultra", "frontier").pattern, "single", "a frontier root runs Single");
 });
 
 test("per-role effort: each role at each level gets its own reasoning effort, and only one the model offers", () => {
@@ -76,7 +85,7 @@ test("per-role effort: each role at each level gets its own reasoning effort, an
 test("depth guard: recursive pattern fan-out stops at MAX_DEPTH while policy keeps propagating for model routing", () => {
   assert.deepEqual(
     { ...choosePattern(HUGE, "ultra", "balanced", { depth: MAX_DEPTH }) },
-    { pattern: "single", required: "frontier", reason: "hard-work", limit: "depth", wanted: "critique" },
+    { pattern: "single", required: "frontier", reason: "hard-work", limit: "depth", wanted: "critique", rule: "ultra.critique-verifiable", policyVersion: LEVELS.ultra.version, critics: 0 },
   );
   // Multi-level tasks below MAX_DEPTH still get full Cascade and Critique without an arbitrary worker cap.
   assert.equal(choosePattern(HUGE, "ultra", "balanced", { depth: 3 }).pattern, "critique");

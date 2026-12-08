@@ -8,9 +8,16 @@ runs.
 
 ```sh
 cd desktop
-node test/router-replay.mjs --db ~/.local/share/botkins/data/workspace.db --policy builtin
-node test/router-replay.mjs --db ~/.local/share/botkins/data/workspace.db --policy builtin --json
+DB=~/.local/share/botkins/data/workspace.db
+node test/router-replay.mjs --db $DB --policy legacy --until 2026-12-08T03:24Z    # this baseline
+node test/router-replay.mjs --db $DB --policy shipped --until 2026-12-08T03:24Z   # router-policy/*.json
+node test/router-replay.mjs --db $DB --policy <folder of lite/balanced/ultra.json> --until 2026-12-08T03:24Z
 ```
+
+`--until` pins the run set, so later runs in a live workspace don't move the numbers. `--json` prints the same report
+as JSON, with every run's rule and whether each input was recorded or derived. `legacy` is the pre-v2.1
+`choosePattern` frozen in the harness. The first commit of this PR scored main's own `choosePattern` with the same
+numbers below.
 
 The harness opens `workspace.db` read-only. It calls no model and no network. Two runs on the same database give
 the same output.
@@ -22,7 +29,7 @@ the same output.
   usage. Skipped runs are reported, never counted as Single.
 - Date range: 2026-12-07 00:17 UTC to 2026-12-08 03:23 UTC. 51 chats. Levels: 50 Balanced, 82 Ultra, 0 Lite.
 
-## Baseline (built-in policy)
+## Baseline (legacy policy, main 9e93ff94)
 
 | Level | Runs | Single | Cascade | Critique | Workflow | Est. cost | Median cost | Est. wall | Median wall | Cache breaks | Cold legs | Recorded workflow | Agrees with recorded |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -61,3 +68,38 @@ same one a live turn uses when the decision model doesn't answer `verifiable` (`
 
 Each input is marked `recorded` or `derived` in the JSON report. On this baseline every input is derived (19
 verifiable, 31 long, 16 both).
+
+## Router v2.1 tables (`router-policy/*.json`, version 2.1.0)
+
+Same 132 runs, same method:
+
+| Level | Runs | Single | Cascade | Critique | Workflow | Est. cost | Median cost | Est. wall | Median wall | Cache breaks | Cold legs | Recorded workflow | Agrees with recorded |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| balanced | 50 | 96% | 4% | 0% | 4% | $18.63 | $0.108 | 124.9 min | 26.7 s | 1 | 3.3 | 12% | 88% |
+| ultra | 82 | 86.6% | 0% | 13.4% | 13.4% | $80.09 | $0.517 | 352.8 min | 86.7 s | 1 | 40 | 52.4% | 57.3% |
+| **all** | 132 | 90.2% | 1.5% | 8.3% | 9.8% | $98.72 | $0.253 | 477.7 min | 42.1 s | 2 | 43.3 | 37.1% | 68.9% |
+
+- Workflow share 45.5% to 9.8% (target: 15% or less).
+- Estimated cost $200.28 to $98.72 (down 51%). Estimated wall time 773 to 478 minutes. Cold worker legs 215 to 43.
+- Cache breaks are unchanged (2): the tables don't change when the sticky parent moves.
+
+How the thresholds were picked (all on these runs):
+
+| Ultra Critique bar (hardness) | Ultra workflow | Overall workflow | Est. cost |
+|---|---|---|---|
+| 0.48 (the old `critiqueAt`) | 15.9% | 11.4% | $121.79 |
+| 0.60 | 15.9% | 11.4% | $121.79 |
+| **0.70 (shipped)** | 13.4% | 9.8% | $98.72 |
+| 0.80 | 12.2% | 9.1% | $98.70 |
+
+0.70 is the lowest bar that keeps Ultra itself under 15%. 0.80 saves almost nothing more and drops one more
+long verifiable turn. Balanced keeps Critique (1 critic) for multi-file work only (complexity and hardness 0.85 or
+more), so Ultra remains the level most willing to spend. Moving Ultra's Cascade rule ahead of Critique changed
+nothing on these runs.
+
+## Tie-breaking
+
+The regex `MODEL_BENCHMARKS` table no longer breaks ties inside a tier: price decides, then pool order. Replay
+scores cost and time, not answer quality, so it can't show that the table helps. With no measured benefit, the
+spec's default (drop it from tie-breaking) applies.
+`modelAffinity` stays only in the scope-jump check in `Router.prepare`.

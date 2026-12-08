@@ -342,7 +342,8 @@ const decideFor = (body) => {
   return {
     answers: {
       tier: { type: "choice", choice: hard ? "frontier" : "balanced", probabilities: p },
-      reasoning: { noul: 0.2 }, code: { noul: 0.2 }, debugging: { noul: 0.1 }, tools: { noul: 0.2 }, complexity: { noul: 0.1 },
+      // "hard" is long, verifiable coding work, so the v2.1 workflow gate lets it Cascade.
+      reasoning: { noul: 0.2 }, code: { noul: hard ? 0.8 : 0.2 }, debugging: { noul: 0.1 }, tools: { noul: hard ? 0.85 : 0.2 }, complexity: { noul: hard ? 0.6 : 0.1 },
     },
     usage: { input_tokens: 120, output_tokens: 4 },
   };

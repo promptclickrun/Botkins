@@ -37,7 +37,7 @@ function decisions(body) {
   const huge = /huge/.test(text);
   const p = tierP(text);
   return {
-    answers: { tier: { type: "choice", choice: Object.entries(p).sort((a, b) => b[1] - a[1])[0][0], probabilities: p }, reasoning: { noul: huge ? 0.9 : 0.3 }, code: { noul: huge ? 0.95 : 0.2 }, debugging: { noul: 0.1 }, tools: { noul: 0.3 }, complexity: { noul: huge ? 0.95 : 0.2 } },
+    answers: { tier: { type: "choice", choice: Object.entries(p).sort((a, b) => b[1] - a[1])[0][0], probabilities: p }, reasoning: { noul: huge ? 0.9 : 0.3 }, code: { noul: huge ? 0.95 : 0.2 }, debugging: { noul: 0.1 }, tools: { noul: huge ? 0.9 : 0.3 }, complexity: { noul: huge ? 0.95 : 0.2 } },
     usage: { input_tokens: 150, output_tokens: 6 },
   };
 }

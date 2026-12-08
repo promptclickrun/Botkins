@@ -1,0 +1,75 @@
+{
+  "pool": [
+    { "provider": "claude", "model": "sonnet", "tier": "balanced" },
+    { "provider": "claude", "model": "opus", "tier": "frontier" },
+    { "provider": "codex", "model": "gpt-6.2-astra", "tier": "frontier", "roles": ["frontier", "reviewer"] }
+  ],
+  "runs": [
+    {
+      "id": "r1", "chatId": "c1", "time": 1000000, "finished": 1028000,
+      "router": { "level": "balanced", "pattern": "single", "boundary": "new", "workers": [],
+        "scores": { "tier": "balanced", "tierP": { "fast": 0.2, "balanced": 0.7, "frontier": 0.1 }, "reasoning": 0.2, "code": 0.1, "debugging": 0.05, "tools": 0.3, "complexity": 0.2 } },
+      "usage": { "requests": [ { "model": "claude-sonnet-5-5", "input": 400, "output": 200, "cacheRead": 30000, "cacheWrite": 0, "cost": 0.11 } ] }
+    },
+    {
+      "id": "r2", "chatId": "c2", "time": 2000000, "finished": 2571000,
+      "router": { "level": "ultra", "pattern": "critique", "boundary": "new",
+        "workers": [
+          { "model": "opus", "provider": "claude", "role": "draft", "tier": "frontier", "ok": true, "id": "a1" },
+          { "model": "gpt-6.2-astra", "provider": "codex", "role": "review", "tier": "reviewer", "ok": true, "id": "a2" },
+          { "model": "sonnet", "provider": "claude", "role": "review", "tier": "balanced", "ok": true, "id": "a3" },
+          { "model": "opus", "provider": "claude", "role": "revise", "tier": "frontier", "ok": true, "id": "a4" }
+        ],
+        "scores": { "tier": "balanced", "tierP": { "fast": 0.1, "balanced": 0.5, "frontier": 0.4 }, "reasoning": 0.84, "code": 0.17, "debugging": 0.04, "tools": 0.94, "complexity": 0.84 } },
+      "route": [
+        { "kind": "decision", "started": 2000100, "finished": 2000800 },
+        { "kind": "draft", "agentId": "a1", "started": 2001000, "finished": 2201000 },
+        { "kind": "review", "agentId": "a2", "started": 2201000, "finished": 2351000 },
+        { "kind": "review", "agentId": "a3", "started": 2201000, "finished": 2301000 },
+        { "kind": "revise", "agentId": "a4", "started": 2351000, "finished": 2501000 }
+      ],
+      "usage": { "requests": [
+        { "model": "claude-opus-5-5", "input": 300, "output": 900, "cacheRead": 20000, "cost": 0.6, "agent": "a1" },
+        { "model": "gpt-6.2-astra", "input": 300, "output": 400, "cacheRead": 10000, "cost": 0.4, "agent": "a2" },
+        { "model": "claude-sonnet-5-5", "input": 300, "output": 400, "cacheRead": 10000, "cost": 0.2, "agent": "a3" },
+        { "model": "claude-opus-5-5", "input": 300, "output": 900, "cacheRead": 20000, "cost": 0.7, "agent": "a4" },
+        { "model": "gpt-6.1-terra", "input": 500, "output": 600, "cacheRead": 40000, "cost": 0.5 }
+      ] }
+    },
+    {
+      "id": "r3", "chatId": "c3", "time": 3000000, "finished": 3300000,
+      "router": { "level": "ultra", "pattern": "critique", "boundary": "new",
+        "workers": [
+          { "model": "opus", "provider": "claude", "role": "draft", "tier": "frontier", "ok": true, "id": "b1" },
+          { "model": "gpt-6.2-astra", "provider": "codex", "role": "review", "tier": "reviewer", "ok": true, "id": "b2" },
+          { "model": "sonnet", "provider": "claude", "role": "review", "tier": "balanced", "ok": true, "id": "b3" },
+          { "model": "opus", "provider": "claude", "role": "revise", "tier": "frontier", "ok": true, "id": "b4" }
+        ],
+        "scores": { "tier": "frontier", "tierP": { "fast": 0.02, "balanced": 0.3, "frontier": 0.68 }, "reasoning": 0.8, "code": 0.9, "debugging": 0.5, "tools": 0.9, "complexity": 0.9 } },
+      "route": [
+        { "kind": "draft", "agentId": "b1", "started": 3001000, "finished": 3101000 },
+        { "kind": "review", "agentId": "b2", "started": 3101000, "finished": 3161000 },
+        { "kind": "review", "agentId": "b3", "started": 3101000, "finished": 3151000 },
+        { "kind": "revise", "agentId": "b4", "started": 3161000, "finished": 3261000 }
+      ],
+      "usage": { "requests": [
+        { "model": "claude-opus-5-5", "input": 300, "output": 900, "cost": 0.5, "agent": "b1" },
+        { "model": "gpt-6.2-astra", "input": 300, "output": 400, "cost": 0.3, "agent": "b2" },
+        { "model": "claude-sonnet-5-5", "input": 300, "output": 400, "cost": 0.1, "agent": "b3" },
+        { "model": "claude-opus-5-5", "input": 300, "output": 900, "cost": 0.6, "agent": "b4" },
+        { "model": "claude-opus-5-5", "input": 500, "output": 600, "cost": 0.4 }
+      ] }
+    },
+    {
+      "id": "r4", "chatId": "c4", "time": 4000000, "finished": 4030000,
+      "router": { "level": "ultra", "pattern": "single", "fallback": "decision-timeout", "workers": [] },
+      "usage": { "requests": [ { "model": "claude-sonnet-5-5", "input": 100, "output": 50, "cost": 0.05 } ] }
+    },
+    {
+      "id": "r5", "chatId": "c5", "time": 5000000, "finished": 5020000,
+      "router": { "level": "balanced", "pattern": "single", "workers": [],
+        "scores": { "tier": "fast", "tierP": { "fast": 0.8, "balanced": 0.15, "frontier": 0.05 }, "reasoning": 0.1, "code": 0, "debugging": 0, "tools": 0.2, "complexity": 0.1 } },
+      "usage": { "requests": [] }
+    }
+  ]
+}

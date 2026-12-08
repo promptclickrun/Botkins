@@ -17,6 +17,7 @@ import {
   inferTier,
   isHardTurn,
   isRouterChoice,
+  LEVELS,
   modelAffinity,
   pick,
   requiredTier,
@@ -106,11 +107,16 @@ test("the level and the scores pick the cheapest pattern that meets the bar", ()
   assert.equal(requiredTier(scores({ tierP: { fast: 0.1, balanced: 0.3, frontier: 0.6 } }), "balanced"), "frontier");
   assert.equal(requiredTier(scores({ tierP: { fast: 0.1, balanced: 0.3, frontier: 0.6 } }), "lite"), "balanced", "Lite escalates only when very sure");
   assert.equal(choosePattern(scores(), "balanced", "balanced").pattern, "single", "the parent fits");
-  assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 } }), "balanced", "balanced").pattern, "cascade");
-  assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 }, complexity: 0.55 }), "balanced", "balanced").pattern, "cascade", "Balanced's Critique bar is higher than Ultra's");
-  assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 }, complexity: 0.55 }), "ultra", "balanced").pattern, "critique", "Ultra critiques moderately hard work that Balanced cascades");
-  assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 }, complexity: 0.9 }), "balanced", "balanced").pattern, "critique", "Balanced runs Critique for large, risky work");
-  assert.equal(choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 }, complexity: 0.9 }), "ultra", "balanced").pattern, "critique");
+  // Frontier-tier work without tools or checkable changes is a chat turn: Single, and the trace says why.
+  const chatty = choosePattern(scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 } }), "balanced", "balanced");
+  assert.deepEqual([chatty.pattern, chatty.reason, chatty.rule], ["single", "short-or-unverifiable", "balanced.single"]);
+  const work = (o) => scores({ tierP: { fast: 0, balanced: 0.2, frontier: 0.8 }, tools: 0.85, code: 0.8, ...o });
+  assert.equal(choosePattern(work({ complexity: 0.55 }), "balanced", "balanced").pattern, "cascade", "Balanced's Critique bar is higher than Ultra's");
+  assert.equal(choosePattern(work({ complexity: 0.55 }), "ultra", "balanced").pattern, "cascade", "under Ultra's Critique bar, a balanced root cascades");
+  assert.equal(choosePattern(work({ complexity: 0.75 }), "ultra", "balanced").pattern, "critique", "Ultra critiques long verifiable work Balanced cascades");
+  assert.equal(choosePattern(work({ complexity: 0.75 }), "balanced", "balanced").pattern, "cascade");
+  assert.equal(choosePattern(work({ complexity: 0.9 }), "balanced", "balanced").pattern, "critique", "Balanced runs Critique for long multi-file work");
+  assert.equal(choosePattern(work({ complexity: 0.9 }), "ultra", "balanced").pattern, "critique");
   assert.equal(choosePattern(null, "ultra", "balanced").pattern, "single", "no scores: the sticky parent alone");
   assert.equal(effortFor("lite", { efforts: ["low", "high"] }), "low");
   assert.equal(effortFor("ultra", { efforts: ["low", "medium", "high", "xhigh"] }, { hard: true }), "high");
@@ -249,20 +255,24 @@ const pool = [
   { provider: "copilot", model: "mid-1", tier: "balanced" },
   { provider: "copilot", model: "big-1", tier: "frontier" },
 ];
-const answerOf = (tierP, extra = {}) => (body) =>
-  body.questions.accept
+// Frontier-heavy work in these stubs is long, verifiable coding work (tools, code, complexity), so the v2.1 workflow
+// gate (verifiable && long) lets it Cascade or Critique; everything else stays Single.
+const answerOf = (tierP, extra = {}) => (body) => {
+  const heavy = (tierP.frontier ?? 0) >= 0.5;
+  return body.questions.accept
     ? { answers: { accept: { noul: extra.accept ?? 0.2 } }, usage: { input_tokens: 90 } }
     : {
         answers: {
           tier: { type: "choice", choice: Object.entries(tierP).sort((a, b) => b[1] - a[1])[0][0], probabilities: tierP },
           reasoning: { noul: extra.reasoning ?? 0.2 },
-          code: { noul: extra.code ?? 0.2 },
+          code: { noul: extra.code ?? (heavy ? 0.8 : 0.2) },
           debugging: { noul: 0.1 },
-          tools: { noul: 0.2 },
-          complexity: { noul: extra.complexity ?? 0.1 },
+          tools: { noul: extra.tools ?? (heavy ? 0.85 : 0.2) },
+          complexity: { noul: extra.complexity ?? (heavy ? 0.6 : 0.1) },
         },
         usage: { input_tokens: 300, output_tokens: 6 },
       };
+};
 
 test("off by default: no router in the catalog, no decision call, the turn runs as before", async (t) => {
   const { ws, calls, log } = setup(t, { answer: answerOf({ fast: 0.9, balanced: 0.05, frontier: 0.05 }) });
@@ -299,8 +309,13 @@ test("a routed chat stays on one sticky parent across turns (one decision call p
   const bases = [...ws.sessionPrompts.records.values()].filter((r) => r.chatId === chat.id).map((r) => r.basis);
   assert.equal(new Set(bases).size, 1, "one prompt basis for the parent across turns");
   assert.equal(calls.length, 2, "one decision call per routed turn");
+  assert.ok(calls.every((c) => c.questions.verifiable?.type === "noul" && c.questions.tools), "verifiable rides the same call");
   const replies = ws.chat(chat.id).messages.filter((m) => m.role === "assistant");
   assert.equal(replies.at(-1).router.pattern, "single");
+  // Every trace says which rule fired under which policy version, on the run and on the reply.
+  for (const run of runs) assert.deepEqual([run.router.rule, run.router.policyVersion], ["balanced.single", LEVELS.balanced.version]);
+  assert.equal(replies.at(-1).router.rule, "balanced.single");
+  assert.equal(replies.at(-1).router.policyVersion, LEVELS.balanced.version);
   assert.equal(replies.at(-1).router.level, "balanced");
   assert.ok(ws.state.decisionCalls.some((c) => c.kind === "router"));
 });
@@ -367,6 +382,7 @@ test("fail-open: a decision error leaves the turn on its sticky model and says w
   const reply = ws.chat(chat.id).messages.findLast((m) => m.role === "assistant");
   assert.match(reply.text, /^answer from/);
   assert.ok(reply.router.fallback, "the trace says it fell back");
+  assert.deepEqual([reply.router.rule, reply.router.policyVersion], ["balanced.single", LEVELS.balanced.version], "a fallback trace is labeled too");
   // The decision still shows as a handoff that stayed on the chat's model, with the reason.
   const decided = ws.state.runs[0].route[0];
   assert.equal(decided.kind, "decision");
@@ -684,7 +700,7 @@ test("Sentinel P1: unpriced decision call preserves null USD saving and separate
   assert.equal(run.router.savedTokens, 0);
 });
 
-test("benchmark task affinity ranks UI/UX & architecture vs debug/review models and Lite stays cheapest", () => {
+test("tie-break inside a tier is price, then pool order (no benchmark affinity)", () => {
   const realPool = [
     { provider: "codex", model: "gpt-6.1-terra", tier: "balanced" },
     { provider: "codex", model: "gpt-6.2-sol", tier: "balanced" },
@@ -692,37 +708,21 @@ test("benchmark task affinity ranks UI/UX & architecture vs debug/review models 
     { provider: "claude", model: "sonnet", tier: "balanced" },
     { provider: "claude", model: "opus", tier: "frontier" },
     { provider: "codex", model: "gpt-6.2-astra", tier: "frontier" },
-    { provider: "copilot", model: "gemini-4-carbon", tier: "reviewer" },
-    { provider: "claude", model: "fable", tier: "reviewer" },
-    { provider: "copilot", model: "gpt-6-luna", tier: "fast" },
+    { provider: "copilot", model: "unpriced-a", tier: "reviewer" },
+    { provider: "copilot", model: "unpriced-b", tier: "reviewer" },
   ];
   const catalog = realPool.map((e) => ({ id: e.model, provider: e.provider, name: e.model, available: true, vision: true, efforts: ["low", "medium", "high"] }));
-  const env = {
-    catalog,
-    providers: { for: (e) => ({ id: e.provider }), isEnabled: () => true },
-    holds: { heldFor: () => null },
-  };
-  const router = { enabled: true, pool: realPool, preferPlan: true };
-
-  // Frontend/UI: Gemini 4 Neon wins balanced, Opus wins frontier, Gemini 4 Carbon wins reviewer.
-  assert.equal(candidates(router, "balanced", env, { domain: "frontend", level: "balanced" })[0].entry.model, "gemini-4-neon");
-  assert.equal(candidates(router, "frontier", env, { domain: "frontend", level: "ultra" })[0].entry.model, "opus");
-  assert.equal(candidates(router, "reviewer", env, { domain: "frontend", level: "ultra" })[0].entry.model, "gemini-4-carbon");
-
-  // Architecture: Opus wins frontier, Gemini 4 Neon / GPT-6.2 Sol lead balanced.
-  assert.equal(candidates(router, "frontier", env, { domain: "architecture", level: "ultra" })[0].entry.model, "opus");
-  assert.equal(candidates(router, "balanced", env, { domain: "architecture", level: "balanced" })[0].entry.model, "gemini-4-neon");
-
-  // Debugging / PR review / backend wiring: GPT-6.2 Astra wins frontier, GPT-6.2 Sol wins balanced.
-  assert.equal(candidates(router, "frontier", env, { domain: "debug_review", level: "ultra" })[0].entry.model, "gpt-6.2-astra");
-  assert.equal(candidates(router, "balanced", env, { domain: "debug_review", level: "balanced" })[0].entry.model, "gpt-6.2-sol");
-
-  // Lite stays cheapest-first (gpt-6.1-terra in balanced) while Ultra general prefers quality over cheapest.
-  assert.equal(candidates(router, "balanced", env, { domain: "general", level: "lite" })[0].entry.model, "gpt-6.1-terra");
-  assert.notEqual(candidates(router, "balanced", env, { domain: "general", level: "ultra" })[0].entry.model, "gpt-6.1-terra");
-
-  // Unrecognized models fall back to neutral affinity (5) and still sort cleanly without errors.
-  assert.equal(modelAffinity({ id: "custom-model-x" }).frontend, 5);
+  const env = { catalog, providers: { for: (e) => ({ id: e.provider }), isEnabled: () => true }, holds: { heldFor: () => null } };
+  const prices = { "gpt-6.1-terra": 1, "gpt-6.2-sol": 3, "gemini-4-neon": 2, sonnet: 3, opus: 10, "gpt-6.2-astra": 8 };
+  env.price = { cost: ({ model }) => prices[model] ?? null };
+  const router = { enabled: true, pool: realPool };
+  const order = (tier) => candidates(router, tier, env).map((c) => c.entry.model);
+  assert.deepEqual(order("balanced"), ["gpt-6.1-terra", "gemini-4-neon", "gpt-6.2-sol", "sonnet"], "cheapest first; Sol before Sonnet on a price tie by pool order");
+  assert.deepEqual(order("frontier"), ["gpt-6.2-astra", "opus"]);
+  assert.deepEqual(order("reviewer"), ["unpriced-a", "unpriced-b"], "unpriced models keep pool order");
+  // A domain or level no longer reorders a tier.
+  assert.deepEqual(candidates(router, "balanced", env, { domain: "frontend", level: "ultra" }).map((c) => c.entry.model), order("balanced"));
+  assert.equal(modelAffinity({ id: "custom-model-x" }).frontend, 5, "affinity stays only for the scope-jump check");
   assert.equal(inferTier({ id: "gpt-6.1-terra" }), "balanced");
   assert.equal(inferTier({ id: "gemini-4-neon" }), "balanced");
   assert.equal(inferTier({ id: "gemini-4-carbon" }), "frontier");
@@ -734,15 +734,17 @@ test("calibrated thresholds: realistic Decision-1.1 scores trigger Cascade/Criti
   // Real Alfie Main chat turn: "read the code and mock up better options" (frontierP=0.248, reasoning=0.484, code=0.429).
   const uiRedesign = { tier: "balanced", tierP: { fast: 0.08, balanced: 0.67, frontier: 0.248 }, domain: "frontend", domainP: { frontend: 0.8, general: 0.2 }, reasoning: 0.484, code: 0.429, debugging: 0.08, tools: 0.72, complexity: 0.42 };
   assert.equal(requiredTier(uiRedesign, "ultra"), "frontier");
-  assert.equal(choosePattern(uiRedesign, "ultra", "balanced").pattern, "cascade");
+  // Code 0.43 is under the verifiable bar: a mock-up turn stays Single in v2.1 (it was Cascade before).
+  assert.equal(choosePattern(uiRedesign, "ultra", "balanced").pattern, "single");
   assert.equal(isHardTurn(uiRedesign), true);
   assert.equal(taskDomain(uiRedesign), "frontend");
 
   // Real PR review turn (frontierP=0.32, reasoning=0.597, code=0.73, debugging=0.42, complexity=0.726).
   const prReview = { tier: "balanced", tierP: { fast: 0.04, balanced: 0.64, frontier: 0.32 }, domain: "debug_review", domainP: { debug_review: 0.85, general: 0.15 }, reasoning: 0.597, code: 0.73, debugging: 0.42, tools: 0.79, complexity: 0.726 };
   assert.equal(requiredTier(prReview, "balanced"), "frontier");
-  assert.equal(choosePattern(prReview, "balanced", "balanced").pattern, "critique");
-  assert.equal(choosePattern(prReview, "ultra", "balanced").pattern, "critique");
+  // Long and verifiable: Ultra critiques it (2 critics); Balanced keeps Critique for multi-file work and cascades this.
+  assert.equal(choosePattern(prReview, "balanced", "balanced").pattern, "cascade");
+  assert.deepEqual([choosePattern(prReview, "ultra", "balanced").pattern, choosePattern(prReview, "ultra", "balanced").critics], ["critique", 2]);
 
   // Short operational command ("Unlock my front door") with high stakes complexity but clear fast tier and no code/debug/reasoning stays Single.
   const unlockDoor = { tier: "fast", tierP: { fast: 0.66, balanced: 0.31, frontier: 0.03 }, reasoning: 0.07, code: 0.01, debugging: 0.01, tools: 0.9, complexity: 0.58 };
