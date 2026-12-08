@@ -57,57 +57,77 @@ test("one run changing draws one Activity row and hidden working rows stop pulsi
   assert.equal(screen.root.root.findAllByType("Pulse").filter((node) => node.props.text === "102 steps").length, 3);
 });
 
-test("ten island clock ticks update ten time labels without rereading the turn or its collapsed list", async (t) => {
-  const motion = { duration() { return this; }, reduceMotion() { return this; } };
+/** Island.tsx with its native pieces and heavy neighbours stubbed. */
+function islandModule(over: Record<string, unknown> = {}) {
+  const motion = { duration() { return this; }, easing() { return this; }, reduceMotion() { return this; } };
+  return phoneModule("../src/features/chat/Island", {
+    "react-native": { View: "View", StyleSheet: { hairlineWidth: 0.5 } },
+    "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, Easing: { bezier: () => (t: number) => t }, FadeIn: motion, ReduceMotion: {} },
+    "lucide-react-native": { ArrowUpRight: "Arrow", ChevronsDownUp: "Collapse", Clock: "Clock", Hand: "Hand", X: "X" }, "expo-router": {},
+    "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "show", thinking: "show" }) },
+    "@/state/hooks": { useCan: () => true }, "@/state/link": {},
+    "@/ui": ui, "@/ui/Shimmer": { Shimmer: "Shimmer" }, "./WorkRows": { stepIcon: () => "Icon" },
+    "./workers": { useChatWorkers: () => [] }, "./IslandChip": { IslandChip: "Chip" }, "./RunActivity": { StepDetailBody: "StepDetail" },
+    "./request/focus": { focusRequest: () => {} }, "./costMeter": { usd: (v) => "$" + v },
+    ...over,
+  });
+}
+
+test("ten island clock ticks redraw only the clock, never the turn's card or its steps", async (t) => {
   const useTime = create(() => 10_000);
   let headings = 0;
-  let lists = 0;
-  let timeLabels = 0;
-  const { Island } = phoneModule("../src/features/chat/Island", {
-    "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
-    "./Aside": { UpdateBody: "UpdateBody" },
-    "./workers": { useChatWorkers: () => [] },
-    "react-native": { View: "View", StyleSheet: {}, useWindowDimensions: () => ({ fontScale: 1, height: 800 }) },
-    "react-native-svg": {}, "lucide-react-native": { ChevronRight: "Chevron", Brain: "Brain" }, "expo-router": {},
-    "react-native-reanimated": { __esModule: true, default: { View: "Animated" }, FadeInDown: motion, LinearTransition: motion, ReduceMotion: {}, LayoutAnimationConfig: "Layout" },
-    "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "show", thinking: "show" }) },
-    "@/ui": ui, "@/ui/Shimmer": { Shimmer: "Shimmer" }, "./WorkRows": { stepIcon: () => "Icon" },
+  let recent = 0;
+  let clocks = 0;
+  const { Island } = islandModule({
     "./useElapsedClock": { useElapsedClock: (on) => useTime((now) => on ? now : 0) },
     "./islandModel": {
       ...model,
-      islandFacts: (...args) => { timeLabels++; return model.islandFacts(...args); },
+      islandClock: (...args) => { clocks++; return model.islandClock(...args); },
       thinkingHeading: (run) => { headings++; return model.thinkingHeading(run); },
-      islandLines: (...args) => { lists++; return model.islandLines(...args); },
+      recentSteps: (...args) => { recent++; return model.recentSteps(...args); },
     },
   });
-  const steps = Array.from({ length: 3 }, (_, i) => ({ id: "s" + i, name: "read", started: i, status: "Done" }));
+  const steps = Array.from({ length: 3 }, (_, i) => ({ id: "s" + i, name: "read", label: "Read " + i, started: i, finished: i + 1, status: "Done" }));
   const run = { id: "r", time: 1000, status: "Working", steps, reasoning: [{ id: "a", started: 4, text: "**Reading** Some reasoning" }] };
   const item = { kind: "fold", live: true, run };
   const screen = await mount(el(Island, { chatId: "c", group: false, item, inView: true }));
   t.after(screen.unmount);
-  const mountLists = lists;
-  headings = lists = timeLabels = 0;
+  assert.equal(screen.root.root.findAllByType("Chip" as never).length, 0, "Open: it starts as the card");
+  const mountRecent = recent;
+  headings = recent = clocks = 0;
   for (let i = 1; i <= 10; i++) await act(async () => useTime.setState(10_000 + i * 1000, true));
-  t.diagnostic(JSON.stringify({ timeLabels, headings, lists, mountLists }));
-  assert.deepEqual({ timeLabels, headings, lists, mountLists }, { timeLabels: 10, headings: 0, lists: 0, mountLists: 1 });
+  t.diagnostic(JSON.stringify({ clocks, headings, recent, mountRecent }));
+  assert.deepEqual({ clocks, headings, recent, mountRecent }, { clocks: 10, headings: 0, recent: 0, mountRecent: 1 });
 });
 
-test("a collapsed receipt does not format every thought when it scrolls into view", async (t) => {
+test("a collapsed receipt is the done chip and formats nothing when it scrolls into view", async (t) => {
   let formatted = 0;
-  const motion = { duration() { return this; }, reduceMotion() { return this; } };
-  const { Island } = phoneModule("../src/features/chat/Island", {
-    "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
-    "./Aside": { UpdateBody: "UpdateBody" },
-    "./workers": { useChatWorkers: () => [] },
-    "react-native": { View: "View" }, "react-native-svg": {}, "lucide-react-native": { Check: "Check", ChevronRight: "Chevron" }, "expo-router": {},
-    "react-native-reanimated": { FadeInDown: motion, LinearTransition: motion, ReduceMotion: {} },
-    "@/ui": ui, "@/ui/Shimmer": {}, "./WorkRows": {}, "./useElapsedClock": {}, "@/state/chatPrefs": {},
+  const { Island } = islandModule({
+    "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "folded", thinking: "folded" }) },
+    "./useElapsedClock": {},
     "./islandModel": { ...model, thoughtParts: (text) => { formatted++; return model.thoughtParts(text); } },
   });
   const entries = Array.from({ length: 100 }, (_, i) => ({ kind: "thought", key: String(i), text: "**Thinking** About " + i }));
-  const screen = await mount(el(Island, { chatId: "c", group: false, inView: true, item: { kind: "fold", run: { id: "r" }, line: "Worked 48s", entries } }));
+  const screen = await mount(el(Island, { chatId: "c", group: false, inView: true, item: { kind: "fold", run: { id: "r", time: 0, finished: 48_000 }, line: "Worked 48s", entries } }));
   t.after(screen.unmount);
+  const chip = screen.root.root.findByType("Chip" as never);
+  assert.deepEqual([chip.props.state, chip.props.label], ["done", "Worked 48s"]);
   assert.equal(formatted, 0);
+});
+
+test("an opened receipt is the finished card: the newest 3 steps, each opening its detail only when tapped", async (t) => {
+  const { Island } = islandModule({ "./useElapsedClock": { useElapsedClock: () => 0 } });
+  const steps = Array.from({ length: 5 }, (_, i) => ({ id: "s" + i, name: "read", label: "Read " + i, started: i * 1000, finished: i * 1000 + 500, status: "Done" }));
+  const screen = await mount(el(Island, { chatId: "c", group: false, inView: true, item: { kind: "fold", run: { id: "r", time: 0, finished: 6_000, status: "Completed", steps }, line: "Worked 6s · 5 steps", entries: [] } }));
+  t.after(screen.unmount);
+  const texts = () => screen.root.root.findAllByType("T" as never).map((node) => [node.props.children].flat().join(""));
+  assert.ok(texts().includes("Finished in 6s"));
+  assert.ok(texts().includes("5/5"));
+  const rows = screen.root.root.findAllByType("Tap" as never).filter((node) => /^Read \d/.test(node.props.accessibilityLabel ?? ""));
+  assert.deepEqual(rows.map((row) => row.props.accessibilityLabel), ["Read 4, done", "Read 3, done", "Read 2, done"]);
+  assert.equal(screen.root.root.findAllByType("StepDetail" as never).length, 0, "no step detail until one is opened");
+  await act(async () => rows[1].props.onPress());
+  assert.equal(screen.root.root.findByType("StepDetail" as never).props.step.id, "s3");
 });
 
 test("a covered conversation releases its reasoning and the focused sheet can read its own", async (t) => {

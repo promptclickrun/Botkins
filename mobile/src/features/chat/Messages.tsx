@@ -20,7 +20,7 @@ import { chatRuns } from "./contextMath";
 import { chatLine, type CostRun, runningApi } from "./costMeter";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
-import { showToast } from "@/state/store";
+import { showToast, useApp } from "@/state/store";
 import { bubbleFitsContent, resolveAgentBubble } from "./agentBubble";
 import { MessageTimestamp } from "./MessageDates";
 import { speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
@@ -47,7 +47,8 @@ import { accentOf, type PersonLook } from "./personLook";
 import { DOUBLE_TAP_MS, select, selectionTouch, useSelecting } from "./selecting";
 import { inlineFoldLabel, runActivityMenuSummary } from "./fold";
 import { flipFold, FoldBody, type FoldHold, useOpenFolds } from "./FoldRow";
-import { flipIsland, IslandReceiptExpanded, useOpenIslands } from "./Island";
+import { flipIsland, islandKey, IslandReceiptExpanded, useIslandOpen } from "./Island";
+import { IslandChip } from "./IslandChip";
 import { answerText, type Ending, type Item } from "./turn";
 import { FACE_INDENT, mostIcon } from "./WorkRows";
 import { openLink } from "@/ui/LinkHold";
@@ -757,17 +758,20 @@ function ReplyFooter({
   const spoken = message.actionCard ? "" : readAloudText(message);
   const showReadAloud = !!spoken;
   const showStamp = timestamps && !!message.time;
-  const foldKey = fold ? chatId + ":" + fold.run.id + (fold.island ? ":done" : "") : "";
-  const openIsland = useOpenIslands((state) => !!(fold?.island && state[foldKey]));
+  // The island's receipt shares the live island's key, so a turn opened while it ran stays open once it ends.
+  const foldKey = fold ? (fold.island ? islandKey(chatId, fold.run.id) : chatId + ":" + fold.run.id) : "";
+  const openIsland = useIslandOpen(foldKey, !!fold?.run.steps?.some((step) => step.status === "Failed"));
   const openFold = useOpenFolds((state) => !!(fold && !fold.island && state[foldKey]));
   const open = fold?.island ? openIsland : openFold;
+  // A turn that ended while this chat was open animates into its done chip; one from history is drawn still.
+  const fresh = useRef(!!fold?.island && useApp.getState().running[chatId]?.id === fold.run.id).current;
   const lineRef = useRef<ComponentRef<typeof View>>(null);
   const wholeRef = useRef<ComponentRef<typeof View>>(null);
   const wasRef = useRef<number | null>(null);
 
   const flipCurrent = () => {
     if (!fold) return;
-    if (fold.island) flipIsland(foldKey);
+    if (fold.island) flipIsland(foldKey, open);
     else flipFold(foldKey);
   };
   const toggle = () => {
@@ -787,7 +791,8 @@ function ReplyFooter({
   }, [open, holdFold]);
 
   if (!showReadAloud && !showStamp && !fold) return null;
-  const inline = fold ? inlineFoldLabel(fold) : null;
+  // With the island, the receipt is its done chip or finished card under the line, not words on it.
+  const inline = fold && !fold.island ? inlineFoldLabel(fold) : null;
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <View ref={wholeRef} collapsable={false}>
@@ -828,13 +833,15 @@ function ReplyFooter({
           </>
         )}
       </View>
-      {fold && open && (
-        fold.island ? (
-          <IslandReceiptExpanded chatId={chatId} run={fold.run} line={fold.line} entries={fold.entries} bots={bots} onClose={toggle} />
+      {fold?.island ? (
+        open ? (
+          <IslandReceiptExpanded chatId={chatId} bot={bot} run={fold.run} line={fold.line} onClose={toggle} />
         ) : (
-          <FoldBody chatId={chatId} run={fold.run} entries={fold.entries} bot={bot} bots={bots} />
+          <IslandChip state="done" label={fold.line} fresh={fresh} onPress={toggle} hint="Shows the steps" />
         )
-      )}
+      ) : fold && open ? (
+        <FoldBody chatId={chatId} run={fold.run} entries={fold.entries} bot={bot} bots={bots} />
+      ) : null}
     </View>
   );
 }

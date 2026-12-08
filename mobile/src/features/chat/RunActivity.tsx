@@ -32,15 +32,11 @@ import { isVoiceTranscriptInterim } from "./turn";
 const STATUS_TONE: Record<string, Tone> = { Working: "accent", Completed: "success", "Needs you": "danger", Stopped: "neutral", Interrupted: "warning" };
 
 /**
- * One step: its state, its label and how long it took. A tap shows its input and output. A step
- * that came without them (`more`, "step-details-v1") reads them from the computer when it opens,
- * and again when it finishes; `chatId` and `runId` say which step that is.
+ * A step's input and output, read from the computer when it came without them (`more`,
+ * "step-details-v1") and `fetches` is true, and again when it finishes.
  */
-export function StepRow({ step, chatId, runId, startOpen = false, helperName, follow = false }: { step: Step; chatId?: string; runId?: string; /** The step a person tapped in a chat's fold. */ startOpen?: boolean; helperName?: string; follow?: boolean }) {
-  const { colors } = useTheme();
-  const [open, setOpen] = useState(startOpen);
+function useStepDetail(step: Step, chatId: string | undefined, runId: string | undefined, fetches: boolean) {
   const [detail, setDetail] = useState<StepDetail | "failed">();
-  const fetches = open && !!step.more && !!chatId && !!runId;
   const stepId = step.id;
   const finished = step.finished;
   useEffect(() => {
@@ -56,8 +52,60 @@ export function StepRow({ step, chatId, runId, startOpen = false, helperName, fo
   }, [fetches, chatId, runId, stepId, finished]);
   const read = typeof detail === "object" ? detail : undefined;
   const effectiveStep: Step = read ? { ...step, input: read.input ?? step.input, output: read.output ?? step.output } : step;
+  return { detail, effectiveStep };
+}
+
+/** One step's detail as read: a spinner while it is read, its command, its diff, or its input and output. */
+function StepDetailContent({ step, effectiveStep, detail, fetches, follow }: { step: Step; effectiveStep: Step; detail: StepDetail | "failed" | undefined; fetches: boolean; follow: boolean }) {
+  const { colors } = useTheme();
   const parsed = parseStepInput(effectiveStep);
   const coding = isCodingKind(parsed.kind);
+  return (
+    <>
+      {fetches && !detail ? (
+        <ActivityIndicator color={colors.muted} style={{ alignSelf: "flex-start" }} />
+      ) : fetches && detail === "failed" ? (
+        <T variant="footnote" color="muted">
+          Couldn't read this step from your computer.
+        </T>
+      ) : follow && !effectiveStep.input && !effectiveStep.progress && !effectiveStep.output && !parsed.command && !parsed.filePath ? (
+        <T variant="footnote" color="muted">{step.status === "Running" ? "Waiting for progress…" : "No additional details."}</T>
+      ) : coding ? (
+        parsed.kind === "command" ? (
+          <CommandCard step={effectiveStep} parsed={parsed} live={step.status === "Running"} />
+        ) : (
+          <DiffCard step={effectiveStep} parsed={parsed} live={step.status === "Running"} />
+        )
+      ) : (
+        <StepDetailView step={effectiveStep} />
+      )}
+      {!!effectiveStep.via && (
+        <T variant="footnote" color="faint">
+          via {effectiveStep.via}
+        </T>
+      )}
+    </>
+  );
+}
+
+/** One step's detail, read from the computer first when it came without it. The island's inspector mounts it only once opened. */
+export function StepDetailBody({ step, chatId, runId }: { step: Step; chatId?: string; runId?: string }) {
+  const fetches = !!step.more && !!chatId && !!runId;
+  const { detail, effectiveStep } = useStepDetail(step, chatId, runId, fetches);
+  return <StepDetailContent step={step} effectiveStep={effectiveStep} detail={detail} fetches={fetches} follow={false} />;
+}
+
+/**
+ * One step: its state, its label and how long it took. A tap shows its input and output. A step
+ * that came without them (`more`, "step-details-v1") reads them from the computer when it opens,
+ * and again when it finishes; `chatId` and `runId` say which step that is.
+ */
+export function StepRow({ step, chatId, runId, startOpen = false, helperName, follow = false }: { step: Step; chatId?: string; runId?: string; /** The step a person tapped in a chat's fold. */ startOpen?: boolean; helperName?: string; follow?: boolean }) {
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(startOpen);
+  const fetches = open && !!step.more && !!chatId && !!runId;
+  const { detail, effectiveStep } = useStepDetail(step, chatId, runId, fetches);
+  const parsed = parseStepInput(effectiveStep);
   const headline = (helperName ? helperName + ": " : "") + stepHeadline(effectiveStep, parsed);
   const more = follow || !!effectiveStep.input || !!effectiveStep.output || !!step.more || !!parsed.command || !!parsed.filePath;
   const took = step.finished ? duration(step.finished - step.started) : undefined;
@@ -96,28 +144,7 @@ export function StepRow({ step, chatId, runId, startOpen = false, helperName, fo
       </Tap>
       {open && (
         <View style={{ paddingHorizontal: space.lg, paddingBottom: space.lg, gap: space.md }}>
-          {fetches && !detail ? (
-            <ActivityIndicator color={colors.muted} style={{ alignSelf: "flex-start" }} />
-          ) : fetches && detail === "failed" ? (
-            <T variant="footnote" color="muted">
-              Couldn't read this step from your computer.
-            </T>
-          ) : follow && !effectiveStep.input && !effectiveStep.progress && !effectiveStep.output && !parsed.command && !parsed.filePath ? (
-            <T variant="footnote" color="muted">{step.status === "Running" ? "Waiting for progress…" : "No additional details."}</T>
-          ) : coding ? (
-            parsed.kind === "command" ? (
-              <CommandCard step={effectiveStep} parsed={parsed} live={step.status === "Running"} />
-            ) : (
-              <DiffCard step={effectiveStep} parsed={parsed} live={step.status === "Running"} />
-            )
-          ) : (
-            <StepDetailView step={effectiveStep} />
-          )}
-          {!!effectiveStep.via && (
-            <T variant="footnote" color="faint">
-              via {effectiveStep.via}
-            </T>
-          )}
+          <StepDetailContent step={step} effectiveStep={effectiveStep} detail={detail} fetches={fetches} follow={follow} />
         </View>
       )}
     </View>

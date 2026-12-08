@@ -2,9 +2,9 @@
 // and nothing left running once stopped. Run by `npm test` (tsx).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BREATH, startSteps, TURN, updatesPerSecond } from "../src/ui/workSteps";
+import { BREATH, SPIN, startSteps, TURN, updatesPerSecond } from "../src/ui/workSteps";
 
-for (const [name, plan] of [["breath", BREATH], ["turn", TURN]] as const) {
+for (const [name, plan] of [["breath", BREATH], ["turn", TURN], ["spin", SPIN]] as const) {
   test(`the ${name} rests first, steps through its values, rests again, and stops for good`, (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const values: number[] = [];
@@ -31,10 +31,17 @@ for (const [name, plan] of [["breath", BREATH], ["turn", TURN]] as const) {
 test("each mark ends a cycle where it started, so a stop mid-rest looks the same as still", () => {
   assert.equal(BREATH.values.at(-1), 1);
   assert.equal(TURN.values.at(-1) % 360, 0);
+  assert.equal(SPIN.values.at(-1) % 360, 0);
+});
+
+test("the island spinner turns in eight steps over 0.8 s", () => {
+  assert.equal(SPIN.values.length, 8);
+  assert.equal(SPIN.values.length * SPIN.stepMs, 800);
 });
 
 test("a working mark costs a few updates a second, far from a 60 or 120 Hz frame loop", () => {
   assert.ok(updatesPerSecond(BREATH) <= 2, String(updatesPerSecond(BREATH)));
   assert.ok(updatesPerSecond(TURN) <= 4, String(updatesPerSecond(TURN)));
+  assert.ok(updatesPerSecond(SPIN) <= 4, String(updatesPerSecond(SPIN)));
   assert.ok(BREATH.stepMs >= 100 && TURN.stepMs >= 100, "steps, not frames");
 });

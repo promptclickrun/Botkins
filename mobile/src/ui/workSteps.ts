@@ -10,6 +10,8 @@ export type StepPlan = { values: readonly number[]; stepMs: number; restMs: numb
 
 export const BREATH: StepPlan = { values: [0.7, 0.45, 0.7, 1], stepMs: 250, restMs: 2_000 };
 export const TURN: StepPlan = { values: [45, 90, 135, 180, 225, 270, 315, 360], stepMs: 125, restMs: 1_000 };
+/** The island chip's spinner: eight rays turn one ray at a time, eight steps in 0.8 s, then a short rest. */
+export const SPIN: StepPlan = { values: [45, 90, 135, 180, 225, 270, 315, 360], stepMs: 100, restMs: 1_200 };
 
 /** Updates a second on average over one cycle: the cost of a plan. */
 export function updatesPerSecond({ values, stepMs, restMs }: StepPlan): number {

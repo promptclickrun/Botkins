@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Message, Reasoning, Run, Step } from "../src/link/types";
 import { settleSteps, settleThinking } from "../src/features/chat/fold";
-import { capsuleShown, elapsed, islandFacts, islandLabel, islandLines, islandOn, islandWindow, reasoningTail, receiptLine, thinkingHeading, thoughtParts, WINDOW } from "../src/features/chat/islandModel";
+import { capsuleShown, islandClock, islandExpandedByDefault, islandLabel, islandLines, islandOn, islandOpen, progressSegments, recentSteps, receiptLine, stepFacts, thinkingHeading, thoughtParts, tookText, turnElapsed } from "../src/features/chat/islandModel";
 import { createChatViewport, islandAboveDock } from "../src/features/chat/scroll";
 import { chatTimeline, type Item, liveRowVisible, type TimelineInput, type TurnPrefs } from "../src/features/chat/turn";
 
@@ -33,13 +33,24 @@ function shape(items: Item[]): string[] {
 
 // ── When it is on ────────────────────────────────────────────────────────────────────────────────
 
-test("Open on Steps or on Thinking makes the island; Folded, Hidden and Failed only don't", () => {
-  assert.equal(islandOn({ steps: "show", thinking: "show" }), true);
-  assert.equal(islandOn({ steps: "show", thinking: "hide" }), true);
-  assert.equal(islandOn({ steps: "folded", thinking: "show" }), true);
-  assert.equal(islandOn({ steps: "failed", thinking: "show" }), true);
-  assert.equal(islandOn({ steps: "folded", thinking: "folded" }), false);
-  assert.equal(islandOn({ steps: "failed", thinking: "hide" }), false);
+test("the island is on in every one-bot chat; a group chat keeps the old rule (Open on Steps or Thinking)", () => {
+  for (const steps of ["show", "folded", "failed"]) for (const thinking of ["show", "folded", "hide"]) assert.equal(islandOn({ steps, thinking, group: false }), true, steps + "/" + thinking);
+  assert.equal(islandOn({ steps: "show", thinking: "hide", group: true }), true);
+  assert.equal(islandOn({ steps: "folded", thinking: "show", group: true }), true);
+  assert.equal(islandOn({ steps: "folded", thinking: "folded", group: true }), false);
+  assert.equal(islandOn({ steps: "failed", thinking: "hide", group: true }), false);
+});
+
+test("it starts as the card when Steps or Thinking is Open, else the chip; Failed only opens it once a step fails; a tap wins", () => {
+  assert.equal(islandExpandedByDefault({ steps: "show", thinking: "folded", failed: false }), true);
+  assert.equal(islandExpandedByDefault({ steps: "folded", thinking: "show", failed: false }), true);
+  assert.equal(islandExpandedByDefault({ steps: "folded", thinking: "folded", failed: false }), false);
+  assert.equal(islandExpandedByDefault({ steps: "folded", thinking: "hide", failed: true }), false, "a failure only opens it on Failed only");
+  assert.equal(islandExpandedByDefault({ steps: "failed", thinking: "folded", failed: false }), false);
+  assert.equal(islandExpandedByDefault({ steps: "failed", thinking: "folded", failed: true }), true);
+  assert.equal(islandOpen(undefined, true), true);
+  assert.equal(islandOpen(false, true), false, "closed by a tap stays closed");
+  assert.equal(islandOpen(true, false), true, "opened by a tap stays open");
 });
 
 // ── Defaults and the migration ───────────────────────────────────────────────────────────────────
@@ -82,29 +93,6 @@ test("steps and thoughts interleave in the order they happened; empty thoughts a
   assert.deepEqual(islandLines(undefined, { steps: true, thoughts: true }), []);
 });
 
-test("the window holds the newest 4 lines, and says when older ones are cut", () => {
-  assert.equal(WINDOW, 4);
-  const lines = [1, 2, 3, 4, 5, 6, 7];
-  assert.deepEqual(islandWindow(lines), { lines: [4, 5, 6, 7], clipped: true });
-  assert.deepEqual(islandWindow([1, 2, 3, 4]), { lines: [1, 2, 3, 4], clipped: false });
-  assert.deepEqual(islandWindow([1]), { lines: [1], clipped: false });
-});
-
-test("with Thinking alone the window is the end of the thought being written, not all of it", () => {
-  const words = Array.from({ length: 80 }, (_, i) => "word" + i).join(" ");
-  const tail = reasoningTail([thought("t1", 1, "**Old** finished thought"), thought("t2", 2, "**Comparing fares**\n\n" + words)]);
-  assert.ok(tail.clipped);
-  assert.ok(tail.text.startsWith("…"), "cut at a word, marked");
-  assert.ok(tail.text.endsWith("word79"), "ends where the bot is now");
-  assert.ok(tail.text.length <= 202);
-  assert.ok(!tail.text.includes("**"), "Markdown marks are left out");
-  assert.deepEqual(reasoningTail([thought("t1", 1, "Short.")]), { text: "Short.", clipped: false });
-  assert.deepEqual(reasoningTail([thought("t1", 1, "**Comparing fares**\n\nAlta lands at 12:40.")]), { text: "Alta lands at 12:40.", clipped: false }, "the heading is the header's; the window shows what follows");
-  assert.deepEqual(reasoningTail([thought("t1", 1, "**Comparing fares**")]), { text: "Comparing fares", clipped: false }, "a heading alone is still shown");
-  assert.deepEqual(reasoningTail([]), { text: "", clipped: false });
-  assert.deepEqual(reasoningTail([thought("t1", 1, "   ")]), { text: "", clipped: false });
-});
-
 // ── The header ───────────────────────────────────────────────────────────────────────────────────
 
 test("the header: who is working, the thought's heading while only thinking, and who is needed", () => {
@@ -112,6 +100,8 @@ test("the header: who is working, the thought's heading while only thinking, and
   assert.equal(islandLabel({ waiting: false }), "Working");
   assert.equal(islandLabel({ name: "Gordie", waiting: false, heading: "Comparing fares" }), "Comparing fares");
   assert.equal(islandLabel({ name: "Gordie", waiting: true, heading: "Comparing fares" }), "Gordie needs you", "waiting wins");
+  assert.equal(islandLabel({ name: "Gordie", waiting: false, step: "Ran the build", heading: "Comparing fares" }), "Ran the build", "the running step wins over a thought");
+  assert.equal(islandLabel({ name: "Gordie", waiting: true, step: "Ran the build" }), "Gordie needs you");
 
   const thinking = run({ steps: [step("a", 1)], reasoning: [thought("t1", 3, "**Comparing fares** Alta Air…")] });
   assert.equal(thinkingHeading(thinking), "Comparing fares", "the newest line is a thought and nothing runs");
@@ -120,13 +110,36 @@ test("the header: who is working, the thought's heading while only thinking, and
   assert.equal(thinkingHeading(run({ steps: [] })), undefined);
 });
 
-test("time and steps on the right, in tabular words that tick each second", () => {
-  assert.equal(elapsed(0), "0s");
-  assert.equal(elapsed(23_400), "23s");
-  assert.equal(elapsed(75_000), "1m 15s");
-  assert.equal(islandFacts(23_000, 7), "23s · 7 steps");
-  assert.equal(islandFacts(4_000, 1), "4s · 1 step");
-  assert.equal(islandFacts(4_000, 0), "4s");
+test("the clock and the time come from the run's own timestamps", () => {
+  assert.equal(islandClock(0), "0:00");
+  assert.equal(islandClock(7_400), "0:07");
+  assert.equal(islandClock(75_000), "1:15");
+  assert.equal(islandClock(3_729_000), "1:02:09");
+  assert.equal(turnElapsed({ time: at(0) }, at(12)), 12_000);
+  assert.equal(turnElapsed({ time: at(0), finished: at(40) }, at(900)), 40_000, "a finished turn's time never grows");
+  assert.equal(tookText(2_400), "2.4s");
+  assert.equal(tookText(14_200), "14s");
+  assert.equal(tookText(65_000), "1m 5s");
+});
+
+test("the progress bar: one segment per step, sized by its time and colored by its state", () => {
+  const steps = [step("a", 0), step("b", 1, { finished: at(4) }), step("c", 4, { status: "Failed", finished: at(4) }), step("d", 5, { status: "Running", finished: undefined })];
+  const live = progressSegments(steps, { now: at(7), finished: false });
+  assert.deepEqual(live.map((s) => [s.key, s.grow, s.tone]), [["a", 1, "done"], ["b", 3, "done"], ["c", 0.4, "failed"], ["d", 2, "current"]], "a step that took no time still shows");
+  assert.equal(progressSegments(steps, { now: at(7), finished: false, waitingStepId: "d" }).at(-1)?.tone, "waiting");
+  assert.ok(progressSegments(steps, { now: at(7), finished: true }).every((s) => s.tone === "finished"), "a finished turn is all green");
+});
+
+test("the card lists the newest 3 finished steps, newest first", () => {
+  const steps = [step("a", 0), step("b", 1), step("c", 2), step("d", 3), step("e", 4, { status: "Running", finished: undefined })];
+  assert.deepEqual(recentSteps(steps).map((s) => s.id), ["d", "c", "b"]);
+  assert.deepEqual(recentSteps([]), []);
+});
+
+test("the inspector's four cells: when it started in the turn, how long it took, its share, its state", () => {
+  const s = step("b", 61, { finished: at(63.4) });
+  assert.deepEqual(stepFacts(s, { start: at(0), total: 80_000 }), { started: "+1:01", took: "2.4s", share: "3%", state: "Done" });
+  assert.deepEqual(stepFacts(step("x", 3, { status: "Running", finished: undefined }), { start: at(0), total: 10_000 }), { started: "+0:03", took: "–", share: "–", state: "Running" });
 });
 
 test("the receipt under the answer", () => {

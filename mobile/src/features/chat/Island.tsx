@@ -1,483 +1,492 @@
-// The island: Steps and Thinking set to Open (islandModel.ts has the rules and the words). While a turn
-// runs it is one small card under the turn's newest text: the bot's face in a working ring, "<Bot> is
-// working" (or the heading of the thought it is on) with the shimmer, the time and step count, and a
-// window of the newest 4 lines whose oldest fades out at the top. With Thinking Open alone, the
-// window is the last 3 lines of the reasoning. A tap on the header lists every line in the card,
-// scrolling and held at the newest; a tap on a row opens that step in the turn's activity sheet.
-// While a step waits for the person the card turns amber ("<Bot> needs you"), stops shimmering and
-// its clock pauses; the request itself stays docked above the message box. Once the turn ends, the
-// island folds into its receipt under the answer ("✓ Worked 42s · 9 steps ›"), which opens the same
-// list in place.
+// The island (islandModel.ts has the rules and the words; the owner-approved redesign of 2026-12-07,
+// mocks/tool-folder/video-match.html). A turn's work under its newest text, in one of two looks:
+// - collapsed, the chip (IslandChip.tsx): the step the bot is on, "<Bot> needs you", or once the turn
+//   ends "✓ Worked 42s · 9 steps";
+// - expanded, the card: the bot's face, name and model, the run's cost when its usage has one, a status
+//   badge (Running, Needs you, Finished) and a collapse button; the step it is on now in a gray well
+//   with its clock (amber, and what it waits for, while the person is needed; "Finished in 40s" and the
+//   receipt once it ends); a progress bar with one segment per step sized by its time; the newest 3
+//   finished steps, each opening a floating inspector over the list (Started, Took, Share, State and
+//   the step's detail, read only once opened); and a footer with the count and "Log", the turn's full
+//   activity. While the person is needed the footer offers Decline and Allow for a plain approval, else
+//   "Go to request". Cancel shows only where the message box's Stop already is: never Pause.
+// It starts expanded when Steps or Thinking is Open (islandExpandedByDefault), collapsed otherwise; a
+// tap flips it for that turn (useOpenIslands). The same choice carries from the live island to the
+// finished receipt under the answer (Messages.tsx ReplyFooter draws that one).
 //
-// Battery: the only timer is the shared 1-second clock (useElapsedClock), and only while the card is
-// in view, the chat on screen and the app in front. The shimmer is the header's alone (Shimmer.tsx,
-// native driver); the running row is drawn in ink, still. New lines rise in with Reanimated layout
-// animations on the UI thread, which follow the phone's Reduce Motion.
+// Battery: the only timer is the shared 1-second clock (useElapsedClock), and only while the island is
+// in view, the chat on screen, the app in front and the turn not waiting. The spinner and the shimmer
+// step on the native driver and stop with useMotion. Everything else moves once, by transform and
+// opacity, on the UI thread, and follows the phone's Reduce Motion.
 import { router } from "expo-router";
-import { Brain, Check, ChevronDown, ChevronRight, ChevronUp, Hand, MessageSquareText, X } from "lucide-react-native";
-import { type ComponentRef, memo, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type NativeScrollEvent, type NativeSyntheticEvent, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import Animated, { FadeInDown, LayoutAnimationConfig, LinearTransition, ReduceMotion } from "react-native-reanimated";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { ArrowUpRight, ChevronsDownUp, Clock, Hand, X } from "lucide-react-native";
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type LayoutChangeEvent, StyleSheet, View } from "react-native";
+import Animated, { Easing, FadeIn, ReduceMotion } from "react-native-reanimated";
 import { create } from "zustand";
-import type { Bot, Run, Step } from "@/link/types";
+import type { AgentRequest, Bot, Run, Step } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
+import { useCan } from "@/state/hooks";
+import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
-import { duration } from "@/state/time";
-import { BotAvatar, T, Tap, tint, useTheme } from "@/ui";
+import { BotAvatar, haptic, T, Tap, tint, useTheme } from "@/ui";
 import { Shimmer } from "@/ui/Shimmer";
-import { UpdateBody } from "./Aside";
 import { filterRunForWorkerLedger } from "./childWork";
+import { usd } from "./costMeter";
+import { spentTime } from "./fold";
 import type { FoldHold } from "./FoldRow";
-import { type IslandLine, islandFacts, islandLabel, islandLines, islandWindow, reasoningTail, REASONING_LINES, thinkingHeading, thoughtParts } from "./islandModel";
+import { IslandChip } from "./IslandChip";
+import { islandClock, islandExpandedByDefault, islandLabel, islandOpen, islandSteps, progressSegments, recentSteps, type Segment, stepFacts, thinkingHeading, tookText, turnElapsed } from "./islandModel";
+import { looksDangerous } from "./request/logic";
+import { focusRequest } from "./request/focus";
+import { StepDetailBody } from "./RunActivity";
 import type { Item } from "./turn";
 import { stepLabel } from "./turn";
 import { useElapsedClock } from "./useElapsedClock";
 import { useChatWorkers } from "./workers";
 import { stepIcon } from "./WorkRows";
 
-// The mockup's measures (board.css, .island).
-const RADIUS = 22;
-const PAD = 10;
-const HEAD = 44;
-const ROW = 28;
-const LIST_ROW = 40;
-const FACE = 22;
-/** The expanded list's height at most (the mockup's 352 points), and never more than this share of the screen. */
-const LIST_MAX = 352;
-const LIST_SHARE = 0.45;
+const RADIUS = 16;
+const PAD = 14;
+const ease = Easing.bezier(0.22, 1, 0.36, 1);
+const grow = FadeIn.duration(260).easing(ease).reduceMotion(ReduceMotion.System);
 
-const rise = FadeInDown.duration(220).reduceMotion(ReduceMotion.System);
-const slide = LinearTransition.duration(200).reduceMotion(ReduceMotion.System);
-
-/** The islands a person opened, by chat, turn and whether it ran: a live list closes when its turn folds into the receipt. */
-export const useOpenIslands = create<Record<string, true>>(() => ({}));
-export function flipIsland(key: string) {
-  const open = useOpenIslands.getState();
-  if (!open[key]) return useOpenIslands.setState({ [key]: true });
-  const rest = { ...open };
-  delete rest[key];
-  useOpenIslands.setState(rest, true);
+/**
+ * What a person chose for each turn's island, by chat and turn: true open, false closed. Missing: the
+ * default (islandExpandedByDefault). The live island and the receipt it becomes share the key.
+ */
+export const useOpenIslands = create<Record<string, boolean>>(() => ({}));
+export const islandKey = (chatId: string, runId: string) => chatId + ":" + runId;
+/** Flip a turn's island from what it shows now (`open`). */
+export function flipIsland(key: string, open: boolean) {
+  useOpenIslands.setState({ [key]: !open });
 }
-const flip = flipIsland;
+/** Whether a turn's island is open: the person's choice for it, else the default for these settings. */
+export function useIslandOpen(key: string, failed: boolean): boolean {
+  const byDefault = useChatPrefs((prefs) => islandExpandedByDefault({ steps: prefs.steps, thinking: prefs.thinking, failed }));
+  const chosen = useOpenIslands((state) => state[key]);
+  return islandOpen(chosen, byDefault);
+}
 
-type Wait = { kind: "wait"; key: string; text: string };
-/** What the bot wrote before it moved on: in the receipt once the turn ended, with its thinking. */
-type Update = { kind: "update"; key: string; text: string };
-type Line = IslandLine | Wait | Update;
+const openActivity = (chatId: string, runId: string, stepId?: string) => router.push({ pathname: "/chat/activity", params: stepId ? { chatId, runId, stepId } : { chatId, runId } });
 
-const openStep = (chatId: string, runId: string, stepId?: string) => router.push({ pathname: "/chat/activity", params: stepId ? { chatId, runId, stepId } : { chatId, runId } });
+type Phase = "run" | "wait" | "done";
 
-/** The top of a clipped window fades into the card: the oldest line goes out there. */
-function TopFade({ color, height }: { color: string; height: number }) {
-  const id = "island-fade-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
+/**
+ * The time for a turn's clock: the shared 1-second tick while `on`, held where it was while the turn
+ * waits on the person. Only the small parts that show time read it, so a tick redraws them alone.
+ */
+function useIslandNow(on: boolean, waiting: boolean, finished?: number): number {
+  const ticking = useElapsedClock(on && !waiting && finished === undefined);
+  const [pausedAt, setPausedAt] = useState<number>();
+  useEffect(() => {
+    if (waiting && pausedAt === undefined) setPausedAt(ticking);
+    if (!waiting && pausedAt !== undefined) setPausedAt(undefined);
+  }, [waiting, pausedAt, ticking]);
+  return finished ?? (waiting ? (pausedAt ?? ticking) : ticking);
+}
+
+/** The turn's clock, "0:07", from the run's own start. */
+function TurnClock({ run, on, waiting, color = "muted" }: { run: Pick<Run, "time" | "finished">; on: boolean; waiting: boolean; color?: string }) {
+  const now = useIslandNow(on, waiting, run.finished);
   return (
-    <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, height }}>
-      <Svg width="100%" height="100%">
-        <Defs>
-          <LinearGradient id={id} x1="0" x2="0" y1="0" y2="1">
-            <Stop offset="0" stopColor={color} stopOpacity={0.86} />
-            <Stop offset="0.5" stopColor={color} stopOpacity={0.45} />
-            <Stop offset="1" stopColor={color} stopOpacity={0} />
-          </LinearGradient>
-        </Defs>
-        <Rect width="100%" height="100%" fill={`url(#${id})`} />
-      </Svg>
-    </View>
+    <T variant="footnote" color={color} style={{ fontVariant: ["tabular-nums"], lineHeight: 20 }}>
+      {islandClock(turnElapsed(run, now))}
+    </T>
   );
 }
 
-/** The bot's face, still, inside a soft working ring; while it waits on the person, a hand. */
-function Face({ bot, waiting, done }: { bot?: Bot; waiting: boolean; done: boolean }) {
-  const { colors } = useTheme();
-  if (done)
-    return (
-      <View style={{ width: FACE, height: FACE, borderRadius: FACE / 2, backgroundColor: colors.successSoft, alignItems: "center", justifyContent: "center" }}>
-        <Check size={13} color={colors.success} strokeWidth={3} />
-      </View>
-    );
-  if (waiting)
-    return (
-      <View style={{ width: FACE, height: FACE, borderRadius: FACE / 2, backgroundColor: colors.warningSoft, alignItems: "center", justifyContent: "center" }}>
-        <Hand size={13} color={colors.warning} strokeWidth={2.4} />
-      </View>
-    );
-  return (
-    <View style={{ width: FACE, height: FACE, marginHorizontal: 2 }}>
-      <BotAvatar bot={bot} size={FACE} state="thinking" animated={false} />
-      <View
-        pointerEvents="none"
-        style={{ position: "absolute", top: -3, left: -3, right: -3, bottom: -3, borderRadius: (FACE + 6) / 2, borderWidth: 2, borderColor: colors.accentSoft, borderTopColor: colors.accent, borderRightColor: colors.accent, transform: [{ rotate: "-20deg" }] }}
-      />
-    </View>
-  );
+/** The run's cost so far, when its usage has a price: "$0.043". */
+function costOf(run: Run): string | undefined {
+  const value = run.usage?.priced === false ? undefined : (run.usage?.apiCost ?? run.usage?.cost);
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? usd(value) : undefined;
 }
 
-/** One line: a step (icon and label; the running one in ink with "…"; the one waiting on the person in amber) or a thought (heading, then a fainter snippet). */
-const LineRow = memo(function LineRow({ line, waitingStepId, list, helperName }: { line: IslandLine | Wait; waitingStepId?: string; list: boolean; helperName?: string }) {
-  const { colors } = useTheme();
-  const height = list ? LIST_ROW : ROW;
-  if (line.kind === "wait")
-    return (
-      <View accessible accessibilityLabel={"Waiting for you: " + line.text} style={{ height, flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View style={{ width: FACE, alignItems: "center" }}>
-          <Hand size={14} color={colors.warning} strokeWidth={2.2} />
-        </View>
-        <T variant="subhead" weight="500" color="warning" numberOfLines={1} style={{ flex: 1 }}>
-          {"Waiting for you: " + line.text}
-        </T>
-      </View>
-    );
-  if (line.kind === "thought")
-    return (
-      <View accessible accessibilityLabel={"Thought: " + line.heading + (line.snippet ? ". " + line.snippet : "")} style={{ height, flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View style={{ width: FACE, alignItems: "center" }}>
-          <Brain size={14} color={colors.muted} strokeWidth={2.2} />
-        </View>
-        <T variant="subhead" color="muted" numberOfLines={1} style={{ flex: 1 }}>
-          {line.heading}
-          {!!line.snippet && <T variant="subhead" color="faint">{" · " + line.snippet}</T>}
-        </T>
-        {list && <ChevronRight size={12} color={colors.faint} strokeWidth={2.6} />}
-      </View>
-    );
-  const step = line.step;
-  const Icon = stepIcon(step);
-  const running = step.status === "Running";
-  const failed = step.status === "Failed";
-  const waits = running && step.id === waitingStepId;
-  const label = (helperName ? helperName + ": " : "") + stepLabel(step);
-  const took = list && step.finished ? duration(step.finished - step.started) : undefined;
-  const ink = waits ? "warning" : running ? "ink" : "muted";
+function StatusBadge({ phase }: { phase: Phase }) {
+  const { colors, dark } = useTheme();
+  const [fg, label] = phase === "wait" ? [colors.warning, "Needs you"] : phase === "done" ? [colors.success, "Finished"] : [colors.accent, "Running"];
   return (
-    <View accessible accessibilityLabel={(waits ? "Waiting for you: " : "") + label + ", " + step.status.toLowerCase()} style={{ height, flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <View style={{ width: FACE, alignItems: "center" }}>
-        {waits ? <Hand size={14} color={colors.warning} strokeWidth={2.2} /> : <Icon size={14} color={failed ? colors.danger : running ? colors.ink : colors.muted} strokeWidth={2.2} />}
-      </View>
-      <T variant="subhead" weight={running ? "500" : undefined} color={ink} numberOfLines={1} style={{ flex: 1 }}>
-        {(waits ? "Waiting for you: " : "") + label + (running && !waits ? "…" : "")}
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, height: 22, borderRadius: 6, backgroundColor: tint(fg, dark ? 0.16 : 0.12) }}>
+      <View style={{ width: 6, height: 6, borderRadius: 2, backgroundColor: fg }} />
+      <T variant="caption" color={fg}>
+        {label}
       </T>
-      {failed && <X size={12} color={colors.danger} strokeWidth={2.6} />}
-      {!!took && (
-        <T variant="caption" weight="400" color="faint" style={{ fontVariant: ["tabular-nums"] }}>
-          {took}
-        </T>
-      )}
-      {list && <ChevronRight size={12} color={colors.faint} strokeWidth={2.6} />}
     </View>
   );
+}
+
+/** A step's icon in a small tile. */
+function StepGlyph({ step, color, size = 14 }: { step: Pick<Step, "name" | "source">; color: string; size?: number }) {
+  const Icon = stepIcon(step);
+  return (
+    <View style={{ width: 16, alignItems: "center" }}>
+      <Icon size={size} color={color} strokeWidth={2} />
+    </View>
+  );
+}
+
+const SEGMENT_TONE = (colors: ReturnType<typeof useTheme>["colors"], dark: boolean): Record<Segment["tone"], string> => ({
+  current: tint(colors.accent, dark ? 0.45 : 0.3),
+  waiting: tint(colors.warning, dark ? 0.6 : 0.55),
+  done: tint(colors.ink, dark ? 0.4 : 0.3),
+  failed: tint(colors.danger, 0.55),
+  finished: tint(colors.success, dark ? 0.35 : 0.25),
 });
 
-/** Every line of the turn, scrolling, held at the newest unless the person scrolled up; then "Show less". */
-function FullList({ chatId, run, lines, waitingStepId, onLess }: { chatId: string; run: Run; lines: Line[]; waitingStepId?: string; onLess: () => void }) {
-  const { colors } = useTheme();
-  const { height } = useWindowDimensions();
-  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
-  const pinned = useRef(true);
-  const helpers = useMemo(() => new Map(run.agents?.map((agent) => [agent.id, agent.name])), [run.agents]);
-  const most = Math.min(LIST_MAX, height * LIST_SHARE);
-  // Longer than the card: the list scrolls, and its top edge fades (the mockup's .list::before).
-  const [scrolls, setScrolls] = useState(false);
-  const onScroll = ({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }: NativeSyntheticEvent<NativeScrollEvent>) => {
-    pinned.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - LIST_ROW / 2;
-  };
-  return (
-    <View style={{ marginHorizontal: -PAD, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }}>
-      <ScrollView
-        ref={scroller}
-        style={{ maxHeight: most }}
-        contentContainerStyle={{ paddingVertical: 4, paddingLeft: PAD, paddingRight: PAD + 4 }}
-        onContentSizeChange={(_w, contentHeight) => {
-          setScrolls(contentHeight > most);
-          if (pinned.current) scroller.current?.scrollToEnd({ animated: false });
-        }}
-        onScroll={onScroll}
-        scrollEventThrottle={100}
-        nestedScrollEnabled
-        accessibilityLabel="Every step"
-      >
-        {lines.map((line) => line.kind === "update" ? (
-          <View key={line.key} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, paddingVertical: 8 }}>
-            <View style={{ width: FACE, alignItems: "center", paddingTop: 2 }}>
-              <MessageSquareText size={14} color={colors.muted} strokeWidth={2.2} />
-            </View>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <UpdateBody chatId={chatId} text={line.text} size="small" />
-            </View>
-          </View>
-        ) : (
-          <Tap
-            key={line.key}
-            onPress={() => openStep(chatId, run.id, line.kind === "step" ? line.step.id : undefined)}
-            feel="select"
-            sink={0.99}
-            hitSlop={0}
-            accessibilityHint="Opens its details"
-          >
-            <LineRow line={line} waitingStepId={waitingStepId} list helperName={line.kind === "step" && line.step.agentId ? helpers.get(line.step.agentId) : undefined} />
-          </Tap>
-        ))}
-      </ScrollView>
-      {scrolls && <TopFade color={colors.surface} height={28} />}
-      <Tap onPress={onLess} feel="select" sink={0.99} hitSlop={0} accessibilityLabel="Show less" style={{ height: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }}>
-        <ChevronUp size={14} color={colors.muted} strokeWidth={2.4} />
-        <T variant="footnote" weight="600" color="muted">
-          Show less
-        </T>
-      </Tap>
-    </View>
-  );
-}
-
-/** The card itself: header, then the window or the full list. */
-function Card({ children, waiting, header }: { children?: ReactNode; waiting: boolean; header: ReactNode }) {
+/** One segment per step, each as wide as its time. The running one grows with the clock, so only the bar redraws on a tick. */
+function Progress({ steps, waitingStepId, finished, on, run }: { steps: Step[]; waitingStepId?: string; finished: boolean; on: boolean; run: Pick<Run, "time" | "finished"> }) {
   const { colors, dark } = useTheme();
+  const running = !finished && steps.some((step) => step.status === "Running");
+  const now = useIslandNow(on && running, !!waitingStepId, finished ? (run.finished ?? run.time) : undefined);
+  const segments = useMemo(() => progressSegments(steps, { now, waitingStepId, finished }), [steps, now, waitingStepId, finished]);
+  if (!segments.length) return null;
+  const tones = SEGMENT_TONE(colors, dark);
   return (
-    <View
-      style={{
-        maxWidth: 600,
-        backgroundColor: colors.surface,
-        borderRadius: RADIUS,
-        borderWidth: StyleSheet.hairlineWidth * 2,
-        borderColor: waiting ? tint(colors.warning, 0.4) : colors.line,
-        paddingHorizontal: PAD,
-        // Light: a soft shadow. Dark: one step lighter than the page with a hairline, and no shadow.
-        ...(!dark && { shadowColor: colors.shadow, shadowOpacity: 0.12, shadowRadius: 11, shadowOffset: { width: 0, height: 6 } }),
-      }}
-    >
-      {header}
-      {children}
+    <View accessible={false} importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", gap: 3, height: 4, marginTop: 12, marginBottom: 8, marginHorizontal: 2 }}>
+      {segments.map((segment) => (
+        <View key={segment.key} style={{ flexGrow: segment.grow, flexBasis: 0, borderRadius: 3, backgroundColor: tones[segment.tone] }} />
+      ))}
     </View>
   );
 }
 
-function Header({ label, facts, open, onPress, face, shimmer, tone, hint }: { label: string; facts: string; open: boolean; onPress: () => void; face: ReactNode; shimmer: boolean; tone: "warning" | "muted" | "ink"; hint: string }) {
-  const { colors } = useTheme();
-  const Chevron = open ? ChevronDown : ChevronRight;
-  const words = (color: string) => (
-    <T variant="subhead" weight="600" color={color} numberOfLines={1}>
+/** The "Now" row: the step it is on with the shimmer and the clock; amber with what it waits for; or how the turn finished. */
+function NowRow({ phase, step, label, clock, inView, finishedLine }: { phase: Phase; step?: Step; label: string; clock: ReactNode; inView: boolean; finishedLine?: string }) {
+  const { colors, dark } = useTheme();
+  const bg = phase === "wait" ? (dark ? tint(colors.warning, 0.14) : colors.warningSoft) : colors.sunken;
+  const words = (tone: string) => (
+    <T variant="subhead" weight="500" color={tone} numberOfLines={1}>
       {label}
     </T>
   );
   return (
-    <Tap onPress={onPress} feel="select" sink={0.99} hitSlop={0} accessibilityLabel={label + (facts ? ", " + facts : "")} accessibilityHint={hint} accessibilityState={{ expanded: open }} style={{ minHeight: HEAD, flexDirection: "row", alignItems: "center", gap: 8 }}>
-      {face}
-      <View style={{ flexShrink: 1, minWidth: 0 }}>
-        <Shimmer on={shimmer} lit={words("ink")}>
-          {words(shimmer ? "faint" : tone)}
-        </Shimmer>
-      </View>
-      <T variant="footnote" color="faint" numberOfLines={1} style={{ marginLeft: "auto", paddingLeft: 8, fontVariant: ["tabular-nums"] }}>
-        {facts}
-      </T>
-      <Chevron size={14} color={colors.faint} strokeWidth={2.4} />
-    </Tap>
-  );
-}
-
-/** Keep the header where it was tapped when the card opens or closes (FoldRow's way). */
-function useHold(hold: FoldHold | undefined, open: boolean) {
-  const head = useRef<ComponentRef<typeof View>>(null);
-  const whole = useRef<ComponentRef<typeof View>>(null);
-  const was = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    const before = was.current;
-    if (before === null || !hold) return;
-    was.current = null;
-    head.current?.measureInWindow((_x, top) => whole.current?.measureInWindow((_x2, y, _w, height) => hold({ was: before, top, bottom: y + height })));
-  }, [open, hold]);
-  const toggle = (key: string) => {
-    const at = head.current;
-    if (!at || !hold) return flip(key);
-    at.measureInWindow((_x, y) => {
-      was.current = y;
-      flip(key);
-    });
-  };
-  return { head, whole, toggle };
-}
-
-/** Only the header needs to read the clock while this turn is on screen. */
-function LiveHeader({ bot, label, time, count, inView, waiting, open, onPress }: {
-  bot?: Bot; label: string; time: number; count: number; inView: boolean; waiting: boolean; open: boolean; onPress: () => void;
-}) {
-  const [pausedAt, setPausedAt] = useState<number>();
-  useEffect(() => {
-    if (waiting && pausedAt === undefined) setPausedAt(Date.now());
-    if (!waiting && pausedAt !== undefined) setPausedAt(undefined);
-  }, [waiting, pausedAt]);
-  const now = useElapsedClock(inView && !waiting);
-  const facts = islandFacts((waiting ? pausedAt ?? now : now) - time, count);
-  return <Header label={label} facts={facts} open={open} onPress={onPress} face={<Face bot={bot} waiting={waiting} done={false} />} shimmer={!waiting && inView} tone={waiting ? "warning" : "ink"} hint={open ? "Shows less" : "Shows every step"} />;
-}
-
-/** The island while its turn runs. */
-function LiveIsland({ chatId, bot, group, run, inView, hold, onHeight }: { chatId: string; bot?: Bot; group: boolean; run: Run; inView: boolean; hold?: FoldHold; onHeight?: (height: number) => void }) {
-  const { colors, type } = useTheme();
-  const { fontScale } = useWindowDimensions();
-  const stepsOpen = useChatPrefs((prefs) => prefs.steps === "show");
-  const thinking = useChatPrefs((prefs) => prefs.thinking);
-  const thinkingOpen = thinking === "show";
-  const key = chatId + ":" + run.id + ":live";
-  const open = useOpenIslands((state) => !!state[key]);
-  const { head, whole, toggle } = useHold(hold, open);
-  // A request of this chat waits on the person: amber, still, the clock paused.
-  const request = useApp((state) => state.parts.live?.requests?.find((entry) => entry.chatId === chatId)?.title);
-  const waiting = request !== undefined;
-  const chatWorkers = useChatWorkers(chatId);
-  const ledgerWorkerIds = useMemo(() => new Set(chatWorkers.map((w) => w.id)), [chatWorkers]);
-  const viewRun = useMemo(() => filterRunForWorkerLedger(run, ledgerWorkerIds), [run, ledgerWorkerIds]);
-  const steps = viewRun.steps;
-  const reasoning = viewRun.reasoning;
-  const teamwork = viewRun.teamwork;
-  const taskHandoffs = viewRun.taskHandoffs;
-  const waitingStepId = waiting ? steps?.findLast((step) => step.status === "Running")?.id : undefined;
-  const wait: Wait | undefined = waiting && !waitingStepId ? { kind: "wait", key: "wait", text: request || "an answer" } : undefined;
-  // Build only the list or preview the person opened.
-  const shown = useMemo(() => {
-    if (open || (!stepsOpen && thinkingOpen)) return undefined;
-    const lines: (IslandLine | Wait)[] = islandLines({ steps, reasoning, teamwork, taskHandoffs }, { steps: stepsOpen, thoughts: thinkingOpen });
-    return islandWindow(wait ? [...lines, wait] : lines);
-  }, [open, steps, reasoning, teamwork, taskHandoffs, stepsOpen, thinkingOpen, wait?.text]);
-  const every = useMemo(() => {
-    if (!open) return [];
-    const lines: Line[] = islandLines({ steps, reasoning, teamwork, taskHandoffs }, { steps: true, thoughts: thinking !== "hide" });
-    return wait ? [...lines, wait] : lines;
-  }, [open, steps, reasoning, teamwork, taskHandoffs, thinking, wait?.text]);
-  const tail = useMemo(() => (!open && !stepsOpen && thinkingOpen ? reasoningTail(reasoning) : undefined), [open, stepsOpen, thinkingOpen, reasoning]);
-  const label = islandLabel({ name: group ? undefined : bot?.name, waiting, heading: thinkingOpen ? thinkingHeading({ steps, reasoning }) : undefined });
-  const helpers = useMemo(() => new Map(viewRun.agents?.map((agent) => [agent.id, agent.name])), [viewRun.agents]);
-  const lineHeight = Math.round(type.footnote.lineHeight * Math.min(fontScale, 1.35));
-
-  return (
-    <View ref={whole} collapsable={false} accessibilityLiveRegion="polite" onLayout={onHeight && ((event) => onHeight(event.nativeEvent.layout.height))}>
-      <Card
-        waiting={waiting}
-        header={
-          <View ref={head} collapsable={false}>
-            <LiveHeader bot={bot} label={label} time={run.time} count={steps?.length ?? 0} inView={inView} waiting={waiting} open={open} onPress={() => toggle(key)} />
+    <View accessible accessibilityLabel={(phase === "done" ? "" : phase === "wait" ? "Waiting for you: " : "Now: ") + label + (finishedLine ? ", " + finishedLine : "")} style={{ marginTop: 10, minHeight: 40, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 8, paddingRight: 10, borderRadius: 10, backgroundColor: bg }}>
+      {phase === "wait" ? <Hand size={14} color={colors.warning} strokeWidth={2.2} /> : phase === "run" && step ? <StepGlyph step={step} color={colors.ink} /> : null}
+      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}>
+        {phase === "run" ? (
+          <View style={{ flexShrink: 1, minWidth: 0 }}>
+            <Shimmer on={inView} lit={words("ink")}>
+              {words("muted")}
+            </Shimmer>
           </View>
-        }
-      >
-        {open ? (
-          <FullList chatId={chatId} run={run} lines={every} waitingStepId={waitingStepId} onLess={() => toggle(key)} />
-        ) : tail ? (
-          !!tail.text && (
-            // The text hangs from the bottom of a 3-line box, so its last lines show and older ones go out at the top.
-            // (Laid out in the flow, iOS would measure it to the box's height and cut the newest line instead.)
-            <View style={{ height: lineHeight * REASONING_LINES, overflow: "hidden", marginBottom: 8 }}>
-              <Text maxFontSizeMultiplier={1.35} style={[type.footnote, { color: colors.muted, position: "absolute", left: FACE + 8, right: 6, bottom: 0 }]} accessibilityLabel={"Thinking: " + tail.text}>
-                {tail.text}
-                {!waiting && <Text style={{ color: colors.accent }}>{" ●"}</Text>}
-              </Text>
-              {tail.clipped && <TopFade color={colors.surface} height={lineHeight + 6} />}
-            </View>
-          )
         ) : (
-          shown && shown.lines.length > 0 && (
-            <View style={{ paddingBottom: 8 }}>
-              <LayoutAnimationConfig skipEntering>
-                {shown.lines.map((line) => (
-                  <Animated.View key={line.key} entering={rise} layout={slide}>
-                    <LineRow line={line} waitingStepId={waitingStepId} list={false} helperName={line.kind === "step" && line.step.agentId ? helpers.get(line.step.agentId) : undefined} />
-                  </Animated.View>
-                ))}
-              </LayoutAnimationConfig>
-              {shown.clipped && <TopFade color={colors.surface} height={ROW + 6} />}
-            </View>
-          )
+          <T variant="subhead" weight="600" color={phase === "wait" ? "warning" : "ink"} numberOfLines={1} style={{ flexShrink: 0, maxWidth: "70%" }}>
+            {label}
+          </T>
         )}
-      </Card>
+        {!!finishedLine && (
+          <T variant="subhead" color="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {finishedLine}
+          </T>
+        )}
+      </View>
+      {phase !== "done" && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Clock size={12} color={colors.muted} strokeWidth={2.2} />
+          {clock}
+        </View>
+      )}
     </View>
   );
 }
 
-/** Expanded finished receipt card rendered directly under an inline reply footer. */
-export function IslandReceiptExpanded({
-  chatId,
-  run,
-  line,
-  entries,
-  bots,
-  onClose,
-}: {
-  chatId: string;
-  run: Run;
-  line: string;
-  entries: Extract<Item, { kind: "fold" }>["entries"];
-  bots?: Map<string, Bot>;
-  onClose: () => void;
-}) {
-  const lines = useMemo(
-    () =>
-      entries.flatMap((entry): Line[] =>
-        entry.kind === "step"
-          ? [{ kind: "step", key: entry.key, step: entry.step as Step }]
-          : entry.kind === "thought"
-            ? [{ kind: "thought", key: entry.key, id: entry.key, ...thoughtParts(entry.text) }]
-            : entry.kind === "text"
-              ? [{ kind: "update", key: entry.key, text: entry.text }]
-              : [],
-      ),
-    [entries],
-  );
+/** The floating inspector: one step's facts and its detail, over the list under the row tapped. Its detail mounts only here. */
+function Inspector({ chatId, run, step, live, top, onClose, helperName }: { chatId: string; run: Run; step: Step; live: boolean; top: number; onClose: () => void; helperName?: string }) {
+  const { colors, dark } = useTheme();
+  const now = useIslandNow(live, false, run.finished);
+  const facts = stepFacts(step, { start: run.time, total: turnElapsed(run, now) });
+  const runId = run.id;
+  const cells: [string, string][] = [["Started", facts.started], ["Took", facts.took], ["Share", facts.share], ["State", facts.state]];
+  const title = (helperName ? helperName + ": " : "") + stepLabel(step);
   return (
-    <View style={{ marginTop: 6 }}>
-      <Card
-        waiting={false}
-        header={<Header label={line} facts="" open onPress={onClose} face={<Face waiting={false} done />} shimmer={false} tone="muted" hint="Shows less" />}
-      >
-        <FullList chatId={chatId} run={run} lines={lines} onLess={onClose} />
-      </Card>
-    </View>
-  );
-}
-
-/** A finished turn: the receipt under its answer, which opens the full list in place. */
-function Receipt({ chatId, run, line, entries, bots, hold }: { chatId: string; run: Run; line: string; entries: Extract<Item, { kind: "fold" }>["entries"]; bots?: Map<string, Bot>; hold?: FoldHold }) {
-  const { colors } = useTheme();
-  const key = chatId + ":" + run.id + ":done";
-  const open = useOpenIslands((state) => !!state[key]);
-  const { head, whole, toggle } = useHold(hold, open);
-  const lines = useMemo(
-    () => open ? entries.flatMap((entry): Line[] =>
-        entry.kind === "step"
-          ? [{ kind: "step", key: entry.key, step: entry.step as Step }]
-          : entry.kind === "thought"
-            ? [{ kind: "thought", key: entry.key, id: entry.key, ...thoughtParts(entry.text) }]
-            : entry.kind === "text"
-              ? [{ kind: "update", key: entry.key, text: entry.text }]
-              : [],
-      ) : [],
-    [open, entries],
-  );
-  if (!open)
-    return (
-      <View ref={whole} collapsable={false} style={{ marginTop: -8 }}>
-        <Tap onPress={() => toggle(key)} feel="select" sink={0.97} accessibilityLabel={line} accessibilityHint="Shows every step" accessibilityState={{ expanded: false }} style={{ alignSelf: "flex-start", maxWidth: "100%", minHeight: 44, justifyContent: "center" }}>
-          {/* The pill hugs its line but never runs past the chat's width: a long line ends in "…". */}
-          <View ref={head} collapsable={false} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 6, paddingLeft: 8, paddingRight: 10, borderRadius: 14, backgroundColor: colors.sunken, maxWidth: "100%" }}>
-            <Check size={13} color={colors.success} strokeWidth={3} />
-            <T variant="footnote" color="muted" numberOfLines={1} style={{ fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0 }}>
-              {line}
-            </T>
-            <ChevronRight size={12} color={colors.faint} strokeWidth={2.8} />
-          </View>
+    <Animated.View
+      entering={FadeIn.duration(220).easing(ease).reduceMotion(ReduceMotion.System)}
+      accessibilityViewIsModal
+      style={{
+        position: "absolute",
+        top,
+        left: 6,
+        right: -4,
+        zIndex: 3,
+        elevation: 12,
+        backgroundColor: colors.raised,
+        borderRadius: 14,
+        padding: PAD,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: dark ? colors.lineStrong : tint(colors.ink, 0.07),
+        ...(!dark && { shadowColor: colors.shadow, shadowOpacity: 0.14, shadowRadius: 14, shadowOffset: { width: 0, height: 8 } }),
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+        <View style={{ width: 28, height: 28, borderRadius: 8, alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
+          <StepGlyph step={step} color={colors.ink} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <T variant="subhead" weight="600" numberOfLines={2}>
+            {title}
+          </T>
+          <T variant="footnote" color="muted" numberOfLines={1}>
+            {step.source || step.name}
+          </T>
+        </View>
+        <Tap onPress={onClose} feel="select" hitSlop={10} accessibilityLabel="Close step details" style={{ padding: 2 }}>
+          <X size={16} color={colors.faint} strokeWidth={2.2} />
         </Tap>
       </View>
-    );
-  return (
-    <View ref={whole} collapsable={false}>
-      <Card
-        waiting={false}
-        header={
-          <View ref={head} collapsable={false}>
-            <Header label={line} facts="" open onPress={() => toggle(key)} face={<Face waiting={false} done />} shimmer={false} tone="muted" hint="Shows less" />
+      <View style={{ flexDirection: "row", marginTop: 12, marginBottom: 10, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
+        {cells.map(([name, value], i) => (
+          <View key={name} accessible accessibilityLabel={name + ": " + value} style={{ flex: 1, paddingHorizontal: 8, paddingVertical: 6, borderLeftWidth: i ? StyleSheet.hairlineWidth : 0, borderLeftColor: colors.line }}>
+            <T variant="caption" weight="400" color="muted">
+              {name}
+            </T>
+            <T variant="footnote" numberOfLines={1} style={{ fontVariant: ["tabular-nums"] }}>
+              {value}
+            </T>
           </View>
-        }
-      >
-        <FullList chatId={chatId} run={run} lines={lines} onLess={() => toggle(key)} />
-      </Card>
+        ))}
+      </View>
+      <View style={{ gap: 8, maxHeight: 220, overflow: "hidden" }}>
+        <StepDetailBody step={step} chatId={chatId} runId={runId} />
+      </View>
+    </Animated.View>
+  );
+}
+
+/** Decline and Allow for a plain approval this phone can answer in one tap; else nothing (the footer shows "Go to request"). */
+function canAnswerInline(request: AgentRequest | undefined): request is AgentRequest {
+  return !!request && request.kind === "permission" && !request.review && !request.dispatch && !request.credentialGrant && !request.artifactGrant && !request.nodeJob && !looksDangerous(request);
+}
+
+function Footer({ chatId, run, phase, count, total, request, onGoToRequest }: { chatId: string; run: Run; phase: Phase; count: number; total: number; request?: AgentRequest; onGoToRequest: () => void }) {
+  const { colors, dark } = useTheme();
+  const canChat = useCan("agents", "chat");
+  const [busy, setBusy] = useState<string>();
+  const answer = async (action: "approve" | "deny") => {
+    if (!request || busy) return;
+    setBusy(action);
+    const done = await attempt(api.respond(request.id, { action }).then(() => true));
+    if (done) haptic.success();
+    setBusy(undefined);
+  };
+  const ghost = (label: string, onPress: () => void, hint?: string, icon?: ReactNode) => (
+    <Tap key={label} onPress={onPress} feel="select" hitSlop={6} accessibilityLabel={label} accessibilityHint={hint} style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, height: 30, borderRadius: 7 }}>
+      {icon}
+      <T variant="footnote" weight="500" color="muted">
+        {label}
+      </T>
+    </Tap>
+  );
+  const inline = phase === "wait" && canChat && canAnswerInline(request);
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6, minHeight: 34 }}>
+      {inline ? (
+        <>
+          {ghost(busy === "deny" ? "Declining…" : "Decline", () => void answer("deny"))}
+          <Tap onPress={() => void answer("approve")} feel="select" hitSlop={6} disabled={!!busy} accessibilityLabel="Allow" style={{ paddingHorizontal: 12, height: 30, borderRadius: 7, justifyContent: "center", backgroundColor: dark ? colors.ink : "#111111" }}>
+            <T variant="footnote" weight="600" color={dark ? colors.canvas : "#FFFFFF"}>
+              {busy === "approve" ? "Allowing…" : "Allow"}
+            </T>
+          </Tap>
+        </>
+      ) : phase === "wait" ? (
+        ghost("Go to request", onGoToRequest, "Shows the request above the message box")
+      ) : phase === "run" && canChat ? (
+        // Stop is already the message box's: the card offers the same, nothing more (no Pause).
+        ghost("Cancel", () => void attempt(api.stop(chatId)), "Stops this turn", <X size={13} color={colors.muted} strokeWidth={2.2} />)
+      ) : null}
+      <View style={{ flex: 1 }} />
+      <T variant="footnote" color="faint" style={{ fontVariant: ["tabular-nums"], marginRight: 2 }}>
+        {count + "/" + total}
+      </T>
+      {ghost("Log", () => openActivity(chatId, run.id), "Opens this turn's full activity", undefined)}
+      <ArrowUpRight size={12} color={colors.muted} strokeWidth={2.2} style={{ marginLeft: -6 }} />
+    </View>
+  );
+}
+
+type CardProps = {
+  chatId: string;
+  bot?: Bot;
+  group: boolean;
+  run: Run;
+  phase: Phase;
+  steps: Step[];
+  inView: boolean;
+  label: string;
+  request?: AgentRequest;
+  receipt?: string;
+  onCollapse: () => void;
+};
+
+/** The expanded card. */
+const IslandCard = memo(function IslandCard({ chatId, bot, group, run, phase, steps, inView, label, request, receipt, onCollapse }: CardProps) {
+  const { colors, dark } = useTheme();
+  const helpers = useMemo(() => new Map(run.agents?.map((agent) => [agent.id, agent.name])), [run.agents]);
+  const running = steps.findLast((step) => step.status === "Running");
+  const waitingStepId = phase === "wait" ? running?.id : undefined;
+  const recent = useMemo(() => recentSteps(steps), [steps]);
+  const doneCount = steps.filter((step) => step.status !== "Running").length;
+  const [picked, setPicked] = useState<string>();
+  const rows = useRef(new Map<string, number>());
+  const [listTop, setListTop] = useState(0);
+  const pickedStep = picked ? recent.find((step) => step.id === picked) : undefined;
+  useEffect(() => {
+    if (picked && !pickedStep) setPicked(undefined);
+  }, [picked, pickedStep]);
+  const cost = costOf(run);
+  const subtitle = [group ? undefined : bot?.role, run.model?.model].filter(Boolean).join(" · ");
+  const finishedLine = phase === "done" ? receipt : undefined;
+  const nowLabel = phase === "done" ? "Finished in " + spentTime(turnElapsed(run, run.finished ?? run.time + (run.usage?.durationMs ?? 0))) : phase === "wait" ? (request?.title ? "Waiting for you: " + request.title : label) : label;
+  // The request is docked above the message box: this unfolds it and moves the screen reader there.
+  const goToRequest = () => request && focusRequest(request.id);
+  return (
+    <Animated.View
+      entering={grow}
+      collapsable={false}
+      style={{
+        maxWidth: 452,
+        backgroundColor: colors.raised,
+        borderRadius: RADIUS,
+        paddingHorizontal: PAD,
+        paddingTop: PAD,
+        paddingBottom: 8,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: phase === "wait" ? tint(colors.warning, 0.4) : dark ? colors.line : tint(colors.ink, 0.07),
+        ...(!dark && { shadowColor: colors.shadow, shadowOpacity: 0.1, shadowRadius: 12, shadowOffset: { width: 0, height: 6 } }),
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <View style={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}>
+          <BotAvatar bot={bot} size={28} state={phase === "wait" ? "waiting" : phase === "done" ? "happy" : "thinking"} animated={false} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <T variant="subhead" weight="600" numberOfLines={1}>
+            {group ? "Working" : (bot?.name ?? "Bot")}
+          </T>
+          {!!subtitle && (
+            <T variant="caption" weight="400" color="muted" numberOfLines={1}>
+              {subtitle}
+            </T>
+          )}
+        </View>
+        {!!cost && (
+          <T variant="footnote" style={{ fontVariant: ["tabular-nums"] }}>
+            {cost}
+          </T>
+        )}
+        <StatusBadge phase={phase} />
+        <Tap onPress={onCollapse} feel="select" hitSlop={10} accessibilityLabel="Collapse" accessibilityHint="Shows the one-line chip" accessibilityState={{ expanded: true }} style={{ padding: 4, borderRadius: 6 }}>
+          <ChevronsDownUp size={14} color={colors.faint} strokeWidth={2.2} />
+        </Tap>
+      </View>
+      <NowRow phase={phase} step={running} label={nowLabel} clock={<TurnClock run={run} on={inView} waiting={phase === "wait"} />} inView={inView && phase === "run"} finishedLine={finishedLine} />
+      <Progress steps={steps} waitingStepId={waitingStepId} finished={phase === "done"} on={inView} run={run} />
+      <View onLayout={(event: LayoutChangeEvent) => setListTop(event.nativeEvent.layout.y)} style={{ opacity: phase === "wait" ? 0.7 : 1 }}>
+        {recent.map((step) => {
+          const helper = step.agentId ? helpers.get(step.agentId) : undefined;
+          const text = (helper ? helper + ": " : "") + stepLabel(step);
+          const selected = picked === step.id;
+          return (
+            <Tap
+              key={step.id}
+              onPress={() => setPicked(selected ? undefined : step.id)}
+              feel="select"
+              sink={0.99}
+              hitSlop={0}
+              accessibilityLabel={text + ", " + step.status.toLowerCase()}
+              accessibilityHint={selected ? "Closes its details" : "Shows its details"}
+              accessibilityState={{ selected }}
+            >
+              <View
+                onLayout={(event: LayoutChangeEvent) => rows.current.set(step.id, event.nativeEvent.layout.y + event.nativeEvent.layout.height)}
+                style={{ height: 36, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 8, borderRadius: 8, backgroundColor: selected ? colors.sunken : undefined }}
+              >
+                <StepGlyph step={step} color={step.status === "Failed" ? colors.danger : phase === "wait" ? colors.muted : colors.ink} />
+                <T variant="subhead" color={step.status === "Failed" ? "danger" : phase === "wait" ? "muted" : "ink"} numberOfLines={1} style={{ flex: 1 }}>
+                  {text}
+                </T>
+                {!!step.finished && (
+                  <T variant="footnote" color="faint" style={{ fontVariant: ["tabular-nums"] }}>
+                    {tookText(step.finished - step.started)}
+                  </T>
+                )}
+              </View>
+            </Tap>
+          );
+        })}
+      </View>
+      <Footer chatId={chatId} run={run} phase={phase} count={doneCount} total={steps.length} request={request} onGoToRequest={goToRequest} />
+      {pickedStep && (
+        <Inspector
+          key={pickedStep.id}
+          chatId={chatId}
+          run={run}
+          step={pickedStep}
+          live={inView && phase !== "done"}
+          top={listTop + (rows.current.get(pickedStep.id) ?? 0) + 4}
+          helperName={pickedStep.agentId ? helpers.get(pickedStep.agentId) : undefined}
+          onClose={() => setPicked(undefined)}
+        />
+      )}
+    </Animated.View>
+  );
+});
+
+/** The turn's steps as the island counts them, without a helper the worker ledger shows on its own. */
+function useIslandSteps(chatId: string, run: Run): { view: Run; steps: Step[] } {
+  const chatWorkers = useChatWorkers(chatId);
+  const ledger = useMemo(() => new Set(chatWorkers.map((w) => w.id)), [chatWorkers]);
+  const view = useMemo(() => filterRunForWorkerLedger(run, ledger), [run, ledger]);
+  const steps = useMemo(() => islandSteps(view), [view]);
+  return { view, steps };
+}
+
+type IslandProps = { chatId: string; bot?: Bot; group: boolean; run: Run; inView: boolean; hold?: FoldHold; onHeight?: (height: number) => void };
+
+/** The island while its turn runs. */
+function LiveIsland({ chatId, bot, group, run, inView, onHeight }: IslandProps) {
+  const thinking = useChatPrefs((prefs) => prefs.thinking);
+  const request = useApp((state) => state.parts.live?.requests?.find((entry) => entry.chatId === chatId));
+  const waiting = request !== undefined;
+  const { steps } = useIslandSteps(chatId, run);
+  const failed = steps.some((step) => step.status === "Failed");
+  const key = islandKey(chatId, run.id);
+  const open = useIslandOpen(key, failed);
+  const runningStep = steps.findLast((step) => step.status === "Running");
+  // Thinking Hidden: no thoughts here. The label is the running step, else the thought's heading, else "<Bot> is working".
+  const heading = thinking === "hide" ? undefined : thinkingHeading({ steps: run.steps, reasoning: run.reasoning });
+  const label = islandLabel({ name: group ? undefined : bot?.name, waiting, step: runningStep ? stepLabel(runningStep) : undefined, heading });
+  const phase: Phase = waiting ? "wait" : "run";
+  const toggle = () => flipIsland(key, open);
+  return (
+    <View collapsable={false} accessibilityLiveRegion="polite" onLayout={onHeight && ((event) => onHeight(event.nativeEvent.layout.height))}>
+      {open ? (
+        <IslandCard chatId={chatId} bot={bot} group={group} run={run} phase={phase} steps={steps} inView={inView} label={label} request={request} onCollapse={toggle} />
+      ) : (
+        <IslandChip state={phase} label={label} meta={<TurnClock run={run} on={inView} waiting={waiting} color="faint" />} fresh onPress={toggle} hint="Shows the steps" />
+      )}
+    </View>
+  );
+}
+
+/** A finished turn whose island stands on its own (no answer to sit under): the done chip, or the finished card. */
+function Receipt({ chatId, bot, group, run, line }: { chatId: string; bot?: Bot; group: boolean; run: Run; line: string }) {
+  const key = islandKey(chatId, run.id);
+  // A turn that ended this session animates into its done chip; one drawn from history is still.
+  const fresh = useRef(useApp.getState().running[chatId]?.id === run.id).current;
+  const failed = !!run.steps?.some((step) => step.status === "Failed");
+  const open = useIslandOpen(key, failed);
+  const toggle = () => flipIsland(key, open);
+  if (open) return <IslandReceiptExpanded chatId={chatId} bot={bot} group={group} run={run} line={line} onClose={toggle} />;
+  return <IslandChip state="done" label={line} fresh={fresh} onPress={toggle} hint="Shows the steps" />;
+}
+
+/** The finished card, for a receipt in place or under a reply (Messages.tsx). */
+export function IslandReceiptExpanded({ chatId, bot, group = false, run, line, onClose }: { chatId: string; bot?: Bot; group?: boolean; run: Run; line: string; onClose: () => void }) {
+  const { steps } = useIslandSteps(chatId, run);
+  return (
+    <View style={{ marginTop: 6 }}>
+      <IslandCard chatId={chatId} bot={bot} group={group} run={run} phase="done" steps={steps} inView={false} label={line} receipt={line} onCollapse={onClose} />
     </View>
   );
 }
@@ -486,9 +495,9 @@ function Receipt({ chatId, run, line, entries, bots, hold }: { chatId: string; r
  * The fold row's place with the island on (TurnPrefs.island): the island while the turn runs, its
  * receipt once it ended. `inView`: the row is on screen, so its clock may tick.
  */
-export const Island = memo(function Island({ chatId, bot, bots, group, item, inView, hold, onHeight }: { chatId: string; bot?: Bot; bots?: Map<string, Bot>; group: boolean; item: Extract<Item, { kind: "fold" }>; inView: boolean; hold?: FoldHold; /** The live island reports its height, so the screen knows when it is under the message box. */ onHeight?: (height: number) => void }) {
+export const Island = memo(function Island({ chatId, bot, group, item, inView, hold, onHeight }: { chatId: string; bot?: Bot; bots?: Map<string, Bot>; group: boolean; item: Extract<Item, { kind: "fold" }>; inView: boolean; hold?: FoldHold; /** The live island reports its height, so the screen knows when it is under the message box. */ onHeight?: (height: number) => void }) {
   // The turn under way as it is now (steps and growing thoughts); the row's own copy can be a moment old.
   const latest = useApp((state) => (item.live && state.running[chatId]?.id === item.run.id ? state.running[chatId] : undefined));
   if (item.live) return <LiveIsland chatId={chatId} bot={bot} group={group} run={latest ?? item.run} inView={inView} hold={hold} onHeight={onHeight} />;
-  return <Receipt chatId={chatId} run={item.run} line={item.line} entries={item.entries} bots={bots} hold={hold} />;
+  return <Receipt chatId={chatId} bot={bot} group={group} run={item.run} line={item.line} />;
 });

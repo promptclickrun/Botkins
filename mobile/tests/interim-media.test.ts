@@ -152,30 +152,6 @@ test("a long inline update displays every paragraph without a message-level togg
   assert.equal(screen.root.root.findAllByType("Tap" as never).length, 0);
 });
 
-test("an opened work receipt shows the entire update alongside its steps", async (t) => {
-  const motion = { duration() { return this; }, reduceMotion() { return this; } };
-  const { Island } = phoneModule("../src/features/chat/Island", {
-    "react-native": { ...native, ScrollView: "ScrollView", useWindowDimensions: () => ({ height: 844 }) },
-    "react-native-svg": {}, "lucide-react-native": { Check: "Check", ChevronRight: "Chevron", ChevronDown: "Chevron", ChevronUp: "Chevron", MessageSquareText: "MessageIcon" },
-    "react-native-reanimated": { FadeInDown: motion, LinearTransition: motion, ReduceMotion: {} },
-    "expo-router": {}, "@/state/chatPrefs": prefs, "@/ui": { ...uiStub, tint: () => "" }, "@/ui/Shimmer": { Shimmer: "Shimmer" },
-    "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
-    "./Aside": { UpdateBody }, "./WorkRows": { stepIcon: () => "StepIcon" }, "./useElapsedClock": {},
-    "./workers": { useChatWorkers: () => [] },
-  });
-  const run = { id: "receipt-long", time: 100, status: "Completed" };
-  const entries = [
-    { kind: "text", key: "i1", text: longUpdate },
-    { kind: "step", key: "s1", step: { id: "s1", name: "read", status: "Done" } },
-  ];
-  const screen = await mount(el(Island, { chatId: "chat-1", inView: true, item: { kind: "fold", run, line: "Worked 3s", entries } }));
-  t.after(screen.unmount);
-  await act(async () => screen.root.root.findByType("Tap" as never).props.onPress());
-  const list = screen.root.root.findByType("ScrollView" as never);
-  assert.equal(list.findByType("Markdown" as never).props.text, longUpdate);
-  assert.equal(list.findAllByType("Tap" as never).length, 1, "only the tool step opens a detail page");
-});
-
 test("mobile TurnText and Aside render InlineMedia for known MEDIA: in interim updates (during and after a run) and keep unknown paths as text", async (t) => {
   const interimText = [
     "Here is the screenshot:",

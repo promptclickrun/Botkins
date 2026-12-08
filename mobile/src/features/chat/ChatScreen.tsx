@@ -574,8 +574,8 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   const ownership = useMemo(() => indexMessageOwnership(view.messages), [view.messages]);
   const prefs = useMemo(() => {
     const choices = { steps: stepsPref, thinking: thinkingPref, updates: updatesPref, foldFinishedSteps };
-    return { ...choices, island: islandOn(choices) };
-  }, [stepsPref, thinkingPref, updatesPref, foldFinishedSteps]);
+    return { ...choices, island: islandOn({ ...choices, group }) };
+  }, [stepsPref, thinkingPref, updatesPref, foldFinishedSteps, group]);
   // A new step, steer, or page seals the current text into history using the latest snapshot.
   // Body-only changes reach the active row directly and leave this list untouched.
   const chatWorkers = useChatWorkers(chatId);
@@ -950,14 +950,14 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // carousel tuck), so it never appears over the newest message or live island when sending.
   const [viewport] = useState(createChatViewport);
   useEffect(() => () => viewport.dispose(), [viewport]);
-  const island = useChatPrefs(islandOn);
+  const group = !!chat?.botIds && chat.botIds.length > 1;
+  const island = useChatPrefs((prefs) => islandOn({ steps: prefs.steps, thinking: prefs.thinking, group }));
   const scrolledUp = useStore(viewport.latest.controls, (state) => state.away && state.tucked);
   // Worked out against the message box while the island is the newest row; else by the list's viewability.
   const islandAbove = useStore(viewport.island);
   const islandRow = useStore(viewport.rows, (rows) => !!turnRun && rows.has("f:" + turnRun.id));
   const islandInView = islandAbove ?? islandRow;
   const showCapsule = capsuleShown({ working, island: island && !!turnRun, islandInView, away: scrolledUp });
-  const group = !!chat?.botIds && chat.botIds.length > 1;
   const canChat = useCan("agents", "chat");
 
   // Unfolding on a chat that came from the Chats list: it goes back beside the list, still chosen.
