@@ -598,3 +598,28 @@ test("a tool that changed while the person was asked is not run, and an uninstal
   assert.equal(ws.mcpApps.upstreams.has(plugin.id), false);
   assert.equal(closed, 1);
 });
+
+test("a server removed while it is still connecting, and added again with the same settings, lists on its own", async (t) => {
+  const { make } = catalogSetup(t);
+  const ws = make();
+  const composio = { id: "composio-1", name: "composio", type: "http", url: "https://connect.composio.dev/mcp", enabled: true };
+  ws.state.mcpServers.splice(0, ws.state.mcpServers.length, composio);
+  let fail;
+  let attempt = 0;
+  ws.mcpApps.connect = () => {
+    const n = ++attempt;
+    const up = { key: "k", list: null, close: async () => {}, tools: () => (n === 1 ? new Promise((_, reject) => (fail = reject)) : Promise.resolve((up.list = [tool("COMPOSIO_SEARCH_TOOLS")]))) };
+    return up;
+  };
+  const first = ws.mcpApps.fetchList(composio).catch(() => {});
+  ws.integrations.removeServer("composio-1");
+  const again = { ...composio, id: "composio-2" };
+  ws.state.mcpServers.push(again);
+  const listed = await ws.mcpApps.fetchList(again);
+  fail(new Error("old connection failed"));
+  await first;
+  assert.deepEqual(listed.map((d) => d.name), ["COMPOSIO_SEARCH_TOOLS"]);
+  assert.equal(attempt, 2, "the new server made its own connection");
+  assert.deepEqual(ws.mcpApps.catalog.toolsFor("composio").map((d) => d.name), ["COMPOSIO_SEARCH_TOOLS"]);
+  assert.equal(ws.mcpApps.catalog.state("composio").failures, 0, "the old failure is not the new server's");
+});

@@ -516,7 +516,7 @@ export class McpApps {
     const held = this.listing.get(slot);
     const commit = this.commitGuard(server, ident);
     const work = (held ? held.catch(() => {}) : Promise.resolve()).then(() => {
-      this.relisting.delete(slot);
+      if (this.relisting.get(slot) === work) this.relisting.delete(slot);
       // Removed (or its plugin reinstalled) while it waited: nothing is listed for it.
       if (!commit()) return null;
       return this.fetchList(server, null, { fresh: true });
@@ -562,6 +562,11 @@ export class McpApps {
       this.upstreams.delete(server.id);
       void held.close();
     }
+    // Its lists in flight are dropped too: the same server added again lists from scratch, never joins them.
+    for (const id of new Set([ident.id, String(server.id)])) this.dropSlots(id + " ");
+  }
+  dropSlots(prefix) {
+    for (const map of [this.listing, this.relisting]) for (const slot of [...map.keys()]) if (slot.startsWith(prefix)) map.delete(slot);
   }
   /** A plugin was uninstalled: the rows of all its servers go. */
   forgetPlugin(pluginId) {
@@ -573,8 +578,7 @@ export class McpApps {
       this.upstreams.delete(id);
       void upstream.close();
     }
-    for (const slot of [...this.listing.keys()]) if (slot.startsWith(prefix)) this.listing.delete(slot);
-    for (const slot of [...this.relisting.keys()]) if (slot.startsWith(prefix)) this.relisting.delete(slot);
+    this.dropSlots(prefix);
     this.catalog.removePrefix("plugin-mcp:" + pluginId + ":");
   }
   /** Rows of integration servers that no longer exist (removed while an older version ran) go at start. */
