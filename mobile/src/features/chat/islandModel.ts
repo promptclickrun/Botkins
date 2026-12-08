@@ -104,11 +104,37 @@ export function islandClock(ms: number): string {
 /** How long the turn ran, from its own timestamps: to `finished` once it ended, else to `now`. */
 export const turnElapsed = (run: Pick<Run, "time" | "finished">, now: number): number => Math.max(0, (run.finished ?? now) - run.time);
 
-/** The receipt under a finished turn's answer: "Worked 42s · 9 steps", "Thought 12s", or the count alone. */
-export function receiptLine({ took, steps, onlyThinking }: { took?: number; steps: number; onlyThinking: boolean }): string {
-  const lead = took && took > 0 ? (onlyThinking ? "Thought " : "Worked ") + spentTime(took) : "";
+/** How a turn ended, as the run says it (`run.ending`, or turn.ts `endingOf` for an older computer). */
+export type IslandEnding = "failed" | "timed-out" | "interrupted" | "stopped";
+
+/**
+ * Where the island stands: running, waiting on the person, finished, or ended without finishing.
+ * Stopped, interrupted and timed out are amber ("stopped"); a failed turn is red. Never "Finished"
+ * for a turn that didn't finish (desktop/src/island.ts islandStatus).
+ */
+export type IslandStatus = { key: "run" | "wait" | "done" | "stopped" | "failed"; label: string };
+export function islandStatus({ live, waiting, ending }: { live: boolean; waiting: boolean; ending?: IslandEnding | null }): IslandStatus {
+  if (live) return waiting ? { key: "wait", label: "Needs you" } : { key: "run", label: "Running" };
+  if (ending === "stopped") return { key: "stopped", label: "Stopped" };
+  if (ending === "interrupted") return { key: "stopped", label: "Interrupted" };
+  if (ending === "timed-out") return { key: "stopped", label: "Timed out" };
+  if (ending === "failed") return { key: "failed", label: "Failed" };
+  return { key: "done", label: "Finished" };
+}
+
+/**
+ * The receipt under a finished turn's answer: "Worked 42s · 9 steps", "Thought 12s", or the count
+ * alone. A turn that ended without finishing leads with how: "Stopped after 42s · 9 steps", or
+ * "Stopped · 9 steps" with no time.
+ */
+export function receiptLine({ took, steps, onlyThinking, outcome }: { took?: number; steps: number; onlyThinking: boolean; outcome?: string }): string {
+  const timed = !!took && took > 0;
+  const lead = outcome ? (timed ? outcome + " after " + spentTime(took) : outcome) : timed ? (onlyThinking ? "Thought " : "Worked ") + spentTime(took) : "";
   return [lead, stepCount(steps)].filter(Boolean).join(" · ") || "Show work";
 }
+
+/** The words a screen reader hears first: the outcome, then the receipt, without saying it twice. */
+export const outcomeFirst = (outcome: string, line: string): string => (line.startsWith(outcome) ? line : outcome + ", " + line);
 
 /** "2.4s" under ten seconds, "14s" under a minute, "1m 5s" past it: how long one step took. */
 export function tookText(ms: number): string {
@@ -127,11 +153,11 @@ const MIN_GROW = 0.4;
  * seconds). The running step is the current one (or waiting, amber, while the person is needed);
  * those done are gray, a failed one red; once the turn ends, every segment is green.
  */
-export function progressSegments(steps: Step[], { now, waitingStepId, finished }: { now: number; waitingStepId?: string; finished: boolean }): Segment[] {
+export function progressSegments(steps: Step[], { now, waitingStepId, finished, ended = false }: { now: number; waitingStepId?: string; finished: boolean; /** It ended without finishing: no segment is current, and none turns green. */ ended?: boolean }): Segment[] {
   return steps.map((step) => {
-    const end = step.finished ?? (finished ? step.started : now);
+    const end = step.finished ?? (finished || ended ? step.started : now);
     const grow = Math.max(MIN_GROW, (end - step.started) / 1000);
-    const tone: Segment["tone"] = finished ? "finished" : step.status === "Running" ? (step.id === waitingStepId ? "waiting" : "current") : step.status === "Failed" ? "failed" : "done";
+    const tone: Segment["tone"] = finished ? "finished" : step.status === "Failed" ? "failed" : ended ? "done" : step.status === "Running" ? (step.id === waitingStepId ? "waiting" : "current") : step.status === "Failed" ? "failed" : "done";
     return { key: step.id, grow: Math.round(grow * 10) / 10, tone };
   });
 }

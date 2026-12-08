@@ -35,8 +35,8 @@ import { filterRunForWorkerLedger } from "./childWork";
 import { usd } from "./costMeter";
 import { spentTime } from "./fold";
 import type { FoldHold } from "./FoldRow";
-import { IslandChip } from "./IslandChip";
-import { islandClock, islandExpandedByDefault, islandLabel, islandOpen, islandSteps, progressSegments, recentSteps, type Segment, stepFacts, thinkingHeading, tookText, turnElapsed } from "./islandModel";
+import { type ChipState, IslandChip } from "./IslandChip";
+import { type IslandEnding, islandClock, islandExpandedByDefault, islandStatus, type IslandStatus, outcomeFirst, islandLabel, islandOpen, islandSteps, progressSegments, recentSteps, type Segment, stepFacts, thinkingHeading, tookText, turnElapsed } from "./islandModel";
 import { looksDangerous } from "./request/logic";
 import { focusRequest } from "./request/focus";
 import { StepDetailBody } from "./RunActivity";
@@ -70,7 +70,9 @@ export function useIslandOpen(key: string, failed: boolean): boolean {
 
 const openActivity = (chatId: string, runId: string, stepId?: string) => router.push({ pathname: "/chat/activity", params: stepId ? { chatId, runId, stepId } : { chatId, runId } });
 
-type Phase = "run" | "wait" | "done";
+/** islandStatus's key: running, waiting on the person, finished, or ended without finishing (amber stopped, red failed). */
+type Phase = IslandStatus["key"];
+const ended = (phase: Phase) => phase === "done" || phase === "stopped" || phase === "failed";
 
 /**
  * The time for a turn's clock: the shared 1-second tick while `on`, held where it was while the turn
@@ -102,9 +104,9 @@ function costOf(run: Run): string | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? usd(value) : undefined;
 }
 
-function StatusBadge({ phase }: { phase: Phase }) {
+function StatusBadge({ phase, label }: { phase: Phase; label: string }) {
   const { colors, dark } = useTheme();
-  const [fg, label] = phase === "wait" ? [colors.warning, "Needs you"] : phase === "done" ? [colors.success, "Finished"] : [colors.accent, "Running"];
+  const fg = phase === "wait" || phase === "stopped" ? colors.warning : phase === "failed" ? colors.danger : phase === "done" ? colors.success : colors.accent;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, height: 22, borderRadius: 6, backgroundColor: tint(fg, dark ? 0.16 : 0.12) }}>
       <View style={{ width: 6, height: 6, borderRadius: 2, backgroundColor: fg }} />
@@ -134,11 +136,12 @@ const SEGMENT_TONE = (colors: ReturnType<typeof useTheme>["colors"], dark: boole
 });
 
 /** One segment per step, each as wide as its time. The running one grows with the clock, so only the bar redraws on a tick. */
-function Progress({ steps, waitingStepId, finished, on, run }: { steps: Step[]; waitingStepId?: string; finished: boolean; on: boolean; run: Pick<Run, "time" | "finished"> }) {
+function Progress({ steps, waitingStepId, finished, ended: stoppedEarly, on, run }: { steps: Step[]; waitingStepId?: string; finished: boolean; ended: boolean; on: boolean; run: Pick<Run, "time" | "finished"> }) {
   const { colors, dark } = useTheme();
-  const running = !finished && steps.some((step) => step.status === "Running");
-  const now = useIslandNow(on && running, !!waitingStepId, finished ? (run.finished ?? run.time) : undefined);
-  const segments = useMemo(() => progressSegments(steps, { now, waitingStepId, finished }), [steps, now, waitingStepId, finished]);
+  const over = finished || stoppedEarly;
+  const running = !over && steps.some((step) => step.status === "Running");
+  const now = useIslandNow(on && running, !!waitingStepId, over ? (run.finished ?? run.time) : undefined);
+  const segments = useMemo(() => progressSegments(steps, { now, waitingStepId, finished, ended: stoppedEarly }), [steps, now, waitingStepId, finished, stoppedEarly]);
   if (!segments.length) return null;
   const tones = SEGMENT_TONE(colors, dark);
   return (
@@ -160,7 +163,7 @@ function NowRow({ phase, step, label, clock, inView, finishedLine }: { phase: Ph
     </T>
   );
   return (
-    <View accessible accessibilityLabel={(phase === "done" ? "" : phase === "wait" ? "Waiting for you: " : "Now: ") + label + (finishedLine ? ", " + finishedLine : "")} style={{ marginTop: 10, minHeight: 40, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 8, paddingRight: 10, borderRadius: 10, backgroundColor: bg }}>
+    <View accessible accessibilityLabel={(ended(phase) ? "" : phase === "wait" ? "Waiting for you: " : "Now: ") + label + (finishedLine ? ", " + finishedLine : "")} style={{ marginTop: 10, minHeight: 40, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 8, paddingRight: 10, borderRadius: 10, backgroundColor: bg }}>
       {phase === "wait" ? <Hand size={14} color={colors.warning} strokeWidth={2.2} /> : phase === "run" && step ? <StepGlyph step={step} color={colors.ink} /> : null}
       <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}>
         {phase === "run" ? (
@@ -170,7 +173,7 @@ function NowRow({ phase, step, label, clock, inView, finishedLine }: { phase: Ph
             </Shimmer>
           </View>
         ) : (
-          <T variant="subhead" weight="600" color={phase === "wait" ? "warning" : "ink"} numberOfLines={1} style={{ flexShrink: 0, maxWidth: "70%" }}>
+          <T variant="subhead" weight="600" color={phase === "wait" || phase === "stopped" ? "warning" : phase === "failed" ? "danger" : "ink"} numberOfLines={1} style={{ flexShrink: 0, maxWidth: "70%" }}>
             {label}
           </T>
         )}
@@ -180,7 +183,7 @@ function NowRow({ phase, step, label, clock, inView, finishedLine }: { phase: Ph
           </T>
         )}
       </View>
-      {phase !== "done" && (
+      {!ended(phase) && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <Clock size={12} color={colors.muted} strokeWidth={2.2} />
           {clock}
@@ -310,6 +313,8 @@ type CardProps = {
   group: boolean;
   run: Run;
   phase: Phase;
+  /** The badge's word: Running, Needs you, Finished, Stopped, Interrupted, Timed out or Failed. */
+  status: string;
   steps: Step[];
   inView: boolean;
   label: string;
@@ -319,7 +324,7 @@ type CardProps = {
 };
 
 /** The expanded card. */
-const IslandCard = memo(function IslandCard({ chatId, bot, group, run, phase, steps, inView, label, request, receipt, onCollapse }: CardProps) {
+const IslandCard = memo(function IslandCard({ chatId, bot, group, run, phase, status, steps, inView, label, request, receipt, onCollapse }: CardProps) {
   const { colors, dark } = useTheme();
   const helpers = useMemo(() => new Map(run.agents?.map((agent) => [agent.id, agent.name])), [run.agents]);
   const running = steps.findLast((step) => step.status === "Running");
@@ -335,8 +340,10 @@ const IslandCard = memo(function IslandCard({ chatId, bot, group, run, phase, st
   }, [picked, pickedStep]);
   const cost = costOf(run);
   const subtitle = [group ? undefined : bot?.role, run.model?.model].filter(Boolean).join(" · ");
-  const finishedLine = phase === "done" ? receipt : undefined;
-  const nowLabel = phase === "done" ? "Finished in " + spentTime(turnElapsed(run, run.finished ?? run.time + (run.usage?.durationMs ?? 0))) : phase === "wait" ? (request?.title ? "Waiting for you: " + request.title : label) : label;
+  const took = turnElapsed(run, run.finished ?? run.time + (run.usage?.durationMs ?? 0));
+  // A finished turn: "Finished in 40s" and its receipt. One that ended early leads with how ("Stopped after 40s").
+  const finishedLine = phase === "done" ? receipt : ended(phase) ? receipt?.replace(/^[^·]*·\s*/, "") || undefined : undefined;
+  const nowLabel = phase === "done" ? "Finished in " + spentTime(took) : ended(phase) ? (took > 0 ? status + " after " + spentTime(took) : status) : phase === "wait" ? (request?.title ? "Waiting for you: " + request.title : label) : label;
   // The request is docked above the message box: this unfolds it and moves the screen reader there.
   const goToRequest = () => request && focusRequest(request.id);
   return (
@@ -357,7 +364,7 @@ const IslandCard = memo(function IslandCard({ chatId, bot, group, run, phase, st
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
         <View style={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}>
-          <BotAvatar bot={bot} size={28} state={phase === "wait" ? "waiting" : phase === "done" ? "happy" : "thinking"} animated={false} />
+          <BotAvatar bot={bot} size={28} state={phase === "wait" ? "waiting" : phase === "done" ? "happy" : ended(phase) ? "idle" : "thinking"} animated={false} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <T variant="subhead" weight="600" numberOfLines={1}>
@@ -374,13 +381,13 @@ const IslandCard = memo(function IslandCard({ chatId, bot, group, run, phase, st
             {cost}
           </T>
         )}
-        <StatusBadge phase={phase} />
+        <StatusBadge phase={phase} label={status} />
         <Tap onPress={onCollapse} feel="select" hitSlop={10} accessibilityLabel="Collapse" accessibilityHint="Shows the one-line chip" accessibilityState={{ expanded: true }} style={{ padding: 4, borderRadius: 6 }}>
           <ChevronsDownUp size={14} color={colors.faint} strokeWidth={2.2} />
         </Tap>
       </View>
       <NowRow phase={phase} step={running} label={nowLabel} clock={<TurnClock run={run} on={inView} waiting={phase === "wait"} />} inView={inView && phase === "run"} finishedLine={finishedLine} />
-      <Progress steps={steps} waitingStepId={waitingStepId} finished={phase === "done"} on={inView} run={run} />
+      <Progress steps={steps} waitingStepId={waitingStepId} finished={phase === "done"} ended={phase === "stopped" || phase === "failed"} on={inView} run={run} />
       <View onLayout={(event: LayoutChangeEvent) => setListTop(event.nativeEvent.layout.y)} style={{ opacity: phase === "wait" ? 0.7 : 1 }}>
         {recent.map((step) => {
           const helper = step.agentId ? helpers.get(step.agentId) : undefined;
@@ -456,37 +463,51 @@ function LiveIsland({ chatId, bot, group, run, inView, onHeight }: IslandProps) 
   // Thinking Hidden: no thoughts here. The label is the running step, else the thought's heading, else "<Bot> is working".
   const heading = thinking === "hide" ? undefined : thinkingHeading({ steps: run.steps, reasoning: run.reasoning });
   const label = islandLabel({ name: group ? undefined : bot?.name, waiting, step: runningStep ? stepLabel(runningStep) : undefined, heading });
-  const phase: Phase = waiting ? "wait" : "run";
+  const status = islandStatus({ live: true, waiting });
+  const phase: Phase = status.key;
   const toggle = () => flipIsland(key, open);
   return (
     <View collapsable={false} accessibilityLiveRegion="polite" onLayout={onHeight && ((event) => onHeight(event.nativeEvent.layout.height))}>
       {open ? (
-        <IslandCard chatId={chatId} bot={bot} group={group} run={run} phase={phase} steps={steps} inView={inView} label={label} request={request} onCollapse={toggle} />
+        <IslandCard chatId={chatId} bot={bot} group={group} run={run} phase={phase} status={status.label} steps={steps} inView={inView} label={label} request={request} onCollapse={toggle} />
       ) : (
-        <IslandChip state={phase} label={label} meta={<TurnClock run={run} on={inView} waiting={waiting} color="faint" />} fresh onPress={toggle} hint="Shows the steps" />
+        <IslandChip state={phase === "wait" ? "wait" : "run"} label={label} meta={<TurnClock run={run} on={inView} waiting={waiting} color="faint" />} fresh onPress={toggle} hint="Shows the steps" />
       )}
     </View>
   );
 }
 
+/**
+ * A finished turn's chip: its state and what a screen reader hears, outcome first. A turn that ended
+ * without finishing is never "done": an amber dash for stopped, interrupted or timed out, a red cross
+ * for failed. `ending` is the fold item's (turn.ts endingOf); an older item falls back to `run.ending`.
+ */
+export function receiptChip(run: Pick<Run, "ending">, line: string, ending?: IslandEnding): { state: ChipState; spoken: string; status: IslandStatus } {
+  const status = islandStatus({ live: false, waiting: false, ending: ending ?? run.ending });
+  const state: ChipState = status.key === "stopped" || status.key === "failed" ? status.key : "done";
+  return { state, status, spoken: outcomeFirst(status.label, line) };
+}
+
 /** A finished turn whose island stands on its own (no answer to sit under): the done chip, or the finished card. */
-function Receipt({ chatId, bot, group, run, line }: { chatId: string; bot?: Bot; group: boolean; run: Run; line: string }) {
+function Receipt({ chatId, bot, group, run, line, ending }: { chatId: string; bot?: Bot; group: boolean; run: Run; line: string; ending?: IslandEnding }) {
   const key = islandKey(chatId, run.id);
   // A turn that ended this session animates into its done chip; one drawn from history is still.
   const fresh = useRef(useApp.getState().running[chatId]?.id === run.id).current;
   const failed = !!run.steps?.some((step) => step.status === "Failed");
   const open = useIslandOpen(key, failed);
   const toggle = () => flipIsland(key, open);
-  if (open) return <IslandReceiptExpanded chatId={chatId} bot={bot} group={group} run={run} line={line} onClose={toggle} />;
-  return <IslandChip state="done" label={line} fresh={fresh} onPress={toggle} hint="Shows the steps" />;
+  if (open) return <IslandReceiptExpanded chatId={chatId} bot={bot} group={group} run={run} line={line} ending={ending} onClose={toggle} />;
+  const chip = receiptChip(run, line, ending);
+  return <IslandChip state={chip.state} label={line} spoken={chip.spoken} fresh={fresh} onPress={toggle} hint="Shows the steps" />;
 }
 
 /** The finished card, for a receipt in place or under a reply (Messages.tsx). */
-export function IslandReceiptExpanded({ chatId, bot, group = false, run, line, onClose }: { chatId: string; bot?: Bot; group?: boolean; run: Run; line: string; onClose: () => void }) {
+export function IslandReceiptExpanded({ chatId, bot, group = false, run, line, ending, onClose }: { chatId: string; bot?: Bot; group?: boolean; run: Run; line: string; ending?: IslandEnding; onClose: () => void }) {
   const { steps } = useIslandSteps(chatId, run);
+  const { status } = receiptChip(run, line, ending);
   return (
     <View style={{ marginTop: 6 }}>
-      <IslandCard chatId={chatId} bot={bot} group={group} run={run} phase="done" steps={steps} inView={false} label={line} receipt={line} onCollapse={onClose} />
+      <IslandCard chatId={chatId} bot={bot} group={group} run={run} phase={status.key} status={status.label} steps={steps} inView={false} label={line} receipt={line} onCollapse={onClose} />
     </View>
   );
 }
@@ -499,5 +520,5 @@ export const Island = memo(function Island({ chatId, bot, group, item, inView, h
   // The turn under way as it is now (steps and growing thoughts); the row's own copy can be a moment old.
   const latest = useApp((state) => (item.live && state.running[chatId]?.id === item.run.id ? state.running[chatId] : undefined));
   if (item.live) return <LiveIsland chatId={chatId} bot={bot} group={group} run={latest ?? item.run} inView={inView} hold={hold} onHeight={onHeight} />;
-  return <Receipt chatId={chatId} bot={bot} group={group} run={item.run} line={item.line} />;
+  return <Receipt chatId={chatId} bot={bot} group={group} run={item.run} line={item.line} ending={item.ending} />;
 });

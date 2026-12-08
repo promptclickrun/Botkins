@@ -24,7 +24,7 @@ import { filterRunForWorkerLedger } from "./childWork";
 import { crewFace } from "./crew";
 import { type FoldEntry, foldLine, foldParts, liveLine, type StepsChoice, stepCount } from "./fold";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
-import { receiptLine } from "./islandModel";
+import { islandStatus, receiptLine } from "./islandModel";
 import { keptLine, openLine } from "./keep";
 
 export const TIMELINE_V1 = "turn-timeline-v1";
@@ -110,6 +110,8 @@ export type Item =
       count: string;
       /** Drawn as the island while live and as its receipt once finished (TurnPrefs.island). */
       island?: true;
+      /** How the turn ended when it didn't finish (endingOf): the island's receipt says so, never "Finished". */
+      ending?: Ending["kind"];
     };
 
 /** What the phone noted about a turn it watched: the text's length when each thing first showed, and the last text it saw. */
@@ -706,6 +708,8 @@ export function chatTimeline(input: TimelineInput): Item[] {
    */
   const foldTurn = (run: Run, replies: number[], inside: number[], early: number[], kept: () => Item[], note: () => Item[]) => {
     const own = visibleRunSteps(run);
+    // The island's receipt says how a turn ended when it didn't finish (stopped, failed…), never "Worked".
+    const ending = island && run.id !== current?.id ? endingOf(run) : null;
     const entries: Entry[] = [];
     for (const i of inside.filter((i) => !isProtocol(i))) entries.push({ at: timeOf(messages[i].time), order: 1, kind: "message", index: i });
     for (const step of own) entries.push({ at: step.started, order: 2, kind: "step", step, key: stepKey(step) });
@@ -808,11 +812,12 @@ export function chatTimeline(input: TimelineInput): Item[] {
       const onlyThinking = fold.length > 0 && fold.every((entry) => entry.kind === "thought") && !extraDone;
       const facts = { took, steps: counted, onlyThinking };
       const parts = foldParts(facts);
-      const baseLine = island ? receiptLine(facts) : foldLine(facts);
+      const outcome = island && ending ? islandStatus({ live: false, waiting: false, ending: ending.kind }).label : undefined;
+      const baseLine = island ? receiptLine({ ...facts, outcome }) : foldLine(facts);
       const line = [baseLine === "Show work" && extraDone ? "" : baseLine, extraDone].filter(Boolean).join(" · ") || baseLine;
       const lead = parts.lead === "Show work" && extraDone ? "" : parts.lead;
       const count = [parts.count, extraDone].filter(Boolean).join(" · ");
-      items.push({ kind: "fold", key: "f:" + run.id, run: inlineRun, entries: fold, live: false, line, lead, count, ...(island && { island: true as const }) });
+      items.push({ kind: "fold", key: "f:" + run.id, run: inlineRun, entries: fold, live: false, line, lead, count, ...(island && { island: true as const }), ...(island && ending && { ending: ending.kind }) });
     }
     if (crew) items.push(crew);
     items.push(...note());

@@ -130,6 +130,35 @@ test("an opened receipt is the finished card: the newest 3 steps, each opening i
   assert.equal(screen.root.root.findByType("StepDetail" as never).props.step.id, "s3");
 });
 
+test("a stopped or failed receipt is never a green Finished: its chip and card say how it ended, outcome first", async (t) => {
+  const { Island } = islandModule({ "./useElapsedClock": { useElapsedClock: () => 0 }, "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "folded", thinking: "folded" }) } });
+  const steps = [{ id: "s0", name: "read", label: "Read 0", started: 0, finished: 500, status: "Done" }];
+  for (const [ending, state, line] of [["stopped", "stopped", "Stopped after 42s · 1 step"], ["timed-out", "stopped", "Timed out after 42s · 1 step"], ["failed", "failed", "Failed after 42s · 1 step"]]) {
+    const item = { kind: "fold", run: { id: "r-" + ending, time: 0, finished: 42_000, status: "Stopped", steps }, line, entries: [], ending };
+    const screen = await mount(el(Island, { chatId: "c", group: false, inView: true, item }));
+    const chip = screen.root.root.findByType("Chip" as never);
+    assert.equal(chip.props.state, state, ending);
+    assert.ok(chip.props.spoken.startsWith(line.split(" after")[0]), "the outcome is heard first: " + chip.props.spoken);
+    await act(async () => chip.props.onPress());
+    const texts = screen.root.root.findAllByType("T" as never).map((node) => [node.props.children].flat().join(""));
+    assert.ok(!texts.includes("Finished") && !texts.some((text) => text.startsWith("Finished in")), ending + ": " + texts.join("|"));
+    assert.ok(texts.includes(line.split(" after")[0]), "the badge says how it ended");
+    await screen.unmount();
+  }
+});
+
+test("a turn whose only activity was an update keeps its receipt, and Log opens the activity view that shows the update", async (t) => {
+  const pushed: unknown[] = [];
+  const { Island } = islandModule({ "./useElapsedClock": { useElapsedClock: () => 0 }, "expo-router": { router: { push: (to) => pushed.push(to) } } });
+  const item = { kind: "fold", run: { id: "r", time: 0, finished: 30_000, status: "Completed" }, line: "Worked 30s", entries: [{ kind: "text", key: "i1", text: "Halfway there" }] };
+  const screen = await mount(el(Island, { chatId: "c", group: false, inView: true, item }));
+  t.after(screen.unmount);
+  const log = screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityLabel === "Log");
+  assert.ok(log, "the finished card has Log");
+  await act(async () => log.props.onPress());
+  assert.deepEqual(pushed, [{ pathname: "/chat/activity", params: { chatId: "c", runId: "r" } }]);
+});
+
 test("a covered conversation releases its reasoning and the focused sheet can read its own", async (t) => {
   const focus = create(() => true);
   const active = create(() => true);

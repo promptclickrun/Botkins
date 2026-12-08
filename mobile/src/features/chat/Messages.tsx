@@ -47,7 +47,8 @@ import { accentOf, type PersonLook } from "./personLook";
 import { DOUBLE_TAP_MS, select, selectionTouch, useSelecting } from "./selecting";
 import { inlineFoldLabel, runActivityMenuSummary } from "./fold";
 import { flipFold, FoldBody, type FoldHold, useOpenFolds } from "./FoldRow";
-import { flipIsland, islandKey, IslandReceiptExpanded, useIslandOpen } from "./Island";
+import { flipIsland, islandKey, IslandReceiptExpanded, receiptChip, useIslandOpen } from "./Island";
+import type { IslandEnding } from "./islandModel";
 import { IslandChip } from "./IslandChip";
 import { answerText, type Ending, type Item } from "./turn";
 import { FACE_INDENT, mostIcon } from "./WorkRows";
@@ -732,6 +733,12 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
   );
 }
 
+/** A finished turn's chip under its reply: done, or how it ended (stopped, failed), with the outcome spoken first. */
+function receiptChipProps(fold: { run: Run; line: string; ending?: IslandEnding }) {
+  const { state, spoken } = receiptChip(fold.run, fold.line, fold.ending);
+  return { state, spoken };
+}
+
 /** Reply footer: Read aloud, timestamp, and an optional inline folded completion trigger that expands in place. */
 function ReplyFooter({
   chatId,
@@ -835,9 +842,9 @@ function ReplyFooter({
       </View>
       {fold?.island ? (
         open ? (
-          <IslandReceiptExpanded chatId={chatId} bot={bot} run={fold.run} line={fold.line} onClose={toggle} />
+          <IslandReceiptExpanded chatId={chatId} bot={bot} run={fold.run} line={fold.line} ending={fold.ending} onClose={toggle} />
         ) : (
-          <IslandChip state="done" label={fold.line} fresh={fresh} onPress={toggle} hint="Shows the steps" />
+          <IslandChip {...receiptChipProps(fold)} label={fold.line} fresh={fresh} onPress={toggle} hint="Shows the steps" />
         )
       ) : fold && open ? (
         <FoldBody chatId={chatId} run={fold.run} entries={fold.entries} bot={bot} bots={bots} />

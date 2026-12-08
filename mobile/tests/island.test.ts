@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Message, Reasoning, Run, Step } from "../src/link/types";
 import { settleSteps, settleThinking } from "../src/features/chat/fold";
-import { capsuleShown, islandClock, islandExpandedByDefault, islandLabel, islandLines, islandOn, islandOpen, progressSegments, recentSteps, receiptLine, stepFacts, thinkingHeading, thoughtParts, tookText, turnElapsed } from "../src/features/chat/islandModel";
+import { capsuleShown, islandClock, islandStatus, outcomeFirst, islandExpandedByDefault, islandLabel, islandLines, islandOn, islandOpen, progressSegments, recentSteps, receiptLine, stepFacts, thinkingHeading, thoughtParts, tookText, turnElapsed } from "../src/features/chat/islandModel";
 import { createChatViewport, islandAboveDock } from "../src/features/chat/scroll";
 import { chatTimeline, type Item, liveRowVisible, type TimelineInput, type TurnPrefs } from "../src/features/chat/turn";
 
@@ -147,6 +147,62 @@ test("the receipt under the answer", () => {
   assert.equal(receiptLine({ took: 12_000, steps: 0, onlyThinking: true }), "Thought 12s");
   assert.equal(receiptLine({ steps: 3, onlyThinking: false }), "3 steps");
   assert.equal(receiptLine({ steps: 0, onlyThinking: false }), "Show work");
+  assert.equal(receiptLine({ took: 42_000, steps: 9, onlyThinking: false, outcome: "Stopped" }), "Stopped after 42s · 9 steps");
+  assert.equal(receiptLine({ steps: 9, onlyThinking: false, outcome: "Stopped" }), "Stopped · 9 steps", "no duration: the outcome alone");
+  assert.equal(receiptLine({ took: 5_000, steps: 0, onlyThinking: true, outcome: "Timed out" }), "Timed out after 5s", "never \"Thought\" for a turn that ended early");
+  assert.equal(outcomeFirst("Stopped", "Stopped after 42s · 9 steps"), "Stopped after 42s · 9 steps", "said once");
+  assert.equal(outcomeFirst("Finished", "Worked 42s · 9 steps"), "Finished, Worked 42s · 9 steps");
+});
+
+test("a turn that didn't finish is never Finished: stopped, interrupted and timed out are amber, failed is red", () => {
+  assert.deepEqual(islandStatus({ live: true, waiting: false }), { key: "run", label: "Running" });
+  assert.deepEqual(islandStatus({ live: true, waiting: true, ending: "stopped" }), { key: "wait", label: "Needs you" }, "live wins over a stale ending");
+  assert.deepEqual(islandStatus({ live: false, waiting: false }), { key: "done", label: "Finished" });
+  assert.deepEqual(islandStatus({ live: false, waiting: false, ending: "stopped" }), { key: "stopped", label: "Stopped" });
+  assert.deepEqual(islandStatus({ live: false, waiting: false, ending: "interrupted" }), { key: "stopped", label: "Interrupted" });
+  assert.deepEqual(islandStatus({ live: false, waiting: false, ending: "timed-out" }), { key: "stopped", label: "Timed out" });
+  assert.deepEqual(islandStatus({ live: false, waiting: false, ending: "failed" }), { key: "failed", label: "Failed" });
+
+  const steps = [step("a", 0), step("b", 1, { status: "Running", finished: undefined })];
+  assert.deepEqual(progressSegments(steps, { now: at(9), finished: false, ended: true }).map((s) => s.tone), ["done", "done"], "a stopped turn has no current segment and no green");
+});
+
+test("a stopped turn's receipt says how it ended, and a Completed one still says Worked", () => {
+  const steps = [step("a", 2), step("b", 3)];
+  const answer: Message = { role: "assistant", text: "Partial answer.", runId: "r1", time: at(10) };
+  const stopped = run({ status: "Stopped", finished: at(42), steps });
+  const items = chatTimeline(input({ messages: [ask, answer], runs: { r1: stopped } }));
+  const receipt = items.find((item) => item.kind === "fold");
+  assert.ok(receipt?.kind === "fold" && receipt.island);
+  assert.equal(receipt.line, "Stopped after 42s · 2 steps");
+  assert.equal(receipt.ending, "stopped");
+
+  const old = run({ status: "Interrupted", steps });
+  const fromOlder = chatTimeline(input({ messages: [ask, answer], runs: { r1: old } })).find((item) => item.kind === "fold");
+  assert.ok(fromOlder?.kind === "fold");
+  assert.equal(fromOlder.line, "Interrupted · 2 steps", "no finish time: the outcome alone, read from the status on an older computer");
+
+  const failed = chatTimeline(input({ messages: [ask, answer], runs: { r1: run({ status: "Needs you", ending: "failed", finished: at(8), steps }) } })).find((item) => item.kind === "fold");
+  assert.ok(failed?.kind === "fold");
+  assert.equal(failed.line, "Failed after 8s · 2 steps");
+  assert.equal(failed.ending, "failed");
+
+  const done = chatTimeline(input({ messages: [ask, answer], runs: { r1: run({ status: "Completed", finished: at(42), steps }) } })).find((item) => item.kind === "fold");
+  assert.ok(done?.kind === "fold");
+  assert.equal(done.line, "Worked 42s · 2 steps");
+  assert.equal(done.ending, undefined);
+});
+
+test("a one-bot turn whose only activity was an update still folds into its receipt, with the update inside", () => {
+  for (const prefs of [OPEN, { ...OPEN, steps: "folded", thinking: "folded" } as TurnPrefs]) {
+    const finished = run({ status: "Completed", finished: at(30) });
+    const answer: Message = { role: "assistant", text: "All done.", runId: "r1", time: at(29) };
+    const items = chatTimeline(input({ messages: [ask, update, answer], runs: { r1: finished }, prefs }));
+    assert.deepEqual(shape(items), ["user:" + ask.text, "assistant:" + answer.text, "receipt:Worked 30s"]);
+    const receipt = items.at(-1);
+    assert.ok(receipt?.kind === "fold");
+    assert.deepEqual(receipt.entries.map((entry) => entry.kind), ["text"], "the update is in the receipt, so it reaches the activity view");
+  }
 });
 
 test("the capsule shows only while scrolled up and the island is out of view", () => {
