@@ -19,7 +19,9 @@
 //           still needs the person's yes; a later stage of another bot works in that same worktree (`chat.worktreeFrom`).
 //           The thread is `task.threadChatId` and its branch `task.branch`, so Bring in, the diff and the cards tie up.
 //   review  the task's reviewers review (bots get a review turn as before, people see it in their Inbox).
-//   ship    Bring in the worktree's branch (a person's yes: it can't be undone), or a bot opens a pull request.
+//   ship    Bring in the worktree's branch (waits for a person when its gate is `merged` or `person_approval`, or
+//           brings it in automatically when its gate is `auto`), or a bot opens a pull request (waits for a person
+//           when gated, or moves on automatically when its gate is `auto`).
 // Exit gates: auto, person_approval, reviewers_all, reviewers_any, checks_pass (the verifier's "Verdict: pass"), merged.
 import { canUseProject } from "./access.mjs";
 import { defaultPersonId, evaluateReviewState, normalizeActor, sameActor, taskAssignee, taskOrchestrator, taskReviewers } from "./link/task-roles.mjs";
@@ -239,7 +241,13 @@ export class Pipelines {
   dispatchBot(task) {
     if (!this.owns(task) || task.gate || this.starting.has(task.id)) return null;
     const actor = this.stageActor(task);
-    return actor?.kind === "bot" ? actor.id : null;
+    if (actor?.kind === "bot") return actor.id;
+    const stage = this.stageOfTask(task);
+    if (stage?.entryAction?.kind === "ship" && stage.entryAction.mode === "pr") {
+      const assignee = taskAssignee(task);
+      return assignee?.kind === "bot" ? assignee.id : null;
+    }
+    return null;
   }
   setStatus(task, to, { by = "system", note = "", problem } = {}) {
     const from = task.status;
@@ -363,7 +371,9 @@ export class Pipelines {
     const gate = stage.exitGate.kind;
     const after =
       stage.entryAction.kind === "ship"
-        ? "When your reply ends, the person confirms it was merged."
+        ? gate === "auto"
+          ? "When your reply ends the task moves to its next stage by itself, with your reply as its result."
+          : "When your reply ends, the person confirms it was merged."
         : gate === "checks_pass"
           ? "End your reply with one line, \"Verdict: pass\" or \"Verdict: fail\". A pass moves the task on; a fail sends it back with your reply as the note."
           : gate === "person_approval"
@@ -411,7 +421,11 @@ export class Pipelines {
     const kept = clip(reply, RESULT_KEPT);
     task.result = kept;
     task.stageResults = { ...(task.stageResults ?? {}), [stage.id]: kept };
-    if (stage.entryAction.kind === "ship") return this.openGate(task, stage, { waitingOn: this.approvers(task), reason: "merged" });
+    if (stage.entryAction.kind === "ship") {
+      if (stage.exitGate.kind === "auto") return this.pass(task, { by: "system", note: "Shipped." });
+      if (stage.exitGate.kind === "reviewers_all" || stage.exitGate.kind === "reviewers_any") return this.openReview(task, stage, { by: "system" });
+      return this.openGate(task, stage, { waitingOn: this.approvers(task), reason: "merged" });
+    }
     this.gateAfter(task, stage, { reply: kept });
   }
   /** After a stage's work: the exit gate. */
@@ -459,10 +473,50 @@ export class Pipelines {
     const project = task.projectId ? this.ws.state.projects?.find((p) => p.id === task.projectId) ?? null : null;
     return taskReviewers(task, { epic, project, isBot: (id) => this.ws.state.bots.some((b) => b.id === id) });
   }
-  /** A ship stage: Bring in waits for a person; a pull request is opened by the assignee in the worktree thread. */
+  /**
+   * A ship stage:
+   * - `mode: "pr"` runs the assignee in the worktree thread to open a pull request; when the gate is `auto` it passes
+   *   after the turn ends instead of waiting for a person.
+   * - `mode: "bring_in"` with gate `auto` brings the worktree branch in automatically (or passes directly when there is
+   *   no worktree thread); conflicts or merge errors block the task so nothing is lost.
+   * - Otherwise Bring in waits for a person at its gate.
+   */
   openShip(task, stage, { by = "system" } = {}) {
     if (stage.entryAction.mode === "pr" && taskAssignee(task)?.kind === "bot") return this.setStatus(task, "ready", { by, note: stage.name + ": the assignee opens a pull request." });
+    if (stage.exitGate.kind === "auto") {
+      if (!task.threadChatId) return this.pass(task, { by, note: "Shipped." });
+      this.autoBringIn(task, stage, { by });
+      return;
+    }
     this.openGate(task, stage, { waitingOn: this.approvers(task), reason: task.threadChatId ? "bring_in" : "merged" });
+  }
+  /** Automatically brings in a task's worktree branch for an autonomous Ship stage (`exitGate.kind === "auto"`). */
+  autoBringIn(task, stage, { by = "system" } = {}) {
+    if (this.starting.has(task.id)) return;
+    this.starting.add(task.id);
+    this.setStatus(task, "working", { by, note: stage.name + ": bringing in the branch." });
+    const expectedStageId = stage.id;
+    Promise.resolve()
+      .then(() => this.ws.jobs.bringIn(task.threadChatId))
+      .then((result) => {
+        if (!this.owns(task) || task.stageId !== expectedStageId || task.status === "done") return;
+        if (!result.ok) {
+          this.block(task, "It clashes with your checkout in " + result.conflicts.join(", ") + ". Ask the bot to catch up first.", "system");
+          return;
+        }
+        // job.broughtIn usually already passed the gate; guard in case the event didn't fire.
+        if (task.stageId === expectedStageId && task.status !== "done") {
+          if (result.commit) task.mergedSha = result.commit;
+          this.pass(task, { by: "system", note: "Brought in" + (result.commit ? " as " + result.commit : "") + "." });
+        }
+      })
+      .catch((error) => {
+        if (!this.owns(task) || task.stageId !== expectedStageId || task.status === "done") return;
+        this.block(task, error?.message || "Couldn't bring the branch in.", "system");
+      })
+      .finally(() => {
+        this.starting.delete(task.id);
+      });
   }
 
   // ── Gate decisions ─────────────────────────────────────────────────────────────────────────

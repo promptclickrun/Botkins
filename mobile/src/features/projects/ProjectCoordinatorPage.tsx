@@ -15,7 +15,7 @@ import { BotAvatar, EmptyState, Field, Group, Label, Loading, Markdown, Page, Ro
 import { BarButton } from "./ProjectPage";
 import { CoordinatorRoutingSection } from "./DecisionRouting";
 import { briefByline, coordinatorSummary, THINKING_LEVELS, thinkingLabel, type CoordinatorSetting } from "./coordinator";
-import { findPipeline, SOFTWARE_PIPELINE_ID } from "@/features/work/pipelines";
+import { findPipeline, SOFTWARE_AUTONOMOUS_PIPELINE_ID, SOFTWARE_PIPELINE_ID } from "@/features/work/pipelines";
 import { PipelineChips } from "@/features/work/TaskPipeline";
 import { useWorkflows } from "@/state/hooks";
 
@@ -132,9 +132,14 @@ function ProjectPipelineSection({ project }: { project: Project }) {
       <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
         {current
           ? "New tasks move through " + current.name + ": " + current.stages.map((s) => s.name).join(" → ") + ". An epic can pick its own."
-          : "New tasks use the plain lanes. The Software pipeline adds Spec, Build in a git worktree, Review, Verify and Ship, each with a gate."}
+          : "New tasks use the plain lanes. Software adds Spec, Build in a git worktree, Review, Verify and Ship with human gates; Software (Autonomous) runs end to end without human approval gates."}
       </T>
-      {!current && <Row title="Use the Software pipeline" chevron disabled={busy} onPress={() => void set(SOFTWARE_PIPELINE_ID)} />}
+      {!current && (
+        <Group>
+          <Row title="Use the Software pipeline" subtitle="Pauses for approval on Spec and Ship" chevron disabled={busy} onPress={() => void set(SOFTWARE_PIPELINE_ID)} />
+          <Row title="Use Software (Autonomous)" subtitle="No human approval on Spec or Ship" chevron disabled={busy} onPress={() => void set(SOFTWARE_AUTONOMOUS_PIPELINE_ID)} />
+        </Group>
+      )}
     </View>
   );
 }

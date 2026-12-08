@@ -31,6 +31,7 @@ export type Tone = "positive" | "warning" | "negative" | "accent" | "neutral";
 
 export const TASK_PIPELINES_CAPABILITY = "task-pipelines-v1";
 export const SOFTWARE_PIPELINE_ID = "builtin:software";
+export const SOFTWARE_AUTONOMOUS_PIPELINE_ID = "builtin:software-autonomous";
 export const MAX_STAGES = 12;
 export const STAGE_STATUSES: StageStatus[] = ["later", "ready", "working", "review", "done"];
 export const EXIT_GATES: ExitGateKind[] = ["auto", "person_approval", "reviewers_all", "reviewers_any", "checks_pass", "merged"];
@@ -51,7 +52,23 @@ export const SOFTWARE_PIPELINE: TaskPipeline = {
     { id: "ship", name: "Ship", mappedStatus: "review", entryAction: { kind: "ship", mode: "bring_in" }, exitGate: { kind: "merged" } },
   ],
 };
-export const BUILTIN_PIPELINES: TaskPipeline[] = [SOFTWARE_PIPELINE];
+
+/** The built-in autonomous "Software (Autonomous)" pipeline: no human approval required on Spec or Ship. */
+export const SOFTWARE_AUTONOMOUS_PIPELINE: TaskPipeline = {
+  id: SOFTWARE_AUTONOMOUS_PIPELINE_ID,
+  name: "Software (Autonomous)",
+  description: "Spec, Build in a git worktree, Review, Verify, Ship without human approval gates.",
+  builtin: true,
+  mode: "pipeline",
+  stages: [
+    { id: "spec", name: "Spec", mappedStatus: "working", entryAction: { kind: "run", actor: "orchestrator", where: "chat", prompt: "Write the acceptance criteria for this task: what must be true when it is done, as a short checklist a reviewer can verify. Do not build anything yet. Reply with the criteria only." }, exitGate: { kind: "auto" } },
+    { id: "build", name: "Build", mappedStatus: "working", entryAction: { kind: "run", actor: "assignee", where: "worktree", prompt: "Build this task in your git worktree so it meets the acceptance criteria. Commit your work on your branch. Finish with a short summary of what changed and how you checked it." }, exitGate: { kind: "auto" } },
+    { id: "review", name: "Review", mappedStatus: "review", entryAction: { kind: "review" }, exitGate: { kind: "reviewers_all", sendBackTo: "build" } },
+    { id: "verify", name: "Verify", mappedStatus: "review", entryAction: { kind: "run", actor: "verifier", where: "worktree", prompt: "Verify this task: run the project's checks (tests, type checks, linters) in the worktree and test the acceptance criteria. Do not change code. End your reply with one line: \"Verdict: pass\" or \"Verdict: fail\", with the reason for a failure above it." }, exitGate: { kind: "checks_pass", sendBackTo: "build" } },
+    { id: "ship", name: "Ship", mappedStatus: "working", entryAction: { kind: "ship", mode: "bring_in" }, exitGate: { kind: "auto" } },
+  ],
+};
+export const BUILTIN_PIPELINES: TaskPipeline[] = [SOFTWARE_PIPELINE, SOFTWARE_AUTONOMOUS_PIPELINE];
 
 type WorkflowLike = { id: string; name: string; mode?: string; stages?: PipelineStage[]; projectId?: string | null; description?: string; updatedAt?: number; hostId?: string };
 export const isPipeline = (wf: WorkflowLike | null | undefined): boolean => !!wf && wf.mode === "pipeline" && Array.isArray(wf.stages);
