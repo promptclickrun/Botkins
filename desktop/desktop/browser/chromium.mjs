@@ -6,6 +6,10 @@
 //   or a fresh private temp profile (`0700`), never touching the user's personal Chrome profile.
 // - Disables Chromium password manager and autofill via seeded Preferences and `--password-store=basic` on Linux.
 // - Preserves Chromium's OS sandbox by default; never silently disables sandbox on desktop.
+// - Turns off the `AutomationControlled` Blink feature so `navigator.webdriver` reads false. With it on,
+//   Google sign-in rejects the browser ("This browser or app may not be secure", issue #736).
+// - Extra flags from the person (setting `nativeBrowserArgs` or env `BOTKINS_CHROMIUM_ARGS`) go through
+//   `parseExtraChromiumArgs`, which refuses any flag that would weaken the properties above.
 import {
   accessSync,
   chmodSync,
@@ -22,6 +26,94 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+
+/** Blink features turned off on every launch. AutomationControlled sets navigator.webdriver (issue #736). */
+export const DISABLED_BLINK_FEATURES = Object.freeze(["AutomationControlled"]);
+
+/** Most characters the extra-flags setting may hold. */
+export const EXTRA_CHROMIUM_ARGS_MAX = 2000;
+
+// Flags the person may not add: they would open a debugging port, swap the profile, load code,
+// drop the sandbox or web security, or replace a flag Botkins depends on.
+const BLOCKED_EXTRA_FLAGS = new Set([
+  "--remote-debugging-port",
+  "--remote-debugging-address",
+  "--remote-debugging-pipe",
+  "--remote-allow-origins",
+  "--user-data-dir",
+  "--profile-directory",
+  "--load-extension",
+  "--disable-extensions-except",
+  "--no-sandbox",
+  "--disable-setuid-sandbox",
+  "--disable-web-security",
+  "--allow-running-insecure-content",
+  "--ignore-certificate-errors",
+  "--ignore-certificate-errors-spki-list",
+  "--user-agent",
+  "--headless",
+  "--password-store",
+  "--proxy-server",
+  "--proxy-pac-url",
+  "--host-resolver-rules",
+  "--host-rules",
+  "--enable-automation",
+  "--renderer-cmd-prefix",
+  "--gpu-launcher",
+  "--utility-cmd-prefix",
+  "--browser-subprocess-path",
+  "--js-flags",
+]);
+
+/**
+ * Parses extra Chromium flags from a setting or env value (a string split on whitespace, or an array).
+ * Each flag must look like `--name` or `--name=value`. Returns `{ args, rejected }`; a rejected flag
+ * is left out with the reason.
+ */
+export function parseExtraChromiumArgs(value) {
+  const list = Array.isArray(value) ? value : typeof value === "string" ? value.split(/\s+/) : [];
+  const args = [];
+  const rejected = [];
+  for (const raw of list) {
+    const flag = typeof raw === "string" ? raw.trim() : "";
+    if (!flag) continue;
+    if (!/^--[a-z0-9][a-z0-9-]*(=[^\s]*)?$/i.test(flag)) {
+      rejected.push({ flag, reason: "not a --flag" });
+      continue;
+    }
+    const name = flag.split("=", 1)[0].toLowerCase();
+    if (BLOCKED_EXTRA_FLAGS.has(name)) {
+      rejected.push({ flag, reason: "not allowed: it weakens the built-in browser's isolation" });
+      continue;
+    }
+    args.push(flag);
+  }
+  return { args, rejected };
+}
+
+/** Throws when a value for the `nativeBrowserArgs` setting has a flag that is not allowed. Returns it trimmed. */
+export function validateExtraChromiumArgs(value) {
+  if (typeof value !== "string" || value.length > EXTRA_CHROMIUM_ARGS_MAX)
+    throw new Error(`Use up to ${EXTRA_CHROMIUM_ARGS_MAX} characters of Chromium flags.`);
+  const { rejected } = parseExtraChromiumArgs(value);
+  if (rejected.length) throw new Error(`Chromium flag ${rejected[0].flag} is ${rejected[0].reason}.`);
+  return value.trim();
+}
+
+// Folds every --disable-blink-features value into one flag (Chromium keeps only the last copy of a switch).
+function mergeBlinkFeatures(extraArgs) {
+  const features = [...DISABLED_BLINK_FEATURES];
+  const rest = [];
+  for (const arg of extraArgs) {
+    const m = /^--disable-blink-features=(.*)$/i.exec(arg);
+    if (!m) {
+      rest.push(arg);
+      continue;
+    }
+    for (const f of m[1].split(",")) if (f && !features.includes(f)) features.push(f);
+  }
+  return { flag: `--disable-blink-features=${features.join(",")}`, rest };
+}
 
 export const NATIVE_BROWSER_DISPLAY_MODES = Object.freeze(["auto", "visible", "headless"]);
 
@@ -332,6 +424,7 @@ export function buildChromiumArgs({
   platform = process.platform,
   env = process.env,
   extraArgs = [],
+  userArgs = "",
 }) {
   const resolved = resolveDisplayMode({ displayMode, headless, platform, env });
   const args = [
@@ -354,6 +447,14 @@ export function buildChromiumArgs({
     "--window-size=1280,900",
     "--force-color-profile=srgb",
   ];
+  // extraArgs come from Botkins' own code (tests use them for self-signed certs) and are trusted.
+  // userArgs (the nativeBrowserArgs setting) and env BOTKINS_CHROMIUM_ARGS come from the person and are filtered.
+  const extra = mergeBlinkFeatures([
+    ...parseExtraChromiumArgs(env?.BOTKINS_CHROMIUM_ARGS).args,
+    ...parseExtraChromiumArgs(userArgs).args,
+    ...(Array.isArray(extraArgs) ? extraArgs : []),
+  ]);
+  args.push(extra.flag);
   if (platform === "linux") {
     args.push("--password-store=basic");
   }
@@ -363,9 +464,7 @@ export function buildChromiumArgs({
   if (platform === "linux" && env?.BOTKINS_CHROMIUM_NO_SANDBOX === "1") {
     args.push("--no-sandbox");
   }
-  if (Array.isArray(extraArgs) && extraArgs.length) {
-    args.push(...extraArgs);
-  }
+  args.push(...extra.rest);
   args.push("about:blank");
   return args;
 }

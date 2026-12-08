@@ -3917,6 +3917,8 @@ export type Preferences = {
   nativeBrowserDisplay?: "auto" | "visible" | "headless";
   /** Keep cookies, logins, and site data in Botkins' built-in Chromium profile across restarts (default true). */
   nativeBrowserPersist?: boolean;
+  /** Extra Chromium flags for the built-in browser, separated by spaces (default ""). */
+  nativeBrowserArgs?: string;
   /** Off by default: live iOS Simulator & Android Emulator viewer and Node Host forwarding. */
   deviceSimulators?: boolean;
   /** Off by default: opt-in bot tools (simulator_list/open/screenshot/input/close) in attended owner chats only. */
