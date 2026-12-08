@@ -3812,6 +3812,7 @@ export class Workflows {
       hasReplies: false,
       temporary: true,
       sourcesOnly: true,
+      unattended: true,
       folder,
       coding: false,
       model: hosted?.model ?? choice,

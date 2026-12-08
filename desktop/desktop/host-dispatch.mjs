@@ -162,7 +162,7 @@ export class HostDispatch {
         throw new DispatchError("The destination's ACP agent cannot isolate this request. Choose a different harness for this bot.");
       folder = mkdtempSync(join(tmpdir(), "botkins-dispatch-"));
       task.session = await provider.openSession({
-        sessionId: "dispatch-" + row.chatId, established: false, hasReplies: false, temporary: true, hostDispatch: true, sourcesOnly: true,
+        sessionId: "dispatch-" + row.chatId, established: false, hasReplies: false, temporary: true, hostDispatch: true, sourcesOnly: true, unattended: true,
         folder, coding: false, model: hosted?.model ?? model, ...(hosted && { inference: hosted.inference }),
         approval: "ask", instructions: "You are " + bot.name + ", " + bot.role + ". Answer the approved message from your teammate.\n" + (bot.instructions ?? ""),
         context: "", tools: [], skills: { directories: [], disabled: [] }, mcpServers: {}, plugins: [], history: () => [],

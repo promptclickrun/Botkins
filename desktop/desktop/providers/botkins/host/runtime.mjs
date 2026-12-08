@@ -9,6 +9,7 @@ import { resumeOrRecover } from "../../sessions.mjs";
 import { skillChoices, skillSupport } from "../../skills.mjs";
 import { capImages, createImageCapState, MAX_IMAGES } from "../../pi/extension-shared.mjs";
 import { botkinsHarnessPrompt } from "../prompt.mjs";
+import { promptOptionsFor } from "../capabilities/prompt.capability.mjs";
 import { harnessShell } from "../shell.mjs";
 import { harnessRead } from "../output-caps.mjs";
 import { compactionSettingsForWindow } from "../micro-compaction.mjs";
@@ -57,7 +58,7 @@ export class BotkinsHarnessSession extends ProviderSession {
    */
   compatible(spec) {
     const sent = tools => (tools ?? []).map(({ name, description, parameters }) => ({ name, description: description ?? "", parameters: parameters ?? null }));
-    return ["folder", "sourcesOnly", "temporary", "coding", "skills", "instructions", "context", "cacheRetention", "compaction", "inference", "mcpServers", "servers", "skillList", "packages", "model"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
+    return ["folder", "sourcesOnly", "temporary", "coding", "unattended", "skills", "instructions", "context", "cacheRetention", "compaction", "inference", "mcpServers", "servers", "skillList", "packages", "model"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
       isDeepStrictEqual(sent(this.spec.tools), sent(spec.tools));
   }
 
@@ -96,7 +97,7 @@ export class BotkinsHarnessSession extends ProviderSession {
       return;
     }
     for (const [name, config] of Object.entries(this.servers)) pi.registerMcpServer(name, config);
-    pi.on("before_agent_start", event => ({ systemPrompt: botkinsHarnessPrompt(event.systemPrompt, this.instructions) }));
+    pi.on("before_agent_start", event => ({ systemPrompt: botkinsHarnessPrompt(event.systemPrompt, this.instructions, promptOptionsFor(this)) }));
     timingHooks(pi, this);
     meterHooks(pi, this);
     const imageState = createImageCapState();
