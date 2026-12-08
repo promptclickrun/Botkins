@@ -10,6 +10,8 @@
 // `exit_now` (not listed) exits without answering; `hang` (not listed) never answers.
 // With BOTKINS_TEST_TOOLS (a JSON file of tools) the list is that file's, read at each tools/list, on one
 // page; calling `change_tools` sends notifications/tools/list_changed.
+// BOTKINS_TEST_INIT_DELAY_MS holds the answer to `initialize` that long (a slow server); BOTKINS_TEST_EXIT_AT_START
+// makes the program exit before it reads anything (a server that won't start).
 import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -18,6 +20,8 @@ const VIEW = process.env.BOTKINS_TEST_VIEW_MISSING ? null : "<!doctype html><tit
 const log = (entry) => LOG && appendFileSync(LOG, JSON.stringify(entry) + "\n");
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
 let calls = 0;
+if (process.env.BOTKINS_TEST_EXIT_AT_START) process.exit(1);
+const INIT_DELAY_MS = Number(process.env.BOTKINS_TEST_INIT_DELAY_MS) || 0;
 
 const tools = [
   { name: "get_time", title: "Get the time", description: "The time now.", inputSchema: { type: "object", properties: { zone: { type: "string" } } }, annotations: { readOnlyHint: true }, _meta: { ui: { resourceUri: "ui://clock/view.html" } } },
@@ -42,6 +46,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   log({ method, ...(method === "tools/call" && { tool: params?.name, args: params?.arguments }), ...(method === "initialize" && { ui: params?.capabilities?.extensions?.["io.modelcontextprotocol/ui"] ?? null }) });
   switch (method) {
     case "initialize":
+      if (INIT_DELAY_MS) return void setTimeout(() => result(id, { protocolVersion: params?.protocolVersion ?? "2025-06-18", capabilities: { tools: { listChanged: true }, resources: {} }, serverInfo: { name: "clock", version: "1.0.0" } }), INIT_DELAY_MS);
       return result(id, { protocolVersion: params?.protocolVersion ?? "2025-06-18", capabilities: { tools: { listChanged: true }, resources: {} }, serverInfo: { name: "clock", version: "1.0.0" } });
     case "ping":
       return result(id, {});
@@ -60,6 +65,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const name = params?.name;
       if (name === "get_time" || name === "refresh_time")
         return result(id, { content: [{ type: "text", text: "It is 12:0" + calls + "." }], structuredContent: { time: "12:0" + calls, zone: params?.arguments?.zone ?? "UTC" }, _meta: { secret: "view-only-" + calls } });
+      if (name === "GetLiveContext") return result(id, { content: [{ type: "text", text: "Living room: lights on, 21 C." }] });
       if (name === "echo") return result(id, { content: [{ type: "text", text: String(params?.arguments?.text ?? "") }] });
       if (name === "set_alarm") return result(id, { content: [{ type: "text", text: "Alarm set." }] });
       // The program dies with the call in hand: the client can't tell whether it ran.

@@ -31,6 +31,27 @@ export function backoffMs(failures, random = Math.random) {
 
 const str = (value) => (typeof value === "string" ? value : "");
 
+const ERROR_WORDS = { mcp_unreachable: "unreachable", mcp_auth: "needs sign-in", mcp_timeout: "timing out", mcp_protocol: "failing", mcp_tool_missing: "failing" };
+const clockTime = (at) => {
+  const date = new Date(Number(at));
+  return Number.isFinite(date.getTime()) ? String(date.getHours()).padStart(2, "0") + ":" + String(date.getMinutes()).padStart(2, "0") : "";
+};
+
+/**
+ * Why a configured server has no tool in a turn, for a tool_search that names its family (spec 3.9), from its
+ * catalog rows (`tools`, null when never listed) and its `mcp_server_state` row. Never a secret: `last_error` is scrubbed.
+ */
+export function unavailableReason({ tools = null, state = null, enabled = true, off = false } = {}) {
+  if (!enabled) return "switched off in Settings > MCP servers";
+  if (off) return "off for this bot";
+  const code = state?.last_error_code;
+  const since = code && state?.last_error_at ? clockTime(state.last_error_at) : "";
+  const why = code ? (ERROR_WORDS[code] ?? "failing") + (since ? " since " + since : "") + (state.last_error ? ": " + str(state.last_error).slice(0, MAX_ERROR) : "") : "";
+  if (!Array.isArray(tools)) return "no tools listed yet" + (why ? " (" + why + ")" : "");
+  if (!tools.length) return "it lists no tools";
+  return "its tools aren't available in this turn" + (why ? " (" + why + ")" : "");
+}
+
 /** What is kept of a tool: what a turn and a view need, never the rest of `_meta`. */
 export function storedDefinition(tool) {
   const meta = {};

@@ -38,7 +38,7 @@ import { composioServer, connectionResults, payloadOf } from "./composio.mjs";
 import { mcpServerFamilyId } from "./tool-policy.mjs";
 import { createSpanWriter, serverTimingMs } from "./mcp-spans.mjs";
 import { turnLive } from "./child-work.mjs";
-import { McpCatalog } from "./mcp-tool-catalog.mjs";
+import { McpCatalog, unavailableReason } from "./mcp-tool-catalog.mjs";
 import { MIN_SECRET_LENGTH } from "./plugin-runtime.mjs";
 
 /** How many sign-in tokens handed to a server's connections are remembered for redaction (`McpApps.keepTokens`). */
@@ -1430,6 +1430,20 @@ export class McpApps {
       const ident = this.identity(server);
       if (!this.catalog.has(ident.id) || this.catalog.stale(ident.id, ident.key) || this.catalog.old(ident.id)) this.background(server);
     }
+  }
+
+  /**
+   * Each MCP server configured in Settings, with why it would have no tools in a turn, from its catalog rows and
+   * `mcp_server_state` (spec 3.9): [{ name, family, reason }]. A tool_search that names a server's family and finds
+   * none of its tools reports this, so the model reads why instead of an empty result. Reads memory only.
+   */
+  searchStatus(bot) {
+    const off = new Set(bot?.mcpOff ?? []);
+    return (this.ws.integrations?.servers ?? []).map((server) => {
+      const ident = this.identity(server);
+      const policyOff = this.ws.mcpServerPolicy?.(bot, server.name)?.setting === "off";
+      return { name: server.name, family: ident.family, reason: unavailableReason({ tools: this.catalog.toolsFor(ident.id), state: this.catalog.state(ident.id), enabled: !!server.enabled, off: off.has(server.id) || policyOff }) };
+    });
   }
 
   /** The routed servers' tools for the model, as Botkins tools. */

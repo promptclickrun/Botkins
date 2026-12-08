@@ -18,7 +18,7 @@
 //   - Disabling or enabling a tool costs 0 cache busts: the tools array only ever grows. A tool
 //     first seen mid-session is added as `defer_loading: true` (Workspace.lateTools).
 import { DEFAULT_ALWAYS_TOOLS, familyForTool, isMcpServerFamily, mcpServerFamilyId, mcpServerSlug } from "../tool-policy.mjs";
-import { bm25Search, MAX_SEARCH_RESULTS, shortToolDescription } from "../tool-defer.mjs";
+import { bm25Search, isMcpTool, MAX_SEARCH_RESULTS, mcpUnavailable, shortToolDescription } from "../tool-defer.mjs";
 
 const MAX_SESSIONS = 200;
 const MAX_REGEX_CHARS = 200;
@@ -656,8 +656,12 @@ export class ClaudeDeferralRegistry {
   /**
    * Searches live deferred tools for `sessionKey` using regex (when applicable) and BM25 ranking,
    * breaking ties by `usageCounts` and canonical name. Disabled tools are strictly excluded.
+   * The turn's MCP tools (`extraTools` carrying `mcpServer` or an MCP family) are always candidates, so search
+   * and the turn's list come from the same catalog even when the last request didn't carry a server's tools.
+   * `total_deferred` counts every candidate, `family_total` those the family filter keeps, and `unavailable`
+   * names the configured servers (`mcpServers`: [{ name, family, reason }]) the filter names that have none.
    */
-  search(sessionKey, { query = "", family = null, limit = MAX_SEARCH_RESULTS, extraTools = [], usageCounts = null } = {}) {
+  search(sessionKey, { query = "", family = null, limit = MAX_SEARCH_RESULTS, extraTools = [], usageCounts = null, mcpServers = [] } = {}) {
     const cap = Math.max(1, Math.min(MAX_SEARCH_CAP, Math.floor(Number(limit)) || MAX_SEARCH_RESULTS));
     const session = this.getSession(sessionKey);
     const disabledSet = session?.policy?.disabledTools ?? null;
@@ -665,6 +669,18 @@ export class ClaudeDeferralRegistry {
 
     // Build candidate list strictly from live deferred tools.
     const byName = new Map();
+    const fromTurn = (tool) => {
+      if (!tool?.name || isSearchToolName(tool.name) || byName.has(tool.name)) return;
+      if (setMatchesName(disabledSet, tool.name)) return;
+      byName.set(tool.name, {
+        name: tool.name,
+        family: tool.family ?? inferToolFamily(tool.name),
+        ...(typeof tool.mcpServer === "string" && { mcpServer: tool.mcpServer }),
+        description: tool.shortDescription ?? tool.fullDescription ?? tool.description ?? "",
+        parameters: tool.fullParameters ?? tool.parameters ?? tool.input_schema,
+      });
+    };
+    const turnTools = Array.isArray(extraTools) ? extraTools : [];
     if (session && session.liveDeferred.size > 0) {
       for (const [name, def] of session.liveDeferred) {
         if (setMatchesName(disabledSet, name)) continue;
@@ -675,29 +691,26 @@ export class ClaudeDeferralRegistry {
           parameters: def.input_schema,
         });
       }
-    } else if (Array.isArray(extraTools) && extraTools.length > 0) {
-      // Fallback when search is invoked before the gateway has observed a request (e.g. unit tests).
-      for (const tool of extraTools) {
-        if (!tool?.name || isSearchToolName(tool.name)) continue;
-        if (setMatchesName(disabledSet, tool.name)) continue;
-        byName.set(tool.name, {
-          name: tool.name,
-          family: tool.family ?? inferToolFamily(tool.name),
-          description: tool.shortDescription ?? tool.fullDescription ?? tool.description ?? "",
-          parameters: tool.fullParameters ?? tool.parameters ?? tool.input_schema,
-        });
-      }
+      // The turn's MCP tools come from the catalog: one a request didn't carry yet is still found.
+      for (const tool of turnTools) if (isMcpTool(tool)) fromTurn(tool);
+    } else {
+      // Before the gateway has observed a request (e.g. unit tests), the turn's deferred list is the catalog.
+      for (const tool of turnTools) fromTurn(tool);
     }
 
     const fam = typeof family === "string" && family.trim() ? family.trim().toLowerCase() : null;
-    const candidates = [...byName.values()].filter((t) => {
+    const all = [...byName.values()];
+    const candidates = all.filter((t) => {
       if (!fam) return true;
       const tf = String(t.family ?? "").toLowerCase();
       if (tf === fam) return true;
       if (fam === "mcp" && isMcpServerFamily(tf)) return true;
       if (tf === mcpServerFamilyId(fam)) return true;
+      const server = typeof t.mcpServer === "string" ? t.mcpServer.trim().toLowerCase() : "";
+      if (server && (server === fam || mcpServerSlug(server) === mcpServerSlug(fam))) return true;
       return false;
     });
+    const unavailable = fam ? mcpUnavailable(fam, mcpServers, all) : [];
     const trimmed = String(query ?? "").trim();
 
     let hits = [];
@@ -738,7 +751,9 @@ export class ClaudeDeferralRegistry {
 
     return {
       query: trimmed,
-      total_deferred: candidates.length,
+      total_deferred: all.length,
+      family_total: candidates.length,
+      ...(unavailable.length && { unavailable }),
       matches: hits,
       tool_references: hits.map((h) => h.name),
     };

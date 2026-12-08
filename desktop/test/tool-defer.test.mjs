@@ -138,6 +138,37 @@ test("tool_search uses SQLite FTS5 and BM25 fallback, filters by family, caps at
   assert.ok(!res.results.some((r) => BRIDGE_TOOL_NAMES.has(r.name)), "never returns bridge tools");
 });
 
+test("bridge search reports family_total", async (t) => {
+  const ws = makeWorkspace(t);
+  const bot = ws.state.bots[0];
+  const chat = ws.chat(ws.createChat(bot.id));
+  const run = { id: "r-family-total", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
+  const allTools = ws.sessionTools(bot, chat, run);
+  const deferred = allTools.filter((tool) => ws.policyFor(bot, chat, run, null, tool.name, { tool, family: tool.family }) === "deferred");
+  const routines = deferred.filter((tool) => tool.family === "routines").length;
+  assert.ok(routines > 0 && routines < deferred.length);
+  const search = createDeferralBridge({ ws, bot, chat, run, turnTools: allTools, deferredTools: deferred }).find((x) => x.name === "tool_search");
+
+  const all = await search.handler({ query: "*" });
+  assert.equal(all.total_deferred, deferred.length);
+  assert.equal(all.family_total, deferred.length);
+  const filtered = await search.handler({ query: "*", family: "routines" });
+  assert.equal(filtered.total_deferred, deferred.length, "total_deferred ignores the family filter");
+  assert.equal(filtered.family_total, routines);
+  assert.equal(filtered.unavailable, undefined);
+
+  // A configured MCP server with no tools in the turn is named, with why, from its catalog state.
+  ws.state.mcpServers.push({ id: "ha-id", name: "Home Assistant", type: "stdio", command: "nope", args: [], env: {}, enabled: true });
+  ws.mcpApps.catalog.failed(ws.mcpApps.identity(ws.state.mcpServers.at(-1)), "mcp_unreachable", "spawn nope ENOENT");
+  const ha = await search.handler({ query: "*", family: "Home_Assistant" });
+  assert.equal(ha.total_deferred, deferred.length);
+  assert.equal(ha.family_total, 0);
+  assert.deepEqual(ha.results, []);
+  assert.equal(ha.unavailable.length, 1);
+  assert.equal(ha.unavailable[0].server, "Home Assistant");
+  assert.match(ha.unavailable[0].reason, /^no tools listed yet \(unreachable since \d\d:\d\d: spawn nope ENOENT\)$/);
+});
+
 test("tool_get returns full description, parameter schema, and input_examples, and rejects disallowed tools", async (t) => {
   const ws = makeWorkspace(t);
   const bot = ws.state.bots[0];

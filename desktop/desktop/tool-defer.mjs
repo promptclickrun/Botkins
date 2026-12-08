@@ -39,6 +39,41 @@ function matchesFamilyFilter(tool, rawFamily) {
   return false;
 }
 
+/** Whether a tool is an MCP server's tool, as a turn or the gateway names it (per-server family, Composio, or `mcpServer`). */
+export function isMcpTool(tool) {
+  if (typeof tool?.mcpServer === "string" && tool.mcpServer.trim()) return true;
+  const family = String(tool?.family ?? "").toLowerCase();
+  return family === "composio" || isMcpServerFamily(family);
+}
+
+/** Whether a search's family filter names this configured MCP server ({ name, family }): its family id, its name or its slug. */
+function familyNamesServer(fam, server) {
+  const family = String(server?.family ?? "").toLowerCase();
+  if (!fam || !family) return false;
+  if (fam === "mcp") return family !== "composio";
+  return fam === family || mcpServerFamilyId(fam) === family || mcpServerSlug(fam) === mcpServerSlug(server.name);
+}
+
+/**
+ * The configured MCP servers a family filter names that have no tool among `tools` (spec 3.9), so a search for
+ * them says why instead of coming back empty. `servers` is [{ name, family, reason }] (McpApps.searchStatus).
+ */
+export function mcpUnavailable(rawFamily, servers, tools) {
+  const fam = typeof rawFamily === "string" ? rawFamily.trim().toLowerCase() : "";
+  if (!fam || !Array.isArray(servers) || !servers.length) return [];
+  const out = [];
+  for (const server of servers) {
+    if (!familyNamesServer(fam, server)) continue;
+    const family = String(server.family).toLowerCase();
+    const has = (tools ?? []).some((tool) => {
+      if (String(tool?.family ?? familyFor(tool?.name)).toLowerCase() === family) return true;
+      return typeof tool?.mcpServer === "string" && tool.mcpServer === server.name;
+    });
+    if (!has) out.push({ server: server.name, reason: server.reason });
+  }
+  return out;
+}
+
 const ONE_LINE_MAX = 160;
 const PROMPT_LINE_MAX_CHARS = 3200; // Well under ~1k tokens even with many families.
 
@@ -428,6 +463,33 @@ export function recentToolsForRun(state, { chat = null, run = null, task = null,
   return pinned;
 }
 
+/** The bot's configured MCP servers with why each would have no tools, asked only when a search names a family. */
+function mcpStatus(ws, bot, family) {
+  if (typeof family !== "string" || !family.trim()) return [];
+  try {
+    return ws?.mcpApps?.searchStatus?.(bot) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * A search result's counts (spec 3.9): `total_deferred` is every deferred tool in the turn whatever the family
+ * filter, `family_total` those the filter keeps, and `unavailable` the configured MCP servers the filter names
+ * that have no tools in the turn, each with why.
+ */
+function searchCounts(result, { ws, bot, family, deferredTools }) {
+  const fam = typeof family === "string" && family.trim() ? family.trim().toLowerCase() : null;
+  const all = deferredTools.filter((t) => t?.name);
+  const unavailable = fam ? mcpUnavailable(fam, mcpStatus(ws, bot, fam), all) : [];
+  return {
+    ...result,
+    total_deferred: all.length,
+    family_total: fam ? all.filter((t) => matchesFamilyFilter(t, fam)).length : all.length,
+    ...(unavailable.length && { unavailable }),
+  };
+}
+
 /**
  * Build the `tool_search`, `tool_get`, and `tool_call` bridge tools for one turn.
  *
@@ -544,7 +606,7 @@ export function createDeferralBridge({
         family: family ?? null,
         limit: MAX_SEARCH_RESULTS,
       });
-      return { results, total_deferred: deferredList.length };
+      return searchCounts({ results }, { ws, bot, family, deferredTools: deferredList });
     },
   });
 
@@ -672,6 +734,7 @@ export function createClaudeGatewaySearchTool({
           limit,
           extraTools: deferredTools,
           usageCounts,
+          mcpServers: mcpStatus(ws, bot, family),
         });
       }
       const results = searchDeferredTools({
@@ -682,12 +745,14 @@ export function createClaudeGatewaySearchTool({
         family: family ?? null,
         limit: limit ?? MAX_SEARCH_RESULTS,
       });
-      return {
-        query: String(query ?? "").trim(),
-        total_deferred: deferredTools.length,
-        matches: results,
-        tool_references: results.map((r) => r.name),
-      };
+      return searchCounts(
+        {
+          query: String(query ?? "").trim(),
+          matches: results,
+          tool_references: results.map((r) => r.name),
+        },
+        { ws, bot, family, deferredTools },
+      );
     },
   });
 }
