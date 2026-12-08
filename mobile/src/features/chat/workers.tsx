@@ -1,15 +1,15 @@
 // Subagents and teammate workers ("child-work-v1") on the phone: a worker's mark, its rows under
-// the parent chat in Threads, and the quiet Workers dock anchored at the top-right edge of the
+// the parent chat in Threads, and the quiet Workers notch anchored at the top-left edge of the
 // chat composer. Everything here holds still: no shimmer, no moving avatar. The plain logic is
 // shared (childWork.ts).
 import { router } from "expo-router";
-import { ChevronDown, ChevronRight, Orbit } from "lucide-react-native";
+import { ChevronDown, ChevronRight } from "lucide-react-native";
 import { memo, useEffect, useState } from "react";
 import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Bot } from "@/link/types";
 import { useCapability, useChat, usePart } from "@/state/hooks";
-import { Badge, BotAvatar, Dot, Glass, lift, space, T, Tap, type Tone, useOnShow, useTheme } from "@/ui";
+import { Badge, BotAvatar, Dot, Glass, lift, PipIcon, space, T, Tap, tint, type Tone, useOnShow, useTheme } from "@/ui";
 import {
   CHILD_WORK_CAP,
   chatWorkersLine,
@@ -19,6 +19,7 @@ import {
   statusWords,
   workerSpecWords,
   workersLedgerStats,
+  workersNotch,
   workersOf,
   type ChildWorkRow,
   type ChildWorkStatus,
@@ -28,17 +29,19 @@ import { useElapsedClock } from "./useElapsedClock";
 const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
 /**
- * Geometry for the quiet Workers trigger docked in real layout space directly above the composer's
- * top-right edge. Keeping the trigger inside its ancestor bounds (never negative `top`) ensures
+ * Geometry for the quiet Workers notch docked in real layout space directly above the composer's
+ * top-left edge, clear of Send/Stop on the right. It is wider than an icon so it holds Pip,
+ * "Workers" and a count: idle without a count, and one width for running and waiting so nothing
+ * jumps between them. Keeping the trigger inside its ancestor bounds (never negative `top`) ensures
  * iOS `hitTest:withEvent:` and Android touch dispatch always reach it and prevents overlap with
  * StatusCapsule, SuggestionList, or approval cards above. Bottom `hitSlop` stays at 0 so taps
  * never steal touches from the Send button immediately below.
  */
 export const WORKER_DOCK_TRIGGER = {
-  width: 44,
+  width: { idle: 112, count: 128 },
   height: 36,
   slotHeight: 36,
-  right: 22,
+  left: 22,
   hitSlop: { top: 8, right: 6, bottom: 0, left: 6 },
 } as const;
 
@@ -150,11 +153,13 @@ export function activeWorkersOf(rows: readonly ChildWorkRow[]): ChildWorkRow[] {
 }
 
 /**
- * Quiet Workers dock anchored in real layout space directly above the top-right edge of the chat
+ * Quiet Workers notch anchored in real layout space directly above the top-left edge of the chat
  * composer:
- * - Renders only while the chat has at least one active worker (running or waiting). Completed
- *   workers stay in the opened modal while any worker is active (and remain accessible from
- *   Threads via `ThreadWorkers`, which also serves as the fallback when the composer is hidden).
+ * - Shows Pip, "Workers" and, while any worker is active, a static count: info blue for running,
+ *   amber (the island's "needs you") when one waits on the person, which wins. With only finished
+ *   workers it rests idle (muted, no count); a chat that never had workers shows nothing. Workers
+ *   also stay reachable from Threads via `ThreadWorkers`, the fallback when the composer is hidden.
+ *   Nothing in it moves: no pulse, no spinner.
  * - Reserves real in-bounds layout height (`WORKER_DOCK_TRIGGER.slotHeight`) above the composer
  *   pill so iOS/Android hit-testing reaches every tap and nothing overlaps StatusCapsule,
  *   SuggestionList, or approval cards above.
@@ -178,7 +183,7 @@ export const WorkerLedger = memo(function WorkerLedger({
   keyboardHeight?: number;
 }) {
   const theme = useTheme();
-  const { colors } = theme;
+  const { colors, dark } = theme;
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const rows = useChatWorkers(chatId);
@@ -188,14 +193,16 @@ export const WorkerLedger = memo(function WorkerLedger({
   useEffect(() => {
     setOpen(false);
   }, [chatId, chat?.activeFork]);
+  const notch = workersNotch(rows);
   useEffect(() => {
-    if (!working) setOpen(false);
-  }, [working]);
+    if (notch.state === "hidden") setOpen(false);
+  }, [notch.state]);
   const onShow = useOnShow();
   const now = useElapsedClock(open && working && onShow);
-  if (!working) return null;
+  if (notch.state === "hidden") return null;
   const stats = workersLedgerStats(rows);
-  const attention = rows.some((row) => row.status === "waiting");
+  const waiting = notch.state === "waiting";
+  const fg = waiting ? colors.warning : notch.state === "idle" ? colors.muted : open ? colors.ink : colors.ink2;
   const modalLayout = workerDockModalLayout({
     windowHeight,
     safeTop: insets.top,
@@ -223,9 +230,9 @@ export const WorkerLedger = memo(function WorkerLedger({
         height: WORKER_DOCK_TRIGGER.slotHeight,
         width: "100%",
         flexDirection: "row",
-        justifyContent: "flex-end",
+        justifyContent: "flex-start",
         alignItems: "flex-end",
-        paddingRight: WORKER_DOCK_TRIGGER.right,
+        paddingLeft: WORKER_DOCK_TRIGGER.left,
       }}
     >
       <Tap
@@ -236,11 +243,15 @@ export const WorkerLedger = memo(function WorkerLedger({
         hitSlop={WORKER_DOCK_TRIGGER.hitSlop}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
-        accessibilityLabel={`Workers, ${stats}${attention ? ", needs your attention" : ""}`}
+        accessibilityLabel={notch.label}
         accessibilityHint={open ? "Closes workers" : "Shows workers for this chat"}
         style={{
-          width: WORKER_DOCK_TRIGGER.width,
+          minWidth: notch.count ? WORKER_DOCK_TRIGGER.width.count : WORKER_DOCK_TRIGGER.width.idle,
           height: WORKER_DOCK_TRIGGER.height,
+          flexDirection: "row",
+          gap: 6,
+          paddingLeft: 12,
+          paddingRight: 14,
           borderTopLeftRadius: 22,
           borderTopRightRadius: 22,
           borderBottomLeftRadius: 6,
@@ -261,24 +272,44 @@ export const WorkerLedger = memo(function WorkerLedger({
               borderBottomWidth: 0,
             }}
           />
+          {waiting && (
+            <View
+              testID="worker-dock-wait-fill"
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  borderTopLeftRadius: 22,
+                  borderTopRightRadius: 22,
+                  borderBottomLeftRadius: 6,
+                  borderBottomRightRadius: 6,
+                  // The island's "needs you" fill (Island.tsx NowRow).
+                  backgroundColor: dark ? tint(colors.warning, 0.14) : colors.warningSoft,
+                },
+              ]}
+            />
+          )}
         </View>
-        <Orbit size={18} color={open ? colors.ink : colors.ink2} strokeWidth={1.9} />
-        {attention && (
+        <PipIcon size={17} color={fg} />
+        <T variant="footnote" weight="600" color={fg} numberOfLines={1}>
+          Workers
+        </T>
+        {notch.count > 0 && (
           <View
-            testID="worker-dock-attention"
-            pointerEvents="none"
+            testID="worker-dock-count"
             style={{
-              position: "absolute",
-              right: 8,
-              top: 5,
-              width: 7,
-              height: 7,
-              borderRadius: 4,
-              backgroundColor: colors.warning,
-              borderWidth: 1.5,
-              borderColor: colors.surface,
+              minWidth: 18,
+              height: 18,
+              paddingHorizontal: 5,
+              borderRadius: 7,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: waiting ? colors.warning : colors.infoSoft,
             }}
-          />
+          >
+            <T variant="caption" weight="700" color={waiting ? colors.warningSoft : colors.info} style={{ fontSize: 11.5, lineHeight: 14, fontVariant: ["tabular-nums"] }}>
+              {String(notch.count)}
+            </T>
+          </View>
         )}
       </Tap>
       {open && (

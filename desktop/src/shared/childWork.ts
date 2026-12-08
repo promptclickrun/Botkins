@@ -131,6 +131,20 @@ export function workersLedgerStats(rows: readonly ChildWorkRow[]): string {
   return parts.join(" · ");
 }
 
+export type WorkersNotchState = "hidden" | "idle" | "running" | "waiting";
+
+/**
+ * What the composer's Workers notch shows for a chat's workers. Waiting on the person wins over
+ * running; idle (no count) only while the chat has finished workers; hidden when it has none.
+ */
+export function workersNotch(rows: readonly ChildWorkRow[]): { state: WorkersNotchState; count: number; label: string } {
+  const waiting = rows.filter((r) => r.status === "waiting").length;
+  if (waiting) return { state: "waiting", count: waiting, label: `Workers, ${waiting} needs you` };
+  const running = rows.filter((r) => r.status === "running").length;
+  if (running) return { state: "running", count: running, label: `Workers, ${running} running` };
+  return rows.length ? { state: "idle", count: 0, label: "Workers" } : { state: "hidden", count: 0, label: "Workers" };
+}
+
 /** Duration for a single step ("88ms", "2s", "1m 4s"), or empty when unfinished/unknown. */
 export function stepDurationWords(step: Pick<ChildWorkStepView, "started" | "finished">): string {
   if (!step.started || !step.finished) return "";

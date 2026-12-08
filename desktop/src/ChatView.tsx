@@ -104,7 +104,7 @@ import { BotAvatar, activityLabel, botActivity, chatActivity, useOutcome } from 
 import type { ChatDetails } from "./ChatSide";
 import SidePane, { paneAction, useNarrow, usePaneAsk, type Inspect, type InspectWorker } from "./SidePane";
 import { showsWorkers, WorkerLedger } from "./ChildWork";
-import { filterRunForWorkerLedger, isWorking, workersOf, type ChildWorkRow } from "./shared/childWork";
+import { filterRunForWorkerLedger, workersOf, type ChildWorkRow } from "./shared/childWork";
 import ComputerScreen from "./ComputerScreen";
 import { chatDefault, ModelBadge, modelLabel, useDefaultProvider } from "./ModelPicker";
 import { useModelCatalog } from "./providers";
@@ -2426,7 +2426,7 @@ function ChatViewBody({
             onOpen={latest ? () => inspectNow.current("activity", latest.id) : undefined}
           />
         )}
-        <ComposerDockContext.Provider value={chatWorkers.some(isWorking) ? (
+        <ComposerDockContext.Provider value={chatWorkers.length > 0 ? (
           <WorkerLedger
             key={chat.id + ":" + (chat.activeFork ?? "")}
             rows={chatWorkers}

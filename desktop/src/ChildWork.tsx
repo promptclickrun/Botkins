@@ -3,8 +3,9 @@
 // parent chat in Threads, and Activity's Workers table. The plain logic is shared with the phone
 // (src/shared/childWork.ts).
 import { memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Orbit, Square, X } from "lucide-react";
+import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Square, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
+import { PipIcon } from "./PipIcon";
 import { StepDetailBody, useNow } from "./ChatActivity";
 import { useAsk } from "./Pages";
 import RequestPanel from "./RequestPanel";
@@ -23,6 +24,7 @@ import {
   stepDurationWords,
   workerSpecWords,
   workersLedgerStats,
+  workersNotch,
   workingCount,
   type ChildWorkFilter,
   type ChildWorkRow,
@@ -120,8 +122,17 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots, selected,
 
 /* ------------------------------------------------------------------ the top worker ledger */
 
+/** The notch's widths: idle ("Workers"), and with a count, the same for running and waiting. */
+export const WORKER_NOTCH_WIDTH = { idle: 124, count: 142 } as const;
+
+/** The flared tab outline for a notch `w` wide and 34 tall: a flat top, round shoulders, flared feet. */
+export const workerNotchPath = (w: number) =>
+  `M0 33 C10 33 15 29 15 22 L15 18 A16 16 0 0 1 31 2 L${w - 31} 2 A16 16 0 0 1 ${w - 15} 18 L${w - 15} 22 C${w - 15} 29 ${w - 10} 33 ${w} 33 L${w} 34 H0 Z`;
+
 /**
- * A compact composer dock opens the worker list without shrinking the transcript.
+ * A compact notch on the composer's top-left edge opens the worker list without shrinking the
+ * transcript: Pip, "Workers" and a count (info blue while running, amber when one needs you).
+ * With only finished workers it rests idle without a count; with none it is not shown.
  * The list includes active and recent finished workers with model, effort and activity.
  */
 export function WorkerLedger({
@@ -140,6 +151,7 @@ export function WorkerLedger({
   const trigger = useRef<HTMLButtonElement>(null);
   const listId = useId();
   const working = rows.some(isWorking);
+  const notch = workersNotch(rows);
   const now = useNow(working && expanded);
   useEffect(() => {
     if (!expanded) return;
@@ -160,16 +172,16 @@ export function WorkerLedger({
       document.removeEventListener("keydown", key);
     };
   }, [expanded]);
-  // Finished workers remain available in Threads and Activity, without a permanent dock.
-  if (!working) return null;
+  if (notch.state === "hidden") return null;
   const stats = workersLedgerStats(rows);
-  const attention = rows.some((row) => row.status === "waiting");
+  const width = notch.count ? WORKER_NOTCH_WIDTH.count : WORKER_NOTCH_WIDTH.idle;
   return (
     <div className="cw-dock" ref={root}>
-      <button ref={trigger} type="button" className="cw-dock-trigger" aria-label={`Workers, ${stats}${attention ? ", needs your attention" : ""}`} aria-expanded={expanded} aria-controls={expanded ? listId : undefined} title={attention ? "Workers need your attention" : "Workers"} onClick={() => setExpanded((v) => !v)}>
-        <svg className="cw-dock-shape" viewBox="0 0 70 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 33 C10 33 15 29 15 22 A20 20 0 0 1 55 22 C55 29 60 33 70 33 L70 34 H0 Z" /></svg>
-        <Orbit className="cw-dock-icon" size={19} aria-hidden="true" />
-        {attention && <span className="cw-dock-attention" aria-hidden="true" />}
+      <button ref={trigger} type="button" className={"cw-dock-trigger " + notch.state} data-state={notch.state} style={{ width }} aria-label={notch.label} aria-expanded={expanded} aria-controls={expanded ? listId : undefined} title={stats || "Workers"} onClick={() => setExpanded((v) => !v)}>
+        <svg className="cw-dock-shape" viewBox={`0 0 ${width} 34`} preserveAspectRatio="none" aria-hidden="true"><path d={workerNotchPath(width)} /></svg>
+        <PipIcon className="cw-dock-icon" size={17} />
+        <span className="cw-dock-label">Workers</span>
+        {notch.count > 0 && <span className="cw-dock-count" aria-hidden="true">{notch.count}</span>}
       </button>
       {expanded && (
         <section className="cw-ledger" id={listId} aria-label="Workers for this chat">
