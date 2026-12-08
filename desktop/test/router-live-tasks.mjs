@@ -39,6 +39,8 @@ function runsOf(chatId) {
     db.close();
   }
 }
+/** "provider/model" of a saved { provider, model }, or null. */
+const modelRef = (m) => (m?.provider && m?.model ? m.provider + "/" + m.model : null);
 const sum = (rows) => rows.reduce((a, r) => a + (Number.isFinite(r.cost) ? r.cost : 0), 0);
 const round = (x, d = 4) => (Number.isFinite(x) ? Math.round(x * 10 ** d) / 10 ** d : null);
 
@@ -86,6 +88,17 @@ if (argv.includes("--compare")) {
   process.exit(0);
 }
 const status = cli("models", "router");
+/** A real model for the dry run's Single leg: the router pool's first available model, else the catalog's first. */
+let dryPick;
+function dryModel() {
+  if (dryPick) return dryPick;
+  const catalog = cli("models");
+  const ok = new Set(catalog.filter((m) => m.available !== false).map((m) => m.ref));
+  const pooled = (status.pool ?? []).map((e) => e.provider + "/" + e.model).find((ref) => ok.has(ref));
+  dryPick = pooled ?? [...ok][0];
+  if (!dryPick) throw new Error("No available model to set on the Single chat.");
+  return dryPick;
+}
 if (!status.ready && !status.enabled) {
   console.error("Botkins Router is off or has no pool.");
   process.exit(2);
@@ -123,9 +136,20 @@ function grant(projectId) {
   granted.push(projectId);
   cli("bots", "access", bot, ...accessArgs([...access.projects.map((p) => p.id), ...granted]));
 }
-/** Removes a throwaway project (and takes it off the bot's list again). */
+const made = new Map(); // projectId -> the throwaway chats opened in it
+const quiet = (...args) => {
+  try {
+    execFileSync("botkins", args, { encoding: "utf8", timeout: 60_000, stdio: ["ignore", "ignore", "ignore"] });
+    return true;
+  } catch {
+    return false;
+  }
+};
+/** Removes a throwaway project and its chats (`projects remove` keeps a project's chats), and its access grant. */
 function dropProject(projectId) {
-  execFileSync("botkins", ["projects", "remove", projectId, "--yes"], { encoding: "utf8", timeout: 60_000 });
+  for (const chatId of made.get(projectId) ?? []) quiet("chats", "delete", chatId, "--yes");
+  made.delete(projectId);
+  quiet("projects", "remove", projectId, "--yes");
   const i = granted.indexOf(projectId);
   if (i >= 0) granted.splice(i, 1);
 }
@@ -135,7 +159,7 @@ function restoreAccess() {
 }
 
 /**
- * One task, on a fresh repo and its project's own chat, with `model`: "router" (Botkins Router at `level`) or a real
+ * One task, on a fresh repo and an ordinary chat in its project, with `model`: "router" (Botkins Router at `level`) or a real
  * "provider/model" for the Single baseline. Reads the result from the saved run, never from the reply text.
  */
 function runTask(task, { model, level: routerLevel }) {
@@ -149,9 +173,13 @@ function runTask(task, { model, level: routerLevel }) {
   const project = cli("projects", "add", dir, "--name", "router-live " + task.name + " " + Date.now().toString(36));
   const projectId = project.id ?? project.project?.id;
   grant(projectId);
-  // With no message, `projects talk` makes the project's chat and prints its id.
-  const opened = cli("projects", "talk", projectId, "--bot", bot);
-  const chatId = opened.chatId ?? opened.id;
+  made.set(projectId, []);
+  // An ordinary chat in the project: its tools work in the project's folder (a project's own chat never does), and
+  // yolo approves each request inside the sandbox with no terminal to ask at. Nothing is sent yet.
+  const opened = cli("projects", "chat", projectId, "--bot", bot, "--mode", "yolo", "--yes");
+  const chatId = opened.chatId;
+  if (!chatId) throw new Error("projects chat gave no chat id for " + task.name + ".");
+  made.get(projectId).push(chatId);
   // `models --chat --model router --effort <level>` picks a Botkins Router level; a real model takes no effort here.
   cli("models", "--chat", chatId, "--model", model === "router" ? "router" : model, ...(model === "router" ? ["--effort", routerLevel] : []));
   if (dryRun) {
@@ -160,9 +188,11 @@ function runTask(task, { model, level: routerLevel }) {
     return { task: task.name, model, chatId, projectId, dryRun: true, runsSoFar: set.length };
   }
   const before = new Set(runsOf(chatId).map((r) => r.id));
-  cli("projects", "talk", projectId, task.prompt, "--bot", bot);
+  // `chat -m` sends the message and returns when the turn has finished (its reply printed).
+  execFileSync("botkins", ["chat", bot, "--chat", chatId, "-m", task.prompt, "--yes"], { encoding: "utf8", timeout: 30 * 60_000, stdio: ["ignore", "ignore", "inherit"] });
   const run = runsOf(chatId).find((r) => !before.has(r.id));
   if (!run) throw new Error("No saved run for " + task.name + " in chat " + chatId + ".");
+  if (!Number.isFinite(run.finished)) throw new Error("The run of " + task.name + " is still " + (run.status ?? "unfinished") + ".");
   const requests = run.usage?.requests ?? [];
   // The parent's own legs: no worker agent. On v2.2 the router's tool-less legs carry an agent id, and the root's and
   // the revise's rows are tagged; on 0.17.55 the workers' rows carry their agent id.
@@ -175,7 +205,7 @@ function runTask(task, { model, level: routerLevel }) {
     status: run.status,
     pattern: run.router?.pattern ?? "single",
     rule: run.router?.rule ?? null,
-    parent: run.router?.parent ? run.router.parent.provider + "/" + run.router.parent.model : run.model ?? null,
+    parent: modelRef(run.router?.parent) ?? modelRef(run.model),
     stages: (run.route ?? []).map((st) => st.kind + (st.status && st.status !== "done" ? ":" + st.status : "")),
     roles: [...new Set(requests.map((r) => r.role ?? (r.agent ? "worker" : "parent")))],
     wallS: Number.isFinite(run.finished) && Number.isFinite(run.time) ? round((run.finished - run.time) / 1000, 1) : null,
@@ -193,7 +223,7 @@ try {
   for (const task of TASKS) {
     const routed = runTask(task, { model: "router", level });
     if (dryRun) {
-      out.tasks.push({ routed, single: runTask(task, { model: "copilot/claude-sonnet-5.5" }) });
+      out.tasks.push({ routed, single: runTask(task, { model: dryModel() }) });
       continue;
     }
     if (!routed.parent) throw new Error("The routed run of " + task.name + " names no parent model.");
@@ -215,6 +245,8 @@ try {
 } catch (error) {
   if (!error?.dry) throw error;
 } finally {
+  // Projects (and their chats) a failed task left behind go too, unless --keep; then the bot's access goes back.
+  if (!keep) for (const projectId of [...made.keys()]) dropProject(projectId);
   restoreAccess();
   if (!keep) {
     rmSync(root, { recursive: true, force: true });
