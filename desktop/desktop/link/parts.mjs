@@ -412,6 +412,9 @@ export function chatPart(state, chatId, runs = runsByChat(state, [chatId]).get(c
     ...(chat.main && { activeFork: chat.activeFork }),
     from,
     total: all.length,
+    // Goes up when a message was taken out (a project card moved to the end, project-cards.mjs): earlier pages a
+    // client holds by index are stale then.
+    ...(Number.isFinite(chat.layout) && { layout: chat.layout }),
     messages,
     runs: runs.filter((run) => ids.has(run.id) && run.status !== "Working").map(runDetail),
     ...(todos && { todos }),

@@ -144,9 +144,9 @@ export function groupInstructions(bot, members) {
 
 /** What a member reads before replying: everything said since its last turn, labeled by speaker. `speakerOf` names a person's message in a chat of several people (workspace.speakerNamer). */
 export function catchUp(chat, bot, bots, speakerOf = () => "", since) {
-  const seen = typeof since === "number" ? since : (chat.members?.[bot.id]?.seen ?? 0);
+  const member = chat.members?.[bot.id];
   const lines = [];
-  for (const m of chat.messages.slice(seen)) {
+  for (const m of typeof since === "number" ? chat.messages.slice(since) : unseenMessages(chat, member?.seen ?? 0, member?.cardSeen)) {
     if (m.role === "assistant" && m.botId === bot.id && since === undefined) continue;
     if (m.role === "command" || (!m.text && !m.attachments?.length)) continue;
     // A project's result card (desktop/coordinator.mjs) is Botkins' notice about other bots' work: data, not a speaker.
@@ -161,7 +161,19 @@ export function catchUp(chat, bot, bots, speakerOf = () => "", since) {
   return lines.join("\n\n") + "\n\n(Reply as " + bot.name + ".)";
 }
 
-export function markSeen(chat, botId) {
+/**
+ * The messages a member has not read: those from index `seen` on, except project cards (desktop/coordinator.mjs),
+ * which are read by their event number once the member has one (`cardSeen`). A card that moved to the end for a new
+ * event is read once for it, and one already read is not read again for its place.
+ */
+export function unseenMessages(chat, seen = 0, cardSeen) {
+  const messages = chat.messages ?? [];
+  if (!Number.isFinite(cardSeen)) return messages.slice(seen);
+  return messages.filter((m, i) => (Number.isFinite(m.projectCard?.seq) ? m.projectCard.seq > cardSeen : i >= seen));
+}
+
+/** A member has read the chat to its end. `cardSeen` is the card event it read up to, when taken before its turn. */
+export function markSeen(chat, botId, cardSeen = chat.cardSeq) {
   chat.members ??= {};
-  chat.members[botId] = { ...(chat.members[botId] ?? { established: false }), seen: chat.messages.length };
+  chat.members[botId] = { ...(chat.members[botId] ?? { established: false }), seen: chat.messages.length, ...(Number.isFinite(cardSeen) && { cardSeen }) };
 }

@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
-import { memberSessionId } from "../desktop/groups.mjs";
+import { catchUp, markSeen, memberSessionId } from "../desktop/groups.mjs";
 import { cardText, coordinatorBotId, coordinatorField, migrateCoordinator, WAKE_DEPTH, WAKE_LIMIT } from "../desktop/coordinator.mjs";
 import { coordinatorArgs } from "../desktop/link/methods.mjs";
 import { authorize } from "../desktop/link/team.mjs";
@@ -164,13 +164,12 @@ test("a thread started as a chat posts a card, reports its result, and wakes the
   assert.equal(thread.projectId, id);
   assert.equal(thread.thread.by, "coordinator");
   await settle(ws);
+  // One live card for the thread: "started" became "finished" in place, with its trail.
   const cards = ws.chat(projectChatId).messages.filter((m) => m.projectCard);
-  assert.deepEqual(cards.map((m) => [m.projectCard.kind, m.projectCard.state, m.projectCard.chatId]), [
-    ["thread", "started", started.chatId],
-    ["thread", "finished", started.chatId],
-  ]);
-  assert.equal(cards[1].projectCard.summary, "Scout here.");
-  assert.match(cards[1].text, /^Thread finished: Research competitors \(Scout\)/);
+  assert.deepEqual(cards.map((m) => [m.projectCard.kind, m.projectCard.state, m.projectCard.chatId, m.projectCard.key]), [["thread", "finished", started.chatId, "thread:" + started.chatId]]);
+  assert.deepEqual(cards[0].projectCard.history.map((e) => e.state), ["started", "finished"]);
+  assert.equal(cards[0].projectCard.summary, "Scout here.");
+  assert.match(cards[0].text, /^Thread finished: Research competitors \(Scout\)/);
   // The coordinator was woken in the project chat, read the cards as data, and stayed quiet.
   const wake = log.sent.find(([session]) => session === memberSessionId(ws.chat(projectChatId), "pip"));
   assert.ok(wake, "the coordinator was woken");
@@ -220,6 +219,101 @@ test("a project's task that finishes posts a card in the project chat", async (t
   assert.deepEqual([cards[0].projectCard.kind, cards[0].projectCard.state, cards[0].projectCard.taskId], ["task", "done", "t1"]);
   assert.equal(cards[0].text, "Task done: Write the docs (Scout)\nDocs written.");
   assert.equal(cards[0].botId, undefined, "a card is nobody's own reply");
+});
+
+test("one live card per task: keyed, folded into its thread's card, moved to the end, with a capped trail", async (t) => {
+  const { ws } = setup(t);
+  const id = ws.projects.create({ name: "Site" });
+  const chatId = ws.projects.projectChat(id);
+  const chat = ws.chat(chatId);
+  const project = ws.projects.get(id);
+  const cardsOf = () => chat.messages.filter((m) => m.projectCard);
+  // An old card saved before keys existed is never matched or moved.
+  chat.messages.push({ id: "old", role: "assistant", text: "Task done: Docs", time: 1, projectCard: { kind: "task", state: "done", taskId: "t1", title: "Docs" } });
+  ws.coordinator.postCard(project, { kind: "thread", chatId: "c1", title: "Docs", botId: "scout", state: "started", where: "worktree", branch: "botkins/docs" });
+  const first = cardsOf().at(-1);
+  assert.equal(first.projectCard.key, "thread:c1");
+  chat.messages.push({ role: "user", text: "Anything new?", time: Date.now() });
+  const task = { id: "t1", title: "Docs", projectId: id, botId: "scout", chatId: "c1", status: "review", result: "Ready." };
+  ws.events.emit("task.status", { task, from: "working", to: "review" });
+  let cards = cardsOf();
+  assert.equal(cards.length, 2, "the old unkeyed card stays as it was, and the thread's card took the task's event");
+  assert.equal(cards[0].id, "old");
+  const live = chat.messages.at(-1);
+  assert.equal(live.id, first.id, "the same card, at the end");
+  assert.equal(live.projectCard.key, "thread:c1", "a folded card keeps its first key");
+  assert.deepEqual([live.projectCard.kind, live.projectCard.state, live.projectCard.taskId, live.projectCard.branch, live.projectCard.summary], ["task", "review", "t1", "botkins/docs", "Ready."]);
+  assert.deepEqual(chat.messages.slice(-2).map((m) => m.role), ["user", "assistant"], "the person's message is now above the card");
+  // A task with no thread card has its own key; the same event again posts nothing.
+  ws.events.emit("task.status", { task: { ...task, id: "t2", chatId: undefined, title: "Tests" }, from: "working", to: "blocked" });
+  const length = chat.messages.length;
+  ws.events.emit("task.status", { task: { ...task, id: "t2", chatId: undefined, title: "Tests" }, from: "working", to: "blocked" });
+  assert.equal(chat.messages.length, length);
+  assert.equal(chat.messages.at(-1).projectCard.key, "task:t2");
+  // The trail grows one step per event and keeps the newest 12; the summary is only the newest.
+  for (let i = 0; i < 14; i++) ws.coordinator.postCard(project, { kind: "task", taskId: "t1", chatId: "c1", title: "Docs", state: "review", stage: "Stage " + i, summary: "Step " + i });
+  cards = cardsOf();
+  assert.equal(cards.filter((m) => m.projectCard.taskId === "t1" && m.projectCard.key).length, 1, "no older copy is left");
+  const capped = chat.messages.at(-1).projectCard;
+  assert.equal(capped.history.length, 12);
+  assert.equal(capped.history.at(-1).stage, "Stage 13");
+  assert.equal(capped.summary, "Step 13");
+  assert.equal(capped.seq, chat.cardSeq);
+});
+
+test("a card moved to the end is read once per event, never skipped and never again for its place", async (t) => {
+  const { ws } = setup(t);
+  const id = ws.projects.create({ name: "Site" });
+  const chat = ws.chat(ws.projects.projectChat(id));
+  const project = ws.projects.get(id);
+  const pip = ws.state.bots.find((b) => b.id === "pip");
+  const read = () => {
+    const text = catchUp(chat, pip, ws.state.bots);
+    markSeen(chat, "pip");
+    return text;
+  };
+  const post = (state, stage) => ws.coordinator.postCard(project, { kind: "task", taskId: "t1", title: "Docs", state, stage });
+  post("review", "Spec");
+  assert.match(read(), /Task ready for review at Spec: Docs/);
+  // Two updates to the same card between wakes: both are read, on the one card, once.
+  post("review", "Build");
+  post("review", "Verify");
+  const both = read();
+  assert.equal(both.match(/Botkins \(result card\)/g).length, 1);
+  assert.match(both, /ready for review at Verify: Docs/);
+  assert.match(both, /Earlier: review at Spec, review at Build/);
+  assert.doesNotMatch(read(), /result card/, "nothing new, nothing read");
+  // A message after the card, then the card moves past it: the message and the event are each read once.
+  chat.messages.push({ role: "user", text: "Ship it", time: Date.now() });
+  post("done");
+  const after = read();
+  assert.match(after, /Person: Ship it/);
+  assert.match(after, /Task done: Docs/);
+  // An index-only member (no card cursor yet) is shifted with the move: it skips nothing either.
+  chat.members.pip = { seen: chat.messages.length, established: true };
+  chat.messages.push({ role: "user", text: "And the docs?", time: Date.now() });
+  post("blocked");
+  const shifted = read();
+  assert.match(shifted, /Person: And the docs\?/);
+  assert.match(shifted, /Task blocked: Docs/);
+  assert.equal(shifted.match(/Botkins \(result card\)/g).length, 1);
+});
+
+test("a repeated task event posts no second card and wakes no one again", async (t) => {
+  const { ws } = setup(t);
+  const id = ws.projects.create({ name: "Site" });
+  ws.coordinator.set(id, { botId: "pip" });
+  const chat = ws.chat(ws.projects.projectChat(id));
+  const task = { id: "t1", title: "Docs", projectId: id, botId: "scout", status: "blocked", problem: "No access" };
+  ws.events.emit("task.status", { task, from: "working", to: "blocked" });
+  await settle(ws);
+  const wakes = ws.coordinator.wakes.get(id)?.length ?? 0;
+  assert.equal(wakes, 1, "a blocker wakes the coordinator");
+  const before = chat.messages.map((m) => m.id);
+  ws.events.emit("task.status", { task, from: "working", to: "blocked" });
+  await settle(ws);
+  assert.equal(ws.coordinator.wakes.get(id).length, wakes, "the same event again is no news");
+  assert.deepEqual(chat.messages.map((m) => m.id), before, "and the card does not move");
 });
 
 test("thread_status lists threads and tasks with their state", async (t) => {
@@ -280,6 +374,10 @@ test("the shared logic: card badges, thread filters, the next agent and the Brie
   assert.deepEqual(shared.cardBadge({ kind: "task", state: "blocked" }), { label: "Blocked", tone: "negative" });
   assert.equal(shared.cardCaption({ kind: "thread", state: "started", title: "x", where: "worktree", botId: "p", by: "coordinator" }, () => "Pip"), "Worktree thread · Pip · started by the coordinator");
   assert.deepEqual(shared.cardTarget({ kind: "thread", state: "finished", title: "x", chatId: "c" }), { chatId: "c" });
+  // A live card's trail: stages while it moves through them, "Done" at the end, a repeated step folded in.
+  const history = [["started"], ["review", "Spec"], ["review", "Build"], ["review", "Build"], ["done", "Ship"]].map(([state, stage], at) => ({ state, ...(stage && { stage }), at }));
+  assert.deepEqual(shared.cardTrail({ history }).map((s) => s.label), ["Started", "Spec", "Build", "Done"]);
+  assert.deepEqual(shared.cardTrail({ history: history.slice(0, 1) }), [], "one event needs no trail");
   assert.deepEqual(shared.cardTarget({ kind: "task", state: "done", title: "x", taskId: "t", chatId: "c" }), { taskId: "t" });
   const tasks = new Set(["task-chat"]);
   const mine = { id: "a" }, bots = { id: "b", thread: { by: "coordinator" } }, task = { id: "task-chat" };

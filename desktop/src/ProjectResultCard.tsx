@@ -2,13 +2,14 @@
 // person started, or a project task that finished, failed or came to review. It opens the thread or the task.
 import { ChevronRight, GitBranch, KanbanSquare, MessagesSquare } from "lucide-react";
 import { BotAvatar } from "./Avatar";
-import { cardBadge, cardCaption, cardTarget } from "./shared/projectCoordinator";
+import { cardBadge, cardCaption, cardTarget, cardTrail, trailTime } from "./shared/projectCoordinator";
 import type { Bot, ProjectCard } from "./types";
 
 export function ProjectResultCard({ id, card, bots, openChat, openTask }: { id: string; card: ProjectCard; bots: Bot[]; openChat?: (id: string) => void; openTask?: (id: string) => void }) {
   const bot = card.botId ? bots.find((b) => b.id === card.botId) : undefined;
   const badge = cardBadge(card);
   const target = cardTarget(card);
+  const trail = cardTrail(card);
   const open = !target ? undefined : "chatId" in target ? (openChat ? () => openChat(target.chatId) : undefined) : openTask ? () => openTask(target.taskId) : undefined;
   const body = (
     <>
@@ -28,6 +29,16 @@ export function ProjectResultCard({ id, card, bots, openChat, openTask }: { id: 
         )}
       </span>
       {card.summary && <span className="prc-summary">{card.summary}</span>}
+      {trail.length > 0 && (
+        <span className="prc-trail" aria-label={"History: " + trail.map((step) => step.label + " " + trailTime(step.at)).join(", ")}>
+          {trail.map((step, i) => (
+            <span key={i} className={"prc-step" + (i === trail.length - 1 ? " current" : "")} aria-hidden="true">
+              {i > 0 && <span className="prc-sep">·</span>}
+              {step.label} <time dateTime={new Date(step.at).toISOString()}>{trailTime(step.at)}</time>
+            </span>
+          ))}
+        </span>
+      )}
     </>
   );
   return (
