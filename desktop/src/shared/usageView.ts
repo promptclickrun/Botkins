@@ -96,6 +96,16 @@ export type DecisionSide = {
   routingSavedUsd: number;
   savedPriced: number;
   savedUnpriced: number;
+  /** Botkins Router turns, with or without a decision call (`calls` counts only the calls). */
+  routedTurns?: number;
+  /** Botkins Router turns under 30 characters that kept their plan without a decision call. */
+  keptPlan?: number;
+  /** Botkins Router turns whose decision call timed out and kept the previous plan. */
+  keptOnTimeout?: number;
+  /** Pool models a router plan left out as held or failing lately. */
+  healthSkipped?: number;
+  /** Router plans that fell back to Single on a healthy model because a model in them was unhealthy. */
+  healthFallbacks?: number;
   billing?: Partial<Record<BillingKind, { calls: number; apiCost: number; apiPriced: number; cost: number; priced: number }>>;
 };
 export type DecisionSummary = DecisionSide & {
@@ -108,6 +118,21 @@ export type DecisionSummary = DecisionSide & {
 const shortTokens = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e5 ? 0 : 1).replace(/\.0$/, "") + "k" : String(Math.round(n)));
 /** A side's estimated USD saved, or "–" when none of its avoided turns had a price. */
 export const savedUsd = (side: DecisionSide) => (side.savedPriced ? usd(side.routingSavedUsd) : "–");
+/** The router's keep-plan and health counters in words: "12 decision calls skipped · 3 models skipped · 1 fallback to Single". */
+/** Routed turns on a side: its own count, or its calls for a report from before v2.3 (every routed turn had a call). */
+const routedTurns = (side?: DecisionSide) => (side ? side.routedTurns || side.calls : 0);
+export const routerHealthNote = (side: DecisionSide) => {
+  const kept = side.keptPlan ?? 0;
+  const timeouts = side.keptOnTimeout ?? 0;
+  const skipped = side.healthSkipped ?? 0;
+  const fallbacks = side.healthFallbacks ?? 0;
+  return (
+    kept + (kept === 1 ? " decision call" : " decision calls") + " skipped · " +
+    timeouts + (timeouts === 1 ? " timeout" : " timeouts") + " kept the plan · " +
+    skipped + (skipped === 1 ? " unhealthy model" : " unhealthy models") + " skipped · " +
+    fallbacks + (fallbacks === 1 ? " fallback" : " fallbacks") + " to Single"
+  );
+};
 const sideNote = (side: DecisionSide) => (side.calls ? side.avoided + " of " + side.calls + " calls skipped a turn · " + savedUsd(side) + " saved" : "None");
 
 /**
@@ -116,15 +141,18 @@ const sideNote = (side: DecisionSide) => (side.calls ? side.avoided + " of " + s
  */
 export function decisionMetrics(report: Report) {
   const d = report.decisions;
-  if (!d || !d.calls) return [];
+  if (!d || !(d.calls || d.routedTurns)) return [];
   return [
     { id: "decision-saved", label: "Est. saved by decision routing", value: savedUsd(d), note: shortTokens(d.routingSavedTokens) + " tokens · " + d.avoided + (d.avoided === 1 ? " turn" : " turns") + " avoided" + (d.savedUnpriced ? " · " + d.savedUnpriced + " unpriced" : "") },
     { id: "decision-calls", label: "Decision calls", value: count(d.calls), note: (d.apiPriced ? usd(d.apiCost) : "–") + " API price · " + shortTokens(d.input + d.output) + " tokens" },
     { id: "decision-coordinator", label: "Coordinator routing", value: savedUsd(d.bySurface.coordinator), note: sideNote(d.bySurface.coordinator) },
     { id: "decision-workflow", label: "Workflow gates", value: savedUsd(d.bySurface.workflow), note: sideNote(d.bySurface.workflow) },
     // Botkins Router ("model-router-v1"): routed turns and what they saved against the frontier pool model.
-    ...(d.bySurface.router?.calls
-      ? [{ id: "decision-router", label: "Botkins Router", value: savedUsd(d.bySurface.router), note: d.bySurface.router.calls + (d.bySurface.router.calls === 1 ? " routed turn" : " routed turns") + " · " + shortTokens(d.bySurface.router.routingRoutedTokens ?? d.bySurface.router.routingSavedTokens) + " tokens served by cheaper models" }]
+    ...(routedTurns(d.bySurface.router)
+      ? [
+          { id: "decision-router", label: "Botkins Router", value: savedUsd(d.bySurface.router!), note: routedTurns(d.bySurface.router) + (routedTurns(d.bySurface.router) === 1 ? " routed turn" : " routed turns") + " · " + shortTokens(d.bySurface.router!.routingRoutedTokens ?? d.bySurface.router!.routingSavedTokens) + " tokens served by cheaper models" },
+          { id: "decision-router-health", label: "Router plan health", value: count((d.bySurface.router!.keptPlan ?? 0) + (d.bySurface.router!.keptOnTimeout ?? 0)) + " kept", note: routerHealthNote(d.bySurface.router!) },
+        ]
       : []),
   ];
 }
@@ -753,6 +781,11 @@ function mergeDecisionSide(list: (DecisionSide | undefined)[]): DecisionSide {
     routingSavedUsd: 0,
     savedPriced: 0,
     savedUnpriced: 0,
+    routedTurns: 0,
+    keptPlan: 0,
+    keptOnTimeout: 0,
+    healthSkipped: 0,
+    healthFallbacks: 0,
   };
   const billing: NonNullable<DecisionSide["billing"]> = {};
   let hasBilling = false;
@@ -771,6 +804,11 @@ function mergeDecisionSide(list: (DecisionSide | undefined)[]): DecisionSide {
     out.routingSavedUsd += s.routingSavedUsd || 0;
     out.savedPriced += s.savedPriced || 0;
     out.savedUnpriced += s.savedUnpriced || 0;
+    out.routedTurns = (out.routedTurns || 0) + (s.routedTurns || 0);
+    out.keptPlan = (out.keptPlan || 0) + (s.keptPlan || 0);
+    out.keptOnTimeout = (out.keptOnTimeout || 0) + (s.keptOnTimeout || 0);
+    out.healthSkipped = (out.healthSkipped || 0) + (s.healthSkipped || 0);
+    out.healthFallbacks = (out.healthFallbacks || 0) + (s.healthFallbacks || 0);
     if (s.billing) {
       hasBilling = true;
       for (const kind of MERGE_BILLING_KINDS) {
@@ -791,13 +829,13 @@ function mergeDecisionSide(list: (DecisionSide | undefined)[]): DecisionSide {
 }
 
 function mergeDecisions(list: (DecisionSummary | null | undefined)[]): DecisionSummary | undefined {
-  const present = list.filter((d): d is DecisionSummary => !!d && d.calls > 0);
+  const present = list.filter((d): d is DecisionSummary => !!d && (d.calls > 0 || (d.routedTurns ?? 0) > 0));
   if (!present.length) return undefined;
   const base = mergeDecisionSide(present);
   const byKind: DecisionSummary["byKind"] = {};
   for (const k of ["route", "wake", "workflow", "router", "test"] as const) {
     const merged = mergeDecisionSide(present.map((d) => d.byKind?.[k]));
-    if (merged.calls > 0) byKind[k] = merged;
+    if (merged.calls > 0 || (merged.routedTurns ?? 0) > 0) byKind[k] = merged;
   }
   return {
     ...base,

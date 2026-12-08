@@ -2,6 +2,7 @@
 // and a reasoning effort for each turn with one Decision Model call; the parent chat stays on one sticky model so its
 // cache stays warm; Cascade and Critique run on bounded workers; every failure fails open; savings are recorded.
 import test from "node:test";
+import * as routerModule from "../desktop/router.mjs";
 import { closeRoute } from "../desktop/canvas.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -18,7 +19,6 @@ import {
   isHardTurn,
   isRouterChoice,
   LEVELS,
-  modelAffinity,
   pick,
   requiredTier,
   reviewers,
@@ -288,7 +288,7 @@ test("off by default: no router in the catalog, no decision call, the turn runs 
   assert.equal(ws.state.runs[0].router, undefined);
 });
 
-test("a routed chat stays on one sticky parent across turns (one decision call per turn)", async (t) => {
+test("a routed chat stays on one sticky parent across turns; a short Single follow-up keeps its plan with no decision call", async (t) => {
   const { ws, calls, log } = setup(t, { answer: answerOf({ fast: 0.2, balanced: 0.7, frontier: 0.1 }) });
   ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
   await ws.setRouter({ enabled: true, pool });
@@ -309,13 +309,18 @@ test("a routed chat stays on one sticky parent across turns (one decision call p
   // The system prompt record's basis (model, provider, instructions) is the prompt cache's key: it never changed.
   const bases = [...ws.sessionPrompts.records.values()].filter((r) => r.chatId === chat.id).map((r) => r.basis);
   assert.equal(new Set(bases).size, 1, "one prompt basis for the parent across turns");
-  assert.equal(calls.length, 2, "one decision call per routed turn");
+  // v2.3 keep-plan: the first turn asks the decision model; the short follow-up after a Single turn with no tier gap
+  // keeps root and plan without a call (no decision spend, no added latency).
+  assert.equal(calls.length, 1, "one decision call: the short follow-up kept the plan");
   assert.ok(calls.every((c) => c.questions.verifiable?.type === "noul" && c.questions.tools), "verifiable rides the same call");
   const replies = ws.chat(chat.id).messages.filter((m) => m.role === "assistant");
   assert.equal(replies.at(-1).router.pattern, "single");
   // Every trace says which rule fired under which policy version, on the run and on the reply.
-  for (const run of runs) assert.deepEqual([run.router.rule, run.router.policyVersion], ["balanced.single", LEVELS.balanced.version]);
-  assert.equal(replies.at(-1).router.rule, "balanced.single");
+  const ordered = [...runs].sort((a, b) => a.time - b.time);
+  assert.deepEqual([ordered[0].router.rule, ordered[0].router.policyVersion], ["balanced.single", LEVELS.balanced.version]);
+  assert.deepEqual([ordered[1].router.rule, ordered[1].router.keptPlan, ordered[1].router.policyVersion], ["keep-plan", "short-follow-up", LEVELS.balanced.version]);
+  assert.deepEqual([ordered[1].route[0].kind, ordered[1].route[0].status, ordered[1].route[0].reason], ["decision", "skipped", "keep-plan"]);
+  assert.equal(replies.at(-1).router.rule, "keep-plan");
   assert.equal(replies.at(-1).router.policyVersion, LEVELS.balanced.version);
   assert.equal(replies.at(-1).router.level, "balanced");
   assert.ok(ws.state.decisionCalls.some((c) => c.kind === "router"));
@@ -361,8 +366,9 @@ test("fail-open: a decision error leaves the turn on its sticky model and says w
   assert.equal(decided.kind, "decision");
   assert.equal(decided.status, "skipped");
   assert.ok(decided.reason);
-  // With no Decision model at all, the same.
+  // With no Decision model at all, the same (on a new chat: a short follow-up here would keep its plan instead).
   delete ws.state.settings.decisionModel;
+  delete ws.chat(chat.id).router;
   await ws.send(chat.id, "again");
   await settle(ws);
   const again = ws.chat(chat.id).messages.find((m) => m.role === "user" && m.text === "again");
@@ -697,7 +703,8 @@ test("tie-break inside a tier is price, then pool order (no benchmark affinity)"
   assert.deepEqual(order("reviewer"), ["unpriced-a", "unpriced-b"], "unpriced models keep pool order");
   // A domain or level no longer reorders a tier.
   assert.deepEqual(candidates(router, "balanced", env, { domain: "frontend", level: "ultra" }).map((c) => c.entry.model), order("balanced"));
-  assert.equal(modelAffinity({ id: "custom-model-x" }).frontend, 5, "affinity stays only for the scope-jump check");
+  // v2.3: the benchmark affinity table is gone with the scope-jump check it served (switch cost decides instead).
+  assert.equal(routerModule.modelAffinity, undefined);
   assert.equal(inferTier({ id: "gpt-6.1-terra" }), "balanced");
   assert.equal(inferTier({ id: "gemini-4-neon" }), "balanced");
   assert.equal(inferTier({ id: "gemini-4-carbon" }), "frontier");
@@ -728,7 +735,7 @@ test("calibrated thresholds: realistic Decision-1.1 scores trigger Cascade/Criti
   assert.equal(isHardTurn(unlockDoor), false);
 });
 
-test("scope-shift promotion and per-turn effort adjustment on sticky parent", async (t) => {
+test("v2.3 keep-by-default: per-turn effort on the sticky root, keep-plan on short follow-ups, a switch only when it pays", async (t) => {
   const realModels = [
     { id: "gpt-6.1-terra", name: "GPT 6.1 Terra", supportedReasoningEfforts: ["low", "medium", "high"] },
     { id: "gemini-4-neon", name: "Gemini 4 Neon", supportedReasoningEfforts: ["low", "medium", "high"] },
@@ -781,18 +788,24 @@ test("scope-shift promotion and per-turn effort adjustment on sticky parent", as
   assert.equal(chat.router.choice.reasoningEffort, "low");
   const initialModel = chat.router.choice.model;
 
-  // Turn 2: stays sticky on initialModel but promotes reasoning effort to high
-  await ws.send(chatId, "Check why the parser fails on edge case X");
+  // Turn 2: stays sticky on initialModel but promotes reasoning effort to high. Longer than keep.shortFollowUp, so
+  // the decision call runs (a short follow-up after a Single turn with no gap keeps the plan without one).
+  const detail = " The parser drops the last token when the input ends in a quoted string with an escaped quote.".repeat(4);
+  await ws.send(chatId, "Check why the parser fails on edge case X." + detail);
   await settle(ws);
   assert.equal(chat.router.choice.model, initialModel, "keeps sticky parent model when tier matches");
   assert.equal(chat.router.choice.reasoningEffort, "high", "bumps effort per turn when turn is hard");
 
-  // Turn 3: explicit scopeShift into frontier frontend redesign breaks stickiness in 1 turn and promotes to Opus
-  await ws.send(chatId, "Redesign the entire dashboard UI and layout");
+  // Turn 3: long, verifiable frontier work. No scope-shift heuristic any more: the root keeps its warm session and the
+  // rule's workflow closes the gap after it (Cascade: Opus repairs the root's draft only when the judge says so).
+  chat.context = { current: 3_000 };
+  await ws.send(chatId, "Redesign the entire dashboard UI and layout." + detail);
   await settle(ws);
-  assert.equal(chat.router.choice.model, "opus", "scope shift into frontier frontend promotes to Opus");
+  assert.equal(chat.router.choice.model, initialModel, "the root is kept: the workflow brings in the stronger model");
   const lastRun = ws.state.runs[0];
-  assert.equal(lastRun.router.boundary, "complexity-shift");
+  assert.equal(lastRun.router.pattern, "cascade");
+  assert.equal(lastRun.router.boundary, undefined, "no boundary, no cache break");
+  assert.ok(lastRun.router.workers.some((w) => w.role === "repair" && ["opus", "gpt-6.2-astra"].includes(w.model)));
   assert.equal(lastRun.router.domain, "frontend");
 });
 

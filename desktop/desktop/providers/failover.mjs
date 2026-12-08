@@ -214,6 +214,80 @@ export class ModelHolds {
   }
 }
 
+// ── Recent health ───────────────────────────────────────────────────────────────────────────────
+
+/** How many recent outcomes a model keeps, and for how long, to tell its error rate. */
+export const HEALTH_WINDOW = 20;
+export const HEALTH_MAX_AGE_MS = 30 * 60 * 1000;
+/** A model is unhealthy at this error rate or more, over at least HEALTH_MIN_SAMPLES recent outcomes. */
+export const HEALTH_ERROR_RATE = 0.5;
+export const HEALTH_MIN_SAMPLES = 3;
+
+/**
+ * Whether a failed turn or leg says something about its model's health. A stop, a content filter, a request too large
+ * to send and a turn that was superseded say nothing about the model, so they never count.
+ */
+export function healthFailure(error) {
+  if (!error || isContentFilterError(error) || isRequestTooLarge(error)) return false;
+  const { codes, text } = fieldsOf(error);
+  if (codes.some((code) => /^(?:abort(?:ed)?|stopped|cancell?ed)$/i.test(code))) return false;
+  return !/\b(?:aborted|was stopped|cancell?ed by the user)\b/i.test(text);
+}
+
+/**
+ * Whether an error says the request was too large to send (HTTP 413, a request_too_large code, or the words). The
+ * same test the Workspace uses to shrink and retry a turn (workspace.mjs isPayloadTooLargeError).
+ */
+export function isRequestTooLarge(error) {
+  if (!error) return false;
+  const status = error?.status ?? error?.statusCode ?? error?.data?.status ?? error?.data?.statusCode;
+  if (status === 413 || String(status) === "413") return true;
+  const code = String(error?.code ?? error?.type ?? error?.data?.code ?? error?.data?.errorType ?? "");
+  if (/request_too_large|payload_too_large|entity_too_large/i.test(code)) return true;
+  const text = [error?.message, error?.data?.message, error?.data?.error].filter((v) => typeof v === "string").join(" ");
+  if (!text) return false;
+  return /\b413\b/.test(text) || /request entity too large|payload too large|content too large|request_too_large|the request is too large/i.test(text);
+}
+
+/**
+ * Recent outcomes per model (`provider/model`), in memory only: a sliding window of the last HEALTH_WINDOW turns and
+ * router legs that ran on it, none older than HEALTH_MAX_AGE_MS. It sits beside ModelHolds: a hold says a model
+ * can't answer at all (quota, sign-out); health says it has been failing lately (errors, timeouts, broken replies).
+ * Botkins Router reads `unhealthy()` before it issues a plan. `now` is a clock, for tests.
+ */
+export class ModelHealth {
+  constructor({ now = Date.now, window = HEALTH_WINDOW, maxAgeMs = HEALTH_MAX_AGE_MS, errorRate = HEALTH_ERROR_RATE, minSamples = HEALTH_MIN_SAMPLES } = {}) {
+    Object.assign(this, { now, window, maxAgeMs, errorRate, minSamples });
+    this.outcomes = new Map();
+  }
+  key(choice) {
+    return choice?.provider && choice?.model ? choice.provider + "/" + choice.model : null;
+  }
+  /** Records one outcome of a turn or leg on `choice`: `ok` true for a good answer, false for a failure. */
+  record(choice, ok) {
+    const key = this.key(choice);
+    if (!key) return;
+    const list = this.outcomes.get(key) ?? [];
+    list.push({ at: this.now(), ok: !!ok });
+    if (list.length > this.window) list.splice(0, list.length - this.window);
+    this.outcomes.set(key, list);
+    if (this.outcomes.size > MAX_ENTRIES) this.outcomes.delete(this.outcomes.keys().next().value);
+  }
+  /** `{ samples, failures, rate }` over the recent window (rate 0 with no samples). */
+  stats(choice) {
+    const key = this.key(choice);
+    const since = this.now() - this.maxAgeMs;
+    const list = (key && this.outcomes.get(key)?.filter((o) => o.at >= since)) || [];
+    const failures = list.filter((o) => !o.ok).length;
+    return { samples: list.length, failures, rate: list.length ? failures / list.length : 0 };
+  }
+  /** Why `choice` is unhealthy (`{ reason: "error-rate", rate, samples }`), or null when it is fine or too new to say. */
+  unhealthy(choice) {
+    const s = this.stats(choice);
+    return s.samples >= this.minSamples && s.rate >= this.errorRate ? { reason: "error-rate", rate: Math.round(s.rate * 100) / 100, samples: s.samples } : null;
+  }
+}
+
 // ── The backup ──────────────────────────────────────────────────────────────────────────────────
 
 /** Same model on the same provider. */

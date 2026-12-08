@@ -681,7 +681,10 @@ export function decisionLine(d) {
     d.avoided + (d.avoided === 1 ? " turn" : " turns") + " avoided, an estimated " + short(d.routingSavedTokens) + " tokens and " + saved + " saved" +
     (d.savedUnpriced ? " (" + d.savedUnpriced + " unpriced)" : "") + "." +
     // Botkins Router ("model-router-v1"): routed turns, saved against the frontier pool model.
-    (d.bySurface?.router?.calls ? " Botkins Router: " + d.bySurface.router.calls + (d.bySurface.router.calls === 1 ? " routed turn" : " routed turns") + ", an estimated " + (d.bySurface.router.savedPriced ? usdText(d.bySurface.router.routingSavedUsd) : "–") + " saved." : "")
+    ((d.bySurface?.router?.routedTurns || d.bySurface?.router?.calls)
+      ? " Botkins Router: " + (d.bySurface.router.routedTurns || d.bySurface.router.calls) + ((d.bySurface.router.routedTurns || d.bySurface.router.calls) === 1 ? " routed turn" : " routed turns") + ", an estimated " + (d.bySurface.router.savedPriced ? usdText(d.bySurface.router.routingSavedUsd) : "–") + " saved" +
+        "; " + (d.bySurface.router.keptPlan ?? 0) + " kept their plan without a decision call, " + (d.bySurface.router.keptOnTimeout ?? 0) + " kept it on a decision timeout, " + (d.bySurface.router.healthSkipped ?? 0) + " unhealthy models skipped, " + (d.bySurface.router.healthFallbacks ?? 0) + " fallbacks to Single."
+      : "")
   );
 }
 

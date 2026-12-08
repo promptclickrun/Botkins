@@ -1,5 +1,5 @@
 {
-  "version": "lite-2.1.0",
+  "version": "lite-2.3.0",
   "level": "lite",
   "parent": "fast",
   "frontierAt": 0.65,
@@ -7,6 +7,27 @@
   "hardFrontierAt": 0.9,
   "hardBalancedAt": 0.55,
   "accept": 0.6,
+  "keep": {
+    "skipDecision": true,
+    "shortFollowUp": 30,
+    "timeoutKeepsPlan": true,
+    "switchGainUsd": 0.02,
+    "unpricedContext": 16000
+  },
+  "legs": {
+    "critic": {
+      "timeoutMs": 90000,
+      "maxTokens": 1200
+    },
+    "judge": {
+      "timeoutMs": 90000,
+      "maxTokens": 600
+    },
+    "repair": {
+      "timeoutMs": 480000
+    }
+  },
+  "maxWorkflowDepth": 2,
   "efforts": {
     "parent": {
       "low": [

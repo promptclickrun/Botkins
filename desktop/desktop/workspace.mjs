@@ -125,7 +125,7 @@ import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
 import { friendlyModel } from "./modelnames.mjs";
 import { isModelSwitch, modelSwitchMessage } from "./model-switch.mjs";
 import { isContentFilterError } from "./providers/content-filter.mjs";
-import { ModelHolds, capabilityParity, hasImages, holdEnds, holdKindOf, normalizeBackup, sameChoice, turnNeeds } from "./providers/failover.mjs";
+import { ModelHealth, ModelHolds, capabilityParity, healthFailure, isRequestTooLarge, hasImages, holdEnds, holdKindOf, normalizeBackup, sameChoice, turnNeeds } from "./providers/failover.mjs";
 import { meterLimit } from "./modeldetails.mjs";
 import { ToolBridge } from "./providers/toolbridge.mjs";
 import { HostDispatch } from "./host-dispatch.mjs";
@@ -387,6 +387,8 @@ export class Workspace {
     // Models and providers that can't answer for now (a quota, a sign-out), kept across restarts
     // (desktop/providers/failover.mjs). A turn on a held model goes to the backup model instead.
     this.holds = new ModelHolds(join(dir, "model-holds.json"), { onChange: () => this.notify?.() });
+    // Recent error rate per model, in memory (Botkins Router checks it before it issues a plan).
+    this.health = new ModelHealth();
     this.dbFile = join(dir, WORKSPACE_DB_FILENAME);
     this.jsonFile = join(dir, "workspace.json");
     // Storage backend: SQLite (`workspace.db`, WAL mode) by default, migrating any existing
@@ -5111,12 +5113,16 @@ export class Workspace {
             task.stream = "";
           } else this.commitAssistantReply(chat, run, task, silentTail ? "" : text, bot);
           endCall(call, "done");
-          if (task.route?.choice) this.holds.succeeded(this.withProvider(task.route.choice));
+          if (task.route?.choice) {
+            this.holds.succeeded(this.withProvider(task.route.choice));
+            this.health.record(this.withProvider(task.route.choice), true);
+          }
           markSeen(chat, bot.id);
           this.settleSpeaker(chat, run, bot.id);
           this.save();
         } catch (error) {
           if (task.stopped || this.closing) break;
+          if (task.route?.choice && healthFailure(error)) this.health.record(this.withProvider(task.route.choice), false);
           delete task.filterDetail;
           delete task.failoverDetail;
           if ((await this.retryFiltered(error, chat, bot, run, task)) || (await this.retryHeld(error, chat, bot, run, task)) || this.retryConnection(error, run, task)) break;
@@ -6158,6 +6164,7 @@ export class Workspace {
         }
       }
       if (task.stopped || this.closing) return;
+      if (task.route?.choice && healthFailure(error)) this.health.record(this.withProvider(task.route.choice), false);
       if (!check && (await this.recoverPayloadTooLarge(error, session, chat, run, task))) return;
       if (!check && (await this.retryFiltered(error, chat, bot, run, task))) return;
       if (await this.retryHeld(error, chat, bot, run, task)) return;
@@ -6197,7 +6204,10 @@ export class Workspace {
       if (task.stopped) { run.status = "Stopped"; run.ending = "stopped"; }
       if (run.status === "Needs you") run.ending ??= "failed";
       // A turn that went well ends its model's quota hold and its provider's sign-out (failover.mjs).
-      if (run.status === "Completed" && task.route?.choice) this.holds.succeeded(this.withProvider(task.route.choice));
+      if (run.status === "Completed" && task.route?.choice) {
+        this.holds.succeeded(this.withProvider(task.route.choice));
+        this.health.record(this.withProvider(task.route.choice), true);
+      }
       // A routed turn's trace and its estimated saving (desktop/router.mjs).
       if (chat.routerPolicy?.runId === run.id) delete chat.routerPolicy;
       if (chat.dispatchModel?.runId === run.id) delete chat.dispatchModel;
@@ -6870,14 +6880,7 @@ function turnEnding(error) {
  * Excludes token-context errors already handled by normal compaction unless they surface as 413.
  */
 export function isPayloadTooLargeError(error) {
-  if (!error) return false;
-  const status = error?.status ?? error?.statusCode ?? error?.data?.status ?? error?.data?.statusCode;
-  if (status === 413 || String(status) === "413") return true;
-  const code = String(error?.code ?? error?.type ?? error?.data?.code ?? error?.data?.errorType ?? "");
-  if (/request_too_large|payload_too_large|entity_too_large/i.test(code)) return true;
-  const text = [error?.message, error?.data?.message, error?.data?.error].filter((v) => typeof v === "string").join(" ");
-  if (!text) return false;
-  return /\b413\b/.test(text) || /request entity too large|payload too large|content too large|request_too_large|the request is too large/i.test(text);
+  return isRequestTooLarge(error);
 }
 
 /** Each workflow, with `githubRevoked` on the ones whose GitHub trigger lost its binding (GitHub ended it). */
