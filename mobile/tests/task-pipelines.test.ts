@@ -9,6 +9,7 @@ import { MockBackend } from "../link-host/mock-backend.mjs";
 
 test("the phone's pipeline rules match the computer's", () => {
   assert.deepEqual(shared.SOFTWARE_PIPELINE, JSON.parse(JSON.stringify(host.SOFTWARE_PIPELINE)));
+  assert.deepEqual(shared.SOFTWARE_AUTONOMOUS_PIPELINE, JSON.parse(JSON.stringify(host.SOFTWARE_AUTONOMOUS_PIPELINE)));
   assert.deepEqual(shared.EXIT_GATES, host.EXIT_GATES);
   assert.deepEqual(shared.ENTRY_ACTIONS, host.ENTRY_ACTIONS);
   assert.equal(shared.TASK_PIPELINES_CAPABILITY, host.TASK_PIPELINES_CAPABILITY);
@@ -30,6 +31,7 @@ test("the demo computer binds a pipeline and moves a task through its gates", as
   const call = (name: string, ...args: unknown[]) => (backend as unknown as { handlers: Record<string, (...a: unknown[]) => unknown> }).handlers[name].call(backend, ...args);
   const project = backend.state.projects[0] ?? (() => { throw new Error("The demo has a project"); })();
   assert.ok((call("taskPipelines", project.id) as { id: string }[]).some((p) => p.id === "builtin:software"));
+  assert.ok((call("taskPipelines", project.id) as { id: string }[]).some((p) => p.id === "builtin:software-autonomous"));
   call("setProjectPipeline", project.id, "builtin:software");
   const id = call("saveTask", { title: "Pipelined", projectId: project.id, status: "ready" }) as string;
   const task = backend.state.tasks.find((t: { id: string }) => t.id === id)!;

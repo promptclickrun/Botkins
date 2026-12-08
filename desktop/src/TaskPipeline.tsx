@@ -9,7 +9,8 @@ import {
   ACTION_CHOICES,
   GATE_CHOICES,
   MAX_STAGES,
-  SOFTWARE_PIPELINE,
+  SOFTWARE_AUTONOMOUS_PIPELINE,
+  SOFTWARE_AUTONOMOUS_PIPELINE_ID,
   SOFTWARE_PIPELINE_ID,
   STAGE_STATUSES,
   actionChoice,
@@ -211,16 +212,26 @@ export function ProjectPipelineSettings({ state, project, fail }: { state: State
       <div className="actionrow">
         <PipelinePicker state={state} projectId={project.id} value={project.defaultPipelineId ?? ""} disabled={busy} label="Default pipeline" onChange={(id) => void set(id || null)} />
         {!current && (
-          <button type="button" className="btn primary small" disabled={busy} onClick={() => void set(SOFTWARE_PIPELINE_ID)}>
-            Use Software pipeline
-          </button>
+          <>
+            <button type="button" className="btn primary small" disabled={busy} onClick={() => void set(SOFTWARE_PIPELINE_ID)}>
+              Use Software pipeline
+            </button>
+            <button type="button" className="btn soft small" disabled={busy} onClick={() => void set(SOFTWARE_AUTONOMOUS_PIPELINE_ID)}>
+              Use Software (Autonomous)
+            </button>
+          </>
         )}
         {current && !current.builtin && (
           <button type="button" className="btn soft small" disabled={busy} onClick={() => setEditing(current)}>
             Edit stages
           </button>
         )}
-        <button type="button" className="btn soft small" disabled={busy} onClick={() => setEditing({ ...SOFTWARE_PIPELINE, id: "", builtin: false, name: project.name + " pipeline", projectId: project.id })}>
+        {current?.builtin && (
+          <button type="button" className="btn soft small" disabled={busy} onClick={() => setEditing({ ...current, id: "", builtin: false, name: project.name + " pipeline", projectId: project.id })}>
+            Customize copy…
+          </button>
+        )}
+        <button type="button" className="btn soft small" disabled={busy} onClick={() => setEditing({ ...(current ?? SOFTWARE_AUTONOMOUS_PIPELINE), id: "", builtin: false, name: project.name + " pipeline", projectId: project.id })}>
           New pipeline…
         </button>
       </div>
@@ -308,7 +319,7 @@ export function PipelineEditor({ initial, onSave, onCancel, onDelete }: { initia
                 ))}
               </select>
             </label>
-            {stage.entryAction.kind === "run" && (
+            {(stage.entryAction.kind === "run" || (stage.entryAction.kind === "ship" && stage.entryAction.mode === "pr")) && (
               <label className="field wide">
                 Instructions for this stage
                 <textarea rows={2} maxLength={8000} value={stage.entryAction.prompt ?? ""} onChange={(e) => patch(i, { entryAction: { ...stage.entryAction, prompt: e.target.value } })} />

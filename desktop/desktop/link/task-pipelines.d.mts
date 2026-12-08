@@ -11,6 +11,7 @@ export declare const MAX_STAGES: number;
 export declare const MAX_STAGE_HISTORY: number;
 export declare const MAX_STAGE_PROMPT: number;
 export declare const SOFTWARE_PIPELINE_ID: "builtin:software";
+export declare const SOFTWARE_AUTONOMOUS_PIPELINE_ID: "builtin:software-autonomous";
 export declare const VERDICT_PATTERN: RegExp;
 
 export type StageStatus = "later" | "ready" | "working" | "review" | "done";
@@ -89,6 +90,7 @@ export type StageProgressItem = {
 };
 
 export declare const SOFTWARE_PIPELINE: TaskPipeline;
+export declare const SOFTWARE_AUTONOMOUS_PIPELINE: TaskPipeline;
 export declare const BUILTIN_PIPELINES: TaskPipeline[];
 export declare function normalizeStage(raw: unknown, index?: number, options?: { strict?: boolean }): PipelineStage;
 export declare function normalizeStages(list: unknown, options?: { strict?: boolean }): PipelineStage[];

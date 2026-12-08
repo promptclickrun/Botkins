@@ -23,6 +23,7 @@ export const MAX_STAGES = 12;
 export const MAX_STAGE_HISTORY = 50;
 export const MAX_STAGE_PROMPT = 8000;
 export const SOFTWARE_PIPELINE_ID = "builtin:software";
+export const SOFTWARE_AUTONOMOUS_PIPELINE_ID = "builtin:software-autonomous";
 
 /** The line a verifier ends its reply with. */
 export const VERDICT_PATTERN = /^\s*verdict\s*:\s*(pass|passed|fail|failed)\b/im;
@@ -73,7 +74,53 @@ export const SOFTWARE_PIPELINE = Object.freeze({
   ],
 });
 
-export const BUILTIN_PIPELINES = [SOFTWARE_PIPELINE];
+/** The built-in autonomous "Software (Autonomous)" pipeline: no human approval required on Spec or Ship. */
+export const SOFTWARE_AUTONOMOUS_PIPELINE = Object.freeze({
+  id: SOFTWARE_AUTONOMOUS_PIPELINE_ID,
+  name: "Software (Autonomous)",
+  description: "Spec, Build in a git worktree, Review, Verify, Ship without human approval gates.",
+  builtin: true,
+  mode: "pipeline",
+  stages: [
+    {
+      id: "spec",
+      name: "Spec",
+      mappedStatus: "working",
+      entryAction: { kind: "run", actor: "orchestrator", where: "chat", prompt: "Write the acceptance criteria for this task: what must be true when it is done, as a short checklist a reviewer can verify. Do not build anything yet. Reply with the criteria only." },
+      exitGate: { kind: "auto" },
+    },
+    {
+      id: "build",
+      name: "Build",
+      mappedStatus: "working",
+      entryAction: { kind: "run", actor: "assignee", where: "worktree", prompt: "Build this task in your git worktree so it meets the acceptance criteria. Commit your work on your branch. Finish with a short summary of what changed and how you checked it." },
+      exitGate: { kind: "auto" },
+    },
+    {
+      id: "review",
+      name: "Review",
+      mappedStatus: "review",
+      entryAction: { kind: "review" },
+      exitGate: { kind: "reviewers_all", sendBackTo: "build" },
+    },
+    {
+      id: "verify",
+      name: "Verify",
+      mappedStatus: "review",
+      entryAction: { kind: "run", actor: "verifier", where: "worktree", prompt: "Verify this task: run the project's checks (tests, type checks, linters) in the worktree and test the acceptance criteria. Do not change code. End your reply with one line: \"Verdict: pass\" or \"Verdict: fail\", with the reason for a failure above it." },
+      exitGate: { kind: "checks_pass", sendBackTo: "build" },
+    },
+    {
+      id: "ship",
+      name: "Ship",
+      mappedStatus: "working",
+      entryAction: { kind: "ship", mode: "bring_in" },
+      exitGate: { kind: "auto" },
+    },
+  ],
+});
+
+export const BUILTIN_PIPELINES = [SOFTWARE_PIPELINE, SOFTWARE_AUTONOMOUS_PIPELINE];
 
 const text = (value, max) => (typeof value === "string" && !value.includes("\0") ? value.trim().slice(0, max) : "");
 const slug = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);

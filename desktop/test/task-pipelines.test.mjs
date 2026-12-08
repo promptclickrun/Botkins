@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import {
+  SOFTWARE_AUTONOMOUS_PIPELINE,
+  SOFTWARE_AUTONOMOUS_PIPELINE_ID,
   SOFTWARE_PIPELINE,
   SOFTWARE_PIPELINE_ID,
   findPipeline,
@@ -467,8 +469,8 @@ test("a pipeline is a workflow in pipeline mode, listed with the built-in one", 
   const wf = ws.state.workflows.find((w) => w.id === saved.id);
   assert.equal(wf.mode, "pipeline");
   assert.equal(wf.projectId, projectId);
-  assert.deepEqual(ws.pipelines.list(projectId).map((p) => p.name), ["Software", "Docs"]);
-  assert.deepEqual(ws.pipelines.list(ws.projects.create({ name: "Other" })).map((p) => p.name), ["Software"], "a project's own pipeline is listed only for it");
+  assert.deepEqual(ws.pipelines.list(projectId).map((p) => p.name), ["Software", "Software (Autonomous)", "Docs"]);
+  assert.deepEqual(ws.pipelines.list(ws.projects.create({ name: "Other" })).map((p) => p.name), ["Software", "Software (Autonomous)"], "a project's own pipeline is listed only for it");
   const edited = ws.pipelines.save({ id: saved.id, name: "Docs 2", projectId, stages: [{ name: "Draft", mappedStatus: "working" }] });
   assert.equal(edited.name, "Docs 2");
   assert.equal(ws.state.workflows.find((w) => w.id === saved.id).stages.length, 1);
@@ -480,6 +482,7 @@ test("a pipeline is a workflow in pipeline mode, listed with the built-in one", 
 test("the window's shared pipeline rules (src/shared/taskPipelines.ts) match the computer's", async () => {
   const shared = await import("../src/shared/taskPipelines.ts");
   assert.deepEqual(shared.SOFTWARE_PIPELINE, JSON.parse(JSON.stringify(SOFTWARE_PIPELINE)));
+  assert.deepEqual(shared.SOFTWARE_AUTONOMOUS_PIPELINE, JSON.parse(JSON.stringify(SOFTWARE_AUTONOMOUS_PIPELINE)));
   const task = { id: "t", status: "review", stageId: "verify", gate: { stageId: "verify", kind: "checks_pass", waitingOn: [{ kind: "person", id: "owner" }], since: 1, reason: "verdict" }, stageHistory: [{ stageId: "verify", name: "Verify", enteredAt: 1 }] };
   assert.deepEqual(shared.stageProgress(task, shared.SOFTWARE_PIPELINE, 9), stageProgress(task, SOFTWARE_PIPELINE, 9));
   const tasks = [{ id: "a", status: "ready", stageId: "build" }, { id: "b", status: "done" }];
@@ -487,6 +490,137 @@ test("the window's shared pipeline rules (src/shared/taskPipelines.ts) match the
   assert.equal(shared.gateLabel({ kind: "merged" }), gateLabel({ kind: "merged" }));
   assert.deepEqual(shared.findPipeline([{ id: "w", name: "W", mode: "pipeline", stages: [] }], "w")?.id, "w");
   assert.equal(shared.gateActions(task)?.approve, "Checks passed");
+});
+
+test("Software (Autonomous) runs Spec, Build, Review (bot-only), Verify, and Ship without human approval", async (t) => {
+  const { ws, dir } = setup(t, {
+    reply: (prompt) => {
+      if (prompt.includes("Stage 1 of 5: Spec")) return "- [ ] Ship autonomously";
+      if (prompt.includes("Stage 2 of 5: Build")) return "Implemented.";
+      if (prompt.includes("Stage 4 of 5: Verify")) return "All checks green.\nVerdict: pass";
+      return null;
+    },
+    onSend: async (prompt, chatId) => {
+      if (!prompt.includes("Stage 2 of 5: Build")) return;
+      const chat = ws.state.chats.find((c) => c.id === chatId);
+      if (!chat?.job?.path) return;
+      writeFileSync(join(chat.job.path, "auto.txt"), "shipped without human gate\n");
+      git(chat.job.path, "add", "-A");
+      git(chat.job.path, "commit", "-q", "-m", "autonomous build");
+    },
+  });
+  const [builder, reviewerBot] = bots(ws);
+  const folder = repo(dir);
+  const projectId = ws.projects.create({ name: "AutoApp", folder });
+  assert.equal(ws.pipelines.setProject(projectId, SOFTWARE_AUTONOMOUS_PIPELINE_ID), SOFTWARE_AUTONOMOUS_PIPELINE_ID);
+  assert.equal(findPipeline([], SOFTWARE_AUTONOMOUS_PIPELINE_ID), SOFTWARE_AUTONOMOUS_PIPELINE);
+
+  const id = ws.tasks.save({
+    title: "Autonomous ship",
+    body: "Run end to end with no human gate.",
+    assignee: { kind: "bot", id: builder },
+    orchestrator: { kind: "bot", id: builder },
+    reviewers: [{ kind: "bot", id: reviewerBot }],
+    status: "ready",
+    projectId,
+  });
+  const task = ws.tasks.get(id);
+  assert.equal(task.pipelineId, SOFTWARE_AUTONOMOUS_PIPELINE_ID);
+  assert.equal(task.stageId, "spec");
+
+  // Spec passes automatically to Build, Build passes to Review without any person gate.
+  await waitFor(ws, () => task.stageId === "review", "Spec and Build to reach Review autonomously");
+  assert.equal(task.gate.kind, "reviewers_all");
+  assert.deepEqual(task.gate.waitingOn, [{ kind: "bot", id: reviewerBot }]);
+  assert.equal(taskNeedsSpecificPerson(task, "owner"), false);
+
+  // Bot reviewer approves; Verify runs and passes; Ship brings the branch in automatically to Done.
+  await ws.pipelines.decide(id, "approve", { actor: { kind: "bot", id: reviewerBot } });
+  await waitFor(ws, () => task.status === "done", "Verify and autonomous Ship to finish");
+  assert.ok(task.mergedSha, "autonomous Bring in records the merge commit");
+  assert.equal(git(folder, "show", "HEAD:auto.txt"), "shipped without human gate");
+  assert.deepEqual(
+    task.stageHistory.map((h) => [h.stageId, h.outcome]),
+    [["spec", "passed"], ["build", "passed"], ["review", "passed"], ["verify", "passed"], ["ship", "passed"]],
+  );
+  assert.throws(() => ws.pipelines.remove(SOFTWARE_AUTONOMOUS_PIPELINE_ID), /built-in/);
+});
+
+test("autonomous Ship blocks cleanly when bring-in hits a merge conflict", async (t) => {
+  const { ws, dir } = setup(t, {
+    reply: (prompt) => {
+      if (prompt.includes("Stage 1 of 2: Build")) return "Built.";
+      return null;
+    },
+    onSend: async (prompt, chatId) => {
+      if (!prompt.includes("Stage 1 of 2: Build")) return;
+      const chat = ws.state.chats.find((c) => c.id === chatId);
+      if (!chat?.job?.path) return;
+      writeFileSync(join(chat.job.path, "README.md"), "branch version\n");
+      git(chat.job.path, "add", "-A");
+      git(chat.job.path, "commit", "-q", "-m", "branch edit");
+      // Make a conflicting commit on main while the worktree runs.
+      writeFileSync(join(dir, "repo", "README.md"), "main version\n");
+      git(join(dir, "repo"), "add", "-A");
+      git(join(dir, "repo"), "commit", "-q", "-m", "main edit");
+    },
+  });
+  const [builder] = bots(ws);
+  const folder = repo(dir);
+  const projectId = ws.projects.create({ name: "ConflictApp", folder });
+  const pipe = ws.pipelines.save({
+    name: "Auto Ship",
+    projectId,
+    stages: [
+      { name: "Build", mappedStatus: "working", entryAction: { kind: "run", actor: "assignee", where: "worktree" }, exitGate: { kind: "auto" } },
+      { name: "Ship", mappedStatus: "working", entryAction: { kind: "ship", mode: "bring_in" }, exitGate: { kind: "auto" } },
+    ],
+  });
+  const id = ws.tasks.save({ title: "Conflicting change", assignee: { kind: "bot", id: builder }, status: "ready", projectId, pipelineId: pipe.id });
+  const task = ws.tasks.get(id);
+  await waitFor(ws, () => task.status === "blocked", "conflicting autonomous ship to block");
+  assert.equal(task.stageId, "ship");
+  assert.match(task.problem, /clashes with your checkout/i);
+});
+
+test("Ship stage in PR mode dispatches to assignee and respects auto vs merged exitGate", async (t) => {
+  const { ws, dir, log } = setup(t, {
+    reply: (prompt) => (prompt.includes("Ship") ? "Opened PR #42." : "Built."),
+  });
+  const [builder] = bots(ws);
+  const folder = repo(dir);
+  const projectId = ws.projects.create({ name: "PRApp", folder });
+
+  // Autonomous PR ship: gate is auto, so task finishes Done without waiting for a person.
+  const autoPr = ws.pipelines.save({
+    name: "Auto PR",
+    projectId,
+    stages: [
+      { name: "Build", mappedStatus: "working", entryAction: { kind: "run", actor: "assignee", where: "worktree" }, exitGate: { kind: "auto" } },
+      { name: "Ship", mappedStatus: "working", entryAction: { kind: "ship", mode: "pr", prompt: "Open a PR." }, exitGate: { kind: "auto" } },
+    ],
+  });
+  const autoId = ws.tasks.save({ title: "Auto PR task", assignee: { kind: "bot", id: builder }, status: "ready", projectId, pipelineId: autoPr.id });
+  const autoTask = ws.tasks.get(autoId);
+  await waitFor(ws, () => autoTask.status === "done", "auto PR ship to finish");
+  assert.match(autoTask.stageResults.ship, /Opened PR #42/);
+  assert.ok(log.sent.some((s) => s.prompt.includes("Open a PR.") && s.prompt.includes("moves to its next stage by itself")));
+
+  // Gated PR ship: gate is merged, so task waits for a person after the PR turn finishes.
+  const gatedPr = ws.pipelines.save({
+    name: "Gated PR",
+    projectId,
+    stages: [
+      { name: "Build", mappedStatus: "working", entryAction: { kind: "run", actor: "assignee", where: "worktree" }, exitGate: { kind: "auto" } },
+      { name: "Ship", mappedStatus: "review", entryAction: { kind: "ship", mode: "pr", prompt: "Open a PR." }, exitGate: { kind: "merged" } },
+    ],
+  });
+  const gatedId = ws.tasks.save({ title: "Gated PR task", assignee: { kind: "bot", id: builder }, status: "ready", projectId, pipelineId: gatedPr.id });
+  const gatedTask = ws.tasks.get(gatedId);
+  await waitFor(ws, () => gatedTask.stageId === "ship" && gatedTask.status === "review", "gated PR ship to pause for merged confirmation");
+  assert.equal(gatedTask.gate.reason, "merged");
+  await ws.pipelines.decide(gatedId, "approve", { actor: { kind: "person", id: "owner" } });
+  assert.equal(gatedTask.status, "done");
 });
 
 test("buildTaskInbox surfaces person pipeline gates even when task.reviewers are bot-only", async () => {
