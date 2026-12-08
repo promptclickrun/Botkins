@@ -103,3 +103,24 @@ The regex `MODEL_BENCHMARKS` table no longer breaks ties inside a tier: price de
 scores cost and time, not answer quality, so it can't show that the table helps. With no measured benefit, the
 spec's default (drop it from tie-breaking) applies.
 `modelAffinity` stays only in the scope-jump check in `Router.prepare`.
+
+## v2.2: one root (estimate)
+
+`node test/router-replay.mjs --db <workspace.db> --policy shipped --engine one-root --until 2026-12-08T03:24Z`.
+Same 132 runs and the shipped v2.1 policy. Only the engine changes: the root does the turn, then tool-less legs run.
+Assumptions (upper bounds, in `ONE_ROOT`):
+- each critic or judge leg reads 12k tokens, writes up to its cap and takes 30 s;
+- every Critique has file changes and a finding, so it always revises once, at 0.5x the root turn;
+- Cascade repairs at the saved escalation rate.
+
+| Workflow turns (13) | Pre-turn workers (v2.1) | One root (v2.2) |
+|---|---|---|
+| Median wall vs the same turn's Single | 3.50x | **1.79x** (target <= 2.5x) |
+| Median wall | 381 s | 187 s |
+| Median cost | $1.558 | $0.490 |
+| Total cost | $32.46 | $17.43 |
+
+Saved pre-v2.1 workflow turns (49): median cost $2.10, of which the parent's own turn was $0.43. A v2.2 workflow turn
+has no second parent turn that redoes the work. The revise is at most one turn in the warm session.
+
+The live check is `node test/router-live-tasks.mjs --level ultra --label before|after`: 3 fixed, verifiable tasks, each with a Single baseline. It spends real tokens and runs by hand.

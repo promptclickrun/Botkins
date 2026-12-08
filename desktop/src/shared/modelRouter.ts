@@ -75,13 +75,13 @@ export type RouterRun = Partial<RouterTrace> & {
   level: RouterLevel;
   pattern: RouterPattern;
   domain?: "frontend" | "architecture" | "debug_review" | "general";
-  judge?: { accepted: boolean; p?: number; error?: boolean };
+  judge?: { accepted: boolean; p?: number; score?: number; error?: boolean };
   held?: string;
   routedTokens?: number;
 };
 
 /** One handoff of a turn (`run.route`): a router decision or worker, a judge's verdict, or a failover. */
-export type RouteStepKind = "decision" | "draft" | "judge" | "escalate" | "frontier" | "review" | "revise" | "failover";
+export type RouteStepKind = "decision" | "draft" | "judge" | "escalate" | "frontier" | "review" | "critic" | "revise" | "repair" | "failover";
 export type RouteStep = {
   id: string;
   kind: RouteStepKind;
@@ -106,6 +106,8 @@ export type RouteStep = {
   reason?: string;
   /** A judge's confidence that the draft is good enough, 0 to 1. */
   p?: number;
+  /** A judge step's 1-5 score (Botkins Router v2.2). */
+  score?: number;
   /** A worker's subagent id, to open it in Activity. */
   agentId?: string;
   /** Tokens, only when the model reported them. */
@@ -177,7 +179,9 @@ const ROLE_TEXT: Record<RouteStepKind | "reply", string> = {
   escalate: "Escalate",
   frontier: "Frontier",
   review: "Review",
+  critic: "Critic",
   revise: "Revise",
+  repair: "Repair",
   failover: "Failover",
   reply: "Reply",
 };
@@ -221,7 +225,8 @@ export function handoffLine(step: RouteStep, name: (model: string) => string = (
       return (picked ? "Router picked " + picked + " · " + pattern : "Router chose " + pattern) + why;
     }
     case "judge": {
-      const p = typeof step.p === "number" ? " (" + step.p.toFixed(2) + ")" : "";
+      // v2.2's judge scores 1-5 ("Draft accepted (4/5)"); older traces kept a probability.
+      const p = typeof step.score === "number" ? " (" + step.score + "/5)" : typeof step.p === "number" ? " (" + step.p.toFixed(2) + ")" : "";
       if (live) return "Judging the draft";
       return step.status === "accepted" ? "Draft accepted" + p : step.status === "rejected" ? "Draft judged not enough" + p : "The draft couldn't be judged";
     }
@@ -235,6 +240,10 @@ export function handoffLine(step: RouteStep, name: (model: string) => string = (
       return live ? who + " is reviewing" : failed ? who + "'s review failed" : who + " reviewed the draft";
     case "revise":
       return live ? who + " is revising" : failed ? who + " couldn't revise" : who + " revised the draft";
+    case "critic":
+      return live ? who + " is checking the changes" : failed ? who + " couldn't check the changes" : who + " checked the changes";
+    case "repair":
+      return live ? who + " is fixing the draft" : failed ? who + " couldn't fix the draft" : who + " fixed the draft";
     case "failover": {
       const from = step.from || "The model";
       const to = step.to || who;
