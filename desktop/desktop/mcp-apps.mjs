@@ -153,7 +153,7 @@ export function proxyName(server, tool) {
 /** What makes a server the same server: its kind, its address or program, and which secrets it uses. */
 export function serverKey(server) {
   // The secrets are kept as references to the vault: a new value is a new reference, so the key changes with it.
-  const shape = { type: server.type, url: server.url, command: server.command, args: server.args, cwd: server.cwd, env: server.env ?? {}, headers: server.headers ?? {}, oauth: !!server.oauth };
+  const shape = { type: server.type, url: server.url, command: server.command, args: server.args, cwd: server.cwd ?? server.workingDirectory, env: server.env ?? {}, headers: server.headers ?? {}, oauth: !!server.oauth };
   return createHash("sha256").update(JSON.stringify(shape)).digest("hex").slice(0, 24);
 }
 
@@ -345,6 +345,8 @@ export class McpApps {
     this.catalog = new McpCatalog({ store: ws.sqlite ?? null, proxy: proxyName, now });
     /** "<id> <key>" → the tools/list in flight for that server and settings, shared by every caller. */
     this.listing = new Map();
+    /** server id (or "plugin:<id>") → a count bumped on removal, so work that started before writes nothing after. */
+    this.generations = new Map();
     /** "<id> <key>" → the re-list a tools/list_changed queued behind the list in flight. */
     this.relisting = new Map();
     this.prune();
@@ -428,22 +430,25 @@ export class McpApps {
    * the same server and settings share one pass. A failed list changes no row: it is logged and kept in
    * the server's state.
    */
-  fetchList(server, upstream = null) {
+  fetchList(server, upstream = null, { fresh = false } = {}) {
     const ident = this.identity(server);
     const slot = ident.id + " " + ident.key;
     const held = this.listing.get(slot);
     if (held) return held;
     const up = upstream ?? this.upstream(server);
+    // A refresh (age, settings, list_changed) asks the server again rather than taking the connection's copy.
+    if (fresh) up.list = null;
     const cached = up.list;
+    const commit = this.commitGuard(server, ident);
     const work = Promise.resolve()
       .then(() => up.tools())
       .then(
         (tools) => {
-          if (this.configured(server) && !(tools === cached && this.catalog.has(ident.id) && !this.catalog.stale(ident.id, ident.key))) this.catalog.replace(ident, tools);
+          if (commit() && !(tools === cached && this.catalog.has(ident.id) && !this.catalog.stale(ident.id, ident.key))) this.catalog.replace(ident, this.cleanTools(tools));
           return tools;
         },
         (error) => {
-          this.noteFailure(server, error);
+          if (commit()) this.noteFailure(server, error);
           throw error;
         },
       )
@@ -453,9 +458,36 @@ export class McpApps {
     this.listing.set(slot, work);
     return work;
   }
-  /** A list Botkins made elsewhere (Settings' Test): into the catalog. */
-  listed(server, tools) {
-    if (this.configured(server)) this.catalog.replace(this.identity(server), tools);
+  /**
+   * Whether work that started now may still write the catalog when it ends: the server is still
+   * configured with the same settings, and was not removed (or its plugin uninstalled) meanwhile.
+   */
+  commitGuard(server, ident = this.identity(server)) {
+    const generation = this.generation(ident.id);
+    return () => this.generation(ident.id) === generation && this.configured(server) && this.identity(server).key === ident.key;
+  }
+  generation(id) {
+    const plugin = /^plugin-mcp:([^:]+):/.exec(id)?.[1];
+    return (this.generations.get(id) ?? 0) + ":" + (plugin ? (this.generations.get("plugin:" + plugin) ?? 0) : 0);
+  }
+  /** What a server says of its tools, with any of this computer's secrets taken out before it is stored. */
+  cleanTools(tools) {
+    const scrub = this.ws.scrubOutput?.bind(this.ws);
+    if (!scrub || !Array.isArray(tools)) return tools;
+    return tools.map((tool) => {
+      const json = JSON.stringify(tool);
+      const clean = scrub(json);
+      if (clean === json) return tool;
+      try {
+        return JSON.parse(clean);
+      } catch {
+        return { name: tool.name, inputSchema: { type: "object", properties: {} } };
+      }
+    });
+  }
+  /** A list Botkins made elsewhere (Settings' Test): into the catalog, if the server is still as it was when the list began (`commit`). */
+  listed(server, tools, commit = this.commitGuard(server)) {
+    if (commit()) this.catalog.replace(this.identity(server), this.cleanTools(tools));
   }
   /**
    * tools/list_changed: one re-list per server. A list already in flight may predate the change, so the
@@ -469,7 +501,7 @@ export class McpApps {
     const held = this.listing.get(slot);
     const work = (held ? held.catch(() => {}) : Promise.resolve()).then(() => {
       this.relisting.delete(slot);
-      return this.fetchList(server);
+      return this.fetchList(server, null, { fresh: true });
     });
     this.relisting.set(slot, work);
     return work;
@@ -488,13 +520,13 @@ export class McpApps {
   refresh(server) {
     if (!server?.enabled || server.type === "stdio") return;
     this.clearFailed(server.id);
-    void this.fetchList(server).catch(() => this.markFailed(server));
+    void this.fetchList(server, null, { fresh: true }).catch(() => this.markFailed(server));
   }
   /** A list in the background, unless one runs or the server is in backoff: never waited on by a turn. */
   background(server) {
     const ident = this.identity(server);
     if (this.listing.has(ident.id + " " + ident.key) || this.inBackoff(server)) return;
-    void this.fetchList(server).then(
+    void this.fetchList(server, null, { fresh: true }).then(
       () => this.clearFailed(server.id),
       () => this.markFailed(server),
     );
@@ -503,11 +535,14 @@ export class McpApps {
   forget(server) {
     if (!server) return;
     const ident = this.identity(server);
-    this.catalog.remove(ident.id);
-    if (ident.id !== server.id) this.catalog.remove(String(server.id));
+    for (const id of new Set([ident.id, String(server.id)])) {
+      this.generations.set(id, (this.generations.get(id) ?? 0) + 1);
+      this.catalog.remove(id);
+    }
   }
   /** A plugin was uninstalled: the rows of all its servers go. */
   forgetPlugin(pluginId) {
+    this.generations.set("plugin:" + pluginId, (this.generations.get("plugin:" + pluginId) ?? 0) + 1);
     this.catalog.removePrefix("plugin-mcp:" + pluginId + ":");
   }
   /** Rows of integration servers that no longer exist (removed while an older version ran) go at start. */
@@ -755,21 +790,29 @@ export class McpApps {
    * change something asks first, as the harness asked for the server's tools before: by the chat's
    * approvals, with the same "Always allow" (desktop/interactions.mjs).
    */
-  async invoke({ bot, chat, run, task }, server, tool, args) {
+  async invoke({ bot, chat, run, task }, server, stored, args) {
+    const ident = this.identity(server);
+    // The server's current list decides whether the tool exists and whether it only reads (and so whether to
+    // ask), never the definition the turn began with: rows listed under other settings are listed again first.
+    if (this.catalog.stale(ident.id, ident.key)) await this.fetchList(server, null, { fresh: true });
+    const tool = this.catalog.toolsFor(ident.id)?.find((item) => item?.name === stored.name) ?? (this.catalog.has(ident.id) ? null : stored);
+    if (!tool || !visibilityOf(tool).has("model")) throw new Error(server.name + " no longer has " + stored.name + ". Its tool list was refreshed; search again.");
+    if (run?.proactive && !(tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true)) throw new Error(server.name + " / " + tool.name + " may change something, so a background check can't use it.");
     if (tool.annotations?.readOnlyHint !== true) {
       const label = server.name + " / " + tool.name;
       const decision = chat && task ? await this.ws.interactions.permission(chat, task, { kind: "mcp", toolName: tool.name, title: "Use " + label + "?", label, preview: displayValue(args, Infinity), remember: ["MCP tool " + server.name + "/" + tool.name, server.name, tool.name], readOnly: false }) : { allow: false };
       if (!decision.allow) throw new Error("The person didn't allow " + label + ".");
     }
     const upstream = this.upstream(server);
+    const commit = this.commitGuard(server, ident);
     let result;
     try {
       result = await upstream.call(tool.name, args, { turn: run?.id ?? null });
     } catch (error) {
-      this.noteFailure(server, error);
+      if (commit()) this.noteFailure(server, error);
       throw error;
     }
-    this.catalog.ok(this.identity(server));
+    if (commit()) this.catalog.ok(ident);
     if (server === composioServer(this.ws.integrations?.servers) && tool.name === "COMPOSIO_MANAGE_CONNECTIONS" && chat && run && !run.proactive) {
       const told = await this.connectCards(bot, chat, run, result);
       if (told) return told;

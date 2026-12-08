@@ -512,8 +512,11 @@ export class Proactive {
    * Only the owner's check looks around: the sources are the computer's own accounts. */
   async sourceTools(bot, chat, run, task, check) {
     if (!check.sweep || check.person !== OWNER || !this.current(chat, OWNER)) return [];
-    const routed = await this.ws.mcpApps.prepare(bot, { readOnly: true });
-    const tools = [...this.ws.mac.tools(bot, chat, run, task), ...this.ws.mcpApps.tools(bot, chat, run, task, routed)];
+    // The catalog's read-only tools of the servers this bot may use: a server or tool set to off is left out, as in a turn.
+    const allowServer = (server) => this.ws.mcpServerPolicy?.(bot, server?.name)?.setting !== "off";
+    const routed = await this.ws.mcpApps.prepare(bot, { readOnly: true, allowServer });
+    const mcp = this.ws.mcpApps.tools(bot, chat, run, task, routed).filter((tool) => !this.ws.policyFor || this.ws.policyFor(bot, chat, run, task, tool.name, { family: tool.family }) !== "off");
+    const tools = [...this.ws.mac.tools(bot, chat, run, task), ...mcp];
     return tools.map((tool) => ({ ...tool, handler: async (...args) => {
       const permitted = () => this.current(chat, OWNER) && this.config(bot.id).sweepHours > 0 && turnLive(this.ws, chat, task) && !task.stopped && !task.ended && !this.ws.closing;
       if (!permitted()) throw new Error("This proactive check has ended.");

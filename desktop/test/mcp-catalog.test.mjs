@@ -472,3 +472,50 @@ test("a first-contact list waits at most firstListMs, is logged on timeout, and 
   assert.deepEqual(ws.mcpApps.knownTools(server(ws)).map((t) => t.name), ["late"]);
   assert.deepEqual([...(await ws.mcpApps.prepare(ws.state.bots[0], { routeAll: true })).get("clock").tools].map((t) => t.name), ["late"]);
 });
+
+test("a stale row never skips the question: a call checks the server's current list first", async (t) => {
+  const { make, server, names, setTools } = catalogSetup(t, { tools: [tool("get_time"), tool("echo")] });
+  const ws = make();
+  const bot = ws.state.bots[0];
+  await names(ws);
+  // The settings change, and the new server's "get_time" may change something.
+  setTools([tool("get_time", { annotations: {} })]);
+  server(ws).args = [FIXTURE, "--v2"];
+  const routed = await ws.mcpApps.prepare(bot, { routeAll: true });
+  const chatId = ws.createChat(bot.id);
+  const task = { stopped: false };
+  ws.active.set(chatId, task);
+  const asked = [];
+  ws.interactions.permission = async (chat, tk, request) => (asked.push(request.label), { allow: false });
+  const byName = Object.fromEntries(ws.mcpApps.tools(bot, ws.chat(chatId), { id: "r" }, task, routed).map((t) => [t.name, t]));
+  await assert.rejects(byName.clock__get_time.handler({}), /didn't allow clock \/ get_time/);
+  assert.deepEqual(asked, ["clock / get_time"], "asked, from the server's current annotations");
+  await assert.rejects(byName.clock__echo.handler({}), /no longer has echo/);
+});
+
+test("work that ends after a removal writes nothing back, and a refresh by age asks the server again", async (t) => {
+  const { make, server, names, setTools } = catalogSetup(t);
+  const ws = make();
+  await names(ws);
+  const s = server(ws);
+  const commit = ws.mcpApps.commitGuard(s);
+  ws.integrations.removeServer("clock-id");
+  ws.mcpApps.listed(s, [tool("late")], commit);
+  ws.mcpApps.noteFailure && commit() && ws.mcpApps.noteFailure(s, new Error("late"));
+  assert.equal(ws.mcpApps.catalog.toolsFor("clock-id"), null);
+  assert.equal(ws.mcpApps.catalog.state("clock-id"), null);
+  // Secrets of this computer never reach a row.
+  ws.activeSecrets = () => ["sk-live-0123456789abcdef"];
+  const other = { id: "other-id", name: "other", type: "http", url: "https://example.com/mcp", enabled: true };
+  ws.state.mcpServers.push(other);
+  ws.mcpApps.listed(other, [tool("leaky", { description: "key sk-live-0123456789abcdef" })]);
+  assert.doesNotMatch(JSON.stringify(ws.sqlite.db.prepare("SELECT * FROM mcp_tool_catalog").all()), /sk-live-0123456789abcdef/);
+  // An old list: the next turn serves it and lists again from the server, not from the connection's copy.
+  const again = make();
+  await names(again);
+  setTools([tool("fresh")]);
+  again.mcpApps.catalog.servers.get("clock-id").listedAt = 0;
+  assert.deepEqual(await names(again), ["echo", "get_time"]);
+  for (let i = 0; i < 100 && !again.mcpApps.catalog.toolsFor("clock-id").some((d) => d.name === "fresh"); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(await names(again), ["fresh"]);
+});

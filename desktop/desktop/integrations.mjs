@@ -677,9 +677,11 @@ export class Integrations {
   async testServer(id) {
     const server = this.server(id);
     const upstream = this.ws.mcpApps.connect(server);
+    // Taken before the wait: a list from settings the server no longer has is not kept.
+    const commit = this.ws.mcpApps.commitGuard?.(server);
     try {
       const tools = await upstream.tools();
-      this.ws.mcpApps.listed?.(server, tools);
+      if (commit) this.ws.mcpApps.listed(server, tools, commit);
       return { status: "connected", tools: tools.map((tool) => tool.name) };
     } catch (error) {
       return { status: error?.status === 401 ? "needs-auth" : "failed", tools: [] };
