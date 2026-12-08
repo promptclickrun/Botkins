@@ -676,7 +676,8 @@ export class Integrations {
    */
   async testServer(id) {
     const server = this.server(id);
-    const upstream = this.ws.mcpApps.connect(server);
+    // Owned by McpApps: removing the server, or stopping Botkins, closes it mid-test.
+    const { upstream, release } = this.ws.mcpApps.testConnection(server);
     // Taken before the wait: a list from settings the server no longer has is not kept.
     const commit = this.ws.mcpApps.commitGuard?.(server, undefined, { ordered: true });
     try {
@@ -687,7 +688,7 @@ export class Integrations {
       return { status: error?.status === 401 ? "needs-auth" : "failed", tools: [] };
     } finally {
       // The answer doesn't wait for a program the test started to stop.
-      void upstream.close();
+      void release();
     }
   }
 

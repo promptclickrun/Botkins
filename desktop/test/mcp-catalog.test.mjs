@@ -957,3 +957,78 @@ test("discovery that finishes after the settings changed remembers nothing for t
   assert.equal(ws.mcpApps.known[s.id], undefined, "nothing remembered for the old or the new settings");
   assert.equal(ws.mcpApps.wanted(s), false);
 });
+
+test("an SSE server that opens a stream and never sends its endpoint can't hold up close or uninstall", async (t) => {
+  const { createServer } = await import("node:http");
+  const streams = new Set();
+  const http = createServer((req, res) => {
+    // An event stream that stays open and never says where to post: the SDK's start never settles on its own.
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    res.write(": hello\n\n");
+    streams.add(res);
+  });
+  await new Promise((resolve) => http.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    for (const res of streams) res.destroy();
+    http.close();
+  });
+  const { make } = catalogSetup(t);
+  const ws = make();
+  ws.plugins.records.push({ preview: { id: "alpha" }, enabled: true, bots: "all" });
+  const plugin = { id: "plugin-mcp:alpha:remote", name: "remote", type: "sse", url: "http://127.0.0.1:" + http.address().port + "/sse", _directConfig: { type: "sse", url: "http://127.0.0.1:" + http.address().port + "/sse" }, enabled: true };
+  const up = ws.mcpApps.upstream(plugin);
+  const opening = up.open().catch((error) => error);
+  assert.ok(await waitFor(() => streams.size > 0), "the stream is open");
+  assert.equal(up.state, "opening");
+  // Uninstall: its drain must settle although the handshake never does.
+  const started = Date.now();
+  ws.plugins.records.splice(0, 1);
+  await ws.mcpApps.forgetPlugin("alpha");
+  assert.ok(Date.now() - started < 5_000, "uninstall finished in " + (Date.now() - started) + "ms");
+  assert.match(String((await opening)?.message), /disconnected/);
+  assert.equal(up.state, "closed");
+});
+
+test("a plugin that changed during routing with no rows is left out of the turn, not the turn failed", async (t) => {
+  const { make } = catalogSetup(t);
+  const ws = make();
+  const bot = ws.state.bots[0];
+  const row = { preview: { id: "alpha" }, enabled: true, bots: "all", revision: "r1" };
+  ws.plugins.records.push(row);
+  const plugin = { id: "plugin-mcp:alpha:files", name: "files", _directConfig: { type: "stdio", command: "old-program" }, enabled: true };
+  plugin._token = ws.mcpApps.token(plugin);
+  ws.plugins.records.splice(0, 1, { ...row, revision: "r2" });
+  let connects = 0;
+  ws.mcpApps.connect = () => (connects++, { key: "k", list: null, close: async () => {}, tools: async () => [tool("read")] });
+  const routed = await ws.mcpApps.prepare(bot, { routeAll: true, allowServer: (s) => s.name === "files", extraServers: [plugin] });
+  assert.equal(routed.has("files"), false);
+  assert.equal(connects, 0);
+});
+
+test("removing a server or stopping Botkins closes its Settings test, even mid-lookup", async (t) => {
+  const { make, server } = catalogSetup(t);
+  const ws = make();
+  const closedFor = [];
+  let finish;
+  ws.mcpApps.connect = (s) => ({ key: "k", list: null, close: async () => void closedFor.push(s.id), tools: () => new Promise((resolve) => (finish = resolve)) });
+  const testing = ws.integrations.testServer("clock-id");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ws.mcpApps.tests.size, 1);
+  ws.integrations.removeServer("clock-id");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(closedFor, ["clock-id"], "the test connection closed with the server");
+  assert.equal(ws.mcpApps.tests.size, 0);
+  finish([tool("late")]);
+  await testing;
+  assert.equal(ws.mcpApps.catalog.toolsFor("clock-id"), null, "its late list wrote nothing");
+  // Shutdown closes a running test too.
+  const other = { id: "other-id", name: "other", type: "http", url: "https://example.com/mcp", enabled: true };
+  ws.state.mcpServers.push(other);
+  const testing2 = ws.integrations.testServer("other-id");
+  await new Promise((resolve) => setImmediate(resolve));
+  await ws.mcpApps.close();
+  assert.ok(closedFor.includes("other-id"));
+  finish([tool("late")]);
+  await testing2;
+  void server;
+});

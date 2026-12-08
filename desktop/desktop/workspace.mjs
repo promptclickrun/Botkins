@@ -3537,6 +3537,14 @@ export class Workspace {
       }
     }
     if (JSON.stringify(routes) !== routesBefore) this.sessionPrompts.save(prompt.key, prompt.record);
+    // A plugin saved, uninstalled or signed out of since Plugins.session() took this config goes to no harness either.
+    for (const name of Object.keys(pluginMcpServers)) {
+      const origin = pluginSpec.serverOrigins?.[name];
+      const token = pluginSpec.serverTokens?.[name];
+      if (!origin || typeof token !== "string") continue;
+      const id = "plugin-mcp:" + origin.pluginId + ":" + origin.name;
+      if (this.mcpApps.token({ id, name, _directConfig: pluginMcpServers[name] }) !== token) delete pluginMcpServers[name];
+    }
     const mcpServers = {
       ...ownServers,
       ...pluginMcpServers,

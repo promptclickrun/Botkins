@@ -51,6 +51,8 @@ const MAX_CARDS = 6;
 const MAX_DOMAINS = 16;
 const CALL_MS = 120_000;
 const OPEN_MS = 15_000;
+/** How long closing a client or transport may take before it is left to the process exit. */
+const CLOSE_MS = 3_000;
 /** How long a call waits for its server's current tool list before it runs (or is refused). */
 const VERIFY_MS = OPEN_MS;
 /**
@@ -291,7 +293,23 @@ export class Upstream {
       this.pendingClient = client;
       this.pendingTransport = transport;
       try {
-        await client.connect(transport, { timeout: OPEN_MS });
+        // Bounded and cancellable: a server that starts a stream and never finishes the handshake (an SSE
+        // server that sends no endpoint) is given up on at OPEN_MS, or at once when close() cancels it.
+        let timer;
+        let cancel;
+        try {
+          await Promise.race([
+            client.connect(transport, { timeout: OPEN_MS }),
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error(this.server.name + " didn't finish connecting within " + OPEN_MS / 1000 + "s.")), OPEN_MS);
+              cancel = () => reject(new Error(this.server.name + " was disconnected. Try again."));
+              this.cancelOpening = cancel;
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+          if (this.cancelOpening === cancel) this.cancelOpening = null;
+        }
       } catch (error) {
         // A failed or timed-out handshake: the program it started is stopped before the error goes back.
         await this.stop(client, transport);
@@ -314,10 +332,14 @@ export class Upstream {
     });
     return this.opening;
   }
-  /** Stops a client and its transport (a stdio program is killed), whatever state they are in. */
+  /** Stops a client and its transport (a stdio program is killed), whatever state they are in, waiting at most CLOSE_MS for each. */
   async stop(client, transport) {
-    await client?.close().catch(() => {});
-    await transport?.close?.().catch(() => {});
+    const bounded = (work) => {
+      let timer;
+      return Promise.race([Promise.resolve().then(work).catch(() => {}), new Promise((resolve) => (timer = setTimeout(resolve, CLOSE_MS)))]).finally(() => clearTimeout(timer));
+    };
+    await bounded(() => client?.close());
+    await bounded(() => transport?.close?.());
   }
   /** The server's tools, every page of them (at most 20 pages). Concurrent callers share one pass. */
   async tools() {
@@ -369,6 +391,8 @@ export class Upstream {
     this.transportInUse = null;
     this.list = null;
     this.listVersion++;
+    // An open attempt still waiting on its handshake ends now, whatever the transport does.
+    this.cancelOpening?.();
     this.closePromise = (async () => {
       await Promise.allSettled([this.stop(client, transport), this.stop(pendingClient, pendingTransport)]);
       await opening?.catch(() => {});
@@ -402,6 +426,8 @@ export class McpApps {
     this.listing = new Map();
     /** server id (or "plugin:<id>") → a count bumped on removal, so work that started before writes nothing after. */
     this.generations = new Map();
+    /** Settings' Test connections (testConnection), closed on removal and shutdown. */
+    this.tests = new Set();
     /** plugin id → the drain of its connections and lists (dropPlugin), awaited by uninstall. */
     this.draining = new Map();
     /** Bumped on every sign-in change (authChanged). */
@@ -683,6 +709,33 @@ export class McpApps {
       () => this.markFailed(server),
     );
   }
+  /**
+   * A connection for Settings' Test, owned like any other: removing the server or stopping Botkins closes it,
+   * even while it is still looking for its program.
+   */
+  testConnection(server) {
+    if (this.closing) throw new Error(server.name + " was disconnected: Botkins is stopping.");
+    const upstream = this.connect(server);
+    this.tests.add(upstream);
+    upstream.testOf = server.id;
+    return {
+      upstream,
+      release: () => {
+        this.tests.delete(upstream);
+        return upstream.close();
+      },
+    };
+  }
+  closeTests(id = null) {
+    const closing = [];
+    for (const upstream of this.tests) {
+      if (id !== null && upstream.testOf !== id) continue;
+      this.tests.delete(upstream);
+      closing.push(Promise.resolve().then(() => upstream.close()));
+    }
+    (this.pending ??= []).push(...closing);
+    return Promise.allSettled(closing).then(() => {});
+  }
   /** A server was removed from integrations: its rows and state go. */
   forget(server) {
     if (!server) return;
@@ -696,6 +749,7 @@ export class McpApps {
       this.upstreams.delete(server.id);
       void held.close();
     }
+    void this.closeTests(String(server.id));
     // Its lists in flight are dropped too: the same server added again lists from scratch, never joins them.
     for (const id of new Set([ident.id, String(server.id)])) this.dropSlots(id + " ");
   }
@@ -771,6 +825,7 @@ export class McpApps {
     this.dropSlots("");
     for (const upstream of this.upstreams.values()) this.pending.push(Promise.resolve().then(() => upstream.close()));
     this.upstreams.clear();
+    void this.closeTests();
     return this.idle();
   }
   /** Closes every connection, as the idle sweep would; the catalog and later calls are untouched. */
@@ -920,7 +975,14 @@ export class McpApps {
         void stale.close();
       }
     }
-    const upstream = this.upstream(server);
+    // A server whose plugin changed (or that was removed) while routing waited is left out of this turn, not the turn failed.
+    let upstream;
+    try {
+      upstream = this.upstream(server);
+    } catch (error) {
+      this.log("mcp: " + server.name + " left out of this turn: " + failureOf(error).reason);
+      return null;
+    }
     upstream.usedForReads = true; // A concurrent view-discovery pass must leave this connection open.
     return this.fetchList(server, upstream).then(
       (tools) => {
