@@ -817,3 +817,39 @@ test("Cascade accept with an incomplete diff: nothing applied, the worktree kept
   await sweepRouterSandboxes(dataDir);
   assert.equal(readFileSync(join(kept, "app.js"), "utf8"), BROKEN, "still there after an aged startup sweep");
 });
+
+test("withheld diff: copying an unchanged plain file and a typechange (file to symlink) still give a diff; a copied secret stays withheld", async (t) => {
+  const dir = repo(t);
+  const data = mkdtempSync(join(tmpdir(), "botkins-one-root-data-"));
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  writeFileSync(join(dir, "orig.js"), "export const orig = 1;\n".repeat(5));
+  writeFileSync(join(dir, "link.js"), "export const x = 1;\n");
+  writeFileSync(join(dir, "id_ed25519"), SECRET + "-copied\n".repeat(4));
+  gitIn(dir, "add", "-A");
+  gitIn(dir, "commit", "-qm", "base");
+  const before = await snapshot(dir, join(data, "scratch"));
+  // (a) a copy of an unchanged plain file
+  writeFileSync(join(dir, "copy.js"), "export const orig = 1;\n".repeat(5));
+  let after = await snapshot(dir, join(data, "scratch"));
+  assert.ok((await changedPaths(dir, before, after)).some((c) => c.status.startsWith("C") && c.paths[0] === "orig.js"), "git reports a copy from the unchanged source");
+  let diff = await diffTrees(dir, before, after, { withhold: true });
+  assert.notEqual(diff, null, "a plain copy is readable");
+  assert.match(diff, /diff --git a\/copy\.js b\/copy\.js/);
+  assert.doesNotMatch(diff, /a\/orig\.js/, "the unchanged source isn't shown");
+  // (b) a typechange: a file replaced by a symlink
+  rmSync(join(dir, "link.js"));
+  symlinkSync("orig.js", join(dir, "link.js"));
+  after = await snapshot(dir, join(data, "scratch"));
+  assert.ok((await changedPaths(dir, before, after)).some((c) => c.status === "T" && c.paths[0] === "link.js"));
+  diff = await diffTrees(dir, before, after, { withhold: true });
+  assert.notEqual(diff, null, "a typechange is readable");
+  assert.match(diff, /diff --git a\/link\.js b\/link\.js/);
+  // A copy of a secret file: both named, neither shown.
+  writeFileSync(join(dir, "notes.txt"), SECRET + "-copied\n".repeat(4));
+  after = await snapshot(dir, join(data, "scratch"));
+  diff = await diffTrees(dir, before, after, { withhold: true });
+  assert.notEqual(diff, null);
+  assert.ok(!diff.includes(SECRET), "the copied secret's contents never appear");
+  assert.ok(diff.includes(JSON.stringify("notes.txt")) && diff.includes(JSON.stringify("id_ed25519")), "both named as withheld");
+  assert.match(diff, /diff --git a\/copy\.js b\/copy\.js/);
+});

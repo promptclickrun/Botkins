@@ -142,17 +142,25 @@ export async function diffTrees(dir, from, to, { binary = false, withhold = fals
   if (!changes) return null;
   const withheld = new Set();
   for (const { paths } of changes) if (paths.some(isSecretPath)) paths.forEach((p) => withheld.add(p));
-  const allowed = [...new Set(changes.flatMap((c) => c.paths))].filter((p) => !withheld.has(p));
+  // The paths that really changed: a copy's source is unchanged (only its new copy is), unless another entry changes it.
+  const changed = new Set();
+  for (const { status, paths } of changes) (status[0] === "C" ? [paths[1]] : paths).forEach((p) => changed.add(p));
+  const allowed = [...changed].filter((p) => !withheld.has(p));
   let patch = "";
   if (allowed.length) {
     // Renames off: each allowed path stands alone, so a withheld file's contents can't come in as a rename's source.
     // Pathspecs are literal (projects.mjs ENV: GIT_LITERAL_PATHSPECS); in chunks, to stay under argument limits.
     for (let i = 0; i < allowed.length; i += 200) {
       const chunk = allowed.slice(i, i + 200);
+      // Fail closed: git must name exactly these paths as changed (from NUL-delimited metadata, not patch headers,
+      // so a typechange's two headers or an unusual name can't confuse it), and none of them withheld.
+      const names = await git(dir, [...base, "--no-renames", "-z", "--name-only", from, to, "--", ...chunk]);
+      if (names.code !== 0) return null;
+      const listed = names.stdout.split("\0").filter(Boolean);
+      const want = new Set(chunk);
+      if (new Set(listed).size !== want.size || listed.some((p) => !want.has(p) || withheld.has(p))) return null;
       const r = await git(dir, [...base, "--no-renames", from, to, "--", ...chunk]);
-      if (r.code !== 0) return null;
-      const named = [...r.stdout.matchAll(/^diff --git /gm)].length;
-      if (named !== chunk.length) return null;
+      if (r.code !== 0 || !r.stdout.trim()) return null;
       patch += r.stdout;
     }
   }
