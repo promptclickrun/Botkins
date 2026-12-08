@@ -2,7 +2,7 @@
 // configuring an app against a real workspace with a fake model client and a fake vault-backed store.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../cli/main.mjs";
@@ -779,4 +779,78 @@ test("a plugin edited while the person was asked stops the call; a removed serve
   ws.integrations.removeServer(gone.id);
   assert.throws(() => ws.mcpApps.upstream(gone), /was removed/);
   assert.equal(connects, 0);
+});
+
+test("a plugin saved after the turn began is never opened with the turn's old settings", async (t) => {
+  const { make } = catalogSetup(t);
+  const ws = make();
+  const bot = ws.state.bots[0];
+  const row = { preview: { id: "alpha" }, enabled: true, bots: "all", revision: "r1", values: { TOKEN: "vault:a" } };
+  ws.plugins.records.push(row);
+  const plugin = { id: "plugin-mcp:alpha:files", name: "files", _directConfig: { type: "stdio", command: "old-program" }, enabled: true };
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(plugin), [tool("read")]);
+  // The turn is built: the plugin's server keeps the plugin as it was then.
+  const routed = await ws.mcpApps.prepare(bot, { routeAll: true, extraServers: [plugin] });
+  assert.equal(typeof routed.get("files").server._pluginPrint, "string");
+  // Saved again before the call (another command or credentials): the turn's copy is stale.
+  ws.plugins.records.splice(0, 1, { ...row, revision: "r2", values: { TOKEN: "vault:b" } });
+  let connects = 0;
+  ws.mcpApps.connect = () => (connects++, { key: "k", list: null, close: async () => {}, async tools() { return (this.list = [tool("read")]); }, call: async () => ({ content: [] }) });
+  const { chat, task } = liveTurn(ws, bot);
+  const [read] = ws.mcpApps.tools(bot, chat, { id: "r" }, task, routed);
+  await assert.rejects(read.handler({}), /changed since this turn began/);
+  assert.equal(connects, 0, "the old settings never started a program");
+});
+
+test("closing a connection still opening waits for it and starts no program after", async (t) => {
+  const { make, server } = catalogSetup(t);
+  const ws = make();
+  const log = join(ws.dir, "calls.log");
+  // A real stdio program: close() while the connection is still being made.
+  const up = ws.mcpApps.connect(server(ws));
+  const opening = up.open().catch((error) => error);
+  await up.close();
+  const outcome = await opening;
+  assert.match(String(outcome?.message ?? outcome), /disconnected/);
+  assert.equal(up.client, null);
+  // Uninstall waits for its plugin's connections to close.
+  let closedAt = 0;
+  ws.mcpApps.upstreams.set("plugin-mcp:alpha:files", { key: "k", list: null, close: () => new Promise((resolve) => setTimeout(() => ((closedAt = Date.now()), resolve()), 50)) });
+  await ws.mcpApps.forgetPlugin("alpha");
+  assert.ok(closedAt > 0, "forgetPlugin settled after the connection closed");
+  void log;
+});
+
+test("saving one plugin leaves other servers' connections and calls alone", async (t) => {
+  const { make, names } = catalogSetup(t);
+  const ws = make();
+  await names(ws);
+  const clock = ws.mcpApps.upstreams.get("clock-id") ?? ws.mcpApps.upstream(ws.integrations.servers[0]);
+  const other = { key: "k", list: null, close: async () => {} };
+  ws.mcpApps.upstreams.set("plugin-mcp:alpha:files", other);
+  const before = ws.mcpApps.authGeneration;
+  ws.releaseServerSessions({ pluginId: "alpha" });
+  assert.equal(ws.mcpApps.upstreams.get("clock-id"), clock, "the unrelated connection stays");
+  assert.equal(ws.mcpApps.upstreams.has("plugin-mcp:alpha:files"), false);
+  assert.equal(ws.mcpApps.authGeneration, before, "no other call is cut off");
+  // A sign-in change of no particular plugin still drops everything.
+  ws.releaseServerSessions();
+  assert.equal(ws.mcpApps.upstreams.size, 0);
+});
+
+test("a discovery list that ends as shutdown starts writes nothing, and close() waits for it", async (t) => {
+  const { make, server } = catalogSetup(t);
+  const ws = make();
+  const file = join(ws.dir, "mcp-apps.json");
+  let finish;
+  ws.mcpApps.connect = () => ({ key: "k", list: null, close: async () => {}, tools: () => new Promise((resolve) => (finish = resolve)) });
+  rmSync(file, { force: true });
+  ws.mcpApps.discover(server(ws));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(typeof finish, "function");
+  const closed = ws.mcpApps.close();
+  finish([tool("get_time", { _meta: { ui: { resourceUri: "ui://clock/view.html" } } })]);
+  await closed;
+  assert.equal(ws.mcpApps.looking.size, 0, "the drain waited for discovery");
+  assert.equal(existsSync(file), false, "nothing written after close");
 });

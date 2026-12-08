@@ -4241,10 +4241,10 @@ export class Workspace {
     return secrets.length ? scrub(text, secrets) : text;
   }
   /** Open sessions reconnect to their MCP servers: a sign-in changed, so what they hold is out of date. */
-  releaseServerSessions() {
+  releaseServerSessions({ pluginId = null } = {}) {
     this.clearCatalogs();
-    // Botkins' own MCP connections were made with the old sign-in too.
-    this.mcpApps?.authChanged();
+    // Botkins' own MCP connections were made with the old sign-in too (only one plugin's, when it alone changed).
+    this.mcpApps?.authChanged({ pluginId });
     for (const provider of [...this.providers.list, ...this.providers.harnesses]) provider.releaseSessions({ busy: true }).catch(() => {});
   }
   /**

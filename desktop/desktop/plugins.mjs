@@ -364,7 +364,8 @@ export class Plugins {
     this.stopped.clear();
     this.generation++;
     this.vault.prune("plugin:" + digest(id), new Set(Object.values(row?.refs ?? {})));
-    this.ws.releaseServerSessions();
+    // Only this plugin's MCP connections and calls are affected (desktop/mcp-apps.mjs dropPlugin).
+    this.ws.releaseServerSessions({ pluginId: id });
     this.ws.notify();
   }
   settings(row, values) {
@@ -676,8 +677,8 @@ export class Plugins {
       // A missing source or damaged manifest must still be removable.
       for (const server of this.knownOAuthServers(row)) this.oauth.cancel(server.id);
       this.save(null, id);
-      // Its MCP servers' catalog rows go with it.
-      this.ws.mcpApps?.forgetPlugin(id);
+      // Its MCP servers' catalog rows go with it, and its programs are stopped before uninstall goes on.
+      await this.ws.mcpApps?.forgetPlugin(id);
       this.vault.prune("plugin-oauth:" + digest(id));
       this.oauthSchemas.delete(row.folder);
       this.unreadable.delete(row.folder);

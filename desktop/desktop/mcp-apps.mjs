@@ -273,7 +273,10 @@ export class Upstream {
         this.list = null;
         this.listVersion++;
       };
-      await client.connect(this.transport(this.config.type === "stdio" ? await searchPath() : undefined), { timeout: OPEN_MS });
+      const path = this.config.type === "stdio" ? await searchPath() : undefined;
+      // Closed while it was looking for the program: nothing is started.
+      if (this.closed) throw new Error(this.server.name + " was disconnected. Try again.");
+      await client.connect(this.transport(path), { timeout: OPEN_MS });
       // Closed while it was connecting: what just started is stopped too (a stdio server's program).
       if (this.closed) {
         await client.close().catch(() => {});
@@ -320,13 +323,16 @@ export class Upstream {
     const client = await this.open();
     return client.readResource({ uri }, { timeout: OPEN_MS });
   }
+  /** Closes the connection, and waits for one still opening (which then stops what it started). */
   async close() {
     this.closed = true;
     const client = this.client;
+    const opening = this.opening;
     this.client = null;
     this.list = null;
     this.listVersion++;
     await client?.close().catch(() => {});
+    await opening?.catch(() => {});
   }
 }
 
@@ -379,6 +385,7 @@ export class McpApps {
     }
   }
   remember(server, views) {
+    if (this.closing) return;
     this.known[server.id] = { key: serverKey(server), views };
     try {
       mkdirSync(this.ws.dir, { recursive: true });
@@ -411,6 +418,7 @@ export class McpApps {
     if (this.closing) throw new Error(server.name + " was disconnected: Botkins is stopping.");
     // A server that was removed (or whose plugin was uninstalled) is never opened again.
     if (!this.configured(server)) throw new Error(server.name + " was removed, so it wasn't connected.");
+    if (this.staleConfig(server)) throw new Error(server.name + " changed since this turn began, so it wasn't connected. Send the message again.");
     const held = this.upstreams.get(server.id);
     if (held && held.key === serverKey(server) && !held.closed) return held;
     held?.close();
@@ -498,6 +506,13 @@ export class McpApps {
    * A plugin server's plugin as it is saved now (revision, scope, settings as vault references), or "" for a
    * server of no plugin: an edit made while a call waited changes it, and the call stops.
    */
+  /**
+   * A plugin server as a turn holds it is stale when the plugin was saved since the turn was built (its
+   * `_pluginPrint`): its `_directConfig` may hold the old command or credentials, so it is never opened.
+   */
+  staleConfig(server) {
+    return server?._directConfig && typeof server._pluginPrint === "string" && server._pluginPrint !== this.pluginPrint(String(server.id));
+  }
   pluginPrint(id) {
     const pluginId = /^plugin-mcp:([^:]+):/.exec(String(id))?.[1];
     if (!pluginId) return "";
@@ -510,11 +525,28 @@ export class McpApps {
    * (commitGuard compares this generation). The catalog's rows stay visible; a call checks its tool on a
    * list from a connection made with the new sign-in.
    */
-  authChanged() {
+  authChanged({ pluginId = null } = {}) {
+    // One plugin saved, signed in or out: only its servers' connections, lists and calls are affected.
+    if (pluginId) return this.dropPlugin(pluginId);
     this.authGeneration++;
     this.dropSlots("");
     for (const upstream of this.upstreams.values()) (this.pending ??= []).push(Promise.resolve().then(() => upstream.close()));
     this.upstreams.clear();
+    return this.idle();
+  }
+  /** A plugin's servers: their guards fail, their lists in flight go, their connections close. Settles when they have. */
+  dropPlugin(pluginId) {
+    this.generations.set("plugin:" + pluginId, (this.generations.get("plugin:" + pluginId) ?? 0) + 1);
+    const prefix = "plugin-mcp:" + pluginId + ":";
+    const closing = [];
+    for (const [id, upstream] of this.upstreams) {
+      if (!String(id).startsWith(prefix)) continue;
+      this.upstreams.delete(id);
+      closing.push(Promise.resolve().then(() => upstream.close()));
+    }
+    this.dropSlots(prefix);
+    (this.pending ??= []).push(...closing);
+    return Promise.allSettled(closing).then(() => {});
   }
   generation(id) {
     const plugin = /^plugin-mcp:([^:]+):/.exec(id)?.[1];
@@ -608,16 +640,10 @@ export class McpApps {
   }
   /** A plugin was uninstalled: the rows of all its servers go. */
   forgetPlugin(pluginId) {
-    this.generations.set("plugin:" + pluginId, (this.generations.get("plugin:" + pluginId) ?? 0) + 1);
-    // Its connections and their lists go too: a reinstall starts from first contact.
-    const prefix = "plugin-mcp:" + pluginId + ":";
-    for (const [id, upstream] of this.upstreams) {
-      if (!String(id).startsWith(prefix)) continue;
-      this.upstreams.delete(id);
-      (this.pending ??= []).push(Promise.resolve().then(() => upstream.close()));
-    }
-    this.dropSlots(prefix);
+    // Its connections and their lists go too: a reinstall starts from first contact. Settles once they closed.
+    const drained = this.dropPlugin(pluginId);
     this.catalog.removePrefix("plugin-mcp:" + pluginId + ":");
+    return drained;
   }
   /** Rows of integration servers that no longer exist (removed while an older version ran) go at start. */
   prune() {
@@ -676,7 +702,7 @@ export class McpApps {
     this.closing = true;
     clearInterval(this.timer);
     this.spans?.flush();
-    this.pending = [...(this.pending ?? []), ...this.listing.values(), ...this.relisting.values()];
+    this.pending = [...(this.pending ?? []), ...this.listing.values(), ...this.relisting.values(), ...this.looking.values()];
     this.dropSlots("");
     for (const upstream of this.upstreams.values()) this.pending.push(Promise.resolve().then(() => upstream.close()));
     this.upstreams.clear();
@@ -718,6 +744,7 @@ export class McpApps {
       try {
         const tools = await this.fetchList(server, upstream);
         const views = tools.some((tool) => viewOf(tool));
+        if (this.closing) return;
         this.remember(server, views);
         if (!views && !upstream.usedForReads) {
           if (this.upstreams.get(server.id) === upstream) this.upstreams.delete(server.id);
@@ -750,6 +777,8 @@ export class McpApps {
     for (const extra of Array.isArray(extraServers) ? extraServers : []) {
       if (!extra?.name || seenNames.has(extra.name)) continue;
       seenNames.add(extra.name);
+      // A plugin's server keeps the plugin as it was saved when this turn began (staleConfig).
+      if (extra._directConfig && extra._pluginPrint === undefined) extra._pluginPrint = this.pluginPrint(String(extra.id));
       candidates.push(extra);
     }
     const servers = typeof allowServer === "function" ? candidates.filter((server) => allowServer(server)) : candidates;
