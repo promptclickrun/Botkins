@@ -637,7 +637,7 @@ test("a view call rechecks access after its tool list: a server switched off mea
  * to answer it so, "drop" to cut the connection after reading it, or nothing to answer normally. Sessions are
  * real: `expire()` forgets them, so the next request with the old one gets 404, as an expired session does.
  */
-async function httpMcp(t, { tools = [], script = () => null } = {}) {
+async function httpMcp(t, { tools = [], script = () => null, stateless = false } = {}) {
   const { createServer } = await import("node:http");
   const { randomUUID } = await import("node:crypto");
   const sessions = new Set();
@@ -658,14 +658,14 @@ async function httpMcp(t, { tools = [], script = () => null } = {}) {
       const verdict = script(entry, seen);
       if (verdict === "drop") return req.socket.destroy();
       if (typeof verdict === "number") return (entry.refused = verdict), res.writeHead(verdict, { "content-type": "text/plain" }).end("status " + verdict);
-      if (message.method !== "initialize" && message.id !== undefined && !sessions.has(req.headers["mcp-session-id"])) return (entry.refused = 404), res.writeHead(404, { "content-type": "text/plain" }).end("Session not found");
+      if (!stateless && message.method !== "initialize" && message.id !== undefined && !sessions.has(req.headers["mcp-session-id"])) return (entry.refused = 404), res.writeHead(404, { "content-type": "text/plain" }).end("Session not found");
       if (message.id === undefined) return res.writeHead(202).end();
       const reply = (result, extra = {}) => res.writeHead(200, { "content-type": "application/json", ...extra }).end(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...result }));
       switch (message.method) {
         case "initialize": {
           const session = randomUUID();
           sessions.add(session);
-          return reply({ result: { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } } }, { "mcp-session-id": session });
+          return reply({ result: { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } } }, stateless ? {} : { "mcp-session-id": session });
         }
         case "tools/list":
           return reply({ result: { tools } });
@@ -800,6 +800,94 @@ test("expired http session (404) retried", async (t) => {
   assert.equal(fake.seen.filter((e) => e.method === "tools/call" && e.refused === 404).length, 1, "the 404 was sent again");
   assert.equal(fake.seen.filter((e) => e.method === "initialize").length, 2, "a fresh session");
   assert.equal(ws.mcpApps.catalog.state("fake-id").failures ?? 0, 0);
+
+  // A stateless server (it never issued a session) answering 404 proves nothing: a write is not sent again.
+  const bare = await httpMcp(t, { tools: [READ, WRITE], stateless: true, script: (entry) => (entry.method === "tools/call" && entry.tool === "write_it" ? 404 : null) });
+  const stateless = connectSetup(t, bare.url);
+  const statelessTools = await stateless.handlers();
+  const error = await statelessTools.fake__write_it({}).catch((e) => e);
+  assert.equal(error.code, "mcp_outcome_unknown");
+  assert.equal(bare.seen.filter((e) => e.method === "tools/call" && e.tool === "write_it").length, 1, "sent once");
+});
+
+test("a write that times out is not marked retry, and the 600 s wall clock ends a call whatever its progress", async (t) => {
+  const { ws, bot } = setup(t);
+  const clockServer = ws.state.mcpServers[0];
+  const hang = { name: "hang", inputSchema: { type: "object" } };
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(clockServer), [hang]);
+  // The wall clock of a connection, made short here; the SDK's own timeout (reset by progress) is far longer.
+  const connect = ws.mcpApps.connect;
+  ws.mcpApps.connect = (s) => {
+    const up = connect(s);
+    up.maxCallMs = 150;
+    up.callMs = 60_000;
+    const list = up.tools.bind(up);
+    up.tools = async () => ((await list()), (up.list = [hang]));
+    return up;
+  };
+  const chatId = ws.createChat(bot.id);
+  ws.chat(chatId).approval = "all";
+  const task = { stopped: false };
+  ws.active.set(chatId, task);
+  const [tool] = ws.mcpApps.tools(bot, ws.chat(chatId), null, task, await ws.mcpApps.prepare(bot, { routeAll: true }));
+  const t0 = Date.now();
+  const error = await tool.handler({}).catch((e) => e);
+  assert.ok(Date.now() - t0 < 5_000, "ended by the wall clock");
+  assert.equal(error.code, "mcp_timeout");
+  assert.equal(error.retry, false, "a write may have run");
+  assert.match(error.message, /^MCP server "clock" timed out on hang after \d+s\. It may or may not have run\. Check before you retry\.$/);
+  // A read-only tool that times out may be tried again.
+  const { callErrorMessage } = await import("../desktop/mcp-apps.mjs");
+  const read = ws.mcpApps.callFailure(clockServer, { name: "r", annotations: { readOnlyHint: true } }, Object.assign(new Error("Request timed out"), { code: "REQUEST_TIMEOUT" }));
+  assert.equal(read.retry, true);
+  assert.equal(read.message, callErrorMessage("mcp_timeout", clockServer, { tool: "r", seconds: 0 }));
+  // Read-only but destructive counts as unsafe.
+  const destructive = ws.mcpApps.callFailure(clockServer, { name: "d", annotations: { readOnlyHint: true, destructiveHint: true } }, Object.assign(new Error("Request timed out"), { code: "REQUEST_TIMEOUT" }));
+  assert.equal(destructive.retry, false);
+});
+
+test("a resend on a new connection passes the access checks again", async (t) => {
+  // Each call's first try gets a 404 for the session the server issued (so it is sent again on a new one).
+  const fake = await httpMcp(t, { tools: [READ, WRITE], script: (entry, seen) => (entry.method === "tools/call" && seen.filter((e) => e.method === "tools/call").length % 2 === 1 ? 404 : null) });
+  const { ws, server, handlers } = connectSetup(t, fake.url);
+  const tools = await handlers();
+  const connect = ws.mcpApps.connect;
+  let onReopen = () => {};
+  ws.mcpApps.connect = (s) => {
+    const up = connect(s);
+    const open = up.open.bind(up);
+    let opens = 0;
+    up.open = async () => (++opens > 1 && onReopen(up), open());
+    return up;
+  };
+  // Switched off between the two sends: the second never goes out.
+  onReopen = () => (server.enabled = false);
+  await assert.rejects(tools.fake__write_it({}), /switched off/);
+  assert.equal(fake.calls("write_it"), 0, "never run");
+  // The new connection lists the tool with relaxed hints (it may now change something): not sent again.
+  server.enabled = true;
+  ws.mcpApps.connectFailures.clear();
+  onReopen = (up) => {
+    const list = up.tools.bind(up);
+    up.tools = async () => ((await list()), (up.list = [{ ...READ, annotations: {} }, WRITE]));
+  };
+  await assert.rejects(tools.fake__read_it({}), /changed read_it/);
+  assert.equal(fake.calls("read_it"), 0);
+  // Unchanged: the resend goes out.
+  onReopen = () => {};
+  assert.equal(await tools.fake__write_it({}), "ran write_it");
+});
+
+test("tool definitions: only string values are scrubbed, keys and names stay", async (t) => {
+  const { ws } = setup(t);
+  const server = { id: "s", name: "s", type: "http", url: "http://127.0.0.1:9/mcp", headers: { "X-Key": "type" }, enabled: true };
+  ws.integrations.open = (map) => ({ ...(map ?? {}) });
+  const [clean] = ws.mcpApps.cleanTools([{ name: "type", description: "the type is type", inputSchema: { type: "object", properties: { type: { type: "string", description: "x" } } } }], server);
+  assert.equal(clean.name, "type");
+  assert.equal(clean.inputSchema.type, "object");
+  assert.deepEqual(Object.keys(clean.inputSchema.properties), ["type"]);
+  assert.equal(clean.inputSchema.properties.type.type, "string");
+  assert.equal(clean.description, "the ••• is •••");
 });
 
 test("drop after send: readOnly retried, write gives mcp_outcome_unknown", async (t) => {
