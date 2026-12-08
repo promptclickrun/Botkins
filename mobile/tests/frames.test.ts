@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { schemeMeta } from "../link-host/frame-look.mjs";
 import { LinkHost } from "../link-host/index.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { type FetchLike, LinkClient, pair } from "../src/link/client";
@@ -32,12 +33,70 @@ test("the page gets its data, the theme's colors and the same bridge names as on
   const page = framePage("<p>hi</p>", { title: "T", items: [1, 2] }, theme);
   assert.ok(page.includes('const data = {"title":"T","items":[1,2]};'));
   assert.ok(page.includes('let mode = "dark";'));
-  assert.ok(page.includes("color-scheme:dark;--ink:#ffffff;"));
+  assert.ok(page.includes(":root{--ink:#ffffff;"));
   assert.ok(page.includes("--accent:#ef9e78"));
   for (const name of ['"botkins"', '"commander"', '"bighelp"', "getData", "onData", "sendAnswer", "sendMessage", "openLink", "onTheme"]) assert.ok(page.includes(name), name);
   // In a card the chat scrolls, not the view; full screen the page scrolls by itself.
   assert.ok(page.includes("html{overflow:hidden}"));
   assert.ok(!framePage("<p>hi</p>", null, theme, { fill: true }).includes("html{overflow:hidden}"));
+});
+
+// Light and dark (link-host/frame-look.mjs): the app's look only where the page set none of its own.
+const styleOf = (page: string) => page.slice(page.indexOf("<style>"), page.indexOf("</style>"));
+const lookOf = (page: string) => /const look = "(\w+)";/.exec(page)?.[1];
+
+test("a page with no colors of its own takes the app's scheme, text color and a clear background", () => {
+  for (const mode of ["light", "dark"] as const) {
+    const page = framePage("<h1>Hi</h1><p>Plain text</p>", null, { ...theme, mode });
+    assert.equal(lookOf(page), "app");
+    assert.ok(page.includes('<meta name="color-scheme" content="light dark">'));
+    assert.ok(styleOf(page).includes(":where(:root){color-scheme:" + mode + ";color:var(--ink)}:where(html,body){background:transparent}"), mode);
+  }
+  // Colors only from the app's variables are the app's look too.
+  assert.equal(lookOf(framePage("<style>body{color:var(--ink);background:var(--surface)}</style>x", null, theme)), "app");
+});
+
+test("a page with colors of its own keeps them, on a light canvas of its own in a dark app", () => {
+  const page = framePage('<style>body{color:#222;background:#fafafa}</style><p>Light page</p>', null, theme);
+  assert.equal(lookOf(page), "own");
+  const style = styleOf(page);
+  assert.ok(style.includes(":where(:root){color-scheme:light;color:#000}:where(html){background:#fff}"));
+  // Nothing of the app's own colors is forced on it, and every rule loses to the page's.
+  assert.ok(!style.includes("color:var(--ink)") && !style.includes("color-scheme:dark"));
+  assert.ok(!/(^|})\s*(html|body|:root)\s*\{[^}]*(color|background)/.test(style.replace(/:root\{--[^}]*\}/, "")), "only :where() rules color the page");
+  // A page that only sets a text color is its own too (black text, never on the app's dark ground).
+  assert.equal(lookOf(framePage('<p style="color:#111">x</p>', null, theme)), "own");
+  assert.equal(lookOf(framePage('<body bgcolor="#ffffee">x</body>', null, theme)), "own");
+  assert.equal(lookOf(framePage('<div style="border-color:#ddd">x</div>', null, theme)), "app");
+});
+
+test("a page's own color-scheme meta is kept and nothing of the app's scheme is added", () => {
+  const page = framePage('<head><meta name="color-scheme" content="dark"></head><style>body{background:#000;color:#eee}</style>x', null, { ...theme, mode: "light" });
+  assert.equal(lookOf(page), "auto");
+  // Copied to the head the app writes, where it counts (the page's own lands in the body).
+  assert.ok(page.indexOf('<meta name="color-scheme" content="dark">') < page.indexOf("<style>"));
+  assert.ok(!page.includes('content="light dark"'));
+  assert.ok(!/color-scheme:(light|dark)/.test(styleOf(page)));
+  // And the bridge doesn't put the app's scheme on it when the theme changes.
+  assert.ok(page.includes('if (look === "app") root.style.colorScheme = mode;'));
+  // A color-scheme property of the page's own: no meta at all.
+  const prop = framePage("<style>:root{color-scheme:light dark}</style>x", null, theme);
+  assert.equal(lookOf(prop), "auto");
+  assert.ok(!prop.includes('name="color-scheme"'));
+  // Only the scheme's own words are copied, never markup.
+  assert.equal(schemeMeta('<meta name=color-scheme content="dark"><b>'), '<meta name="color-scheme" content="dark">');
+  assert.equal(schemeMeta("<meta name='color-scheme' content='only light \" onload=x()'>"), '<meta name="color-scheme" content="only light">');
+});
+
+test("a page with prefers-color-scheme follows the app: light dark, and no scheme or colors forced", () => {
+  const html = "<style>body{background:#fff;color:#111}@media (prefers-color-scheme: dark){body{background:#111;color:#eee}}</style><p>Both</p>";
+  for (const mode of ["light", "dark"] as const) {
+    const page = framePage(html, null, { ...theme, mode });
+    assert.equal(lookOf(page), "auto");
+    assert.ok(page.includes('<meta name="color-scheme" content="light dark">'));
+    const style = styleOf(page);
+    assert.ok(!/color-scheme:(light|dark)/.test(style) && !style.includes("color:var(--ink)") && !style.includes("background:#fff"), mode);
+  }
 });
 
 test("data can't end the script it is written into", () => {

@@ -151,6 +151,8 @@ for (const name of [
   "thumbnailChatPath",
   "artifactMedia",
   "closeArtifactMedia",
+  "openFilePage",
+  "closeFilePage",
   "artifactCopy",
   "artifactShare",
   "models",

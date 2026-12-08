@@ -31,6 +31,8 @@
     "domain-match.mjs",
     "face-market.d.mts",
     "face-market.mjs",
+    "frame-look.d.mts",
+    "frame-look.mjs",
     "gadget-setup.mjs",
     "gadget.mjs",
     "grant.mjs",

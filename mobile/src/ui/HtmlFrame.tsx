@@ -6,13 +6,14 @@ import { router } from "expo-router";
 import { openChat } from "@/features/chat/navigate";
 import { AppWindow, Maximize2, RefreshCw, TriangleAlert } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Linking, View } from "react-native";
+import { Alert, Linking, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { usePart } from "@/state/hooks";
 import { api } from "@/state/link";
 import { showToast } from "@/state/store";
 import { AnswerPace, allowsLoad, clampHeight, FRAME_GUARD, frameColors, framePage, frameScript, readFrameMessage, STATE_TOUCH_MS, StatePace } from "./frame";
 import { type LoadedFrame, pageOf } from "./frameCache";
+import { LoadingGrid } from "./LoadingGrid";
 import { Tap } from "./Tap";
 import { T } from "./Text";
 import { radius, slopFor, space, useTheme } from "./theme";
@@ -83,11 +84,17 @@ export type HtmlFrameProps = {
   bottom?: number;
   /** The view is a panel's: its saved state. Without it `botkins.state.get()` is {} and `set` is false. */
   state?: FrameState;
+  /**
+   * A page read on this phone (an HTML file's preview), drawn in the same sandbox as a bot's view.
+   * `frame` is then only its key: nothing is asked of the computer, and the page can't hand text to a chat.
+   */
+  page?: LoadedFrame;
 };
 
-export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, top = 0, bottom = 0, state }: HtmlFrameProps) {
+export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, top = 0, bottom = 0, state, page: given }: HtmlFrameProps) {
   const { colors, dark } = useTheme();
-  const supported = usePart("meta")?.capabilities.includes("frames-v1");
+  const capable = usePart("meta")?.capabilities.includes("frames-v1");
+  const supported = given ? true : capable;
   // (The package types its props as `WebViewProps & P` with P undefined by default, which is nothing: P is named here.)
   const web = useRef<WebView<object>>(null);
   const [page, setPage] = useState<LoadedFrame | null>(null);
@@ -117,14 +124,14 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
     };
   }, []);
 
-  // The page, from the computer.
+  // The page, from the computer (or the one given).
   useEffect(() => {
     if (!supported) return;
     let current = true;
     setPhase("loading");
     setBroken(false);
     setPage(null);
-    pageOf(frame).then(
+    (given ? Promise.resolve(given) : pageOf(frame)).then(
       (loaded) => current && setPage(loaded),
       (error: unknown) => {
         if (__DEV__) console.warn("A custom view's page could not be read: " + (error instanceof Error ? error.message : String(error)));
@@ -134,7 +141,7 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
     return () => {
       current = false;
     };
-  }, [frame, attempt, supported]);
+  }, [frame, attempt, supported, given]);
 
   // A page that never says it is ready didn't load.
   useEffect(() => {
@@ -238,7 +245,8 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
     }
     // An answer becomes ordinary message text for the person to read and send: never a command.
     const text = message.text;
-    if (/^\s*\//.test(text)) void reply(message.id, Promise.reject(new Error("An answer can't start with a slash command.")));
+    if (given && !onAnswer) void reply(message.id, Promise.reject(new Error("A file's preview can't send an answer.")));
+    else if (/^\s*\//.test(text)) void reply(message.id, Promise.reject(new Error("An answer can't start with a slash command.")));
     else if (!pace.allow(frame)) void reply(message.id, Promise.reject(new Error("Wait a moment before sending another answer.")));
     else void reply(message.id, onAnswer ? Promise.resolve(onAnswer(text)) : answerInItsChat(frame, text));
   };
@@ -302,11 +310,11 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
         />
       )}
       {phase === "loading" && (
-        <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center", borderRadius: fill && !inset ? 0 : radius.md, backgroundColor: colors.sunken }} accessibilityLabel={"Loading " + name}>
-          <ActivityIndicator color={colors.muted} />
+        <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center", borderRadius: fill && !inset ? 0 : radius.md, backgroundColor: colors.sunken }}>
+          <LoadingGrid label={"Loading " + name} />
         </View>
       )}
-      {!fill && !state && phase === "ready" && (
+      {!fill && !state && !given && phase === "ready" && (
         <Tap
           onPress={() => router.push({ pathname: "/frame", params: { frame, title: title ?? "" } })}
           accessibilityLabel={"Open " + name + " full screen"}

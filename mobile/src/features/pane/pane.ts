@@ -42,6 +42,18 @@ export function paneFront(pane: ChatPane | undefined): PanePanel | undefined {
   return pane.panels.find((panel) => panel.id === pane.active) ?? pane.panels[pane.panels.length - 1];
 }
 
+/** How long a view's sheet waits for the computer to name its page before it says the view didn't load. */
+export const PAGE_WAIT_MS = 8000;
+
+/**
+ * What a panel's sheet draws. A custom view (`rich_ui`) is its page once the computer names one;
+ * before that it is "page-coming" (a loading grid, then an error with a retry), never a blank sheet.
+ */
+export function paneBody(panel: Pick<PanePanel, "kind" | "frame">): "page" | "page-coming" | PanePanel["kind"] {
+  if (panel.kind === "rich_ui") return typeof panel.frame === "string" && panel.frame ? "page" : "page-coming";
+  return panel.kind;
+}
+
 /** A website a panel may show: http or https, with no user name in it. Anything else is not opened. */
 export function paneUrl(url: string | undefined): string | null {
   if (!url || url.length > 2000) return null;

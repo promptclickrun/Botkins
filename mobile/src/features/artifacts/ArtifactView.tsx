@@ -5,8 +5,8 @@ import { Directory, File, Paths } from "expo-file-system";
 import { Image } from "expo-image";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
-import { CircleAlert, Download, ExternalLink, FolderPlus, ImageDown, MessageCircle, Package, Share } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { AppWindow, CircleAlert, Code, Download, ExternalLink, FolderPlus, ImageDown, MessageCircle, Package, Share } from "lucide-react-native";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, ScrollView, Text, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { openLink } from "@/ui/LinkHold";
@@ -16,10 +16,10 @@ import { shareLocalFile } from "@/state/files";
 import { useCapability, useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
-import { Button, EmptyState, IconButton, Loading, Markdown, Page, radius, space, T, useTheme } from "@/ui";
+import { Button, EmptyState, HtmlFrame, IconButton, Loading, Markdown, Page, radius, space, T, Tap, useTheme } from "@/ui";
 import { ArtifactThumb } from "./ArtifactBits";
 import { download, folderHref, readArtifact, readText, remembered, saveToPhotos, stopDownload, useDownloads, useThumbnail } from "./data";
-import { canSaveToPhotos, isBig, isTextPreview, type PreviewKind, previewKind, rowLine, sizeWords } from "./logic";
+import { canSaveToPhotos, isBig, isTextPreview, type PreviewKind, previewKind, rowLine, sizeWords, textView } from "./logic";
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 
@@ -158,6 +158,15 @@ export default function ArtifactView() {
     </View>
   );
 
+  // A web page: drawn rendered in a view's sandbox, its source a toggle away.
+  if (textView(artifact) === "page")
+    return (
+      <Page scroll={false}>
+        {bar}
+        {head}
+        <PagePreview artifact={artifact} />
+      </Page>
+    );
   if (isTextPreview(kind))
     return (
       <Page>
@@ -193,8 +202,7 @@ export default function ArtifactView() {
 
 // ---- Text, Markdown and code: the first 512 KB, read as one piece
 
-function TextPreview({ artifact, kind }: { artifact: Artifact; kind: PreviewKind }) {
-  const { colors, type } = useTheme();
+function useFileText(artifact: Artifact) {
   const online = useOnline();
   const [read, setRead] = useState<{ id: string; text?: string; cut?: boolean; error?: string }>();
   const [tries, setTries] = useState(0);
@@ -209,10 +217,72 @@ function TextPreview({ artifact, kind }: { artifact: Artifact; kind: PreviewKind
       live = false;
     };
   }, [online, artifact.id, tries]);
+  return { now: read?.id === artifact.id ? read : undefined, retry: () => setTries((n) => n + 1) };
+}
 
-  const now = read?.id === artifact.id ? read : undefined;
+/** One choice of two, as a pair of buttons that each answer at the touch. */
+function Toggle({ value, onChange }: { value: "page" | "source"; onChange: (next: "page" | "source") => void }) {
+  const { colors } = useTheme();
+  const item = (id: "page" | "source", label: string, Icon: typeof Code) => {
+    const on = value === id;
+    return (
+      <Tap
+        key={id}
+        onPress={() => onChange(id)}
+        feel="select"
+        accessibilityRole="tab"
+        accessibilityState={{ selected: on }}
+        accessibilityLabel={label}
+        style={{ flex: 1, minHeight: 34, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: on ? colors.surface : "transparent" }}
+      >
+        <Icon size={14} color={on ? colors.ink : colors.muted} strokeWidth={2.2} />
+        <T variant="footnote" weight="600" color={on ? "ink" : "muted"}>
+          {label}
+        </T>
+      </Tap>
+    );
+  };
+  return (
+    <View accessibilityRole="tablist" style={{ flexDirection: "row", padding: 3, borderRadius: 20, backgroundColor: colors.sunken }}>
+      {item("page", "Page", AppWindow)}
+      {item("source", "View source", Code)}
+    </View>
+  );
+}
+
+/** An HTML file: the page rendered in the same sandbox as a bot's view, or its source as code. */
+function PagePreview({ artifact }: { artifact: Artifact }) {
+  const { now, retry } = useFileText(artifact);
+  const [shown, setShown] = useState<"page" | "source">("page");
+  const page = useMemo(() => (now?.text !== undefined ? { html: now.text, data: null } : undefined), [now?.text]);
   if (!now) return <Loading />;
-  if (now.error || now.text === undefined) return <EmptyState icon={CircleAlert} title="Couldn't read this file" text={now.error} action="Try again" onAction={() => setTries((n) => n + 1)} />;
+  if (now.error || now.text === undefined) return <EmptyState icon={CircleAlert} title="Couldn't read this file" text={now.error} action="Try again" onAction={retry} />;
+  return (
+    <View style={{ flex: 1, gap: space.md }}>
+      <Toggle value={shown} onChange={setShown} />
+      {shown === "page" && page ? (
+        <View style={{ flex: 1, marginHorizontal: -space.xl }}>
+          <HtmlFrame frame={"file:" + artifact.id} page={page} height={480} title={artifact.name} fill />
+        </View>
+      ) : (
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space.xxl }}>
+          <TextBody text={now.text} cut={now.cut} kind="code" />
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
+function TextPreview({ artifact, kind }: { artifact: Artifact; kind: PreviewKind }) {
+  const { now, retry } = useFileText(artifact);
+  if (!now) return <Loading />;
+  if (now.error || now.text === undefined) return <EmptyState icon={CircleAlert} title="Couldn't read this file" text={now.error} action="Try again" onAction={retry} />;
+  return <TextBody text={now.text} cut={now.cut} kind={kind} />;
+}
+
+function TextBody({ text, cut, kind }: { text: string; cut?: boolean; kind: PreviewKind }) {
+  const { colors, type } = useTheme();
+  const now = { text, cut };
   const note = now.cut && (
     <T variant="footnote" color="muted" center>
       Showing the first 512 KB

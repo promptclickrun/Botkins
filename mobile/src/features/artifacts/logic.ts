@@ -2,6 +2,7 @@
 // line, and which paths in a message become links. No React Native imports, so the tests run it.
 import type { PathSpan } from "@/features/chat/paths";
 import type { Artifact } from "@/link/types";
+import { isHtmlFile } from "../../../../desktop/src/shared/htmlFile";
 import { ago } from "../../state/time";
 
 // ---- The filter: All · Files · Media
@@ -63,6 +64,16 @@ export function previewKind(artifact: Pick<Artifact, "kind" | "mime" | "name">):
   if (CODE_MIME.test(mime)) return "code";
   if (mime.startsWith("text/")) return "text";
   return "other";
+}
+
+/**
+ * How a text preview first shows its file: an HTML page rendered ("page", with its source a toggle
+ * away), or as Markdown, code or plain text.
+ */
+export function textView(artifact: Pick<Artifact, "kind" | "mime" | "name">): "page" | "markdown" | "code" | "text" | null {
+  const kind = previewKind(artifact);
+  if (!isTextPreview(kind)) return null;
+  return kind !== "markdown" && isHtmlFile(artifact) ? "page" : (kind as "markdown" | "code" | "text");
 }
 
 /** Previews that read the file as text, at most `TEXT_LIMIT` of it. */

@@ -524,6 +524,14 @@
 .artifact-preview-image { display: block; max-width: 100%; max-height: 160px; margin: 0 auto; object-fit: contain; }
 .artifact-preview-media { width: 100%; max-height: 160px; }
 .artifact-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* An HTML file's preview: the page rendered, its source a toggle away. */
+.artifact-page { margin-top: .6rem; display: flex; flex-direction: column; gap: .5rem; }
+.artifact-page .html-frame { --frame-cap: 520px; border-radius: 6px; overflow: hidden; }
+.artifact-page-toggle { display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--sunken); align-self: flex-start; }
+.artifact-page-toggle button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: .74rem; font-weight: 600; padding: 4px 12px; border-radius: 999px; cursor: pointer; transition: transform 80ms ease, background-color 80ms ease; }
+.artifact-page-toggle button.selected { background: var(--canvas); color: var(--ink); }
+.artifact-page-toggle button:active { transform: scale(0.96); background: color-mix(in srgb, var(--line) 60%, transparent); }
+.artifact-source { max-height: 420px; }
 
 .pr-panel { overflow: auto; height: 100%; box-sizing: border-box; padding: 16px; overflow-wrap: anywhere; }
 .pr-panel h3 { margin: 22px 0 8px; }

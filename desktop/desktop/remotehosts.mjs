@@ -64,6 +64,9 @@ export const HERE = new Set([
   "artifactMessagePage",
   "artifactMedia",
   "closeArtifactMedia",
+  // An HTML file's preview is drawn in this window, from the file's text the window already read.
+  "openFilePage",
+  "closeFilePage",
   "artifactCopy",
   // Copies the file here from whichever computer holds it, then opens this computer's share menu.
   "artifactShare",

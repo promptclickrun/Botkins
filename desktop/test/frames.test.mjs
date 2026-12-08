@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { Workspace, readPersistedWorkspaceText } from "./starter.mjs";
-import { FRAME_CSP, framePage } from "../desktop/frames.mjs";
+import { FilePages, FRAME_CSP, framePage, MAX_FILE_PAGE } from "../desktop/frames.mjs";
 import { VIEW_GUARD, guardedPage, unshadow } from "../desktop/view-guard.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 
@@ -89,7 +89,7 @@ test("updating a panel replaces its frames, and a block without a page keeps the
 
 test("the page a frame loads has the bridge and its data first, safely", () => {
   const page = framePage("<p>Hi</p>", { text: "</script><script>alert(1)</script>", line: "a b" });
-  assert.match(page, /^<!doctype html><html><head><meta charset="utf-8"><style>/);
+  assert.match(page, /^<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>/);
   assert.ok(page.indexOf("window, \"botkins\"") > 0 && page.indexOf("window, \"botkins\"") < page.indexOf("<p>Hi</p>"), "the bridge runs before the page");
   // Saved pages can also use the earlier bridge names.
   for (const name of [LEGACY_NAME.toLowerCase(), "bighelp"]) assert.ok(page.includes("Object.defineProperty(window, \"" + name + "\", { value: window.botkins })"), name);
@@ -98,7 +98,7 @@ test("the page a frame loads has the bridge and its data first, safely", () => {
   assert.match(page, /a\\u2028b/);
   // A whole document keeps its doctype and gets the bridge at the start of its head.
   const full = framePage("<!DOCTYPE html><html lang=en><head><title>T</title></head><body>x</body></html>", null);
-  assert.match(full, /^<!DOCTYPE html><html lang=en><head><meta charset="utf-8"><style>/);
+  assert.match(full, /^<!DOCTYPE html><html lang=en><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>/);
   assert.match(full, /const data = null;/);
   assert.match(framePage("<html><body>x</body></html>", 1), /^<html><meta charset/);
   // What the frame may do: its own inline code, nothing from anywhere, sandboxed with scripts only.
@@ -106,6 +106,47 @@ test("the page a frame loads has the bridge and its data first, safely", () => {
   assert.match(FRAME_CSP, /connect-src 'none'/);
   assert.match(FRAME_CSP, /sandbox allow-scripts$/);
   assert.doesNotMatch(FRAME_CSP, /allow-same-origin|https?:/);
+});
+
+test("a frame's page takes the app's light or dark only where its author set none of their own", () => {
+  const style = (page) => page.slice(page.indexOf("<style>"), page.indexOf("</style>"));
+  const look = (page) => /const look = "(\w+)";/.exec(page)?.[1];
+  // No colors: the app's scheme (told by the window), text color and a clear ground.
+  const plain = framePage("<p>Hi</p>", null);
+  assert.equal(look(plain), "app");
+  assert.ok(style(plain).includes(":where(:root){color-scheme:light dark;color:var(--ink)}:where(html,body){background:transparent}"));
+  // Colors of its own: a light canvas of its own, never the app's ink over them.
+  const own = framePage("<style>body{color:#333;background:#fff}</style>x", null);
+  assert.equal(look(own), "own");
+  assert.ok(!style(own).includes("var(--ink)") && style(own).includes("color-scheme:light"));
+  // A scheme or prefers-color-scheme of its own: nothing forced, and its own meta stays the only one.
+  const meta = framePage('<html><head><meta name="color-scheme" content="dark"></head><body>x</body></html>', null);
+  assert.equal(look(meta), "auto");
+  assert.equal(meta.match(/name="color-scheme"/g).length, 2, "the author's, copied first, and their own");
+  assert.ok(!/color-scheme:(light|dark)/.test(style(meta)) && !style(meta).includes("var(--ink)"));
+  const query = framePage("<style>@media (prefers-color-scheme: dark){body{background:#000;color:#fff}}</style>x", null);
+  assert.equal(look(query), "auto");
+  assert.ok(query.includes('<meta name="color-scheme" content="light dark">'));
+  // Only a page in the app's look is handed the app's scheme when the theme changes.
+  assert.ok(plain.includes('if (look === "app") root.style.colorScheme = mode;'));
+  // Every rule the app adds loses to the page's own.
+  assert.doesNotMatch(style(plain).replace(/:root\{--[^}]*\}/, ""), /(^|\})\s*(html|body|:root)\s*[,{]/);
+});
+
+test("an HTML file's preview is served like a bot's view: guard and bridge, no data, gone once closed", () => {
+  const pages = new FilePages(2);
+  const id = pages.add("<h1>Report</h1>");
+  assert.match(id, /^[0-9a-f-]{36}$/);
+  const page = pages.page(id);
+  assert.ok(page.includes("<h1>Report</h1>") && page.includes("const data = null;"));
+  assert.ok(page.indexOf('Object.defineProperty(window, "botkins"') < page.indexOf("<h1>Report</h1>"));
+  assert.equal(page, guardedPage(framePage("<h1>Report</h1>", null)));
+  pages.close(id);
+  assert.equal(pages.page(id), null);
+  // A few at a time, the oldest let go; too large a page is refused.
+  const [a, b, c] = [pages.add("a"), pages.add("b"), pages.add("c")];
+  assert.ok(!pages.has(a) && pages.has(b) && pages.has(c));
+  assert.throws(() => pages.add("x".repeat(MAX_FILE_PAGE + 1)), /too large/);
 });
 
 test("a card's html block belongs to its chat, and answers go to the right chat", async (t) => {

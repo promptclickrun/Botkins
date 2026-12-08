@@ -6,6 +6,9 @@
 // navigation), no way to reach the app except the few messages read here, and only the data its
 // own bot gave it. The bridge is the same `window.botkins` the desktop app gives a page
 // (desktop/desktop/frames.mjs), so a page written for the computer runs here unchanged.
+import { type FrameLook, frameLook, lookStyle, schemeMeta } from "../../link-host/frame-look.mjs";
+
+export { type FrameLook, frameLook };
 
 /** What a view's page may do: run its own inline code and styles and show inline pictures. Nothing loads from anywhere. */
 export const FRAME_CSP = [
@@ -194,6 +197,8 @@ const BRIDGE = String.raw`(() => {
   const stated = new Set();
   let seq = 0;
   let mode = __MODE__;
+  // Only a page that takes the app's look (frame-look.mjs) is given the app's scheme: a page's own stays its own.
+  const look = __LOOK__;
   // Nothing here talks peer to peer either: the policy can't say so, so the ways in are removed.
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "WebSocket", "EventSource", "WebTransport", "Worker", "SharedWorker"]) {
     try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); } catch (e) {}
@@ -212,7 +217,7 @@ const BRIDGE = String.raw`(() => {
     if (m.type === "theme") {
       mode = m.mode === "dark" ? "dark" : "light";
       root.dataset.theme = mode;
-      root.style.colorScheme = mode;
+      if (look === "app") root.style.colorScheme = mode;
       for (const [name, value] of Object.entries(m.colors || {})) if (/^--[a-z-]+$/.test(name)) root.style.setProperty(name, String(value));
       for (const fn of themed) { try { fn(mode); } catch (e) {} }
     } else if (m.type === "state") {
@@ -284,10 +289,11 @@ const BRIDGE = String.raw`(() => {
   post("ready");
 })();`;
 
+// In :where(), so any rule of the page's own wins.
 const BASE_STYLE =
-  'font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:var(--ink);-webkit-text-size-adjust:100%}' +
-  "html,body{margin:0;background:transparent;overflow-wrap:break-word}" +
-  "img,svg,canvas,video{max-width:100%}";
+  ':where(:root){font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;-webkit-text-size-adjust:100%}' +
+  ":where(html,body){margin:0;overflow-wrap:break-word}" +
+  ":where(img,svg,canvas,video){max-width:100%}";
 
 // Padding on the root element: a page rarely styles it, so the room stays when the bot's own body has padding of its own.
 const clampInset = (value?: number) => (typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(400, Math.round(value))) : 0);
@@ -306,6 +312,7 @@ const frameInsets = (top?: number, bottom?: number) => {
  * scrolls above the home indicator; the page can read them as `--inset-top` and `--inset-bottom`.
  */
 export function framePage(html: string, data: unknown, theme: FrameTheme, options: { fill?: boolean; top?: number; bottom?: number } = {}): string {
+  const look: FrameLook = frameLook(html);
   const vars = Object.entries(theme.colors)
     .filter(([name, value]) => /^--[a-z-]+$/.test(name) && /^[#(),.%\sa-zA-Z0-9-]*$/.test(value))
     .map(([name, value]) => name + ":" + value)
@@ -314,8 +321,9 @@ export function framePage(html: string, data: unknown, theme: FrameTheme, option
     '<meta charset="utf-8">' +
     '<meta http-equiv="Content-Security-Policy" content="' + FRAME_CSP + '">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1' + (options.fill ? "" : ", maximum-scale=1, user-scalable=no") + '">' +
-    "<style>:root{color-scheme:" + theme.mode + ";" + vars + ";" + BASE_STYLE + (options.fill ? frameInsets(options.top, options.bottom) : "html{overflow:hidden}") + "</style>" +
-    "<script>" + NESTED_FRAME_GUARD + "\n" + BRIDGE.replace("__DATA__", () => inlineJson(data)).replace("__MODE__", () => JSON.stringify(theme.mode)) + "</script>";
+    schemeMeta(html) +
+    "<style>:root{" + vars + "}" + BASE_STYLE + lookStyle(look, theme.mode) + (options.fill ? frameInsets(options.top, options.bottom) : "html{overflow:hidden}") + "</style>" +
+    "<script>" + NESTED_FRAME_GUARD + "\n" + BRIDGE.replace("__DATA__", () => inlineJson(data)).replace("__MODE__", () => JSON.stringify(theme.mode)).replace("__LOOK__", () => JSON.stringify(look)) + "</script>";
   // The policy has to come before anything of the bot's, so the head is always the app's own.
   return "<!doctype html><html><head>" + head + "</head><body>" + html + "</body></html>";
 }

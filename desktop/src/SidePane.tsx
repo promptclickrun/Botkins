@@ -16,6 +16,8 @@ import OpenedPanel from "./SpacePanelOpen";
 import { isPanelFullscreenShortcut } from "./panelOpen";
 import { MOD } from "./places";
 import HtmlFrame from "./HtmlFrame";
+import LoadingGrid from "./LoadingGrid";
+import { isHtmlFile } from "./shared/htmlFile";
 import { ScreenPanel } from "./ScreenSettings";
 import { ComputerScreenGate } from "./ComputerScreen";
 import { AddToProjectDialog, canAddToProject } from "./ProjectExtras";
@@ -767,7 +769,68 @@ async function readPreviewBytes(item: Artifact, local: boolean, limit = item.siz
   return output;
 }
 
+/** The largest HTML file drawn as a page here (the computer keeps the same limit, frames.mjs MAX_FILE_PAGE). */
+const MAX_FILE_PAGE = 2 * 1024 * 1024;
+
+/** An HTML file: the page rendered in a view's sandbox (the same as a bot's view), or its source. */
+function PagePreview({ item, local }: { item: Artifact; local: boolean }) {
+  const [shown, setShown] = useState<"page" | "source">("page");
+  const [read, setRead] = useState<{ text: string; frame?: string } | { error: string }>();
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    let disposed = false;
+    let frame: string | undefined;
+    setRead(undefined);
+    void readPreviewBytes(item, local, MAX_FILE_PAGE)
+      .then(async (bytes) => {
+        const text = new TextDecoder().decode(bytes);
+        frame = await window.botkins.openFilePage(text).catch(() => undefined);
+        if (disposed) return;
+        setRead({ text, frame });
+      })
+      .catch((e: unknown) => {
+        if (!disposed) setRead({ error: e instanceof Error ? e.message : "Couldn't read this file." });
+      });
+    return () => {
+      disposed = true;
+      if (frame) void window.botkins.closeFilePage(frame).catch(() => {});
+    };
+  }, [item.id, item.path, local, tries]);
+  return (
+    <div className="artifact-page">
+      <div className="artifact-page-toggle" role="tablist" aria-label="Show">
+        {([["page", "Page"], ["source", "View source"]] as const).map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={shown === id} className={shown === id ? "selected" : ""} onClick={() => setShown(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {!read ? (
+        <LoadingGrid compact label={"Loading " + item.name} />
+      ) : "error" in read ? (
+        <div className="html-frame failed" role="status">
+          <TriangleAlert size={16} aria-hidden="true" />
+          <span>{read.error}</span>
+          <button type="button" className="secondary" onClick={() => setTries((n) => n + 1)}>
+            <RotateCw size={13} aria-hidden="true" />
+            Try again
+          </button>
+        </div>
+      ) : shown === "page" && read.frame ? (
+        <HtmlFrame key={read.frame} frame={read.frame} height={420} title={item.name} />
+      ) : (
+        <pre className="artifact-preview artifact-text artifact-source">{read.text}</pre>
+      )}
+    </div>
+  );
+}
+
 function ArtifactPreview({ item, thumbnail, local }: { item: Artifact; thumbnail?: string; local: boolean }) {
+  if (isHtmlFile(item)) return <PagePreview item={item} local={local} />;
+  return <FilePreview item={item} thumbnail={thumbnail} local={local} />;
+}
+
+function FilePreview({ item, thumbnail, local }: { item: Artifact; thumbnail?: string; local: boolean }) {
   const [text, setText] = useState<string>();
   const [mediaData, setMediaData] = useState<string>();
   const [previewThumbnail, setPreviewThumbnail] = useState<string | undefined>(thumbnail);

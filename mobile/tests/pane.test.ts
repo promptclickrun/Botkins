@@ -1,7 +1,7 @@
 // When the phone opens or closes the side pane a bot asked for (src/features/pane/pane.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { paneFront, paneMove, paneUrl } from "../src/features/pane/pane";
+import { paneBody, paneFront, paneMove, paneUrl } from "../src/features/pane/pane";
 import type { ChatPane, PanePanel } from "../src/link/types";
 
 const panel = (id: string, more: Partial<PanePanel> = {}): PanePanel => ({ id, kind: "table", title: id, botId: "bot", createdAt: 1, updatedAt: 1, ...more });
@@ -12,6 +12,14 @@ const pane = (seq: number | null, more: Partial<NonNullable<ChatPane["ask"]>> = 
 });
 const never = () => false;
 const always = () => true;
+
+test("a custom view with no page named yet waits for it, never a blank sheet", () => {
+  assert.equal(paneBody({ kind: "rich_ui", frame: "0f4c3f5e-1111-4222-8333-944445555666" }), "page");
+  assert.equal(paneBody({ kind: "rich_ui" }), "page-coming");
+  assert.equal(paneBody({ kind: "rich_ui", frame: "" }), "page-coming");
+  assert.equal(paneBody({ kind: "table" }), "table");
+  assert.equal(paneBody({ kind: "web" }), "web");
+});
 
 test("the sheet opens only when a bot's ask rises", () => {
   assert.deepEqual(paneMove(pane(3), 2, never), { handled: 3, move: { open: "p2" } });

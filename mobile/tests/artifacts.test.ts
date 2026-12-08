@@ -7,7 +7,8 @@ import { MAX_ARTIFACT_CHUNK, MAX_RESOLVE_PATHS, REMOTE_METHODS, remoteArgs } fro
 import { detectPaths, isLinkablePath } from "../src/features/chat/paths";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import type { Artifact, ArtifactChunk, ArtifactPage } from "../src/link/types";
-import { batches, canSaveToPhotos, extOf, FILTERS, groupGalleryParts, inFilter, isBig, isMedia, isTextPreview, isVisualMedia, kindOf, type Known, linkedSpans, linkKey, mediaOf, messageParts, PathResolver, type PreviewKind, previewKind, rowLine, sizeWords, sourceWord, TEXT_LIMIT, uniquePaths, visualMediaFromParts } from "../src/features/artifacts/logic";
+import { isHtmlFile } from "../../desktop/src/shared/htmlFile";
+import { batches, canSaveToPhotos, extOf, FILTERS, groupGalleryParts, inFilter, isBig, isMedia, isTextPreview, isVisualMedia, kindOf, type Known, linkedSpans, linkKey, mediaOf, messageParts, PathResolver, type PreviewKind, previewKind, rowLine, sizeWords, sourceWord, TEXT_LIMIT, textView, uniquePaths, visualMediaFromParts } from "../src/features/artifacts/logic";
 
 const said = (fn: () => unknown) => {
   try {
@@ -124,6 +125,26 @@ test("a preview is chosen by kind, type and the name's ending", () => {
   assert.notEqual(previewKind(art({ kind: "file", mime: "text/plain", name: "image.txt" })), "image");
   assert.equal(extOf("a.tar.gz"), "gz");
   assert.equal(extOf(".env"), "");
+});
+
+test("an HTML file opens as its rendered page, every other text file as before", () => {
+  const cases: [Partial<Artifact>, ReturnType<typeof textView>][] = [
+    [{ mime: "text/html", name: "index.html" }, "page"],
+    [{ mime: "application/octet-stream", name: "Report.HTM" }, "page"],
+    [{ mime: "text/plain", name: "page.xhtml" }, "page"],
+    [{ mime: "text/html; charset=utf-8", name: "export" }, "page"],
+    [{ mime: "text/javascript", name: "grant.mjs" }, "code"],
+    [{ mime: "text/css", name: "site.css" }, "code"],
+    [{ mime: "image/svg+xml", name: "logo.svg" }, "code"],
+    [{ mime: "text/markdown", name: "README.md" }, "markdown"],
+    [{ mime: "text/plain", name: "notes.txt" }, "text"],
+    [{ mime: "text/plain", name: "index.html.txt" }, "text"],
+    [{ kind: "image", mime: "image/png", name: "shot.png" }, null],
+  ];
+  for (const [over, want] of cases) assert.equal(textView(art({ kind: "file", ...over })), want, JSON.stringify(over));
+  // The computer's window asks the same question (desktop/src/shared/htmlFile.ts).
+  assert.equal(isHtmlFile({ kind: "folder", name: "site.html", mime: "inode/directory" }), false);
+  assert.equal(isHtmlFile({ path: "/out/build/index.htm" }), true);
   assert.equal(extOf("Dockerfile"), "dockerfile");
 });
 
