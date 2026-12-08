@@ -364,7 +364,8 @@ export class Subagents {
     // The parent's Stop (and a forced end) stops this worker with it: it is part of the parent's turn.
     const link = { abort: () => (this.ws.childWork.stop(chat.id, handle.id), handle.abort()) };
     (task.helpers ??= new Set()).add(link);
-    const limitMs = Math.max(this.ws.childWork.waitMs, Number(spec.waitMs) || 0);
+    // A router leg's policy budget (spec.exactWait) is its limit; any other worker waits at least the child-work limit.
+    const limitMs = spec.exactWait && Number(spec.waitMs) > 0 ? Number(spec.waitMs) : Math.max(this.ws.childWork.waitMs, Number(spec.waitMs) || 0);
     try {
       await bounded(handle.promise, limitMs, () => null);
     } finally {

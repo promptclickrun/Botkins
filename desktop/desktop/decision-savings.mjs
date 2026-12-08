@@ -9,6 +9,9 @@
 //   workflow  a Workflow Agent step's decision gate (node.config.gate) skipped the step's agent turn.
 //   router    Botkins Router (desktop/router.mjs): one routed turn's decision calls, and its saving against running
 //             the frontier pool model throughout (every request that went to a cheaper model, at both prices).
+//             Its `keptPlan`, `healthSkipped` and `healthFallbacks` counters say how often the decision call was
+//             skipped (keep-plan), how many pool models a plan left out as unhealthy, and how often a plan fell back
+//             to Single on a healthy model.
 //   test      Test routing: a call with a cost and no saving.
 //
 // Every call is kept in `state.decisionCalls` (newest last, at most MAX_CALLS and MAX_AGE_DAYS) with its real
@@ -106,7 +109,8 @@ export function decisionCall(entry, { avoided = null, saving = null, now = Date.
   const input = Math.max(0, Math.round(Number(entry.input) || 0));
   const output = Math.max(0, Math.round(Number(entry.output) || 0));
   const apiCost = decisionApiCost({ model: entry.model, input, output, reported: entry.cost }, price);
-  const billing = billingOf({ provider: entry.provider });
+  // No decision call (a routed turn that kept its plan or failed open): no billing kind, no spend.
+  const billing = entry.model ? billingOf({ provider: entry.provider }) : undefined;
   const call = {
     id: "dc_" + randomUUID().slice(0, 12),
     at: now,
@@ -117,9 +121,9 @@ export function decisionCall(entry, { avoided = null, saving = null, now = Date.
     input,
     output,
     ...(finite(entry.latencyMs) && { durationMs: Math.max(0, Math.round(entry.latencyMs)) }),
-    billing,
-    apiCost,
-    priced: apiCost !== null,
+    ...(billing && { billing }),
+    apiCost: entry.model ? apiCost : 0,
+    priced: entry.model ? apiCost !== null : true,
     // What the provider really charged, for an API key (a plan or a local model charges nothing per call).
     ...(billing === "api" && finite(entry.cost) && { cost: round(entry.cost) }),
     ...(entry.projectId && { projectId: clip(entry.projectId, 80) }),
@@ -157,6 +161,11 @@ export function decisionCall(entry, { avoided = null, saving = null, now = Date.
     // A router estimate can be negative: its judges, reviewers and revisions may cost more than they save.
     call.savedUsd = finite(saving.savedUsd) ? round(saving.savedUsd) : null;
     if (saving.job) call.job = clip(saving.job, 80);
+    // Router v2.3 counters: a kept plan, the pool models a plan skipped as unhealthy, and health fallbacks to Single.
+    for (const key of ["keptPlan", "keptOnTimeout", "healthSkipped", "healthFallbacks"]) {
+      const n = Math.max(0, Math.round(Number(saving[key]) || 0));
+      if (n) call[key] = Math.min(n, 99);
+    }
   }
   return call;
 }
@@ -187,9 +196,15 @@ export function markAvoided(state, callId, avoided) {
 }
 
 // ── Reports ──────────────────────────────────────────────────────────────────────────────────────
-const blankSide = () => ({ calls: 0, input: 0, output: 0, apiCost: 0, apiPriced: 0, cost: 0, priced: 0, avoided: 0, routingSavedTokens: 0, routingRoutedTokens: 0, routingSavedUsd: 0, savedPriced: 0, savedUnpriced: 0, billing: {} });
+const blankSide = () => ({ calls: 0, routedTurns: 0, keptOnTimeout: 0, input: 0, output: 0, apiCost: 0, apiPriced: 0, cost: 0, priced: 0, avoided: 0, routingSavedTokens: 0, routingRoutedTokens: 0, routingSavedUsd: 0, savedPriced: 0, savedUnpriced: 0, keptPlan: 0, healthSkipped: 0, healthFallbacks: 0, billing: {} });
 function addCall(total, call) {
-  total.calls++;
+  // A routed turn that made no decision call (keep-plan, or one that failed open) is counted, never as a call.
+  if (call.kind === "router") total.routedTurns++;
+  if (call.model || call.kind !== "router") total.calls++;
+  total.keptPlan += call.keptPlan || 0;
+  total.keptOnTimeout += call.keptOnTimeout || 0;
+  total.healthSkipped += call.healthSkipped || 0;
+  total.healthFallbacks += call.healthFallbacks || 0;
   total.input += call.input || 0;
   total.output += call.output || 0;
   if (finite(call.apiCost)) {
@@ -201,6 +216,7 @@ function addCall(total, call) {
     total.priced++;
   }
   // Each billing kind apart: never added into one spend.
+  if (!call.model && call.kind === "router") return addSaving(total, call);
   const kind = (total.billing[call.billing || "unknown"] ??= { calls: 0, apiCost: 0, apiPriced: 0, cost: 0, priced: 0 });
   kind.calls++;
   if (finite(call.apiCost)) {
@@ -211,6 +227,9 @@ function addCall(total, call) {
     kind.cost = round(kind.cost + call.cost);
     kind.priced++;
   }
+  addSaving(total, call);
+}
+function addSaving(total, call) {
   if (call.avoided) {
     // Only count an avoided turn when a turn was actually skipped (not when Botkins Router shifted work to a cheaper model).
     if (call.avoided.basis !== "router" || (call.savedTokens || 0) > 0) total.avoided++;

@@ -86,13 +86,17 @@ test("depth guard: recursive pattern fan-out stops at MAX_DEPTH while policy kee
   const { root, efforts, ...limited } = choosePattern(HUGE, "ultra", "balanced", { depth: MAX_DEPTH });
   assert.deepEqual(
     limited,
-    { pattern: "single", required: "frontier", reason: "hard-work", limit: "depth", wanted: "critique", rule: "ultra.critique-verifiable", policyVersion: LEVELS.ultra.version, critics: 0 },
+    { pattern: "single", required: "frontier", reason: "hard-work", limit: "depth", wanted: "critique", rule: "ultra.critique-verifiable", policyVersion: LEVELS.ultra.version, critics: 0, gap: 1 },
   );
   assert.equal(root, "balanced", "no rule root: the parent stays where it is");
   assert.deepEqual(efforts.review, LEVELS.ultra.efforts.review);
-  // Multi-level tasks below MAX_DEPTH still get full Cascade and Critique without an arbitrary worker cap.
-  assert.equal(choosePattern(HUGE, "ultra", "balanced", { depth: 3 }).pattern, "critique");
-  assert.equal(choosePattern(NEEDS_FRONTIER, "balanced", "balanced", { depth: 4 }).pattern, "cascade");
+  // v2.3: delegated work keeps its model routing at every depth, but workflows stop at the level's maxWorkflowDepth
+  // (2 by default): a direct child (depth 1) may still run Cascade or Critique; its own children run Single.
+  assert.equal(LEVELS.ultra.maxWorkflowDepth, 2);
+  assert.equal(choosePattern(HUGE, "ultra", "balanced", { depth: 1 }).pattern, "critique");
+  assert.equal(choosePattern(NEEDS_FRONTIER, "balanced", "balanced", { depth: 1 }).pattern, "cascade");
+  assert.deepEqual([choosePattern(HUGE, "ultra", "balanced", { depth: 2 }).pattern, choosePattern(HUGE, "ultra", "balanced", { depth: 2 }).limit], ["single", "depth"]);
+  assert.equal(choosePattern(NEEDS_FRONTIER, "balanced", "balanced", { depth: 4 }).pattern, "single");
   // The policy itself: checked, increments depth and clamps at MAX_DEPTH so model routing never silently turns off.
   assert.equal(policyField({ level: "turbo", job: "x" }), null);
   assert.equal(policyField({ level: "lite", job: "" }), null);
@@ -614,8 +618,18 @@ test("Fusion parity: plugins and long prompts (>4KB) still run Cascade; the root
   assert.doesNotMatch(parentPrompt, /Botkins Router: cascade/, "no worker result note: the root is the one doing the work");
 });
 
-test("Fusion parity: sustained complexity shift breaks stickiness, context window filters candidates & shows conservative router limit, and routed chats include balanced router guidance", async (t) => {
-  const { ws } = setup(t, { answer: byWords });
+/** Frontier chat work that is neither long nor verifiable (a design question): Single, so a move of the root is weighed. */
+const HARD_CHAT = { tierP: { fast: 0.02, balanced: 0.08, frontier: 0.9 }, reasoning: 0.8, code: 0.2, debugging: 0.1, tools: 0.1, complexity: 0.7 };
+const hardChat = (body) =>
+  /hard problem/.test(JSON.stringify(body.state ?? body))
+    ? {
+        answers: { tier: { type: "choice", choice: "frontier", probabilities: HARD_CHAT.tierP }, reasoning: { noul: HARD_CHAT.reasoning }, code: { noul: HARD_CHAT.code }, debugging: { noul: HARD_CHAT.debugging }, tools: { noul: HARD_CHAT.tools }, complexity: { noul: HARD_CHAT.complexity } },
+        usage: { input_tokens: 200, output_tokens: 6 },
+      }
+    : byWords(body);
+
+test("Fusion parity: a switch that pays moves the root, context window filters candidates & shows conservative router limit, and routed chats include balanced router guidance", async (t) => {
+  const { ws } = setup(t, { answer: hardChat });
   const origModels = ws.providers.models.bind(ws.providers);
   ws.providers.models = async () =>
     (await origModels()).map((m) => ({
@@ -639,16 +653,26 @@ test("Fusion parity: sustained complexity shift breaks stickiness, context windo
   assert.match(routedInstr, /Do not dispatch trivial work/i);
   assert.doesNotMatch(plainInstr, /## Botkins Router/);
 
-  // Two consecutive hard turns on a Lite chat promote the sticky parent across a complexity shift.
+  // Keep-by-default (v2.3): no streak counter. A hard turn moves the root only when the switch pays. These test
+  // models have no price, so a long context keeps the root (re-billing it blindly is never assumed to pay) ...
   await ws.send(routedChat, "simple greeting");
   await settle(ws);
   assert.equal(ws.chat(routedChat).router.tier, "fast");
-  await ws.send(routedChat, "first hard problem");
+  ws.chat(routedChat).context = { current: 20_000 };
+  // Longer than keep.shortFollowUp, so the decision call runs (a short one would keep the plan: keep-plan).
+  const longer = " Here is the full stack trace, the failing test and what I tried so far.".repeat(5);
+  await ws.send(routedChat, "first hard problem." + longer);
   await settle(ws);
-  assert.equal(ws.chat(routedChat).router.tier, "fast", "one hard turn keeps sticky parent warm");
-  await ws.send(routedChat, "second hard problem");
+  assert.equal(ws.chat(routedChat).router.tier, "fast", "a long unpriced context keeps the sticky root warm");
+  const kept = ws.state.runs.find((r) => r.chatId === routedChat);
+  assert.equal(kept.router.kept.wanted, "frontier");
+  assert.equal(kept.router.kept.unpriced, true);
+  // ... and a short one moves it at once, with no second turn needed.
+  ws.chat(routedChat).context = { current: 2_000 };
+  await ws.send(routedChat, "second hard problem." + longer);
   await settle(ws);
-  assert.equal(ws.chat(routedChat).router.tier, "frontier", "sustained complexity shift promoted sticky parent");
+  assert.equal(ws.chat(routedChat).router.tier, "frontier", "a cheap switch promoted the sticky root");
+  assert.equal(ws.state.runs.find((r) => r.chatId === routedChat).router.boundary, "switch-pays");
 
   // Context window filtering: a sticky small-1 model breaks when active context exceeds 32k.
   ws.chat(routedChat).router = { choice: { provider: "copilot", model: "small-1" }, tier: "fast", level: "lite", boundary: 0 };

@@ -24,8 +24,8 @@
 //   - Side effects: every draft, judge and review step is read-only. Only the one step that answers (the parent turn,
 //     the teammate, the task's own turn or the subagent itself) may write, so a rejected draft never leaves a change.
 import { decide } from "./decisions.mjs";
-import { capabilityParity, hasImages, turnNeeds } from "./providers/failover.mjs";
-import { billingOf, pricer } from "./pricing/index.mjs";
+import { capabilityParity, hasImages, healthFailure, turnNeeds } from "./providers/failover.mjs";
+import { billingOf, pricer, ratesFor } from "./pricing/index.mjs";
 import { meterLimit } from "./modeldetails.mjs";
 import { turnLive } from "./child-work.mjs";
 import { modelSwitchMessage } from "./model-switch.mjs";
@@ -96,11 +96,6 @@ const MAX_LINE = 500;
 const MAX_RECENT = 4;
 const MAX_DRAFT = 16000;
 const MAX_FEEDBACK = 4000;
-/**
- * Number of consecutive turns needing a higher tier before a sticky parent promotes across a complexity shift
- * (mirrors Copilot Fusion breaking stickiness on large changes in conversation complexity).
- */
-const COMPLEXITY_SHIFT_TURNS = 2;
 /** Minimum headroom margin when filtering candidates against the chat's active context tokens. */
 const CONTEXT_HEADROOM = 8192;
 /** The most handoffs a turn's route keeps (`run.route`). */
@@ -154,14 +149,33 @@ export const ROLES = ["parent", "draft", "escalate", "review", "revise", "child"
  *   table ends with that catch-all Single rule.
  * Workflows (Cascade, Critique) need a turn that is both verifiable and long (docs/router-replay-baseline.md and
  * the Router v2 spec); a short or chat-only turn runs Single at every level.
+ *
+ * Since v2.3 a level also has (each optional; DEFAULT_KEEP, DEFAULT_LEGS and DEFAULT_WORKFLOW_DEPTH fill what is left out):
+ * - `keep`: keep-by-default. `switchGainUsd` is what one tier of gap is worth (USD) against the switch cost of moving
+ *   the root (switchCost); a rule may set its own `switchGainUsd`. `skipDecision` skips the decision call on a
+ *   message shorter than `shortFollowUp` characters (30: "ok", "thanks", "and in python?") whose last plan was
+ *   Single with no tier gap (`rule: keep-plan`); anything longer always asks. `timeoutKeepsPlan` keeps the previous
+ *   plan when the decision call times out (rebuilt from the last turn's scores, so a workflow stays a workflow). `unpricedContext` (tokens): with a model
+ *   unpriced, the root may still move while the context is at most this big (little to re-bill).
+ * - `legs`: per-leg budgets, `{ critic|judge|repair: { timeoutMs?, maxTokens? } }`.
+ * - `maxWorkflowDepth`: delegated work at this depth or deeper runs Single (MAX_DEPTH stays the runaway guard).
  */
 const EFFORTS_OF = (rows) => Object.fromEntries(ROLES.map((role, i) => [role, { low: rows[i][0], high: rows[i][1] }]));
 const WORKFLOW_GATE = { verifiable: true, long: true, trivial: false };
+/** Keep-by-default, when a level's table leaves it out. */
+export const DEFAULT_KEEP = Object.freeze({ skipDecision: true, shortFollowUp: 30, timeoutKeepsPlan: true, switchGainUsd: 0.05, unpricedContext: 16000 });
+/** The legs a policy can budget, and their budgets when it doesn't. */
+export const LEG_ROLES = ["critic", "judge", "repair"];
+export const DEFAULT_LEGS = Object.freeze({ critic: Object.freeze({ timeoutMs: 90_000, maxTokens: 1200 }), judge: Object.freeze({ timeoutMs: 90_000, maxTokens: 600 }), repair: Object.freeze({ timeoutMs: 8 * 60_000 }) });
+const LEGS_OF = () => Object.fromEntries(Object.entries(DEFAULT_LEGS).map(([leg, budget]) => [leg, { ...budget }]));
+/** Delegated work at this depth or deeper runs Single, when a level's table doesn't say. */
+export const DEFAULT_WORKFLOW_DEPTH = 2;
 export const BUILTIN_POLICY = Object.freeze({
   // Lite: cheapest that works. Single on a fast root; Cascade only for long, verifiable work the root can't meet.
   lite: {
-    version: "builtin-2.1", level: "lite",
+    version: "builtin-2.3", level: "lite",
     parent: "fast", frontierAt: 0.65, balancedAt: 0.45, hardFrontierAt: 0.9, hardBalancedAt: 0.55, accept: 0.6,
+    keep: { ...DEFAULT_KEEP, switchGainUsd: 0.02 }, legs: LEGS_OF(), maxWorkflowDepth: DEFAULT_WORKFLOW_DEPTH,
     efforts: EFFORTS_OF([
       [["low", "minimal", "medium"], ["medium", "low"]],
       [["minimal", "low"], ["low", "medium"]],
@@ -177,8 +191,9 @@ export const BUILTIN_POLICY = Object.freeze({
   },
   // Balanced: a workhorse root; Cascade for verifiable work past it, Critique (1 critic) for long multi-file work.
   balanced: {
-    version: "builtin-2.1", level: "balanced",
+    version: "builtin-2.3", level: "balanced",
     parent: "balanced", frontierAt: 0.38, balancedAt: 0.25, hardFrontierAt: 0.6, hardBalancedAt: 0.42, accept: 0.75,
+    keep: { ...DEFAULT_KEEP }, legs: LEGS_OF(), maxWorkflowDepth: DEFAULT_WORKFLOW_DEPTH,
     efforts: EFFORTS_OF([
       [["low", "medium"], ["high", "medium"]],
       [["low", "medium"], ["medium", "high"]],
@@ -195,8 +210,9 @@ export const BUILTIN_POLICY = Object.freeze({
   },
   // Ultra: a strong root; Critique (2 critics) for long verifiable work, Cascade only while the root is below frontier.
   ultra: {
-    version: "builtin-2.1", level: "ultra",
+    version: "builtin-2.3", level: "ultra",
     parent: "balanced", frontierAt: 0.22, balancedAt: 0.12, hardFrontierAt: 0.45, hardBalancedAt: 0.28, accept: 0.85,
+    keep: { ...DEFAULT_KEEP, switchGainUsd: 0.15 }, legs: LEGS_OF(), maxWorkflowDepth: DEFAULT_WORKFLOW_DEPTH,
     efforts: EFFORTS_OF([
       [["medium", "high"], ["high", "xhigh", "medium"]],
       [["medium", "high"], ["high", "xhigh", "medium"]],
@@ -216,7 +232,12 @@ export const BUILTIN_POLICY = Object.freeze({
 /** The capability dims a rule may read: the decision scores, plus `hardness`. */
 export const POLICY_DIMS = ["reasoning", "code", "debugging", "tools", "complexity", "scopeShift", "verifiable", "hardness"];
 const WHEN_KEYS = ["verifiable", "long", "trivial", "needsAboveRoot", "rootBelow", "minRequired", "min"];
-const LEVEL_KEYS = ["version", "level", "parent", "frontierAt", "balancedAt", "hardFrontierAt", "hardBalancedAt", "accept", "efforts", "rules", "notes"];
+const LEVEL_KEYS = ["version", "level", "parent", "frontierAt", "balancedAt", "hardFrontierAt", "hardBalancedAt", "accept", "efforts", "rules", "keep", "legs", "maxWorkflowDepth", "notes"];
+const KEEP_KEYS = { skipDecision: "boolean", timeoutKeepsPlan: "boolean", shortFollowUp: [0, 4000], switchGainUsd: [0, 100], unpricedContext: [0, 10_000_000] };
+const LEG_LIMITS = { timeoutMs: [1000, 60 * 60_000], maxTokens: [64, 64_000] };
+/** A repair is a full agent turn with tools: only its time is budgeted (an output cap would cut its edits short). */
+const LEG_KEYS = { critic: ["timeoutMs", "maxTokens"], judge: ["timeoutMs", "maxTokens"], repair: ["timeoutMs"] };
+const inRange = (v, [lo, hi]) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
 /** Most critics a rule may ask for (the Router v2 spec: 1 to 3 by level). */
 export const MAX_CRITICS = 3;
 
@@ -236,6 +257,26 @@ export function validatePolicy(policy, level) {
   for (const key of ["frontierAt", "balancedAt", "hardFrontierAt", "hardBalancedAt", "accept"]) {
     if (typeof policy[key] !== "number" || !(policy[key] >= 0 && policy[key] <= 1)) bad(key, "is a number from 0 to 1");
   }
+  if (policy.keep !== undefined) {
+    if (!policy.keep || typeof policy.keep !== "object" || Array.isArray(policy.keep)) bad("keep", "is an object");
+    else for (const [key, v] of Object.entries(policy.keep)) {
+      const want = KEEP_KEYS[key];
+      if (!want) bad("keep." + key, "is not a keep field (" + Object.keys(KEEP_KEYS).join(", ") + ")");
+      else if (want === "boolean" ? typeof v !== "boolean" : !inRange(v, want)) bad("keep." + key, want === "boolean" ? "is true or false" : "is a number from " + want[0] + " to " + want[1]);
+    }
+  }
+  if (policy.legs !== undefined) {
+    if (!policy.legs || typeof policy.legs !== "object" || Array.isArray(policy.legs)) bad("legs", "is an object of legs");
+    else for (const [leg, budget] of Object.entries(policy.legs)) {
+      if (!LEG_ROLES.includes(leg)) bad("legs." + leg, "is not a leg (" + LEG_ROLES.join(", ") + ")");
+      else if (!budget || typeof budget !== "object" || Array.isArray(budget)) bad("legs." + leg, "is an object with timeoutMs and/or maxTokens");
+      else for (const [key, v] of Object.entries(budget)) {
+        if (!LEG_KEYS[leg].includes(key)) bad("legs." + leg + "." + key, "is not " + LEG_KEYS[leg].join(" or ") + (leg === "repair" ? " (a repair is a full turn: only its time is budgeted)" : ""));
+        else if (!Number.isInteger(v) || !inRange(v, LEG_LIMITS[key])) bad("legs." + leg + "." + key, "is a whole number from " + LEG_LIMITS[key][0] + " to " + LEG_LIMITS[key][1]);
+      }
+    }
+  }
+  if (policy.maxWorkflowDepth !== undefined && !(Number.isInteger(policy.maxWorkflowDepth) && policy.maxWorkflowDepth >= 1 && policy.maxWorkflowDepth <= MAX_DEPTH)) bad("maxWorkflowDepth", "is a whole number from 1 to " + MAX_DEPTH);
   if (!policy.efforts || typeof policy.efforts !== "object" || Array.isArray(policy.efforts)) bad("efforts", "is an object of roles");
   else {
     for (const key of Object.keys(policy.efforts)) if (!ROLES.includes(key)) bad("efforts." + key, "is not a role");
@@ -259,7 +300,8 @@ export function validatePolicy(policy, level) {
     policy.rules.forEach((rule, i) => {
       const at = "rules[" + i + "]";
       if (!rule || typeof rule !== "object" || Array.isArray(rule)) return bad(at, "is not an object");
-      for (const key of Object.keys(rule)) if (!["id", "when", "pattern", "critics", "root", "efforts", "notes"].includes(key)) bad(at + "." + key, "is not a rule field");
+      for (const key of Object.keys(rule)) if (!["id", "when", "pattern", "critics", "root", "efforts", "switchGainUsd", "notes"].includes(key)) bad(at + "." + key, "is not a rule field");
+      if (rule.switchGainUsd !== undefined && !inRange(rule.switchGainUsd, KEEP_KEYS.switchGainUsd)) bad(at + ".switchGainUsd", "is a number from 0 to 100");
       if (rule.root !== undefined && !validTier(rule.root)) bad(at + ".root", "is fast, balanced or frontier");
       if (rule.efforts !== undefined) {
         if (!rule.efforts || typeof rule.efforts !== "object" || Array.isArray(rule.efforts)) bad(at + ".efforts", "is an object of roles");
@@ -341,15 +383,65 @@ export function loadPolicies(dir, { log = (line) => console.error(line), read = 
 /** The shipped policy folder, next to this file. */
 export const POLICY_DIR = join(dirname(fileURLToPath(import.meta.url)), "router-policy");
 /**
+ * Safety bound on recursive router delegation depth so a runaway loop cannot nest forever. Delegated work keeps its
+ * model routing at every depth; workflows (Cascade, Critique) stop earlier, at the level's `maxWorkflowDepth`.
+ */
+export const MAX_DEPTH = 8;
+/**
  * The live tables: router-policy/*.json (or the folder in BOTKINS_ROUTER_POLICY_DIR, to try a policy without a
  * rebuild), checked once when this module loads (BUILTIN_POLICY for a bad file).
  */
 export const LEVELS = loadPolicies(process.env.BOTKINS_ROUTER_POLICY_DIR || POLICY_DIR);
+
+/** A level's keep-by-default settings, with DEFAULT_KEEP for what its table leaves out. */
+export const keepOf = (table) => ({ ...DEFAULT_KEEP, ...(table?.keep ?? {}) });
+/** One leg's budget at a level: `{ timeoutMs, maxTokens? }`, the table's own over DEFAULT_LEGS. */
+export const legBudget = (table, leg) => ({ ...(DEFAULT_LEGS[leg] ?? {}), ...(table?.legs?.[leg] ?? {}) });
+/** The depth from which delegated work runs Single at a level (MAX_DEPTH stays the runaway guard). */
+export const workflowDepthOf = (table) => Math.min(table?.maxWorkflowDepth ?? DEFAULT_WORKFLOW_DEPTH, MAX_DEPTH);
+
 /**
- * Safety bound on recursive router delegation depth so a runaway loop cannot nest forever. Routine multi-level
- * orchestration (chat -> epic/task -> subtasks -> teammates/subagents) keeps full model routing and patterns.
+ * The switch cost of moving a chat's root from `current` to `next` (v2.3): the context the chat has now, re-billed on
+ * the new model at its fresh input price, less what the same context costs as a cache read on the current model.
+ * `{ usd, tokens, priced }`: `usd` is null when either model has no price (`priced: false`), and never below 0.
+ * Rates follow the context tier the prompt falls in (pricing ratesFor).
  */
-export const MAX_DEPTH = 8;
+export function switchCost(current, next, contextTokens, price = pricer()) {
+  const tokens = Math.max(0, Math.round(Number(contextTokens) || 0));
+  const rate = (choice, key) => {
+    const found = choice?.model ? price.lookup(choice.model) : null;
+    if (!found) return null;
+    const r = ratesFor(found.rate, { prompt: tokens })[key];
+    return Number.isFinite(r) ? r : null;
+  };
+  const fresh = rate(next, "input");
+  const cached = rate(current, "cacheRead") ?? rate(current, "input");
+  if (fresh === null || cached === null) return { usd: null, tokens, priced: false };
+  return { usd: Math.round(Math.max(0, tokens * (fresh - cached)) * 1e6) / 1e6, tokens, priced: true };
+}
+
+/**
+ * What moving the root `gap` tiers is worth (USD): the tier gap times the level's `keep.switchGainUsd` (a rule's own
+ * `switchGainUsd` first). A gap of 0 or less is worth nothing: keep-by-default never moves a root down on its own.
+ */
+export function expectedGain(gap, table, rule) {
+  if (!(gap > 0)) return 0;
+  const weight = Number.isFinite(rule?.switchGainUsd) ? rule.switchGainUsd : keepOf(table).switchGainUsd;
+  return Math.round(gap * weight * 1e6) / 1e6;
+}
+
+/**
+ * Whether a non-boundary turn should move its root to a higher tier (v2.3 keep-by-default): only when the expected
+ * gain beats the switch cost. With a model unpriced, it moves only while the context is small (`keep.unpricedContext`),
+ * so an unknown price never pins a chat forever nor re-bills a long one blindly. Returns
+ * `{ switch, gain, cost, tokens, priced }`.
+ */
+export function switchPays({ gap, current, next, contextTokens, table, rule, price = pricer() }) {
+  const cost = switchCost(current, next, contextTokens, price);
+  const gain = expectedGain(gap, table, rule);
+  const ok = gain > 0 && (cost.priced ? gain > cost.usd : cost.tokens <= keepOf(table).unpricedContext);
+  return { switch: ok, gain, cost: cost.usd, tokens: cost.tokens, priced: cost.priced };
+}
 
 const clip = (text, max) => {
   const s = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : "";
@@ -372,48 +464,8 @@ export const routerChoice = (level = "balanced") => {
 /** "provider/model", the key a pool entry and a catalog entry share. */
 export const poolKey = (entry) => (entry?.provider ?? "") + "/" + (entry?.model ?? entry?.id ?? "");
 
-/** Task domains recognized by the router for benchmark-informed model affinity. */
+/** Task domains the decision model can name (shown on the trace). */
 export const ROUTER_DOMAINS = ["frontend", "architecture", "debug_review", "general"];
-
-/**
- * Benchmark-informed task affinity profiles (0-10 scale per domain) grounded in public leaderboards
- * (LMArena WebDev / Design, SWE-bench Verified, Terminal-Bench, LiveCodeBench, Artificial Analysis).
- * Since Router v2.1 it no longer breaks ties inside a tier (price, then pool order does; replay showed no gain).
- * It is read only by the scope-jump check in Router.prepare: a domain change to work the sticky model is weaker at
- * breaks stickiness. Unknown models get neutral scores (5).
- */
-const MODEL_BENCHMARKS = [
-  // Anthropic Claude family
-  { match: /\bfable\b/i, scores: { frontend: 9, architecture: 10, debug_review: 9, general: 9, quality: 10 } },
-  { match: /\bopus\b/i, scores: { frontend: 10, architecture: 10, debug_review: 9, general: 9, quality: 10 } },
-  { match: /\bsonnet\b/i, scores: { frontend: 9, architecture: 8, debug_review: 8, general: 9, quality: 8 } },
-  { match: /\bhaiku\b/i, scores: { frontend: 6, architecture: 5, debug_review: 6, general: 7, quality: 5 } },
-  // Google Gemini family (WebDev Arena / UI/UX leaders)
-  { match: /gemini[-.\s]*[34][^\n]*(carbon|pro|ultra)/i, scores: { frontend: 10, architecture: 9, debug_review: 8, general: 9, quality: 9 } },
-  { match: /gemini[-.\s]*[34][^\n]*neon/i, scores: { frontend: 10, architecture: 9, debug_review: 7, general: 9, quality: 9 } },
-  { match: /gemini[-.\s]*[34][^\n]*(hydrogen|argon|flash)/i, scores: { frontend: 7, architecture: 6, debug_review: 6, general: 7, quality: 6 } },
-  { match: /\bgemini\b/i, scores: { frontend: 8, architecture: 7, debug_review: 7, general: 8, quality: 7 } },
-  // OpenAI GPT / Codex / o-series family (debugging, PR review, backend wiring, verification leaders)
-  { match: /gpt[-.\s]*6\.2[^\n]*astra|codex[-.\s]*max/i, scores: { frontend: 7, architecture: 9, debug_review: 10, general: 9, quality: 10 } },
-  { match: /gpt[-.\s]*6\.2[^\n]*sol|gpt[-.\s]*5\.\d+[^\n]*codex|\bo3\b/i, scores: { frontend: 7, architecture: 9, debug_review: 10, general: 9, quality: 9 } },
-  { match: /gpt[-.\s]*6\.1[^\n]*terra/i, scores: { frontend: 6, architecture: 7, debug_review: 8, general: 7, quality: 7 } },
-  { match: /gpt[-.\s]*(?:5|6)[^\n]*(luna|mini|nano)|\bo4[-.\s]*mini\b/i, scores: { frontend: 5, architecture: 5, debug_review: 7, general: 6, quality: 5 } },
-  { match: /gpt[-.\s]*[56]|\bcodex\b|\bo1\b/i, scores: { frontend: 7, architecture: 8, debug_review: 9, general: 8, quality: 8 } },
-  // Other strong open/frontier families (works for any user's pool)
-  { match: /deepseek[-.\s]*(?:r1|v3|v4)/i, scores: { frontend: 7, architecture: 8, debug_review: 9, general: 8, quality: 8 } },
-  { match: /qwen[-.\s]*3[^\n]*coder|qwen[-.\s]*3/i, scores: { frontend: 7, architecture: 7, debug_review: 8, general: 7, quality: 7 } },
-  { match: /grok[-.\s]*[34]/i, scores: { frontend: 7, architecture: 8, debug_review: 8, general: 8, quality: 8 } },
-  { match: /mai[-.\s]*code/i, scores: { frontend: 6, architecture: 6, debug_review: 7, general: 6, quality: 6 } },
-];
-
-const NEUTRAL_BENCHMARK = Object.freeze({ frontend: 5, architecture: 5, debug_review: 5, general: 5, quality: 5 });
-
-/** Returns benchmark-informed task affinity scores for a model id/name (neutral 5s for unrecognized models). */
-export function modelAffinity(model) {
-  const text = ((model?.id ?? model?.model ?? "") + " " + (model?.name ?? "")).trim();
-  for (const row of MODEL_BENCHMARKS) if (row.match.test(text)) return row.scores;
-  return NEUTRAL_BENCHMARK;
-}
 
 /**
  * Picks the primary task domain from decision scores (`frontend`, `architecture`, `debug_review`, or `general`).
@@ -621,8 +673,9 @@ export function rolesEfforts(table, rule) {
  * `{ pattern, root, efforts, critics, required, reason, rule, policyVersion }`. `root` is the tier the parent runs
  * on (the rule's own `root`, else the current one; `rootSet` says the rule named it), `efforts` every role's effort
  * lists (the rule's overrides on the level's), and `required` the tier Route says the work needs.
- * No scores (the decision call failed) is Single under the table's catch-all rule. `depth` at MAX_DEPTH or more keeps
- * it Single and says what it wanted in `limit` and `wanted`.
+ * No scores (the decision call failed) is Single under the table's catch-all rule. `depth` at the level's
+ * `maxWorkflowDepth` or more (delegated work two levels down, by default) keeps it Single and says what it wanted in
+ * `limit` and `wanted`. `gap` is how many tiers the work needs above the root, and `switchGainUsd` the rule's own weight.
  */
 export function orchestrate(scores, level, parentTier, { depth = 0, policy } = {}) {
   const table = policy ?? LEVELS[level] ?? LEVELS.balanced;
@@ -638,8 +691,9 @@ export function orchestrate(scores, level, parentTier, { depth = 0, policy } = {
   // The reason in words the trace already shows; a turn held to Single by the workflow gate says so.
   const above = (RANK[required] ?? 1) > (RANK[parentTier] ?? 1);
   const reason = rule.pattern === "critique" ? "hard-work" : rule.pattern === "cascade" ? "needs-" + required : above && !(inputs.verifiable && inputs.long) ? "short-or-unverifiable" : "parent-fits";
-  const chosen = { ...base, pattern: rule.pattern, reason, rule: rule.id, critics };
-  if (rule.pattern !== "single" && depth >= MAX_DEPTH) return { ...chosen, pattern: "single", critics: 0, limit: "depth", wanted: rule.pattern };
+  const gap = (RANK[required] ?? 1) - (RANK[parentTier] ?? 1);
+  const chosen = { ...base, pattern: rule.pattern, reason, rule: rule.id, critics, gap, ...(Number.isFinite(rule.switchGainUsd) && { switchGainUsd: rule.switchGainUsd }) };
+  if (rule.pattern !== "single" && depth >= workflowDepthOf(table)) return { ...chosen, pattern: "single", critics: 0, limit: "depth", wanted: rule.pattern };
   return chosen;
 }
 /** Critics for a Critique a dispatch asked for by name: the level's own Critique rule's count, else 2 (Lite has none). */
@@ -716,7 +770,9 @@ export function jobWorkers(runs, job) {
  * Ordering inside a tier (Router v2.1): list price first, then the person's pool order. The tier already says how
  * strong a model is; the old regex benchmark table no longer breaks ties (replay could not show it helped).
  * Each is { entry, offered, provider, billing, price }.
- * `env` is { catalog, providers: { for, isEnabled }, holds: { heldFor }, price? }.
+ * `env` is { catalog, providers: { for, isEnabled }, holds: { heldFor }, health?: { unhealthy }, skipped?: Map, price? }.
+ * A model failing lately (env.health, failover.mjs ModelHealth) is left out like a held one, and noted in `env.skipped`
+ * (pool key -> why) so the trace can count every model a plan skipped.
  */
 export function candidates(router, tier, env, { needs, exclude = [], minContext = 0 } = {}) {
   const price = env.price ?? pricer();
@@ -728,7 +784,14 @@ export function candidates(router, tier, env, { needs, exclude = [], minContext 
     if (!offered || offered.available === false || decisionOnly(offered)) continue;
     const provider = env.providers.byId?.get?.(entry.provider) ?? env.providers.for(entry);
     if (!provider || provider.id !== entry.provider || !env.providers.isEnabled(provider)) continue;
-    if (env.holds?.heldFor?.({ provider: entry.provider, model: entry.model })) continue;
+    if (env.holds?.heldFor?.({ provider: entry.provider, model: entry.model })) {
+      env.skipped?.set(poolKey(entry), "held");
+      continue;
+    }
+    if (env.health?.unhealthy?.({ provider: entry.provider, model: entry.model })) {
+      env.skipped?.set(poolKey(entry), "error-rate");
+      continue;
+    }
     if (!capabilityParity(needs ?? turnNeeds({}), offered, provider).ok) continue;
     if (minContext > 0) {
       const limit = meterLimit(offered);
@@ -815,12 +878,13 @@ export function selectionOf(candidate, effort) {
 export const boundaryOf = (chat) => chat?.compacted?.through ?? 0;
 
 /**
- * Whether a chat's sticky binding still holds for `level`. It is kept across turns and changes only at a natural
- * boundary: none yet, another level, a compaction since, a restarted session, a sustained complexity shift, or its
- * model out of the pool, on hold, switched off, incapable, or too small for `minContext`. Returns null when it holds,
- * else the reason it doesn't.
+ * Whether a chat's sticky binding still holds for `level`. It is kept across turns and changes only at a hard
+ * boundary: none yet, another level, a compaction since, a restarted session, or its model out of the pool, on hold,
+ * switched off, failing lately (`unhealthy`), incapable, or too small for `minContext`. Returns null when it holds,
+ * else the reason it doesn't. Moving a root that holds to a stronger tier is a priced choice (switchPays), never a
+ * boundary.
  */
-export function stickyBreak(chat, level, router, env, needs, { minContext = 0, complexityShift = false } = {}) {
+export function stickyBreak(chat, level, router, env, needs, { minContext = 0 } = {}) {
   const s = chat?.router;
   if (!s?.choice?.model) return "new";
   if (s.level !== level) return "level";
@@ -828,6 +892,7 @@ export function stickyBreak(chat, level, router, env, needs, { minContext = 0, c
   if (chat.restartSession) return "restart";
   if (!(router?.pool ?? []).some((e) => e.provider === s.choice.provider && e.model === s.choice.model)) return "pool";
   if (env.holds?.heldFor?.({ provider: s.choice.provider, model: s.choice.model })) return "held";
+  if (env.health?.unhealthy?.({ provider: s.choice.provider, model: s.choice.model })) return "unhealthy";
   const provider = env.providers.byId?.get?.(s.choice.provider);
   if (provider && !env.providers.isEnabled(provider)) return "off";
   // A turn that needs what the sticky model can't do (a picture on a text-only model, or a context larger than it
@@ -841,7 +906,6 @@ export function stickyBreak(chat, level, router, env, needs, { minContext = 0, c
       if (Number.isFinite(limit) && limit > 0 && limit < minContext) return "context";
     }
   }
-  if (complexityShift) return "complexity-shift";
   return null;
 }
 
@@ -850,7 +914,7 @@ export function stickyBreak(chat, level, router, env, needs, { minContext = 0, c
  * chat's sticky model when it holds, else the first unheld pool model of the level's parent tier (then any tier),
  * else null. Synchronous: it reads only settings, holds and switched-on providers.
  */
-export function fallbackChoice(router, level, { chat, providers, holds } = {}) {
+export function fallbackChoice(router, level, { chat, providers, holds, health } = {}) {
   const s = chat?.router;
   if (s?.choice?.model && s.level === level) return s.choice;
   const pool = router?.pool ?? [];
@@ -868,7 +932,10 @@ export function fallbackChoice(router, level, { chat, providers, holds } = {}) {
     ...pool.filter((e) => hasRole(e, "fast")),
     ...pool,
   ];
-  const found = ordered.find(usable) ?? ordered[0];
+  // A model failing lately is the last resort: the healthy ones first, then the usable one failing least.
+  const healthy = (e) => usable(e) && !health?.unhealthy?.({ provider: e.provider, model: e.model });
+  const rate = (e) => health?.stats?.({ provider: e.provider, model: e.model })?.rate ?? 0;
+  const found = ordered.find(healthy) ?? ordered.filter(usable).sort((a, b) => rate(a) - rate(b))[0] ?? ordered[0];
   return found ? { model: found.model, provider: found.provider, ...(found.source && { source: found.source }) } : null;
 }
 
@@ -1108,10 +1175,29 @@ export function routerTrace(r) {
     ...(r.dispatch && { dispatch: r.dispatch }),
     ...(r.fallback && { fallback: r.fallback }),
     ...(r.boundary && { boundary: r.boundary }),
+    ...(r.keptPlan && { keptPlan: r.keptPlan }),
+    ...(r.kept && { kept: r.kept }),
+    ...(r.switch && { switch: r.switch }),
+    ...(r.healthSkipped?.length && { healthSkipped: r.healthSkipped }),
+    ...(r.healthFallback && { healthFallback: r.healthFallback }),
     ...(r.domain && r.domain !== "general" && { domain: r.domain }),
     ...(r.decision && { decision: r.decision }),
     ...(Number.isFinite(r.savedTokens) && { savedTokens: r.savedTokens }),
     ...(r.savedUsd !== undefined && { savedUsd: r.savedUsd }),
+  };
+}
+
+/**
+ * What a routed turn adds to the decision ledger's router counters: `keptPlan` (a short message skipped the decision
+ * call), `keptOnTimeout` (the decision call timed out and the previous plan was kept), `healthSkipped` (pool models left out as held or failing lately) and `healthFallbacks`
+ * (a root or a workflow moved to Single on a healthy model). Zeros are left out.
+ */
+export function routerCounters(r) {
+  return {
+    ...(r?.keptPlan === "short-follow-up" && { keptPlan: 1 }),
+    ...(r?.keptPlan === "decision-timeout" && { keptOnTimeout: 1 }),
+    ...(r?.healthSkipped?.length && { healthSkipped: r.healthSkipped.length }),
+    ...(r?.healthFallback && { healthFallbacks: r.healthFallback }),
   };
 }
 
@@ -1188,13 +1274,14 @@ export class Router {
   active(choice) {
     return isRouterChoice(choice) && routerReady(this.ws.state.settings);
   }
+  /** What candidate selection reads. `skipped` collects every pool model a plan left out as held or failing lately. */
   env(catalog) {
-    return { catalog, providers: this.ws.providers, holds: this.ws.holds };
+    return { catalog, providers: this.ws.providers, holds: this.ws.holds, health: this.ws.health, skipped: new Map() };
   }
   /** The real model a router choice runs on now, without asking (see fallbackChoice). */
   resolve(choice, chat) {
     if (!isRouterChoice(choice)) return choice;
-    return fallbackChoice(this.settings, levelOf(choice), { chat, providers: this.ws.providers, holds: this.ws.holds });
+    return fallbackChoice(this.settings, levelOf(choice), { chat, providers: this.ws.providers, holds: this.ws.holds, health: this.ws.health });
   }
   /** What the Settings and the phone show: the setting, whether a decision model is set, and the catalog's eligible models with their inferred tiers. */
   async status() {
@@ -1413,7 +1500,7 @@ export class Router {
    * routing overhead), and it is a step of the turn's route. Returns its text, or null when it failed or timed out.
    * Never throws.
    */
-  async leg(chat, run, task, { selection, prompt, role, kind = role, maxTokens, record, timeoutMs = LEG_TIMEOUT_MS }) {
+  async leg(chat, run, task, { selection, prompt, role, kind = role, maxTokens, record, timeoutMs = LEG_TIMEOUT_MS, valid = () => true }) {
     const ws = this.ws;
     const step = routeStep(run, { kind, model: selection.model, ...(selection.provider && { provider: selection.provider }), ...(selection.reasoningEffort && { reasoningEffort: selection.reasoningEffort }) });
     ws.saveSoon?.(run);
@@ -1425,6 +1512,7 @@ export class Router {
     let text = null;
     let status = "failed";
     let runner;
+    let failure = null;
     const helper = { abort: async () => session?.abort?.().catch(() => {}) };
     try {
       task?.helpers?.add?.(helper);
@@ -1472,6 +1560,7 @@ export class Router {
         status = "done";
       }
     } catch (error) {
+      failure = error;
       status = task?.stopped ? "stopped" : error?.code === "LEG_TIMEOUT" ? "timeout" : "failed";
       if (error?.code === "LEG_TIMEOUT") await session?.abort?.().catch(() => {});
     } finally {
@@ -1489,7 +1578,11 @@ export class Router {
         output += data.outputTokens || 0;
       }
       finishStep(step, { status: status === "timeout" ? "failed" : status, ...(status === "timeout" && { reason: "timeout" }), ...(input && { input }), ...(output && { output }) });
-      record?.workers?.push({ ...selection, role, ok: status === "done" });
+      record?.workers?.push({ ...selection, role, ok: status === "done", ...(status === "timeout" && { timeout: true }) });
+      // Health: a timeout, an empty reply, a reply in the wrong format (a judge with no score) or a model error counts
+      // against the model; a stop, a content filter or a request too large to send says nothing about it.
+      const ok = status === "done" && valid(text);
+      if (status !== "stopped" && (ok || status !== "failed" || !failure || healthFailure(failure))) ws.health?.record?.(selection, ok);
       ws.saveSoon?.(run);
     }
     return text;
@@ -1509,7 +1602,8 @@ export class Router {
     const judge = this.judgeModel(router, env, { exclude, family });
     if (!judge) return null;
     const selection = selectionOf(judge, effortFor(level, judge.offered, { role: "review", hard, efforts }));
-    const text = await this.leg(chat, run, task, { selection, prompt: judgePrompt(evidence), role: "judge", maxTokens: JUDGE_MAX_TOKENS, record });
+    const budget = legBudget(LEVELS[level] ?? LEVELS.balanced, "judge");
+    const text = await this.leg(chat, run, task, { selection, prompt: judgePrompt(evidence), role: "judge", maxTokens: budget.maxTokens ?? JUDGE_MAX_TOKENS, timeoutMs: budget.timeoutMs, record, valid: (t) => parseJudge(t) !== null });
     const parsed = parseJudge(text);
     const step = (run.route ?? []).findLast((s) => s.kind === "judge");
     if (step && step.status === "done") Object.assign(step, parsed ? { status: parsed.score >= ACCEPT_SCORE ? "accepted" : "rejected", score: parsed.score } : { status: "failed", reason: "no-score" });
@@ -1634,7 +1728,8 @@ export class Router {
           record.skipped = "no-changes";
           return null;
         }
-        const texts = await Promise.all(plan.critics.map((selection) => this.leg(chat, run, task, { selection, prompt: criticPrompt(evidence), role: "critic", maxTokens: CRITIC_MAX_TOKENS, record })));
+        const budget = legBudget(LEVELS[plan.level] ?? LEVELS.balanced, "critic");
+        const texts = await Promise.all(plan.critics.map((selection) => this.leg(chat, run, task, { selection, prompt: criticPrompt(evidence), role: "critic", maxTokens: budget.maxTokens ?? CRITIC_MAX_TOKENS, timeoutMs: budget.timeoutMs, record })));
         const found = texts.filter(criticFound);
         record.critique = { critics: plan.critics.length, answered: texts.filter(Boolean).length, found: found.length };
         if (!found.length || !live()) return null;
@@ -1653,7 +1748,7 @@ export class Router {
       record.escalated = verdict ? "judge-rejected" : "judge-unavailable";
       const ctx = workerContext({ message: request, recent: this.recent(chat, run.id, { roleOnly: true }).map((m) => ({ from: m.from, text: this.scrub(m.text) })), attachments: message?.attachments ?? [] });
       const body = repairTask(ctx, { reply: evidence.reply, diff, notes: verdict?.notes ?? "", score: verdict?.score, writable: plan.writable });
-      const fixed = await this.work(chat, bot, run, task, { selection: plan.repair, body: this.scrub(body), label: "Repair", role: "repair", tier: plan.repair.tier, writable: plan.writable, ...(plan.sandbox ? { folder: plan.sandbox.folder } : plan.workFolder && { folder: plan.workFolder }) }, record);
+      const fixed = await this.work(chat, bot, run, task, { selection: plan.repair, body: this.scrub(body), label: "Repair", role: "repair", tier: plan.repair.tier, writable: plan.writable, waitMs: legBudget(LEVELS[plan.level] ?? LEVELS.balanced, "repair").timeoutMs, exactWait: true, ...(plan.sandbox ? { folder: plan.sandbox.folder } : plan.workFolder && { folder: plan.workFolder }) }, record);
       for (const row of run.usage?.requests ?? []) if (row.agent && !row.role && (run.route ?? []).some((s) => s.kind === "repair" && s.agentId === row.agent)) row.role = "repair";
       if (!live()) return failed("stopped");
       if (typeof fixed !== "string" || !fixed.trim()) return failed("repair-failed");
@@ -1782,10 +1877,11 @@ export class Router {
     }
     // Still this turn's, with the same router settings and the same policy: else nothing more starts.
     const live = () => !task.stopped && !task.ended && !this.ws.closing && this.ws.active.get(chat.id) === task && this.settings === router && routerReady(this.ws.state.settings) && policyNow()?.level === level;
+    let env = null;
     try {
       const catalog = await this.ws.models().catch(() => null);
       if (!live()) return void (record.reason = "superseded");
-      const env = this.env(catalog ?? []);
+      env = this.env(catalog ?? []);
       const message = chat.messages.find((m) => m.role === "user" && m.runId === run.id);
       const attachments = delivered ?? message?.attachments ?? task.attachments ?? [];
       // What the turn uses, so every model it runs on (the parent and each worker) can do it: pictures need vision.
@@ -1794,6 +1890,33 @@ export class Router {
       const needs = turnNeeds({ tools: ["*"], files: true, images: hasImages(attachments) });
       task.routerNeeds = needs;
       const decisionModel = this.ws.state.settings.decisionModel;
+      const keep = keepOf(table);
+      const contextTokens = Number(chat.context?.current) || 0;
+      // Estimate active context tokens so candidate selection respects model context windows.
+      const minContext = contextTokens + Math.ceil((prompt?.length || 0) / 4) + CONTEXT_HEADROOM;
+      // A hard boundary (new, level, compacted, restart, pool, held, off, unhealthy, missing, capability, context)
+      // always picks the root again. Nothing else does on its own: moving a root that holds is a priced choice below.
+      const broke = stickyBreak(h, level, router, env, needs, { minContext });
+      const parentSwitch = () => this.noteParentSwitch(chat, run, level, env.catalog, speaker ? { holder: h, botId: bot?.id } : undefined);
+      // Keep-plan (v2.3): a message shorter than keep.shortFollowUp (30 characters) on a root that holds, whose last
+      // plan was Single with no tier gap, skips the decision call and keeps root and plan (no decision spend, no added
+      // latency). Anything longer always asks. A decision call that times out keeps the previous plan instead of a
+      // fresh pick: rebuilt from the last turn's scores, so a workflow stays one, on the same root.
+      const trimmed = (prompt ?? "").trim();
+      const last = h.router?.last;
+      const keepable = !broke && !!h.router?.choice && !task.recovering && !task.typedScript && !/^\//.test(trimmed);
+      const shortFollowUp = keep.skipDecision && keepable && last?.pattern === "single" && !(last.gap > 0) && trimmed.length < keep.shortFollowUp && !(attachments?.length > 0);
+      const keepPlan = (why, step) => {
+        Object.assign(record, { rule: "keep-plan", reason: "keep-plan", keptPlan: why, pattern: "single", parent: { ...h.router.choice, role: "parent" }, gap: 0 });
+        // The step keeps its own cause (a timeout says timeout); the turn's rule says keep-plan.
+        if (step && record.parent?.model) Object.assign(step, { chose: record.parent.model, ...(record.parent.reasoningEffort && { choseEffort: record.parent.reasoningEffort }), pattern: "single", reason: step.reason ?? "keep-plan" });
+        parentSwitch();
+        this.ws.saveSoon?.(run);
+      };
+      if (shortFollowUp) {
+        const step = routeStep(run, { kind: "decision", ...(speaker && { botId: bot.id }), status: "skipped", reason: "keep-plan", finished: Date.now() });
+        return void keepPlan("short-follow-up", step);
+      }
       const decided = routeStep(run, { kind: "decision", ...(speaker && { botId: bot.id }), ...(decisionModel?.model && { model: decisionModel.model }), ...(decisionModel?.provider && { provider: decisionModel.provider }) });
       this.ws.saveSoon?.(run);
       const scored = await this.score(chat, prompt, level, { runId: run.id, attachments: delivered ? delivered.length : message?.attachments?.length ?? 0, project: this.ws.projects?.projectOf?.(chat)?.name });
@@ -1802,94 +1925,89 @@ export class Router {
         ...(scored.decision && { input: scored.decision.input, ...(scored.decision.output && { output: scored.decision.output }) }),
       });
       this.noteDecision(record, scored);
-      const scores = scored.scores ?? null;
+      let scores = scored.scores ?? null;
       if (!live()) return void (record.reason = "superseded");
+      if (!scores && keep.timeoutKeepsPlan && keepable && /timeout|timed-out/.test(scored.fallback ?? "")) {
+        // No scores to plan by: the last turn's plan, as it was. With its scores, it is planned again below (same
+        // rule, same gap, every feasibility check), never moving the root; without them, Single with its last gap.
+        if (!last?.scores) {
+          keepPlan("decision-timeout", decided);
+          record.gap = last?.gap ?? 0;
+          return;
+        }
+        scores = last.scores;
+        record.keptPlan = "decision-timeout";
+      }
 
-      // Estimate active context tokens so candidate selection respects model context windows.
-      const minContext = (Number(chat.context?.current) || 0) + Math.ceil((prompt?.length || 0) / 4) + CONTEXT_HEADROOM;
       const domain = taskDomain(scores);
       const hard = isHardTurn(scores);
-      // Track scope / complexity shifts: if consecutive turns require a higher tier, OR the decision model flags a
-      // clear scope shift into higher-tier or different-domain work, break stickiness and promote the session model.
-      const neededTier = scores ? requiredTier(scores, level) : LEVELS[level].parent;
-      const stickyTier = this.stickyTier(h, router);
-      let complexityShift = false;
-      if (h.router && scores) {
-        const tierHigher = (RANK[neededTier] ?? 1) > (RANK[stickyTier] ?? 1);
-        const shiftP = scores.scopeShift ?? 0;
-        const explicitScopeJump = shiftP >= 0.65 && (tierHigher || (domain !== "general" && h.router.domain && h.router.domain !== domain && (modelAffinity(h.router.choice)[domain] ?? 5) < 8));
-        if (tierHigher) {
-          h.router.escalateStreak = (h.router.escalateStreak ?? 0) + 1;
-          // On Ultra or an explicit scope-shift signal, promote right away instead of staying stuck on a weaker model.
-          if (h.router.escalateStreak >= COMPLEXITY_SHIFT_TURNS || explicitScopeJump || (level === "ultra" && neededTier === "frontier" && hard)) {
-            complexityShift = true;
-          }
-        } else if (explicitScopeJump) {
-          complexityShift = true;
-          h.router.escalateStreak = 0;
-        } else {
-          h.router.escalateStreak = 0;
-        }
-      }
-      // The parent: kept while it holds, picked again at a natural boundary or scope/complexity shift.
-      // When picking a parent on a boundary:
-      // - A fresh routed task/pipeline stage, a complexity/scope shift, or an Ultra turn whose request already demands
-      //   frontier picks `neededTier` directly.
-      // - Otherwise it starts at `LEVELS[level].parent`. Inside a tier the cheapest model wins, then pool order.
-      const broke = stickyBreak(h, level, router, env, needs, { minContext, complexityShift });
+      const neededTier = scores ? requiredTier(scores, level) : table.parent;
+      // The parent at a hard boundary: a fresh routed task or pipeline stage, or an Ultra turn whose request already
+      // demands frontier, picks `neededTier` directly; otherwise it starts at the level's parent tier. Inside a tier
+      // the cheapest model wins, then pool order. Re-billing the context is not weighed here: the cache is cold anyway.
       if (broke) {
         const isFreshTask = policy.source === "inherited" && !!run.taskId;
-        const promoteToNeeded = isFreshTask || broke === "complexity-shift" || (level === "ultra" && neededTier === "frontier");
-        const targetTier = promoteToNeeded && scores ? neededTier : LEVELS[level].parent;
-        const found =
-          pick(router, targetTier, env, { needs, minContext }) ??
-          pick(router, targetTier, env, { needs });
+        const promoteToNeeded = isFreshTask || (level === "ultra" && neededTier === "frontier");
+        const targetTier = promoteToNeeded && scores ? neededTier : table.parent;
+        const found = pick(router, targetTier, env, { needs, minContext }) ?? pick(router, targetTier, env, { needs });
         if (found) {
           const effort = effortFor(level, found.offered, { hard, role: isFreshTask ? "child" : "parent" });
-          h.router = { choice: selectionOf(found, effort), tier: found.tier, level, domain, boundary: boundaryOf(h), escalateStreak: 0, at: Date.now() };
+          h.router = { choice: selectionOf(found, effort), tier: found.tier, level, domain, boundary: boundaryOf(h), at: Date.now() };
           record.boundary = broke;
+          if (broke === "unhealthy") record.healthFallback = (record.healthFallback ?? 0) + 1;
         } else {
-          record.fallback ??= "no-pool-model";
+          record.fallback ??= [...env.skipped.values()].includes("error-rate") ? "no-healthy-model" : "no-pool-model";
           // A sticky model this turn can't use (a picture on a text-only model, context limit, or gone) is never kept.
-          if (["capability", "context", "pool", "held", "off", "missing"].includes(broke)) delete h.router;
+          if (["capability", "context", "pool", "held", "off", "missing", "unhealthy"].includes(broke)) delete h.router;
         }
-      } else if (h.router?.choice && scores) {
-        // Keep the sticky model (prompt cache intact), but adjust its reasoning effort per turn when hardness changes.
-        const offered = env.catalog.find((m) => m.id === h.router.choice.model && m.provider === h.router.choice.provider);
-        if (offered) {
-          const nextEffort = effortFor(level, offered, { hard, role: "parent" });
-          if (nextEffort && nextEffort !== h.router.choice.reasoningEffort) {
-            h.router = { ...h.router, choice: { ...h.router.choice, reasoningEffort: nextEffort } };
-          }
-        }
-        if (domain !== "general") h.router.domain = domain;
-      }
+      } else if (h.router?.choice && domain !== "general") h.router.domain = domain;
       record.parent = h.router?.choice ? { ...h.router.choice, role: "parent" } : this.resolve(routerChoice(level), h);
       // The divider names the model the turn runs on, not just the pattern.
       // Only on a step that finished here: a decision Stop already closed stays as it was.
       if ((decided?.status === "done" || decided?.status === "skipped") && record.parent?.model) Object.assign(decided, { chose: record.parent.model, ...(record.parent.reasoningEffort && { choseEffort: record.parent.reasoningEffort }) });
-      this.noteParentSwitch(chat, run, level, env.catalog, speaker ? { holder: h, botId: bot?.id } : undefined);
+      parentSwitch();
       if (domain !== "general") record.domain = domain;
-      const parentTier = this.stickyTier(h, router) ?? LEVELS[level].parent;
-      const chosen = orchestrate(scores, level, parentTier, { depth });
-      // A rule that names its root moves the parent to that tier for this turn (a cache break, so the trace says
-      // so); the parent's effort always follows the rule's efforts.
-      if (chosen.rootSet && chosen.root !== parentTier) {
-        const found = pick(router, chosen.root, env, { needs, minContext }) ?? pick(router, chosen.root, env, { needs });
-        if (found) {
-          h.router = { choice: selectionOf(found, effortFor(level, found.offered, { hard, role: "parent", efforts: chosen.efforts })), tier: found.tier, level, domain, boundary: boundaryOf(h), escalateStreak: 0, at: Date.now() };
-          record.boundary = "rule-root";
-          this.noteParentSwitch(chat, run, level, env.catalog, speaker ? { holder: h, botId: bot?.id } : undefined);
-        } else record.fallback ??= "no-root-model";
-      } else if (h.router?.choice) {
+      let parentTier = this.stickyTier(h, router) ?? table.parent;
+      let chosen = orchestrate(scores, level, parentTier, { depth });
+      // Keep-by-default (v2.3): a turn that would run better on a stronger root moves it only when the expected gain
+      // (tier gap x the level's weight, or the rule's own) beats the switch cost (the context re-billed at the new
+      // model's fresh price, less its cached price on this one). A rule that names its root is weighed the same way.
+      // Only a Single turn (or a rule that names its root) weighs a move: Cascade and Critique already keep the root and
+      // close the gap after it (Cascade's repair), so their shape is kept. A switch that doesn't pay keeps the root and
+      // its warm cache; one that pays moves it and plans the turn again on the new root.
+      const target = record.keptPlan ? null : chosen.rootSet ? (chosen.root !== parentTier ? chosen.root : null) : chosen.pattern === "single" && chosen.gap > 0 ? chosen.required : null;
+      if (target && h.router?.choice) {
+        const found = pick(router, target, env, { needs, minContext }) ?? pick(router, target, env, { needs });
+        // The gain is for the tier of the model actually found (pick may step down from the one wanted). A rule that
+        // names its root is weighed by the distance either way.
+        const diff = found ? (RANK[found.tier] ?? 1) - (RANK[parentTier] ?? 1) : 0;
+        const gap = chosen.rootSet ? Math.abs(diff) : diff;
+        const moves = found && poolKey(found.entry) !== poolKey(h.router.choice) && (chosen.rootSet || (RANK[found.tier] ?? 1) > (RANK[parentTier] ?? 1));
+        if (!found) record.fallback ??= "no-root-model";
+        else if (moves) {
+          const pays = broke ? { switch: true, gain: null, cost: 0, tokens: contextTokens, priced: true } : switchPays({ gap, current: h.router.choice, next: found.entry, contextTokens, table, rule: chosen });
+          const priced = { gain: pays.gain, cost: pays.cost, tokens: pays.tokens, ...(!pays.priced && { unpriced: true }) };
+          if (pays.switch) {
+            h.router = { choice: selectionOf(found, effortFor(level, found.offered, { hard, role: "parent", efforts: chosen.efforts })), tier: found.tier, level, domain, boundary: boundaryOf(h), at: Date.now() };
+            record.boundary = chosen.rootSet ? "rule-root" : "switch-pays";
+            if (!broke) record.switch = { ...priced, to: target };
+            parentSwitch();
+            parentTier = this.stickyTier(h, router) ?? parentTier;
+            if (!chosen.rootSet) chosen = orchestrate(scores, level, parentTier, { depth });
+          } else record.kept = { ...priced, wanted: target };
+        }
+      }
+      if (h.router?.choice) {
+        // Keep the sticky model (prompt cache intact), but follow the rule's reasoning effort for this turn.
         const offered = env.catalog.find((m) => m.id === h.router.choice.model && m.provider === h.router.choice.provider);
         const effort = offered && effortFor(level, offered, { hard, role: "parent", efforts: chosen.efforts });
         if (effort && effort !== h.router.choice.reasoningEffort) h.router = { ...h.router, choice: { ...h.router.choice, reasoningEffort: effort } };
       }
+      record.gap = Math.max(0, (RANK[chosen.required] ?? 1) - (RANK[parentTier] ?? 1));
       record.parent = h.router?.choice ? { ...h.router.choice, role: "parent" } : record.parent;
       if ((decided?.status === "done" || decided?.status === "skipped") && record.parent?.model) Object.assign(decided, { chose: record.parent.model, ...(record.parent.reasoningEffort && { choseEffort: record.parent.reasoningEffort }) });
       record.reason = chosen.reason;
-      Object.assign(record, { rule: chosen.rule, policyVersion: chosen.policyVersion });
+      Object.assign(record, { rule: record.keptPlan ? "keep-plan" : chosen.rule, policyVersion: chosen.policyVersion });
       if (chosen.limit) Object.assign(record, { limit: chosen.limit, wanted: chosen.wanted });
       record.pattern = "single";
       if (decided?.status === "done") Object.assign(decided, { pattern: chosen.pattern, ...(chosen.reason && { reason: chosen.reason }) });
@@ -1916,7 +2034,11 @@ export class Router {
       const writable = chat.mode !== "plan" && !task.readOnlyWorker && this.ws.effectiveApproval?.(chat) !== "read";
       const workFolder = folder ?? this.ws.projects?.folderFor?.(chat) ?? (this.ws.dir && bot?.id ? join(this.ws.dir, "files", bot.id) : null);
       const plan = await this.planLegs(chat, run, task, { router, env, needs, chosen, h, level, record, writable, workFolder, sandboxed: !speaker, hard: isHardTurn(scores) });
-      if (!plan) return;
+      if (!plan) {
+        // A workflow whose legs had no healthy model is Single on the (healthy) root: never a broken multi-leg plan.
+        if (env.skipped.size) record.healthFallback = (record.healthFallback ?? 0) + 1;
+        return;
+      }
       if (!live()) return void (await this.endTurn(run, task));
       // Kept with the turn, never saved: it is the turn's own working data.
       Object.defineProperty(record, "plan", { value: plan, writable: true, configurable: true, enumerable: false });
@@ -1931,6 +2053,14 @@ export class Router {
       // A plan that never got to run (an error, a superseded turn) leaves no worktree behind.
       if (!record.plan && task.routerSandbox) await this.endTurn(run, task, record).catch(() => {});
       record.parent ??= this.resolve(routerChoice(level), h) ?? undefined;
+      // Every pool model this plan skipped as held or failing lately, for the trace and the ledger (Usage counts them).
+      if (env?.skipped?.size) record.healthSkipped = [...env.skipped].slice(0, 12).map(([model, why]) => ({ model, why }));
+      // What the next turn's keep-plan reads: the plan this one ran, and how far the work was above its root.
+      // Its scores ride along so a decision timeout next turn can plan the same way again.
+      if (h.router?.choice && record.reason !== "superseded") {
+        const kept = record.scores ?? (record.keptPlan ? h.router.last?.scores : undefined);
+        h.router.last = { pattern: record.pattern, gap: record.gap ?? 0, rule: record.rule, at: Date.now(), ...(kept && { scores: kept }) };
+      }
       try {
         this.ws.save();
       } catch (error) {
@@ -2002,6 +2132,8 @@ export class Router {
         readonly: !spec.writable,
         routerWorker: true,
         ...(spec.waitMs && { waitMs: spec.waitMs }),
+        // A policy budget is the limit, shorter or longer than the child-work default.
+        ...(spec.exactWait && { exactWait: true }),
         ...(spec.parentAgentId && { parentAgentId: spec.parentAgentId }),
         // A worker works where its parent does (a Project speaker works in its own bot folder, not the project's).
         ...(spec.folder && { folder: spec.folder }),
@@ -2125,7 +2257,7 @@ export class Router {
       }
       const catalog = await this.ws.models().catch(() => []);
       const env = this.env(catalog);
-      const limited = effective.depth >= MAX_DEPTH;
+      const limited = effective.depth >= workflowDepthOf(LEVELS[level] ?? LEVELS.balanced);
       const baseTier = selection ? inferTier({ id: selection.model }) : LEVELS[level].parent;
       const forcedTier = forced === "cascade" ? TIER_OF_RANK[Math.max(1, RANK[baseTier] ?? 1)] : baseTier;
       const chosen = limited
@@ -2149,18 +2281,19 @@ export class Router {
     // A fresh child runs at the tier its work needs, or at the rule's own root when the rule names one.
     const childTier = chosen.rootSet ? chosen.root : required;
     const found = pick(router, childTier, env, { needs });
-    if (!found) return { selection: null, pattern: "single", policy: effective, trace: { ...trace, fallback: trace.fallback ?? "no-pool-model" } };
+    const skipped = () => (env.skipped?.size ? { healthSkipped: [...env.skipped].slice(0, 12).map(([model, why]) => ({ model, why })) } : {});
+    if (!found) return { selection: null, pattern: "single", policy: effective, trace: { ...trace, ...skipped(), fallback: trace.fallback ?? "no-pool-model" } };
     const hard = isHardTurn(scores);
     const effort = opts.explicit?.effort && (found.offered.efforts ?? []).includes(opts.explicit.effort) ? opts.explicit.effort : effortFor(level, found.offered, { hard, role: "child", efforts: chosen.efforts });
     const selection = selectionOf(found, effort);
     if (opts.explicit?.pattern) {
       const forced = opts.explicit.pattern;
-      const limited = forced !== "single" && effective.depth >= MAX_DEPTH;
+      const limited = forced !== "single" && effective.depth >= workflowDepthOf(table);
       const forcedTier = forced === "cascade" ? TIER_OF_RANK[Math.max(1, RANK[found.tier] ?? 1)] : found.tier;
       const rule = "dispatch." + forced;
       chosen = limited ? { pattern: "single", required, reason: "dispatch-pattern", limit: "depth", wanted: forced, rule } : { pattern: forced, required: forcedTier, reason: "dispatch-pattern", rule, critics: forcedCritics(level) };
     }
-    Object.assign(trace, { reason: chosen.reason, rule: chosen.rule, ...(chosen.limit && { limit: chosen.limit, wanted: chosen.wanted }), parent: { ...selection, role: "child", tier: found.tier }, ...(scores && { scores }) });
+    Object.assign(trace, { reason: chosen.reason, rule: chosen.rule, ...(chosen.limit && { limit: chosen.limit, wanted: chosen.wanted }), parent: { ...selection, role: "child", tier: found.tier }, ...(scores && { scores }), ...skipped() });
     return { selection, pattern: chosen.pattern, chosen, policy: effective, trace, env, needs, level, scores, tier: found.tier };
   }
 
@@ -2201,7 +2334,7 @@ export class Router {
       const dispatchCost = hasDecisionSpend ? (Number.isFinite(rawApi) && !t.spend.unpriced ? rawApi : null) : 0;
       this.ws.recordDecisionUsage?.(
         { provider: t.decisionModel.provider, model: t.decisionModel.model, kind: "router", input: t.spend.input, output: t.spend.output, ...(Number.isFinite(t.spend.cost) && { cost: t.spend.cost }), latencyMs: t.decision?.latencyMs, botId: run.agent?.botId },
-        { saving: { routedTokens: 0, savedTokens: 0, savedUsd: dispatchCost === null ? null : -dispatchCost, pattern: t.pattern, job: t.job } },
+        { saving: { routedTokens: 0, savedTokens: 0, savedUsd: dispatchCost === null ? null : -dispatchCost, pattern: t.pattern, job: t.job, ...routerCounters(t) } },
       );
     }
     this.ws.save?.();
@@ -2233,10 +2366,13 @@ export class Router {
       const trace = routerTrace({ ...r, decision: r.decisionModel ? { model: r.decisionModel.model, ...(r.decision?.latencyMs !== undefined && { latencyMs: r.decision.latencyMs }) } : undefined });
       const reply = chat.messages.findLast?.((m) => m.role === "assistant" && m.runId === run.id && !m.interim && (!speaker || m.botId === r.botId));
       if (reply) reply.router = trace;
-      if (r.decisionModel || saving.routedTokens) {
+      // A decision call, a saving or a v2.3 counter goes on the ledger. A turn with no decision call is a routed
+      // turn there, never a call (decision-savings.mjs counts `calls` only for entries with a model).
+      const counters = routerCounters(r);
+      if (r.decisionModel || saving.routedTokens || Object.keys(counters).length) {
         this.ws.recordDecisionUsage?.(
           { provider: r.decisionModel?.provider, model: r.decisionModel?.model, kind: "router", input: r.spend.input, output: r.spend.output, ...(Number.isFinite(r.spend.cost) && { cost: r.spend.cost }), latencyMs: r.decision?.latencyMs, botId: (speaker && r.botId) || (run.agent?.botId ?? chat.botId), ...(chat.projectId && { projectId: chat.projectId }) },
-          { saving: { routedTokens: saving.routedTokens, savedTokens: saving.savedTokens, savedUsd: saving.savedUsd, model: saving.frontier, pattern: r.pattern, ...(r.job && { job: r.job }) } },
+          { saving: { routedTokens: saving.routedTokens, savedTokens: saving.savedTokens, savedUsd: saving.savedUsd, model: saving.frontier, pattern: r.pattern, ...(r.job && { job: r.job }), ...counters } },
         );
       }
     } catch (error) {
