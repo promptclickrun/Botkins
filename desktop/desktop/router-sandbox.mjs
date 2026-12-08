@@ -10,7 +10,7 @@
 //   the draft was accepted or repaired. `removeSandbox` removes the worktree and prunes it, on every ending.
 // Git runs with the repository's own programs off (projects.mjs SAFE, filter and merge drivers overridden).
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { ENV, filterOverrides, SAFE } from "./projects.mjs";
 
@@ -20,10 +20,11 @@ export const LIMITS = { maxBuffer: 32 * 1024 * 1024 };
 export const OVERFLOW = -2;
 
 /**
- * Runs git in `cwd`. Resolves `{ code, stdout, stderr }`; never throws. `input` goes to its stdin. Output past
+ * Runs git in `cwd`. Resolves `{ code, stdout, stderr }`; never throws. `input` (a string or a Buffer) goes to its
+ * stdin; with `raw`, stdout is a Buffer of git's exact bytes. Output past
  * LIMITS.maxBuffer kills git and resolves code OVERFLOW, never a partial stdout with git's own success code.
  */
-export async function git(cwd, args, { input, env } = {}) {
+export async function git(cwd, args, { input, env, raw = false } = {}) {
   const overrides = await filterOverrides(cwd).catch(() => []);
   return new Promise((resolve) => {
     let child;
@@ -56,7 +57,9 @@ export async function git(cwd, args, { input, env } = {}) {
       clearTimeout(timer);
       if (overflow) return resolve({ code: OVERFLOW, stdout: "", stderr: "git printed more than " + max + " bytes" });
       if (timedOut) return resolve({ code: -1, stdout: "", stderr: "git timed out" });
-      resolve({ code: code ?? -1, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
+      // `raw`: stdout as the exact bytes git wrote (a patch to apply); otherwise decoded as UTF-8 text.
+      const bytes = Buffer.concat(out);
+      resolve({ code: code ?? -1, stdout: raw ? bytes : bytes.toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
     });
     child.stdin.on("error", () => {});
     if (input !== undefined) child.stdin.end(input);
@@ -210,16 +213,52 @@ export async function applySandbox(box, dataDir, { live = () => true } = {}) {
   if (!box?.path || !existsSync(box.path)) return { applied: false, files: 0, error: "the sandbox is gone" };
   const now = await snapshot(box.path, join(dataDir, "scratch", "router"));
   if (!now) return { applied: false, files: 0, error: "the sandbox couldn't be read" };
-  const patch = await diffTrees(box.path, box.base, now, { binary: true });
+  if (now === box.base) return { applied: true, files: 0 };
+  // The patch stays the exact bytes git wrote, from `git diff` through both `git apply` runs: a file that isn't UTF-8
+  // (Latin-1, Shift-JIS, a lone byte) must arrive byte for byte. Only git's messages are decoded.
+  const d = await git(box.path, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--binary", "--full-index", box.base, now], { raw: true });
   // A diff git couldn't give in full is never applied: the work stays in the sandbox.
-  if (patch === null) return { applied: false, files: 0, error: "the changes couldn't be read in full" };
-  if (!patch.trim()) return { applied: true, files: 0 };
-  const files = (patch.match(/^diff --git /gm) ?? []).length;
+  if (d.code !== 0 || !Buffer.isBuffer(d.stdout)) return { applied: false, files: 0, error: "the changes couldn't be read in full" };
+  const patch = d.stdout;
+  if (!patch.length) return { applied: true, files: 0 };
+  const files = (patch.toString("latin1").match(/^diff --git /gm) ?? []).length;
   const check = await git(box.root, ["apply", "--check", "--binary", "--whitespace=nowarn", "-"], { input: patch });
   if (check.code !== 0) return { applied: false, files, error: (check.stderr.trim().split("\n").at(-1) || "the patch doesn't apply").slice(0, 300) };
   if (!live()) return { applied: false, files, error: "the turn was stopped" };
   const r = await git(box.root, ["apply", "--binary", "--whitespace=nowarn", "-"], { input: patch });
-  return r.code === 0 ? { applied: true, files } : { applied: false, files, error: (r.stderr.trim().split("\n").at(-1) || "git apply failed").slice(0, 300) };
+  if (r.code !== 0) return { applied: false, files, error: (r.stderr.trim().split("\n").at(-1) || "git apply failed").slice(0, 300) };
+  // Confirm byte fidelity: every changed file in the chat's folder must now hold exactly the sandbox's blob.
+  const verified = await sameBlobs(box, now);
+  // Applied but not byte for byte: say so, and the caller keeps the worktree with the exact draft.
+  return verified === true ? { applied: true, files } : { applied: false, partial: true, files, error: "applied, but " + verified };
+}
+
+/**
+ * True when every file the sandbox changed now holds, in the chat's repository, exactly the sandbox's bytes (deleted
+ * files gone, symlinks pointing at the same target); otherwise a short reason. Read straight from both folders.
+ */
+async function sameBlobs(box, tree) {
+  const changes = await changedPaths(box.path, box.base, tree);
+  if (!changes) return "the changes couldn't be listed";
+  for (const { status, paths } of changes) {
+    const path = paths.at(-1);
+    const from = join(box.path, path);
+    const to = join(box.root, path);
+    if (status === "D") {
+      if (existsSync(to)) return path + " was not removed";
+      continue;
+    }
+    try {
+      const a = lstatSync(from);
+      const b = lstatSync(to);
+      if (a.isSymbolicLink() || b.isSymbolicLink()) {
+        if (!(a.isSymbolicLink() && b.isSymbolicLink() && readlinkSync(from) === readlinkSync(to))) return path + " doesn't match the draft";
+      } else if (!readFileSync(from).equals(readFileSync(to))) return path + " doesn't match the draft byte for byte";
+    } catch {
+      return path + " couldn't be compared";
+    }
+  }
+  return true;
 }
 
 const keepMarker = (path) => path + ".keep";

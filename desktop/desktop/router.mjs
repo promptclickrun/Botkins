@@ -1677,6 +1677,7 @@ export class Router {
     // Kept, not lost: the work stays in its worktree for the person to bring in by hand, also across a restart.
     plan.keepSandbox = true;
     await keepSandbox(box).catch(() => {});
+    if (result.partial) return { append: "\n\n(Botkins Router applied these changes, but your folder's git settings changed some of them (" + result.error.replace(/^applied, but /, "") + "). The exact changes are kept in " + box.path + ".)" };
     return { append: "\n\n(Botkins Router couldn't apply these changes to your folder: " + result.error + ". They are kept in " + box.path + ".)" };
   }
   /** The end of a routed turn, however it ended: its throwaway worktree is removed (unless it holds work to keep). */

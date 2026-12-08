@@ -853,3 +853,60 @@ test("withheld diff: copying an unchanged plain file and a typechange (file to s
   assert.ok(diff.includes(JSON.stringify("notes.txt")) && diff.includes(JSON.stringify("id_ed25519")), "both named as withheld");
   assert.match(diff, /diff --git a\/copy\.js b\/copy\.js/);
 });
+
+test("apply is byte for byte: Latin-1 text, a lone invalid byte and binary data reach the checkout exactly", async (t) => {
+  const dir = repo(t);
+  const data = mkdtempSync(join(tmpdir(), "botkins-one-root-data-"));
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  writeFileSync(join(dir, "old-latin1.txt"), Buffer.from([0x6e, 0x61, 0xef, 0x76, 0x65, 0x0a])); // "naïve" in Latin-1
+  gitIn(dir, "add", "-A");
+  gitIn(dir, "commit", "-qm", "latin1");
+  const box = await createSandbox(dir, data, "bytes");
+  const files = {
+    "cafe.txt": Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]), // "café" in Latin-1 (new file)
+    "old-latin1.txt": Buffer.from([0x6e, 0x61, 0xef, 0x76, 0x65, 0x0a, 0x63, 0x61, 0x66, 0xe9, 0x0a]), // edited
+    "lone.txt": Buffer.from([0x61, 0x80, 0x62, 0xff, 0x0a]),
+    "blob.bin": Buffer.from(Array.from({ length: 300 }, (_, i) => (i * 37) % 256)),
+  };
+  for (const [name, bytes] of Object.entries(files)) writeFileSync(join(box.path, name), bytes);
+  const result = await applySandbox(box, data);
+  assert.deepEqual(result, { applied: true, files: 4 });
+  for (const [name, bytes] of Object.entries(files)) assert.deepEqual([...readFileSync(join(dir, name))], [...bytes], name + " byte for byte");
+  await removeSandbox(box);
+});
+
+test("Cascade accept of a Latin-1 edit: the checkout holds the draft's exact bytes", async (t) => {
+  const folder = repo(t);
+  const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);
+  const { ws } = setup(t, { judge: "SCORE: 5\ngreat", rootWrites: (dir) => writeFileSync(join(dir, "menu.txt"), latin1), ...CASCADE });
+  await ws.setRouter({ enabled: true, pool: balancedPool });
+  const chatId = cascadeChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  await ws.send(chatId, "find the race in the scheduler and fix it");
+  await settle(ws);
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.equal(run.router.applied?.error, undefined, JSON.stringify(run.router.applied));
+  assert.deepEqual([...readFileSync(join(folder, "menu.txt"))], [...latin1], "63 61 66 e9 0a, not ef bf bd");
+});
+
+test("apply fails closed when the checkout doesn't end up byte for byte the draft (a clean filter rewrites it)", async (t) => {
+  const dir = repo(t);
+  const data = mkdtempSync(join(tmpdir(), "botkins-one-root-data-"));
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const box = await createSandbox(dir, data, "eol");
+  // The chat's repository converts line endings on checkout: what git apply writes is not the draft's bytes.
+  gitIn(dir, "config", "core.autocrlf", "true");
+  gitIn(dir, "config", "core.eol", "crlf");
+  writeFileSync(join(dir, ".gitattributes"), "*.txt text eol=crlf\n");
+  writeFileSync(join(box.path, "notes.txt"), "one\ntwo\n");
+  const result = await applySandbox(box, data);
+  if (result.applied) {
+    // Some git builds keep LF here: then the bytes must really match.
+    assert.deepEqual([...readFileSync(join(dir, "notes.txt"))], [...Buffer.from("one\ntwo\n")]);
+  } else {
+    assert.equal(result.partial, true);
+    assert.match(result.error, /doesn't match the draft byte for byte/);
+    assert.equal(readFileSync(join(box.path, "notes.txt"), "utf8"), "one\ntwo\n", "the exact draft is still in the sandbox");
+  }
+  await removeSandbox(box);
+});
