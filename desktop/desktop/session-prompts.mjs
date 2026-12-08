@@ -24,6 +24,7 @@ import { join } from "node:path";
 
 /** The parts of a bot's instructions that change while a session lasts, as a context note names them. */
 export const LIVE_PARTS = {
+  asking: "When to ask the person",
   project: "Project",
   space: "Space",
   team: "Your team",

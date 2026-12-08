@@ -181,9 +181,12 @@ test("model and approval changes apply to the open session; changed instructions
   await ws.send(id, "One");
   await ws.send(other, "Hello");
   // Closing a session makes the next one slow to start, so these change the session in place.
-  ws.setPreferences({ approval: "all" });
   await ws.setModel("chat", id, { model: "gpt-x", reasoningEffort: "high" });
   await ws.send(id, "Two");
+  // Approve-all changes when the bot asks (a live part): the open session is told, not reopened.
+  ws.setPreferences({ approval: "all" });
+  await ws.send(id, "Two again");
+  assert.match(log.sent.findLast(([session]) => session === id)[1], /When to ask the person/);
   assert.deepEqual([log.disconnected, log.resumed], [[], []], "nothing was closed or reopened");
   assert.deepEqual(log.modes, [[id, "allow-all"]]);
   assert.deepEqual(log.models, [[id, "gpt-x", "high"]]);

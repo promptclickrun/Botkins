@@ -105,6 +105,7 @@ import {
   appearanceField,
   changeSettings,
   clarificationMessage,
+  AUTONOMY_GUIDANCE,
   compactOnResumeField,
   COMPACT_ON_RESUME_DEFAULT,
   AUTO_COMPACT_PERCENT_DEFAULT,
@@ -2374,12 +2375,13 @@ export class Workspace {
   instructionParts(chat, bot, { deferredToolsLine = "" } = {}) {
     const interactive = !chat.helper && !chat.panelId;
     const folder = this.artifactEvents.folder(chat, bot.id);
+    const autonomous = this.effectiveApproval(chat) === "all";
     const head =
       "You are " + bot.name + ", " + bot.role + ". You are working in Botkins." +
       (chat.helper ? "" : BOTKINS_MAP) +
       HARNESS_NOTICES +
       (chat.helper ? "" : scratchGuidance(this.dir)) +
-      (chat.helper ? "" : "\nConfirm an action only after its tool succeeds." + clarificationMessage(this.state.settings) + ROUTINE_CONFIRM) +
+      (chat.helper ? "" : "\nConfirm an action only after its tool succeeds." + ROUTINE_CONFIRM) +
       (interactive
         ? REACTION_GUIDANCE +
           deliveryGuidance(folder, !chat.createdBy || chat.createdBy === "owner") +
@@ -2407,6 +2409,9 @@ export class Workspace {
           (!chat.helper && bot.clarificationInstructions ? "\nFor this bot, ask the person in these situations: " + bot.clarificationInstructions : ""),
       },
       live: {
+        // When to ask the person. Live, so switching approvals to approve everything (working as if
+        // the person is away) is told to an open session instead of reopening it.
+        asking: chat.helper ? "" : (autonomous ? AUTONOMY_GUIDANCE : "") + clarificationMessage(this.state.settings, { autonomous }),
         project: this.projects.context(chat, bot),
         space: this.spaces.context(chat),
         team: this.teamwork.brief(bot, chat),
@@ -2431,7 +2436,7 @@ export class Workspace {
   /** The instructions a session is given, from instructionParts (without the memory, which is the session's `context`). */
   composeInstructions({ fixed, live }) {
     // (A record from before working notes has no `notes` part: its session is told of it as a change.)
-    return fixed.head + (fixed.deferredTools ?? "") + live.project + live.space + fixed.group + live.team + live.subagents + (live.router ?? "") + live.wiki + (live.notes ?? "") + (fixed.sessions ?? "") + fixed.extra + (fixed.channel ?? "") + fixed.profile + fixed.own;
+    return fixed.head + (live.asking ?? "") + (fixed.deferredTools ?? "") + live.project + live.space + fixed.group + live.team + live.subagents + (live.router ?? "") + live.wiki + (live.notes ?? "") + (fixed.sessions ?? "") + fixed.extra + (fixed.channel ?? "") + fixed.profile + fixed.own;
   }
   /** What a bot is told at the start of a conversation, as it is now. */
   instructionsFor(chat, bot) {
@@ -3640,6 +3645,7 @@ export class Workspace {
       model: hosted?.model ?? choice,
       ...(hosted && { inference: hosted.inference }),
       approval: this.effectiveApproval(chat),
+      autonomous: this.effectiveApproval(chat) === "all",
       // How long a provider that can choose keeps the prompt cache (Settings › General › Keep prompt cache longer).
       cacheRetention: this.state.settings.longPromptCache === false ? "short" : "long",
       // Auto-compaction threshold (% of context window, default 50%) and retention floor (% kept verbatim, default 20%).

@@ -10,7 +10,7 @@ import { scrubText,scrubDetails } from './gate.mjs';
 import { closeMcp } from './mcp.mjs';
 import { Admission } from './capabilities/steering.capability.mjs';
 
-const facts = ['folder','coding','sourcesOnly','temporary','unattended','instructions','context','cacheRetention','compaction','inference','model','sessionId','established','hasReplies','nativeDialogs','packages','maxOutputTokens'];
+const facts = ['folder','coding','sourcesOnly','temporary','unattended','autonomous','instructions','context','cacheRetention','compaction','inference','model','sessionId','established','hasReplies','nativeDialogs','packages','maxOutputTokens'];
 const declarations = tools => (tools ?? []).map(({name,description,parameters,defer}) => ({name,description,parameters,defer}));
 
 // Owns workspace handlers, grant state and the current claim on a remote AgentSession.

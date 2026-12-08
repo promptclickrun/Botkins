@@ -363,8 +363,19 @@ export const clarificationPrompts = {
   changes: "Ask before making a consequential or difficult-to-reverse change.",
 };
 
-export function clarificationMessage(settings) {
+// With approvals set to approve everything, a bot works as if the person is away. Said gently: a
+// prompt that spells out how to reach the person makes a model reach for them all the time.
+export const AUTONOMY_GUIDANCE =
+  "\n\n## Working on your own\nThe person has approved everything and may not be around to answer. Keep working until the task is done: decide instead of asking, make reasonable assumptions and say what you assumed, and when one approach fails, try another before calling it impossible. Ask only in the situations listed below, if any.";
+
+/**
+ * When bots ask the person. `autonomous` (approvals set to approve everything) drops the stock
+ * "missing detail" and "choices" prompts so a bot decides instead; a stock "changes" prompt and
+ * the person's own written situations still hold, since the person chose those.
+ */
+export function clarificationMessage(settings, { autonomous = false } = {}) {
   const lines = settings.clarify
+    .filter((key) => !autonomous || key === "changes")
     .map((key) => clarificationPrompts[key])
     .filter(Boolean);
   if (settings.clarificationInstructions)
