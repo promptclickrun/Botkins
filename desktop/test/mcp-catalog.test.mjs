@@ -681,3 +681,102 @@ test("uninstalling a plugin mid-list drops its list and queued re-list, closes i
   assert.equal(ws.mcpApps.catalog.toolsFor(plugin.id), null);
   assert.equal(ws.sqlite.db.prepare("SELECT COUNT(*) AS n FROM mcp_tool_catalog WHERE server_id = ?").get(plugin.id).n, 0);
 });
+
+/** A chat and a live turn for a bot, so a tool handler may run; `ask` answers the approval prompt. */
+function liveTurn(ws, bot, ask) {
+  const chatId = ws.createChat(bot.id);
+  const task = { stopped: false };
+  ws.active.set(chatId, task);
+  if (ask) ws.interactions.permission = ask;
+  return { chat: ws.chat(chatId), task };
+}
+
+test("a sign-in change drops connections and lists, and a call or approval from before it stops", async (t) => {
+  const { make, names } = catalogSetup(t, { tools: [tool("get_time"), tool("set_alarm", { annotations: {} })] });
+  const ws = make();
+  const bot = ws.state.bots[0];
+  await names(ws);
+  const routed = await ws.mcpApps.prepare(bot, { routeAll: true });
+  await ws.mcpApps.fetchList(routed.get("clock").server);
+  assert.equal(ws.mcpApps.upstreams.size, 1);
+  // Signed out and in as another account while the person was asked.
+  const { chat, task } = liveTurn(ws, bot, async () => {
+    ws.releaseServerSessions();
+    return { allow: true };
+  });
+  const byName = Object.fromEntries(ws.mcpApps.tools(bot, chat, { id: "r" }, task, routed).map((t) => [t.name, t]));
+  await assert.rejects(byName.clock__set_alarm.handler({}), /changed while you were asked/);
+  assert.equal(ws.mcpApps.authGeneration, 1);
+  assert.equal(ws.mcpApps.upstreams.has("clock-id") && ws.mcpApps.upstreams.get("clock-id").list != null, false, "no list from the old sign-in is kept");
+  // The rows stay, and a new call lists on a connection made with the new sign-in.
+  assert.deepEqual(await names(ws), ["get_time", "set_alarm"]);
+  const before = ws.mcpApps.upstreams.get("clock-id");
+  ws.releaseServerSessions();
+  assert.notEqual(ws.mcpApps.upstreams.get("clock-id"), before ?? 1);
+  const result = await byName.clock__get_time.handler({});
+  assert.ok(result);
+});
+
+test("a server switched off, taken from the bot or set to Off after the turn began neither connects nor runs", async (t) => {
+  const { make, server, names } = catalogSetup(t);
+  const ws = make();
+  const bot = ws.state.bots[0];
+  await names(ws);
+  const routed = await ws.mcpApps.prepare(bot, { routeAll: true });
+  ws.mcpApps.disconnect();
+  let connects = 0;
+  const real = ws.mcpApps.connect;
+  ws.mcpApps.connect = (s) => (connects++, real(s));
+  const { chat, task } = liveTurn(ws, bot);
+  const handler = () => ws.mcpApps.tools(bot, chat, { id: "r" }, task, routed).find((t) => t.name === "clock__get_time").handler({});
+  server(ws).enabled = false;
+  await assert.rejects(handler(), /is switched off/);
+  server(ws).enabled = true;
+  bot.mcpOff = ["clock-id"];
+  await assert.rejects(handler(), /is off for this bot/);
+  bot.mcpOff = [];
+  ws.setBotToolPolicy(bot.id, "mcp:clock", "off", { scope: "family" });
+  await assert.rejects(handler(), /is set to Off/);
+  assert.equal(connects, 0, "nothing connected");
+  ws.setBotToolPolicy(bot.id, "mcp:clock", null, { scope: "family" });
+  // Switched off while its list was being checked (after a wait): the call stops before it is sent.
+  ws.mcpApps.connect = (s) => {
+    const up = real(s);
+    const tools = up.tools.bind(up);
+    up.tools = async () => ((server(ws).enabled = false), tools());
+    return up;
+  };
+  await assert.rejects(handler(), /is switched off/);
+});
+
+test("a plugin edited while the person was asked stops the call; a removed server is never opened", async (t) => {
+  const { make } = catalogSetup(t);
+  const ws = make();
+  const bot = ws.state.bots[0];
+  const row = { preview: { id: "alpha" }, enabled: true, bots: "all", revision: "r1", values: { TOKEN: "vault:a" } };
+  ws.plugins.records.push(row);
+  const plugin = { id: "plugin-mcp:alpha:files", name: "files", _directConfig: { type: "stdio", command: "x" }, enabled: true };
+  let connects = 0;
+  ws.mcpApps.connect = () => (connects++, { key: "k", list: null, close: async () => {}, async tools() { return (this.list = [tool("write", { annotations: {} })]); }, call: async () => ({ content: [{ type: "text", text: "wrote" }] }) });
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(plugin), [tool("write", { annotations: {} })]);
+  const routed = new Map([["files", { server: plugin, tools: ws.mcpApps.catalog.toolsFor(plugin.id) }]]);
+  const { chat, task } = liveTurn(ws, bot, async () => {
+    // Its settings saved again (another value) while the question was open.
+    ws.plugins.records.splice(ws.plugins.records.indexOf(row), 1, { ...row, values: { TOKEN: "vault:b" } });
+    return { allow: true };
+  });
+  const [write] = ws.mcpApps.tools(bot, chat, { id: "r" }, task, routed);
+  await assert.rejects(write.handler({}), /changed while you were asked/);
+  // Uninstalled: the call never opens the server again.
+  connects = 0;
+  ws.plugins.records.splice(0, ws.plugins.records.length);
+  ws.mcpApps.disconnect();
+  await assert.rejects(write.handler({}), /no longer on for this bot/);
+  assert.throws(() => ws.mcpApps.upstream(plugin), /was removed/);
+  await assert.rejects(ws.mcpApps.fetchList(plugin), /was removed/);
+  // An integration server removed: the same.
+  const gone = ws.integrations.servers[0];
+  ws.integrations.removeServer(gone.id);
+  assert.throws(() => ws.mcpApps.upstream(gone), /was removed/);
+  assert.equal(connects, 0);
+});

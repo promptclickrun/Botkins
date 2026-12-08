@@ -4243,6 +4243,8 @@ export class Workspace {
   /** Open sessions reconnect to their MCP servers: a sign-in changed, so what they hold is out of date. */
   releaseServerSessions() {
     this.clearCatalogs();
+    // Botkins' own MCP connections were made with the old sign-in too.
+    this.mcpApps?.authChanged();
     for (const provider of [...this.providers.list, ...this.providers.harnesses]) provider.releaseSessions({ busy: true }).catch(() => {});
   }
   /**

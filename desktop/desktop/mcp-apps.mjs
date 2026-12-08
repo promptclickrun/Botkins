@@ -349,6 +349,8 @@ export class McpApps {
     this.listing = new Map();
     /** server id (or "plugin:<id>") → a count bumped on removal, so work that started before writes nothing after. */
     this.generations = new Map();
+    /** Bumped on every sign-in change (authChanged). */
+    this.authGeneration = 0;
     /** server id → the start order of the newest list written for it. */
     this.lastListSeq = new Map();
     /** "<id> <key>" → the re-list a tools/list_changed queued behind the list in flight. */
@@ -407,6 +409,8 @@ export class McpApps {
   /** The connection to a server, made again when its settings changed or it was closed. */
   upstream(server) {
     if (this.closing) throw new Error(server.name + " was disconnected: Botkins is stopping.");
+    // A server that was removed (or whose plugin was uninstalled) is never opened again.
+    if (!this.configured(server)) throw new Error(server.name + " was removed, so it wasn't connected.");
     const held = this.upstreams.get(server.id);
     if (held && held.key === serverKey(server) && !held.closed) return held;
     held?.close();
@@ -441,7 +445,12 @@ export class McpApps {
     const slot = ident.id + " " + ident.key;
     const held = this.listing.get(slot);
     if (held) return held;
-    const up = upstream ?? this.upstream(server);
+    let up;
+    try {
+      up = upstream ?? this.upstream(server);
+    } catch (error) {
+      return Promise.reject(error);
+    }
     // A refresh (age, settings, list_changed) asks the server again rather than taking the connection's copy.
     if (fresh) up.list = null;
     const cached = up.list;
@@ -472,16 +481,40 @@ export class McpApps {
    */
   commitGuard(server, ident = this.identity(server), { ordered = false } = {}) {
     const generation = this.generation(ident.id);
+    const auth = this.authGeneration;
+    const plugin = this.pluginPrint(ident.id);
     // A list started later wins over one started earlier that ends after it (`ordered` lists only).
     const seq = ordered ? (this.listSeq = (this.listSeq ?? 0) + 1) : 0;
     return (write = true) => {
-      if (this.closing || this.generation(ident.id) !== generation || !this.configured(server) || this.identity(server).key !== ident.key) return false;
+      if (this.closing || this.generation(ident.id) !== generation || this.authGeneration !== auth || this.pluginPrint(ident.id) !== plugin || !this.configured(server) || this.identity(server).key !== ident.key) return false;
       if (!ordered) return true;
       if (!write) return (this.lastListSeq.get(ident.id) ?? 0) <= seq;
       if ((this.lastListSeq.get(ident.id) ?? 0) > seq) return false;
       this.lastListSeq.set(ident.id, seq);
       return true;
     };
+  }
+  /**
+   * A plugin server's plugin as it is saved now (revision, scope, settings as vault references), or "" for a
+   * server of no plugin: an edit made while a call waited changes it, and the call stops.
+   */
+  pluginPrint(id) {
+    const pluginId = /^plugin-mcp:([^:]+):/.exec(String(id))?.[1];
+    if (!pluginId) return "";
+    const row = this.ws.plugins?.records?.find?.((r) => r?.preview?.id === pluginId);
+    return row ? createHash("sha256").update(JSON.stringify(row)).digest("hex") : "-";
+  }
+  /**
+   * A sign-in changed (signed in, out, or as another account): every connection and every list in flight was
+   * made with the old one, so they go, and calls and approvals that started before it stop
+   * (commitGuard compares this generation). The catalog's rows stay visible; a call checks its tool on a
+   * list from a connection made with the new sign-in.
+   */
+  authChanged() {
+    this.authGeneration++;
+    this.dropSlots("");
+    for (const upstream of this.upstreams.values()) (this.pending ??= []).push(Promise.resolve().then(() => upstream.close()));
+    this.upstreams.clear();
   }
   generation(id) {
     const plugin = /^plugin-mcp:([^:]+):/.exec(id)?.[1];
@@ -848,6 +881,9 @@ export class McpApps {
               const alive = () => {
                 if (task?.stopped || this.ws.closing || (chat && task && !turnLive(this.ws, chat, task))) throw new Error("This turn is no longer active");
                 if (run?.proactive && (!server.enabled || bot.mcpOff?.includes(server.id) || !this.ws.integrations.servers.includes(server))) throw new Error("This proactive source is no longer enabled.");
+                // Switched off, taken from this bot, or set to Off since the turn began: nothing connects or runs.
+                const why = this.blocked(bot, chat, run, task, server, tool);
+                if (why) throw new Error(server.name + " / " + tool.name + " " + why + ", so it wasn't run.");
               };
               alive();
               // The connection is found when the tool is called: a server closed since (idle) or never opened connects now.
@@ -860,6 +896,22 @@ export class McpApps {
     return out;
   }
 
+  /** Why a tool may not run for this bot now (a reason), or "" when it may. Asked before connecting and after every wait. */
+  blocked(bot, chat, run, task, server, tool) {
+    if (server._directConfig) {
+      const pluginId = /^plugin-mcp:([^:]+):/.exec(String(server.id))?.[1];
+      const row = pluginId ? this.ws.plugins?.records?.find?.((r) => r?.preview?.id === pluginId) : null;
+      if (pluginId && Array.isArray(this.ws.plugins?.records) && (!row || !row.enabled || (row.bots !== "all" && !row.bots?.includes?.(bot?.id)))) return "is no longer on for this bot";
+    } else {
+      const current = (this.ws.integrations?.servers ?? []).find((item) => item.id === server.id);
+      if (!current || !current.enabled) return "is switched off";
+      if (bot?.mcpOff?.includes(server.id)) return "is off for this bot";
+    }
+    if (this.ws.mcpServerPolicy?.(bot, server.name)?.setting === "off") return "is set to Off";
+    const decision = this.ws.policyFor?.(bot, chat, run, task, proxyName(server.name, tool.name), { family: this.identity(server).family });
+    if (decision === "off" || decision === "denied") return "is set to Off";
+    return "";
+  }
   /**
    * A call the model made: the text it reads, and a card when the tool has a view. A tool that may
    * change something asks first, as the harness asked for the server's tools before: by the chat's
@@ -877,6 +929,9 @@ export class McpApps {
     let upstream;
     let live = null;
     for (;;) {
+      // Before anything connects (and again after each wait): still allowed, still configured as it was.
+      alive();
+      if (!commit()) throw new Error(server.name + " changed while this call waited, so " + stored.name + " wasn't run. Search for it again.");
       upstream = this.upstream(server);
       const queued = this.relisting.get(slot);
       if (!queued && Array.isArray(upstream.list)) {
