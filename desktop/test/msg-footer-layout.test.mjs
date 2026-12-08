@@ -17,7 +17,7 @@ const outFile = join(new URL(".", import.meta.url).pathname, `.msg-footer-bundle
 const srcDir = new URL("../src/", import.meta.url).pathname;
 
 await build({
-  stdin: { contents: `export { TimelineFold } from "./ChatActivity";`, resolveDir: srcDir, loader: "ts" },
+  stdin: { contents: `export { MessageFooter, TimelineFold } from "./ChatActivity";`, resolveDir: srcDir, loader: "ts" },
   outfile: outFile,
   bundle: true,
   format: "esm",
@@ -46,7 +46,7 @@ try {
 } finally {
   try { unlinkSync(outFile); } catch {}
 }
-const { TimelineFold } = mod;
+const { MessageFooter, TimelineFold } = mod;
 
 const actions = React.createElement("div", { className: "msg-actions", role: "toolbar" }, React.createElement("button", null, "Copy"));
 const fold = (props) => renderToStaticMarkup(React.createElement(TimelineFold, { line: "Worked 42s", count: "9 steps", ...props }));
@@ -58,6 +58,17 @@ test("the inline fold puts its line and rail in the left group and the actions a
   assert.match(row[1], /class="timeline-fold-line"/);
   assert.match(row[1], /class="rail"/);
   assert.doesNotMatch(row[1], /msg-actions/, "the actions are not in the left group");
+});
+
+test("a receipt sits in the left group and the actions are the row's own right child", () => {
+  const receipt = React.createElement("div", { className: "island-slot done inline" }, "Worked 42s · 9 steps");
+  const html = renderToStaticMarkup(React.createElement(MessageFooter, { actions }, receipt));
+  assert.equal(html, '<div class="msg-footer"><div class="msg-footer-main"><div class="island-slot done inline">Worked 42s · 9 steps</div></div><div class="msg-actions" role="toolbar"><button>Copy</button></div></div>');
+});
+
+test("a reply with no receipt keeps the same row: an empty left group, then the actions", () => {
+  const html = renderToStaticMarkup(React.createElement(MessageFooter, { actions }));
+  assert.equal(html, '<div class="msg-footer"><div class="msg-footer-main"></div><div class="msg-actions" role="toolbar"><button>Copy</button></div></div>');
 });
 
 test("a fold that is not inline keeps its plain rail row and no footer", () => {

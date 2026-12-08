@@ -815,6 +815,19 @@ function Elapsed({ since }: { since: number }) {
  * "Worked for 41s · 5 steps" and a chevron, opening to the turn's chapters, with Details for the
  * whole story in the side pane.
  */
+/**
+ * A reply's footer row: what sits under the reply (its receipt, folded line or nothing) fills the row,
+ * and its actions float in at the right end on hover or focus.
+ */
+export function MessageFooter({ children, actions, className }: { children?: ReactNode; actions?: ReactNode; className?: string }) {
+  return (
+    <div className={(className ? className + " " : "") + "msg-footer"}>
+      <div className="msg-footer-main">{children}</div>
+      {actions}
+    </div>
+  );
+}
+
 export function TimelineFold({
   line,
   live = false,
@@ -874,13 +887,10 @@ export function TimelineFold({
   return (
     <section className={"timeline-fold" + (live ? " live" : "") + (inline ? " inline" : "")} aria-label={live ? "Turn status" : "Turn activity"}>
       {inline ? (
-        <div className="turn-rails msg-footer">
-          <div className="msg-footer-main">
-            {foldLine}
-            {todoRail}
-          </div>
-          {inlineActions}
-        </div>
+        <MessageFooter className="turn-rails" actions={inlineActions}>
+          {foldLine}
+          {todoRail}
+        </MessageFooter>
       ) : (
         <div className="turn-rails">
           {foldLine}

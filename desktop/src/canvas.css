@@ -1211,10 +1211,6 @@ article {
   pointer-events: none;
   transition: opacity 0.12s;
 }
-article.assistant > .msg-actions,
-article.command > .msg-actions {
-  margin: 4px 0 0 -6px;
-}
 article.user > .msg-actions {
   position: absolute;
   top: 100%;

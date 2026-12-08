@@ -44,6 +44,12 @@ workspace.runs.unshift({
   todos: [{ id: "t1", title: "Check both files", status: "done" }, { id: "t2", title: "Write the summary", status: "pending" }],
   agents: [{ id: "h1", name: "File reader", description: "Reads the second file", status: "Done", started: now + 12, finished: now + 22 }],
 });
+// A reply with no turn behind it has no receipt: its actions still float in at the footer's right edge.
+const plainChatId = randomUUID();
+workspace.chats.unshift({ id: plainChatId, botId: bot.id, title: "Plain reply", time: now - 1000, established: true, messages: [
+  { role: "user", text: "Say hello", time: now - 1000 },
+  { role: "assistant", text: "Hello there.", time: now - 990 },
+] });
 const groupChatId = randomUUID();
 const groupRunId = randomUUID();
 const groupNow = Date.now();
@@ -131,6 +137,22 @@ try {
   await footerActions.getByRole("button", { name: "Copy message" }).focus();
   await expect(footerActions).toHaveCSS("opacity", "1");
   await footerActions.getByRole("button", { name: "Copy message" }).blur();
+  await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), plainChatId);
+  const plain = page.locator("article.assistant").filter({ hasText: "Hello there." });
+  const plainFooter = plain.locator(".msg-footer");
+  await expect(plainFooter.locator(".island-slot, .timeline-fold-line")).toHaveCount(0);
+  const plainActions = plainFooter.locator("> .msg-actions");
+  await page.mouse.move(0, 0);
+  await expect(plainActions).toHaveCSS("opacity", "0");
+  await plain.hover({ position: { x: 10, y: 6 } });
+  await expect(plainActions).toHaveCSS("opacity", "1");
+  assert.ok((await plainFooter.evaluate((row) => Math.abs(row.getBoundingClientRect().right - row.querySelector(":scope > .msg-actions").getBoundingClientRect().right))) < 1, "a reply with no receipt shows its actions at the right edge");
+  await page.mouse.move(0, 0);
+  await plainActions.getByRole("button", { name: "Copy message" }).focus();
+  await expect(plainActions).toHaveCSS("opacity", "1");
+  await plainActions.getByRole("button", { name: "Copy message" }).blur();
+  await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatId);
+  await expect(page.locator("article.assistant").filter({ hasText: "All done." })).toBeVisible();
   const shots = process.env.TIMELINE_SHOTS;
   if (shots) {
     for (const [name, appearance] of [["ink-light", { theme: "light", backdrop: "clean" }], ["ink-dark", { theme: "dark", backdrop: "clean" }], ["mesh-dark", { theme: "dark", backdrop: "mesh" }], ["botkins-light", { theme: "light", backdrop: "botkins" }]]) {
