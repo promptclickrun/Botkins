@@ -3454,6 +3454,8 @@ export class Workspace {
         oauth: !!cfg.oauth,
         enabled: true,
         _directConfig: cfg,
+        // Taken with the config in Plugins.session(), before this turn's waits.
+        ...(typeof pluginSpec.serverTokens?.[name] === "string" && { _token: pluginSpec.serverTokens[name] }),
         ...(cfg.oauth && {
           _auth: async (reason) => {
             const token = await this.plugins.token(bot.id, { server: name, reason });

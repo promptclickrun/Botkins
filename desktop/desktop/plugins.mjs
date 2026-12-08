@@ -797,6 +797,13 @@ export class Plugins {
         }
       }
     }
+    // Each MCP server's token (desktop/mcp-apps.mjs token), taken here together with its config, before any wait:
+    // a plugin saved, uninstalled or signed out of after this turn began never gets this config opened.
+    spec.serverTokens = {};
+    for (const [name, origin] of Object.entries(spec.serverOrigins ?? {})) {
+      const id = "plugin-mcp:" + origin.pluginId + ":" + origin.name;
+      spec.serverTokens[name] = this.ws.mcpApps?.token?.({ id, name, _directConfig: spec.mcpServers[name] }) ?? null;
+    }
     return spec;
   }
 }

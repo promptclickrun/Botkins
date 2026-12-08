@@ -203,7 +203,13 @@ export class Upstream {
     this.auth = auth;
     this.fetch = fetch;
     this.client = null;
+    /** idle | opening | open | closing | closed */
+    this.state = "idle";
     this.opening = null;
+    this.pendingClient = null;
+    this.pendingTransport = null;
+    this.transportInUse = null;
+    this.closePromise = null;
     this.listing = null;
     this.list = null;
     this.listVersion = 0;
@@ -245,12 +251,17 @@ export class Upstream {
     };
     return config.type === "sse" ? new SSEClientTransport(new URL(config.url), { fetch }) : new StreamableHTTPClientTransport(new URL(config.url), { fetch });
   }
-  /** Connects once; a second caller waits for the first. A closed connection never opens again. */
+  /**
+   * Connects once; a second caller waits for the first. States: idle → opening → open → closing → closed. The
+   * transport is held from the moment it is made (before its program starts), so `close()` in any state stops
+   * it, and a failed handshake cleans it up before the error is returned. A closed connection never opens again.
+   */
   open() {
     this.used = Date.now();
-    if (this.closed) return Promise.reject(new Error(this.server.name + " was disconnected. Try again."));
+    if (this.state === "closing" || this.state === "closed") return Promise.reject(new Error(this.server.name + " was disconnected. Try again."));
     if (this.client) return Promise.resolve(this.client);
     this.opening ??= (async () => {
+      this.state = "opening";
       const client = new Client(
         { name: "Botkins", version: String(this.version) },
         {
@@ -274,20 +285,39 @@ export class Upstream {
         this.listVersion++;
       };
       const path = this.config.type === "stdio" ? await searchPath() : undefined;
-      // Closed while it was looking for the program: nothing is started.
-      if (this.closed) throw new Error(this.server.name + " was disconnected. Try again.");
-      await client.connect(this.transport(path), { timeout: OPEN_MS });
-      // Closed while it was connecting: what just started is stopped too (a stdio server's program).
-      if (this.closed) {
-        await client.close().catch(() => {});
+      // Closed while it looked for the program: nothing is made or started.
+      if (this.state !== "opening") throw new Error(this.server.name + " was disconnected. Try again.");
+      const transport = this.transport(path);
+      this.pendingClient = client;
+      this.pendingTransport = transport;
+      try {
+        await client.connect(transport, { timeout: OPEN_MS });
+      } catch (error) {
+        // A failed or timed-out handshake: the program it started is stopped before the error goes back.
+        await this.stop(client, transport);
+        throw error;
+      } finally {
+        this.pendingClient = null;
+        this.pendingTransport = null;
+      }
+      if (this.state !== "opening") {
+        await this.stop(client, transport);
         throw new Error(this.server.name + " was disconnected. Try again.");
       }
       this.client = client;
+      this.transportInUse = transport;
+      this.state = "open";
       return client;
     })().finally(() => {
       this.opening = null;
+      if (this.state === "opening") this.state = "idle";
     });
     return this.opening;
+  }
+  /** Stops a client and its transport (a stdio program is killed), whatever state they are in. */
+  async stop(client, transport) {
+    await client?.close().catch(() => {});
+    await transport?.close?.().catch(() => {});
   }
   /** The server's tools, every page of them (at most 20 pages). Concurrent callers share one pass. */
   async tools() {
@@ -323,17 +353,34 @@ export class Upstream {
     const client = await this.open();
     return client.readResource({ uri }, { timeout: OPEN_MS });
   }
-  /** Closes the connection, and waits for one still opening (which then stops what it started). */
-  async close() {
-    this.closed = true;
+  /**
+   * Closes for good, in any state: an open client, a connection still opening (its transport is stopped at
+   * once, so a program that hangs in its handshake dies too), and settles once all of it is cleaned up.
+   */
+  close() {
+    if (this.closePromise) return this.closePromise;
+    this.state = "closing";
     const client = this.client;
+    const transport = this.transportInUse;
+    const pendingClient = this.pendingClient;
+    const pendingTransport = this.pendingTransport;
     const opening = this.opening;
     this.client = null;
+    this.transportInUse = null;
     this.list = null;
     this.listVersion++;
-    await client?.close().catch(() => {});
-    await opening?.catch(() => {});
+    this.closePromise = (async () => {
+      await Promise.allSettled([this.stop(client, transport), this.stop(pendingClient, pendingTransport)]);
+      await opening?.catch(() => {});
+      this.state = "closed";
+    })();
+    return this.closePromise;
   }
+  /** Whether the connection was closed (or is closing): it never opens again. */
+  get closed() {
+    return this.state === "closing" || this.state === "closed";
+  }
+
 }
 
 export class McpApps {
@@ -355,6 +402,8 @@ export class McpApps {
     this.listing = new Map();
     /** server id (or "plugin:<id>") → a count bumped on removal, so work that started before writes nothing after. */
     this.generations = new Map();
+    /** plugin id → the drain of its connections and lists (dropPlugin), awaited by uninstall. */
+    this.draining = new Map();
     /** Bumped on every sign-in change (authChanged). */
     this.authGeneration = 0;
     /** server id → the start order of the newest list written for it. */
@@ -384,9 +433,9 @@ export class McpApps {
       return {};
     }
   }
-  remember(server, views) {
+  remember(server, views, key = serverKey(server)) {
     if (this.closing) return;
-    this.known[server.id] = { key: serverKey(server), views };
+    this.known[server.id] = { key, views };
     try {
       mkdirSync(this.ws.dir, { recursive: true });
       writeAtomic(this.file, JSON.stringify(this.known));
@@ -487,14 +536,30 @@ export class McpApps {
    * Whether work that started now may still write the catalog when it ends: the server is still
    * configured with the same settings, and was not removed (or its plugin uninstalled) meanwhile.
    */
+  /**
+   * The one generation token of a server: its removal generation, the sign-in generation, and the fingerprint
+   * of its settings as saved now (a plugin's saved row, or the integration server's settings key). Every
+   * connection, list, discovery result, catalog write and call compares a token taken when its work began with
+   * this, before it connects and after each wait. A turn takes it with its plugin's `_directConfig`
+   * (Plugins.session), so a plugin saved between the turn and the call is caught too.
+   */
+  token(server) {
+    if (!this.configured(server)) return "removed";
+    // Always the settings as they are now, never a key taken earlier.
+    const now = this.identity(server);
+    const settings = server._directConfig ? this.pluginPrint(now.id) : now.key;
+    return this.generation(now.id) + "|" + this.authGeneration + "|" + settings;
+  }
+  /**
+   * Whether work that began now may still act when it ends: Botkins is not stopping, and the server's token is
+   * the one the work began with (a turn's plugin server: the one taken with its config). `ordered` lists also
+   * keep their start order: a list started later wins over one started earlier that ends after it.
+   */
   commitGuard(server, ident = this.identity(server), { ordered = false } = {}) {
-    const generation = this.generation(ident.id);
-    const auth = this.authGeneration;
-    const plugin = this.pluginPrint(ident.id);
-    // A list started later wins over one started earlier that ends after it (`ordered` lists only).
+    const token = typeof server?._token === "string" ? server._token : this.token(server);
     const seq = ordered ? (this.listSeq = (this.listSeq ?? 0) + 1) : 0;
     return (write = true) => {
-      if (this.closing || this.generation(ident.id) !== generation || this.authGeneration !== auth || this.pluginPrint(ident.id) !== plugin || !this.configured(server) || this.identity(server).key !== ident.key) return false;
+      if (this.closing || token === "removed" || this.token(server) !== token) return false;
       if (!ordered) return true;
       if (!write) return (this.lastListSeq.get(ident.id) ?? 0) <= seq;
       if ((this.lastListSeq.get(ident.id) ?? 0) > seq) return false;
@@ -502,17 +567,11 @@ export class McpApps {
       return true;
     };
   }
-  /**
-   * A plugin server's plugin as it is saved now (revision, scope, settings as vault references), or "" for a
-   * server of no plugin: an edit made while a call waited changes it, and the call stops.
-   */
-  /**
-   * A plugin server as a turn holds it is stale when the plugin was saved since the turn was built (its
-   * `_pluginPrint`): its `_directConfig` may hold the old command or credentials, so it is never opened.
-   */
+  /** A server as a turn holds it, whose token (taken with its config) is no longer current: it is never opened. */
   staleConfig(server) {
-    return server?._directConfig && typeof server._pluginPrint === "string" && server._pluginPrint !== this.pluginPrint(String(server.id));
+    return typeof server?._token === "string" && server._token !== this.token(server);
   }
+  /** A plugin server's plugin as it is saved now (revision, scope, settings as vault references), "-" once uninstalled. */
   pluginPrint(id) {
     const pluginId = /^plugin-mcp:([^:]+):/.exec(String(id))?.[1];
     if (!pluginId) return "";
@@ -542,11 +601,16 @@ export class McpApps {
     for (const [id, upstream] of this.upstreams) {
       if (!String(id).startsWith(prefix)) continue;
       this.upstreams.delete(id);
-      closing.push(Promise.resolve().then(() => upstream.close()));
+      closing.push(upstream.close());
     }
+    // Lists and discovery of its servers still running end too (their connections just closed).
+    for (const map of [this.listing, this.relisting, this.looking]) for (const [slot, work] of map) if (slot.startsWith(prefix)) closing.push(work);
     this.dropSlots(prefix);
-    (this.pending ??= []).push(...closing);
-    return Promise.allSettled(closing).then(() => {});
+    // Kept per plugin, so whoever started this (a save, or an uninstall after it) can await the same drain.
+    const drain = Promise.allSettled([this.draining.get(pluginId), ...closing]).then(() => {});
+    this.draining.set(pluginId, drain);
+    (this.pending ??= []).push(drain);
+    return drain;
   }
   generation(id) {
     const plugin = /^plugin-mcp:([^:]+):/.exec(id)?.[1];
@@ -640,7 +704,8 @@ export class McpApps {
   }
   /** A plugin was uninstalled: the rows of all its servers go. */
   forgetPlugin(pluginId) {
-    // Its connections and their lists go too: a reinstall starts from first contact. Settles once they closed.
+    // Its connections and their lists go too: a reinstall starts from first contact. Settles once they closed,
+    // those an earlier save of it began closing included.
     const drained = this.dropPlugin(pluginId);
     this.catalog.removePrefix("plugin-mcp:" + pluginId + ":");
     return drained;
@@ -737,28 +802,34 @@ export class McpApps {
   /** Looks at a server's tools in the background, once per settings, and keeps whether it has views. */
   discover(server) {
     if (this.closing) return;
-    const key = server.id + " " + serverKey(server);
-    if (this.known[server.id]?.key === serverKey(server) || this.looking.has(key) || this.inBackoff(server)) return;
+    const settings = serverKey(server);
+    const key = server.id + " " + settings;
+    if (this.known[server.id]?.key === settings || this.looking.has(key) || this.inBackoff(server)) return;
+    // Taken before it connects: what it finds is kept only for the settings (and sign-in) it looked with.
+    const commit = this.commitGuard(server);
     const work = (async () => {
-      const upstream = this.upstream(server);
+      let upstream;
       try {
+        upstream = this.upstream(server);
         const tools = await this.fetchList(server, upstream);
         const views = tools.some((tool) => viewOf(tool));
-        if (this.closing) return;
-        this.remember(server, views);
+        if (!commit()) return;
+        this.remember(server, views, settings);
         if (!views && !upstream.usedForReads) {
           if (this.upstreams.get(server.id) === upstream) this.upstreams.delete(server.id);
           await upstream.close();
         }
       } catch {
         // A server that can't be reached is looked at again a while later, not at every turn.
-        if (this.upstreams.get(server.id) === upstream) {
+        if (upstream && this.upstreams.get(server.id) === upstream) {
           this.markFailed(server);
           this.upstreams.delete(server.id);
         }
-        await upstream.close();
+        await upstream?.close();
       }
-    })().finally(() => this.looking.delete(key));
+    })().finally(() => {
+      if (this.looking.get(key) === work) this.looking.delete(key);
+    });
     this.looking.set(key, work);
   }
 
@@ -777,8 +848,8 @@ export class McpApps {
     for (const extra of Array.isArray(extraServers) ? extraServers : []) {
       if (!extra?.name || seenNames.has(extra.name)) continue;
       seenNames.add(extra.name);
-      // A plugin's server keeps the plugin as it was saved when this turn began (staleConfig).
-      if (extra._directConfig && extra._pluginPrint === undefined) extra._pluginPrint = this.pluginPrint(String(extra.id));
+      // A plugin's server carries the token taken with its config (Plugins.session); one built without it takes it now.
+      if (extra._directConfig && extra._token === undefined) extra._token = this.token(extra);
       candidates.push(extra);
     }
     const servers = typeof allowServer === "function" ? candidates.filter((server) => allowServer(server)) : candidates;

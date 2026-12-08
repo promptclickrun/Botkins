@@ -2,7 +2,7 @@
 // configuring an app against a real workspace with a fake model client and a fake vault-backed store.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../cli/main.mjs";
@@ -791,14 +791,14 @@ test("a plugin saved after the turn began is never opened with the turn's old se
   ws.mcpApps.catalog.replace(ws.mcpApps.identity(plugin), [tool("read")]);
   // The turn is built: the plugin's server keeps the plugin as it was then.
   const routed = await ws.mcpApps.prepare(bot, { routeAll: true, extraServers: [plugin] });
-  assert.equal(typeof routed.get("files").server._pluginPrint, "string");
+  assert.equal(typeof routed.get("files").server._token, "string");
   // Saved again before the call (another command or credentials): the turn's copy is stale.
   ws.plugins.records.splice(0, 1, { ...row, revision: "r2", values: { TOKEN: "vault:b" } });
   let connects = 0;
   ws.mcpApps.connect = () => (connects++, { key: "k", list: null, close: async () => {}, async tools() { return (this.list = [tool("read")]); }, call: async () => ({ content: [] }) });
   const { chat, task } = liveTurn(ws, bot);
   const [read] = ws.mcpApps.tools(bot, chat, { id: "r" }, task, routed);
-  await assert.rejects(read.handler({}), /changed since this turn began/);
+  await assert.rejects(read.handler({}), /changed since this turn began|changed while this call waited/);
   assert.equal(connects, 0, "the old settings never started a program");
 });
 
@@ -853,4 +853,107 @@ test("a discovery list that ends as shutdown starts writes nothing, and close() 
   await closed;
   assert.equal(ws.mcpApps.looking.size, 0, "the drain waited for discovery");
   assert.equal(existsSync(file), false, "nothing written after close");
+});
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const waitFor = async (check, ms = 3_000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 20))) if (check()) return true;
+  return check();
+};
+
+test("a plugin saved while the turn is still being built is caught by the token taken with its config", async (t) => {
+  const { make } = catalogSetup(t);
+  const ws = make();
+  const bot = ws.state.bots[0];
+  const row = { preview: { id: "alpha" }, enabled: true, bots: "all", revision: "r1", values: { TOKEN: "vault:a" } };
+  ws.plugins.records.push(row);
+  const plugin = { id: "plugin-mcp:alpha:files", name: "files", _directConfig: { type: "stdio", command: "old-program" }, enabled: true };
+  // Taken where Plugins.session() takes it: with the config, before the turn's routing waits.
+  plugin._token = ws.mcpApps.token(plugin);
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(plugin), [tool("read")]);
+  // Saved again while the turn waits on routing (prepare): the token taken earlier no longer matches.
+  ws.plugins.records.splice(0, 1, { ...row, revision: "r2", values: { TOKEN: "vault:b" } });
+  const routed = await ws.mcpApps.prepare(bot, { routeAll: true, extraServers: [plugin] });
+  let connects = 0;
+  ws.mcpApps.connect = () => (connects++, { key: "k", list: null, close: async () => {}, async tools() { return (this.list = [tool("read")]); }, call: async () => ({ content: [] }) });
+  const { chat, task } = liveTurn(ws, bot);
+  const [read] = ws.mcpApps.tools(bot, chat, { id: "r" }, task, routed);
+  await assert.rejects(read.handler({}), /changed since this turn began|changed while this call waited/);
+  assert.throws(() => ws.mcpApps.upstream(plugin), /changed since this turn began/);
+  assert.equal(connects, 0);
+});
+
+test("uninstall awaits the close its own save began", async (t) => {
+  const { make } = catalogSetup(t);
+  const ws = make();
+  let closedAt = 0;
+  ws.mcpApps.upstreams.set("plugin-mcp:alpha:files", { key: "k", list: null, close: () => new Promise((resolve) => setTimeout(() => ((closedAt = Date.now()), resolve()), 80)) });
+  // save(null) of the uninstall drops the connection first (releaseServerSessions({ pluginId })) ...
+  ws.releaseServerSessions({ pluginId: "alpha" });
+  assert.equal(ws.mcpApps.upstreams.size, 0);
+  // ... and forgetPlugin, called next, still waits for that close.
+  await ws.mcpApps.forgetPlugin("alpha");
+  assert.ok(closedAt > 0, "the drain covered the close the save began");
+});
+
+test("a stdio program hung in its handshake dies on close, and a failed handshake is cleaned up before it returns", async (t) => {
+  const { dir, make } = catalogSetup(t);
+  const ws = make();
+  const pidFile = join(dir, "hang.pid");
+  const hang = { id: "hang-id", name: "hang", type: "stdio", command: process.execPath, args: [new URL("./fixtures/mcp-hang-server.mjs", import.meta.url).pathname], env: {}, enabled: true };
+  ws.state.mcpServers.push(hang);
+  ws.integrations.open = () => ({ BOTKINS_TEST_PID: pidFile });
+  const up = ws.mcpApps.connect(hang);
+  const opening = up.open().catch((error) => error);
+  assert.ok(await waitFor(() => existsSync(pidFile)), "the program started");
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  assert.equal(up.state, "opening");
+  await up.close();
+  assert.equal(up.state, "closed");
+  assert.match(String((await opening)?.message), /disconnected|closed/i);
+  assert.ok(await waitFor(() => !alive(pid)), "the hung program was killed");
+  // Shutdown kills one still opening as well.
+  rmSync(pidFile, { force: true });
+  const ws2 = ws.mcpApps;
+  const again = ws2.upstream(hang);
+  const opening2 = again.open().catch(() => {});
+  assert.ok(await waitFor(() => existsSync(pidFile)));
+  const pid2 = Number(readFileSync(pidFile, "utf8"));
+  await ws2.close();
+  await opening2;
+  assert.ok(await waitFor(() => !alive(pid2)), "shutdown killed the opening program");
+  // A handshake that fails (the program exits at once): its transport is closed before the error comes back.
+  const fresh = make();
+  const badServer = { ...hang, id: "bad", args: ["-e", "process.exit(3)"] };
+  fresh.state.mcpServers.push(badServer);
+  const bad = fresh.mcpApps.connect(badServer);
+  let stopped = 0;
+  const stop = bad.stop.bind(bad);
+  bad.stop = async (...args) => (stopped++, stop(...args));
+  await assert.rejects(bad.open());
+  assert.equal(stopped, 1, "cleaned up before the error was returned");
+});
+
+test("discovery that finishes after the settings changed remembers nothing for the new settings", async (t) => {
+  const { make, server } = catalogSetup(t);
+  const ws = make();
+  let finish;
+  ws.mcpApps.connect = () => ({ key: "k", list: null, close: async () => {}, tools: () => new Promise((resolve) => (finish = resolve)) });
+  const s = server(ws);
+  delete ws.mcpApps.known[s.id];
+  ws.mcpApps.discover(s);
+  await new Promise((resolve) => setImmediate(resolve));
+  // Edited while discovery ran: what it saw (views) belongs to the old settings.
+  s.args = [FIXTURE, "--edited"];
+  finish([tool("get_time", { _meta: { ui: { resourceUri: "ui://clock/view.html" } } })]);
+  await Promise.allSettled([...ws.mcpApps.looking.values()]);
+  assert.equal(ws.mcpApps.known[s.id], undefined, "nothing remembered for the old or the new settings");
+  assert.equal(ws.mcpApps.wanted(s), false);
 });
