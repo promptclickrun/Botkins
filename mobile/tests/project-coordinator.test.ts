@@ -81,7 +81,7 @@ test("the demo: the coordinator answers, keeps a Brief, and a thread's result co
   const [, second] = (backend.state.bots as Bot[]).filter((b) => !b.hidden);
   assert.deepEqual(await client.call("setProjectCoordinator", project.id, { botId: second.id, thinking: "high" }), { botId: second.id, thinking: "high" });
   const id = await client.call<string>("projectChat", project.id);
-  type Room = ChatSummary & { messages: { role: string; agent?: { botId: string }; botId?: string; projectCard?: { kind: string; state: string; chatId?: string } }[] };
+  type Room = ChatSummary & { messages: { role: string; agent?: { botId: string }; botId?: string; projectCard?: { kind: string; state: string; chatId?: string; history?: { state: string }[] } }[] };
   const own = () => (backend.state.chats as Room[]).find((c) => c.id === id)!;
   await client.call("send", id, "What's next?");
   assert.equal(own().messages.find((m) => m.role === "user")?.agent?.botId, second.id, "the coordinator answers when nobody is picked");
@@ -94,7 +94,9 @@ test("the demo: the coordinator answers, keeps a Brief, and a thread's result co
   assert.equal(started.where, "chat");
   for (let i = 0; i < 400 && !own().messages.some((m) => m.projectCard?.state === "finished"); i++) await new Promise((r) => setTimeout(r, 25));
   const cards = own().messages.filter((m) => m.projectCard).map((m) => [m.projectCard!.kind, m.projectCard!.state, m.projectCard!.chatId]);
-  assert.deepEqual(cards, [["thread", "started", started.chatId], ["thread", "finished", started.chatId]]);
+  // One live card per thread: "started" then "finished" is one card, moved to the end, with both in its trail.
+  assert.deepEqual(cards, [["thread", "finished", started.chatId]]);
+  assert.deepEqual(own().messages.find((m) => m.projectCard)!.projectCard!.history?.map((e) => e.state), ["started", "finished"]);
   const status = await client.call<ProjectThreadStatus>("projectThreadStatus", project.id);
   assert.ok(status.threads.some((thread) => thread.chatId === started.chatId && thread.title === "Market"));
   assert.equal(await client.call("setProjectCoordinator", project.id, null), null);

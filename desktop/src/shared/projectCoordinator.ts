@@ -44,7 +44,12 @@ export type ProjectCard = {
   /** A task card's pipeline stage, and whether its gate waits on a person ("task-pipelines-v1"). */
   stage?: string;
   needsYou?: boolean;
+  /** One live card per task or thread (desktop/link/project-cards.mjs): its key, its event number, and its last events. */
+  key?: string;
+  seq?: number;
+  history?: ProjectCardEvent[];
 };
+export type ProjectCardEvent = { state: ProjectCard["state"]; stage?: string; at: number };
 export type CardTone = "positive" | "warning" | "negative" | "accent" | "neutral";
 
 /** A card's state as a short badge, and its tone (Botkins catalog Badge tones). */
@@ -74,6 +79,34 @@ export function cardCaption(card: ProjectCard, botName: (id: string) => string |
   const kind = card.kind === "thread" ? (card.where === "worktree" ? "Worktree thread" : card.where === "checkout" ? "Thread in your checkout" : "Thread") : card.kind === "epic" ? "Epic" : "Task";
   const who = card.botId ? botName(card.botId) : undefined;
   return [kind, who, card.stage ? "at " + card.stage : undefined, card.by === "coordinator" ? "started by the coordinator" : card.by === "pipeline" ? "started by its pipeline" : undefined].filter(Boolean).join(" · ");
+}
+
+/** One step of a card's trail in a word: its pipeline stage while it moves through one, else its state ("Done"). */
+export function trailLabel(event: ProjectCardEvent): string {
+  if (event.stage && (event.state === "review" || event.state === "started")) return event.stage;
+  return cardBadge({ kind: "task", state: event.state }).label;
+}
+
+/**
+ * A card's compact trail ("Spec · Build · Review"), oldest first, with a step that says the same as the one before it
+ * folded in. Empty when the card has only had one event: the badge says it all then.
+ */
+export function cardTrail(card: Pick<ProjectCard, "history">): { label: string; at: number }[] {
+  const steps: { label: string; at: number }[] = [];
+  for (const event of card.history ?? []) {
+    const label = trailLabel(event);
+    if (steps.at(-1)?.label === label) steps[steps.length - 1] = { label, at: event.at };
+    else steps.push({ label, at: event.at });
+  }
+  return steps.length > 1 ? steps : [];
+}
+
+/** A trail step's time: the hour and minute today, else the short date. */
+export function trailTime(at: number, now = Date.now()): string {
+  const date = new Date(at);
+  const today = new Date(now);
+  const sameDay = date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth() && date.getDate() === today.getDate();
+  return sameDay ? date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : date.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
 /** What opening the card leads to: its thread's chat, or its task. */
