@@ -103,6 +103,50 @@ try {
   await expect(page.locator("article.assistant")).toContainText("All done.");
   const order = await page.locator(".chat-column > *").evaluateAll((nodes) => nodes.map((node) => node.textContent ?? ""));
   assert.ok(order.findIndex((text) => text.includes("Continue with the second file")) < order.findIndex((text) => text.includes("All done.")), "the steer stays above the reply");
+  // The reply footer in the narrowest window (760, the window's least width), where the message column
+  // is at most 720px: the receipt has the whole row, and the actions take no room until the message is
+  // hovered or focused, then sit at the row's right edge.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 800));
+  await page.waitForFunction(() => window.innerWidth <= 760);
+  const reply = page.locator("article.assistant").filter({ hasText: "All done." });
+  const footer = reply.locator(".msg-footer");
+  const footerActions = footer.locator("> .msg-actions");
+  await page.mouse.move(0, 0);
+  await expect(footerActions).toHaveCSS("opacity", "0");
+  const rest = await footer.evaluate((row) => {
+    const label = row.querySelector(".island-chip-txt");
+    const main = row.querySelector(".msg-footer-main").getBoundingClientRect();
+    return { clipped: label.scrollWidth > label.clientWidth, main: main.width, row: row.getBoundingClientRect().width, height: row.getBoundingClientRect().height };
+  });
+  assert.ok(rest.row <= 720, "the message column is at most 720px: " + rest.row);
+  assert.equal(rest.clipped, false, "the receipt is not truncated in the narrowest window");
+  assert.equal(rest.main, rest.row, "the receipt group fills the footer row");
+  assert.ok(rest.height <= 32, "the footer stays one row: " + rest.height);
+  const rightEdge = () => footer.evaluate((row) => Math.abs(row.getBoundingClientRect().right - row.querySelector(":scope > .msg-actions").getBoundingClientRect().right));
+  await reply.hover({ position: { x: 10, y: 6 } });
+  await expect(footerActions).toHaveCSS("opacity", "1");
+  assert.ok((await rightEdge()) < 1, "the actions sit at the footer's right edge");
+  await page.mouse.move(0, 0);
+  await expect(footerActions).toHaveCSS("opacity", "0");
+  await footerActions.getByRole("button", { name: "Copy message" }).focus();
+  await expect(footerActions).toHaveCSS("opacity", "1");
+  await footerActions.getByRole("button", { name: "Copy message" }).blur();
+  const shots = process.env.TIMELINE_SHOTS;
+  if (shots) {
+    for (const [name, appearance] of [["ink-light", { theme: "light", backdrop: "clean" }], ["ink-dark", { theme: "dark", backdrop: "clean" }], ["mesh-dark", { theme: "dark", backdrop: "mesh" }], ["botkins-light", { theme: "light", backdrop: "botkins" }]]) {
+      await page.evaluate((appearance) => window.botkins.setPreferences({ appearance }), appearance);
+      await page.locator(`html[data-mode="${appearance.theme}"][data-backdrop="${appearance.backdrop}"]`).waitFor();
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(300);
+      // Whole-window shots: a shot of the element alone scrolls it into view and loses the hover.
+      await page.screenshot({ path: join(shots, `footer-${name}-rest.png`) });
+      await reply.hover({ position: { x: 10, y: 6 } });
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: join(shots, `footer-${name}-hover.png`) });
+    }
+    await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light", backdrop: "clean" } }));
+  }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1200, 800));
   // The chip opens to the finished card, and its Log opens the side pane's Activity tab.
   await doneChip.click();
   await expect(page.locator(".island-card .island-badge")).toHaveText("Finished");

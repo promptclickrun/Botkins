@@ -1605,7 +1605,9 @@ function ChatViewBody({
       if (canInlineReceipt) {
         return (
           <div className="msg-footer">
-            <IslandReceipt inline run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />
+            <div className="msg-footer-main">
+              <IslandReceipt inline run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />
+            </div>
             {actions(message, index)}
           </div>
         );
@@ -1615,7 +1617,7 @@ function ChatViewBody({
           <TimelineFold
             key="completed-fold"
             inline
-                inlineActions={actions(message, index)}
+            inlineActions={actions(message, index)}
             line={line}
             live={false}
             since={run.time}
