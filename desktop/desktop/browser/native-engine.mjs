@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { attachPipeClient } from "./cdp-pipe.mjs";
 import {
   buildChromiumArgs,
+  parseExtraChromiumArgs,
   buildChromiumEnv,
   cleanupStaleSingletonLocks,
   createPrivateProfileDir,
@@ -160,6 +161,8 @@ export class NativeBrowserEngine {
    * @param options.persist         Boolean or getter function for persistent profile (default true).
    * @param options.headless        Legacy boolean override when displayMode is not given.
    * @param options.idleMs          Idle shutdown timeout (default 30 min).
+   * @param options.extraArgs       Extra Chromium flags from code (trusted array, e.g. tests).
+   * @param options.userArgs        The person's extra flags (nativeBrowserArgs): string or getter, filtered.
    * @param options.platform        Optional platform override for tests.
    * @param options.env             Optional env override for tests.
    * @param options.lookup          Optional DNS lookup override for tests.
@@ -182,6 +185,8 @@ export class NativeBrowserEngine {
     this.spawnProcess = options.spawnProcess ?? spawn;
     this.now = options.now ?? Date.now;
     this.extraArgs = Array.isArray(options.extraArgs) ? options.extraArgs : [];
+    // The nativeBrowserArgs setting: a string or a getter. Filtered by parseExtraChromiumArgs at launch.
+    this.userArgsOption = options.userArgs ?? "";
 
     this.child = null;
     this.childExitPromise = null;
@@ -213,6 +218,11 @@ export class NativeBrowserEngine {
       platform: this.platform,
       env: this.env,
     });
+  }
+
+  _userArgs() {
+    const value = typeof this.userArgsOption === "function" ? this.userArgsOption() : this.userArgsOption;
+    return parseExtraChromiumArgs(value).args;
   }
 
   _isPersistent() {
@@ -316,6 +326,7 @@ export class NativeBrowserEngine {
       platform: this.platform,
       env: this.env,
       extraArgs: this.extraArgs,
+      userArgs: this._userArgs(),
     });
     const spawnEnv = buildChromiumEnv({ env: this.env, platform: this.platform });
 

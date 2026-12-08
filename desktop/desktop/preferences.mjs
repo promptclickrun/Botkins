@@ -6,6 +6,7 @@ import { maxChangesField } from "./hill-climber.mjs";
 import { defaultProactive, proactiveField } from "./proactive-settings.mjs";
 import { taskLimitField } from "./task-limits.mjs";
 import { defaultWorkspacePrune, workspacePruneField } from "./workspace-prune.mjs";
+import { validateExtraChromiumArgs } from "./browser/chromium.mjs";
 import {
   DEFAULT_TOOL_LOADING,
   TOOL_LOADING_VALUES,
@@ -285,6 +286,9 @@ export const defaultSettings = {
   nativeBrowserDisplay: "auto",
   // Keep cookies, logins, and site data in Botkins' isolated persistent Chromium profile across restarts.
   nativeBrowserPersist: true,
+  // Extra Chromium flags for the built-in browser, separated by spaces. Flags that weaken its isolation are refused
+  // (desktop/browser/chromium.mjs parseExtraChromiumArgs). Applied the next time the browser starts.
+  nativeBrowserArgs: "",
   // Off by default: live iOS Simulator & Android Emulator host/node viewer (desktop/simulators.mjs).
   deviceSimulators: false,
   // Off by default: opt-in bot tools (simulator_list/open/screenshot/input/close) in attended owner chats only.
@@ -455,6 +459,9 @@ export function changeSettings(settings, patch) {
         if (typeof value !== "boolean") throw new Error("Choose on or off");
         next.nativeBrowser = value;
         next.nativeBrowserPicked = true;
+        break;
+      case "nativeBrowserArgs":
+        next[key] = validateExtraChromiumArgs(value);
         break;
       case "nativeBrowserDisplay":
         if (!["auto", "visible", "headless"].includes(value))

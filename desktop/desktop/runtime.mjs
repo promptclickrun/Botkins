@@ -413,6 +413,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     dataDir,
     displayMode: () => workspace?.state?.settings?.nativeBrowserDisplay ?? "auto",
     persist: () => workspace?.state?.settings?.nativeBrowserPersist !== false,
+    userArgs: () => workspace?.state?.settings?.nativeBrowserArgs ?? "",
     saveScreenshot: (bytes, { chatId } = {}) => {
       const folder = chatId && /^[\w-]{1,80}$/.test(chatId) ? join(dataDir, "files", chatId) : join(dataDir, "browser-shots");
       mkdirSync(folder, { recursive: true, mode: 0o700 });

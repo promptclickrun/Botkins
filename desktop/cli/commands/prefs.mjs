@@ -48,6 +48,7 @@ const KEYS = [
   ["selfImprovement", "on | off", "Bots learn from your corrections and their own failures (each bot's own switch is `botkins bots learning`)"],
   ["nativeBrowser", "on | off", "Allow interactive owner chats to use the built-in isolated Chromium browser"],
   ["nativeBrowserDisplay", "auto | visible | headless", "How the built-in Chromium browser displays (auto shows on Linux X11 Screen, headless elsewhere)"],
+  ["nativeBrowserArgs", "text", "Extra Chromium flags for the built-in browser, separated by spaces (used from its next start; flags that weaken its isolation are refused)"],
   ["nativeBrowserPersist", "on | off", "Keep cookies, logins, and site data in the built-in Chromium profile across restarts"],
   ["deviceSimulators", "on | off", "Run and interact with local or Node Host iOS/Android simulators in the chat side pane"],
   ["deviceSimulatorAgentControl", "on | off", "Allow interactive owner-chat bots to inspect and interact with device simulators"],

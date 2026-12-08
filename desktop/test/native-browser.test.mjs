@@ -22,6 +22,8 @@ import {
 import { BrowserRouter } from "../desktop/browser/router.mjs";
 import {
   buildChromiumArgs,
+  parseExtraChromiumArgs,
+  validateExtraChromiumArgs,
   buildChromiumEnv,
   cleanupStaleSingletonLocks,
   findChromiumExecutable,
@@ -315,6 +317,33 @@ describe("Chromium persistent profile, stale lock cleanup, and display-aware arg
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it("turns off AutomationControlled so Google sign-in works, and merges safe extra flags (#736)", () => {
+    const base = buildChromiumArgs({ profileDir: "/tmp/p", displayMode: "headless", platform: "linux", env: {} });
+    assert.ok(base.includes("--disable-blink-features=AutomationControlled"));
+    assert.equal(base.at(-1), "about:blank");
+
+    const merged = buildChromiumArgs({
+      profileDir: "/tmp/p",
+      displayMode: "headless",
+      platform: "linux",
+      env: { BOTKINS_CHROMIUM_ARGS: "--lang=en-US --remote-debugging-port=9222" },
+      userArgs: "--disable-blink-features=Foo --force-device-scale-factor=1 --no-sandbox",
+      extraArgs: ["--ignore-certificate-errors"],
+    });
+    assert.deepEqual(merged.filter((a) => a.startsWith("--disable-blink-features")), ["--disable-blink-features=AutomationControlled,Foo"]);
+    assert.ok(merged.includes("--lang=en-US"));
+    assert.ok(merged.includes("--force-device-scale-factor=1"));
+    assert.equal(merged.includes("--remote-debugging-port=9222"), false);
+    assert.equal(merged.includes("--no-sandbox"), false);
+    assert.ok(merged.includes("--ignore-certificate-errors"), "code-supplied extraArgs stay trusted");
+
+    assert.deepEqual(parseExtraChromiumArgs("  --lang=en-US  rm -rf  ").args, ["--lang=en-US"]);
+    assert.equal(parseExtraChromiumArgs("--user-data-dir=/x").rejected.length, 1);
+    assert.equal(validateExtraChromiumArgs(" --lang=en-US "), "--lang=en-US");
+    assert.throws(() => validateExtraChromiumArgs("--load-extension=/x"), /not allowed/);
+    assert.throws(() => validateExtraChromiumArgs("x".repeat(3000)), /characters/);
   });
 
   it("resolves visible vs headless display modes and builds appropriate launch args and env", () => {

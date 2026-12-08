@@ -61,6 +61,7 @@ export const PREFERENCES = {
   selfImprovement: switches("Bots learn from your corrections and their own failures (each bot's own switch is `botkins bots learning`)"),
   nativeBrowser: switches("Allow interactive owner chats to use the built-in isolated Chromium browser"),
   nativeBrowserDisplay: choice(["auto", "visible", "headless"], "How the built-in Chromium browser displays: auto (visible on Linux X11 Screen, headless elsewhere), visible, or headless"),
+  nativeBrowserArgs: { type: "text", max: 2000, about: "Extra Chromium flags for the built-in browser, separated by spaces (used from its next start; flags that weaken its isolation are refused)" },
   nativeBrowserPersist: switches("Keep cookies, logins, and site data in Botkins' built-in Chromium profile across restarts"),
   deviceSimulators: switches("Allow running, viewing, and controlling local and paired Node Host iOS Simulators and Android Emulators"),
   deviceSimulatorAgentControl: switches("Allow attended owner-chat bots to inspect, screenshot, and send input to running device simulators"),
