@@ -143,3 +143,11 @@ test("runActivityMenuSummary summarizes inspectable run activity regardless of d
     { detail: "6s", failed: false },
   );
 });
+
+test("the island's animations never touch layout: no width or flex-grow transitions", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/island.css", import.meta.url), "utf8");
+  for (const [, value] of css.matchAll(/transition:\s*([^;]+);/g)) {
+    assert.doesNotMatch(value, /\b(width|height|flex-grow|flex|margin|padding|top|left)\b/, "transition: " + value);
+  }
+});

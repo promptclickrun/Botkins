@@ -122,3 +122,30 @@ test("a finished turn is the done chip from history, or the finished card all gr
   assert.equal((card.match(/class="finished"/g) ?? []).length, 5);
   assert.ok(!card.includes("Cancel"));
 });
+
+test("a finished turn whose only activity was its updates still shows the receipt, its updates and Log", () => {
+  const run = { id: "updates-only", chatId: "chat", time: t0, finished: t0 + 9_000, status: "Completed", steps: [] };
+  const updates = [{ key: "u1", at: t0 + 2_000, text: "Found the config and checked it." }];
+  const chip = render(React.createElement(IslandReceipt, { ...base, run, updates, expanded: false, onOpen() {} }));
+  assert.match(chip, /class="island-chip" data-state="done"/, "the receipt is not lost");
+  assert.ok(chip.includes("Worked 9s"));
+  const card = render(React.createElement(IslandReceipt, { ...base, run: { ...run, id: "updates-card" }, updates, expanded: true, onOpen() {} }));
+  assert.ok(card.includes("Found the config and checked it."), "the expanded receipt shows the update");
+  assert.ok(card.includes("Log"), "Log opens the turn's Activity");
+  assert.equal(render(React.createElement(IslandReceipt, { ...base, run: { ...run, id: "nothing" }, expanded: false })), "", "a turn with no activity at all has no receipt");
+});
+
+test("a stopped, interrupted or timed-out turn's chip never shows the success check", () => {
+  const finished = { ...liveRun, status: "Completed", finished: t0 + 42_000, steps: steps.map((s) => ({ ...s, status: "Done", finished: s.finished ?? t0 + 12_000 })) };
+  for (const [ending, said] of [["stopped", "Stopped"], ["interrupted", "Interrupted"], ["timed-out", "Timed out"]]) {
+    const chip = render(React.createElement(IslandReceipt, { ...base, run: { ...finished, id: "ended-" + ending, ending }, expanded: false }));
+    assert.match(chip, /data-state="ended"/, ending + " is amber, not done");
+    assert.doesNotMatch(chip, /M3\.5 8\.4/, ending + " draws no check");
+    assert.match(chip, new RegExp(`aria-label="${said}\\. `), ending + " is said first to a screen reader");
+    assert.ok(chip.includes(said + " after 42s · 5 steps"), ending + " says how it ended");
+    const card = render(React.createElement(IslandReceipt, { ...base, run: { ...finished, id: "ended-card-" + ending, ending }, expanded: true }));
+    assert.match(card, new RegExp(`data-s="failed"><i></i>${said}<`), ending + " badge on the card");
+  }
+  const failed = render(React.createElement(IslandReceipt, { ...base, run: { ...finished, id: "ended-failed", ending: "failed" }, expanded: false }));
+  assert.match(failed, /data-state="failed"/);
+});

@@ -13,15 +13,19 @@
 // Shimmer.tsx (transform only, about 14 fps), and both run only while on screen (visibleAnimation.ts).
 // Labels roll by transform and opacity. Only the clock re-renders once a second, and only while
 // the bot works. The inspector's step detail mounts only while it is open.
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowUpRight, Brain, ChevronsDownUp, Hand, Square, X } from "lucide-react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowUpRight, Brain, ChevronsDownUp, Hand, MessageSquareText, Square, X } from "lucide-react";
 import { StepDetailBody, stepIcon, useNow } from "./ChatActivity";
+import type { ChatFiles } from "./ChatFileLink";
+import { RichText } from "./RichText";
 import { Shimmer } from "./Shimmer";
 import { classifyStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
 import { answersInline } from "./shared/needsYou";
 import { observeVisibleAnimation } from "./visibleAnimation";
 import {
   type IslandLine,
+  type IslandStatus,
+  type IslandUpdate,
   clock,
   duration,
   islandLabel,
@@ -109,22 +113,39 @@ function RollingLabel({ text, shimmer, measure }: { text: string; shimmer: boole
   );
 }
 
-/** "0:23" from the run's own start, ticking once a second while the bot works (`useNow` only re-renders this). */
-function Clock({ since, ticking }: { since: number; ticking: boolean }) {
-  const now = useNow(ticking);
-  return <>{clock(now - since)}</>;
+/** Whether an element is on screen, the window is shown and motion is allowed (visibleAnimation.ts).
+ * Off screen nothing ticks: the clocks and the card hold still and draw nothing new. */
+function useOnScreen<T extends HTMLElement>(): [(el: T | null) => (() => void) | undefined, boolean] {
+  const [seen, setSeen] = useState(false);
+  const ref = useCallback((el: T | null) => (el ? observeVisibleAnimation(el, (state) => setSeen(state !== "paused")) : undefined), []);
+  return [ref, seen];
 }
 
-type ChipState = "run" | "wait" | "done" | "failed";
+/** "0:23" from the run's own start, ticking once a second while the bot works and the clock is seen (`useNow` only re-renders this). */
+function Clock({ since, ticking }: { since: number; ticking: boolean }) {
+  const [ref, seen] = useOnScreen<HTMLSpanElement>();
+  const now = useNow(ticking && seen);
+  return <span ref={ref}>{clock(now - since)}</span>;
+}
 
-function Chip({ state, label, since, measure, onClick }: { state: ChipState; label: string; since: number; measure: boolean; onClick: () => void }) {
+/** "run" and "wait" while the turn lives; once it ended, its outcome: done (check), ended (stopped,
+ * interrupted or timed out: amber, no check) or failed (a red cross). */
+type ChipState = "run" | "wait" | "done" | "ended" | "failed";
+
+/** The finished chip's state from the turn's status (island.ts), so a stopped turn never shows a success check. */
+function chipState(status: IslandStatus): ChipState {
+  if (status.key === "done") return "done";
+  return status.label === "Failed" ? "failed" : "ended";
+}
+
+function Chip({ state, label, outcome, since, measure, onClick }: { state: ChipState; label: string; /** Said first to a screen reader: "Stopped", "Failed". */ outcome?: string; since: number; measure: boolean; onClick: () => void }) {
   const running = state === "run";
   return (
-    <button type="button" className="island-chip" data-state={state} aria-expanded={false} aria-label={label + ". Show the steps"} onClick={onClick}>
+    <button type="button" className="island-chip" data-state={state} aria-expanded={false} aria-label={(outcome ? outcome + ". " : "") + label + ". Show the steps"} onClick={onClick}>
       <span className="island-chip-ic" ref={running ? observeVisibleAnimation : undefined} aria-hidden="true">
         <Spinner />
         <svg className="island-check" viewBox="0 0 16 16">
-          {state === "failed" ? <path d="M5 5l6 6M11 5l-6 6" pathLength={1} /> : <path d="M3.5 8.4 6.6 11.3 12.5 4.9" pathLength={1} />}
+          {state === "failed" ? <path d="M5 5l6 6M11 5l-6 6" pathLength={1} /> : state === "ended" ? <path d="M4.5 8h7" pathLength={1} /> : <path d="M3.5 8.4 6.6 11.3 12.5 4.9" pathLength={1} />}
         </svg>
         <span className="island-dot" />
       </span>
@@ -198,14 +219,19 @@ type CardProps = {
   label: string;
   lines: IslandLine[];
   steps: Step[];
+  /** A finished turn's updates: what the bot wrote before it moved on. */
+  updates?: IslandUpdate[];
+  files?: ChatFiles;
   summary: string;
   collapse: () => void;
   onOpen?: (key?: string) => void;
   onStop?: () => void;
 };
 
-function Card({ run, who, subtitle, avatar, live, waiting, request, failed, label, lines, steps, summary, collapse, onOpen, onStop }: CardProps) {
-  const now = useNow(live && !waiting);
+function Card({ run, who, subtitle, avatar, live, waiting, request, failed, label, lines, steps, updates = [], files, summary, collapse, onOpen, onStop }: CardProps) {
+  // The bar and the inspector follow the clock only while the card is seen.
+  const [seenRef, onScreen] = useOnScreen<HTMLElement>();
+  const now = useNow(live && !waiting && onScreen);
   const end = run.finished ?? (live ? now : run.time + (run.usage?.durationMs ?? 0));
   const turnMs = Math.max(0, end - run.time);
   const status = islandStatus({ live, waiting, failed, ending: run.ending });
@@ -239,7 +265,7 @@ function Card({ run, who, subtitle, avatar, live, waiting, request, failed, labe
   };
   const NowIcon = waiting ? Hand : running ? stepIcon(running) : last?.kind === "thought" ? Brain : null;
   return (
-    <section className="island-card" data-s={status.key} aria-label="Turn activity">
+    <section ref={seenRef} className="island-card" data-s={status.key} aria-label="Turn activity">
       <div className="island-hd">
         <span className="island-face" aria-hidden="true">{avatar}</span>
         <span className="island-who">
@@ -288,6 +314,16 @@ function Card({ run, who, subtitle, avatar, live, waiting, request, failed, labe
             />
           ))}
         </ul>
+      )}
+      {updates.length > 0 && (
+        <div className="island-updates" aria-label="Updates">
+          {updates.map((update) => (
+            <div key={update.key} className="island-update">
+              <span className="island-si" aria-hidden="true"><MessageSquareText size={14} /></span>
+              <div className="island-update-body"><RichText text={update.text} files={files} /></div>
+            </div>
+          ))}
+        </div>
       )}
       <div className="island-ft">
         {live && waiting && request && inline && (
@@ -422,12 +458,20 @@ export const ActivityIsland = memo(function ActivityIsland({ run, who, subtitle,
   );
 });
 
+/** The chat makes the receipt's updates afresh on each draw: the receipt draws again only when they changed. */
+function sameUpdates(a: IslandUpdate[] = [], b: IslandUpdate[] = []) {
+  return a.length === b.length && a.every((update, i) => update.key === b[i].key && update.at === b[i].at && update.text === b[i].text);
+}
+
 type ReceiptProps = {
   run: Run;
   who: string;
   subtitle?: string;
   avatar: ReactNode;
   thoughts: boolean;
+  /** What the bot wrote before it moved on: the finished chat hides them, so the receipt keeps them. */
+  updates?: IslandUpdate[];
+  files?: ChatFiles;
   /** Starts as the finished card: Steps or Thinking is Open. */
   expanded: boolean;
   /** Optional finished helper/command/dispatch summary appended to the receipt line. */
@@ -441,10 +485,11 @@ type ReceiptProps = {
 };
 
 /** A finished turn's island under its answer: the done chip ("Worked 42s · 9 steps") or the finished card. */
-export const IslandReceipt = memo(function IslandReceipt({ run, who, subtitle, avatar, thoughts, expanded: initial, extra, failed = false, inline = false, onToggle, onOpen }: ReceiptProps) {
+export const IslandReceipt = memo(function IslandReceipt({ run, who, subtitle, avatar, thoughts, updates, files, expanded: initial, extra, failed = false, inline = false, onToggle, onOpen }: ReceiptProps) {
   const [expanded, setExpanded] = useExpanded(run.id, initial, onToggle);
-  const all = useMemo(() => islandLines(run, { thoughts, keep: shownFor(run) }), [run.steps, run.reasoning, thoughts]);
+  const all = useMemo(() => islandLines(run, { thoughts, keep: shownFor(run), updates }), [run.steps, run.reasoning, thoughts, updates]);
   const steps = useMemo(() => all.flatMap((line) => (line.kind === "step" ? [line.step] : [])), [all]);
+  const shownUpdates = useMemo(() => (updates ?? []).filter((update) => update.text.trim()), [updates]);
   // A turn that just ended here rolls from its last live label to the receipt and draws its check.
   // One from history is already done when it mounts, and does no measuring.
   const memory = turnMemory(run.id);
@@ -458,10 +503,13 @@ export const IslandReceipt = memo(function IslandReceipt({ run, who, subtitle, a
   }, [fresh]);
   const slot = useRef<HTMLDivElement>(null);
   if (!all.length && !extra) return null;
+  const status = islandStatus({ live: false, waiting: false, failed, ending: run.ending });
   const elapsed = run.finished === undefined ? run.usage?.durationMs : run.finished - run.time;
-  const label = [receiptLabel(elapsed, steps.length), extra].filter(Boolean).join(" · ");
+  const worked = receiptLabel(elapsed, steps.length);
+  // A turn that did not finish says how it ended in place of "Worked": "Stopped after 42s · 9 steps".
+  const ended = status.key === "done" || !worked.startsWith("Worked ") ? worked : status.label + " after " + worked.slice(7);
+  const label = [ended, extra].filter(Boolean).join(" · ");
   const summary = [steps.length ? steps.length + (steps.length === 1 ? " step" : " steps") : "", extra].filter(Boolean).join(" · ");
-  const hasFailure = failed || run.ending === "failed";
   return (
     <div ref={slot} className={"island-slot done" + (inline ? " inline" : "")}>
       {expanded ? (
@@ -472,18 +520,21 @@ export const IslandReceipt = memo(function IslandReceipt({ run, who, subtitle, a
           avatar={avatar}
           live={false}
           waiting={false}
-          failed={hasFailure}
+          failed={failed}
           label={label}
           lines={all}
           steps={steps}
+          updates={shownUpdates}
+          files={files}
           summary={summary}
           collapse={() => setExpanded(false)}
           onOpen={onOpen}
         />
       ) : (
         <Chip
-          state={settled ? (hasFailure ? "failed" : "done") : "run"}
+          state={settled ? chipState(status) : "run"}
           label={settled ? label : memory.label || label}
+          outcome={settled && status.key !== "done" ? status.label : undefined}
           since={run.time}
           measure={fresh}
           onClick={() => {
@@ -495,4 +546,4 @@ export const IslandReceipt = memo(function IslandReceipt({ run, who, subtitle, a
     </div>
   );
   // The chat draws a fresh face and toggle on each update: a finished turn draws again only when its own facts change.
-}, (a, b) => a.run === b.run && a.who === b.who && a.subtitle === b.subtitle && a.thoughts === b.thoughts && a.expanded === b.expanded && a.extra === b.extra && a.failed === b.failed && a.inline === b.inline && a.onOpen === b.onOpen);
+}, (a, b) => a.run === b.run && a.files === b.files && sameUpdates(a.updates, b.updates) && a.who === b.who && a.subtitle === b.subtitle && a.thoughts === b.thoughts && a.expanded === b.expanded && a.extra === b.extra && a.failed === b.failed && a.inline === b.inline && a.onOpen === b.onOpen);

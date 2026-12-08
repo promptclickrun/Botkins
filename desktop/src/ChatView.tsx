@@ -1599,7 +1599,7 @@ function ChatViewBody({
       if (canInlineReceipt) {
         return (
           <div className="msg-footer">
-            <IslandReceipt inline run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} expanded={islandExpanded} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />
+            <IslandReceipt inline run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} updates={receiptUpdates} files={files} expanded={islandExpanded} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />
             {actions(message, index)}
           </div>
         );
@@ -1655,7 +1655,7 @@ function ChatViewBody({
             {renderAssistantBody(currentBot ?? bot, <LiveReply updates={updates} files={files} follow={follow} />)}
           </article>
         )}
-        {islandMode && !live && !canInlineReceipt && <IslandReceipt run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} expanded={islandExpanded} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />}
+        {islandMode && !live && !canInlineReceipt && <IslandReceipt run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} updates={receiptUpdates} files={files} expanded={islandExpanded} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />}
         {islandMode && !live && crewRunning && crewCard}
         {islandMode && live ? (
           <ActivityIsland

@@ -153,22 +153,32 @@
   stroke-dashoffset: 1;
 }
 .island-chip[data-state="done"] .island-rays,
+.island-chip[data-state="ended"] .island-rays,
 .island-chip[data-state="failed"] .island-rays,
 .island-chip[data-state="wait"] .island-rays {
   opacity: 0;
   transform: scale(0.6) rotate(-45deg);
 }
 .island-chip[data-state="done"] .island-check,
+.island-chip[data-state="ended"] .island-check,
 .island-chip[data-state="failed"] .island-check {
   opacity: 1;
   transform: none;
 }
 .island-chip[data-state="done"] .island-check path,
+.island-chip[data-state="ended"] .island-check path,
 .island-chip[data-state="failed"] .island-check path {
   animation: island-draw 0.36s var(--island-ease) 0.12s forwards;
 }
 .island-chip[data-state="failed"] .island-check {
   stroke: var(--danger);
+}
+/* Stopped, interrupted or timed out: amber, a dash, never the success check. */
+.island-chip[data-state="ended"] {
+  color: var(--island-amber);
+}
+.island-chip[data-state="ended"] .island-check {
+  stroke: var(--island-amber);
 }
 .island-chip[data-state="done"],
 .island-chip[data-state="failed"] {
@@ -194,14 +204,14 @@
   opacity: 1;
   transform: none;
 }
-/* The label: the old one rolls up and out, the new one rises in, and the box glides to its width. */
+/* The label: the old one rolls up and out, the new one rises in (transform and opacity). The box takes
+   the new label's width at once: animating width would lay the chat out again every frame. */
 .island-chip-txt {
   position: relative;
   display: block;
   min-width: 0;
   height: 20px;
   overflow: hidden;
-  transition: width 0.46s var(--island-ease);
 }
 .island-chip-txt.still {
   position: static;
@@ -428,7 +438,7 @@
   flex-basis: 0;
   border-radius: 3px;
   background: var(--island-seg);
-  transition: flex-grow 0.5s var(--island-ease), background-color 0.3s;
+  transition: background-color 0.3s;
 }
 .island-prog .done {
   background: var(--island-seg-done);
@@ -495,6 +505,33 @@
 .island-failed {
   flex: none;
   color: var(--danger);
+}
+/* A finished turn's updates, in full: the chat hides them once the turn ended. */
+.island-updates {
+  max-height: min(280px, 40vh);
+  margin: 4px 0 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.island-update {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 8px;
+}
+.island-update > .island-si {
+  margin-top: 2px;
+  color: var(--muted);
+}
+.island-update-body {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.island-update-body .md > :first-child {
+  margin-top: 0;
 }
 /* Footer: Cancel, or Decline and Allow, then n/total and Log. */
 .island-ft {
@@ -659,7 +696,6 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .island-chip-ic svg,
-  .island-chip-txt,
   .island-dot,
   .island-prog span {
     transition: none;
@@ -680,6 +716,7 @@
     stroke-dashoffset: 0;
   }
   .island-chip[data-state="done"] .island-check path,
+  .island-chip[data-state="ended"] .island-check path,
   .island-chip[data-state="failed"] .island-check path {
     animation: none;
   }
