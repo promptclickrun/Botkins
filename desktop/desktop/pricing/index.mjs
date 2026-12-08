@@ -17,6 +17,7 @@
 // A model the table doesn't know is unpriced: its cost is null, never 0.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { isFamilyAlias, resolveAlias } from "../model-ids.mjs";
 
 const PER_MILLION = 1_000_000;
 const finite = (value) => (typeof value === "number" && Number.isFinite(value) ? value : null);
@@ -110,6 +111,8 @@ export function parseRateTable(document) {
     if (rate) table.set(key, rate);
   }
   for (const [alias, target] of aliases) if (table.has(target) && !table.has(alias)) table.set(alias, table.get(target));
+  // Which id each alias stands for ("claude-opus-latest" → "claude-opus-5-5"), for desktop/model-ids.mjs.
+  table.aliases = new Map(aliases);
   const candidates = new Map();
   for (const [key, rate] of table) {
     const slash = key.indexOf("/");
@@ -164,6 +167,9 @@ export function priceKey(table, model, { resolved } = {}) {
   if (table.has(key)) return key;
   const name = bare(key);
   if (AMBIGUOUS.has(name)) {
+    // What the provider's catalog said the alias stands for today (desktop/model-ids.mjs), else the table's own.
+    const known = resolveAlias(name);
+    if (known && table.has(known)) return known;
     const latest = FAMILY_LATEST[name];
     return latest && table.has(latest) ? latest : null;
   }
@@ -388,11 +394,23 @@ const SPEED_ORDER = { fast: 1, ultrafast: 2 };
 export const fasterSpeed = (a, b) => ((SPEED_ORDER[b] ?? 0) > (SPEED_ORDER[a] ?? 0) ? b : a);
 
 /**
+ * The model a usage event is recorded under: the model that really answered (`resolvedModel`), else
+ * the concrete id a family alias ("opus", "claude/opus") stands for (desktop/model-ids.mjs), else
+ * the id as reported. Never a bare alias when anything says which model it was.
+ */
+export function recordedModel(data, price = pricer()) {
+  const resolved = data?.resolvedModel;
+  if (resolved && !isFamilyAlias(resolved)) return String(resolved);
+  const model = String(data?.model || resolved || "");
+  return (isFamilyAlias(model) && resolveAlias(model, { table: price?.table })) || model;
+}
+
+/**
  * A compact request row from an assistant.usage event's data: { model, input, output, cacheRead,
  * cacheWrite, cacheWrite1h?, speed?, cost }. `cost` is the API price, or null when unpriced.
  */
 export function requestRow(data, price = pricer()) {
-  const model = String(data.resolvedModel || data.model || "");
+  const model = recordedModel(data, price);
   const row = {
     model,
     input: data.inputTokens || 0,

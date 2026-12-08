@@ -10,6 +10,7 @@
 // and a provider built on a command-line tool can take seconds to answer.
 import { ModelProvider } from "./provider.mjs";
 import { friendlyName } from "../modelnames.mjs";
+import { noteModelAlias } from "../model-ids.mjs";
 
 export { defineTool, ModelProvider, ProviderSession } from "./provider.mjs";
 
@@ -167,6 +168,8 @@ export class Providers {
           errors.push(entry.error);
           console.error(provider.name + " models:", entry.error.message);
         }
+        // What each family alias stands for today ("opus" → "claude-opus-5-5"), so usage and names go by the model itself.
+        for (const model of entry.value ?? []) if (model?.resolvedModel) noteModelAlias(model.id, model.resolvedModel);
         // Every model goes by a name people read, never by its id (desktop/modelnames.mjs).
         return (entry.value ?? []).map((model) => ({ ...model, name: friendlyName(model.name, model.id), provider: provider.id, providerName: provider.name }));
       }),

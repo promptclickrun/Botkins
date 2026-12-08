@@ -11,6 +11,8 @@
 // Copilot runs only count toward USD totals when recorded with `aiCredits` ($0.01 per credit).
 import { ACP_AGENTS } from "./providers/acp/agents.mjs";
 import { decisionSummary } from "./decision-savings.mjs";
+import { canonicalModelId, isFamilyAlias, modelFamily } from "./model-ids.mjs";
+import { pricer } from "./pricing/index.mjs";
 
 const DAY = 86400000;
 
@@ -204,7 +206,22 @@ function add(total, run) {
     total.cacheHitRate = cacheHitRate(measured);
   }
 }
-export const modelOf = (run) => run.usage?.model || run.model?.model || "Unknown";
+/**
+ * The model a run is counted under, one id per model (desktop/model-ids.mjs): a family alias a run
+ * recorded ("opus", "claude/opus") is read as the model its own requests say answered, else the one
+ * the alias stands for now, and a concrete id is written one way ("claude-opus-5.5" → "claude-opus-5-5").
+ * Stored runs are never rewritten; they fold together here.
+ */
+export function modelOf(run) {
+  const recorded = run.usage?.model || run.model?.model;
+  if (!recorded) return "Unknown";
+  let resolved;
+  if (isFamilyAlias(recorded) && Array.isArray(run.usage?.requests)) {
+    const family = modelFamily(recorded);
+    resolved = run.usage.requests.find((row) => typeof row?.model === "string" && !row.agent && !isFamilyAlias(row.model) && modelFamily(row.model) === family)?.model;
+  }
+  return canonicalModelId(recorded, { resolved, table: pricer().table }) || "Unknown";
+}
 /** The provider a run's model belongs to, for runs made since a run records it. */
 export const providerOf = (run) => (typeof run.model?.provider === "string" ? run.model.provider : "");
 

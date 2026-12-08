@@ -4,12 +4,14 @@
 // person should never be shown an id, so every name passes through here. The app's page and the
 // phone both get their names from this file (desktop/providers/index.mjs, src/providers.ts).
 
+import { resolveAlias } from "./model-ids.mjs";
+
 const FAMILIES = { opus: "Claude Opus", sonnet: "Claude Sonnet", haiku: "Claude Haiku", fable: "Claude Fable", mythos: "Claude Mythos" };
 // Words that are written their own way.
 const WORDS = { gpt: "GPT", ai: "AI", api: "API", oss: "OSS", xl: "XL", llama: "Llama", glm: "GLM", qwen: "Qwen", grok: "Grok", gemini: "Gemini", claude: "Claude", codex: "Codex", deepseek: "DeepSeek", mistral: "Mistral", kimi: "Kimi" };
 const word = (text) => WORDS[text.toLowerCase()] ?? (/^[a-z]/.test(text) && !/\d/.test(text) ? text[0].toUpperCase() + text.slice(1) : text);
 
-/** A model id as a name: "gpt-6.2-sol" → "GPT-6.2 Sol", "claude-opus-5-5" → "Claude Opus 5.5", "chatgpt/gpt-6-astra" → "GPT-6 Astra", "opus" → "Claude Opus". */
+/** A model id as a name: "gpt-6.2-sol" → "GPT-6.2 Sol", "claude-opus-5-5" → "Claude Opus 5.5", "chatgpt/gpt-6-astra" → "GPT-6 Astra", "opus" → "Claude Opus 5.5" once known, else "Claude Opus". */
 export function friendlyModel(id) {
   let text = String(id ?? "").trim();
   if (!text) return "";
@@ -17,7 +19,11 @@ export function friendlyModel(id) {
   text = text.replace(/^[a-z0-9_.-]+\//i, "").replace(/\[[^\]]*\]$/, "").replace(/[-_@]20\d{6}$/, "").replace(/[-_]latest$/i, "");
   const lower = text.toLowerCase();
   if (lower === "auto") return "Auto";
-  if (FAMILIES[lower]) return FAMILIES[lower];
+  if (FAMILIES[lower]) {
+    // A family alias reads as the model it stands for, once a provider's catalog has said (desktop/model-ids.mjs).
+    const known = resolveAlias(lower);
+    return known ? friendlyModel(known) : FAMILIES[lower];
+  }
   // claude-<family>-<major>[-<minor>], and the older claude-<major>-<minor>-<family>.
   let match = /^claude-([a-z]+)-(\d+)(?:[-.](\d+))?$/.exec(lower);
   if (match && FAMILIES[match[1]]) return FAMILIES[match[1]] + " " + match[2] + (match[3] ? "." + match[3] : "");

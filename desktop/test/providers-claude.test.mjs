@@ -179,8 +179,8 @@ test("the Claude account, its plan and the model list come from Claude Code", as
   // "default" is Claude Code's own pick: the model it stands for is listed once, marked.
   // A model Anthropic's table doesn't have, and that hasn't run here, has no numbers at all.
   assert.deepEqual(await provider.models(), [
-    { id: "opus", name: "Claude Opus 9", provider: "claude", efforts: ["low", "high", "max"], tools: true, description: "For complex work", recommended: true, available: true },
-    { id: "haiku", name: "Claude Haiku 9", provider: "claude", efforts: ["low", "high"], tools: true, description: "Fastest", available: true },
+    { id: "opus", name: "Claude Opus 9", resolvedModel: "claude-opus-9", provider: "claude", efforts: ["low", "high", "max"], tools: true, description: "For complex work", recommended: true, available: true },
+    { id: "haiku", name: "Claude Haiku 9", resolvedModel: "claude-haiku-9", provider: "claude", efforts: ["low", "high"], tools: true, description: "Fastest", available: true },
     { id: "claude-old-1", name: "Claude Old 1", provider: "claude", efforts: [], tools: true, description: "Earlier", available: true },
   ]);
   await provider.models();

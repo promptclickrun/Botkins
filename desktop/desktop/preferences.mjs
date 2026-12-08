@@ -701,12 +701,10 @@ export function changeSettings(settings, patch) {
  * `provider` names the Botkins provider; `source` is that provider's own reference for the model.
  */
 export function validateSelection(catalog, selection) {
-  const m = catalog.find(
-    (m) =>
-      m.id === selection?.model &&
-      (!selection.provider || m.provider === selection.provider) &&
-      (!selection.source || m.source === selection.source),
-  );
+  const fits = (m) => (!selection.provider || m.provider === selection.provider) && (!selection.source || m.source === selection.source);
+  // A model named by the id its provider lists it under, else by the concrete id an alias stands for
+  // ("claude-opus-5-5" for Claude Code's "opus"), which is kept as the provider's own id.
+  const m = catalog.find((m) => m.id === selection?.model && fits(m)) ?? (selection?.model ? catalog.find((m) => m.resolvedModel === selection.model && fits(m)) : undefined);
   if (!m?.available)
     throw new Error("That model is unavailable in your account.");
   if (

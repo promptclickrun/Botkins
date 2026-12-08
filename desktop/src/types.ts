@@ -3553,6 +3553,8 @@ export type FastMode = "off" | "fast" | "ultrafast";
 export type ModelInfo = {
   fastModes?: Partial<Record<Exclude<FastMode, "off">, string>>;
   id: string;
+  /** For a family alias ("opus"), the concrete model it stands for today ("claude-opus-5-5"). */
+  resolvedModel?: string;
   name: string;
   /** The provider's id ("copilot", "codex", "claude", "opencode") and its name for people ("ChatGPT"). */
   provider?: string;

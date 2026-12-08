@@ -195,7 +195,9 @@ function ShareChart({ report }: { report: UsageReport }) {
 /** A model's name as the catalog has it. */
 function useModelName() {
   const { models } = useModelCatalog();
-  return (id: string, provider?: string) => models.find((m) => m.id === id && (!provider || m.provider === provider))?.name ?? friendlyModel(id);
+  const fits = (m: { provider?: string }, provider?: string) => !provider || m.provider === provider;
+  // Usage counts a model by its concrete id; an alias's catalog entry ("opus") names it too.
+  return (id: string, provider?: string) => (models.find((m) => m.id === id && fits(m, provider)) ?? models.find((m) => m.resolvedModel === id && fits(m, provider)))?.name ?? friendlyModel(id);
 }
 
 /** A tab that compares harnesses, models or bots: four charts, then every number side by side. */
