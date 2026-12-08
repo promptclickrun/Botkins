@@ -53,6 +53,7 @@
     "proactive-rules.mjs",
     "proactive-words.d.mts",
     "proactive-words.mjs",
+    "project-cards.mjs",
     "project-folders.mjs",
     "proton-install.mjs",
     "proton-login.mjs",

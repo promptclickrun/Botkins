@@ -5117,7 +5117,7 @@ export class Workspace {
             this.holds.succeeded(this.withProvider(task.route.choice));
             this.health.record(this.withProvider(task.route.choice), true);
           }
-          markSeen(chat, bot.id);
+          markSeen(chat, bot.id, task.cardSeen?.[bot.id]);
           this.settleSpeaker(chat, run, bot.id);
           this.save();
         } catch (error) {
@@ -5704,6 +5704,8 @@ export class Workspace {
       // receives the member's own prior replies on other harnesses too. When it is up to date with
       // `member.seen`, omit `since` so catchUp preserves its standard filter.
       const unseenFrom = memberSeenBefore < (member.seen ?? 0) ? memberSeenBefore : undefined;
+      // The project card events this catch-up reads; one posted while the member answers is read on its next turn.
+      if (Number.isFinite(chat.cardSeq)) (task.cardSeen ??= {})[bot.id] = chat.cardSeq;
       const catchUpText = catchUp(chat, bot, this.state.bots, this.speakerNamer(chat), unseenFrom) + (run.coordinatorWake ? COORDINATOR_WAKE_NOTE : "");
       // In a project chat, unseen user attachments (including the current turn's) ride along as
       // real session attachments so the answering agent sees images and files directly.
