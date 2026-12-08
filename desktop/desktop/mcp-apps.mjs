@@ -638,7 +638,14 @@ export class McpApps {
    */
   retire(upstream) {
     if (!upstream) return Promise.resolve();
-    const closing = Promise.resolve().then(() => upstream.close()).catch(() => {});
+    // Called now, not on a later tick: the connection is marked closing before anything else runs, so a PATH
+    // lookup that resumes next finds it closed and starts no program.
+    let closing;
+    try {
+      closing = Promise.resolve(upstream.close()).catch(() => {});
+    } catch {
+      closing = Promise.resolve();
+    }
     const pluginId = /^plugin-mcp:([^:]+):/.exec(String(upstream.server?.id ?? upstream.testOf ?? ""))?.[1];
     if (pluginId) this.draining.set(pluginId, Promise.allSettled([this.draining.get(pluginId), closing]).then(() => {}));
     (this.pending ??= []).push(closing);
@@ -747,7 +754,8 @@ export class McpApps {
       upstream,
       release: () => {
         this.tests.delete(upstream);
-        return upstream.close();
+        // Into the shutdown drain: Botkins doesn't finish stopping while the tested program still runs.
+        return this.retire(upstream);
       },
     };
   }
