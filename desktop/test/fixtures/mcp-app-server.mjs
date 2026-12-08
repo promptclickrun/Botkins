@@ -6,7 +6,10 @@
 //   refresh_time  callable by the view only (visibility ["app"])
 //   echo          a plain tool with no view
 //   set_alarm     a tool that changes something (no readOnlyHint)
-import { appendFileSync } from "node:fs";
+//
+// With BOTKINS_TEST_TOOLS (a JSON file of tools) the list is that file's, read at each tools/list, on one
+// page; calling `change_tools` sends notifications/tools/list_changed.
+import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const LOG = process.env.BOTKINS_TEST_LOG;
@@ -42,6 +45,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "ping":
       return result(id, {});
     case "tools/list":
+      if (process.env.BOTKINS_TEST_TOOLS) return result(id, { tools: JSON.parse(readFileSync(process.env.BOTKINS_TEST_TOOLS, "utf8")) });
       // Two pages, so the host must follow the cursor.
       return params?.cursor === "2" ? result(id, { tools: tools.slice(2) }) : result(id, { tools: tools.slice(0, 2), nextCursor: "2" });
     case "resources/list":
@@ -57,6 +61,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         return result(id, { content: [{ type: "text", text: "It is 12:0" + calls + "." }], structuredContent: { time: "12:0" + calls, zone: params?.arguments?.zone ?? "UTC" }, _meta: { secret: "view-only-" + calls } });
       if (name === "echo") return result(id, { content: [{ type: "text", text: String(params?.arguments?.text ?? "") }] });
       if (name === "set_alarm") return result(id, { content: [{ type: "text", text: "Alarm set." }] });
+      if (name === "change_tools") {
+        result(id, { content: [{ type: "text", text: "Changed." }] });
+        return send({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+      }
       return result(id, { content: [{ type: "text", text: "Unknown tool" }], isError: true });
     }
     default:

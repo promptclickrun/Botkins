@@ -846,8 +846,16 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       return answer;
     },
     // Skills and MCP servers for every bot (desktop/integrations.mjs)
-    saveMcpServer: (data) => workspace.integrations.saveServer(data),
-    setMcpServerEnabled: (id, enabled) => workspace.integrations.setServerEnabled(id, enabled),
+    // A server added or edited in Settings has its tool list read now, in the background (desktop/mcp-tool-catalog.mjs).
+    saveMcpServer: (data) => {
+      const id = workspace.integrations.saveServer(data);
+      workspace.mcpApps.refresh(workspace.integrations.server(id));
+      return id;
+    },
+    setMcpServerEnabled: (id, enabled) => {
+      workspace.integrations.setServerEnabled(id, enabled);
+      if (enabled === true && !workspace.mcpApps.catalog.has(workspace.mcpApps.identity(workspace.integrations.server(id)).id)) workspace.mcpApps.refresh(workspace.integrations.server(id));
+    },
     removeMcpServer: (id) => workspace.integrations.removeServer(id),
     testMcpServer: (id) => workspace.integrations.testServer(id),
     // Sign-in for a remote server (OAuth), and the vault that holds every credential.
@@ -2209,14 +2217,15 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       closeWorkspaceSocket?.();
       workspace.interactions.cancel(undefined, { detached: true, keep: true });
       workspace.connects.close();
-      workspace.mcpApps.close();
+      // MCP programs are stopped and their lists drained (at most 5 s) before Botkins exits.
+      const mcpClosed = workspace.mcpApps.close();
       workspace.workflows?.githubAuth?.stop();
       clearInterval(timer);
       clearInterval(announcing);
       for (const timer of checking) clearTimeout(timer);
       voiceDesk.close();
       workspace.flushSave();
-      return Promise.allSettled([nativeBrowser.close(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close(), telemetryClosed]).then((results) => {
+      return Promise.allSettled([nativeBrowser.close(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close(), telemetryClosed, mcpClosed]).then((results) => {
         // Turns that ended while everything stopped wrote with `save`; anything still waiting goes now.
         workspace.close();
         return results;

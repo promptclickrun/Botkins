@@ -552,6 +552,8 @@ export function pluginSession(plugins, context = {}, { run = runHook } = {}) {
   };
   const directories = [];
   const mcpServers = {};
+  // Session name of each server → the plugin and the server's own name, for the MCP tool catalog's id (plugin-mcp:<pluginId>:<name>).
+  const serverOrigins = {};
   const handlerLists = {};
   // The plugins (id and revision) whose hooks and tools this session has, so a later check can ask
   // whether each is still allowed, and still the revision that gave them (Plugins.authorizes).
@@ -569,7 +571,10 @@ export function pluginSession(plugins, context = {}, { run = runHook } = {}) {
     const values = valuesFor(plugin, manifest, safeContext, projection, settings);
     for (const planned of starts.servers) {
       const server = serverConfig(plugin, values, secretValues, planned);
-      if (server) mcpServers[pluginServerName(plugin.id, planned.name)] = server;
+      if (!server) continue;
+      const name = pluginServerName(plugin.id, planned.name);
+      mcpServers[name] = server;
+      serverOrigins[name] = { pluginId: String(plugin.id), name: String(planned.name) };
     }
     const handlers = makeHandlers(plugin, safeContext, starts.hooks, values, secrets, run);
     for (const [name, handler] of Object.entries(handlers)) (handlerLists[name] ??= []).push(handler);
@@ -582,5 +587,5 @@ export function pluginSession(plugins, context = {}, { run = runHook } = {}) {
       return Object.keys(merged).length ? merged : undefined;
     };
   }
-  return { directories, mcpServers, hooks: { handlers }, ids };
+  return { directories, mcpServers, serverOrigins, hooks: { handlers }, ids };
 }

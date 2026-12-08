@@ -364,7 +364,8 @@ export class Plugins {
     this.stopped.clear();
     this.generation++;
     this.vault.prune("plugin:" + digest(id), new Set(Object.values(row?.refs ?? {})));
-    this.ws.releaseServerSessions();
+    // Only this plugin's MCP connections and calls are affected (desktop/mcp-apps.mjs dropPlugin).
+    this.ws.releaseServerSessions({ pluginId: id });
     this.ws.notify();
   }
   settings(row, values) {
@@ -676,6 +677,8 @@ export class Plugins {
       // A missing source or damaged manifest must still be removable.
       for (const server of this.knownOAuthServers(row)) this.oauth.cancel(server.id);
       this.save(null, id);
+      // Its MCP servers' catalog rows go with it, and its programs are stopped before uninstall goes on.
+      await this.ws.mcpApps?.forgetPlugin(id);
       this.vault.prune("plugin-oauth:" + digest(id));
       this.oauthSchemas.delete(row.folder);
       this.unreadable.delete(row.folder);
@@ -793,6 +796,13 @@ export class Plugins {
               !Object.keys(server.headers ?? {}).some((name) => name.toLowerCase() === "authorization")) server.oauthId = credential.id;
         }
       }
+    }
+    // Each MCP server's token (desktop/mcp-apps.mjs token), taken here together with its config, before any wait:
+    // a plugin saved, uninstalled or signed out of after this turn began never gets this config opened.
+    spec.serverTokens = {};
+    for (const [name, origin] of Object.entries(spec.serverOrigins ?? {})) {
+      const id = "plugin-mcp:" + origin.pluginId + ":" + origin.name;
+      spec.serverTokens[name] = this.ws.mcpApps?.token?.({ id, name, _directConfig: spec.mcpServers[name] }) ?? null;
     }
     return spec;
   }
