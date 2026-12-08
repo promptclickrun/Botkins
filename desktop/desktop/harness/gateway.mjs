@@ -19,7 +19,6 @@
 //
 // No plan's sign-in, and no key, passes through a harness: it is added here (or stays in the
 // program that holds it), for the one request that needs it.
-import { requestToolSchema } from "../tool-schema-size.mjs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
@@ -369,8 +368,7 @@ export class Gateway {
     const effectiveSession = sessionKey || sessionIdFor(systemText, firstMsg);
     const prepared = this.claudeDeferral.prepareRequest(effectiveSession, body);
     const outgoing = prepared.body;
-    // The tool schemas this request carries in full, as it goes out (desktop/tool-schema-size.mjs).
-    this.claudeDeferral.notifyRequest(effectiveSession, requestToolSchema(outgoing?.tools));
+    const onDispatch = (schema) => this.claudeDeferral.notifyRequest(effectiveSession, schema);
     const streaming = outgoing.stream !== false;
     const whole = assemble();
     let began = false;
@@ -405,7 +403,7 @@ export class Gateway {
     };
     try {
       await this.relay?.start();
-      await claudeTurn(outgoing, { ...run, fastMode, emit, signal, ended: finish, ...(this.relay && { relay: this.relay }), ...(this.pool && { pool: this.pool }), ...(this.launch && { launch: this.launch }) });
+      await claudeTurn(outgoing, { ...run, fastMode, emit, signal, ended: finish, onDispatch, ...(this.relay && { relay: this.relay }), ...(this.pool && { pool: this.pool }), ...(this.launch && { launch: this.launch }) });
     } catch (error) {
       if (finished) return;
       // Before the reply began the failure is the answer; after, it ends the stream as Anthropic's own would.

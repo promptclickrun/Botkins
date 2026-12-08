@@ -150,8 +150,9 @@ test("a long tool name is shortened for Claude Code and found again, and two too
 });
 
 test("the request's own wishes are kept as extra fields for Claude Code's request", () => {
-  const listed = listedTools([{ name: "lookup", description: "Looks something up. ".repeat(200), input_schema: { type: "object", properties: {} } }]);
-  const out = extraBody({ thinking: { type: "adaptive", display: "summarized", other: 1 }, output_config: { effort: "high", format: { type: "json_schema" }, x: 1 }, max_tokens: 64000, stop_sequences: ["END"], temperature: 0.2, top_p: 0.9 }, listed);
+  const tools = [{ name: "lookup", description: "Looks something up. ".repeat(200), input_schema: { type: "object", properties: {} } }];
+  const listed = listedTools(tools);
+  const out = extraBody({ tools, thinking: { type: "adaptive", display: "summarized", other: 1 }, output_config: { effort: "high", format: { type: "json_schema" }, x: 1 }, max_tokens: 64000, stop_sequences: ["END"], temperature: 0.2, top_p: 0.9 }, listed);
   assert.deepEqual(out.thinking, { type: "adaptive", display: "summarized" });
   assert.deepEqual(out.output_config, { effort: "high", format: { type: "json_schema" } });
   assert.equal(out.max_tokens, 64000);

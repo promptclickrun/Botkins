@@ -317,9 +317,14 @@ test("the size is sampled once, from the first assembled request: the host hook,
   const ws = makeWorkspace(t);
   const run = { id: "r-measure", toolLoading: "deferred" };
   const task = {};
-  ws.recordToolSchema(run, task, null);
-  assert.equal(run.toolSchema, undefined, "an unsent request leaves it unrecorded");
+  const noTools = {}, otherTask = {};
+  ws.recordToolSchema(noTools, otherTask, null);
+  ws.recordToolSchema(noTools, otherTask, { tools: 1, chars: 80, tokens: 20 });
+  assert.equal(noTools.toolSchema, undefined, "a later measured request cannot replace a tool-less first dispatch");
+  ws.recordToolSchema(run, task, undefined);
+  assert.equal(task.toolSchemaRecorded, undefined, "a timing-only event is not a dispatch");
   ws.recordToolSchema(run, task, { tools: 3, chars: 400, tokens: 100 });
+  ws.recordToolSchema(run, task, null);
   ws.recordToolSchema(run, task, { tools: 9, chars: 4000, tokens: 1000 });
   assert.deepEqual(run.toolSchema, { tools: 3, chars: 400, tokens: 100, loading: "deferred" });
 });

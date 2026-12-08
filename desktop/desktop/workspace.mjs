@@ -5849,7 +5849,8 @@ export class Workspace {
           // tool schemas of its first request as sent (desktop/tool-schema-size.mjs).
           if (!event.agentId) {
             task.clock?.merge(event.data?.phases);
-            this.recordToolSchema(run, task, event.data?.toolSchema);
+            // For a gateway turn the host payload is not the final provider request.
+            if (!task.claudeSessionKey) this.recordToolSchema(run, task, event.data?.toolSchema);
           }
         } else {
           if (event.type === "session.usage_info" && !event.agentId && event.data) {
@@ -6149,8 +6150,10 @@ export class Workspace {
    */
   recordToolSchema(run, task, measured) {
     const value = toolSchemaField(measured);
-    if (!run || !value || task?.toolSchemaRecorded) return;
+    // An explicit null is a dispatched request without tools. An absent timing field is not a request.
+    if (!run || task?.toolSchemaRecorded || (!value && measured !== null)) return;
     if (task) task.toolSchemaRecorded = true;
+    if (!value) return;
     run.toolSchema = { ...value, ...(run.toolLoading && { loading: run.toolLoading }) };
   }
   recordTiming(chat, bot, run, task, about = null) {
