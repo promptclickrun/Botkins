@@ -260,7 +260,7 @@
 .composer-agent:focus-visible {
   border-color: var(--line-strong);
 }
-.agent-menu {
+.project-agent-menu {
   position: absolute;
   bottom: calc(100% + 8px);
   left: 0;
@@ -273,7 +273,7 @@
   background: var(--raised);
   box-shadow: var(--shadow);
 }
-.agent-menu button {
+.project-agent-menu button {
   width: 100%;
   display: flex;
   align-items: center;
@@ -287,15 +287,15 @@
   text-align: left;
   cursor: pointer;
 }
-.agent-menu button[aria-checked="true"] {
+.project-agent-menu button[aria-checked="true"] {
   background: var(--accent-soft);
   font-weight: 600;
 }
-.agent-menu button:hover,
-.agent-menu button:focus-visible {
+.project-agent-menu button:hover,
+.project-agent-menu button:focus-visible {
   background: var(--hover);
 }
-.agent-menu small {
+.project-agent-menu small {
   display: block;
   color: var(--muted);
   font-size: 12px;

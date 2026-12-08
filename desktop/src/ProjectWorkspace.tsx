@@ -219,7 +219,7 @@ export function AgentPicker({ bots, value, pick, coordinatorId }: { bots: Bot[];
         <ChevronDown size={13} aria-hidden="true" />
       </button>
       {open && (
-        <div className="agent-menu" role="menu" aria-label="Agents">
+        <div className="project-agent-menu" role="menu" aria-label="Agents">
           {bots.map((bot) => (
             <button
               key={bot.id}
