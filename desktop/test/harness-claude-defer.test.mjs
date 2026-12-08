@@ -281,6 +281,70 @@ test("ClaudeDeferralRegistry.search supports regex, BM25 keywords, family filter
   assert.ok(ranked.tool_references.includes("Home_Assistant-light_alpha"));
 });
 
+test("total_deferred ignores family filter", () => {
+  const registry = new ClaudeDeferralRegistry();
+  registry.prepareRequest("s-count", {
+    tools: [
+      makeTool("tool_search", "Search tools"),
+      makeTool("phone_calendar_events", "Read calendar events from phone"),
+      makeTool("routine_create", "Create a routine"),
+      makeTool("composio__COMPOSIO_SEARCH_TOOLS", "Find Composio tools"),
+    ],
+  });
+  const all = registry.search("s-count", { query: "*" });
+  assert.equal(all.total_deferred, 3);
+  assert.equal(all.family_total, 3);
+  // The family filter narrows the matches and family_total, never total_deferred (run ad859f91 read 0 here).
+  const phone = registry.search("s-count", { query: "*", family: "phone" });
+  assert.equal(phone.total_deferred, 3);
+  assert.equal(phone.family_total, 1);
+  assert.deepEqual(phone.tool_references, ["phone_calendar_events"]);
+  const none = registry.search("s-count", { query: "*", family: "Home_Assistant" });
+  assert.equal(none.total_deferred, 3);
+  assert.equal(none.family_total, 0);
+  assert.equal(none.unavailable, undefined, "no configured server named: nothing to report");
+
+  // The turn's MCP tools (from the catalog) are candidates even when the last request didn't carry them.
+  const turnTools = [
+    { name: "Home_Assistant__GetLiveContext", family: "mcp:home_assistant", mcpServer: "Home Assistant", description: "Live state of the home" },
+    { name: "routine_create", family: "routines", description: "Create a routine" },
+  ];
+  const merged = registry.search("s-count", { query: "*", family: "Home_Assistant", extraTools: turnTools });
+  assert.equal(merged.total_deferred, 4);
+  assert.equal(merged.family_total, 1);
+  assert.deepEqual(merged.tool_references, ["Home_Assistant__GetLiveContext"]);
+  assert.equal(registry.search("s-count", { query: "*", family: "Home Assistant", extraTools: turnTools }).family_total, 1, "the server's own name finds it too");
+});
+
+test("family with no live tools reports unavailable", () => {
+  const registry = new ClaudeDeferralRegistry();
+  registry.prepareRequest("s-unavail", { tools: [makeTool("tool_search"), makeTool("routine_create", "Create a routine"), makeTool("composio__COMPOSIO_SEARCH_TOOLS", "Find Composio tools")] });
+  const mcpServers = [
+    { name: "Home Assistant", family: "mcp:home_assistant", reason: "no tools listed yet (unreachable since 07:59: connect ECONNREFUSED)" },
+    { name: "composio", family: "composio", reason: "no tools listed yet" },
+  ];
+  const ha = registry.search("s-unavail", { query: "*", family: "Home_Assistant", mcpServers });
+  assert.equal(ha.total_deferred, 2);
+  assert.equal(ha.family_total, 0);
+  assert.deepEqual(ha.matches, []);
+  assert.deepEqual(ha.unavailable, [{ server: "Home Assistant", reason: "no tools listed yet (unreachable since 07:59: connect ECONNREFUSED)" }]);
+  // A server with live tools is never reported.
+  const composio = registry.search("s-unavail", { query: "*", family: "composio", mcpServers });
+  assert.equal(composio.family_total, 1);
+  assert.equal(composio.unavailable, undefined);
+  // family "mcp" names every non-Composio server.
+  assert.deepEqual(registry.search("s-unavail", { query: "*", family: "mcp", mcpServers }).unavailable.map((u) => u.server), ["Home Assistant"]);
+  // The gateway tool asks the workspace's catalog for the servers.
+  const reasons = [];
+  const ws = { getToolUsage: () => ({}), mcpApps: { searchStatus: (bot) => (reasons.push(bot.id), mcpServers) } };
+  const gateway = { searchClaudeTools: (key, options) => registry.search(key, options) };
+  const tool = createClaudeGatewaySearchTool({ ws, bot: { id: "b1" }, sessionKey: "s-unavail", gateway, deferredTools: [] });
+  return tool.handler({ query: "*", family: "home_assistant" }).then((out) => {
+    assert.deepEqual(reasons, ["b1"]);
+    assert.equal(out.unavailable[0].server, "Home Assistant");
+  });
+});
+
 test("claude.mjs frames materializes tool_reference blocks from tool_search results and guards unavailable refs", () => {
   const tools = [
     makeTool("tool_search", "Search tools"),
