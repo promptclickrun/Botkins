@@ -75,13 +75,21 @@ const dryRun = argv.includes("--dry-run");
 if (argv.includes("--compare")) {
   const [a, b] = argv.slice(argv.indexOf("--compare") + 1).map((f) => JSON.parse(readFileSync(f, "utf8")));
   const row = (o) => o.summary;
-  const drop = (x, y) => (x > 0 && Number.isFinite(y) ? round(1 - y / x, 3) : null);
+  // Only tasks that were workflow turns (not Single) in both runs, with a known parent cost in both, are compared.
+  const matched = b.tasks
+    .map((t, i) => ({ before: a.tasks[i]?.routed, after: t.routed }))
+    .filter((p) => p.before && p.before.task === p.after.task && p.before.pattern !== "single" && p.after.pattern !== "single" && Number.isFinite(p.before.parentCost) && Number.isFinite(p.after.parentCost));
+  const beforeCost = matched.reduce((s, p) => s + p.before.parentCost, 0);
+  const afterCost = matched.reduce((s, p) => s + p.after.parentCost, 0);
+  const costDrop = matched.length && beforeCost > 0 ? round(1 - afterCost / beforeCost, 3) : null;
+  const wall = row(b).medianWallRatio;
   console.log(JSON.stringify({
     before: { label: a.label, ...row(a) },
     after: { label: b.label, ...row(b) },
     targets: {
-      workflowWallVsSingle: { after: row(b).medianWallRatio, target: "<= 2.5", met: row(b).medianWallRatio != null && row(b).medianWallRatio <= 2.5 },
-      parentCostDropOnWorkflowTurns: { drop: drop(row(a).workflowParentCost, row(b).workflowParentCost), target: ">= 0.60", met: (drop(row(a).workflowParentCost, row(b).workflowParentCost) ?? 0) >= 0.6 },
+      // "not comparable" when there is nothing to judge: no workflow turn after, or no matched task with known costs.
+      workflowWallVsSingle: Number.isFinite(wall) && row(b).workflowTurns > 0 ? { after: wall, target: "<= 2.5", met: wall <= 2.5 } : { met: "not comparable", reason: "no workflow turn with a wall time in the after run" },
+      parentCostDropOnWorkflowTurns: costDrop !== null ? { drop: costDrop, matchedTasks: matched.map((p) => p.after.task), target: ">= 0.60", met: costDrop >= 0.6 } : { met: "not comparable", reason: "no task was a workflow turn with a known parent cost in both runs" },
     },
     perTask: b.tasks.map((t, i) => ({ task: t.routed.task, before: a.tasks[i]?.routed && { pattern: a.tasks[i].routed.pattern, wallS: a.tasks[i].routed.wallS, apiCost: a.tasks[i].routed.apiCost, parentCost: a.tasks[i].routed.parentCost, passes: a.tasks[i].routed.passes }, after: { pattern: t.routed.pattern, wallS: t.routed.wallS, apiCost: t.routed.apiCost, parentCost: t.routed.parentCost, passes: t.routed.passes, stages: t.routed.stages } })),
   }, null, 2));
@@ -125,16 +133,26 @@ const median = (l) => {
 };
 
 /**
- * The bot's project access as it was, and a way to give it one more project and to put the list back. `bots access
- * --project` replaces the whole list, so the original list is always restored (in the finally below).
+ * The bot's access to the throwaway projects. `bots access --project` sets the whole list, so each change reads the
+ * list as it is right now and adds or takes out only this run's own project: any change you (or another agent) make
+ * to the bot's access during the run stays. A bot with access to every project needs no change.
  */
-const access = cli("bots", "access", bot);
-const accessArgs = (ids) => (access.all ? ["--all"] : ids.length ? ids.flatMap((id) => ["--project", id]) : ["--none"]);
 const granted = [];
+function setAccess(change) {
+  const now = cli("bots", "access", bot);
+  if (now.all) return;
+  const ids = change(now.projects.map((p) => p.id));
+  cli("bots", "access", bot, ...(ids.length ? ids.flatMap((id) => ["--project", id]) : ["--none"]));
+}
 function grant(projectId) {
-  if (access.all) return;
   granted.push(projectId);
-  cli("bots", "access", bot, ...accessArgs([...access.projects.map((p) => p.id), ...granted]));
+  setAccess((ids) => (ids.includes(projectId) ? ids : [...ids, projectId]));
+}
+function revoke(projectId) {
+  const i = granted.indexOf(projectId);
+  if (i < 0) return;
+  granted.splice(i, 1);
+  setAccess((ids) => ids.filter((id) => id !== projectId));
 }
 const made = new Map(); // projectId -> the throwaway chats opened in it
 const quiet = (...args) => {
@@ -149,13 +167,12 @@ const quiet = (...args) => {
 function dropProject(projectId) {
   for (const chatId of made.get(projectId) ?? []) quiet("chats", "delete", chatId, "--yes");
   made.delete(projectId);
-  quiet("projects", "remove", projectId, "--yes");
-  const i = granted.indexOf(projectId);
-  if (i >= 0) granted.splice(i, 1);
+  revoke(projectId);
+  if (!quiet("projects", "remove", projectId, "--yes")) console.error("Couldn't remove the throwaway project " + projectId + ": remove it by hand.");
 }
+/** At the end: the bot's access to any throwaway project still on its list (one kept with --keep) goes. */
 function restoreAccess() {
-  // Always put the original list back (a removed project already left it; a kept one leaves it now).
-  if (!access.all) cli("bots", "access", bot, ...accessArgs(access.projects.map((p) => p.id)));
+  for (const projectId of [...granted]) revoke(projectId);
 }
 
 /**
