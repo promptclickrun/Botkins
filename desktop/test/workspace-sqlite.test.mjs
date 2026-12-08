@@ -728,3 +728,26 @@ test("mcp catalog migration idempotent and untouched by rebuildToolCatalog", (t)
   again.deleteMcpServer("clock-id");
   assert.deepEqual(again.loadMcpCatalog(), { tools: [], states: [] });
 });
+
+test("mcp_server_state gains fail_key on an older database, and the migration is safe to run twice", async (t) => {
+  const dir = tempDir(t);
+  const { DatabaseSync } = await import("node:sqlite");
+  const path = join(dir, WORKSPACE_DB_FILENAME);
+  // The table as it first shipped, with a row in it.
+  const old = new DatabaseSync(path);
+  old.exec("CREATE TABLE mcp_server_state (server_id TEXT PRIMARY KEY, server_key TEXT NOT NULL, last_list_at INTEGER, last_ok_at INTEGER, last_error TEXT, last_error_code TEXT, last_error_at INTEGER, failures INTEGER NOT NULL DEFAULT 0, next_retry_at INTEGER)");
+  old.exec("INSERT INTO mcp_server_state (server_id, server_key, failures) VALUES ('s', 'k1', 2)");
+  old.close();
+  openWorkspaceDb(path).close();
+  openWorkspaceDb(path).close();
+  const store = new SqliteWorkspaceStore(dir);
+  t.after(() => store.close());
+  const columns = store.db.prepare("PRAGMA table_info(mcp_server_state)").all().map((row) => row.name);
+  assert.equal(columns.filter((name) => name === "fail_key").length, 1);
+  const [row] = store.loadMcpCatalog().states;
+  assert.equal(row.server_key, "k1");
+  assert.equal(row.failures, 2);
+  assert.equal(row.fail_key, null);
+  store.setMcpServerState("s", { ...row, fail_key: "k2", failures: 1 });
+  assert.equal(store.loadMcpCatalog().states[0].fail_key, "k2");
+});

@@ -249,9 +249,26 @@ CREATE TABLE IF NOT EXISTS mcp_server_state (
   last_error_code TEXT,
   last_error_at INTEGER,
   failures INTEGER NOT NULL DEFAULT 0,
-  next_retry_at INTEGER
+  next_retry_at INTEGER,
+  fail_key TEXT
 );
 `;
+
+/**
+ * Columns added to the MCP tables after they first shipped, as [table, column, type]. Each is added only
+ * when missing, so running this on every open (and twice) is safe.
+ */
+const MCP_CATALOG_COLUMNS = [
+  // The settings fingerprint the last failure counted under, so backoff survives a restart (mcp-tool-catalog.mjs `failed`).
+  ["mcp_server_state", "fail_key", "TEXT"],
+];
+
+function addMissingColumns(db, columns) {
+  for (const [table, column, type] of columns) {
+    const has = db.prepare("PRAGMA table_info(" + table + ")").all().some((row) => row.name === column);
+    if (!has) db.exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + type);
+  }
+}
 
 const TABLE_COLLECTION_KEYS = new Set([
   "bots", "chats", "runs", "tasks", "notes", "projects", "spaces", "panels", "workflows", "workflowRuns",
@@ -431,6 +448,7 @@ export function openWorkspaceDb(dbPath) {
     db.exec(MIGRATION_V2_SQL);
   }
   db.exec(MCP_CATALOG_SQL);
+  addMissingColumns(db, MCP_CATALOG_COLUMNS);
   setPrivateMode(dbPath);
   setPrivateMode(dbPath + "-wal");
   setPrivateMode(dbPath + "-shm");
@@ -2702,11 +2720,11 @@ export class SqliteWorkspaceStore {
       deleteMcpToolsFor: db.prepare("DELETE FROM mcp_tool_catalog WHERE server_id = ?"),
       selectMcpStates: db.prepare("SELECT * FROM mcp_server_state ORDER BY server_id"),
       upsertMcpState: db.prepare(
-        `INSERT INTO mcp_server_state (server_id, server_key, last_list_at, last_ok_at, last_error, last_error_code, last_error_at, failures, next_retry_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO mcp_server_state (server_id, server_key, last_list_at, last_ok_at, last_error, last_error_code, last_error_at, failures, next_retry_at, fail_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(server_id) DO UPDATE SET
            server_key = excluded.server_key, last_list_at = excluded.last_list_at, last_ok_at = excluded.last_ok_at, last_error = excluded.last_error,
-           last_error_code = excluded.last_error_code, last_error_at = excluded.last_error_at, failures = excluded.failures, next_retry_at = excluded.next_retry_at`,
+           last_error_code = excluded.last_error_code, last_error_at = excluded.last_error_at, failures = excluded.failures, next_retry_at = excluded.next_retry_at, fail_key = excluded.fail_key`,
       ),
       deleteMcpState: db.prepare("DELETE FROM mcp_server_state WHERE server_id = ?"),
     });
@@ -2771,12 +2789,23 @@ export class SqliteWorkspaceStore {
   }
 
   _putMcpState(serverId, s) {
-    this._stmt.upsertMcpState.run(serverId, s.server_key, s.last_list_at ?? null, s.last_ok_at ?? null, s.last_error ?? null, s.last_error_code ?? null, s.last_error_at ?? null, s.failures ?? 0, s.next_retry_at ?? null);
+    this._stmt.upsertMcpState.run(serverId, s.server_key, s.last_list_at ?? null, s.last_ok_at ?? null, s.last_error ?? null, s.last_error_code ?? null, s.last_error_at ?? null, s.failures ?? 0, s.next_retry_at ?? null, s.fail_key ?? null);
   }
 
   setMcpServerState(serverId, state) {
     if (this.closed) return;
     this._putMcpState(serverId, state);
+  }
+
+  /** One tool row of a server goes (the server said it has no such tool, and it couldn't be listed again). */
+  deleteMcpServerTool(serverId, toolName) {
+    if (this.closed) return;
+    this._tx(() => {
+      const prev = this._stmt.selectMcpToolsFor.all(serverId).find((row) => row.tool_name === toolName);
+      if (!prev) return;
+      this._stmt.deleteMcpTool.run(serverId, toolName);
+      if (this._hasMcpFts) this._stmt.deleteMcpFts.run(prev.proxy_name);
+    });
   }
 
   /** A server was removed (or its plugin uninstalled): its rows and its state go. */

@@ -3466,6 +3466,8 @@ export class Workspace {
             const token = await this.plugins.token(bot.id, { server: name, reason });
             return typeof token === "string" ? token : (token?.accessToken ? (token.tokenType || "Bearer") + " " + token.accessToken : null);
           },
+          // Its saved access and refresh tokens, only to take them out of what the server says (McpApps.serverSecrets).
+          _savedTokens: () => this.plugins.savedTokens(bot.id, { server: name, url: cfg.url }),
         }),
       }));
       const pluginNames = new Set(pluginExtraServers.map((s) => s.name));

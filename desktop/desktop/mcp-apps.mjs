@@ -41,8 +41,8 @@ import { turnLive } from "./child-work.mjs";
 import { McpCatalog } from "./mcp-tool-catalog.mjs";
 import { MIN_SECRET_LENGTH } from "./plugin-runtime.mjs";
 
-/** Settings whose values are kept out of error text and stored tool lists however short they are (spec 3.3). */
-const SECRET_NAME = /key|token|secret|pass|auth|cred|cookie|session/i;
+/** How many sign-in tokens handed to a server's connections are remembered for redaction (`McpApps.keepTokens`). */
+const HANDED_TOKENS = 32;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The capability a window or a phone checks before it asks for a view. */
@@ -231,9 +231,24 @@ function sameHints(a, b) {
   return JSON.stringify(hints(a)) === JSON.stringify(hints(b));
 }
 
+/** How servers say they don't know a tool: "Unknown tool", "Tool not found", "Tool 'x' not found", "No such tool". */
+const UNKNOWN_TOOL = /unknown tool|tool[^.]*not found|no such tool/i;
+
 /** Whether the server said it doesn't know a tool (an MCP "Unknown tool" error, or a result saying so). */
 function unknownTool(error) {
-  return (error?.code === -32602 || error?.code === -32601) && /unknown tool|tool[^.]*not found|no such tool/i.test(String(error?.message));
+  return (error?.code === -32602 || error?.code === -32601) && UNKNOWN_TOOL.test(String(error?.message));
+}
+
+/**
+ * Whether a tools/call result is an error whose text says the server doesn't know the tool. Stricter than
+ * `unknownTool`: a tool's own error ("Tool error: file not found") must not count, so only "unknown tool",
+ * "tool not found", "no such tool" and "tool <its name> not found" do.
+ */
+export function unknownToolResult(result, name = "") {
+  if (!result?.isError || !Array.isArray(result.content)) return false;
+  const named = name ? "|\\btool\\s+[\"'`]?" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[\"'`]?\\s+(?:was\\s+|is\\s+)?not found" : "";
+  const said = new RegExp("\\bunknown tool\\b|\\btool not found\\b|\\bno such tool\\b" + named, "i");
+  return result.content.some((part) => part?.type === "text" && typeof part.text === "string" && said.test(part.text.slice(0, 500)));
 }
 
 /**
@@ -620,6 +635,8 @@ export class McpApps {
     this.lastListSeq = new Map();
     /** "<id> <key>" → the re-list a tools/list_changed queued behind the list in flight. */
     this.relisting = new Map();
+    /** server id → the last sign-in tokens its connections were handed (a plugin's too), so a scrub knows them whatever their length. */
+    this.handedTokens = new Map();
     this.prune();
     /** server id → Upstream */
     this.upstreams = new Map();
@@ -649,11 +666,28 @@ export class McpApps {
       // Discovery runs again on the next start.
     }
   }
+  /**
+   * A sign-in token getter that also remembers what it hands out, for `serverSecrets`. Up to HANDED_TOKENS per
+   * server, kept until the server is forgotten, so a late error that echoes a rotated token is still scrubbed.
+   */
+  keepTokens(server, auth) {
+    if (typeof auth !== "function") return auth;
+    const id = String(server.id);
+    return async (reason) => {
+      const token = await auth(reason);
+      if (typeof token === "string" && token) {
+        const held = this.handedTokens.get(id) ?? [];
+        const raw = /^\s*(?:Bearer|Basic|Token)\s+(\S+)\s*$/i.exec(token)?.[1] ?? token;
+        this.handedTokens.set(id, [...held.filter((item) => item !== raw), raw].slice(-HANDED_TOKENS));
+      }
+      return token;
+    };
+  }
   upstreamFor(server) {
     if (server._directConfig) {
       return new Upstream(server, server._directConfig, {
         version: this.ws.version,
-        auth: server._auth,
+        auth: this.keepTokens(server, server._auth),
         fetch: (url, init) => this.ws.fetch(url, init),
         spans: this.spans,
       });
@@ -666,7 +700,7 @@ export class McpApps {
           return token?.accessToken ? (token.tokenType || "Bearer") + " " + token.accessToken : null;
         }
       : undefined;
-    return new Upstream(server, config, { version: this.ws.version, auth, fetch: (url, init) => this.ws.fetch(url, init), spans: this.spans });
+    return new Upstream(server, config, { version: this.ws.version, auth: this.keepTokens(server, auth), fetch: (url, init) => this.ws.fetch(url, init), spans: this.spans });
   }
   /** The connection to a server, made again when its settings changed or it was closed. */
   upstream(server) {
@@ -848,24 +882,37 @@ export class McpApps {
     return (this.generations.get(id) ?? 0) + ":" + (plugin ? (this.generations.get("plugin:" + plugin) ?? 0) : 0);
   }
   /**
-   * The values of a server's own secrets, short ones too: its headers, and environment settings named like a
-   * secret (a key, a token, a password). `scrubOutput` only knows secrets of 6 characters or more.
+   * The values of a server's own secrets, whatever their length: its headers, all its environment values (each
+   * is sealed in the vault, whatever its name), and its sign-in's access and refresh tokens (saved, a plugin's
+   * too, and any the connection was handed). `scrubOutput` only knows secrets of 6 characters or more.
    */
   serverSecrets(server) {
     const out = new Set();
     const add = (value) => {
-      if (typeof value !== "string" || value.length < MIN_SECRET_LENGTH) return;
+      // Any length but empty: an empty string would match everywhere.
+      if (typeof value !== "string" || !value.trim()) return;
       out.add(value);
       const bearer = /^\s*(?:Bearer|Basic|Token)\s+(\S+)\s*$/i.exec(value)?.[1];
-      if (bearer && bearer.length >= MIN_SECRET_LENGTH) out.add(bearer);
+      if (bearer) out.add(bearer);
     };
+    for (const token of this.handedTokens.get(String(server?.id)) ?? []) add(token);
+    try {
+      if (server?.oauth && !server._directConfig) {
+        const saved = this.ws.integrations?.oauth?.read?.(server);
+        add(saved?.accessToken);
+        add(saved?.refreshToken);
+      }
+      if (typeof server?._savedTokens === "function") for (const token of server._savedTokens() ?? []) add(token);
+    } catch {
+      // A sign-in that can't be read: the tokens handed out above still count.
+    }
     try {
       const direct = server?._directConfig;
       const open = (map) => (direct ? (map ?? {}) : (this.ws.integrations?.open?.(map) ?? {}));
       const env = open(direct ? direct.env : server?.env);
       const headers = open(direct ? direct.headers : server?.headers);
       for (const value of Object.values(headers)) add(value);
-      for (const [name, value] of Object.entries(env)) if (SECRET_NAME.test(name)) add(value);
+      for (const value of Object.values(env)) add(value);
     } catch {
       // A vault that can't be read: the general scrub still runs.
     }
@@ -1032,7 +1079,12 @@ export class McpApps {
    */
   async callFailed(server, tool, error, { commit }) {
     if (!(error instanceof McpCallError)) return error;
-    if (error.code === "mcp_tool_missing") await this.fetchList(server, null, { fresh: true }).catch(() => {});
+    if (error.code === "mcp_tool_missing") {
+      // `relist` waits for a list already in flight (it may predate the drop) and then fetches a fresh one.
+      const live = await this.relist(server).catch(() => null);
+      // No fresh list: the row the server disowned goes anyway, so it isn't offered again.
+      if (!Array.isArray(live) && commit()) this.catalog.dropTool?.(this.identity(server), tool.name);
+    }
     if (!error.mcpLogged && commit()) this.noteFailure(server, error);
     error.mcpLogged = true;
     return error;
@@ -1059,6 +1111,13 @@ export class McpApps {
       span.error = error instanceof McpCallError ? error.code : "failed";
       span.end(false);
       throw await this.callFailed(server, tool, error, { commit });
+    }
+    // The server answered that it doesn't know the tool: its list is refreshed and the call fails as a tool it dropped.
+    if (unknownToolResult(result, tool.name)) {
+      span.error = "mcp_tool_missing";
+      span.end(false);
+      const missing = new McpCallError("mcp_tool_missing", server.name, callErrorMessage("mcp_tool_missing", server, { tool: tool.name }), { reason: "the server says it has no such tool" });
+      throw await this.callFailed(server, tool, missing, { commit });
     }
     span.end(!result?.isError);
     if (commit()) {
@@ -1116,6 +1175,7 @@ export class McpApps {
   forget(server) {
     if (!server) return;
     const ident = this.identity(server);
+    this.handedTokens.delete(String(server.id));
     for (const id of new Set([ident.id, String(server.id)])) {
       this.generations.set(id, (this.generations.get(id) ?? 0) + 1);
       this.catalog.remove(id);
@@ -1323,7 +1383,7 @@ export class McpApps {
     if (this.closing) return null;
     const ident = this.identity(server);
     const state = this.catalog.state(ident.id);
-    const hadFailed = !!state?.last_error_at && (state.failKey ?? state.server_key) === ident.key;
+    const hadFailed = !!state?.last_error_at && (state.fail_key ?? state.server_key) === ident.key;
     if (this.backingOff(server)) return null;
     if (hadFailed) {
       // The last attempt failed or never finished: it is dropped and a fresh connection tries.
