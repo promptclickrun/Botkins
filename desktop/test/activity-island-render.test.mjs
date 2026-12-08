@@ -16,7 +16,7 @@ const outFile = join(new URL(".", import.meta.url).pathname, `.island-render-bun
 const srcDir = new URL("../src/", import.meta.url).pathname;
 
 await build({
-  stdin: { contents: `export { ActivityIsland, IslandReceipt } from "./ActivityIsland";`, resolveDir: srcDir, loader: "ts" },
+  stdin: { contents: `export { ActivityIsland, IslandReceipt, chooseIsland } from "./ActivityIsland";`, resolveDir: srcDir, loader: "ts" },
   outfile: outFile,
   bundle: true,
   format: "esm",
@@ -50,7 +50,7 @@ try {
 } finally {
   try { unlinkSync(outFile); } catch {}
 }
-const { ActivityIsland, IslandReceipt } = mod;
+const { ActivityIsland, IslandReceipt, chooseIsland } = mod;
 
 const t0 = 1_000_000;
 const step = (id, label, started, finished, status = "Done") => ({ id, name: "bash", label, input: JSON.stringify({ command: "echo " + id, description: label }), status, started, finished });
@@ -121,6 +121,27 @@ test("a finished turn is the done chip from history, or the finished card all gr
   assert.match(card, /class="island-prog fin"/);
   assert.equal((card.match(/class="finished"/g) ?? []).length, 5);
   assert.ok(!card.includes("Cancel"));
+});
+
+test("a finished turn folds to its done chip: the live card's state and Open settings do not hold it open", () => {
+  const finished = (id) => ({ ...liveRun, id, status: "Completed", finished: t0 + 42_000, steps: steps.map((s) => ({ ...s, status: "Done", finished: s.finished ?? t0 + 12_000 })) });
+  // The person opened the live card by hand (or Steps is Open, or Failed only opened it): it is the card while it runs.
+  chooseIsland("opened-live", "live", true);
+  assert.match(render(React.createElement(ActivityIsland, { ...base, run: { ...liveRun, id: "opened-live" }, waiting: false, expanded: false })), /class="island-card/);
+  // Once it ends, the receipt is the one-row chip; that live choice is not latched into it.
+  // (A turn that just ended here first rolls from its last live label, then settles to "Worked …".)
+  const receipt = render(React.createElement(IslandReceipt, { ...base, run: finished("opened-live") }));
+  assert.match(receipt, /class="island-slot done"><button type="button" class="island-chip"/);
+  assert.ok(!receipt.includes("island-card") && !receipt.includes("Finished in"));
+  // Steps or Thinking on Open start the live card, and the chat gives the receipt no "expanded": still the chip.
+  assert.match(render(React.createElement(ActivityIsland, { ...base, run: { ...liveRun, id: "open-setting" }, waiting: false, expanded: true })), /class="island-card/);
+  assert.match(render(React.createElement(IslandReceipt, { ...base, run: finished("open-setting") })), /class="island-slot done"><button type="button" class="island-chip"/);
+  // A click on the receipt opens it, and it stays open for that turn when it draws again (an older turn too).
+  chooseIsland("open-setting", "receipt", true);
+  assert.ok(render(React.createElement(IslandReceipt, { ...base, run: finished("open-setting") })).includes("Finished in 42s"));
+  assert.ok(render(React.createElement(IslandReceipt, { ...base, run: finished("open-setting") })).includes("Finished in 42s"));
+  // A turn from history, with nothing chosen, is the chip.
+  assert.match(render(React.createElement(IslandReceipt, { ...base, run: finished("from-history") })), /data-state="done"/);
 });
 
 test("a finished turn whose only activity was its updates still shows the receipt, its updates and Log", () => {
