@@ -31,6 +31,7 @@ import {
   isAtScrollEnd,
   isPrimaryPointerPress,
   nextPacedLength,
+  opensDisclosure,
   redactStreamingSecrets,
   resolveSwitchHold,
   safeStreamingText,
@@ -70,6 +71,21 @@ test("Follow FSM re-locks only after leaving and returning to atEnd (<= 4 px), o
   // Jump-to-latest and reset-to-bottom always re-lock follow.
   assert.deepEqual(transitionFollow({ mode: "released", atEnd: false }, { type: "jump-to-latest" }), { mode: "following" });
   assert.deepEqual(transitionFollow({ mode: "released", atEnd: true }, { type: "reset-to-bottom" }), { mode: "following" });
+});
+
+test("sending from the message box is not opening a row: only a real disclosure holds the view still", () => {
+  // A stand-in for Element.closest over a chain of selectors the target sits in.
+  const at = (...matches) => ({ closest: (selector) => (selector.split(",").some((one) => matches.includes(one.trim())) ? {} : null) });
+  // The message box is a combobox with aria-expanded: pressing Enter or clicking in it must not release follow.
+  assert.equal(opensDisclosure(at("textarea", "[role=combobox]", "[aria-expanded]")), false);
+  assert.equal(opensDisclosure(at("input")), false);
+  assert.equal(opensDisclosure(at("[contenteditable] *", "[aria-expanded]")), false);
+  // A fold, a card head, a chip still hold the view where it is.
+  assert.equal(opensDisclosure(at("summary")), true);
+  assert.equal(opensDisclosure(at("[aria-expanded]")), true);
+  assert.equal(opensDisclosure(at(".canvas-chip")), true);
+  assert.equal(opensDisclosure(at()), false);
+  assert.equal(opensDisclosure(null), false);
 });
 
 /* ---------------------------------------------------------- 2. rAF Chase */

@@ -55,6 +55,18 @@ export function isAtScrollEnd(
   return scrollHeight - scrollTop - clientHeight <= threshold;
 }
 
+/** The disclosures whose opening holds the view still for a moment instead of chasing the end. */
+const DISCLOSURE = "summary, details, [aria-expanded], .canvas-chip";
+/** Where the person types: the message box is a combobox with `aria-expanded`, but typing or
+ * sending in it opens nothing, and the reply that follows must keep the view at the end. */
+const TEXT_ENTRY = "textarea, input, select, [contenteditable], [contenteditable] *, [role=combobox], [role=textbox]";
+
+/** Whether a press or a key on `target` opens or closes a row in the chat (a fold, a card, a chip). */
+export function opensDisclosure(target: { closest?: (selector: string) => unknown } | null | undefined): boolean {
+  if (!target?.closest || target.closest(TEXT_ENTRY)) return false;
+  return !!target.closest(DISCLOSURE);
+}
+
 /* ---------------------------------------------------------- 2. rAF Chase */
 
 export const CHASE_RATE = 40;

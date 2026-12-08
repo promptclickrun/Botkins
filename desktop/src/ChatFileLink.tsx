@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { findPathSpans } from "../desktop/path-detector.mjs";
 import type { Artifact } from "./types";
 import { mediaPlaces } from "./mediaParts";
+import { placeMenu } from "./menuPlacement";
 
 export { pathMarkup } from "./mediaParts";
 
@@ -74,6 +75,14 @@ export function FileLink({ index, children }: { index: number; children: ReactNo
   const [menu, setMenu] = useState<{ x: number; y: number }>();
   const [error, setError] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number }>();
+  // Measured where it lands, then flipped to stay in the window, with focus on its first item.
+  useLayoutEffect(() => {
+    const box = menuRef.current;
+    if (!menu || !box) return setPos(undefined);
+    setPos(placeMenu(menu, { width: box.offsetWidth, height: box.offsetHeight }, { width: innerWidth, height: innerHeight }));
+    box.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
+  }, [menu]);
   useEffect(() => {
     if (!menu) return;
     const close = (event: MouseEvent) => { if (!menuRef.current?.contains(event.target as Node)) setMenu(undefined); };
@@ -97,7 +106,7 @@ export function FileLink({ index, children }: { index: number; children: ReactNo
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }
   function showMenu(x: number, y: number) {
-    setMenu({ x: Math.max(4, Math.min(x, innerWidth - 190)), y: Math.max(4, Math.min(y, innerHeight - 126)) });
+    setMenu({ x, y });
   }
   return <>
     <a href="#" title={target.item.path} onClick={(e) => {
@@ -108,7 +117,7 @@ export function FileLink({ index, children }: { index: number; children: ReactNo
       e.preventDefault(); e.stopPropagation(); showMenu(e.clientX, e.clientY);
     }}>{children}</a>
     {error && <small role="alert">{error}</small>}
-    {menu && createPortal(<div className="chat-file-menu" ref={menuRef} role="menu" style={{ left: menu.x, top: menu.y }}>
+    {menu && createPortal(<div className="chat-file-menu" ref={menuRef} role="menu" style={pos ?? { left: menu.x, top: menu.y }}>
       {!scope.remote && <button type="button" role="menuitem" onClick={() => void act("reveal")}>Show in folder</button>}
       <button type="button" role="menuitem" onClick={() => void act("preview")}>Preview in Artifacts</button>
       <button type="button" role="menuitem" onClick={() => void act("copy")}>Copy path</button>

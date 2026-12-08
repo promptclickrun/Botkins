@@ -272,9 +272,11 @@
     transform: none;
   }
 }
+/* A context menu is portaled to the body (or the open dialog) and sits over every other layer:
+ * the sidebar, the glass surfaces, the island, the side pane and the card sheets. */
 .agent-menu {
   position: fixed;
-  z-index: 50;
+  z-index: 2000;
   min-width: 210px;
   max-width: 280px;
   max-height: calc(100vh - 16px);
