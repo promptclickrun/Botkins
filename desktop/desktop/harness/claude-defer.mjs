@@ -303,6 +303,24 @@ export class ClaudeDeferralRegistry {
     this.maxSessions = Math.max(1, Number(maxSessions) || MAX_SESSIONS);
     this.sessions = new Map();
     this.toolUsageListeners = new Set();
+    this.requestListeners = new Set();
+  }
+
+  /** Subscribes to the tool-schema size of each request the gateway sends (Gateway.claudeRequest). */
+  onRequest(listener) {
+    if (typeof listener !== "function") return () => {};
+    this.requestListeners.add(listener);
+    return () => this.requestListeners.delete(listener);
+  }
+
+  notifyRequest(sessionKey, toolSchema) {
+    for (const listener of this.requestListeners) {
+      try {
+        listener(String(sessionKey || "default"), toolSchema);
+      } catch {
+        // A listener never disrupts a model request.
+      }
+    }
   }
 
   /** Subscribes to per-session sent-tool usage updates emitted whenever `prepareRequest` runs. */
@@ -345,6 +363,9 @@ export class ClaudeDeferralRegistry {
       key,
       policy: null,
       superset: new Map(),
+      // The order the session's tools were first sent in. The first request sorts them; a tool that
+      // joins later goes after them, so the tools already sent (the cached prefix) never move.
+      order: new Map(),
       live: new Set(),
       liveDeferred: new Map(),
       // How each tool was last sent while live (true: defer_loading). A tool a later turn lacks keeps it.
@@ -550,7 +571,7 @@ export class ClaudeDeferralRegistry {
     }
     session.live = live;
 
-    const sortedNames = [...session.superset.keys()].sort(cmpCodeUnits);
+    const names = [...session.superset.keys()];
     const outCustom = [];
     const liveDeferred = new Map();
     const deferredNames = new Set();
@@ -558,7 +579,7 @@ export class ClaudeDeferralRegistry {
     let deferredCount = 0;
     let disabledCount = 0;
 
-    for (const name of sortedNames) {
+    for (const name of names) {
       const def = session.superset.get(name);
       const isLive = live.has(name);
       if (!isLive) disabledCount++;
@@ -583,8 +604,11 @@ export class ClaudeDeferralRegistry {
 
     session.liveDeferred = liveDeferred;
 
-    const sortedServer = serverTools.slice().sort((a, b) => cmpCodeUnits(String(a.name ?? a.type), String(b.name ?? b.type)));
-    const outTools = [...outCustom, ...sortedServer];
+    const keyed = [...outCustom.map((tool) => [`0:${tool.name}`, tool]), ...serverTools.map((tool) => [`1:${tool.name ?? tool.type}`, tool])];
+    for (const key of keyed.map(([key]) => key).filter((key) => !session.order.has(key)).sort(cmpCodeUnits)) {
+      session.order.set(key, session.order.size);
+    }
+    const outTools = keyed.sort(([a], [b]) => session.order.get(a) - session.order.get(b)).map(([, tool]) => tool);
 
     const loadedDeferred = collectLoadedDeferredTools(body?.messages, deferredNames);
     let incomingBytes = 0;
@@ -592,15 +616,15 @@ export class ClaudeDeferralRegistry {
     for (const tool of serverTools) incomingBytes += toolSchemaBytes(tool);
 
     let sentBytes = 0;
-    for (const name of sortedNames) {
+    for (const name of names) {
       if (!deferredNames.has(name) || loadedDeferred.has(name)) {
         sentBytes += toolSchemaBytes(session.superset.get(name));
       }
     }
-    for (const tool of sortedServer) sentBytes += toolSchemaBytes(tool);
+    for (const tool of serverTools) sentBytes += toolSchemaBytes(tool);
 
     const loadedDeferredCount = loadedDeferred.size;
-    const sentCount = eagerCount + loadedDeferredCount + sortedServer.length;
+    const sentCount = eagerCount + loadedDeferredCount + serverTools.length;
     const toolUsage = {
       active: true,
       estimated: false,
@@ -625,7 +649,7 @@ export class ClaudeDeferralRegistry {
       loadedDeferredCount,
       sentCount,
       toolUsage,
-      availableTools: new Set(sortedNames),
+      availableTools: new Set(names),
     };
   }
 

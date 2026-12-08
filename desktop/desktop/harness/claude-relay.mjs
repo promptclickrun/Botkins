@@ -11,6 +11,7 @@ import { request as httpsRequest } from "node:https";
 import { connect as tlsConnect } from "node:tls";
 import { isDeepStrictEqual } from "node:util";
 import { gunzipSync } from "node:zlib";
+import { requestToolSchema } from "../tool-schema-size.mjs";
 
 export const DEFAULT_UPSTREAM = "https://api.anthropic.com";
 export const LOOKBACK = 20;
@@ -68,6 +69,20 @@ function decodePayload(payload) {
     if (!Buffer.from(text, "utf8").equals(payload)) return null;
   }
   return JSON.parse(text);
+}
+
+// Claude Code can send other requests on the run's route. Only measure the request
+// containing the queried frame. Native reminders and cache markers can surround it.
+function mainRequestSchema(wire, queried) {
+  const payload = decodePayload(wire);
+  const content = payload?.messages?.findLast((msg) => msg?.role === "user")?.content;
+  const blocks = typeof content === "string" ? [{ type: "text", text: content }] : content;
+  if (!Array.isArray(blocks) || !queried?.length) return undefined;
+  const matches = (block, wanted) => wanted.type === "tool_result"
+    ? block?.type === "tool_result" && block.tool_use_id === wanted.tool_use_id
+    : isDeepStrictEqual(plain(block), plain(wanted));
+  if (!blocks.some((_, i) => queried.every((wanted, j) => matches(blocks[i + j], wanted)))) return undefined;
+  return requestToolSchema(payload.tools);
 }
 
 function encodePayload(body, original) {
@@ -691,10 +706,11 @@ export class ClaudeRelay {
   }
 
   /** Sets the queried user frame (and optional tool_reference restoration map) for a registered run before its request is sent. */
-  setQueried(runId, queried, { oneShot = false, toolReferences = null } = {}) {
+  setQueried(runId, queried, { oneShot = false, toolReferences = null, onDispatch = null } = {}) {
     const entry = this.runs.get(runId);
     if (!entry) return;
     entry.queried = queried ?? null;
+    entry.onDispatch = onDispatch;
     entry.oneShot = Boolean(oneShot);
     entry.toolReferences = toolReferences ?? null;
   }
@@ -720,6 +736,7 @@ export class ClaudeRelay {
       const isMessages = req.method === "POST" && subPath.replace(/\/+$/, "") === "/v1/messages";
 
       let body = null;
+      let decodedBody;
       if (isMessages) {
         const chunks = [];
         let size = 0;
@@ -740,6 +757,7 @@ export class ClaudeRelay {
           }
           if (decompressed) {
             const transformed = transformMessagesBody(decompressed, entry.queried, { oneShot: entry.oneShot, toolReferences: entry.toolReferences });
+            decodedBody = transformed;
             if (transformed !== decompressed) {
               body = transformed;
               delete headers[encodingHeader];
@@ -751,6 +769,7 @@ export class ClaudeRelay {
           }
         } else {
           body = transformMessagesBody(raw, entry.queried, { oneShot: entry.oneShot, toolReferences: entry.toolReferences });
+          decodedBody = body;
         }
         for (const key of Object.keys(headers)) if (key.toLowerCase() === "content-length") delete headers[key];
         headers["content-length"] = String(body.length);
@@ -791,6 +810,18 @@ export class ClaudeRelay {
         });
         req.on("error", () => upstreamReq.destroy());
         if (isMessages) {
+          const observer = entry.onDispatch;
+          if (observer && decodedBody) upstreamReq.once("finish", () => {
+            if (entry.onDispatch !== observer) return;
+            try {
+              const schema = mainRequestSchema(decodedBody, entry.queried);
+              if (schema === undefined) return;
+              entry.onDispatch = null;
+              observer(schema);
+            } catch {
+              // Unreadable bodies pass through. Telemetry never affects a request.
+            }
+          });
           upstreamReq.end(body);
         } else {
           req.pipe(upstreamReq);

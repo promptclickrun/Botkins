@@ -36,6 +36,16 @@ export type Performance = {
   medianMs: number | null;
   firstTokenMs: number | null;
   firstTokenSamples?: number;
+  /** Median prompt tokens of a turn's first model request ("prompt-size-v1"); null when no turn recorded it. */
+  firstPromptTokens?: number | null;
+  firstPromptSamples?: number;
+  /** Median tool-schema tokens a first request carried in full, an estimate; null when no turn recorded it. */
+  toolSchemaTokens?: number | null;
+  toolSchemaSamples?: number;
+  /** The samples behind the three medians, sorted, so reports from several computers pool them. Older computers leave it out. */
+  samples?: { firstTokenMs?: number[]; firstPromptTokens?: number[]; toolSchemaTokens?: number[] };
+  /** Medians merged without every computer's samples: a weighted average of their medians, shown with "≈". */
+  approximate?: ("firstTokenMs" | "firstPromptTokens" | "toolSchemaTokens")[];
   toolsPerTurn: number | null;
   finished: number;
   failed: number;
@@ -206,13 +216,22 @@ export function compareRows(report: Report, grouping: Grouping, modelName: (id: 
   return report.byBot.map((row) => ({ key: row.botId, label: row.name, color: quietColor(row.botId || row.name), totals: row }));
 }
 /** Formats a row's TTFT cell, tagging low-sample medians (n < 5) so single-turn outliers are obvious. */
+const approx = (t: Totals, key: "firstTokenMs" | "firstPromptTokens" | "toolSchemaTokens") => (t.performance?.approximate?.includes(key) ? "≈" : "");
 const firstTokenText = (t: Totals) => {
   const ms = t.performance?.firstTokenMs;
   if (ms == null) return "—";
-  const text = duration(ms);
+  const text = approx(t, "firstTokenMs") + duration(ms);
   const n = t.performance?.firstTokenSamples;
   return typeof n === "number" && n > 0 && n < 5 ? `${text} (${n})` : text;
 };
+/** A token median with its sample count when low (n < 5), or "—" when no turn recorded it (unavailable, never 0). */
+const sampledTokens = (value: number | null | undefined, n: number | undefined, mark = "") => {
+  if (value == null) return "—";
+  const text = mark + tokens(value);
+  return typeof n === "number" && n > 0 && n < 5 ? `${text} (${n})` : text;
+};
+const firstPromptText = (t: Totals) => sampledTokens(t.performance?.firstPromptTokens, t.performance?.firstPromptSamples, approx(t, "firstPromptTokens"));
+const toolSchemaText = (t: Totals) => sampledTokens(t.performance?.toolSchemaTokens, t.performance?.toolSchemaSamples, approx(t, "toolSchemaTokens"));
 /** The columns of a comparison table, with how each reads a row. */
 export const COMPARE_COLUMNS: { id: string; label: string; value: (t: Totals) => string; measure?: (t: Totals) => number | null }[] = [
   { id: "turns", label: "Turns", value: (t) => count(t.turns), measure: (t) => t.turns },
@@ -222,9 +241,20 @@ export const COMPARE_COLUMNS: { id: string; label: string; value: (t: Totals) =>
   { id: "perTurn", label: "Cost / turn", value: costPerTurn },
   { id: "typical", label: "Typical turn", value: (t) => duration(t.performance?.medianMs), measure: (t) => t.performance?.medianMs ?? null },
   { id: "first", label: "First token", value: firstTokenText, measure: (t) => t.performance?.firstTokenMs ?? null },
+  { id: "firstPrompt", label: "First prompt", value: firstPromptText, measure: (t) => t.performance?.firstPromptTokens ?? null },
+  { id: "toolSchema", label: "Tool schemas", value: toolSchemaText, measure: (t) => t.performance?.toolSchemaTokens ?? null },
   { id: "tools", label: "Tools / turn", value: toolsPerTurn },
   { id: "clean", label: "Clean finish", value: cleanShare },
 ];
+/**
+ * A row's subtitle on a phone's breakdown tab: turns, tokens, cache hit and typical turn; on the
+ * Harnesses tab also a second line with first token, first prompt and tool schemas ("—" when unrecorded).
+ */
+export function compareSubtitle(totals: Totals, grouping: string): string {
+  const pick = (ids: string[]) => ids.map((id) => COMPARE_COLUMNS.find((c) => c.id === id)!).map((c) => c.value(totals) + " " + c.label.toLowerCase()).join(" · ");
+  const base = pick(["turns", "tokens", "cache", "typical"]);
+  return grouping === "harnesses" ? base + "\n" + pick(["first", "firstPrompt", "toolSchema"]) : base;
+}
 /** The charts a breakdown tab draws: one bar per row for each measure. */
 export const COMPARE_CHARTS = [
   { id: "tokens", title: "Tokens", note: "Input and output, all turns." },
@@ -538,6 +568,14 @@ export function bucketLabel(key: string) {
 const MERGE_BILLING_KINDS: BillingKind[] = ["plan", "api", "credits", "local", "unknown"];
 type BillingBucket = NonNullable<Totals["billing"]>[BillingKind];
 
+/** The median of a list, rounded as desktop/usage.mjs rounds it. */
+function medianOf(list: number[]): number | null {
+  if (!list.length) return null;
+  const sorted = [...list].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
 function mergeNumber(a: number | undefined, b: number | undefined): number {
   return (Number(a) || 0) + (Number(b) || 0);
 }
@@ -547,8 +585,29 @@ function mergePerformance(entries: { turns: number; perf?: Performance }[]): Per
   if (!valid.length) return undefined;
   let medianWeight = 0;
   let medianWeighted = 0;
-  let firstTokenSamples = 0;
-  let firstTokenWeighted = 0;
+  // A median of several computers' turns is taken from all their samples. A computer too old to send
+  // them gives only its median and count: the merge is then a weighted average of medians, marked approximate.
+  type Sampled = "firstTokenMs" | "firstPromptTokens" | "toolSchemaTokens";
+  const COUNT: Record<Sampled, "firstTokenSamples" | "firstPromptSamples" | "toolSchemaSamples"> = { firstTokenMs: "firstTokenSamples", firstPromptTokens: "firstPromptSamples", toolSchemaTokens: "toolSchemaSamples" };
+  const pooled = (key: Sampled, w: (p: Performance) => number) => {
+    const pool: number[] = [];
+    let weighted = 0;
+    let count = 0;
+    let exact = true;
+    for (const { perf: p } of valid) {
+      const value = p[key];
+      if (typeof value !== "number" || !Number.isFinite(value)) continue;
+      const n = p[COUNT[key]] ?? w(p);
+      if (!(n > 0)) continue;
+      const list = p.samples?.[key];
+      if (Array.isArray(list) && list.length === n) pool.push(...list);
+      else exact = false;
+      weighted += value * n;
+      count += n;
+    }
+    if (!count) return { value: null, count: 0, exact: true };
+    return exact ? { value: medianOf(pool), count, exact, pool: pool.sort((a, b) => a - b) } : { value: Math.round(weighted / count), count, exact };
+  };
   let toolsWeight = 0;
   let toolsWeighted = 0;
   let finished = 0;
@@ -561,11 +620,6 @@ function mergePerformance(entries: { turns: number; perf?: Performance }[]): Per
       medianWeighted += p.medianMs * w;
       medianWeight += w;
     }
-    const fts = p.firstTokenSamples ?? (typeof p.firstTokenMs === "number" ? w : 0);
-    if (typeof p.firstTokenMs === "number" && Number.isFinite(p.firstTokenMs) && fts > 0) {
-      firstTokenWeighted += p.firstTokenMs * fts;
-      firstTokenSamples += fts;
-    }
     if (typeof p.toolsPerTurn === "number" && Number.isFinite(p.toolsPerTurn)) {
       toolsWeighted += p.toolsPerTurn * w;
       toolsWeight += w;
@@ -575,10 +629,21 @@ function mergePerformance(entries: { turns: number; perf?: Performance }[]): Per
     stopped += p.stopped || 0;
     interrupted += p.interrupted || 0;
   }
+  const weightOf = (p: Performance) => (typeof p.firstTokenMs === "number" ? Math.max(1, (p.finished || 0) + (p.failed || 0) + (p.stopped || 0) + (p.interrupted || 0)) : 0);
+  const first = pooled("firstTokenMs", weightOf);
+  const prompt = pooled("firstPromptTokens", () => 0);
+  const schema = pooled("toolSchemaTokens", () => 0);
+  const approximate = (["firstTokenMs", "firstPromptTokens", "toolSchemaTokens"] as const).filter((key, i) => ![first, prompt, schema][i].exact);
   return {
     medianMs: medianWeight ? Math.round(medianWeighted / medianWeight) : null,
-    firstTokenMs: firstTokenSamples ? Math.round(firstTokenWeighted / firstTokenSamples) : null,
-    ...(firstTokenSamples ? { firstTokenSamples } : {}),
+    firstTokenMs: first.value,
+    ...(first.count ? { firstTokenSamples: first.count } : {}),
+    firstPromptTokens: prompt.value,
+    firstPromptSamples: prompt.count,
+    toolSchemaTokens: schema.value,
+    toolSchemaSamples: schema.count,
+    ...(first.pool || prompt.pool || schema.pool ? { samples: { firstTokenMs: first.pool ?? [], firstPromptTokens: prompt.pool ?? [], toolSchemaTokens: schema.pool ?? [] } } : {}),
+    ...(approximate.length ? { approximate } : {}),
     toolsPerTurn: toolsWeight ? Math.round((toolsWeighted / toolsWeight) * 10) / 10 : null,
     finished,
     failed,
@@ -757,7 +822,7 @@ export type HostTaggedReport<R extends Report = Report> = {
 
 /**
  * Combines Usage reports from multiple computers in Unified mode into one clean aggregate Report.
- * Preserves billing-kind separation, weighted performance medians, decision savings, and per-host bot identity.
+ * Preserves billing-kind separation, pooled performance medians (approximate only with a host too old to send samples), decision savings, and per-host bot identity.
  */
 export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>[]): R | undefined {
   if (!entries.length) return undefined;

@@ -18,6 +18,7 @@ import {
   chartBars,
   COMPARE_CHARTS,
   COMPARE_COLUMNS,
+  compareSubtitle,
   compareRows,
   count,
   GROUPS,
@@ -207,7 +208,7 @@ function Metrics({ report }: { report: UsageReport }) {
 }
 
 /** A tab that compares harnesses, models or bots: four bar charts, then a row each with its numbers. */
-function Breakdown({ report, grouping }: { report: UsageReport; grouping: Grouping }) {
+export function Breakdown({ report, grouping }: { report: UsageReport; grouping: Grouping }) {
   const bots = useBots();
   const rows = compareRows(asReport(report), grouping);
   if (!rows.length) return <EmptyState icon={ChartColumn} title="No turns in this range" />;
@@ -225,8 +226,8 @@ function Breakdown({ report, grouping }: { report: UsageReport; grouping: Groupi
               key={row.key}
               leading={grouping === "bots" ? <BotAvatar bot={bots.find((bot) => bot.id === row.key) ?? { id: row.key }} size={32} badge={false} /> : <Mark mark={row.mark} color={row.color} label={row.label} size={24} />}
               title={row.label}
-              subtitle={[COMPARE_COLUMNS[0], COMPARE_COLUMNS[1], COMPARE_COLUMNS[2], COMPARE_COLUMNS[5]].map((c) => c.value(row.totals) + " " + c.label.toLowerCase()).join(" · ")}
-              subtitleLines={2}
+              subtitle={compareSubtitle(row.totals, grouping)}
+              subtitleLines={grouping === "harnesses" ? 4 : 2}
               value={COMPARE_COLUMNS[3].value(row.totals)}
             />
           ))}

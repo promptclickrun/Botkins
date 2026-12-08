@@ -542,7 +542,7 @@ export function seed() {
       compactOnResumeMinutes: 60,
       autoCompactPercent: 50,
       compactKeepPercent: 20,
-      toolLoading: "always",
+      toolLoading: "auto",
       modelMeter: "auto",
       pricing: { overrides: {} },
       providers: { copilot: { enabled: true }, codex: { enabled: true }, claude: { enabled: true }, opencode: { enabled: false }, openrouter: { enabled: false }, foundry: { enabled: false }, "openai-api": { enabled: false }, grok: { enabled: false } },
@@ -2801,7 +2801,7 @@ export class MockBackend {
         rest.autoCompactPercent = trigger;
         rest.compactKeepPercent = keep;
       }
-      if ("toolLoading" in rest && !["always", "deferred"].includes(rest.toolLoading)) throw new Error("Choose always or deferred for tool loading.");
+      if ("toolLoading" in rest && !["auto", "always", "deferred"].includes(rest.toolLoading)) throw new Error("Choose auto, always or deferred for tool loading.");
       if ("modelMeter" in rest && !["auto", "on", "off"].includes(rest.modelMeter)) throw new Error("Choose auto, on or off for the model meter.");
       if ("pricing" in rest && (!rest.pricing || typeof rest.pricing !== "object" || Object.values(rest.pricing.overrides ?? {}).some((p) => !Number.isFinite(p?.input) || !Number.isFinite(p?.output)))) throw new Error("Invalid price overrides");
       if ("selfImprovementMaxChanges" in rest && !(Number.isInteger(rest.selfImprovementMaxChanges) && rest.selfImprovementMaxChanges >= 1 && rest.selfImprovementMaxChanges <= 10)) throw new Error("Changes per review is a whole number from 1 to 10.");

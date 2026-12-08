@@ -281,10 +281,12 @@ export function collectToolReferenceResults(turns) {
 /** Anthropic server tools (e.g. `tool_search_tool_bm25_20251119`) passed through verbatim. */
 export const serverToolsOf = (tools) => (Array.isArray(tools) ? tools : []).filter(isServerTool);
 
+const isListedTool = (tool) => typeof tool?.name === "string" && tool.name && tool.input_schema && typeof tool.input_schema === "object";
+
 /** The runtime's tools as the tool server lists them. A tool without a name or a schema isn't one Claude Code can be told about. */
 export const listedTools = (tools, names = toolNames(tools)) =>
   (Array.isArray(tools) ? tools : [])
-    .filter((tool) => typeof tool?.name === "string" && tool.name && tool.input_schema && typeof tool.input_schema === "object")
+    .filter(isListedTool)
     .map((tool) => ({
       name: names.of(tool.name),
       description: typeof tool.description === "string" ? tool.description : "",
@@ -308,7 +310,7 @@ export const listedTools = (tools, names = toolNames(tools)) =>
  *                  server; the runtime's own tools have long ones that say how to use them.
  * Sampling controls (temperature, top_p) are left out: a plan's models refuse them.
  */
-export function extraBody(body, listed, serverTools = []) {
+export function extraBody(body, listed) {
   const out = {};
   const thinking = body?.thinking;
   if (thinking && typeof thinking === "object" && typeof thinking.type === "string") {
@@ -325,17 +327,23 @@ export function extraBody(body, listed, serverTools = []) {
   }
   if (Number.isInteger(body?.max_tokens) && body.max_tokens > 0) out.max_tokens = body.max_tokens;
   if (Array.isArray(body?.stop_sequences) && body.stop_sequences.length && body.stop_sequences.every((stop) => typeof stop === "string" && stop)) out.stop_sequences = body.stop_sequences;
-  if (listed.length || serverTools.length)
-    out.tools = [
-      ...listed.map((tool) => ({
+  // Preserve the registry's interleaving of custom and server tools on the wire.
+  const custom = listed.values();
+  const tools = [];
+  for (const entry of Array.isArray(body?.tools) ? body.tools : []) {
+    if (isServerTool(entry)) tools.push(entry);
+    else if (isListedTool(entry)) {
+      const tool = custom.next().value;
+      tools.push({
         name: PREFIX + tool.name,
         description: tool.description,
         input_schema: tool.parameters,
         ...(tool.defer_loading === true && { defer_loading: true }),
         ...(Array.isArray(tool.input_examples) && tool.input_examples.length && { input_examples: tool.input_examples }),
-      })),
-      ...serverTools,
-    ];
+      });
+    }
+  }
+  if (tools.length) out.tools = tools;
   return out;
 }
 
@@ -921,7 +929,7 @@ function failure(code, detail) {
  * @param options.relay    A ClaudeRelay (optional; pass false to bypass relay, or omit to use an ephemeral relay on cold runs).
  * Throws PlanError. A failure after the reply began is thrown too; the caller decides how to tell the runtime.
  */
-export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFiles(cwd), bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, handoverMs = HANDOVER_MS }) {
+export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFiles(cwd), bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, onDispatch, handoverMs = HANDOVER_MS }) {
   if (!file) throw new PlanError(503, "api_error", "Claude Code isn't installed. Install it from https://code.claude.com/docs/en/setup, then sign in under Settings › Model providers.");
   if (typeof body?.model !== "string" || !body.model) throw new PlanError(400, "invalid_request_error", "No model was named.");
   const names = toolNames(body.tools);
@@ -932,10 +940,10 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFile
   const turns = frames(body.messages, names, { availableTools, allowToolReferences });
   const queried = turns.at(-1).message.content;
   const toolReferences = collectToolReferenceResults(turns);
-  const relayOpts = toolReferences.size ? { toolReferences } : undefined;
+  const relayOpts = { toolReferences: toolReferences.size ? toolReferences : null, onDispatch };
   const system = (Array.isArray(body.system) ? body.system.map((block) => block?.text ?? "") : [typeof body.system === "string" ? body.system : ""]).filter(Boolean).join("\n\n");
   mkdirSync(cwd, { recursive: true });
-  const extra = extraBody(body, tools, serverTools);
+  const extra = extraBody(body, tools);
   const maxTokens = Number.isInteger(body.max_tokens) && body.max_tokens > 0 ? body.max_tokens : 0;
   const effort = body.output_config?.effort;
   const where = { file, env, cwd, tmp };

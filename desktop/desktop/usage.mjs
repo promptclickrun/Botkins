@@ -22,7 +22,32 @@ export function dayKey(t, timeZone) {
 const blank = () => ({ turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, aiCredits: 0, priced: 0, apiCost: 0, apiPriced: 0, cacheHitRate: null, billing: {}, fastTurns: 0, fastApiCost: 0, longContext: 0, longContextCost: 0, cacheSaved: 0, unpriced: 0 });
 const blankBilling = () => ({ turns: 0, apiCost: 0, apiPriced: 0, cost: 0, priced: 0, aiCredits: 0 });
 // How a turn went, for the comparisons: its time start to finish and to its first token, its tools and how it ended.
-const blankPerformance = () => ({ medianMs: null, firstTokenMs: null, firstTokenSamples: 0, toolsPerTurn: null, finished: 0, failed: 0, stopped: 0, interrupted: 0 });
+// "prompt-size-v1": the median prompt tokens of a turn's first model request and the median tool-schema tokens
+// it carried in full, measured on the first request sent (an estimate, desktop/tool-schema-size.mjs), each with its count of turns that recorded
+// it. A row with none has null: unavailable, never 0.
+const blankPerformance = () => ({ medianMs: null, firstTokenMs: null, firstTokenSamples: 0, firstPromptTokens: null, firstPromptSamples: 0, toolSchemaTokens: null, toolSchemaSamples: 0, toolsPerTurn: null, finished: 0, failed: 0, stopped: 0, interrupted: 0, samples: { firstTokenMs: [], firstPromptTokens: [], toolSchemaTokens: [] } });
+/** A report without the samples behind its medians (usage_report, and anything read by a model). */
+export function withoutSamples(value) {
+  if (Array.isArray(value)) return value.map(withoutSamples);
+  if (!value || typeof value !== "object") return value;
+  const out = {};
+  for (const [key, inner] of Object.entries(value)) {
+    if (key === "samples" && inner && typeof inner === "object" && !Array.isArray(inner) && "firstTokenMs" in inner) continue;
+    out[key] = withoutSamples(inner);
+  }
+  // Keys a report keeps out of sight (symbols, such as a row's measured totals) stay as they are.
+  for (const key of Object.getOwnPropertySymbols(value)) out[key] = value[key];
+  return out;
+}
+/** The prompt tokens of a run's first model request (input, cache read and cache write), or null when not recorded. */
+export function firstPromptTokens(run) {
+  const first = run?.usage?.requests?.[0];
+  if (!first || typeof first !== "object") return null;
+  const total = (Number(first.input) || 0) + (Number(first.cacheRead) || 0) + (Number(first.cacheWrite) || 0);
+  return total > 0 ? total : null;
+}
+/** The estimated tool-schema tokens a run's first request carried in full, or null when not recorded. */
+export const toolSchemaTokens = (run) => (Number.isFinite(run?.toolSchema?.tokens) && run.toolSchema.tokens >= 0 ? run.toolSchema.tokens : null);
 /** How a finished turn ended: "failed", "stopped", "interrupted" or "finished". */
 export function outcomeOf(run) {
   if (run.ending === "failed" || run.ending === "timed-out") return "failed";
@@ -49,11 +74,15 @@ const median = (list) => {
 // The samples behind each row's performance, kept apart while a report is made.
 const SAMPLES = Symbol("samples");
 function measure(total, run) {
-  const samples = (total[SAMPLES] ??= { ms: [], first: [], tools: 0, counted: 0 });
+  const samples = (total[SAMPLES] ??= { ms: [], first: [], prompt: [], schema: [], tools: 0, counted: 0 });
   const perf = (total.performance ??= blankPerformance());
   perf[outcomeOf(run)]++;
   if (Number.isFinite(run.finished) && run.finished >= run.time) samples.ms.push(run.finished - run.time);
   if (Number.isFinite(run.firstTokenMs) && run.firstTokenMs >= 0) samples.first.push(run.firstTokenMs);
+  const prompt = firstPromptTokens(run);
+  if (prompt !== null) samples.prompt.push(prompt);
+  const schema = toolSchemaTokens(run);
+  if (schema !== null) samples.schema.push(schema);
   if (Array.isArray(run.usedTools)) {
     samples.tools += run.usedTools.length;
     samples.counted++;
@@ -66,6 +95,17 @@ function settle(total) {
     medianMs: median(samples.ms),
     firstTokenMs: median(samples.first),
     firstTokenSamples: samples.first.length,
+    firstPromptTokens: median(samples.prompt),
+    firstPromptSamples: samples.prompt.length,
+    toolSchemaTokens: median(samples.schema),
+    toolSchemaSamples: samples.schema.length,
+    // The samples behind the three medians, sorted, so a report merged from several computers takes the
+    // median of all their turns (usageView.ts mergePerformance), not an average of medians. usage_report drops them.
+    samples: {
+      firstTokenMs: samples.first.toSorted((x, y) => x - y),
+      firstPromptTokens: samples.prompt.toSorted((x, y) => x - y),
+      toolSchemaTokens: samples.schema.toSorted((x, y) => x - y),
+    },
     toolsPerTurn: samples.counted ? samples.tools / samples.counted : null,
   });
   return total;

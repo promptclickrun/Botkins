@@ -88,6 +88,7 @@ import {
   formatDeferredPromptLine,
   recentToolsForRun,
   resolveDeferralMode,
+  toolLoadingFor,
 } from "./tool-defer.mjs";
 import { Vault } from "./vault.mjs";
 import { Frames } from "./frames.mjs";
@@ -225,11 +226,12 @@ import { memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, t
 import { Spaces } from "./spaces.mjs";
 import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
+import { toolSchemaField } from "./tool-schema-size.mjs";
 import { ordered, turnClock, writeTiming } from "./turn-timing.mjs";
 import { backfillChatTimes } from "./chat-times.mjs";
 import { PriceRefresh } from "./pricing/refresh.mjs";
 import { backfillRunPrices } from "./pricing/backfill.mjs";
-import { costText, runApiCost } from "./usage.mjs";
+import { costText, firstPromptTokens, runApiCost } from "./usage.mjs";
 import { meterOn } from "./providers/botkins/capabilities/meter.capability.mjs";
 import { usageTools } from "./usage-tool.mjs";
 
@@ -590,7 +592,8 @@ export class Workspace {
       this.state.settings.autoCompactPercent = AUTO_COMPACT_PERCENT_DEFAULT;
       this.state.settings.compactKeepPercent = COMPACT_KEEP_PERCENT_DEFAULT;
     }
-    // Migrate existing installs to Always unless Deferred was explicitly chosen, and remove legacy per-model overrides.
+    // A saved Always or Deferred is kept (an earlier version saved Always into every install, so it reads as a
+    // choice); a missing or unknown value is Auto (tool-defer.mjs toolLoadingFor). Legacy per-model overrides go.
     this.state.settings.toolLoading = toolLoadingField(this.state.settings.toolLoading);
     if (Object.hasOwn(this.state.settings, "modelToolLoading")) {
       delete this.state.settings.modelToolLoading;
@@ -1178,7 +1181,7 @@ export class Workspace {
     }
     if (patch && Object.hasOwn(patch, "toolLoading")) {
       this.sessionPrompts?.staleWhere(() => true);
-      if (toolLoadingField(this.state.settings.toolLoading) === "deferred") {
+      if (toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred") {
         this.mcpApps?.warm({ routeAll: true });
       }
     }
@@ -3219,10 +3222,13 @@ export class Workspace {
     // The bot's MCP servers start beside the harness and the plugins below, not after them.
     const access = this.accessForTurn(chat, task);
     const check = run?.recovery?.proactiveCheck;
-    const isDeferred = toolLoadingField(this.state.settings.toolLoading) === "deferred";
+    // Tool loading depends on the harness that runs the turn (tool-defer.mjs toolLoadingFor). The MCP
+    // servers start before the runner is known, on the default harness's answer; a turn whose runner
+    // answers otherwise prepares them again below.
+    const expectDeferred = toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred";
     const allowMcpServer = (server) => this.mcpServerPolicy(bot, typeof server === "string" ? server : server?.name).setting !== "off";
-    const routing = access.mcp && !check && !task?.compactRequested
-      ? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer })
+    let routing = access.mcp && !check && !task?.compactRequested
+      ? this.mcpApps.prepare(bot, { routeAll: expectDeferred, allowServer: allowMcpServer })
       : null;
     routing?.catch(() => {});
     const previous = task?.recovering && run?.recovery?.botId === bot.id ? run.recovery.route : null;
@@ -3234,6 +3240,8 @@ export class Workspace {
       previous ? (previous.via ?? (previous.hosted ? "copilot" : null)) : undefined,
       { sessionId: claudeSessionKey },
     );
+    const isDeferred = toolLoadingFor(this.state.settings, provider.id) === "deferred";
+    if (routing && isDeferred !== expectDeferred) routing = null;
     if (task && !chat.helper) {
       task.gateway = hosted ? this.harness.gateway.server : null;
       // `runner` is the program the turn goes through, for Work and Usage (usage.mjs harnessOf).
@@ -3540,6 +3548,8 @@ export class Workspace {
     const listed = prompt.record.tools.map((tool) => tool.name);
     const tools = this.stableTools(prompt, current, allowMcp);
     const onDemand = new Set([...loading].filter(([, how]) => how === "deferred").map(([name]) => name));
+    // How this turn's tools load, for Usage; their size is measured on the first request sent (recordToolSchema).
+    if (run && !chat.helper) run.toolLoading = toolLoadingFor(this.state.settings, provider.id);
     // Tools the session found on demand before count as its own when a turn lacks them, as listed ones do.
     const had = Object.entries(prompt.record.loading ?? {}).filter(([, how]) => how === "deferred").map(([name]) => name);
     this.toolsFor(prompt, [...new Set([...listed, ...had])], current, { onDemand, seen });
@@ -3811,7 +3821,7 @@ export class Workspace {
     const parts = this.instructionParts(chat, bot, { deferredToolsLine });
     const rest = [
       provider.id, model?.model ?? "", model?.source ?? "",
-      toolLoadingField(this.state.settings.toolLoading),
+      toolLoadingFor(this.state.settings, provider.id),
       // A space's panels are listed as the turn's people may see them: other people, another prompt.
       chat.spaceId ? this.turnPeople(chat).people.toSorted() : null,
       // Channel tool profile changes must always open a fresh session with the new tool list.
@@ -4037,7 +4047,7 @@ export class Workspace {
   async warmRoute(chat, bot) {
     try {
       if (this.accessForTurn(chat, null).mcp) {
-        const routeAll = toolLoadingField(this.state.settings.toolLoading) === "deferred";
+        const routeAll = toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred";
         const allowServer = (server) => this.mcpServerPolicy(bot, server?.name).setting !== "off";
         void this.mcpApps.prepare(bot, { routeAll, allowServer }).catch(() => {});
       }
@@ -4053,7 +4063,7 @@ export class Workspace {
    */
   async warmUp() {
     if (this.closing) return;
-    this.mcpApps.warm({ routeAll: toolLoadingField(this.state.settings.toolLoading) === "deferred" });
+    this.mcpApps.warm({ routeAll: toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred" });
     try {
       // Whether the default harness's program is here: Settings then shows the one that runs.
       await this.harness.checkPrograms();
@@ -5835,8 +5845,13 @@ export class Workspace {
         } else if (event.type === "session.todos_changed") {
           this.readSessionTodos(session, chat, run, task);
         } else if (event.type === "turn.timing") {
-          // A harness's own phases, each the time it was reached (desktop/turn-timing.mjs).
-          if (!event.agentId) task.clock?.merge(event.data?.phases);
+          // A harness's own phases, each the time it was reached (desktop/turn-timing.mjs), and the
+          // tool schemas of its first request as sent (desktop/tool-schema-size.mjs).
+          if (!event.agentId) {
+            task.clock?.merge(event.data?.phases);
+            // For a gateway turn the host payload is not the final provider request.
+            if (!task.claudeSessionKey) this.recordToolSchema(run, task, event.data?.toolSchema);
+          }
         } else {
           if (event.type === "session.usage_info" && !event.agentId && event.data) {
             task.lastUsageInfo = { event, selection: run.model ?? chosen };
@@ -5856,9 +5871,16 @@ export class Workspace {
             if (recordCanvas(run, chat, task, this.metered(task.lastUsageInfo.event, task.lastUsageInfo.selection, task.claudeSessionKey))) this.notify();
           })
         : null;
+      // A Claude request through the gateway is measured as the gateway sends it, after the message went.
+      const unsubRequest = task.claudeSessionKey
+        ? this.harness?.gateway?.onClaudeRequest?.((sessionKey, toolSchema) => {
+            if (sessionKey === task.claudeSessionKey && task.sentAt) this.recordToolSchema(run, task, toolSchema);
+          })
+        : null;
       unsubscribe = () => {
         if (task.emitInnerToolEvent === handleTurnEvent) delete task.emitInnerToolEvent;
         unsubToolUsage?.();
+        unsubRequest?.();
         unsubTurnRaw();
       };
       if (task.stopped) return;
@@ -6121,6 +6143,19 @@ export class Workspace {
    * line in the day's timing file with what explains it (the harness, the model, whether the
    * session was new, the cache it read).
    */
+  /**
+   * Keeps the size of the tool schemas the turn's first model request really carried in full
+   * (run.toolSchema, "prompt-size-v1"): the first measure only. A turn whose request never went
+   * out, or whose harness can't tell, has none (Usage shows it as unavailable).
+   */
+  recordToolSchema(run, task, measured) {
+    const value = toolSchemaField(measured);
+    // An explicit null is a dispatched request without tools. An absent timing field is not a request.
+    if (!run || task?.toolSchemaRecorded || (!value && measured !== null)) return;
+    if (task) task.toolSchemaRecorded = true;
+    if (!value) return;
+    run.toolSchema = { ...value, ...(run.toolLoading && { loading: run.toolLoading }) };
+  }
   recordTiming(chat, bot, run, task, about = null) {
     const clock = task.clock;
     if (!clock || !Object.keys(clock.phases).length) return;
@@ -6137,6 +6172,9 @@ export class Workspace {
       resumed: about?.resumed ?? task.session?.resumed ?? null,
       cacheRead: run.usage?.cacheRead ?? null,
       input: run.usage?.input ?? null,
+      // The first model request's prompt (input + cache read + cache write), apart from the whole turn's input.
+      firstPromptTokens: firstPromptTokens(run),
+      toolSchemaTokens: run.toolSchema?.tokens ?? null,
       phases,
     });
   }

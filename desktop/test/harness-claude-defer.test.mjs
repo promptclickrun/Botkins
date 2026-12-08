@@ -392,11 +392,29 @@ test("claude.mjs extraBody preserves defer_loading, input_examples, and Anthropi
 
   assert.equal(listed.length, 1);
   assert.equal(server.length, 1);
-  const extra = extraBody({ max_tokens: 1024 }, listed, server);
+  const extra = extraBody({ max_tokens: 1024, tools: all }, listed);
   assert.equal(extra.tools.length, 2);
   assert.equal(extra.tools[0].defer_loading, true);
   assert.deepEqual(extra.tools[0].input_examples, [{ arg: "kitchen" }]);
   assert.deepEqual(extra.tools[1], serverTool);
+});
+
+test("a late custom tool follows previously sent server tools, including in Claude Code's extra body", () => {
+  const registry = new ClaudeDeferralRegistry();
+  const server = { type: "tool_search_tool_regex_20251119", name: "tool_search_tool_regex" };
+  const send = (tools) => {
+    const { body } = registry.prepareRequest("mixed", { tools });
+    return [body.tools, extraBody(body, listedTools(body.tools)).tools];
+  };
+  const first = send([makeTool("z_tool"), server]);
+  const next = send([makeTool("a_late"), server, makeTool("z_tool")]);
+  for (const [i, prefix] of first.entries()) {
+    assert.equal(prefix.length, 2);
+    assert.deepEqual(prefix[1], server);
+    assert.equal(next[i].length, 3);
+    assert.equal(JSON.stringify(next[i].slice(0, 2)), JSON.stringify(prefix));
+    assert.match(next[i][2].name, /a_late$/);
+  }
 });
 
 test("claude-relay restoreToolReferences restores stripped tool_reference blocks on queried and historical turns without cache drift", () => {
@@ -884,9 +902,10 @@ test("Workspace reconciles session.usage_info with gateway sent-tool usage throu
   assert.equal(nonClaude.data.toolDefinitionsTokens, 53_500);
 });
 
-test("toolLoading Always (default) sends no defer_loading, includes On demand tools eagerly, and respects Off", (t) => {
+test("toolLoading Always (an explicit choice) sends no defer_loading, includes On demand tools eagerly on every harness, and respects Off", (t) => {
   const ws = makeWorkspace(t);
-  assert.equal(ws.state.settings.toolLoading, "always");
+  assert.equal(ws.state.settings.toolLoading, "auto");
+  ws.setPreferences({ toolLoading: "always" });
   const bot = ws.state.bots[0];
   const chat = ws.chat(ws.createChat(bot.id));
   const run = { id: "r-always", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
@@ -901,6 +920,8 @@ test("toolLoading Always (default) sends no defer_loading, includes On demand to
     ["copilot", { model: "gpt-5.4", source: "copilot" }],
     ["claude", { model: "claude-sonnet-4-6" }],
     ["codex", { model: "gpt-5.4" }],
+    ["botkins", { model: "claude-sonnet-4-6", source: "botkins-claude" }],
+    ["botkins", { model: "gpt-5.4", source: "chatgpt" }],
   ]) {
     const prep = ws.prepareTurnTools(bot, chat, run, null, {
       provider: { id: providerId },

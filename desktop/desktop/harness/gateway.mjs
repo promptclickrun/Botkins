@@ -80,6 +80,10 @@ export class Gateway {
     return this.claudeDeferral.getToolUsage(sessionKey);
   }
 
+  /** Subscribes to the tool-schema size of each Claude request as it goes out: listener(sessionKey, { tools, chars, tokens } | null). */
+  onClaudeRequest(listener) {
+    return this.claudeDeferral.onRequest(listener);
+  }
   /** Subscribes to per-session sent-tool metric updates when Claude gateway requests are prepared. */
   onClaudeToolUsage(listener) {
     return this.claudeDeferral.onToolUsage(listener);
@@ -364,6 +368,7 @@ export class Gateway {
     const effectiveSession = sessionKey || sessionIdFor(systemText, firstMsg);
     const prepared = this.claudeDeferral.prepareRequest(effectiveSession, body);
     const outgoing = prepared.body;
+    const onDispatch = (schema) => this.claudeDeferral.notifyRequest(effectiveSession, schema);
     const streaming = outgoing.stream !== false;
     const whole = assemble();
     let began = false;
@@ -398,7 +403,7 @@ export class Gateway {
     };
     try {
       await this.relay?.start();
-      await claudeTurn(outgoing, { ...run, fastMode, emit, signal, ended: finish, ...(this.relay && { relay: this.relay }), ...(this.pool && { pool: this.pool }), ...(this.launch && { launch: this.launch }) });
+      await claudeTurn(outgoing, { ...run, fastMode, emit, signal, ended: finish, onDispatch, ...(this.relay && { relay: this.relay }), ...(this.pool && { pool: this.pool }), ...(this.launch && { launch: this.launch }) });
     } catch (error) {
       if (finished) return;
       // Before the reply began the failure is the answer; after, it ends the stream as Anthropic's own would.

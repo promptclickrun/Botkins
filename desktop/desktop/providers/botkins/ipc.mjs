@@ -7,8 +7,11 @@ const empty = x => x === undefined || x === null;
 const toolArgs = a => text(a.toolName) && text(a.toolCallId) && object(a.input);
 const result = x => object(x) && Array.isArray(x.content);
 const eventNames = new Set(['ready','assistant.message_delta','assistant.reasoning_delta','assistant.usage','session.usage_info','user.message','session.compaction_complete','tool.execution_start','tool.execution_partial_result','tool.execution_complete','turn.timing']);
-// A timing event carries only times, by the names of the phases it has (desktop/turn-timing.mjs).
-const timing = d => object(d.phases) && Object.entries(d.phases).every(([k,v]) => ['host','session','request','response'].includes(k) && Number.isFinite(v));
+// A timing event carries only times, by the names of the phases it has (desktop/turn-timing.mjs), and
+// with the first request three counts of its tool schemas (desktop/tool-schema-size.mjs).
+const count = n => Number.isInteger(n) && n >= 0;
+const schemaSize = x => x === undefined || (object(x) && Object.keys(x).length === 3 && count(x.tools) && count(x.chars) && count(x.tokens));
+const timing = d => object(d.phases) && Object.entries(d.phases).every(([k,v]) => ['host','session','request','response'].includes(k) && Number.isFinite(v)) && schemaSize(d.toolSchema);
 const diskFolder = x => text(x) && x.length <= 1024 && /^(?:\/|[A-Za-z]:\\)/.test(x) && !/[\u0000-\u001f\u007f]/.test(x);
 export const MAX_BYTES = 32 * 1024 * 1024;
 export const DIALOG_METHODS = new Set(['select','input','editor','confirm','form']);

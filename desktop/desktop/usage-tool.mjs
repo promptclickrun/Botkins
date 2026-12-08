@@ -10,7 +10,7 @@
 // `botWritten` says: not a member's, a channel's, a routine's, a task's, a helper's or a panel's.
 import { defineTool } from "./providers/provider.mjs";
 import { botWritten } from "./hill-climber.mjs";
-import { chatUsage, jobUsage, USAGE_GROUPS, USAGE_RANGES, usageReport, usageTurns } from "./usage.mjs";
+import { chatUsage, jobUsage, USAGE_GROUPS, USAGE_RANGES, usageReport, usageTurns, withoutSamples } from "./usage.mjs";
 import { turnLive } from "./child-work.mjs";
 
 export const USAGE_SCOPES = ["turn", "chat", "bot", "workspace", "job"];
@@ -32,7 +32,11 @@ function externalTurn(chat, task) {
  * The report for one call. `state` is the workspace's; `bot`, `chat`, `run` the turn's; `owner`
  * whether the turn is the owner's own. Throws a sentence when the call is refused or wrong.
  */
-export function usageAnswer(state, { bot, chat, run, owner, external = false }, args = {}, { now = Date.now(), timeZone } = {}) {
+export function usageAnswer(state, who, args = {}, options = {}) {
+  // The samples behind each median stay out of a bot's answer: the medians and their counts are the same.
+  return withoutSamples(answer(state, who, args, options));
+}
+function answer(state, { bot, chat, run, owner, external = false }, args = {}, { now = Date.now(), timeZone } = {}) {
   const scope = args.scope ?? "chat";
   if (!USAGE_SCOPES.includes(scope)) throw new Error("scope is turn, chat, bot, workspace or job.");
   const days = args.days ?? 30;

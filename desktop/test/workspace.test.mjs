@@ -445,19 +445,19 @@ test("longPromptCache is on by default, takes only on or off, and is kept across
   assert.equal(new Workspace(dir, async () => ({}), () => {}).state.settings.longPromptCache, false);
 });
 
-test("toolLoading defaults to always, migrates existing installs to always, and keeps explicit deferred across restarts", (t) => {
+test("toolLoading defaults to auto, upgrades a missing legacy setting to auto, and keeps saved always and deferred across restarts", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "botkins-tool-loading-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 
-  // Fresh install defaults to "always".
+  // A fresh install is on Auto: on demand on the Botkins harness, up front elsewhere (tool-defer.mjs toolLoadingFor).
   const fresh = new Workspace(dir, async () => ({}), () => {});
-  assert.equal(fresh.state.settings.toolLoading, "always");
-  for (const bad of ["all", "auto", true, 1, null, ""]) {
-    assert.throws(() => fresh.setPreferences({ toolLoading: bad }), /always or deferred/);
+  assert.equal(fresh.state.settings.toolLoading, "auto");
+  for (const bad of ["all", "eager", true, 1, null, ""]) {
+    assert.throws(() => fresh.setPreferences({ toolLoading: bad }), /auto, always or deferred/);
   }
-  assert.equal(fresh.state.settings.toolLoading, "always", "refused value changes nothing");
+  assert.equal(fresh.state.settings.toolLoading, "auto", "refused value changes nothing");
 
-  // Simulate an existing install saved before toolLoading existed, with legacy modelToolLoading overrides.
+  // An install saved before toolLoading existed, with legacy modelToolLoading overrides, upgrades to Auto.
   const legacyDir = mkdtempSync(join(tmpdir(), "botkins-tool-loading-legacy-"));
   t.after(() => rmSync(legacyDir, { recursive: true, force: true }));
   const seed = new Workspace(legacyDir, async () => ({}), () => {});
@@ -465,23 +465,29 @@ test("toolLoading defaults to always, migrates existing installs to always, and 
   seed.state.settings.modelToolLoading = { "gpt-5.4": "defer", "claude/claude-opus-4-7": "all" };
   seed.save();
   const migrated = new Workspace(legacyDir, async () => ({}), () => {});
-  assert.equal(migrated.state.settings.toolLoading, "always", "existing install migrates to always");
+  assert.equal(migrated.state.settings.toolLoading, "auto", "a missing setting upgrades to auto");
   assert.equal(Object.hasOwn(migrated.state.settings, "modelToolLoading"), false, "legacy modelToolLoading is migrated away on load");
-  // Reloading verifies the migration persisted cleanly.
   assert.equal(Object.hasOwn(new Workspace(legacyDir, async () => ({}), () => {}).state.settings, "modelToolLoading"), false);
 
-  // Corrupted/unknown value also migrates to "always".
+  // An unknown value also becomes auto.
   migrated.state.settings.toolLoading = "legacy-defer";
   migrated.save();
-  assert.equal(new Workspace(legacyDir, async () => ({}), () => {}).state.settings.toolLoading, "always");
+  assert.equal(new Workspace(legacyDir, async () => ({}), () => {}).state.settings.toolLoading, "auto");
 
-  // Explicit choice of "deferred" persists across restarts and marks sessionPrompts stale on change.
-  const chat = migrated.chat(migrated.createChat(migrated.state.bots[0].id));
-  const prompt = migrated.sessionPrompt(chat, migrated.state.bots[0], { id: "copilot" }, { model: "claude-opus-4-7", source: "claude" });
-  assert.equal(migrated.sessionPrompts.get(prompt.key)?.stale, undefined);
-  migrated.setPreferences({ toolLoading: "deferred" });
-  assert.equal(migrated.state.settings.toolLoading, "deferred");
-  assert.equal(migrated.sessionPrompts.get(prompt.key)?.stale, true, "switching toolLoading marks active prompts stale once");
+  // A saved "always" is kept: the earlier default wrote it into every install, so it can't be told from a choice.
+  const savedAlways = new Workspace(legacyDir, async () => ({}), () => {});
+  savedAlways.state.settings.toolLoading = "always";
+  savedAlways.save();
+  assert.equal(new Workspace(legacyDir, async () => ({}), () => {}).state.settings.toolLoading, "always", "saved always survives restart");
+
+  // An explicit "deferred" persists across restarts and marks sessionPrompts stale on change.
+  const reopened = new Workspace(legacyDir, async () => ({}), () => {});
+  const chat = reopened.chat(reopened.createChat(reopened.state.bots[0].id));
+  const prompt = reopened.sessionPrompt(chat, reopened.state.bots[0], { id: "copilot" }, { model: "claude-opus-4-7", source: "claude" });
+  assert.equal(reopened.sessionPrompts.get(prompt.key)?.stale, undefined);
+  reopened.setPreferences({ toolLoading: "deferred" });
+  assert.equal(reopened.state.settings.toolLoading, "deferred");
+  assert.equal(reopened.sessionPrompts.get(prompt.key)?.stale, true, "switching toolLoading marks active prompts stale once");
   assert.equal(new Workspace(legacyDir, async () => ({}), () => {}).state.settings.toolLoading, "deferred");
 });
 

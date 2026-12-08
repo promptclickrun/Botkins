@@ -21,6 +21,7 @@ const toolTimeoutOption = (minutes: number) => ({
   label: minutes ? minutes + (minutes === 1 ? " minute" : " minutes") : "Off",
 });
 const TOOL_LOADING_OPTIONS = [
+  { value: "auto", label: "Auto" },
   { value: "always", label: "Always" },
   { value: "deferred", label: "Deferred" },
 ];
@@ -113,11 +114,13 @@ export default function HarnessSettings() {
               title="Tool loading"
               value={settings.toolLoading}
               options={TOOL_LOADING_OPTIONS}
-              onChange={(value) => void attempt(api.setPreferences({ toolLoading: value as "always" | "deferred" }))}
+              onChange={(value) => void attempt(api.setPreferences({ toolLoading: value as "auto" | "always" | "deferred" }))}
             />
           </Group>
           <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-            {settings.toolLoading === "deferred"
+            {settings.toolLoading === "auto"
+              ? "The Botkins harness loads extra tools only when a bot searches for them. Other harnesses load every allowed tool up front."
+              : settings.toolLoading === "deferred"
               ? "Loads extra tools only when a bot searches for them."
               : "Loads every allowed tool up front. Tools you turned off stay off."}
           </T>

@@ -1896,7 +1896,7 @@ export type Preferences = {
   /** Context window percentage kept verbatim as the compaction retention floor (5 to 50, default 20). Missing on an older computer. */
   compactKeepPercent?: number;
   /** How allowed tools load on each turn: "always" (default, all allowed tools up front) or "deferred" (on-demand tools behind tool_search). Missing on an older computer. */
-  toolLoading?: "always" | "deferred";
+  toolLoading?: "auto" | "always" | "deferred";
   /** The Botkins harness's model meter ("usage-cost-v2"): auto (frontier models), on or off. */
   modelMeter?: "auto" | "on" | "off";
   /** Per-model price overrides, USD per 1M tokens ("usage-cost-v2"). */

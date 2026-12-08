@@ -733,6 +733,41 @@ test("ClaudeRelay transforms POST /v1/messages, streams SSE unbuffered, preserve
   }
 });
 
+test("only a dispatched main request emits schema telemetry, from the actual provider body", async (t) => {
+  const upstream = await startUpstream(async (req, res) => { for await (const _ of req); res.end("ok"); });
+  t.after(() => upstream.close());
+  const relay = new ClaudeRelay();
+  await relay.start();
+  t.after(() => relay.stop());
+  const { url, runId } = relay.openRun(upstream.url);
+  const samples = [];
+  const post = async (text, tools) => {
+    const answer = await fetch(url + "/v1/messages", { method: "POST", headers: { "content-encoding": "gzip" },
+      body: gzipSync(wire({ messages: [{ role: "user", content: text }], tools })) });
+    assert.equal(await answer.text(), "ok");
+  };
+  const tools = [{ name: "native", input_schema: {} }];
+  for (const first of [undefined, tools]) {
+    samples.length = 0;
+    relay.setQueried(runId, [FRAME], { onDispatch: (schema) => samples.push(schema) });
+    await post("Give this conversation a title", undefined);
+    assert.deepEqual(samples, []);
+    await post(FRAME.text, first);
+    await post(FRAME.text, first ? undefined : tools);
+    const chars = JSON.stringify(tools[0]).length;
+    assert.deepEqual(samples, [first ? { tools: 1, chars, tokens: Math.round(chars / 4) } : null]);
+  }
+});
+
+test("a gateway relay startup failure emits no schema telemetry", async () => {
+  const gateway = new Gateway({ claude: async () => ({}) });
+  gateway.relay.start = async () => { throw Error("relay startup failed"); };
+  const samples = [];
+  gateway.onClaudeRequest((...args) => samples.push(args));
+  await assert.rejects(gateway.claudeRequest({ model: "opus", messages: [{ role: "user", content: "hi" }], tools: [] }, {}, new AbortController().signal, false, "test"), /relay startup failed/);
+  assert.deepEqual(samples, []);
+});
+
 test("ClaudePool and Gateway give each Claude Code run its own relay prefix and register queried frame", async () => {
   const dir = mkdtempSync(join(tmpdir(), "botkins-relay-pool-"));
   const logFile = join(dir, "fake.json");
