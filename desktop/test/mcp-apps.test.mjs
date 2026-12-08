@@ -369,14 +369,14 @@ test("a slow healthy routed server reconnects after an idle sweep instead of dro
   assert.equal(attempts, 2);
 });
 
-test("a hung routed server is bounded by readyMs, enters backoff, and recovers cleanly once retryMs passes", async (t) => {
+test("a hung routed server is bounded by readyMs, enters backoff, and recovers cleanly once its backoff (30 s) passes", async (t) => {
   const { ws, bot } = setup(t);
   let clock = 1_000;
   const hung = { id: "composio", name: "composio", type: "http", url: MCP_URL, enabled: true, oauth: {} };
   const healthy = { id: "clock-id", name: "clock", type: "stdio", command: process.execPath, args: [SERVER], enabled: true };
   ws.state.mcpServers.splice(0, 1, hung, healthy);
   ws.mcpApps.close();
-  ws.mcpApps = new McpApps(ws, { readyMs: 80, retryMs: 500, now: () => clock });
+  ws.mcpApps = new McpApps(ws, { readyMs: 80, now: () => clock, random: () => 0.5 });
   ws.mcpApps.known[healthy.id] = { key: serverKey(healthy), views: true };
 
   let hungAttempts = 0;
@@ -426,10 +426,10 @@ test("a hung routed server is bounded by readyMs, enters backoff, and recovers c
   assert.ok(elapsed1 >= 60 && elapsed1 < 400, "bounded wait on hung server (" + elapsed1 + "ms)");
   assert.equal(first.has("clock"), true);
   assert.equal(first.has("composio"), false);
-  assert.equal(ws.mcpApps.failed.has(hung.id), true);
-  assert.equal(ws.mcpApps.failed.has(healthy.id), false);
+  assert.equal(ws.mcpApps.backingOff(hung), true);
+  assert.equal(ws.mcpApps.backingOff(healthy), false);
 
-  // Turn 2 within retryMs: skips the hung server immediately (no second readyMs stall).
+  // Turn 2 within its backoff: skips the hung server immediately (no second readyMs stall).
   clock += 100;
   const t1 = Date.now();
   const second = await ws.mcpApps.prepare(bot);
@@ -438,18 +438,18 @@ test("a hung routed server is bounded by readyMs, enters backoff, and recovers c
   assert.equal(second.has("composio"), false);
   assert.equal(hungAttempts, 1);
 
-  // Turn 3 after retryMs: evicts and closes the stuck upstream, connects fresh, and succeeds.
-  clock += 500;
+  // Turn 3 after its backoff (30 s ±20%): evicts and closes the stuck upstream, connects fresh, and succeeds.
+  clock += 40_000;
   const third = await ws.mcpApps.prepare(bot);
   assert.equal(closedHung, 1, "stale unsettled upstream is closed before retry");
   assert.equal(hungAttempts, 2);
   assert.equal(third.has("composio"), true);
-  assert.equal(ws.mcpApps.failed.has(hung.id), false);
+  assert.equal(ws.mcpApps.backingOff(hung), false);
 
   // A late rejection from the evicted first upstream must not poison the healthy replacement.
   rejectFirst(new Error("late failure"));
   await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.equal(ws.mcpApps.failed.has(hung.id), false);
+  assert.equal(ws.mcpApps.backingOff(hung), false);
   assert.equal((await ws.mcpApps.prepare(bot)).has("composio"), true);
 });
 
@@ -459,7 +459,7 @@ test("a slow connect that finishes after readyMs never mutates the earlier resul
   const composio = { id: "composio", name: "composio", type: "http", url: MCP_URL, enabled: true, oauth: {} };
   ws.state.mcpServers.splice(0, 1, composio);
   ws.mcpApps.close();
-  ws.mcpApps = new McpApps(ws, { readyMs: 60, retryMs: 60_000, now: () => clock });
+  ws.mcpApps = new McpApps(ws, { readyMs: 60, now: () => clock, random: () => 0.5 });
 
   let toolCalls = 0;
   let finishTools;
@@ -487,7 +487,7 @@ test("a slow connect that finishes after readyMs never mutates the earlier resul
   // Turn 1 times out and arms backoff.
   const first = await ws.mcpApps.prepare(bot);
   assert.equal(first.size, 0);
-  assert.equal(ws.mcpApps.failed.has(composio.id), true);
+  assert.equal(ws.mcpApps.backingOff(composio), true);
 
   // Turn 2 while still connecting skips immediately without starting a duplicate tools() pass.
   clock += 80;
@@ -499,9 +499,9 @@ test("a slow connect that finishes after readyMs never mutates the earlier resul
   finishTools();
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(first.size, 0, "timed-out prepare() result is not mutated asynchronously");
-  assert.equal(ws.mcpApps.failed.has(composio.id), false);
+  assert.equal(ws.mcpApps.backingOff(composio), false);
 
-  // Turn 3 (still inside retryMs) gets the warm tools right away with no second tools() pass.
+  // Turn 3 (still inside the backoff window) gets the warm tools right away with no second tools() pass.
   clock += 100;
   const third = await ws.mcpApps.prepare(bot);
   assert.equal(third.has("composio"), true);
@@ -514,7 +514,7 @@ test("concurrent prepare() calls share one cold tools() pass, and fast failure o
   const composio = { id: "composio", name: "composio", type: "http", url: MCP_URL, enabled: true, oauth: {} };
   ws.state.mcpServers.splice(0, 1, composio);
   ws.mcpApps.close();
-  ws.mcpApps = new McpApps(ws, { readyMs: 5_000, retryMs: 60_000, now: () => clock });
+  ws.mcpApps = new McpApps(ws, { readyMs: 5_000, now: () => clock, random: () => 0.5 });
 
   let mode = "fail";
   let toolCalls = 0;
@@ -542,9 +542,9 @@ test("concurrent prepare() calls share one cold tools() pass, and fast failure o
   const failed = await ws.mcpApps.prepare(bot);
   assert.ok(Date.now() - t0 < 500, "fast failure does not wait for readyMs");
   assert.equal(failed.size, 0);
-  assert.equal(ws.mcpApps.failed.has(composio.id), true);
+  assert.equal(ws.mcpApps.backingOff(composio), true);
 
-  // Editing server settings clears backoff immediately instead of waiting retryMs.
+  // Editing server settings clears backoff immediately instead of waiting for it.
   mode = "slow-ok";
   composio.headers = { "X-Refresh": "1" };
   const [a, b] = await Promise.all([ws.mcpApps.prepare(bot), ws.mcpApps.prepare(bot)]);
@@ -628,4 +628,354 @@ test("a view call rechecks access after its tool list: a server switched off mea
   };
   await assert.rejects(ws.mcpApps.callTool(chatId, card, "refresh_time", {}), /can't use clock( \/ refresh_time)? any more/);
   assert.equal(calls("refresh_time"), 0, "the disabled server was not called");
+});
+
+// ── Connect on call (spec 3.3-3.5, 3.10): a fake MCP server in this process over streamable HTTP, and the stdio fixture ──
+
+/**
+ * A streamable HTTP MCP server in this process. `script` decides each request: return a status (401, 404, 500)
+ * to answer it so, "drop" to cut the connection after reading it, or nothing to answer normally. Sessions are
+ * real: `expire()` forgets them, so the next request with the old one gets 404, as an expired session does.
+ */
+async function httpMcp(t, { tools = [], script = () => null } = {}) {
+  const { createServer } = await import("node:http");
+  const { randomUUID } = await import("node:crypto");
+  const sessions = new Set();
+  const seen = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      if (req.method === "DELETE") {
+        sessions.delete(req.headers["mcp-session-id"]);
+        seen.push({ method: "DELETE" });
+        return res.writeHead(200).end();
+      }
+      if (req.method !== "POST") return res.writeHead(405).end();
+      const message = JSON.parse(body);
+      const entry = { method: message.method, tool: message.params?.name, auth: req.headers.authorization ?? null };
+      seen.push(entry);
+      const verdict = script(entry, seen);
+      if (verdict === "drop") return req.socket.destroy();
+      if (typeof verdict === "number") return (entry.refused = verdict), res.writeHead(verdict, { "content-type": "text/plain" }).end("status " + verdict);
+      if (message.method !== "initialize" && message.id !== undefined && !sessions.has(req.headers["mcp-session-id"])) return (entry.refused = 404), res.writeHead(404, { "content-type": "text/plain" }).end("Session not found");
+      if (message.id === undefined) return res.writeHead(202).end();
+      const reply = (result, extra = {}) => res.writeHead(200, { "content-type": "application/json", ...extra }).end(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...result }));
+      switch (message.method) {
+        case "initialize": {
+          const session = randomUUID();
+          sessions.add(session);
+          return reply({ result: { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } } }, { "mcp-session-id": session });
+        }
+        case "tools/list":
+          return reply({ result: { tools } });
+        case "tools/call":
+          if (!tools.some((tool) => tool.name === message.params.name)) return reply({ error: { code: -32602, message: "Unknown tool: " + message.params.name } });
+          return reply({ result: { content: [{ type: "text", text: "ran " + message.params.name }] } });
+        default:
+          return reply({ result: {} });
+      }
+    });
+  });
+  // Stopped as soon as the test is, so the file exits on its own.
+  server.keepAliveTimeout = 1;
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => (server.closeAllConnections?.(), server.close(resolve))));
+  const url = "http://127.0.0.1:" + server.address().port + "/mcp";
+  return { url, seen, calls: (name) => seen.filter((e) => e.method === "tools/call" && !e.refused && (!name || e.tool === name)).length, expire: () => sessions.clear(), close: () => new Promise((resolve) => (server.closeAllConnections?.(), server.close(resolve))) };
+}
+
+const READ = { name: "read_it", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } };
+const WRITE = { name: "write_it", inputSchema: { type: "object" } };
+
+/** A workspace with one HTTP server at `url`, listed once into the catalog, its McpApps on a test clock, and a turn's tools. */
+function connectSetup(t, url, { tools = [READ, WRITE], extra = {} } = {}) {
+  const { ws, bot } = setup(t);
+  const server = { id: "fake-id", name: "fake", type: "http", url, enabled: true, ...extra };
+  ws.state.mcpServers.splice(0, 1, server);
+  ws.integrations.open = (map) => ({ ...(map ?? {}) });
+  ws.setPreferences({ toolLoading: "deferred" });
+  const logged = [];
+  const clock = { at: 1_000_000 };
+  ws.mcpApps.close();
+  ws.mcpApps = new McpApps(ws, { now: () => clock.at, connectGapMs: 1_000, random: () => 0.5, log: (line) => logged.push(line) });
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(server), tools);
+  const chatId = ws.createChat(bot.id);
+  ws.chat(chatId).approval = "all";
+  const task = { stopped: false };
+  ws.active.set(chatId, task);
+  const run = { id: "run-" + chatId, chatId };
+  const handlers = async () => Object.fromEntries(ws.mcpApps.tools(bot, ws.chat(chatId), run, task, await ws.mcpApps.prepare(bot, { routeAll: true })).map((tool) => [tool.name, tool.handler]));
+  const state = () => ws.sqlite?.db.prepare("SELECT * FROM mcp_server_state WHERE server_id = ?").get("fake-id") ?? ws.mcpApps.catalog.state("fake-id");
+  return { ws, bot, server, logged, clock, handlers, state };
+}
+
+test("call reconnects after idle sweep", async (t) => {
+  // Streamable HTTP: the sweep ends the session (a DELETE), the Upstream stays, and the next call opens a new one.
+  const fake = await httpMcp(t, { tools: [READ, WRITE] });
+  const { ws, server, clock, handlers } = connectSetup(t, fake.url);
+  const tools = await handlers();
+  assert.equal(await tools.fake__read_it({}), "ran read_it");
+  const held = ws.mcpApps.upstreams.get(server.id);
+  clock.at += 16 * 60_000;
+  held.used = clock.at - 16 * 60_000;
+  ws.mcpApps.sweep();
+  await ws.mcpApps.idle();
+  assert.equal(ws.mcpApps.upstreams.get(server.id), held, "the Upstream stays, cold");
+  assert.equal(held.client, null);
+  assert.equal(held.closed, false, "closed means retired only");
+  assert.ok(fake.seen.some((e) => e.method === "DELETE"), "the HTTP session was ended");
+  assert.equal(await tools.fake__read_it({}), "ran read_it");
+  assert.equal(fake.seen.filter((e) => e.method === "initialize").length, 2, "it reconnected");
+  assert.ok(ws.mcpApps.catalog.toolsFor("fake-id").length === 2, "the catalog was not touched");
+
+  // Stdio: the program stops on the sweep, and the next call starts it again.
+  const { ws: ws2, bot, requests } = setup(t);
+  const clockServer = ws2.state.mcpServers[0];
+  ws2.mcpApps.catalog.replace(ws2.mcpApps.identity(clockServer), [{ name: "get_time", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }]);
+  const chatId = ws2.createChat(bot.id);
+  const task = { stopped: false };
+  ws2.active.set(chatId, task);
+  const [getTime] = ws2.mcpApps.tools(bot, ws2.chat(chatId), null, task, await ws2.mcpApps.prepare(bot, { routeAll: true }));
+  assert.match(await getTime.handler({}), /^It is 12:01/);
+  const stdio = ws2.mcpApps.upstreams.get(clockServer.id);
+  const pid = stdio.transportInUse._process.pid;
+  ws2.mcpApps.sweep(Date.now() + 16 * 60_000);
+  await ws2.mcpApps.idle();
+  assert.throws(() => process.kill(pid, 0), /ESRCH/, "the program was stopped");
+  assert.equal(ws2.mcpApps.upstreams.get(clockServer.id), stdio);
+  assert.match(await getTime.handler({}), /^It is 12:01/, "a new program answers");
+  assert.equal(requests().filter((e) => e.method === "initialize").length, 2);
+});
+
+test("connect retries once then mcp_unreachable", async (t) => {
+  // Nothing listens at this address: each connect is refused.
+  const fake = await httpMcp(t);
+  const url = fake.url;
+  await fake.close();
+  const { ws, handlers } = connectSetup(t, url);
+  let made = 0;
+  const connect = ws.mcpApps.connect;
+  ws.mcpApps.connect = (s) => (made++, connect(s));
+  const tools = await handlers();
+  const t0 = Date.now();
+  const error = await tools.fake__read_it({}).catch((e) => e);
+  const took = Date.now() - t0;
+  assert.equal(error.code, "mcp_unreachable");
+  assert.equal(error.server, "fake");
+  assert.equal(error.retry, true);
+  assert.match(error.message, /^MCP server "fake" is unreachable: .+ \(2 attempts over \d+s\)\. Its tools stay listed; try again in a minute or tell the person to check Settings > MCP servers\.$/);
+  assert.ok(took >= 950 && took < 5_000, "two attempts, 1 s apart (" + took + "ms)");
+  assert.ok(made >= 1);
+});
+
+test("401 twice gives mcp_auth", async (t) => {
+  const fake = await httpMcp(t, { tools: [READ], script: () => 401 });
+  const asked = [];
+  const { ws, handlers } = connectSetup(t, fake.url, { extra: { oauth: {} } });
+  ws.integrations.oauth = { token: async (_server, { reason }) => (asked.push(reason), { accessToken: "tok-" + asked.length, tokenType: "Bearer" }) };
+  const tools = await handlers();
+  const error = await tools.fake__read_it({}).catch((e) => e);
+  assert.equal(error.code, "mcp_auth");
+  assert.equal(error.retry, false);
+  assert.match(error.message, /^MCP server "fake" needs sign-in again: .+\. Tell the person to open Settings > MCP servers > fake and sign in\.$/);
+  assert.deepEqual(asked, ["initial", "reauth"], "one reauth, then it gives up");
+  assert.equal(fake.seen.filter((e) => e.method === "initialize").length, 2, "one connect attempt, renewed once: a refused sign-in is not retried");
+  assert.doesNotMatch(error.message, /tok-/, "no token in the message");
+  // Composio's and a plugin's say where to sign in.
+  const { callErrorMessage } = await import("../desktop/mcp-apps.mjs");
+  assert.match(callErrorMessage("mcp_auth", { name: "composio", id: "composio" }, { reason: "x", composio: true }), /Settings > Connections/);
+  assert.match(callErrorMessage("mcp_auth", { name: "files", id: "plugin-mcp:acme:files" }, { reason: "x" }), /sign in to acme again in Settings > Plugins\.$/);
+});
+
+test("expired http session (404) retried", async (t) => {
+  const fake = await httpMcp(t, { tools: [READ, WRITE] });
+  const { ws, handlers } = connectSetup(t, fake.url);
+  const tools = await handlers();
+  assert.equal(await tools.fake__write_it({}), "ran write_it");
+  // The server forgot the session: the next call gets 404, which proves it never ran, so even a write is sent again.
+  fake.expire();
+  assert.equal(await tools.fake__write_it({}), "ran write_it");
+  assert.equal(fake.calls("write_it"), 2, "ran once per handler call");
+  assert.equal(fake.seen.filter((e) => e.method === "tools/call" && e.refused === 404).length, 1, "the 404 was sent again");
+  assert.equal(fake.seen.filter((e) => e.method === "initialize").length, 2, "a fresh session");
+  assert.equal(ws.mcpApps.catalog.state("fake-id").failures ?? 0, 0);
+});
+
+test("drop after send: readOnly retried, write gives mcp_outcome_unknown", async (t) => {
+  // HTTP: the server reads the first tools/call of each tool and cuts the connection.
+  const dropped = new Set();
+  const fake = await httpMcp(t, {
+    tools: [READ, WRITE],
+    script: (entry) => {
+      if (entry.method !== "tools/call" || dropped.has(entry.tool)) return null;
+      dropped.add(entry.tool);
+      return "drop";
+    },
+  });
+  const { handlers, logged } = connectSetup(t, fake.url);
+  const tools = await handlers();
+  assert.equal(await tools.fake__read_it({}), "ran read_it", "a read-only tool is sent again");
+  assert.equal(fake.calls("read_it"), 2);
+  const error = await tools.fake__write_it({}).catch((e) => e);
+  assert.equal(error.code, "mcp_outcome_unknown");
+  assert.equal(error.message, 'MCP server "fake" dropped while running write_it; it may or may not have run. Check before you retry.');
+  assert.equal(fake.calls("write_it"), 1, "a write is never sent twice");
+  assert.ok(logged.some((line) => /^mcp: fake mcp_outcome_unknown /.test(line)));
+
+  // Stdio: the program exits with the call in hand.
+  const { ws, bot } = setup(t);
+  const clockServer = ws.state.mcpServers[0];
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(clockServer), [{ name: "exit_now", inputSchema: { type: "object" } }]);
+  const chatId = ws.createChat(bot.id);
+  ws.chat(chatId).approval = "all";
+  const task = { stopped: false };
+  ws.active.set(chatId, task);
+  const exits = [{ name: "exit_now", inputSchema: { type: "object" } }];
+  const upstream = ws.mcpApps.upstream(clockServer);
+  const list = upstream.tools.bind(upstream);
+  upstream.tools = async () => ((await list()), (upstream.list = exits));
+  const [exitNow] = ws.mcpApps.tools(bot, ws.chat(chatId), null, task, await ws.mcpApps.prepare(bot, { routeAll: true }));
+  const stdioError = await exitNow.handler({}).catch((e) => e);
+  assert.equal(stdioError.code, "mcp_outcome_unknown");
+});
+
+test("unknown tool refreshes catalog and gives mcp_tool_missing", async (t) => {
+  // The catalog still lists `gone`, the server no longer has it.
+  const fake = await httpMcp(t, { tools: [READ] });
+  const { ws, handlers, logged } = connectSetup(t, fake.url, { tools: [READ, { name: "gone", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }] });
+  const tools = await handlers();
+  const error = await tools.fake__gone({}).catch((e) => e);
+  assert.equal(error.code, "mcp_tool_missing");
+  assert.equal(error.message, 'MCP server "fake" no longer has gone. Its tool list was refreshed; search again.');
+  assert.deepEqual(ws.mcpApps.catalog.toolsFor("fake-id").map((tool) => tool.name), ["read_it"], "the catalog was refreshed");
+  assert.equal(fake.calls("gone"), 0);
+  assert.ok(logged.some((line) => /^mcp: fake mcp_tool_missing /.test(line)));
+  // The server answers "Unknown tool" to a call (its list said otherwise): the same error, after a refresh.
+  const stale = { name: "stale", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } };
+  const server = ws.state.mcpServers[0];
+  const direct = await ws.mcpApps.call(server, stale, {}).catch((e) => e);
+  assert.equal(direct.code, "mcp_tool_missing");
+});
+
+test("call during backoff tries once; within 5s fails fast", async (t) => {
+  const fake = await httpMcp(t, { tools: [READ] });
+  const url = fake.url;
+  await fake.close();
+  const { ws, server, clock, handlers } = connectSetup(t, url);
+  const ident = ws.mcpApps.identity(server);
+  // A background list failed: the server backs off.
+  ws.mcpApps.noteFailure(server, new Error("connect ECONNREFUSED"));
+  assert.equal(ws.mcpApps.backingOff(server), true);
+  const state = ws.mcpApps.catalog.state(ident.id);
+  assert.ok(state.next_retry_at - clock.at >= 24_000 && state.next_retry_at - clock.at <= 36_000, "30 s ±20% after one failure");
+  let attempts = 0;
+  const connect = ws.mcpApps.connect;
+  ws.mcpApps.connect = (s) => {
+    const up = connect(s);
+    const open = up.open.bind(up);
+    up.open = () => (attempts++, open());
+    return up;
+  };
+  const tools = await handlers();
+  const t0 = Date.now();
+  const first = await tools.fake__read_it({}).catch((e) => e);
+  assert.equal(first.code, "mcp_unreachable");
+  assert.equal(attempts, 1, "one attempt while it backs off");
+  assert.match(first.message, /\(1 attempt over \d+s\)/);
+  assert.ok(Date.now() - t0 < 900, "no wait for a second attempt");
+  // Within 5 s of that attempt: the stored error, at once, with no connect.
+  clock.at += 4_000;
+  const again = await tools.fake__read_it({}).catch((e) => e);
+  assert.equal(again, first);
+  assert.equal(attempts, 1);
+  // After 5 s it tries again (once: still backing off).
+  clock.at += 2_000;
+  await tools.fake__read_it({}).catch(() => {});
+  assert.equal(attempts, 2);
+  // Backoff grows: 30 s × 2^(n-1), capped at 10 min.
+  const { backoffMs } = await import("../desktop/mcp-tool-catalog.mjs");
+  assert.deepEqual([1, 2, 3, 10].map((n) => backoffMs(n, () => 0.5)), [30_000, 60_000, 120_000, 600_000]);
+  assert.equal(backoffMs(1, () => 0), 24_000);
+  assert.equal(backoffMs(1, () => 1), 36_000);
+  // A change of settings clears it.
+  server.headers = { "X-New": "1" };
+  assert.equal(ws.mcpApps.backingOff(server), false);
+});
+
+test("backoff never hides tools", async (t) => {
+  const fake = await httpMcp(t, { tools: [READ] });
+  const url = fake.url;
+  await fake.close();
+  const { ws, bot, server } = connectSetup(t, url);
+  for (let i = 0; i < 5; i++) ws.mcpApps.noteFailure(server, new Error("connect ECONNREFUSED"));
+  assert.equal(ws.mcpApps.backingOff(server), true);
+  let connects = 0;
+  ws.mcpApps.connect = () => (connects++, { key: "k", list: null, tools: () => new Promise(() => {}), close: async () => {} });
+  const t0 = Date.now();
+  const routed = await ws.mcpApps.prepare(bot, { routeAll: true });
+  assert.ok(Date.now() - t0 < 50, "no wait");
+  assert.deepEqual(routed.get("fake").tools.map((tool) => tool.name), ["read_it", "write_it"]);
+  assert.deepEqual(ws.mcpApps.tools(bot, null, null, null, routed).map((tool) => tool.name), ["fake__read_it", "fake__write_it"]);
+  // A stale list wants a background refresh, but backoff holds it: nothing connects and nothing is hidden.
+  ws.mcpApps.catalog.servers.get("fake-id").listedAt = 0;
+  await ws.mcpApps.prepare(bot, { routeAll: true });
+  ws.mcpApps.warm({ routeAll: true });
+  assert.equal(connects, 0, "background work waits for the backoff");
+  assert.equal((await ws.mcpApps.prepare(bot, { routeAll: true })).get("fake").tools.length, 2);
+});
+
+test("failure writes log line and server state", async (t) => {
+  const fake = await httpMcp(t, { tools: [READ] });
+  const url = fake.url;
+  await fake.close();
+  // A short secret (under 6 characters) in the server's header never reaches the log or the state.
+  const { ws, server, logged, handlers, state, clock } = connectSetup(t, url + "?key=abcd", { extra: { headers: { "X-Key": "Bearer zq9x" } } });
+  const real = ws.mcpApps.connect;
+  ws.mcpApps.connect = (s) => {
+    const up = real(s);
+    up.open = async () => {
+      throw new Error("connect ECONNREFUSED token zq9x at " + url + "?key=abcd");
+    };
+    return up;
+  };
+  const spans = [];
+  ws.mcpApps.spans = { record: (span) => spans.push(span), flush: () => {} };
+  const tools = await handlers();
+  const error = await tools.fake__read_it({}).catch((e) => e);
+  assert.equal(error.code, "mcp_unreachable");
+  const lines = logged.filter((line) => line.startsWith("mcp: fake "));
+  assert.equal(lines.length, 1, "one line per failure");
+  assert.match(lines[0], /^mcp: fake mcp_unreachable /);
+  for (const text of [lines[0], error.message, state().last_error]) {
+    assert.doesNotMatch(text, /zq9x/, "a short secret is scrubbed");
+    assert.doesNotMatch(text, /key=abcd/, "no credential URL");
+  }
+  const row = state();
+  assert.equal(row.last_error_code, "mcp_unreachable");
+  assert.equal(row.failures, 1);
+  assert.equal(row.last_error_at, clock.at);
+  assert.ok(row.next_retry_at > clock.at);
+  assert.ok(row.last_error.length <= 160);
+  assert.equal(spans.at(-1).error, "mcp_unreachable");
+  assert.equal(spans.at(-1).ok, false);
+  // A success sets last_ok_at and resets the failures.
+  ws.mcpApps.connect = real;
+  const live = await httpMcp(t, { tools: [READ] });
+  server.url = live.url;
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(server), [READ]);
+  ws.mcpApps.noteFailure(server, new Error("connect ECONNREFUSED"));
+  clock.at += 10_000;
+  const [readIt] = ws.mcpApps.tools(ws.state.bots[0], null, null, null, await ws.mcpApps.prepare(ws.state.bots[0], { routeAll: true }));
+  assert.equal(await readIt.handler({}), "ran read_it");
+  assert.equal(state().failures, 0);
+  assert.equal(state().last_ok_at, clock.at);
+  assert.equal(spans.at(-1).ok, true);
+  assert.equal(spans.at(-1).error, undefined);
+});
+
+test("no keepalive or ping timers in the MCP connection code", () => {
+  const source = readFileSync(fileURLToPath(new URL("../desktop/mcp-apps.mjs", import.meta.url)), "utf8");
+  assert.doesNotMatch(source, /\.ping\(|keepalive|keepAlive/i);
+  assert.equal((source.match(/setInterval\(/g) ?? []).length, 1, "the idle sweep is the one interval");
 });

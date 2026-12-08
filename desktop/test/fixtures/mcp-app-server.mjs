@@ -7,6 +7,7 @@
 //   echo          a plain tool with no view
 //   set_alarm     a tool that changes something (no readOnlyHint)
 //
+// `exit_now` (not listed) exits without answering.
 // With BOTKINS_TEST_TOOLS (a JSON file of tools) the list is that file's, read at each tools/list, on one
 // page; calling `change_tools` sends notifications/tools/list_changed.
 import { appendFileSync, readFileSync } from "node:fs";
@@ -61,6 +62,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         return result(id, { content: [{ type: "text", text: "It is 12:0" + calls + "." }], structuredContent: { time: "12:0" + calls, zone: params?.arguments?.zone ?? "UTC" }, _meta: { secret: "view-only-" + calls } });
       if (name === "echo") return result(id, { content: [{ type: "text", text: String(params?.arguments?.text ?? "") }] });
       if (name === "set_alarm") return result(id, { content: [{ type: "text", text: "Alarm set." }] });
+      // The program dies with the call in hand: the client can't tell whether it ran.
+      if (name === "exit_now") process.exit(0);
       if (name === "change_tools") {
         result(id, { content: [{ type: "text", text: "Changed." }] });
         return send({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });

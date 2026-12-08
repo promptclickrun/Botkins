@@ -39,6 +39,11 @@ import { mcpServerFamilyId } from "./tool-policy.mjs";
 import { createSpanWriter, serverTimingMs } from "./mcp-spans.mjs";
 import { turnLive } from "./child-work.mjs";
 import { McpCatalog } from "./mcp-tool-catalog.mjs";
+import { MIN_SECRET_LENGTH } from "./plugin-runtime.mjs";
+
+/** Settings whose values are kept out of error text and stored tool lists however short they are (spec 3.3). */
+const SECRET_NAME = /key|token|secret|pass|auth|cred|cookie|session/i;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The capability a window or a phone checks before it asks for a view. */
 export const MCP_APPS = "mcp-apps-v1";
@@ -49,8 +54,14 @@ const MAX_PAYLOAD = 1_000_000;
 const MAX_ARGS = 200_000;
 const MAX_CARDS = 6;
 const MAX_DOMAINS = 16;
+/** A call's timeout, started again by each progress notification, and never past MAX_CALL_MS in all. */
 const CALL_MS = 120_000;
+const MAX_CALL_MS = 600_000;
+/** One connect attempt (connect and initialize). A call gets two, CONNECT_GAP_MS apart. */
 const OPEN_MS = 15_000;
+const CONNECT_GAP_MS = 1_000;
+/** A model's call within this long of a failed connect fails at once with that error, rather than connecting again. */
+const FAST_FAIL_MS = 5_000;
 /** How long closing a client or transport may take before it is left to the process exit. */
 const CLOSE_MS = 3_000;
 /** How long a call waits for its server's current tool list before it runs (or is refused). */
@@ -62,8 +73,6 @@ const VERIFY_MS = OPEN_MS;
  */
 export const FIRST_LIST_MS = 10_000;
 const IDLE_MS = 15 * 60_000;
-/** How long a server whose first list failed or timed out is left alone by background lists. */
-const RETRY_MS = 60_000;
 const ID = /^[0-9a-f-]{36}$/;
 
 const str = (value) => (typeof value === "string" ? value : "");
@@ -172,10 +181,14 @@ export function serverIdentity(server, servers) {
   };
 }
 
+/** Whether a failure is a refused sign-in (401, after the one renewal `Upstream.transport` makes). */
+const authFailure = (error, raw) => error?.status === 401 || error?.code === 401 || error?.name === "UnauthorizedError" || /\b401\b|unauthori[sz]ed/i.test(raw);
+
 /** A failure's code and a reason fit for a log line and `mcp_server_state`: no address beyond its origin, no secret. */
 export function failureOf(error, scrub = (text) => text) {
+  if (error instanceof McpCallError) return { code: error.code, reason: error.reason };
   const raw = String(error?.message ?? error ?? "failed");
-  const code = error?.status === 401 || error?.code === 401 || /\b401\b|unauthori[sz]ed/i.test(raw) ? "mcp_auth" : /timed? ?out|timeout/i.test(raw) ? "mcp_timeout" : "mcp_unreachable";
+  const code = authFailure(error, raw) ? "mcp_auth" : error?.code === "REQUEST_TIMEOUT" || /timed? ?out|timeout/i.test(raw) ? "mcp_timeout" : "mcp_unreachable";
   const reason = scrub(
     raw.replace(/\b(?:https?|wss?):\/\/[^\s"'<>]+/gi, (url) => {
       try {
@@ -186,6 +199,62 @@ export function failureOf(error, scrub = (text) => text) {
     }),
   );
   return { code, reason: clip(String(reason).replace(/\s+/g, " ").trim(), 160) };
+}
+
+/**
+ * How a connection dropped under a request, from the error the client gave: "unsent" when the server never
+ * got it (an expired HTTP session answers 404, a stdio program that had exited, a refused connection),
+ * "uncertain" when it went out and the connection closed before the answer, else null.
+ */
+export function dropOf(error) {
+  if (!error || error instanceof McpCallError) return null;
+  if (error.status === 404) return "unsent";
+  if (error.code === "NOT_CONNECTED" || error.code === "SEND_FAILED") return "unsent";
+  const cause = error.cause?.code ?? error.cause?.cause?.code;
+  if (cause === "ECONNREFUSED" || error.code === "ECONNREFUSED") return "unsent";
+  if (error.code === "CONNECTION_CLOSED" || cause === "ECONNRESET" || cause === "UND_ERR_SOCKET" || (error.name === "TypeError" && /fetch failed/i.test(String(error.message)))) return "uncertain";
+  return null;
+}
+
+/** Whether the server said it doesn't know a tool (an MCP "Unknown tool" error, or a result saying so). */
+function unknownTool(error) {
+  return (error?.code === -32602 || error?.code === -32601) && /unknown tool|tool[^.]*not found|no such tool/i.test(String(error?.message));
+}
+
+/**
+ * A call that failed for a reason of its server's (it couldn't be reached, its sign-in was refused, it timed
+ * out, it dropped, it no longer has the tool): `code` says which, `retry` whether trying again may help.
+ * The message is the one line the model reads.
+ */
+export class McpCallError extends Error {
+  constructor(code, server, message, { reason = "", retry = false } = {}) {
+    super(message);
+    this.name = "McpCallError";
+    this.code = code;
+    this.server = server;
+    this.reason = reason;
+    this.retry = retry;
+  }
+}
+
+/** The one line for each failure (spec 3.3). `server` is the server as a turn holds it. */
+export function callErrorMessage(code, server, { reason = "", tool = "", attempts = 2, seconds = 0, composio = false } = {}) {
+  const name = '"' + server.name + '"';
+  const pluginId = /^plugin-mcp:([^:]+):/.exec(String(server.id))?.[1];
+  if (code === "mcp_unreachable")
+    return "MCP server " + name + " is unreachable: " + reason + " (" + attempts + (attempts === 1 ? " attempt" : " attempts") + " over " + seconds + "s). Its tools stay listed; try again in a minute or tell the person to check Settings > MCP servers.";
+  if (code === "mcp_auth") {
+    const fix = composio
+      ? "Tell the person to open Settings > Connections and sign in to Composio again."
+      : pluginId
+        ? "Tell the person to sign in to " + pluginId + " again in Settings > Plugins."
+        : "Tell the person to open Settings > MCP servers > " + server.name + " and sign in.";
+    return "MCP server " + name + " needs sign-in again: " + reason + ". " + fix;
+  }
+  if (code === "mcp_timeout") return "MCP server " + name + " timed out on " + tool + " after " + seconds + "s.";
+  if (code === "mcp_outcome_unknown") return "MCP server " + name + " dropped while running " + tool + "; it may or may not have run. Check before you retry.";
+  if (code === "mcp_tool_missing") return "MCP server " + name + " no longer has " + tool + ". Its tool list was refreshed; search again.";
+  return "MCP server " + name + " failed on " + tool + ": " + reason;
 }
 
 /**
@@ -227,6 +296,34 @@ export class Upstream {
     this.list = null;
     this.listVersion = 0;
     this.used = Date.now();
+    /** client → its requests in flight (a list, a call, a read): an idle close leaves a busy connection alone. */
+    this.inflight = new Map();
+    /** Connections let go of (a drop, an idle close) still being stopped: { client, transport, done }. */
+    this.letGo = new Set();
+  }
+  /** Requests in flight on the current connection. */
+  get busy() {
+    return (this.client && this.inflight.get(this.client)) || 0;
+  }
+  /** Runs one request on `client`, counted as in flight, and lets go of the connection when it dropped under it. */
+  async request(client, work) {
+    this.inflight.set(client, (this.inflight.get(client) ?? 0) + 1);
+    try {
+      return await work();
+    } catch (error) {
+      const drop = dropOf(error);
+      if (drop && error && typeof error === "object") {
+        error.mcpDrop = drop;
+        // The next request makes a fresh connection (a new session, a new program).
+        void this.disconnect({ client });
+      }
+      throw error;
+    } finally {
+      const left = (this.inflight.get(client) ?? 1) - 1;
+      if (left > 0) this.inflight.set(client, left);
+      else this.inflight.delete(client);
+      for (const held of this.letGo) if (held.client === client && !left) held.release();
+    }
   }
   /** `path` is the folders a program is looked for in: the login shell's too, as for the harness's tools (an app opened from Finder has a short PATH). */
   transport(path) {
@@ -267,7 +364,8 @@ export class Upstream {
   /**
    * Connects once; a second caller waits for the first. States: idle → opening → open → closing → closed. The
    * transport is held from the moment it is made (before its program starts), so `close()` in any state stops
-   * it, and a failed handshake cleans it up before the error is returned. A closed connection never opens again.
+   * it, and a failed handshake cleans it up before the error is returned. A connection that dropped or was
+   * closed for being idle (`disconnect`) opens again on the next request; one closed for good (`close`) never does.
    */
   open() {
     this.used = Date.now();
@@ -292,10 +390,10 @@ export class Upstream {
           },
         },
       );
+      // The connection ended by itself (the program exited, the stream closed): the next request reconnects.
       client.onclose = () => {
-        if (this.client === client) this.client = null;
-        this.list = null;
-        this.listVersion++;
+        if (this.client !== client) return;
+        void this.disconnect({ client });
       };
       const path = this.config.type === "stdio" ? await searchPath() : undefined;
       // Closed while it looked for the program: nothing is made or started.
@@ -362,13 +460,15 @@ export class Upstream {
       const version = this.listVersion;
       const client = await this.open();
       const out = [];
-      let cursor;
-      for (let page = 0; page < 20; page++) {
-        const answer = await client.listTools(cursor ? { cursor } : {}, { timeout: OPEN_MS });
-        for (const tool of answer?.tools ?? []) if (tool && typeof tool.name === "string" && tool.name.length <= 128) out.push(tool);
-        cursor = answer?.nextCursor;
-        if (!cursor) break;
-      }
+      await this.request(client, async () => {
+        let cursor;
+        for (let page = 0; page < 20; page++) {
+          const answer = await client.listTools(cursor ? { cursor } : {}, { timeout: OPEN_MS });
+          for (const tool of answer?.tools ?? []) if (tool && typeof tool.name === "string" && tool.name.length <= 128) out.push(tool);
+          cursor = answer?.nextCursor;
+          if (!cursor) break;
+        }
+      });
       if (this.closed || this.client !== client) throw new Error(this.server.name + " was disconnected. Try again.");
       if (this.listVersion === version) this.list = out;
       return out;
@@ -377,16 +477,47 @@ export class Upstream {
     });
     return this.listing;
   }
-  async call(name, args, { turn = null } = {}) {
+  /**
+   * One tools/call. The timeout starts again with each progress notification the server sends, up to
+   * MAX_CALL_MS in all. A drop under it is marked on the error (`mcpDrop`) and the connection let go of, so
+   * the caller (McpApps.call) can decide whether to send it again on a fresh one. The span is the caller's.
+   */
+  async call(name, args) {
     const client = await this.open();
-    const run = () => client.callTool({ name, arguments: args ?? {} }, { timeout: CALL_MS });
-    if (!this.spans) return run();
     this.serverTimes.delete(name);
-    return this.spans.time({ turn, server: this.server.name, tool: name, serverMs: () => this.serverTimes.get(name) ?? null }, run);
+    return this.request(client, () => client.callTool({ name, arguments: args ?? {} }, { timeout: CALL_MS, resetTimeoutOnProgress: true, maxTotalTimeout: MAX_CALL_MS, onprogress: () => {} }));
   }
   async read(uri) {
     const client = await this.open();
-    return client.readResource({ uri }, { timeout: OPEN_MS });
+    return this.request(client, () => client.readResource({ uri }, { timeout: OPEN_MS }));
+  }
+  /**
+   * Closes the connection only (an idle sweep, a drop): the program stops or the HTTP session ends (with a
+   * best-effort DELETE when `terminate`), and this Upstream stays as it is, cold, so the next request connects
+   * again. A connection with requests in flight stops once they end. `client` lets go of that connection only
+   * if it is still the current one.
+   */
+  disconnect({ client = this.client, terminate = false } = {}) {
+    if (!client || client !== this.client) return Promise.resolve();
+    const transport = this.transportInUse;
+    this.client = null;
+    this.transportInUse = null;
+    if (this.state === "open") this.state = "idle";
+    this.list = null;
+    this.listVersion++;
+    let release;
+    const free = new Promise((resolve) => (release = resolve));
+    const held = { client, transport, release };
+    held.done = (async () => {
+      if (this.inflight.get(client)) await free;
+      if (terminate && typeof transport?.terminateSession === "function") {
+        let timer;
+        await Promise.race([transport.terminateSession().catch(() => {}), new Promise((resolve) => (timer = setTimeout(resolve, CLOSE_MS)))]).finally(() => clearTimeout(timer));
+      }
+      await this.stop(client, transport);
+    })().finally(() => this.letGo.delete(held));
+    this.letGo.add(held);
+    return held.done;
   }
   /**
    * Closes for good, in any state: an open client, a connection still opening (its transport is stopped at
@@ -406,14 +537,17 @@ export class Upstream {
     this.listVersion++;
     // An open attempt still waiting on its handshake ends now, whatever the transport does.
     this.cancelOpening?.();
+    // Connections let go of earlier stop now too, even with requests still in flight.
+    const letGo = [...this.letGo];
+    for (const held of letGo) held.release();
     this.closePromise = (async () => {
-      await Promise.allSettled([this.stop(client, transport), this.stop(pendingClient, pendingTransport)]);
+      await Promise.allSettled([this.stop(client, transport), this.stop(pendingClient, pendingTransport), ...letGo.map((held) => held.done)]);
       await opening?.catch(() => {});
       this.state = "closed";
     })();
     return this.closePromise;
   }
-  /** Whether the connection was closed (or is closing): it never opens again. */
+  /** Whether this Upstream was retired (closed for good, or closing): it never opens again. An idle close is not this. */
   get closed() {
     return this.state === "closing" || this.state === "closed";
   }
@@ -422,7 +556,7 @@ export class Upstream {
 
 export class McpApps {
   /** `ws` is the workspace. `connect` makes an Upstream (tests give a stand-in). */
-  constructor(ws, { connect, readyMs, firstListMs = readyMs ?? FIRST_LIST_MS, retryMs = RETRY_MS, now = Date.now, log = (line) => console.warn(line) } = {}) {
+  constructor(ws, { connect, readyMs, firstListMs = readyMs ?? FIRST_LIST_MS, connectGapMs = CONNECT_GAP_MS, now = Date.now, random = Math.random, log = (line) => console.warn(line) } = {}) {
     this.ws = ws;
     this.dir = join(ws.dir, "mcp-views");
     this.file = join(ws.dir, "mcp-apps.json");
@@ -430,11 +564,13 @@ export class McpApps {
     // Timing of each MCP tool call, a JSONL file a day (desktop/mcp-spans.mjs).
     this.spans = ws.dir ? createSpanWriter({ dir: join(ws.dir, "spans") }) : null;
     this.firstListMs = firstListMs;
-    this.retryMs = retryMs;
+    this.connectGapMs = connectGapMs;
     this.now = now;
     this.log = log;
     /** Each server's last good tool list (desktop/mcp-tool-catalog.mjs): what a turn serves. */
-    this.catalog = new McpCatalog({ store: ws.sqlite ?? null, proxy: proxyName, now });
+    this.catalog = new McpCatalog({ store: ws.sqlite ?? null, proxy: proxyName, now, random });
+    /** server id → { key, at, error }: the last connect a call gave up on, so calls right after it fail fast. */
+    this.connectFailures = new Map();
     /** "<id> <key>" → the tools/list in flight for that server and settings, shared by every caller. */
     this.listing = new Map();
     /** server id (or "plugin:<id>") → a count bumped on removal, so work that started before writes nothing after. */
@@ -455,10 +591,6 @@ export class McpApps {
     /** server id → { key, views: boolean } */
     this.known = this.read();
     this.looking = new Map();
-    /** server id → when it last failed or missed READY_MS: skipped until retryMs passes or it finishes warming. */
-    this.failed = new Map();
-    /** server id → serverKey at the time `failed` was set, so editing settings clears backoff immediately. */
-    this.failedKey = new Map();
     /** run → how many views its calls started reading, kept here rather than in the synced run. */
     this.started = new WeakMap();
     this.timer = setInterval(() => this.sweep(), 60_000);
@@ -557,11 +689,12 @@ export class McpApps {
         (tools) => {
           // The connection's own copy, already in the catalog, is not a new list: it takes no turn in the order.
           const fromCache = tools === cached && this.catalog.has(ident.id) && !this.catalog.stale(ident.id, ident.key);
-          if (!fromCache && commit()) this.catalog.replace(ident, this.cleanTools(tools));
+          if (!fromCache && commit()) this.catalog.replace(ident, this.cleanTools(tools, server));
           return tools;
         },
         (error) => {
           if (commit(false)) this.noteFailure(server, error);
+          if (error && typeof error === "object") error.mcpLogged = true;
           throw error;
         },
       )
@@ -630,6 +763,9 @@ export class McpApps {
     this.dropSlots("");
     for (const upstream of this.upstreams.values()) this.retire(upstream);
     this.upstreams.clear();
+    this.connectFailures.clear();
+    // Settings' Test connections were made with the old sign-in too.
+    void this.closeTests();
     return this.idle();
   }
   /**
@@ -664,6 +800,8 @@ export class McpApps {
     // Lists and discovery of its servers still running end too (their connections just closed).
     for (const map of [this.listing, this.relisting, this.looking]) for (const [slot, work] of map) if (slot.startsWith(prefix)) closing.push(work);
     this.dropSlots(prefix);
+    closing.push(this.closeTests((id) => String(id).startsWith(prefix)));
+    for (const id of [...this.connectFailures.keys()]) if (String(id).startsWith(prefix)) this.connectFailures.delete(id);
     // Kept per plugin, so whoever started this (a save, or an uninstall after it) can await the same drain.
     const drain = Promise.allSettled([this.draining.get(pluginId), ...closing]).then(() => {});
     this.draining.set(pluginId, drain);
@@ -674,9 +812,44 @@ export class McpApps {
     const plugin = /^plugin-mcp:([^:]+):/.exec(id)?.[1];
     return (this.generations.get(id) ?? 0) + ":" + (plugin ? (this.generations.get("plugin:" + plugin) ?? 0) : 0);
   }
-  /** What a server says of its tools, with any of this computer's secrets taken out before it is stored. */
-  cleanTools(tools) {
-    const scrub = this.ws.scrubOutput?.bind(this.ws);
+  /**
+   * The values of a server's own secrets, short ones too: its headers, and environment settings named like a
+   * secret (a key, a token, a password). `scrubOutput` only knows secrets of 6 characters or more.
+   */
+  serverSecrets(server) {
+    const out = new Set();
+    const add = (value) => {
+      if (typeof value !== "string" || value.length < MIN_SECRET_LENGTH) return;
+      out.add(value);
+      const bearer = /^\s*(?:Bearer|Basic|Token)\s+(\S+)\s*$/i.exec(value)?.[1];
+      if (bearer && bearer.length >= MIN_SECRET_LENGTH) out.add(bearer);
+    };
+    try {
+      const direct = server?._directConfig;
+      const open = (map) => (direct ? (map ?? {}) : (this.ws.integrations?.open?.(map) ?? {}));
+      const env = open(direct ? direct.env : server?.env);
+      const headers = open(direct ? direct.headers : server?.headers);
+      for (const value of Object.values(headers)) add(value);
+      for (const [name, value] of Object.entries(env)) if (SECRET_NAME.test(name)) add(value);
+    } catch {
+      // A vault that can't be read: the general scrub still runs.
+    }
+    return [...out];
+  }
+  /** Text with this computer's secrets and the server's own (short ones too) taken out. */
+  scrubFor(server) {
+    const own = server ? this.serverSecrets(server) : [];
+    return (text) => {
+      const general = typeof text === "string" ? (this.ws.scrubOutput?.(text) ?? text) : text;
+      if (!own.length || typeof general !== "string") return general;
+      // Longest first, so a secret that holds a shorter one goes whole. Its JSON and URL forms too.
+      const forms = [...new Set(own.flatMap((secret) => [secret, JSON.stringify(secret).slice(1, -1), encodeURIComponent(secret)]))].sort((a, b) => b.length - a.length);
+      return forms.reduce((text, secret) => text.split(secret).join("•••"), general);
+    };
+  }
+  /** What a server says of its tools, with any of this computer's secrets (and the server's own) taken out before it is stored. */
+  cleanTools(tools, server = null) {
+    const scrub = this.ws.scrubOutput || server ? this.scrubFor(server) : null;
     if (!scrub || !Array.isArray(tools)) return tools;
     return tools.map((tool) => {
       const json = JSON.stringify(tool);
@@ -691,7 +864,7 @@ export class McpApps {
   }
   /** A list Botkins made elsewhere (Settings' Test): into the catalog, if the server is still as it was when the list began (`commit`). */
   listed(server, tools, commit = this.commitGuard(server, undefined, { ordered: true })) {
-    if (commit()) this.catalog.replace(this.identity(server), this.cleanTools(tools));
+    if (commit()) this.catalog.replace(this.identity(server), this.cleanTools(tools, server));
   }
   /**
    * tools/list_changed: one re-list per server. A list already in flight may predate the change, so the
@@ -714,12 +887,132 @@ export class McpApps {
     this.relisting.set(slot, work);
     return work;
   }
-  /** One log line and the server's state, for a failed connect, list or call. */
+  /** One log line and the server's state (which backs off background work), for a failed connect, list or call. */
   noteFailure(server, error, code = null) {
-    const failure = failureOf(error, (text) => this.ws.scrubOutput?.(text) ?? text);
+    const failure = failureOf(error, this.scrubFor(server));
     const ident = this.identity(server);
     this.catalog.failed(ident, code ?? failure.code, failure.reason);
     this.log("mcp: " + server.name + " " + (code ?? failure.code) + " " + failure.reason);
+  }
+  /** Whether background work (a stale list, a first-contact retry, warm) waits for this server's backoff. Never a turn's tools. */
+  backingOff(server) {
+    return this.catalog.backingOff(this.identity(server));
+  }
+  /**
+   * The connection a model's call runs on, open (spec 3.3, 3.5). A connect gets OPEN_MS; a failed one waits
+   * `connectGapMs` and tries once more, so 2 attempts (1 while the server backs off), then `mcp_unreachable`.
+   * Within FAST_FAIL_MS of a connect that failed so, a call fails at once with that error. A refused sign-in
+   * (after the one renewal the transport makes) is `mcp_auth` at once. Logged once, when it gives up.
+   */
+  async connected(server, { alive = () => {} } = {}) {
+    const ident = this.identity(server);
+    const last = this.connectFailures.get(ident.id);
+    if (last && last.key === ident.key && this.now() - last.at < FAST_FAIL_MS) throw last.error;
+    const attempts = this.backingOff(server) ? 1 : 2;
+    const started = Date.now();
+    let failure;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      alive();
+      const upstream = this.upstream(server);
+      try {
+        if (typeof upstream.open === "function") await upstream.open();
+        return upstream;
+      } catch (error) {
+        // Retired while it connected (removed, settings changed, Botkins stopping): not the server's failure.
+        if (upstream.closed || this.closing) throw error;
+        failure = error;
+        if (authFailure(error, String(error?.message ?? ""))) break;
+        if (attempt < attempts) await sleep(this.connectGapMs);
+      }
+    }
+    const { code, reason } = failureOf(failure, this.scrubFor(server));
+    const auth = code === "mcp_auth";
+    const tries = auth ? 1 : attempts;
+    const error = new McpCallError(auth ? "mcp_auth" : "mcp_unreachable", server.name, callErrorMessage(auth ? "mcp_auth" : "mcp_unreachable", server, { reason, attempts: tries, seconds: Math.round((Date.now() - started) / 1000), composio: ident.id === "composio" }), { reason, retry: !auth });
+    this.connectFailures.set(ident.id, { key: ident.key, at: this.now(), error });
+    if (this.commitGuard(server, ident)()) this.noteFailure(server, error);
+    error.mcpLogged = true;
+    throw error;
+  }
+  /**
+   * Sends one tools/call on the server's connection, connecting first (`connected`). When the server proves it
+   * never got the call (an expired HTTP session's 404, a program that exited before the write), it reconnects
+   * once and sends it again. When the connection drops after the call went out, it is sent again only for a
+   * read-only tool; otherwise the result is `mcp_outcome_unknown`. Other failures become an McpCallError.
+   */
+  async send(server, tool, args, { alive = () => {}, onUpstream = () => {} } = {}) {
+    const readOnly = tool.annotations?.readOnlyHint === true;
+    const started = Date.now();
+    for (let sent = 0; ; sent++) {
+      const upstream = await this.connected(server, { alive });
+      onUpstream(upstream);
+      alive();
+      try {
+        return await upstream.call(tool.name, args);
+      } catch (error) {
+        if (error?.mcpDrop && sent === 0 && (error.mcpDrop === "unsent" || readOnly)) continue;
+        throw this.callFailure(server, tool, error, started);
+      }
+    }
+  }
+  /** The McpCallError for a failed call (a failure of Botkins' own, such as a turn that stopped, is passed on as it is). */
+  callFailure(server, tool, error, started = Date.now()) {
+    if (error instanceof McpCallError) return error;
+    const ident = this.identity(server);
+    const { code: kind, reason } = failureOf(error, this.scrubFor(server));
+    const seconds = Math.round((Date.now() - started) / 1000);
+    let code;
+    if (error?.mcpDrop === "uncertain") code = "mcp_outcome_unknown";
+    else if (error?.mcpDrop === "unsent") code = "mcp_unreachable";
+    else if (kind === "mcp_auth") code = "mcp_auth";
+    else if (error?.code === "REQUEST_TIMEOUT") code = "mcp_timeout";
+    else if (unknownTool(error)) code = "mcp_tool_missing";
+    else code = "mcp_protocol";
+    const message = callErrorMessage(code, server, { reason, tool: tool.name, attempts: 2, seconds, composio: ident.id === "composio" });
+    const failure = new McpCallError(code, server.name, message, { reason, retry: code === "mcp_unreachable" || code === "mcp_timeout" });
+    if (error?.mcpLogged) failure.mcpLogged = true;
+    return failure;
+  }
+  /**
+   * A failed call or check: logged once (unless its list already was), into the server's state, and on its
+   * span. A tool the server no longer has refreshes the server's catalog first.
+   */
+  async callFailed(server, tool, error, { commit }) {
+    if (!(error instanceof McpCallError)) return error;
+    if (error.code === "mcp_tool_missing") await this.fetchList(server, null, { fresh: true }).catch(() => {});
+    if (!error.mcpLogged && commit()) this.noteFailure(server, error);
+    error.mcpLogged = true;
+    return error;
+  }
+  /** Records a model's or a view's call of one tool as a span (desktop/mcp-spans.mjs), with its error code when it failed. */
+  span({ turn, server, tool }) {
+    const start = this.now();
+    const t0 = performance.now();
+    const span = { error: null, upstream: null };
+    span.end = (ok) => this.spans?.record({ turn, server: server.name, tool: tool.name, start, clientMs: performance.now() - t0, serverMs: span.upstream?.serverTimes?.get?.(tool.name) ?? null, ok, ...(span.error && { error: span.error }) });
+    return span;
+  }
+  /**
+   * Every call of a server's tool: connects on demand (`connected`), sends it with the retry rules of `send`,
+   * and turns a failure into an McpCallError that is logged, stored and put on the span. A success sets the
+   * server's last_ok_at and resets its failures.
+   */
+  async call(server, tool, args, { turn = null, alive = () => {}, commit = this.commitGuard(server) } = {}) {
+    const span = this.span({ turn, server, tool });
+    let result;
+    try {
+      result = await this.send(server, tool, args, { alive, onUpstream: (upstream) => (span.upstream = upstream) });
+    } catch (error) {
+      span.error = error instanceof McpCallError ? error.code : "failed";
+      span.end(false);
+      throw await this.callFailed(server, tool, error, { commit });
+    }
+    span.end(!result?.isError);
+    if (commit()) {
+      this.catalog.ok(this.identity(server));
+      this.connectFailures.delete(this.identity(server).id);
+    }
+    return result;
   }
   /**
    * Settings added or edited a server: its list starts now, in the background. A remote server only: a
@@ -728,18 +1021,14 @@ export class McpApps {
   refresh(server) {
     if (this.closing) return;
     if (!server?.enabled || server.type === "stdio") return;
-    this.clearFailed(server.id);
-    void this.fetchList(server, null, { fresh: true }).catch(() => this.markFailed(server));
+    void this.fetchList(server, null, { fresh: true }).catch(() => {});
   }
-  /** A list in the background, unless one runs or the server is in backoff: never waited on by a turn. */
+  /** A list in the background, unless one runs or the server backs off (a failure is logged and backs it off further): never waited on by a turn. */
   background(server) {
     if (this.closing) return;
     const ident = this.identity(server);
-    if (this.listing.has(ident.id + " " + ident.key) || this.inBackoff(server)) return;
-    void this.fetchList(server, null, { fresh: true }).then(
-      () => this.clearFailed(server.id),
-      () => this.markFailed(server),
-    );
+    if (this.listing.has(ident.id + " " + ident.key) || this.backingOff(server)) return;
+    void this.fetchList(server, null, { fresh: true }).catch(() => {});
   }
   /**
    * A connection for Settings' Test, owned like any other: removing the server or stopping Botkins closes it,
@@ -749,7 +1038,7 @@ export class McpApps {
     if (this.closing) throw new Error(server.name + " was disconnected: Botkins is stopping.");
     const upstream = this.connect(server);
     this.tests.add(upstream);
-    upstream.testOf = server.id;
+    upstream.testOf = String(server.id);
     return {
       upstream,
       release: () => {
@@ -759,10 +1048,11 @@ export class McpApps {
       },
     };
   }
+  /** Closes Settings' Test connections: all, one server's (`id`), or those a function picks. */
   closeTests(id = null) {
     const closing = [];
     for (const upstream of this.tests) {
-      if (id !== null && upstream.testOf !== id) continue;
+      if (typeof id === "function" ? !id(upstream.testOf) : id !== null && upstream.testOf !== id) continue;
       this.tests.delete(upstream);
       closing.push(this.retire(upstream));
     }
@@ -776,6 +1066,7 @@ export class McpApps {
     for (const id of new Set([ident.id, String(server.id)])) {
       this.generations.set(id, (this.generations.get(id) ?? 0) + 1);
       this.catalog.remove(id);
+      this.connectFailures.delete(id);
     }
     const held = this.upstreams.get(server.id);
     if (held) {
@@ -804,39 +1095,24 @@ export class McpApps {
     const live = new Set(servers.map((server) => this.identity(server).id));
     for (const id of this.catalog.ids()) if (!id.startsWith("plugin-mcp:") && !live.has(id)) this.catalog.remove(id);
   }
-  /** Whether a server is still in its failure/timeout cooldown for its current settings. */
-  inBackoff(server, now = this.now()) {
-    const at = this.failed.get(server.id);
-    if (at === undefined) return false;
-    if (this.failedKey.get(server.id) !== serverKey(server) || now - at >= this.retryMs) {
-      this.clearFailed(server.id);
-      return false;
-    }
-    return true;
-  }
-  markFailed(server, at = this.now()) {
-    this.failed.set(server.id, at);
-    this.failedKey.set(server.id, serverKey(server));
-  }
-  clearFailed(id) {
-    this.failed.delete(id);
-    this.failedKey.delete(id);
-  }
-  /** Closes connections nobody used for a while, and those of servers that are gone or off. The catalog, and so what a turn serves, is never touched. */
+  /**
+   * Every 60 s. A connection nobody used for IDLE_MS is closed (its program stopped, its HTTP session ended),
+   * and only the connection: its Upstream stays, cold, and the next call connects again. The catalog, and so
+   * what a turn serves, is never touched. A server that is gone, off or has other settings is retired. Plugin
+   * servers follow the same rule (their removal and changes retire them through `dropPlugin`).
+   */
   sweep(now = this.now()) {
     const servers = new Map((this.ws.integrations?.servers ?? []).map((server) => [server.id, server]));
     for (const [id, upstream] of this.upstreams) {
-      if (String(id).startsWith("plugin-mcp:")) {
-        if (now - upstream.used > IDLE_MS) {
-          this.upstreams.delete(id);
-          void this.retire(upstream);
-        }
-        continue;
-      }
-      const server = servers.get(id);
-      if (!server?.enabled || upstream.key !== serverKey(server) || now - upstream.used > IDLE_MS) {
+      const plugin = String(id).startsWith("plugin-mcp:");
+      const server = plugin ? upstream.server : servers.get(id);
+      const gone = plugin ? !this.configured(server) : !server?.enabled || upstream.key !== serverKey(server);
+      // A stand-in connection (tests) that can't close only its connection is let go of whole.
+      if (gone || (typeof upstream.disconnect !== "function" && now - upstream.used > IDLE_MS)) {
         this.upstreams.delete(id);
         void this.retire(upstream);
+      } else if (now - upstream.used > IDLE_MS && !upstream.busy && upstream.client) {
+        (this.pending ??= []).push(Promise.resolve(upstream.disconnect({ terminate: true })).catch(() => {}));
       }
     }
   }
@@ -892,7 +1168,7 @@ export class McpApps {
     if (this.closing) return;
     const settings = serverKey(server);
     const key = server.id + " " + settings;
-    if (this.known[server.id]?.key === settings || this.looking.has(key) || this.inBackoff(server)) return;
+    if (this.known[server.id]?.key === settings || this.looking.has(key) || this.backingOff(server)) return;
     // Taken before it connects: what it finds is kept only for the settings (and sign-in) it looked with.
     const commit = this.commitGuard(server);
     const work = (async () => {
@@ -908,11 +1184,8 @@ export class McpApps {
           await this.retire(upstream);
         }
       } catch {
-        // A server that can't be reached is looked at again a while later, not at every turn.
-        if (upstream && this.upstreams.get(server.id) === upstream) {
-          this.markFailed(server);
-          this.upstreams.delete(server.id);
-        }
+        // A server that can't be reached is looked at again a while later, not at every turn (its failure backs it off).
+        if (upstream && this.upstreams.get(server.id) === upstream) this.upstreams.delete(server.id);
         await this.retire(upstream);
       }
     })().finally(() => {
@@ -979,8 +1252,7 @@ export class McpApps {
       }
       for (const item of firsts) {
         if (waiting.has(item)) {
-          // Still listing: it goes on in the background and fills the catalog for the next turn.
-          this.markFailed(item.server);
+          // Still listing: it goes on in the background and fills the catalog for the next turn (the failure backs it off).
           if (item.commit()) this.noteFailure(item.server, new Error("no tool list within " + Math.round(this.firstListMs / 1000) + "s of first contact"), "mcp_timeout");
           continue;
         }
@@ -991,14 +1263,15 @@ export class McpApps {
     return routed;
   }
   /**
-   * The first list of a server with no catalog rows, or null while it is in backoff after a failed or
-   * timed-out first list. Settles to the tools, or null on failure (logged by `fetchList`).
+   * The first list of a server with no catalog rows, or null while it backs off after a failed or timed-out
+   * first list (it has no rows, so no tool is hidden). Settles to the tools, or null on failure (logged by `fetchList`).
    */
   firstList(server) {
     if (this.closing) return null;
-    const hadFailed = this.failed.has(server.id);
-    if (this.inBackoff(server)) return null;
     const ident = this.identity(server);
+    const state = this.catalog.state(ident.id);
+    const hadFailed = !!state?.last_error_at && (state.failKey ?? state.server_key) === ident.key;
+    if (this.backingOff(server)) return null;
     if (hadFailed) {
       // The last attempt failed or never finished: it is dropped and a fresh connection tries.
       this.listing.delete(ident.id + " " + ident.key);
@@ -1019,17 +1292,11 @@ export class McpApps {
     upstream.usedForReads = true; // A concurrent view-discovery pass must leave this connection open.
     return this.fetchList(server, upstream).then(
       (tools) => {
-        if (this.upstreams.get(server.id) === upstream) {
-          upstream.used = this.now();
-          this.clearFailed(server.id);
-        }
+        if (this.upstreams.get(server.id) === upstream) upstream.used = this.now();
         return tools;
       },
       () => {
-        if (this.upstreams.get(server.id) === upstream) {
-          this.markFailed(server);
-          this.upstreams.delete(server.id);
-        }
+        if (this.upstreams.get(server.id) === upstream) this.upstreams.delete(server.id);
         void this.retire(upstream);
         return null;
       },
@@ -1120,44 +1387,65 @@ export class McpApps {
     // (and so whether to ask): never the definition the turn began with, nor a list another connection made. A cold
     // connection lists first, and a change the server announced is waited for, all within VERIFY_MS.
     const slot = ident.id + " " + ident.key;
-    const deadline = Date.now() + VERIFY_MS;
+    const started = Date.now();
+    const span = this.span({ turn: run?.id ?? null, server, tool: stored });
+    let deadline = null;
     let upstream;
     let live = null;
-    for (;;) {
-      // Before anything connects (and again after each wait): still allowed, still configured as it was.
+    try {
+      for (;;) {
+        // Before anything connects (and again after each wait): still allowed, still configured as it was.
+        alive();
+        if (!commit()) throw new Error(server.name + " changed while this call waited, so " + stored.name + " wasn't run. Search for it again.");
+        // A cold or idle-closed server connects now (two attempts, or mcp_unreachable).
+        upstream = await this.connected(server, { alive });
+        deadline ??= Date.now() + VERIFY_MS;
+        const queued = this.relisting.get(slot);
+        if (!queued && Array.isArray(upstream.list)) {
+          live = upstream.list;
+          break;
+        }
+        const left = deadline - Date.now();
+        if (left <= 0) throw new McpCallError("mcp_timeout", server.name, callErrorMessage("mcp_timeout", server, { tool: stored.name, seconds: Math.round((Date.now() - started) / 1000) }), { reason: "no tool list within " + VERIFY_MS / 1000 + "s", retry: true });
+        let timer;
+        let got;
+        try {
+          got = await Promise.race([
+            queued ?? this.fetchList(server, upstream),
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new McpCallError("mcp_timeout", server.name, callErrorMessage("mcp_timeout", server, { tool: stored.name, seconds: Math.round((Date.now() - started) / 1000) }), { reason: "no tool list within " + VERIFY_MS / 1000 + "s", retry: true })), left);
+              timer.unref?.();
+            }),
+          ]);
+        } catch (error) {
+          // The list failed (logged by fetchList): the call fails with the list's reason.
+          if (error instanceof McpCallError || !error?.mcpLogged) throw error;
+          const { code, reason } = failureOf(error, this.scrubFor(server));
+          const failure = new McpCallError(code, server.name, callErrorMessage(code, server, { reason, tool: stored.name, attempts: 1, seconds: Math.round((Date.now() - started) / 1000), composio: ident.id === "composio" }), { reason, retry: code !== "mcp_auth" });
+          failure.mcpLogged = true;
+          throw failure;
+        } finally {
+          clearTimeout(timer);
+        }
+        // A list that ended with no change announced since, on the connection that will run the call.
+        if (!this.relisting.get(slot) && Array.isArray(got) && this.upstreams.get(server.id) === upstream && (upstream.list == null || upstream.list === got)) {
+          live = got;
+          break;
+        }
+      }
       alive();
       if (!commit()) throw new Error(server.name + " changed while this call waited, so " + stored.name + " wasn't run. Search for it again.");
-      upstream = this.upstream(server);
-      const queued = this.relisting.get(slot);
-      if (!queued && Array.isArray(upstream.list)) {
-        live = upstream.list;
-        break;
+      const found = live.find((item) => item?.name === stored.name);
+      if (!found || !visibilityOf(found).has("model")) throw new McpCallError("mcp_tool_missing", server.name, callErrorMessage("mcp_tool_missing", server, { tool: stored.name }), { reason: "not in its tool list" });
+    } catch (error) {
+      // A failure of the server's (not a turn that stopped, or a server that changed) goes on a span too.
+      if (error instanceof McpCallError) {
+        span.error = error.code;
+        span.end(false);
       }
-      const left = deadline - Date.now();
-      if (left <= 0) throw new Error(server.name + " didn't list its tools within " + VERIFY_MS / 1000 + "s, so " + stored.name + " wasn't run.");
-      let timer;
-      let got;
-      try {
-        got = await Promise.race([
-          queued ?? this.fetchList(server, upstream),
-          new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error(server.name + " didn't list its tools within " + VERIFY_MS / 1000 + "s, so " + stored.name + " wasn't run.")), left);
-            timer.unref?.();
-          }),
-        ]);
-      } finally {
-        clearTimeout(timer);
-      }
-      // A list that ended with no change announced since, on the connection that will run the call.
-      if (!this.relisting.get(slot) && Array.isArray(got) && this.upstreams.get(server.id) === upstream && (upstream.list == null || upstream.list === got)) {
-        live = got;
-        break;
-      }
+      throw await this.callFailed(server, stored, error, { commit });
     }
-    alive();
-    if (!commit()) throw new Error(server.name + " changed while this call waited, so " + stored.name + " wasn't run. Search for it again.");
     const tool = live.find((item) => item?.name === stored.name);
-    if (!tool || !visibilityOf(tool).has("model")) throw new Error(server.name + " no longer has " + stored.name + ". Its tool list was refreshed; search again.");
     if (run?.proactive && !(tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true)) throw new Error(server.name + " / " + tool.name + " may change something, so a background check can't use it.");
     if (tool.annotations?.readOnlyHint !== true) {
       const label = server.name + " / " + tool.name;
@@ -1169,14 +1457,8 @@ export class McpApps {
       if (!commit() || upstream.closed || this.upstreams.get(server.id) !== upstream || upstream.list !== live || this.relisting.get(slot))
         throw new Error(server.name + " changed while you were asked, so " + tool.name + " wasn't run. Try it again.");
     }
-    let result;
-    try {
-      result = await upstream.call(tool.name, args, { turn: run?.id ?? null });
-    } catch (error) {
-      if (commit()) this.noteFailure(server, error);
-      throw error;
-    }
-    if (commit()) this.catalog.ok(ident);
+    const result = await this.call(server, tool, args, { turn: run?.id ?? null, alive, commit });
+    upstream = this.upstreams.get(server.id) ?? upstream;
     if (server === composioServer(this.ws.integrations?.servers) && tool.name === "COMPOSIO_MANAGE_CONNECTIONS" && chat && run && !run.proactive) {
       const told = await this.connectCards(bot, chat, run, result);
       if (told) return told;
@@ -1353,7 +1635,7 @@ export class McpApps {
     const bot = this.ws.state.bots.find((item) => item.id === chat.botId);
     const why = this.blocked(bot, chat, run, null, server, tool);
     if (why || !commit() || this.upstreams.get(server.id) !== upstream || upstream.closed) throw new Error("This chat's bot can't use " + card.server + " / " + name + " any more" + (why ? " (it " + why + ")" : "") + ".");
-    const result = await upstream.call(name, args, { turn: run?.id ?? null });
+    const result = await this.call(server, tool, args, { turn: run?.id ?? null, commit });
     return { result: { content: Array.isArray(result?.content) ? result.content : [], ...(result?.structuredContent && { structuredContent: result.structuredContent }), ...(result?._meta && { _meta: result._meta }), ...(result?.isError && { isError: true }) } };
   }
 
