@@ -374,11 +374,12 @@ async function routerSetup(t) {
       disconnect: async () => {},
       async send({ prompt, attachments }) {
         const worker = /Subagent: Router/.test(prompt);
-        log.sent.push({ id, cwd: config.workingDirectory, model: config?.model, effort: config?.reasoningEffort, prompt, attachments: attachments ?? [], worker, tools: (config?.tools?.definitions ?? config?.tools ?? []).map?.((x) => x.name) ?? [] });
+        const leg = /strict reviewer scoring|independent code critic/.test(prompt);
+        log.sent.push({ id, cwd: config.workingDirectory, model: config?.model, effort: config?.reasoningEffort, prompt, attachments: attachments ?? [], worker, leg, tools: (config?.tools?.definitions ?? config?.tools ?? []).map?.((x) => x.name) ?? [] });
         const messageId = id + ":" + log.sent.length;
         session.emit({ type: "user.message", id: messageId, data: { messageId } });
         session.emit({ type: "assistant.usage", data: { model: config?.model, inputTokens: 1000, outputTokens: 100 } });
-        session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: worker ? "worker draft on " + config?.model : "answer on " + config?.model } });
+        session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: leg ? "SCORE: 2\nneeds work" : worker ? "worker draft on " + config?.model : "answer on " + config?.model } });
         session.emit({ type: "session.idle", data: { mode: "interactive" } });
         return messageId;
       },
@@ -405,19 +406,21 @@ async function routerSetup(t) {
   const { routerChoice } = await import("../desktop/router.mjs");
   return { ws, log, calls, dir, routerChoice };
 }
-test('review: worker cwd matches Project speaker', async t => {
+test('review: a project speaker repair works in the speaker folder, after its turn', async t => {
   const {ws,log,dir,routerChoice} = await routerSetup(t); const folder=join(dir,'project-repo'); mkdirSync(folder);
   const id=ws.projects.projectChat(ws.projects.create({name:'Repo',folder}), 'pip'); await ws.setModel('chat',id,routerChoice());
   await ws.send(id,'hard: plan the work'); await routerSettle(ws);
-  const parent=log.sent.find(x=>!x.worker); const workers=log.sent.filter(x=>x.worker); assert.equal(workers.length,2); assert.ok(parent.cwd?.endsWith('/files/pip')); assert.deepEqual(workers.map(x=>x.cwd),[parent.cwd,parent.cwd]);
+  const parent=log.sent.find(x=>!x.worker&&!x.leg); const workers=log.sent.filter(x=>x.worker); assert.ok(parent.cwd?.endsWith('/files/pip'));
+  assert.ok(log.sent.indexOf(parent) === 0, 'the speaker works first');
+  assert.ok(workers.length <= 1, 'at most one repair'); assert.deepEqual(workers.map(x=>x.cwd),workers.map(()=>parent.cwd));
 });
 test('review: switched speaker catches up using vision', async t => {
  const {ws,log,dir,routerChoice}=await routerSetup(t); const id=ws.projects.projectChat(ws.projects.create({name:'Site'}),'pip'); await ws.setModel('chat',id,routerChoice()); const picture=join(dir,'shot.png'); writeFileSync(picture,Buffer.from([137,80,78,71,13,10,26,10]));
  await ws.send(id,'easy: record this picture',{agent:{botId:'pip'},attachments:[picture]}); await ws.send(id,'easy: describe it',{agent:{botId:'scout'}}); const scout=log.sent.at(-1); assert.ok(scout.id.endsWith('scout')); assert.equal(scout.attachments[0].path,picture); assert.equal(scout.model,'model-v');
 });
-test('review: retry keeps completed worker note',async t=>{
+test('review: a retried routed speaker turn routes once and still runs its legs after the turn',async t=>{
  const {ws,log,calls,routerChoice}=await routerSetup(t); const id=ws.projects.projectChat(ws.projects.create({name:'Site'}),'pip'); await ws.setModel('chat',id,routerChoice()); const send=ws.sendTurn.bind(ws); let first=true; ws.sendTurn=(...args)=>{if(first){first=false; throw new Error('session is disconnected')} return send(...args)};
- await ws.send(id,'hard: plan the work'); await routerSettle(ws); assert.equal(ws.state.runs[0].status,'Completed'); assert.equal(routerCalls(calls).length,1); assert.equal(log.sent.filter(x=>x.worker).length,2); assert.match(log.sent.find(x=>!x.worker).prompt,/worker draft on/);
+ await ws.send(id,'hard: plan the work'); await routerSettle(ws); assert.equal(ws.state.runs[0].status,'Completed'); assert.equal(routerCalls(calls).length,1); assert.ok(log.sent.filter(x=>x.leg).length>=1,'the judge ran after the retried turn'); assert.doesNotMatch(log.sent.find(x=>!x.worker&&!x.leg).prompt,/worker draft on/);
 });
 test('review: coordinator preserves Router level with thinking override', async t=>{
  const {ws,routerChoice}=await routerSetup(t); const project=ws.projects.create({name:'Site'}); const id=ws.projects.projectChat(project,'pip'); await ws.setModel('bot','pip',routerChoice('ultra')); ws.coordinator.set(project,{botId:'pip',thinking:'high'}); await ws.send(id,'easy: plan'); assert.equal(ws.state.runs[0].router.level,'ultra');
@@ -490,7 +493,7 @@ test("two routed speakers in one group turn each keep their own decision, model,
   for (const sent of log.sent.filter((s) => !s.worker)) assert.ok((sent.prompt.match(/\[Botkins Router:/g) ?? []).length <= 1);
 });
 
-test("a project speaker routes exactly like a direct chat: same model, pattern, workers, write access, and attachments reach it", async (t) => {
+test("a project speaker routes exactly like a direct chat: same model, pattern and legs, and attachments reach it", async (t) => {
   const run = async (project) => {
     const { ws, log, calls, dir, routerChoice } = await routerSetup(t);
     const picture = join(dir, "screen.png");
@@ -510,7 +513,7 @@ test("a project speaker routes exactly like a direct chat: same model, pattern, 
     }
     await routerSettle(ws);
     const r = ws.state.runs.find((x) => x.chatId === id);
-    const parent = log.sent.filter((s) => !s.worker).at(-1);
+    const parent = log.sent.find((s) => !s.worker && !s.leg);
     const workers = log.sent.filter((s) => s.worker);
     return { r, parent, workers, decisions: routerCalls(calls).length, picture, spec };
   };
@@ -524,13 +527,12 @@ test("a project speaker routes exactly like a direct chat: same model, pattern, 
   assert.equal(project.parent.model, direct.parent.model);
   assert.deepEqual(project.workers.map((w) => w.model), direct.workers.map((w) => w.model), "same worker sequence");
   assert.deepEqual(project.r.router.workers.map((w) => [w.model, w.role]), direct.r.router.workers.map((w) => [w.model, w.role]));
-  assert.deepEqual(project.workers.map((w) => /read-only mode/.test(w.prompt)), direct.workers.map((w) => /read-only mode/.test(w.prompt)), "same write permissions");
-  assert.match(project.parent.prompt, /\[Botkins Router: cascade/, "the worker result reaches the project speaker");
+  assert.doesNotMatch(project.parent.prompt, /\[Botkins Router: cascade/, "no pre-turn worker note: the speaker is the root");
   // A picture needs vision: the text-only balanced model is passed over for the vision one.
   assert.equal(project.parent.model, "model-v");
   const paths = (s) => s.attachments.map((a) => a.path).sort();
   assert.deepEqual(paths(project.parent), [project.picture, project.spec].sort(), "the image and the file both reach the project speaker's model");
-  assert.ok(project.workers.every((w) => w.prompt.includes(project.picture) && w.prompt.includes(project.spec)), "and every worker");
+  assert.ok(project.workers.every((w) => /do not start over/.test(w.prompt)), "a worker is only ever the repair after the turn");
 });
 
 test("/compact in a routed project chat compacts without a router decision, a worker or a conversational turn", async (t) => {

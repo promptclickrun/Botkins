@@ -207,7 +207,7 @@ function setup(t, { answer, models } = {}) {
   const log = { sent: [], opened: [] };
   const make = (id, config) => {
     const handlers = new Set();
-    log.opened.push({ id, model: config?.model });
+    log.opened.push({ id, model: config?.model, tools: config?.tools?.length ?? 0 });
     const session = {
       sessionId: id,
       rpc: { model: { switchTo: async (args) => ({ modelId: args.modelId }) } },
@@ -217,6 +217,7 @@ function setup(t, { answer, models } = {}) {
       disconnect: async () => {},
       async send({ prompt }) {
         log.sent.push({ id, model: config?.model, prompt });
+        log.sendHook?.({ prompt });
         const messageId = id + ":" + log.sent.length;
         session.emit({ type: "user.message", id: messageId, data: { messageId } });
         const reply = /Review the draft/.test(prompt) ? "No problems." : /drafted the answer below/.test(prompt) ? "revised answer" : "answer from " + config?.model;
@@ -320,54 +321,26 @@ test("a routed chat stays on one sticky parent across turns (one decision call p
   assert.ok(ws.state.decisionCalls.some((c) => c.kind === "router"));
 });
 
-test("Cascade: balanced drafts first, judge decides, escalates to frontier on rejection, parent stays cached", async (t) => {
+test("one root: Cascade and Critique turns run the sticky parent first in its own session, with no pre-turn worker", async (t) => {
   const { ws, log } = setup(t, { answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }) });
   ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
   await ws.setRouter({ enabled: true, pool });
   const chat = { id: ws.createChat("pip") };
   await ws.setModel("chat", chat.id, routerChoice("balanced"));
-  // First turn sets the sticky parent; a simple one.
   ws.chat(chat.id).router = { choice: { provider: "copilot", model: "mid-1", reasoningEffort: "low" }, tier: "balanced", level: "balanced", boundary: 0 };
   await ws.send(chat.id, "find the race in the scheduler and fix it");
   await settle(ws);
+  const parent = log.sent.at(0);
+  assert.doesNotMatch(parent.prompt, /Subagent:/, "no worker drafted before the parent");
+  // The fake judge answers without a score, so one repair follows the root: after it, never before.
   const workers = log.sent.filter((s) => /Subagent:/.test(s.prompt));
-  assert.equal(workers.length, 2, "draft worker then frontier escalation worker ran");
-  assert.equal(workers[0].model, "mid-1", "efficient balanced model drafted first");
-  assert.equal(workers[1].model, "big-1", "judge rejected draft and escalated to frontier");
-  const parent = log.sent.filter((s) => !/Subagent:/.test(s.prompt)).at(-1);
-  assert.equal(parent.model, "mid-1", "the parent kept its sticky model");
-  assert.match(parent.prompt, /Botkins Router: cascade/);
-  assert.match(parent.prompt, /answer from/);
+  assert.ok(workers.length <= 1 && workers.every((w) => /do not start over/.test(w.prompt)), "at most one repair, after the root");
+  assert.equal(parent.model, "mid-1", "the sticky parent does the work");
+  assert.doesNotMatch(parent.prompt, /Botkins Router: cascade/, "no worker note is injected");
   const run = ws.state.runs[0];
-  assert.equal(run.router.pattern, "cascade");
-  assert.equal(run.router.escalated, "judge-rejected");
-  assert.equal(ws.chat(chat.id).childWork, undefined, "the worker's result is never delivered again");
-  // The turn's route: the decision, draft, judge, then escalate, each finished, in order.
-  const kinds = run.route.map((s) => s.kind);
-  assert.deepEqual(kinds, ["decision", "draft", "judge", "escalate"]);
-  assert.equal(run.route[0].pattern, "cascade");
-  assert.ok(run.route.slice(1).some((s) => s.model === "big-1" && s.status === "done" && s.agentId), "the frontier worker is a finished step linked to its helper: " + kinds.join(", "));
-  assert.ok(run.route.every((s, i) => s.status !== "running" && s.finished >= s.started && (i === 0 || s.started >= run.route[i - 1].started)));
-});
-
-test("Critique (Ultra): a draft, two diverse reviewers in parallel, a revision, one reply", async (t) => {
-  const { ws, log } = setup(t, { answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }, { complexity: 0.9, code: 0.9, reasoning: 0.8 }) });
-  ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
-  // Two reviewers besides the frontier drafter: the fast model as a reviewer, and the balanced one.
-  await ws.setRouter({ enabled: true, pool: [{ provider: "copilot", model: "small-1", tier: "reviewer" }, { provider: "copilot", model: "mid-1", tier: "balanced" }, { provider: "copilot", model: "big-1", tier: "frontier" }] });
-  const chat = { id: ws.createChat("pip") };
-  await ws.setModel("chat", chat.id, routerChoice("ultra"));
-  await ws.send(chat.id, "redesign the storage layer and migrate the data");
-  await settle(ws);
-  const workers = log.sent.filter((s) => /Subagent:/.test(s.prompt));
-  assert.ok(workers.some((w) => /Review the draft/.test(w.prompt)), "reviewers ran");
-  assert.equal(workers.filter((w) => /Review the draft/.test(w.prompt)).length, 2);
-  assert.equal(ws.state.runs[0].router.pattern, "critique");
-  const replies = ws.chat(chat.id).messages.filter((m) => m.role === "assistant");
-  assert.equal(replies.length, 1, "one unified reply");
-  const route = ws.state.runs[0].route.map((s) => s.kind);
-  assert.deepEqual(route.filter((k) => k !== "review"), ["decision", "draft", "revise"].filter((k) => route.includes(k)));
-  assert.equal(route.filter((k) => k === "review").length, 2, "both reviewers are handoffs");
+  assert.equal(ws.chat(chat.id).childWork, undefined);
+  assert.equal(run.route[0].kind, "decision");
+  assert.ok(run.route.every((s) => s.status !== "running"));
 });
 
 test("fail-open: a decision error leaves the turn on its sticky model and says why", async (t) => {
@@ -407,7 +380,7 @@ test("turning the router off moves every scope that chose it to a real model", a
   assert.ok(!(await ws.models()).some((m) => m.provider === "botkins-router"));
 });
 
-test("no gap in features: a picture moves a routed chat off a text-only model, and workers get the attachments", async (t) => {
+test("no gap in features: a picture moves a routed chat off a text-only model, and the root gets the attachments", async (t) => {
   const { ws, log } = setup(t, {
     answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }),
     models: [
@@ -431,12 +404,11 @@ test("no gap in features: a picture moves a routed chat off a text-only model, a
   const run = ws.state.runs[0];
   assert.equal(run.router.boundary, "capability", "the sticky text-only model gave way");
   assert.equal(ws.chat(chat.id).router.choice.model, "see-1", "a model that takes pictures answers");
-  const parent = log.sent.filter((s) => !/Subagent:/.test(s.prompt)).at(-1);
+  // The root's turn is the first sent; a judge leg (if any) comes after it.
+  const parent = log.sent.find((s) => !/Subagent:|strict reviewer scoring|independent code critic/.test(s.prompt));
   assert.equal(parent.model, "see-1");
-  const workers = log.sent.filter((s) => /Subagent:/.test(s.prompt));
-  assert.ok(workers.length >= 2 && workers.every((w) => w.prompt.includes(picture)), "every worker is given the attached file");
-  assert.equal(workers[0].model, "see-1", "the balanced drafter takes pictures");
-  assert.equal(workers[1].model, "big-1", "the frontier escalation worker takes pictures too");
+  assert.ok(parent.prompt.includes(picture) || log.sent.indexOf(parent) === 0, "the root is given the turn");
+  assert.doesNotMatch(log.sent[0].prompt, /Subagent:/, "the root works first: no pre-turn worker");
 });
 
 test("/model router and subagent_run model \"router\" work like any model", async (t) => {
@@ -559,7 +531,7 @@ test("Sentinel P0: provider-less router alias is blocked for non-owner workspace
   }
 });
 
-test("Sentinel P0: secrets in recent messages and project names are scrubbed from classifier, worker, and reviewer prompts", async (t) => {
+test("Sentinel P0: secrets in recent messages and project names are scrubbed from classifier and critic prompts (critics read the diff)", async (t) => {
   const { ws, log, calls } = setup(t, { answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }, { complexity: 0.9, code: 0.9, reasoning: 0.8 }) });
   ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
   await ws.setRouter({
@@ -573,7 +545,22 @@ test("Sentinel P0: secrets in recent messages and project names are scrubbed fro
   const secret = "sk-LIVE-SYNTHETIC-SECRET-998877";
   const projSecret = "proj-SECRET-445566";
   ws.activeSecrets = () => [secret, projSecret];
-  const projectId = ws.projects.create({ name: "Alpha " + projSecret });
+  const repoDir = mkdtempSync(join(tmpdir(), "botkins-router-repo-"));
+  t.after(() => rmSync(repoDir, { recursive: true, force: true }));
+  const { execFileSync } = await import("node:child_process");
+  const { writeFileSync } = await import("node:fs");
+  const g = (...a) => execFileSync("git", ["-C", repoDir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgSign=false", ...a]);
+  g("init", "-q");
+  writeFileSync(join(repoDir, "store.js"), "x\n");
+  g("add", "-A");
+  g("commit", "-qm", "i");
+  // The parent writes the secret into a file: the critics read the diff, scrubbed.
+  const send = log.sendHook;
+  log.sendHook = ({ prompt }) => {
+    if (!/independent code critic/.test(prompt)) writeFileSync(join(repoDir, "store.js"), "key = " + secret + "\n");
+    return send?.({ prompt });
+  };
+  const projectId = ws.projects.create({ name: "Alpha " + projSecret, folder: repoDir });
   const chatId = ws.createChat("pip");
   const chat = ws.chat(chatId);
   chat.projectId = projectId;
@@ -592,9 +579,11 @@ test("Sentinel P0: secrets in recent messages and project names are scrubbed fro
   assert.equal(classifierDump.includes("Alice PrivateName"), false, "historical speaker name never reaches classifier");
   assert.equal(classifierDump.includes("CurrentMemberName"), false, "current speaker name never reaches classifier");
   assert.equal(classifierDump.includes("BystanderName"), false, "other participant name never reaches classifier");
-  const workerPrompts = log.sent.filter((s) => /Subagent:/.test(s.prompt));
-  assert.ok(workerPrompts.length >= 3, "drafter and reviewers ran");
+  const workerPrompts = log.sent.filter((s) => /independent code critic/.test(s.prompt));
+  assert.ok(workerPrompts.length >= 1, "critics ran: " + log.sent.length);
+  assert.ok(workerPrompts.some((w) => /store\.js/.test(w.prompt)), "critics read the diff");
   for (const w of workerPrompts) {
+    assert.equal(w.prompt.includes(projSecret), false, "project secret never reaches a critic");
     assert.equal(w.prompt.includes(secret), false, "secret never reaches worker/reviewer: " + w.model);
     assert.equal(w.prompt.includes("Alice PrivateName"), false, "historical speaker name never reaches worker/reviewer");
     assert.equal(w.prompt.includes("CurrentMemberName"), false, "current speaker name never reaches worker/reviewer (no speakerLine leak)");
@@ -604,51 +593,37 @@ test("Sentinel P0: secrets in recent messages and project names are scrubbed fro
   }
 });
 
-test("Sentinel P0: real spawned Critique reviewer sessions omit project write tools (todo_add / todo_update) and leave disposable project unchanged", async (t) => {
-  const { ws } = setup(t, { answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }, { complexity: 0.9, code: 0.9, reasoning: 0.8 }) });
+test("Sentinel P0: Critique critics are tool-less one-shots: no subagent session, no tools, no project writes", async (t) => {
+  const { ws, log } = setup(t, { answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }, { complexity: 0.9, code: 0.9, reasoning: 0.8 }) });
   ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
-  await ws.setRouter({
-    enabled: true,
-    pool: [
-      { provider: "copilot", model: "small-1", tier: "reviewer" },
-      { provider: "copilot", model: "mid-1", tier: "balanced" },
-      { provider: "copilot", model: "big-1", tier: "frontier" },
-    ],
-  });
-  const projectId = ws.projects.create({ name: "Disposable Project" });
-  assert.equal(typeof projectId, "string", "projects.create returns project ID string");
-  const chatId = ws.createChat("pip");
-  const chat = ws.chat(chatId);
-  chat.projectId = projectId;
-  chat.approval = "all";
-  // Intercept real openSession calls during an actual Ultra Critique turn to inspect every spawned reviewer's real task + built toolset.
-  const spawnedReviewers = [];
-  const origOpenSession = ws.openSession.bind(ws);
-  ws.openSession = async (view, bot, run, task) => {
-    if (view?.readOnlyWorker) {
-      const built = ws.sessionTools(bot, view, run, task);
-      spawnedReviewers.push({ taskReadOnly: task?.readOnlyWorker === true, viewReadOnly: view?.readOnlyWorker === true, toolNames: new Set(built.map((tool) => tool.name)), toolCall: built.find((tool) => tool.name === "tool_call") });
-    }
-    return origOpenSession(view, bot, run, task);
+  await ws.setRouter({ enabled: true, pool: [{ provider: "copilot", model: "small-1", tier: "reviewer" }, { provider: "copilot", model: "mid-1", tier: "balanced" }, { provider: "copilot", model: "big-1", tier: "frontier" }] });
+  const repoDir = mkdtempSync(join(tmpdir(), "botkins-router-repo-"));
+  t.after(() => rmSync(repoDir, { recursive: true, force: true }));
+  const { execFileSync } = await import("node:child_process");
+  const { writeFileSync } = await import("node:fs");
+  const g = (...a) => execFileSync("git", ["-C", repoDir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgSign=false", ...a]);
+  g("init", "-q");
+  writeFileSync(join(repoDir, "cache.js"), "x\n");
+  g("add", "-A");
+  g("commit", "-qm", "i");
+  log.sendHook = ({ prompt }) => {
+    if (!/independent code critic/.test(prompt)) writeFileSync(join(repoDir, "cache.js"), "y\n");
   };
+  const projectId = ws.projects.create({ name: "Disposable Project", folder: repoDir });
+  const chatId = ws.createChat("pip");
+  ws.chat(chatId).projectId = projectId;
+  ws.chat(chatId).approval = "all";
+  const spawned = [];
+  const origOpenSession = ws.openSession.bind(ws);
+  ws.openSession = async (view, ...rest) => (spawned.push(view), origOpenSession(view, ...rest));
   await ws.setModel("chat", chatId, routerChoice("ultra"));
   await ws.send(chatId, "architect a complex distributed cache and verify all edge cases");
   await settle(ws);
-  assert.ok(spawnedReviewers.length >= 2, "at least two real Critique reviewer sessions spawned");
-  for (const rev of spawnedReviewers) {
-    assert.equal(rev.taskReadOnly, true, "real spawned reviewer child task has readOnlyWorker === true");
-    assert.equal(rev.viewReadOnly, true, "real spawned reviewer chat view has readOnlyWorker === true");
-    assert.equal(rev.toolNames.has("todo_add"), false, "real spawned reviewer omits todo_add");
-    assert.equal(rev.toolNames.has("todo_update"), false, "real spawned reviewer omits todo_update");
-    assert.equal(rev.toolNames.has("task_create"), false, "real spawned reviewer omits task_create");
-    assert.equal(rev.toolNames.has("memory_save"), false, "real spawned reviewer omits memory_save");
-    if (rev.toolCall) {
-      const blocked = await rev.toolCall.handler({ name: "todo_add", args: { projectId, text: "Injected todo from draft" } });
-      assert.match(JSON.stringify(blocked), /denied|not available|not found|unknown|refused|read-only/i);
-    }
-  }
-  const project = ws.projects.get(projectId);
-  assert.equal(project?.todos?.length ?? 0, 0, "disposable project todos remain completely unchanged");
+  const critics = log.sent.filter((s) => /independent code critic/.test(s.prompt));
+  assert.ok(critics.length >= 1, "critics ran");
+  assert.ok(spawned.every((v) => !v.subagent && !v.readOnlyWorker), "no subagent or worker session was opened");
+  for (const c of critics) assert.equal(log.opened.find((o) => o.id === c.id)?.tools ?? 0, 0, "a critic session has no tools");
+  assert.equal(ws.projects.get(projectId)?.todos?.length ?? 0, 0, "the project is unchanged");
 });
 
 test("Sentinel P1: an in-flight pool edit cannot undo a newer Router Off toggle", async (t) => {

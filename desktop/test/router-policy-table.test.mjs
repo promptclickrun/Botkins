@@ -229,7 +229,7 @@ test("a rule's root and efforts drive a real routed turn: the parent moves tier 
   assert.equal(shipped.trace.rule, "balanced.critique-multi-file");
   assert.equal(shipped.trace.parent.model, "mid-1");
   assert.notEqual(shipped.trace.boundary, "rule-root");
-  assert.equal(shipped.workers.find((w) => w.role === "review").effort, BUILTIN_POLICY.balanced.efforts.review.high[0], "the level's review effort");
+  assert.equal(shipped.workers.find((w) => w.role === "critic").effort, BUILTIN_POLICY.balanced.efforts.review.high[0], "critics run at the level's review effort");
   // The same rule naming a frontier root, a parent effort and a review effort.
   const dir = mkdtempSync(join(tmpdir(), "router-rule-root-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -244,7 +244,7 @@ test("a rule's root and efforts drive a real routed turn: the parent moves tier 
   assert.equal(ruled.trace.boundary, "rule-root");
   assert.deepEqual([ruled.trace.parent.model, ruled.trace.parent.reasoningEffort], ["big-1", "xhigh"], "the parent runs on the rule's root at the rule's effort");
   assert.equal(ruled.parentSent.model, "big-1");
-  assert.equal(ruled.workers.find((w) => w.role === "review").effort, "xhigh", "the reviewer runs at the rule's effort");
+  assert.equal(ruled.workers.find((w) => w.role === "critic").effort, "xhigh", "the critic runs at the rule's effort");
 });
 
 // ── Critics from the rule ─────────────────────────────────────────────────────────────────────

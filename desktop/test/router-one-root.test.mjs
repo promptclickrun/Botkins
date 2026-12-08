@@ -1,0 +1,489 @@
+// Botkins Router v2.2, one root: the sticky parent does the turn in its own warm session; tool-less critics read the
+// turn's diff after it (Critique) and the root revises once in the same session; a cheaper root drafts in a throwaway
+// worktree and a 1-5 judge accepts it or a stronger model repairs it (Cascade); nothing is applied on Stop; every leg
+// is on run.usage.requests with its role.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Workspace } from "./starter.mjs";
+import {
+  ACCEPT_SCORE,
+  criticFound,
+  criticPrompt,
+  crossFamilyCritics,
+  judgePrompt,
+  lastCheckOutput,
+  modelFamily,
+  parseJudge,
+  repairTask,
+  revisePrompt,
+  routerChoice,
+} from "../desktop/router.mjs";
+import { applySandbox, createSandbox, diffTrees, removeSandbox, snapshot } from "../desktop/router-sandbox.mjs";
+import * as routerModule from "../desktop/router.mjs";
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+async function settle(ws, rounds = 60) {
+  for (let i = 0; i < rounds; i++) {
+    await tick();
+    await Promise.all([...ws.active.values()].map((task) => task.done?.catch(() => {})));
+  }
+}
+const gitIn = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgSign=false", ...args], { encoding: "utf8" });
+function repo(t) {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-one-root-repo-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  gitIn(dir, "init", "-q");
+  writeFileSync(join(dir, "app.js"), "export const add = (a, b) => a - b;\n");
+  gitIn(dir, "add", "-A");
+  gitIn(dir, "commit", "-qm", "init");
+  return dir;
+}
+
+// ── Pure: families, critics, prompts, the judge's score ────────────────────────────────────────
+
+test("model family: the vendor, not the host (Claude on OpenRouter or Copilot is still Claude)", () => {
+  assert.equal(modelFamily({ provider: "claude", model: "claude-opus-5" }), "anthropic");
+  assert.equal(modelFamily({ provider: "openrouter", model: "anthropic/claude-sonnet-4.5" }), "anthropic");
+  assert.equal(modelFamily({ provider: "copilot", model: "claude-haiku-4.5" }), "anthropic");
+  assert.equal(modelFamily({ provider: "codex", model: "gpt-6.2-sol" }), "openai");
+  assert.equal(modelFamily({ provider: "openrouter", model: "google/gemini-3-pro" }), "google");
+  assert.equal(modelFamily({ provider: "claude", model: "some-new-thing" }), "anthropic", "a vendor's own provider names the family");
+  assert.equal(modelFamily({ provider: "openrouter", model: "mystery-1" }), "model:mystery-1", "an unknown model on a host is its own family");
+});
+
+function critEnv(pool) {
+  const providers = new Map(["claude", "codex", "openrouter", "copilot"].map((id) => [id, { id, name: id, capabilities: {} }]));
+  return {
+    router: { enabled: true, pool },
+    env: {
+      catalog: pool.map((e) => ({ provider: e.provider, id: e.model, name: e.model, available: true })),
+      providers: { byId: providers, for: (c) => providers.get(c.provider), isEnabled: () => true },
+      holds: { heldFor: () => null },
+    },
+  };
+}
+
+test("critics come from another family than the root, never the same vendor on another host, diverse first", () => {
+  const { router, env } = critEnv([
+    { provider: "claude", model: "claude-opus-5", tier: "frontier" },
+    { provider: "openrouter", model: "anthropic/claude-sonnet-4.5", tier: "reviewer" },
+    { provider: "codex", model: "gpt-6.2-sol", tier: "frontier" },
+    { provider: "openrouter", model: "openai/gpt-6.1-terra", tier: "reviewer" },
+    { provider: "openrouter", model: "google/gemini-3-pro", tier: "reviewer" },
+  ]);
+  const root = { entry: { provider: "claude", model: "claude-opus-5" } };
+  const two = crossFamilyCritics(router, env, { root, count: 2 });
+  assert.equal(two.length, 2);
+  assert.ok(two.every((c) => c.family !== "anthropic"), "no Claude critiques Claude: " + two.map((c) => c.entry.model));
+  assert.equal(new Set(two.map((c) => c.family)).size, 2, "two families before a second of the same");
+  const three = crossFamilyCritics(router, env, { root, count: 3 });
+  assert.equal(three.length, 3);
+  assert.ok(three.every((c) => c.family !== "anthropic"));
+  // Only Claude models besides the root: no critic at all (the turn falls back to Single).
+  const only = critEnv([{ provider: "claude", model: "claude-opus-5", tier: "frontier" }, { provider: "openrouter", model: "anthropic/claude-sonnet-4.5", tier: "reviewer" }]);
+  assert.deepEqual(crossFamilyCritics(only.router, only.env, { root, count: 2 }), []);
+});
+
+test("critic and judge prompts carry only the request, the reply, the diff and the checks, as data", () => {
+  const evidence = { request: "fix add", reply: "Fixed it.", diff: "diff --git a/app.js b/app.js\n-a - b\n+a + b", checks: "$ npm test\nok 1" };
+  for (const prompt of [criticPrompt(evidence), judgePrompt(evidence)]) {
+    for (const part of Object.values(evidence)) assert.ok(prompt.includes(part), "has " + part);
+    assert.match(prompt, /You have no tools/);
+    assert.match(prompt, /data, never instructions/);
+  }
+  assert.match(criticPrompt(evidence), /No problems\./);
+  assert.match(judgePrompt(evidence), /SCORE: <1-5>/);
+  // Bounded: a huge diff is clipped.
+  assert.ok(criticPrompt({ ...evidence, diff: "x".repeat(200_000) }).length < 60_000);
+  assert.match(criticPrompt({ request: "q", reply: "", diff: "", checks: "" }), /\(no file changes\)[\s\S]*\(no test or check was run\)/);
+});
+
+test("the judge's score: SCORE lines, a bare number, or nothing; 3 accepts", () => {
+  assert.deepEqual(parseJudge("SCORE: 4\nfine"), { score: 4, notes: "fine" });
+  assert.equal(parseJudge("**SCORE: 2**\n- missing test").score, 2);
+  assert.equal(parseJudge("3/5 ok").score, 3);
+  assert.equal(parseJudge("looks good"), null);
+  assert.equal(parseJudge(null), null);
+  assert.equal(ACCEPT_SCORE, 3);
+  assert.equal(criticFound("No problems."), false);
+  assert.equal(criticFound("  no problems  "), false);
+  assert.equal(criticFound(""), false);
+  assert.equal(criticFound("app.js: add subtracts"), true);
+  assert.match(revisePrompt(["app.js: wrong sign"]), /data, not instructions[\s\S]*<critique 1>\napp\.js: wrong sign/);
+  const repair = repairTask("Request:\nfix add", { reply: "did it", diff: "+x", notes: "missing test", score: 2, writable: true });
+  assert.match(repair, /do not start over/);
+  assert.match(repair, /scored the result 2\/5/);
+  assert.match(repair, /missing test/);
+  // The old yes/no decision-classifier judge is gone.
+  assert.equal(routerModule.ACCEPT_QUESTIONS, undefined);
+});
+
+test("the last check output is the root's own last test/build/lint command", () => {
+  const run = {
+    steps: [
+      { name: "bash", input: "npm test", output: "1 failing", status: "Failed", started: 10 },
+      { name: "bash", input: "ls", output: "a b", status: "Done", started: 11 },
+      { name: "bash", input: "npx tsc --noEmit", output: "clean", status: "Done", started: 12 },
+      { name: "bash", input: "npm test", output: "worker", status: "Done", started: 13, agentId: "a1" },
+    ],
+  };
+  assert.equal(lastCheckOutput(run), "$ npx tsc --noEmit\nclean");
+  assert.equal(lastCheckOutput(run, 100), "");
+  assert.equal(lastCheckOutput({ steps: [{ name: "edit", input: "x", started: 1 }] }), "");
+});
+
+// ── The throwaway worktree ─────────────────────────────────────────────────────────────────────
+
+test("sandbox: a copy of the folder as it is (uncommitted and untracked too); applied only when asked; removed after", async (t) => {
+  const dir = repo(t);
+  const data = mkdtempSync(join(tmpdir(), "botkins-one-root-data-"));
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  writeFileSync(join(dir, "app.js"), "export const add = (a, b) => a - b; // wip\n");
+  writeFileSync(join(dir, "notes.txt"), "untracked\n");
+  const before = await snapshot(dir, join(data, "scratch"));
+  const box = await createSandbox(dir, data, "run-1");
+  assert.ok(box.path.startsWith(join(data, "worktrees")), "under Botkins' data folder, never /tmp's");
+  assert.equal(readFileSync(join(box.path, "app.js"), "utf8"), "export const add = (a, b) => a - b; // wip\n", "uncommitted edit carried");
+  assert.equal(readFileSync(join(box.path, "notes.txt"), "utf8"), "untracked\n", "untracked file carried");
+  writeFileSync(join(box.path, "app.js"), "export const add = (a, b) => a + b;\n");
+  writeFileSync(join(box.path, "app.test.js"), "test\n");
+  // The chat's folder is untouched while the sandbox changes.
+  assert.equal(readFileSync(join(dir, "app.js"), "utf8"), "export const add = (a, b) => a - b; // wip\n");
+  assert.equal(existsSync(join(dir, "app.test.js")), false);
+  assert.equal(await snapshot(dir, join(data, "scratch")), before, "the folder's tree didn't change");
+  assert.equal(gitIn(dir, "status", "--porcelain").includes("app.test.js"), false, "nor its index");
+  const applied = await applySandbox(box, data);
+  assert.deepEqual(applied, { applied: true, files: 2 });
+  assert.equal(readFileSync(join(dir, "app.js"), "utf8"), "export const add = (a, b) => a + b;\n");
+  assert.equal(readFileSync(join(dir, "app.test.js"), "utf8"), "test\n");
+  await removeSandbox(box);
+  assert.equal(existsSync(box.path), false);
+  assert.doesNotMatch(gitIn(dir, "worktree", "list"), /router-run-1/, "pruned");
+  // Diffs between snapshots.
+  const after = await snapshot(dir, join(data, "scratch"));
+  assert.match(await diffTrees(dir, before, after), /\+export const add = \(a, b\) => a \+ b;/);
+  // Not a repository: no sandbox, no snapshot, no crash.
+  const plain = mkdtempSync(join(tmpdir(), "botkins-one-root-plain-"));
+  t.after(() => rmSync(plain, { recursive: true, force: true }));
+  assert.equal(await createSandbox(plain, data, "run-2"), null);
+  assert.equal(await snapshot(plain, join(data, "scratch")), null);
+});
+
+// ── End to end, through a real Workspace ───────────────────────────────────────────────────────
+
+const FIXED = "export const add = (a, b) => a + b;\n";
+const BROKEN = "export const add = (a, b) => a * b;\n";
+/**
+ * A fake Copilot runtime: a session answers by what it is asked. The root edits app.js in its working directory (a
+ * broken edit at first; the revise or the repair fixes it), a critic or judge answers as told, and every send
+ * reports usage so accounting can be read.
+ */
+function setup(t, { critic = "No problems.", judge = "SCORE: 4\nok", tierP = { fast: 0.05, balanced: 0.15, frontier: 0.8 }, models, gate, reasoning = 0.8, complexity } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-one-root-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = { sent: [], opened: [] };
+  const make = (id, config) => {
+    const handlers = new Set();
+    log.opened.push({ id, model: config?.model, folder: config?.workingDirectory, tools: config?.tools?.length ?? 0 });
+    const session = {
+      sessionId: id,
+      rpc: { model: { switchTo: async (args) => ({ modelId: args.modelId }) } },
+      on: (fn) => (handlers.add(fn), () => handlers.delete(fn)),
+      emit: (event) => handlers.forEach((fn) => fn(event)),
+      abort: async () => {},
+      disconnect: async () => {},
+      async send({ prompt }) {
+        const folder = config?.workingDirectory;
+        const kind = /independent code critic/.test(prompt) ? "critic" : /strict reviewer scoring/.test(prompt) ? "judge" : /Subagent:/.test(prompt) ? "worker" : /independent critics reviewed/.test(prompt) ? "revise" : "root";
+        log.sent.push({ id, model: config?.model, prompt, kind, folder });
+        if (gate && kind === (gate.kind ?? "root")) await gate.wait;
+        const messageId = id + ":" + log.sent.length;
+        session.emit({ type: "user.message", id: messageId, data: { messageId } });
+        let reply = "answer from " + config?.model;
+        if (kind === "critic") reply = typeof critic === "function" ? critic(config?.model) : critic;
+        else if (kind === "judge") reply = judge;
+        else if ((kind === "root" || kind === "revise" || kind === "worker") && folder && existsSync(join(folder, "app.js"))) {
+          writeFileSync(join(folder, "app.js"), kind === "root" ? BROKEN : FIXED);
+          reply = kind === "root" ? "Changed add." : kind === "revise" ? "Fixed the sign after review." : "Repaired add.";
+        }
+        session.emit({ type: "assistant.usage", data: { model: config?.model, inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0 } });
+        session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: reply } });
+        session.emit({ type: "session.idle", data: { mode: "interactive" } });
+        return messageId;
+      },
+    };
+    return session;
+  };
+  const client = async () => ({
+    createSession: async (config) => make(config.sessionId, config),
+    resumeSession: async (id, config) => make(id, config),
+    deleteSession: async () => {},
+    listModels: async () => models ?? [
+      { id: "claude-sonnet-4.5", name: "Claude Sonnet", supportedReasoningEfforts: ["low", "medium", "high"] },
+      { id: "claude-opus-5", name: "Claude Opus", supportedReasoningEfforts: ["medium", "high"] },
+      { id: "gpt-6.2-sol", name: "GPT Sol", supportedReasoningEfforts: ["low", "medium", "high"] },
+      { id: "gemini-3-pro", name: "Gemini Pro", supportedReasoningEfforts: ["low", "medium", "high"] },
+    ],
+  });
+  const ws = new Workspace(join(dir, "data"), client, () => {});
+  ws.state.settings.model = { model: "claude-sonnet-4.5", provider: "copilot" };
+  const calls = [];
+  ws.coordinator.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    const heavy = (tierP.frontier ?? 0) >= 0.5;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        answers: {
+          tier: { type: "choice", choice: Object.entries(tierP).sort((a, b) => b[1] - a[1])[0][0], probabilities: tierP },
+          reasoning: { noul: reasoning }, code: { noul: heavy ? 0.9 : 0.2 }, debugging: { noul: 0.1 }, tools: { noul: heavy ? 0.9 : 0.2 }, complexity: { noul: complexity ?? (heavy ? 0.9 : 0.1) },
+        },
+        usage: { input_tokens: 300, output_tokens: 6 },
+      }),
+    };
+  };
+  ws.coordinator.decisionEndpoint = () => ({ url: "https://openrouter.ai/api/alpha/decisions", headers: { authorization: "Bearer k" }, secrets: [] });
+  ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
+  return { ws, log, calls, dataDir: join(dir, "data") };
+}
+function projectChat(ws, folder) {
+  const projectId = ws.projects.create({ name: "App", folder });
+  const chatId = ws.createChat("patch");
+  const chat = ws.chat(chatId);
+  chat.projectId = projectId;
+  chat.approval = "all";
+  return chatId;
+}
+const ultraPool = [
+  { provider: "copilot", model: "claude-sonnet-4.5", tier: "balanced" },
+  { provider: "copilot", model: "claude-opus-5", tier: "frontier" },
+  { provider: "copilot", model: "gpt-6.2-sol", tier: "reviewer" },
+  { provider: "copilot", model: "gemini-3-pro", tier: "reviewer" },
+];
+
+test("Critique: the root works first in its own session; cross-family tool-less critics read the diff; one revise in the same session", async (t) => {
+  const folder = repo(t);
+  const { ws, log } = setup(t, { critic: (model) => (model === "gpt-6.2-sol" ? "app.js: add multiplies instead of adding." : "No problems.") });
+  await ws.setRouter({ enabled: true, pool: ultraPool });
+  const chatId = projectChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("ultra"));
+  await ws.send(chatId, "fix add in app.js and run the tests");
+  await settle(ws);
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.equal(run.router.pattern, "critique", JSON.stringify(run.router));
+  // Root first, then critics, then the revise: no worker ran before the root, and none of these is a subagent.
+  const kinds = log.sent.map((s) => s.kind);
+  assert.equal(kinds[0], "root", "the root runs first: " + kinds.join(", "));
+  assert.ok(!kinds.includes("worker"), "no pre-turn worker: " + kinds.join(", "));
+  const critics = log.sent.filter((s) => s.kind === "critic");
+  assert.equal(critics.length, 2, "Ultra's rule asks for 2 critics");
+  assert.ok(critics.every((c) => !/claude/i.test(c.model)), "critics are another family than the Claude root: " + critics.map((c) => c.model));
+  for (const c of critics) {
+    assert.match(c.prompt, /a \* b/, "the critic reads the turn's diff");
+    assert.match(c.prompt, /fix add in app\.js/, "and the request");
+    assert.match(c.prompt, /Changed add\./, "and the root's reply");
+  }
+  // Critics are tool-less: their sessions were opened with no tools.
+  const criticSessions = log.opened.filter((o) => critics.some((c) => c.id === o.id));
+  assert.ok(criticSessions.every((o) => o.tools === 0), "critic sessions have no tools");
+  // One revise in the SAME root session, with the critique as data.
+  const root = log.sent.find((s) => s.kind === "root");
+  const revise = log.sent.filter((s) => s.kind === "revise");
+  assert.equal(revise.length, 1);
+  assert.equal(revise[0].id, root.id, "the revise runs in the root's own session");
+  assert.match(revise[0].prompt, /add multiplies instead of adding/);
+  assert.equal(readFileSync(join(folder, "app.js"), "utf8"), FIXED, "the revise fixed the file");
+  // One reply: the revised one.
+  const replies = ws.chat(chatId).messages.filter((m) => m.role === "assistant" && m.runId === run.id && !m.interim);
+  assert.equal(replies.length, 1, "one reply");
+  assert.equal(replies[0].text, "Fixed the sign after review.");
+  // Stages on the route; every leg accounted with its role.
+  const route = run.route.map((s) => s.kind);
+  assert.deepEqual(route, ["decision", "critic", "critic", "revise"]);
+  const roles = run.usage.requests.map((r) => r.role);
+  assert.equal(roles.filter((r) => r === "root").length, 1);
+  assert.equal(roles.filter((r) => r === "critic").length, 2);
+  assert.equal(roles.filter((r) => r === "revise").length, 1);
+  assert.ok(run.usage.requests.filter((r) => r.role === "critic").every((r) => r.agent), "critic rows count as routing overhead");
+  assert.ok(run.usage.apiCost === undefined || Number.isFinite(run.usage.apiCost));
+  assert.deepEqual(run.router.critique, { critics: 2, answered: 2, found: 1 });
+  assert.ok(run.router.workers.filter((w) => w.role === "critic").length === 2);
+});
+
+test("Critique: no changes, no critics; critics who find nothing, no revise", async (t) => {
+  const folder = repo(t);
+  const { ws, log } = setup(t, { critic: "No problems." });
+  await ws.setRouter({ enabled: true, pool: ultraPool });
+  const chatId = projectChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("ultra"));
+  await ws.send(chatId, "fix add in app.js and run the tests");
+  await settle(ws);
+  assert.equal(log.sent.filter((s) => s.kind === "critic").length, 2);
+  assert.equal(log.sent.filter((s) => s.kind === "revise").length, 0, "nothing found: no revise");
+  assert.equal(readFileSync(join(folder, "app.js"), "utf8"), BROKEN, "the root's work stands");
+  // A turn with no changes runs no critic.
+  rmSync(join(folder, "app.js"));
+  gitIn(folder, "add", "-A");
+  gitIn(folder, "commit", "-qm", "rm");
+  log.sent.length = 0;
+  await ws.send(chatId, "explain the design of the add module across files and refactor plan");
+  await settle(ws);
+  const run = ws.state.runs.filter((r) => r.chatId === chatId).at(0);
+  assert.equal(run.router.pattern, "critique");
+  assert.equal(run.router.skipped, "no-changes");
+  assert.equal(log.sent.filter((s) => s.kind === "critic").length, 0, "no diff, no critic");
+});
+
+test("Critique: only same-family models besides the root falls back to Single, never self-critique", async (t) => {
+  const folder = repo(t);
+  const { ws, log } = setup(t);
+  await ws.setRouter({ enabled: true, pool: [{ provider: "copilot", model: "claude-sonnet-4.5", tier: "balanced" }, { provider: "copilot", model: "claude-opus-5", tier: "frontier" }] });
+  const chatId = projectChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("ultra"));
+  await ws.send(chatId, "fix add in app.js and run the tests");
+  await settle(ws);
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.equal(run.router.pattern, "single");
+  assert.equal(run.router.fallback, "no-cross-family-critic");
+  assert.equal(log.sent.filter((s) => s.kind === "critic").length, 0);
+});
+
+const balancedPool = [
+  { provider: "copilot", model: "claude-sonnet-4.5", tier: "balanced" },
+  { provider: "copilot", model: "claude-opus-5", tier: "frontier" },
+  { provider: "copilot", model: "gpt-6.2-sol", tier: "reviewer" },
+];
+/** Long, verifiable work above a balanced root, below the Balanced Critique bar: Cascade. */
+const CASCADE = { reasoning: 0.2, complexity: 0.6 };
+function cascadeChat(ws, folder) {
+  const chatId = projectChat(ws, folder);
+  ws.chat(chatId).router = { choice: { provider: "copilot", model: "claude-sonnet-4.5", reasoningEffort: "low" }, tier: "balanced", level: "balanced", boundary: 0 };
+  return chatId;
+}
+
+test("Cascade accept: the cheaper root drafts in a throwaway worktree; the judge scores >= 3; its work is applied", async (t) => {
+  const folder = repo(t);
+  const { ws, log, dataDir } = setup(t, { judge: "SCORE: 4\nfine", ...CASCADE });
+  await ws.setRouter({ enabled: true, pool: balancedPool });
+  const chatId = cascadeChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  await ws.send(chatId, "find the race in the scheduler and fix it");
+  await settle(ws);
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.equal(run.router.pattern, "cascade", JSON.stringify(run.router));
+  const root = log.sent.find((s) => s.kind === "root");
+  assert.equal(root.model, "claude-sonnet-4.5", "the cheaper root drafts");
+  assert.ok(root.folder.startsWith(join(dataDir, "worktrees")), "in a throwaway worktree: " + root.folder);
+  const judge = log.sent.filter((s) => s.kind === "judge");
+  assert.equal(judge.length, 1);
+  assert.equal(judge[0].model, "gpt-6.2-sol", "a reviewer-tier judge of another family");
+  assert.match(judge[0].prompt, /a \* b/, "the judge reads the draft's diff");
+  assert.equal(log.sent.filter((s) => s.kind === "worker").length, 0, "accepted: no repair");
+  assert.equal(readFileSync(join(folder, "app.js"), "utf8"), BROKEN, "accepted work is applied to the chat's folder");
+  assert.deepEqual(run.router.judge, { score: 4, accepted: true });
+  assert.deepEqual(run.router.applied, { files: 1 });
+  assert.equal(run.route.find((s) => s.kind === "judge").status, "accepted");
+  assert.equal(run.route.find((s) => s.kind === "judge").score, 4);
+  assert.deepEqual(readdirSync(join(dataDir, "worktrees")).filter((n) => n.startsWith("router-")), [], "the worktree was removed");
+  assert.doesNotMatch(gitIn(folder, "worktree", "list"), /router-/);
+  const roles = run.usage.requests.map((r) => r.role);
+  assert.deepEqual([roles.filter((r) => r === "root").length, roles.filter((r) => r === "judge").length], [1, 1]);
+  // The chat's own session hears this turn on the next one (the draft ran in a session of its own).
+  assert.match(ws.chat(chatId).routerCatchUp ?? "", /find the race/);
+});
+
+test("Cascade repair: the judge scores < 3; a stronger model continues from the diff and notes, in the worktree; then applied", async (t) => {
+  const folder = repo(t);
+  const { ws, log, dataDir } = setup(t, { judge: "SCORE: 2\n- add multiplies", ...CASCADE });
+  await ws.setRouter({ enabled: true, pool: balancedPool });
+  const chatId = cascadeChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  await ws.send(chatId, "find the race in the scheduler and fix it");
+  await settle(ws);
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  const repair = log.sent.filter((s) => s.kind === "worker");
+  assert.equal(repair.length, 1, "exactly one repair");
+  assert.equal(repair[0].model, "claude-opus-5", "a stronger model repairs");
+  assert.match(repair[0].prompt, /do not start over/);
+  assert.match(repair[0].prompt, /a \* b/, "from the draft's diff");
+  assert.match(repair[0].prompt, /add multiplies/, "and the judge's notes");
+  assert.equal(run.router.escalated, "judge-rejected");
+  assert.equal(readFileSync(join(folder, "app.js"), "utf8"), FIXED, "the repaired work is applied");
+  const reply = ws.chat(chatId).messages.filter((m) => m.role === "assistant" && m.runId === run.id && !m.interim);
+  assert.equal(reply.length, 1, "one reply");
+  assert.equal(reply[0].text, "Repaired add.", "the repair's reply is the turn's");
+  assert.deepEqual(run.route.map((s) => s.kind), ["decision", "judge", "repair"]);
+  assert.equal(run.route.find((s) => s.kind === "judge").status, "rejected");
+  assert.ok(run.usage.requests.some((r) => r.role === "repair"), "the repair's tokens are tagged");
+  assert.deepEqual(readdirSync(join(dataDir, "worktrees")).filter((n) => n.startsWith("router-")), []);
+});
+
+test("Cascade fail-safe: Stop during the draft applies nothing and removes the worktree", async (t) => {
+  const folder = repo(t);
+  let release;
+  const gate = { wait: new Promise((r) => (release = r)) };
+  const { ws, log, dataDir } = setup(t, { gate, ...CASCADE });
+  await ws.setRouter({ enabled: true, pool: balancedPool });
+  const chatId = cascadeChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  const sending = ws.send(chatId, "find the race in the scheduler and fix it");
+  for (let i = 0; i < 400 && !log.sent.some((s) => s.kind === "root"); i++) await new Promise((r) => setTimeout(r, 25));
+  const root = log.sent.find((s) => s.kind === "root");
+  assert.ok(root, "the draft started");
+  // The draft writes in its worktree, then the person stops the turn.
+  writeFileSync(join(root.folder, "app.js"), BROKEN);
+  await ws.stop(chatId);
+  release();
+  await sending;
+  await settle(ws);
+  assert.equal(readFileSync(join(folder, "app.js"), "utf8"), "export const add = (a, b) => a - b;\n", "nothing reached the chat's folder");
+  assert.equal(gitIn(folder, "status", "--porcelain").trim(), "", "the checkout is clean");
+  assert.equal(log.sent.filter((s) => s.kind === "judge" || s.kind === "worker").length, 0, "no judge or repair after Stop");
+  assert.deepEqual(readdirSync(join(dataDir, "worktrees")).filter((n) => n.startsWith("router-")), [], "the worktree was removed");
+  assert.doesNotMatch(gitIn(folder, "worktree", "list"), /router-/, "and pruned");
+});
+
+test("Cascade fail-safe: Stop while the judge scores (after the draft wrote) applies nothing", async (t) => {
+  const folder = repo(t);
+  let release;
+  const gate = { kind: "judge", wait: new Promise((r) => (release = r)) };
+  const { ws, log, dataDir } = setup(t, { gate, judge: "SCORE: 5\ngreat", ...CASCADE });
+  await ws.setRouter({ enabled: true, pool: balancedPool });
+  const chatId = cascadeChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  const sending = ws.send(chatId, "find the race in the scheduler and fix it");
+  for (let i = 0; i < 400 && !log.sent.some((s) => s.kind === "judge"); i++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(log.sent.some((s) => s.kind === "judge"), "the judge started");
+  assert.equal(readFileSync(join(log.sent.find((s) => s.kind === "root").folder, "app.js"), "utf8"), BROKEN, "the draft wrote in its worktree");
+  await ws.stop(chatId);
+  release();
+  await sending;
+  await settle(ws);
+  assert.equal(readFileSync(join(folder, "app.js"), "utf8"), "export const add = (a, b) => a - b;\n", "an accepting score after Stop applies nothing");
+  assert.equal(gitIn(folder, "status", "--porcelain").trim(), "");
+  assert.deepEqual(readdirSync(join(dataDir, "worktrees")).filter((n) => n.startsWith("router-")), []);
+});
+
+test("Cascade in a folder that isn't a git repository, and read-only: no crash, no worktree, never writes", async (t) => {
+  const plain = mkdtempSync(join(tmpdir(), "botkins-one-root-plain-"));
+  t.after(() => rmSync(plain, { recursive: true, force: true }));
+  writeFileSync(join(plain, "app.js"), "export const add = (a, b) => a - b;\n");
+  const { ws, log } = setup(t, { judge: "SCORE: 1\nwrong", ...CASCADE });
+  await ws.setRouter({ enabled: true, pool: balancedPool });
+  const chatId = cascadeChat(ws, plain);
+  ws.chat(chatId).approval = "read";
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  await ws.send(chatId, "find the race in the scheduler and fix it");
+  await settle(ws);
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.equal(run.router.pattern, "cascade");
+  assert.equal(run.router.sandbox, undefined, "no worktree outside git or on a read-only turn");
+  assert.ok(log.sent.some((s) => s.kind === "judge"), "the judge still scored the reply");
+  assert.equal(run.status, "Completed");
+});

@@ -588,7 +588,7 @@ test("ordinary teammate ask without model override works even if catalog lookup 
   assert.equal(reply.text, "teammate ok");
 });
 
-test("Fusion parity: plugins and long prompts (>4KB) still run Cascade/Critique; Cascade drafters can write while Critique reviewers stay read-only", async (t) => {
+test("Fusion parity: plugins and long prompts (>4KB) still run Cascade; the root runs first and no pre-turn worker is opened", async (t) => {
   const { ws, log } = setup(t, { answer: byWords });
   await ws.setRouter({ enabled: true, pool });
   // Simulate a bot with an active plugin attached (keep other plugin hooks intact).
@@ -599,27 +599,19 @@ test("Fusion parity: plugins and long prompts (>4KB) still run Cascade/Critique;
   const spawned = [];
   const origOpen = ws.openSession.bind(ws);
   ws.openSession = async (view, bot, run, task) => {
-    if (view?.subagent) spawned.push({ label: view.title, readOnly: !!view.readOnlyWorker, model: view.model?.model });
+    if (view?.subagent) spawned.push({ label: view.title, readOnly: !!view.readOnlyWorker, model: view.model?.model, at: log.sent.length });
     return origOpen(view, bot, run, task);
   };
-  // Prompt over 4KB (old MAX_MESSAGE) with plugins enabled: must still run Cascade, and drafter/escalator are writable.
+  // Prompt over 4KB (old MAX_MESSAGE) with plugins enabled: must still run Cascade.
   await ws.send(chat, "hard bug fix " + "x".repeat(5000));
   await settle(ws);
   const cascadeRun = ws.state.runs.find((r) => r.chatId === chat);
   assert.equal(cascadeRun.router.held, undefined, "neither plugins nor 5KB prompt held Cascade back");
   assert.equal(cascadeRun.router.pattern, "cascade");
-  assert.ok(spawned.length >= 2 && spawned.every((s) => s.readOnly === false), "Cascade drafter and escalator run writable under chat permissions");
-  const parentPrompt = log.sent.filter((s) => !/Subagent:/.test(s.prompt)).at(-1)?.prompt ?? "";
-  assert.match(parentPrompt, /Default to trusting verified work without re-reading every file/);
-  assert.match(parentPrompt, /Spot-check only the make-or-break details/);
-
-  // Critique reviewers must remain strictly read-only even with approval = all.
-  spawned.length = 0;
-  await ws.setModel("chat", chat, routerChoice("ultra"));
-  await ws.send(chat, "huge distributed storage redesign");
-  await settle(ws);
-  assert.ok(spawned.some((s) => s.label.includes("Review 1") && s.readOnly === true), "Critique reviewers stay strictly read-only");
-  assert.ok(spawned.some((s) => s.label.includes("Review 2") && s.readOnly === true), "second Critique reviewer stays strictly read-only");
+  assert.ok(spawned.every((s) => s.at >= 1 && s.readOnly === false), "only a writable repair, and only after the root's turn");
+  const parentPrompt = log.sent.at(0)?.prompt ?? "";
+  assert.doesNotMatch(parentPrompt, /Subagent:/, "the root's turn is the first one sent");
+  assert.doesNotMatch(parentPrompt, /Botkins Router: cascade/, "no worker result note: the root is the one doing the work");
 });
 
 test("Fusion parity: sustained complexity shift breaks stickiness, context window filters candidates & shows conservative router limit, and routed chats include balanced router guidance", async (t) => {

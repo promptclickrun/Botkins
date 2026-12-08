@@ -160,6 +160,11 @@ export class BotkinsHarnessSession extends ProviderSession {
       const stream = this.runtime.streamSimple.bind(this.runtime);
       this.runtime.streamSimple = (model, context, options) => stream(model, context, { ...options, cacheRetention: "long" });
     }
+    // A bounded one-shot (a Botkins Router critic or judge) asks for no more than its output cap.
+    if (Number.isInteger(spec.maxOutputTokens) && spec.maxOutputTokens > 0) {
+      const stream = this.runtime.streamSimple.bind(this.runtime);
+      this.runtime.streamSimple = (model, context, options) => stream(model, context, { ...options, maxTokens: Math.min(options?.maxTokens ?? Infinity, spec.maxOutputTokens) });
+    }
     const known = !spec.temporary && provider.sessions.get(this.id);
     const { value: sessionManager, recovered, lost } = await resumeOrRecover({ spec, hasRef: known && known.folder === spec.folder,
       isMissing: error => error.code === 'ENOENT',

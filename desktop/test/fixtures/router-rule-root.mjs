@@ -2,7 +2,8 @@
 // whose Balanced Critique rule names `root: "frontier"` and its own review and parent efforts. It sends one long,
 // verifiable turn through a real Workspace and prints what the router did as JSON: which model the parent ran on,
 // with what effort, and which efforts the workers ran at.
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "../starter.mjs";
@@ -21,9 +22,11 @@ const make = (id, config) => {
     disconnect: async () => {},
     async send({ prompt }) {
       sent.push({ model: config?.model, effort: config?.reasoningEffort, prompt });
+      // The root edits a file, so its critics have a diff to read.
+      if (!/independent code critic|strict reviewer scoring|Subagent:/.test(prompt) && config?.workingDirectory && existsSync(join(config.workingDirectory, "billing.js"))) writeFileSync(join(config.workingDirectory, "billing.js"), "changed\n");
       const messageId = id + ":" + sent.length;
       session.emit({ type: "user.message", id: messageId, data: { messageId } });
-      const reply = /Review the draft/.test(prompt) ? "Check the edge case." : "answer from " + config?.model;
+      const reply = /independent code critic/.test(prompt) ? "Check the edge case." : "answer from " + config?.model;
       session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: reply } });
       session.emit({ type: "session.idle", data: { mode: "interactive" } });
       return messageId;
@@ -68,14 +71,22 @@ try {
     ],
   });
   await ws.setModel("global", null, routerChoice("balanced"));
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  const g = (...a) => execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgSign=false", ...a]);
+  g("init", "-q");
+  writeFileSync(join(repo, "billing.js"), "x\n");
+  g("add", "-A");
+  g("commit", "-qm", "i");
   const chatId = ws.createChat("pip");
+  ws.chat(chatId).projectId = ws.projects.create({ name: "Billing", folder: repo });
   await ws.send(chatId, "refactor the billing module across files and fix the tests");
   for (let i = 0; i < 60; i++) {
     await new Promise((r) => setImmediate(r));
     await Promise.all([...ws.active.values()].map((task) => task.done?.catch(() => {})));
   }
   const run = ws.state.runs.find((r) => r.chatId === chatId);
-  const parent = sent.filter((s) => !/Subagent:|Review the draft|drafted the answer below/.test(s.prompt) && !/^You are/.test(s.prompt)).at(-1);
+  const parent = sent.find((s) => !/Subagent:|independent code critic|strict reviewer scoring|independent critics reviewed/.test(s.prompt));
   process.stdout.write(
     JSON.stringify({
       policyVersion: LEVELS.balanced.version,
