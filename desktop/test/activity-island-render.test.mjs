@@ -146,6 +146,11 @@ test("a stopped, interrupted or timed-out turn's chip never shows the success ch
     const card = render(React.createElement(IslandReceipt, { ...base, run: { ...finished, id: "ended-card-" + ending, ending }, expanded: true }));
     assert.match(card, new RegExp(`data-s="failed"><i></i>${said}<`), ending + " badge on the card");
   }
+  const untimed = { ...finished, finished: undefined, ending: "stopped" };
+  for (const [shownSteps, expected] of [[steps, "Stopped · 5 steps"], [[], "Stopped"]]) {
+    const chip = render(React.createElement(IslandReceipt, { ...base, run: { ...untimed, id: expected, steps: shownSteps }, updates: [{ key: "u1", at: t0, text: "Checking" }], expanded: false }));
+    assert.ok(chip.includes(`class="island-lbl">${expected}<`), "the visible label keeps the outcome without a duration");
+  }
   const failed = render(React.createElement(IslandReceipt, { ...base, run: { ...finished, id: "ended-failed", ending: "failed" }, expanded: false }));
   assert.match(failed, /data-state="failed"/);
 });

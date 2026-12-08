@@ -160,11 +160,11 @@ export function recentSteps(steps: Step[], count = 3): Step[] {
   return steps.filter((step) => step.status !== "Running").slice(-count).reverse();
 }
 
-/** The finished turn's receipt under its answer: "Worked 42s · 9 steps". */
-export function receiptLabel(ms: number | undefined, steps: number) {
+/** A receipt keeps the outcome even if the run has no recorded duration. */
+export function receiptLabel(ms: number | undefined, steps: number, outcome?: string) {
   const count = steps ? steps + (steps === 1 ? " step" : " steps") : "";
-  if (ms === undefined) return count || "Worked";
-  return "Worked " + duration(ms) + (count ? " · " + count : "");
+  const heading = ms === undefined ? outcome : (outcome ? outcome + " after " : "Worked ") + duration(ms);
+  return [heading, count].filter(Boolean).join(" · ") || "Worked";
 }
 
 /**

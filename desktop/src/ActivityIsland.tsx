@@ -78,7 +78,7 @@ function Spinner() {
 }
 
 /** A label that rolls: the old one moves up and fades, the new one rises from below. With
- * `measure`, the box glides to the new label's width. A finished chip at mount does no measuring. */
+ * `measure`, the box takes the new label's width immediately. A finished chip at mount does no measuring. */
 function RollingLabel({ text, shimmer, measure }: { text: string; shimmer: boolean; measure: boolean }) {
   const [items, setItems] = useState([{ id: 0, text, out: false, in: false }]);
   const next = useRef(1);
@@ -113,11 +113,10 @@ function RollingLabel({ text, shimmer, measure }: { text: string; shimmer: boole
   );
 }
 
-/** Whether an element is on screen, the window is shown and motion is allowed (visibleAnimation.ts).
- * Off screen nothing ticks: the clocks and the card hold still and draw nothing new. */
+/** Text clocks tick while visible, even when the person prefers reduced motion. */
 function useOnScreen<T extends HTMLElement>(): [(el: T | null) => (() => void) | undefined, boolean] {
   const [seen, setSeen] = useState(false);
-  const ref = useCallback((el: T | null) => (el ? observeVisibleAnimation(el, (state) => setSeen(state !== "paused")) : undefined), []);
+  const ref = useCallback((el: T | null) => (el ? observeVisibleAnimation(el, (_state, visible) => setSeen(visible)) : undefined), []);
   return [ref, seen];
 }
 
@@ -505,9 +504,7 @@ export const IslandReceipt = memo(function IslandReceipt({ run, who, subtitle, a
   if (!all.length && !extra) return null;
   const status = islandStatus({ live: false, waiting: false, failed, ending: run.ending });
   const elapsed = run.finished === undefined ? run.usage?.durationMs : run.finished - run.time;
-  const worked = receiptLabel(elapsed, steps.length);
-  // A turn that did not finish says how it ended in place of "Worked": "Stopped after 42s · 9 steps".
-  const ended = status.key === "done" || !worked.startsWith("Worked ") ? worked : status.label + " after " + worked.slice(7);
+  const ended = receiptLabel(elapsed, steps.length, status.key === "done" ? undefined : status.label);
   const label = [ended, extra].filter(Boolean).join(" · ");
   const summary = [steps.length ? steps.length + (steps.length === 1 ? " step" : " steps") : "", extra].filter(Boolean).join(" · ");
   return (
