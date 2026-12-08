@@ -1,393 +1,723 @@
-/* The activity island (ActivityIsland.tsx): one small card under a running turn, capped at
-   560px so it stays compact beside the replies. Its header is 36px and its rows 26px. In the light
-   it lifts on a soft shadow; in the dark it is one step lighter than the page, with a hairline and
-   a faint highlight on top instead of a shadow. */
-.island {
-  --island-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 7%, transparent), 0 8px 22px -10px color-mix(in srgb, var(--ink) 28%, transparent);
-  --island-top: rgb(255 255 255 / 0.7);
-  max-width: 560px;
+/* The activity island (ActivityIsland.tsx): a 32px chip, or a card capped at 452px. Light lifts on
+   hairline shadows; dark is one step lighter than the page with a hairline ring. Everything that
+   moves runs on transform and opacity, and the looping parts run only while seen
+   (visibleAnimation.ts sets --visible-animation-state). */
+.island-slot {
+  --island-card: var(--raised);
+  --island-well: color-mix(in srgb, var(--ink) 5%, var(--raised));
+  --island-hair: color-mix(in srgb, var(--ink) 8%, transparent);
+  --island-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 1px 1px -1px rgb(0 0 0 / 0.1), 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --island-shadow-lg: 0 0 0 0.5px rgb(0 0 0 / 0.07), 0 8px 24px -6px rgb(0 0 0 / 0.12), 0 2px 6px rgb(0 0 0 / 0.05);
+  --island-blue: rgb(0 96 226 / 0.77);
+  --island-blue-bg: #e6f0fd;
+  --island-blue-seg: #cfe1fb;
+  --island-amber: #b8862e;
+  --island-amber-bg: #fbf0d9;
+  --island-amber-seg: #e0b878;
+  --island-green: #2f8f57;
+  --island-green-bg: #e3f4ea;
+  --island-green-seg: #dcefe4;
+  --island-seg: #ececee;
+  --island-seg-done: #b3b3b6;
+  --island-shine: rgb(255 255 255 / 0.85);
+  --island-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  display: flex;
   margin: 4px 0 14px;
-  padding: 0 10px 6px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface);
-  box-shadow: var(--island-shadow), inset 0 1px 0 var(--island-top);
   scroll-margin-bottom: calc(var(--compose-room, 0px) + 16px);
 }
-:root[data-mode="dark"] .island {
-  --island-shadow: 0 0 0 0 transparent;
-  --island-top: color-mix(in srgb, var(--ink) 7%, transparent);
+:root[data-mode="dark"] .island-slot {
+  --island-card: #1c1c1e;
+  --island-well: #262628;
+  --island-hair: rgb(255 255 255 / 0.1);
+  --island-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.4);
+  --island-shadow-lg: 0 0 0 0.5px rgb(255 255 255 / 0.12), 0 10px 28px -6px rgb(0 0 0 / 0.6);
+  --island-blue: #4fb0fe;
+  --island-blue-bg: rgb(79 176 254 / 0.14);
+  --island-blue-seg: rgb(79 176 254 / 0.3);
+  --island-amber: #e8b45a;
+  --island-amber-bg: rgb(232 180 90 / 0.14);
+  --island-amber-seg: #a77d36;
+  --island-green: #5cc98a;
+  --island-green-bg: rgb(92 201 138 / 0.14);
+  --island-green-seg: rgb(92 201 138 / 0.22);
+  --island-seg: #2c2c2f;
+  --island-seg-done: #6a6a6e;
+  --island-shine: #fff;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-mode]) .island {
-    --island-shadow: 0 0 0 0 transparent;
-    --island-top: color-mix(in srgb, var(--ink) 7%, transparent);
+  :root:not([data-mode]) .island-slot {
+    --island-card: #1c1c1e;
+    --island-well: #262628;
+    --island-hair: rgb(255 255 255 / 0.1);
+    --island-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.4);
+    --island-shadow-lg: 0 0 0 0.5px rgb(255 255 255 / 0.12), 0 10px 28px -6px rgb(0 0 0 / 0.6);
+    --island-blue: #4fb0fe;
+    --island-blue-bg: rgb(79 176 254 / 0.14);
+    --island-blue-seg: rgb(79 176 254 / 0.3);
+    --island-amber: #e8b45a;
+    --island-amber-bg: rgb(232 180 90 / 0.14);
+    --island-amber-seg: #a77d36;
+    --island-green: #5cc98a;
+    --island-green-bg: rgb(92 201 138 / 0.14);
+    --island-green-seg: rgb(92 201 138 / 0.22);
+    --island-seg: #2c2c2f;
+    --island-seg-done: #6a6a6e;
+    --island-shine: #fff;
   }
 }
-.island.waiting {
-  border-color: color-mix(in srgb, var(--warning) 35%, var(--line));
+/* Finished: under the answer, or inline in the reply's footer beside its actions. */
+.island-slot.done {
+  margin: -2px 0 14px;
 }
-.island.expanded {
-  padding-bottom: 0;
+.island-slot.inline {
+  margin: 0;
+  min-width: 0;
 }
-.island-head {
+.island-slot.inline:has(.island-card) {
+  flex: 1 0 100%;
+  margin: 6px 0 2px;
+}
+
+/* ---------- The chip ---------- */
+.island-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--island-card);
+  box-shadow: var(--island-shadow);
+  color: var(--muted);
+  font: inherit;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.3s;
+}
+.island-chip:hover {
+  background: var(--island-card);
+  box-shadow: var(--island-shadow-lg);
+  filter: none;
+}
+.island-slot.inline .island-chip {
+  margin-left: -2px;
+  height: 28px;
+  box-shadow: none;
+  background: transparent;
+}
+.island-slot.inline .island-chip:hover {
+  background: var(--hover);
+}
+.island-chip:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.island-chip-ic {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.island-chip-ic svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  transition: opacity 0.24s, transform 0.42s var(--island-ease);
+}
+/* The spinner: 8 rays at stepped opacities, turned a ray at a time (8 steps per 0.8 s). */
+.island-rays {
+  stroke: var(--island-blue);
+  stroke-width: 1.1;
+  stroke-linecap: round;
+}
+.island-chip[data-state="run"] .island-rays {
+  animation: island-spin 0.8s steps(8) infinite;
+  animation-play-state: var(--visible-animation-state, paused);
+}
+.island-check {
+  opacity: 0;
+  transform: scale(0.6);
+  fill: none;
+  stroke: var(--island-blue);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.island-check path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+.island-chip[data-state="done"] .island-rays,
+.island-chip[data-state="ended"] .island-rays,
+.island-chip[data-state="failed"] .island-rays,
+.island-chip[data-state="wait"] .island-rays {
+  opacity: 0;
+  transform: scale(0.6) rotate(-45deg);
+}
+.island-chip[data-state="done"] .island-check,
+.island-chip[data-state="ended"] .island-check,
+.island-chip[data-state="failed"] .island-check {
+  opacity: 1;
+  transform: none;
+}
+.island-chip[data-state="done"] .island-check path,
+.island-chip[data-state="ended"] .island-check path,
+.island-chip[data-state="failed"] .island-check path {
+  animation: island-draw 0.36s var(--island-ease) 0.12s forwards;
+}
+.island-chip[data-state="failed"] .island-check {
+  stroke: var(--danger);
+}
+/* Stopped, interrupted or timed out: amber, a dash, never the success check. */
+.island-chip[data-state="ended"] {
+  color: var(--island-amber);
+}
+.island-chip[data-state="ended"] .island-check {
+  stroke: var(--island-amber);
+}
+.island-chip[data-state="done"],
+.island-chip[data-state="failed"] {
+  color: var(--ink);
+}
+.island-slot.inline .island-chip[data-state="done"] {
+  color: var(--muted);
+}
+.island-dot {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--island-amber);
+  opacity: 0;
+  transform: scale(0.4);
+  transition: opacity 0.3s var(--island-ease), transform 0.3s var(--island-ease);
+}
+.island-chip[data-state="wait"] {
+  background: var(--island-amber-bg);
+  color: var(--island-amber);
+}
+.island-chip[data-state="wait"] .island-dot {
+  opacity: 1;
+  transform: none;
+}
+/* The label: the old one rolls up and out, the new one rises in (transform and opacity). The box takes
+   the new label's width at once: animating width would lay the chat out again every frame. */
+.island-chip-txt {
+  position: relative;
+  display: block;
+  min-width: 0;
+  height: 20px;
+  overflow: hidden;
+}
+.island-chip-txt.still {
+  position: static;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Until it is measured, the label sits in the flow so the chip is never empty. */
+.island-chip-txt:not([style]) .island-lbl:not(.out) {
+  position: static;
+}
+.island-chip-txt:not(.still) .island-lbl {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: min(60ch, 70vw);
+}
+.island-lbl {
+  display: block;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.island-lbl.in {
+  animation: island-in 0.46s var(--island-ease) both;
+}
+.island-lbl.out {
+  animation: island-out 0.32s var(--island-ease) both;
+}
+/* The chip's sweep is a lighter band over the muted label (Shimmer.tsx, transform only). */
+.island-chip .shimmering {
+  color: var(--muted);
+}
+.island-chip .live-shimmer-copy {
+  color: var(--island-shine);
+}
+.island-chip-meta {
+  margin-left: 2px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.island-chip[data-state="wait"] .island-chip-meta {
+  color: color-mix(in srgb, var(--island-amber) 70%, transparent);
+}
+
+/* ---------- The card ---------- */
+.island-card {
+  position: relative;
+  width: 100%;
+  max-width: 452px;
+  padding: 14px 14px 10px;
+  border-radius: 16px;
+  background: var(--island-card);
+  box-shadow: var(--island-shadow-lg);
+  color: var(--ink);
+  font-size: calc(13px * var(--text-scale));
+  transform-origin: top left;
+  animation: island-grow 0.38s var(--island-ease) both;
+}
+.island-hd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.island-face {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 9px;
+  background: var(--island-card);
+  box-shadow: var(--island-shadow);
+}
+.island-face.small {
+  width: 28px;
+  height: 28px;
+}
+.island-who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.island-name {
+  font-size: calc(14px * var(--text-scale));
+  font-weight: 600;
+  line-height: 18px;
+}
+.island-sub {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.island-cost {
+  color: var(--ink);
+  font-size: calc(12.5px * var(--text-scale));
+  font-variant-numeric: tabular-nums;
+}
+.island-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--island-blue-bg);
+  color: var(--island-blue);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 0.3s, color 0.3s;
+}
+.island-badge i {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.island-badge[data-s="wait"] {
+  background: var(--island-amber-bg);
+  color: var(--island-amber);
+}
+.island-badge[data-s="done"] {
+  background: var(--island-green-bg);
+  color: var(--island-green);
+}
+.island-badge[data-s="failed"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.island-fold,
+.island-close {
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+}
+.island-fold:hover,
+.island-close:hover {
+  background: var(--island-well);
+  color: var(--ink);
+  filter: none;
+}
+/* Now: what the bot does this moment, in a gray well; amber while it waits on the person. */
+.island-now {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
-  height: 36px;
+  height: 40px;
+  margin-top: 10px;
+  padding: 0 10px 0 8px;
+  border-radius: 10px;
+  background: var(--island-well);
+  transition: background-color 0.3s;
+}
+.island-now[data-s="wait"] {
+  background: var(--island-amber-bg);
+}
+.island-now[data-s="wait"] .island-si {
+  color: var(--island-amber);
+}
+.island-now-t {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.island-now-t > .shimmer-host {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.island-now-t b {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+.island-now-t.fin span {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+}
+.island-clock {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.island-code {
+  max-width: 170px;
+  padding: 1px 7px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--island-card);
+  box-shadow: var(--island-shadow);
+  font: calc(12px * var(--text-scale)) / 18px var(--font-mono, ui-monospace, monospace);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.island-si {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+/* Progress: a segment per step, sized by how long it ran. */
+.island-prog {
+  display: flex;
+  gap: 3px;
+  height: 4px;
+  margin: 12px 2px 8px;
+}
+.island-prog span {
+  flex-basis: 0;
+  border-radius: 3px;
+  background: var(--island-seg);
+  transition: background-color 0.3s;
+}
+.island-prog .done {
+  background: var(--island-seg-done);
+}
+.island-prog .current {
+  background: var(--island-blue-seg);
+}
+.island-prog .wait {
+  background: var(--island-amber-seg);
+}
+.island-prog .failed {
+  background: color-mix(in srgb, var(--danger) 45%, transparent);
+}
+.island-prog .finished {
+  background: var(--island-green-seg);
+}
+/* The newest three finished steps. */
+.island-steps {
+  margin: 0;
   padding: 0;
+  list-style: none;
+}
+.island-steps li.new {
+  animation: island-in 0.42s var(--island-ease) both;
+}
+.island-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 0;
+  border-radius: 8px;
   background: none;
   color: var(--ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
-.island-head:hover {
-  background: none;
+.island-step:hover,
+.island-step.sel {
+  background: var(--island-well);
   filter: none;
 }
-.island-head:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-  border-radius: 8px;
-}
-.island-label {
-  flex: 0 1 auto;
-  min-width: 0;
-  color: var(--ink);
-  font-size: calc(13.5px * var(--text-scale));
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.island-label .live-shimmer-copy {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.island.waiting .island-label {
-  color: var(--warning);
-}
-.island-meta {
-  margin-left: auto;
-  padding-left: 8px;
-  color: var(--faint);
-  font-size: calc(12px * var(--text-scale));
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.island-chevron {
-  flex: none;
-  color: var(--faint);
-}
-.island-head[aria-expanded="true"] .island-chevron {
-  transform: rotate(90deg);
-}
-.island.done .island-label {
-  margin-right: auto;
-  font-weight: 500;
+.island-card[data-s="wait"] .island-step {
   color: var(--muted);
+  opacity: 0.7;
 }
-/* The live glyph: the bot's face, still, inside a soft working ring. */
-.island-face {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  flex: none;
-}
-.island-face::after {
-  content: "";
-  position: absolute;
-  inset: -3px;
-  border: 2px solid var(--accent-soft);
-  border-top-color: var(--accent);
-  border-right-color: var(--accent);
-  border-radius: 50%;
-  transform: rotate(-20deg);
-}
-.island-wait-glyph,
-.island-done-glyph {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  flex: none;
-  border-radius: 11px;
-  background: var(--warning-soft);
-  color: var(--warning);
-}
-.island-done-glyph {
-  background: var(--success-soft);
-  color: var(--success);
-}
-.island-done-glyph.failed {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-/* The window: the newest lines, the oldest fading out at the top. */
-.island-window {
-  display: flex;
-  flex-direction: column;
-}
-.island-window.clipped {
-  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.14) 0, rgb(0 0 0 / 0.55) 14%, #000 30%);
-  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.14) 0, rgb(0 0 0 / 0.55) 14%, #000 30%);
-}
-.island-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  height: 26px;
-  color: var(--muted);
-  font-size: calc(13.5px * var(--text-scale));
-}
-.island-window > .island-row {
-  animation: island-rise 0.22s ease-out;
-}
-@keyframes island-rise {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-}
-.island-icon {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  flex: none;
-}
-.island-text {
+.island-step-text {
   flex: 1;
   min-width: 0;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.island-tail {
+.island-step-secs {
   color: var(--faint);
+  font-variant-numeric: tabular-nums;
 }
-.island-row.running {
-  color: var(--ink);
-}
-.island-row.running .island-text {
-  font-weight: 500;
-}
-.island-row.failed .island-icon {
-  color: color-mix(in srgb, var(--danger) 40%, transparent);
+.island-step.failed .island-si {
+  color: color-mix(in srgb, var(--danger) 55%, transparent);
 }
 .island-failed {
   flex: none;
   color: var(--danger);
 }
-.island-row.wait {
-  color: var(--warning);
-  font-weight: 500;
-}
-/* Thinking alone: the tail of the reasoning, small and quiet, three lines, the top one fading. */
-.island-think {
-  padding: 0 6px 4px 30px;
-}
-.island-think p {
-  position: relative;
-  height: calc(54px * var(--text-scale));
-  margin: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: calc(13px * var(--text-scale));
-  line-height: calc(18px * var(--text-scale));
-}
-.island-think p > span {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-}
-.island-think.clipped {
-  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.12) 0, #000 42%);
-  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.12) 0, #000 42%);
-}
-.island-caret {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-left: 5px;
-  border-radius: 3px;
-  background: var(--accent);
-  vertical-align: 1px;
-}
-/* Clicked open: every line, scrolling, newest at the bottom. */
-.island-list {
-  max-height: min(352px, 50vh);
-  margin: 0 -10px;
-  padding: 4px 10px;
+/* A finished turn's updates, in full: the chat hides them once the turn ended. */
+.island-updates {
+  max-height: min(280px, 40vh);
+  margin: 4px 0 0;
   overflow: auto;
-  border-top: 1px solid var(--line);
   overscroll-behavior: contain;
-}
-.island-item summary,
-.island-item-open {
-  display: flex;
-  justify-content: flex-start;
-  width: 100%;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 0 4px 0 0;
-  border-radius: 8px;
-  list-style: none;
-  cursor: pointer;
-}
-.island-item summary::-webkit-details-marker {
-  display: none;
-}
-.island-item-open {
-  padding: 0 4px 0 0;
-  border-radius: 8px;
-  text-align: left;
-  font: inherit;
-}
-.island-item-open:focus-visible {
-  outline-offset: -2px;
-}
-.island-item summary:hover,
-.island-item-open:hover {
-  background: var(--hover);
-}
-.island-item summary .island-row,
-.island-item-open .island-row {
-  flex: 1;
-  height: 32px;
-}
-.island-seconds {
-  color: var(--faint);
-  font-size: calc(12px * var(--text-scale));
-  font-variant-numeric: tabular-nums;
-}
-.island-item-chevron {
-  flex: none;
-  color: var(--faint);
-}
-.island-item[open] .island-item-chevron {
-  transform: rotate(90deg);
-}
-.island-item .step-detail {
-  margin: 2px 0 8px 30px;
-}
-.island-item .step-detail pre {
-  background: var(--sunken);
 }
 .island-update {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 4px 8px 0;
+  gap: 10px;
+  padding: 6px 8px;
 }
-.island-update > .island-icon {
-  margin-top: 3px;
+.island-update > .island-si {
+  margin-top: 2px;
   color: var(--muted);
 }
 .island-update-body {
   flex: 1;
   min-width: 0;
   color: var(--ink-2);
-  font-size: calc(13.5px * var(--text-scale));
-  user-select: text;
   overflow-wrap: anywhere;
+  user-select: text;
 }
 .island-update-body .md > :first-child {
   margin-top: 0;
 }
-.island-thought {
-  margin: 2px 0 8px 30px;
-  color: var(--muted);
-  font-size: calc(13px * var(--text-scale));
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-.island-less {
+/* Footer: Cancel, or Decline and Allow, then n/total and Log. */
+.island-ft {
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 6px;
-  width: calc(100% + 20px);
-  height: 34px;
-  margin: 0 -10px;
-  border: 0;
-  border-top: 1px solid var(--line);
-  border-radius: 0 0 16px 16px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: calc(13px * var(--text-scale));
-  font-weight: 600;
+  height: 30px;
+  margin-top: 6px;
 }
-.island-less:hover {
-  background: var(--hover);
-  filter: none;
-}
-/* Finished: the receipt under the answer (standalone fallback for reply-less turns, or inline inside the reply footer). */
-.island-receipt {
-  display: flex;
-  margin: -2px 0 14px;
-}
-.island-receipt.inline {
-  margin: 0;
-  min-width: 0;
-}
-.island.inline {
-  flex: 1 0 100%;
-  margin: 6px 0 2px;
-}
-.island-rc {
+.island-gb {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-left: -2px;
-  padding: 6px 10px 6px 8px;
+  padding: 3px 7px;
   border: 0;
-  border-radius: 14px;
-  background: var(--sunken);
+  border-radius: 6px;
+  background: none;
   color: var(--muted);
   font: inherit;
-  font-size: calc(13px * var(--text-scale));
-  font-variant-numeric: tabular-nums;
-}
-.island-receipt.inline .island-rc {
-  margin-left: -6px;
-  padding: 4px 8px 4px 6px;
-  border-radius: 8px;
-  background: transparent;
   font-size: calc(12.5px * var(--text-scale));
+  cursor: pointer;
 }
-.island-rc:hover {
-  background: var(--active);
-  color: var(--ink-2);
+.island-gb:hover {
+  background: var(--island-well);
+  color: var(--ink);
   filter: none;
 }
-.island-receipt.inline .island-rc:hover {
-  background: var(--hover);
-  color: var(--ink);
+.island-gb.allow {
+  padding: 3px 10px;
+  border-radius: 7px;
+  background: var(--ink);
+  color: var(--raised);
+  font-weight: 600;
 }
-.island-rc.failed {
-  color: var(--danger);
+.island-gb.allow:hover {
+  background: var(--ink-2);
+  color: var(--raised);
 }
-.island-check {
-  flex: none;
-  color: var(--success);
+.island-gb:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
-.island-check.failed {
-  color: var(--danger);
+.island-sp {
+  flex: 1;
+}
+.island-cnt {
+  margin-right: 6px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+/* The inspector floats under its row, over the list: it never pushes the chat down. */
+.island-insp {
+  position: absolute;
+  left: 12px;
+  right: -6px;
+  z-index: 3;
+  max-height: min(420px, 60vh);
+  padding: 14px;
+  overflow: auto;
+  border-radius: 14px;
+  background: var(--island-card);
+  box-shadow: var(--island-shadow-lg);
+  overscroll-behavior: contain;
+  animation: island-pop 0.32s var(--island-ease) both;
+}
+.island-insp-h {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.island-insp-t {
+  flex: 1;
+  min-width: 0;
+}
+.island-insp-t b {
+  display: block;
+  font-size: calc(14px * var(--text-scale));
+  font-weight: 600;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.island-insp-t small {
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.island-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 12px 0 10px;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--island-hair);
+}
+.island-grid div {
+  padding: 6px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.island-grid div + div {
+  box-shadow: -1px 0 0 var(--island-hair);
+}
+.island-grid small {
+  display: block;
+  color: var(--muted);
+  font-size: calc(11.5px * var(--text-scale));
+  line-height: 15px;
+}
+.island-insp-body .step-detail {
+  margin: 0;
+}
+.island-insp-body pre {
+  background: var(--island-well);
+}
+
+@keyframes island-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes island-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes island-in {
+  from {
+    opacity: 0;
+    transform: translateY(70%);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes island-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-70%);
+  }
+}
+@keyframes island-grow {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes island-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .island-window > .island-row {
+  .island-chip-ic svg,
+  .island-dot,
+  .island-prog span {
+    transition: none;
+  }
+  .island-chip[data-state="run"] .island-rays {
+    animation: none;
+  }
+  .island-lbl.in,
+  .island-steps li.new,
+  .island-card,
+  .island-insp {
+    animation: none;
+  }
+  .island-lbl.out {
+    animation-duration: 1ms;
+  }
+  .island-check path {
+    stroke-dashoffset: 0;
+  }
+  .island-chip[data-state="done"] .island-check path,
+  .island-chip[data-state="ended"] .island-check path,
+  .island-chip[data-state="failed"] .island-check path {
     animation: none;
   }
 }

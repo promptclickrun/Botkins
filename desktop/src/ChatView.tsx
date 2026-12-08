@@ -82,7 +82,7 @@ import { isStepCoveredByRail } from "./activityModel";
 import RequestPanel from "./RequestPanel";
 import { LinkPreviewCard, useReadAloud } from "./Extras";
 import { liveTurnDisplay, updateInChat } from "./liveDisplay";
-import { thoughtParts, type IslandUpdate } from "./island";
+import { islandExpandedByDefault, thoughtParts, type IslandUpdate } from "./island";
 import { clearReadingError, readAloud, useReading } from "./voice";
 import MessageDrawer from "./MessageDrawer";
 import type { MessageMenuTarget } from "./messageMenu";
@@ -452,9 +452,10 @@ function ChatViewBody({
     intent: state.intents[chat.id],
   });
   const foldFinishedSteps = state.settings.foldFinishedSteps ?? state.settings.foldTools !== false;
-  // Steps or Thinking set to Open: a one-bot turn's work shows in the activity island
-  // (ActivityIsland.tsx) instead of row by row. A group chat keeps its rows, one bot after another.
-  const islandMode = !group && (stepsMode === "open" || (showThinking && thinkingMode === "open"));
+  // A one-bot turn's work shows in the activity island (ActivityIsland.tsx) instead of row by row:
+  // the card when Steps or Thinking is Open, else the chip. A group chat keeps its rows, one bot after another.
+  const islandMode = !group;
+  const islandExpanded = islandExpandedByDefault({ steps: stepsMode, thinking: showThinking ? thinkingMode : "hidden" });
   const chatRuns = state.runs.filter((r) => r.chatId === chat.id);
   const runs = new Map(chatRuns.map((r) => [r.id, r]));
   // Settings › Chat › Show usage under replies (synced chatDisplay): a faint line under the last finished reply of each turn.
@@ -511,6 +512,8 @@ function ChatViewBody({
   const doing = activityLabel(activity);
   // Whether the live ActivityIsland is currently visible in the scroller: when it is, hide the quiet status line above the composer.
   const [islandVisible, setIslandVisible] = useState(false);
+  // The island's Cancel stops the turn, as the composer's Stop does.
+  const stopTurn = useCallback(() => void window.botkins.stop(chat.id).catch((e: unknown) => setNotice(String(e))), [chat.id]);
   useEffect(() => {
     if (!islandMode || latest?.status !== "Working") setIslandVisible(false);
   }, [islandMode, latest?.id, latest?.status]);
@@ -1432,7 +1435,7 @@ function ChatViewBody({
     // The bot is on its work now: the turn runs and nothing waits for the person. Its live line
     // shimmers (T3 Code's look): the running step, or the lead while no step runs in view.
     const onIt = run.status === "Working" && !turnWaits;
-    const showStep = (step: NonNullable<typeof run.steps>[number]) => !isStepCoveredByRail(step, run) && ((stepsMode === "open" && !islandMode) || (stepsMode === "failed" && step.status === "Failed"));
+    const showStep = (step: NonNullable<typeof run.steps>[number]) => !isStepCoveredByRail(step, run) && !islandMode && (stepsMode === "open" || (stepsMode === "failed" && step.status === "Failed"));
     type Event = { kind: RunTimelineEvent["kind"] | "crew" | "interim-canvas" | "handoff" | "call"; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
     const events: Event[] = [];
     // The turn's updates for the island's receipt, where they fold with the thinking once it ended.
@@ -1596,7 +1599,7 @@ function ChatViewBody({
       if (canInlineReceipt) {
         return (
           <div className="msg-footer">
-            <IslandReceipt inline run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />
+            <IslandReceipt inline run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} updates={receiptUpdates} files={files} expanded={islandExpanded} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />
             {actions(message, index)}
           </div>
         );
@@ -1652,20 +1655,22 @@ function ChatViewBody({
             {renderAssistantBody(currentBot ?? bot, <LiveReply updates={updates} files={files} follow={follow} />)}
           </article>
         )}
-        {islandMode && !live && !canInlineReceipt && <IslandReceipt run={orderedRun} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />}
+        {islandMode && !live && !canInlineReceipt && <IslandReceipt run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} updates={receiptUpdates} files={files} expanded={islandExpanded} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />}
         {islandMode && !live && crewRunning && crewCard}
         {islandMode && live ? (
           <ActivityIsland
             run={orderedRun}
             who={who}
+            subtitle={currentBot?.role}
             avatar={stillFace(20)}
             waiting={turnWaits}
-            waitingFor={requests.find((request) => !request.detached)?.title}
-            steps={stepsMode === "open"}
-            thinking={showThinking && thinkingMode === "open"}
+            request={requests.find((request) => !request.detached)}
+            expanded={islandExpanded}
+            failedOnly={stepsMode === "failed"}
             thoughts={showThinking}
             onToggle={disclosed}
             onOpen={openerFor(run.id)}
+            onStop={stopTurn}
             onVisibility={setIslandVisible}
           />
         ) : !live && group && !canInlineFold && (folded || hasActivity) && fold}

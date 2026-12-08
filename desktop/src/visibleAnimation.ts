@@ -11,7 +11,7 @@
 interface Observed {
   element: HTMLElement | SVGElement;
   intersecting: boolean;
-  playback?: (state: "running" | "paused" | "reduced") => void;
+  playback?: (state: "running" | "paused" | "reduced", visible: boolean) => void;
 }
 
 const observed = new Map<Element, Observed>();
@@ -21,7 +21,7 @@ let reducedMotion: MediaQueryList | null = null;
 function update(item: Observed) {
   const visible = item.intersecting && document.visibilityState === "visible";
   const state = reducedMotion?.matches ? "reduced" : visible ? "running" : "paused";
-  if (item.playback) item.playback(state);
+  if (item.playback) item.playback(state, visible);
   else {
     item.element.style.setProperty("--visible-animation-state", state === "running" ? "running" : "paused");
     item.element.style.setProperty("--visible-animation-will-change", state === "running" ? "transform" : "auto");

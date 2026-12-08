@@ -96,17 +96,18 @@ try {
   let seq = 1e9;
   const publish = () => app.evaluate(({ BrowserWindow }, snapshot) => BrowserWindow.getAllWindows()[0].webContents.send("changed", snapshot), { ...current, seq: ++seq });
   await display("folded", "hidden", true);
-  await expect(page.locator(".timeline-fold-line")).toContainText("Worked for");
+  // A one-bot turn's work is the activity island: folded, a finished turn is the done chip.
+  const doneChip = page.locator(".island-chip[data-state=done]");
+  await expect(doneChip).toContainText("Worked");
   await expect(page.locator("article.user").filter({ hasText: "Continue with the second file" })).toBeVisible();
   await expect(page.locator("article.assistant")).toContainText("All done.");
   const order = await page.locator(".chat-column > *").evaluateAll((nodes) => nodes.map((node) => node.textContent ?? ""));
   assert.ok(order.findIndex((text) => text.includes("Continue with the second file")) < order.findIndex((text) => text.includes("All done.")), "the steer stays above the reply");
-  await page.locator(".timeline-fold-line").click();
-  await expect(page.locator(".timeline-person")).toContainText("Continue with the second file");
-  // The fold opens to the turn's chapters, one line each.
-  await expect(page.locator(".timeline-fold-body .chapter-summary")).toContainText("I checked the first file.");
-  await page.getByRole("region", { name: "Turn activity" }).getByRole("button", { name: "Details", exact: true }).click();
-  // Details is the side pane's Activity tab: the whole story, the thinking and updates the chat hides included.
+  // The chip opens to the finished card, and its Log opens the side pane's Activity tab.
+  await doneChip.click();
+  await expect(page.locator(".island-card .island-badge")).toHaveText("Finished");
+  await page.locator(".island-card").getByRole("button", { name: /^Log/ }).click();
+  // Log is the side pane's Activity tab: the whole story, the thinking and updates the chat hides included.
   const activity = page.locator(".activity-inspector");
   await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
   await expect(activity).toContainText("I checked the first file.");
@@ -118,9 +119,10 @@ try {
   const story = await activity.locator(".insp-list").innerText();
   assert.ok(inOrder(story, ["Read the workspace before writing", "I checked the first file.", "Read file", "Inspect result"]), "the story is in the order it happened: " + story);
   assert.doesNotMatch(story, /Build in background/, "a background command belongs to Crew, not Activity");
-  // Once finished, the crew summary is folded into the turn's fold line rather than a separate crew card.
+  // Once finished, the crew summary is folded into the island's receipt rather than a separate crew card.
   await expect(page.getByRole("region", { name: "Crew" })).toHaveCount(0);
-  await expect(page.locator(".timeline-fold-line")).toContainText("1 helper finished");
+  await expect(page.locator(".island-card .island-now")).toContainText(/\d+ (helper|command)s? finished/);
+  await page.locator(".island-card").getByRole("button", { name: "Collapse" }).click();
   const taskRail = page.getByRole("button", { name: /^Todos / });
   await expect(taskRail).toHaveCount(1);
   await expect(taskRail).toHaveText("Todos 1/2");
@@ -133,18 +135,19 @@ try {
   // While the turn runs, the crew card sits in the feed and a row opens the Crew tab on that helper.
   const crewCard = page.getByRole("region", { name: "Crew" });
   await expect(crewCard.locator(".crew-card-head")).toHaveAttribute("aria-expanded", "false");
-  await expect(crewCard).toContainText("1 helper");
+  await expect(crewCard).toContainText(/1 (helper|command)/);
   await crewCard.locator(".crew-card-head").click();
   await crewCard.getByRole("button", { name: /^File reader/ }).click();
   await expect(page.getByRole("tab", { name: "Crew" })).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".crew-member")).toContainText("Reads the second file");
   await expect(page.getByRole("tabpanel", { name: "Crew" })).toContainText("Build in background");
   await crewCard.locator(".crew-card-head").click();
-  // A live turn's quiet status line above the message box opens Activity on it, and the story follows new steps.
-  const statusLine = page.locator(".turn-status-line");
-  await expect(statusLine).toBeVisible();
-  await expect(statusLine).not.toContainText("Read the workspace before writing");
-  await statusLine.click();
+  // While the live island is in view the quiet status line above the message box hides; the card's Log
+  // opens Activity on the turn, and the story follows new steps.
+  await expect(page.locator(".island-chip[data-state=run]")).toBeVisible();
+  await expect(page.locator(".turn-status-line")).toHaveCount(0);
+  await page.locator(".island-chip").click();
+  await page.locator(".island-card").getByRole("button", { name: /^Log/ }).click();
   await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
   await expect(activity.locator(".insp-row").last()).toContainText("Inspect result");
   activeRun.steps.push({ id: "live", name: "bash", label: "Check result", status: "Running", started: now + 31 });
@@ -198,94 +201,70 @@ try {
   }
   run.status = "Working";
   delete run.finished;
+  // A fresh turn: the island keeps the person's chip or card choice per turn, and this one was opened above.
+  run.id = randomUUID();
+  for (const message of chat.messages) if (message.runId === runId) message.runId = run.id;
   await display("folded", "folded", true);
   await publish();
   const column = page.locator(".chat-column");
-  const rail = column.locator(".timeline-fold-line");
-  const liveStatus = page.locator(".turn-status-line");
-  // Assert on the closed canvas first, then open the actual rail to verify each call is accessible.
-  // A helper's own step ("Helper search") is the crew's, not the bot's: 5 steps.
-  await expect(liveStatus).toContainText("5 steps");
+  const chip = column.locator(".island-chip");
+  // Folded: the island starts as the chip, labeled from the run. Updates are their own switch:
+  // they stay in the chat whatever Steps and Thinking are set to.
+  await expect(chip).toHaveAttribute("data-state", "run");
   await expect(column).not.toContainText(titles[0]);
   await expect(column).not.toContainText(firstThought);
-  await expect(column).not.toContainText(secondThought);
-  // Updates are their own switch: they stay in the chat whatever Steps and Thinking are set to.
   await expect(column).toContainText(interim);
-  const ownTitles = titles.filter((title) => title !== "Helper search");
-  // The live status line opens Activity: every step of the bot's, the thinking and the update.
-  await liveStatus.click();
-  for (const title of [...ownTitles, "Read the workspace before writing", "Now check the second file", interim]) await expect(activity).toContainText(title);
-  // The helper's step is on the Crew tab, under that helper.
-  await page.getByRole("tab", { name: "Crew" }).click();
-  await expect(page.locator(".crew-member")).toContainText("Helper search");
+  await expect(column.locator(".work-step-label")).toHaveCount(0);
   const closeRail = async () => {
     const close = page.getByRole("button", { name: "Close side pane" });
     if (await close.isVisible()) await close.click();
   };
-  await closeRail();
+  // Open starts the island as the card on a new turn: the Now row, a segment per step and the
+  // newest three finished steps. A helper's own step ("Helper search") is the crew's: 5 steps.
+  const folded = run.id;
+  run.id = randomUUID();
+  for (const message of chat.messages) if (message.runId === folded) message.runId = run.id;
   await display("open", "open", false);
-  // Open is the activity island: the newest four lines in one card, updates still in the chat,
-  // and every line in order once its header is clicked open.
-  const island = column.getByRole("region", { name: "Turn status" });
-  await expect(island.locator(".island-window .island-row")).toHaveCount(4);
-  await expect(island.locator(".island-window")).toHaveClass(/clipped/);
+  await publish();
+  const card = column.locator(".island-card");
+  await expect(card).toHaveCount(1);
+  await expect(card.locator(".island-badge")).toHaveText("Running");
+  await expect(card.locator(".island-prog span")).toHaveCount(5);
+  await expect(card.locator(".island-step")).toHaveCount(3);
+  await expect(card.locator(".island-cnt")).toHaveText("5/5");
   await expect(column).toContainText(interim);
   await expect(column.locator(".work-step-label")).toHaveCount(0);
-  await island.locator(".island-head").click();
-  await expect(island.locator(".island-head")).toHaveAttribute("aria-expanded", "true");
-  assert.ok(inOrder(await island.locator(".island-list").innerText(), ["Read the workspace before writing", titles[0], "Now check the second file", ...ownTitles.slice(1)]), "the island lists every line in event order");
-  // A line in the full list opens Activity on it.
-  await island.locator(".island-item-open", { hasText: "Failed check" }).click();
-  await expect(activity.locator(".insp-sel")).toContainText("Failed check");
-  await closeRail();
-  await island.getByRole("button", { name: "Show less" }).click();
-  await expect(island.locator(".island-head")).toHaveAttribute("aria-expanded", "false");
+  // A step opens its inspector over the list.
+  await card.locator(".island-step").first().click();
+  await expect(card.locator(".island-insp")).toContainText("Share");
+  await card.getByRole("button", { name: "Close" }).click();
+  await expect(card.locator(".island-insp")).toHaveCount(0);
+  // Collapse is the chip, for this turn only: the choice is not saved to settings.
+  await card.getByRole("button", { name: "Collapse" }).click();
+  await expect(chip).toHaveAttribute("data-state", "run");
   run.status = "Completed";
   run.finished = now + 40;
-  chat.messages.push(final);
+  chat.messages.push({ ...final, runId: run.id });
   await publish();
   await expect(column).toContainText("All done.");
-  // The finished island folds into a receipt under the answer.
-  await expect(column.locator(".island-rc")).toContainText("5 steps");
+  // The finished island is the done chip under the answer, as the person left it.
+  await expect(column.locator(".island-chip[data-state=done]")).toContainText("5 steps");
   assert.ok(inOrder(await column.innerText(), ["All done.", "Worked"]), "the receipt is under the answer");
-  // The receipt opens Activity on the first failed step.
-  await column.locator(".island-rc").click();
-  await expect(activity.locator(".insp-sel")).toContainText("Failed check");
-  await closeRail();
-  await expect(rail).toHaveCount(0);
+  await expect(column.locator(".timeline-fold-line")).toHaveCount(0);
+  // Failed only: no step rows in the chat; the island holds the turn.
   await display("failed", "hidden", false);
-  await expect(column.locator(".work-step-label")).toHaveText(["Failed check"]);
-  // A finished turn's update folds with its thinking (src/liveDisplay.ts): it is in the fold, not the chat.
+  await expect(column.locator(".work-step-label")).toHaveCount(0);
   await expect(column.locator(".interim-update")).toHaveCount(0);
   await expect(column).not.toContainText(firstThought);
-  // The failed step's row opens Activity on it.
-  await column.locator(".work-step-open", { hasText: "Failed check" }).click();
-  await expect(activity.locator(".insp-sel")).toContainText("Failed check");
-  await closeRail();
-  await rail.click();
-  await expect(column.locator(".chapter-summary")).toContainText(interim);
-  await expect(column).not.toContainText(firstThought);
-  await page.getByRole("region", { name: "Turn activity" }).getByRole("button", { name: "Details", exact: true }).click();
-  for (const title of ownTitles) await expect(activity).toContainText(title);
-  await closeRail();
-  await display("failed", "hidden", true);
-  await expect(rail).toContainText("5 steps");
-  await expect(column.locator(".work-step-label")).toHaveCount(0);
   await expect(column).toContainText("All done.");
-  await display("folded", "folded", true);
-  // A remote page can start at a steer, or deliver the run before any of its messages.
-  chat.messages = chat.messages.filter((m) => m.text === "Continue with the second file" || m === final);
-  await publish();
-  await expect(column.locator("article.user")).toHaveCount(1);
-  await expect(column.locator("article.assistant")).toHaveCount(1);
-  await expect(rail).toHaveCount(1);
   chat.messages = [];
   run.status = "Working";
   delete run.finished;
+  run.id = randomUUID();
   await display("open", "open", false);
   await publish();
-  await expect(column.getByRole("region", { name: "Turn status" })).toHaveCount(1);
-  await expect(column.locator(".island-head")).toHaveCount(1);
+  await expect(column.locator(".island-slot")).toHaveCount(1);
+  await expect(column.locator(".island-card")).toHaveCount(1);
   await display("folded", "folded", true);
   // A group turn has one run but several speakers. Each final reply must stay in the message
   // order around the shared activity, and the run's current speaker owns the live/status avatar.
@@ -305,7 +284,8 @@ try {
   groupRun.status = "Working";
   delete groupRun.finished;
   await publish();
-  // The same quiet status line opens Activity for a group turn.
+  // A group turn has no island: its quiet status line opens Activity.
+  const statusLine = page.locator(".turn-status-line");
   await statusLine.click();
   await expect(page.locator(".activity-inspector")).toContainText("Pip is checking");
   await page.getByRole("button", { name: "Close side pane" }).click();

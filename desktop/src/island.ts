@@ -1,11 +1,9 @@
-// What the activity island shows (ActivityIsland.tsx): one small card per running turn when
-// Settings › Chat › Steps or Thinking is Open. Kept apart from React so the rules are tested alone.
+// What the activity island shows (ActivityIsland.tsx): every one-bot turn's work, as a chip
+// (collapsed) or a card (expanded). The chip is one line: a spinner and the label of what the bot
+// does now, then "Worked 42s · 9 steps". The card adds the Now row, a progress bar of one segment
+// per step sized by its duration, the newest three finished steps and a step inspector. Kept
+// apart from React so the rules are tested alone.
 import type { Reasoning, Step } from "./types";
-
-/** The window holds this many lines at most: the newest. */
-export const ISLAND_LINES = 4;
-/** With Thinking alone, the window holds this many lines of the reasoning's tail. */
-export const REASONING_LINES = 3;
 
 export type IslandLine =
   | { kind: "step"; key: string; step: Step }
@@ -78,47 +76,95 @@ export function islandLines(
   return timed.sort((a, b) => a.at - b.at || a.order - b.order).map((item) => item.line);
 }
 
-/** The newest lines that fit the window, and whether older ones fade out above them. */
-export function islandWindow<T>(lines: T[], size = ISLAND_LINES): { shown: T[]; clipped: boolean } {
-  return { shown: lines.length > size ? lines.slice(-size) : lines, clipped: lines.length > size };
-}
-
 /**
- * The tail of the reasoning for Thinking alone: about `REASONING_LINES` lines of the newest
- * words, starting at a word. The card clips it to three lines from the bottom; `clipped` says
- * that older text sits above, so the top line fades.
+ * The label of the chip and the card's Now row, always from the run itself. Waiting on the person
+ * comes first; then the running step's headline; then, while the bot only thinks (its newest line is
+ * a thought), that thought's heading; otherwise "<Bot> is working". `lines` are every line in order,
+ * with the thoughts only when the person shows thinking. `headline` names a step (stepHeadline).
  */
-export function reasoningTail(reasoning: Reasoning[] | undefined, chars = 260): { text: string; clipped: boolean } {
-  const text = (reasoning ?? []).map((r) => plain(r.text).trim()).filter(Boolean).join("\n").replace(/\s+/g, " ").trim();
-  if (text.length <= chars) return { text, clipped: text.length > chars * 0.6 };
-  const tail = text.slice(-chars);
-  const start = tail.search(/\s/);
-  return { text: tail.slice(start + 1), clipped: true };
-}
-
-/**
- * The header's label. Waiting on the person comes first; while the bot only thinks (its newest
- * line is a thought and no step runs) the label is that thought's heading; otherwise it is working.
- * `lines` are every line in order, with the thoughts whenever the person shows thinking.
- */
-export function islandLabel({ who, waiting, lines }: { who: string; waiting: boolean; lines: IslandLine[] }): string {
+export function islandLabel({ who, waiting, lines, headline = (step) => step.label }: { who: string; waiting: boolean; lines: IslandLine[]; headline?: (step: Step) => string }): string {
   if (waiting) return who + " needs you";
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (line.kind === "step" && line.step.status === "Running") return headline(line.step) || who + " is working";
+  }
   const last = lines.at(-1);
-  const stepRunning = lines.some((line) => line.kind === "step" && line.step.status === "Running");
-  if (!stepRunning && last?.kind === "thought" && last.heading) return last.heading;
+  if (last?.kind === "thought" && last.heading) return last.heading;
   return who + " is working";
 }
 
-/** "23s · 7 steps", or "23s" before the first step. */
-export function islandMeta(ms: number, steps: number) {
-  return duration(ms) + (steps ? " · " + steps + (steps === 1 ? " step" : " steps") : "");
+export type IslandStatus = { key: "run" | "wait" | "done" | "failed"; label: string };
+
+/** The card's badge: Running (blue), Needs you (amber), Finished (green), or how it ended. */
+export function islandStatus({ live, waiting, failed, ending }: { live: boolean; waiting: boolean; failed?: boolean; ending?: "failed" | "timed-out" | "interrupted" | "stopped" }): IslandStatus {
+  if (live) return waiting ? { key: "wait", label: "Needs you" } : { key: "run", label: "Running" };
+  if (ending === "stopped") return { key: "failed", label: "Stopped" };
+  if (ending === "interrupted") return { key: "failed", label: "Interrupted" };
+  if (ending === "timed-out") return { key: "failed", label: "Timed out" };
+  if (failed || ending === "failed") return { key: "failed", label: "Failed" };
+  return { key: "done", label: "Finished" };
 }
 
-/** The finished turn's receipt under its answer: "Worked 42s · 9 steps". */
-export function receiptLabel(ms: number | undefined, steps: number) {
+/** Starts as the card (expanded) when Steps or Thinking is Open, else as the chip. */
+export function islandExpandedByDefault({ steps, thinking }: { steps?: string; thinking?: string }): boolean {
+  return steps === "open" || thinking === "open";
+}
+
+/** "0:07", "1:42" or "1:02:05": the card's clock and the inspector's offsets. */
+export function clock(ms: number) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = String(total % 60).padStart(2, "0");
+  return h ? h + ":" + String(m).padStart(2, "0") + ":" + s : m + ":" + s;
+}
+
+/** When a step started, from the start of its turn: "+0:04". */
+export function startedOffset(step: Pick<Step, "started">, turnStart: number) {
+  return "+" + clock(step.started - turnStart);
+}
+
+/** How long a step ran, in ms: to `now` while it runs. */
+export function stepMs(step: Pick<Step, "started" | "finished">, now: number) {
+  return Math.max(0, (step.finished ?? now) - step.started);
+}
+
+/** A step's share of its whole turn, as a whole percent (0 to 100). */
+export function stepShare(step: Pick<Step, "started" | "finished">, turnMs: number, now: number) {
+  if (!(turnMs > 0)) return 0;
+  return Math.min(100, Math.max(0, Math.round((stepMs(step, now) / turnMs) * 100)));
+}
+
+export type SegmentTone = "done" | "current" | "wait" | "failed" | "finished";
+export type Segment = { key: string; grow: number; tone: SegmentTone };
+
+/** The shortest a segment grows, so a quick step still shows. */
+const MIN_SEGMENT_MS = 400;
+
+/**
+ * The card's progress bar: one segment per step, its flex-grow the step's duration. The running
+ * step is current (or waiting, amber, while the bot waits on the person), finished ones are done
+ * (or failed), and a finished turn is all green. Before the first step one segment stands in.
+ */
+export function progressSegments(steps: Step[], { now, waiting, finished }: { now: number; waiting: boolean; finished: boolean }): Segment[] {
+  if (!steps.length) return [{ key: "none", grow: 1, tone: finished ? "finished" : waiting ? "wait" : "current" }];
+  return steps.map((step) => {
+    const grow = Math.max(MIN_SEGMENT_MS, stepMs(step, now));
+    const tone: SegmentTone = finished ? "finished" : step.status === "Running" ? (waiting ? "wait" : "current") : step.status === "Failed" ? "failed" : "done";
+    return { key: step.id, grow, tone };
+  });
+}
+
+/** The newest finished steps, newest first: the card lists three. */
+export function recentSteps(steps: Step[], count = 3): Step[] {
+  return steps.filter((step) => step.status !== "Running").slice(-count).reverse();
+}
+
+/** A receipt keeps the outcome even if the run has no recorded duration. */
+export function receiptLabel(ms: number | undefined, steps: number, outcome?: string) {
   const count = steps ? steps + (steps === 1 ? " step" : " steps") : "";
-  if (ms === undefined) return count || "Worked";
-  return "Worked " + duration(ms) + (count ? " · " + count : "");
+  const heading = ms === undefined ? outcome : (outcome ? outcome + " after " : "Worked ") + duration(ms);
+  return [heading, count].filter(Boolean).join(" · ") || "Worked";
 }
 
 /**
