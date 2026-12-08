@@ -2,7 +2,7 @@ import { associateHelper, helperId } from "./activity.mjs";
 import { reasoningPreview } from "./link/reasoning-preview.mjs";
 import { isStepCoveredByRail } from "./link/activityModel.mjs";
 import { toolKind } from "./tool-kind.mjs";
-import { addRequest, billingOf, BILLING, requestRow, speedLedger } from "./pricing/index.mjs";
+import { addRequest, billingOf, BILLING, recordedModel, requestRow, speedLedger } from "./pricing/index.mjs";
 // Chat canvas helpers: reasoning, usage, context, todos, background helpers,
 // attachments, fork context and the plain-language work summary.
 import { statSync } from "node:fs";
@@ -95,9 +95,12 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
       // gateway answered for a plan takes the model and speed the plan really used (speedLedger).
       const planned = billing === BILLING.plan && run.model?.harness && run.model.harness !== run.model.provider;
       const rows = Array.isArray(data.requests) && data.requests.length ? data.requests : [data];
+      // What the turn's own model really was, when the gateway saw it answer an alias ("opus").
+      let answered = data.resolvedModel;
       for (const each of rows) {
         const used = planned ? speedLedger.used({ provider: run.model.provider, session: chat?.sessionId ?? chat?.id, model: each.model ?? data.model, since: run.time }) : null;
         const row = requestRow({ ...each, model: each.model ?? data.model, ...(used && { speed: used.speed, ...(used.model && { resolvedModel: used.model }) }) });
+        if (used?.model && (each.model ?? data.model) === data.model) answered ??= used.model;
         // A worker on the turn's own provider: its rows say whose they are, for the router's estimate.
         if (agentId) row.agent = String(agentId).slice(0, 40);
         addRequest(u, row);
@@ -119,7 +122,8 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
         else u.cost = charged;
       }
       if (data.duration) u.durationMs = (u.durationMs || 0) + data.duration;
-      if (!agentId && data.model) u.model = data.model;
+      // Recorded as the model itself, never a family alias that a later generation would take over (desktop/model-ids.mjs).
+      if (!agentId && data.model) u.model = recordedModel({ model: data.model, resolvedModel: answered });
       // A helper's own tokens, for the turn's route: only what its model reported.
       const helper = agentId ? run.agents?.find((a) => a.id === agentId) : undefined;
       if (helper) {

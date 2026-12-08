@@ -346,7 +346,7 @@ export default function RunActivity() {
     );
 
   const took = run.finished ? duration(run.finished - run.time) : run.usage?.durationMs ? duration(run.usage.durationMs) : undefined;
-  const model = run.usage?.model ?? (run.model ? modelName(run.model, models) : undefined);
+  const model = run.usage?.model ? modelName({ model: run.usage.model, provider: run.model?.provider }, models) : run.model ? modelName(run.model, models) : undefined;
   const counted = visibleSteps(run.steps);
   const failed = counted.filter((step) => step.status === "Failed").length;
   const facts = [took, counted.length ? (counted.length === 1 ? "1 step" : counted.length + " steps") : undefined, model, run.usage ? compactNumber(run.usage.input) + " in · " + compactNumber(run.usage.output) + " out" : undefined].filter(Boolean).join(" · ");

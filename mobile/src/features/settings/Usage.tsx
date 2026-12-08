@@ -468,7 +468,8 @@ export default function Usage() {
   // The cost reports ("usage-cost-v2"): Today, groups and the FinOps sections. An older computer has none of them.
   const costReports = useCapability("usage-cost-v2");
   const models = useModels();
-  const modelName = (id: string, provider?: string) => models?.find((m) => m.id === id && (!provider || m.provider === provider))?.name ?? id;
+  // Usage counts a model by its concrete id; an alias's catalog entry ("opus") names it too.
+  const modelName = (id: string, provider?: string) => (models?.find((m) => m.id === id && (!provider || m.provider === provider)) ?? models?.find((m) => m.resolvedModel === id && (!provider || m.provider === provider)))?.name ?? id;
   const [measure, setMeasure] = useState<Measure>("turns");
   const [harness, setHarness] = useState(pickedHarness);
   const [tab, setTabState] = useState<UsageTab>(pickedTab);

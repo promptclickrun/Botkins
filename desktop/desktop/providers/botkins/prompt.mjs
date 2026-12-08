@@ -51,8 +51,9 @@ function versionAtLeast(ver, minMajor, minMinor = 0) {
  * - `"claude-modern"`: Claude Opus 4.8+, any Claude 5+ family (Opus, Sonnet, Haiku, Fable, Mythos,
  *   or future family names at version 5+). Gets the stricter 100-word cap + "Prioritize brevity"
  *   line and Claude's `<user_progress_updates>` guidance.
- * - `"claude"`: Earlier Claude models (4.7 and below, or unversioned `claude-*` / `opus` / `sonnet`
- *   / `haiku`). Gets the 100-word cap and default rules.
+ * - `"claude"`: Earlier Claude models (4.7 and below, or an unversioned `claude-*` that isn't a family
+ *   alias). A bare alias (`opus`, `sonnet`, `haiku`, `claude-opus-latest`) is claude-modern: it always
+ *   names the current generation. Gets the 100-word cap and default rules.
  * - `"gemini"`: Any Gemini model (`gemini-*`, including 2.5, 3, 3.5+, 4-argon/neon/carbon, 5+).
  *   Gets the 100-word cap, `<reduce_aggressive_code_changes>`, and Gemini's `<user_progress_updates>`.
  * - `"default"`: Legacy GPT (`gpt-4*`, plain `gpt-5`, `o1`/`o3`/`o4`), DeepSeek, Qwen, Llama,
@@ -153,7 +154,11 @@ export function resolvePromptProfile(model) {
 
     // Copilot CLI enables tight brevity + Claude progress updates for Opus 4.8+ and all Claude 5+
     // (including Opus 5/5.5, Sonnet 5/5.5, Haiku 5.5, Fable 5/5.1/5.2, Mythos 5/5.1/5.2, and future tiers/majors).
+    // A bare family alias (`opus`, `claude/sonnet`, `claude-haiku-latest`) always names the current
+    // generation, so it gets the modern profile (desktop/model-ids.mjs isFamilyAlias).
+    const familyAlias = (claudeShort && !claudeShort[2]) || /^claude-(?:opus|sonnet|haiku|fable|mythos)-latest$/.test(id);
     const claudeModern =
+      familyAlias ||
       versionAtLeast(ver, 5, 0) ||
       (tier === "opus" && versionAtLeast(ver, 4, 8)) ||
       ((tier === "fable" || tier === "mythos") && !ver);

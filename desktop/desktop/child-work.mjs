@@ -1,4 +1,5 @@
 import { onToolResponse } from "./tool-delivery.mjs";
+import { canonicalModelId } from "./model-ids.mjs";
 
 // A chat owns child work. Provider sessions and stop handles never enter the workspace file.
 export class ChildWork {
@@ -238,7 +239,7 @@ function handoffRow(ws, run, handoff) {
     taskId: task.id,
     botId: chat?.botId,
     workerBotId: handoff.botId,
-    ...(work?.model?.model && { model: (work.model.provider ? work.model.provider + "/" : "") + work.model.model }),
+    ...(work?.model?.model && { model: (work.model.provider ? work.model.provider + "/" : "") + canonicalModelId(work.model.model) }),
     ...(work?.model?.reasoningEffort && { reasoningEffort: work.model.reasoningEffort }),
     status,
     started: handoff.started,

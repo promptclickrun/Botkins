@@ -162,7 +162,9 @@ export function effortLabel(effort: string) {
  */
 export function findModel(models: ModelInfo[], choice?: ModelChoice, defaultProvider?: string) {
   if (!choice) return undefined;
-  const same = models.filter((m) => m.id === choice.model);
+  // An alias's entry also answers for the model it stands for ("opus" for "claude-opus-5-5", desktop/model-ids.mjs).
+  const exact = models.filter((m) => m.id === choice.model);
+  const same = exact.length ? exact : models.filter((m) => m.resolvedModel === choice.model);
   const provider = choice.provider ?? defaultProvider;
   return provider ? same.find((m) => m.provider === provider) ?? (choice.provider ? undefined : same[0]) : same[0];
 }

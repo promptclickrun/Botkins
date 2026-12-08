@@ -17,6 +17,7 @@ import { recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
 import { bounded, recordChildReasoning, turnLive } from "./child-work.mjs";
 import { validateSelection } from "./preferences.mjs";
+import { canonicalModelId } from "./model-ids.mjs";
 import { ROUTER_PATTERNS } from "./router.mjs";
 
 /** What a subagent_run child is called to a plugin hook (`agentType`, `agentName`); a Copilot `task` child says its agent type. */
@@ -31,7 +32,8 @@ export const SUBAGENT_MODELS = "subagent-models-v1";
 const TASK_MAX = 16000;
 const RESULT_MAX = 32000;
 const LABEL_MAX = 80;
-const modelName = (model) => (model?.model ? (model.provider ? model.provider + "/" : "") + model.model : undefined);
+// "provider/model", the model part as the model itself rather than a family alias ("claude/claude-opus-5-5", desktop/model-ids.mjs).
+const modelName = (model) => (model?.model ? (model.provider ? model.provider + "/" : "") + canonicalModelId(model.model) : undefined);
 const idsSchema = { type: "array", items: { type: "string" }, description: "Select these subagent IDs instead of one id." };
 /** Refuses a field the tool doesn't take, and names the ones it does, so a model can call again correctly. */
 function only(tool, args, fields) {
@@ -394,7 +396,7 @@ export class Subagents {
       finished: undefined,
       reply: undefined,
       error: undefined,
-      model: spec.modelOverride ? `${spec.modelOverride.provider}/${spec.modelOverride.model}` : undefined,
+      model: spec.modelOverride ? modelName(spec.modelOverride) : undefined,
       session: null,
       stoppedByTool: false,
       abort: async () => {

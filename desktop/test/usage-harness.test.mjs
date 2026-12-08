@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { harnessLabel, harnessOf, usageCsv, usageReport } from "../desktop/usage.mjs";
 import { remoteArgs } from "../desktop/link/methods.mjs";
+import { shippedTable } from "../desktop/pricing/index.mjs";
 
 const now = Date.UTC(2026, 11, 5, 12);
 const run = (id, model, usage, extra = {}) => ({ id, chatId: extra.chatId ?? "c1", time: now - 1000 * (extra.ago ?? 1), status: "Completed", title: id, ...(model && { model }), usage });
@@ -46,7 +47,7 @@ test("a harness filter narrows the totals, the days, the models, the bots and th
   assert.deepEqual([one.totals.turns, one.totals.input, one.totals.output], [1, 400, 40]);
   assert.ok(Math.abs(one.totals.cost - 0.4) < 1e-9);
   assert.equal(one.byDay.reduce((sum, day) => sum + day.turns, 0), 1);
-  assert.deepEqual(one.byModel.map((row) => row.model), ["opus"]);
+  assert.deepEqual(one.byModel.map((row) => row.model), [shippedTable().aliases.get("claude-opus-latest")], "an alias is counted as the model it stands for (desktop/model-ids.mjs)");
   assert.deepEqual(one.byBot.map((row) => row.name), ["Max"]);
   assert.deepEqual(one.byHarness.map((row) => row.harness), ["claude"]);
   assert.equal(one.harnesses.length, 5, "the picker still offers every harness of the range");

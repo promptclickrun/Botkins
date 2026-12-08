@@ -25,6 +25,8 @@ import { displayValue } from "../../display.mjs";
 import { env } from "../../home.mjs";
 import { ReportedLimits, claudeModelId, claudePublished, modelDetails } from "../../modeldetails.mjs";
 import { claudePlan, claudeUsage } from "../../providerusage.mjs";
+import { isFamilyAlias } from "../../model-ids.mjs";
+import { friendlyModel } from "../../modelnames.mjs";
 
 /** The bridge's name among a session's MCP servers. Its tools are Botkins' own and never ask. */
 export const BRIDGE = "botkins";
@@ -692,6 +694,17 @@ class ClaudeSession extends ProviderSession {
 }
 
 /**
+ * A Claude Code model's name as people read it. An alias whose own name carries no version ("Opus")
+ * takes the name of the model it stands for ("Claude Opus 5.5").
+ */
+export function claudeModelName(m) {
+  const given = String(m.displayName ?? "").trim();
+  const named = given ? (/^claude/i.test(given) ? given : "Claude " + given) : "";
+  if (/\d/.test(given) || !m.resolvedModel || isFamilyAlias(m.resolvedModel)) return named || friendlyModel(m.resolvedModel ?? m.value);
+  return friendlyModel(m.resolvedModel);
+}
+
+/**
  * A turn's model requests as assistant.usage rows (provider.mjs): one per message Claude Code's
  * stream started, with Anthropic's uncached input, cache reads, cache writes (the 1-hour part
  * apart) and speed. Without stream events, one row per model of the result's `modelUsage`.
@@ -971,7 +984,9 @@ export class ClaudeProvider extends ModelProvider {
       .filter((m) => !seen.has(m.resolvedModel ?? m.value) && seen.add(m.resolvedModel ?? m.value))
       .map((m) => ({
         id: m.value,
-        name: /^claude/i.test(m.displayName) ? m.displayName : "Claude " + m.displayName,
+        name: claudeModelName(m),
+        // The model an alias ("opus") stands for today: usage, names and prompts go by it (desktop/model-ids.mjs).
+        ...(m.resolvedModel && m.resolvedModel !== m.value && { resolvedModel: m.resolvedModel }),
         provider: this.id,
         ...(m.supportsFastMode && { fastModes: { fast: "fast" } }),
         efforts: m.supportsEffort === false ? [] : [...(m.supportedEffortLevels ?? [])],
