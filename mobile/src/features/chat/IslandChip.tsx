@@ -68,7 +68,7 @@ export function Spinner({ color, on }: { color: string; on: boolean }) {
 const timing = (duration: number, still: boolean) => ({ duration: still ? 0 : duration, easing: ease, reduceMotion: ReduceMotion.System });
 
 /** The icon slot: the spinner, the amber dot or the check, crossfading by scale and opacity. */
-function ChipIcon({ state, still, colors }: { state: ChipState; still: boolean; colors: { accent: string; warning: string; danger: string; ink: string } }) {
+function ChipIcon({ state, moving, still, colors }: { state: ChipState; moving: boolean; still: boolean; colors: { accent: string; warning: string; danger: string; ink: string } }) {
   const ended = state === "done" || state === "stopped" || state === "failed";
   const run = useSharedValue(state === "run" ? 1 : 0);
   const wait = useSharedValue(state === "wait" ? 1 : 0);
@@ -84,7 +84,7 @@ function ChipIcon({ state, still, colors }: { state: ChipState; still: boolean; 
   return (
     <View style={{ width: ICON, height: ICON }}>
       <Animated.View style={[StyleSheet.absoluteFill, runStyle]}>
-        <Spinner color={colors.accent} on={state === "run"} />
+        <Spinner color={colors.accent} on={moving} />
       </Animated.View>
       <Animated.View style={[StyleSheet.absoluteFill, { padding: 4 }, waitStyle]}>
         <View style={{ flex: 1, borderRadius: 4, backgroundColor: colors.warning }} />
@@ -146,10 +146,11 @@ function RollLine({ text, color, way, shimmer = false }: { text: string; color: 
  * The chip. `label`: its words now. `meta`: the clock on its right while it runs. `fresh`: it began
  * this session, so its changes animate; a chip first drawn finished (history) is drawn still.
  */
-export function IslandChip({ state, label, meta, fresh, onPress, hint, spoken }: { state: ChipState; label: string; meta?: ReactNode; fresh: boolean; onPress: () => void; hint: string; /** What a screen reader hears, when it isn't the label (the outcome first). */ spoken?: string }) {
+export function IslandChip({ state, label, meta, fresh, inView = false, onPress, hint, spoken }: { state: ChipState; label: string; inView?: boolean; meta?: ReactNode; fresh: boolean; onPress: () => void; hint: string; /** What a screen reader hears, when it isn't the label (the outcome first). */ spoken?: string }) {
   const { colors, dark } = useTheme();
   const reduced = useReducedMotion();
   const still = reduced || !fresh;
+  const moving = state === "run" && inView;
   const amber = state === "wait";
   const labelColor = state === "done" ? colors.ink : state === "failed" ? colors.danger : amber || state === "stopped" ? colors.warning : colors.muted;
   // The words and the ones on their way out. A new label gets a new id, so its line mounts and rolls in.
@@ -201,8 +202,8 @@ export function IslandChip({ state, label, meta, fresh, onPress, hint, spoken }:
             <Animated.View style={[piece, { left: box - 2 * RADIUS, width: RADIUS * 2, borderTopLeftRadius: 0, borderBottomLeftRadius: 0, borderLeftWidth: 0, borderRadius: RADIUS }, rightEnd]} />
           </View>
         )}
-        <ChipIcon state={state} still={still} colors={colors} />
-        <Roll shown={shown} leaving={leaving} color={labelColor} shimmer={state === "run"} />
+        <ChipIcon state={state} moving={moving} still={still} colors={colors} />
+        <Roll shown={shown} leaving={leaving} color={labelColor} shimmer={moving} />
         {!!meta && <View style={{ marginLeft: 2 }}>{meta}</View>}
       </View>
     </Tap>

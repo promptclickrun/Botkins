@@ -48,6 +48,7 @@ import { stepIcon } from "./WorkRows";
 
 const RADIUS = 16;
 const PAD = 14;
+const STEP_ROW_HEIGHT = 36;
 const ease = Easing.bezier(0.22, 1, 0.36, 1);
 const grow = FadeIn.duration(260).easing(ease).reduceMotion(ReduceMotion.System);
 
@@ -332,9 +333,9 @@ const IslandCard = memo(function IslandCard({ chatId, bot, group, run, phase, st
   const recent = useMemo(() => recentSteps(steps), [steps]);
   const doneCount = steps.filter((step) => step.status !== "Running").length;
   const [picked, setPicked] = useState<string>();
-  const rows = useRef(new Map<string, number>());
   const [listTop, setListTop] = useState(0);
-  const pickedStep = picked ? recent.find((step) => step.id === picked) : undefined;
+  const pickedIndex = recent.findIndex((step) => step.id === picked);
+  const pickedStep = recent[pickedIndex];
   useEffect(() => {
     if (picked && !pickedStep) setPicked(undefined);
   }, [picked, pickedStep]);
@@ -342,7 +343,7 @@ const IslandCard = memo(function IslandCard({ chatId, bot, group, run, phase, st
   const subtitle = [group ? undefined : bot?.role, run.model?.model].filter(Boolean).join(" · ");
   const took = turnElapsed(run, run.finished ?? run.time + (run.usage?.durationMs ?? 0));
   // A finished turn: "Finished in 40s" and its receipt. One that ended early leads with how ("Stopped after 40s").
-  const finishedLine = phase === "done" ? receipt : ended(phase) ? receipt?.replace(/^[^·]*·\s*/, "") || undefined : undefined;
+  const finishedLine = phase === "done" ? receipt : ended(phase) ? receipt?.split(" · ").slice(1).join(" · ") : undefined;
   const nowLabel = phase === "done" ? "Finished in " + spentTime(took) : ended(phase) ? (took > 0 ? status + " after " + spentTime(took) : status) : phase === "wait" ? (request?.title ? "Waiting for you: " + request.title : label) : label;
   // The request is docked above the message box: this unfolds it and moves the screen reader there.
   const goToRequest = () => request && focusRequest(request.id);
@@ -405,8 +406,7 @@ const IslandCard = memo(function IslandCard({ chatId, bot, group, run, phase, st
               accessibilityState={{ selected }}
             >
               <View
-                onLayout={(event: LayoutChangeEvent) => rows.current.set(step.id, event.nativeEvent.layout.y + event.nativeEvent.layout.height)}
-                style={{ height: 36, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 8, borderRadius: 8, backgroundColor: selected ? colors.sunken : undefined }}
+                style={{ height: STEP_ROW_HEIGHT, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 8, borderRadius: 8, backgroundColor: selected ? colors.sunken : undefined }}
               >
                 <StepGlyph step={step} color={step.status === "Failed" ? colors.danger : phase === "wait" ? colors.muted : colors.ink} />
                 <T variant="subhead" color={step.status === "Failed" ? "danger" : phase === "wait" ? "muted" : "ink"} numberOfLines={1} style={{ flex: 1 }}>
@@ -429,8 +429,8 @@ const IslandCard = memo(function IslandCard({ chatId, bot, group, run, phase, st
           chatId={chatId}
           run={run}
           step={pickedStep}
-          live={inView && phase !== "done"}
-          top={listTop + (rows.current.get(pickedStep.id) ?? 0) + 4}
+          live={inView && !ended(phase)}
+          top={listTop + (pickedIndex + 1) * STEP_ROW_HEIGHT + 4}
           helperName={pickedStep.agentId ? helpers.get(pickedStep.agentId) : undefined}
           onClose={() => setPicked(undefined)}
         />
@@ -471,7 +471,7 @@ function LiveIsland({ chatId, bot, group, run, inView, onHeight }: IslandProps) 
       {open ? (
         <IslandCard chatId={chatId} bot={bot} group={group} run={run} phase={phase} status={status.label} steps={steps} inView={inView} label={label} request={request} onCollapse={toggle} />
       ) : (
-        <IslandChip state={phase === "wait" ? "wait" : "run"} label={label} meta={<TurnClock run={run} on={inView} waiting={waiting} color="faint" />} fresh onPress={toggle} hint="Shows the steps" />
+        <IslandChip state={phase === "wait" ? "wait" : "run"} inView={inView} label={label} meta={<TurnClock run={run} on={inView} waiting={waiting} color="faint" />} fresh onPress={toggle} hint="Shows the steps" />
       )}
     </View>
   );

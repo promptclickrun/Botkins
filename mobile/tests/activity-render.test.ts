@@ -100,6 +100,38 @@ test("ten island clock ticks redraw only the clock, never the turn's card or its
   assert.deepEqual({ clocks, headings, recent, mountRecent }, { clocks: 10, headings: 0, recent: 0, mountRecent: 1 });
 });
 
+test("a mounted live chip stops both motion loops offscreen and restarts them on return", async (t) => {
+  const loops = new Set<string>();
+  const start = (name: string) => () => { loops.add(name); return () => loops.delete(name); };
+  const value = { setValue() {}, interpolate: () => 0 };
+  const pieces = {
+    "react-native": { View: "View", Animated: { View: "NativeAnimated" }, StyleSheet: {}, useAnimatedValue: () => value },
+    "react-native-svg": { __esModule: true, default: "Svg", Line: "Line", Defs: "Defs", LinearGradient: "Gradient", Stop: "Stop", Rect: "Rect" },
+  };
+  const motion = { useMotion: (on: boolean) => on, useLoopLedger() {} };
+  const shimmer = phoneModule("../src/ui/Shimmer", { ...pieces, "./useMotion": motion, "./shimmerSteps": { startShimmerSteps: start("shimmer") }, "@react-native-masked-view/masked-view": "Mask" });
+  const chip = phoneModule("../src/features/chat/IslandChip", {
+    ...pieces, "@/ui": ui, "@/ui/useMotion": motion, "@/ui/Shimmer": shimmer, "@/ui/BotAvatar": { useReducedMotion: () => false },
+    "@/ui/workSteps": { startSteps: start("spinner") }, "lucide-react-native": { Check: "Check" },
+    "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, Easing: { bezier: () => undefined }, ReduceMotion: {}, useSharedValue: (value) => ({ value }), useAnimatedStyle: () => ({}), withTiming: (v) => v },
+  });
+  const { Island } = islandModule({ "./IslandChip": chip, "./useElapsedClock": { useElapsedClock: () => 0 }, "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "folded", thinking: "folded" }) } });
+  const item = { kind: "fold", live: true, run: { id: "live-chip", time: 0, status: "Working" } };
+  const row = (inView: boolean) => el(Island, { chatId: "c", group: false, item, inView });
+  const screen = await mount(row(true));
+  t.after(screen.unmount);
+  const mountedChip = screen.root.root.findByType(chip.IslandChip);
+  const label = screen.root.root.findByType(shimmer.Shimmer);
+  const layout = { nativeEvent: { layout: { width: 100 } } };
+  await act(async () => { for (const view of label.findAllByType("View" as never)) view.props.onLayout?.(layout); });
+  assert.deepEqual([...loops].sort(), ["shimmer", "spinner"]);
+  await act(async () => screen.root.update(row(false)));
+  assert.equal(loops.size, 0);
+  assert.equal(screen.root.root.findByType(chip.IslandChip), mountedChip);
+  await act(async () => screen.root.update(row(true)));
+  assert.deepEqual([...loops].sort(), ["shimmer", "spinner"]);
+});
+
 test("a collapsed receipt is the done chip and formats nothing when it scrolls into view", async (t) => {
   let formatted = 0;
   const { Island } = islandModule({
@@ -126,8 +158,13 @@ test("an opened receipt is the finished card: the newest 3 steps, each opening i
   const rows = screen.root.root.findAllByType("Tap" as never).filter((node) => /^Read \d/.test(node.props.accessibilityLabel ?? ""));
   assert.deepEqual(rows.map((row) => row.props.accessibilityLabel), ["Read 4, done", "Read 3, done", "Read 2, done"]);
   assert.equal(screen.root.root.findAllByType("StepDetail" as never).length, 0, "no step detail until one is opened");
-  await act(async () => rows[1].props.onPress());
-  assert.equal(screen.root.root.findByType("StepDetail" as never).props.step.id, "s3");
+  await act(async () => rows[0].parent!.props.onLayout({ nativeEvent: { layout: { y: 100 } } }));
+  for (const [i, row] of rows.entries()) {
+    await act(async () => row.props.onPress());
+    assert.equal(screen.root.root.findByType("StepDetail" as never).props.step.id, "s" + (4 - i));
+    const inspector = screen.root.root.findByProps({ accessibilityViewIsModal: true });
+    assert.equal(inspector.props.style.top, [140, 176, 212][i]);
+  }
 });
 
 test("a stopped or failed receipt is never a green Finished: its chip and card say how it ended, outcome first", async (t) => {
@@ -144,6 +181,17 @@ test("a stopped or failed receipt is never a green Finished: its chip and card s
     assert.ok(!texts.includes("Finished") && !texts.some((text) => text.startsWith("Finished in")), ending + ": " + texts.join("|"));
     assert.ok(texts.includes(line.split(" after")[0]), "the badge says how it ended");
     await screen.unmount();
+  }
+});
+
+test("an early ending without steps appears only once in the Now row", async (t) => {
+  const { IslandReceiptExpanded } = islandModule({ "./useElapsedClock": { useElapsedClock: () => 0 } });
+  for (const [ending, line] of [["stopped", "Stopped after 42s"], ["failed", "Failed after 42s"]]) {
+    const run = { id: ending, time: 0, finished: 42_000, ending };
+    const screen = await mount(el(IslandReceiptExpanded, { chatId: "c", run, line, onClose() {} }));
+    t.after(screen.unmount);
+    const row = screen.root.root.findByProps({ accessibilityLabel: line });
+    assert.deepEqual(row.findAllByType("T" as never).map((node) => node.props.children), [line]);
   }
 });
 
