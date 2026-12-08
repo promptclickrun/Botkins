@@ -7,10 +7,19 @@ import SwiftUI
 import WidgetKit
 
 @available(iOS 18.0, *)
+struct ControlBotkinQuery: EntityQuery {
+  @IntentParameterDependency<BotkinControlConfiguration>(\.$computer) var control
+
+  func entities(for identifiers: [String]) async throws -> [BotkinEntity] { BotkinQuery.every().filter { identifiers.contains($0.id) } }
+  func suggestedEntities() async throws -> [BotkinEntity] { BotkinQuery.every(on: control?.computer.id) }
+  func defaultResult() async -> BotkinEntity? { BotkinQuery.every(on: control?.computer.id).first }
+}
+
+@available(iOS 18.0, *)
 struct BotkinControlConfiguration: ControlConfigurationIntent {
   static let title: LocalizedStringResource = "Botkin"
   @Parameter(title: "Computer", description: "Narrows the Botkin list to one paired computer.") var computer: ComputerEntity?
-  @Parameter(title: "Botkin") var botkin: BotkinEntity?
+  @Parameter(title: "Botkin", optionsProvider: ControlBotkinQuery()) var botkin: BotkinEntity?
   @Parameter(title: "Opens", default: .last) var opens: BotkinOpens
 }
 
