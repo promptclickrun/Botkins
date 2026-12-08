@@ -397,7 +397,8 @@ test("each bot keeps a MEMORY.md that it reads in every conversation and changes
   // A long memory puts its newest lines in the prompt and says the rest is a tool call away.
   ws.memory.write("pip", Array.from({ length: 400 }, (_, i) => "- Fact number " + i + " about the person").join("\n"));
   const context = ws.memory.context(ws.bot("pip"));
-  assert.ok(context.length < 7000);
+  assert.ok(context.length < 13000);
+  assert.match(context, /<bot_memory>/);
   assert.match(context, /older memories are left out here/);
   assert.match(context, /Fact number 399/);
   assert.doesNotMatch(context, /Fact number 0 about/);

@@ -18,9 +18,9 @@ export function personalEvidence(ws, botId, person) {
   const facts = [];
   if (person === "owner") {
     // Both files are per bot on this computer and have no per-member provenance.
-    const notes = ws.memory.entries(botId).slice(-8);
+    const notes = ws.memory.entries(botId).slice(-24);
     try {
-      notes.push(...readProfile(ws, botId, "USER.md").split("\n").filter((s) => s.trim() && !s.startsWith("#")).slice(-4));
+      notes.push(...readProfile(ws, botId, "USER.md").split("\n").filter((s) => s.trim() && !s.startsWith("#")).slice(-8));
     } catch {
       // An unreadable optional profile must not prevent checks of other sources.
     }

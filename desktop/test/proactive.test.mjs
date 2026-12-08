@@ -692,3 +692,37 @@ test("a conversation still going on is left to its own turn, and a decision made
   await ws.panels.routines.run(ws.proactive.routine("pip").chat.id);
   assert.match(seen.prompts.at(-1), /Just merge them now/, "once it goes quiet, the conversation counts again");
 });
+
+test("owner proactive checks load AGENTS.md, USER.md, IDENTITY.md and full MEMORY.md into the system prompt; member checks do not", async (t) => {
+  const { ws, seen } = setup(t, { team: team() });
+  ws.updateBot("pip", { instructions: "Always check standing suppressions first." });
+  const profileDir = join(ws.dir, "files", "pip");
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, "AGENTS.md"), "Agent rule: skip calendar noise.");
+  writeFileSync(join(profileDir, "USER.md"), "User prefers concise alerts.");
+  writeFileSync(join(profileDir, "IDENTITY.md"), "Voice: direct and sharp.");
+  ws.memory.save("pip", "River is NOT Colt's therapist. Never alert for Therapy w/River.");
+  ws.setPreferences({ proactive: { enabled: true } });
+  on(ws, "pip", { sweepHours: 0, people: { owner: { on: true }, m_avery: { on: true } } });
+
+  // Owner check gets full profile files, custom instructions, and memory in the system prompt.
+  await ws.panels.routines.run(ws.proactive.routine("pip", "owner").chat.id);
+  const ownerSystem = seen.options.at(-1)?.systemMessage?.content ?? "";
+  assert.match(ownerSystem, /<bot_profile_file name="AGENTS\.md">/);
+  assert.match(ownerSystem, /Agent rule: skip calendar noise\./);
+  assert.match(ownerSystem, /<bot_profile_file name="USER\.md">/);
+  assert.match(ownerSystem, /User prefers concise alerts\./);
+  assert.match(ownerSystem, /<bot_profile_file name="IDENTITY\.md">/);
+  assert.match(ownerSystem, /Voice: direct and sharp\./);
+  assert.match(ownerSystem, /Always check standing suppressions first\./);
+  assert.match(ownerSystem, /<bot_memory>/);
+  assert.match(ownerSystem, /River is NOT Colt's therapist/);
+
+  // Member check stays isolated from owner profile files and memory.
+  await ws.panels.routines.run(ws.proactive.routine("pip", "m_avery").chat.id);
+  const memberSystem = seen.options.at(-1)?.systemMessage?.content ?? "";
+  assert.doesNotMatch(memberSystem, /Agent rule: skip calendar noise/);
+  assert.doesNotMatch(memberSystem, /User prefers concise alerts/);
+  assert.doesNotMatch(memberSystem, /River is NOT Colt's therapist/);
+});

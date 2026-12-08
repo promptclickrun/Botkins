@@ -44,8 +44,9 @@ export function routineSubtitle(routine: RoutineEntry, view?: NotifyTargetView |
   const when = routine.entry.cadence ? cadenceLabel(routine.entry.cadence) : routine.entry.cron ? "Custom schedule" : "Scheduled";
   const state = isFinished(routine) ? "Done" : routine.entry.enabled === false ? "Paused" : upcoming(routine.entry.nextAt);
   const autoDelete = routine.entry.deleteAfterRun ? "Deletes after running" : null;
+  const light = routine.entry.lightContext ? "Light context" : null;
   const alerts = routineNotifyBadge(routine.entry, view);
-  return [when, state, autoDelete, alerts].filter(Boolean).join(" · ");
+  return [when, state, autoDelete, light, alerts].filter(Boolean).join(" · ");
 }
 
 export const routineName = (routine: RoutineEntry) => routine.entry.name || routine.chat.title.replace(/^Routine · /, "") || "Routine";
