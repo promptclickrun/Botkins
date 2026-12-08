@@ -2,7 +2,8 @@
 // configuring an app against a real workspace with a fake model client and a fake vault-backed store.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../cli/main.mjs";
 import { Workspace } from "./starter.mjs";
@@ -293,7 +294,7 @@ test("Work IQ is an OAuth app behind Entra: adding it says a sign-in comes next,
 const FIXTURE = new URL("./fixtures/mcp-app-server.mjs", import.meta.url).pathname;
 const tool = (name, extra = {}) => ({ name, description: name + " does a thing.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true }, ...extra });
 
-function catalogSetup(t, { dir = tempDir(t), tools = [tool("get_time"), tool("echo")] } = {}) {
+function catalogSetup(t, { dir = mkdtempSync(join(tmpdir(), "botkins-mcp-catalog-")), tools = [tool("get_time"), tool("echo")] } = {}) {
   const file = join(dir, "tools.json");
   const setTools = (list) => writeFileSync(file, JSON.stringify(list));
   setTools(tools);
@@ -310,12 +311,16 @@ function catalogSetup(t, { dir = tempDir(t), tools = [tool("get_time"), tool("ec
   };
   const logged = [];
   const opened = [];
+  // The folder goes only after every workspace is closed and its MCP lists in flight have ended.
   t.after(async () => {
     for (const ws of opened) {
+      const pending = [...ws.mcpApps.listing.values(), ...ws.mcpApps.relisting.values()];
       ws.mcpApps.close();
+      await Promise.race([Promise.allSettled(pending), new Promise((resolve) => setTimeout(resolve, 2_000))]);
       ws.close();
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
   const make = () => {
     const ws = open();
