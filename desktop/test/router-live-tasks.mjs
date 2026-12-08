@@ -4,14 +4,21 @@
 //
 //   node test/router-live-tasks.mjs [--level ultra|balanced] [--bot <bot>] [--label before|after] [--keep]
 //
-// For each task it prints: the pattern the router chose, the turn's wall time, its API cost (run.usage.apiCost via
-// `botkins usage chat`), the parent's cost (requests with no worker `agent`), the route's stages, and whether the
-// task's own check (`node --test`) passes in the repository afterwards. Plus the same for a Single baseline: the same
-// task sent to the same chat's model with the router off (`--model <the routed parent>`), for the wall-time ratio.
+// For each task it prints what the run itself saved (read-only from the workspace database, like router-replay.mjs):
+// the pattern and rule the router chose, the parent model, the route's stages, the run's wall time (finished - time),
+// its API cost (run.usage.apiCost), the parent's own cost (usage requests with no worker `agent`; on v2.2 also the
+// rows tagged role "root"/"revise"), and whether the task's own check (`node --test`) passes in the repository after.
+// Plus the same for a Single baseline: the same task sent with `--model <the routed parent>`, for the wall-time ratio.
 //
+// Works against any build that has the `botkins` CLI (0.17.55 = "before", a build of the v2.2 branch = "after").
 // Needs: Botkins running, Botkins Router on with a pool that has two model families, and a Decision model.
+//   --db <workspace.db>   the running Botkins' database (default: <data>/workspace.db)
+//   --root <folder>       where the throwaway task repos go (default ~/botkins-router-live; never a hidden folder)
+//   --dry-run             set up each project and chat through the CLI, then remove them; send nothing, spend nothing
+//   --compare <before.json> <after.json>   print the before/after table and the two targets from two saved outputs
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -21,6 +28,19 @@ const level = opt("level", "ultra");
 const label = opt("label", "run");
 const keep = argv.includes("--keep");
 const cli = (...args) => JSON.parse(execFileSync("botkins", [...args, "--json"], { encoding: "utf8", timeout: 30 * 60_000 }));
+const dataDir = process.env.BOTKINS_DATA ?? join(homedir(), ".local/share/botkins/data");
+const dbPath = opt("db", join(dataDir, "workspace.db"));
+/** The saved runs of a chat, newest first (read-only). */
+function runsOf(chatId) {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    return db.prepare("SELECT data FROM runs WHERE chat_id = ? ORDER BY created_at DESC").all(chatId).map((r) => JSON.parse(r.data));
+  } finally {
+    db.close();
+  }
+}
+const sum = (rows) => rows.reduce((a, r) => a + (Number.isFinite(r.cost) ? r.cost : 0), 0);
+const round = (x, d = 4) => (Number.isFinite(x) ? Math.round(x * 10 ** d) / 10 ** d : null);
 
 const TASKS = [
   {
@@ -49,13 +69,31 @@ const TASKS = [
   },
 ];
 
+const dryRun = argv.includes("--dry-run");
+if (argv.includes("--compare")) {
+  const [a, b] = argv.slice(argv.indexOf("--compare") + 1).map((f) => JSON.parse(readFileSync(f, "utf8")));
+  const row = (o) => o.summary;
+  const drop = (x, y) => (x > 0 && Number.isFinite(y) ? round(1 - y / x, 3) : null);
+  console.log(JSON.stringify({
+    before: { label: a.label, ...row(a) },
+    after: { label: b.label, ...row(b) },
+    targets: {
+      workflowWallVsSingle: { after: row(b).medianWallRatio, target: "<= 2.5", met: row(b).medianWallRatio != null && row(b).medianWallRatio <= 2.5 },
+      parentCostDropOnWorkflowTurns: { drop: drop(row(a).workflowParentCost, row(b).workflowParentCost), target: ">= 0.60", met: (drop(row(a).workflowParentCost, row(b).workflowParentCost) ?? 0) >= 0.6 },
+    },
+    perTask: b.tasks.map((t, i) => ({ task: t.routed.task, before: a.tasks[i]?.routed && { pattern: a.tasks[i].routed.pattern, wallS: a.tasks[i].routed.wallS, apiCost: a.tasks[i].routed.apiCost, parentCost: a.tasks[i].routed.parentCost, passes: a.tasks[i].routed.passes }, after: { pattern: t.routed.pattern, wallS: t.routed.wallS, apiCost: t.routed.apiCost, parentCost: t.routed.parentCost, passes: t.routed.passes, stages: t.routed.stages } })),
+  }, null, 2));
+  process.exit(0);
+}
 const status = cli("models", "router");
 if (!status.ready && !status.enabled) {
   console.error("Botkins Router is off or has no pool.");
   process.exit(2);
 }
 const bot = opt("bot", process.env.ROUTER_LIVE_BOT ?? cli("bots", "list")[0]?.id);
-const scratch = join(process.env.BOTKINS_DATA ?? join(homedir(), ".local/share/botkins/data"), "scratch");
+// A project folder can't be a hidden one (`botkins projects add` refuses), so the task repos live in a visible folder
+// of the home folder, made for this run and removed after (unless --keep). --root picks another.
+const scratch = opt("root", join(homedir(), "botkins-router-live"));
 mkdirSync(scratch, { recursive: true });
 const root = mkdtempSync(join(scratch, "router-live-"));
 const git = (cwd, ...a) => execFileSync("git", ["-C", cwd, "-c", "user.email=smoke@botkins", "-c", "user.name=smoke", "-c", "commit.gpgSign=false", ...a], { encoding: "utf8" });
@@ -73,8 +111,34 @@ const median = (l) => {
   return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null;
 };
 
-/** One task, on a fresh repo and chat, with `model` ("router" at `level`, or a real model for the baseline). */
-function runTask(task, { model, effort }) {
+/**
+ * The bot's project access as it was, and a way to give it one more project and to put the list back. `bots access
+ * --project` replaces the whole list, so the original list is always restored (in the finally below).
+ */
+const access = cli("bots", "access", bot);
+const accessArgs = (ids) => (access.all ? ["--all"] : ids.length ? ids.flatMap((id) => ["--project", id]) : ["--none"]);
+const granted = [];
+function grant(projectId) {
+  if (access.all) return;
+  granted.push(projectId);
+  cli("bots", "access", bot, ...accessArgs([...access.projects.map((p) => p.id), ...granted]));
+}
+/** Removes a throwaway project (and takes it off the bot's list again). */
+function dropProject(projectId) {
+  execFileSync("botkins", ["projects", "remove", projectId, "--yes"], { encoding: "utf8", timeout: 60_000 });
+  const i = granted.indexOf(projectId);
+  if (i >= 0) granted.splice(i, 1);
+}
+function restoreAccess() {
+  // Always put the original list back (a removed project already left it; a kept one leaves it now).
+  if (!access.all) cli("bots", "access", bot, ...accessArgs(access.projects.map((p) => p.id)));
+}
+
+/**
+ * One task, on a fresh repo and its project's own chat, with `model`: "router" (Botkins Router at `level`) or a real
+ * "provider/model" for the Single baseline. Reads the result from the saved run, never from the reply text.
+ */
+function runTask(task, { model, level: routerLevel }) {
   const dir = join(root, task.name + "-" + (model === "router" ? "routed" : "single"));
   mkdirSync(dir);
   for (const [name, body] of Object.entries(task.files)) writeFileSync(join(dir, name), body);
@@ -84,50 +148,79 @@ function runTask(task, { model, effort }) {
   git(dir, "commit", "-qm", "task");
   const project = cli("projects", "add", dir, "--name", "router-live " + task.name + " " + Date.now().toString(36));
   const projectId = project.id ?? project.project?.id;
+  grant(projectId);
+  // With no message, `projects talk` makes the project's chat and prints its id.
   const opened = cli("projects", "talk", projectId, "--bot", bot);
   const chatId = opened.chatId ?? opened.id;
-  cli("models", "--chat", chatId, "--model", model, ...(effort ? ["--effort", effort] : []));
-  const started = Date.now();
+  // `models --chat --model router --effort <level>` picks a Botkins Router level; a real model takes no effort here.
+  cli("models", "--chat", chatId, "--model", model === "router" ? "router" : model, ...(model === "router" ? ["--effort", routerLevel] : []));
+  if (dryRun) {
+    const set = runsOf(chatId);
+    dropProject(projectId);
+    return { task: task.name, model, chatId, projectId, dryRun: true, runsSoFar: set.length };
+  }
+  const before = new Set(runsOf(chatId).map((r) => r.id));
   cli("projects", "talk", projectId, task.prompt, "--bot", bot);
-  const wall = (Date.now() - started) / 1000;
-  const usage = cli("usage", "chat", chatId, "--limit", "1");
-  const turn = usage.turns?.[0] ?? usage.latest ?? {};
+  const run = runsOf(chatId).find((r) => !before.has(r.id));
+  if (!run) throw new Error("No saved run for " + task.name + " in chat " + chatId + ".");
+  const requests = run.usage?.requests ?? [];
+  // The parent's own legs: no worker agent. On v2.2 the router's tool-less legs carry an agent id, and the root's and
+  // the revise's rows are tagged; on 0.17.55 the workers' rows carry their agent id.
+  const parentRows = requests.filter((r) => !r.agent);
   const messages = cli("chats", "messages", chatId, "--last", "20").messages ?? [];
-  const reply = messages.findLast((m) => m.role === "assistant");
   const result = {
     task: task.name,
     model,
-    pattern: reply?.router?.pattern ?? "single",
-    parent: reply?.router?.parent?.model ?? turn.model,
-    rule: reply?.router?.rule,
-    wallS: Math.round(wall),
-    apiCost: turn.apiCost ?? null,
-    parentCost: turn.parentApiCost ?? null,
-    stages: (reply?.router?.workers ?? []).map((w) => w.role),
+    runId: run.id,
+    status: run.status,
+    pattern: run.router?.pattern ?? "single",
+    rule: run.router?.rule ?? null,
+    parent: run.router?.parent ? run.router.parent.provider + "/" + run.router.parent.model : run.model ?? null,
+    stages: (run.route ?? []).map((st) => st.kind + (st.status && st.status !== "done" ? ":" + st.status : "")),
+    roles: [...new Set(requests.map((r) => r.role ?? (r.agent ? "worker" : "parent")))],
+    wallS: Number.isFinite(run.finished) && Number.isFinite(run.time) ? round((run.finished - run.time) / 1000, 1) : null,
+    apiCost: round(run.usage?.apiCost ?? sum(requests)),
+    parentCost: round(sum(parentRows)),
     passes: passes(dir),
     replies: messages.filter((m) => m.role === "assistant").length,
   };
-  if (!keep) cli("projects", "remove", projectId);
+  if (!keep) dropProject(projectId);
   return result;
 }
 
 const out = { label, level, bot, tasks: [] };
 try {
   for (const task of TASKS) {
-    const routed = runTask(task, { model: "router", effort: level });
-    const single = runTask(task, { model: routed.parent ?? "router", effort: undefined });
+    const routed = runTask(task, { model: "router", level });
+    if (dryRun) {
+      out.tasks.push({ routed, single: runTask(task, { model: "copilot/claude-sonnet-5.5" }) });
+      continue;
+    }
+    if (!routed.parent) throw new Error("The routed run of " + task.name + " names no parent model.");
+    const single = runTask(task, { model: routed.parent });
     out.tasks.push({ routed, single, wallRatio: single.wallS ? Math.round((100 * routed.wallS) / single.wallS) / 100 : null });
   }
+  if (dryRun) throw Object.assign(new Error("dry run"), { dry: true });
   const wf = out.tasks.filter((t) => t.routed.pattern !== "single");
   out.summary = {
     workflowTurns: wf.length,
     medianWallRatio: median(wf.map((t) => t.wallRatio).filter(Number.isFinite)),
+    medianWorkflowWallS: median(wf.map((t) => t.routed.wallS).filter(Number.isFinite)),
+    workflowParentCost: round(wf.reduce((a, t) => a + (t.routed.parentCost ?? 0), 0)),
     routedCost: out.tasks.reduce((a, t) => a + (t.routed.apiCost ?? 0), 0),
     singleCost: out.tasks.reduce((a, t) => a + (t.single.apiCost ?? 0), 0),
     allPass: out.tasks.every((t) => t.routed.passes),
     oneReplyEach: out.tasks.every((t) => t.routed.replies === 1),
   };
+} catch (error) {
+  if (!error?.dry) throw error;
 } finally {
-  if (!keep) rmSync(root, { recursive: true, force: true });
+  restoreAccess();
+  if (!keep) {
+    rmSync(root, { recursive: true, force: true });
+    try {
+      if (!readdirSync(scratch).length) rmSync(scratch, { recursive: true, force: true });
+    } catch {}
+  }
 }
 console.log(JSON.stringify(out, null, 2));
