@@ -61,7 +61,7 @@ test("one run changing draws one Activity row and hidden working rows stop pulsi
 function islandModule(over: Record<string, unknown> = {}) {
   const motion = { duration() { return this; }, easing() { return this; }, reduceMotion() { return this; } };
   return phoneModule("../src/features/chat/Island", {
-    "react-native": { View: "View", StyleSheet: { hairlineWidth: 0.5 } },
+    "react-native": { View: "View", ScrollView: "ScrollView", StyleSheet: { hairlineWidth: 0.5 } },
     "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, Easing: { bezier: () => (t: number) => t }, FadeIn: motion, ReduceMotion: {} },
     "lucide-react-native": { ArrowUpRight: "Arrow", ChevronsDownUp: "Collapse", Clock: "Clock", Hand: "Hand", X: "X" }, "expo-router": {},
     "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "show", thinking: "show" }) },
@@ -158,13 +158,15 @@ test("an opened receipt is the finished card: the newest 3 steps, each opening i
   const rows = screen.root.root.findAllByType("Tap" as never).filter((node) => /^Read \d/.test(node.props.accessibilityLabel ?? ""));
   assert.deepEqual(rows.map((row) => row.props.accessibilityLabel), ["Read 4, done", "Read 3, done", "Read 2, done"]);
   assert.equal(screen.root.root.findAllByType("StepDetail" as never).length, 0, "no step detail until one is opened");
-  await act(async () => rows[0].parent!.props.onLayout({ nativeEvent: { layout: { y: 100 } } }));
   for (const [i, row] of rows.entries()) {
     await act(async () => row.props.onPress());
     assert.equal(screen.root.root.findByType("StepDetail" as never).props.step.id, "s" + (4 - i));
-    const inspector = screen.root.root.findByProps({ accessibilityViewIsModal: true });
-    assert.equal(inspector.props.style.top, [140, 176, 212][i]);
   }
+  // The inspector covers the card, not the space under its row, and its X closes it.
+  const inspector = screen.root.root.findByProps({ accessibilityViewIsModal: true });
+  assert.deepEqual([inspector.props.style.top, inspector.props.style.bottom], [0, 0]);
+  await act(async () => screen.root.root.findByProps({ accessibilityLabel: "Close step details" }).props.onPress());
+  assert.equal(screen.root.root.findAllByType("StepDetail" as never).length, 0);
 });
 
 test("a stopped or failed receipt is never a green Finished: its chip and card say how it ended, outcome first", async (t) => {

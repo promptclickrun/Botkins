@@ -21,7 +21,7 @@
 import { router } from "expo-router";
 import { ArrowUpRight, ChevronsDownUp, Clock, Hand, X } from "lucide-react-native";
 import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { type LayoutChangeEvent, StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import Animated, { Easing, FadeIn, ReduceMotion } from "react-native-reanimated";
 import { create } from "zustand";
 import type { AgentRequest, Bot, Run, Step } from "@/link/types";
@@ -194,8 +194,9 @@ function NowRow({ phase, step, label, clock, inView, finishedLine }: { phase: Ph
   );
 }
 
-/** The floating inspector: one step's facts and its detail, over the list under the row tapped. Its detail mounts only here. */
-function Inspector({ chatId, run, step, live, top, onClose, helperName }: { chatId: string; run: Run; step: Step; live: boolean; top: number; onClose: () => void; helperName?: string }) {
+/** The inspector: one step's facts and its detail, covering the card it came from so it never hangs below
+ * the chat's end. The X stays put while the detail scrolls. Its detail mounts only here. */
+function Inspector({ chatId, run, step, live, onClose, helperName }: { chatId: string; run: Run; step: Step; live: boolean; onClose: () => void; helperName?: string }) {
   const { colors, dark } = useTheme();
   const now = useIslandNow(live, false, run.finished);
   const facts = stepFacts(step, { start: run.time, total: turnElapsed(run, now) });
@@ -208,9 +209,10 @@ function Inspector({ chatId, run, step, live, top, onClose, helperName }: { chat
       accessibilityViewIsModal
       style={{
         position: "absolute",
-        top,
-        left: 6,
-        right: -4,
+        top: 0,
+        bottom: 0,
+        left: 0,
+        right: 0,
         zIndex: 3,
         elevation: 12,
         backgroundColor: colors.raised,
@@ -233,8 +235,8 @@ function Inspector({ chatId, run, step, live, top, onClose, helperName }: { chat
             {step.source || step.name}
           </T>
         </View>
-        <Tap onPress={onClose} feel="select" hitSlop={10} accessibilityLabel="Close step details" style={{ padding: 2 }}>
-          <X size={16} color={colors.faint} strokeWidth={2.2} />
+        <Tap onPress={onClose} feel="select" hitSlop={12} accessibilityLabel="Close step details" style={{ padding: 6, margin: -4, borderRadius: 14, backgroundColor: colors.sunken }}>
+          <X size={16} color={colors.muted} strokeWidth={2.4} />
         </Tap>
       </View>
       <View style={{ flexDirection: "row", marginTop: 12, marginBottom: 10, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
@@ -249,9 +251,9 @@ function Inspector({ chatId, run, step, live, top, onClose, helperName }: { chat
           </View>
         ))}
       </View>
-      <View style={{ gap: 8, maxHeight: 220, overflow: "hidden" }}>
+      <ScrollView nestedScrollEnabled style={{ flex: 1 }} contentContainerStyle={{ gap: 8, paddingBottom: 4 }}>
         <StepDetailBody step={step} chatId={chatId} runId={runId} />
-      </View>
+      </ScrollView>
     </Animated.View>
   );
 }
@@ -333,9 +335,7 @@ const IslandCard = memo(function IslandCard({ chatId, bot, group, run, phase, st
   const recent = useMemo(() => recentSteps(steps), [steps]);
   const doneCount = steps.filter((step) => step.status !== "Running").length;
   const [picked, setPicked] = useState<string>();
-  const [listTop, setListTop] = useState(0);
-  const pickedIndex = recent.findIndex((step) => step.id === picked);
-  const pickedStep = recent[pickedIndex];
+  const pickedStep = recent.find((step) => step.id === picked);
   useEffect(() => {
     if (picked && !pickedStep) setPicked(undefined);
   }, [picked, pickedStep]);
@@ -353,6 +353,7 @@ const IslandCard = memo(function IslandCard({ chatId, bot, group, run, phase, st
       collapsable={false}
       style={{
         maxWidth: 452,
+        minHeight: pickedStep ? 360 : undefined,
         backgroundColor: colors.raised,
         borderRadius: RADIUS,
         paddingHorizontal: PAD,
@@ -389,7 +390,7 @@ const IslandCard = memo(function IslandCard({ chatId, bot, group, run, phase, st
       </View>
       <NowRow phase={phase} step={running} label={nowLabel} clock={<TurnClock run={run} on={inView} waiting={phase === "wait"} />} inView={inView && phase === "run"} finishedLine={finishedLine} />
       <Progress steps={steps} waitingStepId={waitingStepId} finished={phase === "done"} ended={phase === "stopped" || phase === "failed"} on={inView} run={run} />
-      <View onLayout={(event: LayoutChangeEvent) => setListTop(event.nativeEvent.layout.y)} style={{ opacity: phase === "wait" ? 0.7 : 1 }}>
+      <View style={{ opacity: phase === "wait" ? 0.7 : 1 }}>
         {recent.map((step) => {
           const helper = step.agentId ? helpers.get(step.agentId) : undefined;
           const text = (helper ? helper + ": " : "") + stepLabel(step);
@@ -430,7 +431,6 @@ const IslandCard = memo(function IslandCard({ chatId, bot, group, run, phase, st
           run={run}
           step={pickedStep}
           live={inView && !ended(phase)}
-          top={listTop + (pickedIndex + 1) * STEP_ROW_HEIGHT + 4}
           helperName={pickedStep.agentId ? helpers.get(pickedStep.agentId) : undefined}
           onClose={() => setPicked(undefined)}
         />
