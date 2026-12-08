@@ -303,6 +303,24 @@ export class ClaudeDeferralRegistry {
     this.maxSessions = Math.max(1, Number(maxSessions) || MAX_SESSIONS);
     this.sessions = new Map();
     this.toolUsageListeners = new Set();
+    this.requestListeners = new Set();
+  }
+
+  /** Subscribes to the tool-schema size of each request the gateway sends (Gateway.claudeRequest). */
+  onRequest(listener) {
+    if (typeof listener !== "function") return () => {};
+    this.requestListeners.add(listener);
+    return () => this.requestListeners.delete(listener);
+  }
+
+  notifyRequest(sessionKey, toolSchema) {
+    for (const listener of this.requestListeners) {
+      try {
+        listener(String(sessionKey || "default"), toolSchema);
+      } catch {
+        // A listener never disrupts a model request.
+      }
+    }
   }
 
   /** Subscribes to per-session sent-tool usage updates emitted whenever `prepareRequest` runs. */
@@ -345,6 +363,9 @@ export class ClaudeDeferralRegistry {
       key,
       policy: null,
       superset: new Map(),
+      // The order the session's tools were first sent in. The first request sorts them; a tool that
+      // joins later goes after them, so the tools already sent (the cached prefix) never move.
+      order: [],
       live: new Set(),
       liveDeferred: new Map(),
       // How each tool was last sent while live (true: defer_loading). A tool a later turn lacks keeps it.
@@ -550,7 +571,10 @@ export class ClaudeDeferralRegistry {
     }
     session.live = live;
 
-    const sortedNames = [...session.superset.keys()].sort(cmpCodeUnits);
+    const placed = new Set(session.order);
+    const joining = [...session.superset.keys()].filter((name) => !placed.has(name)).sort(cmpCodeUnits);
+    if (joining.length) session.order.push(...joining);
+    const sortedNames = session.order;
     const outCustom = [];
     const liveDeferred = new Map();
     const deferredNames = new Set();

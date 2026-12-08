@@ -140,22 +140,27 @@ const declared = ({ name, description, parameters, defer }) => ({
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * A session's tools for one turn: every tool the session has listed, in order of name (so the
- * order never depends on which server answered first). A tool the turn has is the turn's own, as
+ * A session's tools for one turn: every tool the session has listed, in the order it first listed
+ * them (its first list in order of name, so the order never depends on which server answered first;
+ * a tool that joins later goes after them, so the cached prefix never moves). A tool the turn has is the turn's own, as
  * it is now; `known` keeps its definition, and takes a changed one (which changes the list once,
  * as a tool seen for the first time does). A tool the turn hasn't stays listed as it was last
  * seen and answers `missing(name)`: nothing runs. Returns { tools, changed }.
  */
 export function stableTools(known, current, missing) {
   let changed = false;
+  const joining = [];
   for (const tool of current) {
     const at = known.findIndex((each) => each.name === tool.name);
-    if (at < 0) known.push(declared(tool));
+    if (at < 0) joining.push(declared(tool));
     else if (!same(known[at], declared(tool))) known[at] = declared(tool);
     else continue;
     changed = true;
   }
-  known.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  // The tools a session already has keep their places (the cached prefix); new ones go after them,
+  // in order of name. A session's first list is all new, so it is sorted.
+  joining.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  known.push(...joining);
   const now = new Map(current.map((tool) => [tool.name, tool]));
   const tools = known.map((tool) => {
     const live = now.get(tool.name);

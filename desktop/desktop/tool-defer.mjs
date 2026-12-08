@@ -692,22 +692,3 @@ export function createClaudeGatewaySearchTool({
   });
 }
 
-/** Characters per token for the tool-schema estimate: a JSON schema runs about four characters a token. */
-export const SCHEMA_CHARS_PER_TOKEN = 4;
-/**
- * The tool schemas a session's first request carries in full ("prompt-size-v1"): the listed tools
- * less those found on demand (in the Claude gateway mode every tool is listed and the deferred ones
- * go `defer_loading`; in the bridge mode they aren't listed at all). Returns
- * { mode, loading, tools, chars, tokens } where `tokens` is an estimate (chars / 4), `mode` the
- * deferral mode and `loading` the effective setting ("always" | "deferred").
- */
-export function eagerToolSchema(listed, prepared, onDemand = new Set(), loading = "always") {
-  let tools = 0;
-  let chars = 0;
-  for (const tool of Array.isArray(listed) ? listed : []) {
-    if (!tool?.name || onDemand.has(tool.name)) continue;
-    tools++;
-    chars += JSON.stringify({ name: tool.name, description: tool.description ?? "", parameters: tool.parameters ?? {} }).length;
-  }
-  return { mode: prepared?.mode ?? "all", loading, tools, chars, tokens: Math.round(chars / SCHEMA_CHARS_PER_TOKEN) };
-}

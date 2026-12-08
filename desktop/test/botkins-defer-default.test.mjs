@@ -13,7 +13,6 @@ import {
   AUTO_DEFERRED_HARNESSES,
   BRIDGE_TOOL_NAMES,
   DEFAULT_TOOL_LOADING,
-  eagerToolSchema,
   resolveDeferralMode,
   toolLoadingFor,
   toolLoadingField,
@@ -21,6 +20,9 @@ import {
 import { ClaudeDeferralRegistry } from "../desktop/harness/claude-defer.mjs";
 import { frames, toolNames } from "../desktop/harness/claude.mjs";
 import { deferralFor } from "../desktop/providers/botkins/deferral.mjs";
+import { payloadTools, requestToolSchema } from "../desktop/tool-schema-size.mjs";
+import { timingHooks } from "../desktop/providers/botkins/capabilities/timing.capability.mjs";
+import { PROTOCOL } from "../desktop/providers/botkins/ipc.mjs";
 
 const fakeClient = {
   start: async () => {},
@@ -173,12 +175,14 @@ test("Claude gateway: tool_search loads a tool in the same turn by reference, an
   registry.setPolicy("s-ref", {
     enabled: true,
     alwaysTools: [...prep.alwaysTools.map((tool) => tool.name), "tool_search"],
-    deferredTools: [...prep.deferredTools.map((tool) => tool.name), "zz_late_tool"],
+    deferredTools: [...prep.deferredTools.map((tool) => tool.name), "a_late_tool"],
     disabledTools: [],
   });
-  const three = registry.prepareRequest("s-ref", { model: CLAUDE.model, tools: [...listed, { name: "zz_late_tool", description: "Late", input_schema: { type: "object" } }] });
-  assert.equal(three.body.tools.find((tool) => tool.name === "zz_late_tool")?.defer_loading, true);
-  assert.equal(JSON.stringify(three.body.tools.filter((tool) => tool.name !== "zz_late_tool")), JSON.stringify(one.body.tools));
+  // A name that sorts first still goes last: the first N entries are the earlier request's, byte for byte.
+  const three = registry.prepareRequest("s-ref", { model: CLAUDE.model, tools: [{ name: "a_late_tool", description: "Late", input_schema: { type: "object" } }, ...listed] });
+  const n = one.body.tools.length;
+  assert.equal(JSON.stringify(three.body.tools.slice(0, n)), JSON.stringify(one.body.tools), "the cached prefix is unchanged and in order");
+  assert.deepEqual(three.body.tools.slice(n).map((tool) => [tool.name, tool.defer_loading]), [["a_late_tool", true]], "the new tool is appended");
 });
 
 test("bridge: tool_search then tool_call runs a deferred tool in the same turn; a denied tool can be neither found nor run", async (t) => {
@@ -227,23 +231,122 @@ test("a routine on the Botkins harness keeps its recently used tools up front; a
   assert.ok(!prep.deferredTools.some((tool) => tool.name === "board_list"), "nor found on demand");
 });
 
-test("deferred loading cuts the tool schemas a Botkins session's first request carries in full", (t) => {
+test("deferred loading cuts the tool schemas a Botkins session's first outbound request carries in full", (t) => {
   const ws = makeWorkspace(t);
   const bot = ws.state.bots[0];
   const chat = ws.chat(ws.createChat(bot.id));
   const run = { id: "r-size", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
+  // Each measure is taken on the body the gateway really sends (Gateway.claudeRequest → requestToolSchema).
   const measure = (toolLoading) => {
     ws.state.settings.toolLoading = toolLoading;
     const prep = ws.prepareTurnTools(bot, chat, run, null, { provider: { id: "botkins" }, model: CLAUDE, claudeSessionKey: "s-size-" + toolLoading });
-    const onDemand = new Set(prep.mode === "all" ? [] : prep.deferredTools.map((tool) => tool.name));
-    return eagerToolSchema(prep.exposed, prep, onDemand, toolLoadingFor(ws.state.settings, "botkins"));
+    const registry = new ClaudeDeferralRegistry();
+    registry.setPolicy("s", {
+      enabled: prep.mode === "claude-gateway",
+      alwaysTools: [...prep.alwaysTools.map((tool) => tool.name), "tool_search"],
+      deferredTools: prep.mode === "claude-gateway" ? prep.deferredTools.map((tool) => tool.name) : [],
+      disabledTools: [],
+    });
+    const sent = registry.prepareRequest("s", { model: CLAUDE.model, tools: prep.exposed.map(asAnthropic) }).body;
+    return { mode: prep.mode, ...requestToolSchema(sent.tools) };
   };
   const always = measure("always");
   const auto = measure("auto");
   assert.equal(always.mode, "all");
   assert.equal(auto.mode, "claude-gateway");
-  assert.equal(auto.loading, "deferred");
   assert.ok(auto.tools < always.tools, `${auto.tools} < ${always.tools}`);
   assert.ok(auto.tokens < always.tokens, `${auto.tokens} < ${always.tokens}`);
   assert.equal(always.tokens, Math.round(always.chars / 4));
+});
+
+test("a tool that sorts first, joining mid-session, is appended after the tools already sent (registry and session list)", async () => {
+  const registry = new ClaudeDeferralRegistry();
+  const t = (name) => ({ name, description: name, input_schema: { type: "object" } });
+  registry.setPolicy("s-order", { enabled: true, alwaysTools: ["tool_search"], deferredTools: ["z_tool"], disabledTools: [] });
+  const first = registry.prepareRequest("s-order", { tools: [t("z_tool"), t("tool_search")] });
+  assert.deepEqual(first.body.tools.map((tool) => tool.name), ["tool_search", "z_tool"]);
+  registry.setPolicy("s-order", { enabled: true, alwaysTools: ["tool_search"], deferredTools: ["z_tool", "a_late"], disabledTools: [] });
+  const second = registry.prepareRequest("s-order", { tools: [t("a_late"), t("z_tool"), t("tool_search")] });
+  assert.deepEqual(second.body.tools.map((tool) => tool.name), ["tool_search", "z_tool", "a_late"]);
+  assert.equal(JSON.stringify(second.body.tools.slice(0, 2)), JSON.stringify(first.body.tools));
+
+  // The session's own list (session-prompts.mjs stableTools) keeps the same rule.
+  const { stableTools } = await import("../desktop/session-prompts.mjs");
+  const known = [];
+  const tool = (name) => ({ name, description: name, parameters: { type: "object" }, handler: async () => name });
+  const a = stableTools(known, [tool("z_tool"), tool("tool_search")], (name) => name);
+  assert.deepEqual(a.tools.map((x) => x.name), ["tool_search", "z_tool"], "a first list is in order of name");
+  const b = stableTools(known, [tool("a_late"), tool("z_tool"), tool("tool_search")], (name) => name);
+  assert.deepEqual(b.tools.map((x) => x.name), ["tool_search", "z_tool", "a_late"]);
+});
+
+test("the size is sampled once, from the first assembled request: the host hook, the IPC check and the workspace", (t) => {
+  // requestToolSchema skips defer_loading entries and works on any provider's shape.
+  assert.deepEqual(requestToolSchema(undefined), null);
+  const sized = requestToolSchema([{ name: "a", input_schema: {} }, { name: "b", input_schema: {}, defer_loading: true }]);
+  assert.equal(sized.tools, 1);
+  assert.equal(sized.chars, JSON.stringify({ name: "a", input_schema: {} }).length);
+  assert.deepEqual(payloadTools({ tools: [{ functionDeclarations: [{ name: "g" }] }] }), [{ name: "g" }]);
+  assert.equal(payloadTools({ messages: [] }), null);
+
+  // The Botkins host: the first before_provider_request of a turn carries the payload's measure; later ones don't.
+  const handlers = {};
+  const emitted = [];
+  const session = { turn: {}, emit: (type, data) => emitted.push([type, data]) };
+  timingHooks({ on: (name, fn) => (handlers[name] = fn) }, session);
+  const payload = { tools: [{ type: "function", name: "bash", parameters: {} }, { type: "function", name: "read", parameters: {} }] };
+  handlers.before_provider_request({ payload });
+  handlers.before_provider_request({ payload: { tools: [] } });
+  const sizes = emitted.filter(([, data]) => data.toolSchema).map(([, data]) => data.toolSchema);
+  assert.deepEqual(sizes, [requestToolSchema(payload.tools)], "one measure per turn, from the first request");
+  // A request with no tool list sends none (unavailable, not 0).
+  const none = [];
+  const h2 = {};
+  timingHooks({ on: (name, fn) => (h2[name] = fn) }, { turn: {}, emit: (type, data) => none.push(data) });
+  h2.before_provider_request({ payload: { messages: [] } });
+  assert.ok(!none.some((data) => data.toolSchema));
+
+  // The IPC check takes exactly the three counts.
+  const ok = (data) => PROTOCOL.event.check({ id: "s", lease: "l", name: "turn.timing", data });
+  assert.equal(ok({ phases: {}, toolSchema: sizes[0] }), true);
+  assert.equal(ok({ phases: { request: 1 } }), true, "a timing without a measure still passes");
+  assert.equal(ok({ phases: {}, toolSchema: { ...sizes[0], extra: "x" } }), false);
+  assert.equal(ok({ phases: {}, toolSchema: { tools: -1, chars: 0, tokens: 0 } }), false);
+
+  // The workspace keeps only the first measure, and a turn with none has none.
+  const ws = makeWorkspace(t);
+  const run = { id: "r-measure", toolLoading: "deferred" };
+  const task = {};
+  ws.recordToolSchema(run, task, null);
+  assert.equal(run.toolSchema, undefined, "an unsent request leaves it unrecorded");
+  ws.recordToolSchema(run, task, { tools: 3, chars: 400, tokens: 100 });
+  ws.recordToolSchema(run, task, { tools: 9, chars: 4000, tokens: 1000 });
+  assert.deepEqual(run.toolSchema, { tools: 3, chars: 400, tokens: 100, loading: "deferred" });
+});
+
+test("the timing span carries the first request's prompt tokens apart from the whole turn's input, and null when unrecorded", async (t) => {
+  const ws = makeWorkspace(t);
+  const bot = ws.state.bots[0];
+  const chat = ws.chat(ws.createChat(bot.id));
+  const { turnClock } = await import("../desktop/turn-timing.mjs");
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const line = (run) => {
+    const task = { clock: turnClock() };
+    task.clock.mark("opened");
+    ws.recordTiming(chat, bot, run, task);
+    const file = readdirSync(join(ws.dir, "spans")).find((name) => name.startsWith("turn-timing-"));
+    return JSON.parse(readFileSync(join(ws.dir, "spans", file), "utf8").trim().split("\n").at(-1));
+  };
+  const measured = line({
+    id: "r-span",
+    model: { harness: "botkins", model: "opus" },
+    toolSchema: { tools: 20, chars: 32_000, tokens: 8000 },
+    usage: { input: 9000, cacheRead: 120_000, cacheWrite: 3000, requests: [{ input: 345, cacheRead: 14_531, cacheWrite: 18_536 }, { input: 8655, cacheRead: 105_469, cacheWrite: 0 }] },
+  });
+  assert.equal(measured.firstPromptTokens, 345 + 14_531 + 18_536);
+  assert.equal(measured.input, 9000, "the whole turn's input stays as it was");
+  assert.equal(measured.toolSchemaTokens, 8000);
+  const unmeasured = line({ id: "r-span-2", model: { harness: "pi", model: "opus" }, usage: { input: 10 } });
+  assert.equal(unmeasured.firstPromptTokens, null);
+  assert.equal(unmeasured.toolSchemaTokens, null);
 });

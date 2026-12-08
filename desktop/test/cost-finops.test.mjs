@@ -3,7 +3,7 @@
 // desktop and the phone draw with (src/shared/costMeter.ts). One set of numbers everywhere.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chatUsage, costText, groupKey, savingTips, usageFilters, usageReport, usageTurns } from "../desktop/usage.mjs";
+import { chatUsage, costText, groupKey, savingTips, usageFilters, usageReport, usageTurns, withoutSamples } from "../desktop/usage.mjs";
 import { usageAnswer, ownerTurn, usageTools } from "../desktop/usage-tool.mjs";
 import { addRequest, Pricer, parseRateTable, requestRow } from "../desktop/pricing/index.mjs";
 import { familyForTool } from "../desktop/tool-policy.mjs";
@@ -175,7 +175,8 @@ test("usage_report: own chat and bot always; another bot and the workspace only 
   assert.throws(() => usageAnswer(state, owner, { scope: "everything" }), /turn, chat, bot, workspace or job/);
   assert.throws(() => usageAnswer(state, owner, { scope: "bot", days: 3 }), /1, 7, 30 or 90/);
   // The JSON is the command line's: a report is usageReport's, a chat is chatUsage's.
-  assert.deepEqual(usageAnswer(state, owner, { scope: "workspace", days: 30 }).report, usageReport(state, { days: 30, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+  // less the samples behind each median, which only merging reports from several computers needs.
+  assert.deepEqual(usageAnswer(state, owner, { scope: "workspace", days: 30 }).report, withoutSamples(usageReport(state, { days: 30, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })));
 });
 
 test("usage_report: who counts as the owner, its family and that it's read-only", () => {

@@ -19,6 +19,7 @@
 //
 // No plan's sign-in, and no key, passes through a harness: it is added here (or stays in the
 // program that holds it), for the one request that needs it.
+import { requestToolSchema } from "../tool-schema-size.mjs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
@@ -80,6 +81,10 @@ export class Gateway {
     return this.claudeDeferral.getToolUsage(sessionKey);
   }
 
+  /** Subscribes to the tool-schema size of each Claude request as it goes out: listener(sessionKey, { tools, chars, tokens } | null). */
+  onClaudeRequest(listener) {
+    return this.claudeDeferral.onRequest(listener);
+  }
   /** Subscribes to per-session sent-tool metric updates when Claude gateway requests are prepared. */
   onClaudeToolUsage(listener) {
     return this.claudeDeferral.onToolUsage(listener);
@@ -364,6 +369,8 @@ export class Gateway {
     const effectiveSession = sessionKey || sessionIdFor(systemText, firstMsg);
     const prepared = this.claudeDeferral.prepareRequest(effectiveSession, body);
     const outgoing = prepared.body;
+    // The tool schemas this request carries in full, as it goes out (desktop/tool-schema-size.mjs).
+    this.claudeDeferral.notifyRequest(effectiveSession, requestToolSchema(outgoing?.tools));
     const streaming = outgoing.stream !== false;
     const whole = assemble();
     let began = false;

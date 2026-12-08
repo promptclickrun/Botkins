@@ -86,7 +86,6 @@ import {
   createClaudeGatewaySearchTool,
   createDeferralBridge,
   formatDeferredPromptLine,
-  eagerToolSchema,
   recentToolsForRun,
   resolveDeferralMode,
   toolLoadingFor,
@@ -227,11 +226,12 @@ import { memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, t
 import { Spaces } from "./spaces.mjs";
 import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
+import { toolSchemaField } from "./tool-schema-size.mjs";
 import { ordered, turnClock, writeTiming } from "./turn-timing.mjs";
 import { backfillChatTimes } from "./chat-times.mjs";
 import { PriceRefresh } from "./pricing/refresh.mjs";
 import { backfillRunPrices } from "./pricing/backfill.mjs";
-import { costText, runApiCost } from "./usage.mjs";
+import { costText, firstPromptTokens, runApiCost } from "./usage.mjs";
 import { meterOn } from "./providers/botkins/capabilities/meter.capability.mjs";
 import { usageTools } from "./usage-tool.mjs";
 
@@ -3548,8 +3548,8 @@ export class Workspace {
     const listed = prompt.record.tools.map((tool) => tool.name);
     const tools = this.stableTools(prompt, current, allowMcp);
     const onDemand = new Set([...loading].filter(([, how]) => how === "deferred").map(([name]) => name));
-    // The tool schemas the model gets in full on its first request, for Usage (usage.mjs, "prompt-size-v1").
-    if (run && !chat.helper) run.toolSchema = eagerToolSchema(tools, prepared, onDemand, toolLoadingFor(this.state.settings, provider.id));
+    // How this turn's tools load, for Usage; their size is measured on the first request sent (recordToolSchema).
+    if (run && !chat.helper) run.toolLoading = toolLoadingFor(this.state.settings, provider.id);
     // Tools the session found on demand before count as its own when a turn lacks them, as listed ones do.
     const had = Object.entries(prompt.record.loading ?? {}).filter(([, how]) => how === "deferred").map(([name]) => name);
     this.toolsFor(prompt, [...new Set([...listed, ...had])], current, { onDemand, seen });
@@ -5845,8 +5845,12 @@ export class Workspace {
         } else if (event.type === "session.todos_changed") {
           this.readSessionTodos(session, chat, run, task);
         } else if (event.type === "turn.timing") {
-          // A harness's own phases, each the time it was reached (desktop/turn-timing.mjs).
-          if (!event.agentId) task.clock?.merge(event.data?.phases);
+          // A harness's own phases, each the time it was reached (desktop/turn-timing.mjs), and the
+          // tool schemas of its first request as sent (desktop/tool-schema-size.mjs).
+          if (!event.agentId) {
+            task.clock?.merge(event.data?.phases);
+            this.recordToolSchema(run, task, event.data?.toolSchema);
+          }
         } else {
           if (event.type === "session.usage_info" && !event.agentId && event.data) {
             task.lastUsageInfo = { event, selection: run.model ?? chosen };
@@ -5866,9 +5870,16 @@ export class Workspace {
             if (recordCanvas(run, chat, task, this.metered(task.lastUsageInfo.event, task.lastUsageInfo.selection, task.claudeSessionKey))) this.notify();
           })
         : null;
+      // A Claude request through the gateway is measured as the gateway sends it, after the message went.
+      const unsubRequest = task.claudeSessionKey
+        ? this.harness?.gateway?.onClaudeRequest?.((sessionKey, toolSchema) => {
+            if (sessionKey === task.claudeSessionKey && task.sentAt) this.recordToolSchema(run, task, toolSchema);
+          })
+        : null;
       unsubscribe = () => {
         if (task.emitInnerToolEvent === handleTurnEvent) delete task.emitInnerToolEvent;
         unsubToolUsage?.();
+        unsubRequest?.();
         unsubTurnRaw();
       };
       if (task.stopped) return;
@@ -6131,6 +6142,17 @@ export class Workspace {
    * line in the day's timing file with what explains it (the harness, the model, whether the
    * session was new, the cache it read).
    */
+  /**
+   * Keeps the size of the tool schemas the turn's first model request really carried in full
+   * (run.toolSchema, "prompt-size-v1"): the first measure only. A turn whose request never went
+   * out, or whose harness can't tell, has none (Usage shows it as unavailable).
+   */
+  recordToolSchema(run, task, measured) {
+    const value = toolSchemaField(measured);
+    if (!run || !value || task?.toolSchemaRecorded) return;
+    if (task) task.toolSchemaRecorded = true;
+    run.toolSchema = { ...value, ...(run.toolLoading && { loading: run.toolLoading }) };
+  }
   recordTiming(chat, bot, run, task, about = null) {
     const clock = task.clock;
     if (!clock || !Object.keys(clock.phases).length) return;
@@ -6147,6 +6169,9 @@ export class Workspace {
       resumed: about?.resumed ?? task.session?.resumed ?? null,
       cacheRead: run.usage?.cacheRead ?? null,
       input: run.usage?.input ?? null,
+      // The first model request's prompt (input + cache read + cache write), apart from the whole turn's input.
+      firstPromptTokens: firstPromptTokens(run),
+      toolSchemaTokens: run.toolSchema?.tokens ?? null,
       phases,
     });
   }

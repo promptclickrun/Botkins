@@ -37,7 +37,7 @@ test("how a turn ended and what started it", () => {
 
 test("each row says how its turns went: typical time, first token, tools and endings", () => {
   const all = report();
-  assert.deepEqual(all.totals.performance, { medianMs: 30_000, firstTokenMs: 1200, firstTokenSamples: 2, firstPromptTokens: null, firstPromptSamples: 0, toolSchemaTokens: null, toolSchemaSamples: 0, toolsPerTurn: 1, finished: 2, failed: 1, stopped: 1, interrupted: 0 });
+  assert.deepEqual(all.totals.performance, { medianMs: 30_000, firstTokenMs: 1200, firstTokenSamples: 2, firstPromptTokens: null, firstPromptSamples: 0, toolSchemaTokens: null, toolSchemaSamples: 0, toolsPerTurn: 1, finished: 2, failed: 1, stopped: 1, interrupted: 0, samples: { firstTokenMs: [900, 1500], firstPromptTokens: [], toolSchemaTokens: [] } });
   const botkins = all.byHarness.find((row) => row.harness === "botkins");
   assert.deepEqual([botkins.performance.medianMs, botkins.performance.firstTokenMs, botkins.performance.firstTokenSamples, botkins.performance.toolsPerTurn], [40_000, 1200, 2, 1]);
   const codex = all.byHarness.find((row) => row.harness === "codex");
@@ -47,7 +47,7 @@ test("each row says how its turns went: typical time, first token, tools and end
   assert.equal(all.byHour[14].turns, 4, "started at 14:00 UTC");
   assert.deepEqual(all.byDay.at(-1).harnessTokens, { botkins: 220, codex: 220 });
   const none = usageReport({ ...state, runs: [] }, { days: 7, now, timeZone: "UTC" });
-  assert.deepEqual(none.totals.performance, { medianMs: null, firstTokenMs: null, firstTokenSamples: 0, firstPromptTokens: null, firstPromptSamples: 0, toolSchemaTokens: null, toolSchemaSamples: 0, toolsPerTurn: null, finished: 0, failed: 0, stopped: 0, interrupted: 0 });
+  assert.deepEqual(none.totals.performance, { medianMs: null, firstTokenMs: null, firstTokenSamples: 0, firstPromptTokens: null, firstPromptSamples: 0, toolSchemaTokens: null, toolSchemaSamples: 0, toolsPerTurn: null, finished: 0, failed: 0, stopped: 0, interrupted: 0, samples: { firstTokenMs: [], firstPromptTokens: [], toolSchemaTokens: [] } });
 });
 
 const tools = (extra = {}) => ({
@@ -173,7 +173,8 @@ test("prompt-size-v1: Usage › Harnesses and usage_report read first-prompt tok
     const pi = report.byHarness.find((row) => row.harness === "pi").performance;
     assert.deepEqual([pi.firstPromptTokens, pi.firstPromptSamples, pi.toolSchemaTokens, pi.toolSchemaSamples, pi.firstTokenMs], [null, 0, null, 0, null], "nothing recorded is null, never 0");
   }
-  assert.deepEqual(viaTool.byHarness, direct.byHarness, "the tool and the screen read the same rows");
+  const { withoutSamples } = await import("../desktop/usage.mjs");
+  assert.deepEqual(viaTool.byHarness, withoutSamples(direct.byHarness), "the tool and the screen read the same rows (less the raw samples)");
   const rows = compareRows(direct, "harnesses");
   const cell = (id, harness) => COMPARE_COLUMNS.find((c) => c.id === id).value(rows.find((r) => r.key === harness).totals);
   assert.equal(cell("toolSchema", "botkins"), "10K (2)");
@@ -186,4 +187,32 @@ test("prompt-size-v1: Usage › Harnesses and usage_report read first-prompt tok
   assert.equal(pi[cols.indexOf("median_tool_schema_tokens")], "", "the CSV leaves an unavailable value empty");
   const bk = lines.find((line) => line.startsWith("botkins,")).split(",");
   assert.equal(bk[cols.indexOf("median_tool_schema_tokens")], "10000");
+});
+
+test("prompt-size-v1: merged hosts take the pooled median of their samples, not an average of medians; an older host is marked approximate", async () => {
+  const { mergeUsageReports, COMPARE_COLUMNS, compareRows } = await import("../src/shared/usageView.ts");
+  const host = (id, list, withSamples = true) => {
+    const runs = list.map((v, i) => run(id + i, { model: { model: "opus", provider: "claude", harness: "botkins" }, firstTokenMs: v, toolSchema: { tools: 1, chars: v * 4, tokens: v }, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, requests: [{ input: v, cacheRead: 0, cacheWrite: 0 }] } }));
+    const r = usageReport({ bots: [{ id: "pip", name: "Pip" }], chats: [{ id: "c1", botId: "pip", title: "One" }], runs }, { days: 7, now, timeZone: "UTC" });
+    if (!withSamples) for (const row of [r.totals, ...r.byHarness, ...r.byModel, ...r.byBot]) delete row.performance.samples;
+    return r;
+  };
+  const a = host("a", [100, 100, 100]);
+  const b = host("b", [1000]);
+  const merged = mergeUsageReports([{ hostId: "a", hostName: "A", isPrimary: true, report: a }, { hostId: "b", hostName: "B", report: b }]);
+  for (const perf of [merged.totals.performance, merged.byHarness.find((r) => r.harness === "botkins").performance]) {
+    assert.deepEqual([perf.firstTokenMs, perf.firstPromptTokens, perf.toolSchemaTokens], [100, 100, 100], "pooled median of [100,100,100,1000]");
+    assert.deepEqual([perf.firstTokenSamples, perf.firstPromptSamples, perf.toolSchemaSamples], [4, 4, 4]);
+    assert.equal(perf.approximate, undefined);
+  }
+  // An older host without samples: the weighted average (325), labeled approximate in the table.
+  const old = mergeUsageReports([{ hostId: "a", hostName: "A", isPrimary: true, report: a }, { hostId: "b", hostName: "B", report: host("b", [1000], false) }]);
+  assert.equal(old.totals.performance.toolSchemaTokens, 325);
+  assert.deepEqual(old.totals.performance.approximate, ["firstTokenMs", "firstPromptTokens", "toolSchemaTokens"]);
+  const row = compareRows(old, "harnesses").find((r) => r.key === "botkins");
+  assert.equal(COMPARE_COLUMNS.find((c) => c.id === "toolSchema").value(row.totals), "≈325 (4)");
+  // usage_report leaves the samples out.
+  const { usageAnswer } = await import("../desktop/usage-tool.mjs");
+  const answer = usageAnswer({ bots: [{ id: "pip", name: "Pip" }], chats: [{ id: "c1", botId: "pip", title: "One" }], runs: [] }, { bot: { id: "pip" }, chat: { id: "c1", botId: "pip", messages: [] }, run: { id: "x" }, owner: true }, { scope: "workspace", days: 7 }, { now, timeZone: "UTC" });
+  assert.equal(JSON.stringify(answer).includes('"samples":{"firstTokenMs"'), false);
 });
