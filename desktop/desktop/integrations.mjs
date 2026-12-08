@@ -678,7 +678,7 @@ export class Integrations {
     const server = this.server(id);
     const upstream = this.ws.mcpApps.connect(server);
     // Taken before the wait: a list from settings the server no longer has is not kept.
-    const commit = this.ws.mcpApps.commitGuard?.(server);
+    const commit = this.ws.mcpApps.commitGuard?.(server, undefined, { ordered: true });
     try {
       const tools = await upstream.tools();
       if (commit) this.ws.mcpApps.listed(server, tools, commit);

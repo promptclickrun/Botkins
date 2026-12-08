@@ -393,8 +393,10 @@ test("failed list keeps rows", async (t) => {
   // A call to the cold server's tool fails with an error, and is logged; the tools stay.
   const routed = await ws.mcpApps.prepare(ws.state.bots[0], { routeAll: true });
   const echo = ws.mcpApps.tools(ws.state.bots[0], null, null, null, routed).find((t) => t.name === "clock__get_time");
-  await assert.rejects(echo.handler({}), /ECONNREFUSED/);
-  assert.ok(logged.some((line) => /ECONNREFUSED/.test(line)));
+  // (A cold call lists first, to check the tool against the server's current list: that list is what fails here.)
+  const before = logged.length;
+  await assert.rejects(echo.handler({}), /ENOENT/);
+  assert.ok(logged.slice(before).some((line) => /^mcp: clock mcp_unreachable .*ENOENT/.test(line)));
   assert.deepEqual(await names(ws), ["echo", "get_time"]);
 });
 
@@ -518,4 +520,21 @@ test("work that ends after a removal writes nothing back, and a refresh by age a
   assert.deepEqual(await names(again), ["echo", "get_time"]);
   for (let i = 0; i < 100 && !again.mcpApps.catalog.toolsFor("clock-id").some((d) => d.name === "fresh"); i++) await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(await names(again), ["fresh"]);
+});
+
+test("a call is refused when its server changed while the person was asked", async (t) => {
+  const { make, server, names } = catalogSetup(t, { tools: [tool("set_alarm", { annotations: {} })] });
+  const ws = make();
+  const bot = ws.state.bots[0];
+  await names(ws);
+  const routed = await ws.mcpApps.prepare(bot, { routeAll: true });
+  const chatId = ws.createChat(bot.id);
+  const task = { stopped: false };
+  ws.active.set(chatId, task);
+  ws.interactions.permission = async () => {
+    server(ws).args = [FIXTURE, "--elsewhere"];
+    return { allow: true };
+  };
+  const [alarm] = ws.mcpApps.tools(bot, ws.chat(chatId), { id: "r" }, task, routed);
+  await assert.rejects(alarm.handler({}), /changed while you were asked/);
 });

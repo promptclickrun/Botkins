@@ -51,6 +51,8 @@ const MAX_CARDS = 6;
 const MAX_DOMAINS = 16;
 const CALL_MS = 120_000;
 const OPEN_MS = 15_000;
+/** How long a call waits for its server's current tool list before it runs (or is refused). */
+const VERIFY_MS = OPEN_MS;
 /**
  * How long a turn waits for the first tool list of a server that has none in the catalog yet (first
  * contact: once per server and settings). A server with catalog rows is served from them at once,
@@ -347,6 +349,8 @@ export class McpApps {
     this.listing = new Map();
     /** server id (or "plugin:<id>") → a count bumped on removal, so work that started before writes nothing after. */
     this.generations = new Map();
+    /** server id → the start order of the newest list written for it. */
+    this.lastListSeq = new Map();
     /** "<id> <key>" → the re-list a tools/list_changed queued behind the list in flight. */
     this.relisting = new Map();
     this.prune();
@@ -439,7 +443,7 @@ export class McpApps {
     // A refresh (age, settings, list_changed) asks the server again rather than taking the connection's copy.
     if (fresh) up.list = null;
     const cached = up.list;
-    const commit = this.commitGuard(server, ident);
+    const commit = this.commitGuard(server, ident, { ordered: true });
     const work = Promise.resolve()
       .then(() => up.tools())
       .then(
@@ -448,7 +452,7 @@ export class McpApps {
           return tools;
         },
         (error) => {
-          if (commit()) this.noteFailure(server, error);
+          if (commit(false)) this.noteFailure(server, error);
           throw error;
         },
       )
@@ -462,9 +466,18 @@ export class McpApps {
    * Whether work that started now may still write the catalog when it ends: the server is still
    * configured with the same settings, and was not removed (or its plugin uninstalled) meanwhile.
    */
-  commitGuard(server, ident = this.identity(server)) {
+  commitGuard(server, ident = this.identity(server), { ordered = false } = {}) {
     const generation = this.generation(ident.id);
-    return () => this.generation(ident.id) === generation && this.configured(server) && this.identity(server).key === ident.key;
+    // A list started later wins over one started earlier that ends after it (`ordered` lists only).
+    const seq = ordered ? (this.listSeq = (this.listSeq ?? 0) + 1) : 0;
+    return (write = true) => {
+      if (this.generation(ident.id) !== generation || !this.configured(server) || this.identity(server).key !== ident.key) return false;
+      if (!ordered) return true;
+      if (!write) return (this.lastListSeq.get(ident.id) ?? 0) <= seq;
+      if ((this.lastListSeq.get(ident.id) ?? 0) > seq) return false;
+      this.lastListSeq.set(ident.id, seq);
+      return true;
+    };
   }
   generation(id) {
     const plugin = /^plugin-mcp:([^:]+):/.exec(id)?.[1];
@@ -486,7 +499,7 @@ export class McpApps {
     });
   }
   /** A list Botkins made elsewhere (Settings' Test): into the catalog, if the server is still as it was when the list began (`commit`). */
-  listed(server, tools, commit = this.commitGuard(server)) {
+  listed(server, tools, commit = this.commitGuard(server, undefined, { ordered: true })) {
     if (commit()) this.catalog.replace(this.identity(server), this.cleanTools(tools));
   }
   /**
@@ -499,8 +512,11 @@ export class McpApps {
     const queued = this.relisting?.get(slot);
     if (queued) return queued;
     const held = this.listing.get(slot);
+    const commit = this.commitGuard(server, ident);
     const work = (held ? held.catch(() => {}) : Promise.resolve()).then(() => {
       this.relisting.delete(slot);
+      // Removed (or its plugin reinstalled) while it waited: nothing is listed for it.
+      if (!commit()) return null;
       return this.fetchList(server, null, { fresh: true });
     });
     this.relisting.set(slot, work);
@@ -670,7 +686,7 @@ export class McpApps {
         continue;
       }
       const first = this.firstList(server);
-      if (first) firsts.push({ server, first });
+      if (first) firsts.push({ server, first, commit: this.commitGuard(server, ident) });
     }
     if (firsts.length) {
       const waiting = new Set(firsts);
@@ -690,7 +706,7 @@ export class McpApps {
         if (waiting.has(item)) {
           // Still listing: it goes on in the background and fills the catalog for the next turn.
           this.markFailed(item.server);
-          this.noteFailure(item.server, new Error("no tool list within " + Math.round(this.firstListMs / 1000) + "s of first contact"), "mcp_timeout");
+          if (item.commit()) this.noteFailure(item.server, new Error("no tool list within " + Math.round(this.firstListMs / 1000) + "s of first contact"), "mcp_timeout");
           continue;
         }
         const list = this.catalog.toolsFor(this.identity(item.server).id);
@@ -792,19 +808,40 @@ export class McpApps {
    */
   async invoke({ bot, chat, run, task }, server, stored, args) {
     const ident = this.identity(server);
-    // The server's current list decides whether the tool exists and whether it only reads (and so whether to
-    // ask), never the definition the turn began with: rows listed under other settings are listed again first.
-    if (this.catalog.stale(ident.id, ident.key)) await this.fetchList(server, null, { fresh: true });
-    const tool = this.catalog.toolsFor(ident.id)?.find((item) => item?.name === stored.name) ?? (this.catalog.has(ident.id) ? null : stored);
+    // Taken before anything waits: if the server's settings change meanwhile (or it is removed), the call stops.
+    const commit = this.commitGuard(server, ident);
+    // The server's current list decides whether the tool exists and whether it only reads (and so whether to ask),
+    // never the definition the turn began with: a cold connection, rows from other settings, or a change the
+    // server announced are listed first, for at most VERIFY_MS.
+    const slot = ident.id + " " + ident.key;
+    const held = this.upstreams.get(server.id);
+    const pending = this.relisting.get(slot) ?? this.listing.get(slot);
+    if (pending || this.catalog.stale(ident.id, ident.key) || !held?.list || held.closed || held.key !== ident.key) {
+      let timer;
+      try {
+        await Promise.race([
+          pending ?? this.fetchList(server, null, { fresh: true }),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(server.name + " didn't list its tools within " + VERIFY_MS / 1000 + "s, so " + stored.name + " wasn't run.")), VERIFY_MS);
+            timer.unref?.();
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    if (!commit()) throw new Error(server.name + " changed while this call waited, so " + stored.name + " wasn't run. Search for it again.");
+    const tool = this.catalog.toolsFor(ident.id)?.find((item) => item?.name === stored.name);
     if (!tool || !visibilityOf(tool).has("model")) throw new Error(server.name + " no longer has " + stored.name + ". Its tool list was refreshed; search again.");
     if (run?.proactive && !(tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true)) throw new Error(server.name + " / " + tool.name + " may change something, so a background check can't use it.");
     if (tool.annotations?.readOnlyHint !== true) {
       const label = server.name + " / " + tool.name;
       const decision = chat && task ? await this.ws.interactions.permission(chat, task, { kind: "mcp", toolName: tool.name, title: "Use " + label + "?", label, preview: displayValue(args, Infinity), remember: ["MCP tool " + server.name + "/" + tool.name, server.name, tool.name], readOnly: false }) : { allow: false };
       if (!decision.allow) throw new Error("The person didn't allow " + label + ".");
+      // What was approved goes only where it was approved for.
+      if (!commit()) throw new Error(server.name + " changed while you were asked, so " + tool.name + " wasn't run.");
     }
     const upstream = this.upstream(server);
-    const commit = this.commitGuard(server, ident);
     let result;
     try {
       result = await upstream.call(tool.name, args, { turn: run?.id ?? null });
