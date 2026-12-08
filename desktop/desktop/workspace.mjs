@@ -3721,12 +3721,18 @@ export class Workspace {
       if (task.routerHold) dropHeld(task);
       return text;
     }
-    if (next?.replace) {
+    if (next?.outcome === "replaced") {
       // Repaired: the draft's text (held, never shown) goes; the repair's reply is the turn's one reply.
       dropHeld(task);
       task.routerHold = false;
       record.replaced = true;
       return next.replace;
+    }
+    if (task.routerHold && next?.outcome !== "accepted") {
+      // Not accepted and not repaired (a failed or empty repair, a router error): the draft is never shown.
+      dropHeld(task);
+      task.routerHold = false;
+      return ROUTER_DRAFT_FAILED;
     }
     if (task.routerHold) {
       // Accepted: the draft's updates are shown now, in order, then its reply.
@@ -3741,7 +3747,7 @@ export class Workspace {
       this.notify();
     }
     // The draft was accepted but couldn't be applied: the person is told where the work is kept.
-    if (next?.append) return (text || task.stream || "") + next.append;
+    if (next?.outcome === "accepted" && next.append) return (text || task.stream || "") + next.append;
     if (!next?.revise) return text;
     const step = routeStep(run, { kind: "revise", ...(record.parent?.model && { model: record.parent.model }), ...(record.parent?.provider && { provider: record.parent.provider }) });
     const from = run.usage?.requests?.length ?? 0;
@@ -5114,6 +5120,11 @@ export class Workspace {
           delete task.filterDetail;
           delete task.failoverDetail;
           if ((await this.retryFiltered(error, chat, bot, run, task)) || (await this.retryHeld(error, chat, bot, run, task)) || this.retryConnection(error, run, task)) break;
+          // A held Botkins Router Cascade draft is dropped, never kept as this speaker's update.
+          if (task.routerHold) {
+            dropHeld(task);
+            task.routerHold = false;
+          }
           commitInterim(chat, run, task);
           endCall(call, "failed");
           failureEnding = turnEnding(error);
@@ -6892,3 +6903,6 @@ function dropHeld(task) {
   delete task.heldInterims;
   if (task.run?.recovery) delete task.run.recovery.draft;
 }
+
+/** What the person reads when a Cascade draft was not accepted and no repair finished (the draft is never shown). */
+export const ROUTER_DRAFT_FAILED = "Botkins Router couldn't finish this: the first attempt didn't pass review and the fix didn't complete, so nothing was changed. Please try again.";

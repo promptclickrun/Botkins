@@ -22,7 +22,9 @@ import {
   revisePrompt,
   routerChoice,
 } from "../desktop/router.mjs";
-import { applySandbox, createSandbox, diffTrees, isSecretPath, removeSandbox, snapshot, sweepRouterSandboxes } from "../desktop/router-sandbox.mjs";
+import { applySandbox, changedPaths, createSandbox, diffTrees, isKept, isSecretPath, keepSandbox, LIMITS, removeSandbox, snapshot, sweepRouterSandboxes } from "../desktop/router-sandbox.mjs";
+import { ROUTER_DRAFT_FAILED } from "../desktop/workspace.mjs";
+import { mkdirSync, renameSync, utimesSync as touch } from "node:fs";
 import { symlinkSync, utimesSync } from "node:fs";
 import * as routerModule from "../desktop/router.mjs";
 
@@ -190,7 +192,7 @@ test("sandbox safety: the repo's textconv never runs, secret-looking files are w
   const diff = await diffTrees(dir, before, after, { withhold: true });
   assert.equal(existsSync(marker), false, "the repository's textconv program did not run");
   assert.match(diff, /\+export const add = \(a, b\) => a \+ b;/);
-  assert.match(diff, /diff --git a\/\.env b\/\.env\n\(contents withheld/);
+  assert.match(diff, /"\.env": changed; contents withheld/);
   assert.doesNotMatch(diff, /sk-live-123/, "a secret in a new file never reaches a critic");
   assert.ok(isSecretPath("config/id_ed25519") && isSecretPath("a/b/server.pem") && !isSecretPath("src/env.ts"));
   // A folder reached through a symlink maps to the same place in the worktree.
@@ -215,7 +217,7 @@ const BROKEN = "export const add = (a, b) => a * b;\n";
  * broken edit at first; the revise or the repair fixes it), a critic or judge answers as told, and every send
  * reports usage so accounting can be read.
  */
-function setup(t, { critic = "No problems.", judge = "SCORE: 4\nok", tierP = { fast: 0.05, balanced: 0.15, frontier: 0.8 }, models, gate, reasoning = 0.8, complexity, interim, onJudge } = {}) {
+function setup(t, { critic = "No problems.", judge = "SCORE: 4\nok", tierP = { fast: 0.05, balanced: 0.15, frontier: 0.8 }, models, gate, reasoning = 0.8, complexity, interim, onJudge, rootWrites, workerReply, rootThrows } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-one-root-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const log = { sent: [], opened: [] };
@@ -243,13 +245,20 @@ function setup(t, { critic = "No problems.", judge = "SCORE: 4\nok", tierP = { f
           session.emit({ type: "assistant.message_delta", data: { messageId: messageId + ":u", deltaContent: said } });
           session.emit({ type: "tool.execution_start", data: { toolCallId: messageId + ":t", toolName: "bash", arguments: { command: "ls" } } });
           session.emit({ type: "tool.execution_complete", data: { toolCallId: messageId + ":t", success: true, result: { content: "app.js" } } });
+          // Then a second update is streaming when the model fails.
+          if (rootThrows && kind === "root") {
+            session.emit({ type: "assistant.message_delta", data: { messageId: messageId + ":v", deltaContent: "DRAFT-TAIL partial" } });
+            session.emit({ type: "session.error", data: { errorType: "query", message: "model refused the request" } });
+            throw new Error("model refused the request");
+          }
         }
+        if (rootWrites && kind === "root" && folder) rootWrites(folder);
         let reply = "answer from " + config?.model;
         if (kind === "critic") reply = typeof critic === "function" ? critic(config?.model) : critic;
         else if (kind === "judge") reply = judge;
         else if ((kind === "root" || kind === "revise" || kind === "worker") && folder && existsSync(join(folder, "app.js"))) {
           writeFileSync(join(folder, "app.js"), kind === "root" ? BROKEN : FIXED);
-          reply = kind === "root" ? "Changed add." : kind === "revise" ? "Fixed the sign after review." : "Repaired add.";
+          reply = kind === "root" ? "Changed add." : kind === "revise" ? "Fixed the sign after review." : workerReply ?? "Repaired add.";
         }
         session.emit({ type: "assistant.usage", data: { model: config?.model, inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0 } });
         session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: reply } });
@@ -642,4 +651,169 @@ test("the Botkins harness rebuilds a session whose output cap changed", async ()
   const src = read(new URL("../desktop/providers/botkins/host/runtime.mjs", import.meta.url), "utf8");
   const keys = src.match(/compatible\(spec\) \{[\s\S]*?\[([^\]]+)\]\.every/)[1];
   assert.match(keys, /"maxOutputTokens"/);
+});
+
+// ── Sentinel: privacy, failed repairs, kept work, incomplete diffs ────────────────────────────────
+
+const SECRET = "PRIVATE-7f3a9c-never-send";
+test("withheld diff: quoted (non-ASCII, spaced) paths, renames and copies of a secret file never carry its contents", async (t) => {
+  const dir = repo(t);
+  const data = mkdtempSync(join(tmpdir(), "botkins-one-root-data-"));
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  mkdirSync(join(dir, "dossier-é"));
+  writeFileSync(join(dir, "dossier-é", "id_rsa"), "-----BEGIN-----\n" + SECRET + "-old\n");
+  writeFileSync(join(dir, "keep.env"), "x\n");
+  writeFileSync(join(dir, ".env"), "TOKEN=" + SECRET + "-committed\nA=1\nB=2\nC=3\n");
+  gitIn(dir, "add", "-A");
+  gitIn(dir, "commit", "-qm", "base");
+  const before = await snapshot(dir, join(data, "scratch"));
+  // A new secret under a quoted directory, one under a spaced name, a rename of a secret to a plain name, and a copy.
+  mkdirSync(join(dir, "dossier-é", "sub dir"));
+  writeFileSync(join(dir, "dossier-é", ".env"), "TOKEN=" + SECRET + "-new\n");
+  writeFileSync(join(dir, "dossier-é", "sub dir", "creds.pem"), SECRET + "-pem\n");
+  renameSync(join(dir, "dossier-é", "id_rsa"), join(dir, "dossier-é", "notes.txt"));
+  writeFileSync(join(dir, "copy.txt"), "TOKEN=" + SECRET + "-committed\nA=1\nB=2\nC=3\n");
+  writeFileSync(join(dir, "app.js"), FIXED);
+  const after = await snapshot(dir, join(data, "scratch"));
+  const changes = await changedPaths(dir, before, after);
+  assert.ok(changes.some((c) => c.paths.includes("dossier-é/.env")), "NUL metadata gives the real (unquoted) path");
+  const diff = await diffTrees(dir, before, after, { withhold: true });
+  assert.ok(!diff.includes(SECRET), "no secret contents in the diff:\n" + diff);
+  assert.match(diff, /\+export const add = \(a, b\) => a \+ b;/, "plain changes still shown");
+  for (const p of ["dossier-é/.env", "dossier-é/sub dir/creds.pem", "dossier-é/notes.txt", "copy.txt"]) assert.ok(diff.includes(JSON.stringify(p)), "named as withheld: " + p);
+});
+
+test("withheld diff, end to end: a secret written under a quoted path or renamed never reaches a critic's or the judge's prompt", async (t) => {
+  for (const [pattern, opts, pool, level] of [["critique", {}, ultraPool, "ultra"], ["cascade", { judge: "SCORE: 4\nok", ...CASCADE }, balancedPool, "balanced"]]) {
+    const folder = repo(t);
+    writeFileSync(join(folder, "server.key"), SECRET + "-key\n");
+    gitIn(folder, "add", "-A");
+    gitIn(folder, "commit", "-qm", "key");
+    const { ws, log } = setup(t, { ...opts, critic: "No problems.", rootWrites: (dir) => {
+      mkdirSync(join(dir, "données"), { recursive: true });
+      writeFileSync(join(dir, "données", ".env.local"), "TOKEN=" + SECRET + "\n");
+      renameSync(join(dir, "server.key"), join(dir, "README-key.txt"));
+    } });
+    await ws.setRouter({ enabled: true, pool });
+    const chatId = pattern === "cascade" ? cascadeChat(ws, folder) : projectChat(ws, folder);
+    await ws.setModel("chat", chatId, routerChoice(level));
+    await ws.send(chatId, pattern === "cascade" ? "find the race in the scheduler and fix it" : "fix add in app.js and run the tests");
+    await settle(ws);
+    const legs = log.sent.filter((s) => s.kind === "critic" || s.kind === "judge");
+    assert.ok(legs.length >= 1, pattern + ": a leg ran");
+    for (const l of legs) {
+      assert.ok(!l.prompt.includes(SECRET), pattern + " " + l.kind + " prompt has no secret");
+      assert.match(l.prompt, /données\/\.env\.local/);
+    }
+  }
+});
+
+test("Cascade: a rejected draft whose repair fails or comes back empty is never shown; one fixed notice; nothing applied", async (t) => {
+  const folder = repo(t);
+  const { ws, log, dataDir } = setup(t, { judge: "SCORE: 1\n- wrong", interim: "DRAFT-UPDATE: looking", workerReply: "", ...CASCADE });
+  await ws.setRouter({ enabled: true, pool: balancedPool });
+  const chatId = cascadeChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  const channelLines = [];
+  const original = ws.channels?.handleInterim?.bind(ws.channels);
+  if (ws.channels) ws.channels.handleInterim = async (chat, r) => (channelLines.push(chat.messages.at(-1)?.text), original?.(chat, r));
+  await ws.send(chatId, "find the race in the scheduler and fix it");
+  await settle(ws);
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.ok(log.sent.some((s) => s.kind === "worker"), "the repair ran");
+  assert.deepEqual(turnMessages(ws, chatId, run).map((m) => m.text), [ROUTER_DRAFT_FAILED]);
+  const all = JSON.stringify(ws.chat(chatId).messages);
+  assert.ok(!all.includes("DRAFT-UPDATE") && !all.includes("Changed add."), "no draft update or draft reply in the transcript");
+  assert.deepEqual(channelLines, []);
+  assert.equal(run.recovery?.draft, undefined);
+  assert.equal(run.router.failed, "repair-failed");
+  assert.equal(readFileSync(join(folder, "app.js"), "utf8"), "export const add = (a, b) => a - b;\n", "nothing applied");
+  assert.deepEqual(readdirSync(join(dataDir, "worktrees")).filter((n) => n.startsWith("router-")), []);
+});
+
+test("Cascade: a root that fails mid-draft (after an update and a tool call) leaves no draft text, one-bot and project speaker", async (t) => {
+  for (const speaker of [false, true]) {
+    const folder = repo(t);
+    const { ws } = setup(t, { interim: "DRAFT-UPDATE: half done", rootThrows: true, ...CASCADE });
+    await ws.setRouter({ enabled: true, pool: balancedPool });
+    let chatId;
+    if (speaker) {
+      chatId = ws.projects.projectChat(ws.projects.create({ name: "Repo", folder }), "pip");
+      ws.chat(chatId).approval = "all";
+    } else chatId = cascadeChat(ws, folder);
+    await ws.setModel("chat", chatId, routerChoice("balanced"));
+    const channelLines = [];
+    const original = ws.channels?.handleInterim?.bind(ws.channels);
+    if (ws.channels) ws.channels.handleInterim = async (chat, r) => (channelLines.push(chat.messages.at(-1)?.text), original?.(chat, r));
+    await ws.send(chatId, "find the race in the scheduler and fix it");
+    await settle(ws);
+    const run = ws.state.runs.find((r) => r.chatId === chatId);
+    assert.ok(["cascade"].includes(run.router?.pattern), (speaker ? "speaker" : "one-bot") + " routed as cascade: " + run.router?.pattern);
+    assert.equal(run.status, "Needs you");
+    assert.ok(!/DRAFT-UPDATE|DRAFT-TAIL/.test(JSON.stringify(ws.chat(chatId).messages)), (speaker ? "speaker" : "one-bot") + ": no draft text kept");
+    assert.deepEqual(channelLines, []);
+    assert.equal(run.recovery?.draft, undefined);
+  }
+});
+
+test("kept work survives the startup sweep, however old; an abandoned worktree does not", async (t) => {
+  const dir = repo(t);
+  const data = mkdtempSync(join(tmpdir(), "botkins-one-root-data-"));
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const kept = await createSandbox(dir, data, "kept");
+  const gone = await createSandbox(dir, data, "gone");
+  writeFileSync(join(kept.path, "app.js"), FIXED);
+  await keepSandbox(kept);
+  assert.ok(isKept(kept.path));
+  const old = new Date(Date.now() - 48 * 60 * 60_000);
+  for (const p of [kept.path, gone.path]) touch(p, old, old);
+  await sweepRouterSandboxes(data);
+  assert.equal(readFileSync(join(kept.path, "app.js"), "utf8"), FIXED, "kept work is still there");
+  assert.equal(existsSync(gone.path), false, "the abandoned one is swept");
+  gitIn(dir, "worktree", "prune");
+  assert.match(gitIn(dir, "worktree", "list"), /router-kept/, "git keeps the locked worktree through a prune");
+});
+
+test("incomplete git output is an error: a diff past the output cap is never applied or sent, and the work is kept", async (t) => {
+  const dir = repo(t);
+  const data = mkdtempSync(join(tmpdir(), "botkins-one-root-data-"));
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const cap = LIMITS.maxBuffer;
+  t.after(() => (LIMITS.maxBuffer = cap));
+  const box = await createSandbox(dir, data, "big");
+  writeFileSync(join(box.path, "app.js"), FIXED + "// " + "x".repeat(4000) + "\n");
+  writeFileSync(join(box.path, "b.js"), "y".repeat(4000) + "\n");
+  const now = await snapshot(box.path, join(data, "scratch"));
+  LIMITS.maxBuffer = 1000;
+  assert.equal(await diffTrees(box.path, box.base, now), null, "an overflowing diff is null, not partial");
+  assert.equal(await diffTrees(box.path, box.base, now, { withhold: true }), null);
+  const result = await applySandbox(box, data);
+  assert.equal(result.applied, false);
+  assert.match(result.error, /couldn't be read in full/);
+  assert.equal(readFileSync(join(dir, "app.js"), "utf8"), "export const add = (a, b) => a - b;\n", "nothing applied");
+  LIMITS.maxBuffer = cap;
+  assert.equal(existsSync(join(box.path, "b.js")), true, "the sandbox still holds the work");
+  await removeSandbox(box);
+});
+
+test("Cascade accept with an incomplete diff: nothing applied, the worktree kept and named, and it survives a sweep", async (t) => {
+  const folder = repo(t);
+  const cap = LIMITS.maxBuffer;
+  t.after(() => (LIMITS.maxBuffer = cap));
+  const { ws, dataDir } = setup(t, { judge: "SCORE: 5\ngreat", onJudge: () => (LIMITS.maxBuffer = 40), ...CASCADE });
+  await ws.setRouter({ enabled: true, pool: balancedPool });
+  const chatId = cascadeChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  await ws.send(chatId, "find the race in the scheduler and fix it");
+  await settle(ws);
+  LIMITS.maxBuffer = cap;
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.equal(readFileSync(join(folder, "app.js"), "utf8"), "export const add = (a, b) => a - b;\n");
+  const msg = turnMessages(ws, chatId, run).at(-1).text;
+  const kept = msg.match(/kept in (.+)\.\)$/)?.[1];
+  assert.ok(kept && existsSync(kept), "the worktree is kept: " + msg);
+  const old = new Date(Date.now() - 48 * 60 * 60_000);
+  touch(kept, old, old);
+  await sweepRouterSandboxes(dataDir);
+  assert.equal(readFileSync(join(kept, "app.js"), "utf8"), BROKEN, "still there after an aged startup sweep");
 });

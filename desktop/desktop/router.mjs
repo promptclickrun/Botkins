@@ -30,7 +30,7 @@ import { meterLimit } from "./modeldetails.mjs";
 import { turnLive } from "./child-work.mjs";
 import { modelSwitchMessage } from "./model-switch.mjs";
 import { recordCanvas } from "./canvas.mjs";
-import { createSandbox, applySandbox, removeSandbox, snapshot, diffTrees, repoRoot } from "./router-sandbox.mjs";
+import { createSandbox, applySandbox, keepSandbox, removeSandbox, snapshot, diffTrees, repoRoot } from "./router-sandbox.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -1589,14 +1589,29 @@ export class Router {
    *   notes; its reply replaces the draft's (`{ replace }`), and its work is applied.
    * Every leg's tokens go on run.usage.requests with its role. Never throws.
    */
+  /**
+   * After the root's turn. Returns what the caller does with the turn's reply:
+   * - null: nothing more (Critique with no finding, no change, or a stop);
+   * - `{ revise }`: Critique found problems; one more turn in the SAME root session with this prompt;
+   * - `{ outcome: "accepted", append? }`: the Cascade draft was judged >= 3 (and applied, or `append` says why not);
+   * - `{ outcome: "replaced", replace }`: a stronger model repaired it; `replace` is the turn's reply;
+   * - `{ outcome: "failed" }`: a Cascade draft was not accepted and no repair finished (or the router failed); the
+   *   draft must not be shown. A Cascade only ever shows its draft on "accepted".
+   * Every leg's tokens go on run.usage.requests with its role. Never throws.
+   */
   async afterTurn(chat, bot, run, task, { said = "", record = run.router } = {}) {
     const plan = record?.plan;
     if (!plan || plan.done) return null;
     plan.done = true;
     const live = () => !task.stopped && !task.ended && !this.ws.closing;
+    const cascade = plan.pattern === "cascade";
+    const failed = (why) => {
+      record.failed = why;
+      return { outcome: "failed" };
+    };
     try {
       for (const row of (run.usage?.requests ?? []).slice(plan.requestsFrom)) if (!row.agent && !row.role) row.role = "root";
-      if (!live()) return null;
+      if (!live()) return cascade ? failed("stopped") : null;
       const router = this.settings;
       const catalog = await this.ws.models().catch(() => []);
       const env = this.env(catalog);
@@ -1605,9 +1620,16 @@ export class Router {
       const where = plan.sandbox ? plan.sandbox.path : plan.workFolder;
       const base = plan.sandbox?.base ?? plan.base;
       const now = base && where ? await snapshot(where, join(this.ws.dir, "scratch", "router")) : null;
-      const diff = this.scrub(base && now ? await diffTrees(where, base, now, { withhold: true }) : "");
+      // Null: git couldn't give the diff in full (or its file list), so nothing of it is sent (fail closed).
+      const raw = base && now ? await diffTrees(where, base, now, { withhold: true }) : "";
+      if (raw === null) record.diff = "unreadable";
+      const diff = raw === null ? "(the changes couldn't be read in full; none are shown)" : this.scrub(raw);
       const evidence = { request, reply: this.scrub(said), diff, checks: this.scrub(lastCheckOutput(run, plan.startedAt)) };
-      if (plan.pattern === "critique") {
+      if (!cascade) {
+        if (raw === null) {
+          record.skipped = "diff-unreadable";
+          return null;
+        }
         if (!diff.trim()) {
           record.skipped = "no-changes";
           return null;
@@ -1622,20 +1644,25 @@ export class Router {
       // Cascade.
       const verdict = await this.judgeWork(chat, run, task, { router, env, evidence, exclude: [plan.root], family: plan.family, record, level: plan.level, efforts: plan.efforts, hard: plan.hard });
       record.judge = verdict ? { score: verdict.score, accepted: verdict.accepted } : { accepted: false, error: true };
-      if (!live()) return null;
-      if (verdict?.accepted) return this.applyDraft(run, record, plan, live);
+      if (!live()) return failed("stopped");
+      if (verdict?.accepted) {
+        const applied = await this.applyDraft(run, record, plan, live);
+        if (!live() && record.applied?.error) return failed("stopped");
+        return { outcome: "accepted", ...(applied?.append && { append: applied.append }) };
+      }
       record.escalated = verdict ? "judge-rejected" : "judge-unavailable";
       const ctx = workerContext({ message: request, recent: this.recent(chat, run.id, { roleOnly: true }).map((m) => ({ from: m.from, text: this.scrub(m.text) })), attachments: message?.attachments ?? [] });
       const body = repairTask(ctx, { reply: evidence.reply, diff, notes: verdict?.notes ?? "", score: verdict?.score, writable: plan.writable });
       const fixed = await this.work(chat, bot, run, task, { selection: plan.repair, body: this.scrub(body), label: "Repair", role: "repair", tier: plan.repair.tier, writable: plan.writable, ...(plan.sandbox ? { folder: plan.sandbox.folder } : plan.workFolder && { folder: plan.workFolder }) }, record);
       for (const row of run.usage?.requests ?? []) if (row.agent && !row.role && (run.route ?? []).some((s) => s.kind === "repair" && s.agentId === row.agent)) row.role = "repair";
-      if (!fixed || !live()) return null;
+      if (!live()) return failed("stopped");
+      if (typeof fixed !== "string" || !fixed.trim()) return failed("repair-failed");
       const applied = await this.applyDraft(run, record, plan, live);
-      return { replace: this.scrub(fixed) + (applied?.append ?? "") };
+      return { outcome: "replaced", replace: this.scrub(fixed) + (applied?.append ?? "") };
     } catch (error) {
       record.fallback ??= "router-error";
       console.error("Botkins Router after the turn:", error?.message ?? error);
-      return null;
+      return cascade ? failed("router-error") : null;
     }
   }
   /** Applies an accepted or repaired Cascade's sandbox to the chat's folder. Returns `{ append }` when it couldn't. */
@@ -1646,8 +1673,10 @@ export class Router {
     const result = await applySandbox(box, this.ws.dir, { live });
     record.applied = result.applied ? { files: result.files } : { files: result.files, error: result.error };
     if (result.applied) return null;
-    // Kept, not lost: the work stays in its worktree for the person to bring in by hand.
+    if (!live() && result.error === "the turn was stopped") return null;
+    // Kept, not lost: the work stays in its worktree for the person to bring in by hand, also across a restart.
     plan.keepSandbox = true;
+    await keepSandbox(box).catch(() => {});
     return { append: "\n\n(Botkins Router couldn't apply these changes to your folder: " + result.error + ". They are kept in " + box.path + ".)" };
   }
   /** The end of a routed turn, however it ended: its throwaway worktree is removed (unless it holds work to keep). */

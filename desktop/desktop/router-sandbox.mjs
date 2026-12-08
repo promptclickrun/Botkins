@@ -10,14 +10,19 @@
 //   the draft was accepted or repaired. `removeSandbox` removes the worktree and prunes it, on every ending.
 // Git runs with the repository's own programs off (projects.mjs SAFE, filter and merge drivers overridden).
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { ENV, filterOverrides, SAFE } from "./projects.mjs";
 
 const TIMEOUT_MS = 60_000;
-const MAX_BUFFER = 32 * 1024 * 1024;
+/** The most a git command may print. Past it the command fails (code OVERFLOW): output is never cut short silently. */
+export const LIMITS = { maxBuffer: 32 * 1024 * 1024 };
+export const OVERFLOW = -2;
 
-/** Runs git in `cwd`. Resolves `{ code, stdout, stderr }`; never throws. `input` goes to its stdin. */
+/**
+ * Runs git in `cwd`. Resolves `{ code, stdout, stderr }`; never throws. `input` goes to its stdin. Output past
+ * LIMITS.maxBuffer kills git and resolves code OVERFLOW, never a partial stdout with git's own success code.
+ */
 export async function git(cwd, args, { input, env } = {}) {
   const overrides = await filterOverrides(cwd).catch(() => []);
   return new Promise((resolve) => {
@@ -30,10 +35,17 @@ export async function git(cwd, args, { input, env } = {}) {
     const out = [];
     const err = [];
     let size = 0;
-    const timer = setTimeout(() => child.kill("SIGKILL"), TIMEOUT_MS);
+    let overflow = false;
+    let timedOut = false;
+    const max = LIMITS.maxBuffer;
+    const timer = setTimeout(() => ((timedOut = true), child.kill("SIGKILL")), TIMEOUT_MS);
     child.stdout.on("data", (chunk) => {
       size += chunk.length;
-      if (size <= MAX_BUFFER) out.push(chunk);
+      if (size <= max) out.push(chunk);
+      else if (!overflow) {
+        overflow = true;
+        child.kill("SIGKILL");
+      }
     });
     child.stderr.on("data", (chunk) => err.push(chunk));
     child.on("error", (error) => {
@@ -42,8 +54,11 @@ export async function git(cwd, args, { input, env } = {}) {
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      if (overflow) return resolve({ code: OVERFLOW, stdout: "", stderr: "git printed more than " + max + " bytes" });
+      if (timedOut) return resolve({ code: -1, stdout: "", stderr: "git timed out" });
       resolve({ code: code ?? -1, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
     });
+    child.stdin.on("error", () => {});
     if (input !== undefined) child.stdin.end(input);
     else child.stdin.end();
   });
@@ -83,22 +98,66 @@ const SECRET_PATH = /(^|\/)(\.env(\..*)?|\.npmrc|\.pypirc|\.netrc|\.git-credenti
 export const isSecretPath = (path) => SECRET_PATH.test(path);
 
 /**
- * The diff between two trees of `dir`'s repository (binary when asked), or "" when there is none. The repository's
- * own diff programs never run (no external diff, no textconv). With `withhold`, a secret-looking file's change is
- * named but its contents are left out (what critics and the judge read).
+ * The changes between two trees as git reports them in NUL-delimited metadata (paths never quoted), with rename and
+ * copy detection on: `[{ status, paths: [path] | [from, to] }]`. Null when git fails or the metadata isn't complete
+ * and well formed (the caller then fails closed).
+ */
+export async function changedPaths(dir, from, to) {
+  const r = await git(dir, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-z", "--name-status", "-M", "-C", "--find-copies-harder", from, to]);
+  if (r.code !== 0) return null;
+  const parts = r.stdout.split("\0");
+  if (parts.at(-1) !== "") return parts.length === 1 && parts[0] === "" ? [] : null;
+  parts.pop();
+  const out = [];
+  for (let i = 0; i < parts.length; ) {
+    const status = parts[i++];
+    if (!/^([AMDTU]|[RC]\d{0,3})$/.test(status ?? "")) return null;
+    const n = /^[RC]/.test(status) ? 2 : 1;
+    const paths = parts.slice(i, i + n);
+    if (paths.length !== n || paths.some((p) => !p)) return null;
+    i += n;
+    out.push({ status, paths });
+  }
+  return out;
+}
+
+/**
+ * The diff between two trees of `dir`'s repository (binary when asked). "" when there is no change; null when git
+ * failed or printed more than LIMITS allows (never a partial diff). The repository's own diff programs never run
+ * (no external diff, no textconv).
+ *
+ * With `withhold` (what critics and the judge read): which files may be shown is decided from git's NUL-delimited
+ * metadata first. A secret-looking file, and any file a rename or copy ties to one, is named but its contents never
+ * leave git: the patch is asked for the other files only, by literal pathspec, and checked against that list. Any
+ * metadata git can't give in full makes the whole diff null (fail closed).
  */
 export async function diffTrees(dir, from, to, { binary = false, withhold = false } = {}) {
   if (!from || !to || from === to) return "";
-  const r = await git(dir, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", ...(binary ? ["--binary"] : []), from, to]);
-  if (r.code !== 0) return "";
-  if (!withhold) return r.stdout;
-  return r.stdout
-    .split(/(?=^diff --git )/m)
-    .map((part) => {
-      const m = part.match(/^diff --git a\/(.+?) b\/(.+)$/m);
-      return m && (isSecretPath(m[1]) || isSecretPath(m[2])) ? "diff --git a/" + m[1] + " b/" + m[2] + "\n(contents withheld: a secret-looking file)\n" : part;
-    })
-    .join("");
+  const base = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", ...(binary ? ["--binary"] : [])];
+  if (!withhold) {
+    const r = await git(dir, [...base, from, to]);
+    return r.code === 0 ? r.stdout : null;
+  }
+  const changes = await changedPaths(dir, from, to);
+  if (!changes) return null;
+  const withheld = new Set();
+  for (const { paths } of changes) if (paths.some(isSecretPath)) paths.forEach((p) => withheld.add(p));
+  const allowed = [...new Set(changes.flatMap((c) => c.paths))].filter((p) => !withheld.has(p));
+  let patch = "";
+  if (allowed.length) {
+    // Renames off: each allowed path stands alone, so a withheld file's contents can't come in as a rename's source.
+    // Pathspecs are literal (projects.mjs ENV: GIT_LITERAL_PATHSPECS); in chunks, to stay under argument limits.
+    for (let i = 0; i < allowed.length; i += 200) {
+      const chunk = allowed.slice(i, i + 200);
+      const r = await git(dir, [...base, "--no-renames", from, to, "--", ...chunk]);
+      if (r.code !== 0) return null;
+      const named = [...r.stdout.matchAll(/^diff --git /gm)].length;
+      if (named !== chunk.length) return null;
+      patch += r.stdout;
+    }
+  }
+  const notes = [...withheld].sort().map((p) => "(" + JSON.stringify(p) + ": changed; contents withheld, a secret-looking file)\n");
+  return patch + notes.join("");
 }
 
 /**
@@ -144,6 +203,8 @@ export async function applySandbox(box, dataDir, { live = () => true } = {}) {
   const now = await snapshot(box.path, join(dataDir, "scratch", "router"));
   if (!now) return { applied: false, files: 0, error: "the sandbox couldn't be read" };
   const patch = await diffTrees(box.path, box.base, now, { binary: true });
+  // A diff git couldn't give in full is never applied: the work stays in the sandbox.
+  if (patch === null) return { applied: false, files: 0, error: "the changes couldn't be read in full" };
   if (!patch.trim()) return { applied: true, files: 0 };
   const files = (patch.match(/^diff --git /gm) ?? []).length;
   const check = await git(box.root, ["apply", "--check", "--binary", "--whitespace=nowarn", "-"], { input: patch });
@@ -152,6 +213,20 @@ export async function applySandbox(box, dataDir, { live = () => true } = {}) {
   const r = await git(box.root, ["apply", "--binary", "--whitespace=nowarn", "-"], { input: patch });
   return r.code === 0 ? { applied: true, files } : { applied: false, files, error: (r.stderr.trim().split("\n").at(-1) || "git apply failed").slice(0, 300) };
 }
+
+const keepMarker = (path) => path + ".keep";
+/**
+ * Keeps a sandbox for the person to recover by hand: git locks the worktree (prune leaves it) and a marker beside it
+ * tells the startup sweep to leave it. Both outlive a restart.
+ */
+export async function keepSandbox(box, reason = "Botkins Router: changes kept for manual recovery") {
+  if (!box?.path) return;
+  try {
+    writeFileSync(keepMarker(box.path), JSON.stringify({ path: box.path, root: box.root, reason, at: new Date().toISOString() }) + "\n");
+  } catch {}
+  if (box.root) await git(box.root, ["worktree", "lock", "--reason", reason, box.path]);
+}
+export const isKept = (path) => existsSync(keepMarker(path));
 
 /** Removes a sandbox worktree and prunes it. Never throws. */
 export async function removeSandbox(box) {
@@ -175,6 +250,8 @@ export async function sweepRouterSandboxes(dataDir, { olderThanMs = 60 * 60_000 
   }
   for (const name of names) {
     const path = join(parent, name);
+    // Work kept for the person (keepSandbox) is never swept, however old.
+    if (name.endsWith(".keep") || isKept(path)) continue;
     try {
       if (Date.now() - statSync(path).mtimeMs < olderThanMs) continue;
     } catch {
