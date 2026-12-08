@@ -69,6 +69,37 @@ test("artifact provenance survives a restart, filters by bot, chat and media, an
   assert.throws(() => after.read(image));
 });
 
+test("a team member opens the uploads and MEDIA: files of chats they are in, and nothing else", (t) => {
+  const { index, ws, dir, put } = fixture(t);
+  ws.state.chats.find((c) => c.id === "a").createdBy = "m_1";
+  ws.inChat = (chatId, person) => ws.state.chats.find((c) => c.id === chatId)?.createdBy === person;
+  const upload = put("upload.png", "png");
+  const reply = put("reply.png", "png");
+  const other = put("other.png", "png");
+  const loose = put("loose.txt", "secret");
+  index.record(upload, { botId: "pip", chatId: "a", source: "upload" });
+  index.record(reply, { botId: "pip", chatId: "a", source: "media" });
+  index.record(other, { botId: "pip", chatId: "b", source: "media" });
+  // A MEDIA: line can name a file through a link to its folder (/opt/data -> /srv/hermes on a server).
+  const alias = join(realpathSync(dir), "..", "bk-alias-" + Date.now());
+  symlinkSync(realpathSync(dir), alias);
+  t.after(() => rmSync(alias, { force: true }));
+
+  const names = (answer) => answer.items.map((item) => item?.name ?? null);
+  assert.deepEqual(names(index.resolve({ chatId: "a", paths: [upload, join(alias, "reply.png"), other, loose] }, "m_1")), ["upload.png", "reply.png", null, null]);
+  assert.throws(() => index.resolve({ chatId: "b", paths: [other] }, "m_1"), /unavailable/);
+  const id = index.resolve({ chatId: "a", paths: [reply] }, "m_1").items[0].id;
+  assert.equal(Buffer.from(index.read(id, {}, "m_1").data, "base64").toString(), "png");
+  assert.equal(Buffer.from(index.read(upload, {}, "m_1").data, "base64").toString(), "png");
+  // Another chat's file and any file not in the index are refused to the member, by id or by path.
+  assert.throws(() => index.read(other, {}, "m_1"), /unavailable/);
+  assert.throws(() => index.read(loose, {}, "m_1"), /unavailable/);
+  assert.equal(index.thumbnail(loose, {}, undefined, "m_1"), null);
+  assert.equal(index.thumbnail(other, {}, undefined, "m_2"), null);
+  // The owner still reads any file by path.
+  assert.equal(Buffer.from(index.read(loose).data, "base64").toString(), "secret");
+});
+
 test("folder browsing pages children without adding them to the top level or following links outside", (t) => {
   const { index, dir, put } = fixture(t);
   const folder = join(dir, "folder");

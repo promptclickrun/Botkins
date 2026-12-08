@@ -231,22 +231,37 @@ export class Artifacts {
     return { items: page, nextCursor: sorted.length > pageSize ? asKey([scope, last.time, last.id]) : null };
   }
 
-  read(id, options) {
-    const entry = this.entry(id) ?? this.direct(id);
+  /**
+   * The rows a team member may open: those recorded in a chat they are in (an upload, a bot's MEDIA:
+   * file or a file it wrote there). Nothing else in the index, and no other file on the computer.
+   */
+  memberRows(memberId) {
+    return this.rows.filter((r) => r.chatId && this.ws.inChat(r.chatId, memberId));
+  }
+
+  /** An indexed file, or for the owner any readable file by path. `memberId` limits it to that member's chats. */
+  open(id, memberId) {
+    return memberId ? this.entry(id, this.memberRows(memberId)) : this.entry(id) ?? this.direct(id);
+  }
+
+  read(id, options, memberId) {
+    const entry = this.open(id, memberId);
     if (!entry) throw unavailable();
     return chunk(entry.info, entry.artifact, options);
   }
 
-  thumbnail(id, options, nativeImage) {
-    const entry = this.entry(id) ?? this.direct(id);
+  thumbnail(id, options, nativeImage, memberId) {
+    const entry = this.open(id, memberId);
     return entry ? thumbnail(entry.info, options?.size ?? 160, nativeImage) : null;
   }
 
-  resolve({ chatId, paths }) {
+  resolve({ chatId, paths }, memberId) {
     const chat = this.chat(chatId);
     if (!chat || !Array.isArray(paths) || paths.length < 1 || paths.length > 20) throw new Error("Choose a chat and up to 20 paths.");
-    const allowed = this.rows.filter((r) => belongs(chat, r.botId)).sort((a, b) => Number(b.chatId === chatId) - Number(a.chatId === chatId) || byTime(a, b));
-    const ownerChat = !chat.createdBy || chat.createdBy === "owner";
+    if (memberId && !this.ws.inChat(chatId, memberId)) throw unavailable();
+    const rows = memberId ? this.memberRows(memberId) : this.rows;
+    const allowed = rows.filter((r) => belongs(chat, r.botId)).sort((a, b) => Number(b.chatId === chatId) - Number(a.chatId === chatId) || byTime(a, b));
+    const ownerChat = !memberId && (!chat.createdBy || chat.createdBy === "owner");
     return {
       items: paths.map((path) => {
         const indexed = this.entry(path, allowed, chatId);

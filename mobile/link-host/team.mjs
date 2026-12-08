@@ -332,9 +332,11 @@ const POLICY = {
   addProjectFolder: "owner",
   addSkillFolderAt: "owner",
   "artifacts.list": "owner",
-  "artifacts.read": "owner",
-  "artifacts.thumbnail": "owner",
-  "artifacts.resolve": "owner",
+  // A member sees the pictures and files of the chats they are in: the app answers a member from those chats'
+  // artifacts alone, never any other file on the computer (desktop/artifacts.mjs, desktop/device-call.mjs).
+  "artifacts.read": ["agents", "chat"],
+  "artifacts.thumbnail": ["agents", "chat"],
+  "artifacts.resolve": ["agents", "chat"],
   sidePane: ["agents", "chat"],
   "plugins.marketplaces": ["plugins", "view"],
   "plugins.refresh": ["plugins", "view"],
@@ -1295,6 +1297,7 @@ function chatIdOf(method, args, lookups) {
   if (method === "catalog") return args[1] || null;
   if (method === "mentionables") return args[0] || null;
   if (READ_REQUEST_METHODS.has(method)) return lookup("request", args[0], lookups)?.chatId;
+  if (method === "artifacts.resolve") return typeof args[0]?.chatId === "string" ? args[0].chatId : null;
   return null;
 }
 
@@ -1498,7 +1501,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     if (!visible(role, chat.botId)) return "That chat's bot isn't available to your team role.";
   } else if (method === "respond" || method === "retry") {
     return "That request is no longer available.";
-  } else if (CHAT_METHODS.has(method) && args[0] !== undefined) {
+  } else if (method === "artifacts.resolve" || (CHAT_METHODS.has(method) && args[0] !== undefined)) {
     return "That chat is no longer available.";
   }
   return "";
@@ -1777,7 +1780,8 @@ export function filterParts(parts, principal, team, extra = {}) {
     if (Array.isArray(view.taskFilters)) out.settings.taskFilters = view.taskFilters;
   }
   if (mayManage && parts.settings?.fastMode) out.settings.fastMode = parts.settings.fastMode;
-  out.revs = {};
+  // The artifact index's count of changes only: a phone asks again for a picture it looked up before the index had it.
+  out.revs = can("agents", "chat") && Number.isFinite(parts.revs?.artifacts) ? { artifacts: parts.revs.artifacts } : {};
   // The owner's name as a person comes with the owner's own team part; else the computer's name stands in.
   out.team = teamPart(team, false, principal, parts.team?.people?.find((person) => person.id === OWNER)?.name ?? parts.meta?.name, extra.memberDevices);
   // Who is on the team is for someone who can start a chat and invite to it. Anyone else gets the
