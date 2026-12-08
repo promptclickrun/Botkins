@@ -366,8 +366,9 @@ async function main() {
   if (Number.isNaN(until)) throw new Error("--until takes an ISO time, such as 2026-12-08T03:24Z.");
   const source = a.fixture ? loadFixture(a.fixture) : loadDb(a.db ?? join(process.env.BOTKINS_DATA ?? join(homedir(), ".local/share/botkins/data"), "workspace.db"));
   const policy = policyFrom(a.policy);
-  const summary = summarize(replay(source.runs.filter((r) => !(r.time > until)), policy));
-  process.stdout.write(a.json ? JSON.stringify(summary, null, 2) + "\n" : markdown(summary) + "\n");
+  const result = replay(source.runs.filter((r) => !(r.time > until)), policy);
+  const summary = summarize(result);
+  process.stdout.write(a.json ? JSON.stringify({ ...summary, runs: result.results }, null, 2) + "\n" : markdown(summary) + "\n");
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

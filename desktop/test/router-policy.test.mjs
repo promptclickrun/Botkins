@@ -83,10 +83,13 @@ test("per-role effort: each role at each level gets its own reasoning effort, an
 });
 
 test("depth guard: recursive pattern fan-out stops at MAX_DEPTH while policy keeps propagating for model routing", () => {
+  const { root, efforts, ...limited } = choosePattern(HUGE, "ultra", "balanced", { depth: MAX_DEPTH });
   assert.deepEqual(
-    { ...choosePattern(HUGE, "ultra", "balanced", { depth: MAX_DEPTH }) },
+    limited,
     { pattern: "single", required: "frontier", reason: "hard-work", limit: "depth", wanted: "critique", rule: "ultra.critique-verifiable", policyVersion: LEVELS.ultra.version, critics: 0 },
   );
+  assert.equal(root, "balanced", "no rule root: the parent stays where it is");
+  assert.deepEqual(efforts.review, LEVELS.ultra.efforts.review);
   // Multi-level tasks below MAX_DEPTH still get full Cascade and Critique without an arbitrary worker cap.
   assert.equal(choosePattern(HUGE, "ultra", "balanced", { depth: 3 }).pattern, "critique");
   assert.equal(choosePattern(NEEDS_FRONTIER, "balanced", "balanced", { depth: 4 }).pattern, "cascade");

@@ -33,12 +33,18 @@ Two stages choose the plan, in `router.mjs`:
    needs. The pool gives the models that can run it per tier: capable of what the turn uses (a picture needs
    vision), large enough for the context. Inside a tier the cheapest model wins, then the person's pool order.
 2. **Orchestrate** (`orchestrate`): the level's ordered rule table. The first rule whose `when` matches gives
-   `{ pattern, critics }`. Every table ends with a catch-all Single rule.
+   `{ pattern, root, efforts, critics }`. Every table ends with a catch-all Single rule.
+   - `root` (optional on a rule): the tier the parent runs on for that turn. A rule that names one moves the sticky
+     parent there (trace `boundary: "rule-root"`, a cache break); without one the parent stays where it is.
+   - `efforts` (optional on a rule): per-role `low` and/or `high` lists that replace the level's for that turn. The
+     parent, every worker and a dispatched child take their effort from them (`effortFor(..., { efforts })`).
+   - `critics`: how many reviewers a Critique asks for (1 to 3).
 
 The tables are data: `desktop/desktop/router-policy/{lite,balanced,ultra}.json`, each with a `version`. They are
 checked once at startup (`validatePolicy`) against the capability dims, patterns, tiers, roles and efforts. A file
 that is missing, doesn't parse or fails a check leaves that level on the built-in table (`BUILTIN_POLICY`), and one
-error names the file and the field. Every routed trace, fallbacks and depth-limited ones included, saves the `rule`
+error names the file and the field. To try a policy without a rebuild, point `BOTKINS_ROUTER_POLICY_DIR` at a folder
+of the three files. Every routed trace, fallbacks and depth-limited ones included, saves the `rule`
 that fired and the `policyVersion`.
 
 Rule inputs:

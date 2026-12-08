@@ -2,6 +2,7 @@
 // table (Orchestrate), the verifiable/long workflow gate, rule labels on traces, critic counts from the rule, and the
 // offline replay harness on a fixture. Pure functions only, plus one fake critique run.
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import {
   BUILTIN_POLICY,
   LEVELS,
+  effortFor,
   POLICY_DIR,
   ROUTER_LEVELS,
   Router,
@@ -100,6 +102,25 @@ test("a missing, unparsable or invalid file falls back to the built-in table wit
   assert.ok(Object.isFrozen(again.lite.rules[0].when), "loaded tables are frozen");
 });
 
+test("a corrupt tier rejects only its level without coercing the value", () => {
+  for (const [key, value] of [["parent", "toString"], ["parent", { toString: 1 }], ["rootBelow", "constructor"], ["minRequired", { toString: null }]]) {
+    const problems = [];
+    const tables = loadPolicies(POLICY_DIR, { log: (line) => problems.push(line), read: (file) => {
+      const level = ROUTER_LEVELS.find((l) => file.endsWith(l + ".json"));
+      const policy = clone(BUILTIN_POLICY[level]);
+      policy.version = "from-file";
+      if (level === "ultra") (key === "parent" ? policy : policy.rules[1].when)[key] = value;
+      return JSON.stringify(policy);
+    } });
+    assert.equal(tables.ultra, BUILTIN_POLICY.ultra);
+    assert.equal(tables.lite.version, "from-file");
+    assert.equal(tables.balanced.version, "from-file");
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /ultra\.json/);
+    assert.ok(problems[0].includes(key + ":"));
+  }
+});
+
 // ── Orchestrate ───────────────────────────────────────────────────────────────────────────────
 
 test("rule inputs: verifiable and long rebuilt from scores, or verifiable from the decision model's own answer", () => {
@@ -172,6 +193,60 @@ test("traces carry rule and policyVersion", () => {
   assert.equal(t.policyVersion, "v9");
 });
 
+test("a rule can name its root tier and per-role efforts; orchestrate returns them, else the level's", () => {
+  const table = clone(BUILTIN_POLICY.balanced);
+  table.version = "balanced-root";
+  Object.assign(table.rules[0], { root: "frontier", efforts: { review: { high: ["xhigh"] }, parent: { low: ["high"] } } });
+  assert.deepEqual(validatePolicy(table, "balanced"), []);
+  const hit = orchestrate(LONG_CODE, "balanced", "balanced", { policy: table });
+  assert.deepEqual([hit.pattern, hit.root, hit.rootSet, hit.critics], ["critique", "frontier", true, 1]);
+  assert.deepEqual(hit.efforts.review, { low: BUILTIN_POLICY.balanced.efforts.review.low, high: ["xhigh"] }, "only the named half changes");
+  assert.deepEqual(hit.efforts.parent.low, ["high"]);
+  assert.deepEqual(hit.efforts.draft, BUILTIN_POLICY.balanced.efforts.draft, "unnamed roles keep the level's lists");
+  assert.equal(effortFor("balanced", { efforts: ["medium", "high", "xhigh"] }, { role: "review", hard: true, efforts: hit.efforts }), "xhigh");
+  assert.equal(effortFor("balanced", { efforts: ["medium", "high", "xhigh"] }, { role: "review", hard: true }), "medium", "the level's list without the rule");
+  const plain = orchestrate(scores(), "balanced", "balanced", { policy: table });
+  assert.deepEqual([plain.pattern, plain.root, plain.rootSet], ["single", "balanced", undefined], "no rule root: the parent stays");
+  for (const [change, error] of [
+    [(r) => (r.root = "toString"), /rules\[0\]\.root: is fast, balanced or frontier/],
+    [(r) => (r.efforts = { judge: { low: ["low"] } }), /rules\[0\]\.efforts\.judge: is not a role/],
+    [(r) => (r.efforts = { review: { high: ["turbo"] } }), /rules\[0\]\.efforts\.review\.high\[0\]: "turbo"/],
+    [(r) => (r.efforts = { review: {} }), /rules\[0\]\.efforts\.review: is an object with low and\/or high/],
+    [(r) => (r.efforts = []), /rules\[0\]\.efforts: is an object of roles/],
+  ]) {
+    const p = clone(BUILTIN_POLICY.balanced);
+    change(p.rules[0]);
+    const errors = validatePolicy(p, "balanced");
+    assert.ok(errors.some((e) => error.test(e)), String(error) + " in " + JSON.stringify(errors));
+  }
+});
+
+test("a rule's root and efforts drive a real routed turn: the parent moves tier and workers run at the rule's efforts", (t) => {
+  const script = fileURLToPath(new URL("./fixtures/router-rule-root.mjs", import.meta.url));
+  const turn = (policyDir) => JSON.parse(execFileSync(process.execPath, [script], { encoding: "utf8", env: { ...process.env, ...(policyDir && { BOTKINS_ROUTER_POLICY_DIR: policyDir }) }, timeout: 120_000 }));
+  // Shipped tables: Balanced critiques this on its balanced root, at the level's efforts.
+  const shipped = turn();
+  assert.equal(shipped.trace.rule, "balanced.critique-multi-file");
+  assert.equal(shipped.trace.parent.model, "mid-1");
+  assert.notEqual(shipped.trace.boundary, "rule-root");
+  assert.equal(shipped.workers.find((w) => w.role === "review").effort, BUILTIN_POLICY.balanced.efforts.review.high[0], "the level's review effort");
+  // The same rule naming a frontier root, a parent effort and a review effort.
+  const dir = mkdtempSync(join(tmpdir(), "router-rule-root-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const level of ROUTER_LEVELS) {
+    const table = clone(BUILTIN_POLICY[level]);
+    table.version = level + "-rule-root";
+    if (level === "balanced") Object.assign(table.rules[0], { root: "frontier", efforts: { parent: { high: ["xhigh", "high"] }, review: { high: ["xhigh"] } } });
+    writeFileSync(join(dir, level + ".json"), JSON.stringify(table));
+  }
+  const ruled = turn(dir);
+  assert.deepEqual([ruled.trace.rule, ruled.trace.policyVersion, ruled.trace.pattern], ["balanced.critique-multi-file", "balanced-rule-root", "critique"]);
+  assert.equal(ruled.trace.boundary, "rule-root");
+  assert.deepEqual([ruled.trace.parent.model, ruled.trace.parent.reasoningEffort], ["big-1", "xhigh"], "the parent runs on the rule's root at the rule's effort");
+  assert.equal(ruled.parentSent.model, "big-1");
+  assert.equal(ruled.workers.find((w) => w.role === "review").effort, "xhigh", "the reviewer runs at the rule's effort");
+});
+
 // ── Critics from the rule ─────────────────────────────────────────────────────────────────────
 
 function critiqueRig(poolModels) {
@@ -195,15 +270,43 @@ test("Critique asks reviewers() for the rule's critics: Balanced with 1 critic d
   assert.equal(rec.pattern, "critique");
   assert.equal(rec.fallback, undefined);
   assert.deepEqual(r.ran.filter(([, role]) => role === "review").length, 1);
-  // Two critics asked with only one available: too few reviewers, and Cascade takes over.
+  // With too few reviewers, Critique returns control to the fallback policy.
   const rec2 = r.record();
   assert.equal(await r.router.critique(r.pool, r.env, { chosen: { pattern: "critique", required: "frontier", critics: 2 }, ctx: "x", run1: r.run1, record: rec2 }), null);
   assert.equal(rec2.fallback, "too-few-reviewers");
 });
 
+test("too few reviewers: only a matching Cascade rule or explicit dispatch starts another worker", async () => {
+  for (const [level, parentTier, forced, expectWorker] of [
+    ["ultra", "frontier", false, false], ["balanced", "frontier", false, false],
+    ["ultra", "balanced", false, true], ["ultra", "frontier", true, true],
+  ]) {
+    const r = critiqueRig([{ provider: "a", model: "big-1", tier: "frontier" }]);
+    const chosen = orchestrate(LONG_CODE, level, parentTier);
+    assert.equal(chosen.pattern, "critique");
+    if (forced) chosen.reason = "dispatch-pattern";
+    const record = r.record();
+    const roles = [];
+    r.router.work = async (_chat, _bot, _run, _task, spec) => (roles.push(spec.role), "fallback draft");
+    const result = await r.router.runPattern({}, {}, {}, {}, { router: r.pool, env: r.env, chosen, ctx: "x", prompt: "x", level, parentTier, scores: LONG_CODE, record, live: () => true });
+    assert.equal(record.fallback, "too-few-reviewers");
+    assert.equal(record.pattern, expectWorker ? "cascade" : "single");
+    assert.deepEqual(roles, expectWorker ? ["draft"] : []);
+    assert.equal(result, expectWorker ? "fallback draft" : null);
+  }
+});
+
 // ── Replay ────────────────────────────────────────────────────────────────────────────────────
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/router-replay-runs.json", import.meta.url));
+
+test("--json includes each scored run's rule and input provenance", () => {
+  const cli = fileURLToPath(new URL("./router-replay.mjs", import.meta.url));
+  const output = JSON.parse(execFileSync(process.execPath, [cli, "--fixture", FIXTURE, "--json"], { encoding: "utf8" }));
+  assert.deepEqual(output.runs, replay(loadFixture(FIXTURE).runs, policyFrom("shipped")).results);
+  assert.equal(output.runs.length, output.scored);
+  assert.ok(output.runs.every((r) => r.rule && r.inputs.source.verifiable && r.inputs.source.long));
+});
 
 test("replay on a fixture: counts skipped runs, scores both policies on the same runs, and is deterministic", () => {
   const { runs } = loadFixture(FIXTURE);
