@@ -11,8 +11,8 @@
 // sends its values to the computer only. The plain logic is in request/logic.ts and
 // request/secure.ts, tested by tests/requests.test.ts.
 import { Check, ChevronDown, ChevronUp, CircleHelp, Hand, Lock, ShieldAlert } from "lucide-react-native";
-import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Alert, Keyboard, StyleSheet, Switch, type TextInputInstance, View } from "react-native";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Alert, findNodeHandle, Keyboard, StyleSheet, Switch, type TextInputInstance, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import type { AgentRequest, Bot, FormField, RequestAnswer } from "@/link/types";
 import { api, attempt } from "@/state/link";
@@ -39,6 +39,7 @@ import {
 } from "./request/logic";
 import { approvalBadges, approvalHeading, approvalRows, type AskQuestion, expiryCaption, hasContext, questionCaption, questionSteps, rememberAsCheck, rememberCheckLabel, sendLabel, stepAnswer, stepLabel, togglePick } from "./request/askCard";
 import { AnswerField, ChoiceRow, Code, Disclosure, Frame, HOLD_EXTRA, HoldToAllow, LinkLine, Pair, type Picked, SecretInput, useReveal } from "./request/parts";
+import { useRequestFocus } from "./request/focus";
 import { isKnownKind, secureFieldsOf, UNKNOWN_LINE } from "./request/secure";
 import { SecureInput } from "./request/SecureInput";
 
@@ -572,6 +573,16 @@ export function RequestPanel({ request, bot, maxHeight, count }: { request: Agen
   const unified = useApp((s) => s.unified);
   const hostName = unified ? request.hostName || bot?.hostName : undefined;
   const [open, setOpen] = useState(true);
+  const head = useRef<ComponentRef<typeof View>>(null);
+  const asked = useRequestFocus((state) => (state.id === request.id ? state.seq : 0));
+  useEffect(() => {
+    if (!asked) return;
+    setOpen(true);
+    haptic.select();
+    const node = head.current && findNodeHandle(head.current);
+    if (node) AccessibilityInfo.setAccessibilityFocus(node);
+    useRequestFocus.setState({ id: undefined });
+  }, [asked]);
   // After a secret answer, one quiet line stands in until the bot moves on.
   const [sent, setSent] = useState<string | null>(null);
   const kind = request.kind;
@@ -619,6 +630,7 @@ export function RequestPanel({ request, bot, maxHeight, count }: { request: Agen
   return (
     <Animated.View entering={FadeInDown.duration(220)} style={[{ backgroundColor: colors.surface, borderRadius: radius.lg, maxHeight }, lift(theme, 2)]}>
       <View style={{ flexShrink: 1, borderRadius: radius.lg, overflow: "hidden", borderWidth: danger || secure ? 1 : StyleSheet.hairlineWidth, borderColor: danger ? colors.danger : secure ? colors.info : colors.lineStrong }}>
+        <View ref={head} collapsable={false}>
         <Tap
           onPress={toggle}
           feel="select"
@@ -644,6 +656,7 @@ export function RequestPanel({ request, bot, maxHeight, count }: { request: Agen
             <Fold size={18} color={colors.muted} strokeWidth={2.4} />
           </View>
         </Tap>
+        </View>
         {/* Folded, the body is hidden but kept, so nothing typed or chosen is lost. */}
         <View style={{ flexShrink: 1, display: open ? "flex" : "none" }}>
           {kind === "permission" ? (

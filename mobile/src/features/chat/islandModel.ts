@@ -1,25 +1,30 @@
-// The island: what Steps and Thinking set to Open show while a turn runs (the owner's approved
-// mockup, 2026-11-24, modeled on Bighelp's live-work block). One small card per running turn, under
-// its newest text: the bot's face in a working ring and "<Bot> is working" (or the heading of the
-// thought it is on), the time and step count, and a window of the newest 4 lines (tool steps and
-// thought rows, in the order they happened), or with Thinking alone the last 3 lines of the
-// reasoning. A tap lists every line in the card. Once the turn ends it folds into a receipt under
-// the answer ("✓ Worked 42s · 9 steps"). While the turn runs its updates stay in the chat; once it
-// ended they fold into the receipt with the thinking, in the order they came.
+// The island (owner-approved redesign, 2026-12-07; mocks/tool-folder/video-match.html): every turn in a
+// one-bot chat shows its work as the island under its newest text. Collapsed it is the chip: a thin
+// spinner and the step the bot is on ("Reading the release notes"), or "<Bot> needs you" while it waits
+// on the person, and "✓ Worked 42s · 9 steps" once the turn ends. Expanded it is the card: the bot,
+// a status badge, the step it is on in a gray well, a progress bar with one segment per step sized by
+// how long it took, the newest 3 finished steps (a tap opens an inspector), and a footer to the full
+// activity. It starts expanded when Steps or Thinking is Open, and collapsed otherwise; a tap flips it.
+// Group chats keep their old rule: the island only when Steps or Thinking is Open.
 // No React Native imports, so tests/island.test.ts runs it. Island.tsx draws it.
-import type { Reasoning, Run, Step } from "@/link/types";
+import type { Run, Step } from "@/link/types";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail } from "./activityModel";
 import { spentTime, stepCount } from "./fold";
 
 type IslandPrefs = { steps: string; thinking: string };
 
-/** Open on either setting makes the live work an island. Folded, Hidden and Failed only keep their old look. */
-export const islandOn = (prefs: IslandPrefs): boolean => prefs.steps === "show" || prefs.thinking === "show";
+/** The island is used in every one-bot chat. A group chat keeps the old rule: Open on Steps or Thinking. */
+export const islandOn = ({ group, steps, thinking }: IslandPrefs & { group: boolean }): boolean => !group || steps === "show" || thinking === "show";
 
-/** At most this many lines in the window. */
-export const WINDOW = 4;
-/** With Thinking alone, the window holds this many lines of the reasoning. */
-export const REASONING_LINES = 3;
+/**
+ * Whether a turn's island starts as the card. Open on Steps or Thinking: yes. Steps on Failed only:
+ * collapsed until a step fails, then expanded. Otherwise the chip. A tap on it overrides this per turn.
+ */
+export const islandExpandedByDefault = ({ steps, thinking, failed }: IslandPrefs & { failed: boolean }): boolean =>
+  steps === "show" || thinking === "show" || (steps === "failed" && failed);
+
+/** A turn's island is open: what the person chose for it, else the default. */
+export const islandOpen = (chosen: boolean | undefined, byDefault: boolean): boolean => chosen ?? byDefault;
 
 export type IslandLine =
   | { kind: "step"; key: string; step: Step }
@@ -50,10 +55,7 @@ export function thoughtParts(text: string): { heading: string; snippet: string }
 export function islandLines(run: Pick<Run, "steps" | "reasoning" | "teamwork" | "taskHandoffs"> | undefined, { steps, thoughts }: { steps: boolean; thoughts: boolean }): IslandLine[] {
   if (!run) return [];
   const lines: { at: number; order: number; line: IslandLine }[] = [];
-  if (steps) for (const step of run.steps ?? []) {
-    if (isStepCoveredByRail(step, run) || isBridgeWrapperTool(step.name) || (isLookupStep(step) && step.status !== "Failed")) continue;
-    lines.push({ at: step.started, order: 1, line: { kind: "step", key: "s:" + step.id, step } });
-  }
+  if (steps) for (const step of islandSteps(run)) lines.push({ at: step.started, order: 1, line: { kind: "step", key: "s:" + step.id, step } });
   if (thoughts)
     for (const thought of run.reasoning ?? []) {
       if (!/\S/.test(thought.text)) continue;
@@ -63,33 +65,19 @@ export function islandLines(run: Pick<Run, "steps" | "reasoning" | "teamwork" | 
   return lines.map((entry) => entry.line);
 }
 
-/** The newest `max` lines, and whether older ones are cut (the top line then fades). */
-export function islandWindow<L>(lines: L[], max = WINDOW): { lines: L[]; clipped: boolean } {
-  return lines.length > max ? { lines: lines.slice(-max), clipped: true } : { lines, clipped: false };
-}
-
-/** About this many characters fill the window's 3 lines at the phone's smallest width. */
-const TAIL = 200;
-
-/** The end of the thought being written, flattened, for the window's last 3 lines. `clipped`: there is more above. */
-export function reasoningTail(reasoning: Reasoning[] | undefined, max = TAIL): { text: string; clipped: boolean } {
-  const latest = reasoning?.findLast((thought) => /\S/.test(thought.text));
-  if (!latest) return { text: "", clipped: false };
-  // A marked heading is the header's words already; the window shows what follows it.
-  const marked = /^\s*(\*\*.+?\*\*|#{1,6}\s+[^\n]+)/.exec(latest.text);
-  const text = flat(marked ? latest.text.slice(marked[0].length) : latest.text) || flat(latest.text);
-  if (text.length <= max) return { text, clipped: text.length > max / 2 };
-  const start = text.indexOf(" ", text.length - max);
-  return { text: "…" + text.slice(start < 0 ? text.length - max : start + 1), clipped: true };
+/** The steps the island counts and draws: not those a helper's rail covers, bridge wrappers, or quiet lookups that went fine. */
+export function islandSteps(run: Pick<Run, "steps" | "teamwork" | "taskHandoffs">): Step[] {
+  return (run.steps ?? []).filter((step) => !isStepCoveredByRail(step, run) && !isBridgeWrapperTool(step.name) && !(isLookupStep(step) && step.status !== "Failed"));
 }
 
 /**
- * The words in the header. Waiting on the person: "<Bot> needs you". Only thinking (Thinking is
- * Open, no step runs and the newest line is a thought): that thought's heading. Otherwise "<Bot> is
- * working". A group chat, or a bot without a name, says it without one.
+ * The chip's and the "Now" row's words while the turn runs. Waiting on the person: "<Bot> needs you".
+ * Else the running step's headline, else the newest thought's heading (`heading`), else "<Bot> is
+ * working". A group chat, or a bot without a name, says it without one. Never a timer of made-up phases.
  */
-export function islandLabel({ name, waiting, heading }: { name?: string; waiting: boolean; heading?: string }): string {
+export function islandLabel({ name, waiting, step, heading }: { name?: string; waiting: boolean; step?: string; heading?: string }): string {
   if (waiting) return name ? name + " needs you" : "Needs you";
+  if (step) return step;
   if (heading) return heading;
   return name ? name + " is working" : "Working";
 }
@@ -104,25 +92,96 @@ export function thinkingHeading(run: Pick<Run, "steps" | "reasoning"> | undefine
   return thoughtParts(thought.text).heading || undefined;
 }
 
-/** "0s", "23s", "1m 5s": how long the turn has run, for the header. */
-export function elapsed(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  return seconds < 60 ? seconds + "s" : spentTime(seconds * 1000);
+/** "0:07", "1:05", "1:02:09": the island's clock. */
+export function islandClock(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, "0");
+  return hours ? hours + ":" + String(minutes).padStart(2, "0") + ":" + seconds : minutes + ":" + seconds;
 }
 
-/** "23s · 7 steps" on the header's right. */
-export const islandFacts = (ms: number, steps: number): string => [elapsed(ms), stepCount(steps)].filter(Boolean).join(" · ");
+/** How long the turn ran, from its own timestamps: to `finished` once it ended, else to `now`. */
+export const turnElapsed = (run: Pick<Run, "time" | "finished">, now: number): number => Math.max(0, (run.finished ?? now) - run.time);
 
-/** The receipt under a finished turn's answer: "Worked 42s · 9 steps", "Thought 12s", or the count alone. */
-export function receiptLine({ took, steps, onlyThinking }: { took?: number; steps: number; onlyThinking: boolean }): string {
-  const lead = took && took > 0 ? (onlyThinking ? "Thought " : "Worked ") + spentTime(took) : "";
+/** How a turn ended, as the run says it (`run.ending`, or turn.ts `endingOf` for an older computer). */
+export type IslandEnding = "failed" | "timed-out" | "interrupted" | "stopped";
+
+/**
+ * Where the island stands: running, waiting on the person, finished, or ended without finishing.
+ * Stopped, interrupted and timed out are amber ("stopped"); a failed turn is red. Never "Finished"
+ * for a turn that didn't finish (desktop/src/island.ts islandStatus).
+ */
+export type IslandStatus = { key: "run" | "wait" | "done" | "stopped" | "failed"; label: string };
+export function islandStatus({ live, waiting, ending }: { live: boolean; waiting: boolean; ending?: IslandEnding | null }): IslandStatus {
+  if (live) return waiting ? { key: "wait", label: "Needs you" } : { key: "run", label: "Running" };
+  if (ending === "stopped") return { key: "stopped", label: "Stopped" };
+  if (ending === "interrupted") return { key: "stopped", label: "Interrupted" };
+  if (ending === "timed-out") return { key: "stopped", label: "Timed out" };
+  if (ending === "failed") return { key: "failed", label: "Failed" };
+  return { key: "done", label: "Finished" };
+}
+
+/**
+ * The receipt under a finished turn's answer: "Worked 42s · 9 steps", "Thought 12s", or the count
+ * alone. A turn that ended without finishing leads with how: "Stopped after 42s · 9 steps", or
+ * "Stopped · 9 steps" with no time.
+ */
+export function receiptLine({ took, steps, onlyThinking, outcome }: { took?: number; steps: number; onlyThinking: boolean; outcome?: string }): string {
+  const timed = !!took && took > 0;
+  const lead = outcome ? (timed ? outcome + " after " + spentTime(took) : outcome) : timed ? (onlyThinking ? "Thought " : "Worked ") + spentTime(took) : "";
   return [lead, stepCount(steps)].filter(Boolean).join(" · ") || "Show work";
+}
+
+/** The words a screen reader hears first: the outcome, then the receipt, without saying it twice. */
+export const outcomeFirst = (outcome: string, line: string): string => (line.startsWith(outcome) ? line : outcome + ", " + line);
+
+/** "2.4s" under ten seconds, "14s" under a minute, "1m 5s" past it: how long one step took. */
+export function tookText(ms: number): string {
+  const seconds = Math.max(0, ms) / 1000;
+  if (seconds < 10) return (Math.round(seconds * 10) / 10).toFixed(1) + "s";
+  return seconds < 60 ? Math.round(seconds) + "s" : spentTime(ms);
+}
+
+export type Segment = { key: string; grow: number; tone: "current" | "waiting" | "done" | "failed" | "finished" };
+
+/** The shortest a segment is drawn, in seconds, so a step that took no time still shows. */
+const MIN_GROW = 0.4;
+
+/**
+ * The progress bar: one segment per step, each as wide as its share of the time (flex-grow = its
+ * seconds). The running step is the current one (or waiting, amber, while the person is needed);
+ * those done are gray, a failed one red; once the turn ends, every segment is green.
+ */
+export function progressSegments(steps: Step[], { now, waitingStepId, finished, ended = false }: { now: number; waitingStepId?: string; finished: boolean; /** It ended without finishing: no segment is current, and none turns green. */ ended?: boolean }): Segment[] {
+  return steps.map((step) => {
+    const end = step.finished ?? (finished || ended ? step.started : now);
+    const grow = Math.max(MIN_GROW, (end - step.started) / 1000);
+    const tone: Segment["tone"] = finished ? "finished" : step.status === "Failed" ? "failed" : ended ? "done" : step.status === "Running" ? (step.id === waitingStepId ? "waiting" : "current") : step.status === "Failed" ? "failed" : "done";
+    return { key: step.id, grow: Math.round(grow * 10) / 10, tone };
+  });
+}
+
+/** The newest `max` finished steps, newest first: the card's list. */
+export const recentSteps = (steps: Step[], max = 3): Step[] => steps.filter((step) => step.status !== "Running").slice(-max).reverse();
+
+/** The inspector's four cells for one step: when it started in the turn, how long it took, its share of the turn, and its state. */
+export function stepFacts(step: Step, turn: { start: number; total: number }): { started: string; took: string; share: string; state: string } {
+  const took = (step.finished ?? step.started) - step.started;
+  const offset = Math.max(0, Math.floor((step.started - turn.start) / 1000));
+  const share = turn.total > 0 ? Math.round((took / turn.total) * 100) : 0;
+  return {
+    started: "+" + Math.floor(offset / 60) + ":" + String(offset % 60).padStart(2, "0"),
+    took: step.finished ? tookText(took) : "–",
+    share: step.finished ? Math.min(100, share) + "%" : "–",
+    state: step.status === "Done" || step.status === "Completed" ? "Done" : step.status,
+  };
 }
 
 /**
  * The quiet status line over the message box while a turn runs. It shows only when the person has
  * scrolled up into history (away from the latest content, matching the carousel tuck) and any live
- * island is out of view, so it never flashes or overlaps the live island when a new message is sent.
+ * island is out of view, so it never says what an island in view already says.
  */
 export const capsuleShown = ({ working, island, islandInView, away }: { working: boolean; island: boolean; islandInView: boolean; away: boolean }): boolean =>
   working && away && (!island || !islandInView);

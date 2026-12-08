@@ -27,15 +27,18 @@ const { Shimmer } = phoneModule("../src/ui/Shimmer", {
   "@react-native-masked-view/masked-view": "Mask", "./useMotion": { useMotion: (on = true) => on, useLoopLedger() {} },
 });
 const elapsed = phoneModule("../src/features/chat/useElapsedClock", { "expo-router": router, "@/state/useAppActive": foreground });
-const motion = { duration() { return this; }, reduceMotion() { return this; } };
+const motion = { duration() { return this; }, easing() { return this; }, reduceMotion() { return this; } };
 const { Island } = phoneModule("../src/features/chat/Island", {
   "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
   "./Aside": { UpdateBody: "UpdateBody" },
   "./workers": { useChatWorkers: () => [] },
-  "react-native": native, "react-native-svg": svg, "lucide-react-native": { ChevronRight: "Chevron" }, "expo-router": router,
-  "react-native-reanimated": { __esModule: true, default: { View: "View" }, FadeInDown: motion, LinearTransition: motion, ReduceMotion: {}, LayoutAnimationConfig: "Layout" },
+  "react-native": native, "react-native-svg": svg, "expo-router": router,
+  "lucide-react-native": { ArrowUpRight: "Arrow", ChevronsDownUp: "Collapse", Clock: "Clock", Hand: "Hand", X: "X" },
+  "react-native-reanimated": { __esModule: true, default: { View: "View" }, Easing: { bezier: () => (t) => t }, FadeIn: motion, ReduceMotion: {} },
+  "@/state/hooks": { useCan: () => true }, "@/state/link": {},
+  "./IslandChip": { IslandChip: "Chip" }, "./RunActivity": { StepDetailBody: "StepDetail" }, "./request/focus": { focusRequest() {} },
   "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "show", thinking: "show" }) },
-  "@/ui": { BotAvatar, useTheme: () => ({ colors: {}, type: { footnote: { lineHeight: 16 } } }), T: "T", Tap: "Tap" },
+  "@/ui": { BotAvatar, useTheme: () => ({ colors: {}, type: { footnote: { lineHeight: 16 } } }), T: "T", Tap: "Tap", tint: () => "", haptic: {} },
   "@/ui/Shimmer": { Shimmer }, "./WorkRows": {}, "./useElapsedClock": elapsed,
 });
 

@@ -119,8 +119,8 @@ export function LiveTurn({ chatId, bot, group, bots, item }: { chatId: string; b
   const resolved = resolveLiveBody(item, body, latestRun);
   const visible = liveTurnDisplay({ stream: resolved.text, thinking: resolved.thinking, intent, thinkingMode, showUpdates });
   const stream = visible.stream;
-  // Once the computer has started the run, Open's thinking is in the island under this row (Island.tsx).
-  const inIsland = useChatPrefs(islandOn) && !!item.run;
+  // Once the computer has started the run, the turn's work is in the island under this row (Island.tsx).
+  const inIsland = useChatPrefs((prefs) => islandOn({ steps: prefs.steps, thinking: prefs.thinking, group })) && !!item.run;
   const thinking = thinkingMode === "show" && !inIsland ? visible.thinking ?? "" : "";
   // Timeline rows are already filtered for Folded/Open/Failed; keep the renderer structural.
   const steps = item.steps;

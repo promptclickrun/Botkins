@@ -92,8 +92,8 @@ export default function Chat() {
           <ChoiceMenu title="Steps" subtitle={choiceLine(STEPS, prefs.steps, "A bot's work in a turn")} value={prefs.steps} options={STEPS} onChange={(steps) => setChatPrefs({ steps })} />
           <ChoiceMenu title="Thinking" subtitle={choiceLine(THINKING, prefs.thinking, "Chain of thought while a bot works")} value={prefs.thinking} options={THINKING} onChange={(thinking) => setChatPrefs({ thinking })} />
           <Row title="Updates" subtitle="Interim messages land in the chat" toggled={prefs.updates} onToggle={(updates) => setChatPrefs({ updates })} />
-          {/* With Open, a finished turn always folds into the island's receipt, so the switch would do nothing. */}
-          {!islandOn(prefs) && <Row title="Fold finished steps" subtitle="One line with elapsed time and step count" subtitleLines={2} toggled={prefs.foldFinishedSteps} onToggle={(foldFinishedSteps) => setChatPrefs({ foldFinishedSteps })} />}
+          {/* One-bot chats always fold a finished turn into the island's receipt; the switch is for group chats, and does nothing with Open there either. */}
+          {!islandOn({ ...prefs, group: true }) && <Row title="Fold finished steps" subtitle="In group chats, one line with elapsed time and step count" subtitleLines={2} toggled={prefs.foldFinishedSteps} onToggle={(foldFinishedSteps) => setChatPrefs({ foldFinishedSteps })} />}
           <Row title="Text streaming" subtitle="Show the reply as it's written" toggled={prefs.textStreaming} onToggle={(textStreaming) => setChatPrefs({ textStreaming })} />
           <Row title="Rich cards" subtitle="Charts, tables and suggested replies" toggled={prefs.richCards} onToggle={(richCards) => setChatPrefs({ richCards })} />
           <Row title="Timestamps" toggled={prefs.timestamps} onToggle={(timestamps) => setChatPrefs({ timestamps })} />
