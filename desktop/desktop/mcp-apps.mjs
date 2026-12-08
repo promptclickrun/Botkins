@@ -448,7 +448,9 @@ export class McpApps {
       .then(() => up.tools())
       .then(
         (tools) => {
-          if (commit() && !(tools === cached && this.catalog.has(ident.id) && !this.catalog.stale(ident.id, ident.key))) this.catalog.replace(ident, this.cleanTools(tools));
+          // The connection's own copy, already in the catalog, is not a new list: it takes no turn in the order.
+          const fromCache = tools === cached && this.catalog.has(ident.id) && !this.catalog.stale(ident.id, ident.key);
+          if (!fromCache && commit()) this.catalog.replace(ident, this.cleanTools(tools));
           return tools;
         },
         (error) => {
@@ -789,10 +791,14 @@ export class McpApps {
             // Botkins asks itself (in `invoke`), the same way on every harness: some never ask for a Botkins tool.
             skipPermission: true,
             handler: async (args = {}) => {
-              if (task?.stopped || this.ws.closing || (chat && task && !turnLive(this.ws, chat, task))) throw new Error("This turn is no longer active");
-              if (run?.proactive && (!server.enabled || bot.mcpOff?.includes(server.id) || !this.ws.integrations.servers.includes(server))) throw new Error("This proactive source is no longer enabled.");
+              // Asked again after every wait in `invoke`, right before the call goes out.
+              const alive = () => {
+                if (task?.stopped || this.ws.closing || (chat && task && !turnLive(this.ws, chat, task))) throw new Error("This turn is no longer active");
+                if (run?.proactive && (!server.enabled || bot.mcpOff?.includes(server.id) || !this.ws.integrations.servers.includes(server))) throw new Error("This proactive source is no longer enabled.");
+              };
+              alive();
               // The connection is found when the tool is called: a server closed since (idle) or never opened connects now.
-              return this.invoke({ bot, chat, run, task }, server, tool, args);
+              return this.invoke({ bot, chat, run, task, alive }, server, tool, args);
             },
           }),
         );
@@ -806,42 +812,60 @@ export class McpApps {
    * change something asks first, as the harness asked for the server's tools before: by the chat's
    * approvals, with the same "Always allow" (desktop/interactions.mjs).
    */
-  async invoke({ bot, chat, run, task }, server, stored, args) {
+  async invoke({ bot, chat, run, task, alive = () => {} }, server, stored, args) {
     const ident = this.identity(server);
     // Taken before anything waits: if the server's settings change meanwhile (or it is removed), the call stops.
     const commit = this.commitGuard(server, ident);
-    // The server's current list decides whether the tool exists and whether it only reads (and so whether to ask),
-    // never the definition the turn began with: a cold connection, rows from other settings, or a change the
-    // server announced are listed first, for at most VERIFY_MS.
+    // The list of the connection that will run the call decides whether the tool exists and whether it only reads
+    // (and so whether to ask): never the definition the turn began with, nor a list another connection made. A cold
+    // connection lists first, and a change the server announced is waited for, all within VERIFY_MS.
     const slot = ident.id + " " + ident.key;
-    const held = this.upstreams.get(server.id);
-    const pending = this.relisting.get(slot) ?? this.listing.get(slot);
-    if (pending || this.catalog.stale(ident.id, ident.key) || !held?.list || held.closed || held.key !== ident.key) {
+    const deadline = Date.now() + VERIFY_MS;
+    let upstream;
+    let live = null;
+    for (;;) {
+      upstream = this.upstream(server);
+      const queued = this.relisting.get(slot);
+      if (!queued && Array.isArray(upstream.list)) {
+        live = upstream.list;
+        break;
+      }
+      const left = deadline - Date.now();
+      if (left <= 0) throw new Error(server.name + " didn't list its tools within " + VERIFY_MS / 1000 + "s, so " + stored.name + " wasn't run.");
       let timer;
+      let got;
       try {
-        await Promise.race([
-          pending ?? this.fetchList(server, null, { fresh: true }),
+        got = await Promise.race([
+          queued ?? this.fetchList(server, upstream),
           new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error(server.name + " didn't list its tools within " + VERIFY_MS / 1000 + "s, so " + stored.name + " wasn't run.")), VERIFY_MS);
+            timer = setTimeout(() => reject(new Error(server.name + " didn't list its tools within " + VERIFY_MS / 1000 + "s, so " + stored.name + " wasn't run.")), left);
             timer.unref?.();
           }),
         ]);
       } finally {
         clearTimeout(timer);
       }
+      // A list that ended with no change announced since, on the connection that will run the call.
+      if (!this.relisting.get(slot) && Array.isArray(got) && this.upstreams.get(server.id) === upstream && (upstream.list == null || upstream.list === got)) {
+        live = got;
+        break;
+      }
     }
+    alive();
     if (!commit()) throw new Error(server.name + " changed while this call waited, so " + stored.name + " wasn't run. Search for it again.");
-    const tool = this.catalog.toolsFor(ident.id)?.find((item) => item?.name === stored.name);
+    const tool = live.find((item) => item?.name === stored.name);
     if (!tool || !visibilityOf(tool).has("model")) throw new Error(server.name + " no longer has " + stored.name + ". Its tool list was refreshed; search again.");
     if (run?.proactive && !(tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true)) throw new Error(server.name + " / " + tool.name + " may change something, so a background check can't use it.");
     if (tool.annotations?.readOnlyHint !== true) {
       const label = server.name + " / " + tool.name;
       const decision = chat && task ? await this.ws.interactions.permission(chat, task, { kind: "mcp", toolName: tool.name, title: "Use " + label + "?", label, preview: displayValue(args, Infinity), remember: ["MCP tool " + server.name + "/" + tool.name, server.name, tool.name], readOnly: false }) : { allow: false };
       if (!decision.allow) throw new Error("The person didn't allow " + label + ".");
-      // What was approved goes only where it was approved for.
+      // What was approved goes only where it was approved for, and only while the turn still runs.
+      alive();
       if (!commit()) throw new Error(server.name + " changed while you were asked, so " + tool.name + " wasn't run.");
+      // Closed while the person was asked (idle): the same settings connect again for the call.
+      if (upstream.closed) upstream = this.upstream(server);
     }
-    const upstream = this.upstream(server);
     let result;
     try {
       result = await upstream.call(tool.name, args, { turn: run?.id ?? null });

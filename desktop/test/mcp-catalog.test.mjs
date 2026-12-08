@@ -538,3 +538,38 @@ test("a call is refused when its server changed while the person was asked", asy
   const [alarm] = ws.mcpApps.tools(bot, ws.chat(chatId), { id: "r" }, task, routed);
   await assert.rejects(alarm.handler({}), /changed while you were asked/);
 });
+
+test("a turn stopped while its call was being checked sends nothing, and a cached list never drops a newer Settings list", async (t) => {
+  const { make, server, names, setTools } = catalogSetup(t);
+  const ws = make();
+  const bot = ws.state.bots[0];
+  await names(ws);
+  const routed = await ws.mcpApps.prepare(bot, { routeAll: true });
+  const chatId = ws.createChat(bot.id);
+  const task = { stopped: false };
+  ws.active.set(chatId, task);
+  // Cold: the call lists first, and the turn stops meanwhile.
+  ws.mcpApps.close();
+  let calls = 0;
+  const real = ws.mcpApps.connect;
+  ws.mcpApps.connect = (s) => {
+    const up = real(s);
+    const tools = up.tools.bind(up);
+    up.tools = async () => ((task.stopped = true), tools());
+    const call = up.call.bind(up);
+    up.call = async (...args) => (calls++, call(...args));
+    return up;
+  };
+  const [getTime] = ws.mcpApps.tools(bot, ws.chat(chatId), { id: "r" }, task, routed);
+  await assert.rejects(getTime.handler({}), /no longer active/);
+  assert.equal(calls, 0);
+  // A list answered from the connection's copy, then a Settings Test that found more: the Test's list is kept.
+  ws.mcpApps.connect = real;
+  const s = server(ws);
+  await ws.mcpApps.fetchList(s);
+  setTools([tool("get_time"), tool("echo"), tool("added")]);
+  const commit = ws.mcpApps.commitGuard(s, undefined, { ordered: true });
+  await ws.mcpApps.fetchList(s);
+  ws.mcpApps.listed(s, [tool("get_time"), tool("echo"), tool("added")], commit);
+  assert.deepEqual(ws.mcpApps.catalog.toolsFor("clock-id").map((d) => d.name).sort(), ["added", "echo", "get_time"]);
+});
