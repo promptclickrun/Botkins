@@ -681,9 +681,10 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     sidePane: (chatId, action, panelId) => workspace.sidepane.act(String(chatId), String(action), panelId == null ? null : String(panelId)),
     // Stats every indexed file of the bot: on a large index this can hold the loop for a second or more.
     "artifacts.list": (query) => tracked("artifacts.list", () => workspace.artifacts.list(query)),
-    "artifacts.read": (id, options) => workspace.artifacts.read(id, options),
-    "artifacts.resolve": (query) => workspace.artifacts.resolve(query),
-    "artifacts.thumbnail": (id, options) => workspace.artifacts.thumbnail(id, options, host.images),
+    // `memberId` is set only by a team member's call (desktop/device-call.mjs): it limits them to their chats' artifacts.
+    "artifacts.read": (id, options, memberId) => workspace.artifacts.read(id, options, memberId),
+    "artifacts.resolve": (query, memberId) => workspace.artifacts.resolve(query, memberId),
+    "artifacts.thumbnail": (id, options, memberId) => workspace.artifacts.thumbnail(id, options, host.images, memberId),
     inspectChatPaths: (paths) => {
       if (!Array.isArray(paths) || paths.length > 20) throw new Error("Check up to 20 paths.");
       return paths.map((path) => { const info = fileDetails(path); return info && publicFile(info); });

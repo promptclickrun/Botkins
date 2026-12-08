@@ -114,9 +114,17 @@ test("link.chat.typing authorization and live.typing filtering enforce chat priv
   assert.match(authorize(ben, team, "link.chat.typing", ["c-shared", true], lookups), /belongs to/i);
   // Clearing typing is always permitted
   assert.equal(authorize(ben, team, "link.chat.typing", ["c-shared", false], lookups), "");
+  // A chat's people see its pictures: the artifact reads reach the app, which scopes them to the member's chats.
+  assert.equal(authorize(ana, team, "artifacts.resolve", [{ chatId: "c-shared", paths: ["/x.png"] }], lookups), "");
+  assert.match(authorize(ben, team, "artifacts.resolve", [{ chatId: "c-shared", paths: ["/x.png"] }], lookups), /belongs to/i);
+  assert.match(authorize(ana, team, "artifacts.resolve", [{ paths: ["/x.png"] }], lookups), /no longer available/i);
+  assert.equal(authorize(ana, team, "artifacts.read", ["id", {}], lookups), "");
+  assert.equal(authorize(ana, team, "artifacts.thumbnail", ["id", {}], lookups), "");
+  assert.match(authorize(ana, team, "artifacts.list", [{ botId: "b1" }], lookups), /only the owner/i);
 
   const allParts = {
     meta: { name: "Home" },
+    revs: { wiki: 4, providers: 2, artifacts: 7 },
     bots: [{ id: "b1", name: "Gordie" }],
     chats,
     runs: [],
@@ -139,6 +147,8 @@ test("link.chat.typing authorization and live.typing filtering enforce chat priv
 
   const anaParts = filterParts(allParts, ana, team);
   assert.deepEqual(anaParts.live.typing, { "c-shared": [{ id: "owner", name: "Colt" }] });
+  // A member's phone hears when the artifact index changes (to look up a picture again), and nothing of the wiki or providers.
+  assert.deepEqual(anaParts.revs, { artifacts: 7 });
 
   const ownerCut = ownerParts(allParts, team);
   assert.deepEqual(ownerCut.live.typing, { "c-shared": [{ id: "owner", name: "Colt" }] });
