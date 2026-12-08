@@ -222,6 +222,37 @@ CREATE INDEX IF NOT EXISTS idx_bot_tool_policy_bot ON bot_tool_policy(bot_id);
 CREATE INDEX IF NOT EXISTS idx_tool_usage_bot ON tool_usage(bot_id);
 `;
 
+// Each MCP server's last good tool list (desktop/mcp-tool-catalog.mjs). Apart from `tool_catalog`,
+// whose rebuild keeps built-in tools only. Created on every open: CREATE IF NOT EXISTS is idempotent.
+const MCP_CATALOG_SQL = `
+CREATE TABLE IF NOT EXISTS mcp_tool_catalog (
+  server_id TEXT NOT NULL,
+  server_key TEXT NOT NULL,
+  server_name TEXT NOT NULL,
+  tool_name TEXT NOT NULL,
+  proxy_name TEXT NOT NULL,
+  family TEXT NOT NULL,
+  short_description TEXT NOT NULL,
+  definition_json TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  listed_at INTEGER NOT NULL,
+  PRIMARY KEY (server_id, tool_name)
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_tool_catalog_proxy ON mcp_tool_catalog(proxy_name);
+
+CREATE TABLE IF NOT EXISTS mcp_server_state (
+  server_id TEXT PRIMARY KEY,
+  server_key TEXT NOT NULL,
+  last_list_at INTEGER,
+  last_ok_at INTEGER,
+  last_error TEXT,
+  last_error_code TEXT,
+  last_error_at INTEGER,
+  failures INTEGER NOT NULL DEFAULT 0,
+  next_retry_at INTEGER
+);
+`;
+
 const TABLE_COLLECTION_KEYS = new Set([
   "bots", "chats", "runs", "tasks", "notes", "projects", "spaces", "panels", "workflows", "workflowRuns",
 ]);
@@ -399,6 +430,7 @@ export function openWorkspaceDb(dbPath) {
   } else {
     db.exec(MIGRATION_V2_SQL);
   }
+  db.exec(MCP_CATALOG_SQL);
   setPrivateMode(dbPath);
   setPrivateMode(dbPath + "-wal");
   setPrivateMode(dbPath + "-shm");
@@ -1183,6 +1215,8 @@ export class SqliteWorkspaceStore {
     } catch {
       this._hasFts5 = false;
     }
+
+    this._prepareMcpCatalog(db);
 
     // Optional FTS5 trigram index for fast substring/phrase session_search over `messages`.
     // Backed by an explicit integer `doc_id` mapping table (`messages_fts_doc`) so rowids remain
@@ -2649,6 +2683,110 @@ export class SqliteWorkspaceStore {
       throw error;
     }
     return { total: seen.size, added, updated, removed, unchanged };
+  }
+
+  _prepareMcpCatalog(db) {
+    Object.assign(this._stmt, {
+      selectMcpTools: db.prepare(
+        "SELECT server_id, server_key, server_name, tool_name, proxy_name, family, short_description, definition_json, hash, listed_at FROM mcp_tool_catalog ORDER BY server_id, tool_name",
+      ),
+      selectMcpToolsFor: db.prepare("SELECT tool_name, proxy_name, hash FROM mcp_tool_catalog WHERE server_id = ?"),
+      upsertMcpTool: db.prepare(
+        `INSERT INTO mcp_tool_catalog (server_id, server_key, server_name, tool_name, proxy_name, family, short_description, definition_json, hash, listed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(server_id, tool_name) DO UPDATE SET
+           server_key = excluded.server_key, server_name = excluded.server_name, proxy_name = excluded.proxy_name, family = excluded.family,
+           short_description = excluded.short_description, definition_json = excluded.definition_json, hash = excluded.hash, listed_at = excluded.listed_at`,
+      ),
+      deleteMcpTool: db.prepare("DELETE FROM mcp_tool_catalog WHERE server_id = ? AND tool_name = ?"),
+      deleteMcpToolsFor: db.prepare("DELETE FROM mcp_tool_catalog WHERE server_id = ?"),
+      selectMcpStates: db.prepare("SELECT * FROM mcp_server_state ORDER BY server_id"),
+      upsertMcpState: db.prepare(
+        `INSERT INTO mcp_server_state (server_id, server_key, last_list_at, last_ok_at, last_error, last_error_code, last_error_at, failures, next_retry_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(server_id) DO UPDATE SET
+           server_key = excluded.server_key, last_list_at = excluded.last_list_at, last_ok_at = excluded.last_ok_at, last_error = excluded.last_error,
+           last_error_code = excluded.last_error_code, last_error_at = excluded.last_error_at, failures = excluded.failures, next_retry_at = excluded.next_retry_at`,
+      ),
+      deleteMcpState: db.prepare("DELETE FROM mcp_server_state WHERE server_id = ?"),
+    });
+    // Optional, as tool_catalog_fts: the catalog works without it.
+    this._hasMcpFts = false;
+    try {
+      db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS mcp_tool_catalog_fts USING fts5(proxy_name, family, short_description, search_text, tokenize='unicode61');");
+      this._stmt.deleteMcpFts = db.prepare("DELETE FROM mcp_tool_catalog_fts WHERE proxy_name = ?");
+      this._stmt.insertMcpFts = db.prepare("INSERT INTO mcp_tool_catalog_fts (proxy_name, family, short_description, search_text) VALUES (?, ?, ?, ?)");
+      this._hasMcpFts = true;
+    } catch {
+      this._hasMcpFts = false;
+    }
+  }
+
+  _tx(work) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const out = work();
+      this.db.exec("COMMIT");
+      return out;
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {}
+      throw error;
+    }
+  }
+
+  /** Every stored MCP tool row and server state row (desktop/mcp-tool-catalog.mjs loads them once). */
+  loadMcpCatalog() {
+    if (this.closed) return { tools: [], states: [] };
+    return { tools: this._stmt.selectMcpTools.all(), states: this._stmt.selectMcpStates.all() };
+  }
+
+  /**
+   * One server's successful tools/list, in one transaction: upserts what it returned, deletes that
+   * server's rows it didn't, keeps the FTS rows in step and writes the server's state row.
+   */
+  replaceMcpServerTools(serverId, rows, state) {
+    if (this.closed) return;
+    this._tx(() => {
+      const before = new Map(this._stmt.selectMcpToolsFor.all(serverId).map((row) => [row.tool_name, row]));
+      const kept = new Set();
+      for (const row of rows) {
+        kept.add(row.tool_name);
+        this._stmt.upsertMcpTool.run(serverId, row.server_key, row.server_name, row.tool_name, row.proxy_name, row.family, row.short_description, row.definition_json, row.hash, row.listed_at);
+        const prev = before.get(row.tool_name);
+        if (this._hasMcpFts && (!prev || prev.hash !== row.hash || prev.proxy_name !== row.proxy_name)) {
+          if (prev) this._stmt.deleteMcpFts.run(prev.proxy_name);
+          this._stmt.deleteMcpFts.run(row.proxy_name);
+          this._stmt.insertMcpFts.run(row.proxy_name, row.family, row.short_description, row.search_text ?? "");
+        }
+      }
+      for (const [name, prev] of before) {
+        if (kept.has(name)) continue;
+        this._stmt.deleteMcpTool.run(serverId, name);
+        if (this._hasMcpFts) this._stmt.deleteMcpFts.run(prev.proxy_name);
+      }
+      this._putMcpState(serverId, state);
+    });
+  }
+
+  _putMcpState(serverId, s) {
+    this._stmt.upsertMcpState.run(serverId, s.server_key, s.last_list_at ?? null, s.last_ok_at ?? null, s.last_error ?? null, s.last_error_code ?? null, s.last_error_at ?? null, s.failures ?? 0, s.next_retry_at ?? null);
+  }
+
+  setMcpServerState(serverId, state) {
+    if (this.closed) return;
+    this._putMcpState(serverId, state);
+  }
+
+  /** A server was removed (or its plugin uninstalled): its rows and its state go. */
+  deleteMcpServer(serverId) {
+    if (this.closed) return;
+    this._tx(() => {
+      if (this._hasMcpFts) for (const row of this._stmt.selectMcpToolsFor.all(serverId)) this._stmt.deleteMcpFts.run(row.proxy_name);
+      this._stmt.deleteMcpToolsFor.run(serverId);
+      this._stmt.deleteMcpState.run(serverId);
+    });
   }
 
   /** Whether SQLite FTS5 is available for `tool_search`. */

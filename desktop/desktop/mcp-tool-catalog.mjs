@@ -1,0 +1,170 @@
+// Each MCP server's last good tool list, kept in workspace.db (`mcp_tool_catalog`, `mcp_server_state`,
+// `mcp_tool_catalog_fts`; desktop/workspace-sqlite.mjs) and mirrored in memory. A turn's MCP tools come
+// from here, never from whether a connection is up: a cold, slow or idle-closed server keeps its tools
+// listed, and only a call needs the connection (spec: wiki projects/botkins/mcp-connection-lifecycle-and-tool-visibility.md, 3.2).
+//
+//   - `replace(ident, tools)` runs on every successful tools/list and on tools/list_changed. It is the one
+//     way rows change for a listing server: a failed or timed-out list changes nothing.
+//   - Rows survive a restart. They go when the server is removed or its plugin uninstalled (`remove`,
+//     `removePrefix`), and are only hidden (by the caller) while it is off.
+//   - A server whose settings changed (`server_key` differs) is still served from its old rows until a list succeeds.
+//
+// Rows hold no secret: a tool's definition is what the server says of its own tools, `server_key` is a
+// hash of the settings, and `last_error` is a short scrubbed reason.
+import { createHash } from "node:crypto";
+
+/** Rows older than this get a background list at the next turn that uses the server, without waiting for it. */
+export const STALE_LIST_MS = 24 * 60 * 60_000;
+const MAX_ERROR = 160;
+
+const str = (value) => (typeof value === "string" ? value : "");
+
+/** What is kept of a tool: what a turn and a view need, never the rest of `_meta`. */
+export function storedDefinition(tool) {
+  const meta = {};
+  if (tool?._meta?.ui && typeof tool._meta.ui === "object") meta.ui = tool._meta.ui;
+  if (typeof tool?._meta?.["ui/resourceUri"] === "string") meta["ui/resourceUri"] = tool._meta["ui/resourceUri"];
+  return {
+    name: tool.name,
+    ...(typeof tool.title === "string" && { title: tool.title }),
+    ...(typeof tool.description === "string" && { description: tool.description }),
+    inputSchema: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
+    ...(tool.annotations && typeof tool.annotations === "object" && { annotations: tool.annotations }),
+    ...(Object.keys(meta).length && { _meta: meta }),
+  };
+}
+
+function searchText(proxy, definition) {
+  const parts = [proxy, proxy.replace(/[_-]+/g, " "), str(definition.title), str(definition.description).slice(0, 500)];
+  const props = definition.inputSchema?.properties;
+  if (props && typeof props === "object") for (const [key, value] of Object.entries(props)) parts.push(key, typeof value?.description === "string" ? value.description.slice(0, 200) : "");
+  return parts.filter(Boolean).join(" ");
+}
+
+export class McpCatalog {
+  /** `store` is the SqliteWorkspaceStore (null on the JSON backend: memory only). `proxy(name, tool)` is the model's name of a tool. */
+  constructor({ store = null, proxy, now = Date.now } = {}) {
+    this.store = store;
+    this.proxy = proxy;
+    this.now = now;
+    /** server id → { key, name, family, listedAt, tools: [definition] } */
+    this.servers = new Map();
+    /** server id → mcp_server_state row */
+    this.states = new Map();
+    this.load();
+  }
+  load() {
+    this.servers.clear();
+    this.states.clear();
+    let loaded = { tools: [], states: [] };
+    try {
+      loaded = this.store?.loadMcpCatalog?.() ?? loaded;
+    } catch {
+      // An unreadable catalog starts empty; the next lists fill it again.
+    }
+    for (const row of loaded.tools) {
+      let definition;
+      try {
+        definition = JSON.parse(row.definition_json);
+      } catch {
+        continue;
+      }
+      const entry = this.servers.get(row.server_id) ?? { key: row.server_key, name: row.server_name, family: row.family, listedAt: 0, tools: [] };
+      entry.tools.push(definition);
+      entry.listedAt = Math.max(entry.listedAt, Number(row.listed_at) || 0);
+      this.servers.set(row.server_id, entry);
+    }
+    for (const row of loaded.states) this.states.set(row.server_id, { ...row });
+    // A server that listed no tools has a state row and no tool rows: it was still listed.
+    for (const [id, state] of this.states) {
+      if (!this.servers.has(id) && state.last_list_at) this.servers.set(id, { key: state.server_key, name: id, family: "", listedAt: Number(state.last_list_at) || 0, tools: [] });
+    }
+  }
+  /** The stored definitions of a server's tools, or null when it was never listed. */
+  toolsFor(id) {
+    return this.servers.get(id)?.tools ?? null;
+  }
+  has(id) {
+    return this.servers.has(id);
+  }
+  /** Whether the rows were listed under other settings than `key` (still served until a list succeeds). */
+  stale(id, key) {
+    const entry = this.servers.get(id);
+    return !!entry && entry.key !== key;
+  }
+  /** Whether the last good list is older than STALE_LIST_MS. */
+  old(id, now = this.now()) {
+    const entry = this.servers.get(id);
+    return !!entry && now - entry.listedAt > STALE_LIST_MS;
+  }
+  state(id) {
+    return this.states.get(id) ?? null;
+  }
+  ids() {
+    return [...new Set([...this.servers.keys(), ...this.states.keys()])];
+  }
+  /**
+   * A successful tools/list of a server: { id, key, name, family }. The tools it returned replace the
+   * server's rows (what it no longer returns is deleted), in one transaction.
+   */
+  replace({ id, key, name, family }, tools, at = this.now()) {
+    const seen = new Set();
+    const definitions = [];
+    const rows = [];
+    for (const tool of Array.isArray(tools) ? tools : []) {
+      if (!tool || typeof tool.name !== "string" || !tool.name || seen.has(tool.name)) continue;
+      seen.add(tool.name);
+      const definition = storedDefinition(tool);
+      const json = JSON.stringify(definition);
+      const proxy = this.proxy(name, tool.name);
+      definitions.push(definition);
+      rows.push({
+        server_key: key,
+        server_name: name,
+        tool_name: tool.name,
+        proxy_name: proxy,
+        family,
+        short_description: (str(definition.description) || str(definition.title) || tool.name).replace(/\s+/g, " ").slice(0, 200),
+        definition_json: json,
+        hash: createHash("sha256").update(json).digest("hex"),
+        listed_at: at,
+        search_text: searchText(proxy, definition),
+      });
+    }
+    const state = { ...(this.states.get(id) ?? {}), server_id: id, server_key: key, last_list_at: at, last_ok_at: at, last_error: null, last_error_code: null, last_error_at: null, failures: 0, next_retry_at: null };
+    this.store?.replaceMcpServerTools?.(id, rows, state);
+    this.servers.set(id, { key, name, family, listedAt: at, tools: definitions });
+    this.states.set(id, state);
+  }
+  /** A connect, list or call failed: the rows stay, the state says why. `reason` must already be scrubbed. */
+  failed({ id, key }, code, reason, at = this.now()) {
+    const prev = this.states.get(id) ?? {};
+    const state = { ...prev, server_id: id, server_key: prev.server_key ?? key, last_error: str(reason).replace(/\s+/g, " ").slice(0, MAX_ERROR), last_error_code: code, last_error_at: at, failures: (Number(prev.failures) || 0) + 1 };
+    this.states.set(id, state);
+    try {
+      this.store?.setMcpServerState?.(id, state);
+    } catch {
+      // The state is advice for Settings and backoff; the call's own error is what matters.
+    }
+  }
+  /** A call or connect succeeded. */
+  ok({ id, key }, at = this.now()) {
+    const prev = this.states.get(id);
+    if (prev && !prev.failures && prev.last_ok_at && at - prev.last_ok_at < 60_000) return;
+    const state = { ...(prev ?? {}), server_id: id, server_key: prev?.server_key ?? key, last_ok_at: at, failures: 0, last_error: null, last_error_code: null, last_error_at: null, next_retry_at: null };
+    this.states.set(id, state);
+    try {
+      this.store?.setMcpServerState?.(id, state);
+    } catch {}
+  }
+  /** A server is removed: its rows and its state go. */
+  remove(id) {
+    this.servers.delete(id);
+    this.states.delete(id);
+    this.store?.deleteMcpServer?.(id);
+  }
+  /** Every server whose id starts so (a plugin's servers, `plugin-mcp:<pluginId>:`). */
+  removePrefix(prefix) {
+    for (const id of this.ids()) if (id.startsWith(prefix)) this.remove(id);
+  }
+}

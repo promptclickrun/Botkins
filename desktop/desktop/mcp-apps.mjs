@@ -38,6 +38,7 @@ import { composioServer, connectionResults, payloadOf } from "./composio.mjs";
 import { mcpServerFamilyId } from "./tool-policy.mjs";
 import { createSpanWriter, serverTimingMs } from "./mcp-spans.mjs";
 import { turnLive } from "./child-work.mjs";
+import { McpCatalog } from "./mcp-tool-catalog.mjs";
 
 /** The capability a window or a phone checks before it asks for a view. */
 export const MCP_APPS = "mcp-apps-v1";
@@ -51,13 +52,13 @@ const MAX_DOMAINS = 16;
 const CALL_MS = 120_000;
 const OPEN_MS = 15_000;
 /**
- * How long a turn waits for a cold routed server to connect and list its tools. Launch and opening
- * a chat connect them ahead of the turn (`warm`), so warm servers wait for nothing; this gives a
- * cold reconnect (e.g. after idle sweep or OAuth refresh) time to finish while keeping hangs bounded.
+ * How long a turn waits for the first tool list of a server that has none in the catalog yet (first
+ * contact: once per server and settings). A server with catalog rows is served from them at once,
+ * connected or not; the turn never waits on its connection.
  */
-export const READY_MS = 10_000;
+export const FIRST_LIST_MS = 10_000;
 const IDLE_MS = 15 * 60_000;
-/** How long a server that failed or missed READY_MS is skipped before trying again. */
+/** How long a server whose first list failed or timed out is left alone by background lists. */
 const RETRY_MS = 60_000;
 const ID = /^[0-9a-f-]{36}$/;
 
@@ -156,6 +157,33 @@ export function serverKey(server) {
   return createHash("sha256").update(JSON.stringify(shape)).digest("hex").slice(0, 24);
 }
 
+/** The catalog's identity of a server: plugin servers are `plugin-mcp:<pluginId>:<name>`, the Composio tool is `composio`. */
+export function serverIdentity(server, servers) {
+  const composio = !server._directConfig && server === composioServer(servers);
+  return {
+    id: composio ? "composio" : String(server.id),
+    key: serverKey(server._directConfig ?? server),
+    name: server.name,
+    family: composio ? "composio" : mcpServerFamilyId(server.name),
+  };
+}
+
+/** A failure's code and a reason fit for a log line and `mcp_server_state`: no address beyond its origin, no secret. */
+export function failureOf(error, scrub = (text) => text) {
+  const raw = String(error?.message ?? error ?? "failed");
+  const code = error?.status === 401 || error?.code === 401 || /\b401\b|unauthori[sz]ed/i.test(raw) ? "mcp_auth" : /timed? ?out|timeout/i.test(raw) ? "mcp_timeout" : "mcp_unreachable";
+  const reason = scrub(
+    raw.replace(/\b(?:https?|wss?):\/\/[^\s"'<>]+/gi, (url) => {
+      try {
+        return new URL(url).origin;
+      } catch {
+        return "[address]";
+      }
+    }),
+  );
+  return { code, reason: clip(String(reason).replace(/\s+/g, " ").trim(), 160) };
+}
+
 /**
  * One connection to a server, made by Botkins with the official MCP client. It says it can show
  * views (the UI extension), pages through the server's tools and hears when they change.
@@ -225,12 +253,14 @@ export class Upstream {
         { name: "Botkins", version: String(this.version) },
         {
           capabilities: { extensions: { [UI_EXTENSION]: { mimeTypes: [VIEW_MIME] } } },
-          // The server's tools changed: the next turn and the next view call list them again.
+          // The server's tools changed: they are listed again at once, and the catalog replaced (McpApps.relist).
           listChanged: {
             tools: {
+              autoRefresh: false,
               onChanged: () => {
                 this.list = null;
                 this.listVersion++;
+                this.onListChanged?.();
               },
             },
           },
@@ -300,16 +330,24 @@ export class Upstream {
 
 export class McpApps {
   /** `ws` is the workspace. `connect` makes an Upstream (tests give a stand-in). */
-  constructor(ws, { connect, readyMs = READY_MS, retryMs = RETRY_MS, now = Date.now } = {}) {
+  constructor(ws, { connect, readyMs, firstListMs = readyMs ?? FIRST_LIST_MS, retryMs = RETRY_MS, now = Date.now, log = (line) => console.warn(line) } = {}) {
     this.ws = ws;
     this.dir = join(ws.dir, "mcp-views");
     this.file = join(ws.dir, "mcp-apps.json");
     this.connect = connect ?? ((server) => this.upstreamFor(server));
     // Timing of each MCP tool call, a JSONL file a day (desktop/mcp-spans.mjs).
     this.spans = ws.dir ? createSpanWriter({ dir: join(ws.dir, "spans") }) : null;
-    this.readyMs = readyMs;
+    this.firstListMs = firstListMs;
     this.retryMs = retryMs;
     this.now = now;
+    this.log = log;
+    /** Each server's last good tool list (desktop/mcp-tool-catalog.mjs): what a turn serves. */
+    this.catalog = new McpCatalog({ store: ws.sqlite ?? null, proxy: proxyName, now });
+    /** "<id> <key>" → the tools/list in flight for that server and settings, shared by every caller. */
+    this.listing = new Map();
+    /** "<id> <key>" → the re-list a tools/list_changed queued behind the list in flight. */
+    this.relisting = new Map();
+    this.prune();
     /** server id → Upstream */
     this.upstreams = new Map();
     /** server id → { key, views: boolean } */
@@ -319,8 +357,6 @@ export class McpApps {
     this.failed = new Map();
     /** server id → serverKey at the time `failed` was set, so editing settings clears backoff immediately. */
     this.failedKey = new Map();
-    /** Upstream → in-flight ready() promise, shared across concurrent warm/prepare calls. */
-    this.loading = new WeakMap();
     /** run → how many views its calls started reading, kept here rather than in the synced run. */
     this.started = new WeakMap();
     this.timer = setInterval(() => this.sweep(), 60_000);
@@ -362,14 +398,121 @@ export class McpApps {
       : undefined;
     return new Upstream(server, config, { version: this.ws.version, auth, fetch: (url, init) => this.ws.fetch(url, init), spans: this.spans });
   }
-  /** The connection to a server, made again when its settings changed. */
+  /** The connection to a server, made again when its settings changed or it was closed. */
   upstream(server) {
     const held = this.upstreams.get(server.id);
-    if (held && held.key === serverKey(server)) return held;
+    if (held && held.key === serverKey(server) && !held.closed) return held;
     held?.close();
     const made = this.connect(server);
+    // tools/list_changed lists the server again and replaces its catalog rows.
+    made.onListChanged = () => {
+      if (this.upstreams.get(server.id) === made) void this.relist(server).catch(() => {});
+    };
     this.upstreams.set(server.id, made);
     return made;
+  }
+  identity(server) {
+    return serverIdentity(server, this.ws.integrations?.servers);
+  }
+  /** Whether a server is still configured, so a list that finishes after its removal writes no rows. */
+  configured(server) {
+    if (server._directConfig) {
+      const pluginId = /^plugin-mcp:([^:]+):/.exec(String(server.id))?.[1];
+      const records = this.ws.plugins?.records;
+      return !pluginId || !Array.isArray(records) || records.some((row) => row?.preview?.id === pluginId);
+    }
+    return (this.ws.integrations?.servers ?? []).some((item) => item.id === server.id);
+  }
+  /**
+   * Lists a server's tools and, when the list succeeds, replaces its catalog rows. Concurrent callers for
+   * the same server and settings share one pass. A failed list changes no row: it is logged and kept in
+   * the server's state.
+   */
+  fetchList(server, upstream = null) {
+    const ident = this.identity(server);
+    const slot = ident.id + " " + ident.key;
+    const held = this.listing.get(slot);
+    if (held) return held;
+    const up = upstream ?? this.upstream(server);
+    const cached = up.list;
+    const work = Promise.resolve()
+      .then(() => up.tools())
+      .then(
+        (tools) => {
+          if (this.configured(server) && !(tools === cached && this.catalog.has(ident.id) && !this.catalog.stale(ident.id, ident.key))) this.catalog.replace(ident, tools);
+          return tools;
+        },
+        (error) => {
+          this.noteFailure(server, error);
+          throw error;
+        },
+      )
+      .finally(() => {
+        if (this.listing.get(slot) === work) this.listing.delete(slot);
+      });
+    this.listing.set(slot, work);
+    return work;
+  }
+  /** A list Botkins made elsewhere (Settings' Test): into the catalog. */
+  listed(server, tools) {
+    if (this.configured(server)) this.catalog.replace(this.identity(server), tools);
+  }
+  /**
+   * tools/list_changed: one re-list per server. A list already in flight may predate the change, so the
+   * re-list follows it; notifications that arrive meanwhile share that one re-list.
+   */
+  relist(server) {
+    const ident = this.identity(server);
+    const slot = ident.id + " " + ident.key;
+    const queued = this.relisting?.get(slot);
+    if (queued) return queued;
+    const held = this.listing.get(slot);
+    const work = (held ? held.catch(() => {}) : Promise.resolve()).then(() => {
+      this.relisting.delete(slot);
+      return this.fetchList(server);
+    });
+    this.relisting.set(slot, work);
+    return work;
+  }
+  /** One log line and the server's state, for a failed connect, list or call. */
+  noteFailure(server, error, code = null) {
+    const failure = failureOf(error, (text) => this.ws.scrubOutput?.(text) ?? text);
+    const ident = this.identity(server);
+    this.catalog.failed(ident, code ?? failure.code, failure.reason);
+    this.log("mcp: " + server.name + " " + (code ?? failure.code) + " " + failure.reason);
+  }
+  /** Settings added or edited a server: its first list starts now, in the background. */
+  refresh(server) {
+    if (!server?.enabled) return;
+    this.clearFailed(server.id);
+    void this.fetchList(server).catch(() => this.markFailed(server));
+  }
+  /** A list in the background, unless one runs or the server is in backoff: never waited on by a turn. */
+  background(server) {
+    const ident = this.identity(server);
+    if (this.listing.has(ident.id + " " + ident.key) || this.inBackoff(server)) return;
+    void this.fetchList(server).then(
+      () => this.clearFailed(server.id),
+      () => this.markFailed(server),
+    );
+  }
+  /** A server was removed from integrations: its rows and state go. */
+  forget(server) {
+    if (!server) return;
+    const ident = this.identity(server);
+    this.catalog.remove(ident.id);
+    if (ident.id !== server.id) this.catalog.remove(String(server.id));
+  }
+  /** A plugin was uninstalled: the rows of all its servers go. */
+  forgetPlugin(pluginId) {
+    this.catalog.removePrefix("plugin-mcp:" + pluginId + ":");
+  }
+  /** Rows of integration servers that no longer exist (removed while an older version ran) go at start. */
+  prune() {
+    const servers = this.ws.integrations?.servers;
+    if (!Array.isArray(servers)) return;
+    const live = new Set(servers.map((server) => this.identity(server).id));
+    for (const id of this.catalog.ids()) if (!id.startsWith("plugin-mcp:") && !live.has(id)) this.catalog.remove(id);
   }
   /** Whether a server is still in its failure/timeout cooldown for its current settings. */
   inBackoff(server, now = this.now()) {
@@ -389,7 +532,7 @@ export class McpApps {
     this.failed.delete(id);
     this.failedKey.delete(id);
   }
-  /** Closes connections nobody used for a while, and those of servers that are gone or off. */
+  /** Closes connections nobody used for a while, and those of servers that are gone or off. The catalog, and so what a turn serves, is never touched. */
   sweep(now = this.now()) {
     const servers = new Map((this.ws.integrations?.servers ?? []).map((server) => [server.id, server]));
     for (const [id, upstream] of this.upstreams) {
@@ -407,11 +550,10 @@ export class McpApps {
       }
     }
   }
-  /** Cached tool list for a server when already warm, or null. */
+  /** A server's tools from the catalog (its last good list, connected or not), or null when it was never listed. */
   knownTools(server) {
     if (!server?.id) return null;
-    const held = this.upstreams.get(server.id);
-    return held && held.key === serverKey(server) && Array.isArray(held.list) ? held.list : null;
+    return this.catalog.toolsFor(this.identity(server).id);
   }
   close() {
     clearInterval(this.timer);
@@ -433,7 +575,7 @@ export class McpApps {
     const work = (async () => {
       const upstream = this.upstream(server);
       try {
-        const tools = await upstream.tools();
+        const tools = await this.fetchList(server, upstream);
         const views = tools.some((tool) => viewOf(tool));
         this.remember(server, views);
         if (!views && !upstream.usedForReads) {
@@ -453,11 +595,12 @@ export class McpApps {
   }
 
   /**
-   * The servers Botkins runs for this bot's turn instead of the harness: { name → { server, upstream, tools } }.
+   * The servers Botkins runs for this bot's turn instead of the harness: { name → { server, tools } }.
    * When `routeAll` is true (Deferred tool loading), every allowed server is routed through Botkins so its tools
    * are family-tagged and partitioned under the same Always/On demand/Off policy as built-in tools.
-   * Cold servers are waited on up to `readyMs`; any still pending then enters backoff so subsequent
-   * turns don't stall repeatedly while a broken server is unreachable.
+   * The tools come from the catalog (each server's last good list), never from a connection: a cold or
+   * idle-closed server is served at once, and its tools connect when called. Only a server with no rows
+   * yet (first contact) is waited on, for at most `firstListMs`.
    */
   async prepare(bot, { readOnly = false, routeAll = false, allowServer = null, extraServers = [] } = {}) {
     const off = new Set(bot?.mcpOff ?? []);
@@ -470,75 +613,65 @@ export class McpApps {
     }
     const servers = typeof allowServer === "function" ? candidates.filter((server) => allowServer(server)) : candidates;
     const routed = new Map();
-    const waits = [];
-    const pending = new Map();
-    let done = false;
+    const add = (server, list) => {
+      const tools = readOnly ? list.filter((t) => t.annotations?.readOnlyHint === true && t.annotations.destructiveHint !== true) : list;
+      routed.set(server.name, { server, tools });
+    };
+    const firsts = [];
     for (const server of servers) {
-      const ready = this.ready(server, { readOnly, routeAll });
-      if (!ready) continue;
-      const { upstream, tools } = ready;
-      const add = (list) => {
-        if (done || !list) return;
-        const tools = readOnly ? list.filter((t) => t.annotations?.readOnlyHint === true && t.annotations.destructiveHint !== true) : list;
-        routed.set(server.name, { server, upstream, tools });
-      };
-      // Connected and listed already (the usual case once warm): taken at once, with no wait.
-      if (upstream.list) {
-        upstream.used = this.now();
-        add(upstream.list);
-      } else {
-        pending.set(server.id, { server, upstream });
-        waits.push(
-          tools.then((list) => {
-            pending.delete(server.id);
-            add(list);
-          }),
-        );
+      if (!readOnly && !routeAll && !this.wanted(server)) {
+        this.discover(server);
+        continue;
       }
+      const ident = this.identity(server);
+      const stored = this.catalog.toolsFor(ident.id);
+      if (stored) {
+        add(server, stored);
+        // Settings changed, or the list is over a day old: listed again in the background, never waited on.
+        if (this.catalog.stale(ident.id, ident.key) || this.catalog.old(ident.id)) this.background(server);
+        continue;
+      }
+      const first = this.firstList(server);
+      if (first) firsts.push({ server, first });
     }
-    if (waits.length) {
+    if (firsts.length) {
+      const waiting = new Set(firsts);
       let timer;
       try {
         await Promise.race([
-          Promise.all(waits),
+          Promise.all(firsts.map((item) => item.first.then(() => waiting.delete(item)))),
           new Promise((resolve) => {
-            timer = setTimeout(resolve, this.readyMs);
+            timer = setTimeout(resolve, this.firstListMs);
             timer.unref?.();
           }),
         ]);
       } finally {
         clearTimeout(timer);
       }
-      done = true;
-      const at = this.now();
-      for (const { server, upstream } of pending.values()) {
-        if (this.upstreams.get(server.id) === upstream && !upstream.list) this.markFailed(server, at);
+      for (const item of firsts) {
+        if (waiting.has(item)) {
+          // Still listing: it goes on in the background and fills the catalog for the next turn.
+          this.markFailed(item.server);
+          this.noteFailure(item.server, new Error("no tool list within " + Math.round(this.firstListMs / 1000) + "s of first contact"), "mcp_timeout");
+          continue;
+        }
+        const list = this.catalog.toolsFor(this.identity(item.server).id);
+        if (list) add(item.server, list);
       }
     }
     return routed;
   }
   /**
-   * Connects the servers Botkins runs, in the background, so a turn finds them ready: at launch
-   * (Workspace.warmUp) and when a chat opens (Workspace.warmRoute, through `prepare`).
+   * The first list of a server with no catalog rows, or null while it is in backoff after a failed or
+   * timed-out first list. Settles to the tools, or null on failure (logged by `fetchList`).
    */
-  warm({ routeAll = false } = {}) {
-    for (const server of this.ws.integrations?.servers ?? []) if (server.enabled) this.ready(server, { routeAll });
-  }
-  /**
-   * Starts connecting to a server Botkins runs: { upstream, tools } where `tools` settles to its
-   * tools, or to null when it couldn't be reached. Null for a server Botkins doesn't run (it is
-   * looked at in the background instead) or one in backoff after a recent failure or timeout.
-   */
-  ready(server, readOnlyOrOpts = false) {
-    const readOnly = typeof readOnlyOrOpts === "boolean" ? readOnlyOrOpts : Boolean(readOnlyOrOpts?.readOnly);
-    const routeAll = typeof readOnlyOrOpts === "object" && Boolean(readOnlyOrOpts?.routeAll);
-    if (!readOnly && !routeAll && !this.wanted(server)) {
-      this.discover(server);
-      return null;
-    }
+  firstList(server) {
     const hadFailed = this.failed.has(server.id);
     if (this.inBackoff(server)) return null;
+    const ident = this.identity(server);
     if (hadFailed) {
+      // The last attempt failed or never finished: it is dropped and a fresh connection tries.
+      this.listing.delete(ident.id + " " + ident.key);
       const stale = this.upstreams.get(server.id);
       if (stale && !stale.list) {
         this.upstreams.delete(server.id);
@@ -546,45 +679,47 @@ export class McpApps {
       }
     }
     const upstream = this.upstream(server);
-    if (readOnly || routeAll) upstream.usedForReads = true; // A concurrent view-discovery pass must leave this connection open.
-    if (upstream.list) {
-      upstream.used = this.now();
-      return { upstream, tools: Promise.resolve(upstream.list) };
+    upstream.usedForReads = true; // A concurrent view-discovery pass must leave this connection open.
+    return this.fetchList(server, upstream).then(
+      (tools) => {
+        if (this.upstreams.get(server.id) === upstream) {
+          upstream.used = this.now();
+          this.clearFailed(server.id);
+        }
+        return tools;
+      },
+      () => {
+        if (this.upstreams.get(server.id) === upstream) {
+          this.markFailed(server);
+          this.upstreams.delete(server.id);
+        }
+        void upstream.close();
+        return null;
+      },
+    );
+  }
+  /**
+   * Lists, in the background, the servers Botkins runs whose catalog rows are missing, listed under
+   * other settings or over a day old: at launch (Workspace.warmUp). Only an optimization: a turn never
+   * depends on it, and a server with current rows starts nothing.
+   */
+  warm({ routeAll = false } = {}) {
+    for (const server of this.ws.integrations?.servers ?? []) {
+      if (!server.enabled) continue;
+      if (!routeAll && !this.wanted(server)) {
+        this.discover(server);
+        continue;
+      }
+      const ident = this.identity(server);
+      if (!this.catalog.has(ident.id) || this.catalog.stale(ident.id, ident.key) || this.catalog.old(ident.id)) this.background(server);
     }
-    let tools = this.loading.get(upstream);
-    if (!tools) {
-      tools = Promise.resolve()
-        .then(() => upstream.tools())
-        .then(
-          (list) => {
-            if (list && this.upstreams.get(server.id) === upstream) {
-              upstream.used = this.now();
-              this.clearFailed(server.id);
-            }
-            return list;
-          },
-          () => {
-            if (this.upstreams.get(server.id) === upstream) {
-              this.markFailed(server);
-              this.upstreams.delete(server.id);
-            }
-            void upstream.close();
-            return null;
-          },
-        )
-        .finally(() => {
-          if (this.loading.get(upstream) === tools) this.loading.delete(upstream);
-        });
-      this.loading.set(upstream, tools);
-    }
-    return { upstream, tools };
   }
 
   /** The routed servers' tools for the model, as Botkins tools. */
   tools(bot, chat, run, task, routed) {
     const out = [];
     const names = new Set();
-    for (const { server, upstream, tools } of routed?.values() ?? []) {
+    for (const { server, tools } of routed?.values() ?? []) {
       for (const tool of tools) {
         if (!visibilityOf(tool).has("model")) continue;
         const name = proxyName(server.name, tool.name);
@@ -602,7 +737,8 @@ export class McpApps {
             handler: async (args = {}) => {
               if (task?.stopped || this.ws.closing || (chat && task && !turnLive(this.ws, chat, task))) throw new Error("This turn is no longer active");
               if (run?.proactive && (!server.enabled || bot.mcpOff?.includes(server.id) || !this.ws.integrations.servers.includes(server))) throw new Error("This proactive source is no longer enabled.");
-              return this.invoke({ bot, chat, run, task }, server, upstream, tool, args);
+              // The connection is found when the tool is called: a server closed since (idle) or never opened connects now.
+              return this.invoke({ bot, chat, run, task }, server, tool, args);
             },
           }),
         );
@@ -616,13 +752,21 @@ export class McpApps {
    * change something asks first, as the harness asked for the server's tools before: by the chat's
    * approvals, with the same "Always allow" (desktop/interactions.mjs).
    */
-  async invoke({ bot, chat, run, task }, server, upstream, tool, args) {
+  async invoke({ bot, chat, run, task }, server, tool, args) {
     if (tool.annotations?.readOnlyHint !== true) {
       const label = server.name + " / " + tool.name;
       const decision = chat && task ? await this.ws.interactions.permission(chat, task, { kind: "mcp", toolName: tool.name, title: "Use " + label + "?", label, preview: displayValue(args, Infinity), remember: ["MCP tool " + server.name + "/" + tool.name, server.name, tool.name], readOnly: false }) : { allow: false };
       if (!decision.allow) throw new Error("The person didn't allow " + label + ".");
     }
-    const result = await upstream.call(tool.name, args, { turn: run?.id ?? null });
+    const upstream = this.upstream(server);
+    let result;
+    try {
+      result = await upstream.call(tool.name, args, { turn: run?.id ?? null });
+    } catch (error) {
+      this.noteFailure(server, error);
+      throw error;
+    }
+    this.catalog.ok(this.identity(server));
     if (server === composioServer(this.ws.integrations?.servers) && tool.name === "COMPOSIO_MANAGE_CONNECTIONS" && chat && run && !run.proactive) {
       const told = await this.connectCards(bot, chat, run, result);
       if (told) return told;
@@ -785,10 +929,10 @@ export class McpApps {
    */
   async callTool(chatId, cardId, name, args = {}, { approved = false } = {}) {
     const { chat, run, card } = this.find(chatId, cardId);
-    const { upstream } = await this.origin(chat, card);
+    const { server, upstream } = await this.origin(chat, card);
     if (typeof name !== "string" || !name) throw new Error("Name the tool.");
     if (args !== undefined && (typeof args !== "object" || args === null || Array.isArray(args) || JSON.stringify(args).length > MAX_ARGS)) throw new Error("Those arguments can't be sent.");
-    const tool = (await upstream.tools()).find((item) => item.name === name);
+    const tool = (await this.fetchList(server, upstream)).find((item) => item.name === name);
     if (!tool || !visibilityOf(tool).has("app")) throw new Error("This view can't use that tool.");
     const mode = this.ws.effectiveApproval ? this.ws.effectiveApproval(chat) : (chat.approval ?? this.ws.state.settings?.approval);
     if (tool.annotations?.readOnlyHint !== true && mode !== "all" && approved !== true) return { needsApproval: { tool: tool.name, title: clip(str(tool.title) || tool.name, 80), server: card.server } };

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Workspace } from "./starter.mjs";
-import { McpApps, proxyName, READY_MS, resultText, serverKey, Upstream, viewCsp } from "../desktop/mcp-apps.mjs";
+import { FIRST_LIST_MS, McpApps, proxyName, resultText, serverKey, Upstream, viewCsp } from "../desktop/mcp-apps.mjs";
 import { linkCapabilities } from "../desktop/runtime.mjs";
 import { MCP_URL } from "../desktop/composio.mjs";
 
@@ -337,7 +337,7 @@ test("a slow healthy routed server reconnects after an idle sweep instead of dro
     return upstream;
   };
 
-  assert.ok(READY_MS > 1_200, "READY_MS allows a cold reconnect beyond 1.2s");
+  assert.ok(FIRST_LIST_MS > 1_200, "FIRST_LIST_MS allows a cold reconnect beyond 1.2s");
   const chatId = ws.createChat(bot.id);
   await ws.send(chatId, "First turn");
   assert.equal(attempts, 1);
@@ -547,4 +547,61 @@ test("concurrent prepare() calls share one cold tools() pass, and fast failure o
   assert.equal(a.has("composio"), true);
   assert.equal(b.has("composio"), true);
   assert.equal(toolCalls, 2, "one failed attempt plus one shared cold pass for both concurrent prepares");
+});
+
+/** Composio and a clock, both listed once into the catalog; then every connection hangs forever (cold, unreachable). */
+async function catalogWithColdUpstreams(t) {
+  const { ws, bot, configs } = setup(t);
+  const composio = { id: "composio", name: "composio", type: "http", url: MCP_URL, enabled: true, oauth: {} };
+  ws.state.mcpServers.push(composio);
+  const clock = ws.state.mcpServers[0];
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(clock), [{ name: "get_time", description: "The time.", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }]);
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(composio), [{ name: "COMPOSIO_SEARCH_TOOLS", inputSchema: { type: "object" } }]);
+  let connects = 0;
+  ws.mcpApps.connect = (server) => (connects++, { key: serverKey(server), list: null, used: Date.now(), tools: () => new Promise(() => {}), call: () => new Promise(() => {}), read: async () => ({ contents: [] }), close: async () => {} });
+  return { ws, bot, configs, composio, clock, connects: () => connects };
+}
+
+test("turn tools come from catalog with all upstreams cold", async (t) => {
+  const { ws, bot, configs, connects } = await catalogWithColdUpstreams(t);
+  // Composio rows are keyed and familied as Composio.
+  assert.deepEqual(ws.mcpApps.identity(ws.state.mcpServers[1]), { id: "composio", key: serverKey(ws.state.mcpServers[1]), name: "composio", family: "composio" });
+  // Deferred tool loading routes every server through Botkins: both servers' tools are in the turn without any connection.
+  ws.setPreferences({ toolLoading: "deferred" });
+  const turns = [];
+  const prepare = ws.prepareTurnTools.bind(ws);
+  ws.prepareTurnTools = (...args) => {
+    const prepared = prepare(...args);
+    turns.push(prepared);
+    return prepared;
+  };
+  const chatId = ws.createChat(bot.id);
+  await ws.send(chatId, "Morning brief");
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.ok(run.timing?.mcp !== undefined, "the mcp phase is recorded");
+  assert.ok(run.timing.mcp < 50, "phases.mcp is " + run.timing.mcp + "ms with every server cold");
+  assert.equal(connects(), 0, "no connection decided which tools are listed");
+  const names = turns.at(-1).allTurnTools.map((tool) => tool.name);
+  assert.ok(names.includes("clock__get_time"), "the clock's tool is in the turn");
+  assert.ok(names.includes("composio__COMPOSIO_SEARCH_TOOLS"), "Composio's tool is in the turn");
+  assert.ok(configs.length > 0);
+  // The deferred prompt line still names the cold server.
+  const prepared = ws.prepareTurnTools(bot, ws.chat(chatId), run, null, { provider: { id: "botkins" }, model: { model: "gpt-5.4", source: "chatgpt" }, mcpTools: ws.mcpApps.tools(bot, null, null, null, await ws.mcpApps.prepare(bot, { routeAll: true })), deferredMcpServers: ["clock"] });
+  assert.match(prepared.deferredPromptLine, /clock/);
+});
+
+test("sweep never changes served tools", async (t) => {
+  const { ws, bot } = await catalogWithColdUpstreams(t);
+  const served = async () => [...(await ws.mcpApps.prepare(bot, { routeAll: true })).values()].flatMap(({ server, tools }) => tools.map((tool) => server.name + "/" + tool.name)).sort();
+  const before = await served();
+  assert.deepEqual(before, ["clock/get_time", "composio/COMPOSIO_SEARCH_TOOLS"]);
+  // A connection is open (a call started), then an idle sweep closes it, and then one for a server switched off.
+  ws.mcpApps.upstream(ws.state.mcpServers[0]);
+  ws.mcpApps.sweep(Date.now() + 16 * 60_000);
+  assert.equal(ws.mcpApps.upstreams.size, 0);
+  assert.deepEqual(await served(), before);
+  ws.mcpApps.upstream(ws.state.mcpServers[1]);
+  ws.mcpApps.sweep();
+  assert.deepEqual(await served(), before);
+  assert.deepEqual(ws.mcpApps.knownTools(ws.state.mcpServers[0]).map((tool) => tool.name), ["get_time"]);
 });

@@ -609,6 +609,8 @@ export class Integrations {
   removeServer(id) {
     const server = this.server(id);
     this.oauth.cancel(server.id);
+    // Its catalog rows go with it (taken before it leaves the list: Composio's id depends on it).
+    this.ws.mcpApps?.forget(server);
     this.ws.state.mcpServers = this.servers.filter((s) => s.id !== id);
     this.sweep();
     for (const bot of this.ws.state.bots) {
@@ -677,6 +679,7 @@ export class Integrations {
     const upstream = this.ws.mcpApps.connect(server);
     try {
       const tools = await upstream.tools();
+      this.ws.mcpApps.listed?.(server, tools);
       return { status: "connected", tools: tools.map((tool) => tool.name) };
     } catch (error) {
       return { status: error?.status === 401 ? "needs-auth" : "failed", tools: [] };

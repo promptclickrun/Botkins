@@ -286,3 +286,189 @@ test("Work IQ is an OAuth app behind Entra: adding it says a sign-in comes next,
   assert.ok(!asked.some((url) => /\/register|\/authorize/.test(url)), "no registration and no browser return address");
   assert.equal(catalog.list().entries.find((e) => e.id === "workiq").signedIn, true);
 });
+
+// ── The MCP tool catalog (desktop/mcp-tool-catalog.mjs): each server's last good tools/list, kept in
+// workspace.db and served whether the server is connected or not. A local stdio server (test/fixtures/mcp-app-server.mjs) lists
+// whatever its tools file says, and nothing depends on anyone's accounts.
+const FIXTURE = new URL("./fixtures/mcp-app-server.mjs", import.meta.url).pathname;
+const tool = (name, extra = {}) => ({ name, description: name + " does a thing.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true }, ...extra });
+
+function catalogSetup(t, { dir = tempDir(t), tools = [tool("get_time"), tool("echo")] } = {}) {
+  const file = join(dir, "tools.json");
+  const setTools = (list) => writeFileSync(file, JSON.stringify(list));
+  setTools(tools);
+  const open = () => {
+    const ws = new Workspace(dir, fakeClient().client, () => {}, { mcpApps: { log: (line) => logged.push(line) } });
+    ws.integrations.open = () => ({ BOTKINS_TEST_TOOLS: file, BOTKINS_TEST_LOG: join(dir, "calls.log") });
+    // Saved as Settings saves it, so a reopened workspace has the same server (and the same settings key).
+    if (!ws.integrations.servers.some((s) => s.id === "clock-id")) {
+      ws.state.mcpServers.push({ id: "clock-id", name: "clock", type: "stdio", command: process.execPath, args: [FIXTURE], env: {}, enabled: true });
+      ws.save();
+      ws.flushSave();
+    }
+    return ws;
+  };
+  const logged = [];
+  const opened = [];
+  t.after(async () => {
+    for (const ws of opened) {
+      ws.mcpApps.close();
+      ws.close();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  const make = () => {
+    const ws = open();
+    opened.push(ws);
+    return ws;
+  };
+  const server = (ws) => ws.integrations.servers.find((s) => s.id === "clock-id");
+  const names = async (ws, options = { routeAll: true }) => [...((await ws.mcpApps.prepare(ws.state.bots[0], options)).get("clock")?.tools ?? [])].map((t) => t.name).sort();
+  const rows = (ws) => ws.sqlite.db.prepare("SELECT tool_name FROM mcp_tool_catalog WHERE server_id = ? ORDER BY tool_name").all("clock-id").map((r) => r.tool_name);
+  return { dir, make, server, names, rows, setTools, logged };
+}
+
+test("persists list and survives reopen", async (t) => {
+  const { make, server, names, rows } = catalogSetup(t);
+  const ws = make();
+  assert.equal(ws.storage, "sqlite");
+  // First contact: the turn waits for the first list, which lands in the catalog.
+  assert.deepEqual(await names(ws), ["echo", "get_time"]);
+  assert.deepEqual(rows(ws), ["echo", "get_time"]);
+  const state = ws.sqlite.db.prepare("SELECT server_key, last_list_at FROM mcp_server_state WHERE server_id = ?").get("clock-id");
+  assert.equal(typeof state.last_list_at, "number");
+  assert.doesNotMatch(JSON.stringify(ws.sqlite.db.prepare("SELECT * FROM mcp_tool_catalog").all()), /BOTKINS_TEST_TOOLS|tools\.json/, "no environment value is stored");
+  ws.mcpApps.close();
+  ws.close();
+
+  // A restart: the rows are there, and the turn has the tools before anything connects.
+  const again = make();
+  let connected = 0;
+  const real = again.mcpApps.connect;
+  again.mcpApps.connect = (s) => (connected++, real(s));
+  const started = Date.now();
+  assert.deepEqual(await names(again), ["echo", "get_time"]);
+  assert.ok(Date.now() - started < 50, "served from the catalog (" + (Date.now() - started) + "ms, " + connected + " connects)");
+  assert.equal(connected, 0, "no connection decided the list");
+  assert.deepEqual(again.mcpApps.knownTools(server(again)).map((t) => t.name).sort(), ["echo", "get_time"]);
+});
+
+test("list_changed replaces rows", async (t) => {
+  const { make, names, rows, setTools } = catalogSetup(t, { tools: [tool("get_time"), tool("echo"), tool("change_tools", { annotations: {} })] });
+  const ws = make();
+  ws.state.bots[0].approval = "all";
+  const bot = ws.state.bots[0];
+  const routed = await ws.mcpApps.prepare(bot, { routeAll: true });
+  assert.deepEqual(rows(ws), ["change_tools", "echo", "get_time"]);
+  setTools([tool("get_time"), tool("change_tools", { annotations: {} }), tool("new_one")]);
+  // The server says its tools changed (in reply to a call): Botkins lists again and replaces the rows.
+  const handler = ws.mcpApps.tools(bot, null, null, null, routed).find((t) => t.name === "clock__echo");
+  assert.ok(handler);
+  await ws.mcpApps.upstream(routed.get("clock").server).call("change_tools", {});
+  for (let i = 0; i < 100 && rows(ws).includes("echo"); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(rows(ws), ["change_tools", "get_time", "new_one"]);
+  assert.deepEqual(await names(ws), ["change_tools", "get_time", "new_one"]);
+  // Shared: two notifications at once start one re-list.
+  const server = routed.get("clock").server;
+  assert.equal(ws.mcpApps.relist(server), ws.mcpApps.relist(server));
+  await ws.mcpApps.relist(server);
+});
+
+test("failed list keeps rows", async (t) => {
+  const { make, server, names, rows, logged } = catalogSetup(t);
+  const ws = make();
+  assert.deepEqual(await names(ws), ["echo", "get_time"]);
+  // The program can't start any more: a list fails, and nothing in the catalog changes.
+  const s = server(ws);
+  ws.mcpApps.close();
+  ws.mcpApps.connect = (srv) => ({ key: "x", list: null, closed: false, tools: async () => { throw new Error("spawn ENOENT at https://user:pw@example.com/mcp?key=abc"); }, call: async () => { throw new Error("connect ECONNREFUSED"); }, close: async () => {} });
+  await assert.rejects(ws.mcpApps.fetchList(s), /ENOENT/);
+  assert.deepEqual(rows(ws), ["echo", "get_time"]);
+  assert.deepEqual(await names(ws), ["echo", "get_time"]);
+  const state = ws.sqlite.db.prepare("SELECT last_error, last_error_code, failures FROM mcp_server_state WHERE server_id = ?").get("clock-id");
+  assert.equal(state.last_error_code, "mcp_unreachable");
+  assert.equal(state.failures, 1);
+  assert.doesNotMatch(state.last_error, /pw|key=abc/, "no credential is kept");
+  assert.ok(logged.some((line) => /^mcp: clock mcp_unreachable /.test(line)));
+  // A call to the cold server's tool fails with an error, and is logged; the tools stay.
+  const routed = await ws.mcpApps.prepare(ws.state.bots[0], { routeAll: true });
+  const echo = ws.mcpApps.tools(ws.state.bots[0], null, null, null, routed).find((t) => t.name === "clock__get_time");
+  await assert.rejects(echo.handler({}), /ECONNREFUSED/);
+  assert.ok(logged.some((line) => /ECONNREFUSED/.test(line)));
+  assert.deepEqual(await names(ws), ["echo", "get_time"]);
+});
+
+test("removed server deletes rows", async (t) => {
+  const { make, names, rows } = catalogSetup(t);
+  const ws = make();
+  assert.deepEqual(await names(ws), ["echo", "get_time"]);
+  ws.integrations.removeServer("clock-id");
+  assert.deepEqual(rows(ws), []);
+  assert.equal(ws.sqlite.db.prepare("SELECT COUNT(*) AS n FROM mcp_server_state WHERE server_id = 'clock-id'").get().n, 0);
+  assert.equal(ws.mcpApps.catalog.toolsFor("clock-id"), null);
+  // A plugin's servers go when it is uninstalled, and two plugins' same-named servers never share rows.
+  const a = { id: "plugin-mcp:alpha:files", name: "files-a", _directConfig: { type: "stdio", command: "a" }, enabled: true };
+  const b = { id: "plugin-mcp:beta:files", name: "files-b", _directConfig: { type: "stdio", command: "b" }, enabled: true };
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(a), [tool("read")]);
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(b), [tool("write")]);
+  ws.mcpApps.forgetPlugin("alpha");
+  assert.equal(ws.mcpApps.catalog.toolsFor(a.id), null);
+  assert.deepEqual(ws.mcpApps.catalog.toolsFor(b.id).map((t) => t.name), ["write"]);
+});
+
+test("disabled server hides rows", async (t) => {
+  const { make, server, names, rows } = catalogSetup(t);
+  const ws = make();
+  const bot = ws.state.bots[0];
+  assert.deepEqual(await names(ws), ["echo", "get_time"]);
+  server(ws).enabled = false;
+  assert.deepEqual(await names(ws), [], "off: not in the turn");
+  assert.deepEqual(rows(ws), ["echo", "get_time"], "but kept");
+  server(ws).enabled = true;
+  bot.mcpOff = ["clock-id"];
+  assert.deepEqual(await names(ws), []);
+  bot.mcpOff = [];
+  const policyOff = { routeAll: true, allowServer: (s) => ws.mcpServerPolicy(bot, s.name).setting !== "off" };
+  ws.setBotToolPolicy(bot.id, "mcp:clock", "off", { scope: "family" });
+  assert.deepEqual(await names(ws, policyOff), []);
+  assert.deepEqual(rows(ws), ["echo", "get_time"]);
+  ws.setBotToolPolicy(bot.id, "mcp:clock", null, { scope: "family" });
+  assert.deepEqual(await names(ws, policyOff), ["echo", "get_time"]);
+});
+
+test("rekeyed server serves stale then replaces", async (t) => {
+  const { make, server, names, rows, setTools } = catalogSetup(t);
+  const ws = make();
+  assert.deepEqual(await names(ws), ["echo", "get_time"]);
+  setTools([tool("get_time"), tool("set_alarm")]);
+  // The settings change (another argument): the old rows are served at once and marked stale, and a list starts.
+  server(ws).args = [FIXTURE, "--v2"];
+  const ident = ws.mcpApps.identity(server(ws));
+  assert.equal(ws.mcpApps.catalog.stale("clock-id", ident.key), true);
+  const started = Date.now();
+  assert.deepEqual(await names(ws), ["echo", "get_time"]);
+  assert.ok(Date.now() - started < 50, "no wait on the new settings");
+  for (let i = 0; i < 100 && ws.mcpApps.catalog.stale("clock-id", ident.key); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(rows(ws), ["get_time", "set_alarm"]);
+  assert.deepEqual(await names(ws), ["get_time", "set_alarm"]);
+  assert.equal(ws.sqlite.db.prepare("SELECT server_key FROM mcp_server_state WHERE server_id = 'clock-id'").get().server_key, ident.key);
+});
+
+test("a first-contact list waits at most firstListMs, is logged on timeout, and lands for the next turn", async (t) => {
+  const { make, server, logged } = catalogSetup(t);
+  const ws = make();
+  ws.mcpApps.close();
+  ws.mcpApps = new (ws.mcpApps.constructor)(ws, { firstListMs: 60, log: (line) => logged.push(line) });
+  let finish;
+  ws.mcpApps.connect = (s) => ({ key: "k", list: null, tools: () => new Promise((resolve) => (finish = () => resolve([tool("late")]))), call: async () => ({ content: [] }), close: async () => {} });
+  const started = Date.now();
+  const routed = await ws.mcpApps.prepare(ws.state.bots[0], { routeAll: true });
+  assert.ok(Date.now() - started < 400);
+  assert.equal(routed.has("clock"), false);
+  assert.ok(logged.some((line) => /^mcp: clock mcp_timeout /.test(line)));
+  assert.equal(ws.sqlite.db.prepare("SELECT last_error_code FROM mcp_server_state WHERE server_id = 'clock-id'").get().last_error_code, "mcp_timeout");
+  finish();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(ws.mcpApps.knownTools(server(ws)).map((t) => t.name), ["late"]);
+  assert.deepEqual([...(await ws.mcpApps.prepare(ws.state.bots[0], { routeAll: true })).get("clock").tools].map((t) => t.name), ["late"]);
+});

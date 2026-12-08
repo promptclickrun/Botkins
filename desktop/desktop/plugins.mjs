@@ -676,6 +676,8 @@ export class Plugins {
       // A missing source or damaged manifest must still be removable.
       for (const server of this.knownOAuthServers(row)) this.oauth.cancel(server.id);
       this.save(null, id);
+      // Its MCP servers' catalog rows go with it.
+      this.ws.mcpApps?.forgetPlugin(id);
       this.vault.prune("plugin-oauth:" + digest(id));
       this.oauthSchemas.delete(row.folder);
       this.unreadable.delete(row.folder);

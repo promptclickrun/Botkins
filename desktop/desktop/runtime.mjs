@@ -845,8 +845,16 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       return answer;
     },
     // Skills and MCP servers for every bot (desktop/integrations.mjs)
-    saveMcpServer: (data) => workspace.integrations.saveServer(data),
-    setMcpServerEnabled: (id, enabled) => workspace.integrations.setServerEnabled(id, enabled),
+    // A server added or edited in Settings has its tool list read now, in the background (desktop/mcp-tool-catalog.mjs).
+    saveMcpServer: (data) => {
+      const id = workspace.integrations.saveServer(data);
+      workspace.mcpApps.refresh(workspace.integrations.server(id));
+      return id;
+    },
+    setMcpServerEnabled: (id, enabled) => {
+      workspace.integrations.setServerEnabled(id, enabled);
+      if (enabled === true && !workspace.mcpApps.catalog.has(workspace.mcpApps.identity(workspace.integrations.server(id)).id)) workspace.mcpApps.refresh(workspace.integrations.server(id));
+    },
     removeMcpServer: (id) => workspace.integrations.removeServer(id),
     testMcpServer: (id) => workspace.integrations.testServer(id),
     // Sign-in for a remote server (OAuth), and the vault that holds every credential.

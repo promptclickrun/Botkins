@@ -3438,7 +3438,8 @@ export class Workspace {
     }
     if (allowMcp && isDeferred && Object.keys(pluginMcpServers).length > 0) {
       const pluginExtraServers = Object.entries(pluginMcpServers).map(([name, cfg]) => ({
-        id: "plugin-mcp:" + name,
+        // The catalog's id: two plugins' servers of the same name never share rows.
+        id: "plugin-mcp:" + (pluginSpec.serverOrigins?.[name] ? pluginSpec.serverOrigins[name].pluginId + ":" + pluginSpec.serverOrigins[name].name : name),
         name,
         type: cfg.type ?? (cfg.command ? "stdio" : "http"),
         command: cfg.command,
@@ -3467,7 +3468,7 @@ export class Workspace {
         if (!routed.has(name)) routed.set(name, entry);
       }
     }
-    // Every MCP server Botkins runs for the turn is ready, plugins' too (desktop/turn-timing.mjs).
+    // Every MCP server Botkins runs for the turn has its tools from the catalog, plugins' too (desktop/turn-timing.mjs).
     if (allowMcp) task?.clock?.mark("mcp");
     if (run && !run.panelId && !chat.helper && !access.member && !channelRestricted) {
       await this.claudeArtifacts.primeAvailability().catch(() => {});
