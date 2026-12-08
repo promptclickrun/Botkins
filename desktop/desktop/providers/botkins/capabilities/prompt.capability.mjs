@@ -9,6 +9,7 @@ export function promptOptionsFor(session) {
     coding: spec.coding,
     sourcesOnly: spec.sourcesOnly,
     unattended: Boolean(spec.unattended),
+    autonomous: Boolean(spec.autonomous),
   };
 }
 

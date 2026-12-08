@@ -61,7 +61,7 @@ function versionAtLeast(ver, minMajor, minMinor = 0) {
 export function resolvePromptProfile(model) {
   const id = bareModelId(model);
   if (!id) {
-    return { family: "default", gptProse: false, gptSimplicity: false, gptSubagentDiscipline: false, tightBrevity: false, progressStyle: "none", reduceAggressiveEdits: false };
+    return { family: "default", gptProse: false, gptSimplicity: false, gptSubagentDiscipline: false, tightBrevity: true, progressStyle: "none", reduceAggressiveEdits: false };
   }
 
   // 1. OpenAI GPT family: `gpt-<major>[.<minor>|-<minor>][-<suffix>]` or `gpt<major>...`
@@ -88,7 +88,7 @@ export function resolvePromptProfile(model) {
         reduceAggressiveEdits: false,
       };
     }
-    return { family: "default", gptProse: false, gptSimplicity: false, gptSubagentDiscipline: false, tightBrevity: false, progressStyle: "none", reduceAggressiveEdits: false };
+    return { family: "default", gptProse: false, gptSimplicity: false, gptSubagentDiscipline: false, tightBrevity: true, progressStyle: "none", reduceAggressiveEdits: false };
   }
 
   // Standalone codex model IDs (e.g. `codex-mini`, `codex-1`)
@@ -169,7 +169,7 @@ export function resolvePromptProfile(model) {
     };
   }
 
-  return { family: "default", gptProse: false, gptSimplicity: false, gptSubagentDiscipline: false, tightBrevity: false, progressStyle: "none", reduceAggressiveEdits: false };
+  return { family: "default", gptProse: false, gptSimplicity: false, gptSubagentDiscipline: false, tightBrevity: true, progressStyle: "none", reduceAggressiveEdits: false };
 }
 
 /** Whether the selected model uses the GPT prose prompt profile. */
@@ -192,10 +192,12 @@ function extractToolNames(toolsBlock) {
   return names;
 }
 
-function buildIdentitySection({ unattended, profile, modelLabel, coding }) {
+function buildIdentitySection({ unattended, autonomous, profile, modelLabel, coding }) {
   const modeLine = unattended
-    ? "You are running in unattended mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or request confirmation - make reasonable assumptions and proceed autonomously. Complete the entire task before finishing."
-    : "You are an interactive agent that helps the user with software engineering and automation tasks.";
+    ? "You are running in unattended mode. Nobody is watching this run; the user will review your work later. You must work on the task until it is completed. Do not stop to ask questions or request confirmation - make reasonable assumptions and proceed autonomously. Complete the entire task before finishing."
+    : autonomous
+      ? "You are an agent that helps the user with software engineering and automation tasks. The user has approved all actions and may not be at the computer. Work on the task until it is completed: make reasonable assumptions, state them, and proceed autonomously instead of stopping to ask."
+      : "You are an interactive agent that helps the user with software engineering and automation tasks.";
 
   let toneBlock;
   if (profile.gptProse) {
@@ -309,12 +311,12 @@ function buildCodeChangeRules({ profile }) {
   ].join("\n\n");
 }
 
-function buildGuidelines({ unattended, coding }) {
+function buildGuidelines({ unattended, autonomous, coding }) {
   const tips = [
     "* Reflect on command output before proceeding to the next step",
     "* Clean up temporary files at end of task",
     ...(coding ? ["* Use `read`/`edit` for existing files (not `write` - avoid data loss)"] : []),
-    ...(!unattended ? ["* Ask for guidance if uncertain"] : []),
+    ...(!unattended && !autonomous ? ["* Ask for guidance if uncertain"] : []),
     "* Do not create markdown files for planning, notes, or tracking unless explicitly requested.",
   ];
   return `<tips_and_tricks>\n${tips.join("\n")}\n</tips_and_tricks>`;
@@ -337,7 +339,7 @@ function buildSafetySection() {
   ].join("\n\n");
 }
 
-function buildRuntimeGuidance({ profile, coding, unattended }) {
+function buildRuntimeGuidance({ profile, coding, unattended, autonomous }) {
   const blocks = [];
 
   if (coding) {
@@ -462,11 +464,11 @@ function buildRuntimeGuidance({ profile, coding, unattended }) {
     [
       "<autonomy_and_persistence>",
       "- Bias to action: unless the user asks for a plan, a code explanation/question, brainstorming, or otherwise clearly signals no implementation, assume they want tools/code used. Implement rather than merely propose, and try to resolve blockers yourself.",
-      unattended
+      unattended || autonomous
         ? "- Deliver working results end-to-end without waiting for user input. Make reasonable assumptions for missing details; do not stop at analysis, a partial fix, or a clarifying question."
         : "- Deliver working results end-to-end in the current turn when feasible (implementation, verification, and a clear outcome) unless the user pauses or redirects. Make reasonable assumptions for missing details; do not stop at analysis or a partial fix.",
       "- If the user asks a side question while a task is in progress, answer it briefly and then continue the unfinished task unless they ask you to stop, pause, or change direction.",
-      "- Avoid unproductive loops. If rereading or re-editing the same files without clear progress, stop with a concise summary" + (unattended ? " of what blocked completion." : " and any needed clarifying questions."),
+      "- Avoid unproductive loops. If rereading or re-editing the same files without clear progress, change approach; stop only after the alternatives are exhausted, with a concise summary" + (unattended || autonomous ? " of what blocked completion." : " and any needed clarifying questions."),
       "</autonomy_and_persistence>",
     ].join("\n"),
   );
@@ -474,7 +476,7 @@ function buildRuntimeGuidance({ profile, coding, unattended }) {
   return blocks.join("\n\n");
 }
 
-function buildLastInstructions({ unattended, coding }) {
+function buildLastInstructions({ unattended, autonomous, coding }) {
   const parts = [];
   if (coding) {
     parts.push(
@@ -501,7 +503,11 @@ function buildLastInstructions({ unattended, coding }) {
       ? [
           "* Do not stop to ask clarifying questions or request confirmation; make reasonable decisions, verify your work, and finish the task.",
         ]
-      : []),
+      : autonomous
+        ? [
+            "* Do not stop to ask clarifying questions or request confirmation unless your instructions name that situation; make reasonable decisions, verify your work, and finish the task.",
+          ]
+        : []),
   ];
   parts.push(`<task_completion>\n${completionBullets.join("\n")}\n</task_completion>`);
   parts.push("Respond concisely to the user, but be thorough in your work.");
@@ -535,6 +541,8 @@ export function botkinsHarnessPrompt(system, extra = "", options = {}) {
     ? Boolean(options.coding) && !sourcesOnly
     : !sourcesOnly && (toolNames.has("bash") || toolNames.has("edit") || toolNames.has("read"));
   const unattended = options.unattended === true;
+  // Approvals set to approve everything: work as if the user is away (the bot's own "ask in these situations" still applies).
+  const autonomous = !unattended && options.autonomous === true;
   const profile = resolvePromptProfile(options.model);
   const modelLabel = typeof options.model === "string"
     ? options.model.trim()
@@ -551,19 +559,19 @@ export function botkinsHarnessPrompt(system, extra = "", options = {}) {
     .trim();
 
   const sections = [
-    buildIdentitySection({ unattended, profile, modelLabel, coding }),
+    buildIdentitySection({ unattended, autonomous, profile, modelLabel, coding }),
     toolsBlock,
     rulesBlock,
     cwdBlock,
     ...(coding ? [buildCodeChangeRules({ profile })] : []),
-    buildGuidelines({ unattended, coding }),
+    buildGuidelines({ unattended, autonomous, coding }),
     buildSafetySection(),
-    buildRuntimeGuidance({ profile, coding, unattended }),
+    buildRuntimeGuidance({ profile, coding, unattended, autonomous }),
     projectContextBlock,
     skillsBlock,
     remainder,
     extra ? String(extra).trim() : "",
-    buildLastInstructions({ unattended, coding }),
+    buildLastInstructions({ unattended, autonomous, coding }),
   ].filter(Boolean);
 
   return sections.join("\n\n");

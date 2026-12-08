@@ -63,7 +63,7 @@ test("unattended mode tells the model there is no user, forbids stopping to ask,
     unattended: true,
     coding: true,
   });
-  assert.match(out, /unattended mode and have no way to communicate with the user/);
+  assert.match(out, /unattended mode\. Nobody is watching this run/);
   assert.match(out, /Do not stop to ask questions or request confirmation/);
   assert.doesNotMatch(out, /Ask for guidance if uncertain/);
   assert.doesNotMatch(out, /<user_progress_updates>/);
@@ -199,7 +199,7 @@ test("sourcesOnly / non-coding sessions omit coding-only rules while keeping ton
   assert.doesNotMatch(out, /<linting_building_testing>/);
   assert.doesNotMatch(out, /<destructive_actions>/);
   assert.doesNotMatch(out, /<reduce_aggressive_code_changes>/);
-  assert.match(out, /unattended mode and have no way to communicate with the user/);
+  assert.match(out, /unattended mode\. Nobody is watching this run/);
   assert.match(out, /<task_completion>/);
 });
 
@@ -221,4 +221,34 @@ test("the prompt capability passes session model, coding, sourcesOnly, and unatt
   assert.equal(systemPrompt, botkinsHarnessPrompt(PI, "You are Testy.", promptOptionsFor(session)));
   assert.match(systemPrompt, /unattended mode/);
   assert.match(systemPrompt, /Prefer the simplest implementation/);
+});
+
+test("approve-all (autonomous) works as if the user is away, without unattended framing", () => {
+  const out = botkinsHarnessPrompt(PI, "You are Testy.", { model: { model: "claude-opus-5.5" }, autonomous: true, coding: true });
+  assert.match(out, /may not be at the computer/);
+  assert.doesNotMatch(out, /unattended mode/);
+  assert.doesNotMatch(out, /Ask for guidance if uncertain/);
+  assert.match(out, /without waiting for user input/);
+  assert.match(out, /unless your instructions name that situation/);
+  // Progress updates still show for a person who may glance at the chat.
+  assert.match(out, /<user_progress_updates>/);
+  // Unattended wins when both are set.
+  const both = botkinsHarnessPrompt(PI, "", { model: { model: "claude-opus-5.5" }, autonomous: true, unattended: true });
+  assert.match(both, /unattended mode/);
+  assert.doesNotMatch(both, /may not be at the computer/);
+  // Without approve-all the interactive prompt is unchanged.
+  const ask = botkinsHarnessPrompt(PI, "", { model: { model: "claude-opus-5.5" } });
+  assert.match(ask, /Ask for guidance if uncertain/);
+  assert.match(promptOptionsForSpec({ autonomous: true }), /true/);
+});
+
+function promptOptionsForSpec(spec) {
+  return String(promptOptionsFor({ spec, model: { model: "x" } }).autonomous);
+}
+
+test("default-profile models (DeepSeek, Kimi, Qwen, unknown) get the tight brevity line", () => {
+  for (const id of ["deepseek-v4", "kimi-k3", "qwen3-coder", "gpt-4.1", "some-new-model"]) {
+    const out = botkinsHarnessPrompt(PI, "", { model: { model: id } });
+    assert.match(out, /Prioritize brevity\. Default to the shortest possible response/, id);
+  }
 });

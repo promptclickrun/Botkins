@@ -105,6 +105,7 @@ import {
   appearanceField,
   changeSettings,
   clarificationMessage,
+  AUTONOMY_GUIDANCE,
   compactOnResumeField,
   COMPACT_ON_RESUME_DEFAULT,
   AUTO_COMPACT_PERCENT_DEFAULT,
@@ -2374,12 +2375,13 @@ export class Workspace {
   instructionParts(chat, bot, { deferredToolsLine = "" } = {}) {
     const interactive = !chat.helper && !chat.panelId;
     const folder = this.artifactEvents.folder(chat, bot.id);
+    const autonomous = this.effectiveApproval(chat) === "all";
     const head =
       "You are " + bot.name + ", " + bot.role + ". You are working in Botkins." +
       (chat.helper ? "" : BOTKINS_MAP) +
       HARNESS_NOTICES +
       (chat.helper ? "" : scratchGuidance(this.dir)) +
-      (chat.helper ? "" : "\nConfirm an action only after its tool succeeds." + clarificationMessage(this.state.settings) + ROUTINE_CONFIRM) +
+      (chat.helper ? "" : (autonomous ? AUTONOMY_GUIDANCE : "") + "\nConfirm an action only after its tool succeeds." + clarificationMessage(this.state.settings, { autonomous }) + ROUTINE_CONFIRM) +
       (interactive
         ? REACTION_GUIDANCE +
           deliveryGuidance(folder, !chat.createdBy || chat.createdBy === "owner") +
@@ -3640,6 +3642,7 @@ export class Workspace {
       model: hosted?.model ?? choice,
       ...(hosted && { inference: hosted.inference }),
       approval: this.effectiveApproval(chat),
+      autonomous: this.effectiveApproval(chat) === "all",
       // How long a provider that can choose keeps the prompt cache (Settings › General › Keep prompt cache longer).
       cacheRetention: this.state.settings.longPromptCache === false ? "short" : "long",
       // Auto-compaction threshold (% of context window, default 50%) and retention floor (% kept verbatim, default 20%).
