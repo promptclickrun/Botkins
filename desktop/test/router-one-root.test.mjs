@@ -215,7 +215,7 @@ const BROKEN = "export const add = (a, b) => a * b;\n";
  * broken edit at first; the revise or the repair fixes it), a critic or judge answers as told, and every send
  * reports usage so accounting can be read.
  */
-function setup(t, { critic = "No problems.", judge = "SCORE: 4\nok", tierP = { fast: 0.05, balanced: 0.15, frontier: 0.8 }, models, gate, reasoning = 0.8, complexity } = {}) {
+function setup(t, { critic = "No problems.", judge = "SCORE: 4\nok", tierP = { fast: 0.05, balanced: 0.15, frontier: 0.8 }, models, gate, reasoning = 0.8, complexity, interim, onJudge } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-one-root-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const log = { sent: [], opened: [] };
@@ -236,6 +236,14 @@ function setup(t, { critic = "No problems.", judge = "SCORE: 4\nok", tierP = { f
         if (gate && kind === (gate.kind ?? "root")) await gate.wait;
         const messageId = id + ":" + log.sent.length;
         session.emit({ type: "user.message", id: messageId, data: { messageId } });
+        if (kind === "judge") onJudge?.();
+        // A root that says something, then calls a tool, before its reply: an update mid-turn.
+        if (interim && (kind === "root" || kind === "revise")) {
+          const said = kind === "root" ? interim : "Re-checking after review.";
+          session.emit({ type: "assistant.message_delta", data: { messageId: messageId + ":u", deltaContent: said } });
+          session.emit({ type: "tool.execution_start", data: { toolCallId: messageId + ":t", toolName: "bash", arguments: { command: "ls" } } });
+          session.emit({ type: "tool.execution_complete", data: { toolCallId: messageId + ":t", success: true, result: { content: "app.js" } } });
+        }
         let reply = "answer from " + config?.model;
         if (kind === "critic") reply = typeof critic === "function" ? critic(config?.model) : critic;
         else if (kind === "judge") reply = judge;
@@ -544,4 +552,94 @@ test("Cascade in a folder that isn't a git repository, and read-only: no crash, 
   assert.equal(run.router.sandbox, undefined, "no worktree outside git or on a read-only turn");
   assert.ok(log.sent.some((s) => s.kind === "judge"), "the judge still scored the reply");
   assert.equal(run.status, "Completed");
+});
+
+// ── The person sees one coherent reply ─────────────────────────────────────────────────────────
+
+const turnMessages = (ws, chatId, run) => ws.chat(chatId).messages.filter((m) => m.role === "assistant" && m.runId === run.id);
+
+test("Cascade repair: a draft's text before a tool call is held, never shown or sent to a channel; only the repair's reply stays", async (t) => {
+  const folder = repo(t);
+  const { ws, log } = setup(t, { judge: "SCORE: 1\n- wrong", interim: "DRAFT-UPDATE: looking at app.js", ...CASCADE });
+  await ws.setRouter({ enabled: true, pool: balancedPool });
+  const chatId = cascadeChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  const channelLines = [];
+  if (ws.channels) {
+    const original = ws.channels.handleInterim?.bind(ws.channels);
+    ws.channels.handleInterim = async (chat, r) => (channelLines.push(chat.messages.at(-1)?.text), original?.(chat, r));
+  } else ws.channels = { handleInterim: async (chat) => channelLines.push(chat.messages.at(-1)?.text) };
+  const seenLive = [];
+  const notify = ws.notify.bind(ws);
+  ws.notify = (event) => {
+    if (event?.kind === "stream-append") seenLive.push(event.body);
+    return notify(event);
+  };
+  await ws.send(chatId, "find the race in the scheduler and fix it");
+  await settle(ws);
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.ok(log.sent.some((s) => s.kind === "worker"), "the repair ran");
+  const msgs = turnMessages(ws, chatId, run);
+  assert.deepEqual(msgs.map((m) => m.text), ["Repaired add."], "only the repaired reply: " + JSON.stringify(msgs.map((m) => m.text)));
+  assert.ok(!JSON.stringify(ws.chat(chatId).messages).includes("DRAFT-UPDATE"), "the draft's update never reached the chat");
+  assert.deepEqual(channelLines.filter((l) => /DRAFT-UPDATE/.test(l ?? "")), [], "nor a channel");
+  assert.ok(!seenLive.some((b) => /DRAFT-UPDATE/.test(b ?? "")), "nor the live stream");
+  assert.equal(run.recovery?.draft, undefined);
+});
+
+test("Cascade accept: the held draft's update and reply are shown once accepted, in order", async (t) => {
+  const folder = repo(t);
+  const { ws } = setup(t, { judge: "SCORE: 4\nok", interim: "Looking at app.js", ...CASCADE });
+  await ws.setRouter({ enabled: true, pool: balancedPool });
+  const chatId = cascadeChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  await ws.send(chatId, "find the race in the scheduler and fix it");
+  await settle(ws);
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  const msgs = turnMessages(ws, chatId, run);
+  assert.deepEqual(msgs.map((m) => [m.text, !!m.interim]), [["Looking at app.js", true], ["Changed add.", false]]);
+});
+
+test("Cascade accept that can't be applied: the reply says so and names the kept worktree", async (t) => {
+  const folder = repo(t);
+  // While the judge reads, the person edits the same line in their checkout: the draft's patch no longer fits.
+  const { ws, dataDir } = setup(t, { judge: "SCORE: 5\ngreat", onJudge: () => writeFileSync(join(folder, "app.js"), "export const add = (a, b) => a / b; // mine\n"), ...CASCADE });
+  await ws.setRouter({ enabled: true, pool: balancedPool });
+  const chatId = cascadeChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("balanced"));
+  await ws.send(chatId, "find the race in the scheduler and fix it");
+  await settle(ws);
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.equal(readFileSync(join(folder, "app.js"), "utf8"), "export const add = (a, b) => a / b; // mine\n", "the person's edit is untouched");
+  assert.equal(run.router.applied.files, 1);
+  assert.ok(run.router.applied.error, "the failed apply is on the trace");
+  const msgs = turnMessages(ws, chatId, run);
+  assert.equal(msgs.length, 1);
+  assert.match(msgs[0].text, /^Changed add\.\n\n\(Botkins Router couldn't apply these changes to your folder: .+\. They are kept in .+router-/);
+  const kept = msgs[0].text.match(/kept in (.+)\.\)$/)[1];
+  assert.ok(kept.startsWith(join(dataDir, "worktrees")) && existsSync(kept), "the worktree is kept for the person");
+  assert.equal(readFileSync(join(kept, "app.js"), "utf8"), BROKEN, "with the draft's work in it");
+});
+
+test("Critique revise after a root that sent an update and a tool call: the update stays an update, the revised reply is the one reply", async (t) => {
+  const folder = repo(t);
+  const { ws, log } = setup(t, { critic: (model) => (model === "gpt-6.2-sol" ? "app.js: add multiplies." : "No problems."), interim: "Looking at app.js" });
+  await ws.setRouter({ enabled: true, pool: ultraPool });
+  const chatId = projectChat(ws, folder);
+  await ws.setModel("chat", chatId, routerChoice("ultra"));
+  await ws.send(chatId, "fix add in app.js and run the tests");
+  await settle(ws);
+  const run = ws.state.runs.find((r) => r.chatId === chatId);
+  assert.equal(log.sent.filter((s) => s.kind === "revise").length, 1);
+  const msgs = turnMessages(ws, chatId, run);
+  assert.deepEqual(msgs.map((m) => [m.text, !!m.interim]), [["Looking at app.js", true], ["Re-checking after review.", true], ["Fixed the sign after review.", false]], JSON.stringify(msgs.map((m) => [m.text, m.interim])));
+  assert.equal(msgs.filter((m) => !m.interim).length, 1, "one reply");
+  assert.ok(!msgs.some((m) => m.text === "Changed add."), "the root's superseded reply is not kept");
+});
+
+test("the Botkins harness rebuilds a session whose output cap changed", async () => {
+  const { readFileSync: read } = await import("node:fs");
+  const src = read(new URL("../desktop/providers/botkins/host/runtime.mjs", import.meta.url), "utf8");
+  const keys = src.match(/compatible\(spec\) \{[\s\S]*?\[([^\]]+)\]\.every/)[1];
+  assert.match(keys, /"maxOutputTokens"/);
 });

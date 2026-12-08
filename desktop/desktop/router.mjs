@@ -1461,7 +1461,10 @@ export class Router {
       });
       if (task?.stopped || task?.ended) throw new Error("stopped");
       const timeout = new Promise((_, reject) => (timer = setTimeout(() => reject(Object.assign(new Error("timed out"), { code: "LEG_TIMEOUT" })), timeoutMs)));
-      const result = await Promise.race([session.send({ prompt }, timeoutMs), timeout]);
+      const sending = Promise.resolve(session.send({ prompt }, timeoutMs));
+      // A send that fails after the timeout won is the leg's own business, never an unhandled rejection.
+      sending.catch(() => {});
+      const result = await Promise.race([sending, timeout]);
       const raw = typeof result?.text === "string" ? result.text.trim() : "";
       if (task?.stopped) status = "stopped";
       else if (raw) {

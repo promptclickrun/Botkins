@@ -1029,7 +1029,7 @@ export class Workspace {
         this.shownTurns().map(([id, task]) => [id, this.turnIntent(task)]),
       ),
       streams: Object.fromEntries(
-        this.shownTurns().map(([id, task]) => [id, visibleStream(task.stream)]),
+        this.shownTurns().map(([id, task]) => [id, visibleStream(task.routerHold ? "" : task.stream)]),
       ),
       // In a group chat, the member who is replying right now.
       speakers: Object.fromEntries(
@@ -1909,7 +1909,8 @@ export class Workspace {
             }
             break;
           }
-          commitInterim(chat, task.run, task);
+          if (task.routerHold) holdInterim(task);
+          else commitInterim(chat, task.run, task);
           addUserMessage(chat, { role: "user", text: item.text, ...clientMessageTag(item.clientMessageId), steeredRunId: task.run.id, time: Date.now(),
             ...(item.author && { author: item.author }),
             ...(item.quote && { quote: item.quote }), ...(attachments.length && { attachments }),
@@ -3715,17 +3716,38 @@ export class Workspace {
   async routerAfterTurn(session, chat, bot, run, task, text, record) {
     const said = isSilent(text || task.stream) ? "" : (text || task.stream || "");
     const next = await this.router.afterTurn(chat, bot, run, task, { said, record });
-    if (task.stopped || this.closing || !next) return text;
-    if (next.replace) {
-      task.stream = "";
+    // Stopped: a held Cascade draft stays unseen (the turn's end drops it).
+    if (task.stopped || this.closing) {
+      if (task.routerHold) dropHeld(task);
+      return text;
+    }
+    if (next?.replace) {
+      // Repaired: the draft's text (held, never shown) goes; the repair's reply is the turn's one reply.
+      dropHeld(task);
+      task.routerHold = false;
       record.replaced = true;
       return next.replace;
     }
-    if (!next.revise) return text;
+    if (task.routerHold) {
+      // Accepted: the draft's updates are shown now, in order, then its reply.
+      const tail = task.stream;
+      const tailTime = task.streamTime;
+      for (const held of task.heldInterims ?? []) {
+        Object.assign(task, { stream: held.text, streamTime: held.time });
+        commitInterim(chat, run, task);
+      }
+      Object.assign(task, { stream: tail, streamTime: tailTime, heldInterims: undefined, routerHold: false });
+      this.artifactEvents.messages(chat);
+      this.notify();
+    }
+    // The draft was accepted but couldn't be applied: the person is told where the work is kept.
+    if (next?.append) return (text || task.stream || "") + next.append;
+    if (!next?.revise) return text;
     const step = routeStep(run, { kind: "revise", ...(record.parent?.model && { model: record.parent.model }), ...(record.parent?.provider && { provider: record.parent.provider }) });
     const from = run.usage?.requests?.length ?? 0;
     this.saveSoon(run);
-    Object.assign(task, { stream: "", streamTime: undefined, streamMessage: undefined, streamBreak: false, thinking: "" });
+    // The revised reply stands apart from the root's: its updates stay updates, and it is the turn's one reply.
+    Object.assign(task, { stream: "", streamTime: undefined, sourceMessageId: undefined, sourceText: undefined, streamMessage: undefined, streamBreak: false, thinking: "", replyFrom: chat.messages.length });
     try {
       const revised = await this.sendTurn(session, run, task, bot, { prompt: next.revise, note: true });
       finishStep(step, { status: task.stopped ? "stopped" : "done" });
@@ -4813,6 +4835,8 @@ export class Workspace {
     if (data?.deltaContent?.trim()) task.streamTime ??= Date.now();
     const previous = task.stream;
     appendStream(task, data);
+    // A Botkins Router Cascade draft is held until its judge accepts it: no live text, no recovery draft.
+    if (task.routerHold) return;
     if (!this.revealReaction(run, task)) return;
     if (run.recovery) run.recovery.draft = task.stream;
     if (run.recovery && Date.now() >= (task.nextCheckpoint ?? 0)) {
@@ -5134,6 +5158,7 @@ export class Workspace {
       task.ended = true;
       const first = order.find((member) => member.id === run.speakers?.[0]) ?? order[0];
       if (first) this.recordTiming(chat, first, run, task, task.firstMember);
+      if (task.routerHold) dropHeld(task);
       if (task.forceFinalized) return;
       if (task.stopped) commitInterim(chat, run, task);
       const lastSpeaker = task.speaker;
@@ -5594,7 +5619,8 @@ export class Workspace {
         const { type, data, agentId } = event;
         this.compacted(session, event);
         if (!event.agentId && !event.data?.parentToolCallId) {
-          if (event.type === "tool.execution_start") {
+          if (event.type === "tool.execution_start" && task.routerHold) holdInterim(task);
+          else if (event.type === "tool.execution_start") {
             const before = chat.messages.length;
             commitInterim(chat, run, task);
             if (chat.messages.length > before) {
@@ -5605,8 +5631,8 @@ export class Workspace {
           }
           if (event.type === "assistant.message" && !run.noOutput) {
             wholeMessage(task, event.data);
-            if (run.recovery) run.recovery.draft = task.stream;
-            this.notify();
+            if (run.recovery && !task.routerHold) run.recovery.draft = task.stream;
+            if (!task.routerHold) this.notify();
           }
         }
         this.artifactEvents.tool(chat, bot.id, run, event);
@@ -5665,6 +5691,7 @@ export class Workspace {
       // In a project chat, unseen user attachments (including the current turn's) ride along as
       // real session attachments so the answering agent sees images and files directly.
       const attachments = chat.projectChat ? this.unseenProjectAttachments(chat, bot, task, unseenFrom) : undefined;
+      task.routerHold = routed?.record?.plan?.pattern === "cascade" && !routed.record.plan.done;
       let { text } = await this.sendTurn(session, run, task, bot, {
         prompt: catchUpText + (routed?.note || "") + handoff,
         ...(attachments?.length && { attachments }),
@@ -5891,7 +5918,8 @@ export class Workspace {
               this.notify();
             }
             // Text that may still be a [SILENT] answer to a reaction is not kept as a message.
-            if (this.revealReaction(run, task)) {
+            if (task.routerHold) holdInterim(task);
+            else if (this.revealReaction(run, task)) {
               const before = chat.messages.length;
               commitInterim(chat, run, task);
               if (chat.messages.length > before) {
@@ -5902,8 +5930,8 @@ export class Workspace {
           }
           if (event.type === "assistant.message" && !run.noOutput) {
             wholeMessage(task, event.data);
-            if (run.recovery) run.recovery.draft = task.stream;
-            if (this.revealReaction(run, task)) this.notify();
+            if (run.recovery && !task.routerHold) run.recovery.draft = task.stream;
+            if (!task.routerHold && this.revealReaction(run, task)) this.notify();
           }
         }
         this.artifactEvents.tool(chat, bot.id, run, event);
@@ -5985,6 +6013,7 @@ export class Workspace {
         const handoff = routine || run.reaction || run.panelId || run.taskId || task.recovering
           ? "" : await this.todoHandoff(session, chat);
         if (task.stopped || this.closing) return;
+        task.routerHold = run.router?.plan?.pattern === "cascade" && !run.router.plan.done;
         let { text } = await this.sendTurn(session, run, task, bot,
           {
             // Mentioned records follow the message as text; mentioned files ride along as attachments.
@@ -6180,8 +6209,9 @@ export class Workspace {
         if (isSilent(reply)) Object.assign(run, { noOutput: true, silent: true });
         else finishReply(chat, run, task, reply);
       }
-      // A reaction's turn that never replied leaves no half-written text either.
+      // A reaction's turn that never replied leaves no half-written text either; nor does a held Cascade draft.
       if (hiddenRun(run)) task.stream = "";
+      if (task.routerHold) dropHeld(task);
       if (run.ending) commitInterim(chat, run, task);
       if (!run.noOutput && !hiddenRun(run) && hasPendingRunA2uiSurfaces(run)) {
         attachRunA2uiSurfaces(chat, run, task.speaker || bot?.id, task?.replyFrom ?? 0);
@@ -6846,4 +6876,19 @@ function withGithubRevoked(workflows, status) {
     const revoked = workflowGithubRevoked(wf, status);
     return revoked ? { ...wf, githubRevoked: revoked } : wf;
   });
+}
+
+/** A Botkins Router Cascade draft's text before a tool call: kept aside, unseen, until the judge accepts the draft. */
+function holdInterim(task) {
+  const text = task.stream?.trim();
+  if (text && !isSilent(text)) (task.heldInterims ??= []).push({ text, time: task.streamTime ?? Date.now() });
+  task.stream = "";
+  delete task.streamTime;
+}
+/** Drops a held Cascade draft's text: it never reaches the chat, a channel or a recovery record. */
+function dropHeld(task) {
+  task.stream = "";
+  delete task.streamTime;
+  delete task.heldInterims;
+  if (task.run?.recovery) delete task.run.recovery.draft;
 }
