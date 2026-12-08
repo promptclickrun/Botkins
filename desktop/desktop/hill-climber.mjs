@@ -651,6 +651,7 @@ export class HillClimber {
       hasReplies: false,
       temporary: true,
       sourcesOnly: true,
+      unattended: true,
       folder,
       coding: false,
       model: hosted?.model ?? model,
