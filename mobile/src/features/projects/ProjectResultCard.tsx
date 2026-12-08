@@ -8,7 +8,7 @@ import { StyleSheet, View } from "react-native";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
 import type { Bot, ProjectCard } from "@/link/types";
 import { Badge, BotAvatar, space, T, Tap, useTheme } from "@/ui";
-import { cardBadge, cardCaption, cardTarget, type CardTone } from "./coordinator";
+import { cardBadge, cardCaption, cardTarget, cardTrail, trailTime, type CardTone } from "./coordinator";
 
 const TONES: Record<CardTone, "success" | "warning" | "danger" | "accent" | "neutral"> = { positive: "success", warning: "warning", negative: "danger", accent: "accent", neutral: "neutral" };
 
@@ -17,6 +17,9 @@ export const ProjectResultCard = memo(function ProjectResultCard({ card, bots, o
   const bot = card.botId ? bots.get(card.botId) : undefined;
   const badge = cardBadge(card);
   const target = cardTarget(card);
+  const trail = cardTrail(card);
+  const trailWords = trail.map((step) => step.label + " " + trailTime(step.at));
+  const label = badge.label + ": " + card.title + (trailWords.length ? ". History: " + trailWords.join(", ") : "");
   const open = !target ? undefined : "chatId" in target ? () => (onOpenChat ?? openChatRoute)(target.chatId) : () => router.push({ pathname: "/task/[id]", params: { id: target.taskId } });
   const Icon = card.kind === "thread" ? MessagesSquare : KanbanSquare;
   const body = (
@@ -47,14 +50,23 @@ export const ProjectResultCard = memo(function ProjectResultCard({ card, bots, o
           {card.summary}
         </T>
       )}
+      {trail.length > 0 && (
+        <T variant="caption" color="muted" numberOfLines={2} style={{ fontVariant: ["tabular-nums"] }}>
+          {trail.map((step, i) => (
+            <T key={i} variant="caption" color={i === trail.length - 1 ? "ink" : "muted"} weight={i === trail.length - 1 ? "600" : undefined}>
+              {(i > 0 ? "  ·  " : "") + step.label + " " + trailTime(step.at)}
+            </T>
+          ))}
+        </T>
+      )}
     </View>
   );
   return open ? (
-    <Tap onPress={open} accessibilityRole="button" accessibilityLabel={badge.label + ": " + card.title} accessibilityHint={card.kind === "thread" ? "Opens the thread" : "Opens the task"} style={styles.wrap}>
+    <Tap onPress={open} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={card.kind === "thread" ? "Opens the thread" : "Opens the task"} style={styles.wrap}>
       {body}
     </Tap>
   ) : (
-    <View style={styles.wrap} accessible accessibilityLabel={badge.label + ": " + card.title}>
+    <View style={styles.wrap} accessible accessibilityLabel={label}>
       {body}
     </View>
   );

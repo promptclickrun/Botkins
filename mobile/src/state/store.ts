@@ -9,6 +9,8 @@ import type { UnifiedHostStatus } from "./unified";
 /** A chat's messages as loaded so far: a run of them ending at the newest. */
 export type ChatView = {
   activeFork?: string;
+  /** Goes up when a message was taken out of the chat: what is held by index from before is stale. */
+  layout?: number;
   /** The index, in the whole chat, of the first message held. */
   from: number;
   total: number;
@@ -122,9 +124,10 @@ export function mergeChat(held: ChatView | undefined, next: ChatDetail): ChatVie
   const runs: Record<string, Run> = {};
   for (const run of next.runs) runs[run.id] = kept(held?.runs[run.id], run);
   const pane = kept(held?.pane, next.pane);
-  const fresh: ChatView = { ...(next.activeFork && { activeFork: next.activeFork }), from: next.from, total: next.total, messages: next.messages, runs, todos: kept(held?.todos, next.todos), ...(pane && { pane }) };
-  // Earlier messages stay when the new page continues the same chat without a gap.
-  if (!held || next.activeFork !== held.activeFork || next.from < held.from || next.from > held.from + held.messages.length || next.total < held.total) return fresh;
+  const fresh: ChatView = { ...(next.activeFork && { activeFork: next.activeFork }), ...(next.layout !== undefined && { layout: next.layout }), from: next.from, total: next.total, messages: next.messages, runs, todos: kept(held?.todos, next.todos), ...(pane && { pane }) };
+  // Earlier messages stay when the new page continues the same chat without a gap. A message taken out (a project
+  // card moved to the end) shifts every index after it, so earlier pages held by index are dropped then.
+  if (!held || next.activeFork !== held.activeFork || next.layout !== held.layout || next.from < held.from || next.from > held.from + held.messages.length || next.total < held.total) return fresh;
   const before = next.from - held.from;
   const nextSurfaceIds = new Set<string>();
   for (const message of next.messages) {

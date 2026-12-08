@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatTimeline, indexMessageOwnership, reuseItems } from "../src/features/chat/turn";
-import type { Message, Run } from "../src/link/types";
+import type { ChatDetail, Message, Run } from "../src/link/types";
 import { applyParts, forgetComputer, mergeChat, useApp } from "../src/state/store";
 
 const words = "The quick brown fox jumps over the lazy dog and keeps going until the paragraph is long enough. ";
@@ -173,4 +173,36 @@ test("parts that are not lists of rows with an id arrive as they are", () => {
   applyParts({ board: [{ id: "a", title: "One" }] });
   applyParts({ board: [] });
   assert.deepEqual((useApp.getState().parts as Record<string, unknown>).board, [], "a list that emptied is empty");
+});
+
+test("a project card moved to the end shows once, at the end, on a phone that holds earlier pages (Link parity)", async () => {
+  const { chatPart } = await import("../link-host/parts.mjs");
+  const { placeProjectCard } = await import("../link-host/project-cards.mjs");
+  const text = (card: { state: string; title: string }) => card.state + ": " + card.title;
+  const chat: { id: string; messages: Message[]; layout?: number } = {
+    id: "p",
+    messages: Array.from({ length: 90 }, (_, i) => ({ role: "user", text: "Message " + i, time: i }) as Message),
+  };
+  // The card is posted early, then 89 messages later its task moves on.
+  placeProjectCard(chat, { kind: "task", taskId: "t1", title: "Docs", state: "review", stage: "Spec" }, { now: 1, id: () => "card", text });
+  chat.messages.push(...Array.from({ length: 89 }, (_, i) => ({ role: "user", text: "Later " + i, time: 100 + i }) as Message));
+  const state = () => ({ chats: [chat], runs: [] });
+  // The phone holds the latest page and one page before it, so the card is in what it holds.
+  const latest = chatPart(state(), "p", [], {}) as ChatDetail;
+  const before = chatPart(state(), "p", [], { before: latest.from }) as ChatDetail;
+  let held = mergeChat(undefined, latest);
+  held = { ...held, from: before.from, messages: [...before.messages, ...held.messages] };
+  assert.equal(held.messages.filter((m) => m.projectCard).length, 1);
+  placeProjectCard(chat, { kind: "task", taskId: "t1", title: "Docs", state: "done" }, { now: 500, text });
+  const next = mergeChat(held, chatPart(state(), "p", [], {}) as ChatDetail);
+  const cards = next.messages.filter((m) => m.projectCard);
+  assert.equal(cards.length, 1, "no stale copy in an earlier page");
+  assert.equal(next.messages.at(-1)!.projectCard!.state, "done", "the card is the latest message");
+  assert.deepEqual(next.messages.at(-1)!.projectCard!.history!.map((e) => e.state), ["review", "done"]);
+  assert.equal(next.from + next.messages.length, chat.messages.length, "the phone's indexes line up with the computer's");
+  // A page asked for before the move does not join onto what is held now.
+  assert.notEqual(next.layout, held.layout);
+  // A fresh snapshot (a reconnect) reads the same single card.
+  const fresh = mergeChat(undefined, chatPart(state(), "p", [], {}) as ChatDetail);
+  assert.deepEqual(fresh.messages.map((m) => m.text), next.messages.map((m) => m.text));
 });

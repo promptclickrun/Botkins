@@ -1202,7 +1202,7 @@ export type ChatPane = {
   closed?: { runId: string | null; at: number };
 };
 /** One page of a chat's messages. `from` is the index of the first one in the whole chat. */
-export type ChatDetail = { id: string; activeFork?: string; from: number; total: number; messages: Message[]; runs: Run[]; todos?: Todo[]; pane?: ChatPane };
+export type ChatDetail = { id: string; activeFork?: string; /** Goes up when a message was taken out (a project card moved to the end). */ layout?: number; from: number; total: number; messages: Message[]; runs: Run[]; todos?: Todo[]; pane?: ChatPane };
 
 export type FormField = {
   type: string;

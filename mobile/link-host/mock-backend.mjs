@@ -5,6 +5,7 @@ import { changedFolders, repositoryName } from "./project-folders.mjs";
 // scripted reply: thinking, one tool step, then streamed text. A message with "approve" in it asks
 // for an approval first; one with "which" asks a question.
 import { addUserMessage, recordVoiceLine } from "./voice-history.mjs";
+import { placeProjectCard } from "./project-cards.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, posix } from "node:path";
@@ -2246,9 +2247,13 @@ export class MockBackend {
   projectCard(project, card) {
     const chat = this.state.chats.find((c) => c.projectChat && c.projectId === project.id);
     if (!chat) return;
-    const who = card.botId ? this.state.bots.find((b) => b.id === card.botId)?.name : "";
-    const head = card.kind === "thread" ? (card.state === "started" ? "Thread started: " : "Thread " + card.state + ": ") : "Task " + card.state + ": ";
-    chat.messages.push({ role: "assistant", text: head + card.title + (who ? " (" + who + ")" : "") + (card.summary ? "\n" + card.summary : ""), time: now(), projectCard: { ...card, at: now() } });
+    const text = (next) => {
+      const who = next.botId ? this.state.bots.find((b) => b.id === next.botId)?.name : "";
+      const head = next.kind === "thread" ? (next.state === "started" ? "Thread started: " : "Thread " + next.state + ": ") : "Task " + next.state + ": ";
+      return head + next.title + (who ? " (" + who + ")" : "") + (next.summary ? "\n" + next.summary : "");
+    };
+    // One live card per task or thread, moved to the end on each event, as the computer does.
+    if (!placeProjectCard(chat, card, { now: now(), text })) return;
     chat.time = now();
     this.changed();
   }

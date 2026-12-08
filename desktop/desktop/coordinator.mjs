@@ -21,6 +21,8 @@ import { assertProject, canUseProject } from "./access.mjs";
 import { roleOfMember, visible } from "./link/team.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { turnLive } from "./child-work.mjs";
+import { unseenMessages } from "./groups.mjs";
+import { placeProjectCard } from "./link/project-cards.mjs";
 import {
   DECISION_PROVIDERS,
   WAKE_QUESTIONS,
@@ -317,14 +319,23 @@ export class Coordinator {
     return { chatId, where, ...(chat.job?.branch && { branch: chat.job.branch }), ...(chat.job?.setup === "failed" && { setupError: chat.job.setupError }) };
   }
 
-  /** Posts a compact card in a project's own chat. The card is a message with `projectCard`; no model reads it unless woken. */
+  /**
+   * Posts a compact card in a project's own chat. The card is a message with `projectCard`; no model reads it unless
+   * woken. One task or thread has one live card (link/project-cards.mjs): a new event moves it to the end, updated,
+   * and an event the card already shows posts nothing (returns null, so the caller neither wakes nor notifies).
+   */
   postCard(project, card) {
     const chatId = this.ws.state.chats.find((c) => c.projectChat && c.projectId === project.id)?.id;
     if (!chatId) return null;
     const chat = this.ws.chat(chatId);
     const now = Date.now();
-    const text = cardText(card, (id) => this.ws.state.bots.find((b) => b.id === id)?.name ?? "A bot");
-    chat.messages.push({ id: randomUUID(), role: "assistant", text, time: now, projectCard: { ...card, at: now } });
+    const placed = placeProjectCard(chat, card, { now, id: randomUUID, text: (next) => cardText(next, (id) => this.ws.state.bots.find((b) => b.id === id)?.name ?? "A bot") });
+    if (!placed) return null;
+    // A turn running in the project chat saves its rows from an index on: a row taken out before it is saved again.
+    if (placed.removed >= 0) {
+      const run = this.ws.active.get(chat.id)?.run;
+      if (run) this.ws.writer?.rowsChanged?.(run, placed.removed);
+    }
     chat.time = now;
     this.ws.save();
     this.ws.notify?.();
@@ -363,8 +374,7 @@ export class Coordinator {
       by: chat.thread.by,
     };
     chat.thread.reportedAt = Date.now();
-    this.postCard(project, card);
-    this.wake(project, chat.thread.depth ?? 0);
+    if (this.postCard(project, card)) this.wake(project, chat.thread.depth ?? 0);
   }
   /** A project's task finished, failed or came to review: its card, and the coordinator's wake. */
   taskMoved(task, to) {
@@ -383,7 +393,7 @@ export class Coordinator {
       ...(this.ws.pipelines?.stageName(task) && { stage: this.ws.pipelines.stageName(task) }),
       ...(task.gate?.waitingOn?.some((a) => a.kind === "person") && to === "review" && { needsYou: true }),
     };
-    this.postCard(project, card);
+    if (!this.postCard(project, card)) return;
     // A task the coordinator reviews already wakes it in the task's review chat (desktop/tasks.mjs): no second wake.
     const coordinator = coordinatorBotId(project);
     const reviewer = to === "review" ? this.ws.tasks?.resolveOrchestratorBotId(task) : null;
@@ -583,19 +593,23 @@ export class Coordinator {
   /** With wake gating on: true when the decision model is sure the unseen result cards need nothing from the coordinator. */
   async gateWake(project, chat, routing) {
     const coordinator = this.botOf(project);
-    const seen = chat.members?.[coordinator?.id]?.seen ?? 0;
-    const evaluatedMessages = chat.messages.slice(seen).filter((m) => m.projectCard);
+    const member = chat.members?.[coordinator?.id];
+    const evaluatedMessages = unseenMessages(chat, member?.seen ?? 0, member?.cardSeen).filter((m) => m.projectCard);
     const cards = evaluatedMessages.map((m) => m.projectCard);
     if (!cards.length) return false;
     // A failure, a blocker or a card that waits on the person always wakes it.
     if (cards.some((c) => c.state === "failed" || c.state === "blocked" || c.needsYou)) return false;
+    // A card moved to the end keeps the chat's length, so what came in meanwhile is told by the card events' number.
     const snapshotLen = chat.messages.length;
+    const snapshotSeq = chat.cardSeq ?? 0;
     const lastEvaluated = evaluatedMessages.at(-1);
     try {
       const { answers, latencyMs, callId } = await this.ask(routing.model, wakeState({ project, cards }), WAKE_QUESTIONS, { projectId: project.id, kind: "wake", botId: coordinator?.id });
       const skip = 1 - answers.needs_coordinator.p >= WAKE_SKIP;
       // Recheck whether any new result cards arrived while the decision was in flight; never apply an old skip to new cards.
-      const newerCards = chat.messages.slice(snapshotLen).filter((m) => m.projectCard).map((m) => m.projectCard);
+      const newerCards = chat.messages
+        .filter((m, i) => m.projectCard && (Number.isFinite(m.projectCard.seq) ? m.projectCard.seq > snapshotSeq : i >= snapshotLen))
+        .map((m) => m.projectCard);
       if (newerCards.length) {
         if (newerCards.some((c) => c.state === "failed" || c.state === "blocked" || c.needsYou)) return false;
         // Re-evaluate newer cards on the next flush instead of skipping them blindly.
@@ -737,5 +751,7 @@ export function cardText(card, botName) {
         ? "Thread started: " + card.title + (who ? " (" + who + ")" : "") + (card.branch ? " on " + card.branch : "")
         : "Thread " + card.state + ": " + card.title + (who ? " (" + who + ")" : "")
       : (card.kind === "epic" ? "Epic " : "Task ") + (card.state === "review" ? (card.needsYou ? "waiting for you" : "ready for review") : card.state) + (card.stage ? " at " + card.stage : "") + ": " + card.title + (who ? " (" + who + ")" : "");
-  return head + (card.summary ? "\n" + card.summary : "");
+  // A live card's earlier events, so a model that reads the card once still reads each event it went through.
+  const earlier = (card.history ?? []).slice(0, -1).map((e) => e.state + (e.stage ? " at " + e.stage : ""));
+  return head + (card.summary ? "\n" + card.summary : "") + (earlier.length ? "\nEarlier: " + earlier.join(", ") : "");
 }
