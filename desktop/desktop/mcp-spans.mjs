@@ -1,6 +1,6 @@
 // Timing spans for MCP tool calls made through Botkins' own client (desktop/mcp-apps.mjs).
 //
-// Each call becomes one line { turn, server, tool, start, durationMs, source, ok } in
+// Each call becomes one line { turn, server, tool, start, durationMs, source, ok, error? } in
 // <dir>/mcp-spans-YYYY-MM-DD.jsonl (UTC day). Lines are buffered and written in batches, one
 // append per file per flush. When the server sent a Server-Timing header, its figure is used in
 // place of the client's when the two agree within SERVER_SLACK_MS (a server figure far off the
@@ -63,9 +63,9 @@ export function createSpanWriter({ dir, now = () => Date.now(), flushMs = FLUSH_
     }
   };
   /** Records one finished call. `clientMs` is measured here; `serverMs` from Server-Timing, if any. */
-  const record = ({ turn = null, server = "", tool = "", start, clientMs, serverMs = null, ok = true }) => {
+  const record = ({ turn = null, server = "", tool = "", start, clientMs, serverMs = null, ok = true, error = null }) => {
     const { durationMs, source } = spanDuration(clientMs, serverMs);
-    const span = { turn, server, tool, start: start ?? now() - durationMs, durationMs, source, ok };
+    const span = { turn, server, tool, start: start ?? now() - durationMs, durationMs, source, ok, ...(error && { error }) };
     buffer.push(span);
     if (buffer.length >= maxBuffer) flush();
     else if (!timer) {

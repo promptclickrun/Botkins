@@ -16,6 +16,16 @@ import { createHash } from "node:crypto";
 /** Rows older than this get a background list at the next turn that uses the server, without waiting for it. */
 export const STALE_LIST_MS = 24 * 60 * 60_000;
 const MAX_ERROR = 160;
+/** Backoff for background work after n failures in a row: 30 s × 2^(n-1), at most 10 min, ±20% (spec 3.5). */
+const BACKOFF_MS = 30_000;
+const MAX_BACKOFF_MS = 10 * 60_000;
+/** Failures that say nothing about whether the server is up (a bad argument, a tool it dropped) don't back it off. */
+const NO_BACKOFF = new Set(["mcp_protocol", "mcp_tool_missing"]);
+
+export function backoffMs(failures, random = Math.random) {
+  const base = Math.min(BACKOFF_MS * 2 ** Math.max(0, failures - 1), MAX_BACKOFF_MS);
+  return Math.round(base * (0.8 + 0.4 * random()));
+}
 
 const str = (value) => (typeof value === "string" ? value : "");
 
@@ -43,10 +53,11 @@ function searchText(proxy, definition) {
 
 export class McpCatalog {
   /** `store` is the SqliteWorkspaceStore (null on the JSON backend: memory only). `proxy(name, tool)` is the model's name of a tool. */
-  constructor({ store = null, proxy, now = Date.now } = {}) {
+  constructor({ store = null, proxy, now = Date.now, random = Math.random } = {}) {
     this.store = store;
     this.proxy = proxy;
     this.now = now;
+    this.random = random;
     /** server id → { key, name, family, listedAt, tools: [definition] } */
     this.servers = new Map();
     /** server id → mcp_server_state row */
@@ -136,10 +147,27 @@ export class McpCatalog {
     this.servers.set(id, { key, name, family, listedAt: at, tools: definitions });
     this.states.set(id, state);
   }
-  /** A connect, list or call failed: the rows stay, the state says why. `reason` must already be scrubbed. */
+  /**
+   * A connect, list or call failed: the rows stay, the state says why, and background work backs off
+   * (`next_retry_at`). Failures under other settings (`key`) don't count. `reason` must already be scrubbed.
+   */
   failed({ id, key }, code, reason, at = this.now()) {
     const prev = this.states.get(id) ?? {};
-    const state = { ...prev, server_id: id, server_key: prev.server_key ?? key, last_error: str(reason).replace(/\s+/g, " ").slice(0, MAX_ERROR), last_error_code: code, last_error_at: at, failures: (Number(prev.failures) || 0) + 1 };
+    const sameSettings = (prev.failKey ?? prev.server_key ?? key) === key;
+    const before = sameSettings ? Number(prev.failures) || 0 : 0;
+    const counts = !NO_BACKOFF.has(code);
+    const failures = counts ? before + 1 : before;
+    const state = {
+      ...prev,
+      server_id: id,
+      server_key: prev.server_key ?? key,
+      failKey: key,
+      last_error: str(reason).replace(/\s+/g, " ").slice(0, MAX_ERROR),
+      last_error_code: code,
+      last_error_at: at,
+      failures,
+      next_retry_at: counts ? at + backoffMs(failures, this.random) : sameSettings ? (prev.next_retry_at ?? null) : null,
+    };
     this.states.set(id, state);
     try {
       this.store?.setMcpServerState?.(id, state);
@@ -147,11 +175,17 @@ export class McpCatalog {
       // The state is advice for Settings and backoff; the call's own error is what matters.
     }
   }
+  /** Whether background work for a server under these settings waits (its `next_retry_at` is still ahead). */
+  backingOff({ id, key }, at = this.now()) {
+    const state = this.states.get(id);
+    if (!state?.next_retry_at || (state.failKey ?? state.server_key) !== key) return false;
+    return state.next_retry_at > at;
+  }
   /** A call or connect succeeded. */
   ok({ id, key }, at = this.now()) {
     const prev = this.states.get(id);
     if (prev && !prev.failures && prev.last_ok_at && at - prev.last_ok_at < 60_000) return;
-    const state = { ...(prev ?? {}), server_id: id, server_key: prev?.server_key ?? key, last_ok_at: at, failures: 0, last_error: null, last_error_code: null, last_error_at: null, next_retry_at: null };
+    const state = { ...(prev ?? {}), server_id: id, server_key: prev?.server_key ?? key, failKey: key, last_ok_at: at, failures: 0, last_error: null, last_error_code: null, last_error_at: null, next_retry_at: null };
     this.states.set(id, state);
     try {
       this.store?.setMcpServerState?.(id, state);

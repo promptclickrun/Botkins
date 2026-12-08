@@ -1067,3 +1067,32 @@ test("a failed handshake returns only after its program has exited, though the c
   const pid = Number(readFileSync(pidFile, "utf8"));
   assert.equal(alive(pid), false, "the program had exited before open() returned its error");
 });
+
+test("a server removed while its connection looks for the program never starts it", async (t) => {
+  const { dir, make } = catalogSetup(t);
+  const ws = make();
+  const pidFile = join(dir, "late.pid");
+  const late = { id: "late-id", name: "late", type: "stdio", command: process.execPath, args: [new URL("./fixtures/mcp-hang-server.mjs", import.meta.url).pathname], env: {}, enabled: true };
+  ws.state.mcpServers.push(late);
+  ws.integrations.open = () => ({ BOTKINS_TEST_PID: pidFile });
+  const up = ws.mcpApps.upstream(late);
+  // open() begins and awaits its PATH lookup; the removal runs before that lookup resumes.
+  const opening = up.open().catch((error) => error);
+  ws.integrations.removeServer("late-id");
+  assert.equal(up.closed, true, "closed at once, not on a later tick");
+  assert.match(String((await opening)?.message), /disconnected/);
+  await ws.mcpApps.idle();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(existsSync(pidFile), false, "the program never started");
+});
+
+test("a finished Settings test's close is in the shutdown drain", async (t) => {
+  const { make } = catalogSetup(t);
+  const ws = make();
+  let closedAt = 0;
+  ws.mcpApps.connect = (s) => ({ server: s, key: "k", list: null, tools: async () => [tool("x")], close: () => new Promise((resolve) => setTimeout(() => ((closedAt = Date.now()), resolve()), 120)) });
+  await ws.integrations.testServer("clock-id");
+  assert.equal(closedAt, 0, "the answer didn't wait for the program to stop");
+  await ws.mcpApps.close();
+  assert.ok(closedAt > 0, "shutdown waited for the tested program");
+});
