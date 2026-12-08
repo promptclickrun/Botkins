@@ -35,6 +35,7 @@ import {
   type ReactNode,
 } from "react";
 import { isPrimaryPointerPress } from "./transcriptViewport";
+import { placeMenu } from "./menuPlacement";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -176,14 +177,9 @@ function Menu({ request, close }: { request: MenuRequest; close: () => void }) {
   const level = stack.at(-1);
   const items = level?.items ?? request.items;
   useLayoutEffect(() => {
-    const r = box.current!.getBoundingClientRect();
-    setPos({
-      left: Math.max(8, Math.min(request.x, innerWidth - r.width - 8)),
-      top:
-        request.y + r.height > innerHeight - 8 && request.above !== undefined && request.above - r.height - 4 >= 8
-          ? request.above - r.height - 4
-          : Math.max(8, Math.min(request.y, innerHeight - r.height - 8)),
-    });
+    // Its layout size: the enter animation scales the drawn box for its first frames.
+    const el = box.current!;
+    setPos(placeMenu(request, { width: el.offsetWidth, height: el.offsetHeight }, { width: innerWidth, height: innerHeight }));
     box.current!.querySelector<HTMLButtonElement>("[role^=menuitem]:not(:disabled)")?.focus();
   }, [request, stack.length]);
   useEffect(() => {
@@ -224,7 +220,7 @@ function Menu({ request, close }: { request: MenuRequest; close: () => void }) {
   return createPortal(
     <div
       ref={box}
-      className="agent-menu"
+      className="agent-menu context-menu"
       role="menu"
       aria-label={level?.label ?? request.label}
       style={pos}

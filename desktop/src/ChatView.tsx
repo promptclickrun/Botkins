@@ -129,6 +129,7 @@ import {
   holdRowAnchor,
   isAtScrollEnd,
   isPrimaryPointerPress,
+  opensDisclosure,
   SWITCH_HOLD_MS,
   TRANSCRIPT_WINDOW_MAX,
   TRANSCRIPT_WINDOW_MIN,
@@ -356,6 +357,8 @@ function ChatViewBody({
   const followState = useRef<TranscriptFollow>({ mode: "following" });
   const userIntentUntil = useRef(0);
   const readingBeginning = useRef(false);
+  // When the person last opened or closed a row in the chat (the follow code below holds still just after).
+  const opened = useRef(0);
   const [away, setAway] = useState(false);
   // Staged first-frame paint (newest 20 rows on thread open) + selection-safe windowing (120..240, up to 480 with selection).
   const [stagedChatId, setStagedChatId] = useState(chat.id);
@@ -453,7 +456,8 @@ function ChatViewBody({
   });
   const foldFinishedSteps = state.settings.foldFinishedSteps ?? state.settings.foldTools !== false;
   // A one-bot turn's work shows in the activity island (ActivityIsland.tsx) instead of row by row:
-  // the card when Steps or Thinking is Open, else the chip. A group chat keeps its rows, one bot after another.
+  // the card when Steps or Thinking is Open, else the chip, while the turn runs. A finished turn folds
+  // to its done chip (IslandReceipt). A group chat keeps its rows, one bot after another.
   const islandMode = !group;
   const islandExpanded = islandExpandedByDefault({ steps: stepsMode, thinking: showThinking ? thinkingMode : "hidden" });
   const chatRuns = state.runs.filter((r) => r.chatId === chat.id);
@@ -891,7 +895,10 @@ function ChatViewBody({
   // A new chat, or a message the person sent, jumps to the latest.
   useLayoutEffect(toBottom, [completions, chat.id, toBottom]);
   useLayoutEffect(() => {
-    if (pending.length || !readingBeginning.current || busy) toBottom();
+    if (!pending.length && readingBeginning.current && !busy) return;
+    // Sending pins the view to the end: what was opened just before no longer holds it still.
+    opened.current = 0;
+    toBottom();
   }, [sentCount, toBottom]);
   const workingRunId = latest?.status === "Working" ? latest.id : undefined;
   useLayoutEffect(() => {
@@ -915,7 +922,6 @@ function ChatViewBody({
   // list is opened. While the view follows the latest, growth is chased smoothly, except just after
   // the person opened something: that stays where it is, and Scroll to latest message shows if the end
   // moved out of view.
-  const opened = useRef(0);
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -933,7 +939,7 @@ function ChatViewBody({
     const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(settle);
     sizes?.observe(el);
     const mark = (event: Event) => {
-      if ((event.target as Element | null)?.closest?.("summary, details, [aria-expanded], .canvas-chip")) opened.current = Date.now();
+      if (opensDisclosure(event.target as Element | null)) opened.current = Date.now();
     };
     // The task list and helper chips sit outside the scroller, so the whole page is watched.
     document.addEventListener("pointerdown", mark, true);
@@ -1599,7 +1605,7 @@ function ChatViewBody({
       if (canInlineReceipt) {
         return (
           <div className="msg-footer">
-            <IslandReceipt inline run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} updates={receiptUpdates} files={files} expanded={islandExpanded} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />
+            <IslandReceipt inline run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />
             {actions(message, index)}
           </div>
         );
@@ -1655,7 +1661,7 @@ function ChatViewBody({
             {renderAssistantBody(currentBot ?? bot, <LiveReply updates={updates} files={files} follow={follow} />)}
           </article>
         )}
-        {islandMode && !live && !canInlineReceipt && <IslandReceipt run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} updates={receiptUpdates} files={files} expanded={islandExpanded} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />}
+        {islandMode && !live && !canInlineReceipt && <IslandReceipt run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />}
         {islandMode && !live && crewRunning && crewCard}
         {islandMode && live ? (
           <ActivityIsland

@@ -247,7 +247,7 @@ try {
   chat.messages.push({ ...final, runId: run.id });
   await publish();
   await expect(column).toContainText("All done.");
-  // The finished island is the done chip under the answer, as the person left it.
+  // The finished island is the done chip under the answer.
   await expect(column.locator(".island-chip[data-state=done]")).toContainText("5 steps");
   assert.ok(inOrder(await column.innerText(), ["All done.", "Worked"]), "the receipt is under the answer");
   await expect(column.locator(".timeline-fold-line")).toHaveCount(0);
@@ -265,6 +265,18 @@ try {
   await publish();
   await expect(column.locator(".island-slot")).toHaveCount(1);
   await expect(column.locator(".island-card")).toHaveCount(1);
+  // With Steps and Thinking Open, the turn ends and its card folds to the done chip, as on the phone.
+  run.status = "Completed";
+  run.finished = now + 50;
+  chat.messages.push({ ...final, runId: run.id });
+  await publish();
+  await expect(column.locator(".island-chip[data-state=done]")).toContainText("Worked");
+  await expect(column.locator(".island-card")).toHaveCount(0);
+  // A click on the receipt opens the finished card, and it stays open as the chat draws again.
+  await column.locator(".island-chip[data-state=done]").click();
+  await expect(column.locator(".island-card .island-badge")).toHaveText("Finished");
+  await publish();
+  await expect(column.locator(".island-card .island-badge")).toHaveText("Finished");
   await display("folded", "folded", true);
   // A group turn has one run but several speakers. Each final reply must stay in the message
   // order around the shared activity, and the run's current speaker owns the live/status avatar.

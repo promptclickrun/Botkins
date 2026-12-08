@@ -7,7 +7,9 @@
 //     per step sized by its duration, the newest three finished steps (each opens a floating
 //     inspector), and a footer with Cancel, Decline and Allow, or Go to request, and Log.
 // It starts as the card when Steps or Thinking is Open, else as the chip. With Steps on "Failed
-// only" it opens itself when a step fails. A finished turn's island is `IslandReceipt`.
+// only" it opens itself when a step fails. A finished turn's island is `IslandReceipt`: it folds
+// to the done chip whatever Steps and Thinking say and whatever the live island showed, as on the
+// phone; a click on it opens the finished card for that turn.
 //
 // How it stays cheap: the spinner turns in 8 steps per 0.8 s by transform, the label's sweep is
 // Shimmer.tsx (transform only, about 14 fps), and both run only while on screen (visibleAnimation.ts).
@@ -46,9 +48,11 @@ import "./island.css";
 const shownFor = (run: Run) => (step: Step) => !step.agentId && !step.background && !!classifyStep(step) && !isStepCoveredByRail(step, run);
 
 /** What a turn's island remembers while it lives and once it ended: the person's chip or card
- * choice for this turn (never saved to settings), and its last live label, so the receipt that
- * replaces it can roll from that label to "Worked …" and draw its check. */
-const turns = new Map<string, { expanded?: boolean; label?: string; live?: boolean }>();
+ * choice for the live island and, apart from it, for the finished receipt (never saved to
+ * settings), and its last live label, so the receipt that replaces it can roll from that label to
+ * "Worked …" and draw its check. */
+type TurnMemory = { live?: boolean; label?: string; expanded?: boolean; receipt?: boolean };
+const turns = new Map<string, TurnMemory>();
 function turnMemory(runId: string) {
   let memory = turns.get(runId);
   if (!memory) {
@@ -378,12 +382,20 @@ export type IslandProps = {
   onVisibility?: (visible: boolean) => void;
 };
 
-/** The person's chip or card choice for this turn, kept in `turns` so the receipt keeps it. */
-function useExpanded(runId: string, initial: boolean, onToggle?: () => void) {
+/** Keeps the person's chip or card choice for a turn: for its live island, or for its finished
+ * receipt. The two are apart, so a card opened while the turn ran folds once it ends (as on the phone). */
+export function chooseIsland(runId: string, part: "live" | "receipt", expanded: boolean) {
   const memory = turnMemory(runId);
-  const [expanded, setExpanded] = useState(memory.expanded ?? initial);
+  if (part === "live") memory.expanded = expanded;
+  else memory.receipt = expanded;
+}
+
+/** The person's chip or card choice for this turn's live island or its receipt, else `initial`. */
+function useExpanded(runId: string, part: "live" | "receipt", initial: boolean, onToggle?: () => void) {
+  const memory = turnMemory(runId);
+  const [expanded, setExpanded] = useState((part === "live" ? memory.expanded : memory.receipt) ?? initial);
   const set = (value: boolean) => {
-    memory.expanded = value;
+    chooseIsland(runId, part, value);
     onToggle?.();
     setExpanded(value);
   };
@@ -397,7 +409,7 @@ function reveal(el: HTMLElement | null) {
 
 /** The live island under a running turn. */
 export const ActivityIsland = memo(function ActivityIsland({ run, who, subtitle, avatar, waiting, request, expanded: initial, failedOnly, thoughts, onToggle, onOpen, onStop, onVisibility }: IslandProps) {
-  const [expanded, setExpanded] = useExpanded(run.id, initial, onToggle);
+  const [expanded, setExpanded] = useExpanded(run.id, "live", initial, onToggle);
   const all = useMemo(() => islandLines(run, { thoughts, keep: shownFor(run) }), [run.steps, run.reasoning, thoughts]);
   const steps = useMemo(() => all.flatMap((line) => (line.kind === "step" ? [line.step] : [])), [all]);
   const label = islandLabel({ who, waiting, lines: all, headline: stepHeadline });
@@ -474,8 +486,9 @@ type ReceiptProps = {
   /** What the bot wrote before it moved on: the finished chat hides them, so the receipt keeps them. */
   updates?: IslandUpdate[];
   files?: ChatFiles;
-  /** Starts as the finished card: Steps or Thinking is Open. */
-  expanded: boolean;
+  /** Starts as the finished card. The chat leaves it out: a finished turn folds to its done chip
+   * whatever Steps and Thinking say, and only a click on the receipt opens it. */
+  expanded?: boolean;
   /** Optional finished helper/command/dispatch summary appended to the receipt line. */
   extra?: string;
   /** True when a folded dispatch failed even if all other steps succeeded. */
@@ -487,8 +500,8 @@ type ReceiptProps = {
 };
 
 /** A finished turn's island under its answer: the done chip ("Worked 42s · 9 steps") or the finished card. */
-export const IslandReceipt = memo(function IslandReceipt({ run, who, subtitle, avatar, thoughts, updates, files, expanded: initial, extra, failed = false, inline = false, onToggle, onOpen }: ReceiptProps) {
-  const [expanded, setExpanded] = useExpanded(run.id, initial, onToggle);
+export const IslandReceipt = memo(function IslandReceipt({ run, who, subtitle, avatar, thoughts, updates, files, expanded: initial = false, extra, failed = false, inline = false, onToggle, onOpen }: ReceiptProps) {
+  const [expanded, setExpanded] = useExpanded(run.id, "receipt", initial, onToggle);
   const all = useMemo(() => islandLines(run, { thoughts, keep: shownFor(run), updates }), [run.steps, run.reasoning, thoughts, updates]);
   const steps = useMemo(() => all.flatMap((line) => (line.kind === "step" ? [line.step] : [])), [all]);
   const shownUpdates = useMemo(() => (updates ?? []).filter((update) => update.text.trim()), [updates]);

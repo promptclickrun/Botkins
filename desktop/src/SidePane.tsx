@@ -3,6 +3,7 @@
 // table, a website in the app's own viewer, or the Screen panel. The tabs live in the chat's state,
 // so a phone sees the same ones; what the person does with them goes back through sidePane().
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { createPortal } from "react-dom";
 import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, GitFork, File, FileAudio, FileImage, FileText, FileVideo, Folder, Globe, Info, ListTree, Maximize2, Monitor, MonitorUp, Pin, RotateCw, Smartphone, Table2, TriangleAlert, Users, X } from "lucide-react";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { PullRequestPanel } from "./PullRequestPanel";
@@ -18,6 +19,7 @@ import HtmlFrame from "./HtmlFrame";
 import { ScreenPanel } from "./ScreenSettings";
 import { ComputerScreenGate } from "./ComputerScreen";
 import { AddToProjectDialog, canAddToProject } from "./ProjectExtras";
+import { placeMenu } from "./menuPlacement";
 import { ActivityPanel, CrewPanel, canStopHelpers, type InspectTarget } from "./ActivityInspector";
 import { showsWorkers, WorkerInspectorPanel } from "./ChildWork";
 import { filterRunForWorkerLedger, workersOf, type ChildWorkRow } from "./shared/childWork";
@@ -712,14 +714,35 @@ function ArtifactRow({ item, selected, thumbnail, onSelect, onOpen, onReveal, on
 }
 
 function ArtifactMenu({ menu, onClose, onOpen, onReveal, onSave, onProject }: { menu: { item: Artifact; x: number; y: number }; onClose: () => void; onOpen: () => void; onReveal?: () => void; onSave?: () => void; onProject?: () => void }) {
-  return <div className="artifact-menu" role="menu" style={{ left: menu.x, top: menu.y }} onMouseLeave={onClose}>
+  const box = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number }>();
+  // On the body, so the side pane's own scroll and glass can't clip it; flipped to stay in the window.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    setPos(placeMenu(menu, { width: el.offsetWidth, height: el.offsetHeight }, { width: innerWidth, height: innerHeight }));
+    el.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
+  }, [menu]);
+  useEffect(() => {
+    const away = (event: PointerEvent) => { if (!box.current?.contains(event.target as Node)) onClose(); };
+    const key = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", key);
+    window.addEventListener("blur", onClose);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("keydown", key);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [onClose]);
+  return createPortal(<div ref={box} className="artifact-menu" role="menu" aria-label={menu.item.name} style={pos ?? { left: menu.x, top: menu.y }} onContextMenu={(event) => event.preventDefault()}>
     <button type="button" role="menuitem" onClick={onOpen}>Open</button>
     <button type="button" role="menuitem" onClick={() => { void navigator.clipboard?.writeText(menu.item.path); onClose(); }}>Copy path</button>
     {onSave && menu.item.kind !== "folder" && <button type="button" role="menuitem" onClick={onSave}>Save a copy…</button>}
     {onReveal && <button type="button" role="menuitem" onClick={onReveal}>Show in folder</button>}
     <button type="button" role="menuitem" onClick={onClose}>Preview in Artifacts</button>
     {onProject && <button type="button" role="menuitem" onClick={onProject}>Add to a project…</button>}
-  </div>;
+  </div>, document.body);
 }
 
 async function readPreviewBytes(item: Artifact, local: boolean, limit = item.size ?? 64 * 1024 * 1024) {
