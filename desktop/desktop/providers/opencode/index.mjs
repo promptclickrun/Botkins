@@ -106,6 +106,19 @@ export class OpenCodeSession extends ProviderSession {
   get location() {
     return { directory: this.spec.folder };
   }
+  /** The active model's context window (or prompt limit), when known. */
+  contextLimit() {
+    return this.provider.modelLimits?.get(this.model?.model);
+  }
+  /** Reports one step's context fill for the chat's context window meter. */
+  reportContext(tokens) {
+    if (!tokens) return;
+    const currentTokens = (tokens.input ?? 0) + (tokens.output ?? 0) + (tokens.reasoning ?? 0) + (tokens.cache?.read ?? 0) + (tokens.cache?.write ?? 0);
+    if (!(currentTokens > 0)) return;
+    const tokenLimit = this.contextLimit();
+    this.emit("session.usage_info", { currentTokens, ...(tokenLimit > 0 && { tokenLimit }) });
+    if (this.turn) this.turn.reportedContext = true;
+  }
   modelRef() {
     const [providerID, ...rest] = this.model.model.split("/");
     return { providerID, id: rest.join("/"), ...(this.model.reasoningEffort && { variant: this.model.reasoningEffort }) };
@@ -289,6 +302,7 @@ export class OpenCodeSession extends ProviderSession {
     const text = (latest?.content ?? []).filter((part) => part.type === "text" && part.text).map((part) => part.text);
     if (this.turn !== turn) return;
     if (text.length) turn.text = text;
+    if (!turn.reportedContext && latest?.tokens) this.reportContext(latest.tokens);
     turn.resolve();
   }
   /** One event from OpenCode's stream for this session, or for a helper session it started. */
@@ -362,14 +376,19 @@ export class OpenCodeSession extends ProviderSession {
         return;
       case "session.step.ended":
         if (turn && data.tokens) {
+          const input = data.tokens.input ?? 0;
+          const output = (data.tokens.output ?? 0) + (data.tokens.reasoning ?? 0);
+          const cacheRead = data.tokens.cache?.read ?? 0;
+          const cacheWrite = data.tokens.cache?.write ?? 0;
           // Each step is one model request, priced on its own (pricing/index.mjs).
           if ((turn.requests ??= []).length < 1000)
-            turn.requests.push({ ...usageData({ input: data.tokens.input, output: (data.tokens.output ?? 0) + (data.tokens.reasoning ?? 0), cacheRead: data.tokens.cache?.read, cacheWrite: data.tokens.cache?.write }), model: this.model.model });
-          turn.usage.input += data.tokens.input ?? 0;
-          turn.usage.output += (data.tokens.output ?? 0) + (data.tokens.reasoning ?? 0);
-          turn.usage.cacheRead += data.tokens.cache?.read ?? 0;
-          turn.usage.cacheWrite += data.tokens.cache?.write ?? 0;
+            turn.requests.push({ ...usageData({ input, output, cacheRead, cacheWrite }), model: this.model.model });
+          turn.usage.input += input;
+          turn.usage.output += output;
+          turn.usage.cacheRead += cacheRead;
+          turn.usage.cacheWrite += cacheWrite;
           turn.usage.cost += data.cost ?? 0;
+          if (!child) this.reportContext(data.tokens);
         }
         return;
       case "session.step.failed":
@@ -612,6 +631,7 @@ export class OpenCodeProvider extends ModelProvider {
     Object.assign(this, { dataDir, bridge, binary, connect, pollMs, quietCheckMs });
     this.sessions = new SessionStore(join(dataDir, "sessions.json"));
     this.open = new Map();
+    this.modelLimits = new Map();
     // OpenCode sessions whose last turn was given up on before OpenCode said it had ended.
     this.unsettled = new Set();
     this.attempts = new Map();
@@ -935,17 +955,22 @@ export class OpenCodeProvider extends ModelProvider {
     return models
       // Chat needs a model that writes text and can call tools; image, audio and embedding models are left out.
       .filter((m) => m.enabled !== false && m.status !== "deprecated" && m.capabilities?.tools && (m.capabilities.output ?? []).includes("text"))
-      .map((m) => ({
-        id: m.providerID + "/" + m.id,
-        name: m.name || m.id,
-        provider: this.id,
-        group: names.get(m.providerID) ?? m.providerID,
-        efforts: (m.variants ?? []).map((v) => v.id).filter((id) => id && id !== "default"),
+      .map((m) => {
         // What OpenCode's listing says: the model's limits and what it takes.
-        ...modelDetails({ contextWindow: m.limit?.context, maxPrompt: m.limit?.input, maxOutput: m.limit?.output, vision: Array.isArray(m.capabilities?.input) ? m.capabilities.input.includes("image") : undefined, tools: m.capabilities?.tools }),
-        ...(preferred && preferred.id === m.id && preferred.providerID === m.providerID && { recommended: true }),
-        available: true,
-      }))
+        const details = modelDetails({ contextWindow: m.limit?.context, maxPrompt: m.limit?.input, maxOutput: m.limit?.output, vision: Array.isArray(m.capabilities?.input) ? m.capabilities.input.includes("image") : undefined, tools: m.capabilities?.tools });
+        const limit = details.maxPrompt ?? details.contextWindow;
+        if (limit) this.modelLimits.set(m.providerID + "/" + m.id, limit);
+        return {
+          id: m.providerID + "/" + m.id,
+          name: m.name || m.id,
+          provider: this.id,
+          group: names.get(m.providerID) ?? m.providerID,
+          efforts: (m.variants ?? []).map((v) => v.id).filter((id) => id && id !== "default"),
+          ...details,
+          ...(preferred && preferred.id === m.id && preferred.providerID === m.providerID && { recommended: true }),
+          available: true,
+        };
+      })
       .sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
   }
   async version() {

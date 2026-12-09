@@ -352,6 +352,7 @@ test("a turn creates a session in the bot's folder, streams the reply and its wo
   assert.deepEqual(await session.todos(), { rows: [{ id: "1", title: "Look", status: "completed" }, { id: "2", title: "Answer", status: "in_progress" }], dependencies: [] });
   // OpenCode's tokens.input is the uncached input already; its cache writes are counted too.
   assert.deepEqual(of("assistant.usage"), [{ inputTokens: 150, outputTokens: 35, cacheReadTokens: 400, cacheWriteTokens: 40, cost: 0.01, model: "google/gemini-pro", requests: [{ inputTokens: 100, outputTokens: 25, cacheReadTokens: 300, cacheWriteTokens: 40, model: "google/gemini-pro" }, { inputTokens: 50, outputTokens: 10, cacheReadTokens: 100, cacheWriteTokens: 0, model: "google/gemini-pro" }] }]);
+  assert.deepEqual(of("session.usage_info"), [{ currentTokens: 465 }, { currentTokens: 160 }]);
   assert.match(events.find((e) => e.type === "user.message").id, /^msg_/, "the message's id is the fork boundary");
   assert.deepEqual(provider.sessions.get("chat-1"), { ref: created.id });
   // When the session closes, its bridge leaves the folder.
@@ -651,4 +652,23 @@ test("an OpenCode model whose listing has no limit has no numbers, and a limit t
   const [bare, zero] = await provider.models();
   for (const model of [bare, zero]) assert.deepEqual(["contextWindow", "maxPrompt", "maxOutput"].filter((k) => k in model), []);
   assert.equal("vision" in bare, false, "no list of what it takes, no claim about pictures");
+});
+
+test("an OpenCode turn emits session.usage_info with the listed model limit and ignores helper steps", async (t) => {
+  const { provider, state } = await setup(t, async (turn) => {
+    turn.emit("session.step.ended", { tokens: { input: 200, output: 40, reasoning: 10, cache: { read: 500, write: 50 } }, cost: 0 });
+    turn.emit("session.step.ended", { sessionID: "ses_helper", tokens: { input: 9000, output: 100 }, cost: 0 });
+    turn.say("Done.");
+  });
+  state.models = [
+    { id: "gemini-pro", providerID: "google", name: "Gemini Pro", variants: [], status: "active", enabled: true, limit: { context: 1_000_000, input: 900_000 }, capabilities: { tools: true, input: ["text"], output: ["text"] } },
+  ];
+  await provider.models();
+  const session = await provider.openSession(spec());
+  const usageInfo = [];
+  session.on((e) => {
+    if (e.type === "session.usage_info") usageInfo.push(e.data);
+  });
+  await session.send({ prompt: "Hi" });
+  assert.deepEqual(usageInfo, [{ currentTokens: 800, tokenLimit: 900_000 }]);
 });
