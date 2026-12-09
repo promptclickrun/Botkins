@@ -6,11 +6,13 @@ import { transcriptContext } from '../sessions.mjs';
 import { coding } from './capabilities/core-tools.capability.mjs';
 import { skillSupport } from '../skills.mjs';
 import { PLAN_INSTRUCTIONS,toTodoResult } from '../pi/plan.mjs';
-import { scrubText,scrubDetails } from './gate.mjs';
+import { scrubText,scrubDetails,streamHold } from './gate.mjs';
 import { closeMcp } from './mcp.mjs';
 import { Admission } from './capabilities/steering.capability.mjs';
 
 const facts = ['folder','coding','sourcesOnly','temporary','unattended','autonomous','instructions','context','cacheRetention','compaction','inference','model','sessionId','established','hasReplies','nativeDialogs','packages','maxOutputTokens'];
+// Events that come between two parts of the same reply text, so they don't show its held-back tail.
+const STREAM_QUIET = new Set(['assistant.reasoning_delta','turn.timing','tool.execution_partial_result']);
 const declarations = tools => (tools ?? []).map(({name,description,parameters,defer}) => ({name,description,parameters,defer}));
 
 // Owns workspace handlers, grant state and the current claim on a remote AgentSession.
@@ -87,7 +89,7 @@ export class BotkinsHarnessSession extends ProviderSession {
   }
   async send(message,timeoutMs,onReady) {
     if (this.sending) throw Error('This conversation is already working.');
-    this.sending = true; this.stopRequested = false; this.sendDone = Promise.withResolvers();
+    this.sending = true; this.stopRequested = false; this.sendDone = Promise.withResolvers(); this.heldText = '';
     const turn = this.turn = {lease:randomUUID(),controller:new AbortController()};
     this.signal = turn.controller.signal;
     try {
@@ -100,13 +102,26 @@ export class BotkinsHarnessSession extends ProviderSession {
         const buffer = turn.admission = new Admission();
         this.gate.cancel(); this.dialogs?.stop(); this.spec.handlers?.cancelForSteer?.();
         let accepted = false;
-        try { accepted = await this.invoke('steer',{turn:turn.lease,message:next}); return accepted; }
-        finally {setImmediate(() => {if (turn.admission === buffer) delete turn.admission; buffer.finish(accepted,e => this.emit(e.name,e.data));});}
+        try {
+          accepted = await this.invoke('steer',{turn:turn.lease,message:next});
+          // The host takes a steer once the old reply has ended: its held tail lands before the workspace keeps it.
+          if (accepted) this.flushStream();
+          return accepted;
+        }
+        finally {setImmediate(() => {
+          if (turn.admission === buffer) delete turn.admission;
+          // A newer turn already started on this session: the ended turn's buffered events are not its own.
+          if (this.turn && this.turn !== turn) return buffer.finish(false,() => {});
+          buffer.finish(accepted,e => this.show(e.name,e.data));
+          // The turn can end (send's finally) before this replay: its held tail is shown now, not left for the next turn.
+          if (turn.ended) this.flushStream();
+        });}
       });
       const reply = await this.invoke('send',{turn:turn.lease,message,timeoutMs});
       return {text:scrubText(this,reply.text)};
     } catch(e) {e.message = scrubText(this,e.message); throw e;}
     finally {
+      this.flushStream();
       turn.ended = true; this.gate.cancel(); this.dialogs?.stop(); turn.controller.abort(); this.turn = this.ready = null; this.sending = false; this.sendDone.resolve();
       if (this.stale) await this.provider.releaseSession(this.id,{expected:this}); else this.provider.touch(this);
     }
@@ -115,9 +130,38 @@ export class BotkinsHarnessSession extends ProviderSession {
     if (!this.turn && p.name !== 'session.compaction_complete') return;
     if ((p.turn ?? null) !== (this.turn?.lease ?? null)) return;
     if (p.name === 'ready') return this.ready?.();
-    const data = scrubDetails(this,p.data);
-    if (this.turn?.admission) this.turn.admission.push({...p,data}); else this.emit(p.name,data);
+    // Reply text is scrubbed as it is shown (show), joined with the deltas around it.
+    const data = p.name === 'assistant.message_delta' && typeof p.data.deltaContent === 'string' ? {...scrubDetails(this,p.data),deltaContent:p.data.deltaContent} : scrubDetails(this,p.data);
+    if (this.turn?.admission) this.turn.admission.push({...p,data}); else this.show(p.name,data);
   }
+  // A secret split across two deltas is whole in the joined live text and its recovery draft, so the
+  // reply holds back a tail long enough to hide one until its next delta, its next step or its end.
+  show(name,data) {
+    if (name === 'assistant.message_delta' && typeof data?.deltaContent === 'string') {
+      const shown = this.streamText(data.deltaContent);
+      if (shown) this.emit(name,{...data,deltaContent:shown});
+      return;
+    }
+    if (!STREAM_QUIET.has(name)) this.flushStream();
+    this.emit(name,data);
+  }
+  /** Adds one delta to the held reply text and returns the scrubbed text that can be shown now. */
+  streamText(delta) {
+    const text = (this.heldText ?? '') + delta;
+    // A secret that starts before the cut ends inside `text` (the tail is one shorter than any secret),
+    // so it is whole here: move the cut back until scrubbing the two halves hides what scrubbing all does.
+    let cut = Math.max(0,text.length - streamHold(this));
+    const whole = scrubText(this,text);
+    while (cut > 0 && scrubText(this,text.slice(0,cut)) + scrubText(this,text.slice(cut)) !== whole) cut--;
+    this.heldText = text.slice(cut);
+    return cut ? scrubText(this,text.slice(0,cut)) : '';
+  }
+  /** Shows the reply text held back, scrubbed. */
+  flushStream() {
+    const text = this.heldText; this.heldText = '';
+    if (text) this.emit('assistant.message_delta',{deltaContent:scrubText(this,text)});
+  }
+  // The held tail is shown when send ends (its finally), after the host's last delta: not here, where one could still follow it.
   async abort() { this.stopRequested = true; this.turn?.controller.abort(); this.gate.cancel(); this.dialogs?.stop(); if (this.opened) await this.invoke('abort'); }
   async close({discard=false} = {}) {
     this.closed = true; this.listeners.clear(); if (this.sending) await this.abort();
