@@ -38,14 +38,34 @@ export function scrubText(session, text) {
  */
 export function streamHold(session) {
   try {
-    let longest = 0;
-    for (const secret of secretsOf(session)) {
-      if (typeof secret !== "string" || !secret) continue;
-      longest = Math.max(longest, JSON.stringify(secret).length, encodeURIComponent(secret).length, Math.ceil(Buffer.byteLength(secret) / 3) * 4);
-    }
-    return Math.max(0, longest - 1);
+    return holdFor(secretsOf(session));
   } catch {
     return Infinity;
+  }
+}
+
+/**
+ * How much live text to hold back so no secret in `secrets` is shown split: the longest way one is
+ * written, less one. A saved record that is a JSON object (an OAuth sign-in) is listed whole too,
+ * but its secret fields are listed on their own (workspace.mjs vaultSecrets), so the record itself
+ * doesn't set the hold: holding kilobytes would stall the live reply. Every other value counts.
+ */
+export function holdFor(secrets) {
+  let longest = 0;
+  for (const secret of secrets) {
+    if (typeof secret !== "string" || !secret || isJsonRecord(secret)) continue;
+    longest = Math.max(longest, JSON.stringify(secret).length, encodeURIComponent(secret).length, Math.ceil(Buffer.byteLength(secret) / 3) * 4);
+  }
+  return Math.max(0, longest - 1);
+}
+
+function isJsonRecord(text) {
+  if (text[0] !== "{") return false;
+  try {
+    const value = JSON.parse(text);
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  } catch {
+    return false;
   }
 }
 

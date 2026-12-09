@@ -9,11 +9,11 @@ import {BotkinsHarnessProvider} from '../desktop/providers/botkins/index.mjs';
 import {BotkinsHarnessSession} from '../desktop/providers/botkins/session.mjs';
 
 // Main's side of a session over a scripted host: `host.event` sends what the host would stream.
-function scripted(answers={}) {
+function scripted(answers={},extra={}) {
   const sent=Promise.withResolvers();
   const peer={request:async(method,p)=>{if (method==='session.send') return sent.promise; return answers[method]?.(p);}};
   const provider={gateFor:()=>({cancel(){},sessionEnd(){}}),host:async()=>peer,touch(){},releaseSession(){}};
-  const s=new BotkinsHarnessSession(provider,{sessionId:'chat',model:{},scrubSecrets:['sk-live-1234567890abcdef']});
+  const s=new BotkinsHarnessSession(provider,{sessionId:'chat',model:{},scrubSecrets:['sk-live-1234567890abcdef'],...extra});
   Object.assign(s,{opened:true,peer});
   const shown=[];s.on(e=>{if (e.type==='assistant.message_delta') shown.push(e.data.deltaContent);});
   const host={event:(name,data)=>s.event({name,turn:s.turn.lease,data}),reply:text=>sent.resolve({text})};
@@ -173,17 +173,18 @@ test('a secret split across two reply deltas never shows whole in the live text'
 });
 
 test('a steer shows the old reply\'s held tail before the new reply\'s text',async()=>{
-  // The host streams the new reply while the steer's answer is on its way back (the Admission buffer).
-  const {s,shown,host}=scripted({'session.steer':async()=>{host.event('assistant.message_delta',{deltaContent:'New reply.'});return true;}});
+  // The host acks a steer once the old reply ended (host/runtime.mjs preflightResult): what it sends
+  // while the ack is on its way (the Admission buffer) is the old reply's end, here half a secret.
+  const {s,shown,host}=scripted({'session.steer':async()=>{host.event('assistant.message_delta',{deltaContent:'567890abcdef'});return true;}});
   let deliver;
   const running=s.send({prompt:'hi'},undefined,fn=>{deliver=fn;});
   await new Promise(r=>setImmediate(r));
   host.event('ready',{});
   host.event('assistant.message_delta',{deltaContent:'Old reply with sk-live-1234'});
-  host.event('assistant.message_delta',{deltaContent:'567890abcdef'});
   assert.equal(await deliver({prompt:'change of plan'}),true);
-  // The workspace keeps the old reply as soon as the steer is taken.
+  // The workspace keeps the old reply as soon as the steer is taken: whole, scrubbed.
   assert.equal(shown.join(''),'Old reply with •••');
+  host.event('assistant.message_delta',{deltaContent:'New reply.'});
   await new Promise(r=>setImmediate(r));
   host.reply('');await running;
   assert.equal(shown.join(''),'Old reply with •••New reply.');
@@ -233,4 +234,51 @@ test('a steer replay that lands after the next turn started stays out of that tu
   await new Promise(r=>setImmediate(r));
   assert.equal(shown.slice(before).join(''),'','nothing from the old turn lands in the new one');
   sent.resolve({text:''});await second;
+});
+
+test('a large saved record (an OAuth sign-in JSON) does not hold the live reply back',async()=>{
+  const record=JSON.stringify({accessToken:'sk-live-1234567890abcdef',refreshToken:'rt-'+'x'.repeat(40),idToken:'y'.repeat(3000)});
+  const {s,shown,host}=scripted({},{scrubSecrets:()=>['sk-live-1234567890abcdef',record]});
+  const running=s.send({prompt:'hi'});
+  const long='word '.repeat(400);
+  host.event('assistant.message_delta',{deltaContent:long});
+  assert.ok(shown.join('').length >= long.length-200,'most of a long reply is shown live');
+  host.reply('');await running;
+});
+
+test('a steer\'s buffered end of the old reply is shown before the old reply is kept, never in the new one',async()=>{
+  const {s,shown,host}=scripted({'session.steer':async()=>{host.event('assistant.message_delta',{deltaContent:' OLD-TAIL.'});return true;}});
+  let deliver;
+  const running=s.send({prompt:'hi'},undefined,fn=>{deliver=fn;});
+  await new Promise(r=>setImmediate(r));
+  host.event('ready',{});
+  host.event('assistant.message_delta',{deltaContent:'Old reply'});
+  const accepted=await deliver({prompt:'change of plan'});
+  assert.equal(accepted,true);
+  // What the workspace keeps as the old reply when the steer is accepted:
+  assert.equal(shown.join(''),'Old reply OLD-TAIL.');
+  host.event('assistant.message_delta',{deltaContent:'New reply'});
+  host.reply('');await running;
+  await new Promise(r=>setImmediate(r));
+  assert.equal(shown.join(''),'Old reply OLD-TAIL.New reply');
+});
+
+test('a refused steer keeps what the host sent while it was being asked',async()=>{
+  const {s,shown,host}=scripted({'session.steer':async()=>{host.event('assistant.message_delta',{deltaContent:' end of the reply.'});return false;}});
+  let deliver;
+  const running=s.send({prompt:'hi'},undefined,fn=>{deliver=fn;});
+  await new Promise(r=>setImmediate(r));
+  host.event('ready',{});
+  host.event('assistant.message_delta',{deltaContent:'Reply'});
+  assert.equal(await deliver({prompt:'too late'}),false);
+  await new Promise(r=>setImmediate(r));
+  host.reply('');await running;
+  assert.equal(shown.join(''),'Reply end of the reply.');
+});
+
+test('a long single-value secret still sets the hold; a JSON record does not',async()=>{
+  const {holdFor}=await import('../desktop/providers/botkins/gate.mjs');
+  const jwt='eyJ'+'a'.repeat(2000);
+  assert.ok(holdFor([jwt])>=2000,'a long token is held whole');
+  assert.equal(holdFor([JSON.stringify({access_token:'short-token-123',extra:'x'.repeat(3000)})]),0,'a JSON record alone sets no hold');
 });

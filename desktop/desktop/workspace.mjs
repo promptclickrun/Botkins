@@ -4261,9 +4261,11 @@ export class Workspace {
         if (bearer) add(bearer);
         if (value.startsWith("{")) {
           try {
+            // Every secret field a saved record may hold is listed on its own (its JSON is listed whole too).
             const parsed = JSON.parse(value);
-            add(parsed?.accessToken);
-            add(parsed?.refreshToken);
+            for (const field of ["accessToken", "refreshToken", "access_token", "refresh_token", "id_token", "idToken", "clientSecret", "client_secret", "private_key", "privateKey", "apiKey", "api_key", "token", "password", "secret"]) add(parsed?.[field]);
+            add(parsed?.registration?.clientSecret);
+            add(parsed?.registration?.client_secret);
           } catch {}
         }
       }
