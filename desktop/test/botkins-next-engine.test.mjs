@@ -2023,21 +2023,26 @@ test("a form answer the engine refuses closes the form, so the engine is never l
   session.turn = null;
 });
 
-test("reply text held back for scrubbing is shown before a steer goes out, so it lands before the steer", async (t) => {
+test("a secret split across a steer never shows whole, and the held text is shown once the engine takes the steer", async (t) => {
   const SECRET_VAL = "steer-boundary-secret-123456";
   const order = [];
   let spoke = false;
   const { provider, log } = await nextSetup(t, async (turn) => {
     const part = { assistantMessageID: "a", ordinal: 0 };
     turn.emit("session.text.started", part);
-    turn.emit("session.text.delta", { ...part, delta: "The first sentence ends here." });
+    turn.emit("session.text.delta", { ...part, delta: "The key is " + SECRET_VAL.slice(0, 10) });
     spoke = true;
     await new Promise((resolve) => {
       log.onSteer = ({ emit }) => {
         order.push("steer");
-        emit("session.inbox.delivered", {});
-        turn.say("after");
-        resolve();
+        // The engine is still streaming the old reply when the steer arrives.
+        setTimeout(() => {
+          turn.emit("session.text.delta", { ...part, delta: SECRET_VAL.slice(10) + " ok." });
+          order.push("delivered");
+          emit("session.inbox.delivered", {});
+          turn.say("after");
+          resolve();
+        }, 10);
       };
     });
   });
@@ -2046,11 +2051,14 @@ test("reply text held back for scrubbing is shown before a steer goes out, so it
   let deliverSteer;
   const pending = session.send({ prompt: "Go" }, undefined, (deliver) => (deliverSteer = deliver));
   while (!deliverSteer || !spoke) await new Promise((resolve) => setTimeout(resolve, 5));
-  await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(await deliverSteer({ prompt: "Change course" }), true);
   await pending;
-  const before = order.slice(0, order.indexOf("steer")).join("");
-  assert.equal(before, "The first sentence ends here.", "the whole pre-steer text was shown before the steer");
+  const live = order.filter((x) => x !== "steer" && x !== "delivered").join("");
+  assert.doesNotMatch(live, new RegExp(SECRET_VAL), "the joined live text has no whole secret");
+  const delivered = order.indexOf("delivered");
+  const steered = order.indexOf("steer");
+  assert.ok(!order.slice(steered, delivered).some((x) => /ok\./.test(x)), "nothing of the old reply's tail is shown before the engine takes the steer");
+  assert.match(live, /^The key is .* ok\.\s*after$/s, "the old reply's held tail is shown, scrubbed, before the new text");
   await session.close({ discard: true });
 });
 

@@ -831,6 +831,7 @@ test("ClaudePool and Gateway give each Claude Code run its own relay prefix and 
 test("the 1h cache upgrade changes only Anthropic's cache marks, never a tool's input or schema", async () => {
   const { upgradeCacheTtl } = await import("../desktop/harness/claude-relay.mjs");
   const body = {
+    cache_control: { type: "ephemeral" },
     system: [{ type: "text", text: "s", cache_control: { type: "ephemeral" } }],
     tools: [{ name: "t", input_schema: { type: "object", properties: { cache_control: { type: "ephemeral" } } }, cache_control: { type: "ephemeral" } }],
     messages: [
@@ -839,6 +840,7 @@ test("the 1h cache upgrade changes only Anthropic's cache marks, never a tool's 
     ],
   };
   const out = JSON.parse(upgradeCacheTtl(JSON.stringify(body), "1h"));
+  assert.equal(out.cache_control.ttl, "1h", "the request's own top-level mark");
   assert.equal(out.system[0].cache_control.ttl, "1h");
   assert.equal(out.tools[0].cache_control.ttl, "1h");
   assert.equal(out.tools[0].input_schema.properties.cache_control.ttl, undefined, "a schema property is the app's");

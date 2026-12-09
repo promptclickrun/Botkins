@@ -562,8 +562,8 @@ export function restoreToolReferences(payload, toolReferences) {
 
 /**
  * Gives every ephemeral `cache_control` marker the time to live `ttl` ("1h"), where Anthropic puts
- * them: on system blocks, tool definitions and message content blocks (a tool result's own content
- * included). Tool inputs and schemas are the model's and the app's data, left as they are.
+ * them: on the request itself, system blocks, tool definitions and message content blocks (a tool
+ * result's own content included). Tool inputs and schemas are the model's and the app's data, left as they are.
  */
 export function upgradeCacheTtl(payload, ttl) {
   if (!ttl) return payload;
@@ -585,6 +585,8 @@ export function upgradeCacheTtl(payload, ttl) {
         if (isPlainObject(block) && block.type === "tool_result") blocks(block.content);
       }
     };
+    // The request's own top-level mark (Anthropic's automatic caching) is one too.
+    mark(body);
     blocks(body.system);
     if (Array.isArray(body.tools)) body.tools.forEach(mark);
     if (Array.isArray(body.messages)) for (const message of body.messages) blocks(message?.content);

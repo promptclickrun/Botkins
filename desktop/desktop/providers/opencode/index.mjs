@@ -567,7 +567,6 @@ export class OpenCodeSession extends ProviderSession {
               releaseSteer();
               return false;
             }
-            await this.beforeSteerDelivered?.();
             await api.post("/api/session/" + sessionId + "/prompt", { ...this.promptPayload(steered.message), delivery: "steer" });
             // The engine takes the steer and goes on: an ending it sent before is not this turn's end.
             turn.endedWhileSteering = false;
@@ -669,6 +668,7 @@ export class OpenCodeSession extends ProviderSession {
     switch (type) {
       case "session.inbox.delivered":
         if (!child && turn && turn.pendingSteers > 0) turn.pendingSteers--;
+        if (!child) this.steerDelivered?.();
         return;
       case "session.status":
         if (!child && data?.status?.type === "retry") {
