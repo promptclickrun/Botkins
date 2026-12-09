@@ -104,7 +104,18 @@ function loadComposer(overrides: { canVoice?: boolean; onHapticTap?: () => void;
       useTalk: () => false,
       useTalkReady: () => !!overrides.canVoice,
     },
-    "./compose": { boardKindLabel: () => "Feed", stripTrigger: (s: string) => s, teammates: () => [], toInput: (m: unknown) => m },
+    "./compose": {
+      boardKindLabel: () => "Feed",
+      findSlashParent: () => undefined,
+      findSlashSubcommand: () => null,
+      insertSlashTag: (t: string) => ({ text: t, caret: t.length }),
+      resolveCommandOptions: () => [],
+      segmentSlashTags: (t: string) => (t ? [{ kind: "text", text: t, start: 0, end: t.length }] : []),
+      stripSlashRange: (t: string) => ({ text: t, caret: t.length }),
+      stripTrigger: (s: string) => s,
+      teammates: () => [],
+      toInput: (m: unknown) => m,
+    },
     "./rail": { addRef: (list: unknown[], ref: unknown) => [...list, ref], MAX_RAIL_REFS: 12, refKey: () => "", refLabel: () => "" },
     "./native": { documentPickerModule: () => null, imagePickerModule: () => null, NEEDS_UPDATE: "" },
     "./Suggestions": {
@@ -357,7 +368,7 @@ test("SuggestionList rows use RNGH ScrollView and Touchable so first tap attache
       ScrollView: (p: RenderedProps) => el("RNGHScrollView", p, p.children as never),
       Touchable: (p: RenderedProps) => el("RNGHTouchable", p, p.children as never),
     },
-    "./compose": { matchCommandOptions: () => [], toDraftCommand: (x: unknown) => x, findTrigger: () => null, MAX_MENTIONS: 12, mentionKey: () => "" },
+    "./compose": { matchCommandOptions: () => [], findTrigger: () => null, MAX_MENTIONS: 12, mentionKey: () => "" },
     "@/state/link": { api: {} },
     "@/ui": {
       BotAvatar: "BotAvatar",
@@ -399,4 +410,24 @@ test("SuggestionList rows use RNGH ScrollView and Touchable so first tap attache
   });
   assert.deepEqual(picked, ["project:p1"]);
   assert.equal(haptics, 1);
+
+  // slashOptions includes Tools alongside Skills, and mid-prompt (atStart=false) omits chat-control Commands
+  const catalog = [
+    { name: "review", command: "review", kind: "Command", source: "Copilot", description: "Review diff" },
+    { name: "pdf", command: "pdf", kind: "Skill", source: "Botkins", description: "Read PDFs" },
+    { name: "web_search", command: "tool:web_search", kind: "Tool", source: "Botkins", description: "Search web" },
+  ];
+  const atStartOpts = SuggestionsMod.slashOptions("", catalog, "#666", true) as { key: string; group: string; slashCommand?: string }[];
+  assert.ok(atStartOpts.some((o) => o.group === "Commands" && o.key === "local:model"));
+  assert.ok(atStartOpts.some((o) => o.group === "Skills" && o.slashCommand === "pdf"));
+  assert.ok(atStartOpts.some((o) => o.group === "Tools" && o.slashCommand === "tool:web_search"));
+
+  const midOpts = SuggestionsMod.slashOptions("", catalog, "#666", false) as { group: string; slashCommand?: string }[];
+  assert.deepEqual(
+    midOpts.map((o) => [o.group, o.slashCommand]),
+    [
+      ["Skills", "pdf"],
+      ["Tools", "tool:web_search"],
+    ],
+  );
 });

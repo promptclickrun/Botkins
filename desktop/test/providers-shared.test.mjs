@@ -326,6 +326,48 @@ test("the shared slash menu lists Botkins' commands and tools and carries out th
   assert.match((await resolve("/settings")).text, /handled by Botkins' window/);
 });
 
+test("resolvePrompt supports multiple and mid-prompt skills and tools in one message", async () => {
+  const tools = [defineTool("today_publish", { description: "Publishes a panel.", parameters: { type: "object", properties: {} }, handler: () => "ok" })];
+  const inventory = buildInventory({
+    name: "ChatGPT",
+    tools,
+    servers: [{ name: "crm", status: "connected", tools: [{ name: "find_account", description: "Looks an account up" }] }],
+    native: [
+      { name: "pdf", description: "Reads PDFs", kind: "Skill" },
+      { name: "docx", description: "Edits Word files", kind: "Skill" },
+    ],
+  });
+  const session = { provider: { id: "botkins" }, inventory: async () => inventory };
+  const chat = { id: "c2", messages: [] };
+
+  // Multiple skills in one prompt (starting with text or starting with a skill)
+  const runMultiSkill = {};
+  const multiSkill = await resolvePrompt(session, "First /pdf extract text then /docx format it", runMultiSkill, chat, {});
+  assert.equal(multiSkill.kind, "agent-prompt");
+  assert.match(multiSkill.prompt, /invoked these skills in this message: `pdf`, `docx`/);
+  assert.match(multiSkill.prompt, /First \/pdf extract text then \/docx format it$/);
+  assert.equal(runMultiSkill.skill, "pdf");
+  assert.deepEqual(runMultiSkill.skills, ["pdf", "docx"]);
+
+  // Multiple tools in one prompt
+  const runMultiTool = {};
+  const multiTool = await resolvePrompt(session, "Use /tool:find_account Acme and /tool:today_publish", runMultiTool, chat, {});
+  assert.match(multiTool.prompt, /chose these tools from the menu: `find_account`, `today_publish`/);
+  assert.match(multiTool.prompt, /Use `find_account` Acme and `today_publish`$/);
+
+  // Combined skill + tool in one prompt
+  const runMixed = {};
+  const mixed = await resolvePrompt(session, "/pdf convert then /tool:find_account Acme", runMixed, chat, {});
+  assert.match(mixed.prompt, /chose the tool `find_account`/);
+  assert.match(mixed.prompt, /invoked the skill `pdf`/);
+  assert.equal(runMixed.skill, "pdf");
+
+  // Unknown mid-prompt /word and code spans are left untouched
+  const codePrompt = "Ignore `/tool:gone` and `/pdf` and /not-a-skill here";
+  assert.deepEqual(await resolvePrompt(session, codePrompt, {}, chat, {}), { kind: "agent-prompt", prompt: codePrompt });
+  await assert.rejects(resolvePrompt(session, "Run /tool:missing now", {}, chat, {}), /unavailable/);
+});
+
 test("a bot's skills reach every command-line provider through its instructions and one tool", async (t) => {
   const dir = tempDir(t);
   const skill = (folder, name, description, body, extra = {}) => {

@@ -17,7 +17,7 @@ import {
   findTrigger,
   teammatesForBot,
 } from "../src/composerAutocomplete.ts";
-import { parseSlashInput, stripLeadingTrigger, toDraftCommand } from "../src/slashCommand.ts";
+import { insertSlashTag, parseSlashInput } from "../src/slashCommand.ts";
 
 async function until(label, check, ms = 4000) {
   const end = Date.now() + ms;
@@ -321,8 +321,8 @@ test("@ mention autocomplete matches mobile parity: teammates in one-bot chats, 
 });
 
 test("/ autocomplete filters, ranks, inserts, and caches per chat while refreshing when sourceKey changes", async () => {
-  assert.deepEqual(parseSlashInput("/", 1), { mode: "command", query: "", end: 1 });
-  assert.deepEqual(parseSlashInput("/good", 5), { mode: "command", query: "good", end: 5 });
+  assert.deepEqual(parseSlashInput("/", 1), { mode: "command", query: "", start: 0, end: 1 });
+  assert.deepEqual(parseSlashInput("/good", 5), { mode: "command", query: "good", start: 0, end: 5 });
 
   const choices = [
     { name: "model", command: "model", kind: "Command", source: "Botkins", description: "Choose model", duringTurn: false },
@@ -341,10 +341,12 @@ test("/ autocomplete filters, ranks, inserts, and caches per chat while refreshi
   const busyMatches = filterSlashOptions(choices, "", true, false);
   assert.deepEqual(busyMatches.map((c) => c.command), ["btw"]);
 
-  // Inserting a picked command strips the leading trigger and preserves drafted body text
-  const picked = toDraftCommand(scriptMatches[0]);
-  assert.equal(picked.command, "goodnight");
-  assert.equal(stripLeadingTrigger("/good now", 5), "now");
+  // Mid-prompt slash menu offers skills and tools, never chat-control commands
+  const midMatches = filterSlashOptions(choices, "", false, false, false);
+  assert.deepEqual(midMatches.map((c) => c.command), ["file-pr", "tool:ask_teammate"]);
+
+  // Inserting a picked skill/command places it inline in the prompt and advances the caret
+  assert.deepEqual(insertSlashTag("/good now", 0, 5, scriptMatches[0].command), { text: "/goodnight now", caret: 11 });
 
   // CatalogCache caches per chat, deduplicates concurrent fetches, and refreshes on sourceKey change
   let now = 1000;

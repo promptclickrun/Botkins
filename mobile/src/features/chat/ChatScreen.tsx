@@ -40,7 +40,7 @@ import { ScrollToLatest } from "./ScrollToLatest";
 import { ScrollTimeline } from "./ScrollTimeline";
 import type { MobileTimelineAnchor } from "./scrollTimelineModel";
 import { GroupFace, workWidth } from "./bits";
-import { arrived, composeSlashPrompt, type DraftMention, MAX_MENTIONS, queuedActionLabel, waitingCopies, withBoardQuote } from "./compose";
+import { arrived, type DraftMention, MAX_MENTIONS, queuedActionLabel, waitingCopies, withBoardQuote } from "./compose";
 import { archivesWhenLeft } from "./habits";
 import { formatTypingLabel, myPlace, myself, OWNER } from "./people";
 import { messagePinKey } from "./messagePins";
@@ -1115,10 +1115,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   };
   /** `fromComposer`: what the person wrote, so a pinned card and a quote go with it. A reply's own buttons send plain text. */
   const send = (value: string, options?: SendOptions, fromComposer = true, mentions: DraftMention[] = []): Promise<boolean> => {
-    const command = fromComposer ? options?.command : undefined;
     const typed = value.trim();
     // People, bots and pull requests on the rail join the text here, never in the field (rail.ts).
-    const composed = withRail(command ? composeSlashPrompt(value, command) : typed, fromComposer ? options?.refs : undefined);
+    const composed = withRail(typed, fromComposer ? options?.refs : undefined);
     // "/btw" and "/ask" are answered beside the chat, also while the bot works.
     const asked = fromComposer && chatId ? sideQuestionOf(composed) : null;
     if (asked) return Promise.resolve(askSide(asked.command, asked.question));

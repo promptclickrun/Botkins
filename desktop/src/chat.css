@@ -223,7 +223,13 @@
 .composer-glass.lg-glass:has(.composer-bar) {
   border-radius: 24px;
 }
-.composer:has(> .composer-bar) > textarea {
+.composer:has(> .composer-bar) > .composer-editor {
+  flex: none;
+  align-self: stretch;
+  min-height: 30px;
+}
+.composer:has(> .composer-bar) > .composer-editor > .composer-highlights,
+.composer:has(> .composer-bar) > .composer-editor > textarea {
   flex: none;
   align-self: stretch;
   padding: 4px 2px;

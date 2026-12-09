@@ -7,11 +7,12 @@ import type { RailRef } from "./shared/composerRail";
 
 export type Trigger = { sigil: "@" | "#"; query: string; start: number };
 
-/** The "@" or "#" being typed at the caret: at the start of the message or after whitespace, never inside a word. */
+/** The "@" or "#" being typed at the caret: at the start of the message, after whitespace, or after an opening bracket, never inside a word. */
 export function findTrigger(draft: string, caret: number): Trigger | null {
-  const m = /(?:^|\s)([@#])([^\n@#]{0,60})$/.exec(draft.slice(0, caret));
+  const at = Math.max(0, Math.min(caret, draft.length));
+  const m = /(?:^|[\s(\[{])([@#])([^\n/@#]{0,60})$/.exec(draft.slice(0, at));
   if (!m || /^\s/.test(m[2])) return null;
-  return { sigil: m[1] as "@" | "#", query: m[2], start: caret - m[2].length - 1 };
+  return { sigil: m[1] as "@" | "#", query: m[2], start: at - m[2].length - 1 };
 }
 
 /**
@@ -206,8 +207,17 @@ export function buildMentionOptions({
   return out;
 }
 
-/** Filters and ranks slash menu options (commands, skills, script commands, and tools). */
-export function filterSlashOptions(options: Capability[], query: string, busy: boolean, attachedOptionMode: boolean): Capability[] {
+/**
+ * Filters and ranks slash menu options (commands, skills, script commands, and tools).
+ * Mid-prompt (`atStart === false`) offers only Skills and Tools (unless choosing a subcommand).
+ */
+export function filterSlashOptions(
+  options: Capability[],
+  query: string,
+  busy: boolean,
+  subcommandMode: boolean,
+  atStart = true,
+): Capability[] {
   const q = query.toLowerCase();
   const rank = (c: Capability) => {
     if (!q) return 0;
@@ -219,7 +229,8 @@ export function filterSlashOptions(options: Capability[], query: string, busy: b
   return options
     .filter(
       (c) =>
-        (!busy || c.duringTurn || attachedOptionMode) &&
+        (!busy || c.duringTurn || subcommandMode) &&
+        (subcommandMode || atStart || c.kind === "Skill" || c.kind === "Tool") &&
         (!q ||
           [c.command, c.name, c.source, c.description, ...(c.aliases ?? [])].some((t) =>
             t?.toLowerCase().includes(q),

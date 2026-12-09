@@ -46,7 +46,7 @@
   text-align: right;
 }
 
-/* Chips: commands, mentions and attachments share one wrapping row above the composer. */
+/* Chips: mentions and attachments share one wrapping row above the composer. */
 .composer-chips {
   display: flex;
   flex-wrap: wrap;
@@ -56,25 +56,53 @@
 .composer-chips > .attach-chips {
   display: contents;
 }
-.command-chips .command-chip {
+
+/* Inline highlighted tags for /skill, /skill subcommand, /tool:name, and /command inside the prompt box. */
+.composer-editor {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  align-self: center;
+}
+.composer-editor > .composer-highlights,
+.composer-editor > textarea {
+  grid-area: 1 / 1;
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  box-sizing: border-box;
+  border: none;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  word-spacing: inherit;
+  padding: 8px 6px;
+  line-height: 1.45;
+  max-height: 160px;
+}
+.composer-editor > .composer-highlights {
+  pointer-events: none;
+  user-select: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  overflow: hidden;
+  color: var(--ink);
+}
+.composer-editor.has-inline-tags > textarea {
+  color: transparent;
+  caret-color: var(--ink);
+  scrollbar-width: none;
+}
+.composer-editor.has-inline-tags > textarea::selection {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: transparent;
+}
+.composer-highlights mark.composer-tag {
   background: var(--accent-soft);
   color: var(--accent-text);
-}
-.command-chips .command-chip > svg {
-  flex: none;
-  color: var(--accent-text);
-}
-.command-chips .command-chip > span {
-  font-weight: 500;
-}
-.command-chips .command-chip > button {
-  color: var(--accent-text);
-  opacity: 0.72;
-}
-.command-chips .command-chip > button:hover {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  opacity: 1;
+  border-radius: 5px;
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .mention-chip > svg {
   flex: none;

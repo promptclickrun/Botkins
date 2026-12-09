@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createChatViewport, FOLLOW_LATEST_SLOP, latestMessageKeys, restingDockHeight, shouldResumeLatest } from "../src/features/chat/scroll";
 import { test } from "node:test";
 import type { BoardItem, Bot, ModelInfo, RunSummary } from "../src/link/types";
-import { applyCommandOption, arrived, boardMessage, boardQuote, composeSlashPrompt, findSlashSubcommand, findTrigger, joinDictation, matchCommandOptions, mentionKey, queuedActionLabel, resolveCommandOptions, stripTrigger, teammates, toDraftCommand, toInput, waitingCopies, withBoardQuote } from "../src/features/chat/compose";
+import { arrived, boardMessage, boardQuote, findSlashParent, findSlashSubcommand, findTrigger, insertSlashTag, joinDictation, matchCommandOptions, mentionKey, queuedActionLabel, resolveCommandOptions, segmentSlashTags, stripSlashRange, stripTrigger, teammates, toInput, waitingCopies, withBoardQuote } from "../src/features/chat/compose";
 import { chatRuns, contextParts, contextPercent, contextTone, tokens, usageSummary } from "../src/features/chat/contextMath";
 import { contextFact, effortRows, modelFacts } from "../src/features/models/facts";
 import { completeUpTo } from "../link-host/parts.mjs";
@@ -24,42 +24,55 @@ test("text in chunks is cut after a complete sentence or line", () => {
 });
 
 
-test("a trigger is the sigil word that ends at the caret", () => {
+test("a trigger is the sigil word that ends at the caret, anywhere in the prompt", () => {
   assert.deepEqual(findTrigger("#", 1), { sigil: "#", query: "", start: 0, end: 1 });
   assert.deepEqual(findTrigger("see #web", 8), { sigil: "#", query: "web", start: 4, end: 8 });
   assert.deepEqual(findTrigger("ask @Ma", 7), { sigil: "@", query: "Ma", start: 4, end: 7 });
   assert.deepEqual(findTrigger("/comp", 5), { sigil: "/", query: "comp", start: 0, end: 5 });
-  // Never inside a word, and not once a space follows.
+  assert.deepEqual(findTrigger("run /pdf", 8), { sigil: "/", query: "pdf", start: 4, end: 8 });
+  assert.deepEqual(findTrigger("cc (@Ma", 7), { sigil: "@", query: "Ma", start: 4, end: 7 });
+  // Never inside a word, path, or once a space follows.
   assert.equal(findTrigger("mail@example", 12), null);
   assert.equal(findTrigger("issue#4", 7), null);
   assert.equal(findTrigger("#web ", 5), null);
+  assert.equal(findTrigger("/usr/bin", 8), null);
   // Only what is before the caret counts.
   assert.deepEqual(findTrigger("#web and more", 4), { sigil: "#", query: "web", start: 0, end: 4 });
 });
 
-test("attached slash commands strip their trigger and compose into outgoing slash prompts", () => {
+test("inline slash tags insert into the prompt and highlight multiple skills, subcommands, and tools", () => {
   assert.deepEqual(stripTrigger("/sum", 0, 4), { text: "", caret: 0 });
-  assert.deepEqual(stripTrigger("/sum the notes", 0, 4), { text: "the notes", caret: 0 });
-  assert.deepEqual(stripTrigger("please /sum", 7, 11), { text: "please", caret: 6 });
   assert.deepEqual(stripTrigger("please /sum this", 7, 11), { text: "please this", caret: 7 });
+  assert.deepEqual(stripSlashRange("/model foo", 0, 6), { text: "foo", caret: 0 });
 
-  const skill = { name: "summarize", command: "summarize", kind: "Skill" as const };
-  assert.equal(composeSlashPrompt("", skill), "/summarize");
-  assert.equal(composeSlashPrompt("  the notes  ", skill), "/summarize the notes");
-  assert.equal(composeSlashPrompt("hello", null), "hello");
-  // Leading slash in stored command is normalized rather than doubled.
-  assert.equal(composeSlashPrompt("why?", { name: "btw", command: "/btw", kind: "Command" }), "/btw why?");
+  assert.deepEqual(insertSlashTag("Run /sum", 4, 8, "summarize"), { text: "Run /summarize ", caret: 15 });
+  assert.deepEqual(insertSlashTag("Use /web", 4, 8, "tool:web_search"), { text: "Use /tool:web_search ", caret: 21 });
+
+  const caps = [
+    { name: "summarize", command: "summarize", kind: "Skill" as const, source: "Botkins", description: "Summarize" },
+    { name: "web_search", command: "tool:web_search", kind: "Tool" as const, source: "Botkins", description: "Search" },
+  ];
+  const prompt = "First /summarize then /tool:web_search";
+  const segs = segmentSlashTags(prompt, caps);
+  assert.equal(segs.map((s) => s.text).join(""), prompt);
+  assert.deepEqual(
+    segs.filter((s) => s.kind !== "text").map((s) => [s.kind, s.text]),
+    [
+      ["skill", "/summarize"],
+      ["tool", "/tool:web_search"],
+    ],
+  );
 });
 
-test("subcommands: typed '/skill sub' up to three levels, rail options carry their hint, and the text sent is unchanged", () => {
+test("subcommands: typed '/skill sub' works at start and mid-prompt up to three levels and highlights inline", () => {
   const options = [
     { name: "now", description: "Send immediately", hint: "<message>" },
     { name: "at", description: "Schedule for a clock time", hint: "<time> <message>", options: [{ name: "tomorrow", description: "Tomorrow" }] },
     { name: "in", description: "Schedule after a duration", hint: "<duration> <message>" },
     { name: "test", description: "Send a quiet test push" },
   ];
-  assert.deepEqual(findSlashSubcommand("/ha-critical-alerts ", 20), { parent: "ha-critical-alerts", path: [], query: "", end: 20 });
-  assert.deepEqual(findSlashSubcommand("/alerts at to", 13), { parent: "alerts", path: ["at"], query: "to", end: 13 });
+  assert.deepEqual(findSlashSubcommand("/ha-critical-alerts ", 20), { parent: "ha-critical-alerts", path: [], query: "", start: 0, end: 20 });
+  assert.deepEqual(findSlashSubcommand("please /alerts at to", 20), { parent: "alerts", path: ["at"], query: "to", start: 7, end: 20 });
   assert.equal(findSlashSubcommand("/alerts at tomorrow 9am x", 25), null);
   assert.equal(findSlashSubcommand("/alerts", 7), null, "a bare command is the '/' list's");
   assert.deepEqual(resolveCommandOptions(options, ["AT"]).map((o) => o.name), ["tomorrow"]);
@@ -68,13 +81,17 @@ test("subcommands: typed '/skill sub' up to three levels, rail options carry the
   assert.deepEqual(matchCommandOptions(options, "duration").map((o) => o.name), ["in"], "a description matches too");
   assert.deepEqual(matchCommandOptions(options, "zz"), []);
 
-  const skill = toDraftCommand({ name: "/alerts", command: "/alerts", kind: "Skill", source: "Botkins", description: "Alerts", hint: "<now|at|in|test> [message]", options });
-  assert.equal(skill.command, "alerts");
-  assert.equal(skill.options?.length, 4);
-  const inTen = applyCommandOption(skill, options[2]);
-  assert.deepEqual([inTen.command, inTen.hint, inTen.options], ["alerts in", "<duration> <message>", undefined]);
-  assert.equal(composeSlashPrompt("10m check oven", inTen), "/alerts in 10m check oven");
-  assert.deepEqual(applyCommandOption(skill, options[1]).options, [{ name: "tomorrow", description: "Tomorrow" }]);
+  const skill = { name: "alerts", command: "alerts", kind: "Skill" as const, source: "Botkins", description: "Alerts", hint: "<now|at|in|test> [message]", options };
+  assert.equal(findSlashParent([skill], "alerts", false)?.command, "alerts");
+  const inserted = insertSlashTag("please /alerts a", 7, 16, "alerts at");
+  assert.deepEqual(inserted, { text: "please /alerts at ", caret: 18 });
+  const nested = insertSlashTag(inserted.text, 7, 18, "alerts at tomorrow");
+  assert.deepEqual(nested, { text: "please /alerts at tomorrow ", caret: 27 });
+  const segs = segmentSlashTags(nested.text + "check oven", [skill]);
+  assert.deepEqual(
+    segs.filter((s) => s.kind !== "text").map((s) => [s.kind, s.text]),
+    [["skill", "/alerts at tomorrow"]],
+  );
 });
 
 test("a record is keyed and sent without its label", () => {

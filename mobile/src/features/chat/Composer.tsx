@@ -4,13 +4,13 @@
 // caret open a list of suggestions above it.
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { ArrowUp, AudioLines, BookOpen, CheckSquare, CircleAlert, FileText, FolderKanban, GitPullRequest, ImageIcon, Layers, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, SquareSlash, Target, User, Users, Wrench, X } from "lucide-react-native";
-import { type ComponentRef, type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from "react";
+import { ArrowUp, AudioLines, BookOpen, CheckSquare, CircleAlert, FileText, FolderKanban, GitPullRequest, ImageIcon, Layers, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, Target, User, Users, X } from "lucide-react-native";
+import { type ComponentRef, type ReactNode, type RefObject, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Linking, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Touchable } from "react-native-gesture-handler";
 import Animated, { type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
-import type { BoardItem, Bot, MentionInput } from "@/link/types";
+import type { BoardItem, Bot, Capability, MentionInput } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { useCan, useChat, usePart, useSettings } from "@/state/hooks";
 import { chatMentionPeople, myPlace, myself } from "./people";
@@ -20,12 +20,11 @@ import { showToast } from "@/state/store";
 import { MessageLink } from "@/ui/LinkHold";
 import { Glass, haptic, ProviderIcon, radius, space, T, Tap, useTheme } from "@/ui";
 import { endTalk, startChatVoice, useLiveVoiceReady, useTalk, useTalkReady } from "../voice/api";
-import { applyCommandOption, boardKindLabel, findSlashSubcommand, resolveCommandOptions, stripTrigger, teammates, toDraftCommand, toInput } from "./compose";
+import { boardKindLabel, findSlashParent, findSlashSubcommand, insertSlashTag, resolveCommandOptions, segmentSlashTags, stripSlashRange, stripTrigger, teammates, toInput } from "./compose";
 import { documentPickerModule, imagePickerModule, NEEDS_UPDATE } from "./native";
 import { addRef, MAX_RAIL_REFS, type RailRef, refKey, refLabel } from "./rail";
 import {
   botOptions,
-  type DraftCommand,
   type DraftMention,
   findTrigger,
   MAX_MENTIONS,
@@ -151,7 +150,7 @@ function ComposerSurface({ expansion, dock, children }: { expansion: SharedValue
 }
 
 export type ModelPill = { provider?: string; name: string; effort?: string };
-export type SendOptions = { mentions?: MentionInput[]; /** People, bots and pull requests on the rail, joined to the text when sent. */ refs?: RailRef[]; attachments?: { name: string; path: string }[]; /** A slash command or skill attached to the rail. */ command?: DraftCommand; /** A message being replied to (the chat screen adds it). */ quote?: string; /** How to deliver when a reply is already running: steer, queue, or interrupt. */ delivery?: "steer" | "queue" | "interrupt" };
+export type SendOptions = { mentions?: MentionInput[]; /** People, bots and pull requests on the rail, joined to the text when sent. */ refs?: RailRef[]; attachments?: { name: string; path: string }[]; /** A message being replied to (the chat screen adds it). */ quote?: string; /** How to deliver when a reply is already running: steer, queue, or interrupt. */ delivery?: "steer" | "queue" | "interrupt" };
 
 /** A thin ring that fills as a file goes up. */
 function ProgressRing({ progress, size = 18 }: { progress: number; size?: number }) {
@@ -209,11 +208,6 @@ function Pill({ icon, label, tone, onRemove, removeLabel, onPress }: { icon: Rea
       </Tap>
     </View>
   );
-}
-
-function commandIcon(kind: DraftCommand["kind"], color: string) {
-  const Icon = kind === "Skill" ? Sparkles : kind === "Tool" ? Wrench : SquareSlash;
-  return <Icon size={14} color={color} strokeWidth={2.2} />;
 }
 
 function mentionIcon(mention: DraftMention, color: string) {
@@ -379,7 +373,9 @@ export function Composer({
     blurTimer.current = null;
   };
   useEffect(() => cancelBlur, []);
-  const [command, setCommand] = useState<DraftCommand | null>(null);
+  // Remember picked capabilities locally so inline tags & nested subcommands stay highlighted even while the catalog refreshes.
+  const [pickedCaps, setPickedCaps] = useState<Capability[]>([]);
+  const [scrollY, setScrollY] = useState(0);
   // Carried over when the chat moves between the pane and its own page (folding the phone).
   const [mentions, setMentions] = useState<DraftMention[]>(() => drafts.get(chatId)?.mentions ?? []);
   const [refs, setRefs] = useState<RailRef[]>(() => drafts.get(chatId)?.refs ?? []);
@@ -426,22 +422,36 @@ export function Composer({
   }, [canTyping]);
 
   // --- Suggestions
-  const trigger = focused ? findTrigger(value, Math.min(caret, value.length)) : null;
+  const clampedCaret = Math.max(0, Math.min(caret, value.length));
+  const trigger = focused ? findTrigger(value, clampedCaret) : null;
   const sigil = trigger?.sigil;
   const query = trigger?.query ?? "";
-  // "/skill sub" typed in the field, and the subcommands of a command on the rail while one word is typed (as on the desktop).
-  const typedSub = focused && !trigger ? findSlashSubcommand(value, Math.min(caret, value.length)) : null;
-  const railOptions = focused && !trigger && !typedSub && !!command?.options?.length && /^\S*$/.test(value);
-  const catalog = useCatalog(sigil === "/" || !!typedSub, botId, chatId);
+  // "/skill sub" typed anywhere in the field (including immediately after picking a skill).
+  const typedSub = focused && !trigger ? findSlashSubcommand(value, clampedCaret) : null;
+  const hasSlashText = /(?:^|[\s(\[{])\//.test(value);
+  const catalog = useCatalog(sigil === "/" || !!typedSub || hasSlashText, botId, chatId);
   const records = useMentionables(sigil === "@" || sigil === "#", chatId, botId);
   const pulls = usePullRequests(sigil === "#", canListPulls, chatId, query);
+
+  const knownCaps = useMemo(() => {
+    const list = catalog.items ?? [];
+    if (!pickedCaps.length) return list;
+    const seen = new Set(list.map((c) => c.command.toLowerCase()));
+    return [...list, ...pickedCaps.filter((c) => !seen.has(c.command.toLowerCase()))];
+  }, [catalog.items, pickedCaps]);
+  const segments = useMemo(() => segmentSlashTags(value, knownCaps), [value, knownCaps]);
+  const hasInlineTags = segments.some((s) => s.kind !== "text");
+  useEffect(() => {
+    if (!value) setScrollY(0);
+  }, [value]);
 
   let options: Option[] = [];
   let loading = false;
   let note: string | undefined;
+  const slashAtStart = trigger ? trigger.start === 0 : typedSub ? typedSub.start === 0 : true;
   if (sigil === "/") {
     // "/model" and "/compact" change the chat itself: its starter's (and the owner's), not someone's who was invited.
-    options = slashOptions(query, catalog.items, colors.muted).filter((option) => mine || !option.action);
+    options = slashOptions(query, catalog.items, colors.muted, slashAtStart).filter((option) => mine || !option.action);
     loading = catalog.loading;
     note = catalog.error || undefined;
   } else if (sigil === "@") {
@@ -457,13 +467,14 @@ export function Composer({
     loading = records.loading || (pullsShown && pulls.loading && !pulls.value);
     note = records.error || (canListPulls && pulls.value?.reason) || undefined;
   } else if (typedSub) {
-    const parent = catalog.items?.find((item) => item.kind !== "Tool" && [item.command, item.name, ...(item.aliases ?? [])].some((name) => name.replace(/^\//, "").toLowerCase() === typedSub.parent.toLowerCase()));
-    if (parent) options = optionRows(["/" + parent.name.replace(/^\//, ""), ...typedSub.path].join(" "), resolveCommandOptions(parent.options, typedSub.path), typedSub.query, colors.muted);
-  } else if (railOptions && command) {
-    options = optionRows("/" + command.name, command.options ?? [], value, colors.muted);
+    const parent = findSlashParent(knownCaps, typedSub.parent, slashAtStart);
+    if (parent) {
+      const prefix = [parent.command.replace(/^\//, ""), ...typedSub.path].join(" ");
+      options = optionRows(prefix, resolveCommandOptions(parent.options, typedSub.path), typedSub.query, colors.muted);
+    }
   }
   // A subcommand list shows only when something in it fits what is typed.
-  const listOpen = !!trigger || ((!!typedSub || railOptions) && options.length > 0);
+  const listOpen = !!trigger || (!!typedSub && options.length > 0);
 
   // The field keeps its own text: it is never handed `value` back as a person types. Writing text
   // into an iPhone's field between keystrokes resets its autocorrect and inline predictions, so
@@ -514,28 +525,14 @@ export function Composer({
 
   const pick = (option: Option) => {
     cancelBlur();
-    if (option.option) {
-      if (typedSub) {
-        // "/skill sub" typed out: the command and the subcommands so far go on the rail, with the text after them.
-        const parent = catalog.items?.find((item) => item.kind !== "Tool" && [item.command, item.name, ...(item.aliases ?? [])].some((name) => name.replace(/^\//, "").toLowerCase() === typedSub.parent.toLowerCase()));
-        if (!parent) return;
-        let next = toDraftCommand(parent);
-        for (const word of typedSub.path) {
-          const step = next.options?.find((o) => o.name.toLowerCase() === word.toLowerCase());
-          if (step) next = applyCommandOption(next, step);
-        }
-        setCommand(applyCommandOption(next, option.option));
-        const rest = value.slice(typedSub.end).replace(/^ /, "");
-        replace(rest, 0);
-      } else if (command) {
-        setCommand(applyCommandOption(command, option.option));
-        replace("", 0);
-      }
+    if (option.option && typedSub && option.slashCommand) {
+      const inserted = insertSlashTag(value, typedSub.start, typedSub.end, option.slashCommand);
+      replace(inserted.text, inserted.caret);
       return;
     }
     if (!trigger) return;
     if (option.action) {
-      const next = stripTrigger(value, trigger.start, trigger.end);
+      const next = stripSlashRange(value, trigger.start, trigger.end);
       replace(next.text, next.caret);
       if (option.action === "model") {
         if (onModel) onModel();
@@ -543,10 +540,15 @@ export function Composer({
       } else void attempt(api.compact(chatId), "Compacting");
       return;
     }
-    if (option.command) {
-      const next = stripTrigger(value, trigger.start, trigger.end);
-      setCommand(option.command);
-      replace(next.text, next.caret);
+    if (option.slashCommand) {
+      if (option.capability) {
+        const cap = option.capability;
+        setPickedCaps((prev) =>
+          prev.some((c) => c.command.toLowerCase() === cap.command.toLowerCase()) ? prev : [...prev, cap],
+        );
+      }
+      const inserted = insertSlashTag(value, trigger.start, trigger.end, option.slashCommand);
+      replace(inserted.text, inserted.caret);
       return;
     }
     // A pick goes on the rail; the typed "@query" or "#query" leaves the field.
@@ -651,7 +653,7 @@ export function Composer({
   // --- Send
   const uploading = files.some((file) => file.status === "uploading");
   const ready = files.filter((file) => file.status === "done" && file.path);
-  const empty = !value.trim() && !command && ready.length === 0 && !pinned && mentions.length === 0 && refs.length === 0;
+  const empty = !value.trim() && ready.length === 0 && !pinned && mentions.length === 0 && refs.length === 0;
   // The main button: Stop while a turn is under way and nothing is written, Live voice when nothing
   // is written and the computer can talk, else Send.
   const stop = working && empty && files.length === 0;
@@ -672,25 +674,21 @@ export function Composer({
   const submit = async () => {
     if (empty || uploading) return;
     stopTyping();
-    const sentCommand = command;
     const sentMentions = mentions;
     const sentRefs = refs;
     const sentFiles = files;
     const sentDelivery = working ? activeBusyDelivery : undefined;
-    setCommand(null);
     setMentions([]);
     setRefs([]);
     setFiles([]);
     setBusyOverride(null);
     const ok = await onSend({
-      ...(sentCommand ? { command: sentCommand } : {}),
       ...(sentMentions.length ? { mentions: sentMentions.map(toInput) } : {}),
       ...(sentRefs.length ? { refs: sentRefs } : {}),
       ...(ready.length ? { attachments: ready.map((file) => ({ name: file.name, path: file.path! })) } : {}),
       ...(sentDelivery ? { delivery: sentDelivery } : {}),
     }, sentMentions);
     if (!ok) {
-      setCommand((current) => current ?? sentCommand);
       setMentions(current => [...sentMentions, ...current.filter(m => !sentMentions.some(old => mentionKey(old) === mentionKey(m)))]);
       setRefs(current => [...sentRefs, ...current.filter(r => !sentRefs.some(old => refKey(old) === refKey(r)))]);
       setFiles(current => [...sentFiles, ...current.filter(f => !sentFiles.some(old => old.key === f.key))]);
@@ -698,7 +696,7 @@ export function Composer({
   };
 
   const openMessageLink = useContext(MessageLink);
-  const chips = !!command || mentions.length > 0 || files.length > 0 || refs.length > 0;
+  const chips = mentions.length > 0 || files.length > 0 || refs.length > 0;
   const busyModeLabel = activeBusyDelivery === "queue" ? "Queue message" : activeBusyDelivery === "interrupt" ? "Interrupt and send" : "Steer reply";
   const mainLabel = stop ? "Stop" : endVoice ? "End voice" : voice ? (liveReady ? "Live voice" : "Talk") : uploading ? "Send, waiting for files" : working ? busyModeLabel : "Send";
   const plus = (
@@ -715,7 +713,7 @@ export function Composer({
           onPick={pick}
           loading={loading}
           note={note}
-          label={sigil === "/" || typedSub || railOptions ? "Commands and skills" : sigil === "@" ? "Mention a person, bot, project, page or file" : "Mention a project, page, file or pull request"}
+          label={sigil === "/" || typedSub ? (slashAtStart ? "Commands, skills and tools" : "Skills and tools") : sigil === "@" ? "Mention a person, bot, project, page or file" : "Mention a project, page, file or pull request"}
         />
       )}
       {/* The message box floats over the chat on glass (T3 Code's look): the chat scrolls under it. */}
@@ -765,15 +763,6 @@ export function Composer({
           // Inset and rounded to sit inside the glass's 24pt corners: a full row of chips (five files or
           // more) otherwise scrolls past the box's curved edge. The ScrollView clips to its own bounds.
           <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} style={CHIP_ROW} contentContainerStyle={{ gap: 6, paddingHorizontal: space.xs }}>
-            {command && (
-              <Pill
-                label={"/" + command.name}
-                tone="accent"
-                icon={commandIcon(command.kind, colors.accentText)}
-                removeLabel={"Remove /" + command.name}
-                onRemove={() => setCommand(null)}
-              />
-            )}
             {files.map((file) => (
               <Pill
                 key={file.key}
@@ -841,6 +830,29 @@ export function Composer({
             >
               {value.endsWith("\n") ? value + "\u200b" : value || " "}
             </Text>
+            {/* Inline highlighted tags mirror behind the uncontrolled TextInput so iOS autocorrect stays intact. */}
+            {hasInlineTags && (
+              <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: "hidden", paddingVertical: FIELD_PAD }]}>
+                <Text
+                  maxFontSizeMultiplier={1.3}
+                  accessible={false}
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  style={[type.body, { color: colors.ink, transform: [{ translateY: -scrollY }] }]}
+                >
+                  {segments.map((seg, i) =>
+                    seg.kind === "text" ? (
+                      seg.text
+                    ) : (
+                      <Text key={i} style={{ color: colors.accentText, backgroundColor: colors.accentSoft }}>
+                        {seg.text}
+                      </Text>
+                    ),
+                  )}
+                  {value.endsWith("\n") ? "\u200b" : ""}
+                </Text>
+              </View>
+            )}
             <TextInput
               ref={inputRef}
               testID="composer-input"
@@ -853,6 +865,7 @@ export function Composer({
                 else stopTyping();
               }}
               onSelectionChange={(event) => setCaret(event.nativeEvent.selection.end)}
+              onScroll={(event) => setScrollY(event.nativeEvent.contentOffset.y)}
               onFocus={() => {
                 cancelBlur();
                 setFocused(true);
@@ -867,10 +880,11 @@ export function Composer({
                   setFocused(false);
                 }, 150);
               }}
-              placeholder={command?.hint || placeholder}
+              placeholder={placeholder}
               placeholderTextColor={colors.faint}
               keyboardAppearance={dark ? "dark" : "light"}
               selectionColor={colors.accent}
+              cursorColor={colors.accent}
               multiline
               submitBehavior={enterSends ? "submit" : "newline"}
               returnKeyType={enterSends ? "send" : "default"}
@@ -885,7 +899,7 @@ export function Composer({
               maxFontSizeMultiplier={1.3}
               accessibilityLabel={placeholder}
               textAlignVertical="top"
-              style={[StyleSheet.absoluteFill, type.body, { color: colors.ink, paddingHorizontal: 0, paddingVertical: FIELD_PAD }]}
+              style={[StyleSheet.absoluteFill, type.body, { color: hasInlineTags ? "transparent" : colors.ink, paddingHorizontal: 0, paddingVertical: FIELD_PAD }]}
             />
           </View>
           {/* The model: only its provider's mark, beside the main button. The chat's header names the model. */}

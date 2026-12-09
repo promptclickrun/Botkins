@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { parseSkill } from "../../link/skill-format.mjs";
 import { friendlyModel } from "../../modelnames.mjs";
 import { nextTime } from "../../panels.mjs";
+import { buildDirectivePrompt, hasSlashCandidate, scanInlineDirectives } from "../inline-directives.mjs";
 
 // These are desktop surfaces for Copilot operations that are normally owned by its terminal UI.
 export const desktopCommands = [
@@ -176,45 +177,106 @@ export async function inventory(session) {
   };
 }
 
+function skillBody(path) {
+  if (typeof path !== "string" || !path) return "";
+  const file = /\.md$/i.test(path) ? path : join(path, "SKILL.md");
+  try {
+    return readFileSync(file, "utf8")
+      .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "")
+      .trim()
+      .slice(0, 30000);
+  } catch {
+    return "";
+  }
+}
+
 /**
  * What a typed message does. `wrapper` is the provider session Botkins holds; its `sdk` is the
  * Copilot SDK session.
  */
 export async function resolvePrompt(wrapper, prompt, run, chat, ws) {
   const session = wrapper.sdk;
+  if (!hasSlashCandidate(prompt)) return { kind: "agent-prompt", prompt };
   const match = /^\/([^\s/]+)(?:\s+([\s\S]*))?$/.exec(prompt);
-  if (!match) return { kind: "agent-prompt", prompt };
-  const [, typed, args = ""] = match;
-  if (typed.startsWith("tool:")) {
+  const leadingTyped = match?.[1];
+  const leadingArgs = match?.[2] ?? "";
+
+  const catalog = await commandChoices(session);
+  const leadingItem =
+    leadingTyped && !leadingTyped.startsWith("tool:")
+      ? catalog.find(
+          (c) =>
+            c.command.toLowerCase() === leadingTyped.toLowerCase() ||
+            c.aliases.some((a) => a.toLowerCase() === leadingTyped.toLowerCase()),
+        )
+      : undefined;
+
+  // Check for inline /tool: tokens anywhere in the prompt, unless the prompt starts with a non-skill command (e.g. /search).
+  const hasToolToken = /(?:^|[\s(\[{])\/tool:[^\s/]+/.test(prompt);
+  if (hasToolToken && (!leadingTyped || leadingTyped.startsWith("tool:") || leadingItem?.kind === "Skill")) {
     // A resumed session reconnects its MCP servers, and a server can report "connected" a moment before
     // its tools are listed. Look again for up to 3 seconds, or up to 10 while a server is still starting.
     let found = await inventory(session);
-    for (let tries = 0; tries < 20 && !found.choices.some((c) => c.command === typed); tries++) {
+    let scanned = scanInlineDirectives(prompt, found.choices);
+    for (let tries = 0; tries < 20 && scanned.missingTools.length > 0; tries++) {
       const starting = found.servers.some((s) => s.status === "pending");
       if (!starting && tries >= 6) break;
       await new Promise((resolve) => setTimeout(resolve, 500));
       found = await inventory(session);
+      scanned = scanInlineDirectives(prompt, found.choices);
     }
-    const item = found.choices.find((c) => c.command === typed);
-    if (!item)
+    if (scanned.missingTools.length) {
       throw new Error("This tool is unavailable. Type / to refresh the list.");
+    }
+    if (scanned.tools.length || scanned.skills.length) {
+      const uniqueSkills = [...new Set(scanned.skills.map((s) => s.command))];
+      const skillBodies = new Map();
+      if (uniqueSkills.length) {
+        run.skill = uniqueSkills[0];
+        if (uniqueSkills.length > 1) run.skills = uniqueSkills;
+        if (scanned.skills[0].start === 0) run.command = uniqueSkills[0];
+        const { skills } = await session.rpc.skills.list();
+        const byName = new Map(skills.filter((s) => s.enabled && s.userInvocable).map((s) => [(s.commandName || s.name).toLowerCase(), s]));
+        for (const name of uniqueSkills) {
+          const body = skillBody(byName.get(name.toLowerCase())?.path);
+          if (body) skillBodies.set(name, body);
+        }
+      }
+      return {
+        kind: "agent-prompt",
+        prompt: buildDirectivePrompt(prompt, {
+          tools: scanned.tools,
+          skills: scanned.skills,
+          skillBodies,
+          forCopilot: true,
+        }),
+      };
+    }
+  }
+
+  const scannedSkills = scanInlineDirectives(prompt, catalog);
+
+  if (!match) {
+    if (!scannedSkills.skills.length) return { kind: "agent-prompt", prompt };
+    const uniqueSkills = [...new Set(scannedSkills.skills.map((s) => s.command))];
+    run.skill = uniqueSkills[0];
+    if (uniqueSkills.length > 1) run.skills = uniqueSkills;
+    const { skills } = await session.rpc.skills.list();
+    const byName = new Map(skills.filter((s) => s.enabled && s.userInvocable).map((s) => [(s.commandName || s.name).toLowerCase(), s]));
+    const skillBodies = new Map();
+    for (const name of uniqueSkills) {
+      const body = skillBody(byName.get(name.toLowerCase())?.path);
+      if (body) skillBodies.set(name, body);
+    }
     return {
       kind: "agent-prompt",
-      // The person picked this tool by name, so it is called even when a skill or another tool looks similar.
-      prompt:
-        "The person chose the tool `" +
-        item.name +
-        "` from the menu. Call that exact tool for this request, not a skill or a different tool. Ask for any missing required input.\n\n" +
-        args,
+      prompt: buildDirectivePrompt(prompt, { tools: [], skills: scannedSkills.skills, skillBodies, forCopilot: true }),
     };
   }
-  const catalog = await commandChoices(session);
-  const name = typed.toLowerCase();
-  const item = catalog.find(
-    (c) =>
-      c.command.toLowerCase() === name ||
-      c.aliases.some((a) => a.toLowerCase() === name),
-  );
+
+  const typed = leadingTyped;
+  const args = leadingArgs;
+  const item = leadingItem;
   if (!item)
     throw new Error(
       "Unknown command /" + typed + ". Type / to see this chat’s capabilities.",
@@ -222,6 +284,23 @@ export async function resolvePrompt(wrapper, prompt, run, chat, ws) {
   if (run.trigger === "scheduled" && item.schedulable === false)
     throw new Error("This Copilot command cannot be scheduled.");
   run.command = item.command;
+  // Multiple skills in one prompt (starting with a skill): bundle every invoked skill's instructions.
+  if (item.kind === "Skill" && scannedSkills.skills.length > 1) {
+    const uniqueSkills = [...new Set(scannedSkills.skills.map((s) => s.command))];
+    run.skill = uniqueSkills[0];
+    run.skills = uniqueSkills;
+    const { skills } = await session.rpc.skills.list();
+    const byName = new Map(skills.filter((s) => s.enabled && s.userInvocable).map((s) => [(s.commandName || s.name).toLowerCase(), s]));
+    const skillBodies = new Map();
+    for (const sName of uniqueSkills) {
+      const body = skillBody(byName.get(sName.toLowerCase())?.path);
+      if (body) skillBodies.set(sName, body);
+    }
+    return {
+      kind: "agent-prompt",
+      prompt: buildDirectivePrompt(prompt, { tools: [], skills: scannedSkills.skills, skillBodies, forCopilot: true }),
+    };
+  }
   if (chat && ["every", "after"].includes(item.command))
     return scheduledCommand(session, chat, item.command, args.trim(), run);
   if (item.command === "model") {
