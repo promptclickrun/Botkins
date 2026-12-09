@@ -19,11 +19,14 @@
 //           still needs the person's yes; a later stage of another bot works in that same worktree (`chat.worktreeFrom`).
 //           The thread is `task.threadChatId` and its branch `task.branch`, so Bring in, the diff and the cards tie up.
 //   review  the task's reviewers review (bots get a review turn as before, people see it in their Inbox).
-//   ship    Bring in the worktree's branch (waits for a person when its gate is `merged` or `person_approval`, or
-//           brings it in automatically when its gate is `auto`), or a bot opens a pull request (waits for a person
-//           when gated, or moves on automatically when its gate is `auto`).
+//   ship    Bring in the worktree's branch (waits for a person when its gate is `merged` or `person_approval`), or a
+//           bot opens a pull request (waits for a person when gated). When the gate is `auto` and the repository's
+//           origin is on GitHub with the GitHub CLI signed in, Ship pushes the branch and opens a pull request itself
+//           (`task.prUrl`); the task is Done only once that link exists. With no GitHub remote it brings the branch in
+//           locally as before.
 // Exit gates: auto, person_approval, reviewers_all, reviewers_any, checks_pass (the verifier's "Verdict: pass"), merged.
 import { canUseProject } from "./access.mjs";
+import { pullRequestUrlOf } from "./jobs.mjs";
 import { defaultPersonId, evaluateReviewState, normalizeActor, sameActor, taskAssignee, taskOrchestrator, taskReviewers } from "./link/task-roles.mjs";
 import {
   BUILTIN_PIPELINES,
@@ -422,7 +425,10 @@ export class Pipelines {
     task.result = kept;
     task.stageResults = { ...(task.stageResults ?? {}), [stage.id]: kept };
     if (stage.entryAction.kind === "ship") {
-      if (stage.exitGate.kind === "auto") return this.pass(task, { by: "system", note: "Shipped." });
+      const said = pullRequestUrlOf(kept);
+      if (said && !task.prUrl) task.prUrl = said;
+      // An autonomous PR stage is Done only with a pull request: the engine opens it when the bot's turn didn't.
+      if (stage.exitGate.kind === "auto") return task.threadChatId ? this.autoShip(task, stage, { localFallback: false }) : this.pass(task, { by: "system", note: "Shipped." });
       if (stage.exitGate.kind === "reviewers_all" || stage.exitGate.kind === "reviewers_any") return this.openReview(task, stage, { by: "system" });
       return this.openGate(task, stage, { waitingOn: this.approvers(task), reason: "merged" });
     }
@@ -485,21 +491,37 @@ export class Pipelines {
     if (stage.entryAction.mode === "pr" && taskAssignee(task)?.kind === "bot") return this.setStatus(task, "ready", { by, note: stage.name + ": the assignee opens a pull request." });
     if (stage.exitGate.kind === "auto") {
       if (!task.threadChatId) return this.pass(task, { by, note: "Shipped." });
-      this.autoBringIn(task, stage, { by });
+      this.autoShip(task, stage, { by });
       return;
     }
     this.openGate(task, stage, { waitingOn: this.approvers(task), reason: task.threadChatId ? "bring_in" : "merged" });
   }
-  /** Automatically brings in a task's worktree branch for an autonomous Ship stage (`exitGate.kind === "auto"`). */
-  autoBringIn(task, stage, { by = "system" } = {}) {
+  /**
+   * An autonomous Ship stage (`exitGate.kind === "auto"`) for a task with a worktree thread. When the repository's
+   * origin is on GitHub and the GitHub CLI is signed in, it pushes the branch and opens a pull request, and the task
+   * stays in Ship (blocked on a failure) until the pull request's link exists. Otherwise it brings the branch in
+   * locally (`localFallback`), or simply passes (a bot's PR stage, which never touches the checkout).
+   */
+  autoShip(task, stage, { by = "system", localFallback = true } = {}) {
     if (this.starting.has(task.id)) return;
     this.starting.add(task.id);
-    this.setStatus(task, "working", { by, note: stage.name + ": bringing in the branch." });
     const expectedStageId = stage.id;
+    const current = () => this.owns(task) && task.stageId === expectedStageId && task.status !== "done";
+    if (task.status !== "working") this.setStatus(task, "working", { by, note: stage.name + ": shipping the branch." });
     Promise.resolve()
-      .then(() => this.ws.jobs.bringIn(task.threadChatId))
-      .then((result) => {
-        if (!this.owns(task) || task.stageId !== expectedStageId || task.status === "done") return;
+      .then(() => this.ws.jobs.pullRequestTarget(task.threadChatId).catch(() => null))
+      .then(async (target) => {
+        if (!current()) return;
+        if (target) {
+          const result = await this.ws.jobs.openPullRequest(task.threadChatId, { title: task.title, body: this.pullRequestBody(task) });
+          if (!current()) return;
+          if (result.empty) return this.pass(task, { by: "system", note: "Nothing to ship: the branch has no changes." });
+          task.prUrl = result.url;
+          return this.pass(task, { by: "system", note: "Pull request opened: " + result.url });
+        }
+        if (!localFallback) return this.pass(task, { by: "system", note: task.prUrl ? "Pull request: " + task.prUrl : "Shipped." });
+        const result = await this.ws.jobs.bringIn(task.threadChatId);
+        if (!current()) return;
         if (!result.ok) {
           this.block(task, "It clashes with your checkout in " + result.conflicts.join(", ") + ". Ask the bot to catch up first.", "system");
           return;
@@ -511,12 +533,26 @@ export class Pipelines {
         }
       })
       .catch((error) => {
-        if (!this.owns(task) || task.stageId !== expectedStageId || task.status === "done") return;
-        this.block(task, error?.message || "Couldn't bring the branch in.", "system");
+        if (!current()) return;
+        this.block(task, error?.message || "Couldn't ship the branch.", "system");
       })
       .finally(() => {
         this.starting.delete(task.id);
       });
+  }
+
+  /** A pull request's description: the task's result (the last stage's reply), its acceptance criteria, and where it came from. */
+  pullRequestBody(task) {
+    const p = this.pipelineOf(task);
+    const spec = p?.stages.find((s) => s.entryAction.kind === "run" && s.entryAction.actor === "orchestrator");
+    const build = p?.stages.find((s) => s.entryAction.kind === "run" && s.entryAction.where === "worktree");
+    const result = (build && task.stageResults?.[build.id]) || task.result || "";
+    const criteria = spec && task.stageResults?.[spec.id];
+    return (
+      (result ? result.trim() : "(no summary)") +
+      (criteria ? "\n\n## Acceptance criteria\n\n" + criteria.trim() : "") +
+      "\n\n---\nOpened by Botkins from the task “" + task.title + "” (" + task.id + "), pipeline " + (p?.name ?? "none") + "."
+    ).slice(0, 60_000);
   }
 
   // ── Gate decisions ─────────────────────────────────────────────────────────────────────────
@@ -702,6 +738,7 @@ export class Pipelines {
       ...(task.gate && { gate: { kind: task.gate.kind, waitingOn: task.gate.waitingOn.map((a) => this.ws.tasks.actorLabel(a) ?? a.id) } }),
       ...(task.branch && { branch: task.branch }),
       ...(task.threadChatId && { threadChatId: task.threadChatId }),
+      ...(task.prUrl && { prUrl: task.prUrl }),
     };
   }
 }

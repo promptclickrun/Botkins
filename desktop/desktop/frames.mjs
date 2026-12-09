@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { guardedPage, unshadow } from "./view-guard.mjs";
+import { frameLook, LIGHT_VARS, lookStyle, schemeMeta } from "./link/frame-look.mjs";
 
 export const MAX_FRAME_HTML = 300_000;
 export const MAX_FRAME_DATA = 200_000;
@@ -43,6 +44,8 @@ const BRIDGE = String.raw`(() => {
   const changed = new Set();
   let seq = 0;
   let mode = "light";
+  // Only a page that takes the app's look (link/frame-look.mjs) is given the app's scheme: a page's own stays its own.
+  const look = __LOOK__;
   const post = (type, more) => parent.postMessage({ botkins: 1, type, ...more }, "*");
   const ask = (type, more) =>
     new Promise((resolve, reject) => {
@@ -56,8 +59,8 @@ const BRIDGE = String.raw`(() => {
     if (m.type === "theme") {
       mode = m.mode === "dark" ? "dark" : "light";
       root.dataset.theme = mode;
-      root.style.colorScheme = mode;
-      for (const [name, value] of Object.entries(m.colors || {})) if (/^--[a-z-]+$/.test(name)) root.style.setProperty(name, String(value));
+      if (look === "app") root.style.colorScheme = mode;
+      if (look !== "own") for (const [name, value] of Object.entries(m.colors || {})) if (/^--[a-z-]+$/.test(name)) root.style.setProperty(name, String(value));
       for (const fn of themed) fn(mode);
     } else if (m.type === "state") {
       // Someone else changed this panel's saved state.
@@ -151,9 +154,10 @@ export function normalizePanelFrameIds(frameIds) {
 
 const BASE_STYLE =
   // The Ink theme in light, until the app sends the colors in use (src/HtmlFrame.tsx).
-  ":root{color-scheme:light dark;--ink:#000000;--muted:#595959;--line:#e7e7e4;--paper:#f5f5f3;--surface:#f5f5f3;--canvas:#ffffff;--rail:#f7f7f5;--sunken:#ededea;--accent:#000000;--active:#ededea;" +
-  'font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:var(--ink)}' +
-  "html,body{margin:0;background:transparent}";
+  ":root{" + LIGHT_VARS + "}" +
+  // In :where(), so any rule of the page's own wins.
+  ':where(:root){font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}' +
+  ":where(html,body){margin:0}";
 
 /** JSON that is safe inside a <script>: no way to end the script or start a comment. */
 const LINE_SEPARATORS = [String.fromCharCode(0x2028), String.fromCharCode(0x2029)];
@@ -169,7 +173,9 @@ const inline = (value) =>
 
 /** The page as the frame loads it: the bridge and base styles first, then what the bot wrote. */
 export function framePage(html, data) {
-  const head = "<meta charset=\"utf-8\"><style>" + BASE_STYLE + "</style><script>" + BRIDGE.replace("__DATA__", () => inline(data)) + "</script>";
+  // Light and dark: the page's own colors are never overridden (link/frame-look.mjs, shared with the phone).
+  const look = frameLook(html);
+  const head = "<meta charset=\"utf-8\">" + schemeMeta(html) + "<style>" + BASE_STYLE + lookStyle(look) + "</style><script>" + BRIDGE.replace(/__(DATA|LOOK)__/g, (_, name) => (name === "DATA" ? inline(data) : JSON.stringify(look))) + "</script>";
   const at = /<head[^>]*>/i.exec(html) ?? /<html[^>]*>/i.exec(html);
   if (at) return html.slice(0, at.index + at[0].length) + head + html.slice(at.index + at[0].length);
   return "<!doctype html><html><head>" + head + "</head><body>" + html + "</body></html>";
@@ -190,6 +196,40 @@ export function frameFields({ html, data }) {
 /** Applies the desktop sandbox bridge to a local or paired host’s raw panel page. */
 export function guardedFramePage(html, data) {
   return guardedPage(framePage(unshadow(html), data));
+}
+
+/** The largest HTML file the window renders as a page (a bigger one shows its source). */
+export const MAX_FILE_PAGE = 2 * 1024 * 1024;
+
+/**
+ * HTML files the window shows rendered (an artifact's preview). Each is kept in memory under a
+ * frame id of its own while its preview is open, and served from botkins-app://frame-<id>/ like a
+ * bot's view: the same policy, guard and bridge, no data, and no chat to answer into.
+ */
+export class FilePages {
+  constructor(limit = 8) {
+    this.limit = limit;
+    this.pages = new Map();
+  }
+  add(html) {
+    if (typeof html !== "string") throw new Error("Choose an HTML file.");
+    if (html.length > MAX_FILE_PAGE) throw new Error("This page is too large to show here.");
+    while (this.pages.size >= this.limit) this.pages.delete(this.pages.keys().next().value);
+    const id = randomUUID();
+    this.pages.set(id, html);
+    return id;
+  }
+  has(id) {
+    return this.pages.has(id);
+  }
+  /** The page as the frame loads it, or null for an id that isn't one of these. */
+  page(id) {
+    const html = this.pages.get(id);
+    return html === undefined ? null : guardedFramePage(html, null);
+  }
+  close(id) {
+    this.pages.delete(id);
+  }
 }
 
 export class Frames {

@@ -7,7 +7,8 @@ import { MAX_ARTIFACT_CHUNK, MAX_RESOLVE_PATHS, REMOTE_METHODS, remoteArgs } fro
 import { detectPaths, isLinkablePath } from "../src/features/chat/paths";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import type { Artifact, ArtifactChunk, ArtifactPage } from "../src/link/types";
-import { batches, canSaveToPhotos, extOf, FILTERS, groupGalleryParts, inFilter, isBig, isMedia, isTextPreview, isVisualMedia, kindOf, type Known, linkedSpans, linkKey, mediaOf, messageParts, PathResolver, type PreviewKind, previewKind, rowLine, sizeWords, sourceWord, TEXT_LIMIT, uniquePaths, visualMediaFromParts } from "../src/features/artifacts/logic";
+import { isHtmlFile, openRoute, PAGE_LIMIT, pickArtifact, readWholePage } from "../../desktop/src/shared/htmlFile";
+import { batches, canSaveToPhotos, extOf, FILTERS, groupGalleryParts, inFilter, isBig, isMedia, isTextPreview, isVisualMedia, kindOf, type Known, linkedSpans, linkKey, mediaOf, messageParts, PathResolver, type PreviewKind, previewKind, rowLine, sizeWords, sourceWord, TEXT_LIMIT, textView, uniquePaths, visualMediaFromParts } from "../src/features/artifacts/logic";
 
 const said = (fn: () => unknown) => {
   try {
@@ -124,6 +125,27 @@ test("a preview is chosen by kind, type and the name's ending", () => {
   assert.notEqual(previewKind(art({ kind: "file", mime: "text/plain", name: "image.txt" })), "image");
   assert.equal(extOf("a.tar.gz"), "gz");
   assert.equal(extOf(".env"), "");
+});
+
+test("an HTML file opens as its rendered page, every other text file as before", () => {
+  const cases: [Partial<Artifact>, ReturnType<typeof textView>][] = [
+    [{ mime: "text/html", name: "index.html" }, "page"],
+    [{ mime: "application/octet-stream", name: "Report.HTM" }, "page"],
+    [{ mime: "text/plain", name: "page.xhtml" }, "page"],
+    [{ mime: "application/xhtml+xml", name: "page.xhtml" }, "page"],
+    [{ mime: "text/html; charset=utf-8", name: "export" }, "page"],
+    [{ mime: "text/javascript", name: "grant.mjs" }, "code"],
+    [{ mime: "text/css", name: "site.css" }, "code"],
+    [{ mime: "image/svg+xml", name: "logo.svg" }, "code"],
+    [{ mime: "text/markdown", name: "README.md" }, "markdown"],
+    [{ mime: "text/plain", name: "notes.txt" }, "text"],
+    [{ mime: "text/plain", name: "index.html.txt" }, "text"],
+    [{ kind: "image", mime: "image/png", name: "shot.png" }, null],
+  ];
+  for (const [over, want] of cases) assert.equal(textView(art({ kind: "file", ...over })), want, JSON.stringify(over));
+  // The computer's window asks the same question (desktop/src/shared/htmlFile.ts).
+  assert.equal(isHtmlFile({ kind: "folder", name: "site.html", mime: "inode/directory" }), false);
+  assert.equal(isHtmlFile({ path: "/out/build/index.htm" }), true);
   assert.equal(extOf("Dockerfile"), "dockerfile");
 });
 
@@ -441,4 +463,42 @@ test("All › Files opens without a bot id: the page picks one and never waits o
   // The route All › Files opens takes no bot.
   const { PLACES } = await import("../src/features/all/places");
   assert.equal(PLACES.find((place) => place.id === "files")?.route, "/artifacts");
+});
+
+// A file read in pieces, as artifacts.read answers: nextOffset is null once the file ends.
+const reader = (size: number, piece = 512 * 1024) => async (offset: number, length: number) => {
+  const end = Math.min(size, offset + Math.min(length, piece));
+  return { data: new Uint8Array(end - offset).fill(60), nextOffset: end < size ? end : null };
+};
+
+test("an HTML file is drawn as a page only from its whole file", async () => {
+  for (const [size, whole] of [[10, true], [PAGE_LIMIT - 1, true], [PAGE_LIMIT, true], [PAGE_LIMIT + 1, false], [PAGE_LIMIT * 3, false]] as const) {
+    const read = await readWholePage(reader(size));
+    assert.equal(read.whole, whole, String(size));
+    assert.equal(read.bytes.length, Math.min(size, PAGE_LIMIT), String(size));
+  }
+  // A reply that makes no progress ends the read as incomplete, never as a whole page.
+  assert.equal((await readWholePage(async (offset) => ({ data: new Uint8Array(0), nextOffset: offset }))).whole, false);
+});
+
+test("Open on the computer shows an HTML file's page, and opens every other file as before", () => {
+  assert.equal(openRoute({ name: "report.html", path: "/out/report.html", mime: "text/html" }, false), "preview");
+  assert.equal(openRoute({ name: "report.htm" }, true), "preview");
+  assert.equal(openRoute({ name: "notes.txt", mime: "text/plain" }, false), "path");
+  assert.equal(openRoute({ name: "notes.txt", mime: "text/plain" }, true), "copy");
+  assert.equal(openRoute({ name: "a.html", url: "https://claude.ai/x" }, false), "link");
+});
+
+test("a file a chat named keeps being read from this computer when it is opened again", () => {
+  const chatFile = { id: "path:/work/report.html", name: "report.html" };
+  const listed = { id: "a1", name: "notes.txt" };
+  let pick = pickArtifact({ item: null, local: false, localIds: new Set<string>() }, chatFile, true);
+  assert.deepEqual([pick.item, pick.local], [chatFile, true]);
+  // Open (or a row, or a right-click) picks it again without saying where it is from.
+  pick = pickArtifact(pick, chatFile);
+  assert.equal(pick.local, true);
+  pick = pickArtifact(pick, listed);
+  assert.equal(pick.local, false);
+  assert.equal(pickArtifact(pick, chatFile).local, true, "and back again");
+  assert.equal(pickArtifact(pick, null).item, null);
 });

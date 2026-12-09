@@ -37,7 +37,7 @@ const choice = (values, about) => ({ type: "choice", values, about });
 /**
  * Every preference that `setPreferences` takes, by the name the command line uses (a dot goes one
  * level down). `type` says what a value is: "boolean" (on or off), "choice" (one of `values`),
- * "list" (some of `values`, or none), "color", "clock" (HH:MM), "turns" (off, or 5 to 30), "count" (a whole number from `min`
+ * "list" (some of `values`, or none), "color", "clock" (HH:MM), "turns" (off, or 5 to 30), "limit" (a whole number from `min` to `max`, "unlimited" for none, or "default" to clear it), "count" (a whole number from `min`
  * to `max`, or "default" to clear it) or "text" (up to `max` characters).
  * "macTools" is not here: the app changes it only through its own call (`macTools.set`).
  */
@@ -72,8 +72,8 @@ export const PREFERENCES = {
   autoCompactPercent: { type: "int", min: AUTO_COMPACT_PERCENT_MIN, max: AUTO_COMPACT_PERCENT_MAX, about: "Context window percentage that triggers auto-compaction (" + AUTO_COMPACT_PERCENT_MIN + " to " + AUTO_COMPACT_PERCENT_MAX + ", default 50)" },
   compactKeepPercent: { type: "int", min: COMPACT_KEEP_PERCENT_MIN, max: COMPACT_KEEP_PERCENT_MAX, about: "Context window percentage kept verbatim as the compaction retention floor (" + COMPACT_KEEP_PERCENT_MIN + " to " + COMPACT_KEEP_PERCENT_MAX + ", default 20; at least 10% below autoCompactPercent)" },
   autoSummarize: { type: "turns", about: "Turns between a chat's summaries into a new title, on the Default routines model: off, or 5 to 30" },
-  tasksMax: { type: "count", min: TASK_LIMITS.tasksMax.min, max: TASK_LIMITS.tasksMax.max, about: "Task Board tasks that run at once on this computer (default: $BOTKINS_TASKS_MAX, else " + TASK_LIMITS.tasksMax.fallback + ")" },
-  tasksPerBot: { type: "count", min: TASK_LIMITS.tasksPerBot.min, max: TASK_LIMITS.tasksPerBot.max, about: "Task Board tasks that one bot runs at once, each in its own chat (default: $BOTKINS_TASKS_PER_BOT, else " + TASK_LIMITS.tasksPerBot.fallback + ")" },
+  tasksMax: { type: "limit", min: TASK_LIMITS.tasksMax.min, max: TASK_LIMITS.tasksMax.max, about: "Task Board tasks that run at once on this computer: a number, unlimited, or default ($BOTKINS_TASKS_MAX, else unlimited)" },
+  tasksPerBot: { type: "limit", min: TASK_LIMITS.tasksPerBot.min, max: TASK_LIMITS.tasksPerBot.max, about: "Task Board tasks that one bot runs at once, each in its own chat: a number, unlimited, or default ($BOTKINS_TASKS_PER_BOT, else unlimited)" },
   tasksCreatorReviewExisting: switches("Hand existing bot-created tasks currently in Review to their creator bot"),
   approval: choice(["ask", "read", "assisted", "all"], "How tool requests are approved: ask for each, read-only tools without asking, the provider decides, or all without asking"),
   clarify: { type: "list", values: Object.keys(clarificationPrompts), about: "When a bot asks a clarifying question: any of " + Object.keys(clarificationPrompts).join(", ") + ", or none" },
@@ -171,7 +171,7 @@ function wholeSettings(settings = {}) {
     toolLoading: toolLoadingField(settings.toolLoading),
     modelMeter: MODEL_METER_VALUES.includes(settings.modelMeter) ? settings.modelMeter : "auto",
     harnessEngine: HARNESS_ENGINE_VALUES.includes(settings.harnessEngine) ? settings.harnessEngine : "standard",
-    // The limits in force: the person's setting, else the environment's, else the default.
+    // The limits in force: the person's setting, else the environment's, else unlimited (0).
     tasksMax: taskLimits(settings).tasksMax,
     tasksPerBot: taskLimits(settings).tasksPerBot,
     // The computer's number of changes per self-improvement review, else the built-in 3 (desktop/hill-climber.mjs).
@@ -247,6 +247,14 @@ function parsePreference(key, spec, value) {
       if (value === null || (typeof value === "string" && value.trim().toLowerCase() === "default")) return null;
       const n = typeof value === "number" ? value : typeof value === "string" && /^\d{1,3}$/.test(value.trim()) ? Number(value.trim()) : NaN;
       if (!Number.isInteger(n) || n < spec.min || n > spec.max) throw refuse("a number from " + spec.min + " to " + spec.max + ", or default");
+      return n;
+    }
+    case "limit": {
+      // "default" clears the person's setting (the environment's limit, else none); "unlimited" (or 0) sets none.
+      if (value === null || (typeof value === "string" && value.trim().toLowerCase() === "default")) return null;
+      if (value === 0 || (typeof value === "string" && /^(unlimited|none|0)$/i.test(value.trim()))) return 0;
+      const n = typeof value === "number" ? value : typeof value === "string" && /^\d{1,5}$/.test(value.trim()) ? Number(value.trim()) : NaN;
+      if (!Number.isInteger(n) || n < spec.min || n > spec.max) throw refuse("a number from " + spec.min + " to " + spec.max + ", unlimited, or default");
       return n;
     }
     case "int": {

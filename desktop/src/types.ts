@@ -2148,6 +2148,9 @@ declare global {
       thumbnailChatPath(path: string, size?: number): Promise<{ data: string; mime: string } | null>;
       artifactMedia(id: string, localPath?: string): Promise<string>;
       closeArtifactMedia(url: string): Promise<void>;
+      /** An HTML file's text, kept to be drawn in a view's sandbox while its preview is open: the frame id to load. */
+      openFilePage(html: string): Promise<string>;
+      closeFilePage(id: string): Promise<void>;
       /** Copies an artifact (also one on a paired computer) to this computer and opens it, or saves it where the person picks. */
       artifactCopy(id: string, action: "open" | "save", localPath?: string): Promise<{ saved: boolean; path?: string }>;
       /** Shares an artifact or local media file via native macOS ShareMenu, or reveals a local copy on other platforms. */
@@ -3990,14 +3993,14 @@ export type Preferences = {
   proactive?: ProactiveSettings;
   /** Settings › Storage › Automatic workspace pruning (desktop/workspace-prune.mjs). Off by default. */
   workspacePrune?: WorkspacePruneSettings;
-  /** Task Board tasks that run at once on the computer, 1 to 16, when the person set it (desktop/task-limits.mjs). */
+  /** Task Board tasks that run at once on the computer when the person set a cap; 0 is unlimited (desktop/task-limits.mjs). Unset means the environment's, else unlimited. */
   tasksMax?: number;
-  /** Task Board tasks that one bot runs at once, 1 to 8, when the person set it. */
+  /** Task Board tasks that one bot runs at once when the person set a cap; 0 is unlimited. */
   tasksPerBot?: number;
   /** Opt-in migration: hand existing bot-created tasks in Review to their creator bot. */
   tasksCreatorReviewExisting?: boolean;
 };
-/** The Task Board's limits in force, and each one's value without the person's setting (the environment's, else the default). Missing on an older computer. */
+/** The Task Board's limits in force, and each one's value without the person's setting (the environment's, else unlimited). 0 is unlimited. Missing on an older computer. */
 export type TaskLimits = { tasksMax: number; tasksPerBot: number; defaults: { tasksMax: number; tasksPerBot: number } };
 export type ProactiveWatch = "runs" | "tasks" | "requests" | "context";
 /** The computer's switch for the Proactive agent. Off pauses every bot's agent without forgetting its settings. */
@@ -4425,6 +4428,8 @@ export type BotTask = {
   threadChatId?: string;
   branch?: string;
   mergedSha?: string;
+  /** The pull request an autonomous Ship opened for its branch (a GitHub link). */
+  prUrl?: string;
   verifier?: TaskActor;
 };
 export type TaskInput = {

@@ -16,6 +16,8 @@ import OpenedPanel from "./SpacePanelOpen";
 import { isPanelFullscreenShortcut } from "./panelOpen";
 import { MOD } from "./places";
 import HtmlFrame from "./HtmlFrame";
+import LoadingGrid from "./LoadingGrid";
+import { type ArtifactPick, isHtmlFile, openRoute, pickArtifact, readWholePage } from "./shared/htmlFile";
 import { ScreenPanel } from "./ScreenSettings";
 import { ComputerScreenGate } from "./ComputerScreen";
 import { AddToProjectDialog, canAddToProject } from "./ProjectExtras";
@@ -584,12 +586,15 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
   const [kind, setKind] = useState<"all" | "files" | "media">("all");
   const [items, setItems] = useState<Artifact[]>([]);
   const [folder, setFolder] = useState<Artifact | null>(null);
-  const [selected, setSelected] = useState<Artifact | null>(null);
+  // The previewed artifact and whether it is read by its path on this computer (shared/htmlFile.ts pickArtifact).
+  const [pick, setPick] = useState<ArtifactPick<Artifact>>({ item: null, local: false, localIds: new Set() });
+  const selected = pick.item;
+  const selectedLocal = pick.local;
+  const setSelected = (item: Artifact | null, local?: boolean) => setPick((now) => pickArtifact(now, item, local));
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [nextCursors, setNextCursors] = useState<Record<string, string | null>>({});
   const [contextMenu, setContextMenu] = useState<{ item: Artifact; x: number; y: number } | null>(null);
-  const [selectedLocal, setSelectedLocal] = useState(false);
   /** The artifact "Add to a project…" was chosen for. A file inside a shared folder can be added too. */
   const [toProject, setToProject] = useState<Artifact | null>(null);
   const projectsOffered = canAddToProject(state);
@@ -618,23 +623,27 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
       if (sequence === request.current) setError(e instanceof Error ? e.message : String(e));
     }
   };
-  useEffect(() => { setFolder(null); setSelected(null); setSelectedLocal(false); setNextCursors({}); }, [bot.id, chat.id, scope, kind]);
+  useEffect(() => { setFolder(null); setPick({ item: null, local: false, localIds: new Set() }); setNextCursors({}); }, [bot.id, chat.id, scope, kind]);
   useEffect(() => { void reload(); }, [bot.id, chat.id, scope, kind, folder?.id, state.artifacts?.revision]);
   useEffect(() => {
     if (!preview) return;
-    setSelected(preview.item);
-    setSelectedLocal(preview.local);
+    setSelected(preview.item, preview.local);
     setItems((old) => old.some((item) => item.id === preview.item.id) ? old : [preview.item, ...old]);
     setFolder(null);
   }, [preview?.item.id, preview?.local]);
   useEffect(() => {
     for (const item of items.filter((i) => (i.kind === "image" || i.kind === "video" || i.mime === "application/pdf") && !thumbs[i.id])) artifactThumbnail(item.id, { size: 160 }).then((image) => image && setThumbs((old) => ({ ...old, [item.id]: `data:${image.mime};base64,${image.data}` }))).catch(() => {});
   }, [items]);
-  const enterFolder = (item: Artifact) => { setSelected(item); setSelectedLocal(false); setFolder(item); };
+  const enterFolder = (item: Artifact) => { setSelected(item); setFolder(item); };
   // A file on another computer is copied here to open or save; its path means nothing on this one.
   const elsewhere = (item: Artifact) => !!state.remote?.using || item.id.startsWith("rh~");
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
-  const open = (item: Artifact) => void (item.url ? artifactApi().openLink(item.url) : elsewhere(item) ? artifactApi().artifactCopy(item.id, "open") : artifactApi().openChatPath(item.path, "open")).catch(fail);
+  const open = (item: Artifact) => {
+    const route = openRoute(item, elsewhere(item));
+    // An HTML file opens as its rendered page here, with its source a toggle away.
+    if (route === "preview") return void setSelected(item);
+    void (route === "link" ? artifactApi().openLink(item.url!) : route === "copy" ? artifactApi().artifactCopy(item.id, "open") : artifactApi().openChatPath(item.path, "open")).catch(fail);
+  };
   const reveal = (item: Artifact) => void artifactApi().openChatPath(item.path, "reveal").catch(fail);
   const save = (item: Artifact) => void artifactApi().artifactCopy(item.id, "save").catch(fail);
   const hasMore = botIds.some((botId) => !!nextCursors[botId]);
@@ -644,7 +653,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
       item={item}
       selected={selected?.id === item.id}
       thumbnail={thumbs[item.id]}
-      onSelect={() => item.kind === "folder" ? enterFolder(item) : (setSelected(item), setSelectedLocal(false))}
+      onSelect={() => item.kind === "folder" ? enterFolder(item) : setSelected(item)}
       onOpen={() => open(item)}
       onReveal={elsewhere(item) ? undefined : () => reveal(item)}
       onSave={item.url ? undefined : () => save(item)}
@@ -653,7 +662,6 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
       onContextMenu={(event) => {
         event.preventDefault();
         setSelected(item);
-        setSelectedLocal(false);
         setContextMenu({ item, x: event.clientX, y: event.clientY });
       }}
     />
@@ -767,7 +775,70 @@ async function readPreviewBytes(item: Artifact, local: boolean, limit = item.siz
   return output;
 }
 
+/** An HTML file: the page rendered in a view's sandbox (the same as a bot's view), or its source. */
+function PagePreview({ item, local }: { item: Artifact; local: boolean }) {
+  const [shown, setShown] = useState<"page" | "source">("page");
+  const [read, setRead] = useState<{ text: string; frame?: string; whole: boolean } | { error: string }>();
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    let disposed = false;
+    let frame: string | undefined;
+    setRead(undefined);
+    void readWholePage(async (offset, length) => {
+      const reply = local ? await window.botkins.previewChatPath(item.path, { offset, length }) : await artifactRead(item.id, { offset, length });
+      return { data: Uint8Array.from(atob(reply.data), (character) => character.charCodeAt(0)), nextOffset: reply.nextOffset };
+    })
+      .then(async ({ bytes, whole }) => {
+        const text = new TextDecoder().decode(bytes);
+        // A page is drawn only from its whole file: a longer one shows its start as source.
+        frame = whole ? await window.botkins.openFilePage(text).catch(() => undefined) : undefined;
+        if (disposed) return;
+        setRead({ text, frame, whole });
+      })
+      .catch((e: unknown) => {
+        if (!disposed) setRead({ error: e instanceof Error ? e.message : "Couldn't read this file." });
+      });
+    return () => {
+      disposed = true;
+      if (frame) void window.botkins.closeFilePage(frame).catch(() => {});
+    };
+  }, [item.id, item.path, local, tries]);
+  return (
+    <div className="artifact-page">
+      {read && "whole" in read && !read.whole && <p className="artifact-page-note">This page is larger than 2 MB, so it isn't drawn here. Its start is below; open or save it to see the whole page.</p>}
+      {(!read || "error" in read || read.whole) && <div className="artifact-page-toggle" role="tablist" aria-label="Show">
+        {([["page", "Page"], ["source", "View source"]] as const).map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={shown === id} className={shown === id ? "selected" : ""} onClick={() => setShown(id)}>
+            {label}
+          </button>
+        ))}
+      </div>}
+      {!read ? (
+        <LoadingGrid compact label={"Loading " + item.name} />
+      ) : "error" in read ? (
+        <div className="html-frame failed" role="status">
+          <TriangleAlert size={16} aria-hidden="true" />
+          <span>{read.error}</span>
+          <button type="button" className="secondary" onClick={() => setTries((n) => n + 1)}>
+            <RotateCw size={13} aria-hidden="true" />
+            Try again
+          </button>
+        </div>
+      ) : shown === "page" && read.frame ? (
+        <HtmlFrame key={read.frame} frame={read.frame} height={420} title={item.name} />
+      ) : (
+        <pre className="artifact-preview artifact-text artifact-source">{read.text}</pre>
+      )}
+    </div>
+  );
+}
+
 function ArtifactPreview({ item, thumbnail, local }: { item: Artifact; thumbnail?: string; local: boolean }) {
+  if (isHtmlFile(item)) return <PagePreview item={item} local={local} />;
+  return <FilePreview item={item} thumbnail={thumbnail} local={local} />;
+}
+
+function FilePreview({ item, thumbnail, local }: { item: Artifact; thumbnail?: string; local: boolean }) {
   const [text, setText] = useState<string>();
   const [mediaData, setMediaData] = useState<string>();
   const [previewThumbnail, setPreviewThumbnail] = useState<string | undefined>(thumbnail);

@@ -4,6 +4,7 @@ import { findPathSpans } from "../desktop/path-detector.mjs";
 import type { Artifact } from "./types";
 import { mediaPlaces } from "./mediaParts";
 import { placeMenu } from "./menuPlacement";
+import { isHtmlFile } from "./shared/htmlFile";
 
 export { pathMarkup } from "./mediaParts";
 
@@ -99,7 +100,8 @@ export function FileLink({ index, children }: { index: number; children: ReactNo
     setError("");
     try {
       if (action === "copy") await window.botkins.copyText(target.item.path);
-      else if (action === "preview" || (scope.remote && action === "open")) {
+      // An HTML file opens as its rendered page in Artifacts, not as text in another app.
+      else if (action === "preview" || (action === "open" && (scope.remote || isHtmlFile(target.item)))) {
         const item = scope.remote ? target.item : (await window.botkins["artifacts.resolve"]({ chatId: scope.chatId, paths: [target.path] })).items[0];
         scope.preview({ item: item ?? target.item, local: !item });
       } else await window.botkins.openChatPath(target.item.path, action);
