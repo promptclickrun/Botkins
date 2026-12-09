@@ -262,3 +262,23 @@ test('a steer\'s buffered end of the old reply is shown before the old reply is 
   await new Promise(r=>setImmediate(r));
   assert.equal(shown.join(''),'Old reply OLD-TAIL.New reply');
 });
+
+test('a refused steer keeps what the host sent while it was being asked',async()=>{
+  const {s,shown,host}=scripted({'session.steer':async()=>{host.event('assistant.message_delta',{deltaContent:' end of the reply.'});return false;}});
+  let deliver;
+  const running=s.send({prompt:'hi'},undefined,fn=>{deliver=fn;});
+  await new Promise(r=>setImmediate(r));
+  host.event('ready',{});
+  host.event('assistant.message_delta',{deltaContent:'Reply'});
+  assert.equal(await deliver({prompt:'too late'}),false);
+  await new Promise(r=>setImmediate(r));
+  host.reply('');await running;
+  assert.equal(shown.join(''),'Reply end of the reply.');
+});
+
+test('a long single-value secret still sets the hold; a JSON record does not',async()=>{
+  const {holdFor}=await import('../desktop/providers/botkins/gate.mjs');
+  const jwt='eyJ'+'a'.repeat(2000);
+  assert.ok(holdFor([jwt])>=2000,'a long token is held whole');
+  assert.equal(holdFor([JSON.stringify({access_token:'short-token-123',extra:'x'.repeat(3000)})]),0,'a JSON record alone sets no hold');
+});

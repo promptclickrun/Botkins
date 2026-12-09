@@ -44,21 +44,29 @@ export function streamHold(session) {
   }
 }
 
-/** A whole saved record (an OAuth sign-in's JSON) is listed too, but its tokens are listed on their own. */
-const MAX_HELD_SECRET = 1024;
-
 /**
  * How much live text to hold back so no secret in `secrets` is shown split: the longest way one is
- * written, less one. A value longer than MAX_HELD_SECRET (a whole JSON record) isn't counted: the
- * secrets inside it are listed on their own, and holding kilobytes would stall the live reply.
+ * written, less one. A saved record that is a JSON object (an OAuth sign-in) is listed whole too,
+ * but its secret fields are listed on their own (workspace.mjs vaultSecrets), so the record itself
+ * doesn't set the hold: holding kilobytes would stall the live reply. Every other value counts.
  */
 export function holdFor(secrets) {
   let longest = 0;
   for (const secret of secrets) {
-    if (typeof secret !== "string" || !secret || secret.length > MAX_HELD_SECRET) continue;
+    if (typeof secret !== "string" || !secret || isJsonRecord(secret)) continue;
     longest = Math.max(longest, JSON.stringify(secret).length, encodeURIComponent(secret).length, Math.ceil(Buffer.byteLength(secret) / 3) * 4);
   }
   return Math.max(0, longest - 1);
+}
+
+function isJsonRecord(text) {
+  if (text[0] !== "{") return false;
+  try {
+    const value = JSON.parse(text);
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
 /** Keeps JSON details useful while removing secrets from nested text and keys. */

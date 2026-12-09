@@ -118,7 +118,8 @@ export class BotkinsHarnessSession extends ProviderSession {
           if (turn.admission === buffer) delete turn.admission;
           // A newer turn already started on this session: the ended turn's buffered events are not its own.
           if (this.turn && this.turn !== turn) return buffer.finish(false,() => {});
-          buffer.finish(accepted,e => this.show(e.name,e.data));
+          // A refused steer leaves the turn going: what the host sent meanwhile is still its reply.
+          buffer.finish(accepted || (!this.closed && this.turn === turn),e => this.show(e.name,e.data));
           // The turn can end (send's finally) before this replay: its held tail is shown now, not left for the next turn.
           if (turn.ended) this.flushStream();
         });}
