@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Gateway } from "../desktop/harness/gateway.mjs";
 import { COPILOT_CONNECTIONS, HARNESSES, Harness, PI_PLANS, PLANS, piModel } from "../desktop/harness/index.mjs";
-import { COPILOT_ENDPOINTS, choiceSchema, copilotHeaders, initiator } from "../desktop/harness/copilot.mjs";
+import { COPILOT_ENDPOINTS, choiceSchema, copilotHeaders, filledSchema, initiator } from "../desktop/harness/copilot.mjs";
 import { CONTINUE, OpenCodeRelay, RELAY_AGENT, completion, relayNames, transcript, usageOf } from "../desktop/harness/opencode.mjs";
 import { CopilotRelay, LENT_FOR_MS, LENT_HEADERS, copilotApi } from "../desktop/providers/copilot/relay.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
@@ -441,6 +441,45 @@ test("the gateway gives Gemini's Chat Completions tools anyOf in the shape it ta
   const responses = { model: "gpt-6.2-sol", input: [], tools: [{ type: "function", name: "WorkIQ__retrieve", parameters }] };
   await ask("/copilot/responses", responses);
   assert.equal(seen[1].body, JSON.stringify(responses), "the Responses API takes the schema as it was written");
+});
+
+// Shapes Gemini on Copilot's Chat Completions API refused ("400 invalid request body" or "400 Bad
+// Request") for the whole turn, each checked against the live API on 2026-12-09.
+test("filledSchema gives Gemini an array's items and a schema's type where a tool leaves them out", async (t) => {
+  assert.deepEqual(filledSchema({ type: "object" }), { type: "object", properties: {} });
+  assert.deepEqual(filledSchema({}), { type: "object", properties: {} });
+  assert.deepEqual(filledSchema({ properties: { a: { type: "string" } }, required: ["a"] }), { properties: { a: { type: "string" } }, required: ["a"], type: "object" });
+  const filled = filledSchema({
+    type: "object",
+    properties: {
+      list: { type: "array" },
+      maybe: { type: ["array", "null"] },
+      tuple: { type: "array", prefixItems: [{ type: "string" }] },
+      anything: { type: "array", items: true },
+      nested: { properties: { inner: true } },
+      either: { anyOf: [{ type: "array" }, { type: "null" }] },
+      const: { const: { type: "array" } },
+    },
+  });
+  assert.deepEqual(filled.properties.list, { type: "array", items: {} });
+  assert.deepEqual(filled.properties.maybe, { type: ["array", "null"], items: {} });
+  assert.deepEqual(filled.properties.tuple.items, {});
+  assert.deepEqual(filled.properties.anything.items, {});
+  assert.deepEqual(filled.properties.nested, { type: "object", properties: { inner: {} } }, "a nested object gets its type, not an empty properties");
+  assert.deepEqual(filled.properties.either, { anyOf: [{ type: "array", items: {} }, { type: "null" }] }, "a choice keeps no type of its own");
+  assert.deepEqual(filled.properties.const, { const: { type: "array" } }, "a property named const is a schema; its const value is data");
+  // Schemas Gemini already takes come back as the same objects.
+  for (const fine of [{ type: "object", properties: {} }, { type: "object", properties: { a: { type: "array", items: { type: "string" } }, b: { type: "object" }, c: {} } }, { anyOf: [{ type: "string" }] }]) {
+    assert.equal(filledSchema(fine), fine);
+  }
+  // Through the gateway: Chat Completions gets the filled schema; the Responses API's is untouched.
+  const { ask, seen } = await copilotGateway(t, { answer: () => sse([]) });
+  const parameters = { type: "object", properties: { ids: { type: "array" } } };
+  await ask("/copilot/chat/completions", { model: "gemini-4-neon", messages: [], tools: [{ type: "function", function: { name: "f", parameters } }] });
+  assert.deepEqual(JSON.parse(seen[0].body).tools[0].function.parameters.properties.ids, { type: "array", items: {} });
+  const responses = { model: "gpt-6.2-sol", input: [], tools: [{ type: "function", name: "f", parameters }] };
+  await ask("/copilot/responses", responses);
+  assert.equal(seen[1].body, JSON.stringify(responses));
 });
 
 test("Copilot's refusal goes back with its status, and with the sign-in hidden should it appear", async (t) => {

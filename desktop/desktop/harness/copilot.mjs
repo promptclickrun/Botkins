@@ -146,11 +146,70 @@ export function choiceSchema(schema) {
   return kept;
 }
 
+// Keywords whose value is a map of names to schemas: the map itself is never read as a schema.
+const SCHEMA_MAPS = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
+const CHOICES = ["anyOf", "oneOf", "allOf"];
+
+/**
+ * A schema with the parts Gemini needs that JSON Schema lets a tool leave out. Through Copilot's
+ * Chat Completions API Gemini refuses the whole request ("400 invalid request body") for one array
+ * with no `items` (`{ type: "array" }`, `["array", "null"]`, or `prefixItems` alone), and for one
+ * schema with `properties` or `required` but no `type`, at any depth; a tool whose parameters are
+ * `{ type: "object" }` with no `properties` gets a bare "400 Bad Request". An array gets `items: {}`
+ * (any value, as before), a schema with properties gets the type they imply, a `true` schema becomes
+ * `{}`, and the top gets `properties: {}`. The same object comes back when nothing needed it.
+ */
+export function filledSchema(schema, top = true) {
+  if (schema === true) return {};
+  if (Array.isArray(schema)) {
+    let changed = false;
+    const out = schema.map((item) => {
+      const next = filledSchema(item, false);
+      if (next !== item) changed = true;
+      return next;
+    });
+    return changed ? out : schema;
+  }
+  if (!schema || typeof schema !== "object") return schema;
+  let out = schema;
+  const set = (key, value) => {
+    if (out === schema) out = { ...schema };
+    out[key] = value;
+  };
+  for (const [key, value] of Object.entries(schema)) {
+    if (DATA_KEYWORDS.has(key) || !value || typeof value !== "object") continue;
+    if (SCHEMA_MAPS.has(key) && !Array.isArray(value)) {
+      let map = value;
+      for (const [name, entry] of Object.entries(value)) {
+        const next = filledSchema(entry, false);
+        if (next !== entry) {
+          if (map === value) map = { ...value };
+          map[name] = next;
+        }
+      }
+      if (map !== value) set(key, map);
+    } else {
+      const next = filledSchema(value, false);
+      if (next !== value) set(key, next);
+    }
+  }
+  if (schema.items === true) set("items", {});
+  if (out.type === undefined && !CHOICES.some((choice) => Array.isArray(out[choice])) && out.$ref === undefined) {
+    const type = impliedType(out) ?? (top ? "object" : undefined);
+    if (type) set("type", type);
+  }
+  const types = Array.isArray(out.type) ? out.type : [out.type];
+  if (types.includes("array") && out.items === undefined) set("items", {});
+  if (top && types.includes("object") && out.properties === undefined) set("properties", {});
+  return out;
+}
+
 /**
  * The request's text with its tools' schemas cleaned (cleanSchema) and unsupported Responses fields
  * stripped (Copilot Responses rejects `prompt_cache_retention` on models like `mai-code-2`), for each
  * API's tool shape, or the text as it came when no change was needed. Chat Completions, the API Copilot
- * serves Gemini on, also gets its anyOf and oneOf in the shape Gemini takes (choiceSchema).
+ * serves Gemini on, also gets its anyOf and oneOf in the shape Gemini takes (choiceSchema) and the
+ * parts Gemini needs that a tool may leave out (filledSchema).
  */
 export function copilotBody(api, body, text) {
   if (!body || typeof body !== "object") return text;
@@ -169,7 +228,7 @@ export function copilotBody(api, body, text) {
         return next === tool.input_schema ? tool : ((changed = true), { ...tool, input_schema: next });
       }
       if (api === "completions" && tool.function?.parameters) {
-        const next = choiceSchema(cleanSchema(tool.function.parameters));
+        const next = filledSchema(choiceSchema(cleanSchema(tool.function.parameters)));
         return next === tool.function.parameters ? tool : ((changed = true), { ...tool, function: { ...tool.function, parameters: next } });
       }
       if (api === "responses" && tool.parameters) {
