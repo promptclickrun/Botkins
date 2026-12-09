@@ -53,6 +53,9 @@ jobs:
           fetch-depth: 0
       - id: filter
         shell: bash
+        env:
+          # Through the environment, never interpolated into the script: a title is anyone's text.
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           # Schedule or workflow_dispatch runs the full suite unless explicitly unchecked.
           if [ "${{ github.event_name }}" != "pull_request" ]; then
@@ -76,7 +79,6 @@ jobs:
 
           # Skip CI for pure docs / markdown changes or pure release version-bump PRs (Release X.Y.Z touching only package*.json).
           CODE_FILES=$(echo "$FILES" | grep -vE '(\.md$|^docs/|^LICENSE$)' || true)
-          PR_TITLE="${{ github.event.pull_request.title }}"
           if [ -z "$CODE_FILES" ] && ! has '^\.github/workflows/tests\.yml$'; then
             for k in desktop desktop_macos mobile relay docker runtime terminal_macos; do
               echo "$k=false" >> "$GITHUB_OUTPUT"
