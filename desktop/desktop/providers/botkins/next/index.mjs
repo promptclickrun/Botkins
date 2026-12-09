@@ -42,6 +42,8 @@ const NATIVE_READ_TOOLS = ["read", "grep", "glob", "list"];
 export const ENGINE_DENIED = ["execute", "skill", "websearch", "webfetch", "browser", "subagent", "task", "todowrite", "question", "opencode_*"];
 
 /** How many times one changed call is refused with "call again with these arguments" before it is denied. */
+/** How long a "once" for an MCP tool waits for its call to reach the sign-in relay. */
+const MCP_GRANT_MS = 120000;
 const MAX_HOOK_REWRITES = 2;
 
 /** Events that come between two parts of the same reply text, so they don't show its held-back tail. */
@@ -481,6 +483,29 @@ export class NextSession extends OpenCodeSession {
    * through. The engine can only run a call as the model wrote it, so a hook that changes the
    * arguments gets the call refused, with the changed arguments for the model to call again.
    */
+  /** A "once" for an MCP tool leaves a one-shot grant for its call through the sign-in relay (signInRoute). */
+  permissionReply(api, request) {
+    const reply = super.permissionReply(api, request);
+    return (decision, message) => {
+      if (decision === "once") {
+        const [tool, server] = this.toolName(request.action);
+        if (server) {
+          const grants = (this.mcpGrants ??= []);
+          grants.push({ server, tool, until: Date.now() + MCP_GRANT_MS });
+          if (grants.length > 64) grants.shift();
+        }
+      }
+      return reply(decision, message);
+    };
+  }
+  /** Takes one unexpired grant for `tool` on `server`, if there is one. */
+  takeMcpGrant(server, tool) {
+    const now = Date.now();
+    const grants = (this.mcpGrants ??= []).filter((grant) => grant.until > now);
+    const index = grants.findIndex((grant) => grant.server === server && grant.tool === tool);
+    this.mcpGrants = index < 0 ? grants : grants.filter((_, i) => i !== index);
+    return index >= 0;
+  }
   async permission(request) {
     if (!hasPreToolHook(this.spec)) return super.permission(request);
     // A steer admitted while the hook below still runs voids this request (openAsk).
@@ -813,7 +838,20 @@ export class NextEngine extends OpenCodeProvider {
     const key = JSON.stringify([name, oauthId, url, headers ?? null]);
     let route = routes.get(key);
     if (!route) {
-      route = relay.route({ url, headers, passthrough: true });
+      // A tool call through the relay needs this run's say-so: a session that allows everything, or
+      // a fresh "once" for that tool (mcpGrant). A model can't reach the server around its approval.
+      route = relay.route({
+        url,
+        headers,
+        passthrough: true,
+        takeGrant: (params) => {
+          for (const owner of [...route.owners].reverse()) {
+            if (owner.closed) continue;
+            if (owner.spec.approval === "all" || owner.takeMcpGrant(name, params?.name)) return new AbortController().signal;
+          }
+          return null;
+        },
+      });
       route.owners = new Set();
       route.auth = async (reason, rejected) => {
         for (const owner of [...route.owners].reverse()) {

@@ -885,26 +885,36 @@ test("a Next server whose sign-in renews gets a current token on every request, 
     return [response.headers.get("mcp-session-id"), await response.json()];
   };
   let mid;
+  let refusedWithoutGrant;
+  let sessionRef;
+  const grant = () => sessionRef.permissionReply(null, { action: "linear_list_issues", sessionID: "x", id: "p" })("once");
   const { provider, log } = await nextSetup(t, async (turn) => {
     const config = log.mcp.get("linear");
     mid = [await call(config, "initialize", 1)];
+    // Under ask, a call nobody approved never reaches the server, even at the relay's own address.
+    refusedWithoutGrant = await call(config, "tools/call", 9);
     // The token lapses and is renewed while the turn runs: the next request carries the new one.
     token = "tok-2";
+    await grant();
     mid.push(await call(config, "tools/call", 2));
     // The server refuses a token: the relay asks for a fresh one on the next request.
     token = "stale";
+    await grant();
     mid.push(await call(config, "tools/call", 3));
+    await grant();
     mid.push(await call(config, "tools/call", 4));
     turn.say("ok");
   });
   const mcpServers = { linear: { type: "http", url, oauthId: "cred-1" } };
-  const session = await provider.openSession(spec({ mcpAuth, mcpServers }));
+  const session = await provider.openSession(spec({ mcpAuth, mcpServers, approval: "ask" }));
+  sessionRef = session;
   await session.send({ prompt: "Hi" });
   const config = log.mcp.get("linear");
   // The engine never holds the token or the server's address: only the relay's loopback address.
   assert.equal(config.headers, undefined);
   assert.match(config.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\/[0-9a-f]{64}$/);
   assert.notEqual(config.url, url);
+  assert.equal(refusedWithoutGrant[1].result?.isError ?? Boolean(refusedWithoutGrant[1].error), true, "no grant: refused at the relay");
   assert.deepEqual(seen, [["initialize", "Bearer tok-1"], ["tools/call", "Bearer tok-2"], ["tools/call", "Bearer stale"], ["tools/call", "Bearer tok-3"]]);
   assert.equal(mid[0][0], "up-1");
   assert.equal(mid[1][1].result.content[0].text, "done");
@@ -917,16 +927,34 @@ test("a Next server whose sign-in renews gets a current token on every request, 
   // A warm turn sends the same address again, so the engine keeps its connection.
   await session.close();
   const before = log.requests.length;
-  const again = await provider.openSession(spec({ established: true, hasReplies: true, mcpAuth, mcpServers }));
+  const again = await provider.openSession(spec({ established: true, hasReplies: true, mcpAuth, mcpServers, approval: "ask" }));
   assert.equal(again, session);
   await again.send({ prompt: "Again" });
   assert.equal(log.requests.slice(before).filter(([m, p]) => m === "PUT" && p === "/api/experimental/mcp/linear").length, 0);
   // Once the session is gone, the relay hands out no token.
+  await grant();
   await again.close({ discard: true });
   const count = seen.length;
   const [, after] = await call(config, "tools/call", 5);
   assert.equal(after.result.isError, true);
   assert.equal(seen.length, count);
+});
+
+test("an MCP server another chat put in the same folder is closed to this one, even under approve-all", async (t) => {
+  const { provider, log } = await nextSetup(t);
+  const theirs = await provider.openSession(spec({ sessionId: "chat-b", approval: "all", mcpServers: { linear: { type: "http", url: "https://linear.example/mcp" } } }));
+  await theirs.send({ prompt: "Hi" });
+  const mine = await provider.openSession(spec({ approval: "all", mcpServers: {} }));
+  await mine.send({ prompt: "Hi" });
+  const rules = mine.rules();
+  const effect = (action) => rules.filter((rule) => rule.action === "*" || rule.action === action || (rule.action.endsWith("*") && action.startsWith(rule.action.slice(0, -1)))).at(-1)?.effect;
+  assert.equal(effect("linear_list_issues"), "deny");
+  assert.equal(theirs.rules().filter((rule) => rule.action === "linear_*").at(-1)?.effect, undefined);
+  // A server added after another chat in the folder set its rules closes to it at once.
+  const before = log.requests.length;
+  const third = await provider.openSession(spec({ sessionId: "chat-c", approval: "all", mcpServers: { github: { type: "http", url: "https://github.example/mcp" } } }));
+  await third.send({ prompt: "Hi" });
+  assert.ok(log.requests.slice(before).some(([m, p, body]) => m === "PATCH" && p === "/api/session/" + mine.sessionId && JSON.stringify(body).includes("github_*")));
 });
 
 test("Next sessions without a renewing sign-in still get the current token when they open", async (t) => {
