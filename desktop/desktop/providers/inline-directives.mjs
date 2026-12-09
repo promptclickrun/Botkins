@@ -4,9 +4,9 @@
 
 const TRAILING_PUNCT = /[.,!?;:)\]}]+$/;
 
-/** Fast pre-check so ordinary prompts without slash tokens skip inventory lookups entirely. */
+/** Fast pre-check so ordinary prompts and file paths (e.g. /tmp/foo/bar) skip inventory lookups entirely. */
 export function hasSlashCandidate(prompt) {
-  return typeof prompt === "string" && /(?:^|[\s(\[{])\/[^\s/]+/.test(prompt);
+  return typeof prompt === "string" && /(?:^|[\s(\[{])\/[^\s/]+(?=$|[\s.,!?;:)\]}])/.test(prompt);
 }
 
 /** Replace fenced code blocks and inline code spans with equal-length spaces so code never triggers directives. */

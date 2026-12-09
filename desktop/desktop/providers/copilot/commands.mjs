@@ -198,6 +198,9 @@ export async function resolvePrompt(wrapper, prompt, run, chat, ws) {
   const session = wrapper.sdk;
   if (!hasSlashCandidate(prompt)) return { kind: "agent-prompt", prompt };
   const match = /^\/([^\s/]+)(?:\s+([\s\S]*))?$/.exec(prompt);
+  if (!match && (!session?.rpc?.skills?.list || !session?.rpc?.commands?.list)) {
+    return { kind: "agent-prompt", prompt };
+  }
   const leadingTyped = match?.[1];
   const leadingArgs = match?.[2] ?? "";
 
