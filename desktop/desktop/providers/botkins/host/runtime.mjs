@@ -338,6 +338,35 @@ export class BotkinsHarnessSession extends ProviderSession {
     }
   }
 
+  /**
+   * Answers one question from the conversation so far without adding to it: a single model call
+   * over a copy of the current context, with no tools run and no session events. A running turn
+   * goes on as it was.
+   */
+  async sideQuestion(question, signal) {
+    await this.warm();
+    const { getCurrentTools, normalizeContext } = await import("@earendil-works/pi-ai");
+    const { agent } = this.agentSession;
+    // The same request a turn's model call makes (Pi's agent loop): its key, identity, context
+    // transform (the image cap and the rest) and payload hooks, over a copy of the conversation.
+    const config = agent.createLoopConfig();
+    const ask = { role: "user", content: [{ type: "text", text: "Side question. Answer it from this conversation, briefly. Don't call tools.\n\n" + question }], timestamp: Date.now() };
+    let history = [...(capImages(agent.state.messages, MAX_IMAGES) ?? agent.state.messages), ask];
+    if (config.transformContext) history = await config.transformContext(history, signal);
+    const messages = await config.convertToLlm(history);
+    const apiKey = (config.getApiKey ? await config.getApiKey(config.model.provider) : undefined) || config.apiKey;
+    // The tools stay declared so the cached prefix holds; providers refuse a tool choice with none declared.
+    // The turn's Anthropic thread is its own: a side question neither takes nor replaces it.
+    const stream = await agent.streamFunction(config.model, normalizeContext({ messages }), { ...config, apiKey, signal, disableContinuation: true, ...(getCurrentTools(messages).length && { toolChoice: "none" }) });
+    const reply = await stream.result();
+    signal?.throwIfAborted();
+    const text = (reply.content ?? []).filter(part => part.type === "text").map(part => part.text).join("").trim();
+    if (reply.stopReason === "aborted") throw new Error("The side question was stopped.");
+    if (!text && reply.stopReason === "error") throw new Error(this.scrubText(errorText(reply.errorMessage)) || "Botkins couldn't get an answer from the model.");
+    if (!text) throw new Error("Botkins returned an empty side answer.");
+    return this.scrubText(text);
+  }
+
   async abort() { this.stopRequested = true; stopDialogs(this); this.gate?.cancel?.(); await this.agentSession?.abort(); }
 
   /**

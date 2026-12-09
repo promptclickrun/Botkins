@@ -282,3 +282,37 @@ test('a long single-value secret still sets the hold; a JSON record does not',as
   assert.ok(holdFor([jwt])>=2000,'a long token is held whole');
   assert.equal(holdFor([JSON.stringify({access_token:'short-token-123',extra:'x'.repeat(3000)})]),0,'a JSON record alone sets no hold');
 });
+
+test('a side question answers from the conversation and leaves it unchanged',async t=>{
+  const {provider,spec}=fixture(t);
+  const a=await provider.openSession(spec);
+  const first=JSON.parse((await a.send({prompt:'remember the plan'})).text);
+  const shown=[];a.on(e=>shown.push(e.type));
+  const side=JSON.parse(await a.sideQuestion('what was the plan?'));
+  assert.match(side.prompt,/what was the plan\?$/);
+  assert.equal(side.history,first.history+2,'the side question sees the whole conversation');
+  assert.deepEqual(shown,[],'a side question shows nothing in the chat');
+  const next=JSON.parse((await a.send({prompt:'go on'})).text);
+  assert.equal(next.history,first.history+2,'the side question is not kept in the conversation');
+});
+
+test('a side question answers while a turn is running and the turn goes on',async t=>{
+  const {provider,spec}=fixture(t);
+  const release=Promise.withResolvers(),called=Promise.withResolvers();
+  const tools=[{name:'wait',description:'Waits.',parameters:{type:'object',properties:{}},handler:async()=>{called.resolve();await release.promise;return 'done';}}];
+  const a=await provider.openSession({...spec,tools,handlers:{permission:()=>({allow:true})}});
+  const running=a.send({prompt:'faux-call wait'});
+  await called.promise;
+  const side=JSON.parse(await a.sideQuestion('still there?'));
+  assert.match(side.prompt,/still there\?$/);
+  release.resolve();
+  assert.equal(JSON.parse((await running).text).tool,'done');
+});
+
+test('a side question is refused without a question and answers only with text',()=>{
+  const rule=PROTOCOL['session.sideQuestion'];
+  assert.equal(rule.check({id:'chat',lease:'l',question:'why?'}),true);
+  assert.equal(rule.check({id:'chat',lease:'l'}),false);
+  assert.equal(rule.reply('answer'),true);
+  assert.equal(rule.reply({text:'answer'}),false);
+});
