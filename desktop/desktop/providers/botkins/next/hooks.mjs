@@ -53,22 +53,34 @@ export async function sessionEndHook(session, reason = "user_exit") {
   await runHook(session, "onSessionEnd", { reason });
 }
 
+/** Runs onAgentStop (up to 9 rounds, matching Gate.agentStop). Returns continuation prompt or null. */
+export async function agentStopHook(session) {
+  const turn = session.turn;
+  if (!turn || session.stopRequested || session.closed || turn.stopReason === "interrupted" || turn.stopReason === "error") return null;
+  const round = turn.stopRound ?? 0;
+  if (round > 8) return null;
+  turn.stopRound = round + 1;
+  const out = await runHook(session, "onAgentStop", { stopReason: "end_turn", stopHookActive: round > 0 });
+  if (!session.turn || session.turn !== turn || session.stopRequested || session.closed) return null;
+  return out?.decision === "block" ? ((typeof out.reason === "string" && out.reason.trim()) || "Continue.") : null;
+}
+
 /**
  * The pre-tool hook's answer for one call: { deny, reason } or { input } (the arguments to run with).
  * A hook that fails denies, as on Standard.
  */
-export async function preToolUse(session, toolName, args) {
+export async function preToolUse(session, toolName, args, toolCallId = "") {
   if (!hasPreToolHook(session.spec)) return { input: args };
   const original = structuredClone(args ?? {});
-  const out = await runHook(session, "onPreToolUse", { toolCallId: "", toolName, toolArgs: structuredClone(original) }, { permissionDecision: "deny", permissionDecisionReason: "A plugin's hook failed." });
+  const out = await runHook(session, "onPreToolUse", { toolCallId: toolCallId || "", toolName, toolArgs: structuredClone(original) }, { permissionDecision: "deny", permissionDecisionReason: "A plugin's hook failed." });
   if (out?.permissionDecision === "deny") return { deny: true, reason: out.permissionDecisionReason || "A plugin's hook didn't allow this." };
   return { input: object(out?.modifiedArgs) ? structuredClone(out.modifiedArgs) : original, ask: out?.permissionDecision === "ask", reason: out?.permissionDecisionReason };
 }
 
 /** The post-tool hook and secret scrubbing for one result's text. */
-export async function postToolUse(session, toolName, args, text, isError) {
+export async function postToolUse(session, toolName, args, text, isError, toolCallId = "") {
   let next = scrubText(session, text);
-  const out = await runHook(session, isError ? "onPostToolUseFailure" : "onPostToolUse", { toolCallId: "", toolName, toolArgs: args, ...(isError ? { error: next } : { toolResult: { textResultForLlm: next, resultType: "success" } }) });
+  const out = await runHook(session, isError ? "onPostToolUseFailure" : "onPostToolUse", { toolCallId: toolCallId || "", toolName, toolArgs: args, ...(isError ? { error: next } : { toolResult: { textResultForLlm: next, resultType: "success" } }) });
   if (!isError && typeof out?.modifiedResult === "string") next = out.modifiedResult;
   else if (!isError && typeof out?.modifiedResult?.textResultForLlm === "string") next = out.modifiedResult.textResultForLlm;
   if (context(out)) next += `\n\nTool ${JSON.stringify(toolName)} ${isError ? "failed" : "succeeded"}. Additional guidance from ${isError ? "postToolUseFailure" : "postToolUse"} hooks:\n${context(out)}`;
@@ -109,20 +121,34 @@ export function cancelBridgeTool(session, id, reason) {
   return true;
 }
 
+/** Aborts all currently running Botkins bridge tool calls (on Stop or session close). */
+export function abortBridgeTools(session, reason = "Stopped by the user.") {
+  const active = session.activeBridgeCalls;
+  if (!active?.size) return;
+  const err = new Error(reason);
+  for (const entry of [...active]) {
+    active.delete(entry);
+    entry.cancelled.reject(err);
+    entry.controller.abort(err);
+  }
+}
+
 /** A Botkins tool whose calls go through pre/post hooks, per-call cancellation, and secret scrubbing. */
 export function hookedTool(session, tool) {
   return {
     ...tool,
     handler: async (args) => {
-      const pre = await preToolUse(session, tool.name, args ?? {});
+      const toolCallId = matchCallId(session, tool.name, args ?? {}) ?? "";
+      const pre = await preToolUse(session, tool.name, args ?? {}, toolCallId);
       if (pre.deny) throw new Error(pre.reason);
       if (pre.ask) {
         const answer = await session.spec.handlers?.permission?.({ kind: "hook", toolName: tool.name, title: "Allow " + tool.name + "?", label: tool.name, preview: pre.reason ?? "", detail: "", remember: null, readOnly: false, sandboxEscape: false, managed: false });
         if (answer?.allow !== true) throw new Error("The person didn't allow this.");
       }
       const active = (session.activeBridgeCalls ??= new Set());
+      const resolvedId = toolCallId || matchCallId(session, tool.name, args ?? {}) || "";
       const entry = {
-        toolCallId: matchCallId(session, tool.name, args ?? {}),
+        toolCallId: resolvedId || null,
         toolName: tool.name,
         input: pre.input,
         controller: new AbortController(),
@@ -131,17 +157,18 @@ export function hookedTool(session, tool) {
       // Avoid unhandled rejection if cancel happens right as handler resolves.
       entry.cancelled.promise.catch(() => {});
       active.add(entry);
+      const extra = { ...(entry.toolCallId && { toolCallId: entry.toolCallId }), signal: entry.controller.signal };
       let result;
       try {
-        result = await Promise.race([tool.handler(pre.input, { signal: entry.controller.signal }), entry.cancelled.promise]);
+        result = await Promise.race([tool.handler(pre.input, extra), entry.cancelled.promise]);
       } catch (error) {
-        throw new Error(await postToolUse(session, tool.name, pre.input, error?.message || "The tool failed.", true));
+        throw new Error(await postToolUse(session, tool.name, pre.input, error?.message || "The tool failed.", true, resolvedId));
       } finally {
         active.delete(entry);
       }
       // The bridge sends the model a result as text (toolbridge.mjs content): this is that text, scrubbed.
       const text = typeof result === "string" ? result : result == null ? "" : JSON.stringify(result);
-      return postToolUse(session, tool.name, pre.input, text, false);
+      return postToolUse(session, tool.name, pre.input, text, false, resolvedId);
     },
   };
 }

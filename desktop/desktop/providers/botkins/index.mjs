@@ -142,7 +142,10 @@ export class BotkinsHarnessProvider extends SessionPool {
     // A tool's name only (a fixed string from the registry), never its input: for the stall log.
     return tracked(method === 'call' ? 'tool:' + String(args.toolName).slice(0,60) : method, () => entry.fn(args,s,signal));
   }
-  async warm() {if (this.engineFor() === 'standard') await this.host();}
+  async warm() {
+    if (this.engineFor() === 'standard') await this.host();
+    else if (this.engineFor() === 'next') await this.next?.prewarm?.();
+  }
   async deleteRemote(id) {await (await this.host()).request('session.delete',{id,lease:randomUUID()});}
   async stop() {this.stopping=true; try {await Promise.all([super.stop(),this.next?.stop()]); await this.launching?.catch(()=>{}); this.peer?.close();} finally {this.stopping=false;}}
 }
