@@ -38,6 +38,7 @@ import { speedLedger } from "../pricing/index.mjs";
 import { scrubNextRequest, trustedPrompts as appTrustedPrompts, UntrustedPrompt } from "./next-scrub.mjs";
 import { bridgeRoute, renameAnswer, toModelNames } from "./next-names.mjs";
 import { filterResults, resultFilters as appResultFilters, UncheckedResults } from "./next-results.mjs";
+import { nextTimings as appNextTimings } from "./next-timing.mjs";
 
 const MAX_BODY = 64 * 1024 * 1024;
 
@@ -54,8 +55,8 @@ export class Gateway {
    * @param options.settleMs How long such a run must have waited before it takes a request (tests pass 0).
    * @param options.fetch, options.launch  For tests.
    */
-  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger, trustedPrompts = appTrustedPrompts, resultFilters = appResultFilters } = {}) {
-    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger, trustedPrompts, resultFilters });
+  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger, trustedPrompts = appTrustedPrompts, resultFilters = appResultFilters, nextTimings = appNextTimings } = {}) {
+    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger, trustedPrompts, resultFilters, nextTimings });
     // Loopback relay stabilizing Claude Code's outbound POST /v1/messages request bodies for prompt caching.
     this.relay = claude ? new ClaudeRelay({ log }) : null;
     // Per-session cache-safe tool deferral registry for the Claude gateway path.
@@ -151,7 +152,9 @@ export class Gateway {
     return given.length === wanted.length && timingSafeEqual(given, wanted);
   }
   async handle(request, response) {
+    let failed = false;
     const fail = (error, anthropic) => {
+      failed = true;
       const status = error instanceof PlanError ? error.status : 500;
       const message = error instanceof PlanError ? error.message : "The request couldn't be sent: " + (error?.message ?? error);
       const type = error instanceof PlanError ? error.type : "api_error";
@@ -213,6 +216,19 @@ export class Gateway {
         if (bridge) {
           body = toModelNames(body, bridge);
           renameAnswer(response, bridge);
+          const onTiming = this.nextTimings?.get(bridge);
+          if (onTiming) {
+            try { onTiming("request", Date.now()); } catch {}
+            let responded = false;
+            const prevWriteHead = response.writeHead;
+            response.writeHead = function (...args) {
+              if (!failed && !responded) {
+                responded = true;
+                try { onTiming("response", Date.now()); } catch {}
+              }
+              return prevWriteHead.apply(this, args);
+            };
+          }
         }
         raw = JSON.stringify(body);
       }

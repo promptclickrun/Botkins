@@ -1,0 +1,26 @@
+// Per-session turn-timing hooks for the Botkins harness's Next engine. Every model request Next
+// makes passes through the gateway under /next/b/<bridge>/..., so the gateway reports the moment
+// a request goes upstream ("request") and the moment upstream response headers arrive ("response")
+// back to the owning NextSession, which forwards the first of each per turn as `turn.timing`.
+
+/** Each live Next session's timing callback, by its bridge name: (phase, at) => void. */
+export class NextTimings {
+  constructor() {
+    this.byBridge = new Map();
+  }
+  set(bridge, hook) {
+    this.byBridge.set(bridge, hook);
+  }
+  delete(bridge, hook) {
+    if (!hook || this.byBridge.get(bridge) === hook) this.byBridge.delete(bridge);
+  }
+  get(bridge) {
+    return this.byBridge.get(bridge);
+  }
+  clear() {
+    this.byBridge.clear();
+  }
+}
+
+/** The registry the app's Next engine and gateway share. */
+export const nextTimings = new NextTimings();

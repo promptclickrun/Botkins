@@ -1,8 +1,10 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { cliEnv } from "../../cli.mjs";
-import { OpenCodeProvider, OpenCodeSession } from "../../opencode/index.mjs";
+import { OpenCodeProvider, OpenCodeSession, openCodeServer } from "../../opencode/index.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "../../pi/plan.mjs";
+import { missingConversation, serversWithTokens } from "../../sessions.mjs";
+import { skillSupport } from "../../skills.mjs";
 import { AGENT, agentId, COMPACTION_SYSTEM, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, providerScope, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
 import { EngineInstall } from "./install.mjs";
 import { trustedPrompts } from "../../../harness/next-scrub.mjs";
@@ -10,7 +12,13 @@ import { STABLE_BRIDGE } from "../../../harness/next-names.mjs";
 import { hasPreToolHook, hookedTool, postToolUse, preToolUse } from "./hooks.mjs";
 import { scrubText } from "../gate.mjs";
 import { resultFilters } from "../../../harness/next-results.mjs";
+import { nextTimings } from "../../../harness/next-timing.mjs";
 import { isDeepStrictEqual } from "node:util";
+
+/** How long a parked warm session stays ready before its config and bridge are released. */
+const IDLE_MS = 15 * 60 * 1000;
+/** Maximum number of idle warm sessions kept ready in the pool (oldest idle evicted first). */
+const MAX_WARM = 8;
 
 /**
  * The engine's own tools that reach past Botkins: its code runner, skills, web search, web fetch,
@@ -54,6 +62,139 @@ export class NextSession extends OpenCodeSession {
     this.filtered = new Map();
     this.resultFilter = (result) => this.filterResult(result);
     provider.results.set(this.bridgeName, this.resultFilter);
+    this.timingHook = (phase, at) => {
+      if (this.turn) this.markTiming(phase, at);
+    };
+    provider.timings.set(this.bridgeName, this.timingHook);
+    this.parked = false;
+    this.idleTimer = null;
+    this.needsSync = false;
+    this.reusedWarm = false;
+    this.serverRunning = null;
+    this.sendTiming = null;
+  }
+  markTiming(phase, at = Date.now()) {
+    if (!this.sending || !this.sendTiming || this.sendTiming.has(phase)) return;
+    this.sendTiming.add(phase);
+    this.emit("turn.timing", { phases: { [phase]: at } });
+  }
+  onHostReady() {
+    this.markTiming("host");
+  }
+  onSessionReady() {
+    this.markTiming("session");
+  }
+  canReuse(spec) {
+    return (
+      !spec.temporary &&
+      !this.closed &&
+      this.parked &&
+      !this.sending &&
+      !this.releaseAfterTurn &&
+      Boolean(this.sessionId) &&
+      this.spec.folder === spec.folder &&
+      Boolean(this.spec.sourcesOnly) === Boolean(spec.sourcesOnly) &&
+      Boolean(this.provider.running) &&
+      this.serverRunning === this.provider.running
+    );
+  }
+  /** Rebinds a parked warm session to a follow-up turn's spec without rewriting unchanged config or MCPs. */
+  reopen(spec) {
+    const prevSkills = this.spec.skills;
+    const prevSourcesOnly = this.spec.sourcesOnly;
+    this.parked = false;
+    this.closed = false;
+    this.spec = spec;
+    this.model = { ...spec.model };
+    if (!isDeepStrictEqual(spec.skills, prevSkills) || Boolean(spec.sourcesOnly) !== Boolean(prevSourcesOnly)) this.skills = skillSupport(spec);
+    const { providers, unsupported } = engineProviders(spec.inference, this.scope, this.bridgeName);
+    this.provider.scoped.set(this.scope, { owner: this, providers, compaction: engineCompaction(spec.compaction) });
+    this.provider.unsupported = unsupported;
+    this.provider.results.set(this.bridgeName, this.resultFilter);
+    this.provider.timings.set(this.bridgeName, this.timingHook);
+    const tools = this.bridgeTools();
+    if (this.bridge) {
+      if (spec.handlers && tools.length) this.bridge.set(tools);
+      else this.bridge.close();
+    }
+    this.needsSync = true;
+    this.reusedWarm = true;
+    this.resumed = true;
+  }
+  session() {
+    if (this.sessionId && !this.needsSync) return Promise.resolve(this.sessionId);
+    if (this.sessionId && this.needsSync) {
+      this.syncing ??= this.syncWarm().finally(() => {
+        this.syncing = null;
+      });
+      return this.syncing;
+    }
+    return super.session();
+  }
+  async start() {
+    const id = await super.start();
+    this.serverRunning = this.provider.running;
+    this.needsSync = false;
+    this.reusedWarm = false;
+    return id;
+  }
+  /** Syncs only changed MCPs, agent/config, model, rules, or shell env on a warm session. */
+  async syncWarm() {
+    const { provider, spec } = this;
+    const api = await provider.server();
+    const tools = this.bridgeTools();
+    if (spec.handlers && tools.length) {
+      if (!this.bridge) this.bridge = await provider.bridge.open(tools, { key: provider.id + ":" + spec.sessionId });
+      else this.bridge.set(tools);
+    } else if (this.bridge && this.sending) {
+      this.bridge.close();
+      await provider.deleteMcp(api, this.location, this.bridgeName);
+      this.bridge = null;
+    }
+    const servers = spec.sourcesOnly ? {} : await serversWithTokens(spec);
+    await Promise.all([
+      ...Object.entries(servers).map(([name, server]) => provider.putMcp(api, this.location, name, openCodeServer(server)).catch((error) => console.error(provider.brand + " MCP server " + name + ":", error.message))),
+      ...(this.bridge ? [provider.putMcp(api, this.location, this.bridgeName, this.bridgeConfig())] : []),
+    ]);
+    const agent = await this.agent();
+    const wanted = this.modelRef();
+    const rules = this.rules();
+    try {
+      if (this.appliedAgent !== agent) {
+        await api.post("/api/session/" + this.sessionId + "/agent", { agent });
+        this.appliedAgent = agent;
+      }
+      if (!isDeepStrictEqual(this.appliedModel, wanted)) {
+        await api.post("/api/session/" + this.sessionId + "/model", { model: wanted });
+        this.appliedModel = structuredClone(wanted);
+      }
+      if (!isDeepStrictEqual(this.appliedRules, rules)) {
+        await api.patch("/api/session/" + this.sessionId, { permissions: rules });
+        this.appliedRules = structuredClone(rules);
+      }
+      if (!spec.sourcesOnly) {
+        const variables = shellEnv(await provider.shellBase());
+        if (!isDeepStrictEqual(this.appliedEnv, variables)) {
+          await api.put("/api/session/" + this.sessionId + "/environment", { variables });
+          this.appliedEnv = variables;
+        }
+      }
+    } catch (error) {
+      if (error?.status === 404 || missingConversation(error)) return await this.recoverMissingSession();
+      throw error;
+    }
+    provider.attach(this);
+    this.needsSync = false;
+    return this.sessionId;
+  }
+  async recoverMissingSession() {
+    this.reusedWarm = false;
+    this.needsSync = false;
+    this.provider.detach(this);
+    if (!this.spec.temporary) this.provider.sessions.delete(this.spec.sessionId);
+    this.sessionId = null;
+    this.starting = null;
+    return await super.session();
   }
   contextLimit() {
     const entry = (this.spec.inference?.providers ?? []).find((p) => p?.name === this.model?.source);
@@ -135,7 +276,7 @@ export class NextSession extends OpenCodeSession {
    */
   async filterResult({ id, text }) {
     const key = id + "\0" + text;
-    if (this.filtered.has(key)) return this.filtered.get(key);
+    if (this.filtered.has(key)) return scrubText(this, this.filtered.get(key));
     const name = this.calls.get(id)?.name ?? this.tools.get(id)?.name;
     let out;
     if (!name || name.startsWith(this.bridgeName + "_")) out = scrubText(this, text);
@@ -164,9 +305,16 @@ export class NextSession extends OpenCodeSession {
     // A resumed session goes on as the agent whose prompt matches this turn's.
     const agent = await this.agent();
     if (info.agent !== agent) await api.post("/api/session/" + info.id + "/agent", { agent });
+    this.appliedAgent = agent;
     // Shell commands run with the person's own environment (home, git and gh settings), as on the
     // Standard engine; the engine itself stays in Botkins' folders.
-    if (!this.spec.sourcesOnly) await api.put("/api/session/" + info.id + "/environment", { variables: shellEnv(await this.provider.shellBase()) });
+    if (!this.spec.sourcesOnly) {
+      const variables = shellEnv(await this.provider.shellBase());
+      await api.put("/api/session/" + info.id + "/environment", { variables });
+      this.appliedEnv = variables;
+    } else {
+      this.appliedEnv = null;
+    }
   }
   async setPlan(plan) {
     this.plan = toTodoResult(plan);
@@ -180,20 +328,65 @@ export class NextSession extends OpenCodeSession {
     if (!this.sessionId) return;
     const api = await this.provider.server();
     // The prompt is the model's own (resolvePromptProfile), so a new model gets its agent too.
-    await api.post("/api/session/" + this.sessionId + "/agent", { agent: await this.agent() });
-    await api.post("/api/session/" + this.sessionId + "/model", { model: this.modelRef() });
+    const agent = await this.agent();
+    if (this.appliedAgent !== agent) {
+      await api.post("/api/session/" + this.sessionId + "/agent", { agent });
+      this.appliedAgent = agent;
+    }
+    const wanted = this.modelRef();
+    if (!isDeepStrictEqual(this.appliedModel, wanted)) {
+      await api.post("/api/session/" + this.sessionId + "/model", { model: wanted });
+      this.appliedModel = structuredClone(wanted);
+    }
   }
   async send(message, timeoutMs) {
+    this.sendTiming = new Set();
     try {
       return await super.send(message, timeoutMs);
     } finally {
+      this.sendTiming = null;
+      this.reusedWarm = false;
       // Released during the turn: let go once it has ended.
-      if (this.releaseAfterTurn) await this.close().catch(() => {});
+      if (this.releaseAfterTurn) await this.dispose().catch(() => {});
     }
   }
-  async close() {
-    await super.close();
+  canPark() {
+    return (
+      !this.spec.temporary &&
+      Boolean(this.sessionId) &&
+      !this.turn &&
+      !this.sending &&
+      !this.releaseAfterTurn &&
+      this.provider.scoped.get(this.scope)?.owner === this &&
+      Boolean(this.provider.running) &&
+      this.serverRunning === this.provider.running &&
+      !this.provider.stopping
+    );
+  }
+  async close({ discard = false } = {}) {
+    if (discard) return await this.dispose();
+    if (this.closed || this.parked) return;
+    if (!this.canPark()) return await this.dispose();
+    this.parked = true;
+    this.handlers.clear();
+    // Keep the endpoint alive for reuse while refusing out-of-turn tool calls.
+    this.bridge?.close();
+    await this.provider.park(this);
+  }
+  dispose() {
+    return (this.disposing ??= this.doDispose());
+  }
+  async doDispose() {
+    if (this.closed) return;
+    this.parked = false;
+    clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    if (this.provider.warm.get(this.id) === this) this.provider.warm.delete(this.id);
+    const replaced = [...this.provider.live].some((other) => other !== this && other.id === this.id);
+    await super.close({ keepBridge: replaced });
+    if (!replaced && !this.spec.temporary) this.provider.bridge?.forget(this.provider.id + ":" + this.id);
     this.provider.results.delete(this.bridgeName, this.resultFilter);
+    this.provider.timings.delete(this.bridgeName, this.timingHook);
     this.provider.forget(this);
   }
   /** The engine's subagent tool is named "subagent" and takes `agent`; events read the same as on Standard. */
@@ -233,26 +426,51 @@ export class NextEngine extends OpenCodeProvider {
   /**
    * @param options.trusted  The prompts the gateway trusts (harness/next-scrub.mjs), for tests.
    */
-  constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, results = resultFilters, ...rest }) {
+  constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, results = resultFilters, timings = nextTimings, idleMs = IDLE_MS, maxWarm = MAX_WARM, ...rest }) {
     super({ dataDir: join(dataDir, "next"), bridge, ...rest });
     this.dirs = engineDirs(join(dataDir, "next"));
     // While the engine downloads, each waiting turn says so (its status line), instead of seeming stuck.
     this.install = install ?? new EngineInstall({ dir: join(dataDir, "next", "bin"), onInstall: () => this.installing() });
     this.baseEnv = baseEnv;
+    this.idleMs = idleMs;
+    this.maxWarm = maxWarm;
     this.agentPrompts = new Map();
     this.trusted = trusted;
     // Each open session's tool-result filter, by its bridge name; the gateway runs it (harness/next-results.mjs).
     this.results = results;
+    // Each open session's turn-timing callback, by its bridge name; the gateway reports request/response (harness/next-timing.mjs).
+    this.timings = timings;
     // Compaction runs as the engine's compaction agent, with Botkins' (Standard's) prompt.
     this.trusted.set(this.trustKey("compaction"), COMPACTION_SYSTEM);
     this.bySession = new Map();
     // Each session's connections, by its scope (providerScope): { owner, providers, compaction }.
-    // The owner is the open session that wrote them; its close removes them.
+    // The owner is the open session that wrote them; its disposal removes them.
     this.scoped = new Map();
-    // Every session from when it opens until it closes, starting or not (this.open has a session
-    // only once the engine has it), so a release never misses one that is still starting.
+    // Every session from when it opens until it is disposed (active or parked warm), so a release
+    // never misses one that is starting or parked.
     this.live = new Set();
+    // Idle warm sessions kept ready for follow-up turns, in LRU order (oldest first).
+    this.warm = new Map();
+    this.writtenConfig = null;
+    this.stopping = false;
     this.unsupported = [];
+  }
+  /** Single empty isolated folder reused by sources-only turns (already the engine server's cwd). */
+  isolatedDir() {
+    if (!this._isolatedReady) {
+      mkdirSync(this.dirs.server, { recursive: true, mode: 0o700 });
+      this._isolatedReady = true;
+    }
+    return this.dirs.server;
+  }
+  onServerExit() {
+    super.onServerExit();
+    for (const session of this.warm.values()) {
+      clearTimeout(session.idleTimer);
+      session.idleTimer = null;
+      session.parked = false;
+    }
+    this.warm.clear();
   }
   /** The environment the bot's shell commands start from: the person's own. */
   async shellBase() {
@@ -302,6 +520,18 @@ export class NextEngine extends OpenCodeProvider {
     return [];
   }
   async openSession(spec) {
+    // Reclaim a parked warm session for this chat synchronously so idle/cap eviction cannot race.
+    const warm = !spec.temporary ? this.warm.get(spec.sessionId) : null;
+    if (warm) {
+      this.warm.delete(spec.sessionId);
+      clearTimeout(warm.idleTimer);
+      warm.idleTimer = null;
+      if (warm.canReuse(spec)) {
+        warm.reopen(spec);
+        return warm;
+      }
+      await warm.dispose().catch(() => {});
+    }
     const session = new NextSession(this, spec);
     // The session's connections, from Botkins' own sign-ins and keys (no second sign-in), under
     // its own ids: another chat's address (its Claude session, its speed) never serves this one.
@@ -312,17 +542,43 @@ export class NextEngine extends OpenCodeProvider {
     this.live.add(session);
     return session;
   }
-  /** A closed session's agent and connections leave the config, unless a newer session of its chat owns them. */
+  /** Parks an idle non-temporary session behind the idle TTL and pool cap. */
+  async park(session) {
+    if (this.maxWarm <= 0) return await session.dispose();
+    this.warm.delete(session.id);
+    this.warm.set(session.id, session);
+    clearTimeout(session.idleTimer);
+    if (this.idleMs > 0) {
+      session.idleTimer = setTimeout(() => {
+        void this.evict(session);
+      }, this.idleMs);
+      session.idleTimer.unref?.();
+    }
+    while (this.warm.size > this.maxWarm) {
+      const oldest = [...this.warm.values()].find((entry) => entry !== session);
+      if (!oldest) break;
+      await this.evict(oldest);
+    }
+  }
+  async evict(session) {
+    if (!session.parked || this.warm.get(session.id) !== session) return;
+    this.warm.delete(session.id);
+    clearTimeout(session.idleTimer);
+    session.idleTimer = null;
+    await session.dispose().catch(() => {});
+  }
+  /** A disposed session's agent and connections leave the config, unless a newer session of its chat owns them. */
   forget(session) {
     this.live.delete(session);
+    if (this.warm.get(session.id) === session) this.warm.delete(session.id);
     const scope = this.scoped.get(session.scope)?.owner === session && this.scoped.delete(session.scope);
     const agent = this.forgetAgent(session);
-    // The file on disk follows: a closed chat's prompt and connections leave it now, not at the
-    // next write. A newer session of the chat keeps its own (nothing it owns was removed).
-    // Stopped (no file on disk): nothing to rewrite, and nothing is written back.
+    // The file on disk follows: a disposed chat's prompt and connections leave it now, not at the
+    // next write. A newer session of the chat keeps its own, and an unstarted session whose data
+    // was never written to disk triggers no rewrite (writeConfig checks writtenConfig).
     if ((scope || agent) && existsSync(this.dirs.file)) this.writeConfig();
   }
-  /** Lets go of open sessions: an idle one now, one in a turn or still starting (with `busy`) when that ends. */
+  /** Lets go of open or warm sessions: an idle one now, one in a turn or still starting (with `busy`) when that ends. */
   async releaseSessions({ busy = false } = {}) {
     await Promise.all([...this.live].map((session) => this.releaseOne(session, busy)));
   }
@@ -334,7 +590,11 @@ export class NextEngine extends OpenCodeProvider {
       if (busy) session.releaseAfterTurn = true;
       return;
     }
-    await session.close().catch(() => {});
+    await session.dispose().catch(() => {});
+  }
+  async deleteSession(sessionId) {
+    await Promise.all([...this.live].filter((session) => session.id === sessionId).map((session) => session.dispose().catch(() => {})));
+    await super.deleteSession(sessionId);
   }
   /** The agent for a session's prompt, written into the config before the session uses it. */
   async agentFor(session) {
@@ -347,7 +607,7 @@ export class NextEngine extends OpenCodeProvider {
     const held = this.bySession.get(session.id);
     const previous = held?.id;
     // The chat's newest session to ask owns its agent, so an older one's close leaves it be.
-    if (previous === id && this.agentPrompts.has(id)) {
+    if (previous === id && this.agentPrompts.has(id) && existsSync(this.dirs.file)) {
       held.owner = session;
       return id;
     }
@@ -377,12 +637,17 @@ export class NextEngine extends OpenCodeProvider {
   trustKey(id) {
     return this.dirs.root + "#" + id;
   }
-  writeConfig() {
+  writeConfig({ force = false } = {}) {
     const scopes = [...this.scoped.values()];
     const providers = Object.assign({}, ...scopes.map((scope) => scope.providers));
     // The engine has one compaction setting: Botkins' is the computer's, the same for every chat.
     const compaction = scopes.at(-1)?.compaction;
-    writeEngineConfig(this.dirs, engineConfig({ providers, agents: this.agentPrompts, compaction, defaultAgent: this.agentPrompts.size ? [...this.agentPrompts.keys()].at(-1) : AGENT }));
+    const config = engineConfig({ providers, agents: this.agentPrompts, compaction, defaultAgent: this.agentPrompts.size ? [...this.agentPrompts.keys()].at(-1) : AGENT });
+    const text = JSON.stringify(config, null, 2);
+    if (!force && this.writtenConfig === text && existsSync(this.dirs.file)) return false;
+    writeEngineConfig(this.dirs, config);
+    this.writtenConfig = text;
+    return true;
   }
   /** The engine reloads its config on its own: a new agent is waited for, so the session never starts as another. */
   async awaitAgent(location, id) {
@@ -396,14 +661,32 @@ export class NextEngine extends OpenCodeProvider {
     }
   }
   async stop() {
-    await super.stop();
-    this.live.clear();
-    this.scoped.clear();
-    for (const id of this.agentPrompts.keys()) this.trusted.delete(this.trustKey(id));
-    this.trusted.set(this.trustKey("compaction"), COMPACTION_SYSTEM);
-    this.agentPrompts.clear();
-    this.bySession.clear();
-    // The config holds this run's gateway secret: it doesn't outlive the server.
-    removeEngineConfig(this.dirs);
+    this.stopping = true;
+    try {
+      for (const session of this.live) {
+        clearTimeout(session.idleTimer);
+        session.idleTimer = null;
+        session.parked = false;
+        session.closed = true;
+        session.handlers.clear();
+        session.bridge?.close();
+        if (!session.spec.temporary) this.bridge?.forget(this.id + ":" + session.id);
+        this.results.delete(session.bridgeName, session.resultFilter);
+        this.timings.delete(session.bridgeName, session.timingHook);
+      }
+      await super.stop();
+      this.warm.clear();
+      this.live.clear();
+      this.scoped.clear();
+      for (const id of this.agentPrompts.keys()) this.trusted.delete(this.trustKey(id));
+      this.trusted.set(this.trustKey("compaction"), COMPACTION_SYSTEM);
+      this.agentPrompts.clear();
+      this.bySession.clear();
+      this.writtenConfig = null;
+      // The config holds this run's gateway secret: it doesn't outlive the server.
+      removeEngineConfig(this.dirs);
+    } finally {
+      this.stopping = false;
+    }
   }
 }

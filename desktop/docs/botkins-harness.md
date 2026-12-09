@@ -70,12 +70,16 @@ Going back to Standard deletes Standard's own copy of the conversation, which is
     the run's gateway secret, in a 0600 config that is removed when the engine stops. A connection
     whose API the engine can't speak is left out. Each session's connections are its own entries
     (`<name>--<scope>`), because the gateway address is per session (Claude's `/s/<chat>`, a speed's path).
-  - *Release.* `releaseSessions` and a single release from outside close idle Next sessions now, and
-    busy or still-starting ones when their turn ends (`live` tracks every session from open to close).
-    The pool's own idle and capacity releases stay with Standard. A closed session's connections and
-    agent leave the config, and the file on disk is rewritten at once, unless a newer session of the
-    same chat owns them. An agent's id comes only from its prompt, connections and compaction, so it
-    stays the same across a session's start.
+  - *Warm pool and release.* Non-temporary sessions stay warm behind an idle TTL (15m) and pool cap
+    (8, LRU) on normal `close()`, keeping their bridge, scoped providers, and agent prompt ready so
+    unchanged follow-up turns perform 0 config writes, 0 agent polls, and 0 redundant MCP/bridge PUTs
+    while refreshing per-turn handlers and syncing any changed inputs. `close({ discard: true })`,
+    `temporary` sessions, `releaseSession`/`releaseSessions`, `deleteSession`, idle/cap eviction, and
+    `stop()` release the bridge and purge scoped providers, agents, trusted prompts, and result/timing
+    filters (rewriting config at once; `stop()` removes the config file). Ephemeral `sourcesOnly`
+    turns reuse the server's single empty isolated directory instead of registering unique check dirs.
+    `NextSession` and `/next` gateway routes emit first-request `turn.timing` spans (`host`,
+    `session`, `request`, `response`) into `turn-timing-*.jsonl`.
   - *Compaction.* `compaction.triggerPercent` becomes the engine's `compaction.buffer` (the share of
     the window kept free). `keepPercent` has no equivalent and is not mapped.
   - *Tool search.* Claude models use the bridge's tool_search, not the gateway's in-request deferral,

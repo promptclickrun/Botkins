@@ -56,3 +56,25 @@ test("the harness marks a turn's first model request and first response once, an
   // The hooks change nothing in the request.
   assert.equal(await handlers.before_provider_request({ payload: { a: 1 } }), undefined);
 });
+
+test("Next turn.timing phases (host, session, request, response) merge into turnClock and persist to turn-timing-*.jsonl", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "timing-next-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let now = Date.UTC(2026, 11, 9, 12, 0, 0);
+  const clock = turnClock(() => now);
+  now += 5; clock.mark("opened");
+  now += 10; clock.mark("sent");
+  // Next emits host -> session -> request -> response on its own timestamps; duplicate phases keep first.
+  clock.merge({ host: now + 2 });
+  clock.merge({ session: now + 8 });
+  clock.merge({ request: now + 25 });
+  clock.merge({ response: now + 425 });
+  clock.merge({ request: now + 900, response: now + 1200 });
+  now += 450; clock.mark("firstToken");
+  const phases = ordered(clock.phases);
+  assert.deepEqual(Object.keys(phases), ["opened", "sent", "host", "session", "request", "response", "firstToken"]);
+  assert.deepEqual(phases, { opened: 5, sent: 15, host: 17, session: 23, request: 40, response: 440, firstToken: 465 });
+  writeTiming(dir, { start: clock.start, run: "next-1", harness: "botkins", phases });
+  const [written] = readFileSync(join(dir, "turn-timing-2026-12-09.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(written.phases, phases);
+});
