@@ -809,6 +809,9 @@ export class Push {
     // No thread-id and no default collapse id: iOS folds all Botkins alerts into one app-wide
     // stack instead of splitting per chat or replacing unread banners. Callers pass `collapse`
     // only when a newer notice should replace an unread earlier one (such as app updates).
+    // Include content-available on chat reply/routine/mention alerts so iOS can opportunistically
+    // wake the app to pull compact chat page deltas before the person opens the thread.
+    const wakeChat = !!content.c && (content.k === "reply" || content.k === "routine" || content.k === "mention");
     return {
       token: record.token,
       env: record.env,
@@ -821,6 +824,7 @@ export class Push {
           alert: { title: "Botkins", body: content.k === "request" || content.k === "reminder" ? "A bot needs you" : content.k === "task" ? "A task needs you" : content.k === "update" ? "An update is available" : content.k === "space" ? "A space changed" : "New message" },
           sound: "default",
           "mutable-content": 1,
+          ...(wakeChat && { "content-available": 1 }),
           "interruption-level": urgent ? "time-sensitive" : "active",
           category: content.k === "request" ? "botkins_request" : content.k === "team" ? "botkins_team" : "botkins_message",
         },

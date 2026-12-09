@@ -26,7 +26,7 @@ import { REMOTE_METHODS, remoteArgs } from "./methods.mjs";
 import { currentBotBundle } from "./template-bundle.mjs";
 import { isNear, reachable } from "./net.mjs";
 import { baseParts, CHAT_PAGE, CHUNK_HOLD_MAX_MS, CHUNK_LIVE_MS, CHUNK_MS, chatPart, chunkDelta, compactWorkingRun, lightPart, quietLive, reasoningDelta, runPart, runsByChat, stepDetail, textDelta } from "./parts.mjs";
-import { chatRowsFor, runRowsFor } from "./run-step-delta.mjs";
+import { chatPageFor, chatRowsFor, rememberChatPageBase, runRowsFor } from "./run-step-delta.mjs";
 import { jsonFragments, sameFragments } from "./json-cache.mjs";
 import { reasoningPreview } from "./reasoning-preview.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
@@ -118,7 +118,7 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
 /** Install, preview and remove local speech models from a phone (link.voice.models.*). */
 export const LOCAL_VOICE_MODELS = "local-voice-models-v1";
-const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1", "chat-summary-deltas-v1", "sync-stream-v1", "owner-host-v1", "live-endpoint-v1", "stt-destination-v1"];
+const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "feedback-v1", "chat-summary-deltas-v1", "chat-page-deltas-v1", "sync-stream-v1", "owner-host-v1", "live-endpoint-v1", "stt-destination-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
 const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat", "projectChat"]);
@@ -3255,7 +3255,10 @@ export class LinkHost extends EventEmitter {
     const deliveredRuns = [];
     // A client with chat row deltas ("chat-summary-deltas-v1"): the rows it holds, by the version it acknowledged.
     const chatBases = runBases?.chats;
+    // A client with chat page deltas ("chat-page-deltas-v1"): bounded LRU of watched chat pages by acknowledged version.
+    const chatPageBases = runBases?.chatPages;
     let deliveredChats;
+    const deliveredChatPages = [];
     const deliveredReasoning = [];
     const deliveredText = [];
     for (const name of values.names ?? this.names(partWatching)) {
@@ -3276,6 +3279,12 @@ export class LinkHost extends EventEmitter {
         const delivery = chatRowsFor(part, chatBases.get(name), known[name]);
         deliveredChats = delivery.snapshot ?? null;
         // Only a context changed: no row is sent, and the client moves its rows to this version.
+        if (delivery.json === undefined) continue;
+        json = delivery.json;
+      } else if (name.startsWith("chat:") && chatPageBases) {
+        const delivery = chatPageFor(part, chatPageBases.get(name), known[name], light);
+        deliveredChatPages.push([name, delivery.snapshot ?? null]);
+        // Re-watching an unchanged page whose host version moved: no bytes sent, client moves its base version.
         if (delivery.json === undefined) continue;
         json = delivery.json;
       } else if (bases) {
@@ -3363,6 +3372,7 @@ export class LinkHost extends EventEmitter {
     }
     if (deliveredChats) chatBases.set("chats", deliveredChats);
     else if (deliveredChats === null) chatBases.delete("chats");
+    for (const [name, sent] of deliveredChatPages) rememberChatPageBase(chatPageBases, name, sent);
     for (const [chat, sent] of deliveredReasoning) session.reasoningSent.set(chat, sent);
     advance?.(versions, deliveredText);
     session.lastNews = Date.now();
@@ -3449,7 +3459,9 @@ export class LinkHost extends EventEmitter {
     }
     // One form for a session: a client names it on every sync, and the versions it holds are for that form.
     session.templateVersion = request.templateVersion;
-    session.light = steps === "light";
+    const nextLight = steps === "light";
+    if (session.light !== nextLight) delete session.chatPageBases;
+    session.light = nextLight;
     if (!forMinimal && session.light && request.runSteps === "delta") {
       session.runStepBases ??= new Map();
       for (const name of session.runStepBases.keys()) {
@@ -3461,8 +3473,10 @@ export class LinkHost extends EventEmitter {
     else delete session.runSummaryBases;
     if (!forMinimal && request.chatSummaries === "delta") session.chatSummaryBases ??= new Map();
     else delete session.chatSummaryBases;
+    if (!forMinimal && request.chatPages === "delta") session.chatPageBases ??= new Map();
+    else delete session.chatPageBases;
     // Capture the negotiation for this request. A concurrent full-snapshot reader cannot opt in an older wait.
-    const runBases = { steps: session.runStepBases, summaries: session.runSummaryBases, chats: session.chatSummaryBases, paceSummaries: !!push || Number(wait) > 0 };
+    const runBases = { steps: session.runStepBases, summaries: session.runSummaryBases, chats: session.chatSummaryBases, chatPages: session.chatPageBases, paceSummaries: !!push || Number(wait) > 0 };
     session.watchUntil = Date.now() + MAX_WAIT;
     let known = epoch === this.epoch && have && typeof have === "object" ? have : {};
     this.refresh(watching, session.reasoningWatch);

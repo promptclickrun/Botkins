@@ -8,6 +8,8 @@ import type { Message, Parts, Run } from "../src/link/types";
 import {
   BOOT_CACHE_MAX_AGE_MS,
   BOOT_CACHE_VERSION,
+  BOOT_RECENT_CHAT_MESSAGES,
+  BOOT_RECENT_CHATS,
   type BootCache,
   buildBootCache,
   fileNameOf,
@@ -18,6 +20,7 @@ import {
   parseBootCache,
   partsForCache,
   serializeBootCache,
+  staleBackgroundChats,
   topologyKey,
   topologyOfFile,
   trimChatView,
@@ -265,3 +268,79 @@ test("the store: a hydrated start draws without `synced`, the first live sync re
   assert.deepEqual(state.parts.live!.active, ["chat-a"]);
   useApp.setState({ synced: false, hydrated: false, parts: {}, chats: {} });
 });
+
+test("recent non-Home chats persist, hydrate, respect caps, and evict deleted or revoked chats", async () => {
+  const chats = Array.from({ length: 8 }, (_, i) => ({
+    id: i === 0 ? "chat-a" : "recent-" + i,
+    botId: "bot-a",
+    title: "Thread " + i,
+    time: 1000 + i,
+    count: 30,
+    ...(i === 0 ? { main: true } : {}),
+  }));
+  const recentChats = [
+    ...Array.from({ length: 7 }, (_, i) => ({ chatId: "recent-" + (i + 1), view: view(30, "recent-" + (i + 1)) })),
+    { chatId: "deleted-chat", view: view(5, "deleted-chat") },
+  ];
+  const cache = buildBootCache({
+    topology: "single:a",
+    primaryId: null,
+    now: NOW,
+    live: [{ serverId: "a", parts: hostParts("a", { chats }) }],
+    activeChat: { chatId: "chat-a", view: view(50, "chat-a") },
+    recentChats,
+  })!;
+  assert.equal(cache.recentChats?.length, BOOT_RECENT_CHATS, "capped at BOOT_RECENT_CHATS");
+  assert.ok(cache.recentChats!.every((c) => c.view.messages.length === BOOT_RECENT_CHAT_MESSAGES));
+  assert.ok(!cache.recentChats!.some((c) => c.chatId === "deleted-chat"), "unlisted chat is never persisted");
+
+  const text = serializeBootCache(cache)!;
+  const parsed = parseBootCache(text, "single:a", NOW + 1000)!;
+  assert.deepEqual(parsed.recentChats?.map((c) => c.chatId), cache.recentChats?.map((c) => c.chatId));
+
+  // Tampering a deleted/revoked chat into recentChats is rejected on parse and hydration.
+  const tampered = JSON.parse(text);
+  tampered.recentChats.push({ chatId: "revoked-chat", view: view(5, "revoked-chat") });
+  const cleaned = parseBootCache(JSON.stringify(tampered), "single:a", NOW + 1000)!;
+  assert.ok(!cleaned.recentChats?.some((c) => c.chatId === "revoked-chat"));
+
+  const patch = hydrationOf(parsed, { pairings: [pairing("a")], primaryId: null, settingsHost: null, excluded: [] })!;
+  assert.equal(patch.chats["chat-a"]?.messages.length, 40);
+  assert.equal(patch.chats["recent-1"]?.messages.length, BOOT_RECENT_CHAT_MESSAGES);
+
+  // Live sync drops hydrated chats that disappeared from the authorized chats list.
+  const { applyParts, useApp } = await import("../src/state/store");
+  useApp.setState({ ...patch, synced: false, link: "connecting" });
+  applyParts(hostParts("a", { chats: [chats[0]!, chats[1]!] }) as Record<string, unknown>);
+  assert.ok(useApp.getState().chats["chat-a"], "listed Home chat stays");
+  assert.ok(useApp.getState().chats["recent-1"], "listed recent chat stays");
+  assert.equal(useApp.getState().chats["recent-2"], undefined, "unlisted recent chat is evicted");
+  useApp.setState({ synced: false, hydrated: false, parts: {}, chats: {} });
+});
+
+test("staleBackgroundChats picks only changed priority and unread chats up to limit", () => {
+  const summaries = [
+    { id: "c-open", botId: "b", title: "Open", time: 500, count: 12 },
+    { id: "c-same", botId: "b", title: "Same", time: 400, count: 10 },
+    { id: "c-unread-new", botId: "b", title: "Unread New", time: 600, count: 4, unread: true },
+    { id: "c-unread-old", botId: "b", title: "Unread Old", time: 300, count: 2, unread: true },
+    { id: "c-archived", botId: "b", title: "Archived", time: 900, count: 9, unread: true, archived: true },
+  ];
+  const heldChats = {
+    "c-open": view(10, "c-open"),
+    "c-same": view(10, "c-same"),
+  };
+  const marks = new Map([
+    ["c-open", { count: 10, time: 450 }],
+    ["c-same", { count: 10, time: 400 }],
+  ]);
+  const stale = staleBackgroundChats({
+    summaries,
+    heldChats,
+    marks,
+    priorityIds: ["c-open", "c-same"],
+    limit: 2,
+  });
+  assert.deepEqual(stale, ["c-open", "c-unread-new"]);
+});
+

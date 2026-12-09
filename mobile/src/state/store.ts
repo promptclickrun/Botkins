@@ -289,6 +289,15 @@ export function applyParts(incoming: Record<string, unknown>, { live = true }: {
         Object.assign(parts, { [name]: rows });
       }
     }
+    // Evict cached/loaded chat pages whose chat disappeared from the authorized live list (deleted or revoked).
+    if (live && Array.isArray(incoming.chats) && (state.synced || "meta" in incoming)) {
+      const listed = new Set((incoming.chats as Array<{ id?: unknown }>).map((row) => row?.id).filter((id): id is string => typeof id === "string"));
+      for (const id of Object.keys(chats)) {
+        if (chats[id] === undefined || listed.has(id) || Object.hasOwn(incoming, "chat:" + id)) continue;
+        if (chats === state.chats) chats = { ...chats };
+        delete chats[id];
+      }
+    }
     const synced = state.synced || live;
     if (synced === state.synced && parts === state.parts && texts === state.texts && chats === state.chats && running === state.running && contexts === state.contexts) return state;
     return { parts, texts, chats, running, contexts, synced };
