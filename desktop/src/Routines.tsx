@@ -492,6 +492,7 @@ export default function RoutinesPage({
                               {cadenceSummary(i.entry.cadence)} · {i.bot?.name}
                               {deliveryLabel(i.entry.deliver) && " · " + deliveryLabel(i.entry.deliver)}
                               {i.entry.deleteAfterRun && " · Deletes after running"}
+                              {i.entry.lightContext && " · Light context"}
                               {notifyNote && " · " + notifyNote}
                             </span>
                           </span>
@@ -728,6 +729,7 @@ function RoutineDetail({
                 {[
                   deliveryLabel(entry.deliver) || "Result stays in the routine chat",
                   entry.deleteAfterRun ? "Deletes after running" : null,
+                  entry.lightContext ? "Light context" : null,
                   notifyNote,
                 ]
                   .filter(Boolean)
@@ -923,6 +925,7 @@ function RoutineEditor({
   const notifyId = useId();
   const readyTasksId = useId();
   const deleteAfterRunId = useId();
+  const lightContextId = useId();
   const [bot, setBot] = useState(item?.chat.botId ?? botId);
   const [name, setName] = useState(item?.entry.name ?? "");
   const [prompt, setPrompt] = useState(item?.entry.prompt ?? "");
@@ -932,6 +935,7 @@ function RoutineEditor({
   const scriptsAllowed = (!using || !!using.capabilities?.includes("routine-scripts-v1")) && !using?.member;
   const modelsAllowed = !using || !!using.capabilities?.includes("routine-models-v1");
   const selfDestructAllowed = !using || !!using.capabilities?.includes("routine-self-destruct-v1");
+  const lightContextAllowed = !using || !!using.capabilities?.includes("routine-light-context-v1");
   const [runs, setRuns] = useState<"instructions" | "script">(item?.entry.script ? "script" : "instructions");
   const [script, setScript] = useState(item?.entry.script ?? "");
   const [followUp, setFollowUp] = useState(item?.entry.followUp === true);
@@ -939,6 +943,7 @@ function RoutineEditor({
   const [model, setModel] = useState<ModelChoice | undefined>(item?.chat.model);
   const [allowReadyTasks, setAllowReadyTasks] = useState(item?.entry.allowReadyTasks === true);
   const [deleteAfterRun, setDeleteAfterRun] = useState(item?.entry.deleteAfterRun === true);
+  const [lightContext, setLightContext] = useState(item?.entry.lightContext === true);
   // The owner's Channel Hooks as notification destinations ("channel-notify-v1").
   const channelsAllowed = canPickChannels(state);
   const savedChannels = item?.entry.notifyChannels ?? [];
@@ -1020,6 +1025,7 @@ function RoutineEditor({
               : item?.entry.deleteAfterRun
                 ? { deleteAfterRun: false }
                 : {}),
+            ...(lightContextAllowed ? { lightContext } : {}),
             ...(channelsAllowed && (item ? channelsChanged : channels.length > 0) && { notifyChannels: channels.length ? channels : null }),
             ...(modelsAllowed && modelChanged && { model: model ?? null }),
           };
@@ -1278,6 +1284,22 @@ function RoutineEditor({
                 Delete after running
                 <small className="muted">
                   Removes this one-time routine automatically once it finishes delivering.
+                </small>
+              </label>
+            </div>
+          )}
+          {lightContextAllowed && (!scripted || followUp) && (
+            <div className="routine-notify">
+              <GlassSwitch
+                id={lightContextId}
+                aria-label="Run with light context"
+                checked={lightContext}
+                onCheckedChange={setLightContext}
+              />
+              <label htmlFor={lightContextId}>
+                Run with light context
+                <small className="muted">
+                  Skips {botName}'s AGENTS.md, USER.md, IDENTITY.md and memory for faster, smaller turns.
                 </small>
               </label>
             </div>

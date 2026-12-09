@@ -199,6 +199,7 @@ const routineText = (routine) =>
     "Result goes: " + resultLine(routine),
     "Notifies: " + (routine.notify === false ? "no, it runs quietly" : "yes"),
     ...(routine.deleteAfterRun ? ["After running: deletes itself"] : []),
+    ...(routine.lightContext ? ["Context: light (skips profile and memory)"] : []),
     ...(routine.notifyChannelsSummary?.length ? ["Channels: " + routine.notifyChannelsSummary.map(safe).join(", ")] : []),
     ...runLines(routine),
   ]
@@ -236,6 +237,7 @@ const reviewText = (routine, adding) =>
     "  Result goes: " + resultLine(routine),
     "  Notifies: " + (routine.notify ? "yes" : "no, it runs quietly"),
     ...(routine.deleteAfterRun ? ["  After running: deletes itself"] : []),
+    ...(routine.lightContext ? ["  Context: light (skips profile and memory)"] : []),
     ...(routine.channels?.length ? ["  Channels: " + routine.channels.map(safe).join(", ")] : []),
     ...(adding ? [] : ["  Changes: " + routine.changes.join(", "), ...(routine.enabled ? [] : ["  It is paused. Turn it on with `botkins routines resume " + word(routine.name) + "`."])]),
     ...runLines(routine).map((line) => "  " + line),
@@ -305,7 +307,7 @@ export const routinesCommands = {
       },
       add: {
         summary: "Make a routine: a bot does a prompt on a schedule",
-        usage: "botkins routines add <name> --bot <bot> (--prompt <text> | --file <path> | - | --script <text> | --script-file <path>) [--follow-up] [--model <provider/model>] [--effort <level>] (--cadence <kind> [--at <HH:MM>] [--days <list>] [--date <YYYY-MM-DD>] | --cron <five fields>) [--timezone <zone>] [--deliver <where>] [--chat <chat>] [--category <name>] [--quiet] [--channel <channel>:<conversation>] [--allow-ready-tasks] [--delete-after-run] [--yes]",
+        usage: "botkins routines add <name> --bot <bot> (--prompt <text> | --file <path> | - | --script <text> | --script-file <path>) [--follow-up] [--model <provider/model>] [--effort <level>] (--cadence <kind> [--at <HH:MM>] [--days <list>] [--date <YYYY-MM-DD>] | --cron <five fields>) [--timezone <zone>] [--deliver <where>] [--chat <chat>] [--category <name>] [--quiet] [--channel <channel>:<conversation>] [--allow-ready-tasks] [--delete-after-run] [--light-context] [--yes]",
         arguments: [{ name: "name", required: true }],
         options: {
           bot: { type: "string", value: "bot", about: "The bot that does the work (its name or id)" },
@@ -317,6 +319,7 @@ export const routinesCommands = {
           channel: CHANNEL_OPTION,
           "allow-ready-tasks": { type: "boolean", about: "Let this routine create Ready tasks assigned to a bot (starts automatically)" },
           "delete-after-run": { type: "boolean", about: "For --cadence once: delete this routine automatically after it finishes" },
+          "light-context": { type: "boolean", about: "Run with a lighter context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md)" },
           ...YES,
         },
         details: CADENCE_DETAILS + RUN_DETAILS + " The prompt is a long text: give it with --prompt, with --file, or on standard input with the word -. The command shows the whole routine first (the bot, the schedule in words, the next two times and the prompt), because the bot then runs with nobody watching, and asks. With no terminal it needs --yes. A schedule that runs more often than a bot's own routine tool allows has one more line: how often it runs, and that each run uses the model and can cost money.",
@@ -341,6 +344,7 @@ export const routinesCommands = {
             ...(channelsFrom(o) && { notifyChannels: channelsFrom(o) }),
             ...(o["allow-ready-tasks"] && { allowReadyTasks: true }),
             ...(o["delete-after-run"] && { deleteAfterRun: true }),
+            ...(o["light-context"] && { lightContext: true }),
           };
           const review = await context.client.call("routines.review", null, data);
           show(context, reviewText(review, true));
@@ -353,7 +357,7 @@ export const routinesCommands = {
       },
       edit: {
         summary: "Change a routine",
-        usage: "botkins routines edit <routine> [-] [--name <text>] [--prompt <text>] [--file <path>] [--script <text> | --script-file <path> | --no-script] [--follow-up | --no-follow-up] [--model <provider/model|default>] [--effort <level>] [--cadence <kind>] [--at <HH:MM>] [--days <list>] [--date <YYYY-MM-DD>] [--cron <five fields>] [--timezone <zone>] [--deliver <where>] [--chat <chat>] [--category <name>] [--quiet] [--notify] [--channel <channel>:<conversation>] [--no-channels] [--allow-ready-tasks] [--no-ready-tasks] [--delete-after-run | --keep-after-run] [--yes]",
+        usage: "botkins routines edit <routine> [-] [--name <text>] [--prompt <text>] [--file <path>] [--script <text> | --script-file <path> | --no-script] [--follow-up | --no-follow-up] [--model <provider/model|default>] [--effort <level>] [--cadence <kind>] [--at <HH:MM>] [--days <list>] [--date <YYYY-MM-DD>] [--cron <five fields>] [--timezone <zone>] [--deliver <where>] [--chat <chat>] [--category <name>] [--quiet] [--notify] [--channel <channel>:<conversation>] [--no-channels] [--allow-ready-tasks] [--no-ready-tasks] [--delete-after-run | --keep-after-run] [--light-context | --full-context] [--yes]",
         arguments: [{ name: "routine", required: true }],
         options: {
           name: { type: "string", value: "text", about: "A new name" },
@@ -371,6 +375,8 @@ export const routinesCommands = {
           "no-ready-tasks": { type: "boolean", about: "Keep tasks created by this routine in Later (default)" },
           "delete-after-run": { type: "boolean", about: "For a one-time routine: delete it automatically after it finishes" },
           "keep-after-run": { type: "boolean", about: "Keep a one-time routine listed under Finished after it runs" },
+          "light-context": { type: "boolean", about: "Run with a lighter context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md)" },
+          "full-context": { type: "boolean", about: "Run with the bot's full profile and memory context (default)" },
           ...YES,
         },
         details: "Only what you name changes." + RUN_DETAILS + " A schedule option changes that part of the schedule: `--at 10:00` moves a daily routine to ten o'clock, and a new --cadence replaces the schedule, so give its fields too. " + CADENCE_DETAILS + " The prompt can come from --prompt, --file, or standard input with the word -. The command shows the whole routine as it will be, and asks. With no terminal it needs --yes. A routine that is paused stays paused (`botkins routines resume`). A schedule that runs more often than a bot's own routine tool allows has one more line in what it shows: how often it runs, and that each run uses the model and can cost money.",
@@ -382,6 +388,7 @@ export const routinesCommands = {
           if (o["follow-up"] && o["no-follow-up"]) throw usage("Give --follow-up or --no-follow-up, not both.");
           if (o["allow-ready-tasks"] && o["no-ready-tasks"]) throw usage("Give --allow-ready-tasks or --no-ready-tasks, not both.");
           if (o["delete-after-run"] && o["keep-after-run"]) throw usage("Give --delete-after-run or --keep-after-run, not both.");
+          if (o["light-context"] && o["full-context"]) throw usage("Give --light-context or --full-context, not both.");
           const script = await scriptFrom(context);
           if (script !== undefined && o["no-script"]) throw usage("Give a script or --no-script, not both.");
           const prompt = await promptFrom(context, false);
@@ -400,6 +407,7 @@ export const routinesCommands = {
             ...(o["no-channels"] && { notifyChannels: null }),
             ...((o["allow-ready-tasks"] || o["no-ready-tasks"]) && { allowReadyTasks: o["allow-ready-tasks"] === true }),
             ...((o["delete-after-run"] || o["keep-after-run"]) && { deleteAfterRun: o["delete-after-run"] === true }),
+            ...((o["light-context"] || o["full-context"]) && { lightContext: o["light-context"] === true }),
           };
           if (!Object.keys(patch).length) throw usage("Say what to change. `botkins help routines edit` lists the options.");
           const review = await context.client.call("routines.review", ref, patch);

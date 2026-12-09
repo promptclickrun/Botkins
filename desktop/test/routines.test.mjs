@@ -22,6 +22,7 @@ function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-routines-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const prompts = [];
+  const options = [];
   const handlers = new Set();
   const session = {
     on: (handler) => (handlers.add(handler), () => handlers.delete(handler)),
@@ -39,12 +40,18 @@ function setup(t) {
     },
   };
   const client = async () => ({
-    createSession: async () => session,
-    resumeSession: async () => session,
+    createSession: async (opts) => {
+      options.push(opts);
+      return session;
+    },
+    resumeSession: async (_id, opts) => {
+      if (opts) options.push(opts);
+      return session;
+    },
     deleteSession: async () => {},
   });
   const open = () => new Workspace(dir, client, () => {}, () => ({ kind: "reject" }));
-  return { open, ws: open(), prompts };
+  return { open, ws: open(), prompts, options };
 }
 const NY = "America/New_York";
 const T0 = Date.UTC(2026, 10, 17, 12); // Tue 2026-11-17 07:00 in New York
@@ -787,4 +794,51 @@ test("routine limits allow every-minute crons and up to 500 routines per bot", a
   const otherId = r.create({ botId: "scout", name: "Scout routine", prompt: "Hi", cadence: { kind: "custom", cron: "* * * * *" }, timezone: "UTC" }, T0);
   assert.ok(ws.chat(otherId));
   ws.active.delete(pipChat);
+});
+
+test("routines run with full profile and memory by default and omit them when lightContext is enabled", async (t) => {
+  const { ws, options } = setup(t);
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const profileDir = join(ws.dir, "files", "pip");
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, "AGENTS.md"), "Working rule: always cite sources.");
+  writeFileSync(join(profileDir, "USER.md"), "User prefers short bullet replies.");
+  writeFileSync(join(profileDir, "IDENTITY.md"), "Voice: calm and direct.");
+  ws.memory.save("pip", "Never wake the user on weekends.");
+  const r = ws.panels.routines;
+
+  const fullId = r.create(
+    { botId: "pip", name: "Full routine", prompt: "Check status", cadence: { kind: "daily", time: "09:00" }, timezone: NY },
+    T0,
+  );
+  assert.equal(ws.chat(fullId).schedules[0].lightContext, undefined);
+  await r.run(fullId);
+  const fullSystem = options.at(-1)?.systemMessage?.content ?? "";
+  assert.match(fullSystem, /Working rule: always cite sources\./);
+  assert.match(fullSystem, /User prefers short bullet replies\./);
+  assert.match(fullSystem, /Voice: calm and direct\./);
+  assert.match(fullSystem, /Never wake the user on weekends\./);
+
+  const lightId = r.create(
+    { botId: "pip", name: "Light routine", prompt: "Check status", cadence: { kind: "daily", time: "09:00" }, timezone: NY, lightContext: true },
+    T0,
+  );
+  assert.equal(ws.chat(lightId).schedules[0].lightContext, true);
+  assert.equal(r.view(ws.chat(lightId), ws.chat(lightId).schedules[0]).lightContext, true);
+  const copyId = r.duplicate(lightId, "pip", T0);
+  assert.equal(ws.chat(copyId).schedules[0].lightContext, true);
+  await r.run(lightId);
+  const lightSystem = options.at(-1)?.systemMessage?.content ?? "";
+  assert.doesNotMatch(lightSystem, /Working rule: always cite sources\./);
+  assert.doesNotMatch(lightSystem, /User prefers short bullet replies\./);
+  assert.doesNotMatch(lightSystem, /Voice: calm and direct\./);
+  assert.doesNotMatch(lightSystem, /Never wake the user on weekends\./);
+
+  // Toggling lightContext off restores full context on the next run.
+  r.update(lightId, { lightContext: false }, T0);
+  assert.equal(ws.chat(lightId).schedules[0].lightContext, undefined);
+  await r.run(lightId);
+  const restoredSystem = options.at(-1)?.systemMessage?.content ?? "";
+  assert.match(restoredSystem, /Working rule: always cite sources\./);
+  assert.match(restoredSystem, /Never wake the user on weekends\./);
 });

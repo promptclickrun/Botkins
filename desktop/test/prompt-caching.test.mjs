@@ -45,7 +45,7 @@ test("a memory save and a wiki edit between two turns leave the system prompt by
   const sent = log.sent.filter(([id]) => id === chatId).map(([, prompt]) => prompt);
   assert.doesNotMatch(sent[0], /context updated/);
   // The change is told after the person's words, with only what changed.
-  assert.match(sent[1], /Second\n\n\[Botkins: context updated since this session began\] [^\n]+\nYour memory, now also:\n(\+ [^\n]+\n)*\+ - The person's dog is called Rex\nYour memory, no longer:\n- Your memory is empty so far\.$/);
+  assert.match(sent[1], /Second\n\n\[Botkins: context updated since this session began\] [^\n]+\nYour memory, now also:\n(\+ [^\n]+\n)*\+ - The person's dog is called Rex\n(\+ [^\n]+\n)*Your memory, no longer:\n- Your memory is empty so far\.$/);
   // (The wiki's part of the prompt names no page: an edit changes nothing in it, and isn't told.)
   assert.doesNotMatch(sent[1], /Wiki|Q4|Ship the release/);
   assert.doesNotMatch(sent[2], /context updated/, "what was told isn't told again");

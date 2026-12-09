@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 export const profileFiles = ["AGENTS.md", "USER.md", "IDENTITY.md"];
 const maxBytes = 64 * 1024;
-const promptChars = 4000;
+const promptChars = 8000;
 
 function profilePath(ws, botId, file, create = false) {
   ws.bot(botId);
@@ -63,11 +63,16 @@ export function profileContext(ws, botId) {
   for (const file of profileFiles) {
     try {
       const text = readProfile(ws, botId, file).trim();
-      if (text) parts.push(file + "\n" + text.slice(0, promptChars) + (text.length > promptChars ? "\n[Use profile_read for the rest.]" : ""));
+      if (!text) continue;
+      const truncated = text.length > promptChars;
+      const shown = truncated
+        ? text.slice(0, promptChars) + "\n[Truncated at " + promptChars + " chars of " + text.length + "; call profile_read({\"file\":\"" + file + "\"}) for the rest.]"
+        : text;
+      parts.push(`<bot_profile_file name="${file}">\n${shown}\n</bot_profile_file>`);
     } catch {
       // An invalid optional document must not prevent a bot from starting a turn.
-      parts.push(file + " could not be read.");
+      parts.push(`<bot_profile_file name="${file}" status="unreadable">\n${file} could not be read.\n</bot_profile_file>`);
     }
   }
-  return parts.length ? "\n\nBot profile\n" + parts.join("\n\n") : "";
+  return parts.length ? "\n\n## Bot profile\n" + parts.join("\n\n") : "";
 }
