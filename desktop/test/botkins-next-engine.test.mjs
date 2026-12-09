@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import { BotkinsHarnessProvider } from "../desktop/providers/botkins/index.mjs";
 import { NextEngine, botkinsWording } from "../desktop/providers/botkins/next/index.mjs";
-import { BUILT_IN_AGENTS, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, sessionPrompt } from "../desktop/providers/botkins/next/config.mjs";
+import { BUILT_IN_AGENTS, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, providerScope, sessionPrompt, shellEnv } from "../desktop/providers/botkins/next/config.mjs";
 import { ENGINE, EngineInstall, assetFor, compareVersions } from "../desktop/providers/botkins/next/install.mjs";
 import { defineTool } from "../desktop/providers/index.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
@@ -68,6 +68,10 @@ test("Botkins' connections become the engine's providers, holding only the gatew
   assert.deepEqual(engineModelRef({ model: "gpt-5.5", source: "botkins-chatgpt", reasoningEffort: "xhigh" }), { providerID: "botkins-chatgpt", id: "gpt-5.5", variant: "xhigh" });
   assert.deepEqual(engineModelRef({ model: "gpt-5.5", source: "botkins-chatgpt", reasoningEffort: "default" }), { providerID: "botkins-chatgpt", id: "gpt-5.5" });
   assert.throws(() => engineModelRef({ model: "gpt-5.5" }), /No model selected/);
+  // A session's scope is part of each id, so two chats' connections never share one entry.
+  const scoped = engineProviders(inference(), "abc");
+  assert.deepEqual(Object.keys(scoped.providers), ["botkins-claude--abc", "botkins-chatgpt--abc", "botkins-openrouter--abc"]);
+  assert.equal(engineModelRef({ model: "gpt-5.5", source: "botkins-chatgpt" }, "abc").providerID, "botkins-chatgpt--abc");
 });
 
 test("the engine starts in Botkins' own folders, with the parent's engine settings and model keys left out", () => {
@@ -84,6 +88,9 @@ test("the engine starts in Botkins' own folders, with the parent's engine settin
   assert.equal(env.OPENCODE_SERVER_PASSWORD, PASSWORD);
   assert.equal(env.PATH, "/usr/bin");
   assert.equal(env.LANG, "en_US.UTF-8");
+  // The bot's shell commands get the person's own home (git, gh), never the engine's settings.
+  const shell = shellEnv({ PATH: "/usr/bin", HOME: "/home/someone", GH_TOKEN: "gho", OPENCODE_CONFIG: "/x", EMPTY: undefined });
+  assert.deepEqual(shell, { PATH: "/usr/bin", HOME: "/home/someone", GH_TOKEN: "gho" });
   // Nothing in the environment points at the person's own engine folders.
   assert.ok(!Object.values(env).some((value) => /\/home\/someone\/(\.config|\.local\/share|\.opencode)/.test(value)));
 });
@@ -161,6 +168,7 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
       if (request.method === "PATCH") return Object.assign(info, body), send(204);
       if (request.method === "DELETE") return log.sessions.delete(m[1]), send(204);
     }
+    if ((m = match("/api/session/([^/]+)/environment"))) return (log.sessions.get(m[1]).environment = body.variables), send(204);
     if ((m = match("/api/session/([^/]+)/agent"))) return (log.sessions.get(m[1]).agent = body.agent), send(204);
     if ((m = match("/api/session/([^/]+)/model"))) return (log.sessions.get(m[1]).model = body.model), send(204);
     if ((m = match("/api/experimental/session/([^/]+)/instructions/entries/([^/]+)"))) return (log.instructionsEntry = true), send(204);
@@ -172,6 +180,7 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
       log.prompts.push({ sessionID, agent: log.sessions.get(sessionID).agent, model: log.sessions.get(sessionID).model, text: body.text });
       send(200, { data: { id: "msg_" + ++seq, sessionID } });
       const turn = {
+        long: /^Long/.test(body.text ?? ""),
         emit: (type, data) => emit(type, { sessionID, ...data }),
         say(text) {
           emit("session.text.started", { sessionID, assistantMessageID: "a", ordinal: 0 });
@@ -203,7 +212,7 @@ async function nextSetup(t, play) {
   const dataDir = join(dir, "botkins-harness");
   const dirs = engineDirs(join(dataDir, "next"));
   const fake = await fakeEngine(t, dirs.file, play);
-  const next = new NextEngine({ dataDir, bridge, connect: async () => ({ url: fake.url, password: PASSWORD }), install: { locate: async () => ({ file: "/managed/opencode", version: ENGINE.version }) } });
+  const next = new NextEngine({ dataDir, bridge, baseEnv: { PATH: "/usr/bin", HOME: "/home/person", OPENCODE_CONFIG: "/home/person/oc.json" }, connect: async () => ({ url: fake.url, password: PASSWORD }), install: { locate: async () => ({ file: "/managed/opencode", version: ENGINE.version }) } });
   let engine = "next";
   const provider = new BotkinsHarnessProvider({ dataDir, engine: () => engine, next });
   t.after(() => Promise.all([next.stop(), bridge.stop()]));
@@ -225,7 +234,7 @@ test("a Next turn runs as Botkins' own agent with the bot's prompt, never as the
   const [created] = log.sessions.values();
   assert.match(created.agent, /^botkins-[0-9a-f]{12}$/);
   assert.ok(!["build", "plan", "general"].includes(created.agent));
-  assert.deepEqual(created.model, { providerID: "botkins-claude", id: "claude-opus-4-7", variant: "high" });
+  assert.deepEqual(created.model, { providerID: "botkins-claude--" + providerScope("chat-1"), id: "claude-opus-4-7", variant: "high" });
   // No instructions entry: the bot's prompt is the agent's.
   assert.equal(log.instructionsEntry, undefined);
   const config = JSON.parse(readFileSync(dirs.file, "utf8"));
@@ -236,7 +245,7 @@ test("a Next turn runs as Botkins' own agent with the bot's prompt, never as the
   assert.deepEqual(config.compaction, { auto: true, buffer: "30%" });
   // The config holds the gateway secret only, readable by this user only.
   if (process.platform !== "win32") assert.equal(statSync(dirs.file).mode & 0o777, 0o600);
-  assert.equal(config.providers["botkins-claude"].settings.apiKey, SECRET);
+  assert.equal(config.providers["botkins-claude--" + providerScope("chat-1")].settings.apiKey, SECRET);
   // The engine's own reach is off: code runner, skills, web search, browser and its subagents.
   for (const action of ["execute", "skill", "websearch", "browser", "subagent"]) assert.ok(created.permissions.some((r) => r.action === action && r.effect === "deny"), action);
   const usage = events.find((e) => e.type === "assistant.usage");
@@ -261,7 +270,7 @@ test("approvals go through Botkins, approve-all lets calls through, and a model 
   assert.ok(created.permissions.some((r) => r.action === "shell" && r.effect === "ask"));
   const before = created.agent;
   await session.switchModel({ model: "gpt-5.5", source: "botkins-chatgpt" });
-  assert.deepEqual(created.model, { providerID: "botkins-chatgpt", id: "gpt-5.5" });
+  assert.deepEqual(created.model, { providerID: "botkins-chatgpt--" + providerScope("chat-1"), id: "gpt-5.5" });
   assert.notEqual(created.agent, before);
   await session.send({ prompt: "Again" });
   assert.equal(log.prompts.at(-1).agent, created.agent);
@@ -352,4 +361,70 @@ test("the pinned engine: managed copy first, PATH only when new enough, else a c
   const tampered = new EngineInstall({ dir: other, platform: "linux", arch: "x64", onPath: async () => null, fetcher: async () => new Response(bytes) });
   await assert.rejects(tampered.locate(), (error) => error.code === "BOTKINS_ENGINE_CHECKSUM");
   assert.ok(!existsSync(join(other, ENGINE.version)));
+});
+
+test("release and stop let go of Next sessions on either engine choice, and the Standard engine's stop still runs", async (t) => {
+  for (const choice of ["next", "standard"]) {
+    // Turns whose prompt starts with "Long" wait for the test to let them finish.
+    const gates = [];
+    const { provider, next, setEngine } = await nextSetup(t, async (turn) => {
+      if (turn.long) await new Promise((resolve) => gates.push(resolve));
+      turn.say("ok");
+    });
+    const idle = await provider.openSession(spec({ sessionId: "idle-" + choice }));
+    await idle.send({ prompt: "Hi" });
+    const busy = await provider.openSession(spec({ sessionId: "busy-" + choice }));
+    const sending = busy.send({ prompt: "Long one" });
+    while (!gates.length) await new Promise((resolve) => setTimeout(resolve, 5));
+    setEngine(choice);
+    assert.equal(next.open.size, 2);
+    await provider.releaseSessions({ busy: true });
+    // The idle session is let go now; the busy one when its turn ends.
+    assert.deepEqual([...next.open.values()].map((session) => session.id), ["busy-" + choice]);
+    gates.shift()();
+    await sending;
+    assert.equal(next.open.size, 0);
+    // A single session's release from outside reaches the Next engine too.
+    setEngine("next");
+    const again = await provider.openSession(spec({ sessionId: "one-" + choice }));
+    await again.send({ prompt: "Hi" });
+    assert.equal(next.open.size, 1);
+    setEngine(choice);
+    await provider.releaseSession("one-" + choice);
+    assert.equal(next.open.size, 0);
+    // Stop rejects nothing and leaves no config with the secret behind, on either choice.
+    await provider.stop();
+    assert.ok(!existsSync(next.dirs.file));
+  }
+});
+
+test("two chats on Claude at different speeds each reach their own gateway route", async (t) => {
+  const { provider, dirs, log } = await nextSetup(t);
+  const claude = (chat, speed) => ({ providers: [{ name: "botkins-claude", config: { name: "Claude", baseUrl: "http://127.0.0.1:9/claude/s/" + chat + speed, api: "anthropic-messages", apiKey: SECRET, models: [{ id: "claude-opus-4-7", reasoning: true }] } }] });
+  // A opens first, B second (B's address would have replaced A's in a shared entry), then A runs.
+  const a = await provider.openSession(spec({ sessionId: "chat-a", inference: claude("chat-a", "") }));
+  const b = await provider.openSession(spec({ sessionId: "chat-b", inference: claude("chat-b", "/fast") }));
+  await a.send({ prompt: "A" });
+  await b.send({ prompt: "B" });
+  const config = JSON.parse(readFileSync(dirs.file, "utf8"));
+  const route = (sessionId) => {
+    const { model } = [...log.sessions.values()].find((session) => log.prompts.some((p) => p.sessionID === session.id && p.text === sessionId));
+    return config.providers[model.providerID].settings.baseURL;
+  };
+  assert.equal(route("A"), "http://127.0.0.1:9/claude/s/chat-a/v1");
+  assert.equal(route("B"), "http://127.0.0.1:9/claude/s/chat-b/fast/v1");
+});
+
+test("a Next session's shell commands get the person's own environment; the engine's own settings stay out", async (t) => {
+  const { provider, log } = await nextSetup(t);
+  const session = await provider.openSession(spec());
+  await session.send({ prompt: "Hi" });
+  const [created] = log.sessions.values();
+  assert.equal(created.environment.HOME, "/home/person");
+  assert.equal(created.environment.PATH, "/usr/bin");
+  assert.equal(created.environment.OPENCODE_CONFIG, undefined);
+  // A sources-only session runs no shell commands, so it is given no environment.
+  const sources = await provider.openSession(spec({ sessionId: "sources", sourcesOnly: true }));
+  await sources.send({ prompt: "Hi" });
+  assert.equal([...log.sessions.values()].at(-1).environment, undefined);
 });

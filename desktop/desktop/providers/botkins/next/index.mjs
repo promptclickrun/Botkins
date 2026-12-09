@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { cliEnv } from "../../cli.mjs";
 import { OpenCodeProvider, OpenCodeSession } from "../../opencode/index.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "../../pi/plan.mjs";
-import { AGENT, agentId, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, removeEngineConfig, sessionPrompt, writeEngineConfig } from "./config.mjs";
+import { AGENT, agentId, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, providerScope, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
 import { EngineInstall } from "./install.mjs";
 
 /** How long a rewritten config has to show the session's agent before the session starts anyway. */
@@ -30,9 +30,11 @@ export class NextSession extends OpenCodeSession {
     super(provider, spec);
     this.model = { ...spec.model };
     this.plan = { rows: [], dependencies: [] };
+    // This session's own connections in the engine's config: the gateway's address is the session's.
+    this.scope = providerScope(spec.sessionId);
   }
   modelRef() {
-    return engineModelRef(this.model);
+    return engineModelRef(this.model, this.scope);
   }
   rules() {
     const deny = (action) => ({ action, resource: "*", effect: "deny" });
@@ -59,6 +61,9 @@ export class NextSession extends OpenCodeSession {
     // A resumed session goes on as the agent whose prompt matches this turn's.
     const agent = await this.agent();
     if (info.agent !== agent) await api.post("/api/session/" + info.id + "/agent", { agent });
+    // Shell commands run with the person's own environment (home, git and gh settings), as on the
+    // Standard engine; the engine itself stays in Botkins' folders.
+    if (!this.spec.sourcesOnly) await api.put("/api/session/" + info.id + "/environment", { variables: shellEnv(await this.provider.shellBase()) });
   }
   async setPlan(plan) {
     this.plan = toTodoResult(plan);
@@ -74,6 +79,14 @@ export class NextSession extends OpenCodeSession {
     // The prompt is the model's own (resolvePromptProfile), so a new model gets its agent too.
     await api.post("/api/session/" + this.sessionId + "/agent", { agent: await this.agent() });
     await api.post("/api/session/" + this.sessionId + "/model", { model: this.modelRef() });
+  }
+  async send(message, timeoutMs) {
+    try {
+      return await super.send(message, timeoutMs);
+    } finally {
+      // Released during the turn: let go once it has ended.
+      if (this.releaseAfterTurn) await this.close().catch(() => {});
+    }
   }
   async close() {
     await super.close();
@@ -114,9 +127,13 @@ export class NextEngine extends OpenCodeProvider {
     this.baseEnv = baseEnv;
     this.agentPrompts = new Map();
     this.bySession = new Map();
-    this.providerConfig = {};
-    this.compactionConfig = undefined;
+    // Each session's connections, by its scope (providerScope): { providers, compaction }.
+    this.scoped = new Map();
     this.unsupported = [];
+  }
+  /** The environment the bot's shell commands start from: the person's own. */
+  async shellBase() {
+    return this.baseEnv ?? (await cliEnv());
   }
   say(text) {
     return botkinsWording(text);
@@ -155,17 +172,34 @@ export class NextEngine extends OpenCodeProvider {
     return [];
   }
   async openSession(spec) {
-    // The session's connections, from Botkins' own sign-ins and keys (no second sign-in).
-    const { providers, unsupported } = engineProviders(spec.inference);
-    this.providerConfig = { ...this.providerConfig, ...providers };
+    const session = new NextSession(this, spec);
+    // The session's connections, from Botkins' own sign-ins and keys (no second sign-in), under
+    // its own ids: another chat's address (its Claude session, its speed) never serves this one.
+    const { providers, unsupported } = engineProviders(spec.inference, session.scope);
+    this.scoped.set(session.scope, { providers, compaction: engineCompaction(spec.compaction) });
     this.unsupported = unsupported;
-    this.compactionConfig = engineCompaction(spec.compaction);
-    return new NextSession(this, spec);
+    return session;
+  }
+  /** Lets go of open sessions: an idle one now, one in a turn (with `busy`) when its turn ends. */
+  async releaseSessions({ busy = false } = {}) {
+    await Promise.all([...this.open.values()].map((session) => this.releaseOne(session, busy)));
+  }
+  async releaseSession(sessionId, { busy = false } = {}) {
+    await Promise.all([...this.open.values()].filter((session) => session.id === sessionId).map((session) => this.releaseOne(session, busy)));
+  }
+  async releaseOne(session, busy) {
+    if (session.turn || session.sending) {
+      if (busy) session.releaseAfterTurn = true;
+      return;
+    }
+    await session.close().catch(() => {});
   }
   /** The agent for a session's prompt, written into the config before the session uses it. */
   async agentFor(session) {
     const prompt = session.prompt();
-    const id = agentId(session.id, prompt);
+    // The id covers the session's connections too: when they change, waiting for the new agent
+    // is waiting for the config that has them.
+    const id = agentId(session.id, prompt + "\0" + JSON.stringify(this.scoped.get(session.scope) ?? null));
     const previous = this.bySession.get(session.id);
     if (previous === id && this.agentPrompts.has(id)) return id;
     this.agentPrompts.set(id, prompt);
@@ -182,7 +216,11 @@ export class NextEngine extends OpenCodeProvider {
     this.agentPrompts.delete(id);
   }
   writeConfig() {
-    writeEngineConfig(this.dirs, engineConfig({ providers: this.providerConfig, agents: this.agentPrompts, compaction: this.compactionConfig, defaultAgent: this.agentPrompts.size ? [...this.agentPrompts.keys()].at(-1) : AGENT }));
+    const scopes = [...this.scoped.values()];
+    const providers = Object.assign({}, ...scopes.map((scope) => scope.providers));
+    // The engine has one compaction setting: Botkins' is the computer's, the same for every chat.
+    const compaction = scopes.at(-1)?.compaction;
+    writeEngineConfig(this.dirs, engineConfig({ providers, agents: this.agentPrompts, compaction, defaultAgent: this.agentPrompts.size ? [...this.agentPrompts.keys()].at(-1) : AGENT }));
   }
   /** The engine reloads its config on its own: a new agent is waited for, so the session never starts as another. */
   async awaitAgent(location, id) {

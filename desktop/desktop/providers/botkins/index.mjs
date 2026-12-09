@@ -69,8 +69,8 @@ export class BotkinsHarnessProvider extends SessionPool {
     if (!spec.temporary && spec.sessionId) {
       const last = this.engines.get(spec.sessionId)?.engine;
       if (last && last !== engine) {
-        if (engine === 'next') { await this.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); this.next.sessions.delete(spec.sessionId); }
-        else this.sessions.delete(spec.sessionId);
+        if (engine === 'next') { await super.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); this.next.sessions.delete(spec.sessionId); }
+        else { await this.next.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); this.sessions.delete(spec.sessionId); }
       }
       if (last !== engine) this.engines.set(spec.sessionId,{engine});
     }
@@ -88,8 +88,14 @@ export class BotkinsHarnessProvider extends SessionPool {
     if (fork) this.engines.set(fork,{engine:'next'});
     return fork;
   }
+  // A release from outside reaches both engines. The pool's own (idle, capacity, stale) name the
+  // Pi session they release (`expected`) and stay Pi's.
   async releaseSessions(options) {
     await Promise.all([super.releaseSessions(options),this.next?.releaseSessions(options)]);
+  }
+  async releaseSession(id,options={}) {
+    if ('expected' in options) return super.releaseSession(id,options);
+    await Promise.all([super.releaseSession(id,options),this.next?.releaseSession(id,options)]);
   }
   async version() { return this.engineFor() === 'next' ? this.next.version() : super.version(); }
   async locate() {return entry;}

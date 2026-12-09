@@ -42,8 +42,7 @@ const DROPPED = /^(OPENCODE_|XDG_|ANTHROPIC_|OPENAI_|OPENROUTER_|GEMINI_|GOOGLE_
 export function engineEnv(base, dirs, { password }) {
   const env = {};
   for (const [key, value] of Object.entries(base ?? {})) if (value !== undefined && !DROPPED.test(key)) env[key] = value;
-  // A shell command keeps the person's own home folder; the engine's settings never look there.
-  if (base?.HOME) env.BOTKINS_USER_HOME = base.HOME;
+  // Shell commands don't run in this environment: each session gives them the person's own (shellEnv).
   return {
     ...env,
     HOME: dirs.home,
@@ -87,14 +86,39 @@ function engineModel(model) {
 }
 
 /**
+ * The engine's id for one session's connection. Each session has its own: the gateway's address is
+ * the session's (Claude's /s/<chat>, a speed's path), so two chats never share one entry.
+ */
+export function engineProviderId(name, scope) {
+  return scope ? name + "--" + scope : name;
+}
+
+/** A short id for a session's connections, from its conversation id. */
+export function providerScope(sessionId) {
+  return createHash("sha256").update(String(sessionId)).digest("hex").slice(0, 10);
+}
+
+/**
+ * The environment of the bot's shell commands: the person's own, as on the Standard engine, so git,
+ * gh and other tools read the person's home folder and settings. Only the engine server runs in
+ * Botkins' own folders. Values are strings, as the engine takes them.
+ */
+export function shellEnv(base) {
+  const env = {};
+  for (const [key, value] of Object.entries(base ?? {})) if (typeof value === "string" && !/^OPENCODE_/i.test(key)) env[key] = value;
+  return env;
+}
+
+/**
  * The person's connected providers, as the engine's providers. Each is a connection to Botkins'
  * own gateway (desktop/harness/gateway.mjs), which signs requests with the plan's sign-in or the
  * vault's key: the engine holds only this run's gateway secret, never a real key, and the person
  * never signs in a second time.
  *   inference.providers  [{ name, config: { name, baseUrl, api, apiKey, models } }] (harness/index.mjs session)
+ *   scope  The session's own suffix (providerScope), so each session's connections are its own.
  * Returns { providers, unsupported }: a connection whose API the engine can't speak is left out by name.
  */
-export function engineProviders(inference) {
+export function engineProviders(inference, scope = "") {
   const providers = {};
   const unsupported = [];
   for (const { name, config } of inference?.providers ?? []) {
@@ -106,7 +130,7 @@ export function engineProviders(inference) {
     }
     // The Anthropic package adds /messages to a base that ends in /v1, as Anthropic's own does.
     const baseURL = config.api === "anthropic-messages" ? config.baseUrl.replace(/\/$/, "") + "/v1" : config.baseUrl;
-    providers[name] = {
+    providers[engineProviderId(name, scope)] = {
       name: config.name ?? name,
       package: pkg,
       settings: { baseURL, apiKey: config.apiKey },
@@ -117,11 +141,11 @@ export function engineProviders(inference) {
 }
 
 /** The model the engine runs: { providerID, id, variant? } from a Botkins model selection. */
-export function engineModelRef(model) {
-  const providerID = model?.source;
+export function engineModelRef(model, scope = "") {
+  const source = model?.source;
   const id = model?.model;
-  if (!providerID || !id) throw new Error("No model selected for this session.");
-  return { providerID, id, ...(model.reasoningEffort && EFFORTS.includes(model.reasoningEffort) && { variant: model.reasoningEffort }) };
+  if (!source || !id) throw new Error("No model selected for this session.");
+  return { providerID: engineProviderId(source, scope), id, ...(model.reasoningEffort && EFFORTS.includes(model.reasoningEffort) && { variant: model.reasoningEffort }) };
 }
 
 /**

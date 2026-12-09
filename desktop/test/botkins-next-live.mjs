@@ -27,6 +27,8 @@ writeFileSync(join(work, "opencode.json"), JSON.stringify({ agents: { "planted-p
 writeFileSync(join(work, ".opencode", "agents", "planted-project-md.md"), "---\nmode: primary\n---\nPLANTED-PROJECT-MD\n");
 writeFileSync(join(work, "AGENTS.md"), "PLANTED-AGENTS-MD");
 writeFileSync(join(work, "CLAUDE.md"), "PLANTED-CLAUDE-MD");
+// The person's own git settings, which the bot's shell commands must see.
+writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Person From Their Home\n");
 
 // The stand-in model: an OpenAI-compatible endpoint, like Botkins' gateway, that records each request.
 const requests = [];
@@ -34,9 +36,17 @@ const model = createServer((request, response) => {
   let body = "";
   request.on("data", (chunk) => (body += chunk));
   request.on("end", () => {
-    requests.push({ url: request.url, auth: request.headers.authorization, body: body ? JSON.parse(body) : null });
+    const parsed = body ? JSON.parse(body) : null;
+    requests.push({ url: request.url, auth: request.headers.authorization, body: parsed });
     response.writeHead(200, { "content-type": "text/event-stream" });
     const chunk = (data) => response.write("data: " + JSON.stringify(data) + "\n\n");
+    // The main agent's first request runs one shell command; the next one answers.
+    if (parsed?.tools?.length && !parsed.messages.some((m) => m.role === "tool")) {
+      const command = "echo HOME=$HOME; echo XDG=$XDG_CONFIG_HOME; echo PW=$OPENCODE_SERVER_PASSWORD; git config --global user.name";
+      chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "shell", arguments: JSON.stringify({ command, description: "Show the environment" }) } }] } }] });
+      chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 600, completion_tokens: 20, total_tokens: 620 } });
+      return response.end("data: [DONE]\n\n");
+    }
     chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: { role: "assistant", content: "Hello from the Next engine." } }] });
     chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1200, completion_tokens: 9, total_tokens: 1209 } });
     response.end("data: [DONE]\n\n");
@@ -50,6 +60,7 @@ const install = new EngineInstall({ dir: join(dataDir, "next", "bin"), ...(proce
 const bridge = new ToolBridge();
 const engine = new NextEngine({ dataDir, bridge, install, baseEnv: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), OPENCODE_CONFIG: join(home, ".config", "opencode", "opencode.json"), LANG: "C.UTF-8" } });
 const started = Date.now();
+const approvals = [];
 let failed = false;
 try {
   const found = await install.locate();
@@ -69,19 +80,20 @@ try {
     mcpServers: {},
     compaction: { triggerPercent: 70, keepPercent: 20 },
     history: () => [],
-    handlers: { permission: async () => ({ allow: false }), question: async () => ({ answer: "" }) },
+    handlers: { permission: async (request) => (approvals.push(request.kind), { allow: true }), question: async () => ({ answer: "" }) },
   });
   const events = [];
   session.on((event) => events.push(event));
   const { text } = await session.send({ prompt: "Say hello." }, 120000);
   const agents = await engine.agents({ directory: work });
-  const chat = requests.find((r) => r.body?.messages);
+  const chat = requests.find((r) => r.body?.tools?.length);
+  const shellOutput = String(requests.flatMap((r) => r.body?.messages ?? []).find((m) => m.role === "tool")?.content ?? "");
   const system = chat.body.messages.filter((m) => m.role === "system").map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
   const tools = (chat.body.tools ?? []).map((t) => t.function?.name);
   const usage = events.find((e) => e.type === "assistant.usage")?.data;
   const config = readFileSync(engine.dirs.file, "utf8");
   const all = JSON.stringify(requests) + JSON.stringify(agents);
-  console.log(JSON.stringify({ engine: found.version, reply: text, agents, tools, usage: usage && { model: usage.model, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }, systemPromptStart: system.slice(0, 160), systemPromptChars: system.length, seconds: (Date.now() - started) / 1000 }, null, 2));
+  console.log(JSON.stringify({ engine: found.version, reply: text, agents, tools, approvals, shellOutput, usage: usage && { model: usage.model, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }, systemPromptStart: system.slice(0, 160), systemPromptChars: system.length, seconds: (Date.now() - started) / 1000 }, null, 2));
   assert.equal(text, "Hello from the Next engine.");
   assert.ok(system.includes(HARNESS_IDENTITY), "the Botkins prompt is the system prompt");
   assert.ok(system.includes("BOTKINS-INSTRUCTIONS-MARKER") && system.includes("BOTKINS-MEMORY-MARKER"), "the bot's instructions and memory are in it");
@@ -93,7 +105,15 @@ try {
   assert.ok(!tools.some((name) => ["execute", "skill", "subagent", "websearch"].includes(name) || (name.startsWith("opencode_") && name !== "opencode_worktree_remove")), "the engine's own reach is off");
   assert.equal(chat.auth, "Bearer " + SECRET, "the gateway secret is the only credential");
   assert.equal(usage.model, "live-1");
-  assert.ok(JSON.parse(config).providers["botkins-live"]);
+  // The shell command asked first (approval), then ran with the person's own home and git settings,
+  // and without the engine's folders or its server password.
+  assert.deepEqual(approvals, ["shell"]);
+  assert.match(shellOutput, new RegExp("HOME=" + home + "\\n"));
+  assert.match(shellOutput, /Person From Their Home/);
+  assert.match(shellOutput, new RegExp("XDG=" + join(home, ".config") + "\\n"));
+  assert.ok(!shellOutput.includes(engine.dirs.root), "the shell never sees the engine's own folders");
+  assert.match(shellOutput, /PW=\n/);
+  assert.ok(Object.keys(JSON.parse(config).providers).every((id) => id.startsWith("botkins-live--")));
   await session.close();
 } catch (error) {
   failed = true;

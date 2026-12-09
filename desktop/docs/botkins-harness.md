@@ -23,6 +23,9 @@ engine ran is told again from Botkins' own transcript (`engines.json` remembers 
     `OPENCODE_*` and model key of the parent is dropped, and project config and Claude Code files are
     off (`next/config.mjs` `engineEnv`). The person's `~/.config/opencode`, `~/.local/share/opencode`,
     `~/.opencode`, a project `opencode.json` or `.opencode/`, AGENTS.md and CLAUDE.md never load.
+    Only the server runs this way: each session's shell commands get the person's own environment
+    (`shellEnv`, set with the engine's session environment call), so git, gh and other tools read
+    the person's home and settings, as on Standard. The engine's own `OPENCODE_*` variables stay out.
   - *Prompt.* Each session runs as its own hidden primary agent whose `system` is `botkinsHarnessPrompt`
     for its model and flags, with the bot's instructions, skills and memory. `build`, `plan`, `general`
     and `explore` are disabled. The engine still adds its own short `# Your Model`, date and `<env>`
@@ -32,7 +35,10 @@ engine ran is told again from Botkins' own transcript (`engines.json` remembers 
     like a file change. Botkins' tools, `update_plan` and `subagent_run` come through the bridge.
   - *Auth.* The engine's providers are Botkins' gateway connections (`engineProviders`), holding only
     the run's gateway secret, in a 0600 config that is removed when the engine stops. A connection
-    whose API the engine can't speak is left out.
+    whose API the engine can't speak is left out. Each session's connections are its own entries
+    (`<name>--<scope>`), because the gateway address is per session (Claude's `/s/<chat>`, a speed's path).
+  - *Release.* `releaseSessions` and a single release from outside close idle Next sessions now and
+    busy ones when their turn ends. The pool's own idle and capacity releases stay with Standard.
   - *Compaction.* `compaction.triggerPercent` becomes the engine's `compaction.buffer` (the share of
     the window kept free). `keepPercent` has no equivalent and is not mapped.
   - *Tool search.* Claude models use the bridge's tool_search, not the gateway's in-request deferral,
