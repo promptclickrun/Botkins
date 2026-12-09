@@ -37,8 +37,9 @@ import { COPILOT_ENDPOINTS, copilotBody, copilotHeaders, copilotUrl } from "./co
 import { completion } from "./opencode.mjs";
 import { KEYED, KEY_PATHS } from "../providers/keyed/config.mjs";
 import { speedLedger } from "../pricing/index.mjs";
-import { scrubNextRequest, trustedPrompts as appTrustedPrompts, UntrustedPrompt } from "./next-scrub.mjs";
+import { scrubNextRequest, sessionPrompts, trustedPrompts as appTrustedPrompts, UntrustedPrompt } from "./next-scrub.mjs";
 import { bridgeRoute, renameAnswer, toModelNames } from "./next-names.mjs";
+import { connectionRoute, nextSessions as appNextSessions, PROMPT_PLACEHOLDER, SESSION_HEADER } from "./next-sessions.mjs";
 import { filterResults, resultFilters as appResultFilters, UncheckedResults } from "./next-results.mjs";
 import { nextTimings as appNextTimings } from "./next-timing.mjs";
 import { tapCacheWrites } from "./next-cache-writes.mjs";
@@ -69,6 +70,14 @@ function applyLongCacheTtl(body) {
  * out again where Copilot refuses it, for both engines). ChatGPT's plan and key providers keep the
  * default, as on Standard (harness/index.mjs PI_PLANS, keyCompat).
  */
+/** Caps a request's reply length at a session's own limit (maxOutputTokens), in whichever field the format uses. */
+function clampOutput(body, max) {
+  if (!Number.isInteger(max) || max <= 0) return;
+  for (const field of ["max_tokens", "max_completion_tokens", "max_output_tokens"]) {
+    if (typeof body[field] === "number" && body[field] > max) body[field] = max;
+  }
+}
+
 function applyLongCache(body, api, path) {
   if (api === "messages" && (path.startsWith("/claude") || path === "/copilot/v1/messages")) applyLongCacheTtl(body);
   else if ((path === "/copilot/responses" || path === "/copilot/chat/completions") && body.prompt_cache_retention === undefined) body.prompt_cache_retention = "24h";
@@ -87,8 +96,8 @@ export class Gateway {
    * @param options.settleMs How long such a run must have waited before it takes a request (tests pass 0).
    * @param options.fetch, options.launch  For tests.
    */
-  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger, trustedPrompts = appTrustedPrompts, resultFilters = appResultFilters, nextTimings = appNextTimings, nextContexts = appNextContexts } = {}) {
-    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger, trustedPrompts, resultFilters, nextTimings, nextContexts });
+  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger, trustedPrompts = appTrustedPrompts, resultFilters = appResultFilters, nextTimings = appNextTimings, nextContexts = appNextContexts, nextSessions = appNextSessions } = {}) {
+    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger, trustedPrompts, resultFilters, nextTimings, nextContexts, nextSessions });
     // Loopback relay stabilizing Claude Code's outbound POST /v1/messages request bodies for prompt caching.
     this.relay = claude ? new ClaudeRelay({ log }) : null;
     // Per-session cache-safe tool deferral registry for the Claude gateway path.
@@ -196,13 +205,24 @@ export class Gateway {
       response.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }).end(body);
     };
     let path = new URL(request.url, "http://127.0.0.1").pathname.replace(/\/+$/, "");
-    // The Next engine's requests: the same routes, cleaned of the engine's own text first. A
-    // session's bridge name comes in the route (/next/b/<bridge>/...), for stable tool names.
+    // The Next engine's requests: the same routes, cleaned of the engine's own text first. Its
+    // config names a connection (/next/c/<name>/...); the session comes in the engine's session
+    // header, and the request goes on to that session's own address for the connection
+    // (harness/next-sessions.mjs). The older /next/b/<bridge>/... route still names the session itself.
     const next = path.startsWith("/next/");
     let bridge = null;
+    let nextSession = null;
     if (next) {
-      ({ bridge, path } = bridgeRoute(path.slice("/next".length)));
-      path ??= "/not-found";
+      const connection = connectionRoute(path.slice("/next".length));
+      if (connection) {
+        nextSession = this.nextSessions?.get(request.headers[SESSION_HEADER]) ?? null;
+        const own = nextSession?.routes?.get(connection.connection);
+        bridge = nextSession?.bridge ?? null;
+        path = own ? own + connection.rest : "/not-found";
+      } else {
+        ({ bridge, path } = bridgeRoute(path.slice("/next".length)));
+        path ??= "/not-found";
+      }
     }
     const anthropic = path.startsWith("/claude") || path === "/copilot/v1/messages";
     let longCache = false;
@@ -228,7 +248,10 @@ export class Gateway {
       if (next) {
         const api = path.endsWith("/messages") ? "messages" : path.endsWith("/responses") ? "responses" : "chat";
         try {
-          scrubNextRequest(body, api, this.trustedPrompts);
+          // A request on a connection route belongs to a session Botkins started, or to none.
+          if (connectionRoute(new URL(request.url, "http://127.0.0.1").pathname.slice("/next".length)) && !nextSession) throw new UntrustedPrompt("a request from no Botkins session");
+          scrubNextRequest(body, api, nextSession ? sessionPrompts(PROMPT_PLACEHOLDER, nextSession.prompt, this.trustedPrompts) : this.trustedPrompts);
+          clampOutput(body, nextSession?.maxOutputTokens);
         } catch (error) {
           if (!(error instanceof UntrustedPrompt)) throw error;
           // Refused, never forwarded: the log names the reason only, never the text.

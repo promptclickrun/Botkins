@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compactionSettingsForWindow } from "../micro-compaction.mjs";
 import { botkinsHarnessPrompt } from "../prompt.mjs";
 import { SHELL_GUIDELINES } from "../shell.mjs";
+import { PROMPT_PLACEHOLDER } from "../../../harness/next-sessions.mjs";
 
 /** The agent every Next session runs as: Botkins' prompt, never the engine's own. */
 export const AGENT = "botkins";
@@ -81,9 +81,9 @@ const PACKAGES = {
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /** One model of a Botkins connection (the Pi model record harness/index.mjs piModel makes) as the engine's. */
-function engineModel(model, maxOutputTokens) {
-  const baseOutput = model.maxTokens ?? 16384;
-  const output = Number.isInteger(maxOutputTokens) && maxOutputTokens > 0 ? Math.min(baseOutput, maxOutputTokens) : baseOutput;
+function engineModel(model) {
+  // A session's own cap on its reply (maxOutputTokens) is applied per request by the gateway.
+  const output = model.maxTokens ?? 16384;
   return {
     name: model.name ?? model.id,
     capabilities: {
@@ -98,26 +98,26 @@ function engineModel(model, maxOutputTokens) {
   };
 }
 
-/** A gateway address as its /next route: http://127.0.0.1:<port>/claude/s/x -> http://127.0.0.1:<port>/next[/b/<bridge>]/claude/s/x. */
-export function nextRoute(baseUrl, bridge = "") {
+
+/**
+ * A connection's address in the engine's config: the gateway's /next/c/<name> route. It names no
+ * session: the gateway finds the session from the engine's session header and sends the request
+ * on to that session's own address (its Claude session, its speed: harness/next-sessions.mjs).
+ */
+export function connectionUrl(baseUrl, name) {
   const url = new URL(baseUrl);
-  // The session's bridge name rides in the route, so the gateway can give the model one stable
-  // name for Botkins' tools (harness/next-names.mjs).
-  url.pathname = "/next" + (bridge ? "/b/" + bridge : "") + url.pathname;
+  url.pathname = "/next/c/" + name;
   return url.toString().replace(/\/$/, "");
 }
 
-/**
- * The engine's id for one session's connection. Each session has its own: the gateway's address is
- * the session's (Claude's /s/<chat>, a speed's path), so two chats never share one entry.
- */
-export function engineProviderId(name, scope) {
-  return scope ? name + "--" + scope : name;
-}
-
-/** A short id for a session's connections, from its conversation id. */
-export function providerScope(sessionId) {
-  return createHash("sha256").update(String(sessionId)).digest("hex").slice(0, 10);
+/** Each connection's own gateway path for one session (e.g. /claude/s/<chat>), by connection name. */
+export function connectionRoutes(inference) {
+  const routes = new Map();
+  for (const { name, config } of inference?.providers ?? []) {
+    if (!name || !config?.baseUrl) continue;
+    routes.set(name, new URL(config.baseUrl).pathname.replace(/\/$/, ""));
+  }
+  return routes;
 }
 
 /**
@@ -144,10 +144,10 @@ const SHELL_ALLOWED = /^(path|home|userprofile|systemroot|windir|comspec|pathext
  * vault's key: the engine holds only this run's gateway secret, never a real key, and the person
  * never signs in a second time.
  *   inference.providers  [{ name, config: { name, baseUrl, api, apiKey, models } }] (harness/index.mjs session)
- *   scope  The session's own suffix (providerScope), so each session's connections are its own.
+ * Each connection is one entry for every session: its address is the gateway's /next/c/<name>.
  * Returns { providers, unsupported }: a connection whose API the engine can't speak is left out by name.
  */
-export function engineProviders(inference, scope = "", bridge = "", { maxOutputTokens } = {}) {
+export function engineProviders(inference) {
   const providers = {};
   const unsupported = [];
   for (const { name, config } of inference?.providers ?? []) {
@@ -160,25 +160,25 @@ export function engineProviders(inference, scope = "", bridge = "", { maxOutputT
     // The Anthropic package adds /messages to a base that ends in /v1, as Anthropic's own does.
     // Through the gateway's /next routes, which take the engine's own prompt text and tools out
     // of each request (harness/next-scrub.mjs) before it goes to the plan or key.
-    const gateway = nextRoute(config.baseUrl, bridge);
-    const baseURL = config.api === "anthropic-messages" ? gateway.replace(/\/$/, "") + "/v1" : gateway;
-    providers[engineProviderId(name, scope)] = {
+    const gateway = connectionUrl(config.baseUrl, name);
+    const baseURL = config.api === "anthropic-messages" ? gateway + "/v1" : gateway;
+    providers[name] = {
       name: config.name ?? name,
       package: pkg,
       settings: { baseURL, apiKey: config.apiKey },
-      models: Object.fromEntries(config.models.map((model) => [model.id, engineModel(model, maxOutputTokens)])),
+      models: Object.fromEntries(config.models.map((model) => [model.id, engineModel(model)])),
     };
   }
   return { providers, unsupported };
 }
 
 /** The model the engine runs: { providerID, id, variant? } from a Botkins model selection. */
-export function engineModelRef(model, scope = "") {
+export function engineModelRef(model) {
   const source = model?.source;
   const id = model?.model;
   if (!source || !id) throw new Error("No model selected for this session.");
   const effort = model.reasoningEffort === "off" ? "none" : model.reasoningEffort;
-  return { providerID: engineProviderId(source, scope), id, ...(effort && EFFORTS.includes(effort) && { variant: effort }) };
+  return { providerID: source, id, ...(effort && EFFORTS.includes(effort) && { variant: effort }) };
 }
 
 /**
@@ -210,11 +210,6 @@ export function sharedCompaction(list) {
   if (tokens !== undefined && all.every((each) => each.keep?.tokens === tokens)) return latest;
   const { keep: _keep, ...rest } = latest;
   return rest;
-}
-
-/** A short, stable id for one session's agent prompt. */
-export function agentId(sessionId, prompt) {
-  return AGENT + "-" + createHash("sha256").update(String(sessionId) + "\0" + prompt).digest("hex").slice(0, 12);
 }
 
 /**
@@ -303,17 +298,18 @@ export function sessionPrompt(spec, { model, instructions, bridgeTools = [], too
  * prompt), the engine's agents off, compaction as Botkins sets it, and nothing shared or updated.
  *   agents  Map of agent id -> system prompt.
  */
-export function engineConfig({ providers, agents, compaction, defaultAgent }) {
+export function engineConfig({ providers, compaction }) {
   return {
     $schema: "https://opencode.ai/config.json",
     share: "disabled",
     update: "disable",
-    ...(defaultAgent && { default_agent: defaultAgent }),
+    default_agent: AGENT,
     providers,
     agents: {
       ...Object.fromEntries(BUILT_IN_AGENTS.map((id) => [id, { disabled: true }])),
       compaction: { system: COMPACTION_SYSTEM },
-      ...Object.fromEntries([...agents].map(([id, system]) => [id, { mode: "primary", hidden: true, system }])),
+      // One agent for every session: the gateway puts each session's own prompt in place of this text.
+      [AGENT]: { mode: "primary", hidden: true, system: PROMPT_PLACEHOLDER },
     },
     ...(compaction && { compaction }),
   };

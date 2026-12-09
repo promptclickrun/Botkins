@@ -5,7 +5,7 @@ import { OpenCodeProvider, OpenCodeSession } from "../../opencode/index.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "../../pi/plan.mjs";
 import { missingConversation, serversWithTokens } from "../../sessions.mjs";
 import { skillSupport } from "../../skills.mjs";
-import { AGENT, agentId, COMPACTION_SYSTEM, engineCompaction, sharedCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, providerScope, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
+import { AGENT, COMPACTION_SYSTEM, connectionRoutes, engineCompaction, sharedCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
 import { EngineInstall } from "./install.mjs";
 import { trustedPrompts } from "../../../harness/next-scrub.mjs";
 import { STABLE_BRIDGE } from "../../../harness/next-names.mjs";
@@ -16,6 +16,7 @@ import { meterLine, priceOf } from "../capabilities/meter.capability.mjs";
 import { resultFilters } from "../../../harness/next-results.mjs";
 import { nextTimings } from "../../../harness/next-timing.mjs";
 import { nextContexts } from "../../../harness/next-context.mjs";
+import { nextSessions } from "../../../harness/next-sessions.mjs";
 import { isDeepStrictEqual } from "node:util";
 
 /** How long a parked warm session stays ready before its config and bridge are released. */
@@ -42,9 +43,6 @@ export const ENGINE_DENIED = ["execute", "skill", "websearch", "webfetch", "brow
 /** How many times one changed call is refused with "call again with these arguments" before it is denied. */
 const MAX_HOOK_REWRITES = 2;
 
-/** How long a rewritten config has to show the session's agent before the session starts anyway. */
-const AGENT_WAIT_MS = 10000;
-
 /** Events that come between two parts of the same reply text, so they don't show its held-back tail. */
 const STREAM_QUIET = new Set(["assistant.reasoning_delta", "assistant.reasoning", "assistant.intent", "tool.execution_progress", "tool.shell_output", "task.changed"]);
 
@@ -70,8 +68,6 @@ export class NextSession extends OpenCodeSession {
     this.model = { ...spec.model };
     this.plan = this.storedPlan() ?? { rows: [], dependencies: [] };
     this.mcpSecrets = new Set();
-    // This session's own connections in the engine's config: the gateway's address is the session's.
-    this.scope = providerScope(spec.sessionId);
     // Each tool call's name and input (for hooks), the calls that failed, and the results already checked.
     this.calls = new Map();
     this.failedCalls = new Set();
@@ -322,9 +318,7 @@ export class NextSession extends OpenCodeSession {
     this.spec = spec;
     this.model = { ...spec.model };
     if (!isDeepStrictEqual(spec.skills, prevSkills) || Boolean(spec.sourcesOnly) !== Boolean(prevSourcesOnly)) this.skills = skillSupport(spec);
-    const { providers, unsupported } = engineProviders(spec.inference, this.scope, this.bridgeName, { maxOutputTokens: spec.maxOutputTokens });
-    this.provider.scoped.set(this.scope, { owner: this, providers, compaction: engineCompaction(spec.compaction) });
-    this.provider.unsupported = unsupported;
+    this.provider.connect(spec);
     this.provider.results.set(this.bridgeName, this.resultFilter);
     this.provider.timings.set(this.bridgeName, this.timingHook);
     this.provider.timings.setRetention?.(this.bridgeName, spec.cacheRetention ?? "short");
@@ -419,7 +413,7 @@ export class NextSession extends OpenCodeSession {
     return model?.contextWindow > 0 ? model.contextWindow : undefined;
   }
   modelRef() {
-    return engineModelRef(this.model, this.scope);
+    return engineModelRef(this.model);
   }
   rules() {
     const deny = (action) => ({ action, resource: "*", effect: "deny" });
@@ -557,13 +551,25 @@ export class NextSession extends OpenCodeSession {
     return out;
   }
   /** The session's own agent: Botkins' prompt for this model and these flags, written into the engine's config. */
+  /**
+   * Every session runs as the one stable agent. Its prompt is the session's own, kept in the
+   * gateway's session registry (harness/next-sessions.mjs) and put in each request there, so a new
+   * chat, a changed context or a new model never rewrites the engine's config.
+   */
   async agent() {
     // The project's own guidance, as the Standard engine reads it (read on every turn, as Standard does).
     this.project = await projectContext(this.spec, this.provider.dirs.home).catch(() => "");
-    this.agentName = await this.provider.agentFor(this);
-    return this.agentName;
+    if (this.sessionId) this.register(this.sessionId);
+    return AGENT;
   }
-  /** The prompt the agent has: everything the bot is told lives there, so no instructions entry is written. */
+  /** Puts this session's prompt and addresses where the gateway finds them by the engine's session id. */
+  register(engineId) {
+    const registry = this.provider.registry;
+    if (this.engineId && this.engineId !== engineId) registry.delete(this.engineId, this);
+    this.engineId = engineId;
+    registry.set(engineId, { owner: this, bridge: this.bridgeName, prompt: this.prompt(), routes: connectionRoutes(this.spec.inference), maxOutputTokens: this.spec.maxOutputTokens });
+  }
+  /** The prompt the session runs with: everything the bot is told lives there, so no instructions entry is written. */
   prompt() {
     const plan = this.bridgeTools().some((tool) => tool.name === "update_plan");
     const instructions = (this.spec.instructions ?? "") + (plan ? "\n\n" + PLAN_INSTRUCTIONS + "\n\n" : "") + this.skills.instructions + (this.spec.context ?? "");
@@ -572,6 +578,7 @@ export class NextSession extends OpenCodeSession {
   async instruct(api, info) {
     // A resumed session goes on as the agent whose prompt matches this turn's.
     const agent = await this.agent();
+    this.register(info.id);
     if (info.agent !== agent) await api.post("/api/session/" + info.id + "/agent", { agent });
     this.appliedAgent = agent;
     // Shell commands run with the person's own environment (home, git and gh settings), as on the
@@ -643,7 +650,7 @@ export class NextSession extends OpenCodeSession {
       !this.turn &&
       !this.sending &&
       !this.releaseAfterTurn &&
-      this.provider.scoped.get(this.scope)?.owner === this &&
+      ![...this.provider.live].some((other) => other !== this && other.id === this.id) &&
       Boolean(this.provider.running) &&
       this.serverRunning === this.provider.running &&
       !this.provider.stopping
@@ -680,6 +687,7 @@ export class NextSession extends OpenCodeSession {
     this.provider.timings.deleteRetention?.(this.bridgeName);
     // A one-shot session's fitting state goes with it, so it never pushes out a chat's.
     if (this.spec.temporary && !hasReplacement()) nextContexts.delete(this.bridgeName);
+    if (this.engineId) this.provider.registry.delete(this.engineId, this);
     this.provider.forget(this);
   }
   /** The engine's subagent tool is named "subagent" and takes `agent`; events read the same as on Standard. */
@@ -719,7 +727,7 @@ export class NextEngine extends OpenCodeProvider {
   /**
    * @param options.trusted  The prompts the gateway trusts (harness/next-scrub.mjs), for tests.
    */
-  constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, results = resultFilters, timings = nextTimings, idleMs = IDLE_MS, maxWarm = MAX_WARM, ...rest }) {
+  constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, results = resultFilters, timings = nextTimings, sessions = nextSessions, idleMs = IDLE_MS, maxWarm = MAX_WARM, ...rest }) {
     super({ dataDir: join(dataDir, "next"), bridge, ...rest });
     this.dirs = engineDirs(join(dataDir, "next"));
     // While the engine downloads, each waiting turn says so (its status line), instead of seeming stuck.
@@ -727,18 +735,19 @@ export class NextEngine extends OpenCodeProvider {
     this.baseEnv = baseEnv;
     this.idleMs = idleMs;
     this.maxWarm = maxWarm;
-    this.agentPrompts = new Map();
     this.trusted = trusted;
+    // Each engine session's prompt and addresses, for the gateway (harness/next-sessions.mjs).
+    this.registry = sessions;
     // Each open session's tool-result filter, by its bridge name; the gateway runs it (harness/next-results.mjs).
     this.results = results;
     // Each open session's turn-timing callback, by its bridge name; the gateway reports request/response (harness/next-timing.mjs).
     this.timings = timings;
     // Compaction runs as the engine's compaction agent, with Botkins' (Standard's) prompt.
-    this.trusted.set(this.trustKey("compaction"), COMPACTION_SYSTEM);
-    this.bySession = new Map();
-    // Each session's connections, by its scope (providerScope): { owner, providers, compaction }.
-    // The owner is the open session that wrote them; its disposal removes them.
-    this.scoped = new Map();
+    this.trusted.set(this.dirs.root + "#compaction", COMPACTION_SYSTEM);
+    // The engine's one entry per connection, by name (engineProviders), and the compaction settings
+    // seen this run (newest last). The config changes only when these do: never per chat or turn.
+    this.connections = new Map();
+    this.compactions = new Map();
     // Every session from when it opens until it is disposed (active or parked warm), so a release
     // never misses one that is starting or parked.
     this.live = new Set();
@@ -838,12 +847,7 @@ export class NextEngine extends OpenCodeProvider {
       await warm.dispose().catch(() => {});
     }
     const session = new NextSession(this, spec);
-    // The session's connections, from Botkins' own sign-ins and keys (no second sign-in), under
-    // its own ids: another chat's address (its Claude session, its speed) never serves this one.
-    const { providers, unsupported } = engineProviders(spec.inference, session.scope, session.bridgeName, { maxOutputTokens: spec.maxOutputTokens });
-    // A newer session of the same chat takes the scope over; the older one's close leaves it be.
-    this.scoped.set(session.scope, { owner: session, providers, compaction: engineCompaction(spec.compaction) });
-    this.unsupported = unsupported;
+    this.connect(spec);
     this.live.add(session);
     return session;
   }
@@ -872,16 +876,25 @@ export class NextEngine extends OpenCodeProvider {
     session.idleTimer = null;
     await session.dispose().catch(() => {});
   }
-  /** A disposed session's agent and connections leave the config, unless a newer session of its chat owns them. */
+  /** A disposed session leaves the live set; the engine's config holds connections, not sessions, so it stays. */
   forget(session) {
     this.live.delete(session);
     if (this.warm.get(session.id) === session) this.warm.delete(session.id);
-    const scope = this.scoped.get(session.scope)?.owner === session && this.scoped.delete(session.scope);
-    const agent = this.forgetAgent(session);
-    // The file on disk follows: a disposed chat's prompt and connections leave it now, not at the
-    // next write. A newer session of the chat keeps its own, and an unstarted session whose data
-    // was never written to disk triggers no rewrite (writeConfig checks writtenConfig).
-    if ((scope || agent) && existsSync(this.dirs.file)) this.writeConfig();
+  }
+  /**
+   * Adds a session's connections and compaction to the engine's config, rewriting it only when they
+   * change it (a connection or model the engine hasn't been given, or a new compaction setting).
+   */
+  connect(spec) {
+    const { providers, unsupported } = engineProviders(spec.inference);
+    for (const [name, entry] of Object.entries(providers)) this.connections.set(name, entry);
+    this.unsupported = unsupported;
+    const compaction = engineCompaction(spec.compaction);
+    const key = JSON.stringify(compaction);
+    this.compactions.delete(key);
+    this.compactions.set(key, compaction);
+    while (this.compactions.size > 16) this.compactions.delete(this.compactions.keys().next().value);
+    if (existsSync(this.dirs.file) || this.running) this.writeConfig();
   }
   /** Lets go of open or warm sessions: an idle one now, one in a turn or still starting (with `busy`) when that ends. */
   async releaseSessions({ busy = false } = {}) {
@@ -901,70 +914,17 @@ export class NextEngine extends OpenCodeProvider {
     await Promise.all([...this.live].filter((session) => session.id === sessionId).map((session) => session.dispose().catch(() => {})));
     await super.deleteSession(sessionId);
   }
-  /** The agent for a session's prompt, written into the config before the session uses it. */
-  async agentFor(session) {
-    const prompt = session.prompt();
-    // The id covers what the agent's config is made of: its prompt and its chat's connections and
-    // compaction, so waiting for a new agent is waiting for the config that has them. Not the
-    // scope's owner, whose fields change as the session runs.
-    const scope = this.scoped.get(session.scope);
-    const id = agentId(session.id, prompt + "\0" + JSON.stringify(scope ? { providers: scope.providers, compaction: scope.compaction } : null));
-    const held = this.bySession.get(session.id);
-    const previous = held?.id;
-    // The chat's newest session to ask owns its agent, so an older one's close leaves it be.
-    if (previous === id && this.agentPrompts.has(id) && existsSync(this.dirs.file)) {
-      held.owner = session;
-      return id;
-    }
-    this.agentPrompts.set(id, prompt);
-    // The gateway forwards a request only when its system prompt is one Botkins wrote here.
-    this.trusted.set(this.trustKey(id), prompt);
-    if (previous && previous !== id) {
-      this.agentPrompts.delete(previous);
-      this.trusted.delete(this.trustKey(previous));
-    }
-    this.bySession.set(session.id, { id, owner: session });
-    this.writeConfig();
-    await this.awaitAgent(session.location, id);
-    return id;
-  }
-  forgetAgent(session) {
-    const held = this.bySession.get(session.id);
-    // Only the chat's current session owns its agent: an older one closing leaves a newer one's be.
-    if (!held || held.owner !== session) return false;
-    const { id } = held;
-    this.bySession.delete(session.id);
-    this.agentPrompts.delete(id);
-    this.trusted.delete(this.trustKey(id));
-    return true;
-  }
-  /** This engine's key for an agent in the shared trusted-prompt registry. */
-  trustKey(id) {
-    return this.dirs.root + "#" + id;
-  }
   writeConfig({ force = false } = {}) {
-    const scopes = [...this.scoped.values()];
-    const providers = Object.assign({}, ...scopes.map((scope) => scope.providers));
+    const providers = Object.fromEntries(this.connections);
     // The engine has one compaction setting: Botkins' is the computer's, the same for every chat.
-    // Its kept tokens are set only when every live chat would keep the same; else the engine's default.
-    const compaction = sharedCompaction(scopes.map((scope) => scope.compaction));
-    const config = engineConfig({ providers, agents: this.agentPrompts, compaction, defaultAgent: this.agentPrompts.size ? [...this.agentPrompts.keys()].at(-1) : AGENT });
+    // Its kept tokens are set only when every setting seen would keep the same; else the engine's default.
+    const compaction = sharedCompaction([...this.compactions.values()]);
+    const config = engineConfig({ providers, compaction });
     const text = JSON.stringify(config, null, 2);
     if (!force && this.writtenConfig === text && existsSync(this.dirs.file)) return false;
     writeEngineConfig(this.dirs, config);
     this.writtenConfig = text;
     return true;
-  }
-  /** The engine reloads its config on its own: a new agent is waited for, so the session never starts as another. */
-  async awaitAgent(location, id) {
-    if (!this.running) return;
-    const deadline = Date.now() + AGENT_WAIT_MS;
-    for (;;) {
-      const listed = await this.agents(location).catch(() => []);
-      if (listed.includes(id)) return;
-      if (Date.now() > deadline) throw new Error("The Botkins harness couldn't load this chat's prompt. Try again.");
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
   }
   async stop() {
     this.stopping = true;
@@ -980,15 +940,11 @@ export class NextEngine extends OpenCodeProvider {
         this.results.delete(session.bridgeName, session.resultFilter);
         this.timings.delete(session.bridgeName, session.timingHook);
         this.timings.deleteRetention?.(session.bridgeName);
+        if (session.engineId) this.registry.delete(session.engineId, session);
       }
       await super.stop();
       this.warm.clear();
       this.live.clear();
-      this.scoped.clear();
-      for (const id of this.agentPrompts.keys()) this.trusted.delete(this.trustKey(id));
-      this.trusted.set(this.trustKey("compaction"), COMPACTION_SYSTEM);
-      this.agentPrompts.clear();
-      this.bySession.clear();
       this.writtenConfig = null;
       // The config holds this run's gateway secret: it doesn't outlive the server.
       removeEngineConfig(this.dirs);
