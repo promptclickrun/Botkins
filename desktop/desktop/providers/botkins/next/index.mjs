@@ -92,7 +92,7 @@ export class NextSession extends OpenCodeSession {
   }
   async close() {
     await super.close();
-    this.provider.forgetAgent(this);
+    this.provider.forget(this);
   }
   /** The engine's subagent tool is named "subagent" and takes `agent`; events read the same as on Standard. */
   received(event) {
@@ -129,8 +129,12 @@ export class NextEngine extends OpenCodeProvider {
     this.baseEnv = baseEnv;
     this.agentPrompts = new Map();
     this.bySession = new Map();
-    // Each session's connections, by its scope (providerScope): { providers, compaction }.
+    // Each session's connections, by its scope (providerScope): { owner, providers, compaction }.
+    // The owner is the open session that wrote them; its close removes them.
     this.scoped = new Map();
+    // Every session from when it opens until it closes, starting or not (this.open has a session
+    // only once the engine has it), so a release never misses one that is still starting.
+    this.live = new Set();
     this.unsupported = [];
   }
   /** The environment the bot's shell commands start from: the person's own. */
@@ -178,16 +182,24 @@ export class NextEngine extends OpenCodeProvider {
     // The session's connections, from Botkins' own sign-ins and keys (no second sign-in), under
     // its own ids: another chat's address (its Claude session, its speed) never serves this one.
     const { providers, unsupported } = engineProviders(spec.inference, session.scope);
-    this.scoped.set(session.scope, { providers, compaction: engineCompaction(spec.compaction) });
+    // A newer session of the same chat takes the scope over; the older one's close leaves it be.
+    this.scoped.set(session.scope, { owner: session, providers, compaction: engineCompaction(spec.compaction) });
     this.unsupported = unsupported;
+    this.live.add(session);
     return session;
   }
-  /** Lets go of open sessions: an idle one now, one in a turn (with `busy`) when its turn ends. */
+  /** A closed session's agent and connections leave the config, unless a newer session of its chat owns them. */
+  forget(session) {
+    this.live.delete(session);
+    if (this.scoped.get(session.scope)?.owner === session) this.scoped.delete(session.scope);
+    this.forgetAgent(session);
+  }
+  /** Lets go of open sessions: an idle one now, one in a turn or still starting (with `busy`) when that ends. */
   async releaseSessions({ busy = false } = {}) {
-    await Promise.all([...this.open.values()].map((session) => this.releaseOne(session, busy)));
+    await Promise.all([...this.live].map((session) => this.releaseOne(session, busy)));
   }
   async releaseSession(sessionId, { busy = false } = {}) {
-    await Promise.all([...this.open.values()].filter((session) => session.id === sessionId).map((session) => this.releaseOne(session, busy)));
+    await Promise.all([...this.live].filter((session) => session.id === sessionId).map((session) => this.releaseOne(session, busy)));
   }
   async releaseOne(session, busy) {
     if (session.turn || session.sending) {
@@ -213,7 +225,8 @@ export class NextEngine extends OpenCodeProvider {
   }
   forgetAgent(session) {
     const id = this.bySession.get(session.id);
-    if (!id) return;
+    // Only the chat's current session owns its agent: an older one closing leaves a newer one's be.
+    if (!id || session.agentName !== id) return;
     this.bySession.delete(session.id);
     this.agentPrompts.delete(id);
   }
@@ -237,6 +250,10 @@ export class NextEngine extends OpenCodeProvider {
   }
   async stop() {
     await super.stop();
+    this.live.clear();
+    this.scoped.clear();
+    this.agentPrompts.clear();
+    this.bySession.clear();
     // The config holds this run's gateway secret: it doesn't outlive the server.
     removeEngineConfig(this.dirs);
   }

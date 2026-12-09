@@ -21,6 +21,8 @@ import { BotkinsHarnessSession } from "../desktop/providers/botkins/host/runtime
 import { AUTONOMY_GUIDANCE } from "../desktop/preferences.mjs";
 
 const PASSWORD = "engine-password";
+/** Secrets that may sit in the app's environment; none may reach the engine or a shell command. */
+const SYNTHETIC_SECRETS = { ANTHROPIC_API_KEY: "synthetic-ant", OPENAI_API_KEY: "synthetic-oai", GH_TOKEN: "synthetic-gh", GITHUB_TOKEN: "synthetic-github", AWS_ACCESS_KEY_ID: "synthetic-aws-id", AWS_SECRET_ACCESS_KEY: "synthetic-aws-secret", NPM_TOKEN: "synthetic-npm", SOME_SERVICE_SECRET: "synthetic-other" };
 const SECRET = "gateway-secret-value";
 
 /** Botkins' connections as harness/index.mjs session() gives them to a Pi-compatible harness. */
@@ -92,9 +94,12 @@ test("the engine starts in Botkins' own folders, with the parent's engine settin
   assert.equal(env.OPENCODE_SERVER_PASSWORD, PASSWORD);
   assert.equal(env.PATH, "/usr/bin");
   assert.equal(env.LANG, "en_US.UTF-8");
-  // The bot's shell commands get the person's own home (git, gh), never the engine's settings.
-  const shell = shellEnv({ PATH: "/usr/bin", HOME: "/home/someone", GH_TOKEN: "gho", OPENCODE_CONFIG: "/x", EMPTY: undefined });
-  assert.deepEqual(shell, { PATH: "/usr/bin", HOME: "/home/someone", GH_TOKEN: "gho" });
+  // The bot's shell commands get the person's own home and XDG folders (git, gh), through the
+  // Standard engine's allowlist: no key or token of the app's environment.
+  const shell = shellEnv({ PATH: "/usr/bin", HOME: "/home/someone", XDG_CONFIG_HOME: "/home/someone/.config", LANG: "C", GH_TOKEN: "gho", OPENCODE_CONFIG: "/x", EMPTY: undefined, ...SYNTHETIC_SECRETS });
+  assert.deepEqual(shell, { PATH: "/usr/bin", HOME: "/home/someone", XDG_CONFIG_HOME: "/home/someone/.config", LANG: "C" });
+  const engine = engineEnv({ PATH: "/usr/bin", ...SYNTHETIC_SECRETS }, dirs, { password: PASSWORD });
+  for (const value of Object.values(SYNTHETIC_SECRETS)) assert.ok(!Object.values(engine).includes(value) && !Object.values(shell).includes(value), value);
   // Nothing in the environment points at the person's own engine folders.
   assert.ok(!Object.values(env).some((value) => /\/home\/someone\/(\.config|\.local\/share|\.opencode)/.test(value)));
 });
@@ -216,7 +221,7 @@ async function nextSetup(t, play) {
   const dataDir = join(dir, "botkins-harness");
   const dirs = engineDirs(join(dataDir, "next"));
   const fake = await fakeEngine(t, dirs.file, play);
-  const next = new NextEngine({ dataDir, bridge, baseEnv: { PATH: "/usr/bin", HOME: "/home/person", OPENCODE_CONFIG: "/home/person/oc.json" }, connect: async () => ({ url: fake.url, password: PASSWORD }), install: { locate: async () => ({ file: "/managed/opencode", version: ENGINE.version }) } });
+  const next = new NextEngine({ dataDir, bridge, baseEnv: { PATH: "/usr/bin", HOME: "/home/person", OPENCODE_CONFIG: "/home/person/oc.json", ...SYNTHETIC_SECRETS }, connect: async () => ({ url: fake.url, password: PASSWORD }), install: { locate: async () => ({ file: "/managed/opencode", version: ENGINE.version }) } });
   let engine = "next";
   const provider = new BotkinsHarnessProvider({ dataDir, engine: () => engine, next });
   t.after(() => Promise.all([next.stop(), bridge.stop()]));
@@ -427,6 +432,9 @@ test("a Next session's shell commands get the person's own environment; the engi
   assert.equal(created.environment.HOME, "/home/person");
   assert.equal(created.environment.PATH, "/usr/bin");
   assert.equal(created.environment.OPENCODE_CONFIG, undefined);
+  // The payload sent to the engine holds none of the app's secrets.
+  const sent = JSON.stringify(log.requests);
+  for (const value of Object.values(SYNTHETIC_SECRETS)) assert.ok(!sent.includes(value), value);
   // A sources-only session runs no shell commands, so it is given no environment.
   const sources = await provider.openSession(spec({ sessionId: "sources", sourcesOnly: true }));
   await sources.send({ prompt: "Hi" });
@@ -485,4 +493,52 @@ test("the engine's model-family prompts never apply: every Next agent sets its o
   // `system` of its own; a live v2.3.2 capture showed it for an agent without one and never with one.
   const config = engineConfig({ providers: {}, agents: new Map([["botkins-a", "A"], ["botkins-b", "B"]]), defaultAgent: "botkins-a" });
   for (const [id, agent] of Object.entries(config.agents)) assert.ok(agent.disabled || (typeof agent.system === "string" && agent.system.length > 0), id);
+});
+
+test("a release while a Next session is still starting lets it go once its startup and turn end", async (t) => {
+  const { provider, next, log } = await nextSetup(t);
+  // Startup waits here: the engine is still installing or starting.
+  let resume;
+  const paused = new Promise((resolve) => (resume = resolve));
+  const original = next.server.bind(next);
+  next.server = async () => (await paused, original());
+  const session = await provider.openSession(spec({ sessionId: "starting" }));
+  const sending = session.send({ prompt: "Hi" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(next.open.size, 0, "not yet attached");
+  await provider.releaseSessions({ busy: true });
+  assert.equal(session.releaseAfterTurn, true, "the starting session is marked for release");
+  resume();
+  await sending;
+  assert.equal(next.open.size, 0);
+  assert.equal(next.live.size, 0);
+  assert.ok(log.sessions.size >= 1);
+});
+
+test("each chat's connections leave the engine config when its session closes, and a replaced session doesn't take the newer one's", async (t) => {
+  const { provider, next, dirs } = await nextSetup(t);
+  const providersInConfig = () => Object.keys(JSON.parse(readFileSync(dirs.file, "utf8")).providers);
+  // Many chats open and close: what the config holds stays bounded.
+  for (let i = 0; i < 6; i++) {
+    const session = await provider.openSession(spec({ sessionId: "chat-" + i }));
+    await session.send({ prompt: "Hi" });
+    await session.close();
+  }
+  assert.equal(next.scoped.size, 0);
+  assert.equal(next.agentPrompts.size, 0);
+  // A chat's session is replaced while the old one is still open (a new turn opens a new session).
+  const old = await provider.openSession(spec({ sessionId: "chat-r" }));
+  await old.send({ prompt: "Hi" });
+  const current = await provider.openSession(spec({ sessionId: "chat-r" }));
+  await current.send({ prompt: "Again" });
+  await old.close();
+  // The newer session keeps its connections and its agent.
+  assert.equal(next.scoped.get(current.scope)?.owner, current);
+  assert.ok(next.agentPrompts.has(current.agentName));
+  next.writeConfig();
+  assert.ok(providersInConfig().every((id) => id.endsWith("--" + current.scope)) && providersInConfig().length > 0);
+  await current.close();
+  assert.equal(next.scoped.size, 0);
+  assert.equal(next.agentPrompts.size, 0);
+  assert.equal(next.live.size, 0);
 });

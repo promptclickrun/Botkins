@@ -30,18 +30,15 @@ export function engineDirs(dataDir) {
   };
 }
 
-/** The keys of the parent environment that are never passed on: the engine's own settings, and other tools' keys. */
-const DROPPED = /^(OPENCODE_|XDG_|ANTHROPIC_|OPENAI_|OPENROUTER_|GEMINI_|GOOGLE_|AZURE_|AWS_|GROQ_|MISTRAL_|DEEPSEEK_|XAI_|TOGETHER_|FIREWORKS_|CEREBRAS_|GITHUB_TOKEN$|GH_TOKEN$|COPILOT_)/i;
-
 /**
- * The engine's environment. The person's PATH, locale and shell come through for the bot's shell
- * commands; HOME and the XDG folders point at Botkins' own engine folders, every OPENCODE_* the
- * parent had is dropped, and the engine's project config, Claude Code files, sharing, updates and
- * free models are switched off.
+ * The engine's environment. Only the allowlisted keys of the parent come through (shellEnv: PATH,
+ * locale, shell, system folders), so no key, token or OPENCODE_* setting reaches the engine; HOME
+ * and the XDG folders point at Botkins' own engine folders, and the engine's project config,
+ * Claude Code files, sharing, updates and free models are switched off.
  */
 export function engineEnv(base, dirs, { password }) {
-  const env = {};
-  for (const [key, value] of Object.entries(base ?? {})) if (value !== undefined && !DROPPED.test(key)) env[key] = value;
+  // The same allowlist as the shell's: no key or token in the app's environment reaches the engine.
+  const env = shellEnv(base);
   // Shell commands don't run in this environment: each session gives them the person's own (shellEnv).
   return {
     ...env,
@@ -112,9 +109,16 @@ export function providerScope(sessionId) {
  */
 export function shellEnv(base) {
   const env = {};
-  for (const [key, value] of Object.entries(base ?? {})) if (typeof value === "string" && !/^OPENCODE_/i.test(key)) env[key] = value;
+  for (const [key, value] of Object.entries(base ?? {})) if (typeof value === "string" && SHELL_ALLOWED.test(key)) env[key] = value;
   return env;
 }
+
+/**
+ * What the bot's shell gets from the app's environment: the Standard engine's allowlist
+ * (providers/botkins/index.mjs launch), plus the person's XDG folders so git and gh find their
+ * settings. Nothing else, so no key or token in the app's environment reaches a shell command.
+ */
+const SHELL_ALLOWED = /^(path|home|userprofile|systemroot|windir|comspec|pathext|appdata|localappdata|temp|tmp|tmpdir|lang|lc_.*|shell|xdg_(config|data|state|cache)_home|xdg_runtime_dir)$/i;
 
 /**
  * The person's connected providers, as the engine's providers. Each is a connection to Botkins'

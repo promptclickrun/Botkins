@@ -43,7 +43,7 @@ const model = createServer((request, response) => {
     const chunk = (data) => response.write("data: " + JSON.stringify(data) + "\n\n");
     // The main agent's first request runs one shell command; the next one answers.
     if (parsed?.tools?.length && !parsed.messages.some((m) => m.role === "tool")) {
-      const command = "echo HOME=$HOME; echo XDG=$XDG_CONFIG_HOME; echo PW=$OPENCODE_SERVER_PASSWORD; git config --global user.name";
+      const command = "echo HOME=$HOME; echo XDG=$XDG_CONFIG_HOME; echo PW=$OPENCODE_SERVER_PASSWORD; git config --global user.name; env | grep -c synthetic-live || true";
       chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "shell", arguments: JSON.stringify({ command, description: "Show the environment" }) } }] } }] });
       chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 600, completion_tokens: 20, total_tokens: 620 } });
       return response.end("data: [DONE]\n\n");
@@ -63,7 +63,7 @@ const SECRET_FOR_ENGINE = botkinsGateway.secret;
 const dataDir = join(root, "botkins-harness");
 const install = new EngineInstall({ dir: join(dataDir, "next", "bin"), ...(process.env.BOTKINS_NEXT_BINARY && { onPath: async () => process.env.BOTKINS_NEXT_BINARY }) });
 const bridge = new ToolBridge();
-const engine = new NextEngine({ dataDir, bridge, install, baseEnv: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), OPENCODE_CONFIG: join(home, ".config", "opencode", "opencode.json"), LANG: "C.UTF-8" } });
+const engine = new NextEngine({ dataDir, bridge, install, baseEnv: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), OPENCODE_CONFIG: join(home, ".config", "opencode", "opencode.json"), LANG: "C.UTF-8", ANTHROPIC_API_KEY: "synthetic-live-ant", GH_TOKEN: "synthetic-live-gh", AWS_SECRET_ACCESS_KEY: "synthetic-live-aws" } });
 const started = Date.now();
 const approvals = [];
 let failed = false;
@@ -127,6 +127,7 @@ try {
   assert.match(shellOutput, new RegExp("XDG=" + join(home, ".config") + "\\n"));
   assert.ok(!shellOutput.includes(engine.dirs.root), "the shell never sees the engine's own folders");
   assert.match(shellOutput, /PW=\n/);
+  assert.ok(!/synthetic-live/.test(shellOutput) && /\n0\n?$/.test(shellOutput), "no secret of the app's environment reached the shell");
   assert.ok(Object.keys(JSON.parse(config).providers).every((id) => id.startsWith("botkins-live--")));
   await session.close();
 } catch (error) {

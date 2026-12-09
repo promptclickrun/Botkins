@@ -23,9 +23,10 @@ engine ran is told again from Botkins' own transcript (`engines.json` remembers 
     `OPENCODE_*` and model key of the parent is dropped, and project config and Claude Code files are
     off (`next/config.mjs` `engineEnv`). The person's `~/.config/opencode`, `~/.local/share/opencode`,
     `~/.opencode`, a project `opencode.json` or `.opencode/`, AGENTS.md and CLAUDE.md never load.
-    Only the server runs this way: each session's shell commands get the person's own environment
-    (`shellEnv`, set with the engine's session environment call), so git, gh and other tools read
-    the person's home and settings, as on Standard. The engine's own `OPENCODE_*` variables stay out.
+    Only the server runs this way: each session's shell commands get the person's own home, XDG
+    folders, PATH and locale (`shellEnv`, set with the engine's session environment call), so git
+    and gh read the person's settings. Both the shell and the engine get only Standard's env
+    allowlist: no key or token from the app's environment reaches either.
   - *Prompt.* Each session runs as its own hidden primary agent whose `system` is `botkinsHarnessPrompt`
     for its model and flags, with the bot's instructions, skills and memory. `build`, `plan`, `general`
     and `explore` are disabled. The prompt is built from the same sections as Standard's (Pi's tool
@@ -44,8 +45,10 @@ engine ran is told again from Botkins' own transcript (`engines.json` remembers 
     the run's gateway secret, in a 0600 config that is removed when the engine stops. A connection
     whose API the engine can't speak is left out. Each session's connections are its own entries
     (`<name>--<scope>`), because the gateway address is per session (Claude's `/s/<chat>`, a speed's path).
-  - *Release.* `releaseSessions` and a single release from outside close idle Next sessions now and
-    busy ones when their turn ends. The pool's own idle and capacity releases stay with Standard.
+  - *Release.* `releaseSessions` and a single release from outside close idle Next sessions now, and
+    busy or still-starting ones when their turn ends (`live` tracks every session from open to close).
+    The pool's own idle and capacity releases stay with Standard. A closed session's connections and
+    agent leave the config, unless a newer session of the same chat owns them.
   - *Compaction.* `compaction.triggerPercent` becomes the engine's `compaction.buffer` (the share of
     the window kept free). `keepPercent` has no equivalent and is not mapped.
   - *Tool search.* Claude models use the bridge's tool_search, not the gateway's in-request deferral,
