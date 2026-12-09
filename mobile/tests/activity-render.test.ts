@@ -105,14 +105,27 @@ test("a mounted live chip stops both motion loops offscreen and restarts them on
   const start = (name: string) => () => { loops.add(name); return () => loops.delete(name); };
   const value = { setValue() {}, interpolate: () => 0 };
   const pieces = {
-    "react-native": { View: "View", Animated: { View: "NativeAnimated" }, StyleSheet: {}, useAnimatedValue: () => value },
+    "react-native": {
+      View: "View",
+      Animated: {
+        View: "NativeAnimated",
+        timing: () => ({}),
+        loop: () => ({
+          start() { loops.add("spinner"); },
+          stop() { loops.delete("spinner"); },
+        }),
+      },
+      Easing: { linear: (t: number) => t },
+      StyleSheet: {},
+      useAnimatedValue: () => value,
+    },
     "react-native-svg": { __esModule: true, default: "Svg", Line: "Line", Defs: "Defs", LinearGradient: "Gradient", Stop: "Stop", Rect: "Rect" },
   };
   const motion = { useMotion: (on: boolean) => on, useLoopLedger() {} };
   const shimmer = phoneModule("../src/ui/Shimmer", { ...pieces, "./useMotion": motion, "./shimmerSteps": { startShimmerSteps: start("shimmer") }, "@react-native-masked-view/masked-view": "Mask" });
   const chip = phoneModule("../src/features/chat/IslandChip", {
     ...pieces, "@/ui": ui, "@/ui/useMotion": motion, "@/ui/Shimmer": shimmer, "@/ui/BotAvatar": { useReducedMotion: () => false },
-    "@/ui/workSteps": { startSteps: start("spinner") }, "lucide-react-native": { Check: "Check" },
+    "lucide-react-native": { Check: "Check" },
     "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, Easing: { bezier: () => undefined }, ReduceMotion: {}, useSharedValue: (value) => ({ value }), useAnimatedStyle: () => ({}), withTiming: (v) => v },
   });
   const { Island } = islandModule({ "./IslandChip": chip, "./useElapsedClock": { useElapsedClock: () => 0 }, "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "folded", thinking: "folded" }) } });

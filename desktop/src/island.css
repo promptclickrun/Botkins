@@ -130,14 +130,14 @@
   overflow: visible;
   transition: opacity 0.24s, transform 0.42s var(--island-ease);
 }
-/* The spinner: 8 rays at stepped opacities, turned a ray at a time (8 steps per 0.8 s). */
+/* The spinner: 8 rays at stepped opacities, turning smoothly while running. */
 .island-rays {
   stroke: var(--island-blue);
   stroke-width: 1.1;
   stroke-linecap: round;
 }
 .island-chip[data-state="run"] .island-rays {
-  animation: island-spin 0.8s steps(8) infinite;
+  animation: island-spin 0.85s linear infinite;
   animation-play-state: var(--visible-animation-state, paused);
 }
 .island-check {
