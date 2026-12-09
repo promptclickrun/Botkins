@@ -6,22 +6,63 @@ import { PullRequestSheet } from "./PullRequestSheet";
 import { MenuView } from "@react-native-menu/menu";
 import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import { Ellipsis, Globe } from "lucide-react-native";
-import { useEffect } from "react";
+import { Ellipsis, Globe, RefreshCw, TriangleAlert } from "lucide-react-native";
+import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import type { PanePanel } from "@/link/types";
 import { useBots, usePart, useWatchedChat } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
-import { Blocks, Button, Chip, Dot, EmptyState, HtmlFrame, Sheet, space, T, useTheme } from "@/ui";
+import { api, attempt, freshSync } from "@/state/link";
+import { Blocks, Button, Chip, Dot, EmptyState, HtmlFrame, LoadingGrid, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { handToChat } from "./inbox";
-import { paneFront, paneUrl } from "./pane";
+import { askForPage, paneBody, paneFront, paneUrl } from "./pane";
 import { PaneDevice } from "./PaneDevice";
 import { PaneScreen } from "./PaneScreen";
 import { paneClosed, paneOpened } from "./usePane";
 
+/**
+ * A view whose page the computer hasn't named yet (its panel came before its page, or the page was
+ * replaced): a loading grid while it may still come, then a clear error with a retry. Never blank.
+ */
+function PageComing() {
+  const { colors } = useTheme();
+  // Each try asks the computer for the chat again (a fresh sync), then waits for the page.
+  const [tries, setTries] = useState(0);
+  const [ended, setEnded] = useState<"synced" | "offline" | null>(null);
+  useEffect(() => {
+    let live = true;
+    setEnded(null);
+    void askForPage(freshSync, (ms) => new Promise((done) => setTimeout(done, ms))).then((how) => live && setEnded(how));
+    return () => {
+      live = false;
+    };
+  }, [tries]);
+  if (!ended)
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+        <LoadingGrid label="Loading this view" />
+      </View>
+    );
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, margin: space.xl, padding: space.md, borderRadius: 12, backgroundColor: colors.sunken }} accessibilityRole="alert">
+      <TriangleAlert size={18} color={colors.muted} strokeWidth={2} />
+      <T variant="footnote" color="muted" style={{ flex: 1 }}>
+        {ended === "offline" ? "This view didn't load: the computer didn't answer." : "This view didn't load: the computer hasn't sent its page."}
+      </T>
+      <Tap onPress={() => setTries((n) => n + 1)} accessibilityLabel="Try again" style={{ flexDirection: "row", alignItems: "center", gap: 5, minHeight: 30 }}>
+        <RefreshCw size={14} color={colors.ink} strokeWidth={2.2} />
+        <T variant="footnote" weight="600">
+          Try again
+        </T>
+      </Tap>
+    </View>
+  );
+}
+
 function Body({ panel, chatId }: { panel: PanePanel; chatId: string }) {
   const { colors } = useTheme();
-  if (panel.kind === "rich_ui" && panel.frame)
+  const body = paneBody(panel);
+  if (body === "page-coming") return <PageComing />;
+  if (body === "page" && panel.frame)
     return (
       <HtmlFrame
         frame={panel.frame}
@@ -35,7 +76,7 @@ function Body({ panel, chatId }: { panel: PanePanel; chatId: string }) {
         }}
       />
     );
-  if (panel.kind === "table" && panel.columns?.length)
+  if (body === "table" && panel.columns?.length)
     return (
       <ScrollView contentContainerStyle={{ padding: space.lg }}>
         <Blocks blocks={[{ type: "table", columns: panel.columns, rows: panel.rows ?? [] }]} />

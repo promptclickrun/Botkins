@@ -22,8 +22,9 @@ import { ROUTER_PATTERNS } from "./router.mjs";
 
 /** What a subagent_run child is called to a plugin hook (`agentType`, `agentName`); a Copilot `task` child says its agent type. */
 export const SUBAGENT_TYPE = "botkins-subagent";
-export const MAX_SUBAGENTS = 16;
-export const MAX_PARALLEL = 8;
+// Guards against a runaway reply only, not a throttle: a bot can fan work out widely, and launch again next reply.
+export const MAX_SUBAGENTS = 64;
+export const MAX_PARALLEL = 32;
 /**
  * Says that setModel takes the scope "subagents": the Default subagents model
  * (`settings.subagentModel`), which a subagent runs on when its caller names no model.
@@ -125,7 +126,7 @@ export class Subagents {
     if (chat?.helper || chat?.subagent || chat?.panelId || run?.panelId) return "";
     return (
       "\n\n## Subagents\n" +
-      "subagent_run hands a focused task to an isolated worker (`tasks` runs up to 8 in parallel; `async: true` runs it in the background for subagent_status, subagent_wait and subagent_stop). " +
+      "subagent_run hands a focused task to an isolated worker (`tasks` runs up to " + MAX_PARALLEL + " in parallel; `async: true` runs it in the background for subagent_status, subagent_wait and subagent_stop). " +
       (this.ws.state.settings.subagentModel?.model
         ? "It runs on the default subagents model (" + modelName(this.ws.state.settings.subagentModel) + ") unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). "
         : "It runs on your model unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). Give simple or bulk work a cheaper, faster model. ") +
@@ -166,7 +167,7 @@ export class Subagents {
         family: "subagents",
         description:
           "Run one or more isolated Botkins subagents using Botkins' configured providers and models. " +
-          "Pass `task` for a single child, or `tasks` (up to 8) to run independent children in parallel. " +
+          "Pass `task` for a single child, or `tasks` (up to " + MAX_PARALLEL + ") to run independent children in parallel. " +
           "A child keeps working after this turn. Its undelivered result comes back to this chat. By default waits up to four minutes; pass `async: true` to return immediately with IDs for subagent_status/subagent_wait.",
         parameters: {
           type: "object",
@@ -183,7 +184,7 @@ export class Subagents {
             async: { type: "boolean", description: "When true, start in the background and return subagent IDs immediately." },
             tasks: {
               type: "array",
-              description: "Run multiple independent subagents in parallel (max 8).",
+              description: "Run multiple independent subagents in parallel (max " + MAX_PARALLEL + ").",
               items: {
                 type: "object",
                 properties: {

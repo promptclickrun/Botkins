@@ -5,11 +5,12 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { schemeMeta } from "../link-host/frame-look.mjs";
 import { LinkHost } from "../link-host/index.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { type FetchLike, LinkClient, pair } from "../src/link/client";
 import type { ChatDetail, Meta } from "../src/link/types";
-import { AnswerPace, FRAME_CSP, allowsLoad, clampHeight, frameColors, framePage, frameScript, inlineJson, readFrameMessage, STATE_LIMITS, STATE_PACE_MS, statePatch, StatePace } from "../src/ui/frame";
+import { AnswerPace, FRAME_CSP, NESTED_FRAME_GUARD, allowsLoad, clampHeight, frameColors, framePage, frameScript, inlineJson, readFrameMessage, STATE_LIMITS, STATE_PACE_MS, statePatch, StatePace } from "../src/ui/frame";
 
 const theme = { mode: "dark" as const, colors: frameColors({ ink: "#ffffff", muted: "#aaaaaa", surface: "#111111", sunken: "#000000", accent: "#ef9e78", line: "#333333" }) };
 
@@ -32,12 +33,115 @@ test("the page gets its data, the theme's colors and the same bridge names as on
   const page = framePage("<p>hi</p>", { title: "T", items: [1, 2] }, theme);
   assert.ok(page.includes('const data = {"title":"T","items":[1,2]};'));
   assert.ok(page.includes('let mode = "dark";'));
-  assert.ok(page.includes("color-scheme:dark;--ink:#ffffff;"));
+  assert.ok(page.includes(":root{--ink:#ffffff;"));
   assert.ok(page.includes("--accent:#ef9e78"));
   for (const name of ['"botkins"', '"commander"', '"bighelp"', "getData", "onData", "sendAnswer", "sendMessage", "openLink", "onTheme"]) assert.ok(page.includes(name), name);
   // In a card the chat scrolls, not the view; full screen the page scrolls by itself.
   assert.ok(page.includes("html{overflow:hidden}"));
   assert.ok(!framePage("<p>hi</p>", null, theme, { fill: true }).includes("html{overflow:hidden}"));
+});
+
+// Light and dark (link-host/frame-look.mjs): the app's look only where the page set none of its own.
+const styleOf = (page: string) => page.slice(page.indexOf("<style>"), page.indexOf("</style>"));
+const lookOf = (page: string) => /const look = "(\w+)";/.exec(page)?.[1];
+
+test("a page with no colors of its own takes the app's scheme, text color and a clear background", () => {
+  for (const mode of ["light", "dark"] as const) {
+    const page = framePage("<h1>Hi</h1><p>Plain text</p>", null, { ...theme, mode });
+    assert.equal(lookOf(page), "app");
+    assert.ok(page.includes('<meta name="color-scheme" content="light dark">'));
+    assert.ok(styleOf(page).includes(":where(:root){color-scheme:" + mode + ";color:var(--ink)}:where(html,body){background:transparent}"), mode);
+  }
+  // Colors only from the app's variables are the app's look too.
+  assert.equal(lookOf(framePage("<style>body{color:var(--ink);background:var(--surface)}</style>x", null, theme)), "app");
+});
+
+test("data with the bridge's marker words stays data, and the nested-frame guard runs in a script of its own", () => {
+  const data = { a: "__LOOK__", b: "__MODE__", c: "__DATA__" };
+  const page = framePage("<p>x</p>", data, theme);
+  // Each script parses, so the guard and the bridge both run.
+  const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+  assert.equal(scripts.length, 2);
+  assert.ok(scripts[0]!.includes(NESTED_FRAME_GUARD.trim()) && !scripts[0]!.includes("ReactNativeWebView"));
+  for (const code of scripts) assert.doesNotThrow(() => new Function(code), code.slice(0, 60));
+  assert.ok(scripts[1]!.includes("const data = " + inlineJson(data) + ";"));
+  assert.ok(scripts[1]!.includes('const look = "app";') && scripts[1]!.includes('let mode = "dark";'));
+});
+
+test("markup can't make a shadow root the nested-frame guard can't see, and the page's own shadowRoot code is untouched", () => {
+  const page = framePage('<div><template shadowrootmode="open"><iframe src="about:blank"></iframe></template></div><template ShadowRootMode="open"></template>', null, theme);
+  const body = page.slice(page.indexOf("<body>"));
+  assert.ok(body.includes('data-no-shadowrootmode="open"') && body.includes('data-no-ShadowRootMode="open"'));
+  const code = '<script>const el = document.getElementById("host"); el.shadowRoot.textContent = "ready";</script><p>shadowRoot</p>';
+  const served = framePage(code, null, theme);
+  assert.ok(served.includes(code), "scripts and text keep the word");
+  const own = [...served.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)![1]!;
+  assert.doesNotThrow(() => new Function(own));
+});
+
+test("a page's own custom properties are its own colors; only the app's tokens are the app's", () => {
+  const look = (html: string) => /const look = "(\w+)";/.exec(framePage(html, null, theme))?.[1];
+  assert.equal(look("<style>:root{--bg:#fff}body{background:var(--bg)}</style><p>Text</p>"), "own");
+  assert.equal(look("<style>body{color:var(--brand)}</style>"), "own");
+  assert.equal(look("<style>:root{--surface:#fff}body{background:var(--surface)}</style>"), "own", "a token the page redefines is its own");
+  assert.equal(look("<style>body{background:var(--surface, #fff)}</style>"), "own", "a literal fallback");
+  assert.equal(look("<style>body{color:var(--ink);background:var(--surface)}</style>"), "app");
+  // An own page keeps every token the app sends a view, in light.
+  const page = framePage("<style>body{background:#fff} p{color:var(--success)}</style>", null, theme);
+  for (const token of Object.keys(frameColors({}))) assert.ok(new RegExp("[{;]" + token + ":#[0-9a-f]{6}[;}]").test(page.slice(page.indexOf("<style>"), page.indexOf("</style>"))), token);
+});
+
+test("a page that mixes its own colors with the app's variables keeps a light ground and light variables", () => {
+  const page = framePage("<style>body{background:#fff}.box{border-color:var(--line);color:var(--muted)}</style><p>Text</p>", null, theme);
+  assert.equal(/const look = "(\w+)";/.exec(page)?.[1], "own");
+  // The app's dark ink never reaches it: its variables are light, and the bridge doesn't send the app's.
+  assert.ok(page.includes(":root{--ink:#000000;"));
+  assert.ok(page.includes('if (look !== "own") for (const [name, value] of Object.entries(m.colors || {}))'));
+  // Words that set no color of the page's own leave it in the app's look.
+  assert.equal(/const look = "(\w+)";/.exec(framePage("<style>a{color:inherit;background:transparent}p{color:var(--muted) !important}</style>x", null, theme))?.[1], "app");
+});
+
+test("a page with colors of its own keeps them, on a light canvas of its own in a dark app", () => {
+  const page = framePage('<style>body{color:#222;background:#fafafa}</style><p>Light page</p>', null, theme);
+  assert.equal(lookOf(page), "own");
+  const style = styleOf(page);
+  assert.ok(style.includes(":where(:root){color-scheme:light;color:#000}:where(html){background:#fff}"));
+  // Nothing of the app's own colors is forced on it, and every rule loses to the page's.
+  assert.ok(!style.includes("color:var(--ink)") && !style.includes("color-scheme:dark"));
+  assert.ok(!/(^|})\s*(html|body|:root)\s*\{[^}]*(color|background)/.test(style.replace(/:root\{--[^}]*\}/, "")), "only :where() rules color the page");
+  // A page that only sets a text color is its own too (black text, never on the app's dark ground).
+  assert.equal(lookOf(framePage('<p style="color:#111">x</p>', null, theme)), "own");
+  assert.equal(lookOf(framePage('<body bgcolor="#ffffee">x</body>', null, theme)), "own");
+  assert.equal(lookOf(framePage('<div style="border-color:#ddd">x</div>', null, theme)), "app");
+});
+
+test("a page's own color-scheme meta is kept and nothing of the app's scheme is added", () => {
+  const page = framePage('<head><meta name="color-scheme" content="dark"></head><style>body{background:#000;color:#eee}</style>x', null, { ...theme, mode: "light" });
+  assert.equal(lookOf(page), "auto");
+  // Copied to the head the app writes, where it counts (the page's own lands in the body).
+  assert.ok(page.indexOf('<meta name="color-scheme" content="dark">') < page.indexOf("<style>"));
+  assert.ok(!page.includes('content="light dark"'));
+  assert.ok(!/color-scheme:(light|dark)/.test(styleOf(page)));
+  // And the bridge doesn't put the app's scheme on it when the theme changes.
+  assert.ok(page.includes('if (look === "app") root.style.colorScheme = mode;'));
+  // A color-scheme property of the page's own: no meta at all.
+  const prop = framePage("<style>:root{color-scheme:light dark}</style>x", null, theme);
+  assert.equal(lookOf(prop), "auto");
+  assert.ok(!prop.includes('name="color-scheme"'));
+  // Only the scheme's own words are copied, never markup.
+  assert.equal(schemeMeta('<meta name=color-scheme content="dark"><b>'), '<meta name="color-scheme" content="dark">');
+  assert.equal(schemeMeta("<meta name='color-scheme' content='only light \" onload=x()'>"), '<meta name="color-scheme" content="only light">');
+});
+
+test("a page with prefers-color-scheme follows the app: light dark, and no scheme or colors forced", () => {
+  const html = "<style>body{background:#fff;color:#111}@media (prefers-color-scheme: dark){body{background:#111;color:#eee}}</style><p>Both</p>";
+  for (const mode of ["light", "dark"] as const) {
+    const page = framePage(html, null, { ...theme, mode });
+    assert.equal(lookOf(page), "auto");
+    assert.ok(page.includes('<meta name="color-scheme" content="light dark">'));
+    const style = styleOf(page);
+    assert.ok(!/color-scheme:(light|dark)/.test(style) && !style.includes("color:var(--ink)") && !style.includes("background:#fff"), mode);
+  }
 });
 
 test("data can't end the script it is written into", () => {
@@ -46,7 +150,7 @@ test("data can't end the script it is written into", () => {
   assert.ok(!json.includes("<") && !json.includes(">") && !json.includes("&") && !json.includes(String.fromCharCode(0x2028)));
   assert.deepEqual(JSON.parse(json), nasty);
   const page = framePage("<p>hi</p>", nasty, theme);
-  assert.equal(page.split("</script>").length, 2, "only the bridge's own script ends");
+  assert.equal(page.split("</script>").length, 3, "only the guard's and the bridge's own scripts end");
   // A color that isn't a color is left out of the style.
   const odd = framePage("<p>hi</p>", null, { mode: "light", colors: { "--ink": "red;}</style><script>x()</script>", "--muted": "#123456" } });
   assert.ok(!odd.includes("x()") && odd.includes("--muted:#123456"));

@@ -52,9 +52,10 @@ test("the dispatcher starts the most urgent ready task, and a finished task wait
   const low = tasks.save({ title: "Low one", botId: pip, priority: "low", status: "ready" });
   const urgent = tasks.save({ title: "Urgent one", botId: pip, priority: "urgent", status: "ready" });
   tasks.save({ title: "Unassigned", status: "ready" });
+  ws.setPreferences({ tasksPerBot: 1 });
   tasks.tick();
   assert.equal(tasks.get(urgent).status, "working");
-  assert.equal(tasks.get(low).status, "ready", "one task per bot at a time");
+  assert.equal(tasks.get(low).status, "ready", "one task per bot at a time when the bot's limit is 1");
   const chat = ws.chat(tasks.get(urgent).chatId);
   assert.equal(chat.title, "Task · Urgent one");
   await settle(ws);
@@ -165,14 +166,22 @@ test("tasks a bot adds during unattended work wait in Later and say who added th
   assert.match(tasks.prompt(tasks.get(tasks.save({ title: "Mine" }))), /from the person's task board/);
 });
 
-test("one tick starts as many ready tasks as the limits allow: per bot 1 by default, the computer's limit after", async (t) => {
+test("one tick starts every ready task by default (no limit), and only as many as a cap the person sets", async (t) => {
   const { ws, tasks, pip, scout } = setup(t);
   const third = ws.state.bots[2].id;
-  const ids = [pip, pip, scout, scout, third].map((botId, i) => tasks.save({ title: "Job " + i, botId, status: "ready" }));
+  const many = [...Array(20).fill(pip), ...Array(5).fill(scout), third].map((botId, i) => tasks.save({ title: "Many " + i, botId, status: "ready" }));
   tasks.tick();
   const working = () => tasks.all.filter((x) => x.status === "working");
-  assert.equal(working().length, 2, "two at once on the computer, as before");
-  assert.deepEqual(new Set(working().map((x) => x.botId)), new Set([pip, scout]), "one task per bot by default");
+  assert.equal(working().length, 26, "every ready task starts: no limit on the computer");
+  assert.equal(working().filter((x) => x.botId === pip).length, 20, "no limit for one bot either");
+  assert.equal(new Set(working().map((x) => x.chatId)).size, 26, "each in its own chat");
+  await settle(ws);
+  for (const id of many) tasks.remove(id);
+  ws.setPreferences({ tasksMax: 2, tasksPerBot: 1 });
+  const ids = [pip, pip, scout, scout, third].map((botId, i) => tasks.save({ title: "Job " + i, botId, status: "ready" }));
+  tasks.tick();
+  assert.equal(working().length, 2, "the computer's setting caps it");
+  assert.deepEqual(new Set(working().map((x) => x.botId)), new Set([pip, scout]), "one task per bot with that setting");
   await settle(ws);
   ws.setPreferences({ tasksMax: 3 });
   tasks.tick();
@@ -469,135 +478,43 @@ test("routine-created tasks default to Later, and owner-approved routine opt-in 
   );
 });
 
-test("creator review queues while creator chat is busy, wakes automatically once idle, runs once, and skips resolved or overridden tasks", async (t) => {
-  let releaseBusyCreator;
-  const busyCreatorTurn = new Promise((resolve) => {
-    releaseBusyCreator = resolve;
+test("reviews never wait behind a busy chat: each task's review runs at once in the reviewer's own chat for it, side by side", async (t) => {
+  const reviewPrompts = [];
+  const { ws, tasks, pip, scout } = setup(t, (prompt) => {
+    if (prompt.includes("[Task ready for your review]")) {
+      reviewPrompts.push(prompt);
+      return "Reviewed.";
+    }
+    return "Worker finished.";
   });
-  const creatorPrompts = [];
-  let activeCreatorReviewPrompt = null;
-
-  const dir = mkdtempSync(join(tmpdir(), "botkins-tasks-busy-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-
-  const makeSession = () => {
-    const handlers = new Set();
-    const session = {
-      on: (handler) => (handlers.add(handler), () => handlers.delete(handler)),
-      emit: (event) => handlers.forEach((handler) => handler(event)),
-      disconnect: async () => {},
-      abort: async () => {},
-      send: async ({ prompt }) => {
-        const messageId = "msg:" + Math.random().toString(36).slice(2, 8);
-        if (prompt.includes("Hold creator busy")) {
-          await busyCreatorTurn;
-          session.emit({ type: "user.message", id: messageId, data: { messageId } });
-          session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: "Creator finished busy turn." } });
-          session.emit({ type: "session.idle", data: { mode: "interactive" } });
-          return messageId;
-        }
-        if (prompt.includes("[Task ready for your review]")) {
-          creatorPrompts.push(prompt);
-          activeCreatorReviewPrompt = prompt;
-          session.emit({ type: "user.message", id: messageId, data: { messageId } });
-          session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: "Reviewed and verified." } });
-          session.emit({ type: "session.idle", data: { mode: "interactive" } });
-          return messageId;
-        }
-        session.emit({ type: "user.message", id: messageId, data: { messageId } });
-        session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: "Worker finished: " + prompt.slice(0, 40) } });
-        session.emit({ type: "session.idle", data: { mode: "interactive" } });
-        return messageId;
-      },
-    };
-    return session;
-  };
-
-  const ws = new Workspace(
-    dir,
-    async () => ({ createSession: async () => makeSession(), resumeSession: async () => makeSession() }),
-    () => {},
-  );
-  const tasks = ws.tasks;
-  const pip = ws.state.bots[0].id;
-  const scout = ws.state.bots[1].id;
-
   const creatorChatId = ws.createChat(pip, "Orchestrator");
-  const notified = [];
-  ws.events.on("task.creatorNotified", (ev) => notified.push(ev));
-
-  // Start an in-flight turn in the creator chat so it is busy.
-  const busyPromise = ws.send(creatorChatId, "Hold creator busy");
-  assert.equal(ws.active.has(creatorChatId), true, "creator chat is busy");
-
-  // Creator bot creates two ready tasks assigned to worker Scout while busy.
+  // The creator's chat is busy with other work the whole time.
+  ws.active.set(creatorChatId, { stopped: false });
   const active = ws.active.get(creatorChatId);
   const pipTools = Object.fromEntries(tasks.tools(ws.bot(pip), ws.chat(creatorChatId), { id: "r-busy" }, active).map((x) => [x.name, x]));
-  const taskA = JSON.parse(await pipTools.task_create.handler({ title: "Deliver after busy", bot: ws.bot(scout).name, status: "ready" }));
-  const taskB = JSON.parse(await pipTools.task_create.handler({ title: "Person overrides before idle", bot: ws.bot(scout).name, status: "ready" }));
-
-  // Allow two concurrent tasks for Scout so both finish while creator is still busy.
-  ws.setPreferences({ tasksPerBot: 2 });
+  const taskA = JSON.parse(await pipTools.task_create.handler({ title: "First review", bot: ws.bot(scout).name, status: "ready" }));
+  const taskB = JSON.parse(await pipTools.task_create.handler({ title: "Second review", bot: ws.bot(scout).name, status: "ready" }));
   tasks.tick();
-  await Promise.all([ws.locks.get(tasks.get(taskA.id).chatId), ws.locks.get(tasks.get(taskB.id).chatId)]);
-
-  assert.equal(tasks.get(taskA.id).status, "review");
-  assert.equal(tasks.get(taskA.id).reviewerBotId, pip);
-  assert.equal(tasks.get(taskB.id).status, "review");
-  assert.equal(tasks.get(taskB.id).reviewerBotId, pip);
-  assert.equal(taskNeedsPerson(tasks.get(taskA.id)), false, "creator-review task is excluded from Needs you");
-  assert.equal(creatorPrompts.length, 0, "review does not interrupt busy creator");
-  assert.deepEqual(
-    notified.map((e) => [e.task.id, e.mode]),
-    [
-      [taskA.id, "queued"],
-      [taskB.id, "queued"],
-    ],
-    "both completions are queued durably while creator is busy",
-  );
-  assert.equal(ws.snapshot().queued[creatorChatId], undefined, "internal review items stay hidden from user queued bar");
-
-  // Person overrides taskB to done before the creator chat becomes idle; taskB must be skipped.
-  tasks.move(taskB.id, "done", { by: "person" });
-  assert.equal(tasks.get(taskB.id).status, "done");
-
-  // Let the creator chat finish its busy turn; queued review for taskA must wake automatically without user input.
-  releaseBusyCreator();
-  await busyPromise;
-  // Drain is scheduled on setImmediate after executeTurn's finally block.
-  for (let i = 0; i < 6 && creatorPrompts.length === 0; i++) {
+  assert.equal(tasks.all.filter((x) => x.status === "working").length, 2, "one bot runs both tasks at once by default");
+  for (let i = 0; i < 10 && reviewPrompts.length < 2; i++) {
     await new Promise((r) => setImmediate(r));
     await settle(ws);
   }
-  await settle(ws);
-  await new Promise((r) => setImmediate(r));
-  await settle(ws);
-
-  assert.equal(creatorPrompts.length, 1, "only taskA woke a review turn, exactly once");
-  assert.match(activeCreatorReviewPrompt, new RegExp(taskA.id));
-  assert.doesNotMatch(activeCreatorReviewPrompt, new RegExp(taskB.id));
-  assert.equal(
-    ws.state.runs.filter((r) => r.chatId === creatorChatId && r.taskReviewId === taskA.id).length,
-    1,
-    "taskA review run started once",
-  );
-  assert.equal(
-    ws.state.runs.filter((r) => r.chatId === creatorChatId && r.taskReviewId === taskB.id).length,
-    0,
-    "overridden taskB never started a review run",
-  );
-  assert.equal(ws.queues.has(creatorChatId), false, "queue is empty after drain");
-  assert.deepEqual(
-    notified.filter((e) => e.mode === "turn").map((e) => e.task.id),
-    [taskA.id],
-    "creatorNotified turn event fired once for taskA only",
-  );
-
-  // Re-ticking / re-draining does not re-trigger the already-delivered review.
-  tasks.tick();
-  ws.drain(creatorChatId);
-  await settle(ws);
-  assert.equal(creatorPrompts.length, 1, "review does not repeat on subsequent ticks or drains");
+  assert.equal(reviewPrompts.length, 2, "both reviews ran while the creator's chat stayed busy");
+  const [a, b] = [tasks.get(taskA.id), tasks.get(taskB.id)];
+  assert.ok(a.reviewChatId && b.reviewChatId);
+  assert.notEqual(a.reviewChatId, creatorChatId);
+  assert.notEqual(a.reviewChatId, b.reviewChatId, "each task gets its own review chat");
+  assert.deepEqual(ws.chat(a.reviewChatId).scope, { kind: "task", id: a.id });
+  assert.equal(ws.queues.has(creatorChatId), false, "nothing waits on the busy chat");
+  // A free origin chat is still used for the review, as before.
+  ws.active.delete(creatorChatId);
+  const c = tasks.get(tasks.save({ title: "Third", botId: scout, createdChatId: creatorChatId }, pip));
+  assert.equal(tasks.resolveReviewChat(c, ws.bot(pip)), creatorChatId);
+  // ...unless another task's review already waits there.
+  ws.queues.set(creatorChatId, [{ id: "q", taskReviewId: "other", text: "x", attachments: [] }]);
+  assert.notEqual(tasks.resolveReviewChat(c, ws.bot(pip)), creatorChatId);
+  ws.queues.delete(creatorChatId);
 });
 
 test("stale queued creator review left in durable queue is skipped on drain when task was resolved or reassigned", async (t) => {
@@ -1040,6 +957,7 @@ test("stopping a task chat waits 15 minutes of idle time before moving to Blocke
   const { ws, tasks, pip, currentSend, waitForSend } = setupControllable(t);
   const t1 = tasks.save({ title: "First task", botId: pip, priority: "urgent", status: "ready" });
   const t2 = tasks.save({ title: "Second task", botId: pip, priority: "normal", status: "ready" });
+  ws.setPreferences({ tasksPerBot: 1 });
 
   tasks.tick();
   await waitForSend(1);

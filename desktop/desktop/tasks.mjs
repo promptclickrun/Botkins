@@ -32,7 +32,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { textField } from "./panels.mjs";
 import { askToSchedule, scriptInvocation } from "./script-commands.mjs";
 import { shownText } from "./shown-text.mjs";
-import { taskLimits } from "./task-limits.mjs";
+import { atLimit, taskLimits } from "./task-limits.mjs";
 import { canUseProject, projectRefusal } from "./access.mjs";
 import { turnLive } from "./child-work.mjs";
 import { scopedChat } from "./scoped-chats.mjs";
@@ -1220,27 +1220,33 @@ export class Tasks {
    *   `orchestrationChatId`; a reviewer's never replaces it.
    * - Standalone tasks use the bot's chat for the task if the originating chat is missing, belongs to a different
    *   bot, or is currently busy as the bot's main chat, a worker task chat, or with an explicit orchestratorBotId.
+   * - A review never waits behind other work: when the chosen chat is busy (a turn running, or other work queued, such
+   *   as the review of another task), the review goes to the bot's own chat for this task instead. So one reviewer
+   *   reviews several tasks side by side, each in its own chat.
    */
   resolveReviewChat(task, reviewer) {
     const epic = this.ancestorEpic(task);
+    const busy = (chat) =>
+      !!chat && (this.ws.active.has(chat.id) || !!this.ws.jobs?.busy?.has(chat.id) || (this.ws.queues?.get(chat.id) ?? []).some((item) => item.taskReviewId !== task.id));
+    const dedicated = () => {
+      const chat = scopedChat(this.ws, reviewer.id, { kind: "task", id: task.id }, task.title, () => task.reviewChatId);
+      task.reviewChatId = chat.id;
+      this.ws.save();
+      return chat.id;
+    };
     if (epic) {
       const chat = scopedChat(this.ws, reviewer.id, { kind: "epic", id: epic.id }, epic.title, () => epic.orchestrationChatId);
+      if (busy(chat)) {
+        if (epic.orchestratorBotId ? epic.orchestratorBotId === reviewer.id : !epic.orchestrationChatId) epic.orchestrationChatId = chat.id;
+        return dedicated();
+      }
       if (epic.orchestratorBotId ? epic.orchestratorBotId === reviewer.id : !epic.orchestrationChatId) epic.orchestrationChatId = chat.id;
       task.reviewChatId = chat.id;
       this.ws.save();
       return chat.id;
     }
     const origin = task.createdChatId && this.ws.state.chats.find((c) => c.id === task.createdChatId && c.botId === reviewer.id);
-    const originBusy = Boolean(origin && (this.ws.active.has(origin.id) || this.ws.queues?.get(origin.id)?.length));
-    const originIsTaskChat = Boolean(origin && this.all.some((other) => other.chatId === origin.id));
-    const needsDedicated = !origin || (originBusy && (origin.main === true || Boolean(task.orchestratorBotId) || originIsTaskChat));
-    if (needsDedicated) {
-      const chat = scopedChat(this.ws, reviewer.id, { kind: "task", id: task.id }, task.title, () => task.reviewChatId);
-      task.reviewChatId = chat.id;
-      this.ws.save();
-      return chat.id;
-    }
-    return origin.id;
+    return !origin || busy(origin) ? dedicated() : origin.id;
   }
   /**
    * Delivers a task completion notice to the orchestrating/reviewing bot so it can review and
@@ -1501,8 +1507,8 @@ export class Tasks {
     if (notifyOpts) this.notifyCreator(task, notifyOpts);
   }
   /**
-   * Starts the most urgent Ready tasks, as many as the limits allow (desktop/task-limits.mjs): Tasks at once on the
-   * whole computer, and Tasks at once per bot. Each task runs in its own chat, so one bot's tasks run side by side.
+   * Starts the most urgent Ready tasks: all of them by default, or as many as the person's limits allow
+   * (desktop/task-limits.mjs): Tasks at once on the whole computer, and Tasks at once per bot. Each task runs in its own chat, so one bot's tasks run side by side.
    */
   tick(now = Date.now()) {
     if (this.ws.closing) return;
@@ -1526,9 +1532,9 @@ export class Tasks {
       .sort((a, b) => rank(b) - rank(a) || this.all.indexOf(b) - this.all.indexOf(a));
     let count = running.length;
     for (const next of ready) {
-      if (count >= tasksMax || this.ws.closing) break;
+      if (atLimit(count, tasksMax) || this.ws.closing) break;
       const botId = runner(next);
-      if ((perBot.get(botId) ?? 0) >= tasksPerBot) continue;
+      if (atLimit(perBot.get(botId) ?? 0, tasksPerBot)) continue;
       try {
         this.start(next.id);
       } catch (error) {

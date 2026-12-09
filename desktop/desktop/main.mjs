@@ -37,7 +37,7 @@ import {
 import { adminModeStore, hasAdminMode, ownerWindowView } from "./admin-view.mjs";
 import { fillSecurePage, VIEWER_PARTITION, attachViewer, guardGuest, guardViewerSession } from "./webviewer.mjs";
 import { APP_SCHEME, AppWindows, registerAppScheme } from "./app-window.mjs";
-import { FRAME_CSP, guardedFramePage, normalizePanelFrameIds, panelKeyFromInput } from "./frames.mjs";
+import { FilePages, FRAME_CSP, guardedFramePage, normalizePanelFrameIds, panelKeyFromInput } from "./frames.mjs";
 import { guardedPage, unshadow } from "./view-guard.mjs";
 import { adoptFolder, APP_NAME, dataHome, env } from "./home.mjs";
 import { canvasColor } from "./preferences.mjs";
@@ -71,6 +71,8 @@ let pendingOpenSpace = null;
 let adminMode = null;
 const html = fileURLToPath(new URL("../dist/index.html", import.meta.url));
 const artifactMedia = new ArtifactMedia(APP_SCHEME);
+// HTML files shown rendered in the window (an artifact's preview), served like a bot's view.
+const filePages = new FilePages();
 let win,
   tray,
   workspace,
@@ -540,7 +542,8 @@ else
         if (!id || (url.pathname !== "/" && url.pathname !== "/index.html")) throw new Error("Not found");
         const client = remote.client;
         let html;
-        if (remote.inUse()) {
+        if (filePages.has(id)) html = filePages.page(id);
+        else if (remote.inUse()) {
           const page = await remote.call("link.frame.page", [id]);
           if (remote.client !== client) throw new Error("The paired computer changed.");
           html = guardedFramePage(page.html, page.data);
@@ -888,6 +891,9 @@ else
         return artifactMedia.add(artifact.mime, artifact.size, read);
       },
       closeArtifactMedia: (url) => artifactMedia.close(url),
+      // An HTML file's preview: its page, read by the window, drawn in a view's sandbox (frames.mjs FilePages).
+      openFilePage: (html) => filePages.add(html),
+      closeFilePage: (id) => filePages.close(id),
       // A file a bot made, copied to this computer: "open" opens the copy (kept in a temporary
       // folder), "save" asks where to put it. Works for a file on a paired computer too.
       artifactCopy: async (id, action, localPath) => {

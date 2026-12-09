@@ -610,7 +610,7 @@ export function changeSettings(settings, patch) {
         break;
       case "tasksMax":
       case "tasksPerBot":
-        // null clears the setting: the limit is then the environment's, else the default (desktop/task-limits.mjs).
+        // null clears the setting: the limit is then the environment's, else none. 0 is unlimited (desktop/task-limits.mjs).
         if (taskLimitField(key, value) === null) delete next[key];
         else next[key] = value;
         break;
