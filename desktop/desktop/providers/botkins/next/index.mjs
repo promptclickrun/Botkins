@@ -15,6 +15,7 @@ import { contentFilterError, isContentFilterError } from "../../content-filter.m
 import { meterLine, priceOf } from "../capabilities/meter.capability.mjs";
 import { resultFilters } from "../../../harness/next-results.mjs";
 import { nextTimings } from "../../../harness/next-timing.mjs";
+import { nextContexts } from "../../../harness/next-context.mjs";
 import { isDeepStrictEqual } from "node:util";
 
 /** How long a parked warm session stays ready before its config and bridge are released. */
@@ -388,10 +389,10 @@ export class NextSession extends OpenCodeSession {
     const pre = await preToolUse(this, server ? server + "-" + tool : tool, args, request.source?.id ?? "");
     if (pre.deny) return void reply("reject", pre.reason);
     if (!isDeepStrictEqual(pre.input, args)) {
-      // A hook that changes the call again each time it is made would have the model call it
-      // forever: the same change is offered twice, then the call is refused for good this turn.
+      // A hook that changes the call each time it is made (even differently each time) would have
+      // the model call it forever: a tool's call is offered changed twice, then refused for good this turn.
       const rewrites = (this.turn ? (this.turn.hookRewrites ??= new Map()) : new Map());
-      const key = (server ? server + "-" : "") + tool + "\0" + JSON.stringify(pre.input);
+      const key = (server ? server + "-" : "") + tool;
       const count = (rewrites.get(key) ?? 0) + 1;
       rewrites.set(key, count);
       if (count > MAX_HOOK_REWRITES) return void reply("reject", "A plugin changed this call again, and it can't run changed. Don't call " + tool + " with these arguments again in this turn.");
@@ -576,6 +577,8 @@ export class NextSession extends OpenCodeSession {
     this.provider.results.delete(this.bridgeName, this.resultFilter);
     this.provider.timings.delete(this.bridgeName, this.timingHook);
     this.provider.timings.deleteRetention?.(this.bridgeName);
+    // A one-shot session's fitting state goes with it, so it never pushes out a chat's.
+    if (this.spec.temporary && !hasReplacement()) nextContexts.delete(this.bridgeName);
     this.provider.forget(this);
   }
   /** The engine's subagent tool is named "subagent" and takes `agent`; events read the same as on Standard. */
@@ -842,7 +845,10 @@ export class NextEngine extends OpenCodeProvider {
     const scopes = [...this.scoped.values()];
     const providers = Object.assign({}, ...scopes.map((scope) => scope.providers));
     // The engine has one compaction setting: Botkins' is the computer's, the same for every chat.
-    const compaction = scopes.at(-1)?.compaction;
+    // Its kept tokens follow the smallest live window, so no chat keeps more than fits its own.
+    const windows = scopes.map((scope) => Number(scope.compaction?.contextWindow)).filter((w) => Number.isFinite(w) && w > 0);
+    const latest = scopes.at(-1)?.compaction;
+    const compaction = latest && { ...latest, contextWindow: windows.length ? Math.min(...windows) : undefined };
     const config = engineConfig({ providers, agents: this.agentPrompts, compaction, defaultAgent: this.agentPrompts.size ? [...this.agentPrompts.keys()].at(-1) : AGENT });
     const text = JSON.stringify(config, null, 2);
     if (!force && this.writtenConfig === text && existsSync(this.dirs.file)) return false;

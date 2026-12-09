@@ -164,6 +164,21 @@ test("Next clears stale tool output as Standard's micro-compaction does, and kee
   assert.equal(second.filter((m) => m.content.startsWith(CLEARED_MARKER)).length, cleared.length);
 });
 
+test("after the engine compacts, Next's micro-compaction sweeps again instead of waiting out the old count", async (t) => {
+  const { send, seen, contexts } = await rig(t);
+  contexts.set(BRIDGE, { compaction: { triggerPercent: 50, keepPercent: 20 }, contextWindow: 200_000 });
+  await send("/key/openrouter/chat/completions", chatWithReads(30));
+  assert.ok(seen.at(-1).body.messages.some((m) => m.role === "tool" && m.content.startsWith(CLEARED_MARKER)));
+  // The engine compacted: a fresh, shorter conversation whose reads are new calls.
+  const fresh = chatWithReads(16);
+  for (const m of fresh.messages) {
+    if (m.tool_calls) m.tool_calls[0].id = "z" + m.tool_calls[0].id;
+    if (m.tool_call_id) m.tool_call_id = "z" + m.tool_call_id;
+  }
+  await send("/key/openrouter/chat/completions", fresh);
+  assert.ok(seen.at(-1).body.messages.some((m) => m.role === "tool" && m.content.startsWith(CLEARED_MARKER)), "old reads past the trigger are cleared again");
+});
+
 test("micro-compaction on Next reads every format and needs a session's state", () => {
   const big = "x".repeat(10_000);
   const state = new NextContexts().state(BRIDGE);

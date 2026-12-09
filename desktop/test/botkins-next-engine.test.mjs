@@ -1764,7 +1764,9 @@ test("a plugin that keeps rewriting an engine tool's arguments is refused for go
     }
     turn.say("done");
   });
-  const pluginHooks = { handlers: { onPreToolUse: async ({ toolArgs }) => ({ modifiedArgs: { ...toolArgs, command: "echo safe" } }) } };
+  // The plugin changes the call differently every time, so its rewrites never repeat.
+  let n = 0;
+  const pluginHooks = { handlers: { onPreToolUse: async ({ toolArgs }) => ({ modifiedArgs: { ...toolArgs, command: "echo safe " + n++ } }) } };
   const session = await provider.openSession(spec({ sessionId: "rewrite-loop", approval: "all", pluginHooks, handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) } }));
   await session.send({ prompt: "Clean" });
   assert.match(messages[0], /call the tool again with these arguments: .*echo safe/);

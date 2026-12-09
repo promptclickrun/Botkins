@@ -236,6 +236,9 @@ export function compactNextResults(body, api, state, { cacheRetention = "short",
     found.msg.content = [{ type: "text", text: stub }];
     reapplied++;
   }
+  // Fewer results than at the last sweep: the engine compacted or the chat was rebuilt. The prefix is
+  // new (its cache cold), so it may be swept at once, as a fresh session.
+  if (state.resultsAtSweep !== null && results.size < state.resultsAtSweep) state.resultsAtSweep = null;
   const settings = state.settings ?? {};
   const options = Number.isFinite(settings.contextWindow) && settings.contextWindow > 0 ? microCompactionOptionsForWindow(settings.contextWindow, settings.compaction ?? {}) : {};
   const plan = planMicroCompaction({
