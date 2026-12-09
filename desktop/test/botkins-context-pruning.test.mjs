@@ -25,6 +25,7 @@ import {
   BASH_HARD_MAX_BYTES,
   capBashOutput,
   capNextRead,
+  capNextShell,
   harnessRead,
   READ_DEFAULT_MAX_BYTES,
   READ_DEFAULT_MAX_LINES,
@@ -348,4 +349,26 @@ test("capNextRead cuts the Next engine's read to Standard's caps and keeps its c
   assert.doesNotMatch(capNextRead(engine.replace(/y{60}/g, "y".repeat(200)), { limit: 700 }), /larger limit/);
   // A read within the caps, a folder, a PDF or an error is left as it is.
   for (const text of ["Read file /a, lines 1-2\n1: a\n2: b", "Read directory /a, entries 1-2\nx\ny", "Read file /d, lines 1-2.pdf, pages 1-10\n" + "p".repeat(30000), "File not found: /a"]) assert.equal(capNextRead(text, {}), text);
+});
+
+test("capNextShell keeps the last 20 KB of the Next engine's shell output with its notes after it, and cuts once", () => {
+  const saved = "; full output saved to /x/sh.out]";
+  const many = Array.from({ length: 1422 }, (_, i) => `${i + 3579} ` + "x".repeat(30)).join("\n") + "\n";
+  const shapes = [
+    many + "\n[showing lines 3579-5000 of 5000" + saved,
+    many + "\n[showing lines 3579-5000 of 5000" + saved + "\nExit code: 3",
+    many + "\n[showing the last 1422 lines" + saved + "\n[output file /x/sh.out stopped early: disk full]\nCommand timed out after 60 seconds.\nExit code: 124",
+    "q".repeat(51200) + "\n\n[showing the last 50 KB of line 1 (88 KB)" + saved,
+    "z".repeat(30000),
+  ];
+  for (const text of shapes) {
+    const cut = capNextShell(text);
+    assert.ok(Buffer.byteLength(cut) < BASH_DEFAULT_MAX_BYTES + 300, "cut to the cap");
+    assert.equal(capNextShell(cut), cut, "a cut result is left as it is on every later request");
+    if (text.includes(saved)) assert.ok(cut.includes(saved), "the engine's saved file is kept");
+  }
+  assert.match(capNextShell(shapes[0]), /\n5000 x+\n\n\[showing lines \d+-5000 of 5000; full output saved to \/x\/sh\.out\]$/);
+  assert.match(capNextShell(shapes[2]), /\[showing the last \d+ lines; full output saved to \/x\/sh\.out\]\n\[output file \/x\/sh\.out stopped early: disk full\]\nCommand timed out after 60 seconds\.\nExit code: 124$/);
+  assert.match(capNextShell(shapes[3]), /^q+\n\n\[showing the last 20\.0KB of the last line \(50\.0KB\); full output saved/);
+  assert.equal(capNextShell("short\nExit code: 0"), "short\nExit code: 0");
 });

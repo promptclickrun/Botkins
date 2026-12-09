@@ -208,25 +208,47 @@ export function capNextRead(text, input = {}) {
   return `${header[1]}${start}-${last}\n${cut.text}\n[Output truncated. Continue reading with offset: ${last + 1}.${larger}]`;
 }
 
-const NEXT_SHELL_NOTICE_RE = /\n\n\[showing lines \d+-(\d+) of (\d+); full output saved to ([^\]]+)\]$/;
+// What the engine's shell puts after its output, last first: an exit code or a timeout line (the
+// Chat Completions form), a note that its output file stopped early, and its own truncation notice
+// in one of three forms. The cut keeps all of them, and the engine's saved file.
+const NEXT_SHELL_EXIT_RE = /\n(?:Exit code: [^\n]*|Command timed out[^\n]*)$/;
+const NEXT_SHELL_STOPPED_RE = /\n\[output file [^\n]* stopped early: [^\n]*\]$/;
+const NEXT_SHELL_NOTICE_RE = /\n\n?\[showing (?:lines \d+-(\d+) of (\d+)|the last \d+ lines|the last [^\n]*? of (?:the last line|line \d+) \([^\n]*\))(?:; full output saved to ([^\n\]]+))?\]$/;
 
 /**
  * The Next engine's `shell` result cut to the Standard engine's bash cap (the last 500 lines or
  * 20 KB). The engine keeps the last 2,000 lines or 50 KB; its `tool_output` setting would cut every
- * tool, MCP results too, which Standard leaves whole, so only shell is cut, here. A cut output keeps
- * the engine's saved file, or names none when the engine saved none.
+ * tool, MCP results too, which Standard leaves whole, so only shell is cut, here. The engine's own
+ * notes after the output (exit code, timeout, its saved file) stay as they were.
  */
 export function capNextShell(text) {
   if (typeof text !== "string") return text;
-  const notice = NEXT_SHELL_NOTICE_RE.exec(text);
-  const body = notice ? text.slice(0, notice.index) : text;
+  let body = text;
+  const peel = (re) => {
+    const found = re.exec(body);
+    if (!found) return null;
+    body = body.slice(0, found.index);
+    return found;
+  };
+  // A timeout line can come with an exit code after it: every such line is kept, in order.
+  let after = "";
+  for (let found = peel(NEXT_SHELL_EXIT_RE); found; found = peel(NEXT_SHELL_EXIT_RE)) after = found[0] + after;
+  const stopped = peel(NEXT_SHELL_STOPPED_RE);
+  const notice = peel(NEXT_SHELL_NOTICE_RE);
+  // The engine puts a blank line before its notice when the output ended in a newline: kept as it was.
+  const gap = notice?.[0].startsWith("\n\n") ? "\n" : "";
   const cut = truncateTailText(body, { maxLines: BASH_DEFAULT_MAX_LINES, maxBytes: BASH_DEFAULT_MAX_BYTES });
   if (!cut.truncated) return text;
-  const total = notice ? Number(notice[2]) : cut.totalLines;
-  const end = notice ? Number(notice[1]) : cut.totalLines;
-  const start = Math.max(1, end - cut.outputLines + 1);
-  const saved = notice ? `; full output saved to ${notice[3]}` : "";
-  return `${cut.text}\n\n[showing lines ${start}-${end} of ${total}${saved}]`;
+  const partial = cut.outputLines === 1 && Buffer.byteLength(cut.text) < Buffer.byteLength(body.slice(body.lastIndexOf("\n") + 1));
+  const total = notice?.[2] ? Number(notice[2]) : null;
+  const end = notice?.[1] ? Number(notice[1]) : total;
+  const shown = partial
+    ? `the last ${formatSize(Buffer.byteLength(cut.text))} of the last line (${formatSize(Buffer.byteLength(body.slice(body.lastIndexOf("\n") + 1)))})`
+    : end !== null
+      ? `lines ${Math.max(1, end - cut.outputLines + 1)}-${end} of ${total}`
+      : `the last ${cut.outputLines} lines`;
+  const saved = notice?.[3] ? `; full output saved to ${notice[3]}` : "";
+  return `${cut.text}\n${gap}[showing ${shown}${saved}]${stopped?.[0] ?? ""}${after}`;
 }
 
 /**
