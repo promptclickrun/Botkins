@@ -804,7 +804,7 @@ test("/model to a connection the engine hasn't loaded yet waits until it has, th
   assert.equal(next.addConnections(session.spec), false);
 });
 
-test("a connection no live session uses leaves the engine's config; one still in use stays", async (t) => {
+test("a connection no live session uses leaves the engine's config when the next session opens; one still in use stays", async (t) => {
   const { provider, next, dirs } = await nextSetup(t);
   const providersOf = () => Object.keys(JSON.parse(readFileSync(dirs.file, "utf8")).providers).sort();
   const a = await provider.openSession(spec());
@@ -818,11 +818,14 @@ test("a connection no live session uses leaves the engine's config; one still in
   await b.switchModel(b.model, inference());
   assert.ok(!providersOf().includes("botkins-signed-in"));
   assert.ok(providersOf().includes("botkins-claude"));
-  // A session that leaves takes its own connection with it, and only when no other session has it.
+  // A session leaving changes nothing (the next chat on these writes nothing); the next session that
+  // opens without a connection no live session uses takes it out.
   await b.switchModel(b.model, extra);
   await a.close({ discard: true });
-  assert.ok(providersOf().includes("botkins-signed-in"), "b still uses it");
   await b.close({ discard: true });
+  assert.ok(providersOf().includes("botkins-signed-in"), "kept while no session opens");
+  const c = await provider.openSession(spec({ sessionId: "chat-c" }));
+  await c.send({ prompt: "Hi" });
   assert.ok(!next.connections.has("botkins-signed-in"));
   assert.ok(!providersOf().includes("botkins-signed-in"));
 });
@@ -2183,6 +2186,37 @@ test("the Next '/' menu lists every tool of a connected MCP server, not only tho
   const cached = session.mcpToolLists.get("local");
   await session.inventory();
   assert.equal(session.mcpToolLists.get("local"), cached);
+});
+
+test("a typed command never waits on an MCP server's tool listing, and a failed listing isn't retried at once", async (t) => {
+  const { provider } = await nextSetup(t);
+  const local = { type: "stdio", command: process.execPath, args: [new URL("./fixtures/mcp-app-server.mjs", import.meta.url).pathname] };
+  const session = await provider.openSession(spec({ sessionId: "menu-typed", mcpServers: { local } }));
+  await session.send({ prompt: "Hi" });
+  await session.inventory({ tools: false });
+  assert.equal(session.mcpToolLists?.get("local"), undefined, "a command lookup lists no server");
+  // A listing that fails stands for a while: the next menu doesn't wait on the server again.
+  session.mcpToolLists = new Map([["local", { key: JSON.stringify(session.mcpResolved.local), listing: Promise.resolve(null) }]]);
+  await session.inventory();
+  const failed = session.mcpToolLists.get("local");
+  assert.ok(failed.failedAt);
+  await session.inventory();
+  assert.equal(session.mcpToolLists.get("local"), failed);
+});
+
+test("the engine keeps its connections when the last session leaves, and stops waiting for a model taken out again", async (t) => {
+  const { provider, next, dirs } = await nextSetup(t);
+  const session = await provider.openSession(spec());
+  await session.send({ prompt: "Hi" });
+  const written = readFileSync(dirs.file, "utf8");
+  await session.close({ discard: true });
+  assert.equal(next.live.size, 0);
+  assert.deepEqual(JSON.parse(readFileSync(dirs.file, "utf8")).providers, JSON.parse(written).providers, "no session open: the connections stay");
+  // A wait for a model a later write took out ends at once.
+  const api = await next.running;
+  const started = Date.now();
+  await next.awaitModels(Promise.resolve(api), ["botkins-gone\nnope"], 5000);
+  assert.ok(Date.now() - started < 1000, String(Date.now() - started));
 });
 
 test("Next usage carries the 1-hour cache writes and the model that answered, only when the provider said them", async (t) => {

@@ -28,6 +28,8 @@ import { env } from "../../home.mjs";
 import { modelDetails } from "../../modeldetails.mjs";
 
 /** Every session's bridge is named with this prefix, so one rule can close them all to a session. */
+/** How long a failed MCP tool listing for the '/' menu stands before it is tried again. */
+const MCP_LIST_RETRY_MS = 60000;
 export const BRIDGE_PREFIX = "botkins-";
 const INSTRUCTIONS_KEY = "botkins";
 // A server that has just started loads its plugins and model catalog before its first answers.
@@ -1049,18 +1051,23 @@ export class OpenCodeSession extends ProviderSession {
     const cache = (this.mcpToolLists ??= new Map());
     const key = JSON.stringify(config);
     let entry = cache.get(server);
-    if (entry?.key !== key) {
+    // A failed listing is tried again only after a minute, so a slow server doesn't hold every menu.
+    if (entry?.key !== key || (entry.failedAt && Date.now() - entry.failedAt > MCP_LIST_RETRY_MS)) {
       entry = { key, listing: listMcpTools(server, config) };
       cache.set(server, entry);
     }
     const tools = await entry.listing;
     if (!tools) {
-      if (cache.get(server) === entry) cache.delete(server);
+      entry.failedAt ??= Date.now();
       return this.seenMcpTools(server);
     }
     return tools.filter((tool) => tool?.name).map((tool) => ({ name: tool.name, description: tool.description ?? "" }));
   }
-  async inventory() {
+  /**
+   * The '/' menu. `tools: false` (a typed command's lookup) lists servers' tools only as already
+   * seen, so resolving a message never waits on a server.
+   */
+  async inventory({ tools: listTools = true } = {}) {
     // A server the engine refused when it was added, or one Botkins couldn't set up for the session
     // (spec.unavailable), is listed as unavailable, as on the Standard engine.
     const unavailable = [...new Set([...(this.spec.unavailable ?? []), ...(this.unavailableServers ?? [])])];
@@ -1079,7 +1086,7 @@ export class OpenCodeSession extends ProviderSession {
       servers = await Promise.all(
         wanted.map(async (name) => {
           const status = list.find((s) => s.name === name)?.status?.status;
-          const tools = status === "connected" ? await this.mcpTools(name) : this.seenMcpTools(name);
+          const tools = status === "connected" && listTools ? await this.mcpTools(name) : this.seenMcpTools(name);
           return { name, status: status === "needs_auth" ? "needs-auth" : (status ?? "failed"), tools };
         }),
       );

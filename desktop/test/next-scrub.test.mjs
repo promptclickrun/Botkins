@@ -321,6 +321,7 @@ async function sessionRig(t) {
   sessions.set("ses_a", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, maxOutputTokens: 1000 });
   sessions.set("ses_b", { bridge: "botkins-fedcba9876543210", prompt: OWN_B, routes: new Map([["botkins-claude", "/claude/s/chat-b/fast"]]) });
   sessions.set("ses_c", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, maxOutputTokens: 4000 });
+  sessions.set("ses_d", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, maxOutputTokens: 1200 });
   const results = new (await import("../desktop/harness/next-results.mjs")).ResultFilters();
   for (const bridge of ["botkins-0123456789abcdef", "botkins-fedcba9876543210"]) results.set(bridge, async ({ text }) => text);
   const logs = [];
@@ -373,6 +374,10 @@ test("gateway: the reply clamp keeps Anthropic's thinking budget below max_token
   assert.deepEqual(claude[2].body.thinking, { type: "adaptive" }, "adaptive thinking has no budget to clamp");
   await post("/next/c/botkins-claude/v1/messages", body({ type: "enabled", budget_tokens: 2000 }), "ses_c");
   assert.deepEqual(claude[3].body.thinking, { type: "enabled", budget_tokens: 2000 }, "a budget that fits is left alone");
+  // A cap that leaves less than Anthropic's 1024 minimum for thinking: no thinking (a router critic's 1200).
+  await post("/next/c/botkins-claude/v1/messages", body({ type: "enabled", budget_tokens: 16000 }), "ses_d");
+  assert.equal(claude[4].body.max_tokens, 1200);
+  assert.equal(claude[4].body.thinking, undefined, "budget would be 176, under the 1024 minimum");
 });
 
 test("gateway: the placeholder becomes the session's prompt in Responses (developer message and instructions) and Chat requests, with the reply cap clamped", async (t) => {

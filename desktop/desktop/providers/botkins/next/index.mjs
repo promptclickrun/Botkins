@@ -1008,9 +1008,9 @@ export class NextEngine extends OpenCodeProvider {
   forget(session) {
     this.live.delete(session);
     if (this.warm.get(session.id) === session) this.warm.delete(session.id);
-    if (this.stopping) return;
-    this.connections = this.liveConnections();
-    if (existsSync(this.dirs.file)) this.writeConfig();
+    // The connections stay until a session opens without them (addConnections): the next chat on
+    // the same ones writes nothing and waits for no reload. Only the shared compaction follows.
+    if (!this.stopping && existsSync(this.dirs.file)) this.writeConfig();
   }
   /**
    * The engine's connections, from the live sessions' own (and `spec`'s, newest last). A connection
@@ -1078,6 +1078,10 @@ export class NextEngine extends OpenCodeProvider {
         // Not answering yet: try again.
       }
       if (this.running !== running) return;
+      // A model a later write took out again (its session closed) is no longer waited for.
+      const current = modelPairs(this.connections);
+      pairs = pairs.filter((pair) => current.has(pair));
+      if (!pairs.length) return;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
