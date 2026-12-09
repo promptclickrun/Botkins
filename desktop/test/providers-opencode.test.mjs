@@ -672,3 +672,36 @@ test("an OpenCode turn emits session.usage_info with the listed model limit and 
   await session.send({ prompt: "Hi" });
   assert.deepEqual(usageInfo, [{ currentTokens: 800, tokenLimit: 900_000 }]);
 });
+
+test("OpenCode skips redundant MCP PUTs when config is unchanged, re-PUTs on change, and reuses isolatedDir for sourcesOnly", async (t) => {
+  const { provider, log, sent } = await setup(t);
+  let header = "k1";
+  const servers = () => ({ crm: { type: "http", url: "https://crm.example/mcp", headers: { "X-Key": header } } });
+
+  const s1 = await provider.openSession(spec({ mcpServers: servers() }));
+  await s1.send({ prompt: "Turn 1" });
+  await s1.close();
+  assert.equal(sent("PUT", /^\/api\/experimental\/mcp\/crm$/).length, 1);
+
+  const s2 = await provider.openSession(spec({ established: true, hasReplies: true, mcpServers: servers() }));
+  await s2.send({ prompt: "Turn 2" });
+  await s2.close();
+  assert.equal(sent("PUT", /^\/api\/experimental\/mcp\/crm$/).length, 1, "unchanged MCP server skips redundant PUT on turn 2");
+
+  header = "k2";
+  const s3 = await provider.openSession(spec({ established: true, hasReplies: true, mcpServers: servers() }));
+  await s3.send({ prompt: "Turn 3" });
+  await s3.close();
+  assert.equal(sent("PUT", /^\/api\/experimental\/mcp\/crm$/).length, 2, "changed MCP headers send a new PUT");
+  assert.equal(log.mcp.get("crm").headers["X-Key"], "k2");
+
+  // Ephemeral sourcesOnly turns reuse the single isolatedDir() instead of registering unique check folders.
+  const beforeSessions = log.sessions.size;
+  for (let i = 0; i < 3; i++) {
+    const check = await provider.openSession(spec({ sessionId: "check-" + i, temporary: true, sourcesOnly: true, folder: "/scratch/botkins-check-" + i }));
+    await check.send({ prompt: "Check" });
+    await check.close();
+  }
+  const checkDirs = new Set(sent("POST", /^\/api\/session$/).slice(beforeSessions).map(([, , body]) => body.location.directory));
+  assert.deepEqual([...checkDirs], [provider.isolatedDir()]);
+});

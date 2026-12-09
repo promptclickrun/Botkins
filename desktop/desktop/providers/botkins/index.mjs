@@ -69,7 +69,7 @@ export class BotkinsHarnessProvider extends SessionPool {
     if (!spec.temporary && spec.sessionId) {
       const last = this.engines.get(spec.sessionId)?.engine;
       if (last && last !== engine) {
-        if (engine === 'next') { await super.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); this.next.sessions.delete(spec.sessionId); }
+        if (engine === 'next') { await super.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); await this.next.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); this.next.sessions.delete(spec.sessionId); }
         // Back to Standard: its Pi session (plans.json here, sessions.json and the session file in
         // the host) is missing the Next turns, so all of it goes and the turn rebuilds from the transcript.
         else { await this.next.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); await super.deleteSession(spec.sessionId); }

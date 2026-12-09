@@ -16,6 +16,7 @@ import { mkdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
 import { cliEnv, findBinary, run, versionOf } from "../cli.mjs";
 import { buildInventory, resolvePrompt } from "../commands.mjs";
@@ -61,7 +62,7 @@ export function sessionRules(approval, { plan = false, bridge, servers = [] } = 
  * the server's tools in one "run this code" tool, and a step would no longer say which tool ran
  * or ask for it by name.
  */
-function openCodeServer(server) {
+export function openCodeServer(server) {
   if (server.type === "stdio")
     return {
       type: "local",
@@ -104,6 +105,7 @@ export class OpenCodeSession extends ProviderSession {
     for (const handler of this.handlers) handler({ type, data, ...(id && { id }), ...(agentId && { agentId }) });
   }
   get location() {
+    if (this.spec.sourcesOnly) return { directory: this.provider.isolatedDir() };
     return { directory: this.spec.folder };
   }
   /** The active model's context window (or prompt limit), when known. */
@@ -118,6 +120,9 @@ export class OpenCodeSession extends ProviderSession {
     const tokenLimit = this.contextLimit();
     this.emit("session.usage_info", { currentTokens, ...(tokenLimit > 0 && { tokenLimit }) });
     if (this.turn) this.turn.reportedContext = true;
+  }
+  bridgeConfig() {
+    return { type: "remote", url: this.bridge.url, headers: this.bridge.headers, oauth: false, codemode: false, timeout: { execution: 900000 } };
   }
   modelRef() {
     const [providerID, ...rest] = this.model.model.split("/");
@@ -146,11 +151,13 @@ export class OpenCodeSession extends ProviderSession {
     // The address stays with the conversation, so OpenCode keeps one connection to it from turn to turn.
     const tools = this.bridgeTools();
     this.bridge = spec.handlers && tools.length ? await provider.bridge.open(tools, spec.temporary ? {} : { key: provider.id + ":" + spec.sessionId }) : null;
-    const servers = await serversWithTokens(spec);
+    const servers = spec.sourcesOnly ? {} : await serversWithTokens(spec);
     await Promise.all([
-      ...Object.entries(servers).map(([name, server]) => api.put("/api/experimental/mcp/" + encodeURIComponent(name), { config: openCodeServer(server) }, this.location).catch((error) => console.error(provider.brand + " MCP server " + name + ":", error.message))),
-      ...(this.bridge ? [api.put("/api/experimental/mcp/" + this.bridgeName, { config: { type: "remote", url: this.bridge.url, headers: this.bridge.headers, oauth: false, codemode: false, timeout: { execution: 900000 } } }, this.location)] : []),
+      ...Object.entries(servers).map(([name, server]) => provider.putMcp(api, this.location, name, openCodeServer(server)).catch((error) => console.error(provider.brand + " MCP server " + name + ":", error.message))),
+      ...(this.bridge ? [provider.putMcp(api, this.location, this.bridgeName, this.bridgeConfig())] : []),
     ]);
+    const rules = this.rules();
+    const wanted = this.modelRef();
     // Only "not found" (404 / missing conversation) means OpenCode no longer has the session. A
     // timeout or a server error is a failure: starting a new session over it would leave the real
     // conversation behind.
@@ -166,9 +173,9 @@ export class OpenCodeSession extends ProviderSession {
         const agent = await this.agent();
         const { data } = await api.post("/api/session", {
           location: this.location,
-          model: this.modelRef(),
+          model: wanted,
           ...(agent && { agent }),
-          permissions: this.rules(),
+          permissions: rules,
           title: "Botkins",
         });
         return data;
@@ -176,16 +183,19 @@ export class OpenCodeSession extends ProviderSession {
     });
     // A conversation OpenCode doesn't hold continues from Botkins' own transcript, told once with the
     // first message: the instructions entry is written on every turn and stays the same.
+    this.resumed = !recovered;
     this.lost = recovered && spec.established ? lost : "";
     if (!recovered) {
-      await api.patch("/api/session/" + info.id, { permissions: this.rules() });
-      const wanted = this.modelRef();
+      await api.patch("/api/session/" + info.id, { permissions: rules });
       if (info.model?.id !== wanted.id || info.model?.providerID !== wanted.providerID || (info.model?.variant ?? "default") !== (wanted.variant ?? "default"))
         await api.post("/api/session/" + info.id + "/model", { model: wanted });
     } else if (!spec.temporary) {
       provider.sessions.set(spec.sessionId, { ref: info.id });
     }
     this.sessionId = info.id;
+    this.appliedModel = structuredClone(wanted);
+    this.appliedRules = structuredClone(rules);
+    this.appliedAgent = info.agent;
     await this.instruct(api, info);
     provider.attach(this);
     return info.id;
@@ -215,11 +225,14 @@ export class OpenCodeSession extends ProviderSession {
     let timer;
     let watching;
     try {
-      const sessionId = await this.session();
       const api = await this.provider.server();
+      if (this.stopRequested || this.closed) return { text: "" };
+      this.onHostReady?.();
+      let sessionId = await this.session();
       await this.provider.listen();
       // Stop was pressed while OpenCode was still starting: the turn never begins.
       if (this.stopRequested || this.closed) return { text: "" };
+      this.onSessionReady?.();
       // The turn before this one was given up on (it timed out, or its session was closed) before
       // OpenCode said it had ended. It is waited out, so its last events are not taken for this turn's.
       if (this.provider.unsettled.delete(sessionId)) await api.post("/api/experimental/session/" + sessionId + "/wait", undefined, undefined, 20000).catch(() => {});
@@ -232,10 +245,23 @@ export class OpenCodeSession extends ProviderSession {
       }
       watching = turn.quiet = watchQuiet({ every: this.provider.quietCheckMs, probe: () => this.alive(), onDead: (error) => turn.reject(error) });
       try {
-        const { data } = await api.post("/api/session/" + sessionId + "/prompt", {
+        const payload = () => ({
           text: (this.lost ? this.lost + "\n\n" : "") + (this.mode === "plan" ? "Plan mode: do not change any file. Work out a plan, show it, and ask before carrying it out.\n\n" + message.prompt : message.prompt),
           ...(message.attachments?.length && { files: message.attachments.filter((a) => a.kind !== "directory").map((a) => ({ uri: pathToFileURL(a.path).href, name: a.name })) }),
         });
+        let data;
+        try {
+          ({ data } = await api.post("/api/session/" + sessionId + "/prompt", payload()));
+        } catch (error) {
+          if (!(this.reusedWarm && (error?.status === 404 || missingConversation(error)) && this.recoverMissingSession)) throw error;
+          sessionId = await this.recoverMissingSession();
+          await this.provider.listen();
+          if (this.stopRequested || this.closed) {
+            turn.ended = true;
+            return { text: "" };
+          }
+          ({ data } = await api.post("/api/session/" + sessionId + "/prompt", payload()));
+        }
         // Only an ending that comes after the message was handed over is this turn's.
         turn.posted = true;
         this.lost = "";
@@ -489,7 +515,7 @@ export class OpenCodeSession extends ProviderSession {
     this.stopRequested = true;
     if (this.turn) await this.interrupt();
   }
-  async close() {
+  async close({ keepBridge = false } = {}) {
     if (this.closed) return;
     this.closed = true;
     this.handlers.clear();
@@ -499,12 +525,12 @@ export class OpenCodeSession extends ProviderSession {
       this.turn?.reject(new Error("The conversation was closed."));
     }
     this.provider.detach(this);
-    this.bridge?.close();
+    if (!keepBridge) this.bridge?.close();
     // Nothing here starts the server again: at shutdown it would outlive the app.
     const api = await this.provider.serverIfRunning();
     if (!api) return;
     // The bridge leaves the folder with the session, so other sessions there never list it.
-    if (this.bridge) await api.delete("/api/experimental/mcp/" + this.bridgeName, this.location).catch(() => {});
+    if (!keepBridge && this.bridge) await this.provider.deleteMcp(api, this.location, this.bridgeName);
     // A session made only to look (a server test) is not left in OpenCode's list.
     if (this.spec.temporary && this.sessionId) await api.delete("/api/session/" + this.sessionId).catch(() => {});
   }
@@ -513,13 +539,20 @@ export class OpenCodeSession extends ProviderSession {
   }
   async switchModel(selection) {
     this.model = { ...selection };
-    if (this.sessionId) await (await this.provider.server()).post("/api/session/" + this.sessionId + "/model", { model: this.modelRef() });
+    if (!this.sessionId || this.needsSync) return;
+    const wanted = this.modelRef();
+    await (await this.provider.server()).post("/api/session/" + this.sessionId + "/model", { model: wanted });
+    this.appliedModel = structuredClone(wanted);
   }
   async setMode(mode) {
     const next = mode === "plan" ? "plan" : "interactive";
     if (next === this.mode) return true;
     this.mode = next;
-    if (this.sessionId) await (await this.provider.server()).patch("/api/session/" + this.sessionId, { permissions: this.rules() });
+    if (this.sessionId && !this.needsSync) {
+      const rules = this.rules();
+      await (await this.provider.server()).patch("/api/session/" + this.sessionId, { permissions: rules });
+      this.appliedRules = structuredClone(rules);
+    }
     return true;
   }
   /** OpenCode answers from the conversation's context without adding to it. */
@@ -632,11 +665,41 @@ export class OpenCodeProvider extends ModelProvider {
     this.sessions = new SessionStore(join(dataDir, "sessions.json"));
     this.open = new Map();
     this.modelLimits = new Map();
+    // MCP configs already registered on the running server, keyed by directory -> Map(name -> config).
+    this.mcpConfigs = new Map();
     // OpenCode sessions whose last turn was given up on before OpenCode said it had ended.
     this.unsettled = new Set();
     this.attempts = new Map();
     this.running = null;
     this.stream = null;
+  }
+  /** One empty isolated folder reused by sources-only turns so ephemeral checks don't register unique dirs. */
+  isolatedDir() {
+    const dir = join(this.dataDir, "server");
+    if (!this._isolatedReady) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      this._isolatedReady = true;
+    }
+    return dir;
+  }
+  /** Sends an MCP PUT only when this directory's registered config differs on the running server. */
+  async putMcp(api, location, name, config) {
+    const dir = location?.directory ?? "";
+    const existing = this.mcpConfigs.get(dir);
+    if (existing && isDeepStrictEqual(existing.get(name), config)) return false;
+    await api.put("/api/experimental/mcp/" + encodeURIComponent(name), { config }, location);
+    let entries = this.mcpConfigs.get(dir);
+    if (!entries) this.mcpConfigs.set(dir, (entries = new Map()));
+    entries.set(name, structuredClone(config));
+    return true;
+  }
+  async deleteMcp(api, location, name) {
+    const dir = location?.directory ?? "";
+    this.mcpConfigs.get(dir)?.delete(name);
+    await api.delete("/api/experimental/mcp/" + encodeURIComponent(name), location).catch(() => {});
+  }
+  onServerExit() {
+    this.mcpConfigs.clear();
   }
   locate() {
     return findBinary("opencode", { override: this.binary || env("OPENCODE_BINARY") });
@@ -716,6 +779,7 @@ export class OpenCodeProvider extends ModelProvider {
       this.stream = null;
       for (const session of this.open.values()) session.turn?.reject(Object.assign(new Error(this.brand + " stopped."), { code: "BOTKINS_PROVIDER_EXIT" }));
       this.open.clear();
+      this.onServerExit();
     });
     return this.client("http://127.0.0.1:" + port, password);
   }
@@ -814,6 +878,7 @@ export class OpenCodeProvider extends ModelProvider {
     this.stream?.abort.abort();
     this.stream = null;
     this.open.clear();
+    this.mcpConfigs.clear();
     const child = this.child;
     this.child = null;
     this.running = null;

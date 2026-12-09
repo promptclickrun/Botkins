@@ -149,7 +149,7 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
     for await (const chunk of request) raw += chunk;
     const body = raw ? JSON.parse(raw) : undefined;
     const path = url.pathname;
-    log.requests.push([request.method, path, body]);
+    log.requests.push([request.method, path, body, url.searchParams.get("location[directory]")]);
     const match = (pattern) => new RegExp("^" + pattern + "$").exec(path);
     let m;
     if (path === "/api/event") {
@@ -179,16 +179,27 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
       if (request.method === "PATCH") return Object.assign(info, body), send(204);
       if (request.method === "DELETE") return log.sessions.delete(m[1]), send(204);
     }
-    if ((m = match("/api/session/([^/]+)/environment"))) return (log.sessions.get(m[1]).environment = body.variables), send(204);
-    if ((m = match("/api/session/([^/]+)/agent"))) return (log.sessions.get(m[1]).agent = body.agent), send(204);
-    if ((m = match("/api/session/([^/]+)/model"))) return (log.sessions.get(m[1]).model = body.model), send(204);
+    if ((m = match("/api/session/([^/]+)/environment"))) {
+      const info = log.sessions.get(m[1]);
+      return info ? ((info.environment = body.variables), send(204)) : send(404, { message: "Session not found" });
+    }
+    if ((m = match("/api/session/([^/]+)/agent"))) {
+      const info = log.sessions.get(m[1]);
+      return info ? ((info.agent = body.agent), send(204)) : send(404, { message: "Session not found" });
+    }
+    if ((m = match("/api/session/([^/]+)/model"))) {
+      const info = log.sessions.get(m[1]);
+      return info ? ((info.model = body.model), send(204)) : send(404, { message: "Session not found" });
+    }
     if ((m = match("/api/experimental/session/([^/]+)/instructions/entries/([^/]+)"))) return (log.instructionsEntry = true), send(204);
     if ((m = match("/api/experimental/session/([^/]+)/wait"))) return send(200, {});
     if ((m = match("/api/session/([^/]+)/interrupt"))) return send(200, {});
     if ((m = match("/api/session/([^/]+)/permission/([^/]+)/reply"))) return (log.reply = body.decision), (log.replyMessage = body.message), log.replied?.(body.decision), send(204);
     if ((m = match("/api/session/([^/]+)/prompt"))) {
       const sessionID = m[1];
-      log.prompts.push({ sessionID, agent: log.sessions.get(sessionID).agent, model: log.sessions.get(sessionID).model, text: body.text });
+      const info = log.sessions.get(sessionID);
+      if (!info) return send(404, { message: "Session not found" });
+      log.prompts.push({ sessionID, agent: info.agent, model: info.model, text: body.text });
       send(200, { data: { id: "msg_" + ++seq, sessionID } });
       const turn = {
         long: /^Long/.test(body.text ?? ""),
@@ -217,16 +228,16 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
   return { url: "http://127.0.0.1:" + server.address().port, log };
 }
 
-async function nextSetup(t, play) {
+async function nextSetup(t, play, options = {}) {
   const dir = tempDir(t);
   const bridge = new ToolBridge();
   const dataDir = join(dir, "botkins-harness");
   const dirs = engineDirs(join(dataDir, "next"));
   const fake = await fakeEngine(t, dirs.file, play);
-  const next = new NextEngine({ dataDir, bridge, baseEnv: { PATH: "/usr/bin", HOME: "/home/person", OPENCODE_CONFIG: "/home/person/oc.json", ...SYNTHETIC_SECRETS }, connect: async () => ({ url: fake.url, password: PASSWORD }), install: { locate: async () => ({ file: "/managed/opencode", version: ENGINE.version }) } });
+  const next = new NextEngine({ dataDir, bridge, baseEnv: { PATH: "/usr/bin", HOME: "/home/person", OPENCODE_CONFIG: "/home/person/oc.json", ...SYNTHETIC_SECRETS }, connect: async () => ({ url: fake.url, password: PASSWORD }), install: { locate: async () => ({ file: "/managed/opencode", version: ENGINE.version }) }, ...options });
   let engine = "next";
   const provider = new BotkinsHarnessProvider({ dataDir, engine: () => engine, next });
-  t.after(() => Promise.all([next.stop(), bridge.stop()]));
+  t.after(() => Promise.all([provider.stop(), bridge.stop()]));
   return { dir, dirs, next, provider, bridge, setEngine: (value) => (engine = value), ...fake };
 }
 
@@ -526,15 +537,21 @@ test("a release while a Next session is still starting lets it go once its start
   assert.ok(log.sessions.size >= 1);
 });
 
-test("each chat's connections leave the engine config when its session closes, and a replaced session doesn't take the newer one's", async (t) => {
-  const { provider, next, dirs } = await nextSetup(t);
+test("warm sessions stay bounded by pool cap, discard purges config at once, and a replaced session doesn't take the newer one's", async (t) => {
+  const { provider, next, dirs } = await nextSetup(t, undefined, { maxWarm: 2 });
   const providersInConfig = () => Object.keys(JSON.parse(readFileSync(dirs.file, "utf8")).providers);
-  // Many chats open and close: what the config holds stays bounded.
+  // Opening and closing many chats keeps only maxWarm (2) warm; oldest idle chats are evicted and purged.
   for (let i = 0; i < 6; i++) {
     const session = await provider.openSession(spec({ sessionId: "chat-" + i }));
     await session.send({ prompt: "Hi" });
     await session.close();
   }
+  assert.equal(next.warm.size, 2);
+  assert.equal(next.scoped.size, 2);
+  assert.equal(next.agentPrompts.size, 2);
+  assert.deepEqual([...next.warm.keys()], ["chat-4", "chat-5"]);
+  await provider.releaseSessions();
+  assert.equal(next.warm.size, 0);
   assert.equal(next.scoped.size, 0);
   assert.equal(next.agentPrompts.size, 0);
   // A chat's session is replaced while the old one is still open (a new turn opens a new session).
@@ -546,17 +563,15 @@ test("each chat's connections leave the engine config when its session closes, a
   // The newer session keeps its connections and its agent.
   assert.equal(next.scoped.get(current.scope)?.owner, current);
   assert.ok(next.agentPrompts.has(current.agentName));
-  next.writeConfig();
+  next.writeConfig({ force: true });
   assert.ok(providersInConfig().every((id) => id.endsWith("--" + current.scope)) && providersInConfig().length > 0);
-  // Closing the replaced session already rewrote the file: the newer session's agent and
-  // connections are still in it.
   const afterOld = JSON.parse(readFileSync(dirs.file, "utf8"));
   assert.ok(afterOld.agents[current.agentName]);
-  await current.close();
+  await current.close({ discard: true });
   assert.equal(next.scoped.size, 0);
   assert.equal(next.agentPrompts.size, 0);
   assert.equal(next.live.size, 0);
-  // The file on disk follows at once: no chat's prompt or gateway secret is left in it.
+  // Discarding rewrites the file on disk at once: no chat's prompt or gateway secret is left in it.
   const onDisk = readFileSync(dirs.file, "utf8");
   assert.doesNotMatch(onDisk, /You are Pip/);
   assert.ok(!onDisk.includes(SECRET));
@@ -879,4 +894,374 @@ test("Next emits session.usage_info per step, tracks switchModel context limits,
   await session.switchModel({ model: "gpt-5.5", source: "botkins-chatgpt" });
   await session.send({ prompt: "Turn 2" });
   assert.deepEqual(usageInfo.at(-1), { currentTokens: 5400, tokenLimit: 400000 });
+});
+
+test("warm Next reuse: steady-state turn 2 does 0 config writes, 0 agent polls, and 0 MCP/bridge PUTs while refreshing handlers and syncing changes", async (t) => {
+  let askNext = false;
+  const { provider, next, dirs, log } = await nextSetup(t, async (turn) => {
+    if (askNext) await turn.ask("permission.asked", { id: "perm-turn", action: "shell", resources: ["ls"], metadata: { command: "ls" } });
+    turn.say("ok");
+  });
+  let token = "tok-1";
+  const mcpAuth = async () => ({ accessToken: token, tokenType: "Bearer" });
+  const mcpServers = { linear: { type: "http", url: "https://mcp.linear.app/mcp" } };
+  const calls = [];
+  const makeTool = (tag) => defineTool("ping", { description: "Ping.", parameters: { type: "object", properties: {} }, handler: async () => (calls.push(tag), tag) });
+  const permCalls = [];
+  const makeHandlers = (tag) => ({ permission: async () => (permCalls.push(tag), { allow: true }), question: async () => ({ answer: "" }) });
+
+  let configWrites = 0;
+  const origWrite = next.writeConfig.bind(next);
+  next.writeConfig = (...args) => {
+    const wrote = origWrite(...args);
+    if (wrote) configWrites++;
+    return wrote;
+  };
+
+  // Turn 1: cold open, writes config once, PUTs MCP + bridge.
+  const s1 = await provider.openSession(spec({ tools: [makeTool("t1")], mcpServers, mcpAuth, handlers: makeHandlers("h1") }));
+  await s1.send({ prompt: "Turn 1" });
+  const writesAfterT1 = configWrites;
+  assert.equal(writesAfterT1, 1);
+  await s1.close();
+  // Closing a non-temporary session parks it warm: 0 config writes, 0 bridge DELETEs, and detaches SSE stream.
+  assert.equal(configWrites, writesAfterT1);
+  assert.equal(next.warm.size, 1);
+  assert.equal(next.open.size, 0, "parked session detaches from open so idle SSE stream closes");
+  assert.equal(next.stream, null, "idle SSE stream closed while all sessions are parked");
+  assert.ok(!log.requests.some(([method, path]) => method === "DELETE" && path.startsWith("/api/experimental/mcp/")));
+
+  // Turn 2: unchanged spec, prompt, providers, compaction, and MCP config -> 0 config writes, 0 polls, 0 PUTs.
+  const reqBeforeT2 = log.requests.length;
+  askNext = true;
+  const s2 = await provider.openSession(spec({ established: true, hasReplies: true, tools: [makeTool("t2")], mcpServers, mcpAuth, handlers: makeHandlers("h2") }));
+  assert.equal(s2, s1, "reuses the warm NextSession instance");
+  await s2.send({ prompt: "Turn 2" });
+  const t2Reqs = log.requests.slice(reqBeforeT2);
+  assert.equal(configWrites, writesAfterT1, "0 opencode.json writes on steady-state turn 2");
+  assert.equal(t2Reqs.filter(([m, p]) => m === "GET" && p === "/api/agent").length, 0, "0 awaitAgent polls on turn 2");
+  assert.equal(t2Reqs.filter(([m, p]) => m === "PUT" && p.startsWith("/api/experimental/mcp/")).length, 0, "0 MCP or bridge PUTs on turn 2");
+  assert.equal(t2Reqs.filter(([m, p]) => m === "PATCH" && p.startsWith("/api/session/")).length, 0, "0 session PATCHes on turn 2");
+  assert.equal(t2Reqs.filter(([m, p]) => m === "POST" && /\/(agent|model)$/.test(p)).length, 0, "0 agent/model POSTs on turn 2");
+  assert.equal(t2Reqs.filter(([m, p]) => m === "PUT" && /\/environment$/.test(p)).length, 0, "0 environment PUTs on turn 2");
+  assert.deepEqual(permCalls, ["h2"], "turn 2 refreshes per-turn permission handler");
+  // Bridge tool handler is refreshed to turn 2's closure too.
+  const bridgeCfg = log.mcp.get(s2.bridgeName);
+  const rpc = await fetch(bridgeCfg.url, { method: "POST", headers: { "content-type": "application/json", ...bridgeCfg.headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ping", arguments: {} } }) }).then((r) => r.json());
+  assert.equal(rpc.result.content[0].text, "t2");
+  assert.deepEqual(calls, ["t2"]);
+  await s2.close();
+
+  // Turn 3: changing prompt, compaction, and MCP OAuth token syncs only what changed.
+  askNext = false;
+  token = "tok-2";
+  const reqBeforeT3 = log.requests.length;
+  const s3 = await provider.openSession(spec({ established: true, hasReplies: true, instructions: "You are Pip, updated.", compaction: { triggerPercent: 80, keepPercent: 10 }, tools: [makeTool("t3")], mcpServers, mcpAuth, handlers: makeHandlers("h3") }));
+  await s3.send({ prompt: "Turn 3" });
+  const t3Reqs = log.requests.slice(reqBeforeT3);
+  assert.equal(configWrites, writesAfterT1 + 1, "changed prompt/compaction writes config once");
+  assert.ok(t3Reqs.some(([m, p]) => m === "GET" && p === "/api/agent"), "polls awaitAgent for new agent");
+  assert.ok(t3Reqs.some(([m, p]) => m === "POST" && /\/agent$/.test(p)), "switches session to updated agent");
+  assert.deepEqual(t3Reqs.filter(([m, p]) => m === "PUT" && p.startsWith("/api/experimental/mcp/")).map(([, p]) => p), ["/api/experimental/mcp/linear"], "updates changed MCP token without re-PUTting unchanged bridge");
+  assert.equal(log.mcp.get("linear").headers.Authorization, "Bearer tok-2");
+  const updatedConfig = JSON.parse(readFileSync(dirs.file, "utf8"));
+  assert.deepEqual(updatedConfig.compaction, { auto: true, buffer: "20%" });
+  await s3.close();
+
+  // Turn 4: if the server lost the warm session between turns, Next recovers cleanly from transcript.
+  log.sessions.clear();
+  const s4 = await provider.openSession(spec({ established: true, hasReplies: true, instructions: "You are Pip, updated.", compaction: { triggerPercent: 80, keepPercent: 10 }, tools: [makeTool("t4")], mcpServers, mcpAuth, handlers: makeHandlers("h4"), history: () => [{ role: "user", text: "Turn 1" }, { role: "assistant", text: "ok" }] }));
+  await s4.send({ prompt: "Turn 4" });
+  assert.match(log.prompts.at(-1).text, /<earlier-conversation>[\s\S]*Turn 1[\s\S]*Turn 4/);
+  await s4.close({ discard: true });
+});
+
+test("cleanup and secret hygiene: discard, temporary, release, deleteSession, idle TTL, cap eviction, and stop purge all state", async (t) => {
+  const { provider, next, dirs, bridge, log } = await nextSetup(t, undefined, { idleMs: 40, maxWarm: 2 });
+  const tool = defineTool("x", { description: "x", parameters: { type: "object", properties: {} }, handler: async () => "ok" });
+  const handlers = { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) };
+  const assertPurged = (session) => {
+    assert.equal(next.scoped.has(session.scope), false, "scoped purged");
+    assert.equal(next.bySession.has(session.id), false, "bySession purged");
+    assert.equal(next.agentPrompts.has(session.agentName), false, "agentPrompts purged");
+    assert.equal(next.trusted.byKey.has(next.trustKey(session.agentName)), false, "trusted key purged");
+    assert.equal(next.trusted.has(session.prompt()), false, "trusted prompt purged");
+    assert.equal(next.results.get(session.bridgeName), undefined, "resultFilter purged");
+    assert.equal(next.timings.get(session.bridgeName), undefined, "timingHook purged");
+    assert.equal(bridge.kept.has(next.id + ":" + session.id), false, "bridge kept endpoint forgotten");
+  };
+
+  // 1. Temporary session cleans up immediately on close().
+  const tmp = await provider.openSession(spec({ sessionId: "tmp-1", instructions: "Prompt tmp-1", temporary: true, tools: [tool], handlers }));
+  await tmp.send({ prompt: "Hi" });
+  await tmp.close();
+  assertPurged(tmp);
+  assert.equal(log.sessions.has(tmp.sessionId), false, "temporary session deleted from server");
+
+  // 2. close({ discard: true }) cleans up a warm session immediately.
+  const disc = await provider.openSession(spec({ sessionId: "disc-1", instructions: "Prompt disc-1", tools: [tool], handlers }));
+  await disc.send({ prompt: "Hi" });
+  await disc.close();
+  assert.equal(next.warm.has("disc-1"), true);
+  await disc.close({ discard: true });
+  assertPurged(disc);
+
+  // 3. deleteSession purges a parked warm session and deletes it on the server.
+  const del = await provider.openSession(spec({ sessionId: "del-1", instructions: "Prompt del-1", tools: [tool], handlers }));
+  await del.send({ prompt: "Hi" });
+  const delRef = del.sessionId;
+  await del.close();
+  assert.equal(next.warm.has("del-1"), true);
+  await provider.deleteSession("del-1");
+  assertPurged(del);
+  assert.equal(log.sessions.has(delRef), false);
+
+  // 4. Idle TTL eviction purges parked warm sessions automatically.
+  const idle = await provider.openSession(spec({ sessionId: "idle-ttl", instructions: "Prompt idle-ttl", tools: [tool], handlers }));
+  await idle.send({ prompt: "Hi" });
+  await idle.close();
+  assert.equal(next.warm.has("idle-ttl"), true);
+  await t.waitFor(() => assert.equal(next.warm.size, 0), { timeout: 2000 });
+  assertPurged(idle);
+
+  // 5. Pool cap eviction evicts LRU idle session (touching a keeps a and evicts b when c parks).
+  next.idleMs = 60000;
+  const a = await provider.openSession(spec({ sessionId: "cap-a", instructions: "Prompt cap-a", tools: [tool], handlers }));
+  await a.send({ prompt: "A" });
+  await a.close();
+  const b = await provider.openSession(spec({ sessionId: "cap-b", instructions: "Prompt cap-b", tools: [tool], handlers }));
+  await b.send({ prompt: "B" });
+  await b.close();
+  const a2 = await provider.openSession(spec({ sessionId: "cap-a", instructions: "Prompt cap-a", tools: [tool], handlers }));
+  await a2.close();
+  const c = await provider.openSession(spec({ sessionId: "cap-c", instructions: "Prompt cap-c", tools: [tool], handlers }));
+  await c.send({ prompt: "C" });
+  await c.close();
+  assertPurged(b);
+  assert.deepEqual([...next.warm.keys()], ["cap-a", "cap-c"]);
+
+  // 6. stop() purges remaining warm sessions and deletes opencode.json from disk.
+  assert.ok(existsSync(dirs.file));
+  await next.stop();
+  assert.equal(existsSync(dirs.file), false, "opencode.json removed on stop");
+  assertPurged(a);
+  assertPurged(c);
+  assert.equal(next.warm.size, 0);
+  assert.equal(next.live.size, 0);
+});
+
+test("ephemeral sourcesOnly check turns reuse the single empty isolated directory instead of registering unique botkins-check-* dirs", async (t) => {
+  const { provider, dirs, log } = await nextSetup(t);
+  for (let i = 0; i < 4; i++) {
+    const folder = join(dirs.root, "botkins-check-" + i);
+    const session = await provider.openSession(spec({
+      sessionId: "proactive-" + i,
+      temporary: true,
+      sourcesOnly: true,
+      coding: false,
+      folder,
+      tools: [defineTool("source_read", { description: "Read source.", parameters: { type: "object", properties: {} }, handler: async () => "ok" })],
+      handlers: { permission: async () => ({ allow: false }), question: async () => ({ answer: "" }) },
+    }));
+    await session.send({ prompt: "Check " + i });
+    await session.close();
+  }
+  const sessionDirs = new Set(log.requests.filter(([m, p]) => m === "POST" && p === "/api/session").map(([, , body]) => body.location.directory));
+  const queryDirs = new Set(log.requests.map(([, , , dir]) => dir).filter(Boolean));
+  assert.deepEqual([...sessionDirs], [dirs.server]);
+  assert.deepEqual([...queryDirs], [dirs.server]);
+  assert.ok(![...sessionDirs, ...queryDirs].some((dir) => dir.includes("botkins-check-")));
+});
+
+test("Next emits first-request turn.timing phases (host, session, request, response) once per turn through the gateway", async (t) => {
+  const { Gateway } = await import("../desktop/harness/gateway.mjs");
+  const { TrustedPrompts } = await import("../desktop/harness/next-scrub.mjs");
+  const { ResultFilters } = await import("../desktop/harness/next-results.mjs");
+  const { NextTimings } = await import("../desktop/harness/next-timing.mjs");
+
+  const trusted = new TrustedPrompts();
+  const results = new ResultFilters();
+  const timings = new NextTimings();
+  let upstreamCalls = 0;
+  const upstream = createServer((req, res) => {
+    upstreamCalls++;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ id: "cmpl-" + upstreamCalls, choices: [{ index: 0, message: { role: "assistant", content: "hi" }, finish_reason: "stop" }] }));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => (upstream.closeAllConnections(), upstream.close()));
+
+  const gateway = new Gateway({
+    trustedPrompts: trusted,
+    resultFilters: results,
+    nextTimings: timings,
+    keyed: () => ({ baseUrl: "http://127.0.0.1:" + upstream.address().port + "/v1", headers: { authorization: "Bearer real-key" }, secrets: ["real-key"] }),
+  });
+  const gwUrl = await gateway.start();
+  t.after(() => gateway.stop());
+
+  let nextRef;
+  const { provider, next, dirs } = await nextSetup(
+    t,
+    async (turn) => {
+      // Simulate the engine sending two model requests during one turn (first request + follow-up after a tool call).
+      const config = JSON.parse(readFileSync(dirs.file, "utf8"));
+      const [agentId, agent] = Object.entries(config.agents).find(([id]) => id.startsWith("botkins-"));
+      const prov = Object.values(config.providers)[0];
+      void agentId;
+      for (let i = 0; i < 2; i++) {
+        const res = await fetch(prov.settings.baseURL + "/chat/completions", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: "Bearer " + prov.settings.apiKey },
+          body: JSON.stringify({ model: "qwen/qwen3-coder", stream: false, messages: [{ role: "system", content: agent.system }, { role: "user", content: "step " + i }] }),
+        });
+        assert.equal(res.status, 200);
+        await res.text();
+      }
+      turn.say("Done");
+    },
+    { trusted, results, timings },
+  );
+  nextRef = next;
+  const session = await provider.openSession(spec({
+    sessionId: "timing-chat",
+    model: { model: "qwen/qwen3-coder", source: "botkins-openrouter" },
+    inference: { providers: [{ name: "botkins-openrouter", config: { name: "OpenRouter", baseUrl: gwUrl + "/key/openrouter", api: "openai-completions", apiKey: gateway.secret, models: [{ id: "qwen/qwen3-coder", reasoning: false, input: ["text"] }] } }] },
+  }));
+  const timingEvents = [];
+  session.on((event) => {
+    if (event.type === "turn.timing") timingEvents.push(event.data.phases);
+  });
+  await session.send({ prompt: "Hello" });
+  const phases = timingEvents.map((p) => Object.keys(p)[0]);
+  assert.deepEqual(phases, ["host", "session", "request", "response"], "all four phases emitted once in order despite 2 model requests");
+  assert.equal(upstreamCalls, 2);
+  const times = timingEvents.map((p) => Object.values(p)[0]);
+  assert.ok(times.every((v) => Number.isFinite(v)));
+  assert.ok(times[0] <= times[1] && times[1] <= times[2] && times[2] <= times[3]);
+
+  // Outside a turn, gateway requests emit no turn.timing events.
+  const beforeOut = timingEvents.length;
+  const config = JSON.parse(readFileSync(dirs.file, "utf8"));
+  const [, agent] = Object.entries(config.agents).find(([id]) => id.startsWith("botkins-"));
+  const prov = Object.values(config.providers)[0];
+  const outRes = await fetch(prov.settings.baseURL + "/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + prov.settings.apiKey },
+    body: JSON.stringify({ model: "qwen/qwen3-coder", stream: false, messages: [{ role: "system", content: agent.system }, { role: "user", content: "out of turn" }] }),
+  });
+  assert.equal(outRes.status, 200);
+  await outRes.text();
+  assert.equal(timingEvents.length, beforeOut);
+  await session.close({ discard: true });
+  void nextRef;
+});
+
+test("onServerExit disposes parked warm sessions without HTTP calls and purges all secrets, filters, and bridge endpoints", async (t) => {
+  const { provider, next, dirs, bridge, log } = await nextSetup(t);
+  const tool = defineTool("x", { description: "x", parameters: { type: "object", properties: {} }, handler: async () => "ok" });
+  const handlers = { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) };
+
+  const a = await provider.openSession(spec({ sessionId: "exit-a", instructions: "Prompt exit-a", tools: [tool], handlers }));
+  await a.send({ prompt: "A" });
+  await a.close();
+  const b = await provider.openSession(spec({ sessionId: "exit-b", instructions: "Prompt exit-b", tools: [tool], handlers }));
+  await b.send({ prompt: "B" });
+  await b.close();
+  assert.equal(next.warm.size, 2);
+  assert.equal(next.live.size, 2);
+
+  // Simulate unexpected engine server exit (as child.on("close") runs).
+  const reqBefore = log.requests.length;
+  next.running = null;
+  next.open.clear();
+  await next.onServerExit();
+
+  assert.equal(log.requests.length, reqBefore, "onServerExit makes no HTTP calls to dead server");
+  assert.equal(next.warm.size, 0);
+  assert.equal(next.live.size, 0);
+  assert.equal(next.scoped.size, 0);
+  assert.equal(next.bySession.size, 0);
+  assert.equal(next.agentPrompts.size, 0);
+  for (const s of [a, b]) {
+    assert.equal(next.trusted.byKey.has(next.trustKey(s.agentName)), false);
+    assert.equal(next.results.get(s.bridgeName), undefined);
+    assert.equal(next.timings.get(s.bridgeName), undefined);
+    assert.equal(bridge.kept.has(next.id + ":" + s.id), false);
+  }
+  assert.equal(bridge.endpoints.size, 0);
+  const onDisk = readFileSync(dirs.file, "utf8");
+  assert.doesNotMatch(onDisk, /Prompt exit-[ab]/);
+  assert.ok(!onDisk.includes(SECRET));
+  assert.deepEqual(JSON.parse(onDisk).providers, {});
+});
+
+test("setMode and switchModel before send on a reopened warm session defer to syncWarm and recover cleanly if the server lost the session", async (t) => {
+  const { provider, log } = await nextSetup(t);
+  const s1 = await provider.openSession(spec({ sessionId: "plan-recover" }));
+  await s1.send({ prompt: "Turn 1" });
+  await s1.close();
+
+  // Server lost the session while parked.
+  log.sessions.clear();
+  const reqBefore = log.requests.length;
+  const s2 = await provider.openSession(spec({
+    sessionId: "plan-recover",
+    established: true,
+    hasReplies: true,
+    history: () => [{ role: "user", text: "Turn 1" }, { role: "assistant", text: "ok" }],
+  }));
+  await s2.setMode("plan");
+  await s2.switchModel({ model: "gpt-5.5", source: "botkins-chatgpt" });
+  assert.equal(log.requests.length, reqBefore, "setMode and switchModel defer HTTP updates while needsSync is true");
+
+  await s2.send({ prompt: "Plan this" });
+  const [recovered] = log.sessions.values();
+  assert.ok(recovered.permissions.some((r) => r.action === "edit" && r.effect === "deny"), "plan mode applied on recovered session");
+  assert.deepEqual(recovered.model, { providerID: "botkins-chatgpt--" + providerScope("plan-recover"), id: "gpt-5.5" });
+  assert.match(log.prompts.at(-1).text, /<earlier-conversation>[\s\S]*Plan mode:/);
+  await s2.close({ discard: true });
+});
+
+test("doDispose recomputes replacement after awaiting DELETE so a concurrent new session keeps its bridge endpoint, and abort during 404 recovery does not post", async (t) => {
+  const { provider, next, bridge, log } = await nextSetup(t);
+  const tool = defineTool("x", { description: "x", parameters: { type: "object", properties: {} }, handler: async () => "ok" });
+  const handlers = { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) };
+
+  // 1. Race: old session begins dispose(), new session opens for the same chat while DELETE is in flight.
+  const old = await provider.openSession(spec({ sessionId: "race-chat", tools: [tool], handlers }));
+  await old.send({ prompt: "Hi" });
+  let releaseDelete;
+  const origDeleteMcp = next.deleteMcp.bind(next);
+  next.deleteMcp = async (...args) => {
+    await new Promise((resolve) => (releaseDelete = resolve));
+    return origDeleteMcp(...args);
+  };
+  const disposing = old.close({ discard: true });
+  while (!releaseDelete) await new Promise((resolve) => setTimeout(resolve, 5));
+  const fresh = await provider.openSession(spec({ sessionId: "race-chat", tools: [tool], handlers }));
+  await fresh.send({ prompt: "Fresh" });
+  releaseDelete();
+  await disposing;
+  assert.equal(bridge.kept.has(next.id + ":race-chat"), true, "new session's bridge endpoint was not forgotten by stale dispose");
+  next.deleteMcp = origDeleteMcp;
+  await fresh.close({ discard: true });
+
+  // 2. Abort during warm 404 recovery skips the retry POST /prompt.
+  const s1 = await provider.openSession(spec({ sessionId: "abort-recover" }));
+  await s1.send({ prompt: "Turn 1" });
+  await s1.close();
+  log.sessions.clear();
+  const s2 = await provider.openSession(spec({ sessionId: "abort-recover", established: true, hasReplies: true }));
+  const origRecover = s2.recoverMissingSession.bind(s2);
+  s2.recoverMissingSession = async () => {
+    const id = await origRecover();
+    await s2.abort();
+    return id;
+  };
+  const promptsBefore = log.prompts.length;
+  const res = await s2.send({ prompt: "Should not post" });
+  assert.deepEqual(res, { text: "" });
+  assert.equal(log.prompts.length, promptsBefore, "cancelled recovery never posts a prompt");
+  await s2.close({ discard: true });
 });
