@@ -11,9 +11,10 @@ import { NextTimings } from "../desktop/harness/next-timing.mjs";
 import { compactNextResults, NextContexts } from "../desktop/harness/next-context.mjs";
 import { IMAGE_LEFT_OUT, KEEP_IMAGES, MAX_IMAGES } from "../desktop/providers/pi/extension-shared.mjs";
 import { CLEARED_MARKER } from "../desktop/providers/botkins/micro-compaction.mjs";
-import { engineCompaction } from "../desktop/providers/botkins/next/config.mjs";
+import { engineCompaction, sharedCompaction } from "../desktop/providers/botkins/next/config.mjs";
 import { BotkinsHarnessProvider } from "../desktop/providers/botkins/index.mjs";
 import { tempDir } from "./fake-copilot.mjs";
+import { spawn } from "node:child_process";
 
 const PROMPT = "You are Pip, a careful helper.";
 const BRIDGE = "botkins-0123456789abcdef";
@@ -97,6 +98,22 @@ test("Next requests carry at most MAX_IMAGES images, left out in cache-safe batc
   assert.ok(JSON.stringify(seen.at(-1).body.messages).startsWith(prefix.slice(0, -1)));
 });
 
+test("images in tool results micro-compaction cleared don't count toward the image cap or move the prefix", async (t) => {
+  const { send, seen, contexts } = await rig(t);
+  // Three screenshots' results were cleared by an earlier sweep: seven stay live.
+  const state = contexts.state(BRIDGE);
+  for (let i = 0; i < 3; i++) state.cleared.set("call-" + i, CLEARED_MARKER + " read output (/s" + i + ".png)]");
+  await send("/copilot/v1/messages", messagesWithImages(MAX_IMAGES + 2));
+  assert.deepEqual(imagesIn(seen.at(-1).body), Array.from({ length: MAX_IMAGES - 1 }, (_, i) => "img" + (i + 3)));
+  assert.equal(leftOut(seen.at(-1).body), 0);
+  const prefix = JSON.stringify(seen.at(-1).body.messages);
+  // An eighth live image is still within the limit: nothing earlier is rewritten.
+  await send("/copilot/v1/messages", messagesWithImages(MAX_IMAGES + 3));
+  assert.equal(imagesIn(seen.at(-1).body).length, MAX_IMAGES);
+  assert.equal(leftOut(seen.at(-1).body), 0);
+  assert.ok(JSON.stringify(seen.at(-1).body.messages).startsWith(prefix.slice(0, -1)));
+});
+
 test("the image cap applies to Chat Completions and Responses requests too", async (t) => {
   const { send, seen } = await rig(t);
   const chat = { model: "gpt-x", messages: [{ role: "system", content: PROMPT }, { role: "user", content: Array.from({ length: MAX_IMAGES + 2 }, (_, i) => chatImage(i)) }] };
@@ -135,6 +152,65 @@ test("with the short cache, Next leaves every route's cache as it came", async (
   assert.equal(claudeBodies.at(-1).system[0].cache_control.ttl, undefined);
   await send("/copilot/chat/completions", { model: "gpt-x", messages: [{ role: "system", content: PROMPT }, { role: "user", content: "hi" }] });
   assert.equal(seen.at(-1).body.prompt_cache_retention, undefined);
+});
+
+// Stands in for Claude Code: reads its input, sends its own request (its own cache marks) to
+// ANTHROPIC_BASE_URL, then answers with a short reply on stdout.
+const CLAUDE_CODE = `
+const lines = [];
+process.stdin.on("data", (chunk) => lines.push(chunk));
+process.stdin.on("end", async () => {
+  const frames = Buffer.concat(lines).toString().trim().split("\\n").map((line) => JSON.parse(line));
+  const last = frames.at(-1).message.content;
+  const mark = { type: "ephemeral" };
+  const body = { model: "claude-x", system: [{ type: "text", text: "Claude Code's own prompt", cache_control: mark }], tools: [{ name: "t", input_schema: { type: "object" }, cache_control: mark }], messages: [{ role: "user", content: last.map((block, i) => (i === last.length - 1 ? { ...block, cache_control: mark } : block)) }] };
+  await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((res) => res.text());
+  const say = (event) => process.stdout.write(JSON.stringify({ type: "stream_event", event }) + "\\n");
+  say({ type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "claude-x", content: [], usage: { input_tokens: 1, output_tokens: 0 } } });
+  say({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } });
+  say({ type: "message_stop" });
+});
+`;
+
+test("with the longer cache, a Next request on a Claude plan goes out with 1h marks on the request Claude Code sends, and only then", async (t) => {
+  const sent = [];
+  const upstream = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => (sent.push(JSON.parse(raw)), res.writeHead(200, { "content-type": "application/json" }).end("{}")));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => (upstream.closeAllConnections(), upstream.close()));
+  const trusted = new TrustedPrompts();
+  trusted.set("agent", PROMPT);
+  const timings = new NextTimings();
+  const dir = tempDir(t);
+  const gateway = new Gateway({
+    trustedPrompts: trusted,
+    resultFilters: new ResultFilters(),
+    nextTimings: timings,
+    nextContexts: new NextContexts(),
+    claude: async () => ({ file: "claude", cwd: dir, bridge: { open: async () => null }, env: { ...process.env, ANTHROPIC_BASE_URL: "http://127.0.0.1:" + upstream.address().port } }),
+    launch: (_file, _args, options) => spawn(process.execPath, ["-e", CLAUDE_CODE], options),
+    waiting: 0,
+  });
+  const url = await gateway.start();
+  t.after(() => gateway.stop());
+  const send = async (route) => {
+    const body = { model: "claude-x", stream: false, system: [{ type: "text", text: PROMPT, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: [{ type: "text", text: "hi", cache_control: { type: "ephemeral" } }] }] };
+    const res = await fetch(url + route, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + gateway.secret }, body: JSON.stringify(body) });
+    assert.equal(res.status, 200, await res.text());
+    return sent.at(-1);
+  };
+  timings.setRetention(BRIDGE, "long");
+  const long = await send("/next/b/" + BRIDGE + "/claude/s/chat-1/v1/messages");
+  assert.equal(long.system[0].cache_control.ttl, "1h");
+  assert.equal(long.tools[0].cache_control.ttl, "1h");
+  assert.equal(long.messages[0].content.at(-1).cache_control.ttl, "1h");
+  // The short cache, and the Standard engine's own requests, keep Claude Code's marks as they are.
+  timings.setRetention(BRIDGE, "short");
+  assert.equal((await send("/next/b/" + BRIDGE + "/claude/s/chat-1/v1/messages")).system[0].cache_control.ttl, undefined);
+  assert.equal((await send("/claude/s/chat-1/v1/messages")).system[0].cache_control.ttl, undefined);
 });
 
 /** A Chat Completions conversation of `count` big file reads. */
@@ -216,6 +292,16 @@ test("the engine keeps keepPercent of the model's window verbatim when it compac
   assert.deepEqual(engineCompaction({ triggerPercent: 70, keepPercent: 20 }), { auto: true, buffer: "30%" });
 });
 
+test("the engine's one compaction keep is set only when every live chat's keep is the same", () => {
+  const small = engineCompaction({ triggerPercent: 70, keepPercent: 20, contextWindow: 100_000 });
+  const large = engineCompaction({ triggerPercent: 70, keepPercent: 20, contextWindow: 400_000 });
+  assert.deepEqual(sharedCompaction([small, structuredClone(small)]), { auto: true, buffer: "30%", keep: { tokens: 20_000 } });
+  // Windows differ: one chat would compact with another's budget, so the engine's default applies.
+  assert.deepEqual(sharedCompaction([small, large]), { auto: true, buffer: "30%" });
+  assert.deepEqual(sharedCompaction([engineCompaction({ triggerPercent: 70 }), large]), { auto: true, buffer: "30%" });
+  assert.equal(sharedCompaction([]), undefined);
+});
+
 test("a Next session tells the gateway its model's window and compaction, and the engine its keep", async (t) => {
   const contexts = new NextContexts();
   const opened = [];
@@ -241,4 +327,33 @@ test("with a Marketplace Pi package switched on, the Next choice runs sessions o
   assert.equal(provider.engineFor(), "next");
   // A sources-only turn gets no packages on Standard either, but the engine stays one per computer.
   assert.equal(new BotkinsHarnessProvider({ dataDir: tempDir(t), engine: () => "next", next, packages: { active: () => [] } }).engineFor(), "next");
+});
+
+test("opening a chat with no turn (a prewarm, the / menu) never switches its engine or drops the other engine's session", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  let active = [{ name: "@garden/pi-rose", version: "1.0.0", path: "/p" }];
+  const released = [];
+  const next = { openSession: async () => ({ bridgeName: BRIDGE }), releaseSession: async (id) => void released.push(id), deleteSession: async () => {}, sessions: new Map([["chat-1", { plan: "kept" }]]) };
+  const provider = new BotkinsHarnessProvider({ dataDir: tempDir(t), engine: () => "next", next, packages: { active: () => active }, toolsFor: async () => ({ tools: [] }) });
+  provider.deleteRemote = async () => {};
+  const deleted = [];
+  const original = Object.getPrototypeOf(Object.getPrototypeOf(provider)).deleteSession;
+  Object.getPrototypeOf(Object.getPrototypeOf(provider)).deleteSession = async function (id) { deleted.push(id); };
+  t.after(() => (Object.getPrototypeOf(Object.getPrototypeOf(provider)).deleteSession = original));
+  provider.engines.set("chat-1", { engine: "next" });
+  // A package is on, so a session would run on Standard; an open with no turn changes nothing.
+  const menu = await provider.openSession({ sessionId: "chat-1", established: true, handlers: null });
+  await menu.close();
+  assert.equal(provider.engines.get("chat-1").engine, "next");
+  assert.deepEqual([deleted, released], [[], []]);
+  // Package off: the next real turn is Next's own, so its session and plan are still there.
+  active = [];
+  await provider.openSession({ sessionId: "chat-1", established: true, handlers: {} });
+  assert.deepEqual(next.sessions.get("chat-1"), { plan: "kept" });
+  assert.deepEqual(deleted, []);
+  // A real turn on the other engine switches, and rebuilds from the transcript as before.
+  active = [{ name: "@garden/pi-rose", version: "1.0.0", path: "/p" }];
+  await provider.openSession({ sessionId: "chat-1", established: true, handlers: {} }).catch(() => {});
+  assert.deepEqual(deleted, ["chat-1"]);
+  assert.equal(provider.engines.get("chat-1").engine, "standard");
 });

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { Providers, defineTool } from "../desktop/providers/index.mjs";
 import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
-import { BRIDGE_PREFIX, OpenCodeProvider, sessionRules } from "../desktop/providers/opencode/index.mjs";
+import { BRIDGE_PREFIX, OpenCodeProvider, OpenCodeSession, sessionRules } from "../desktop/providers/opencode/index.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
 import { until, watching } from "./quiet-turns.mjs";
@@ -704,4 +704,14 @@ test("OpenCode skips redundant MCP PUTs when config is unchanged, re-PUTs on cha
   }
   const checkDirs = new Set(sent("POST", /^\/api\/session$/).slice(beforeSessions).map(([, , body]) => body.location.directory));
   assert.deepEqual([...checkDirs], [provider.isolatedDir()]);
+});
+
+test("an MCP tool its server lists as read-only is asked as read-only, though OpenCode's ask carries only the input", async () => {
+  const session = Object.create(OpenCodeSession.prototype);
+  session.spec = { approval: "read" };
+  session.mcpResolved = { local: { type: "stdio", command: process.execPath, args: [new URL("./fixtures/mcp-app-server.mjs", import.meta.url).pathname] } };
+  assert.equal(await session.isReadOnlyMcpTool("local", "get_time", { metadata: { input: {} } }), true, "readOnlyHint from the server's tools/list");
+  assert.equal(await session.isReadOnlyMcpTool("local", "set_alarm", { metadata: { input: {} } }), false, "a tool that changes something stays gated");
+  assert.equal(await session.isReadOnlyMcpTool("local", "other", { metadata: { input: {} } }), false, "an unknown tool stays gated");
+  assert.equal(await session.isReadOnlyMcpTool("missing", "echo", { metadata: { input: {} } }), false, "an unknown server stays gated");
 });

@@ -150,37 +150,53 @@ export function hookedTool(session, tool) {
   return {
     ...tool,
     handler: async (args) => {
-      const toolCallId = matchCallId(session, tool.name, args ?? {}) ?? "";
-      const pre = await preToolUse(session, tool.name, args ?? {}, toolCallId);
-      if (pre.deny) throw new Error(pre.reason);
-      if (pre.ask) {
-        const answer = await session.spec.handlers?.permission?.(hookAskCard(tool.name, pre.input, pre.reason));
-        if (answer?.allow !== true) throw new Error("The person didn't allow this.");
-      }
+      // Registered before the first wait, so Stop (abortBridgeTools) reaches a call still in its
+      // hook or approval, and a second call of the same tool can't take this call's id.
+      const turn = session.turn;
       const active = (session.activeBridgeCalls ??= new Set());
-      const resolvedId = toolCallId || matchCallId(session, tool.name, args ?? {}) || "";
       const entry = {
-        toolCallId: resolvedId || null,
+        toolCallId: matchCallId(session, tool.name, args ?? {}),
         toolName: tool.name,
-        input: pre.input,
+        input: args ?? {},
         controller: new AbortController(),
         cancelled: Promise.withResolvers(),
       };
       // Avoid unhandled rejection if cancel happens right as handler resolves.
       entry.cancelled.promise.catch(() => {});
       active.add(entry);
-      const extra = { ...(entry.toolCallId && { toolCallId: entry.toolCallId }), signal: entry.controller.signal };
-      let result;
+      // As the Standard engine's Gate rechecks `admitted()` after each wait.
+      const admit = () => {
+        if (entry.controller.signal.aborted) throw entry.controller.signal.reason;
+        if (session.turn !== turn || session.stopRequested || session.closed) throw new Error("Stopped by the user.");
+      };
+      const wait = (promise) => Promise.race([promise, entry.cancelled.promise]);
       try {
-        result = await Promise.race([tool.handler(pre.input, extra), entry.cancelled.promise]);
-      } catch (error) {
-        throw new Error(await postToolUse(session, tool.name, pre.input, error?.message || "The tool failed.", true, resolvedId));
+        admit();
+        const pre = await wait(preToolUse(session, tool.name, args ?? {}, entry.toolCallId ?? ""));
+        admit();
+        if (pre.deny) throw new Error(pre.reason);
+        entry.input = pre.input;
+        if (pre.ask) {
+          const answer = await wait(session.spec.handlers?.permission?.(hookAskCard(tool.name, pre.input, pre.reason)));
+          admit();
+          if (answer?.allow !== true) throw new Error("The person didn't allow this.");
+        }
+        entry.toolCallId ||= matchCallId(session, tool.name, args ?? {});
+        const resolvedId = entry.toolCallId ?? "";
+        admit();
+        const extra = { ...(resolvedId && { toolCallId: resolvedId }), signal: entry.controller.signal };
+        let result;
+        try {
+          result = await Promise.race([tool.handler(pre.input, extra), entry.cancelled.promise]);
+        } catch (error) {
+          throw new Error(await postToolUse(session, tool.name, pre.input, error?.message || "The tool failed.", true, resolvedId));
+        }
+        // The bridge sends the model a result as text (toolbridge.mjs content): this is that text, scrubbed.
+        const text = typeof result === "string" ? result : result == null ? "" : JSON.stringify(result);
+        return postToolUse(session, tool.name, pre.input, text, false, resolvedId);
       } finally {
         active.delete(entry);
       }
-      // The bridge sends the model a result as text (toolbridge.mjs content): this is that text, scrubbed.
-      const text = typeof result === "string" ? result : result == null ? "" : JSON.stringify(result);
-      return postToolUse(session, tool.name, pre.input, text, false, resolvedId);
     },
   };
 }

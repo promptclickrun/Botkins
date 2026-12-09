@@ -827,3 +827,24 @@ test("ClaudePool and Gateway give each Claude Code run its own relay prefix and 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the 1h cache upgrade changes only Anthropic's cache marks, never a tool's input or schema", async () => {
+  const { upgradeCacheTtl } = await import("../desktop/harness/claude-relay.mjs");
+  const body = {
+    cache_control: { type: "ephemeral" },
+    system: [{ type: "text", text: "s", cache_control: { type: "ephemeral" } }],
+    tools: [{ name: "t", input_schema: { type: "object", properties: { cache_control: { type: "ephemeral" } } }, cache_control: { type: "ephemeral" } }],
+    messages: [
+      { role: "assistant", content: [{ type: "tool_use", id: "x", name: "t", input: { cache_control: { type: "ephemeral", ttl: "5m" } } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "x", content: [{ type: "text", text: "r", cache_control: { type: "ephemeral" } }] }, { type: "text", text: "u", cache_control: { type: "ephemeral" } }] },
+    ],
+  };
+  const out = JSON.parse(upgradeCacheTtl(JSON.stringify(body), "1h"));
+  assert.equal(out.cache_control.ttl, "1h", "the request's own top-level mark");
+  assert.equal(out.system[0].cache_control.ttl, "1h");
+  assert.equal(out.tools[0].cache_control.ttl, "1h");
+  assert.equal(out.tools[0].input_schema.properties.cache_control.ttl, undefined, "a schema property is the app's");
+  assert.equal(out.messages[0].content[0].input.cache_control.ttl, "5m", "a tool's input is the model's");
+  assert.equal(out.messages[1].content[0].content[0].cache_control.ttl, "1h");
+  assert.equal(out.messages[1].content[1].cache_control.ttl, "1h");
+});

@@ -560,8 +560,44 @@ export function restoreToolReferences(payload, toolReferences) {
   }
 }
 
+/**
+ * Gives every ephemeral `cache_control` marker the time to live `ttl` ("1h"), where Anthropic puts
+ * them: on the request itself, system blocks, tool definitions and message content blocks (a tool
+ * result's own content included). Tool inputs and schemas are the model's and the app's data, left as they are.
+ */
+export function upgradeCacheTtl(payload, ttl) {
+  if (!ttl) return payload;
+  try {
+    const body = decodePayload(payload);
+    if (!isPlainObject(body)) return payload;
+    let changed = false;
+    const mark = (block) => {
+      const current = isPlainObject(block) ? block.cache_control : null;
+      if (isPlainObject(current) && current.type === "ephemeral" && current.ttl !== ttl) {
+        block.cache_control = { ...current, ttl };
+        changed = true;
+      }
+    };
+    const blocks = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const block of list) {
+        mark(block);
+        if (isPlainObject(block) && block.type === "tool_result") blocks(block.content);
+      }
+    };
+    // The request's own top-level mark (Anthropic's automatic caching) is one too.
+    mark(body);
+    blocks(body.system);
+    if (Array.isArray(body.tools)) body.tools.forEach(mark);
+    if (Array.isArray(body.messages)) for (const message of body.messages) blocks(message?.content);
+    return changed ? encodePayload(body, payload) : payload;
+  } catch {
+    return payload;
+  }
+}
+
 /** Runs the full admission transform sequence on a POST /v1/messages body, failing open on errors. */
-export function transformMessagesBody(payload, queried, { oneShot = false, toolReferences = null } = {}) {
+export function transformMessagesBody(payload, queried, { oneShot = false, toolReferences = null, cacheTtl = null } = {}) {
   let out = payload;
   if (oneShot) out = dropMessageBreakpoints(out);
   if (toolReferences) out = restoreToolReferences(out, toolReferences);
@@ -572,6 +608,8 @@ export function transformMessagesBody(payload, queried, { oneShot = false, toolR
   }
   out = stableRequestContext(out, queried);
   out = pinMessageBreakpoint(out, queried);
+  // The longer cache a Next session asked for (gateway.mjs), on the marks Claude Code really sends.
+  if (cacheTtl) out = upgradeCacheTtl(out, cacheTtl);
   return out;
 }
 
@@ -701,18 +739,22 @@ export class ClaudeRelay {
   openRun(upstreamUrl, runEnv = this.env) {
     if (!this.baseUrl) throw new Error("ClaudeRelay must be started before opening a run.");
     const runId = randomBytes(18).toString("base64url");
-    this.runs.set(runId, { upstream: resolveUpstream(upstreamUrl), env: runEnv ?? this.env, queried: null, oneShot: false, toolReferences: null });
+    this.runs.set(runId, { upstream: resolveUpstream(upstreamUrl), env: runEnv ?? this.env, queried: null, oneShot: false, toolReferences: null, cacheTtl: null });
     return { runId, url: `${this.baseUrl}/r/${runId}` };
   }
 
-  /** Sets the queried user frame (and optional tool_reference restoration map) for a registered run before its request is sent. */
-  setQueried(runId, queried, { oneShot = false, toolReferences = null, onDispatch = null } = {}) {
+  /**
+   * Sets the queried user frame (and optional tool_reference restoration map) for a registered run
+   * before its request is sent. `cacheTtl` ("1h") upgrades the request's cache marks.
+   */
+  setQueried(runId, queried, { oneShot = false, toolReferences = null, onDispatch = null, cacheTtl = null } = {}) {
     const entry = this.runs.get(runId);
     if (!entry) return;
     entry.queried = queried ?? null;
     entry.onDispatch = onDispatch;
     entry.oneShot = Boolean(oneShot);
     entry.toolReferences = toolReferences ?? null;
+    entry.cacheTtl = cacheTtl ?? null;
   }
 
   /** Unregisters a run route when its process ends. */
@@ -756,7 +798,7 @@ export class ClaudeRelay {
             decompressed = null;
           }
           if (decompressed) {
-            const transformed = transformMessagesBody(decompressed, entry.queried, { oneShot: entry.oneShot, toolReferences: entry.toolReferences });
+            const transformed = transformMessagesBody(decompressed, entry.queried, { oneShot: entry.oneShot, toolReferences: entry.toolReferences, cacheTtl: entry.cacheTtl });
             decodedBody = transformed;
             if (transformed !== decompressed) {
               body = transformed;
@@ -768,7 +810,7 @@ export class ClaudeRelay {
             body = raw;
           }
         } else {
-          body = transformMessagesBody(raw, entry.queried, { oneShot: entry.oneShot, toolReferences: entry.toolReferences });
+          body = transformMessagesBody(raw, entry.queried, { oneShot: entry.oneShot, toolReferences: entry.toolReferences, cacheTtl: entry.cacheTtl });
           decodedBody = body;
         }
         for (const key of Object.keys(headers)) if (key.toLowerCase() === "content-length") delete headers[key];

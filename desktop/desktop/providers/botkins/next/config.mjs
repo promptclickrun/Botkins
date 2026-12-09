@@ -196,6 +196,22 @@ export function engineCompaction(compaction) {
   return { auto: true, buffer: free + "%", ...keep };
 }
 
+/**
+ * The one compaction setting the engine gets for all its live sessions (each engineCompaction's,
+ * newest last). The engine has a single keep (2.3.2 takes none per agent or session), so it is
+ * kept only when every session's is the same: otherwise a chat would compact with another chat's
+ * budget, and the engine's own default applies. Undefined with no session.
+ */
+export function sharedCompaction(list) {
+  const all = (list ?? []).filter(Boolean);
+  const latest = all.at(-1);
+  if (!latest) return undefined;
+  const tokens = latest.keep?.tokens;
+  if (tokens !== undefined && all.every((each) => each.keep?.tokens === tokens)) return latest;
+  const { keep: _keep, ...rest } = latest;
+  return rest;
+}
+
 /** A short, stable id for one session's agent prompt. */
 export function agentId(sessionId, prompt) {
   return AGENT + "-" + createHash("sha256").update(String(sessionId) + "\0" + prompt).digest("hex").slice(0, 12);

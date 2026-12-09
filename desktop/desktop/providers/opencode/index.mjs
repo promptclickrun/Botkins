@@ -74,6 +74,28 @@ export function openCodeServer(server) {
   return { type: "remote", url: server.url, ...(server.headers && Object.keys(server.headers).length && { headers: server.headers }), oauth: false, codemode: false };
 }
 
+/** How long listing an MCP server's tools for their annotations may take before its tools count as unknown. */
+const MCP_HINTS_MS = 5000;
+
+/**
+ * The names of an MCP server's read-only tools (readOnlyHint, no destructiveHint), listed with
+ * Botkins' own MCP client. Empty when the server can't be listed in time: every tool stays gated.
+ */
+async function listReadOnlyTools(name, config) {
+  const { Upstream } = await import("../../mcp-apps.mjs");
+  const upstream = new Upstream({ id: "opencode-hints:" + name, name, ...config }, config);
+  let timer;
+  try {
+    const tools = await Promise.race([upstream.tools(), new Promise((resolve) => (timer = setTimeout(resolve, MCP_HINTS_MS, [])))]);
+    return new Set(tools.filter((t) => t.annotations?.readOnlyHint === true && t.annotations.destructiveHint !== true).map((t) => t.name));
+  } catch {
+    return new Set();
+  } finally {
+    clearTimeout(timer);
+    void upstream.close().catch(() => {});
+  }
+}
+
 /**
  * What a step's `native` metadata (the provider's own usage record, keyed by provider) says beyond
  * the engine's token counts: the 1-hour part of the cache writes (Anthropic's
@@ -93,6 +115,11 @@ export function nativeUsage(native, model) {
   const bare = String(model ?? "").split("/").at(-1);
   return { cacheWrite1h, ...(resolvedModel && resolvedModel !== model && resolvedModel !== bare && { resolvedModel }) };
 }
+
+/** An engine ask's one decision (OpenCodeSession.openAsk). */
+const ALLOWED = "allowed";
+const REFUSED = "refused";
+const CANCELLED = "cancelled";
 
 const contentText = (content) =>
   (Array.isArray(content) ? content : [])
@@ -129,6 +156,10 @@ export class OpenCodeSession extends ProviderSession {
   scrubOutput(text) {
     return text;
   }
+  /** A turn that hit the model's output limit before it wrote any reply. */
+  outOfRoom() {
+    return new Error(this.provider.brand + " ran out of room before it could answer.");
+  }
   /** Formats a turn failure error (overridden by NextSession for content-filter & error hooks). */
   async formatFailure(raw) {
     return new Error(this.provider.say(raw) || this.provider.brand + " couldn't finish this reply.");
@@ -149,12 +180,29 @@ export class OpenCodeSession extends ProviderSession {
   async resolveServers() {
     return this.spec.sourcesOnly ? {} : await serversWithTokens(this.spec);
   }
-  /** True when an MCP tool is known to be read-only (non-destructive). */
-  isReadOnlyMcpTool(server, tool, request) {
-    const ann = request?.metadata?.annotations;
-    if (ann && ann.readOnlyHint === true && ann.destructiveHint !== true) return true;
-    if (request?.metadata?.readOnlyHint === true && request?.metadata?.destructiveHint !== true) return true;
-    return Boolean(this.mcpToolReadOnly?.has(server + "/" + tool));
+  /**
+   * True when an MCP tool is known to be read-only: readOnlyHint and no destructiveHint, as the
+   * Standard engine reads them from tools/list. The engine's asks carry only the call's input, so
+   * Botkins lists the server's tools itself for each ask (not under Approve all, which never reads
+   * it). Unknown tools, and a server that can't be listed, stay gated.
+   */
+  async isReadOnlyMcpTool(server, tool, request) {
+    const hinted = (ann) => ann?.readOnlyHint === true && ann.destructiveHint !== true;
+    if (hinted(request?.metadata?.annotations) || hinted(request?.metadata)) return true;
+    if (this.spec.approval === "all") return false;
+    const config = this.mcpResolved?.[server];
+    if (!config) return false;
+    // Listed fresh for each ask (sharing only a listing already on its way), so a tool its server
+    // has since made writable is never auto-approved from an old answer.
+    const index = (this.mcpToolReadOnly ??= new Map());
+    const key = server + "\n" + JSON.stringify(config);
+    let listing = index.get(key);
+    if (!listing) {
+      listing = listReadOnlyTools(server, config);
+      index.set(key, listing);
+      void listing.finally(() => index.get(key) === listing && index.delete(key));
+    }
+    return (await listing).has(tool);
   }
   /** Emits accumulated turn usage at most once (including on failed or interrupted turns). */
   emitUsage(turn) {
@@ -185,7 +233,9 @@ export class OpenCodeSession extends ProviderSession {
     const output = (data.tokens.output ?? 0) + (data.tokens.reasoning ?? 0);
     const cacheRead = data.tokens.cache?.read ?? 0;
     const cacheWrite = data.tokens.cache?.write ?? 0;
-    const { cacheWrite1h, resolvedModel } = nativeUsage(data.native, this.model.model);
+    const said = nativeUsage(data.native, this.model.model);
+    const { resolvedModel } = said;
+    const cacheWrite1h = Math.min(said.cacheWrite1h || this.cacheWrite1h(cacheWrite), cacheWrite);
     // Each step is one model request, priced on its own (pricing/index.mjs).
     if ((turn.requests ??= []).length < 1000)
       turn.requests.push({ ...usageData({ input, output, cacheRead, cacheWrite, cacheWrite1h }), model: this.model.model, ...(resolvedModel && { resolvedModel }) });
@@ -193,36 +243,67 @@ export class OpenCodeSession extends ProviderSession {
     turn.usage.output += output;
     turn.usage.cacheRead += cacheRead;
     turn.usage.cacheWrite += cacheWrite;
-    turn.usage.cacheWrite1h = (turn.usage.cacheWrite1h ?? 0) + Math.min(cacheWrite1h, cacheWrite);
+    turn.usage.cacheWrite1h = (turn.usage.cacheWrite1h ?? 0) + cacheWrite1h;
     turn.usage.cost += data.cost ?? 0;
     if (resolvedModel && !child) turn.resolvedModel = resolvedModel;
     if (!child) {
       this.reportContext(data.tokens);
-      this.onStepUsage?.(data.tokens);
+      this.onStepUsage?.(data.tokens, cacheWrite1h);
     }
   }
   /**
-   * An engine permission or form the person is being asked: settled once, by its answer or by
-   * `cancel` when a steer arrives first (cancelAsks), so the model sees the steer instead of a wait.
+   * The 1-hour part of a step's cache writes when the provider's record didn't say it. The engine
+   * keeps only the total (it reads Anthropic's cache_creation_input_tokens, not the
+   * cache_creation split), so a session that knows every mark it sends is 1h says so (NextSession).
    */
-  openAsk(cancel) {
+  cacheWrite1h(_cacheWrite) {
+    return 0;
+  }
+  /**
+   * An engine permission or form the person is being asked, decided once: by the person's answer,
+   * or as CANCELLED by a steer that comes first (cancelAsks), so the model sees the steer instead
+   * of a wait. The first `decide` wins and `settled` gives it, so the engine's reply always matches
+   * the card's result. `epoch` is the steer count when the request arrived: a request a steer has
+   * passed since (a plugin hook still running then) is decided as CANCELLED before it opens a card.
+   */
+  openAsk(epoch = this.askEpoch ?? 0) {
     const asks = (this.openAsks ??= new Set());
+    const settled = Promise.withResolvers();
+    const finished = Promise.withResolvers();
     const ask = {
-      done: false,
-      settle: (fn) => {
-        if (ask.done) return;
-        ask.done = true;
-        asks.delete(ask);
-        return fn();
+      decided: undefined,
+      settled: settled.promise,
+      // Resolved by its owner once the engine has its reply (askPermission, form).
+      finished: finished.promise,
+      finish: finished.resolve,
+      get done() {
+        return ask.decided !== undefined;
       },
-      cancel: () => ask.settle(cancel),
+      decide: (value) => {
+        if (ask.decided !== undefined) return ask.decided;
+        ask.decided = value;
+        asks.delete(ask);
+        settled.resolve(value);
+        return value;
+      },
     };
-    asks.add(ask);
+    if (epoch !== (this.askEpoch ?? 0)) ask.decide(CANCELLED);
+    else asks.add(ask);
     return ask;
   }
-  /** Settles every open engine permission and form as refused or dismissed. */
-  cancelAsks() {
-    for (const ask of [...(this.openAsks ?? [])]) void ask.cancel();
+  /**
+   * A steer: requests still on their way are voided now, and every open engine permission and
+   * form is decided as CANCELLED once the answers already given have landed (their promises run
+   * before the next turn of the event loop), so an approval that came first still wins. Resolves
+   * when the engine has every reply, so the steer reaches it after them.
+   */
+  async cancelAsks() {
+    this.askEpoch = (this.askEpoch ?? 0) + 1;
+    const open = [...(this.openAsks ?? [])];
+    if (!open.length) return;
+    await new Promise((resolve) => setImmediate(resolve));
+    for (const ask of open) ask.decide(CANCELLED);
+    await Promise.all(open.map((ask) => ask.finished));
   }
   /** Builds the engine's /prompt request payload. */
   promptPayload(message, { includeLost = false, includePlan = false } = {}) {
@@ -308,6 +389,13 @@ export class OpenCodeSession extends ProviderSession {
     });
     return this.starting;
   }
+  /** Drops the engine session this conversation was in, keeping the rest of its record (a saved plan). */
+  forgetRef() {
+    const { sessions } = this.provider;
+    const { ref: _gone, ...rest } = sessions.get(this.spec.sessionId) ?? {};
+    if (Object.keys(rest).length) sessions.set(this.spec.sessionId, rest);
+    else sessions.delete(this.spec.sessionId);
+  }
   async start() {
     const { provider, spec } = this;
     const api = await provider.server();
@@ -322,13 +410,14 @@ export class OpenCodeSession extends ProviderSession {
     // Only "not found" (404 / missing conversation) means OpenCode no longer has the session. A
     // timeout or a server error is a failure: starting a new session over it would leave the real
     // conversation behind.
+    // A record can hold only a saved plan (NextSession.setPlan): with no engine session to resume.
     const { value: info, recovered, lost } = await resumeOrRecover({
       spec,
-      hasRef: !!known,
+      hasRef: typeof known?.ref === "string" && !!known.ref,
       isMissing: (error) => error?.status === 404 || missingConversation(error),
       resume: async () => (await api.get("/api/session/" + known.ref)).data,
       onMissing: () => {
-        if (!spec.temporary) provider.sessions.delete(spec.sessionId);
+        if (!spec.temporary) this.forgetRef();
       },
       create: async () => {
         const agent = await this.agent();
@@ -365,6 +454,7 @@ export class OpenCodeSession extends ProviderSession {
   /** Adds the MCP servers and the bridge to the folder; a server the engine refuses is listed as unavailable. */
   async putServers(api, servers) {
     const { provider } = this;
+    this.mcpResolved = servers;
     const failed = new Set();
     await Promise.all([
       ...Object.entries(servers).map(([name, server]) => provider.putMcp(api, this.location, name, openCodeServer(server)).catch((error) => {
@@ -458,14 +548,31 @@ export class OpenCodeSession extends ProviderSession {
           if (steered.block || this.turn !== turn || turn.ended || this.stopRequested || this.closed) return false;
           // As on the Standard engine: a steer closes the approval and question cards still open
           // (Botkins' own, ask_user's included), and the engine's waits for them, so the model sees it.
-          this.spec.handlers?.cancelForSteer?.();
-          this.cancelAsks();
+          // Reserved before waiting on the cards' replies, so the turn can't end in that gap
+          // without this steer; rechecked before it goes out. A steer that doesn't go out lets
+          // an ending the engine already sent through.
           turn.pendingSteers = (turn.pendingSteers ?? 0) + 1;
+          const releaseSteer = () => {
+            turn.pendingSteers = Math.max(0, (turn.pendingSteers ?? 1) - 1);
+            if (!turn.pendingSteers && turn.endedWhileSteering && !turn.ended) {
+              turn.stopReason = "end_turn";
+              turn.ended = true;
+              turn.resolve();
+            }
+          };
           try {
+            this.spec.handlers?.cancelForSteer?.();
+            await this.cancelAsks();
+            if (this.turn !== turn || this.stopRequested || this.closed) {
+              releaseSteer();
+              return false;
+            }
             await api.post("/api/session/" + sessionId + "/prompt", { ...this.promptPayload(steered.message), delivery: "steer" });
+            // The engine takes the steer and goes on: an ending it sent before is not this turn's end.
+            turn.endedWhileSteering = false;
             return true;
           } catch (error) {
-            turn.pendingSteers = Math.max(0, (turn.pendingSteers ?? 1) - 1);
+            releaseSteer();
             throw error;
           }
         });
@@ -498,9 +605,7 @@ export class OpenCodeSession extends ProviderSession {
       }
       const text = this.scrubOutput(turn.text.map((t) => t.trim()).filter(Boolean).join("\n\n"));
       this.emitUsage(turn);
-      if (!text && !this.stopRequested && turn.finish === "length") {
-        throw new Error(this.provider.brand + " ran out of room before it could answer.");
-      }
+      if (!text && !this.stopRequested && turn.finish === "length") throw this.outOfRoom();
       return { text };
     } finally {
       clearTimeout(timer);
@@ -563,6 +668,7 @@ export class OpenCodeSession extends ProviderSession {
     switch (type) {
       case "session.inbox.delivered":
         if (!child && turn && turn.pendingSteers > 0) turn.pendingSteers--;
+        if (!child) this.steerDelivered?.();
         return;
       case "session.status":
         if (!child && data?.status?.type === "retry") {
@@ -671,13 +777,20 @@ export class OpenCodeSession extends ProviderSession {
         turn.stopReason = "error";
         if (turn.posted) {
           turn.ended = true;
-          void this.formatFailure(turn.failure).then((err) => turn.reject(Object.assign(err, { _formatted: true })));
+          // The engine continues a reply cut off at its output limit twice, then fails it as
+          // "output-limit": with no reply that is the same "ran out of room" as a length stop.
+          const outOfRoom = data.error?.type === "output-limit" && !turn.text.some((t) => t.trim());
+          const failed = outOfRoom ? Promise.resolve(this.outOfRoom()) : this.formatFailure(turn.failure);
+          void failed.then((err) => turn.reject(Object.assign(err, { _formatted: true })));
         }
         return;
       case "session.execution.succeeded":
       case "session.execution.interrupted":
         if (child || !turn?.posted) return;
-        if (type === "session.execution.succeeded" && (turn.pendingSteers ?? 0) > 0) return;
+        if (type === "session.execution.succeeded" && (turn.pendingSteers ?? 0) > 0) {
+          turn.endedWhileSteering = true;
+          return;
+        }
         turn.stopReason = type === "session.execution.interrupted" ? "interrupted" : "end_turn";
         turn.ended = true;
         turn.resolve();
@@ -695,17 +808,26 @@ export class OpenCodeSession extends ProviderSession {
   permissionReply(api, request) {
     return (decision, message) => api?.post("/api/session/" + request.sessionID + "/permission/" + request.id + "/reply", { decision, ...(message && { message }) }).catch(() => {});
   }
-  /** Asks the person through Botkins and replies once; a steer that comes first refuses it (cancelAsks). */
-  async askPermission(reply, card) {
-    const ask = this.openAsk(() => reply("reject"));
+  /**
+   * Asks the person through Botkins and replies once, with the ask's one decision: a steer that
+   * comes first refuses it (cancelAsks). `epoch` is the steer count when the request arrived.
+   */
+  async askPermission(reply, card, epoch) {
+    const ask = this.openAsk(epoch);
+    // A request a steer already passed opens no card.
+    if (!ask.done) {
+      const answered = Promise.resolve()
+        .then(() => this.spec.handlers.permission(card))
+        .then((answer) => ask.decide(answer?.allow === true ? ALLOWED : REFUSED), () => ask.decide(REFUSED));
+      await Promise.race([answered, ask.settled]);
+    }
     try {
-      const answer = await this.spec.handlers.permission(card);
-      await ask.settle(() => reply(answer?.allow ? "once" : "reject"));
-    } catch {
-      await ask.settle(() => reply("reject"));
+      await reply(ask.decided === ALLOWED ? "once" : "reject");
+    } finally {
+      ask.finish();
     }
   }
-  async permission(request) {
+  async permission(request, epoch = this.askEpoch ?? 0) {
     const api = await this.provider.serverIfRunning();
     if (!api) return;
     const reply = this.permissionReply(api, request);
@@ -716,7 +838,7 @@ export class OpenCodeSession extends ProviderSession {
     const shell = request.action === "shell";
     const edit = request.action === "edit";
     const read = request.action === "read" || request.action === "grep" || request.action === "glob" || request.action === "list";
-    const mcpReadOnly = Boolean(server) && this.isReadOnlyMcpTool(server, tool, request);
+    const mcpReadOnly = Boolean(server) && (await this.isReadOnlyMcpTool(server, tool, request));
     await this.askPermission(reply, {
         kind: shell ? "shell" : edit ? "write" : server ? "mcp" : (request.action === "external_directory" || read) ? "read" : "custom-tool",
         toolName: tool,
@@ -728,20 +850,34 @@ export class OpenCodeSession extends ProviderSession {
         readOnly: read || mcpReadOnly,
         sandboxEscape: request.action === "external_directory",
         managed: false,
-    });
+    }, epoch);
   }
-  /** A question from the model: each field is asked in turn, then the answers go back together. */
+  /**
+   * A question from the model: each field is asked in turn, then the answers go back together.
+   * The form is decided once (openAsk): answered, or dismissed by a steer or a failed answer, and
+   * a dismissed form, or an answer the engine wouldn't take, is closed so the engine never waits on it.
+   */
   async form(form) {
+    const epoch = this.askEpoch ?? 0;
+    const ask = this.openAsk(epoch);
     const api = await this.provider.serverIfRunning();
-    if (!api) return;
+    if (!api) return ask.finish();
     const path = "/api/session/" + form.sessionID + "/form/" + form.id;
     const handlers = this.spec.handlers;
-    if (!handlers || !this.turn) return void api.delete(path).catch(() => {});
-    const ask = this.openAsk(() => api.delete(path).catch(() => {}));
+    const dismiss = () => api.delete(path).catch(() => {});
+    if (!handlers || !this.turn) ask.decide(CANCELLED);
+    // The one decision's engine side, whoever made it (this form or a steer): an answer the engine
+    // wouldn't take leaves it waiting, so it is closed like a dismissed form.
+    void ask.settled
+      .then((decided) => (decided === ALLOWED ? api.post(path + "/reply", { answer: ask.answer }).catch(dismiss) : dismiss()))
+      .finally(ask.finish);
+    if (ask.done) return;
     try {
       const answer = {};
       for (const field of form.fields ?? []) {
         if (ask.done) return;
+        // A steer since the form came in closes it, even between two of its questions.
+        if (epoch !== (this.askEpoch ?? 0)) return void ask.decide(CANCELLED);
         if (field.hidden) {
           if (field.default !== undefined) answer[field.key] = field.default;
           continue;
@@ -756,10 +892,12 @@ export class OpenCodeSession extends ProviderSession {
         const value = picked ? picked.value : reply.answer;
         answer[field.key] = field.type === "multiselect" ? [value] : field.type === "boolean" ? /^(y|yes|true)$/i.test(String(value)) : field.type === "number" || field.type === "integer" ? Number(value) : value;
       }
-      await ask.settle(() => api.post(path + "/reply", { answer }));
+      if (!ask.done) ask.answer = answer;
+      ask.decide(ALLOWED);
     } catch {
-      await ask.settle(() => api.delete(path).catch(() => {}));
+      ask.decide(CANCELLED);
     }
+    await ask.finished;
   }
 
   /** Asks OpenCode to stop this session's turn. Never starts the server. */
@@ -1359,12 +1497,12 @@ export class OpenCodeProvider extends ModelProvider {
     this.bridge?.forget(this.id + ":" + sessionId);
     if (!record) return;
     this.sessions.delete(sessionId);
-    await (await this.server()).delete("/api/session/" + record.ref).catch(() => {});
+    if (record.ref) await (await this.server()).delete("/api/session/" + record.ref).catch(() => {});
   }
   /** Copies a conversation into a new session. `toEventId` is the person's message the copy stops before. */
   async forkSession(sessionId, { toEventId } = {}) {
     const record = this.sessions.get(sessionId);
-    if (!record) return null;
+    if (!record?.ref) return null;
     const { data } = await (await this.server()).post("/api/session/" + record.ref + "/fork", { ...(toEventId && { before: toEventId }) });
     const id = randomUUID();
     this.sessions.set(id, { ref: data.id });

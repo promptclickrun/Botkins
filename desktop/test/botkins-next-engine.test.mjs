@@ -10,6 +10,8 @@ import { BotkinsHarnessProvider } from "../desktop/providers/botkins/index.mjs";
 import { NextEngine, botkinsWording } from "../desktop/providers/botkins/next/index.mjs";
 import { fileTools, usesPatch } from "../desktop/providers/botkins/next/config.mjs";
 import { ENGINE_DENIED } from "../desktop/providers/botkins/next/index.mjs";
+import { hookedTool } from "../desktop/providers/botkins/next/hooks.mjs";
+import { Interactions } from "../desktop/interactions.mjs";
 import { ENGINE_ONLY_TOOLS } from "../desktop/harness/next-scrub.mjs";
 import { BUILT_IN_AGENTS, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, providerScope, sessionPrompt, shellEnv } from "../desktop/providers/botkins/next/config.mjs";
 import { ENGINE, EngineInstall, assetFor, compareVersions } from "../desktop/providers/botkins/next/install.mjs";
@@ -354,7 +356,7 @@ test("the engine choice applies on the next turn; a conversation the other engin
   // Going back to Next: its stale copy of the conversation is dropped, so the transcript is told again.
   provider.engines.set("chat-1", { engine: "standard" });
   setEngine("next");
-  const again = await provider.openSession(spec({ established: true, hasReplies: true, history: () => [{ role: "user", text: "Hi" }, { role: "assistant", text: "ok" }] }));
+  const again = await provider.openSession(spec({ handlers: {}, established: true, hasReplies: true, history: () => [{ role: "user", text: "Hi" }, { role: "assistant", text: "ok" }] }));
   assert.equal(next.sessions.get("chat-1"), undefined);
   assert.equal(provider.engines.get("chat-1").engine, "next");
   await again.close();
@@ -728,7 +730,7 @@ test("switching a chat from Next back to Standard drops Standard's stale Pi sess
   t.after(() => (Object.getPrototypeOf(Object.getPrototypeOf(provider)).deleteSession = original));
   provider.engines.set("chat-1", { engine: "next" });
   setEngine("standard");
-  await provider.openSession(spec({ established: true, hasReplies: true, history: () => [] })).catch(() => {});
+  await provider.openSession(spec({ handlers: {}, established: true, hasReplies: true, history: () => [] })).catch(() => {});
   assert.deepEqual(deleted, ["chat-1"]);
   assert.equal(provider.engines.get("chat-1").engine, "standard");
 });
@@ -1837,4 +1839,248 @@ test("Next usage carries the 1-hour cache writes and the model that answered, on
   other.on((event) => event.type === "assistant.usage" && seen.push(event.data));
   await other.send({ prompt: "Hi" });
   assert.ok(!("cacheWrite1hTokens" in seen[0]) && !("resolvedModel" in seen[0]));
+});
+
+/** Session's Botkins tool `wiki_read`, wrapped by the Next hooks (hookedTool), running `handler`. */
+function hookedToolFor(session, handler) {
+  return hookedTool(session, { name: "wiki_read", description: "Reads a page.", parameters: { type: "object", properties: {} }, handler });
+}
+
+test("Stop reaches a Botkins tool call still in its plugin hook: it never starts, and two calls keep their own ids", async (t) => {
+  const hookGate = Promise.withResolvers();
+  const hookIds = [];
+  const ran = [];
+  const { provider } = await nextSetup(t);
+  const session = await provider.openSession(spec({
+    sessionId: "stop-in-hook",
+    handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) },
+    pluginHooks: { handlers: { onPreToolUse: async (p) => (hookIds.push(p.toolCallId), await hookGate.promise, { permissionDecision: "allow" }) } },
+  }));
+  session.calls = new Map([
+    ["call-1", { name: session.bridgeName + "_wiki_read", input: { path: "a" } }],
+    ["call-2", { name: session.bridgeName + "_wiki_read", input: { path: "a" } }],
+  ]);
+  session.turn = { posted: true };
+  const tool = hookedToolFor(session, (args, extra) => (ran.push(extra), "read"));
+  const first = tool.handler({ path: "a" });
+  const second = tool.handler({ path: "a" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(hookIds.sort(), ["call-1", "call-2"], "each call reserved its own id before its hook ran");
+  session.onAbort();
+  hookGate.resolve();
+  await assert.rejects(first, /Stopped/);
+  await assert.rejects(second, /Stopped/);
+  assert.equal(ran.length, 0, "no tool started after Stop");
+  session.turn = null;
+});
+
+test("a secret split across two streamed deltas never shows whole in the live text, which still adds up to the reply", async (t) => {
+  const SECRET_VAL = "bearer-token-split-1234567890";
+  const { provider } = await nextSetup(t, async (turn) => {
+    const part = { assistantMessageID: "a", ordinal: 0 };
+    turn.emit("session.text.started", part);
+    turn.emit("session.text.delta", { ...part, delta: "Here: " + SECRET_VAL.slice(0, 12) });
+    turn.emit("session.text.delta", { ...part, delta: SECRET_VAL.slice(12) + " done." });
+    turn.emit("session.text.ended", { ...part, text: "Here: " + SECRET_VAL + " done." });
+  });
+  const session = await provider.openSession(spec({ sessionId: "split-secret", scrubSecrets: () => [SECRET_VAL] }));
+  const deltas = [];
+  session.on((ev) => ev.type === "assistant.message_delta" && deltas.push(ev.data.deltaContent));
+  const reply = await session.send({ prompt: "Hi" });
+  const live = deltas.join("");
+  assert.doesNotMatch(live, new RegExp(SECRET_VAL), "the joined live text has no whole secret");
+  assert.match(live, /^Here: .*done\.$/s, "the held tail was shown at the end");
+  assert.doesNotMatch(reply.text, new RegExp(SECRET_VAL));
+});
+
+test("a cleared checklist stays cleared, and a lost engine session keeps the saved plan", async (t) => {
+  const { provider, next, log } = await nextSetup(t, async (turn) => turn.say("ok"));
+  const session = await provider.openSession(spec({ sessionId: "plan-clear" }));
+  await session.send({ prompt: "Hi" });
+  await session.setPlan([{ id: "1", title: "Step one", status: "in_progress" }]);
+  await session.setPlan([]);
+  assert.deepEqual((await session.todos())?.rows, [], "a cleared plan is an empty plan, not a missing one");
+  // The engine forgot the session: the next one starts fresh and the saved plan is still there.
+  await session.setPlan([{ id: "1", title: "Keep me", status: "pending" }]);
+  log.sessions.clear();
+  await session.close();
+  const again = await provider.openSession(spec({ sessionId: "plan-clear" }));
+  await again.send({ prompt: "Again" });
+  assert.equal((await again.todos())?.rows?.[0]?.title, "Keep me");
+  assert.ok(next.sessions.get("plan-clear")?.ref, "the new engine session is saved next to the plan");
+  await again.close({ discard: true });
+  // A record that has only a plan (no engine session) starts a new session instead of resuming "undefined".
+  next.sessions.set("plan-only", { folder: spec({}).folder, plan: { rows: [{ id: "1", title: "Only", status: "pending" }], dependencies: [] } });
+  const fresh = await provider.openSession(spec({ sessionId: "plan-only" }));
+  await fresh.send({ prompt: "Hi" });
+  assert.equal((await fresh.todos())?.rows?.[0]?.title, "Only");
+  await fresh.close({ discard: true });
+});
+
+test("Next prices Claude cache writes at the 1-hour rate when the longer cache is on", async (t) => {
+  const { provider } = await nextSetup(t, async (turn) => {
+    turn.emit("session.step.ended", { tokens: { input: 10, output: 0, reasoning: 0, cache: { read: 0, write: 4000 } }, cost: 0 });
+    turn.say("ok");
+  });
+  const usages = [];
+  const meters = [];
+  const run = async (sessionId, extra) => {
+    const session = await provider.openSession(spec({ sessionId, ...extra }));
+    session.on((event) => event.type === "assistant.usage" && usages.push(event.data));
+    const onStepUsage = session.onStepUsage.bind(session);
+    session.onStepUsage = (...args) => (onStepUsage(...args), meters.push(session.turn.meter.apiCost));
+    await session.send({ prompt: "Hi", meter: { on: true } });
+  };
+  await run("cache-short", {});
+  await run("cache-long", { cacheRetention: "long" });
+  assert.ok(!usages[0].cacheWrite1hTokens, "the short cache writes 5-minute entries");
+  assert.equal(usages[1].cacheWrite1hTokens, 4000);
+  assert.equal(usages[1].requests[0].cacheWrite1hTokens, 4000);
+  // claude-opus-4-7: 4,000 writes at 2x input instead of 1.25x.
+  assert.ok(meters[1] > meters[0] * 1.5, "the model meter prices 1-hour writes higher: " + meters);
+});
+
+test("Next turns the engine's final output-limit failure into the 'ran out of room' error", async (t) => {
+  const { provider } = await nextSetup(t, async (turn) => {
+    for (let i = 0; i < 3; i++) turn.emit("session.step.ended", { finish: "length", tokens: { input: 10, output: 100, reasoning: 0, cache: { read: 0, write: 0 } } });
+    turn.emit("session.execution.failed", { error: { type: "output-limit", message: "Response still truncated after two output token limit continuations" } });
+    return false;
+  });
+  const session = await provider.openSession(spec({ sessionId: "length-failed" }));
+  await assert.rejects(session.send({ prompt: "Hit length" }), /ran out of room before it could answer/);
+});
+
+test("a plugin's ask on Next is answered by the chat's approval mode, as on the Standard engine", async (t) => {
+  const answers = [];
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    turn.emit("session.tool.called", { id: "c1", name: "shell", input: { command: "ls" } });
+    answers.push(await turn.ask("permission.asked", { id: "p1", action: "shell", resources: ["ls"], source: { type: "tool", id: "c1" } }));
+    turn.say("done");
+  });
+  // The real Interactions: what the person would see is recorded and denied.
+  const interactions = new Interactions({ state: { settings: {} } });
+  const cards = [];
+  interactions.request = async (_chat, _task, card) => (cards.push(card), { action: "deny" });
+  const chat = { approval: "all" };
+  const pluginHooks = { handlers: { onPreToolUse: async () => ({ permissionDecision: "ask", permissionDecisionReason: "Sure?" }) } };
+  const handlers = { permission: (request) => interactions.permission(chat, {}, request), question: async () => ({ answer: "" }) };
+  const session = await provider.openSession(spec({ sessionId: "hook-ask-all", approval: "all", pluginHooks, handlers }));
+  await session.send({ prompt: "List" });
+  // As the Standard engine's Gate (botkins-harness-gate.test.mjs): Approve all answers a hook's ask.
+  assert.deepEqual(answers, ["once"]);
+  assert.equal(cards.length, 0);
+  chat.approval = "ask";
+  await session.send({ prompt: "List again" });
+  assert.deepEqual(answers, ["once", "reject"], "in Ask mode the person is asked, and their no is sent");
+  assert.equal(cards.length, 1);
+  assert.match(cards[0].label, /Sure\?/);
+  void log;
+});
+
+test("one decision per engine ask: an approval that beat the steer is sent as given, and a hook pending at the steer opens no card", async (t) => {
+  const { provider } = await nextSetup(t);
+  const cards = [];
+  let answer;
+  const session = await provider.openSession(spec({
+    sessionId: "steer-race",
+    handlers: { permission: (card) => (cards.push(card), new Promise((resolve) => (answer = resolve))), question: async () => ({ answer: "" }) },
+  }));
+  const replies = [];
+  const reply = async (decision) => void replies.push(decision);
+  // The person approves; the steer's cancel runs before the approval's promise continues.
+  const fast = session.askPermission(reply, { kind: "hook", label: "Run it?" });
+  await new Promise((resolve) => setImmediate(resolve));
+  answer({ allow: true });
+  await session.cancelAsks();
+  await fast;
+  assert.deepEqual(replies, ["once"], "the engine gets the answer the card gave");
+  // A request whose hook was still running when the steer came: no card, and the engine is refused.
+  const epoch = session.askEpoch;
+  await session.cancelAsks();
+  await session.askPermission(reply, { kind: "hook", label: "Late?" }, epoch);
+  assert.equal(cards.length, 1, "no card for a request the steer passed");
+  assert.deepEqual(replies, ["once", "reject"]);
+  // A card still open at the steer is refused on both sides.
+  const open = session.askPermission(reply, { kind: "hook", label: "Open?" });
+  await new Promise((resolve) => setImmediate(resolve));
+  await session.cancelAsks();
+  answer({ allow: true });
+  await open;
+  assert.deepEqual(replies, ["once", "reject", "reject"]);
+});
+
+test("a form answer the engine refuses closes the form, so the engine is never left waiting", async (t) => {
+  const { provider, next, log } = await nextSetup(t, async (turn) => turn.say("ok"));
+  const session = await provider.openSession(spec({ sessionId: "form-fail", handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "yes" }) } }));
+  await session.send({ prompt: "Hi" });
+  session.turn = { posted: true };
+  const api = await next.serverIfRunning();
+  const post = api.post;
+  api.post = async (path, body) => (/\/form\/.+\/reply$/.test(path) ? Promise.reject(new Error("Bad answer")) : post.call(api, path, body));
+  await session.form({ id: "f1", sessionID: session.sessionId, fields: [{ key: "ok", type: "text", title: "OK?" }] });
+  api.post = post;
+  assert.deepEqual(log.forms?.map(([method]) => method), ["DELETE"], "the refused answer's form was closed");
+  session.turn = null;
+});
+
+test("a secret split across a steer never shows whole, and the held text is shown once the engine takes the steer", async (t) => {
+  const SECRET_VAL = "steer-boundary-secret-123456";
+  const order = [];
+  let spoke = false;
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    const part = { assistantMessageID: "a", ordinal: 0 };
+    turn.emit("session.text.started", part);
+    turn.emit("session.text.delta", { ...part, delta: "The key is " + SECRET_VAL.slice(0, 10) });
+    spoke = true;
+    await new Promise((resolve) => {
+      log.onSteer = ({ emit }) => {
+        order.push("steer");
+        // The engine is still streaming the old reply when the steer arrives.
+        setTimeout(() => {
+          turn.emit("session.text.delta", { ...part, delta: SECRET_VAL.slice(10) + " ok." });
+          order.push("delivered");
+          emit("session.inbox.delivered", {});
+          turn.say("after");
+          resolve();
+        }, 10);
+      };
+    });
+  });
+  const session = await provider.openSession(spec({ sessionId: "steer-hold", scrubSecrets: () => [SECRET_VAL] }));
+  session.on((ev) => ev.type === "assistant.message_delta" && order.push(ev.data.deltaContent));
+  let deliverSteer;
+  const pending = session.send({ prompt: "Go" }, undefined, (deliver) => (deliverSteer = deliver));
+  while (!deliverSteer || !spoke) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(await deliverSteer({ prompt: "Change course" }), true);
+  await pending;
+  const live = order.filter((x) => x !== "steer" && x !== "delivered").join("");
+  assert.doesNotMatch(live, new RegExp(SECRET_VAL), "the joined live text has no whole secret");
+  const delivered = order.indexOf("delivered");
+  const steered = order.indexOf("steer");
+  assert.ok(!order.slice(steered, delivered).some((x) => /ok\./.test(x)), "nothing of the old reply's tail is shown before the engine takes the steer");
+  assert.match(live, /^The key is .* ok\.\s*after$/s, "the old reply's held tail is shown, scrubbed, before the new text");
+  await session.close({ discard: true });
+});
+
+test("a steer that waits on an approval's reply keeps the turn open until it is posted", async (t) => {
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    turn.say("working");
+    await new Promise((resolve) => (log.onSteer = ({ emit }) => (emit("session.inbox.delivered", {}), turn.say(" steered"), resolve())));
+  });
+  const session = await provider.openSession(spec({ sessionId: "steer-gap" }));
+  // An open ask whose engine reply lands only after the turn ended on the engine side.
+  let finishAsk;
+  session.openAsks = new Set([{ decide() {}, finished: new Promise((resolve) => (finishAsk = resolve)) }]);
+  let deliverSteer;
+  const pending = session.send({ prompt: "Go" }, undefined, (deliver) => (deliverSteer = deliver));
+  while (!deliverSteer) await new Promise((resolve) => setTimeout(resolve, 5));
+  const steer = deliverSteer({ prompt: "Also this" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok((session.turn?.pendingSteers ?? 0) > 0, "the steer is reserved while it waits on the reply");
+  finishAsk();
+  assert.equal(await steer, true);
+  const res = await pending;
+  assert.equal(log.prompts.at(-1).delivery, "steer");
+  assert.match(res.text, /steered/);
+  await session.close({ discard: true });
 });

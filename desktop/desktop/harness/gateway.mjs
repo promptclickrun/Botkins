@@ -204,6 +204,7 @@ export class Gateway {
       path ??= "/not-found";
     }
     const anthropic = path.startsWith("/claude") || path === "/copilot/v1/messages";
+    let longCache = false;
     try {
       // A page in a browser must never reach a plan: one that names an origin is turned away unread.
       if (request.headers.origin) throw new PlanError(403, "permission_error", "Forbidden");
@@ -251,7 +252,10 @@ export class Gateway {
         if (bridge) {
           body = toModelNames(body, bridge);
           renameAnswer(response, bridge);
-          if (retention === "long") applyLongCache(body, api, path);
+          if (retention === "long") {
+            applyLongCache(body, api, path);
+            longCache = true;
+          }
           const onTiming = this.nextTimings?.get(bridge);
           if (onTiming) {
             try { onTiming("request", Date.now()); } catch {}
@@ -299,7 +303,8 @@ export class Gateway {
         }
         const tier = speed ? await this.speedTier(plan === "chatgpt" ? "codex" : "claude", body.model, speed).catch(() => undefined) : undefined;
         if (plan === "chatgpt" && !sessionKey && endpoint === "/responses") return await this.chatgptRequest(body, response, gone.signal, tier, speed);
-        if (plan === "claude" && endpoint === "/v1/messages") return await this.claudeRequest(body, response, gone.signal, tier === "fast", sessionKey);
+        // A Next session's longer cache reaches the request Claude Code sends (its own marks), through the relay.
+        if (plan === "claude" && endpoint === "/v1/messages") return await this.claudeRequest(body, response, gone.signal, tier === "fast", sessionKey, { cacheTtl: longCache ? "1h" : null });
       }
       throw new PlanError(404, "not_found_error", "Not found");
     } catch (error) {
@@ -456,7 +461,8 @@ export class Gateway {
     });
   }
 
-  async claudeRequest(body, response, signal, fastMode, sessionKey = null) {
+  /** `cacheTtl` ("1h"): a Next session's longer cache, given to the cache marks of the request Claude Code sends. */
+  async claudeRequest(body, response, signal, fastMode, sessionKey = null, { cacheTtl = null } = {}) {
     if (!this.claude) throw new PlanError(503, "api_error", "Claude isn't set up on this computer.");
     const run = await this.claude();
     const systemText = (Array.isArray(body?.system) ? body.system.map((block) => block?.text ?? "") : [typeof body?.system === "string" ? body.system : ""]).filter(Boolean).join("\n\n");
@@ -499,7 +505,7 @@ export class Gateway {
     };
     try {
       await this.relay?.start();
-      await claudeTurn(outgoing, { ...run, fastMode, emit, signal, ended: finish, onDispatch, ...(this.relay && { relay: this.relay }), ...(this.pool && { pool: this.pool }), ...(this.launch && { launch: this.launch }) });
+      await claudeTurn(outgoing, { ...run, fastMode, emit, signal, ended: finish, onDispatch, ...(cacheTtl && { cacheTtl }), ...(this.relay && { relay: this.relay }), ...(this.pool && { pool: this.pool }), ...(this.launch && { launch: this.launch }) });
     } catch (error) {
       if (finished) return;
       // Before the reply began the failure is the answer; after, it ends the stream as Anthropic's own would.
