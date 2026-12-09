@@ -6,7 +6,7 @@ const message = x => object(x) && typeof x.prompt === 'string' && [x.images,x.at
 const empty = x => x === undefined || x === null;
 const toolArgs = a => text(a.toolName) && text(a.toolCallId) && object(a.input);
 const result = x => object(x) && Array.isArray(x.content);
-const eventNames = new Set(['ready','assistant.message_delta','assistant.reasoning_delta','assistant.usage','session.usage_info','user.message','session.compaction_complete','tool.execution_start','tool.execution_partial_result','tool.execution_complete','turn.timing']);
+const eventNames = new Set(['ready','assistant.message_delta','assistant.reasoning_delta','assistant.usage','session.usage_info','user.message','session.compaction_complete','assistant.intent','tool.execution_start','tool.execution_partial_result','tool.execution_complete','turn.timing']);
 // A timing event carries only times, by the names of the phases it has (desktop/turn-timing.mjs), and
 // with the first request three counts of its tool schemas (desktop/tool-schema-size.mjs).
 const count = n => Number.isInteger(n) && n >= 0;
@@ -24,7 +24,8 @@ export const PROTOCOL = Object.freeze(Object.fromEntries([
   ['warm', 'host', p => object(p) && (!p.capabilities || Array.isArray(p.capabilities)), x => x === true],
   ['session.open', 'host', p => session(p) && object(p.spec) && p.spec.sessionId === p.id && object(p.spec.model) && Array.isArray(p.spec.tools) && packages(p.spec.packages), x => object(x) && text(x.runtime) && Array.isArray(x.registry) && x.registry.every(r => Array.isArray(r) && text(r[0]) && object(r[1]))],
   ['session.reopen', 'host', p => session(p) && text(p.previousLease) && typeof p.nativeDialogs === 'boolean', x => object(x) && typeof x.reopened === 'boolean'],
-  ...['warm','abort','close','release','delete','compact','inventory','title','sideQuestion'].map(k => ['session.' + k, 'host', session]),
+  ...['warm','abort','close','release','delete','compact','inventory','title'].map(k => ['session.' + k, 'host', session]),
+  ['session.sideQuestion','host',p => session(p) && text(p.question),x => typeof x === 'string'],
   ...['send','steer'].map(k => ['session.' + k, 'host', p => turn(p) && message(p.message), k === 'send' ? x => object(x) && typeof x.text === 'string' : x => typeof x === 'boolean']),
   ['session.cancelTool','host',p => session(p) && text(p.toolCallId) && typeof p.reason === 'string',x => typeof x === 'boolean'],
   ['session.switchModel','host',p => session(p) && object(p.selection)], ['session.setMode','host',p => session(p) && text(p.mode)],
@@ -42,7 +43,7 @@ export const PROTOCOL = Object.freeze(Object.fromEntries([
   // runs Marketplace packages, so this is only a known code and an absolute path of printable text;
   // main measures the space itself and words the notice (desktop/disk-health.mjs).
   ['disk.problem','main',p => object(p) && Object.keys(p).every(k => ['folder','code','from'].includes(k)) && diskFolder(p.folder) && ['ENOSPC','EDQUOT','EIO'].includes(p.code) && (p.from === undefined || p.from === 'harness host'),x => x === true],
-  ['event','main',p => session(p) && eventNames.has(p.name) && object(p.data) && (p.name !== 'turn.timing' || timing(p.data))],
+  ['event','main',p => session(p) && eventNames.has(p.name) && object(p.data) && (p.name !== 'turn.timing' || timing(p.data)) && (p.name !== 'assistant.intent' || typeof p.data.intent === 'string')],
 ].map(([name,to,check,reply]) => [name,{to,check,reply:reply ?? (() => true)}])));
 
 // Frame UTF-8 bytes before decoding so split Unicode and overlong lines are handled safely.
