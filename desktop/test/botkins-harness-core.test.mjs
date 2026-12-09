@@ -392,6 +392,7 @@ test("a side question answers from the session's context in one model call, keep
   assert.equal(session.agentSession.messages.length, before);
   assert.deepEqual(events, []);
   assert.equal(asked.opts.toolChoice, undefined, "a session with no tools asks for no tool choice");
+  assert.equal(asked.opts.disableContinuation, true, "the turn's Anthropic thread is left as it was");
   const said = asked.context.messages.map(m => typeof m.content === "string" ? m.content : (m.content ?? []).map(p => p.text ?? "").join("")).join("\n");
   assert.match(said, /heron/);
   assert.match(said, /What is the code word\?/);

@@ -356,7 +356,8 @@ export class BotkinsHarnessSession extends ProviderSession {
     const messages = await config.convertToLlm(history);
     const apiKey = (config.getApiKey ? await config.getApiKey(config.model.provider) : undefined) || config.apiKey;
     // The tools stay declared so the cached prefix holds; providers refuse a tool choice with none declared.
-    const stream = await agent.streamFunction(config.model, normalizeContext({ messages }), { ...config, apiKey, signal, ...(getCurrentTools(messages).length && { toolChoice: "none" }) });
+    // The turn's Anthropic thread is its own: a side question neither takes nor replaces it.
+    const stream = await agent.streamFunction(config.model, normalizeContext({ messages }), { ...config, apiKey, signal, disableContinuation: true, ...(getCurrentTools(messages).length && { toolChoice: "none" }) });
     const reply = await stream.result();
     signal?.throwIfAborted();
     const text = (reply.content ?? []).filter(part => part.type === "text").map(part => part.text).join("").trim();
