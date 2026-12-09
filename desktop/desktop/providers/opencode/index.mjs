@@ -183,8 +183,8 @@ export class OpenCodeSession extends ProviderSession {
   /**
    * True when an MCP tool is known to be read-only: readOnlyHint and no destructiveHint, as the
    * Standard engine reads them from tools/list. The engine's asks carry only the call's input, so
-   * Botkins lists the server's tools itself, once per session and server (not under Approve all,
-   * which never reads it). Unknown tools, and a server that can't be listed, stay gated.
+   * Botkins lists the server's tools itself for each ask (not under Approve all, which never reads
+   * it). Unknown tools, and a server that can't be listed, stay gated.
    */
   async isReadOnlyMcpTool(server, tool, request) {
     const hinted = (ann) => ann?.readOnlyHint === true && ann.destructiveHint !== true;
@@ -192,10 +192,17 @@ export class OpenCodeSession extends ProviderSession {
     if (this.spec.approval === "all") return false;
     const config = this.mcpResolved?.[server];
     if (!config) return false;
+    // Listed fresh for each ask (sharing only a listing already on its way), so a tool its server
+    // has since made writable is never auto-approved from an old answer.
     const index = (this.mcpToolReadOnly ??= new Map());
     const key = server + "\n" + JSON.stringify(config);
-    if (!index.has(key)) index.set(key, listReadOnlyTools(server, config));
-    return (await index.get(key)).has(tool);
+    let listing = index.get(key);
+    if (!listing) {
+      listing = listReadOnlyTools(server, config);
+      index.set(key, listing);
+      void listing.finally(() => index.get(key) === listing && index.delete(key));
+    }
+    return (await listing).has(tool);
   }
   /** Emits accumulated turn usage at most once (including on failed or interrupted turns). */
   emitUsage(turn) {
@@ -541,14 +548,32 @@ export class OpenCodeSession extends ProviderSession {
           if (steered.block || this.turn !== turn || turn.ended || this.stopRequested || this.closed) return false;
           // As on the Standard engine: a steer closes the approval and question cards still open
           // (Botkins' own, ask_user's included), and the engine's waits for them, so the model sees it.
-          this.spec.handlers?.cancelForSteer?.();
-          await this.cancelAsks();
+          // Reserved before waiting on the cards' replies, so the turn can't end in that gap
+          // without this steer; rechecked before it goes out. A steer that doesn't go out lets
+          // an ending the engine already sent through.
           turn.pendingSteers = (turn.pendingSteers ?? 0) + 1;
+          const releaseSteer = () => {
+            turn.pendingSteers = Math.max(0, (turn.pendingSteers ?? 1) - 1);
+            if (!turn.pendingSteers && turn.endedWhileSteering && !turn.ended) {
+              turn.stopReason = "end_turn";
+              turn.ended = true;
+              turn.resolve();
+            }
+          };
           try {
+            this.spec.handlers?.cancelForSteer?.();
+            await this.cancelAsks();
+            if (this.turn !== turn || this.stopRequested || this.closed) {
+              releaseSteer();
+              return false;
+            }
+            await this.beforeSteerDelivered?.();
             await api.post("/api/session/" + sessionId + "/prompt", { ...this.promptPayload(steered.message), delivery: "steer" });
+            // The engine takes the steer and goes on: an ending it sent before is not this turn's end.
+            turn.endedWhileSteering = false;
             return true;
           } catch (error) {
-            turn.pendingSteers = Math.max(0, (turn.pendingSteers ?? 1) - 1);
+            releaseSteer();
             throw error;
           }
         });
@@ -762,7 +787,10 @@ export class OpenCodeSession extends ProviderSession {
       case "session.execution.succeeded":
       case "session.execution.interrupted":
         if (child || !turn?.posted) return;
-        if (type === "session.execution.succeeded" && (turn.pendingSteers ?? 0) > 0) return;
+        if (type === "session.execution.succeeded" && (turn.pendingSteers ?? 0) > 0) {
+          turn.endedWhileSteering = true;
+          return;
+        }
         turn.stopReason = type === "session.execution.interrupted" ? "interrupted" : "end_turn";
         turn.ended = true;
         turn.resolve();
@@ -830,7 +858,8 @@ export class OpenCodeSession extends ProviderSession {
    * a dismissed form, or an answer the engine wouldn't take, is closed so the engine never waits on it.
    */
   async form(form) {
-    const ask = this.openAsk();
+    const epoch = this.askEpoch ?? 0;
+    const ask = this.openAsk(epoch);
     const api = await this.provider.serverIfRunning();
     if (!api) return ask.finish();
     const path = "/api/session/" + form.sessionID + "/form/" + form.id;
@@ -847,6 +876,8 @@ export class OpenCodeSession extends ProviderSession {
       const answer = {};
       for (const field of form.fields ?? []) {
         if (ask.done) return;
+        // A steer since the form came in closes it, even between two of its questions.
+        if (epoch !== (this.askEpoch ?? 0)) return void ask.decide(CANCELLED);
         if (field.hidden) {
           if (field.default !== undefined) answer[field.key] = field.default;
           continue;

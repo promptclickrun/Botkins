@@ -148,6 +148,10 @@ export class NextSession extends OpenCodeSession {
     streams.set(key, { text: text.slice(cut), toolCallId, agentId });
     return cut ? scrubText(this, text.slice(0, cut)) : "";
   }
+  /** A steer is a boundary of the reply: what was held back is shown before the reply so far is saved. */
+  beforeSteerDelivered() {
+    this.flushStreams((held) => !held.toolCallId);
+  }
   /** Shows what the live streams `which` picks (all of them by default) held back, scrubbed. */
   flushStreams(which = () => true) {
     const streams = this.liveStreams;

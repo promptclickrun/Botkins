@@ -2022,3 +2022,57 @@ test("a form answer the engine refuses closes the form, so the engine is never l
   assert.deepEqual(log.forms?.map(([method]) => method), ["DELETE"], "the refused answer's form was closed");
   session.turn = null;
 });
+
+test("reply text held back for scrubbing is shown before a steer goes out, so it lands before the steer", async (t) => {
+  const SECRET_VAL = "steer-boundary-secret-123456";
+  const order = [];
+  let spoke = false;
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    const part = { assistantMessageID: "a", ordinal: 0 };
+    turn.emit("session.text.started", part);
+    turn.emit("session.text.delta", { ...part, delta: "The first sentence ends here." });
+    spoke = true;
+    await new Promise((resolve) => {
+      log.onSteer = ({ emit }) => {
+        order.push("steer");
+        emit("session.inbox.delivered", {});
+        turn.say("after");
+        resolve();
+      };
+    });
+  });
+  const session = await provider.openSession(spec({ sessionId: "steer-hold", scrubSecrets: () => [SECRET_VAL] }));
+  session.on((ev) => ev.type === "assistant.message_delta" && order.push(ev.data.deltaContent));
+  let deliverSteer;
+  const pending = session.send({ prompt: "Go" }, undefined, (deliver) => (deliverSteer = deliver));
+  while (!deliverSteer || !spoke) await new Promise((resolve) => setTimeout(resolve, 5));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(await deliverSteer({ prompt: "Change course" }), true);
+  await pending;
+  const before = order.slice(0, order.indexOf("steer")).join("");
+  assert.equal(before, "The first sentence ends here.", "the whole pre-steer text was shown before the steer");
+  await session.close({ discard: true });
+});
+
+test("a steer that waits on an approval's reply keeps the turn open until it is posted", async (t) => {
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    turn.say("working");
+    await new Promise((resolve) => (log.onSteer = ({ emit }) => (emit("session.inbox.delivered", {}), turn.say(" steered"), resolve())));
+  });
+  const session = await provider.openSession(spec({ sessionId: "steer-gap" }));
+  // An open ask whose engine reply lands only after the turn ended on the engine side.
+  let finishAsk;
+  session.openAsks = new Set([{ decide() {}, finished: new Promise((resolve) => (finishAsk = resolve)) }]);
+  let deliverSteer;
+  const pending = session.send({ prompt: "Go" }, undefined, (deliver) => (deliverSteer = deliver));
+  while (!deliverSteer) await new Promise((resolve) => setTimeout(resolve, 5));
+  const steer = deliverSteer({ prompt: "Also this" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok((session.turn?.pendingSteers ?? 0) > 0, "the steer is reserved while it waits on the reply");
+  finishAsk();
+  assert.equal(await steer, true);
+  const res = await pending;
+  assert.equal(log.prompts.at(-1).delivery, "steer");
+  assert.match(res.text, /steered/);
+  await session.close({ discard: true });
+});

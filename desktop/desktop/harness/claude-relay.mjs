@@ -561,8 +561,9 @@ export function restoreToolReferences(payload, toolReferences) {
 }
 
 /**
- * Gives every ephemeral `cache_control` marker in the body the time to live `ttl` ("1h"), nested
- * ones included, so no shorter mark comes before a longer one (Anthropic refuses that order).
+ * Gives every ephemeral `cache_control` marker the time to live `ttl` ("1h"), where Anthropic puts
+ * them: on system blocks, tool definitions and message content blocks (a tool result's own content
+ * included). Tool inputs and schemas are the model's and the app's data, left as they are.
  */
 export function upgradeCacheTtl(payload, ttl) {
   if (!ttl) return payload;
@@ -570,21 +571,23 @@ export function upgradeCacheTtl(payload, ttl) {
     const body = decodePayload(payload);
     if (!isPlainObject(body)) return payload;
     let changed = false;
-    const pending = [body];
-    while (pending.length) {
-      const node = pending.pop();
-      if (Array.isArray(node)) {
-        pending.push(...node);
-        continue;
-      }
-      if (!isPlainObject(node)) continue;
-      const mark = node.cache_control;
-      if (isPlainObject(mark) && mark.type === "ephemeral" && mark.ttl !== ttl) {
-        node.cache_control = { ...mark, ttl };
+    const mark = (block) => {
+      const current = isPlainObject(block) ? block.cache_control : null;
+      if (isPlainObject(current) && current.type === "ephemeral" && current.ttl !== ttl) {
+        block.cache_control = { ...current, ttl };
         changed = true;
       }
-      for (const [key, child] of Object.entries(node)) if (key !== "cache_control") pending.push(child);
-    }
+    };
+    const blocks = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const block of list) {
+        mark(block);
+        if (isPlainObject(block) && block.type === "tool_result") blocks(block.content);
+      }
+    };
+    blocks(body.system);
+    if (Array.isArray(body.tools)) body.tools.forEach(mark);
+    if (Array.isArray(body.messages)) for (const message of body.messages) blocks(message?.content);
     return changed ? encodePayload(body, payload) : payload;
   } catch {
     return payload;
