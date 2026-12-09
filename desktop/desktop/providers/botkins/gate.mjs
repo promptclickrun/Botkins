@@ -13,16 +13,39 @@ const object = value => value !== null && typeof value === "object" && !Array.is
 const resourceTools = new Set(["read_mcp_resource", "list_mcp_resources", "list_mcp_resource_templates"]);
 const context = out => typeof out?.additionalContext === "string" ? out.additionalContext.trim() : "";
 
+/** The secrets scrubText hides. Throws when they can't be read. */
+function secretsOf(session) {
+  const { spec } = session;
+  const supplied = typeof spec.scrubSecrets === "function" ? spec.scrubSecrets() : spec.scrubSecrets;
+  return [...(supplied ?? []), ...(session.mcpSse?.bridge.secrets() ?? []),
+    ...(spec.inference?.providers ?? []).map(p => p.config?.apiKey), ...(session.mcpSecrets ?? [])];
+}
+
 /** PiSession.scrubSecrets and scrubText, without a tool bridge. Never return the original on a vault error. */
 export function scrubText(session, text) {
   if (!text || typeof text !== "string") return text;
   try {
-    const { spec } = session;
-    const supplied = typeof spec.scrubSecrets === "function" ? spec.scrubSecrets() : spec.scrubSecrets;
-    return scrub(text, [...(supplied ?? []), ...(session.mcpSse?.bridge.secrets() ?? []),
-      ...(spec.inference?.providers ?? []).map(p => p.config?.apiKey), ...(session.mcpSecrets ?? [])]);
+    return scrub(text, secretsOf(session));
   } catch {
     return "[Tool output withheld because secrets could not be checked.]";
+  }
+}
+
+/**
+ * How many characters of a live stream to hold back: the longest form a known secret can take in
+ * text (credentials.mjs scrub: as it is, JSON-escaped, URL-encoded, base64), less one. Infinity
+ * when the secrets can't be read, so nothing shows before the end (where scrubText withholds it).
+ */
+export function streamHold(session) {
+  try {
+    let longest = 0;
+    for (const secret of secretsOf(session)) {
+      if (typeof secret !== "string" || !secret) continue;
+      longest = Math.max(longest, JSON.stringify(secret).length, encodeURIComponent(secret).length, Math.ceil(Buffer.byteLength(secret) / 3) * 4);
+    }
+    return Math.max(0, longest - 1);
+  } catch {
+    return Infinity;
   }
 }
 

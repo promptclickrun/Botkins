@@ -6,6 +6,19 @@ import {join} from 'node:path';
 import {PassThrough} from 'node:stream';
 import {connect,PROTOCOL} from '../desktop/providers/botkins/ipc.mjs';
 import {BotkinsHarnessProvider} from '../desktop/providers/botkins/index.mjs';
+import {BotkinsHarnessSession} from '../desktop/providers/botkins/session.mjs';
+
+// Main's side of a session over a scripted host: `host.event` sends what the host would stream.
+function scripted(answers={}) {
+  const sent=Promise.withResolvers();
+  const peer={request:async(method,p)=>{if (method==='session.send') return sent.promise; return answers[method]?.(p);}};
+  const provider={gateFor:()=>({cancel(){},sessionEnd(){}}),host:async()=>peer,touch(){},releaseSession(){}};
+  const s=new BotkinsHarnessSession(provider,{sessionId:'chat',model:{},scrubSecrets:['sk-live-1234567890abcdef']});
+  Object.assign(s,{opened:true,peer});
+  const shown=[];s.on(e=>{if (e.type==='assistant.message_delta') shown.push(e.data.deltaContent);});
+  const host={event:(name,data)=>s.event({name,turn:s.turn.lease,data}),reply:text=>sent.resolve({text})};
+  return {s,shown,host};
+}
 
 function fixture(t) {
   const folder=mkdtempSync(join(tmpdir(),'bk-host-'));
@@ -146,4 +159,32 @@ test('compatible reopen uses the fast path without resending session.open and re
   assert.equal(b.agentSession,runtime1,'must reuse host AgentSession runtime');
   assert.ok(methods.includes('session.reopen'),'must take session.reopen fast path');
   assert.ok(!methods.includes('session.open'),'must not resend full session.open snapshot');
+});
+
+test('a secret split across two reply deltas never shows whole in the live text',async()=>{
+  const {s,shown,host}=scripted();
+  const running=s.send({prompt:'hi'});
+  host.event('assistant.message_delta',{deltaContent:'Here is the key you asked for: sk-live-12345'});
+  host.event('assistant.message_delta',{deltaContent:'67890abcdef and that is all of it, nothing else.'});
+  assert.ok(shown.length>0,'text before the held tail shows as it arrives');
+  assert.ok(!shown.join('').includes('sk-live-1234567890abcdef'));
+  host.reply('');await running;
+  assert.equal(shown.join(''),'Here is the key you asked for: ••• and that is all of it, nothing else.');
+});
+
+test('a steer shows the old reply\'s held tail before the new reply\'s text',async()=>{
+  // The host streams the new reply while the steer's answer is on its way back (the Admission buffer).
+  const {s,shown,host}=scripted({'session.steer':async()=>{host.event('assistant.message_delta',{deltaContent:'New reply.'});return true;}});
+  let deliver;
+  const running=s.send({prompt:'hi'},undefined,fn=>{deliver=fn;});
+  await new Promise(r=>setImmediate(r));
+  host.event('ready',{});
+  host.event('assistant.message_delta',{deltaContent:'Old reply with sk-live-1234'});
+  host.event('assistant.message_delta',{deltaContent:'567890abcdef'});
+  assert.equal(await deliver({prompt:'change of plan'}),true);
+  // The workspace keeps the old reply as soon as the steer is taken.
+  assert.equal(shown.join(''),'Old reply with •••');
+  await new Promise(r=>setImmediate(r));
+  host.reply('');await running;
+  assert.equal(shown.join(''),'Old reply with •••New reply.');
 });
