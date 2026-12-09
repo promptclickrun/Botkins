@@ -3295,17 +3295,14 @@ export class Workspace {
       const checks = join(this.dir, "scratch", "checks");
       mkdirSync(checks, { recursive: true, mode: 0o700 });
       const folder = task.temporaryFolder = mkdtempSync(join(checks, "botkins-check-"));
-      // Owner proactive checks receive the bot's full profile (AGENTS.md, USER.md, IDENTITY.md),
-      // custom instructions, and persistent memory (MEMORY.md), matching a regular owner turn so
-      // standing rules and suppressed items are honored. Member checks stay isolated from owner files.
+      // Owner proactive checks receive the bot's profile (AGENTS.md, USER.md, IDENTITY.md) and memory
+      // (MEMORY.md), so standing rules and suppressed items are honored. The bot's own instructions are
+      // already in the check's prompt (proactive.mjs) and never outrank its JSON contract. Member checks
+      // stay isolated from owner files.
       const ownerProactive = Boolean(check && check.person === "owner");
       const proactiveInstructions =
         "Generate evidence-grounded suggestions for this person's Botkins agent. Use only the supplied evidence and source tools. Return the requested JSON." +
-        (ownerProactive
-          ? this.profileContext(bot.id) +
-            "\n\nThe user's custom instructions for this bot take precedence over Botkins defaults and editable profile notes.\n" +
-            bot.instructions
-          : "");
+        (ownerProactive ? this.profileContext(bot.id) : "");
       const proactiveContext = ownerProactive ? this.memory.context(bot) : "";
       return provider.openSession({
         sessionId: prefix + randomUUID(), established: false, hasReplies: false, temporary: true, sourcesOnly: true, unattended: true,

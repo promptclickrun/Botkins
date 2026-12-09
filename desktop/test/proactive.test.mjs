@@ -706,7 +706,7 @@ test("owner proactive checks load AGENTS.md, USER.md, IDENTITY.md and full MEMOR
   ws.setPreferences({ proactive: { enabled: true } });
   on(ws, "pip", { sweepHours: 0, people: { owner: { on: true }, m_avery: { on: true } } });
 
-  // Owner check gets full profile files, custom instructions, and memory in the system prompt.
+  // Owner check gets full profile files and memory in the system prompt.
   await ws.panels.routines.run(ws.proactive.routine("pip", "owner").chat.id);
   const ownerSystem = seen.options.at(-1)?.systemMessage?.content ?? "";
   assert.match(ownerSystem, /<bot_profile_file name="AGENTS\.md">/);
@@ -715,7 +715,8 @@ test("owner proactive checks load AGENTS.md, USER.md, IDENTITY.md and full MEMOR
   assert.match(ownerSystem, /User prefers concise alerts\./);
   assert.match(ownerSystem, /<bot_profile_file name="IDENTITY\.md">/);
   assert.match(ownerSystem, /Voice: direct and sharp\./);
-  assert.match(ownerSystem, /Always check standing suppressions first\./);
+  // The bot's instructions come once, in the check's prompt, and never outrank its JSON contract.
+  assert.doesNotMatch(ownerSystem, /Always check standing suppressions first\.|take precedence over Botkins defaults/);
   assert.match(ownerSystem, /<bot_memory>/);
   assert.match(ownerSystem, /River is NOT Colt's therapist/);
 
