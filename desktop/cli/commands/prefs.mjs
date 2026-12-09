@@ -16,6 +16,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { CliError, EXIT, table, usage } from "../output.mjs";
 import { confirm, readAll } from "./input.mjs";
 import { safe } from "./tools.mjs";
+const TASK_LIMIT_KEYS = ["tasksMax", "tasksPerBot"];
 
 const YES = { yes: { type: "boolean", about: "Do not ask first" } };
 const THEMES = JSON.parse(readFileSync(new URL("../../desktop/themes.json", import.meta.url), "utf8"));
@@ -59,8 +60,8 @@ const KEYS = [
   ["autoCompactPercent", "25 to 95", "Context window percentage that triggers auto-compaction (default 50)"],
   ["compactKeepPercent", "5 to 50", "Context window percentage kept verbatim as the compaction retention floor (default 20)"],
   ["autoSummarize", "off | 5 to 30", "Turns between a chat's summaries into a new title, on the Default routines model"],
-  ["tasksMax", "1 to 16 | default", "Task Board tasks that run at once on this computer (default: $BOTKINS_TASKS_MAX, else 2)"],
-  ["tasksPerBot", "1 to 8 | default", "Task Board tasks that one bot runs at once, each in its own chat (default: $BOTKINS_TASKS_PER_BOT, else 1)"],
+  ["tasksMax", "a number | unlimited | default", "Task Board tasks that run at once on this computer (default: $BOTKINS_TASKS_MAX, else unlimited)"],
+  ["tasksPerBot", "a number | unlimited | default", "Task Board tasks that one bot runs at once, each in its own chat (default: $BOTKINS_TASKS_PER_BOT, else unlimited)"],
   ["tasksCreatorReviewExisting", "on | off", "Hand existing bot-created tasks currently in Review to their creator bot"],
   ["approval", "ask | read | assisted | all", "How tool requests are approved (see below)"],
   ["clarify", "missing, choices, changes, or none", "When a bot asks a clarifying question"],
@@ -157,9 +158,12 @@ const preferences = {
         if (context.args.length > 1) throw usage("Name one preference, or none.");
         const [key] = context.args;
         const values = await context.client.call("preferences.get", ...(key === undefined ? [] : [key]));
+        // A task limit of 0 is no limit: the text says so, the JSON keeps the number.
+        const limit = (name, value) => (TASK_LIMIT_KEYS.includes(name) && value === 0 ? "unlimited" : value);
         context.print(values, (found) => {
+          if (key !== undefined && TASK_LIMIT_KEYS.includes(key)) return String(limit(key, found[key]));
           if (key !== undefined) return typeof found[key] === "string" ? safe(found[key]) : asText(found[key]);
-          return table(["KEY", "VALUE"], Object.entries(found).map(([name, value]) => [name, cell(value)]));
+          return table(["KEY", "VALUE"], Object.entries(found).map(([name, value]) => [name, cell(limit(name, value))]));
         });
       },
     },

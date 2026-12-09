@@ -142,6 +142,29 @@ export function parseNumstat(text) {
   return files;
 }
 
+/**
+ * The GitHub repository ("owner/name") a remote URL points at, or null when it is not on github.com. Takes the
+ * https, ssh and scp-like forms (`https://github.com/o/r.git`, `ssh://git@github.com/o/r`, `git@github.com:o/r.git`).
+ */
+export function githubRepoOf(url) {
+  const text = String(url ?? "").trim();
+  const m = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com(?::\d+)?\/|git@github\.com:)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(text);
+  return m && m[1] !== "." && m[1] !== ".." && m[2] !== "." && m[2] !== ".." ? m[1] + "/" + m[2] : null;
+}
+/** The first GitHub pull request link in a text, or null. */
+export function pullRequestUrlOf(text) {
+  return /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+/.exec(String(text ?? ""))?.[0] ?? null;
+}
+/** Runs the GitHub CLI: `{ code, stdout, stderr }`, never throws. */
+async function ghCli(args, { cwd } = {}) {
+  try {
+    const { stdout, stderr } = await run("gh", args, { cwd, maxBuffer: 4 * 1024 * 1024, timeout: 120_000, env: { ...ENV, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" }, windowsHide: true });
+    return { code: 0, stdout: String(stdout), stderr: String(stderr) };
+  } catch (error) {
+    return { code: typeof error.code === "number" ? error.code : -1, stdout: String(error.stdout ?? ""), stderr: String(error.stderr ?? error.message ?? "") };
+  }
+}
+
 /** A job's title: the prompt's first line, cut at 80 characters. */
 export const titleOf = (prompt) => {
   const line = String(prompt).trim().split("\n")[0];
@@ -193,6 +216,8 @@ export class Jobs {
     this.ws = ws;
     /** Jobs whose setup, bring-in or removal is under way: no turn starts and nothing else changes them meanwhile. */
     this.busy = new Set();
+    /** The GitHub CLI (`gh`), as `(args, { cwd }) => { code, stdout, stderr }`. Tests put a stand-in here. */
+    this.gh = ghCli;
     // A setup can't still be running after a restart: it was cut off.
     for (const chat of ws.state.chats ?? []) {
       if (chat.job?.setup === "running") Object.assign(chat.job, { setup: "failed", setupError: SETUP_INTERRUPTED });
@@ -476,6 +501,63 @@ export class Jobs {
     // A task pipeline's Ship gate waits on this (desktop/pipelines.mjs).
     this.ws.events?.emit("job.broughtIn", { chat });
     return { ok: true, commit: job.mergedSha };
+  }
+
+  /**
+   * Where a job's branch can go as a pull request: `{ repo: "owner/name" }` when the repository's `origin` is on
+   * github.com and the GitHub CLI is signed in there, else null (the job is brought in locally instead).
+   */
+  async pullRequestTarget(chatId) {
+    const job = this.job(chatId).job;
+    if (job.where !== "worktree" || !job.root) return null;
+    const url = (await git(job.root, ["remote", "get-url", "origin"], { allowFail: true }))?.trim();
+    const repo = githubRepoOf(url);
+    if (!repo) return null;
+    const auth = await this.gh(["auth", "status", "--hostname", "github.com"], { cwd: job.root });
+    return auth.code === 0 ? { repo } : null;
+  }
+  /**
+   * Ship as a pull request: commits what is left in the worktree, pushes the job's branch to `origin`, and opens a pull
+   * request on GitHub (or finds the one already open for the branch), assigned to the repository's owner. The
+   * checkout is never touched and the worktree stays, so a send-back can keep working on the same branch.
+   * `{ title, body }`. Returns `{ ok: true, url }`, or `{ ok: true, empty: true }` when the branch has nothing to ship.
+   */
+  openPullRequest(chatId, { title, body = "" } = {}) {
+    const chat = this.job(chatId);
+    return this.holding(chat, () => this.openPullRequestHeld(chat, { title, body }));
+  }
+  async openPullRequestHeld(chat, { title, body }) {
+    const job = chat.job;
+    if (job.where !== "worktree" || job.state !== "open") throw new Error("Only an open job in its own worktree can open a pull request.");
+    if (!job.path || !existsSync(job.path)) throw new Error("This job's worktree is gone.");
+    const target = await this.pullRequestTarget(chat.id);
+    if (!target) throw new Error("This repository has no GitHub remote, or the GitHub CLI isn't signed in.");
+    const name = textField(title || titleOf(job.prompt), 200, "title");
+    await commitLeftovers(job, "Botkins: " + name);
+    const ahead = Number((await git(job.path, ["rev-list", "--count", job.baseSha + ".." + job.branch], { allowFail: true }))?.trim() || 0);
+    if (!ahead && !job.prUrl) return { ok: true, empty: true };
+    // The push runs in the worktree, with the repository's hooks off (SAFE) and the GitHub CLI as the only credential helper.
+    const pushed = await gitCode(job.path, ["-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential", "push", "origin", "refs/heads/" + job.branch + ":refs/heads/" + job.branch]);
+    if (pushed.code !== 0) throw new Error("The branch couldn't be pushed: " + lastLine({ stderr: pushed.stderr || pushed.stdout }));
+    job.pushedAt = Date.now();
+    const found = await this.gh(["pr", "list", "--repo", target.repo, "--head", job.branch, "--state", "open", "--json", "url", "--jq", ".[0].url // \"\""], { cwd: job.path });
+    let url = found.code === 0 ? pullRequestUrlOf(found.stdout) : null;
+    if (!url) {
+      const info = await this.gh(["repo", "view", target.repo, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"], { cwd: job.path });
+      const base = (info.code === 0 && info.stdout.trim()) || job.base;
+      const owner = target.repo.split("/")[0];
+      const args = ["pr", "create", "--repo", target.repo, "--head", job.branch, "--base", base, "--title", name, "--body", String(body || "Opened by Botkins.").slice(0, 60_000)];
+      let made = await this.gh([...args, "--assignee", owner], { cwd: job.path });
+      // An organization can't be assigned: the pull request is opened without an assignee then.
+      if (made.code !== 0) made = await this.gh(args, { cwd: job.path });
+      url = pullRequestUrlOf(made.stdout);
+      if (made.code !== 0 || !url) throw new Error("The pull request couldn't be opened: " + lastLine({ stderr: made.stderr || made.stdout || "no link came back" }));
+    }
+    job.prUrl = url;
+    job.prRepo = target.repo;
+    this.ws.save();
+    this.ws.events?.emit("job.pullRequest", { chat, url });
+    return { ok: true, url };
   }
 
   /** "Catch up": asks the job's bot to merge the checkout's branch into its own, in its worktree. */

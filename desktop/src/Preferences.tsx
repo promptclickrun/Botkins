@@ -774,28 +774,38 @@ export function ChatDisplaySettings({ settings, change, chatMode, mainChats = tr
   );
 }
 
+/** The caps a person can pick for Tasks at once; any other whole number works from the command line. */
+const TASK_CAPS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64];
+const limitWord = (n: number) => (n === 0 ? "Unlimited" : String(n));
+
 /**
  * Settings › General › Tasks: how many Task Board tasks run at once, on the computer and for each bot (desktop/task-limits.mjs).
- * "Default" clears the setting, so the computer's environment (BOTKINS_TASKS_MAX, BOTKINS_TASKS_PER_BOT) or the built-in value decides. Hidden for an older computer.
+ * Unlimited unless the person picks a cap. "Default" clears the setting, so the computer's environment
+ * (BOTKINS_TASKS_MAX, BOTKINS_TASKS_PER_BOT) or unlimited decides. Hidden for an older computer.
  */
 export function TaskSettings({ settings, limits, change, fail }: Props & { limits?: TaskLimits }) {
   if (!limits) return null;
-  const pick = (key: "tasksMax" | "tasksPerBot", max: number, label: string) => (
-    <Row label={label}>
-      {(id) => (
-        <select id={id} value={settings[key] ?? ""} onChange={(e) => void change({ [key]: e.target.value === "" ? null : Number(e.target.value) }).catch(fail)}>
-          <option value="">Default ({limits.defaults[key]})</option>
-          {Array.from({ length: max }, (_, i) => i + 1).map((n) => (
-            <option key={n} value={n}>{n}</option>
-          ))}
-        </select>
-      )}
-    </Row>
-  );
+  const pick = (key: "tasksMax" | "tasksPerBot", label: string) => {
+    const saved = settings[key];
+    const caps = typeof saved === "number" && saved > 0 && !TASK_CAPS.includes(saved) ? [...TASK_CAPS, saved].sort((a, b) => a - b) : TASK_CAPS;
+    return (
+      <Row label={label}>
+        {(id) => (
+          <select id={id} value={saved ?? ""} onChange={(e) => void change({ [key]: e.target.value === "" ? null : Number(e.target.value) }).catch(fail)}>
+            {limits.defaults[key] === 0 ? <option value="">Unlimited</option> : <option value="">Default ({limitWord(limits.defaults[key])})</option>}
+            {limits.defaults[key] !== 0 && <option value={0}>Unlimited</option>}
+            {caps.map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        )}
+      </Row>
+    );
+  };
   return (
     <Group title="Tasks">
-      {pick("tasksMax", 16, "Tasks at once")}
-      {pick("tasksPerBot", 8, "Tasks at once per bot")}
+      {pick("tasksMax", "Tasks at once")}
+      {pick("tasksPerBot", "Tasks at once per bot")}
       <SwitchRow
         label="Route existing bot-created Review tasks to creator"
         checked={settings.tasksCreatorReviewExisting === true}
