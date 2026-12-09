@@ -2,7 +2,6 @@ import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { compactionSettingsForWindow } from "../micro-compaction.mjs";
 import { botkinsHarnessPrompt } from "../prompt.mjs";
-import { BASH_DEFAULT_MAX_BYTES, BASH_DEFAULT_MAX_LINES } from "../output-caps.mjs";
 import { SHELL_GUIDELINES } from "../shell.mjs";
 import { PROMPT_PLACEHOLDER } from "../../../harness/next-sessions.mjs";
 
@@ -297,16 +296,13 @@ export function sessionPrompt(spec, { model, instructions, bridgeTools = [], too
 /**
  * The engine's whole config: Botkins' connections, one agent for every session (the gateway puts
  * each session's prompt in place of its text), the engine's agents off, compaction as Botkins sets
- * it, tool output cut where the Standard engine cuts it, and nothing shared or updated.
+ * it, and nothing shared or updated.
  */
 export function engineConfig({ providers, compaction }) {
   return {
     $schema: "https://opencode.ai/config.json",
     share: "disabled",
     update: "disable",
-    // The engine's own default keeps 2,000 lines or 50 KB of each tool's output (about 14k tokens).
-    // Standard keeps 500 lines or 20 KB; the engine saves the rest to a file the model can read.
-    tool_output: { max_lines: BASH_DEFAULT_MAX_LINES, max_bytes: BASH_DEFAULT_MAX_BYTES },
     default_agent: AGENT,
     providers,
     agents: {

@@ -171,13 +171,13 @@ export function harnessRead(definition) {
   };
 }
 
-const NEXT_READ_HEADER_RE = /^(Read file .*, lines )(\d+)-(\d+)(.*)$/;
+const NEXT_READ_HEADER_RE = /^(Read file .+, lines )(\d+)-(\d+)$/;
 const NEXT_READ_NOTICE_RE = /\n\[Output truncated\. Continue reading with offset: \d+\]$/;
 
 /**
  * The Next engine's `read` result cut to the Standard engine's read caps. The engine keeps up to
- * 2,000 lines or 50 KB of a file per read and has no setting for it (its `tool_output` limits cover
- * shell only), so its result is cut here, on its way to the model. The default is 500 lines or 20 KB;
+ * 2,000 lines or 50 KB of a file per read, and its `tool_output` limits don't reach its read, so its
+ * result is cut here, on its way to the model. The default is 500 lines or 20 KB;
  * a read that names its own `limit` gets up to that many lines (at most 2,000) within 50 KB, the
  * engine's read having no maxBytes. Anything that isn't a file's lines (a folder, an image, an
  * error) is left as it is.
@@ -189,17 +189,44 @@ export function capNextRead(text, input = {}) {
   const newline = full.indexOf("\n");
   const header = NEXT_READ_HEADER_RE.exec(newline === -1 ? full : full.slice(0, newline));
   if (!header || newline === -1) return text;
+  const start = Number(header[2]);
+  const body = full.slice(newline + 1);
+  // Only a file's numbered lines are cut: anything else that starts the same way is left alone.
+  if (!body.startsWith(`${start}: `)) return text;
   const explicit = typeof input?.limit === "number" && Number.isFinite(input.limit) && input.limit > 0;
   const maxLines = explicit ? Math.min(Math.floor(input.limit), READ_HARD_MAX_LINES) : READ_DEFAULT_MAX_LINES;
   const maxBytes = explicit ? READ_HARD_MAX_BYTES : READ_DEFAULT_MAX_BYTES;
-  const cut = truncateHeadText(full.slice(newline + 1), { maxLines, maxBytes });
+  const cut = truncateHeadText(body, { maxLines, maxBytes });
   if (!cut.truncated) return text;
-  const start = Number(header[2]);
   if (cut.firstLineExceedsLimit) {
-    return `${header[1]}${start}-${start}${header[4]}\n[Line ${start} is ${formatSize(cut.firstLineBytes)}, over the ${formatSize(maxBytes)} limit. Read part of it with shell: sed -n '${start}p' <file> | head -c ${maxBytes}]`;
+    const larger = !explicit && cut.firstLineBytes <= READ_HARD_MAX_BYTES ? ` Pass limit: 1 with offset: ${start} to read it whole (up to ${formatSize(READ_HARD_MAX_BYTES)}), or` : "";
+    return `${header[1].replace(/, lines $/, "")}\n[Line ${start} is ${formatSize(cut.firstLineBytes)}, over the ${formatSize(maxBytes)} limit.${larger} Read part of it with shell: sed -n '${start}p' <file> | head -c ${maxBytes}]`;
   }
   const last = Number(/^(\d+): /.exec(cut.text.slice(cut.text.lastIndexOf("\n") + 1))?.[1] ?? start + cut.outputLines - 1);
-  return `${header[1]}${start}-${last}${header[4]}\n${cut.text}\n[Output truncated. Continue reading with offset: ${last + 1}. Pass a larger limit (up to ${READ_HARD_MAX_LINES} lines) for a bigger slice.]`;
+  // A larger limit only helps when the default cut it, or when lines (not bytes) did under the hard cap.
+  const larger = !explicit || (cut.truncatedBy === "lines" && maxLines < READ_HARD_MAX_LINES) ? ` Pass a larger limit (up to ${READ_HARD_MAX_LINES} lines) for a bigger slice.` : "";
+  return `${header[1]}${start}-${last}\n${cut.text}\n[Output truncated. Continue reading with offset: ${last + 1}.${larger}]`;
+}
+
+const NEXT_SHELL_NOTICE_RE = /\n\n\[showing lines \d+-(\d+) of (\d+); full output saved to ([^\]]+)\]$/;
+
+/**
+ * The Next engine's `shell` result cut to the Standard engine's bash cap (the last 500 lines or
+ * 20 KB). The engine keeps the last 2,000 lines or 50 KB; its `tool_output` setting would cut every
+ * tool, MCP results too, which Standard leaves whole, so only shell is cut, here. A cut output keeps
+ * the engine's saved file, or names none when the engine saved none.
+ */
+export function capNextShell(text) {
+  if (typeof text !== "string") return text;
+  const notice = NEXT_SHELL_NOTICE_RE.exec(text);
+  const body = notice ? text.slice(0, notice.index) : text;
+  const cut = truncateTailText(body, { maxLines: BASH_DEFAULT_MAX_LINES, maxBytes: BASH_DEFAULT_MAX_BYTES });
+  if (!cut.truncated) return text;
+  const total = notice ? Number(notice[2]) : cut.totalLines;
+  const end = notice ? Number(notice[1]) : cut.totalLines;
+  const start = Math.max(1, end - cut.outputLines + 1);
+  const saved = notice ? `; full output saved to ${notice[3]}` : "";
+  return `${cut.text}\n\n[showing lines ${start}-${end} of ${total}${saved}]`;
 }
 
 /**

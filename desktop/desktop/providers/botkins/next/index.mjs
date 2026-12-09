@@ -15,7 +15,7 @@ import { abortBridgeTools, agentStopHook, cancelBridgeTool, errorOccurredHook, h
 import { holdFor, scrubDetails, scrubText } from "../gate.mjs";
 import { contentFilterError, isContentFilterError } from "../../content-filter.mjs";
 import { meterLine, priceOf } from "../capabilities/meter.capability.mjs";
-import { capNextRead } from "../output-caps.mjs";
+import { capNextRead, capNextShell } from "../output-caps.mjs";
 import { resultFilters } from "../../../harness/next-results.mjs";
 import { nextTimings } from "../../../harness/next-timing.mjs";
 import { nextContexts } from "../../../harness/next-context.mjs";
@@ -592,15 +592,18 @@ export class NextSession extends OpenCodeSession {
    * already, so they are only scrubbed. Each result is checked once; the model's later requests
    * carry it again unchanged.
    */
-  async filterResult({ id, text, isLast = false }) {
+  async filterResult({ id, text, isLast = false, call }) {
+    // The engine's read and shell keep up to 50 KB each: cut to Standard's caps. The call comes from
+    // the request itself, so the cut is the same on every request, after a restart too.
+    const called = call?.name ?? this.calls.get(id)?.name;
+    if (called === "read") text = capNextRead(text, call?.input ?? this.calls.get(id)?.input);
+    else if (called === "shell") text = capNextShell(text);
     const key = id + "\0" + text;
     let out;
     if (this.filtered.has(key)) {
       out = scrubText(this, this.filtered.get(key));
     } else {
       const name = this.calls.get(id)?.name ?? this.tools.get(id)?.name;
-      // The engine's read keeps up to 50 KB of a file and no setting changes it: cut to Standard's caps.
-      if (name === "read") text = capNextRead(text, this.calls.get(id)?.input);
       if (!name || name.startsWith(this.bridgeName + "_")) out = scrubText(this, text);
       else {
         const [tool, server] = this.toolName(name);

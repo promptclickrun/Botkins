@@ -341,5 +341,11 @@ test("capNextRead cuts the Next engine's read to Standard's caps and keeps its c
   const asked = capNextRead(engine, { limit: 700 });
   assert.ok(Buffer.byteLength(asked) <= READ_HARD_MAX_BYTES + 300 && asked.split("\n").length > shown);
   // A read within the caps, a folder or an error is left as it is.
-  for (const text of ["Read file /a, lines 1-2\n1: a\n2: b", "Read directory /a, 2 entries\nx\ny", "File not found: /a"]) assert.equal(capNextRead(text, {}), text);
+  // A later slice keeps its own line numbers, and a path holding ", lines 1-2" is read as a path.
+  const later = capNextRead("Read file /a/x, lines 1-2.txt, lines 501-1233\n" + lines.map((line, i) => line.replace(/^\d+/, String(i + 501))).join("\n"), {});
+  assert.match(later, /^Read file \/a\/x, lines 1-2\.txt, lines 501-\d+\n501: /);
+  // An explicit limit cut by bytes gets no advice to raise the limit.
+  assert.doesNotMatch(capNextRead(engine.replace(/y{60}/g, "y".repeat(200)), { limit: 700 }), /larger limit/);
+  // A read within the caps, a folder, a PDF or an error is left as it is.
+  for (const text of ["Read file /a, lines 1-2\n1: a\n2: b", "Read directory /a, entries 1-2\nx\ny", "Read file /d, lines 1-2.pdf, pages 1-10\n" + "p".repeat(30000), "File not found: /a"]) assert.equal(capNextRead(text, {}), text);
 });
