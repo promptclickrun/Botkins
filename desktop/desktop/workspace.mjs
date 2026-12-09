@@ -3980,7 +3980,8 @@ export class Workspace {
       chat.spaceId ? this.turnPeople(chat).people.toSorted() : null,
       // Channel tool profile changes must always open a fresh session with the new tool list.
       chat.channel ? this.channels?.toolProfileForChat(chat) ?? "restricted" : null,
-      lightContext ? "light" : null,
+      // Only a light routine adds to the basis, so every other session's basis stays as it was.
+      ...(lightContext ? ["light"] : []),
     ];
     // The line naming the families found on demand is not part of the basis: it follows the turn's
     // tools (a person's turn has families a routine's hasn't), and the session keeps the line it
