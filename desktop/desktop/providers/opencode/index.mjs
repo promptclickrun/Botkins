@@ -92,14 +92,20 @@ const MCP_HINTS_MS = 5000;
  * Botkins' own MCP client. Empty when the server can't be listed in time: every tool stays gated.
  */
 async function listReadOnlyTools(name, config) {
+  const tools = (await listMcpTools(name, config)) ?? [];
+  return new Set(tools.filter((t) => t.annotations?.readOnlyHint === true && t.annotations.destructiveHint !== true).map((t) => t.name));
+}
+
+/** An MCP server's tools (tools/list), listed with Botkins' own MCP client. Null when it can't be listed in time. */
+async function listMcpTools(name, config) {
   const { Upstream } = await import("../../mcp-apps.mjs");
   const upstream = new Upstream({ id: "opencode-hints:" + name, name, ...config }, config);
   let timer;
   try {
-    const tools = await Promise.race([upstream.tools(), new Promise((resolve) => (timer = setTimeout(resolve, MCP_HINTS_MS, [])))]);
-    return new Set(tools.filter((t) => t.annotations?.readOnlyHint === true && t.annotations.destructiveHint !== true).map((t) => t.name));
+    const tools = await Promise.race([upstream.tools(), new Promise((resolve) => (timer = setTimeout(resolve, MCP_HINTS_MS, null)))]);
+    return Array.isArray(tools) ? tools : null;
   } catch {
-    return new Set();
+    return null;
   } finally {
     clearTimeout(timer);
     void upstream.close().catch(() => {});
@@ -1032,6 +1038,28 @@ export class OpenCodeSession extends ProviderSession {
     }
     return [...out.values()];
   }
+  /**
+   * One MCP server's tools for the '/' menu: its own tools/list, through Botkins' MCP client (the
+   * engine's server list names none), as on the Standard engine. Kept for the session while the
+   * server's config stays the same; the tools its steps have named when it can't be listed.
+   */
+  async mcpTools(server) {
+    const config = this.mcpResolved?.[server];
+    if (!config) return this.seenMcpTools(server);
+    const cache = (this.mcpToolLists ??= new Map());
+    const key = JSON.stringify(config);
+    let entry = cache.get(server);
+    if (entry?.key !== key) {
+      entry = { key, listing: listMcpTools(server, config) };
+      cache.set(server, entry);
+    }
+    const tools = await entry.listing;
+    if (!tools) {
+      if (cache.get(server) === entry) cache.delete(server);
+      return this.seenMcpTools(server);
+    }
+    return tools.filter((tool) => tool?.name).map((tool) => ({ name: tool.name, description: tool.description ?? "" }));
+  }
   async inventory() {
     // A server the engine refused when it was added, or one Botkins couldn't set up for the session
     // (spec.unavailable), is listed as unavailable, as on the Standard engine.
@@ -1048,10 +1076,13 @@ export class OpenCodeSession extends ProviderSession {
         await new Promise((resolve) => setTimeout(resolve, 500));
         list = await read();
       }
-      servers = wanted.map((name) => {
-        const status = list.find((s) => s.name === name)?.status?.status;
-        return { name, status: status === "needs_auth" ? "needs-auth" : (status ?? "failed"), tools: this.seenMcpTools(name) };
-      });
+      servers = await Promise.all(
+        wanted.map(async (name) => {
+          const status = list.find((s) => s.name === name)?.status?.status;
+          const tools = status === "connected" ? await this.mcpTools(name) : this.seenMcpTools(name);
+          return { name, status: status === "needs_auth" ? "needs-auth" : (status ?? "failed"), tools };
+        }),
+      );
     }
     for (const name of unavailable) servers.push({ name, status: "unavailable", tools: [] });
     return buildInventory({ name: this.provider.name, tools: this.spec.tools, servers, native: skillChoices(this.skills.list), compact: true });

@@ -76,6 +76,12 @@ function clampOutput(body, max) {
   for (const field of ["max_tokens", "max_completion_tokens", "max_output_tokens"]) {
     if (typeof body[field] === "number" && body[field] > max) body[field] = max;
   }
+  // Anthropic refuses a thinking budget that isn't below max_tokens: Pi's rule, max - 1024 for the reply.
+  const thinking = body.thinking;
+  const reply = body.max_tokens;
+  if (!thinking || typeof thinking !== "object" || thinking.type !== "enabled" || typeof reply !== "number") return;
+  if (reply <= 1024) delete body.thinking;
+  else if (typeof thinking.budget_tokens === "number" && thinking.budget_tokens > reply - 1024) body.thinking = { ...thinking, budget_tokens: reply - 1024 };
 }
 
 function applyLongCache(body, api, path) {

@@ -320,6 +320,7 @@ async function sessionRig(t) {
   const routes = new Map([["botkins-claude", "/claude/s/chat-a"], ["botkins-openrouter", "/key/openrouter"]]);
   sessions.set("ses_a", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, maxOutputTokens: 1000 });
   sessions.set("ses_b", { bridge: "botkins-fedcba9876543210", prompt: OWN_B, routes: new Map([["botkins-claude", "/claude/s/chat-b/fast"]]) });
+  sessions.set("ses_c", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, maxOutputTokens: 4000 });
   const results = new (await import("../desktop/harness/next-results.mjs")).ResultFilters();
   for (const bridge of ["botkins-0123456789abcdef", "botkins-fedcba9876543210"]) results.set(bridge, async ({ text }) => text);
   const logs = [];
@@ -357,6 +358,21 @@ test("gateway: a /next/c Anthropic request gets its session's prompt (cache mark
   assert.equal(claude[1].sessionKey, "chat-b");
   assert.equal(claude[1].body.system[0].text, OWN_B);
   assert.equal(claude[1].body.max_tokens, 32000, "no cap set for this session");
+});
+
+test("gateway: the reply clamp keeps Anthropic's thinking budget below max_tokens, as Pi does", async (t) => {
+  const { post, claude } = await sessionRig(t);
+  const body = (thinking) => ({ model: "claude-opus-4-7", max_tokens: 32000, thinking, system: [{ type: "text", text: PROMPT_PLACEHOLDER }], messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] });
+  await post("/next/c/botkins-claude/v1/messages", body({ type: "enabled", budget_tokens: 16000 }), "ses_c");
+  assert.equal(claude[0].body.max_tokens, 4000);
+  assert.deepEqual(claude[0].body.thinking, { type: "enabled", budget_tokens: 2976 });
+  await post("/next/c/botkins-claude/v1/messages", body({ type: "enabled", budget_tokens: 16000 }), "ses_a");
+  assert.equal(claude[1].body.max_tokens, 1000);
+  assert.equal(claude[1].body.thinking, undefined, "no room for thinking at max_tokens <= 1024");
+  await post("/next/c/botkins-claude/v1/messages", body({ type: "adaptive" }), "ses_a");
+  assert.deepEqual(claude[2].body.thinking, { type: "adaptive" }, "adaptive thinking has no budget to clamp");
+  await post("/next/c/botkins-claude/v1/messages", body({ type: "enabled", budget_tokens: 2000 }), "ses_c");
+  assert.deepEqual(claude[3].body.thinking, { type: "enabled", budget_tokens: 2000 }, "a budget that fits is left alone");
 });
 
 test("gateway: the placeholder becomes the session's prompt in Responses (developer message and instructions) and Chat requests, with the reply cap clamped", async (t) => {
