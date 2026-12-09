@@ -253,6 +253,14 @@ test("tool results: the engine's own and MCP results are scrubbed and hooked bef
   await filterResults(failing, "chat", async () => { throw new Error("vault locked"); });
   assert.equal(failing.messages[0].content, WITHHELD);
   await assert.rejects(filterResults({ messages: [{ role: "tool", tool_call_id: "c", content: SECRET }] }, "chat", undefined));
+  // Each result's filter gets the call the request itself holds, in all three formats, so a result is
+  // filtered the same way after a restart as before it.
+  const got = [];
+  const record = async ({ id, text, call }) => (got.push([id, call?.name, call?.input?.limit]), text);
+  await filterResults({ messages: [{ role: "assistant", tool_calls: [{ id: "c1", function: { name: "read", arguments: "{\"limit\":9}" } }] }, { role: "tool", tool_call_id: "c1", content: "x" }] }, "chat", record);
+  await filterResults({ input: [{ type: "function_call", call_id: "c2", name: "read", arguments: "{\"limit\":8}" }, { type: "function_call_output", call_id: "c2", output: "x" }] }, "responses", record);
+  await filterResults({ messages: [{ role: "assistant", content: [{ type: "tool_use", id: "t3", name: "read", input: { limit: 7 } }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: "t3", content: "x" }, { type: "tool_result", tool_use_id: "t4", content: "y" }] }] }, "messages", record);
+  assert.deepEqual(got, [["c1", "read", 9], ["c2", "read", 8], ["t3", "read", 7], ["t4", undefined, undefined]]);
 
   // Through the gateway: the model never receives the secret, and a request without a session filter isn't forwarded.
   const seen = [];

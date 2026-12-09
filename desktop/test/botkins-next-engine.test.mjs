@@ -132,6 +132,8 @@ test("the generated config runs Botkins' prompt as its own agent, turns the engi
   assert.deepEqual(config.compaction, { auto: true, buffer: "30%" });
   assert.equal(config.default_agent, AGENT);
   assert.equal(config.share, "disabled");
+  // No engine-wide tool_output limit: it would cut MCP results too, which Standard leaves whole.
+  assert.equal(config.tool_output, undefined);
   assert.deepEqual(engineCompaction(undefined), { auto: true });
 });
 
@@ -1786,6 +1788,22 @@ test("Next runs plugin lifecycle hooks, wraps content-filter errors, scrubs even
   const secondOut = await session.filterResult({ id: "t1", text: "ok", isLast: false });
   assert.equal(secondOut, firstOut, "remembered meter line stays byte-identical across requests");
   session.turn = null;
+
+  // A read is cut to Standard's caps from the call the request holds: the same before and after a
+  // restart, when the session has seen no event for it.
+  const big = "Read file /a, lines 1-900\n" + Array.from({ length: 900 }, (_, i) => `${i + 1}: ` + "r".repeat(50)).join("\n");
+  const readCall = { name: "read", input: {} };
+  const cutRead = await session.filterResult({ id: "r1", text: big, call: readCall });
+  assert.match(cutRead, /^Read file \/a, lines 1-\d+\n[\s\S]*Continue reading with offset: \d+/);
+  assert.ok(cutRead.length < 21000 && !session.calls.has("r1"));
+  assert.equal(await session.filterResult({ id: "r1", text: big, call: readCall }), cutRead);
+  // Shell keeps its last 20 KB and the engine's saved file; an MCP result is left whole, as on Standard.
+  const shellOut = Array.from({ length: 3000 }, (_, i) => `${i + 1} ` + "s".repeat(30)).join("\n") + "\n\n[showing lines 1-3000 of 3000; full output saved to /x/sh.out]";
+  const cutShell = await session.filterResult({ id: "s1", text: shellOut, call: { name: "shell", input: {} } });
+  assert.ok(cutShell.length < 21000);
+  assert.match(cutShell, /\n3000 s+\n\n\[showing lines \d+-3000 of 3000; full output saved to \/x\/sh\.out\]$/);
+  const mcpOut = "m".repeat(60000);
+  assert.equal(await session.filterResult({ id: "m1", text: mcpOut, call: { name: "probe_big", input: {} } }), mcpOut);
 
   await session.close({ discard: true });
   assert.ok(hookLog.some(([k]) => k === "start"));
