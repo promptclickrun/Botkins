@@ -294,9 +294,9 @@ export function sessionPrompt(spec, { model, instructions, bridgeTools = [], too
 }
 
 /**
- * The engine's whole config: Botkins' connections, the agents of the open sessions (each its own
- * prompt), the engine's agents off, compaction as Botkins sets it, and nothing shared or updated.
- *   agents  Map of agent id -> system prompt.
+ * The engine's whole config: Botkins' connections, one agent for every session (the gateway puts
+ * each session's prompt in place of its text), the engine's agents off, compaction as Botkins sets
+ * it, and nothing shared or updated.
  */
 export function engineConfig({ providers, compaction }) {
   return {

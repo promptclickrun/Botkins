@@ -724,6 +724,53 @@ test("the engine's one compaction keep follows the live chats: a chat with anoth
   void next;
 });
 
+test("a summary or title session leaves the live chats' compaction keep alone and writes no config", async (t) => {
+  const { provider, dirs } = await nextSetup(t);
+  const chat = await provider.openSession(spec({ compaction: { triggerPercent: 80, keepPercent: 20, contextWindow: 200000 } }));
+  await chat.send({ prompt: "Hi" });
+  const before = readFileSync(dirs.file, "utf8");
+  assert.ok(JSON.parse(before).compaction?.keep?.tokens > 0);
+  // A one-off session, and a background one with no setting of its own (a proactive check).
+  const summary = await provider.openSession(spec({ sessionId: "tmp-summary", temporary: true, compaction: { triggerPercent: 50, keepPercent: 5, contextWindow: 200000 } }));
+  await summary.send({ prompt: "Summarize" });
+  assert.equal(readFileSync(dirs.file, "utf8"), before, "the one-off session doesn't change it");
+  const check = await provider.openSession(spec({ sessionId: "check", compaction: undefined }));
+  await check.send({ prompt: "Check" });
+  assert.equal(readFileSync(dirs.file, "utf8"), before, "a session with no setting doesn't change it");
+  await summary.close({ discard: true });
+  await check.close({ discard: true });
+  assert.equal(readFileSync(dirs.file, "utf8"), before);
+});
+
+test("a lost engine session leaves the gateway's registry even when its recovery fails", async (t) => {
+  const { provider, next } = await nextSetup(t);
+  const session = await provider.openSession(spec());
+  await session.send({ prompt: "Hi" });
+  const lost = session.engineId;
+  assert.ok(next.registry.get(lost));
+  const real = Object.getPrototypeOf(Object.getPrototypeOf(session)).session;
+  Object.getPrototypeOf(Object.getPrototypeOf(session)).session = async () => { throw new Error("server down"); };
+  try {
+    await assert.rejects(session.recoverMissingSession());
+  } finally {
+    Object.getPrototypeOf(Object.getPrototypeOf(session)).session = real;
+  }
+  assert.equal(next.registry.get(lost), undefined);
+});
+
+test("/model to another connection mid-chat gives the engine that connection and the session its address", async (t) => {
+  const { provider, next } = await nextSetup(t);
+  const session = await provider.openSession(spec());
+  await session.send({ prompt: "Hi" });
+  const other = inference();
+  const origin = new URL(other.providers[0].config.baseUrl).origin;
+  other.providers.push({ name: "botkins-other", config: { ...other.providers[0].config, baseUrl: origin + "/claude/s/chat-1/v1" } });
+  await session.switchModel({ ...session.model, source: "botkins-other" }, other);
+  assert.ok(next.connections.has("botkins-other"));
+  await session.send({ prompt: "Again" });
+  assert.equal(next.registry.get(session.engineId)?.routes.get("botkins-other"), "/claude/s/chat-1/v1");
+});
+
 test("a managed copy that is a prerelease or custom build is refused too", async (t) => {
   for (const version of [ENGINE.version + "-beta.1", ENGINE.version + "+fork"]) {
     const dir = tempDir(t);

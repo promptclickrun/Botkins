@@ -30,11 +30,6 @@ export class NextSessions {
   get(engineId) {
     return typeof engineId === "string" ? this.byEngineId.get(engineId) : undefined;
   }
-  /** Updates the prompt of a registered session (its context and skills change from turn to turn). */
-  setPrompt(engineId, prompt) {
-    const entry = this.byEngineId.get(engineId);
-    if (entry) entry.prompt = prompt;
-  }
   /** Removes a session's entry; given `owner`, only while that session still owns it (a newer one may have taken it). */
   delete(engineId, owner) {
     const entry = this.byEngineId.get(engineId);

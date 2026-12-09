@@ -390,6 +390,9 @@ test("gateway: a /next/c request with no or an unknown session header, or a syst
   // A connection the session has no route for never reaches a plan.
   assert.equal((await post("/next/c/botkins-other/chat/completions", chat(PROMPT_PLACEHOLDER), "ses_a")).status, 404);
   assert.equal((await post("/next/c/botkins-openrouter/chat/completions", chat(PROMPT_PLACEHOLDER), "ses_b")).status, 404, "ses_b has no route for this connection");
+  // An Anthropic-format request on such a connection is a 404 too, not a format error.
+  const messages = { model: "m", system: [{ type: "text", text: PROMPT_PLACEHOLDER }], messages: [{ role: "user", content: "hi" }] };
+  assert.equal((await post("/next/c/botkins-other/v1/messages", messages, "ses_a")).status, 404);
   assert.equal(seen.length + claude.length, 0);
   assert.ok(logs.length >= 8 && logs.every((line) => /refused a Botkins harness \(Next\) request/.test(line) && !line.includes("NEW ENGINE TEXT")));
 });

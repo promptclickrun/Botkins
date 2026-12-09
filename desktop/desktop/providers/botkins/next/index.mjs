@@ -403,6 +403,8 @@ export class NextSession extends OpenCodeSession {
     this.provider.detach(this);
     // Only the engine's session is gone: the saved plan and folder stay with the conversation.
     if (!this.spec.temporary) this.forgetRef();
+    if (this.engineId) this.provider.registry.delete(this.engineId, this);
+    this.engineId = null;
     this.sessionId = null;
     this.starting = null;
     return await super.session();
@@ -550,7 +552,6 @@ export class NextSession extends OpenCodeSession {
     }
     return out;
   }
-  /** The session's own agent: Botkins' prompt for this model and these flags, written into the engine's config. */
   /**
    * Every session runs as the one stable agent. Its prompt is the session's own, kept in the
    * gateway's session registry (harness/next-sessions.mjs) and put in each request there, so a new
@@ -610,8 +611,13 @@ export class NextSession extends OpenCodeSession {
     if (this.planSet) return this.plan;
     return this.storedPlan() ?? (await super.todos());
   }
-  async switchModel(selection) {
+  async switchModel(selection, inference) {
     this.model = { ...selection };
+    // A model on another connection or speed: its address and its entry in the engine's config.
+    if (inference) {
+      this.spec = { ...this.spec, inference };
+      this.provider.addConnections(this.spec);
+    }
     if (!this.sessionId || this.needsSync) return;
     const api = await this.provider.server();
     // The prompt is the model's own (resolvePromptProfile), so a new model gets its agent too.
@@ -893,7 +899,8 @@ export class NextEngine extends OpenCodeProvider {
     const { providers, unsupported } = engineProviders(spec.inference);
     for (const [name, entry] of Object.entries(providers)) this.connections.set(name, entry);
     this.unsupported = unsupported;
-    this.pendingCompaction = spec.compaction;
+    // A one-off session (a summary, a title) or one with no setting of its own doesn't shape it.
+    this.pendingCompaction = !spec.temporary && spec.compaction ? spec.compaction : undefined;
     if (existsSync(this.dirs.file) || this.running) this.writeConfig();
     this.pendingCompaction = undefined;
   }
@@ -919,7 +926,7 @@ export class NextEngine extends OpenCodeProvider {
     const providers = Object.fromEntries(this.connections);
     // The engine has one compaction setting: Botkins' is the computer's, the same for every chat.
     // Its kept tokens are set only when every live chat would keep the same; else the engine's default.
-    const settings = [...this.live].map((session) => session.spec.compaction);
+    const settings = [...this.live].filter((session) => !session.spec.temporary && session.spec.compaction).map((session) => session.spec.compaction);
     if (this.pendingCompaction !== undefined) settings.push(this.pendingCompaction);
     const compaction = sharedCompaction(settings.map((setting) => engineCompaction(setting)));
     const config = engineConfig({ providers, compaction });

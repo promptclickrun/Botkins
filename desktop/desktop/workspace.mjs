@@ -1358,7 +1358,12 @@ export class Workspace {
     // A model that another program runs starts a new session there on the next turn (see openSession).
     const via = this.harness.via(selection);
     if (this.harness.runner(selection, via) === this.providers.get(chat.sessionProvider))
-      await session.switchModel(via ? (await this.harness.session(selection, via)).model : selection);
+      if (via) {
+        // The harness's model and its connections (the address can change with the model or its speed).
+        const sessionId = chat.routerDraft ? chat.sessionId : chat.temporary ? "tmp-" + chat.id : (chat.sessionId ?? chat.id);
+        const harnessed = await this.harness.session(selection, via, { sessionId });
+        await session.switchModel(harnessed.model, harnessed.inference);
+      } else await session.switchModel(selection);
     chat.model = selection;
     await this.noteModelSwitches(before, "command");
     this.clearCatalogs();

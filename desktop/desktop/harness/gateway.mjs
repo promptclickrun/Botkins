@@ -212,8 +212,9 @@ export class Gateway {
     const next = path.startsWith("/next/");
     let bridge = null;
     let nextSession = null;
+    let connection = null;
     if (next) {
-      const connection = connectionRoute(path.slice("/next".length));
+      connection = connectionRoute(path.slice("/next".length));
       if (connection) {
         nextSession = this.nextSessions?.get(request.headers[SESSION_HEADER]) ?? null;
         const own = nextSession?.routes?.get(connection.connection);
@@ -249,7 +250,9 @@ export class Gateway {
         const api = path.endsWith("/messages") ? "messages" : path.endsWith("/responses") ? "responses" : "chat";
         try {
           // A request on a connection route belongs to a session Botkins started, or to none.
-          if (connectionRoute(new URL(request.url, "http://127.0.0.1").pathname.slice("/next".length)) && !nextSession) throw new UntrustedPrompt("a request from no Botkins session");
+          if (connection && !nextSession) throw new UntrustedPrompt("a request from no Botkins session");
+          // A known session asking on a connection it wasn't given: there's nowhere to send it.
+          if (connection && !nextSession.routes?.has(connection.connection)) throw new PlanError(404, "not_found_error", "Not found");
           scrubNextRequest(body, api, nextSession ? sessionPrompts(PROMPT_PLACEHOLDER, nextSession.prompt, this.trustedPrompts) : this.trustedPrompts);
           clampOutput(body, nextSession?.maxOutputTokens);
         } catch (error) {
