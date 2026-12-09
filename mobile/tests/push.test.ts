@@ -149,6 +149,7 @@ test("a finished reply reaches the phone sealed: the relay carries no message te
     assert.equal(alert.env, "production");
     assert.equal(alert.priority, 10);
     assert.equal(alert.payload.aps["mutable-content"], 1);
+    assert.equal(alert.payload.aps["content-available"], 1, "reply alerts wake the app in background to pull deltas");
     assert.deepEqual(alert.payload.aps.alert, { title: "Botkins", body: "New message" });
     assert.equal(alert.payload.aps.category, "botkins_message");
     const content = unseal(paired, alert.payload.b);
@@ -261,6 +262,7 @@ test("a bot's request is urgent and names what it needs", async () => {
     await until(() => sent.some((item) => item.payload.aps?.category === "botkins_request"), "the request's notification");
     const alert = sent.find((item) => item.payload.aps?.category === "botkins_request")!;
     assert.equal(alert.payload.aps["interruption-level"], "time-sensitive");
+    assert.equal(alert.payload.aps["content-available"], undefined, "request alerts do not trigger duplicate background wakes");
     assert.equal(alert.expiration, 300);
     const content = unseal(paired, alert.payload.b);
     assert.match(content.t, /needs your approval|has a question/);

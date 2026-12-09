@@ -700,20 +700,29 @@ async function setCategories() {
 // ── Starting up ─────────────────────────────────────────────────────────────────────────────────
 
 if (native) {
-  // A push that wakes the app without showing anything: a bot asked this phone something.
+  // A push that wakes the app in the background: a bot asked this phone something, or a chat alert
+  // arrived with content-available so we can pull compact deltas before the person opens the thread.
   try {
     native.TaskManager.defineTask(TASK, async () => {
+      // Never interrupt an active foreground follow (or transition) with a background wake sync.
+      if (AppState.currentState !== "background") {
+        return native.Notifications.BackgroundNotificationTaskResult.NoData;
+      }
       // Woken in the background, the link is at rest (or the app was just started): follow until one
       // sync has come back, so what follows reads the computer's state now, not what was held before.
       const releaseHold = holdBackgroundLink("push");
       try {
+        const beforeChats = useApp.getState().chats;
         await syncForPush(20_000);
         // The same wake brings a chat's card up to date (a turn ended while the app was closed) and
         // tells the computer the card's address, so it can change the card itself from then on.
         await syncActivities().catch(() => {});
         await sendAnswers();
         const answered = await answerPendingAsks().catch(() => 0);
-        return answered > 0 ? native.Notifications.BackgroundNotificationTaskResult.NewData : native.Notifications.BackgroundNotificationTaskResult.NoData;
+        const refreshed = useApp.getState().chats !== beforeChats;
+        return answered > 0 || refreshed
+          ? native.Notifications.BackgroundNotificationTaskResult.NewData
+          : native.Notifications.BackgroundNotificationTaskResult.NoData;
       } finally {
         releaseHold();
         // Back to rest: a phone in the background does no work for the link.

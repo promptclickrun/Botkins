@@ -10,7 +10,7 @@ import { normalizeCode } from "./pairing";
 import { isRelayHost } from "./relay";
 import { StreamUnavailable } from "./stream";
 import { sha256 } from "@noble/hashes/sha2.js";
-import type { ChatSummary, ReasoningDelta, ReasoningView, Run, RunSummary, Step } from "./types";
+import type { ChatDetail, ChatPane, ChatSummary, Message, ReasoningDelta, ReasoningView, Run, RunSummary, Step, Todo } from "./types";
 
 const PREFIX = "/botkins/v1/";
 export const PROTOCOL = 1;
@@ -482,8 +482,19 @@ type RowPatch<T> = { base: number; set?: T[]; remove?: string[]; order?: string[
 type RunStepPatch = RowPatch<Step> & { patch: "steps"; run: string; metadata?: Omit<Run, "steps"> };
 type RunSummaryPatch = RowPatch<RunSummary> & { patch: "summaries" };
 type ChatSummaryPatch = RowPatch<ChatSummary> & { patch: "chats" };
+type ChatPagePatch = {
+  patch: "chat";
+  base: number;
+  from: number;
+  total: number;
+  set?: { at: number; message: Message }[];
+  append?: Message[];
+  runs?: Omit<RowPatch<Run>, "base">;
+  todos?: Todo[] | null;
+  pane?: ChatPane | null;
+};
 
-function patchedRows<T extends { id: string }>(held: T[], patch: RowPatch<T>): T[] | null {
+function patchedRows<T extends { id: string }>(held: T[], patch: Omit<RowPatch<T>, "base">): T[] | null {
   if (!patch.set?.length && !patch.remove?.length && !patch.order) return held;
   const byId = new Map(held.map(row => [row.id, row]));
   for (const id of patch.remove ?? []) if (!byId.delete(id)) return null;
@@ -499,6 +510,41 @@ function patchedRun(held: Run, patch: RunStepPatch): Run | null {
   if (patch.metadata && (patch.metadata.id !== held.id || patch.metadata.chatId !== held.chatId || patch.metadata.status !== "Working")) return null;
   const steps = patchedRows(held.steps, patch);
   return steps && { ...(patch.metadata ?? held), steps };
+}
+
+/** Reconstruct a watched chat's page from a patch, retaining references to untouched messages and runs. */
+function patchedChatPage(held: ChatDetail, patch: ChatPagePatch): ChatDetail | null {
+  if (!Number.isInteger(patch.from) || !Number.isInteger(patch.total) || patch.from < held.from || patch.total < held.total) return null;
+  const shift = patch.from - held.from;
+  if (shift < 0 || shift > held.messages.length) return null;
+  const messages = held.messages.slice(shift);
+  if (patch.set !== undefined) {
+    if (!Array.isArray(patch.set)) return null;
+    for (const entry of patch.set) {
+      if (!entry || !Number.isInteger(entry.at) || entry.at < patch.from || entry.at >= patch.from + messages.length) return null;
+      messages[entry.at - patch.from] = entry.message;
+    }
+  }
+  if (patch.append !== undefined) {
+    if (!Array.isArray(patch.append)) return null;
+    messages.push(...patch.append);
+  }
+  if (patch.from + messages.length !== patch.total) return null;
+  const runs = patch.runs ? patchedRows(held.runs, patch.runs) : held.runs;
+  if (!runs) return null;
+  const todos = Object.hasOwn(patch, "todos") ? (patch.todos ?? undefined) : held.todos;
+  const pane = Object.hasOwn(patch, "pane") ? (patch.pane ?? undefined) : held.pane;
+  return {
+    id: held.id,
+    ...(held.activeFork !== undefined && { activeFork: held.activeFork }),
+    ...(held.layout !== undefined && { layout: held.layout }),
+    from: patch.from,
+    total: patch.total,
+    messages,
+    runs,
+    ...(todos !== undefined && { todos }),
+    ...(pane !== undefined && { pane }),
+  };
 }
 
 type PreviewSource = { run: string; botId?: string };
@@ -525,6 +571,16 @@ export type LinkOptions = {
    * `context`: a watched chat's comes alone in "context:<id>". A computer without it sends whole rows.
    */
   chatSummaryDeltas?: boolean;
+  /**
+   * Receive incremental updates to watched chat pages ("chat-page-deltas-v1") and retain a bounded
+   * LRU of recently visited page baselines so re-opening an active chat pulls only new deltas.
+   */
+  chatPageDeltas?: boolean;
+  /**
+   * Reports whether the consumer's store still holds the chat's page for `chatId` (raw host ID).
+   * Prevents re-acknowledging a retained page version after the store evicted or cleared that chat.
+   */
+  hasChatPage?(chatId: string): boolean;
   fetch: FetchLike;
   /** Parts that changed on the computer, by name. A chat's detail is "chat:<id>", its running turn "run:<id>". */
   onParts(parts: Record<string, unknown>): void;
@@ -567,6 +623,9 @@ const DISTRUST_MS = 10 * 60_000;
 /** How long a direct probe waits for its hello. Longer than the first look's 1.5 s: nobody waits on it. */
 const PROBE_HELLO_MS = 3000;
 
+/** Bounded LRU of retained chat page baselines per client for zero-byte or delta re-opens. */
+const MAX_CHAT_PAGE_BASES = 12;
+
 export class LinkClient {
   state: LinkState = "connecting";
   private session: Session | null = null;
@@ -581,6 +640,8 @@ export class LinkClient {
   private summaryBase?: { version: number; rows: RunSummary[] };
   private supportsChatDeltas: boolean | undefined;
   private chatBase?: { version: number; rows: ChatSummary[] };
+  private supportsChatPageDeltas: boolean | undefined;
+  private chatPageBases = new Map<string, { version: number; detail: ChatDetail }>();
   private runBases = new Map<string, { version: number; run: Run }>();
   private receivedFullLive = false;
   /** What the last sync asked for, as the option said it and as it was sent. */
@@ -729,13 +790,17 @@ export class LinkClient {
   watch(chatIds: string[], keptPage?: string, replyChats = chatIds) {
     const next = [...new Set(chatIds)].sort();
     const replies = next.filter((id) => replyChats.includes(id));
-    if (next.join("\n") === this.watching.join("\n") && keptPage === this.keptPage && replies.join("\n") === this.replyChats.join("\n")) return;
+    const watchChanged = next.join("\n") !== this.watching.join("\n");
+    const keptChanged = keptPage !== this.keptPage;
+    const repliesChanged = replies.join("\n") !== this.replyChats.join("\n");
+    if (!watchChanged && !keptChanged && !repliesChanged) return;
     this.replyChats = replies;
     this.keptPage = keptPage;
-    this.watching = next;
+    if (watchChanged) this.watching = next;
     if (this.options.streamAppends && this.supportsAppends) delete this.have.live;
-    // The waiting request is for the old set: ask again.
-    this.poll?.abort();
+    // Do not abort an in-flight quick wake check when the watched chat set already matches:
+    // it completes immediately with the page deltas and the following stream picks up `replyChats`.
+    if (watchChanged || keptChanged || this.wakeCheck === null) this.poll?.abort();
   }
   /** Requests detailed reasoning for these chats even when reply text is whole/off. */
   watchReasoning(chatIds: string[]) {
@@ -909,6 +974,8 @@ export class LinkClient {
         this.summaryBase = undefined;
         this.supportsChatDeltas = undefined;
         this.chatBase = undefined;
+        this.supportsChatPageDeltas = undefined;
+        this.chatPageBases.clear();
         this.runBases.clear();
         this.supportsPush = false;
         this.supportsStream = false;
@@ -1057,8 +1124,65 @@ export class LinkClient {
     this.runBases.clear();
     this.summaryBase = undefined;
     this.chatBase = undefined;
+    this.chatPageBases.clear();
     this.texts.clear();
     this.reasonings.clear();
+  }
+
+  private rememberChatPage(chat: string, entry: { version: number; detail: ChatDetail } | null) {
+    this.chatPageBases.delete(chat);
+    if (!entry) return;
+    this.chatPageBases.set(chat, entry);
+    while (this.chatPageBases.size > MAX_CHAT_PAGE_BASES) {
+      const oldest = this.chatPageBases.keys().next().value;
+      if (oldest === undefined) break;
+      this.chatPageBases.delete(oldest);
+    }
+  }
+
+  /**
+   * Expands incoming chat page patches ("chat-page-deltas-v1") against `ackedHave` and returns
+   * staged baseline updates to commit only after `onParts` succeeds.
+   */
+  private expandChatPages(
+    parts: Record<string, unknown>,
+    versions: Record<string, number>,
+    ackedHave: Record<string, number>,
+    watching: string[],
+  ): Array<[string, { version: number; detail: ChatDetail } | null]> {
+    const staged: Array<[string, { version: number; detail: ChatDetail } | null]> = [];
+    for (const [name, value] of Object.entries(parts)) {
+      if (!name.startsWith("chat:")) continue;
+      const chat = name.slice(5);
+      if (value === null || value === undefined) {
+        staged.push([chat, null]);
+        continue;
+      }
+      const wire = value as ChatDetail | ChatPagePatch;
+      let detail: ChatDetail;
+      if ("patch" in wire && wire.patch === "chat") {
+        const base = this.chatPageBases.get(chat);
+        const patched = base && ackedHave[name] === wire.base && base.version === wire.base ? patchedChatPage(base.detail, wire) : null;
+        if (!patched) this.retryRunSync();
+        detail = patched;
+        parts[name] = detail;
+      } else {
+        detail = wire as ChatDetail;
+      }
+      const version = versions[name];
+      if (version !== undefined) staged.push([chat, { version, detail }]);
+    }
+    // Zero-change re-watch: host moved the page's version without sending bytes.
+    for (const chat of watching.slice(0, 4)) {
+      const key = "chat:" + chat;
+      if (Object.hasOwn(parts, key)) continue;
+      const version = versions[key];
+      const base = this.chatPageBases.get(chat);
+      if (base && version !== undefined && version !== base.version && ackedHave[key] === base.version) {
+        staged.push([chat, { version, detail: base.detail }]);
+      }
+    }
+    return staged;
   }
 
   private expandRunSummaries(parts: Record<string, unknown>, versions: Record<string, number>) {
@@ -1267,8 +1391,40 @@ export class LinkClient {
         }
         const requestSummaryDeltas = this.options.runSummaryDeltas && this.supportsSummaryDeltas !== false;
         const requestChatDeltas = this.options.chatSummaryDeltas && this.supportsChatDeltas !== false;
+        const requestChatPageDeltas = this.options.chatPageDeltas && this.supportsChatPageDeltas !== false;
         const requestStepDeltas = this.options.runStepDeltas && this.options.lightSteps && this.supportsStepDeltas !== false;
         if (poll.signal.aborted) continue;
+        // Re-inject retained chat page versions for watched chats only when the store still holds them.
+        // Only strip an existing version when we held a non-null baseline that the store evicted —
+        // never strip a version the host assigned to a deliberate `null` (missing/revoked chat), or
+        // poll mode would spin re-fetching `null`.
+        let ackedHave = this.have;
+        let copiedHave = false;
+        const ensureCopy = () => {
+          if (!copiedHave) {
+            ackedHave = { ...ackedHave };
+            copiedHave = true;
+          }
+        };
+        if (requestChatPageDeltas && this.chatPageBases.size) {
+          for (const chat of watching.slice(0, 4)) {
+            const base = this.chatPageBases.get(chat);
+            if (!base) continue;
+            const key = "chat:" + chat;
+            if (this.options.hasChatPage && !this.options.hasChatPage(chat)) {
+              this.chatPageBases.delete(chat);
+              if (ackedHave[key] !== undefined) {
+                ensureCopy();
+                delete ackedHave[key];
+              }
+              continue;
+            }
+            if (ackedHave[key] === undefined) {
+              ensureCopy();
+              ackedHave[key] = base.version;
+            }
+          }
+        }
         // Pushed parts on one channel: the relay's socket, or on a direct address a streamed answer
         // ("sync-stream-v1"). A wake's quick check always polls, and so does a direct path whose stream failed.
         const transport = this.options.fetch as { supportsPush?: boolean; supportsStream?: boolean };
@@ -1288,7 +1444,9 @@ export class LinkClient {
             this.runBases.clear();
             this.summaryBase = undefined;
             this.chatBase = undefined;
+            this.chatPageBases.clear();
             this.have = {};
+            ackedHave = {};
           }
           if ((this.options.streamAppends || this.options.runStepDeltas) && (watching !== this.watching || detailed !== this.reasoningWatching)) return;
           if (news.v) {
@@ -1301,10 +1459,14 @@ export class LinkClient {
               this.supportsStepDeltas = meta.capabilities?.includes("run-step-deltas-v1") === true;
               this.supportsSummaryDeltas = meta.capabilities?.includes("run-summary-deltas-v1") === true;
               this.supportsChatDeltas = meta.capabilities?.includes("chat-summary-deltas-v1") === true;
+              this.supportsChatPageDeltas = meta.capabilities?.includes("chat-page-deltas-v1") === true;
             }
             if (requestChatDeltas && this.supportsChatDeltas) this.expandChatSummaries(news.parts, news.v);
             if (requestSummaryDeltas && this.supportsSummaryDeltas) this.expandRunSummaries(news.parts, news.v);
             if (requestStepDeltas && this.supportsStepDeltas) this.expandRunSteps(news.parts, news.v);
+            const stagedPages = requestChatPageDeltas && this.supportsChatPageDeltas
+              ? this.expandChatPages(news.parts, news.v, ackedHave, watching)
+              : null;
             if (this.options.streamAppends) this.expandText(news.parts, watching.slice(0, 4), requestText);
             if (this.options.streamAppends) this.expandReasoning(news.parts);
             if (requestReasoning && text !== "whole") this.publishThinkingPreviews(news.parts, watching);
@@ -1316,11 +1478,12 @@ export class LinkClient {
               this.dropBaselines();
               throw error;
             }
-            this.have = news.v;
+            if (stagedPages) for (const [chat, entry] of stagedPages) this.rememberChatPage(chat, entry);
+            this.have = ackedHave = news.v;
           }
           this.options.onSync?.();
         };
-        const args = { epoch: this.epoch, have: this.have, watch: watching, templateVersion: 2, ...(restricted && text !== "whole" && { textWatch: this.replyChats }), ...(this.keptPage && { keepPage: this.keptPage }), ...appends, ...(requestReasoning && { reasoningWatch, ...(this.options.separateThinking && { separateThinking: true }) }), ...(text !== "live" && { text: text === "chunks" ? "chunks" : false }), ...(this.options.lightSteps && { steps: "light" }), ...(requestStepDeltas && { runSteps: "delta" }), ...(requestSummaryDeltas && { runSummaries: "delta" }), ...(requestChatDeltas && { chatSummaries: "delta" }), ...(!push && { wait: quick ? 0 : 25_000 }) };
+        const args = { epoch: this.epoch, have: ackedHave, watch: watching, templateVersion: 2, ...(restricted && text !== "whole" && { textWatch: this.replyChats }), ...(this.keptPage && { keepPage: this.keptPage }), ...appends, ...(requestReasoning && { reasoningWatch, ...(this.options.separateThinking && { separateThinking: true }) }), ...(text !== "live" && { text: text === "chunks" ? "chunks" : false }), ...(this.options.lightSteps && { steps: "light" }), ...(requestStepDeltas && { runSteps: "delta" }), ...(requestSummaryDeltas && { runSummaries: "delta" }), ...(requestChatDeltas && { chatSummaries: "delta" }), ...(requestChatPageDeltas && { chatPages: "delta" }), ...(!push && { wait: quick ? 0 : 25_000 }) };
         if (push) this.pushSession = session;
         const pollLedger = trackResource("poll", "LinkClient:sync", push ? "link.follow" : "link.sync", this.pairing.serverId);
         let news: SyncNews;
