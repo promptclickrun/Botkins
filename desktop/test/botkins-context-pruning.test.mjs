@@ -24,6 +24,7 @@ import {
   BASH_DEFAULT_MAX_LINES,
   BASH_HARD_MAX_BYTES,
   capBashOutput,
+  capNextRead,
   harnessRead,
   READ_DEFAULT_MAX_BYTES,
   READ_DEFAULT_MAX_LINES,
@@ -326,4 +327,19 @@ test("BotkinsHarnessSession executes live micro-compaction context_edit sweeps a
   // Verify the context_edit entries were persisted to the session JSONL branch.
   const branch = session.agentSession.sessionManager.getBranch();
   assert.ok(branch.some((e) => e.type === "context_edit"), "context_edit persisted to session branch");
+});
+
+test("capNextRead cuts the Next engine's read to Standard's caps and keeps its continuation", () => {
+  const lines = Array.from({ length: 733 }, (_, i) => `${i + 1}: line ${i} ` + "y".repeat(60));
+  const engine = "Read file /a/big.txt, lines 1-733\n" + lines.join("\n") + "\n[Output truncated. Continue reading with offset: 734]";
+  const cut = capNextRead(engine, {});
+  assert.ok(Buffer.byteLength(cut) <= READ_DEFAULT_MAX_BYTES + 300);
+  const shown = cut.split("\n").filter((line) => /^\d+: /.test(line)).length;
+  assert.match(cut, new RegExp(`^Read file /a/big.txt, lines 1-${shown}\n`));
+  assert.match(cut, new RegExp(`Continue reading with offset: ${shown + 1}\\.`));
+  // An explicit limit gets its lines, within the hard byte cap.
+  const asked = capNextRead(engine, { limit: 700 });
+  assert.ok(Buffer.byteLength(asked) <= READ_HARD_MAX_BYTES + 300 && asked.split("\n").length > shown);
+  // A read within the caps, a folder or an error is left as it is.
+  for (const text of ["Read file /a, lines 1-2\n1: a\n2: b", "Read directory /a, 2 entries\nx\ny", "File not found: /a"]) assert.equal(capNextRead(text, {}), text);
 });

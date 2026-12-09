@@ -132,6 +132,8 @@ test("the generated config runs Botkins' prompt as its own agent, turns the engi
   assert.deepEqual(config.compaction, { auto: true, buffer: "30%" });
   assert.equal(config.default_agent, AGENT);
   assert.equal(config.share, "disabled");
+  // Shell output is cut where Standard cuts it (500 lines or 20 KB), not at the engine's 2,000 or 50 KB.
+  assert.deepEqual(config.tool_output, { max_lines: 500, max_bytes: 20 * 1024 });
   assert.deepEqual(engineCompaction(undefined), { auto: true });
 });
 
