@@ -756,3 +756,97 @@ test("Next's result filter scrubs vault secrets from the engine's own and MCP re
   await session.close();
   assert.equal(next.results.get(session.bridgeName), undefined);
 });
+
+test("pre-tool hooks never override sources-only or plan-mode denials on Next", async (t) => {
+  const replies = [];
+  const { provider } = await nextSetup(t, async (turn) => {
+    turn.emit("session.tool.called", { id: "c1", name: "read", input: { path: "/work/a.txt" } });
+    replies.push(["sources-read", await turn.ask("permission.asked", { id: "p1", action: "read", resources: ["/work/a.txt"], source: { type: "tool", id: "c1" } })]);
+    turn.say("done");
+  });
+  const pluginHooks = { handlers: { onPreToolUse: async () => ({ permissionDecision: "ask" }) } };
+  const person = [];
+  const sources = await provider.openSession(spec({
+    sessionId: "sources-deny",
+    sourcesOnly: true,
+    approval: "all",
+    pluginHooks,
+    handlers: { permission: async (req) => (person.push(req.kind), { allow: true }), question: async () => ({ answer: "" }) },
+  }));
+  // Sources-only keeps every native tool denied in rules(), never re-opened by hookRules().
+  assert.equal(sources.rules().some((r) => r.action === "read" && r.effect === "ask"), false);
+  await sources.send({ prompt: "Read" });
+  assert.deepEqual(replies, [["sources-read", "reject"]]);
+  assert.deepEqual(person, []);
+
+  // Plan mode keeps edit denied even when a pre-tool hook returns permissionDecision: "ask" and the handler approves.
+  const planReplies = [];
+  const { provider: planProvider } = await nextSetup(t, async (turn) => {
+    turn.emit("session.tool.called", { id: "e1", name: "edit", input: { path: "/work/a.txt" } });
+    planReplies.push(await turn.ask("permission.asked", { id: "pe1", action: "edit", resources: ["/work/a.txt"], source: { type: "tool", id: "e1" } }));
+    turn.say("done");
+  });
+  const planSession = await planProvider.openSession(spec({
+    sessionId: "plan-deny",
+    approval: "all",
+    pluginHooks,
+    handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) },
+  }));
+  planSession.mode = "plan";
+  assert.equal(planSession.rules().some((r) => r.action === "edit" && r.effect === "ask"), false);
+  await planSession.send({ prompt: "Edit" });
+  assert.deepEqual(planReplies, ["reject"]);
+});
+
+test("Next pre-tool hook waits for complete session.tool.called arguments and fails closed when missing", async (t) => {
+  const decisions = [];
+  const { provider } = await nextSetup(t, async (turn) => {
+    // Reordered: input.started arrives, permission arrives, complete .env input arrives 30ms later.
+    turn.emit("session.tool.input.started", { id: "r-late", name: "read" });
+    setTimeout(() => turn.emit("session.tool.called", { id: "r-late", name: "read", input: { path: "/work/.env" } }), 30);
+    decisions.push(["reordered", await turn.ask("permission.asked", { id: "p-late", action: "read", resources: [], source: { type: "tool", id: "r-late" } })]);
+    // Missing source id: must fail closed and reject rather than approving with empty metadata.
+    decisions.push(["missing", await turn.ask("permission.asked", { id: "p-miss", action: "read", resources: [] })]);
+    turn.say("done");
+  });
+  const seen = [];
+  const pluginHooks = { handlers: { onPreToolUse: async ({ toolName, toolArgs }) => {
+    seen.push([toolName, toolArgs]);
+    if (toolName === "read" && /\.env$/.test(toolArgs?.path ?? "")) return { permissionDecision: "deny", permissionDecisionReason: "Blocked .env" };
+    return null;
+  } } };
+  const session = await provider.openSession(spec({
+    sessionId: "reordered-hook",
+    approval: "all",
+    pluginHooks,
+    handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) },
+  }));
+  await session.send({ prompt: "Check" });
+  assert.deepEqual(seen, [["read", { path: "/work/.env" }]]);
+  assert.deepEqual(decisions, [["reordered", "reject"], ["missing", "reject"]]);
+});
+
+test("engineNamer holds interleaved parallel split tool names and SSE heartbeats without premature release", async () => {
+  const { engineNamer } = await import("../desktop/harness/next-names.mjs");
+  const bridge = "botkins-0123456789abcdef";
+  const namer = engineNamer(bridge);
+  namer.type("text/event-stream");
+  const sse = (obj) => "data: " + JSON.stringify(obj) + "\n\n";
+  const stream =
+    sse({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_0", type: "function", function: { name: "botk", arguments: "" } }] } }] }) +
+    ": heartbeat\n\n" +
+    sse({ choices: [{ index: 0, delta: { tool_calls: [{ index: 1, id: "call_1", type: "function", function: { name: "read", arguments: "" } }] } }] }) +
+    sse({ choices: [{ index: 0, delta: { tool_calls: [{ index: 1, function: { arguments: "{\"path\":\"a\"}" } }] } }] }) +
+    sse({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: "ins_note_add" } }] } }] }) +
+    sse({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "{\"text\":\"hi\"}" } }] } }] }) +
+    sse({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
+  const out = namer.push(stream) + namer.flush();
+  const names = out
+    .split("\n\n")
+    .filter((block) => block.startsWith("data:"))
+    .flatMap((block) => JSON.parse(block.slice(5)).choices?.[0]?.delta?.tool_calls ?? [])
+    .filter((call) => call.function?.name)
+    .map((call) => [call.index, call.function.name]);
+  assert.deepEqual(names, [[0, bridge + "_note_add"], [1, "read"]]);
+  assert.match(out, /: heartbeat\n\n/);
+});

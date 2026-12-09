@@ -70,15 +70,24 @@ export function engineNamer(bridge) {
   const release = () => {
     if (!held) return "";
     for (const { first, name } of held.calls.values()) first.name = rename(name);
-    const out = held.events.map(serialize).join("");
+    const out = held.events.map((item) => (item.raw !== undefined ? item.raw + "\n\n" : serialize(item))).join("");
     held = null;
     return out;
   };
+  const allComplete = () => held && [...held.calls.values()].every((call) => call.done);
 
   /** One whole event of a stream. */
   const onEvent = (text) => {
     const lines = text.split(/\r?\n/);
     const dataLines = lines.filter((line) => line.startsWith("data:"));
+    // Comment/heartbeat SSE events (no data lines) must not flush split tool names prematurely.
+    if (dataLines.length === 0) {
+      if (held) {
+        held.events.push({ raw: text });
+        return "";
+      }
+      return text + "\n\n";
+    }
     if (dataLines.length !== 1) return release() + text + "\n\n";
     let data;
     try {
@@ -87,32 +96,58 @@ export function engineNamer(bridge) {
       return release() + text + "\n\n";
     }
     const event = { lines: lines.map((line) => (line === dataLines[0] ? DATA : line)), data };
-    // A chat delta that carries part of a tool call's name: held, with the name moved to the call's first delta.
+    // Chat deltas that carry tool-call updates: track per-call name completeness so interleaved
+    // parallel tool calls (or argument deltas for call B while call A's name is still arriving)
+    // never release call A's name mid-word.
     const pieces = [];
+    const argKeys = [];
+    let hasOtherContent = false;
     for (const [c, choice] of (Array.isArray(data?.choices) ? data.choices : []).entries()) {
-      for (const call of choice?.delta?.tool_calls ?? []) if (typeof call?.function?.name === "string") pieces.push([(choice.index ?? c) + ":" + (call.index ?? 0), call]);
+      const delta = choice?.delta;
+      if (delta && (delta.content || delta.reasoning || delta.reasoning_content)) hasOtherContent = true;
+      for (const call of delta?.tool_calls ?? []) {
+        const key = (choice.index ?? c) + ":" + (call.index ?? 0);
+        if (typeof call?.function?.name === "string" && call.function.name.length > 0) pieces.push([key, call]);
+        if (typeof call?.function?.arguments === "string" && call.function.arguments.length > 0) argKeys.push(key);
+      }
     }
     const finishing = (data?.choices ?? []).some((choice) => choice?.finish_reason);
     if (pieces.length) {
       held ??= { events: [], calls: new Map() };
       for (const [key, call] of pieces) {
         const known = held.calls.get(key);
-        // A delta with a call id starts a new call at this index.
+        // A delta with a new call id starts a new call at this index.
         if (!known || (call.id && known.id && call.id !== known.id)) {
-          if (known) known.first.name = rename(known.name);
-          held.calls.set(key, { first: call.function, name: call.function.name, id: call.id });
+          if (known) {
+            known.first.name = rename(known.name);
+            known.done = true;
+          }
+          held.calls.set(key, { first: call.function, name: call.function.name, id: call.id, done: false });
         } else {
           known.name += call.function.name;
           delete call.function.name;
         }
       }
+      for (const key of argKeys) {
+        const known = held.calls.get(key);
+        if (known) known.done = true;
+      }
       held.events.push(event);
-      return finishing ? release() : "";
+      return finishing || allComplete() ? release() : "";
     }
     if (held) {
-      held.events.push(renameMessage(event.data) && event);
-      // Anything but more of the same tool calls ends the wait: the names are whole.
-      return release();
+      renameMessage(event.data);
+      held.events.push(event);
+      for (const key of argKeys) {
+        const known = held.calls.get(key);
+        if (known) known.done = true;
+      }
+      // Keep holding while any parallel call has only emitted part of its name (no arguments yet),
+      // unless the stream is finishing or non-tool content arrived.
+      if (finishing || hasOtherContent || (!argKeys.length && !(data?.choices ?? []).some((c) => c?.delta?.tool_calls?.length)) || allComplete()) {
+        return release();
+      }
+      return "";
     }
     renameMessage(event.data);
     return serialize(event);
