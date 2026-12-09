@@ -70,7 +70,7 @@ function costText(run: Run) {
   return "$" + cost.toFixed(cost < 1 ? 3 : 2);
 }
 
-/** The thin spinner: 8 rays at stepped opacities, turned in 8 steps (island.css). */
+/** The thin spinner: 8 rays at stepped opacities, turning smoothly while running (island.css). */
 function Spinner() {
   return (
     <svg className="island-rays" viewBox="0 0 16 16" aria-hidden="true">

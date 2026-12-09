@@ -8,22 +8,21 @@
 // for stopped, interrupted or timed out, a red cross for failed ("Stopped after 42s · 9 steps"). A
 // chip finished at mount (history) is drawn still, unmeasured.
 //
-// Motion, compositor only (mobile AGENTS.md rule 9): the spinner is one view of rays turned in steps
-// by React Native's Animated with the native driver (workSteps.ts SPIN), gated by useMotion. The roll,
+// Motion, compositor only (mobile AGENTS.md rule 9): the spinner turns smoothly on the native driver
+// (Animated.loop + Animated.timing), gated by useMotion. The roll,
 // the width glide and the check are one-shot Reanimated transitions on transform and opacity: the
 // chip's width is never animated. Its back is three parts (two rounded ends and a middle scaled on X),
 // so the chip's outline glides while the text's row is laid out at its final width once. With Reduce
 // Motion each change is instant.
 import { Check, Minus, X } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Animated as NativeAnimated, type LayoutChangeEvent, StyleSheet, useAnimatedValue, View } from "react-native";
+import { Animated as NativeAnimated, Easing as NativeEasing, type LayoutChangeEvent, StyleSheet, useAnimatedValue, View } from "react-native";
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import Svg, { Line } from "react-native-svg";
 import { T, Tap, tint, useTheme } from "@/ui";
 import { useReducedMotion } from "@/ui/BotAvatar";
 import { Shimmer } from "@/ui/Shimmer";
 import { useLoopLedger, useMotion } from "@/ui/useMotion";
-import { SPIN, startSteps } from "@/ui/workSteps";
 
 export const CHIP_HEIGHT = 32;
 const RADIUS = 8;
@@ -46,15 +45,24 @@ function Rays({ color }: { color: string }) {
   );
 }
 
-/** The spinner: still when motion is off, else turned in eight 45° steps by the native driver, then a rest. */
+/** The spinner: still when motion is off, else a smooth continuous linear spin on the native driver. */
 export function Spinner({ color, on }: { color: string; on: boolean }) {
   const moving = useMotion(on);
-  useLoopLedger("IslandSpinner", moving, "steps");
+  useLoopLedger("IslandSpinner", moving, "loop");
   const turn = useAnimatedValue(0, { useNativeDriver: true });
   useEffect(() => {
     turn.setValue(0);
     if (!moving) return;
-    return startSteps(turn, SPIN);
+    const loop = NativeAnimated.loop(
+      NativeAnimated.timing(turn, {
+        toValue: 360,
+        duration: 850,
+        easing: NativeEasing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    loop.start();
+    return () => loop.stop();
   }, [moving, turn]);
   const rotate = turn.interpolate({ inputRange: [0, 360], outputRange: ["0deg", "360deg"] });
   return (
