@@ -12,8 +12,11 @@ import { findBinary, run, versionOf } from "../../cli.mjs";
  */
 export const ENGINE = {
   version: "2.3.2",
-  /** The oldest engine whose config and API this harness speaks. */
-  minimum: "2.3.0",
+  /**
+   * The only engine version this harness runs: the gateway's clean-up of the engine's own prompt
+   * text (harness/next-scrub.mjs) is verified against it, so another version is never used.
+   */
+  minimum: "2.3.2",
   base: "https://github.com/anomalyco/opencode/releases/download/v",
   assets: {
     "darwin-arm64": { file: "opencode-darwin-arm64.zip", sha256: "31ab5a06a29edc7e49b895f35c2b64ebfe7c7f0437b0f2581b006efcd79fee1a" },
@@ -53,9 +56,9 @@ export function assetFor(platform = process.platform, arch = process.arch) {
 /**
  * Finds, checks and installs the engine program.
  *   1. The Botkins-managed copy in the data folder (installed here before).
- *   2. A copy on PATH, only when it is at least the pinned minimum.
+ *   2. A copy on PATH, only when it is exactly the pinned version.
  *   3. The pinned release, downloaded into the data folder and checked against its SHA-256.
- * A copy below the minimum is never used: PATH is no silent fallback for an engine too old to run.
+ * Any other version is never used: PATH is no silent fallback for an engine Botkins hasn't verified.
  */
 export class EngineInstall {
   /**
@@ -84,7 +87,7 @@ export class EngineInstall {
     if (!file) return null;
     const version = await this.readVersion(file).catch(() => "");
     if (!version) return { file, version: "", ok: false };
-    return { file, version, ok: compareVersions(version, ENGINE.minimum) >= 0 };
+    return { file, version, ok: compareVersions(version, ENGINE.version) === 0 };
   }
   /** The program to run: { file, version }. Throws EngineError when none can run. */
   async locate() {
@@ -95,7 +98,7 @@ export class EngineInstall {
     const onPath = await this.usable(await this.onPath());
     if (onPath?.ok) return onPath;
     if (!this.download) {
-      if (onPath && onPath.version) throw new EngineError("The Botkins harness engine on this computer is version " + onPath.version + ". It needs " + ENGINE.minimum + " or later.", "BOTKINS_ENGINE_OLD");
+      if (onPath && onPath.version) throw new EngineError("The Botkins harness engine on this computer is version " + onPath.version + ". It needs version " + ENGINE.version + ".", "BOTKINS_ENGINE_OLD");
       throw new EngineError("The Botkins harness engine isn't installed yet.", "BOTKINS_ENGINE_MISSING");
     }
     this.installing ??= this.install().finally(() => {

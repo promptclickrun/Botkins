@@ -356,8 +356,13 @@ test("the pinned engine: managed copy first, PATH only when new enough, else a c
   await assert.rejects(old.locate(), (error) => error.code === "BOTKINS_ENGINE_OLD" && /Botkins harness engine/.test(error.message) && !/opencode/i.test(error.message));
   const none = new EngineInstall({ dir, download: false, onPath: async () => null });
   await assert.rejects(none.locate(), (error) => error.code === "BOTKINS_ENGINE_MISSING");
-  const fresh = new EngineInstall({ dir, download: false, onPath: async () => "/usr/bin/opencode", versionOf: async () => "2.4.0" });
-  assert.deepEqual(await fresh.locate(), { file: "/usr/bin/opencode", version: "2.4.0", ok: true });
+  // Only the verified version runs: a newer one on PATH is refused too, never used as a fallback.
+  for (const version of ["2.3.0", "2.3.1", "2.3.3", "2.4.0"]) {
+    const other = new EngineInstall({ dir, download: false, onPath: async () => "/usr/bin/opencode", versionOf: async () => version });
+    await assert.rejects(other.locate(), (error) => error.code === "BOTKINS_ENGINE_OLD" && error.message.includes(ENGINE.version), version);
+  }
+  const exact = new EngineInstall({ dir, download: false, onPath: async () => "/usr/bin/opencode", versionOf: async () => ENGINE.version });
+  assert.deepEqual(await exact.locate(), { file: "/usr/bin/opencode", version: ENGINE.version, ok: true });
   // The managed copy wins over PATH.
   mkdirSync(join(dir, ENGINE.version), { recursive: true });
   writeFileSync(join(dir, ENGINE.version, process.platform === "win32" ? "opencode.exe" : "opencode"), "");
@@ -537,8 +542,37 @@ test("each chat's connections leave the engine config when its session closes, a
   assert.ok(next.agentPrompts.has(current.agentName));
   next.writeConfig();
   assert.ok(providersInConfig().every((id) => id.endsWith("--" + current.scope)) && providersInConfig().length > 0);
+  // Closing the replaced session already rewrote the file: the newer session's agent and
+  // connections are still in it.
+  const afterOld = JSON.parse(readFileSync(dirs.file, "utf8"));
+  assert.ok(afterOld.agents[current.agentName]);
   await current.close();
   assert.equal(next.scoped.size, 0);
   assert.equal(next.agentPrompts.size, 0);
   assert.equal(next.live.size, 0);
+  // The file on disk follows at once: no chat's prompt or gateway secret is left in it.
+  const onDisk = readFileSync(dirs.file, "utf8");
+  assert.doesNotMatch(onDisk, /You are Pip/);
+  assert.ok(!onDisk.includes(SECRET));
+  assert.deepEqual(JSON.parse(onDisk).providers, {});
+});
+
+test("a session's agent id is stable across repeated calls, so its start doesn't switch agents or rewrite the config", async (t) => {
+  const { provider, next, log } = await nextSetup(t);
+  const session = await provider.openSession(spec({ sessionId: "stable" }));
+  await session.send({ prompt: "Hi" });
+  let writes = 0;
+  const write = next.writeConfig.bind(next);
+  next.writeConfig = () => (writes++, write());
+  const first = await next.agentFor(session);
+  // What the session carries changes as it runs; its agent doesn't.
+  session.sessionId = "ses_changed";
+  session.agentName = "something-else";
+  const second = await next.agentFor(session);
+  assert.equal(first, second);
+  assert.equal(writes, 0);
+  // The new session started as one agent and never switched (create and instruct agree).
+  const [created] = log.sessions.values();
+  assert.equal(created.agent, first);
+  assert.ok(!log.requests.some(([method, path]) => method === "POST" && /\/agent$/.test(path)));
 });

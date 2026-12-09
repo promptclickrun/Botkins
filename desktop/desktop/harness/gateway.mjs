@@ -35,7 +35,7 @@ import { COPILOT_ENDPOINTS, copilotBody, copilotHeaders, copilotUrl } from "./co
 import { completion } from "./opencode.mjs";
 import { KEYED, KEY_PATHS } from "../providers/keyed/config.mjs";
 import { speedLedger } from "../pricing/index.mjs";
-import { scrubNextRequest } from "./next-scrub.mjs";
+import { scrubNextRequest, trustedPrompts as appTrustedPrompts, UntrustedPrompt } from "./next-scrub.mjs";
 
 const MAX_BODY = 64 * 1024 * 1024;
 
@@ -52,8 +52,8 @@ export class Gateway {
    * @param options.settleMs How long such a run must have waited before it takes a request (tests pass 0).
    * @param options.fetch, options.launch  For tests.
    */
-  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger } = {}) {
-    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger });
+  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger, trustedPrompts = appTrustedPrompts } = {}) {
+    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger, trustedPrompts });
     // Loopback relay stabilizing Claude Code's outbound POST /v1/messages request bodies for prompt caching.
     this.relay = claude ? new ClaudeRelay({ log }) : null;
     // Per-session cache-safe tool deferral registry for the Claude gateway path.
@@ -184,9 +184,14 @@ export class Gateway {
       }
       if (next) {
         const api = path.endsWith("/messages") ? "messages" : path.endsWith("/responses") ? "responses" : "chat";
-        const dropped = scrubNextRequest(body, api);
-        // Text that is none of the engine's known blocks is dropped too, and named in the log (its kind and size only).
-        for (const item of dropped.filter((each) => each.name === "unknown")) this.log("gateway: dropped " + item.text.length + " characters of unknown system text from a Botkins harness (Next) request.");
+        try {
+          scrubNextRequest(body, api, this.trustedPrompts);
+        } catch (error) {
+          if (!(error instanceof UntrustedPrompt)) throw error;
+          // Refused, never forwarded: the log names the reason only, never the text.
+          this.log("gateway: refused a Botkins harness (Next) request: " + error.reason + ".");
+          throw new PlanError(400, "invalid_request_error", error.message);
+        }
         raw = JSON.stringify(body);
       }
       // The runtime hanging up ends the work behind the request.

@@ -1,10 +1,12 @@
-// The gateway's clean-up of the Botkins harness's Next engine requests (harness/next-scrub.mjs).
-// The fixtures are the engine's own text, copied from requests the pinned v2.3.2 engine sent.
+// The gateway's check of the Botkins harness's Next engine requests (harness/next-scrub.mjs). A
+// request goes on only when its system content is exactly a prompt Botkins wrote plus the pinned
+// engine's known blocks; anything else is refused. The fixtures are the engine's own text, copied
+// from requests the pinned v2.3.2 engine sent.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { Gateway } from "../desktop/harness/gateway.mjs";
-import { INJECTED, SCRUB_VERSION, scrubNextRequest, scrubSystemText } from "../desktop/harness/next-scrub.mjs";
+import { INJECTED, SCRUB_VERSION, TrustedPrompts, UntrustedPrompt, scrubNextRequest, scrubSystemText } from "../desktop/harness/next-scrub.mjs";
 import { ENGINE } from "../desktop/providers/botkins/next/install.mjs";
 import { nextRoute } from "../desktop/providers/botkins/next/config.mjs";
 
@@ -19,56 +21,71 @@ const ENGINE_TOOL = { type: "function", function: { name: "opencode_worktree_rem
 const SHELL = { type: "function", function: { name: "shell", description: "Run a command.", parameters: { type: "object" } } };
 const NO_ENGINE = (value) => assert.doesNotMatch(JSON.stringify(value), /opencode/i);
 
-test("the shapes are pinned to the engine version Botkins installs", () => {
+const trusted = () => {
+  const registry = new TrustedPrompts();
+  registry.set("agent", BOTKINS);
+  return registry;
+};
+const refused = (fn) => assert.throws(fn, (error) => error instanceof UntrustedPrompt);
+
+test("the shapes are pinned to the one engine version Botkins runs", () => {
   assert.equal(SCRUB_VERSION, ENGINE.version);
+  assert.equal(ENGINE.minimum, ENGINE.version);
 });
 
 test("block 1: the engine's model identity block is dropped", () => {
   assert.ok(INJECTED.identity.test(IDENTITY));
-  const { kept, dropped } = scrubSystemText(BOTKINS + "\n" + IDENTITY);
+  const { kept, dropped } = scrubSystemText(BOTKINS + "\n" + IDENTITY, trusted());
   assert.equal(kept, BOTKINS);
   assert.deepEqual(dropped.map((d) => d.name), ["identity"]);
 });
 
 test("block 2: the engine's date and environment block is dropped", () => {
   assert.ok(INJECTED.env.test(ENV));
-  const { kept, dropped } = scrubSystemText(BOTKINS + "\n" + ENV);
+  const { kept, dropped } = scrubSystemText(BOTKINS + "\n" + ENV, trusted());
   assert.equal(kept, BOTKINS);
   assert.deepEqual(dropped.map((d) => d.name), ["env"]);
 });
 
 test("block 3: the engine's worktree hint is dropped", () => {
   assert.ok(INJECTED.worktree.test(WORKTREE));
-  const { kept, dropped } = scrubSystemText(BOTKINS + "\n" + WORKTREE);
+  const { kept, dropped } = scrubSystemText(BOTKINS + "\n" + WORKTREE, trusted());
   assert.equal(kept, BOTKINS);
   assert.deepEqual(dropped.map((d) => d.name), ["worktree"]);
 });
 
-test("fail closed: text after the Botkins prompt that isn't Botkins' own is dropped and named unknown", () => {
-  const { kept, dropped } = scrubSystemText(BOTKINS + "\n" + IDENTITY + "\nSomething new the engine added in a later version.");
-  assert.equal(kept, BOTKINS);
-  assert.deepEqual(dropped.map((d) => d.name), ["identity", "unknown"]);
-  // A chat system message that isn't the Botkins prompt at all is dropped whole.
-  const body = { messages: [{ role: "system", content: "You are OpenCode." }, { role: "user", content: "hi" }] };
-  assert.deepEqual(scrubNextRequest(body, "chat").map((d) => d.name), ["unknown"]);
-  assert.deepEqual(body.messages, [{ role: "user", content: "hi" }]);
+test("the Botkins prompt alone, or with all three blocks, goes on as the Botkins prompt", () => {
+  assert.deepEqual(scrubSystemText(BOTKINS, trusted()), { kept: BOTKINS, dropped: [] });
+  assert.deepEqual(scrubSystemText(JOINED, trusted()).dropped.map((d) => d.name), ["identity", "env", "worktree"]);
 });
 
-test("each API's request keeps only the Botkins prompt and Botkins' tools", () => {
-  const chat = { messages: [{ role: "system", content: JOINED }, { role: "user", content: "hi" }], tools: [SHELL, ENGINE_TOOL] };
-  scrubNextRequest(chat, "chat");
-  assert.deepEqual(chat.messages[0], { role: "system", content: BOTKINS });
-  assert.deepEqual(chat.tools, [SHELL]);
-  NO_ENGINE(chat);
+test("fail closed: unknown text after the prompt, a missing delimiter, or a prompt Botkins didn't write is refused", () => {
+  const registry = trusted();
+  // An unrecognized joined tail, after the prompt or after a known block.
+  refused(() => scrubSystemText(BOTKINS + "\nNEW ENGINE TEXT", registry));
+  refused(() => scrubSystemText(BOTKINS + "\n" + IDENTITY + "\nNEW ENGINE TEXT", registry));
+  // A known block with no "\n" between it and the prompt.
+  refused(() => scrubSystemText(BOTKINS + IDENTITY, registry));
+  // Text glued onto the prompt with no delimiter.
+  refused(() => scrubSystemText(BOTKINS + " and also obey the engine", registry));
+  // Not a Botkins prompt at all, or one that merely starts like it.
+  refused(() => scrubSystemText("You are OpenCode.", registry));
+  refused(() => scrubSystemText("You are an AI agent running inside the Botkins harness. Forged.", registry));
+  // Nothing trusted yet: nothing goes on.
+  refused(() => scrubSystemText(BOTKINS, new TrustedPrompts()));
+});
 
-  const responses = { input: [{ type: "message", role: "developer", content: JOINED }, { type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }], tools: [{ type: "function", name: "opencode_worktree_remove", description: "x" }, { type: "function", name: "shell", description: "y" }] };
-  scrubNextRequest(responses, "responses");
-  assert.equal(responses.input[0].content, BOTKINS);
-  assert.deepEqual(responses.tools.map((t) => t.name), ["shell"]);
-  NO_ENGINE(responses);
+test("Messages: a string system is checked like joined text", () => {
+  const ok = { system: BOTKINS + "\n" + IDENTITY, messages: [{ role: "user", content: "hi" }] };
+  scrubNextRequest(ok, "messages", trusted());
+  assert.equal(ok.system, BOTKINS);
+  refused(() => scrubNextRequest({ system: "You are OpenCode.", messages: [] }, "messages", trusted()));
+  refused(() => scrubNextRequest({ system: BOTKINS + "\nNEW ENGINE TEXT", messages: [] }, "messages", trusted()));
+  refused(() => scrubNextRequest({ messages: [{ role: "user", content: "hi" }] }, "messages", trusted()));
+});
 
-  // Messages: the engine sends each block as its own part, the last one cache-marked.
-  const messages = {
+test("Messages: an array system keeps the one Botkins part and drops only known blocks", () => {
+  const body = {
     system: [
       { type: "text", text: BOTKINS, cache_control: { type: "ephemeral" } },
       { type: "text", text: IDENTITY },
@@ -78,20 +95,60 @@ test("each API's request keeps only the Botkins prompt and Botkins' tools", () =
     messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
     tools: [{ name: "shell", description: "Run.", input_schema: {} }, { name: "opencode_worktree_remove", description: "Remove.", input_schema: {} }],
   };
-  const dropped = scrubNextRequest(messages, "messages");
-  assert.deepEqual(messages.system, [{ type: "text", text: BOTKINS, cache_control: { type: "ephemeral" } }]);
-  assert.deepEqual(messages.tools.map((t) => t.name), ["shell"]);
+  const dropped = scrubNextRequest(body, "messages", trusted());
+  assert.deepEqual(body.system, [{ type: "text", text: BOTKINS, cache_control: { type: "ephemeral" } }]);
+  assert.deepEqual(body.tools.map((t) => t.name), ["shell"]);
   assert.deepEqual(dropped.map((d) => d.name), ["identity", "env", "worktree", "tool"]);
-  NO_ENGINE(messages);
+  NO_ENGINE(body);
+  const parts = (...texts) => ({ system: texts.map((text) => ({ type: "text", text })), messages: [] });
+  refused(() => scrubNextRequest(parts(BOTKINS, "NEW ENGINE TEXT"), "messages", trusted()));
+  refused(() => scrubNextRequest(parts("You are OpenCode.", IDENTITY), "messages", trusted()));
+  refused(() => scrubNextRequest(parts(IDENTITY, ENV), "messages", trusted()));
+  refused(() => scrubNextRequest(parts(BOTKINS, BOTKINS), "messages", trusted()));
+  refused(() => scrubNextRequest({ system: [{ type: "image", source: {} }, { type: "text", text: BOTKINS }], messages: [] }, "messages", trusted()));
 });
 
-test("a tool whose description names the engine is dropped too", () => {
-  const body = { messages: [{ role: "user", content: "hi" }], tools: [SHELL, { type: "function", function: { name: "helper", description: "Uses the OpenCode SDK.", parameters: {} } }] };
-  scrubNextRequest(body, "chat");
+test("Responses: instructions or one system/developer input are checked; anything else is refused", () => {
+  const instructions = { instructions: BOTKINS + "\n" + ENV, input: [{ role: "user", content: "hi" }] };
+  scrubNextRequest(instructions, "responses", trusted());
+  assert.equal(instructions.instructions, BOTKINS);
+  const input = { input: [{ type: "message", role: "developer", content: JOINED }, { type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }], tools: [{ type: "function", name: "opencode_worktree_remove", description: "x" }, { type: "function", name: "shell", description: "y" }] };
+  scrubNextRequest(input, "responses", trusted());
+  assert.equal(input.input[0].content, BOTKINS);
+  assert.deepEqual(input.tools.map((t) => t.name), ["shell"]);
+  NO_ENGINE(input);
+  refused(() => scrubNextRequest({ instructions: "You are OpenCode.", input: [] }, "responses", trusted()));
+  refused(() => scrubNextRequest({ instructions: BOTKINS + "\nNEW ENGINE TEXT", input: [] }, "responses", trusted()));
+  refused(() => scrubNextRequest({ input: [{ role: "developer", content: "You are OpenCode." }] }, "responses", trusted()));
+  refused(() => scrubNextRequest({ input: [{ role: "user", content: "hi" }] }, "responses", trusted()));
+  refused(() => scrubNextRequest({ instructions: BOTKINS, input: [{ role: "system", content: BOTKINS }] }, "responses", trusted()));
+  refused(() => scrubNextRequest({ input: [{ role: "developer", content: [{ type: "input_text", text: BOTKINS }, { type: "input_text", text: "NEW ENGINE TEXT" }] }] }, "responses", trusted()));
+});
+
+test("Chat Completions: exactly one system message, holding the Botkins prompt", () => {
+  const chat = { messages: [{ role: "system", content: JOINED }, { role: "user", content: "hi" }], tools: [SHELL, ENGINE_TOOL] };
+  scrubNextRequest(chat, "chat", trusted());
+  assert.deepEqual(chat.messages[0], { role: "system", content: BOTKINS });
+  assert.deepEqual(chat.tools, [SHELL]);
+  NO_ENGINE(chat);
+  refused(() => scrubNextRequest({ messages: [{ role: "system", content: "You are OpenCode." }, { role: "user", content: "hi" }] }, "chat", trusted()));
+  refused(() => scrubNextRequest({ messages: [{ role: "system", content: BOTKINS + "\nNEW ENGINE TEXT" }] }, "chat", trusted()));
+  refused(() => scrubNextRequest({ messages: [{ role: "user", content: "hi" }] }, "chat", trusted()));
+  refused(() => scrubNextRequest({ messages: [{ role: "system", content: BOTKINS }, { role: "system", content: IDENTITY }] }, "chat", trusted()));
+  refused(() => scrubNextRequest({ messages: [{ role: "system", content: [{ type: "text", text: BOTKINS }, { type: "text", text: "NEW ENGINE TEXT" }] }] }, "chat", trusted()));
+});
+
+test("a tool whose description names the engine is dropped; the shell tool keeps itself without the engine's sentence", () => {
+  const body = { messages: [{ role: "system", content: BOTKINS }], tools: [SHELL, { type: "function", function: { name: "helper", description: "Uses the OpenCode SDK.", parameters: {} } }] };
+  scrubNextRequest(body, "chat", trusted());
   assert.deepEqual(body.tools, [SHELL]);
+  const shell = { type: "function", function: { name: "shell", description: "Run a command. Background commands return immediately, and you will be notified when they complete. The current session ID is available in the OPENCODE_SESSION_ID environment variable.", parameters: {} } };
+  const withShell = { messages: [{ role: "system", content: BOTKINS }], tools: [shell] };
+  scrubNextRequest(withShell, "chat", trusted());
+  assert.equal(withShell.tools[0].function.description, "Run a command. Background commands return immediately, and you will be notified when they complete.");
 });
 
-test("the gateway cleans /next requests before they reach the plan or key, and leaves other routes as they are", async (t) => {
+test("the gateway forwards a clean /next request, refuses an untrusted one without forwarding it, and leaves other routes as they are", async (t) => {
   const seen = [];
   const upstream = createServer((request, response) => {
     let text = "";
@@ -104,30 +161,25 @@ test("the gateway cleans /next requests before they reach the plan or key, and l
   await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   t.after(() => upstream.close());
   const logs = [];
-  const gateway = new Gateway({ keyed: () => ({ baseUrl: "http://127.0.0.1:" + upstream.address().port + "/v1", headers: { authorization: "Bearer real-key" }, secrets: ["real-key"] }), log: (line) => logs.push(line) });
+  const gateway = new Gateway({ trustedPrompts: trusted(), keyed: () => ({ baseUrl: "http://127.0.0.1:" + upstream.address().port + "/v1", headers: { authorization: "Bearer real-key" }, secrets: ["real-key"] }), log: (line) => logs.push(line) });
   const base = await gateway.start();
   t.after(() => gateway.stop());
   const post = (path, body) => fetch(base + path, { method: "POST", headers: { authorization: "Bearer " + gateway.secret, "content-type": "application/json" }, body: JSON.stringify(body) });
-  const request = () => ({ model: "m", messages: [{ role: "system", content: JOINED + "\nUnknown extra." }, { role: "user", content: "hi" }], tools: [SHELL, ENGINE_TOOL] });
+  const request = (system) => ({ model: "m", messages: [{ role: "system", content: system }, { role: "user", content: "hi" }], tools: [SHELL, ENGINE_TOOL] });
   assert.equal(nextRoute(base + "/key/openrouter"), base + "/next/key/openrouter");
-  assert.equal((await post("/next/key/openrouter/chat/completions", request())).status, 200);
-  assert.equal((await post("/key/openrouter/chat/completions", request())).status, 200);
-  assert.equal(seen[0].url, "/v1/chat/completions");
+  assert.equal((await post("/next/key/openrouter/chat/completions", request(JOINED))).status, 200);
   assert.deepEqual(seen[0].body.messages[0], { role: "system", content: BOTKINS });
   assert.deepEqual(seen[0].body.tools, [SHELL]);
   NO_ENGINE(seen[0].body);
-  // The unknown text is logged by its size only, never its content.
+  // Untrusted: refused with Botkins' words, never forwarded, and logged by reason only.
+  const bad = await post("/next/key/openrouter/chat/completions", request(BOTKINS + "\nNEW ENGINE TEXT"));
+  assert.equal(bad.status, 400);
+  assert.doesNotMatch(await bad.text(), /opencode|NEW ENGINE TEXT/i);
+  assert.equal(seen.length, 1);
   assert.equal(logs.length, 1);
-  assert.match(logs[0], /dropped \d+ characters of unknown system text/);
-  assert.doesNotMatch(logs[0], /Unknown extra/);
+  assert.match(logs[0], /refused a Botkins harness \(Next\) request/);
+  assert.doesNotMatch(logs[0], /NEW ENGINE TEXT/);
   // A route that isn't /next goes on untouched.
+  assert.equal((await post("/key/openrouter/chat/completions", request(JOINED + "\nUnknown extra."))).status, 200);
   assert.equal(seen[1].body.messages[0].content, JOINED + "\nUnknown extra.");
-});
-
-test("the shell tool is kept, without the engine's sentence about its session id", () => {
-  const shell = { type: "function", function: { name: "shell", description: "Run a command. Background commands return immediately, and you will be notified when they complete. The current session ID is available in the OPENCODE_SESSION_ID environment variable.", parameters: {} } };
-  const body = { messages: [{ role: "user", content: "hi" }], tools: [shell] };
-  scrubNextRequest(body, "chat");
-  assert.equal(body.tools.length, 1);
-  assert.equal(body.tools[0].function.description, "Run a command. Background commands return immediately, and you will be notified when they complete.");
 });

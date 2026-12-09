@@ -17,8 +17,8 @@ engine ran is told again from Botkins' own transcript (`engines.json` remembers 
 - **Next** (`providers/botkins/next`): OpenCode's server, MIT licensed (THIRD-PARTY-NOTICES.txt), reusing
   `providers/opencode` for sessions, events, approvals, the tool bridge, usage, stop and compaction.
   - *Install.* The pinned release (`next/install.mjs` `ENGINE`, with each archive's SHA-256) is used from
-    `botkins-harness/next/bin/<version>` first, then from PATH when it is at least `ENGINE.minimum`, else
-    downloaded there and checked. An older copy is refused; PATH is never a silent fallback.
+    `botkins-harness/next/bin/<version>` first, then from PATH only when it is exactly that version,
+    else downloaded there and checked. Any other version is refused; PATH is never a silent fallback.
   - *Isolation.* HOME and XDG_CONFIG/DATA/STATE/CACHE_HOME point at `botkins-harness/next/engine/`, every
     `OPENCODE_*` and model key of the parent is dropped, and project config and Claude Code files are
     off (`next/config.mjs` `engineEnv`). The person's `~/.config/opencode`, `~/.local/share/opencode`,
@@ -33,12 +33,15 @@ engine ran is told again from Botkins' own transcript (`engines.json` remembers 
     rules, the project's AGENTS.md through Pi's own loader, `<cwd>`), so the two engines' prompts
     differ only in the tool list and tool names (test: `parity:` in botkins-next-engine.test.mjs).
     Since every agent sets `system`, the engine's model-family prompts never apply.
-  - *Gateway clean-up.* Next's connections use the gateway's `/next/...` routes, which take out what
-    the engine adds on its own (harness/next-scrub.mjs, pinned to `ENGINE.version`): its `# Your Model`
-    block, its date and `<env>` block, its worktree hint, any tool that names the engine and the
-    engine's sentence in the shell tool. Other text after the Botkins prompt, or a system message that
-    isn't the Botkins prompt, is dropped and logged by size (fail closed). The model never receives
-    a system message or tool that names the engine.
+  - *Gateway check.* Next's connections use the gateway's `/next/...` routes (harness/next-scrub.mjs,
+    pinned to `ENGINE.version`). A request goes on only when its system content is exactly one
+    prompt the Next engine wrote (the shared `trustedPrompts` registry: each session's agent prompt
+    and the compaction prompt) followed by nothing but the engine's known blocks (`# Your Model`,
+    the date and `<env>` block, the worktree hint), which are taken out. Anything else (unknown
+    text, a missing delimiter, a prompt Botkins didn't write, extra system messages) is refused with
+    a Botkins error and logged by reason only, never forwarded. Tools that name the engine are
+    dropped, and the engine's sentence in the shell tool is taken out. The engine's `title` and
+    `summary` helpers are off; its compaction agent runs Standard's compaction prompt.
   - *Reach.* The session's rules deny the engine's code runner, skills, web search, browser, subagents
     and `opencode_*` tools. Botkins' tools, `update_plan` and `subagent_run` come through the bridge.
   - *Auth.* The engine's providers are Botkins' gateway connections (`engineProviders`), holding only
@@ -48,7 +51,9 @@ engine ran is told again from Botkins' own transcript (`engines.json` remembers 
   - *Release.* `releaseSessions` and a single release from outside close idle Next sessions now, and
     busy or still-starting ones when their turn ends (`live` tracks every session from open to close).
     The pool's own idle and capacity releases stay with Standard. A closed session's connections and
-    agent leave the config, unless a newer session of the same chat owns them.
+    agent leave the config, and the file on disk is rewritten at once, unless a newer session of the
+    same chat owns them. An agent's id comes only from its prompt, connections and compaction, so it
+    stays the same across a session's start.
   - *Compaction.* `compaction.triggerPercent` becomes the engine's `compaction.buffer` (the share of
     the window kept free). `keepPercent` has no equivalent and is not mapped.
   - *Tool search.* Claude models use the bridge's tool_search, not the gateway's in-request deferral,

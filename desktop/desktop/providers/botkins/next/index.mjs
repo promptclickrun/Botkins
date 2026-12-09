@@ -1,10 +1,11 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { cliEnv } from "../../cli.mjs";
 import { OpenCodeProvider, OpenCodeSession } from "../../opencode/index.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "../../pi/plan.mjs";
-import { AGENT, agentId, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, providerScope, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
+import { AGENT, agentId, COMPACTION_SYSTEM, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, providerScope, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
 import { EngineInstall } from "./install.mjs";
+import { trustedPrompts } from "../../../harness/next-scrub.mjs";
 
 /** How long a rewritten config has to show the session's agent before the session starts anyway. */
 const AGENT_WAIT_MS = 10000;
@@ -122,12 +123,18 @@ export class NextEngine extends OpenCodeProvider {
    * @param options.install   An EngineInstall, for tests.
    * @param options.baseEnv   The environment the engine's is built from, for tests.
    */
-  constructor({ dataDir, bridge, install, baseEnv, ...rest }) {
+  /**
+   * @param options.trusted  The prompts the gateway trusts (harness/next-scrub.mjs), for tests.
+   */
+  constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, ...rest }) {
     super({ dataDir: join(dataDir, "next"), bridge, ...rest });
     this.dirs = engineDirs(join(dataDir, "next"));
     this.install = install ?? new EngineInstall({ dir: join(dataDir, "next", "bin") });
     this.baseEnv = baseEnv;
     this.agentPrompts = new Map();
+    this.trusted = trusted;
+    // Compaction runs as the engine's compaction agent, with Botkins' (Standard's) prompt.
+    this.trusted.set(this.trustKey("compaction"), COMPACTION_SYSTEM);
     this.bySession = new Map();
     // Each session's connections, by its scope (providerScope): { owner, providers, compaction }.
     // The owner is the open session that wrote them; its close removes them.
@@ -191,8 +198,12 @@ export class NextEngine extends OpenCodeProvider {
   /** A closed session's agent and connections leave the config, unless a newer session of its chat owns them. */
   forget(session) {
     this.live.delete(session);
-    if (this.scoped.get(session.scope)?.owner === session) this.scoped.delete(session.scope);
-    this.forgetAgent(session);
+    const scope = this.scoped.get(session.scope)?.owner === session && this.scoped.delete(session.scope);
+    const agent = this.forgetAgent(session);
+    // The file on disk follows: a closed chat's prompt and connections leave it now, not at the
+    // next write. A newer session of the chat keeps its own (nothing it owns was removed).
+    // Stopped (no file on disk): nothing to rewrite, and nothing is written back.
+    if ((scope || agent) && existsSync(this.dirs.file)) this.writeConfig();
   }
   /** Lets go of open sessions: an idle one now, one in a turn or still starting (with `busy`) when that ends. */
   async releaseSessions({ busy = false } = {}) {
@@ -211,24 +222,43 @@ export class NextEngine extends OpenCodeProvider {
   /** The agent for a session's prompt, written into the config before the session uses it. */
   async agentFor(session) {
     const prompt = session.prompt();
-    // The id covers the session's connections too: when they change, waiting for the new agent
-    // is waiting for the config that has them.
-    const id = agentId(session.id, prompt + "\0" + JSON.stringify(this.scoped.get(session.scope) ?? null));
-    const previous = this.bySession.get(session.id);
-    if (previous === id && this.agentPrompts.has(id)) return id;
+    // The id covers what the agent's config is made of: its prompt and its chat's connections and
+    // compaction, so waiting for a new agent is waiting for the config that has them. Not the
+    // scope's owner, whose fields change as the session runs.
+    const scope = this.scoped.get(session.scope);
+    const id = agentId(session.id, prompt + "\0" + JSON.stringify(scope ? { providers: scope.providers, compaction: scope.compaction } : null));
+    const held = this.bySession.get(session.id);
+    const previous = held?.id;
+    // The chat's newest session to ask owns its agent, so an older one's close leaves it be.
+    if (previous === id && this.agentPrompts.has(id)) {
+      held.owner = session;
+      return id;
+    }
     this.agentPrompts.set(id, prompt);
-    if (previous && previous !== id) this.agentPrompts.delete(previous);
-    this.bySession.set(session.id, id);
+    // The gateway forwards a request only when its system prompt is one Botkins wrote here.
+    this.trusted.set(this.trustKey(id), prompt);
+    if (previous && previous !== id) {
+      this.agentPrompts.delete(previous);
+      this.trusted.delete(this.trustKey(previous));
+    }
+    this.bySession.set(session.id, { id, owner: session });
     this.writeConfig();
     await this.awaitAgent(session.location, id);
     return id;
   }
   forgetAgent(session) {
-    const id = this.bySession.get(session.id);
+    const held = this.bySession.get(session.id);
     // Only the chat's current session owns its agent: an older one closing leaves a newer one's be.
-    if (!id || session.agentName !== id) return;
+    if (!held || held.owner !== session) return false;
+    const { id } = held;
     this.bySession.delete(session.id);
     this.agentPrompts.delete(id);
+    this.trusted.delete(this.trustKey(id));
+    return true;
+  }
+  /** This engine's key for an agent in the shared trusted-prompt registry. */
+  trustKey(id) {
+    return this.dirs.root + "#" + id;
   }
   writeConfig() {
     const scopes = [...this.scoped.values()];
@@ -252,6 +282,8 @@ export class NextEngine extends OpenCodeProvider {
     await super.stop();
     this.live.clear();
     this.scoped.clear();
+    for (const id of this.agentPrompts.keys()) this.trusted.delete(this.trustKey(id));
+    this.trusted.set(this.trustKey("compaction"), COMPACTION_SYSTEM);
     this.agentPrompts.clear();
     this.bySession.clear();
     // The config holds this run's gateway secret: it doesn't outlive the server.

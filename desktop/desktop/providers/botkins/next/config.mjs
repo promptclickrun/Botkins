@@ -6,8 +6,21 @@ import { SHELL_GUIDELINES } from "../shell.mjs";
 
 /** The agent every Next session runs as: Botkins' prompt, never the engine's own. */
 export const AGENT = "botkins";
-/** The engine's own agents. Turned off, so no session or subagent call can reach their prompts. */
-export const BUILT_IN_AGENTS = ["build", "plan", "general", "explore"];
+/**
+ * The engine's own agents. Turned off, so no session or subagent call can reach their prompts.
+ * `title` and `summary` are its hidden helpers (a chat's title, a summary): Botkins names chats
+ * itself, and their prompts are the engine's own.
+ */
+export const BUILT_IN_AGENTS = ["build", "plan", "general", "explore", "title", "summary"];
+
+/**
+ * The system prompt of the engine's compaction agent: the Standard engine's own (Pi's
+ * SUMMARIZATION_SYSTEM_PROMPT, which Pi doesn't export), so compaction on Next is told what it is
+ * told on Standard and never the engine's own words.
+ */
+export const COMPACTION_SYSTEM = `You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.
+
+Do NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary.`;
 
 /**
  * The engine's settings folders, all under the Botkins data folder. The engine reads its config,
@@ -256,6 +269,7 @@ export function engineConfig({ providers, agents, compaction, defaultAgent }) {
     providers,
     agents: {
       ...Object.fromEntries(BUILT_IN_AGENTS.map((id) => [id, { disabled: true }])),
+      compaction: { system: COMPACTION_SYSTEM },
       ...Object.fromEntries([...agents].map(([id, system]) => [id, { mode: "primary", hidden: true, system }])),
     },
     ...(compaction && { compaction }),
