@@ -39,8 +39,24 @@ import { scrubNextRequest, trustedPrompts as appTrustedPrompts, UntrustedPrompt 
 import { bridgeRoute, renameAnswer, toModelNames } from "./next-names.mjs";
 import { filterResults, resultFilters as appResultFilters, UncheckedResults } from "./next-results.mjs";
 import { nextTimings as appNextTimings } from "./next-timing.mjs";
+import { payloadTools, requestToolSchema } from "../tool-schema-size.mjs";
 
 const MAX_BODY = 64 * 1024 * 1024;
+
+function applyLongCacheTtl(body) {
+  const upgrade = (block) => {
+    if (block && typeof block === "object" && block.cache_control?.type === "ephemeral" && !block.cache_control.ttl) {
+      block.cache_control = { ...block.cache_control, ttl: "1h" };
+    }
+  };
+  if (Array.isArray(body.system)) for (const part of body.system) upgrade(part);
+  if (Array.isArray(body.tools)) for (const tool of body.tools) upgrade(tool);
+  if (Array.isArray(body.messages)) {
+    for (const message of body.messages) {
+      if (Array.isArray(message?.content)) for (const part of message.content) upgrade(part);
+    }
+  }
+}
 
 export class Gateway {
   /**
@@ -216,9 +232,14 @@ export class Gateway {
         if (bridge) {
           body = toModelNames(body, bridge);
           renameAnswer(response, bridge);
+          if (api === "messages" && path === "/copilot/v1/messages" && this.nextTimings?.getRetention?.(bridge) === "long") {
+            applyLongCacheTtl(body);
+          }
           const onTiming = this.nextTimings?.get(bridge);
           if (onTiming) {
             try { onTiming("request", Date.now()); } catch {}
+            const toolSchema = requestToolSchema(payloadTools(body));
+            if (toolSchema) try { onTiming("toolSchema", toolSchema); } catch {}
             let responded = false;
             const prevWriteHead = response.writeHead;
             response.writeHead = function (...args) {

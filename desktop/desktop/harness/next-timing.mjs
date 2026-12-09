@@ -7,6 +7,7 @@
 export class NextTimings {
   constructor() {
     this.byBridge = new Map();
+    this.retentionByBridge = new Map();
   }
   set(bridge, hook) {
     this.byBridge.set(bridge, hook);
@@ -17,8 +18,18 @@ export class NextTimings {
   get(bridge) {
     return this.byBridge.get(bridge);
   }
+  setRetention(bridge, retention) {
+    if (bridge) this.retentionByBridge.set(bridge, retention);
+  }
+  getRetention(bridge) {
+    return this.retentionByBridge.get(bridge);
+  }
+  deleteRetention(bridge) {
+    this.retentionByBridge.delete(bridge);
+  }
   clear() {
     this.byBridge.clear();
+    this.retentionByBridge.clear();
   }
 }
 

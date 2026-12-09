@@ -77,7 +77,7 @@ const PACKAGES = {
   "openai-responses": "@opencode/ai/providers/openai-compatible-responses",
   "anthropic-messages": "@opencode/ai/providers/anthropic-compatible",
 };
-const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
+const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /** One model of a Botkins connection (the Pi model record harness/index.mjs piModel makes) as the engine's. */
 function engineModel(model, maxOutputTokens) {
@@ -176,7 +176,8 @@ export function engineModelRef(model, scope = "") {
   const source = model?.source;
   const id = model?.model;
   if (!source || !id) throw new Error("No model selected for this session.");
-  return { providerID: engineProviderId(source, scope), id, ...(model.reasoningEffort && EFFORTS.includes(model.reasoningEffort) && { variant: model.reasoningEffort }) };
+  const effort = model.reasoningEffort === "off" ? "none" : model.reasoningEffort;
+  return { providerID: engineProviderId(source, scope), id, ...(effort && EFFORTS.includes(effort) && { variant: effort }) };
 }
 
 /**

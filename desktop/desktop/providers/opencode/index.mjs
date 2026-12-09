@@ -121,6 +121,38 @@ export class OpenCodeSession extends ProviderSession {
   async prepareSteer(message) {
     return { message, block: false };
   }
+  /** Runs stop hooks when a turn completes cleanly (overridden by NextSession for onAgentStop). */
+  async afterTurnStop(_turn) {
+    return null;
+  }
+  /** Resolves MCP servers with current tokens (overridden by NextSession to record MCP secrets). */
+  async resolveServers() {
+    return this.spec.sourcesOnly ? {} : await serversWithTokens(this.spec);
+  }
+  /** True when an MCP tool is known to be read-only (non-destructive). */
+  isReadOnlyMcpTool(server, tool, request) {
+    const ann = request?.metadata?.annotations;
+    if (ann && ann.readOnlyHint === true && ann.destructiveHint !== true) return true;
+    if (request?.metadata?.readOnlyHint === true && request?.metadata?.destructiveHint !== true) return true;
+    return Boolean(this.mcpToolReadOnly?.has(server + "/" + tool));
+  }
+  /** Emits accumulated turn usage at most once (including on failed or interrupted turns). */
+  emitUsage(turn) {
+    if (!turn || turn.usageEmitted) return;
+    const { usage } = turn;
+    if (!(usage.input || usage.output || usage.cacheRead)) return;
+    turn.usageEmitted = true;
+    // OpenCode's tokens.input is the uncached input already: it takes the cache out of the providers that count it in.
+    this.emit("assistant.usage", usageData({
+      input: usage.input,
+      output: usage.output,
+      cacheRead: usage.cacheRead,
+      cacheWrite: usage.cacheWrite,
+      ...(usage.cost > 0 && { cost: usage.cost }),
+      model: this.model.model,
+      ...(turn.requests?.length && { requests: turn.requests }),
+    }));
+  }
   /** Builds the engine's /prompt request payload. */
   promptPayload(message, { includeLost = false, includePlan = false } = {}) {
     const attachments = message?.attachments ?? [];
@@ -213,7 +245,7 @@ export class OpenCodeSession extends ProviderSession {
     // The address stays with the conversation, so OpenCode keeps one connection to it from turn to turn.
     const tools = this.bridgeTools();
     this.bridge = spec.handlers && tools.length ? await provider.bridge.open(tools, spec.temporary ? {} : { key: provider.id + ":" + spec.sessionId }) : null;
-    const servers = spec.sourcesOnly ? {} : await serversWithTokens(spec);
+    const servers = await this.resolveServers();
     await Promise.all([
       ...Object.entries(servers).map(([name, server]) => provider.putMcp(api, this.location, name, openCodeServer(server)).catch((error) => console.error(provider.brand + " MCP server " + name + ":", error.message))),
       ...(this.bridge ? [provider.putMcp(api, this.location, this.bridgeName, this.bridgeConfig())] : []),
@@ -252,7 +284,8 @@ export class OpenCodeSession extends ProviderSession {
       if (info.model?.id !== wanted.id || info.model?.providerID !== wanted.providerID || (info.model?.variant ?? "default") !== (wanted.variant ?? "default"))
         await api.post("/api/session/" + info.id + "/model", { model: wanted });
     } else if (!spec.temporary) {
-      provider.sessions.set(spec.sessionId, { ref: info.id });
+      const prev = provider.sessions.get(spec.sessionId);
+      provider.sessions.set(spec.sessionId, { ...(prev && typeof prev === "object" ? prev : {}), ref: info.id });
     }
     this.sessionId = info.id;
     this.appliedModel = structuredClone(wanted);
@@ -354,33 +387,42 @@ export class OpenCodeSession extends ProviderSession {
         });
         if (this.stopRequested) this.interrupt();
         await finished;
+        while (!this.stopRequested && !this.closed && turn.stopReason !== "interrupted") {
+          const cont = await this.afterTurnStop(turn);
+          if (!cont || this.stopRequested || this.closed) break;
+          turn.ended = false;
+          turn.text = [];
+          turn.any = false;
+          turn.sectionDelta = false;
+          turn.finish = null;
+          turn.stopReason = null;
+          const nextFinished = new Promise((resolve, reject) => Object.assign(turn, { resolve, reject }));
+          nextFinished.catch(() => {});
+          await api.post("/api/session/" + sessionId + "/prompt", { text: cont });
+          if (this.stopRequested) this.interrupt();
+          await nextFinished;
+        }
       } catch (error) {
         // Timed out or failed on this side: OpenCode must not go on with a turn nobody is waiting for.
         if (!turn.ended) {
           this.provider.unsettled.add(sessionId);
           await this.interrupt();
         }
+        this.emitUsage(turn);
         if (error?._formatted || error?.code === "BOTKINS_TURN_TIMEOUT" || error?.code === "BOTKINS_PROVIDER_EXIT" || error?.code === "BOTKINS_SESSION_LOST") throw error;
         throw await this.formatFailure(error?.message || turn.failure);
       }
       const text = this.scrubOutput(turn.text.map((t) => t.trim()).filter(Boolean).join("\n\n"));
-      const { usage } = turn;
-      // OpenCode's tokens.input is the uncached input already: it takes the cache out of the providers that count it in.
-      if (usage.input || usage.output || usage.cacheRead)
-        this.emit("assistant.usage", usageData({
-          input: usage.input,
-          output: usage.output,
-          cacheRead: usage.cacheRead,
-          cacheWrite: usage.cacheWrite,
-          ...(usage.cost > 0 && { cost: usage.cost }),
-          model: this.model.model,
-          ...(turn.requests?.length && { requests: turn.requests }),
-        }));
+      this.emitUsage(turn);
+      if (!text && !this.stopRequested && turn.finish === "length") {
+        throw new Error(this.provider.brand + " ran out of room before it could answer.");
+      }
       return { text };
     } finally {
       clearTimeout(timer);
       watching?.stop();
       this.stopAllShellPollers();
+      this.emitUsage(this.turn);
       this.turn = null;
       this.sending = false;
     }
@@ -531,6 +573,7 @@ export class OpenCodeSession extends ProviderSession {
         return;
       }
       case "session.step.ended":
+        if (turn && !child && (data.finish || data.rawFinish)) turn.finish = data.finish ?? data.rawFinish;
         if (turn && data.tokens) {
           const input = data.tokens.input ?? 0;
           const output = (data.tokens.output ?? 0) + (data.tokens.reasoning ?? 0);
@@ -551,10 +594,31 @@ export class OpenCodeSession extends ProviderSession {
         }
         return;
       case "session.step.failed":
+        if (turn && data.tokens) {
+          const input = data.tokens.input ?? 0;
+          const output = (data.tokens.output ?? 0) + (data.tokens.reasoning ?? 0);
+          const cacheRead = data.tokens.cache?.read ?? 0;
+          const cacheWrite = data.tokens.cache?.write ?? 0;
+          if ((turn.requests ??= []).length < 1000)
+            turn.requests.push({ ...usageData({ input, output, cacheRead, cacheWrite }), model: this.model.model });
+          turn.usage.input += input;
+          turn.usage.output += output;
+          turn.usage.cacheRead += cacheRead;
+          turn.usage.cacheWrite += cacheWrite;
+          turn.usage.cost += data.cost ?? 0;
+          if (!child) {
+            this.reportContext(data.tokens);
+            this.onStepUsage?.(data.tokens);
+          }
+        }
+        if (child || !turn) return;
+        turn.failure = data.error?.message ?? data.message ?? turn.failure;
+        return;
       case "session.execution.failed":
         if (child || !turn) return;
         turn.failure = data.error?.message ?? data.message ?? turn.failure;
-        if (type === "session.execution.failed" && turn.posted) {
+        turn.stopReason = "error";
+        if (turn.posted) {
           turn.ended = true;
           void this.formatFailure(turn.failure).then((err) => turn.reject(Object.assign(err, { _formatted: true })));
         }
@@ -563,6 +627,7 @@ export class OpenCodeSession extends ProviderSession {
       case "session.execution.interrupted":
         if (child || !turn?.posted) return;
         if (type === "session.execution.succeeded" && (turn.pendingSteers ?? 0) > 0) return;
+        turn.stopReason = type === "session.execution.interrupted" ? "interrupted" : "end_turn";
         turn.ended = true;
         turn.resolve();
         return;
@@ -585,16 +650,18 @@ export class OpenCodeSession extends ProviderSession {
     const [tool, server] = this.toolName(request.action);
     const shell = request.action === "shell";
     const edit = request.action === "edit";
+    const read = request.action === "read" || request.action === "grep" || request.action === "glob" || request.action === "list";
+    const mcpReadOnly = Boolean(server) && this.isReadOnlyMcpTool(server, tool, request);
     try {
       const answer = await handlers.permission({
-        kind: shell ? "shell" : edit ? "write" : server ? "mcp" : request.action === "external_directory" ? "read" : "custom-tool",
+        kind: shell ? "shell" : edit ? "write" : server ? "mcp" : (request.action === "external_directory" || read) ? "read" : "custom-tool",
         toolName: tool,
-        title: request.message || (shell ? "Run this command?" : edit ? "Change this file?" : "Allow " + tool + "?"),
-        label: shell ? "Shell command" : edit ? (resources[0] ?? "File change") : server ? server + " / " + tool : tool,
+        title: request.message || (shell ? "Run this command?" : edit ? "Change this file?" : read ? "Read " + (resources[0] ?? tool) + "?" : "Allow " + tool + "?"),
+        label: shell ? "Shell command" : edit ? (resources[0] ?? "File change") : server ? server + " / " + tool : read ? (resources[0] ?? tool) : tool,
         preview: String(request.metadata?.command ?? request.metadata?.diff ?? resources.join("\n")),
         detail: displayValue(request, Infinity),
-        remember: resources.length ? [shell ? "this exact command" : edit ? "writes to this path" : server ? "MCP tool " + server + "/" + tool : "this request", request.action, ...resources] : null,
-        readOnly: false,
+        remember: resources.length ? [shell ? "this exact command" : edit ? "writes to this path" : server ? "MCP tool " + server + "/" + tool : read ? "reads of this path" : "this request", request.action, ...resources] : null,
+        readOnly: read || mcpReadOnly,
         sandboxEscape: request.action === "external_directory",
         managed: false,
       });
@@ -648,6 +715,7 @@ export class OpenCodeSession extends ProviderSession {
     // Remembered too, for a Stop that arrives while OpenCode is still starting (see send).
     this.stopRequested = true;
     this.stopAllShellPollers();
+    this.onAbort?.();
     if (this.turn) await this.interrupt();
   }
   canStopHelper(id) {

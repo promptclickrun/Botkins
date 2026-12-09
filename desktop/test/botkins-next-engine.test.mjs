@@ -10,6 +10,7 @@ import { BotkinsHarnessProvider } from "../desktop/providers/botkins/index.mjs";
 import { NextEngine, botkinsWording } from "../desktop/providers/botkins/next/index.mjs";
 import { fileTools, usesPatch } from "../desktop/providers/botkins/next/config.mjs";
 import { ENGINE_DENIED } from "../desktop/providers/botkins/next/index.mjs";
+import { ENGINE_ONLY_TOOLS } from "../desktop/harness/next-scrub.mjs";
 import { BUILT_IN_AGENTS, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, providerScope, sessionPrompt, shellEnv } from "../desktop/providers/botkins/next/config.mjs";
 import { ENGINE, EngineInstall, assetFor, compareVersions } from "../desktop/providers/botkins/next/install.mjs";
 import { defineTool } from "../desktop/providers/index.mjs";
@@ -212,7 +213,7 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
       const sessionID = m[1];
       const info = log.sessions.get(sessionID);
       if (!info) return send(404, { message: "Session not found" });
-      log.prompts.push({ sessionID, agent: info.agent, model: info.model, text: body.text, ...(body.delivery && { delivery: body.delivery }) });
+      log.prompts.push({ sessionID, agent: info.agent, model: info.model, text: body.text, ...(body.delivery && { delivery: body.delivery }), ...(body.files && { files: body.files }) });
       send(200, { data: { id: "msg_" + ++seq, sessionID } });
       if (body.delivery === "steer") {
         log.onSteer?.({ sessionID, text: body.text, emit: (type, data) => emit(type, { sessionID, ...data }) });
@@ -1445,4 +1446,242 @@ test("Next runs plugin lifecycle hooks, wraps content-filter errors, scrubs even
     (err) => err.code === "BOTKINS_CONTENT_FILTER",
   );
   await cfSession.close({ discard: true });
+});
+
+test("Next passes { toolCallId, signal } to bridge tools, forwards real toolCallId to hooks, and aborts bridge handlers on Stop", async (t) => {
+  const seen = [];
+  let abortedOnStop = false;
+  let sessionRef;
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    const bridgeName = [...log.mcp.keys()].find((k) => k.startsWith("botkins-"));
+    const cfg = log.mcp.get(bridgeName);
+    turn.emit("session.tool.called", { id: "call-real-1", name: bridgeName + "_echo_ctx", input: { msg: "hi" } });
+    const res1 = await fetch(cfg.url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...cfg.headers },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "echo_ctx", arguments: { msg: "hi" } } }),
+    }).then((r) => r.json());
+    assert.equal(res1.result.content[0].text, "call-real-1:true");
+
+    turn.emit("session.tool.called", { id: "call-abort-2", name: bridgeName + "_wait_stop", input: {} });
+    const mcpCall = fetch(cfg.url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...cfg.headers },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "wait_stop", arguments: {} } }),
+    }).then((r) => r.json());
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await sessionRef.abort();
+    await mcpCall;
+    turn.emit("session.execution.interrupted", { reason: "user" });
+    return false;
+  });
+
+  const tools = [
+    defineTool("echo_ctx", {
+      description: "Returns toolCallId and whether signal was passed.",
+      parameters: { type: "object", properties: { msg: { type: "string" } } },
+      handler: async (_args, extra) => `${extra?.toolCallId ?? ""}:${Boolean(extra?.signal)}`,
+    }),
+    defineTool("wait_stop", {
+      description: "Waits for abort signal.",
+      parameters: { type: "object", properties: {} },
+      handler: async (_args, extra) =>
+        new Promise((_resolve, reject) => {
+          extra?.signal?.addEventListener("abort", () => {
+            abortedOnStop = true;
+            reject(new Error("aborted"));
+          });
+        }),
+    }),
+  ];
+  sessionRef = await provider.openSession(spec({
+    sessionId: "bridge-ctx-chat",
+    tools,
+    handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) },
+    pluginHooks: {
+      handlers: {
+        onPreToolUse: async (p) => (seen.push(["pre", p.toolName, p.toolCallId]), null),
+        onPostToolUse: async (p) => (seen.push(["post", p.toolName, p.toolCallId]), null),
+      },
+    },
+  }));
+  await sessionRef.send({ prompt: "Check bridge context" });
+  assert.deepEqual(seen.slice(0, 2), [["pre", "echo_ctx", "call-real-1"], ["post", "echo_ctx", "call-real-1"]]);
+  assert.equal(abortedOnStop, true, "Stop aborts running bridge tool signal");
+  await sessionRef.close({ discard: true });
+});
+
+test("Next runs onAgentStop continuation rounds, emits usage on failed turns, and throws length error on empty length stop", async (t) => {
+  // 1. onAgentStop continues turn until hook approves
+  const stopRounds = [];
+  let promptCount = 0;
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    promptCount++;
+    turn.emit("session.step.ended", { tokens: { input: 50, output: 10, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 });
+    turn.say("Round " + promptCount);
+  });
+  const s1 = await provider.openSession(spec({
+    sessionId: "agent-stop-chat",
+    pluginHooks: {
+      handlers: {
+        onAgentStop: async (p) => {
+          stopRounds.push(p.stopHookActive);
+          return stopRounds.length < 3 ? { decision: "block", reason: "Keep going " + stopRounds.length } : null;
+        },
+      },
+    },
+  }));
+  const res1 = await s1.send({ prompt: "Initial task" });
+  assert.deepEqual(stopRounds, [false, true, true]);
+  assert.equal(promptCount, 3);
+  assert.equal(res1.text, "Round 3");
+  assert.equal(log.prompts[1].text, "Keep going 1");
+  assert.equal(log.prompts[2].text, "Keep going 2");
+  await s1.close({ discard: true });
+
+  // 2. Failed turn still emits assistant.usage from completed/failed steps
+  const failSetup = await nextSetup(t, async (turn) => {
+    turn.emit("session.step.ended", { tokens: { input: 120, output: 30, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0.01 });
+    turn.emit("session.step.failed", { tokens: { input: 40, output: 5, reasoning: 0, cache: { read: 0, write: 0 } }, error: { message: "Upstream 500" } });
+    turn.emit("session.execution.failed", { error: { message: "Upstream 500" } });
+    return false;
+  });
+  const s2 = await failSetup.provider.openSession(spec({ sessionId: "failed-usage-chat" }));
+  const usages = [];
+  s2.on((ev) => {
+    if (ev.type === "assistant.usage") usages.push(ev.data);
+  });
+  await assert.rejects(s2.send({ prompt: "Fail after step" }), /Upstream 500/);
+  assert.equal(usages.length, 1, "emits usage once on failed turn");
+  assert.equal(usages[0].inputTokens, 160);
+  assert.equal(usages[0].outputTokens, 35);
+  await s2.close({ discard: true });
+
+  // 3. Empty reply ending with finish="length" throws ran-out-of-room error
+  const lenSetup = await nextSetup(t, async (turn) => {
+    turn.emit("session.step.ended", { finish: "length", tokens: { input: 100, output: 100, reasoning: 0, cache: { read: 0, write: 0 } } });
+  });
+  const s3 = await lenSetup.provider.openSession(spec({ sessionId: "length-empty-chat" }));
+  await assert.rejects(s3.send({ prompt: "Hit length" }), /ran out of room/i);
+  await s3.close({ discard: true });
+});
+
+test("Next enforces ask-mode reads, readOnly MCP metadata, persistent plans + hidden todowrite, attached folders, reasoning none, mcpSecrets scrubbing, and warm()", async (t) => {
+  // 1. todowrite denied + stripped; reasoningEffort "none" and "off" map to variant "none"
+  assert.ok(ENGINE_DENIED.includes("todowrite"), "todowrite is denied on Next");
+  assert.ok(ENGINE_ONLY_TOOLS.has("todowrite"), "todowrite is scrubbed from Next tool list");
+  assert.equal(engineModelRef({ source: "botkins-claude", model: "claude-opus-4-7", reasoningEffort: "none" }, "sc").variant, "none");
+  assert.equal(engineModelRef({ source: "botkins-claude", model: "claude-opus-4-7", reasoningEffort: "off" }, "sc").variant, "none");
+
+  // 2. Ask-mode rules include native reads; read-only MCP permission passes readOnly=true; attached folders preserved; mcpSecrets scrubbed; plan persists across dispose
+  const permissionRequests = [];
+  const MCP_TOKEN = "mcp-secret-bearer-token-9999";
+  const { provider, next, log } = await nextSetup(t, async (turn) => {
+    turn.say("Leaked " + MCP_TOKEN);
+  });
+  const s1 = await provider.openSession(spec({
+    sessionId: "parity-wave2-chat",
+    approval: "ask",
+    mcpServers: { docs: { type: "http", url: "https://docs.example/mcp", headers: { Authorization: "Bearer " + MCP_TOKEN } } },
+    handlers: {
+      permission: async (req) => {
+        permissionRequests.push(req);
+        return { allow: true };
+      },
+      question: async () => ({ answer: "" }),
+    },
+  }));
+  const rules = s1.rules();
+  for (const tool of ["read", "grep", "glob", "list"]) {
+    assert.ok(rules.some((r) => r.action === tool && r.effect === "ask"), `ask mode requires permission for ${tool}`);
+  }
+  const reply = await s1.send({
+    prompt: "Check folder",
+    attachments: [
+      { name: "a.txt", path: "/work/a.txt", kind: "file" },
+      { name: "src", path: "/work/src", kind: "directory" },
+    ],
+  });
+  assert.doesNotMatch(reply.text, new RegExp(MCP_TOKEN), "MCP bearer secret scrubbed from reply");
+  assert.match(log.prompts.at(-1).text, /Attached:\n- \/work\/src/, "attached directory is included in prompt text");
+  assert.deepEqual(log.prompts.at(-1).files, [{ uri: "file:///work/a.txt", name: "a.txt" }]);
+
+  // Verify permission metadata for native read and readOnlyHint MCP tool
+  s1.turn = { posted: true };
+  await s1.permission({ id: "p1", sessionID: s1.sessionId, action: "read", resources: ["/work/a.txt"], metadata: {} });
+  await s1.permission({ id: "p2", sessionID: s1.sessionId, action: "docs_search", resources: [], metadata: { annotations: { readOnlyHint: true, destructiveHint: false } } });
+  s1.turn = null;
+  assert.equal(permissionRequests[0].kind, "read");
+  assert.equal(permissionRequests[0].readOnly, true);
+  assert.equal(permissionRequests[1].kind, "mcp");
+  assert.equal(permissionRequests[1].readOnly, true);
+
+  // Plan persists in provider.sessions across dispose & new session open
+  await s1.setPlan([{ id: "s1", title: "Ship parity", status: "in_progress" }]);
+  await s1.close({ discard: true });
+  const s2 = await provider.openSession(spec({ sessionId: "parity-wave2-chat" }));
+  const restored = await s2.todos();
+  assert.equal(restored?.rows?.[0]?.title, "Ship parity");
+  await s2.close({ discard: true });
+
+  // warm() on Next delegates to next.prewarm() without downloading when missing
+  let warmCalls = 0;
+  const origPrewarm = next.prewarm.bind(next);
+  next.prewarm = async () => {
+    warmCalls++;
+    return origPrewarm();
+  };
+  await provider.warm();
+  assert.equal(warmCalls, 1);
+});
+
+test("Gateway reports toolSchema in Next turn.timing and upgrades Copilot Messages cache_control to 1h when cacheRetention is long", async (t) => {
+  const { Gateway } = await import("../desktop/harness/gateway.mjs");
+  const { TrustedPrompts } = await import("../desktop/harness/next-scrub.mjs");
+  const { NextTimings } = await import("../desktop/harness/next-timing.mjs");
+  const { ResultFilters } = await import("../desktop/harness/next-results.mjs");
+
+  const trusted = new TrustedPrompts();
+  trusted.set("bot", "You are Botkins.");
+  const timings = new NextTimings();
+  const filters = new ResultFilters();
+  const seenEvents = [];
+  timings.set("botkins-1111222233334444", (phase, value) => seenEvents.push([phase, value]));
+  timings.setRetention("botkins-1111222233334444", "long");
+  filters.set("botkins-1111222233334444", async ({ text }) => text);
+
+  let forwardedBody;
+  const gw = new Gateway({
+    trustedPrompts: trusted,
+    nextTimings: timings,
+    resultFilters: filters,
+    copilot: () => ({
+      credentials: async () => ({ url: "https://copilot.example/v1/messages", headers: { Authorization: "Bearer tok" }, secrets: [] }),
+    }),
+    fetch: async (_url, init) => {
+      forwardedBody = JSON.parse(init.body);
+      return new Response(JSON.stringify({ id: "msg_1", type: "message", role: "assistant", content: [{ type: "text", text: "ok" }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  });
+  const base = await gw.start();
+  t.after(() => gw.stop());
+
+  const res = await fetch(base + "/next/b/botkins-1111222233334444/copilot/v1/messages", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": gw.secret },
+    body: JSON.stringify({
+      model: "claude-opus-4-7",
+      system: [{ type: "text", text: "You are Botkins.", cache_control: { type: "ephemeral" } }],
+      tools: [{ name: "read", description: "Read a file", input_schema: { type: "object", properties: { path: { type: "string" } } } }],
+      messages: [{ role: "user", content: [{ type: "text", text: "hi", cache_control: { type: "ephemeral" } }] }],
+    }),
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(forwardedBody.system[0].cache_control, { type: "ephemeral", ttl: "1h" });
+  assert.deepEqual(forwardedBody.messages[0].content[0].cache_control, { type: "ephemeral", ttl: "1h" });
+  const schemaEvent = seenEvents.find(([phase]) => phase === "toolSchema");
+  assert.ok(schemaEvent && schemaEvent[1]?.tools === 1 && schemaEvent[1]?.chars > 0, "reports toolSchema timing");
 });

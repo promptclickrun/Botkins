@@ -103,6 +103,15 @@ export class EngineInstall {
     // the verified release, and its prompt text may not match the gateway's check.
     return { file, version, ok: version === ENGINE.version };
   }
+  /** Checks for an already-installed verified binary without downloading. */
+  async findInstalled() {
+    if (existsSync(this.managed)) {
+      const found = await this.usable(this.managed);
+      if (found?.ok) return found;
+    }
+    const onPath = await this.usable(await this.onPath());
+    return onPath?.ok ? onPath : null;
+  }
   /** The program to run: { file, version }. Throws EngineError when none can run. */
   async locate() {
     if (existsSync(this.managed)) {

@@ -9,7 +9,7 @@ import { AGENT, agentId, COMPACTION_SYSTEM, engineCompaction, engineConfig, engi
 import { EngineInstall } from "./install.mjs";
 import { trustedPrompts } from "../../../harness/next-scrub.mjs";
 import { STABLE_BRIDGE } from "../../../harness/next-names.mjs";
-import { cancelBridgeTool, errorOccurredHook, hasPreToolHook, hookedTool, postToolUse, preToolUse, sessionEndHook, sessionStartHook, userPromptHook } from "./hooks.mjs";
+import { abortBridgeTools, agentStopHook, cancelBridgeTool, errorOccurredHook, hasPreToolHook, hookedTool, postToolUse, preToolUse, sessionEndHook, sessionStartHook, userPromptHook } from "./hooks.mjs";
 import { scrubDetails, scrubText } from "../gate.mjs";
 import { contentFilterError, isContentFilterError } from "../../content-filter.mjs";
 import { meterLine, priceOf } from "../capabilities/meter.capability.mjs";
@@ -30,7 +30,10 @@ const MAX_WARM = 8;
 /** The engine's own tools that a plugin pre-tool hook sees before they run. */
 export const NATIVE_TOOLS = ["read", "grep", "glob", "list", "shell", "edit", "patch", "write", "question"];
 
-export const ENGINE_DENIED = ["execute", "skill", "websearch", "webfetch", "browser", "subagent", "task", "opencode_*"];
+/** Native read-only file inspection tools that ask in "ask" mode (matching Standard Gate). */
+const NATIVE_READ_TOOLS = ["read", "grep", "glob", "list"];
+
+export const ENGINE_DENIED = ["execute", "skill", "websearch", "webfetch", "browser", "subagent", "task", "todowrite", "opencode_*"];
 
 /** How long a rewritten config has to show the session's agent before the session starts anyway. */
 const AGENT_WAIT_MS = 10000;
@@ -55,7 +58,8 @@ export class NextSession extends OpenCodeSession {
   constructor(provider, spec) {
     super(provider, spec);
     this.model = { ...spec.model };
-    this.plan = { rows: [], dependencies: [] };
+    this.plan = this.storedPlan() ?? { rows: [], dependencies: [] };
+    this.mcpSecrets = new Set();
     // This session's own connections in the engine's config: the gateway's address is the session's.
     this.scope = providerScope(spec.sessionId);
     // Each tool call's name and input (for hooks), the calls that failed, and the results already checked.
@@ -67,9 +71,17 @@ export class NextSession extends OpenCodeSession {
     this.resultFilter = (result) => this.filterResult(result);
     provider.results.set(this.bridgeName, this.resultFilter);
     this.timingHook = (phase, at) => {
-      if (this.turn) this.markTiming(phase, at);
+      if (!this.turn) return;
+      if (phase === "toolSchema") {
+        if (!this.sending || !this.sendTiming || this.sendTiming.has("toolSchema")) return;
+        this.sendTiming.add("toolSchema");
+        this.emit("turn.timing", { phases: {}, toolSchema: at });
+        return;
+      }
+      this.markTiming(phase, at);
     };
     provider.timings.set(this.bridgeName, this.timingHook);
+    provider.timings.setRetention?.(this.bridgeName, spec.cacheRetention ?? "short");
     this.parked = false;
     this.idleTimer = null;
     this.needsSync = false;
@@ -95,6 +107,37 @@ export class NextSession extends OpenCodeSession {
     const hooked = await userPromptHook(this, message.prompt);
     if (hooked.block) return { block: true, message };
     return { block: false, message: { ...message, prompt: hooked.prompt } };
+  }
+  async afterTurnStop(_turn) {
+    const reason = await agentStopHook(this);
+    if (!reason) return null;
+    const next = await userPromptHook(this, reason);
+    if (next.block || this.stopRequested || this.closed) return null;
+    return next.prompt;
+  }
+  promptPayload(message, options) {
+    const payload = super.promptPayload(message, options);
+    const dirs = (message?.attachments ?? []).filter((a) => a.kind === "directory" && a.path).map((a) => "- " + a.path);
+    if (!dirs.length) return payload;
+    return { ...payload, text: payload.text + "\n\nAttached:\n" + dirs.join("\n") };
+  }
+  async resolveServers() {
+    const servers = await super.resolveServers();
+    this.mcpSecrets ??= new Set();
+    for (const server of Object.values(servers)) {
+      for (const value of Object.values(server?.headers ?? {})) {
+        if (typeof value !== "string" || !value) continue;
+        this.mcpSecrets.add(value);
+        if (/^Bearer /i.test(value)) this.mcpSecrets.add(value.slice(7));
+      }
+      for (const value of Object.values(server?.env ?? {})) {
+        if (typeof value === "string" && value.length >= 8) this.mcpSecrets.add(value);
+      }
+    }
+    return servers;
+  }
+  onAbort() {
+    abortBridgeTools(this);
   }
   async formatFailure(raw) {
     const said = this.provider.say(raw);
@@ -184,6 +227,11 @@ export class NextSession extends OpenCodeSession {
     this.provider.unsupported = unsupported;
     this.provider.results.set(this.bridgeName, this.resultFilter);
     this.provider.timings.set(this.bridgeName, this.timingHook);
+    this.provider.timings.setRetention?.(this.bridgeName, spec.cacheRetention ?? "short");
+    if (!this.plan?.rows?.length) {
+      const saved = this.storedPlan();
+      if (saved) this.plan = saved;
+    }
     const tools = this.bridgeTools();
     if (this.bridge) {
       if (spec.handlers && tools.length) this.bridge.set(tools);
@@ -223,7 +271,7 @@ export class NextSession extends OpenCodeSession {
       await provider.deleteMcp(api, this.location, this.bridgeName);
       this.bridge = null;
     }
-    const servers = spec.sourcesOnly ? {} : await serversWithTokens(spec);
+    const servers = await this.resolveServers();
     await Promise.all([
       ...Object.entries(servers).map(([name, server]) => provider.putMcp(api, this.location, name, openCodeServer(server)).catch((error) => console.error(provider.brand + " MCP server " + name + ":", error.message))),
       ...(this.bridge ? [provider.putMcp(api, this.location, this.bridgeName, this.bridgeConfig())] : []),
@@ -278,9 +326,11 @@ export class NextSession extends OpenCodeSession {
   }
   rules() {
     const deny = (action) => ({ action, resource: "*", effect: "deny" });
+    const ask = (action) => ({ action, resource: "*", effect: "ask" });
+    const readAsks = !this.spec.sourcesOnly && this.spec.approval === "ask" ? NATIVE_READ_TOOLS.map(ask) : [];
     // Botkins' own subagent tool runs helpers on the bridge, as on the Standard engine; the engine's is off.
     // "opencode_*" is the engine's own namespace (worktrees, sessions, artifacts, automations, models).
-    return [...super.rules(), ...this.hookRules(), ...ENGINE_DENIED.map(deny)];
+    return [...super.rules(), ...readAsks, ...this.hookRules(), ...ENGINE_DENIED.map(deny)];
   }
   bridgeTools() {
     const plan = !this.spec.temporary && !this.spec.sourcesOnly ? [updatePlanTool(this)] : [];
@@ -304,8 +354,9 @@ export class NextSession extends OpenCodeSession {
   /** What the session's rules say for an action without the hook's asks: the last rule that matches wins. */
   baseEffect(action) {
     const matches = (pattern) => new RegExp("^" + pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$").test(action);
+    const readAsks = !this.spec.sourcesOnly && this.spec.approval === "ask" ? NATIVE_READ_TOOLS.map((name) => ({ action: name, effect: "ask" })) : [];
     let effect = "ask";
-    for (const rule of [...super.rules(), ...ENGINE_DENIED.map((name) => ({ action: name, effect: "deny" }))]) if (matches(rule.action)) effect = rule.effect;
+    for (const rule of [...super.rules(), ...readAsks, ...ENGINE_DENIED.map((name) => ({ action: name, effect: "deny" }))]) if (matches(rule.action)) effect = rule.effect;
     return effect;
   }
   /** The call an ask is for: waits until the complete `session.tool.called` event arrives with its full input. */
@@ -332,7 +383,7 @@ export class NextSession extends OpenCodeSession {
     if (!call) return void reply("reject", "Could not verify the tool arguments before running it. Please try again.");
     const [tool, server] = this.toolName(call.name ?? this.tools.get(request.source?.id)?.name ?? request.action);
     const args = call.input;
-    const pre = await preToolUse(this, server ? server + "-" + tool : tool, args);
+    const pre = await preToolUse(this, server ? server + "-" + tool : tool, args, request.source?.id ?? "");
     if (pre.deny) return void reply("reject", pre.reason);
     if (!isDeepStrictEqual(pre.input, args)) return void reply("reject", "A plugin changed this call, and it can't run changed. If the change still fits, call the tool again with these arguments: " + JSON.stringify(pre.input));
     if (pre.ask) return super.permission(request);
@@ -356,7 +407,7 @@ export class NextSession extends OpenCodeSession {
       if (!name || name.startsWith(this.bridgeName + "_")) out = scrubText(this, text);
       else {
         const [tool, server] = this.toolName(name);
-        out = await postToolUse(this, server ? server + "-" + tool : tool, this.calls.get(id)?.input ?? {}, text, this.failedCalls.has(id));
+        out = await postToolUse(this, server ? server + "-" + tool : tool, this.calls.get(id)?.input ?? {}, text, this.failedCalls.has(id), id ?? "");
       }
       if (this.filtered.size > 500) this.filtered.delete(this.filtered.keys().next().value);
       this.filtered.set(key, out);
@@ -404,12 +455,23 @@ export class NextSession extends OpenCodeSession {
       this.appliedEnv = null;
     }
   }
+  storedPlan() {
+    if (this.spec.temporary) return null;
+    const record = this.provider.sessions?.get(this.id);
+    return record?.folder === this.spec.folder && record?.plan?.rows?.length ? record.plan : null;
+  }
   async setPlan(plan) {
     this.plan = toTodoResult(plan);
+    if (!this.spec.temporary && this.provider.sessions) {
+      const prev = this.provider.sessions.get(this.id);
+      this.provider.sessions.set(this.id, { ...(prev && typeof prev === "object" ? prev : {}), folder: this.spec.folder, plan: this.plan });
+    }
     this.emit("session.todos_changed", {});
   }
   async todos() {
-    return this.plan.rows.length ? this.plan : await super.todos();
+    if (this.plan?.rows?.length) return this.plan;
+    const stored = this.storedPlan();
+    return stored ?? (await super.todos());
   }
   async switchModel(selection) {
     this.model = { ...selection };
@@ -475,11 +537,14 @@ export class NextSession extends OpenCodeSession {
     this.idleTimer = null;
     if (this.provider.warm.get(this.id) === this) this.provider.warm.delete(this.id);
     const hasReplacement = () => [...this.provider.live].some((other) => other !== this && other.id === this.id);
+    abortBridgeTools(this, "The conversation was closed.");
     await super.close({ keepBridge: hasReplacement() });
     await sessionEndHook(this, "complete").catch(() => {});
+    this.mcpSecrets?.clear();
     if (!hasReplacement() && !this.spec.temporary) this.provider.bridge?.forget(this.provider.id + ":" + this.id);
     this.provider.results.delete(this.bridgeName, this.resultFilter);
     this.provider.timings.delete(this.bridgeName, this.timingHook);
+    this.provider.timings.deleteRetention?.(this.bridgeName);
     this.provider.forget(this);
   }
   /** The engine's subagent tool is named "subagent" and takes `agent`; events read the same as on Standard. */
@@ -597,6 +662,15 @@ export class NextEngine extends OpenCodeProvider {
   async version() {
     const found = await this.install.locate().catch(() => null);
     return "Botkins harness (Next)" + (found?.version ? " " + found.version : "");
+  }
+  /** Pre-starts the engine server when the verified binary is already installed locally (never triggers a download). */
+  async prewarm() {
+    if (this.running || this.starting || this.stopping) return;
+    if (!this.connect) {
+      const found = await this.install.findInstalled?.().catch(() => null);
+      if (!found) return;
+    }
+    await this.server().catch(() => {});
   }
   /** The engine program, located (or installed) and checked first: its errors read the Botkins way. */
   async server() {
@@ -769,6 +843,7 @@ export class NextEngine extends OpenCodeProvider {
         if (!session.spec.temporary) this.bridge?.forget(this.id + ":" + session.id);
         this.results.delete(session.bridgeName, session.resultFilter);
         this.timings.delete(session.bridgeName, session.timingHook);
+        this.timings.deleteRetention?.(session.bridgeName);
       }
       await super.stop();
       this.warm.clear();
