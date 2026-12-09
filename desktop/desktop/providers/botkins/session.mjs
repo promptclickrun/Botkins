@@ -89,7 +89,7 @@ export class BotkinsHarnessSession extends ProviderSession {
   }
   async send(message,timeoutMs,onReady) {
     if (this.sending) throw Error('This conversation is already working.');
-    this.sending = true; this.stopRequested = false; this.sendDone = Promise.withResolvers();
+    this.sending = true; this.stopRequested = false; this.sendDone = Promise.withResolvers(); this.heldText = '';
     const turn = this.turn = {lease:randomUUID(),controller:new AbortController()};
     this.signal = turn.controller.signal;
     try {
@@ -108,7 +108,12 @@ export class BotkinsHarnessSession extends ProviderSession {
           if (accepted) this.flushStream();
           return accepted;
         }
-        finally {setImmediate(() => {if (turn.admission === buffer) delete turn.admission; buffer.finish(accepted,e => this.show(e.name,e.data));});}
+        finally {setImmediate(() => {
+          if (turn.admission === buffer) delete turn.admission;
+          buffer.finish(accepted,e => this.show(e.name,e.data));
+          // The turn can end (send's finally) before this replay: its held tail is shown now, not left for the next turn.
+          if (turn.ended) this.flushStream();
+        });}
       });
       const reply = await this.invoke('send',{turn:turn.lease,message,timeoutMs});
       return {text:scrubText(this,reply.text)};
@@ -154,7 +159,8 @@ export class BotkinsHarnessSession extends ProviderSession {
     const text = this.heldText; this.heldText = '';
     if (text) this.emit('assistant.message_delta',{deltaContent:scrubText(this,text)});
   }
-  async abort() { this.flushStream(); this.stopRequested = true; this.turn?.controller.abort(); this.gate.cancel(); this.dialogs?.stop(); if (this.opened) await this.invoke('abort'); }
+  // The held tail is shown when send ends (its finally), after the host's last delta: not here, where one could still follow it.
+  async abort() { this.stopRequested = true; this.turn?.controller.abort(); this.gate.cancel(); this.dialogs?.stop(); if (this.opened) await this.invoke('abort'); }
   async close({discard=false} = {}) {
     this.closed = true; this.listeners.clear(); if (this.sending) await this.abort();
     if (discard || this.spec.temporary) await this.provider.releaseSession(this.id,{expected:this,busy:true});

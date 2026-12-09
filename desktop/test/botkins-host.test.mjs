@@ -188,3 +188,31 @@ test('a steer shows the old reply\'s held tail before the new reply\'s text',asy
   host.reply('');await running;
   assert.equal(shown.join(''),'Old reply with •••New reply.');
 });
+
+test('a steered turn that ends before its buffered reply replays still shows that reply, and holds nothing into the next turn',async()=>{
+  const {s,shown,host}=scripted({'session.steer':async()=>{host.event('assistant.message_delta',{deltaContent:'Short new reply with sk-live-1234'});host.event('assistant.message_delta',{deltaContent:'567890abcdef.'});host.reply('');return true;}});
+  let deliver;
+  const running=s.send({prompt:'hi'},undefined,fn=>{deliver=fn;});
+  await new Promise(r=>setImmediate(r));
+  host.event('ready',{});
+  assert.equal(await deliver({prompt:'change of plan'}),true);
+  await running;
+  await new Promise(r=>setImmediate(r));
+  assert.equal(shown.join(''),'Short new reply with •••.');
+  assert.equal(s.heldText ?? '','','nothing is held past the turn');
+});
+
+test('Stop shows the held tail only once the host has sent its last delta',async()=>{
+  let tookAbort;
+  const {s,shown,host}=scripted({'session.abort':()=>new Promise(r=>{tookAbort=r;})});
+  const running=s.send({prompt:'hi'});
+  host.event('assistant.message_delta',{deltaContent:'Key: sk-live-1234'});
+  // The abort is on its way to the host: the turn is still open.
+  const stopping=s.abort();
+  // A delta the host sent before it took the abort: the turn is still open until the host answers send.
+  host.event('assistant.message_delta',{deltaContent:'567890abcdef'});
+  tookAbort();await stopping;
+  host.reply('');await running;
+  assert.ok(!shown.join('').includes('sk-live-1234567890abcdef'),'the held tail never joins a late delta into a whole secret');
+  assert.equal(shown.join(''),'Key: •••');
+});
