@@ -120,3 +120,19 @@ test("the request side renames the session's bridge to the stable name everywher
   const body = { tools: [{ type: "function", function: { name: BRIDGE + "_note_add" } }], messages: [{ role: "assistant", tool_calls: [{ id: "c", function: { name: BRIDGE + "_note_add", arguments: "{}" } }] }] };
   assert.ok(!JSON.stringify(toModelNames(body, BRIDGE)).includes(BRIDGE));
 });
+
+test("chat stream: a usage chunk, an empty choices list or model text between name pieces never releases a partial name", () => {
+  const stream = sse([
+    { id: "x", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "botk", arguments: "" } }] } }] },
+    { id: "x", choices: [], usage: { prompt_tokens: 5, completion_tokens: 1 } },
+    { id: "x", choices: [{ index: 0, delta: { content: "thinking out loud" } }] },
+    { id: "x", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: "ins_note_add", arguments: "{}" } }] } }] },
+    { id: "x", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+  ]);
+  everySplit(stream, (out, at) => {
+    assert.deepEqual(chatNames(out), [BRIDGE + "_note_add"], "split at " + at);
+    assert.ok(out.includes('"content":"thinking out loud"') && out.includes('"usage"'), "nothing dropped at " + at);
+    // Order is kept: the usage chunk still comes before the text, and both before the finish.
+    assert.ok(out.indexOf('"usage"') < out.indexOf("thinking out loud") && out.indexOf("thinking out loud") < out.indexOf("finish_reason"), "order kept at " + at);
+  });
+});

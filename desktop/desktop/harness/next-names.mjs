@@ -101,10 +101,8 @@ export function engineNamer(bridge) {
     // never release call A's name mid-word.
     const pieces = [];
     const argKeys = [];
-    let hasOtherContent = false;
     for (const [c, choice] of (Array.isArray(data?.choices) ? data.choices : []).entries()) {
       const delta = choice?.delta;
-      if (delta && (delta.content || delta.reasoning || delta.reasoning_content)) hasOtherContent = true;
       for (const call of delta?.tool_calls ?? []) {
         const key = (choice.index ?? c) + ":" + (call.index ?? 0);
         if (typeof call?.function?.name === "string" && call.function.name.length > 0) pieces.push([key, call]);
@@ -142,12 +140,10 @@ export function engineNamer(bridge) {
         const known = held.calls.get(key);
         if (known) known.done = true;
       }
-      // Keep holding while any parallel call has only emitted part of its name (no arguments yet),
-      // unless the stream is finishing or non-tool content arrived.
-      if (finishing || hasOtherContent || (!argKeys.length && !(data?.choices ?? []).some((c) => c?.delta?.tool_calls?.length)) || allComplete()) {
-        return release();
-      }
-      return "";
+      // Every event waits, in order, while any call's name may still be partial: text, a usage chunk,
+      // an empty choices list or another call's delta never release a name mid-word. The names go
+      // out once every call has its arguments, when the stream finishes, or at its end.
+      return finishing || allComplete() ? release() : "";
     }
     renameMessage(event.data);
     return serialize(event);
