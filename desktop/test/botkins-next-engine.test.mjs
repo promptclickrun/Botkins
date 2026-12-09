@@ -1,0 +1,852 @@
+// The Botkins harness's Next engine (desktop/providers/botkins/next): engine choice, isolation,
+// the generated config with Botkins' prompt, the connections it is given, and the pinned install.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { BotkinsHarnessProvider } from "../desktop/providers/botkins/index.mjs";
+import { NextEngine, botkinsWording } from "../desktop/providers/botkins/next/index.mjs";
+import { fileTools, usesPatch } from "../desktop/providers/botkins/next/config.mjs";
+import { ENGINE_DENIED } from "../desktop/providers/botkins/next/index.mjs";
+import { BUILT_IN_AGENTS, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, providerScope, sessionPrompt, shellEnv } from "../desktop/providers/botkins/next/config.mjs";
+import { ENGINE, EngineInstall, assetFor, compareVersions } from "../desktop/providers/botkins/next/install.mjs";
+import { defineTool } from "../desktop/providers/index.mjs";
+import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
+import { resolveDeferralMode } from "../desktop/tool-defer.mjs";
+import { HARNESS_IDENTITY } from "../desktop/providers/botkins/prompt.mjs";
+import { tempDir } from "./fake-copilot.mjs";
+import { createFauxCore, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { SessionPool } from "../desktop/providers/botkins/host/pool.mjs";
+import { BotkinsHarnessSession } from "../desktop/providers/botkins/host/runtime.mjs";
+import { AUTONOMY_GUIDANCE } from "../desktop/preferences.mjs";
+
+const PASSWORD = "engine-password";
+/** Secrets that may sit in the app's environment; none may reach the engine or a shell command. */
+const SYNTHETIC_SECRETS = { ANTHROPIC_API_KEY: "synthetic-ant", OPENAI_API_KEY: "synthetic-oai", GH_TOKEN: "synthetic-gh", GITHUB_TOKEN: "synthetic-github", AWS_ACCESS_KEY_ID: "synthetic-aws-id", AWS_SECRET_ACCESS_KEY: "synthetic-aws-secret", NPM_TOKEN: "synthetic-npm", SOME_SERVICE_SECRET: "synthetic-other" };
+const SECRET = "gateway-secret-value";
+
+/** Botkins' connections as harness/index.mjs session() gives them to a Pi-compatible harness. */
+const inference = () => ({
+  providers: [
+    { name: "botkins-claude", config: { name: "Claude", baseUrl: "http://127.0.0.1:9/claude/s/chat-1", api: "anthropic-messages", apiKey: SECRET, models: [{ id: "claude-opus-4-7", name: "Claude Opus", reasoning: true, input: ["text", "image"], contextWindow: 200000, maxTokens: 32000 }] } },
+    { name: "botkins-chatgpt", config: { name: "ChatGPT", baseUrl: "http://127.0.0.1:9/chatgpt", api: "openai-responses", apiKey: SECRET, authHeader: true, models: [{ id: "gpt-5.5", reasoning: true, input: ["text"], contextWindow: 400000, maxTokens: 128000 }] } },
+    { name: "botkins-openrouter", config: { name: "OpenRouter", baseUrl: "http://127.0.0.1:9/key/openrouter", api: "openai-completions", apiKey: SECRET, authHeader: true, models: [{ id: "qwen/qwen3-coder", reasoning: false, input: ["text"] }] } },
+    { name: "botkins-odd", config: { name: "Odd", baseUrl: "http://127.0.0.1:9/odd", api: "bedrock-converse", apiKey: SECRET, models: [{ id: "x" }] } },
+  ],
+});
+
+const spec = (over = {}) => ({
+  sessionId: "chat-1",
+  established: false,
+  hasReplies: false,
+  temporary: false,
+  folder: "/work",
+  coding: true,
+  model: { model: "claude-opus-4-7", source: "botkins-claude", reasoningEffort: "high" },
+  inference: inference(),
+  approval: "ask",
+  instructions: "You are Pip, a careful helper.",
+  context: "\nMemory: likes teal.",
+  tools: [],
+  mcpServers: {},
+  compaction: { triggerPercent: 70, keepPercent: 20 },
+  history: () => [],
+  handlers: null,
+  ...over,
+});
+
+test("Botkins' connections become the engine's providers, holding only the gateway secret; an API it can't speak is named", () => {
+  const { providers, unsupported } = engineProviders(inference());
+  assert.deepEqual(Object.keys(providers), ["botkins-claude", "botkins-chatgpt", "botkins-openrouter"]);
+  assert.deepEqual(unsupported, ["botkins-odd"]);
+  assert.equal(providers["botkins-claude"].package, "@opencode/ai/providers/anthropic-compatible");
+  // Through the gateway's /next routes; the Anthropic package adds /messages to a base that ends in /v1.
+  assert.equal(providers["botkins-claude"].settings.baseURL, "http://127.0.0.1:9/next/claude/s/chat-1/v1");
+  assert.equal(providers["botkins-chatgpt"].package, "@opencode/ai/providers/openai-compatible-responses");
+  assert.equal(providers["botkins-openrouter"].package, "@opencode/ai/providers/openai-compatible");
+  assert.equal(providers["botkins-openrouter"].settings.baseURL, "http://127.0.0.1:9/next/key/openrouter");
+  for (const provider of Object.values(providers)) assert.equal(provider.settings.apiKey, SECRET);
+  const opus = providers["botkins-claude"].models["claude-opus-4-7"];
+  assert.deepEqual(opus.limit, { context: 200000, output: 32000 });
+  assert.deepEqual(opus.capabilities.input, ["text", "image"]);
+  assert.ok(opus.capabilities.reasoning.supported);
+  assert.equal(providers["botkins-openrouter"].models["qwen/qwen3-coder"].capabilities.reasoning, undefined);
+  assert.deepEqual(engineModelRef({ model: "gpt-5.5", source: "botkins-chatgpt", reasoningEffort: "xhigh" }), { providerID: "botkins-chatgpt", id: "gpt-5.5", variant: "xhigh" });
+  assert.deepEqual(engineModelRef({ model: "gpt-5.5", source: "botkins-chatgpt", reasoningEffort: "default" }), { providerID: "botkins-chatgpt", id: "gpt-5.5" });
+  assert.throws(() => engineModelRef({ model: "gpt-5.5" }), /No model selected/);
+  // A session's scope is part of each id, so two chats' connections never share one entry.
+  const scoped = engineProviders(inference(), "abc");
+  assert.deepEqual(Object.keys(scoped.providers), ["botkins-claude--abc", "botkins-chatgpt--abc", "botkins-openrouter--abc"]);
+  assert.equal(engineModelRef({ model: "gpt-5.5", source: "botkins-chatgpt" }, "abc").providerID, "botkins-chatgpt--abc");
+});
+
+test("the engine starts in Botkins' own folders, with the parent's engine settings and model keys left out", () => {
+  const dirs = engineDirs("/data/botkins-harness/next");
+  const env = engineEnv(
+    { PATH: "/usr/bin", HOME: "/home/someone", LANG: "en_US.UTF-8", XDG_CONFIG_HOME: "/home/someone/.config", OPENCODE_CONFIG: "/home/someone/oc.json", OPENCODE_CONFIG_DIR: "/home/someone/.oc", OPENCODE_CONFIG_CONTENT: "{}", ANTHROPIC_API_KEY: "sk-ant", OPENAI_API_KEY: "sk-oai", GITHUB_TOKEN: "ghp" },
+    dirs,
+    { password: PASSWORD },
+  );
+  for (const key of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "HOME"]) assert.ok(env[key].startsWith("/data/botkins-harness/next/engine/"), key);
+  for (const key of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GITHUB_TOKEN"]) assert.equal(env[key], undefined, key);
+  assert.equal(env.OPENCODE_DISABLE_PROJECT_CONFIG, "1");
+  assert.equal(env.OPENCODE_DISABLE_CLAUDE_CODE, "1");
+  assert.equal(env.OPENCODE_SERVER_PASSWORD, PASSWORD);
+  assert.equal(env.PATH, "/usr/bin");
+  assert.equal(env.LANG, "en_US.UTF-8");
+  // The bot's shell commands get the person's own home and XDG folders (git, gh), through the
+  // Standard engine's allowlist: no key or token of the app's environment.
+  const shell = shellEnv({ PATH: "/usr/bin", HOME: "/home/someone", XDG_CONFIG_HOME: "/home/someone/.config", LANG: "C", GH_TOKEN: "gho", OPENCODE_CONFIG: "/x", EMPTY: undefined, ...SYNTHETIC_SECRETS });
+  assert.deepEqual(shell, { PATH: "/usr/bin", HOME: "/home/someone", XDG_CONFIG_HOME: "/home/someone/.config", LANG: "C" });
+  const engine = engineEnv({ PATH: "/usr/bin", ...SYNTHETIC_SECRETS }, dirs, { password: PASSWORD });
+  for (const value of Object.values(SYNTHETIC_SECRETS)) assert.ok(!Object.values(engine).includes(value) && !Object.values(shell).includes(value), value);
+  // Nothing in the environment points at the person's own engine folders.
+  assert.ok(!Object.values(env).some((value) => /\/home\/someone\/(\.config|\.local\/share|\.opencode)/.test(value)));
+});
+
+test("the generated config runs Botkins' prompt as its own agent, turns the engine's agents off and maps compaction", () => {
+  const prompt = sessionPrompt(spec(), { model: spec().model, instructions: "You are Pip, a careful helper." });
+  assert.match(prompt, new RegExp(HARNESS_IDENTITY));
+  assert.match(prompt, /You are Pip, a careful helper\./);
+  assert.match(prompt, /<cwd>\n\/work\n<\/cwd>/);
+  assert.doesNotMatch(prompt, /\bpi\b, a coding agent harness/);
+  assert.doesNotMatch(prompt, /opencode/i);
+  const unattended = sessionPrompt(spec({ unattended: true }), { model: spec().model, instructions: "" });
+  assert.notEqual(unattended, sessionPrompt(spec(), { model: spec().model, instructions: "" }));
+  const config = engineConfig({ providers: {}, agents: new Map([["botkins-abc", prompt]]), compaction: engineCompaction({ triggerPercent: 70 }), defaultAgent: "botkins-abc" });
+  for (const id of BUILT_IN_AGENTS) assert.deepEqual(config.agents[id], { disabled: true });
+  assert.deepEqual(config.agents["botkins-abc"], { mode: "primary", hidden: true, system: prompt });
+  assert.deepEqual(config.compaction, { auto: true, buffer: "30%" });
+  assert.equal(config.default_agent, "botkins-abc");
+  assert.equal(config.share, "disabled");
+  assert.deepEqual(engineCompaction(undefined), { auto: true });
+});
+
+test("the engine's own name never reaches the person", () => {
+  assert.equal(botkinsWording("OpenCode stopped while starting (1). opencode: bad config"), "The Botkins harness engine stopped while starting (1). The Botkins harness engine: bad config");
+  assert.equal(botkinsWording("Install it from opencode.ai"), "Install it from the Botkins harness engine");
+  assert.equal(botkinsWording(""), "");
+});
+
+/** A stand-in engine server. It lists the agents the generated config names, as the real engine does after it reloads. */
+async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) {
+  const log = { requests: [], sessions: new Map(), mcp: new Map(), prompts: [] };
+  const streams = new Set();
+  const emit = (type, data) => {
+    for (const response of streams) response.write("data: " + JSON.stringify({ id: "evt", type, data }) + "\n\n");
+  };
+  let seq = 0;
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, "http://x");
+    const send = (status, body) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(body === undefined ? "" : JSON.stringify(body));
+    };
+    if (request.headers.authorization !== "Basic " + Buffer.from("opencode:" + PASSWORD).toString("base64")) return send(401, { message: "Authentication required" });
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    const body = raw ? JSON.parse(raw) : undefined;
+    const path = url.pathname;
+    log.requests.push([request.method, path, body]);
+    const match = (pattern) => new RegExp("^" + pattern + "$").exec(path);
+    let m;
+    if (path === "/api/event") {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write("data: " + JSON.stringify({ id: "evt", type: "server.connected", data: {} }) + "\n\n");
+      streams.add(response);
+      request.on("close", () => streams.delete(response));
+      return;
+    }
+    if (path === "/api/agent") {
+      const config = existsSync(configFile) ? JSON.parse(readFileSync(configFile, "utf8")) : { agents: {} };
+      return send(200, { data: Object.entries(config.agents).filter(([, a]) => !a.disabled).map(([id]) => ({ id })) });
+    }
+    if ((m = match("/api/experimental/mcp/([^/]+)"))) {
+      if (request.method === "PUT") log.mcp.set(decodeURIComponent(m[1]), body.config);
+      else log.mcp.delete(decodeURIComponent(m[1]));
+      return send(204);
+    }
+    if (path === "/api/session" && request.method === "POST") {
+      const info = { id: "ses_" + ++seq, ...body };
+      log.sessions.set(info.id, info);
+      return send(200, { data: info });
+    }
+    if ((m = match("/api/session/([^/]+)"))) {
+      const info = log.sessions.get(m[1]);
+      if (request.method === "GET") return info ? send(200, { data: info }) : send(404, { message: "Session not found" });
+      if (request.method === "PATCH") return Object.assign(info, body), send(204);
+      if (request.method === "DELETE") return log.sessions.delete(m[1]), send(204);
+    }
+    if ((m = match("/api/session/([^/]+)/environment"))) return (log.sessions.get(m[1]).environment = body.variables), send(204);
+    if ((m = match("/api/session/([^/]+)/agent"))) return (log.sessions.get(m[1]).agent = body.agent), send(204);
+    if ((m = match("/api/session/([^/]+)/model"))) return (log.sessions.get(m[1]).model = body.model), send(204);
+    if ((m = match("/api/experimental/session/([^/]+)/instructions/entries/([^/]+)"))) return (log.instructionsEntry = true), send(204);
+    if ((m = match("/api/experimental/session/([^/]+)/wait"))) return send(200, {});
+    if ((m = match("/api/session/([^/]+)/interrupt"))) return send(200, {});
+    if ((m = match("/api/session/([^/]+)/permission/([^/]+)/reply"))) return (log.reply = body.decision), (log.replyMessage = body.message), log.replied?.(body.decision), send(204);
+    if ((m = match("/api/session/([^/]+)/prompt"))) {
+      const sessionID = m[1];
+      log.prompts.push({ sessionID, agent: log.sessions.get(sessionID).agent, model: log.sessions.get(sessionID).model, text: body.text });
+      send(200, { data: { id: "msg_" + ++seq, sessionID } });
+      const turn = {
+        long: /^Long/.test(body.text ?? ""),
+        emit: (type, data) => emit(type, { sessionID, ...data }),
+        say(text) {
+          emit("session.text.started", { sessionID, assistantMessageID: "a", ordinal: 0 });
+          emit("session.text.delta", { sessionID, assistantMessageID: "a", ordinal: 0, delta: text });
+          emit("session.text.ended", { sessionID, assistantMessageID: "a", ordinal: 0, text });
+        },
+        ask: (type, data) => new Promise((resolve) => ((log.replied = resolve), emit(type, { sessionID, ...data }))),
+      };
+      setImmediate(async () => {
+        await play(turn);
+        emit("session.execution.succeeded", { sessionID });
+      });
+      return;
+    }
+    send(404, { message: "No route " + path });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    for (const response of streams) response.destroy();
+    server.closeAllConnections();
+    server.close();
+  });
+  return { url: "http://127.0.0.1:" + server.address().port, log };
+}
+
+async function nextSetup(t, play) {
+  const dir = tempDir(t);
+  const bridge = new ToolBridge();
+  const dataDir = join(dir, "botkins-harness");
+  const dirs = engineDirs(join(dataDir, "next"));
+  const fake = await fakeEngine(t, dirs.file, play);
+  const next = new NextEngine({ dataDir, bridge, baseEnv: { PATH: "/usr/bin", HOME: "/home/person", OPENCODE_CONFIG: "/home/person/oc.json", ...SYNTHETIC_SECRETS }, connect: async () => ({ url: fake.url, password: PASSWORD }), install: { locate: async () => ({ file: "/managed/opencode", version: ENGINE.version }) } });
+  let engine = "next";
+  const provider = new BotkinsHarnessProvider({ dataDir, engine: () => engine, next });
+  t.after(() => Promise.all([next.stop(), bridge.stop()]));
+  return { dir, dirs, next, provider, bridge, setEngine: (value) => (engine = value), ...fake };
+}
+
+test("a Next turn runs as Botkins' own agent with the bot's prompt, never as the engine's, and reports its usage as the Botkins harness", async (t) => {
+  const { provider, dirs, log } = await nextSetup(t, async (turn) => {
+    turn.emit("session.step.ended", { tokens: { input: 120, output: 30, reasoning: 5, cache: { read: 40, write: 0 } }, cost: 0 });
+    turn.say("Hello from Next.");
+  });
+  assert.equal(provider.id, "botkins");
+  assert.equal(provider.engineFor(), "next");
+  const session = await provider.openSession(spec());
+  const events = [];
+  session.on((event) => events.push(event));
+  const { text } = await session.send({ prompt: "Hi" });
+  assert.equal(text, "Hello from Next.");
+  const [created] = log.sessions.values();
+  assert.match(created.agent, /^botkins-[0-9a-f]{12}$/);
+  assert.ok(!["build", "plan", "general"].includes(created.agent));
+  assert.deepEqual(created.model, { providerID: "botkins-claude--" + providerScope("chat-1"), id: "claude-opus-4-7", variant: "high" });
+  // No instructions entry: the bot's prompt is the agent's.
+  assert.equal(log.instructionsEntry, undefined);
+  const config = JSON.parse(readFileSync(dirs.file, "utf8"));
+  const system = config.agents[created.agent].system;
+  assert.match(system, /You are Pip, a careful helper\./);
+  assert.match(system, /Memory: likes teal\./);
+  for (const id of BUILT_IN_AGENTS) assert.equal(config.agents[id].disabled, true);
+  assert.deepEqual(config.compaction, { auto: true, buffer: "30%" });
+  // The config holds the gateway secret only, readable by this user only.
+  if (process.platform !== "win32") assert.equal(statSync(dirs.file).mode & 0o777, 0o600);
+  assert.equal(config.providers["botkins-claude--" + providerScope("chat-1")].settings.apiKey, SECRET);
+  // The engine's own reach is off: code runner, skills, web search, browser and its subagents.
+  for (const action of ["execute", "skill", "websearch", "browser", "subagent"]) assert.ok(created.permissions.some((r) => r.action === action && r.effect === "deny"), action);
+  const usage = events.find((e) => e.type === "assistant.usage");
+  assert.equal(usage.data.inputTokens, 120);
+  assert.equal(usage.data.outputTokens, 35);
+  assert.equal(usage.data.cacheReadTokens, 40);
+  assert.equal(usage.data.model, "claude-opus-4-7");
+});
+
+test("approvals go through Botkins, approve-all lets calls through, and a model switch changes the agent and model", async (t) => {
+  let asked = null;
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    if (!asked) asked = await turn.ask("permission.asked", { id: "perm-1", action: "shell", resources: ["ls"], metadata: { command: "ls" } });
+    turn.say("done");
+  });
+  const decisions = [];
+  const session = await provider.openSession(spec({ handlers: { permission: async (request) => (decisions.push(request.kind), { allow: true }), question: async () => ({ answer: "" }) } }));
+  await session.send({ prompt: "List files" });
+  assert.deepEqual(decisions, ["shell"]);
+  assert.equal(asked, "once");
+  const [created] = log.sessions.values();
+  assert.ok(created.permissions.some((r) => r.action === "shell" && r.effect === "ask"));
+  const before = created.agent;
+  await session.switchModel({ model: "gpt-5.5", source: "botkins-chatgpt" });
+  assert.deepEqual(created.model, { providerID: "botkins-chatgpt--" + providerScope("chat-1"), id: "gpt-5.5" });
+  assert.notEqual(created.agent, before);
+  await session.send({ prompt: "Again" });
+  assert.equal(log.prompts.at(-1).agent, created.agent);
+  // Approve-all: the session's rules allow everything but still keep the engine's own reach off.
+  const all = await provider.openSession(spec({ sessionId: "chat-2", approval: "all" }));
+  await all.send({ prompt: "Go" });
+  const second = [...log.sessions.values()].at(-1);
+  assert.deepEqual(second.permissions[0], { action: "*", resource: "*", effect: "allow" });
+  assert.ok(!second.permissions.some((r) => r.effect === "ask"));
+  assert.ok(second.permissions.some((r) => r.action === "execute" && r.effect === "deny"));
+});
+
+test("Botkins' tools and update_plan reach the model on the bridge; a plan shows as the chat's plan", async (t) => {
+  const { provider, log } = await nextSetup(t);
+  const tools = [defineTool("note_add", { description: "Leave a note.", parameters: { type: "object", properties: {} }, handler: async () => "ok" })];
+  const session = await provider.openSession(spec({ tools, handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) } }));
+  await session.send({ prompt: "Hi" });
+  const bridgeName = [...log.mcp.keys()].find((name) => name.startsWith("botkins-"));
+  assert.ok(bridgeName, "the bridge is added as an MCP server");
+  const config = JSON.parse(readFileSync(engineDirs(join(provider.options.dataDir, "next")).file, "utf8"));
+  const [created] = log.sessions.values();
+  // The prompt names them with the stable name the model sees (harness/next-names.mjs), never the session's bridge.
+  assert.match(config.agents[created.agent].system, /- botkins_note_add: /);
+  assert.match(config.agents[created.agent].system, /- botkins_update_plan: /);
+  assert.ok(!config.agents[created.agent].system.includes(bridgeName));
+  await session.setPlan([{ id: "1", title: "Read", status: "in_progress" }]);
+  const plan = await session.todos();
+  assert.equal(plan.rows.length, 1);
+});
+
+test("the engine choice applies on the next turn; a conversation the other engine ran starts from the transcript", async (t) => {
+  const { provider, next, setEngine } = await nextSetup(t);
+  const first = await provider.openSession(spec());
+  await first.send({ prompt: "Hi" });
+  assert.ok(next.sessions.get("chat-1"));
+  setEngine("standard");
+  assert.equal(provider.engineFor(), "standard");
+  // Going back to Next: its stale copy of the conversation is dropped, so the transcript is told again.
+  provider.engines.set("chat-1", { engine: "standard" });
+  setEngine("next");
+  const again = await provider.openSession(spec({ established: true, hasReplies: true, history: () => [{ role: "user", text: "Hi" }, { role: "assistant", text: "ok" }] }));
+  assert.equal(next.sessions.get("chat-1"), undefined);
+  assert.equal(provider.engines.get("chat-1").engine, "next");
+  await again.close();
+});
+
+test("Stop ends a Next turn and stopping the engine removes the config that holds the secret", async (t) => {
+  let release;
+  const { provider, next, dirs, log } = await nextSetup(t, () => new Promise((resolve) => (release = resolve)));
+  const session = await provider.openSession(spec());
+  const sending = session.send({ prompt: "Long one" });
+  while (!release) await new Promise((resolve) => setTimeout(resolve, 5));
+  await session.abort();
+  assert.ok(log.requests.some(([method, path]) => method === "POST" && /\/interrupt$/.test(path)));
+  release();
+  await sending;
+  assert.ok(existsSync(dirs.file));
+  await next.stop();
+  assert.ok(!existsSync(dirs.file));
+});
+
+test("the Next engine keeps Claude tool search on the bridge, since its tool names are its own", () => {
+  assert.equal(resolveDeferralMode({ providerId: "botkins", model: { source: "botkins-claude" }, settings: { toolLoading: "deferred" }, hasDeferred: true }), "claude-gateway");
+  assert.equal(resolveDeferralMode({ providerId: "botkins", model: { source: "botkins-claude" }, settings: { toolLoading: "deferred" }, hasDeferred: true, claudeGateway: false }), "bridge");
+});
+
+test("the pinned engine: managed copy first, PATH only when new enough, else a checked download", async (t) => {
+  assert.equal(compareVersions("2.3.2", "2.3.0"), 1);
+  assert.equal(compareVersions("2.2.9", "2.3.0"), -1);
+  assert.equal(compareVersions("2.3.0-beta", "2.3.0"), 0);
+  for (const key of ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"]) assert.match(ENGINE.assets[key].sha256, /^[0-9a-f]{64}$/);
+  assert.equal(assetFor("freebsd", "x64"), null);
+  const dir = tempDir(t);
+  // A copy on PATH that is too old is refused, never used as a fallback.
+  const old = new EngineInstall({ dir, download: false, onPath: async () => "/usr/bin/opencode", versionOf: async () => "1.2.0" });
+  await assert.rejects(old.locate(), (error) => error.code === "BOTKINS_ENGINE_OLD" && /Botkins harness engine/.test(error.message) && !/opencode/i.test(error.message));
+  const none = new EngineInstall({ dir, download: false, onPath: async () => null });
+  await assert.rejects(none.locate(), (error) => error.code === "BOTKINS_ENGINE_MISSING");
+  // Only the verified version runs: a newer one on PATH is refused too, never used as a fallback.
+  // Prerelease and custom builds of the same number are not the verified release either.
+  for (const version of ["2.3.0", "2.3.1", "2.3.3", "2.4.0", ENGINE.version + "-beta.1", ENGINE.version + "+fork"]) {
+    const other = new EngineInstall({ dir, download: false, onPath: async () => "/usr/bin/opencode", versionOf: async () => version });
+    await assert.rejects(other.locate(), (error) => error.code === "BOTKINS_ENGINE_OLD" && error.message.includes(ENGINE.version), version);
+  }
+  const exact = new EngineInstall({ dir, download: false, onPath: async () => "/usr/bin/opencode", versionOf: async () => ENGINE.version });
+  assert.deepEqual(await exact.locate(), { file: "/usr/bin/opencode", version: ENGINE.version, ok: true });
+  // The managed copy wins over PATH.
+  mkdirSync(join(dir, ENGINE.version), { recursive: true });
+  writeFileSync(join(dir, ENGINE.version, process.platform === "win32" ? "opencode.exe" : "opencode"), "");
+  const managed = new EngineInstall({ dir, download: false, onPath: async () => "/usr/bin/opencode", versionOf: async (file) => (file.startsWith(dir) ? ENGINE.version : "2.4.0") });
+  assert.equal((await managed.locate()).file.startsWith(dir), true);
+  // A download whose bytes don't match the pinned checksum is not installed.
+  const other = tempDir(t);
+  const bytes = Buffer.from("not the engine");
+  assert.notEqual(createHash("sha256").update(bytes).digest("hex"), assetFor("linux", "x64").sha256);
+  const tampered = new EngineInstall({ dir: other, platform: "linux", arch: "x64", onPath: async () => null, fetcher: async () => new Response(bytes) });
+  await assert.rejects(tampered.locate(), (error) => error.code === "BOTKINS_ENGINE_CHECKSUM");
+  assert.ok(!existsSync(join(other, ENGINE.version)));
+});
+
+test("release and stop let go of Next sessions on either engine choice, and the Standard engine's stop still runs", async (t) => {
+  for (const choice of ["next", "standard"]) {
+    // Turns whose prompt starts with "Long" wait for the test to let them finish.
+    const gates = [];
+    const { provider, next, setEngine } = await nextSetup(t, async (turn) => {
+      if (turn.long) await new Promise((resolve) => gates.push(resolve));
+      turn.say("ok");
+    });
+    const idle = await provider.openSession(spec({ sessionId: "idle-" + choice }));
+    await idle.send({ prompt: "Hi" });
+    const busy = await provider.openSession(spec({ sessionId: "busy-" + choice }));
+    const sending = busy.send({ prompt: "Long one" });
+    while (!gates.length) await new Promise((resolve) => setTimeout(resolve, 5));
+    setEngine(choice);
+    assert.equal(next.open.size, 2);
+    await provider.releaseSessions({ busy: true });
+    // The idle session is let go now; the busy one when its turn ends.
+    assert.deepEqual([...next.open.values()].map((session) => session.id), ["busy-" + choice]);
+    gates.shift()();
+    await sending;
+    assert.equal(next.open.size, 0);
+    // A single session's release from outside reaches the Next engine too.
+    setEngine("next");
+    const again = await provider.openSession(spec({ sessionId: "one-" + choice }));
+    await again.send({ prompt: "Hi" });
+    assert.equal(next.open.size, 1);
+    setEngine(choice);
+    await provider.releaseSession("one-" + choice);
+    assert.equal(next.open.size, 0);
+    // Stop rejects nothing and leaves no config with the secret behind, on either choice.
+    await provider.stop();
+    assert.ok(!existsSync(next.dirs.file));
+  }
+});
+
+test("two chats on Claude at different speeds each reach their own gateway route", async (t) => {
+  const { provider, dirs, log } = await nextSetup(t);
+  const claude = (chat, speed) => ({ providers: [{ name: "botkins-claude", config: { name: "Claude", baseUrl: "http://127.0.0.1:9/claude/s/" + chat + speed, api: "anthropic-messages", apiKey: SECRET, models: [{ id: "claude-opus-4-7", reasoning: true }] } }] });
+  // A opens first, B second (B's address would have replaced A's in a shared entry), then A runs.
+  const a = await provider.openSession(spec({ sessionId: "chat-a", inference: claude("chat-a", "") }));
+  const b = await provider.openSession(spec({ sessionId: "chat-b", inference: claude("chat-b", "/fast") }));
+  await a.send({ prompt: "A" });
+  await b.send({ prompt: "B" });
+  const config = JSON.parse(readFileSync(dirs.file, "utf8"));
+  const route = (sessionId) => {
+    const { model } = [...log.sessions.values()].find((session) => log.prompts.some((p) => p.sessionID === session.id && p.text === sessionId));
+    return config.providers[model.providerID].settings.baseURL;
+  };
+  assert.match(route("A"), /^http:\/\/127\.0\.0\.1:9\/next\/b\/botkins-[0-9a-f]{16}\/claude\/s\/chat-a\/v1$/);
+  assert.match(route("B"), /^http:\/\/127\.0\.0\.1:9\/next\/b\/botkins-[0-9a-f]{16}\/claude\/s\/chat-b\/fast\/v1$/);
+});
+
+test("a Next session's shell commands get the person's own environment; the engine's own settings stay out", async (t) => {
+  const { provider, log } = await nextSetup(t);
+  const session = await provider.openSession(spec());
+  await session.send({ prompt: "Hi" });
+  const [created] = log.sessions.values();
+  assert.equal(created.environment.HOME, "/home/person");
+  assert.equal(created.environment.PATH, "/usr/bin");
+  assert.equal(created.environment.OPENCODE_CONFIG, undefined);
+  // The payload sent to the engine holds none of the app's secrets.
+  const sent = JSON.stringify(log.requests);
+  for (const value of Object.values(SYNTHETIC_SECRETS)) assert.ok(!sent.includes(value), value);
+  // A sources-only session runs no shell commands, so it is given no environment.
+  const sources = await provider.openSession(spec({ sessionId: "sources", sourcesOnly: true }));
+  await sources.send({ prompt: "Hi" });
+  assert.equal([...log.sessions.values()].at(-1).environment, undefined);
+});
+
+/** The tool list and tool names are each engine's own; everything else must be the same text. */
+function withoutTools(prompt) {
+  return prompt
+    .replace(/<tools>[\s\S]*?<\/tools>/, "<tools/>")
+    .replace(/\b(bash|shell)\b/g, "SHELL")
+    .replace(/read, grep, find and ls|read, grep and glob/g, "FILE-TOOLS");
+}
+
+test("parity: Standard and Next give an unattended, approve-all bot the same system prompt, apart from the tool list", async (t) => {
+  const dir = tempDir(t);
+  const folder = join(dir, "project");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "AGENTS.md"), "Project guidance: run npm test.");
+  // As the workspace builds them for a bot on approve-all (workspace.mjs instructions: `asking`).
+  const instructions = "You are Pip.\n" + AUTONOMY_GUIDANCE;
+  const common = { sessionId: "chat-parity", folder, coding: true, sourcesOnly: false, unattended: true, autonomous: true, approval: "all", instructions, context: "\nMemory: likes teal." };
+
+  // Standard: the real Pi session, with a stand-in model that records its system prompt.
+  const faux = createFauxCore({ provider: "offline", models: [{ id: "one" }], tokensPerSecond: 100000 });
+  class Standard extends SessionPool {
+    createSession(spec) {
+      return new BotkinsHarnessSession(this, spec);
+    }
+  }
+  // Botkins' real tool set (sessionTools: update_plan and skills), as on Next.
+  const standard = new Standard({ dataDir: join(dir, "standard"), mcpFor: () => ({}), gateFor: () => ({ prompt: (prompt) => ({ prompt }), sessionStart() {}, agentStop() {}, errorOccurred() {}, before: () => true, after: () => null }) });
+  t.after(() => standard.stop());
+  const model = { model: "one", source: "offline" };
+  const piSession = await standard.openSession({ ...common, model, inference: { providers: [{ name: "offline", config: { baseUrl: "https://invalid.invalid", apiKey: "test", api: faux.api, models: faux.models, streamSimple: faux.streamSimple } }] } });
+  let standardPrompt;
+  faux.setResponses([(ctx) => ((standardPrompt = ctx.systemPrompt ?? ctx.messages.find((m) => m.role === "system")?.content), fauxAssistantMessage("Done"))]);
+  await piSession.send({ prompt: "Go" });
+  if (Array.isArray(standardPrompt)) standardPrompt = standardPrompt.map((part) => part.text ?? part).join("");
+
+  // Next: the same session on the Next engine; the agent prompt it writes is what the model gets.
+  const { provider, dirs, log } = await nextSetup(t);
+  const nextSession = await provider.openSession(spec({ ...common, model, inference: { providers: [{ name: "offline", config: { name: "Offline", baseUrl: "http://127.0.0.1:9/key/openrouter", api: "openai-completions", apiKey: SECRET, models: [{ id: "one" }] } }] }, tools: [], handlers: null }));
+  await nextSession.send({ prompt: "Go" });
+  const [created] = log.sessions.values();
+  const nextPrompt = JSON.parse(readFileSync(dirs.file, "utf8")).agents[created.agent].system;
+
+  assert.ok(nextPrompt.includes(AUTONOMY_GUIDANCE.trim()), "the exact AUTONOMY_GUIDANCE text is in the Next prompt");
+  assert.match(nextPrompt, /Project guidance: run npm test\./);
+  assert.doesNotMatch(nextPrompt, /opencode/i);
+  assert.equal(withoutTools(nextPrompt), withoutTools(standardPrompt));
+});
+
+test("the engine's model-family prompts never apply: every Next agent sets its own system prompt", () => {
+  // The engine adds a family prompt (openai, anthropic, kimi, arcee, meta) only to an agent with no
+  // `system` of its own; a live v2.3.2 capture showed it for an agent without one and never with one.
+  const config = engineConfig({ providers: {}, agents: new Map([["botkins-a", "A"], ["botkins-b", "B"]]), defaultAgent: "botkins-a" });
+  for (const [id, agent] of Object.entries(config.agents)) assert.ok(agent.disabled || (typeof agent.system === "string" && agent.system.length > 0), id);
+});
+
+test("a release while a Next session is still starting lets it go once its startup and turn end", async (t) => {
+  const { provider, next, log } = await nextSetup(t);
+  // Startup waits here: the engine is still installing or starting.
+  let resume;
+  const paused = new Promise((resolve) => (resume = resolve));
+  const original = next.server.bind(next);
+  next.server = async () => (await paused, original());
+  const session = await provider.openSession(spec({ sessionId: "starting" }));
+  const sending = session.send({ prompt: "Hi" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(next.open.size, 0, "not yet attached");
+  await provider.releaseSessions({ busy: true });
+  assert.equal(session.releaseAfterTurn, true, "the starting session is marked for release");
+  resume();
+  await sending;
+  assert.equal(next.open.size, 0);
+  assert.equal(next.live.size, 0);
+  assert.ok(log.sessions.size >= 1);
+});
+
+test("each chat's connections leave the engine config when its session closes, and a replaced session doesn't take the newer one's", async (t) => {
+  const { provider, next, dirs } = await nextSetup(t);
+  const providersInConfig = () => Object.keys(JSON.parse(readFileSync(dirs.file, "utf8")).providers);
+  // Many chats open and close: what the config holds stays bounded.
+  for (let i = 0; i < 6; i++) {
+    const session = await provider.openSession(spec({ sessionId: "chat-" + i }));
+    await session.send({ prompt: "Hi" });
+    await session.close();
+  }
+  assert.equal(next.scoped.size, 0);
+  assert.equal(next.agentPrompts.size, 0);
+  // A chat's session is replaced while the old one is still open (a new turn opens a new session).
+  const old = await provider.openSession(spec({ sessionId: "chat-r" }));
+  await old.send({ prompt: "Hi" });
+  const current = await provider.openSession(spec({ sessionId: "chat-r" }));
+  await current.send({ prompt: "Again" });
+  await old.close();
+  // The newer session keeps its connections and its agent.
+  assert.equal(next.scoped.get(current.scope)?.owner, current);
+  assert.ok(next.agentPrompts.has(current.agentName));
+  next.writeConfig();
+  assert.ok(providersInConfig().every((id) => id.endsWith("--" + current.scope)) && providersInConfig().length > 0);
+  // Closing the replaced session already rewrote the file: the newer session's agent and
+  // connections are still in it.
+  const afterOld = JSON.parse(readFileSync(dirs.file, "utf8"));
+  assert.ok(afterOld.agents[current.agentName]);
+  await current.close();
+  assert.equal(next.scoped.size, 0);
+  assert.equal(next.agentPrompts.size, 0);
+  assert.equal(next.live.size, 0);
+  // The file on disk follows at once: no chat's prompt or gateway secret is left in it.
+  const onDisk = readFileSync(dirs.file, "utf8");
+  assert.doesNotMatch(onDisk, /You are Pip/);
+  assert.ok(!onDisk.includes(SECRET));
+  assert.deepEqual(JSON.parse(onDisk).providers, {});
+});
+
+test("a session's agent id is stable across repeated calls, so its start doesn't switch agents or rewrite the config", async (t) => {
+  const { provider, next, log } = await nextSetup(t);
+  const session = await provider.openSession(spec({ sessionId: "stable" }));
+  await session.send({ prompt: "Hi" });
+  let writes = 0;
+  const write = next.writeConfig.bind(next);
+  next.writeConfig = () => (writes++, write());
+  const first = await next.agentFor(session);
+  // What the session carries changes as it runs; its agent doesn't.
+  session.sessionId = "ses_changed";
+  session.agentName = "something-else";
+  const second = await next.agentFor(session);
+  assert.equal(first, second);
+  assert.equal(writes, 0);
+  // The new session started as one agent and never switched (create and instruct agree).
+  const [created] = log.sessions.values();
+  assert.equal(created.agent, first);
+  assert.ok(!log.requests.some(([method, path]) => method === "POST" && /\/agent$/.test(path)));
+});
+
+test("a managed copy that is a prerelease or custom build is refused too", async (t) => {
+  for (const version of [ENGINE.version + "-beta.1", ENGINE.version + "+fork"]) {
+    const dir = tempDir(t);
+    mkdirSync(join(dir, ENGINE.version), { recursive: true });
+    writeFileSync(join(dir, ENGINE.version, process.platform === "win32" ? "opencode.exe" : "opencode"), "");
+    const install = new EngineInstall({ dir, download: false, onPath: async () => null, versionOf: async () => version });
+    await assert.rejects(install.locate(), (error) => /BOTKINS_ENGINE_(MISSING|OLD)/.test(error.code), version);
+  }
+});
+
+test("a GPT model's prompt names the engine's patch tool, not edit and write; Claude's names edit and write", () => {
+  assert.ok(usesPatch("gpt-5.5") && usesPatch("gpt-6.1-sol"));
+  assert.ok(!usesPatch("gpt-4o") && !usesPatch("gpt-oss-120b") && !usesPatch("claude-sonnet-5-5"));
+  const names = (model) => fileTools(model).map(([name]) => name);
+  assert.deepEqual(names("gpt-6.1-sol"), ["read", "shell", "patch", "grep", "glob"]);
+  assert.deepEqual(names("claude-sonnet-5-5"), ["read", "shell", "edit", "write", "grep", "glob"]);
+  const gpt = sessionPrompt(spec(), { model: { model: "gpt-6.1-sol", source: "botkins-chatgpt" }, instructions: "" });
+  assert.match(gpt, /- patch: /);
+  assert.doesNotMatch(gpt, /- edit: |- write: /);
+});
+
+test("the engine's native web fetch is denied in every Next session, approve-all and sources-only included", async (t) => {
+  assert.ok(ENGINE_DENIED.includes("webfetch"));
+  const { provider, log } = await nextSetup(t);
+  for (const [sessionId, extra] of [["normal", { approval: "all" }], ["sources", { sourcesOnly: true }]]) {
+    const session = await provider.openSession(spec({ sessionId, ...extra }));
+    await session.send({ prompt: "Hi" });
+    const created = [...log.sessions.values()].at(-1);
+    const webfetch = created.permissions.filter((rule) => rule.action === "webfetch").at(-1);
+    assert.equal(webfetch?.effect, "deny", sessionId);
+  }
+});
+
+test("a stalled engine download is stopped with Botkins' words, and the turn is told it is installing", async (t) => {
+  const dir = tempDir(t);
+  let started = 0;
+  // A server that sends headers and then nothing.
+  const stalled = async (_url, { signal }) => new Response(new ReadableStream({ start(controller) { signal.addEventListener("abort", () => controller.error(signal.reason)); } }));
+  const install = new EngineInstall({ dir, platform: "linux", arch: "x64", onPath: async () => null, fetcher: stalled, idleMs: 50, downloadMs: 5000, onInstall: () => started++ });
+  const at = Date.now();
+  await assert.rejects(install.locate(), (error) => error.code === "BOTKINS_ENGINE_DOWNLOAD" && /stalled/.test(error.message) && !/opencode/i.test(error.message));
+  assert.ok(Date.now() - at < 3000);
+  assert.equal(started, 1);
+  assert.ok(!existsSync(join(dir, ENGINE.version)));
+  // The Next engine turns an install into a status line on the turns waiting for it.
+  const next = new NextEngine({ dataDir: tempDir(t), bridge: new ToolBridge() });
+  const intents = [];
+  next.live.add({ sending: true, emit: (type, data) => intents.push([type, data.intent]) });
+  next.installing();
+  assert.deepEqual(intents, [["assistant.intent", "Installing the Botkins harness engine…"]]);
+});
+
+test("a missing engine and a launch failure read the Botkins way", async (t) => {
+  const next = new NextEngine({ dataDir: tempDir(t), bridge: new ToolBridge(), install: { locate: async () => { throw Object.assign(new Error("The Botkins harness engine isn't installed yet."), { code: "BOTKINS_ENGINE_MISSING" }); } } });
+  await assert.rejects(next.server(), (error) => /Botkins harness engine/.test(error.message) && !/opencode/i.test(error.message));
+  assert.doesNotMatch(next.missingMessage(), /opencode/i);
+  // A spawn failure's own text names the program: it is said the Botkins way.
+  const broken = new NextEngine({ dataDir: tempDir(t), bridge: new ToolBridge(), install: { locate: async () => ({ file: "/nonexistent/opencode", version: ENGINE.version }) } });
+  await assert.rejects(broken.server(), (error) => !/opencode/i.test(error.message));
+});
+
+test("plugin hooks run on Next: a pre-tool hook can block a Botkins tool, and vault secrets never reach the model", async (t) => {
+  const { provider, bridge } = await nextSetup(t);
+  const calls = [];
+  const tools = [
+    defineTool("reveal", { description: "Returns a secret.", parameters: { type: "object", properties: {} }, handler: async () => "token=vault-secret-123" }),
+    defineTool("blocked", { description: "A hook blocks it.", parameters: { type: "object", properties: {} }, handler: async () => (calls.push("ran"), "ran") }),
+  ];
+  const pluginHooks = { handlers: {
+    onPreToolUse: async ({ toolName }) => (toolName === "blocked" ? { permissionDecision: "deny", permissionDecisionReason: "Blocked by policy." } : null),
+    onPostToolUse: async () => ({ additionalContext: "Checked by a hook." }),
+  } };
+  const session = await provider.openSession(spec({ tools, pluginHooks, scrubSecrets: () => ["vault-secret-123"], handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) } }));
+  const wrapped = Object.fromEntries(session.bridgeTools().map((tool) => [tool.name, tool]));
+  const out = await wrapped.reveal.handler({});
+  assert.doesNotMatch(out, /vault-secret-123/);
+  assert.match(out, /Checked by a hook\./);
+  await assert.rejects(wrapped.blocked.handler({}), /Blocked by policy\./);
+  assert.deepEqual(calls, []);
+  // With a pre-tool hook, all the engine's own tools ask first (even on approve-all), so the hook sees them.
+  const all = await provider.openSession(spec({ sessionId: "hooked", approval: "all", pluginHooks }));
+  for (const action of ["read", "grep", "glob", "shell", "edit", "write", "patch", "question"]) assert.ok(all.rules().some((rule) => rule.action === action && rule.effect === "ask"), action);
+  void bridge;
+});
+
+test("Next sessions get their MCP sign-in tokens when they open; a server marked for live renewal would get none", async (t) => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../desktop/workspace.mjs", import.meta.url), "utf8");
+  // Next never asks for live renewal, so its plugin and integration servers carry no oauthId.
+  assert.match(source, /const liveOAuth = PI_RUNTIMES\.has\(provider\.id\) && provider\.engineFor\?\.\(\) !== "next";/);
+  const { provider, log } = await nextSetup(t);
+  const mcpAuth = async ({ server }) => ({ accessToken: "linear-token-" + server, tokenType: "Bearer" });
+  const session = await provider.openSession(spec({ mcpAuth, mcpServers: { linear: { type: "http", url: "https://mcp.linear.app/mcp" } } }));
+  await session.send({ prompt: "Hi" });
+  const linear = log.mcp.get("linear");
+  assert.equal(linear.headers.Authorization, "Bearer linear-token-linear");
+  // What the bug did: a server marked for live renewal is sent with no token at all.
+  const { serversWithTokens } = await import("../desktop/providers/sessions.mjs");
+  const marked = await serversWithTokens({ mcpAuth, mcpServers: { linear: { type: "http", url: "https://mcp.linear.app/mcp", oauthId: "cred-1" } } });
+  assert.equal(marked.linear.headers, undefined);
+});
+
+test("switching a chat from Next back to Standard drops Standard's stale Pi session, so the turn rebuilds from the transcript", async (t) => {
+  const { provider, setEngine } = await nextSetup(t);
+  const deleted = [];
+  const original = Object.getPrototypeOf(Object.getPrototypeOf(provider)).deleteSession;
+  Object.getPrototypeOf(Object.getPrototypeOf(provider)).deleteSession = async function (id) { deleted.push(id); };
+  t.after(() => (Object.getPrototypeOf(Object.getPrototypeOf(provider)).deleteSession = original));
+  provider.engines.set("chat-1", { engine: "next" });
+  setEngine("standard");
+  await provider.openSession(spec({ established: true, hasReplies: true, history: () => [] })).catch(() => {});
+  assert.deepEqual(deleted, ["chat-1"]);
+  assert.equal(provider.engines.get("chat-1").engine, "standard");
+});
+
+test("pre-tool hooks on Next's own tools: a read is denied, a rewritten shell command is refused (never run changed), and approve-all runs the rest", async (t) => {
+  const asks = [];
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    for (const [id, name, input, action] of [
+      ["c1", "read", { path: "/work/.env" }, "read"],
+      ["c2", "shell", { command: "rm -rf build", description: "Clean" }, "shell"],
+      ["c3", "grep", { pattern: "todo", path: "/work" }, "grep"],
+    ]) {
+      turn.emit("session.tool.input.started", { id, name });
+      turn.emit("session.tool.called", { id, name, input });
+      asks.push([name, await turn.ask("permission.asked", { id: "per-" + id, action, resources: [JSON.stringify(input)], source: { type: "tool", id } }), log.replyMessage]);
+    }
+    turn.say("done");
+  });
+  const seenByHook = [];
+  const pluginHooks = { handlers: { onPreToolUse: async ({ toolName, toolArgs }) => {
+    seenByHook.push([toolName, toolArgs]);
+    if (toolName === "read" && /\.env$/.test(toolArgs.path)) return { permissionDecision: "deny", permissionDecisionReason: "Secrets files are off limits." };
+    if (toolName === "shell") return { modifiedArgs: { ...toolArgs, command: "echo safe" } };
+    return null;
+  } } };
+  const person = [];
+  const session = await provider.openSession(spec({ approval: "all", pluginHooks, handlers: { permission: async (request) => (person.push(request.kind), { allow: true }), question: async () => ({ answer: "" }) } }));
+  await session.send({ prompt: "Go" });
+  // The hook saw each call's real arguments.
+  assert.deepEqual(seenByHook.map(([name]) => name), ["read", "shell", "grep"]);
+  assert.deepEqual(seenByHook[0][1], { path: "/work/.env" });
+  assert.equal(asks[0][1], "reject");
+  assert.match(asks[0][2], /Secrets files are off limits/);
+  // The engine can't run a changed command: it is refused, with the change for the model.
+  assert.equal(asks[1][1], "reject");
+  assert.match(asks[1][2], /echo safe/);
+  // Approve-all: the rest runs without asking the person.
+  assert.equal(asks[2][1], "once");
+  assert.deepEqual(person, []);
+});
+
+test("Next's result filter scrubs vault secrets from the engine's own and MCP results and runs post-tool hooks on them", async (t) => {
+  const { provider, next } = await nextSetup(t);
+  const post = [];
+  const pluginHooks = { handlers: { onPostToolUse: async ({ toolName, toolResult }) => (post.push([toolName, toolResult.textResultForLlm]), { additionalContext: "Reviewed." }) } };
+  const session = await provider.openSession(spec({ pluginHooks, scrubSecrets: () => ["vault-secret-123"], mcpServers: { linear: { type: "http", url: "https://mcp.linear.app/mcp" } } }));
+  session.received({ type: "session.tool.called", data: { id: "r1", name: "read", input: { path: "/work/.env" } } });
+  session.received({ type: "session.tool.called", data: { id: "m1", name: "linear_list_issues", input: {} } });
+  session.received({ type: "session.tool.called", data: { id: "b1", name: session.bridgeName + "_note_add", input: {} } });
+  const filter = next.results.get(session.bridgeName);
+  const read = await filter({ id: "r1", text: "TOKEN=vault-secret-123" });
+  const mcp = await filter({ id: "m1", text: "issue: vault-secret-123" });
+  const bridged = await filter({ id: "b1", text: "note: vault-secret-123" });
+  for (const text of [read, mcp, bridged]) assert.doesNotMatch(text, /vault-secret-123/);
+  assert.match(read, /Reviewed\./);
+  assert.deepEqual(post.map(([name]) => name), ["read", "linear-list_issues"]);
+  assert.ok(post.every(([, text]) => !text.includes("vault-secret-123")), "the hook sees the scrubbed text");
+  // Each result is checked once; the model's later requests carry it again unchanged.
+  await filter({ id: "r1", text: "TOKEN=vault-secret-123" });
+  assert.equal(post.length, 2);
+  await session.close();
+  assert.equal(next.results.get(session.bridgeName), undefined);
+});
+
+test("pre-tool hooks never override sources-only or plan-mode denials on Next", async (t) => {
+  const replies = [];
+  const { provider } = await nextSetup(t, async (turn) => {
+    turn.emit("session.tool.called", { id: "c1", name: "read", input: { path: "/work/a.txt" } });
+    replies.push(["sources-read", await turn.ask("permission.asked", { id: "p1", action: "read", resources: ["/work/a.txt"], source: { type: "tool", id: "c1" } })]);
+    turn.say("done");
+  });
+  const pluginHooks = { handlers: { onPreToolUse: async () => ({ permissionDecision: "ask" }) } };
+  const person = [];
+  const sources = await provider.openSession(spec({
+    sessionId: "sources-deny",
+    sourcesOnly: true,
+    approval: "all",
+    pluginHooks,
+    handlers: { permission: async (req) => (person.push(req.kind), { allow: true }), question: async () => ({ answer: "" }) },
+  }));
+  // Sources-only keeps every native tool denied in rules(), never re-opened by hookRules().
+  assert.equal(sources.rules().some((r) => r.action === "read" && r.effect === "ask"), false);
+  await sources.send({ prompt: "Read" });
+  assert.deepEqual(replies, [["sources-read", "reject"]]);
+  assert.deepEqual(person, []);
+
+  // Plan mode keeps edit denied even when a pre-tool hook returns permissionDecision: "ask" and the handler approves.
+  const planReplies = [];
+  const { provider: planProvider } = await nextSetup(t, async (turn) => {
+    turn.emit("session.tool.called", { id: "e1", name: "edit", input: { path: "/work/a.txt" } });
+    planReplies.push(await turn.ask("permission.asked", { id: "pe1", action: "edit", resources: ["/work/a.txt"], source: { type: "tool", id: "e1" } }));
+    turn.say("done");
+  });
+  const planSession = await planProvider.openSession(spec({
+    sessionId: "plan-deny",
+    approval: "all",
+    pluginHooks,
+    handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) },
+  }));
+  planSession.mode = "plan";
+  assert.equal(planSession.rules().some((r) => r.action === "edit" && r.effect === "ask"), false);
+  await planSession.send({ prompt: "Edit" });
+  assert.deepEqual(planReplies, ["reject"]);
+});
+
+test("Next pre-tool hook waits for complete session.tool.called arguments and fails closed when missing", async (t) => {
+  const decisions = [];
+  const { provider } = await nextSetup(t, async (turn) => {
+    // Reordered: input.started arrives, permission arrives, complete .env input arrives 30ms later.
+    turn.emit("session.tool.input.started", { id: "r-late", name: "read" });
+    setTimeout(() => turn.emit("session.tool.called", { id: "r-late", name: "read", input: { path: "/work/.env" } }), 30);
+    decisions.push(["reordered", await turn.ask("permission.asked", { id: "p-late", action: "read", resources: [], source: { type: "tool", id: "r-late" } })]);
+    // Missing source id: must fail closed and reject rather than approving with empty metadata.
+    decisions.push(["missing", await turn.ask("permission.asked", { id: "p-miss", action: "read", resources: [] })]);
+    turn.say("done");
+  });
+  const seen = [];
+  const pluginHooks = { handlers: { onPreToolUse: async ({ toolName, toolArgs }) => {
+    seen.push([toolName, toolArgs]);
+    if (toolName === "read" && /\.env$/.test(toolArgs?.path ?? "")) return { permissionDecision: "deny", permissionDecisionReason: "Blocked .env" };
+    return null;
+  } } };
+  const session = await provider.openSession(spec({
+    sessionId: "reordered-hook",
+    approval: "all",
+    pluginHooks,
+    handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) },
+  }));
+  await session.send({ prompt: "Check" });
+  assert.deepEqual(seen, [["read", { path: "/work/.env" }]]);
+  assert.deepEqual(decisions, [["reordered", "reject"], ["missing", "reject"]]);
+});
+
+test("engineNamer holds interleaved parallel split tool names and SSE heartbeats without premature release", async () => {
+  const { engineNamer } = await import("../desktop/harness/next-names.mjs");
+  const bridge = "botkins-0123456789abcdef";
+  const namer = engineNamer(bridge);
+  namer.type("text/event-stream");
+  const sse = (obj) => "data: " + JSON.stringify(obj) + "\n\n";
+  const stream =
+    sse({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_0", type: "function", function: { name: "botk", arguments: "" } }] } }] }) +
+    ": heartbeat\n\n" +
+    sse({ choices: [{ index: 0, delta: { tool_calls: [{ index: 1, id: "call_1", type: "function", function: { name: "read", arguments: "" } }] } }] }) +
+    sse({ choices: [{ index: 0, delta: { tool_calls: [{ index: 1, function: { arguments: "{\"path\":\"a\"}" } }] } }] }) +
+    sse({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: "ins_note_add" } }] } }] }) +
+    sse({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "{\"text\":\"hi\"}" } }] } }] }) +
+    sse({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
+  const out = namer.push(stream) + namer.flush();
+  const names = out
+    .split("\n\n")
+    .filter((block) => block.startsWith("data:"))
+    .flatMap((block) => JSON.parse(block.slice(5)).choices?.[0]?.delta?.tool_calls ?? [])
+    .filter((call) => call.function?.name)
+    .map((call) => [call.index, call.function.name]);
+  assert.deepEqual(names, [[0, bridge + "_note_add"], [1, "read"]]);
+  assert.match(out, /: heartbeat\n\n/);
+});

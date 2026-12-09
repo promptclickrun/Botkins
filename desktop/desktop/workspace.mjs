@@ -2985,7 +2985,10 @@ export class Workspace {
     }
 
     const modelSource = typeof model === "object" && model ? String(model.source ?? "") : "";
+    // The Botkins harness's Next engine names Botkins' tools its own way: the gateway can't mark them.
+    const claudeGateway = !(provider?.id === "botkins" && provider.engineFor?.() === "next");
     const isClaudeGateway =
+      claudeGateway &&
       (provider?.id === "copilot" || PI_RUNTIMES.has(provider?.id)) &&
       (modelSource === "claude" || modelSource === "botkins-claude");
     const hasActiveGatewayDeferral =
@@ -2995,6 +2998,7 @@ export class Workspace {
       providerId: provider?.id ?? "",
       model,
       settings: this.state.settings,
+      claudeGateway,
       // A session that began finding tools on demand goes on so, also in a turn with none to find (sessionLoading).
       hasDeferred: keepDeferral || deferredTools.length > 0 || (isClaudeGateway && (hasMcpServers || hasActiveGatewayDeferral)),
     });
@@ -3417,7 +3421,9 @@ export class Workspace {
     // Botkins harness run the hooks in Botkins' approval step: providers/pi/index.mjs,
     // providers/botkins/gate.mjs). The others get its skills only.
     const fullPlugins = PLUGIN_RUNTIMES.has(provider.id);
-    const liveOAuth = PI_RUNTIMES.has(provider.id);
+    // The Botkins harness's Next engine can't renew a sign-in mid-session: its servers get the
+    // current token when the session opens (providers/sessions.mjs serversWithTokens), as OpenCode's do.
+    const liveOAuth = PI_RUNTIMES.has(provider.id) && provider.engineFor?.() !== "next";
     const pluginSpec = allowPlugins
       ? await this.plugins.session(bot, chat, { skillsOnly: !fullPlugins, liveOAuth })
       : { directories: [], mcpServers: {}, hooks: undefined };

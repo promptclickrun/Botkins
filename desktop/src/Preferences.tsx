@@ -141,6 +141,15 @@ const TOOL_LOADING_HELP: Record<NonNullable<Values["toolLoading"]>, string> = {
   deferred: "Loads extra tools only when a bot searches for them.",
 };
 
+const HARNESS_ENGINE_CHOICES: { id: NonNullable<Values["harnessEngine"]>; name: string }[] = [
+  { id: "standard", name: "Standard" },
+  { id: "next", name: "Next" },
+];
+const HARNESS_ENGINE_HELP: Record<NonNullable<Values["harnessEngine"]>, string> = {
+  standard: "The Botkins harness runs on its standard engine.",
+  next: "Preview: the Botkins harness runs on its next engine, installed on first use. A chat's next reply uses it.",
+};
+
 const MODEL_METER_CHOICES: { id: NonNullable<Values["modelMeter"]>; name: string }[] = [
   { id: "auto", name: "Auto" },
   { id: "on", name: "On" },
@@ -198,6 +207,17 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
           </details>
         </div>
       </div>
+      {harness === "botkins" && settings.harnessEngine !== undefined && (
+        <div className="set-row">
+          <div className="set-label">
+            <span className="set-name">Harness engine</span>
+            <small>{HARNESS_ENGINE_HELP[settings.harnessEngine]}</small>
+          </div>
+          <div className="set-control">
+            <Choices label="Harness engine" value={settings.harnessEngine} options={HARNESS_ENGINE_CHOICES} onChange={(harnessEngine) => void change({ harnessEngine }).catch(fail)} />
+          </div>
+        </div>
+      )}
       <div className="set-row">
         <div className="set-label">
           <span className="set-name">Tool loading</span>

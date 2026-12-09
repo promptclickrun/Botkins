@@ -16,6 +16,10 @@
 //   POST /key/<provider>/chat/completions | /responses     → OpenRouter, Azure Foundry or an
 //                                                           OpenAI endpoint, with the key the
 //                                                           person gave (providers/keyed)
+//   POST /next/<any route above>                           → the same route, for the Botkins
+//                                                           harness's Next engine: its own
+//                                                           prompt text and tools are taken out
+//                                                           first (next-scrub.mjs)
 //
 // No plan's sign-in, and no key, passes through a harness: it is added here (or stays in the
 // program that holds it), for the one request that needs it.
@@ -31,6 +35,9 @@ import { COPILOT_ENDPOINTS, copilotBody, copilotHeaders, copilotUrl } from "./co
 import { completion } from "./opencode.mjs";
 import { KEYED, KEY_PATHS } from "../providers/keyed/config.mjs";
 import { speedLedger } from "../pricing/index.mjs";
+import { scrubNextRequest, trustedPrompts as appTrustedPrompts, UntrustedPrompt } from "./next-scrub.mjs";
+import { bridgeRoute, renameAnswer, toModelNames } from "./next-names.mjs";
+import { filterResults, resultFilters as appResultFilters, UncheckedResults } from "./next-results.mjs";
 
 const MAX_BODY = 64 * 1024 * 1024;
 
@@ -47,8 +54,8 @@ export class Gateway {
    * @param options.settleMs How long such a run must have waited before it takes a request (tests pass 0).
    * @param options.fetch, options.launch  For tests.
    */
-  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger } = {}) {
-    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger });
+  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger, trustedPrompts = appTrustedPrompts, resultFilters = appResultFilters } = {}) {
+    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger, trustedPrompts, resultFilters });
     // Loopback relay stabilizing Claude Code's outbound POST /v1/messages request bodies for prompt caching.
     this.relay = claude ? new ClaudeRelay({ log }) : null;
     // Per-session cache-safe tool deferral registry for the Claude gateway path.
@@ -153,7 +160,15 @@ export class Gateway {
       const body = JSON.stringify(anthropic ? { type: "error", error: { type, message } } : { error: { message, type, code: type } });
       response.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }).end(body);
     };
-    const path = new URL(request.url, "http://127.0.0.1").pathname.replace(/\/+$/, "");
+    let path = new URL(request.url, "http://127.0.0.1").pathname.replace(/\/+$/, "");
+    // The Next engine's requests: the same routes, cleaned of the engine's own text first. A
+    // session's bridge name comes in the route (/next/b/<bridge>/...), for stable tool names.
+    const next = path.startsWith("/next/");
+    let bridge = null;
+    if (next) {
+      ({ bridge, path } = bridgeRoute(path.slice("/next".length)));
+      path ??= "/not-found";
+    }
     const anthropic = path.startsWith("/claude") || path === "/copilot/v1/messages";
     try {
       // A page in a browser must never reach a plan: one that names an origin is turned away unread.
@@ -167,12 +182,39 @@ export class Gateway {
         if (size > MAX_BODY) throw new PlanError(413, "request_too_large", "The request is too large.");
         chunks.push(chunk);
       }
-      const raw = Buffer.concat(chunks).toString("utf8");
+      let raw = Buffer.concat(chunks).toString("utf8");
       let body;
       try {
         body = JSON.parse(raw);
       } catch {
         throw new PlanError(400, "invalid_request_error", "The request isn't JSON.");
+      }
+      if (next) {
+        const api = path.endsWith("/messages") ? "messages" : path.endsWith("/responses") ? "responses" : "chat";
+        try {
+          scrubNextRequest(body, api, this.trustedPrompts);
+        } catch (error) {
+          if (!(error instanceof UntrustedPrompt)) throw error;
+          // Refused, never forwarded: the log names the reason only, never the text.
+          this.log("gateway: refused a Botkins harness (Next) request: " + error.reason + ".");
+          throw new PlanError(400, "invalid_request_error", error.message);
+        }
+        // The engine's own tool results and MCP results get the session's secret scrubbing and
+        // post-tool hooks before the model sees them (next-results.mjs), as the Standard Gate gives them.
+        try {
+          await filterResults(body, api, bridge && this.resultFilters.get(bridge));
+        } catch (error) {
+          if (!(error instanceof UncheckedResults)) throw error;
+          this.log("gateway: refused a Botkins harness (Next) request: tool results with no session to check them.");
+          throw new PlanError(400, "invalid_request_error", error.message);
+        }
+        // The model sees one stable name for Botkins' tools, so its prompt cache holds across chats;
+        // the engine gets its own names back in the answer.
+        if (bridge) {
+          body = toModelNames(body, bridge);
+          renameAnswer(response, bridge);
+        }
+        raw = JSON.stringify(body);
       }
       // The runtime hanging up ends the work behind the request.
       const gone = new AbortController();

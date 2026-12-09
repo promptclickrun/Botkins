@@ -403,12 +403,15 @@ export function toolLoadingFor(settings, harnessId = "") {
  * defers on the Botkins harness only, `"always"` and `"deferred"` apply to every harness. Native Copilot / Claude Code tool search are never selected by default
  * because they mutate the active tool list mid-session and invalidate prompt caches.
  */
-export function resolveDeferralMode({ providerId = "", model = null, settings = null, hasDeferred = false } = {}) {
+export function resolveDeferralMode({ providerId = "", model = null, settings = null, hasDeferred = false, claudeGateway = true } = {}) {
   if (!hasDeferred) return "all";
   if (toolLoadingFor(settings, providerId) !== "deferred") return "all";
 
   const source = typeof model === "object" && model ? String(model.source ?? "") : "";
+  // `claudeGateway: false`: the runtime sends Botkins' tools under names of its own (the Botkins
+  // harness's Next engine), so the gateway can't mark them; the bridge finds them instead.
   const isClaudeGateway =
+    claudeGateway &&
     ["copilot", "pi", "botkins", "omp"].includes(providerId) &&
     (source === "claude" || source === "botkins-claude");
   if (isClaudeGateway) return "claude-gateway";

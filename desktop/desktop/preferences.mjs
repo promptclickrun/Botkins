@@ -18,6 +18,8 @@ import { taskFiltersField } from "./link/task-factory.mjs";
 export { DEFAULT_TOOL_LOADING, TOOL_LOADING_VALUES, toolLoadingField };
 /** The model meter's choices (Settings › General › Advanced). */
 export const MODEL_METER_VALUES = ["auto", "on", "off"];
+/** The Botkins harness's engines (Settings › Harness): "standard" (Pi's libraries, the default) or "next" (providers/botkins/next). */
+export const HARNESS_ENGINE_VALUES = ["standard", "next"];
 
 // The app's themes, each in light and dark, and the fonts a person can read it in
 // (desktop/themes.json, written by scripts/build-themes.mjs; the same as the phone app's). The
@@ -341,6 +343,9 @@ export const defaultSettings = {
   // the last tool result of each round (providers/botkins/capabilities/meter.capability.mjs). "auto" (the
   // default) is on for frontier models (those with an xhigh or max thinking level), "on" or "off".
   modelMeter: "auto",
+  // The engine that runs the Botkins harness: "standard" (the default) or "next" (providers/botkins/next).
+  // Both keep the provider id `botkins`; a change takes effect on the chat's next turn.
+  harnessEngine: "standard",
   clarify: ["missing"],
   clarificationInstructions: "",
   notifications: {
@@ -665,6 +670,10 @@ export function changeSettings(settings, patch) {
       case "modelMeter":
         if (!MODEL_METER_VALUES.includes(value)) throw new Error("Choose auto, on or off for the model meter.");
         next.modelMeter = value;
+        break;
+      case "harnessEngine":
+        if (!HARNESS_ENGINE_VALUES.includes(value)) throw new Error("Choose standard or next for the Botkins harness engine.");
+        next.harnessEngine = value;
         break;
       case "toolLoading":
         if (!TOOL_LOADING_VALUES.includes(value))

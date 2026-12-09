@@ -37,6 +37,16 @@ const MODEL_METER_HELP: Record<"auto" | "on" | "off", string> = {
   off: "Models don't see their own usage.",
 };
 
+// The Botkins harness's engines, as Settings › General › Harness has them on the computer.
+const HARNESS_ENGINE_OPTIONS = [
+  { value: "standard", label: "Standard" },
+  { value: "next", label: "Next" },
+];
+const HARNESS_ENGINE_HELP: Record<"standard" | "next", string> = {
+  standard: "The Botkins harness runs on its standard engine.",
+  next: "Preview: the Botkins harness runs on its next engine, installed on first use. A chat's next reply uses it.",
+};
+
 /** Settings › Harness: what runs a bot's turn around the model. The choice is the computer's. */
 export default function HarnessSettings() {
   const settings = useSettings();
@@ -107,6 +117,16 @@ export default function HarnessSettings() {
           A chat keeps its conversation when you switch. Its next reply starts on the other harness.
         </T>
       </View>
+      {settings.harness === "botkins" && settings.harnessEngine !== undefined && (
+        <View>
+          <Group>
+            <ChoiceMenu title="Harness engine" value={settings.harnessEngine} options={HARNESS_ENGINE_OPTIONS} onChange={(value) => void attempt(api.setPreferences({ harnessEngine: value as "standard" | "next" }))} />
+          </Group>
+          <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
+            {HARNESS_ENGINE_HELP[settings.harnessEngine]}
+          </T>
+        </View>
+      )}
       {settings.toolLoading !== undefined && (
         <View>
           <Group>

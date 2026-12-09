@@ -6,6 +6,82 @@ runs every model and plan on the Pi libraries Botkins ships (`@earendil-works/pi
 `pi-agent-core`, `pi-ai`, `pi-mcp`). It has full parity with the Pi harness. It is built so a new
 Botkins feature that needs harness support is one capability module.
 
+## Engines
+
+Settings › Harness › Harness engine (`settings.harnessEngine`, `botkins preferences set harnessEngine standard|next`)
+chooses what runs the Botkins harness. Both keep the provider id `botkins`, so chats, usage rows and the
+model picker say Botkins harness. A change applies on a chat's next turn: the conversation the other
+engine ran is told again from Botkins' own transcript (`engines.json` remembers which engine ran each).
+Going back to Standard deletes Standard's own copy of the conversation, which is missing the Next turns.
+
+- **Standard** (the default): the Pi libraries in the harness host process, described below.
+- **Next** (`providers/botkins/next`): OpenCode's server, MIT licensed (THIRD-PARTY-NOTICES.txt), reusing
+  `providers/opencode` for sessions, events, approvals, the tool bridge, usage, stop and compaction.
+  - *Install.* The pinned release (`next/install.mjs` `ENGINE`, with each archive's SHA-256) is used from
+    `botkins-harness/next/bin/<version>` first, then from PATH only when it is exactly that version,
+    else downloaded there and checked. Any other version, prerelease or custom build is refused; PATH
+    is never a silent fallback. A download that sends nothing for a minute, or takes over ten, is
+    stopped; while it runs, the waiting turn's status says the engine is being installed.
+  - *Isolation.* HOME and XDG_CONFIG/DATA/STATE/CACHE_HOME point at `botkins-harness/next/engine/`, every
+    `OPENCODE_*` and model key of the parent is dropped, and project config and Claude Code files are
+    off (`next/config.mjs` `engineEnv`). The person's `~/.config/opencode`, `~/.local/share/opencode`,
+    `~/.opencode`, a project `opencode.json` or `.opencode/`, AGENTS.md and CLAUDE.md never load.
+    Only the server runs this way: each session's shell commands get the person's own home, XDG
+    folders, PATH and locale (`shellEnv`, set with the engine's session environment call), so git
+    and gh read the person's settings. Both the shell and the engine get only Standard's env
+    allowlist: no key or token from the app's environment reaches either.
+  - *Prompt.* Each session runs as its own hidden primary agent whose `system` is `botkinsHarnessPrompt`
+    for its model and flags, with the bot's instructions, skills and memory. `build`, `plan`, `general`
+    and `explore` are disabled. The prompt is built from the same sections as Standard's (Pi's tool
+    rules, the project's AGENTS.md through Pi's own loader, `<cwd>`), so the two engines' prompts
+    differ only in the tool list and tool names (test: `parity:` in botkins-next-engine.test.mjs).
+    Since every agent sets `system`, the engine's model-family prompts never apply.
+  - *Gateway check.* Next's connections use the gateway's `/next/...` routes (harness/next-scrub.mjs,
+    pinned to `ENGINE.version`). A request goes on only when its system content is exactly one
+    prompt the Next engine wrote (the shared `trustedPrompts` registry: each session's agent prompt
+    and the compaction prompt) followed by nothing but the engine's known blocks (`# Your Model`,
+    the date and `<env>` block, the worktree hint), which are taken out. Anything else (unknown
+    text, a missing delimiter, a prompt Botkins didn't write, extra system messages) is refused with
+    a Botkins error and logged by reason only, never forwarded. Tools that name the engine are
+    dropped, and the engine's sentence in the shell tool is taken out. The engine's `title` and
+    `summary` helpers are off; its compaction agent runs Standard's compaction prompt.
+  - *Reach.* The session's rules deny the engine's code runner, skills, web search, web fetch,
+    browser, subagents and `opencode_*` tools (`ENGINE_DENIED`), and the gateway drops them too.
+    Botkins' tools (its own web tools included), `update_plan` and `subagent_run` come through the
+    bridge. GPT models get the engine's `patch` tool in place of `edit` and `write`, and their prompt
+    names it (`fileTools`).
+  - *Stable tool names.* The bridge's name is per session, which would make every new chat's request
+    start differently and miss the model's prompt cache. The route carries the session's bridge
+    (`/next/b/<bridge>/...`); the gateway sends the model `botkins_<tool>` (as Standard does) and
+    renames tool names in the answer back for the engine (harness/next-names.mjs). The rewrite reads
+    the protocol: whole stream events however the network splits them, a chat tool name split over
+    several deltas joined and renamed in its first delta, and whole JSON answers.
+  - *Hooks and secrets.* Botkins' bridge tools run through the plugin pre/post-tool hooks and secret
+    scrubbing (next/hooks.mjs, the Gate's logic). The engine's own tools and MCP tools get the same:
+    with a pre-tool hook, every one of them (read, grep, glob, list, shell, file changes, question,
+    MCP) asks first, and the hook decides with the call's real arguments, approve-all included. A
+    hook that changes a call's arguments gets the call refused, with the changed arguments for the
+    model to call again, since the engine can only run a call as the model wrote it. Their results
+    pass the gateway, which runs the session's result filter (harness/next-results.mjs: secret
+    scrubbing and post-tool hooks) on every tool result before the model sees it; a request with
+    tool results and no session filter is refused. MCP sign-ins are given as tokens when the
+    session opens (`liveOAuth` is off on Next).
+  - *Auth.* The engine's providers are Botkins' gateway connections (`engineProviders`), holding only
+    the run's gateway secret, in a 0600 config that is removed when the engine stops. A connection
+    whose API the engine can't speak is left out. Each session's connections are its own entries
+    (`<name>--<scope>`), because the gateway address is per session (Claude's `/s/<chat>`, a speed's path).
+  - *Release.* `releaseSessions` and a single release from outside close idle Next sessions now, and
+    busy or still-starting ones when their turn ends (`live` tracks every session from open to close).
+    The pool's own idle and capacity releases stay with Standard. A closed session's connections and
+    agent leave the config, and the file on disk is rewritten at once, unless a newer session of the
+    same chat owns them. An agent's id comes only from its prompt, connections and compaction, so it
+    stays the same across a session's start.
+  - *Compaction.* `compaction.triggerPercent` becomes the engine's `compaction.buffer` (the share of
+    the window kept free). `keepPercent` has no equivalent and is not mapped.
+  - *Tool search.* Claude models use the bridge's tool_search, not the gateway's in-request deferral,
+    because the engine names Botkins' tools with the bridge prefix.
+  - `node test/botkins-next-live.mjs` runs one real turn on the pinned engine against a stand-in model.
+
 ## Processes
 
 ```
