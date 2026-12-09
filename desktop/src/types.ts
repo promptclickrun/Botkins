@@ -2148,6 +2148,9 @@ declare global {
       thumbnailChatPath(path: string, size?: number): Promise<{ data: string; mime: string } | null>;
       artifactMedia(id: string, localPath?: string): Promise<string>;
       closeArtifactMedia(url: string): Promise<void>;
+      /** An HTML file's text, kept to be drawn in a view's sandbox while its preview is open: the frame id to load. */
+      openFilePage(html: string): Promise<string>;
+      closeFilePage(id: string): Promise<void>;
       /** Copies an artifact (also one on a paired computer) to this computer and opens it, or saves it where the person picks. */
       artifactCopy(id: string, action: "open" | "save", localPath?: string): Promise<{ saved: boolean; path?: string }>;
       /** Shares an artifact or local media file via native macOS ShareMenu, or reveals a local copy on other platforms. */

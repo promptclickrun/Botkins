@@ -6,6 +6,10 @@
 // navigation), no way to reach the app except the few messages read here, and only the data its
 // own bot gave it. The bridge is the same `window.botkins` the desktop app gives a page
 // (desktop/desktop/frames.mjs), so a page written for the computer runs here unchanged.
+import { type FrameLook, frameLook, lookStyle, schemeMeta } from "../../link-host/frame-look.mjs";
+import { unshadow } from "../../link-host/unshadow.mjs";
+
+export { type FrameLook, frameLook, unshadow };
 
 /** What a view's page may do: run its own inline code and styles and show inline pictures. Nothing loads from anywhere. */
 export const FRAME_CSP = [
@@ -101,19 +105,86 @@ export const NESTED_FRAME_GUARD = String.raw`  (() => {
     // string can be swapped by a page.)
     const codeAt = un(String.prototype.charCodeAt);
     const sliceOf = un(String.prototype.slice);
-    const WORD = "shadowroot";
+    const isSpace = (c) => c === 9 || c === 10 || c === 12 || c === 13 || c === 32;
+    const wordAt = (s, i, w) => {
+      if (i + w.length > s.length) return false;
+      for (let j = 0; j < w.length; j++) if ((codeAt(s, i + j) | 32) !== (codeAt(w, j) | 32)) return false;
+      return true;
+    };
+    const TAG = "<template";
+    // Written markup as the parser will read it: each <template> tag's shadowroot… attribute names get
+    // "data-no-" before them; scripts and text are left alone. A tag that isn't ended yet (or the start
+    // of "<template" at the very end) is never handed to the parser: it is held back and read again with
+    // the next write, so neither a later write nor the page's markup after the script can finish it.
+    let held = "";
     const plain = (value) => {
-      const html = "" + value;
+      const s = held + value;
       let out = "";
       let from = 0;
-      for (let i = 0; i + WORD.length <= html.length; i++) {
-        let hit = true;
-        for (let j = 0; j < WORD.length && hit; j++) hit = (codeAt(html, i + j) | 32) === codeAt(WORD, j);
-        if (!hit) continue;
-        out += sliceOf(html, from, i) + "data-no-";
-        from = i;
+      let cut = s.length;
+      for (let k = 1; k < TAG.length && k <= s.length; k++) if (wordAt(s, s.length - k, sliceOf(TAG, 0, k))) cut = s.length - k;
+      for (let at = 0; at < s.length; at++) {
+        if (!wordAt(s, at, TAG)) continue;
+        let i = at + TAG.length;
+        if (i < s.length) {
+          const c = codeAt(s, i);
+          if (!isSpace(c) && c !== 47 && c !== 62) continue;
+        }
+        const names = [];
+        let ended = false;
+        while (i < s.length) {
+          const c = codeAt(s, i);
+          if (c === 62) {
+            ended = true;
+            break;
+          }
+          if (isSpace(c) || c === 47) {
+            i++;
+            continue;
+          }
+          const start = i;
+          i++;
+          while (i < s.length) {
+            const d = codeAt(s, i);
+            if (isSpace(d) || d === 47 || d === 62 || d === 61) break;
+            i++;
+          }
+          names[names.length] = start;
+          let j = i;
+          while (j < s.length && isSpace(codeAt(s, j))) j++;
+          if (j >= s.length || codeAt(s, j) !== 61) {
+            i = j;
+            continue;
+          }
+          j++;
+          while (j < s.length && isSpace(codeAt(s, j))) j++;
+          if (j >= s.length) {
+            i = j;
+            break;
+          }
+          const q = codeAt(s, j);
+          if (q === 34 || q === 39) {
+            let e = j + 1;
+            while (e < s.length && codeAt(s, e) !== q) e++;
+            i = e < s.length ? e + 1 : s.length;
+          } else {
+            while (j < s.length && !isSpace(codeAt(s, j)) && codeAt(s, j) !== 62) j++;
+            i = j;
+          }
+        }
+        if (!ended) {
+          cut = at;
+          break;
+        }
+        for (let n = 0; n < names.length; n++) {
+          if (!wordAt(s, names[n], "shadowroot")) continue;
+          out += sliceOf(s, from, names[n]) + "data-no-";
+          from = names[n];
+        }
+        at = i;
       }
-      return out + sliceOf(html, from);
+      held = sliceOf(s, cut);
+      return out + sliceOf(s, from, cut);
     };
     const writeTo = un(Document.prototype.write);
     for (const name of ["write", "writeln"]) {
@@ -121,7 +192,7 @@ export const NESTED_FRAME_GUARD = String.raw`  (() => {
         value: function (...parts) {
           let text = "";
           for (let i = 0; i < parts.length; i++) text += parts[i];
-          return writeTo(this, plain(text) + (name === "writeln" ? "\n" : ""));
+          return writeTo(this, plain(name === "writeln" ? text + "\n" : text));
         },
         writable: false,
         configurable: false,
@@ -194,6 +265,8 @@ const BRIDGE = String.raw`(() => {
   const stated = new Set();
   let seq = 0;
   let mode = __MODE__;
+  // Only a page that takes the app's look (frame-look.mjs) is given the app's scheme: a page's own stays its own.
+  const look = __LOOK__;
   // Nothing here talks peer to peer either: the policy can't say so, so the ways in are removed.
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "WebSocket", "EventSource", "WebTransport", "Worker", "SharedWorker"]) {
     try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); } catch (e) {}
@@ -212,8 +285,8 @@ const BRIDGE = String.raw`(() => {
     if (m.type === "theme") {
       mode = m.mode === "dark" ? "dark" : "light";
       root.dataset.theme = mode;
-      root.style.colorScheme = mode;
-      for (const [name, value] of Object.entries(m.colors || {})) if (/^--[a-z-]+$/.test(name)) root.style.setProperty(name, String(value));
+      if (look === "app") root.style.colorScheme = mode;
+      if (look !== "own") for (const [name, value] of Object.entries(m.colors || {})) if (/^--[a-z-]+$/.test(name)) root.style.setProperty(name, String(value));
       for (const fn of themed) { try { fn(mode); } catch (e) {} }
     } else if (m.type === "state") {
       // Someone else changed the panel's state.
@@ -284,10 +357,11 @@ const BRIDGE = String.raw`(() => {
   post("ready");
 })();`;
 
+// In :where(), so any rule of the page's own wins.
 const BASE_STYLE =
-  'font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:var(--ink);-webkit-text-size-adjust:100%}' +
-  "html,body{margin:0;background:transparent;overflow-wrap:break-word}" +
-  "img,svg,canvas,video{max-width:100%}";
+  ':where(:root){font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;-webkit-text-size-adjust:100%}' +
+  ":where(html,body){margin:0;overflow-wrap:break-word}" +
+  ":where(img,svg,canvas,video){max-width:100%}";
 
 // Padding on the root element: a page rarely styles it, so the room stays when the bot's own body has padding of its own.
 const clampInset = (value?: number) => (typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(400, Math.round(value))) : 0);
@@ -305,7 +379,13 @@ const frameInsets = (top?: number, bottom?: number) => {
  * `bottom` reserve room at the edges in that view so content starts below floating controls and
  * scrolls above the home indicator; the page can read them as `--inset-top` and `--inset-bottom`.
  */
+/** Fills the bridge's markers in one pass, so a marker's words inside the page's data are never replaced. */
+export function fillBridge(template: string, values: Record<string, string>): string {
+  return template.replace(/__([A-Z]+)__/g, (marker, name: string) => (Object.hasOwn(values, name) ? values[name]! : marker));
+}
+
 export function framePage(html: string, data: unknown, theme: FrameTheme, options: { fill?: boolean; top?: number; bottom?: number } = {}): string {
+  const look: FrameLook = frameLook(html);
   const vars = Object.entries(theme.colors)
     .filter(([name, value]) => /^--[a-z-]+$/.test(name) && /^[#(),.%\sa-zA-Z0-9-]*$/.test(value))
     .map(([name, value]) => name + ":" + value)
@@ -314,10 +394,13 @@ export function framePage(html: string, data: unknown, theme: FrameTheme, option
     '<meta charset="utf-8">' +
     '<meta http-equiv="Content-Security-Policy" content="' + FRAME_CSP + '">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1' + (options.fill ? "" : ", maximum-scale=1, user-scalable=no") + '">' +
-    "<style>:root{color-scheme:" + theme.mode + ";" + vars + ";" + BASE_STYLE + (options.fill ? frameInsets(options.top, options.bottom) : "html{overflow:hidden}") + "</style>" +
-    "<script>" + NESTED_FRAME_GUARD + "\n" + BRIDGE.replace("__DATA__", () => inlineJson(data)).replace("__MODE__", () => JSON.stringify(theme.mode)) + "</script>";
+    schemeMeta(html) +
+    "<style>:root{" + vars + "}" + BASE_STYLE + lookStyle(look, theme.mode) + (options.fill ? frameInsets(options.top, options.bottom) : "html{overflow:hidden}") + "</style>" +
+    // The guard runs in a script of its own, so nothing in the bridge's script can stop it.
+    "<script>" + NESTED_FRAME_GUARD + "</script>" +
+    "<script>" + fillBridge(BRIDGE, { DATA: inlineJson(data), MODE: JSON.stringify(theme.mode), LOOK: JSON.stringify(look) }) + "</script>";
   // The policy has to come before anything of the bot's, so the head is always the app's own.
-  return "<!doctype html><html><head>" + head + "</head><body>" + html + "</body></html>";
+  return "<!doctype html><html><head>" + head + "</head><body>" + unshadow(html) + "</body></html>";
 }
 
 export type FrameMessage =
