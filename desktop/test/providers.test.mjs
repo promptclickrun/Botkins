@@ -1103,13 +1103,17 @@ test("a Copilot model carries the limits, abilities, maker and price class GitHu
 
 test("a Copilot model keeps the abilities GitHub says it lacks and drops limits that are not real", async (t) => {
   const fake = fakeClient(undefined, {
-    models: [{ id: "small", capabilities: { limits: { max_context_window_tokens: 0, max_prompt_tokens: "big", max_output_tokens: 8192 }, supports: { vision: false, tool_calls: false } } }],
+    models: [
+      { id: "small", capabilities: { limits: { max_context_window_tokens: 0, max_prompt_tokens: "big", max_output_tokens: 8192 }, supports: { vision: false, tool_calls: false } } },
+      { id: "camel", supportedReasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "medium", capabilities: { supports: { vision: true, toolCalls: true } } },
+    ],
   });
   const copilot = new CopilotProvider({ connect: fake.client });
   t.after(() => copilot.stop());
-  const [small] = await copilot.models();
+  const [small, camel] = await copilot.models();
   assert.deepEqual([small.vision, small.tools, small.maxOutput], [false, false, 8192]);
   assert.equal("contextWindow" in small || "maxPrompt" in small, false);
+  assert.deepEqual([camel.vision, camel.tools, camel.efforts, camel.defaultEffort], [true, true, ["low", "medium", "high", "xhigh"], "medium"]);
 });
 
 test("Copilot's model details reach the workspace's catalog and the context meter's limit", async (t) => {
