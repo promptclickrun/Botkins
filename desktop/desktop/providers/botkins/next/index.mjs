@@ -325,7 +325,7 @@ export class NextSession extends OpenCodeSession {
   }
   async switchModel(selection) {
     this.model = { ...selection };
-    if (!this.sessionId) return;
+    if (!this.sessionId || this.needsSync) return;
     const api = await this.provider.server();
     // The prompt is the model's own (resolvePromptProfile), so a new model gets its agent too.
     const agent = await this.agent();
@@ -369,6 +369,7 @@ export class NextSession extends OpenCodeSession {
     if (!this.canPark()) return await this.dispose();
     this.parked = true;
     this.handlers.clear();
+    this.provider.detach(this);
     // Keep the endpoint alive for reuse while refusing out-of-turn tool calls.
     this.bridge?.close();
     await this.provider.park(this);
@@ -382,9 +383,9 @@ export class NextSession extends OpenCodeSession {
     clearTimeout(this.idleTimer);
     this.idleTimer = null;
     if (this.provider.warm.get(this.id) === this) this.provider.warm.delete(this.id);
-    const replaced = [...this.provider.live].some((other) => other !== this && other.id === this.id);
-    await super.close({ keepBridge: replaced });
-    if (!replaced && !this.spec.temporary) this.provider.bridge?.forget(this.provider.id + ":" + this.id);
+    const hasReplacement = () => [...this.provider.live].some((other) => other !== this && other.id === this.id);
+    await super.close({ keepBridge: hasReplacement() });
+    if (!hasReplacement() && !this.spec.temporary) this.provider.bridge?.forget(this.provider.id + ":" + this.id);
     this.provider.results.delete(this.bridgeName, this.resultFilter);
     this.provider.timings.delete(this.bridgeName, this.timingHook);
     this.provider.forget(this);
@@ -465,12 +466,15 @@ export class NextEngine extends OpenCodeProvider {
   }
   onServerExit() {
     super.onServerExit();
-    for (const session of this.warm.values()) {
+    const parked = [...this.warm.values()];
+    this.warm.clear();
+    this.writtenConfig = null;
+    for (const session of parked) {
       clearTimeout(session.idleTimer);
       session.idleTimer = null;
       session.parked = false;
     }
-    this.warm.clear();
+    return Promise.all(parked.map((session) => session.dispose().catch(() => {})));
   }
   /** The environment the bot's shell commands start from: the person's own. */
   async shellBase() {

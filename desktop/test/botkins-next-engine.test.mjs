@@ -924,9 +924,11 @@ test("warm Next reuse: steady-state turn 2 does 0 config writes, 0 agent polls, 
   const writesAfterT1 = configWrites;
   assert.equal(writesAfterT1, 1);
   await s1.close();
-  // Closing a non-temporary session parks it warm: 0 config writes and 0 bridge DELETEs on close.
+  // Closing a non-temporary session parks it warm: 0 config writes, 0 bridge DELETEs, and detaches SSE stream.
   assert.equal(configWrites, writesAfterT1);
   assert.equal(next.warm.size, 1);
+  assert.equal(next.open.size, 0, "parked session detaches from open so idle SSE stream closes");
+  assert.equal(next.stream, null, "idle SSE stream closed while all sessions are parked");
   assert.ok(!log.requests.some(([method, path]) => method === "DELETE" && path.startsWith("/api/experimental/mcp/")));
 
   // Turn 2: unchanged spec, prompt, providers, compaction, and MCP config -> 0 config writes, 0 polls, 0 PUTs.
@@ -1153,4 +1155,113 @@ test("Next emits first-request turn.timing phases (host, session, request, respo
   assert.equal(timingEvents.length, beforeOut);
   await session.close({ discard: true });
   void nextRef;
+});
+
+test("onServerExit disposes parked warm sessions without HTTP calls and purges all secrets, filters, and bridge endpoints", async (t) => {
+  const { provider, next, dirs, bridge, log } = await nextSetup(t);
+  const tool = defineTool("x", { description: "x", parameters: { type: "object", properties: {} }, handler: async () => "ok" });
+  const handlers = { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) };
+
+  const a = await provider.openSession(spec({ sessionId: "exit-a", instructions: "Prompt exit-a", tools: [tool], handlers }));
+  await a.send({ prompt: "A" });
+  await a.close();
+  const b = await provider.openSession(spec({ sessionId: "exit-b", instructions: "Prompt exit-b", tools: [tool], handlers }));
+  await b.send({ prompt: "B" });
+  await b.close();
+  assert.equal(next.warm.size, 2);
+  assert.equal(next.live.size, 2);
+
+  // Simulate unexpected engine server exit (as child.on("close") runs).
+  const reqBefore = log.requests.length;
+  next.running = null;
+  next.open.clear();
+  await next.onServerExit();
+
+  assert.equal(log.requests.length, reqBefore, "onServerExit makes no HTTP calls to dead server");
+  assert.equal(next.warm.size, 0);
+  assert.equal(next.live.size, 0);
+  assert.equal(next.scoped.size, 0);
+  assert.equal(next.bySession.size, 0);
+  assert.equal(next.agentPrompts.size, 0);
+  for (const s of [a, b]) {
+    assert.equal(next.trusted.byKey.has(next.trustKey(s.agentName)), false);
+    assert.equal(next.results.get(s.bridgeName), undefined);
+    assert.equal(next.timings.get(s.bridgeName), undefined);
+    assert.equal(bridge.kept.has(next.id + ":" + s.id), false);
+  }
+  assert.equal(bridge.endpoints.size, 0);
+  const onDisk = readFileSync(dirs.file, "utf8");
+  assert.doesNotMatch(onDisk, /Prompt exit-[ab]/);
+  assert.ok(!onDisk.includes(SECRET));
+  assert.deepEqual(JSON.parse(onDisk).providers, {});
+});
+
+test("setMode and switchModel before send on a reopened warm session defer to syncWarm and recover cleanly if the server lost the session", async (t) => {
+  const { provider, log } = await nextSetup(t);
+  const s1 = await provider.openSession(spec({ sessionId: "plan-recover" }));
+  await s1.send({ prompt: "Turn 1" });
+  await s1.close();
+
+  // Server lost the session while parked.
+  log.sessions.clear();
+  const reqBefore = log.requests.length;
+  const s2 = await provider.openSession(spec({
+    sessionId: "plan-recover",
+    established: true,
+    hasReplies: true,
+    history: () => [{ role: "user", text: "Turn 1" }, { role: "assistant", text: "ok" }],
+  }));
+  await s2.setMode("plan");
+  await s2.switchModel({ model: "gpt-5.5", source: "botkins-chatgpt" });
+  assert.equal(log.requests.length, reqBefore, "setMode and switchModel defer HTTP updates while needsSync is true");
+
+  await s2.send({ prompt: "Plan this" });
+  const [recovered] = log.sessions.values();
+  assert.ok(recovered.permissions.some((r) => r.action === "edit" && r.effect === "deny"), "plan mode applied on recovered session");
+  assert.deepEqual(recovered.model, { providerID: "botkins-chatgpt--" + providerScope("plan-recover"), id: "gpt-5.5" });
+  assert.match(log.prompts.at(-1).text, /<earlier-conversation>[\s\S]*Plan mode:/);
+  await s2.close({ discard: true });
+});
+
+test("doDispose recomputes replacement after awaiting DELETE so a concurrent new session keeps its bridge endpoint, and abort during 404 recovery does not post", async (t) => {
+  const { provider, next, bridge, log } = await nextSetup(t);
+  const tool = defineTool("x", { description: "x", parameters: { type: "object", properties: {} }, handler: async () => "ok" });
+  const handlers = { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) };
+
+  // 1. Race: old session begins dispose(), new session opens for the same chat while DELETE is in flight.
+  const old = await provider.openSession(spec({ sessionId: "race-chat", tools: [tool], handlers }));
+  await old.send({ prompt: "Hi" });
+  let releaseDelete;
+  const origDeleteMcp = next.deleteMcp.bind(next);
+  next.deleteMcp = async (...args) => {
+    await new Promise((resolve) => (releaseDelete = resolve));
+    return origDeleteMcp(...args);
+  };
+  const disposing = old.close({ discard: true });
+  while (!releaseDelete) await new Promise((resolve) => setTimeout(resolve, 5));
+  const fresh = await provider.openSession(spec({ sessionId: "race-chat", tools: [tool], handlers }));
+  await fresh.send({ prompt: "Fresh" });
+  releaseDelete();
+  await disposing;
+  assert.equal(bridge.kept.has(next.id + ":race-chat"), true, "new session's bridge endpoint was not forgotten by stale dispose");
+  next.deleteMcp = origDeleteMcp;
+  await fresh.close({ discard: true });
+
+  // 2. Abort during warm 404 recovery skips the retry POST /prompt.
+  const s1 = await provider.openSession(spec({ sessionId: "abort-recover" }));
+  await s1.send({ prompt: "Turn 1" });
+  await s1.close();
+  log.sessions.clear();
+  const s2 = await provider.openSession(spec({ sessionId: "abort-recover", established: true, hasReplies: true }));
+  const origRecover = s2.recoverMissingSession.bind(s2);
+  s2.recoverMissingSession = async () => {
+    const id = await origRecover();
+    await s2.abort();
+    return id;
+  };
+  const promptsBefore = log.prompts.length;
+  const res = await s2.send({ prompt: "Should not post" });
+  assert.deepEqual(res, { text: "" });
+  assert.equal(log.prompts.length, promptsBefore, "cancelled recovery never posts a prompt");
+  await s2.close({ discard: true });
 });

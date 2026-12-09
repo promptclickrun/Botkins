@@ -256,6 +256,10 @@ export class OpenCodeSession extends ProviderSession {
           if (!(this.reusedWarm && (error?.status === 404 || missingConversation(error)) && this.recoverMissingSession)) throw error;
           sessionId = await this.recoverMissingSession();
           await this.provider.listen();
+          if (this.stopRequested || this.closed) {
+            turn.ended = true;
+            return { text: "" };
+          }
           ({ data } = await api.post("/api/session/" + sessionId + "/prompt", payload()));
         }
         // Only an ending that comes after the message was handed over is this turn's.
@@ -535,17 +539,16 @@ export class OpenCodeSession extends ProviderSession {
   }
   async switchModel(selection) {
     this.model = { ...selection };
+    if (!this.sessionId || this.needsSync) return;
     const wanted = this.modelRef();
-    if (this.sessionId) {
-      await (await this.provider.server()).post("/api/session/" + this.sessionId + "/model", { model: wanted });
-      this.appliedModel = structuredClone(wanted);
-    }
+    await (await this.provider.server()).post("/api/session/" + this.sessionId + "/model", { model: wanted });
+    this.appliedModel = structuredClone(wanted);
   }
   async setMode(mode) {
     const next = mode === "plan" ? "plan" : "interactive";
     if (next === this.mode) return true;
     this.mode = next;
-    if (this.sessionId) {
+    if (this.sessionId && !this.needsSync) {
       const rules = this.rules();
       await (await this.provider.server()).patch("/api/session/" + this.sessionId, { permissions: rules });
       this.appliedRules = structuredClone(rules);
