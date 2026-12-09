@@ -77,7 +77,6 @@ import { canUseProject } from "./access";
 import { mentionKey, type DraftMention } from "./MentionMenu";
 import { refKey, RECORDS_ONLY_TEXT, withRail, type RailRef } from "./shared/composerRail";
 import { teammatesForBot } from "./composerAutocomplete";
-import { composeSlashPrompt, type DraftCommand } from "./slashCommand";
 import { applyAppearance, startAppearance } from "./appearance";
 import { BackdropLayer } from "./Backdrop";
 import { backdropOf } from "./themes";
@@ -425,8 +424,6 @@ function App() {
   const [draftMentions, setDraftMentions] = useState<Record<string, DraftMention[]>>({});
   // People, bots and pull requests picked there sit on the rail too; they join the text when sent (src/shared/composerRail.ts).
   const [draftRefs, setDraftRefs] = useState<Record<string, RailRef[]>>({});
-  // Slash commands, skills, and tools picked with "/" stay attached to the composer rail (src/slashCommand.ts).
-  const [draftCommands, setDraftCommands] = useState<Record<string, DraftCommand | null>>({});
   const [sending, setSending] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   // The side menu collapsed to icons; shown at once, then kept with the preferences.
@@ -851,7 +848,7 @@ function App() {
   }
   async function send(key: string, options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) {
     const fileCount = options?.attachments?.length ?? 0;
-    const rawPrompt = withRail(composeSlashPrompt(drafts[key] || "", draftCommands[key]), draftRefs[key]);
+    const rawPrompt = withRail((drafts[key] || "").trim(), draftRefs[key]);
     const prompt = rawPrompt || (fileCount === 1 ? "See the attached file." : fileCount > 1 ? "See the attached files." : draftMentions[key]?.length ? RECORDS_ONLY_TEXT : "");
     if (!prompt || prompt === "/" || sending) return;
     setSending(true);
@@ -861,7 +858,6 @@ function App() {
         args = parts?.[2]?.trim() || "";
       const clear = () => {
         setDrafts((prev) => ({ ...prev, [key]: "" }));
-        setDraftCommands((prev) => ({ ...prev, [key]: null }));
       };
       if (
         command === "config" ||
@@ -938,7 +934,6 @@ function App() {
         queued: new Set((state?.queued?.[id] ?? []).map(q => q.id)),
       } : undefined;
       const savedDraft = drafts[key];
-      const savedCommand = draftCommands[key] ?? null;
       const savedMentions = draftMentions[key];
       const savedRefs = draftRefs[key];
       clear();
@@ -948,7 +943,6 @@ function App() {
         await box.send(id, message, () => api.send(id, prompt, legacy ? { ...options, ...(agent && { agent }) } : { ...options, clientMessageId, ...(agent && { agent }) }), legacy);
       } catch (error) {
         setDrafts(prev => ({ ...prev, [key]: [savedDraft, prev[key]].filter(Boolean).join("\n") }));
-        if (savedCommand) setDraftCommands(prev => ({ ...prev, [key]: prev[key] ?? savedCommand }));
         if (savedMentions?.length) setDraftMentions(prev => ({
           ...prev, [key]: [...savedMentions, ...(prev[key] ?? []).filter(m => !savedMentions.some(old => mentionKey(old) === mentionKey(m)))],
         }));
@@ -975,13 +969,11 @@ function App() {
       setDrafts((prev) => ({ ...prev, [id]: prev.home || "", home: "" }));
       setDraftMentions((prev) => ({ ...prev, [id]: prev.home ?? [], home: [] }));
       setDraftRefs((prev) => ({ ...prev, [id]: prev.home ?? [], home: [] }));
-      setDraftCommands((prev) => ({ ...prev, [id]: prev.home ?? null, home: null }));
     }
     setModal("model");
   }
   function prefill(text: string) {
     setDrafts((p) => ({ ...p, [chatId]: text }));
-    setDraftCommands((p) => ({ ...p, [chatId]: null }));
     requestAnimationFrame(() =>
       document
         .querySelector<HTMLTextAreaElement>(
@@ -1057,8 +1049,6 @@ function App() {
         setMentions={(list) => setDraftMentions((prev) => ({ ...prev, [key]: list }))}
         refs={draftRefs[key]}
         setRefs={(list) => setDraftRefs((prev) => ({ ...prev, [key]: list }))}
-        command={draftCommands[key] ?? null}
-        setCommand={(cmd) => setDraftCommands((prev) => ({ ...prev, [key]: cmd }))}
         send={(options, onDispatch) => send(key, options, onDispatch)}
         stop={() => void api.stop(key).catch(fail)}
         botName={isGroupChat ? "The group" : (agent ?? target).name}

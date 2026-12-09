@@ -4,6 +4,8 @@
 //
 // `host` is the workspace: models(), applyModelCommand(), clearCatalogs(), clearApprovals() and state.
 
+import { buildDirectivePrompt, hasSlashCandidate, scanInlineDirectives } from "./inline-directives.mjs";
+
 /** Commands the app's own page carries out (src/app.tsx) or that are answered here. */
 const COMMANDS = [
   ["btw", ["ask"], "Ask a side question about this chat without adding it to the conversation.", "<question>"],
@@ -101,107 +103,123 @@ export function buildInventory({ name, tools = [], servers = [], native = [], co
  * `session` is the ProviderSession: inventory(), provider, and the optional compact().
  */
 export async function resolvePrompt(session, prompt, run, chat, host) {
-  const match = /^\/([^\s/]+)(?:\s+([\s\S]*))?$/.exec(prompt);
-  if (!match) return { kind: "agent-prompt", prompt };
-  const [, typed, args = ""] = match;
+  if (!hasSlashCandidate(prompt)) return { kind: "agent-prompt", prompt };
   const { choices } = await session.inventory();
-  if (typed.startsWith("tool:")) {
-    const item = choices.find((c) => c.command === typed);
-    if (!item) throw new Error("This tool is unavailable. Type / to refresh the list.");
-    return {
-      kind: "agent-prompt",
-      // The person picked this tool by name, so it is called even when another tool looks similar.
-      prompt:
-        "The person chose the tool `" + item.name + "` from the menu. Call that exact tool for this request, not a different tool. Ask for any missing required input.\n\n" + args,
-    };
+  const match = /^\/([^\s/]+)(?:\s+([\s\S]*))?$/.exec(prompt);
+  if (match) {
+    const [, typed, args = ""] = match;
+    if (!typed.startsWith("tool:")) {
+      const name = typed.toLowerCase();
+      const item = choices.find((c) => c.kind !== "Tool" && (c.command.toLowerCase() === name || c.aliases?.some((a) => a.toLowerCase() === name)));
+      if (!item) throw new Error("Unknown command /" + typed + ". Type / to see this chat’s capabilities.");
+      if (item.kind !== "Skill") {
+        run.command = item.command;
+        // The backend's own commands go to it as typed.
+        if (item.native) return { kind: "agent-prompt", prompt };
+        const text = (value) => ({ kind: "text", text: value });
+        switch (item.command) {
+          case "model": {
+            const parts = args.trim().split(/\s+/).filter(Boolean);
+            if (!parts.length) return { kind: "show-dialog", dialog: { kind: "model-picker" } };
+            if (parts[0] === "default") {
+              delete chat.model;
+              host.clearCatalogs();
+              return text("This chat follows its bot’s model and thinking default.");
+            }
+            if (parts.length > 2) throw new Error("Use /model <id> [thinking level].");
+            const catalog = await host.models();
+            // Typed names match a model's id or its display name; a model of this chat's provider wins a tie.
+            const wanted = parts[0].toLowerCase();
+            const found = catalog.filter((m) => m.id.toLowerCase() === wanted || m.name.toLowerCase().replace(/\s+/g, "-") === wanted);
+            const model = found.find((m) => m.provider === session.provider?.id) ?? found[0];
+            if (!model) throw new Error("Unknown model. Type /model to choose one.");
+            await host.applyModelCommand(session, chat, { model: model.id, provider: model.provider, ...(model.source && { source: model.source }), reasoningEffort: parts[1] });
+            return text("Chat model set to " + [model.name, parts[1]].filter(Boolean).join(" · ") + ".");
+          }
+          case "allow-all":
+            chat.approval = "all";
+            return text("Tools are approved automatically in this chat. Use /permissions default to follow the global setting.");
+          case "permissions": {
+            const level = args.trim();
+            if (!level)
+              return {
+                kind: "select-subcommand",
+                command: "permissions",
+                title: "Tool approvals · " + (chat.approval ?? "global (" + host.state.settings.approval + ")"),
+                options: [
+                  { name: "manual", description: "Ask for each request" },
+                  { name: "read", description: "Allow read-only tools" },
+                  { name: "assisted", description: "Let the provider review requests and ask when unsure" },
+                  { name: "allow-all", description: "Approve all tools" },
+                  { name: "default", description: "Follow the global setting" },
+                ],
+              };
+            if (level === "default") {
+              delete chat.approval;
+              return text("This chat follows the global approval setting.");
+            }
+            if (!Object.hasOwn(LEVELS, level)) throw new Error("Use /permissions manual, read, assisted, allow-all or default.");
+            chat.approval = LEVELS[level];
+            return text("Chat approval level set to " + level + ".");
+          }
+          case "reset-allowed-tools":
+            host.clearApprovals(chat.id);
+            chat.approval = "ask";
+            return text("Approvals for this chat were forgotten. Tool requests ask again.");
+          case "compact":
+            if (!session.compact) throw new Error("This model provider can't compact a conversation.");
+            await session.compact();
+            return text("The conversation so far was summarized.");
+          case "version":
+            return text(await session.provider.version());
+          case "search": {
+            const query = args.trim().toLowerCase();
+            if (!query) throw new Error("Use /search followed by text.");
+            const hits = chat.messages
+              .slice(0, -1)
+              .filter((m) => m.text.toLowerCase().includes(query))
+              .slice(-30)
+              .map((m) => m.role + " · " + m.text.slice(0, 600))
+              .join("\n\n");
+            return text(hits || "No matching messages.");
+          }
+          case "cost":
+            // The workspace answers /cost before a session is asked (Workspace.costCommand); this is its fallback.
+            return text("/cost is answered by Botkins itself. Send it again.");
+          case "help":
+            return text(
+              choices
+                .map((c) => "/" + c.command + (c.aliases?.length ? " (" + c.aliases.map((a) => "/" + a).join(", ") + ")" : "") + " — " + c.description)
+                .join("\n"),
+            );
+          default:
+            // The rest (/new, /config, /btw …) are carried out by the app's page before a message is sent.
+            return text("/" + item.command + " is handled by Botkins' window.");
+        }
+      }
+    }
   }
-  const name = typed.toLowerCase();
-  const item = choices.find((c) => c.kind !== "Tool" && (c.command.toLowerCase() === name || c.aliases?.some((a) => a.toLowerCase() === name)));
-  if (!item) throw new Error("Unknown command /" + typed + ". Type / to see this chat’s capabilities.");
-  run.command = item.command;
-  // The backend's own commands and skills go to it as typed.
-  if (item.native) {
-    if (item.kind === "Skill") run.skill = item.command;
+
+  // Inline /skill and /tool:<name> invocations (one or many, at the start or anywhere in the prompt).
+  const found = scanInlineDirectives(prompt, choices);
+  if (found.missingTools.length) {
+    throw new Error("This tool is unavailable. Type / to refresh the list.");
+  }
+  const uniqueSkills = [...new Set(found.skills.map((s) => s.command))];
+  if (uniqueSkills.length) {
+    run.skill = uniqueSkills[0];
+    if (uniqueSkills.length > 1) run.skills = uniqueSkills;
+    if (found.skills[0].start === 0) run.command = uniqueSkills[0];
+  }
+  // A single leading /skill with no tools or extra skills goes to the backend as typed.
+  if (found.tools.length === 0 && found.skills.length === 1 && found.skills[0].start === 0) {
     return { kind: "agent-prompt", prompt };
   }
-  const text = (value) => ({ kind: "text", text: value });
-  switch (item.command) {
-    case "model": {
-      const parts = args.trim().split(/\s+/).filter(Boolean);
-      if (!parts.length) return { kind: "show-dialog", dialog: { kind: "model-picker" } };
-      if (parts[0] === "default") {
-        delete chat.model;
-        host.clearCatalogs();
-        return text("This chat follows its bot’s model and thinking default.");
-      }
-      if (parts.length > 2) throw new Error("Use /model <id> [thinking level].");
-      const catalog = await host.models();
-      // Typed names match a model's id or its display name; a model of this chat's provider wins a tie.
-      const wanted = parts[0].toLowerCase();
-      const found = catalog.filter((m) => m.id.toLowerCase() === wanted || m.name.toLowerCase().replace(/\s+/g, "-") === wanted);
-      const model = found.find((m) => m.provider === session.provider?.id) ?? found[0];
-      if (!model) throw new Error("Unknown model. Type /model to choose one.");
-      await host.applyModelCommand(session, chat, { model: model.id, provider: model.provider, ...(model.source && { source: model.source }), reasoningEffort: parts[1] });
-      return text("Chat model set to " + [model.name, parts[1]].filter(Boolean).join(" · ") + ".");
-    }
-    case "allow-all":
-      chat.approval = "all";
-      return text("Tools are approved automatically in this chat. Use /permissions default to follow the global setting.");
-    case "permissions": {
-      const level = args.trim();
-      if (!level)
-        return {
-          kind: "select-subcommand",
-          command: "permissions",
-          title: "Tool approvals · " + (chat.approval ?? "global (" + host.state.settings.approval + ")"),
-          options: [
-            { name: "manual", description: "Ask for each request" },
-            { name: "read", description: "Allow read-only tools" },
-            { name: "assisted", description: "Let the provider review requests and ask when unsure" },
-            { name: "allow-all", description: "Approve all tools" },
-            { name: "default", description: "Follow the global setting" },
-          ],
-        };
-      if (level === "default") {
-        delete chat.approval;
-        return text("This chat follows the global approval setting.");
-      }
-      if (!Object.hasOwn(LEVELS, level)) throw new Error("Use /permissions manual, read, assisted, allow-all or default.");
-      chat.approval = LEVELS[level];
-      return text("Chat approval level set to " + level + ".");
-    }
-    case "reset-allowed-tools":
-      host.clearApprovals(chat.id);
-      chat.approval = "ask";
-      return text("Approvals for this chat were forgotten. Tool requests ask again.");
-    case "compact":
-      if (!session.compact) throw new Error("This model provider can't compact a conversation.");
-      await session.compact();
-      return text("The conversation so far was summarized.");
-    case "version":
-      return text(await session.provider.version());
-    case "search": {
-      const query = args.trim().toLowerCase();
-      if (!query) throw new Error("Use /search followed by text.");
-      const hits = chat.messages
-        .slice(0, -1)
-        .filter((m) => m.text.toLowerCase().includes(query))
-        .slice(-30)
-        .map((m) => m.role + " · " + m.text.slice(0, 600))
-        .join("\n\n");
-      return text(hits || "No matching messages.");
-    }
-    case "cost":
-      // The workspace answers /cost before a session is asked (Workspace.costCommand); this is its fallback.
-      return text("/cost is answered by Botkins itself. Send it again.");
-    case "help":
-      return text(
-        choices
-          .map((c) => "/" + c.command + (c.aliases?.length ? " (" + c.aliases.map((a) => "/" + a).join(", ") + ")" : "") + " — " + c.description)
-          .join("\n"),
-      );
-    default:
-      // The rest (/new, /config, /btw …) are carried out by the app's page before a message is sent.
-      return text("/" + item.command + " is handled by Botkins' window.");
+  if (!found.tools.length && !found.skills.length) {
+    return { kind: "agent-prompt", prompt };
   }
+  return {
+    kind: "agent-prompt",
+    prompt: buildDirectivePrompt(prompt, { tools: found.tools, skills: found.skills }),
+  };
 }

@@ -1,7 +1,36 @@
 // The composer's plain logic, with no React Native imports so the tests can run it: the "/", "@"
 // and "#" trigger, how a mention reads in the text, a Today card as message text, the bots a
 // one-bot chat can address, and how dictated words join the field's text.
-import type { Bot, BoardItem, Capability, CommandOption, MentionInput, QueuedMessage } from "@/link/types";
+import type { Bot, BoardItem, MentionInput, QueuedMessage } from "@/link/types";
+import {
+  findSlashParent,
+  insertSlashTag,
+  matchCommandOptions,
+  OPTION_DEPTH,
+  parseSlashInput,
+  resolveCommandOptions,
+  segmentSlashTags,
+  stripSlashRange,
+  type PromptSegment,
+  type SlashCapability,
+  type SlashInput,
+  type SlashOption,
+} from "../../../../desktop/src/shared/composerSlash";
+
+export {
+  findSlashParent,
+  insertSlashTag,
+  matchCommandOptions,
+  OPTION_DEPTH,
+  parseSlashInput,
+  resolveCommandOptions,
+  segmentSlashTags,
+  stripSlashRange,
+  type PromptSegment,
+  type SlashCapability,
+  type SlashInput,
+  type SlashOption,
+};
 
 /** The queued row button label, matching desktop ChatView. */
 export function queuedActionLabel(working: boolean, steerable: boolean, item: Pick<QueuedMessage, "text" | "steerFailed">): string {
@@ -13,12 +42,13 @@ export function queuedActionLabel(working: boolean, steerable: boolean, item: Pi
 export type Sigil = "/" | "@" | "#";
 export type Trigger = { sigil: Sigil; query: string; start: number; end: number };
 
-/** The "/", "@" or "#" word ending at the caret: at the start of the text or after a space, never inside a word. */
+/** The "/", "@" or "#" word ending at the caret: at the start of the text, after whitespace, or after an opening bracket — never inside a word, path, or email. */
 export function findTrigger(text: string, caret: number): Trigger | null {
-  const before = text.slice(0, caret);
-  const match = /(?:^|\s)([/@#])([^\s/@#]{0,60})$/.exec(before);
+  const at = Math.max(0, Math.min(caret, text.length));
+  const before = text.slice(0, at);
+  const match = /(?:^|[\s(\[{])([/@#])([^\s/@#]{0,60})$/.exec(before);
   if (!match) return null;
-  return { sigil: match[1] as Sigil, query: match[2], start: caret - match[2].length - 1, end: caret };
+  return { sigil: match[1] as Sigil, query: match[2], start: at - match[2].length - 1, end: at };
 }
 
 /**
@@ -34,75 +64,12 @@ export const mentionKey = (mention: DraftMention) => mention.kind + ":" + ("id" 
 export const toInput = (mention: DraftMention): MentionInput =>
   "path" in mention ? { kind: mention.kind, path: mention.path } : { kind: mention.kind, id: mention.id };
 
-/** A slash command, skill, or tool picked with "/", attached to the composer rail instead of inserted as plain text. */
-export type DraftCommand = {
-  name: string;
-  command: string;
-  kind: "Command" | "Skill" | "Tool";
-  description?: string;
-  hint?: string;
-  /** Its subcommands, offered under the field while nothing but one word is typed (as on the desktop). */
-  options?: CommandOption[];
-};
-
-/** A command from the computer's catalog as the rail holds it. */
-export function toDraftCommand(item: Capability): DraftCommand {
-  return {
-    name: item.name.replace(/^\//, ""),
-    command: item.command.replace(/^\//, ""),
-    kind: item.kind,
-    ...(item.description ? { description: item.description } : {}),
-    ...(item.hint ? { hint: item.hint } : {}),
-    ...(item.options?.length ? { options: item.options } : {}),
-  };
-}
-
-/** A subcommand picked for the command on the rail: its hint and its own subcommands come with it. */
-export function applyCommandOption(parent: DraftCommand, option: CommandOption): DraftCommand {
-  return {
-    name: parent.name + " " + option.name,
-    command: parent.command + " " + option.name,
-    kind: parent.kind,
-    ...(option.description || parent.description ? { description: option.description || parent.description } : {}),
-    ...(option.hint ? { hint: option.hint } : {}),
-    ...(option.options?.length ? { options: option.options } : {}),
-  };
-}
-
-/** The subcommands offered after `path` (the ones already typed, matched without case); none when a word isn't one. */
-export function resolveCommandOptions(options: CommandOption[] | undefined, path: string[]): CommandOption[] {
-  let level = options ?? [];
-  for (const word of path) {
-    const next = level.find((o) => o.name.toLowerCase() === word.toLowerCase());
-    if (!next) return [];
-    level = next.options ?? [];
-  }
-  return level;
-}
-
-/** "/parent sub" typed at the start of the field, up to three levels: the parent, the subcommands typed, and the word being typed. */
-export type SlashSubcommand = { parent: string; path: string[]; query: string; end: number };
+/** "/parent sub" typed anywhere in the field, up to three levels: the parent, the subcommands typed, the query, and the trigger span. */
+export type SlashSubcommand = { parent: string; path: string[]; query: string; start: number; end: number };
 export function findSlashSubcommand(text: string, caret: number): SlashSubcommand | null {
-  const at = Math.max(0, Math.min(caret, text.length));
-  if (text.slice(at) && !/^\s/.test(text.slice(at))) return null;
-  const match = /^\/([^\s/]+)((?: [^\s]+){0,2}) ([^\s]*)$/.exec(text.slice(0, at));
-  return match ? { parent: match[1], path: match[2].split(" ").filter(Boolean), query: match[3], end: at } : null;
-}
-
-/** The subcommands that match a word being typed: names that start with it first. */
-export function matchCommandOptions(options: CommandOption[], query: string): CommandOption[] {
-  const q = query.toLowerCase();
-  return options
-    .filter((o) => !q || o.name.toLowerCase().includes(q) || o.description.toLowerCase().includes(q))
-    .sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)));
-}
-
-/** Combine an attached rail command with the drafted text into the outgoing slash prompt. */
-export function composeSlashPrompt(text: string, command?: DraftCommand | null): string {
-  const body = text.trim();
-  if (!command) return body;
-  const slash = "/" + command.command.replace(/^\//, "");
-  return body ? slash + " " + body : slash;
+  const parsed = parseSlashInput(text, caret);
+  if (!parsed || parsed.mode !== "subcommand") return null;
+  return { parent: parsed.parent, path: parsed.path, query: parsed.query, start: parsed.start, end: parsed.end };
 }
 
 /** Remove the trigger slice [start, end] cleanly without leaving duplicate spaces behind. */

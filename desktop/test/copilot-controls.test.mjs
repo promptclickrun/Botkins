@@ -383,3 +383,31 @@ test("fast mode persists separately from the model at all three scopes", async (
   await ws.setModel("bot", "pip", null, null);
   assert.equal(speed(), "ultrafast");
 });
+
+test("Copilot resolves multiple inline skills and tools in one prompt", async (t) => {
+  const f = fixture(t);
+  const ws = f.open();
+  const id = ws.createChat("pip");
+  const { resolvePrompt } = await import("../desktop/providers/copilot/commands.mjs");
+  const { writeFileSync, mkdirSync } = await import("node:fs");
+  const skillDir = join(mkdtempSync(join(tmpdir(), "botkins-copilot-skill-")), "review-ui");
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(join(skillDir, "SKILL.md"), "---\nname: review-ui\n---\nCheck spacing and contrast.\n");
+  f.rpc.skills.list = async () => ({
+    skills: [
+      { name: "brainstorm", description: "Explore ideas", enabled: true, userInvocable: true },
+      { name: "review-ui", description: "Review UI", enabled: true, userInvocable: true, path: skillDir },
+    ],
+  });
+  f.rpc.tools.getCurrentMetadata = async () => ({
+    tools: [{ name: "find_account", description: "Look up account" }],
+  });
+  const run = {};
+  const result = await resolvePrompt({ sdk: { rpc: f.rpc } }, "First /brainstorm then /review-ui and /tool:find_account Acme", run, ws.chat(id), ws);
+  assert.equal(result.kind, "agent-prompt");
+  assert.match(result.prompt, /chose the tool `find_account`/);
+  assert.match(result.prompt, /invoked these skills in this message: `brainstorm`, `review-ui`/);
+  assert.match(result.prompt, /Check spacing and contrast\./);
+  assert.equal(run.skill, "brainstorm");
+  assert.deepEqual(run.skills, ["brainstorm", "review-ui"]);
+});

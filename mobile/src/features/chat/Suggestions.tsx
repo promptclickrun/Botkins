@@ -2,17 +2,17 @@
 // (projects, wiki pages, files and artifacts) and then the chat's pull requests, "@" for bots (a
 // group chat's members and "everyone", or a one-bot chat's teammates) and then the records too, so
 // either key finds everything. The trigger is the word that ends at the caret (compose.ts).
-import { BookOpen, CheckSquare, Cpu, FileText, FolderKanban, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Layers, Shrink, Sparkles, SquareSlash, User, Users } from "lucide-react-native";
+import { BookOpen, CheckSquare, Cpu, FileText, FolderKanban, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Layers, Shrink, Sparkles, SquareSlash, User, Users, Wrench } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { ScrollView, Touchable } from "react-native-gesture-handler";
 import type { Bot, Capability, CommandOption, Mentionables, PullRequest } from "@/link/types";
-import { type DraftCommand, type DraftMention, matchCommandOptions, toDraftCommand } from "./compose";
+import { type DraftMention, matchCommandOptions } from "./compose";
 import type { RailRef } from "./rail";
 import { api } from "@/state/link";
 import { BotAvatar, haptic, radius, space, T, useTheme } from "@/ui";
 
-export { type DraftCommand, type DraftMention, findTrigger, MAX_MENTIONS, mentionKey, type Sigil, type Trigger } from "./compose";
+export { type DraftMention, findTrigger, MAX_MENTIONS, mentionKey, type Sigil, type Trigger } from "./compose";
 
 export type Option = {
   key: string;
@@ -24,11 +24,13 @@ export type Option = {
   ref?: RailRef;
   /** A record: a rail chip, sent as a mention that the computer turns into context. */
   mention?: DraftMention;
-  /** A slash command or skill attached to the composer rail instead of inserted as text. */
-  command?: DraftCommand;
+  /** The slash command, skill, tool, or subcommand path to insert inline as a highlighted tag (without leading "/"). */
+  slashCommand?: string;
+  /** The chosen capability (remembered locally so inline highlighting & nested subcommands work right away). */
+  capability?: Capability;
   /** A local command that does something instead of inserting text. */
   action?: "model" | "compact";
-  /** A subcommand of the command on the rail, or of the one typed ("/skill sub"). */
+  /** A subcommand of a skill or command ("/skill sub"). */
   option?: CommandOption;
 };
 
@@ -62,52 +64,66 @@ export function useCatalog(active: boolean, botId: string | undefined, chatId: s
   return { items, error, loading: active && !items && !error };
 }
 
-export function slashOptions(query: string, items: Capability[] | undefined, iconColor: string): Option[] {
+export function slashOptions(query: string, items: Capability[] | undefined, iconColor: string, atStart = true): Option[] {
   const q = query.toLowerCase();
-  const local: Option[] = [
-    { key: "local:model", group: "Commands", title: "/model", subtitle: "Choose the model for this chat", leading: <Cpu size={18} color={iconColor} strokeWidth={2.2} />, action: "model" },
-    { key: "local:compact", group: "Commands", title: "/compact", subtitle: "Summarize the chat to free up room", leading: <Shrink size={18} color={iconColor} strokeWidth={2.2} />, action: "compact" },
-  ];
+  const local: Option[] = atStart
+    ? [
+        { key: "local:model", group: "Commands", title: "/model", subtitle: "Choose the model for this chat", leading: <Cpu size={18} color={iconColor} strokeWidth={2.2} />, action: "model" },
+        { key: "local:compact", group: "Commands", title: "/compact", subtitle: "Summarize the chat to free up room", leading: <Shrink size={18} color={iconColor} strokeWidth={2.2} />, action: "compact" },
+      ]
+    : [];
   const nameOf = (item: Capability) => item.name.replace(/^\//, "");
-  const matches = (item: Capability) => has(q, item.name, item.description, ...(item.aliases ?? []));
-  const commands = ranked(
-    (items ?? []).filter((item) => item.kind === "Command" && !["model", "compact"].includes(nameOf(item)) && matches(item)),
-    nameOf,
-    q,
-  );
+  const matches = (item: Capability) => has(q, item.name, item.command, item.description, item.source, ...(item.aliases ?? []));
+  const commands = atStart
+    ? ranked(
+        (items ?? []).filter((item) => item.kind === "Command" && !["model", "compact"].includes(nameOf(item)) && matches(item)),
+        nameOf,
+        q,
+      )
+    : [];
   const skills = ranked(
     (items ?? []).filter((item) => item.kind === "Skill" && matches(item)),
     nameOf,
     q,
   );
+  const tools = ranked(
+    (items ?? []).filter((item) => item.kind === "Tool" && matches(item)),
+    nameOf,
+    q,
+  );
   const toOption = (item: Capability, group: string, icon: ReactNode): Option => {
-    const command = toDraftCommand(item);
+    const slug = (item.command || item.name).replace(/^\//, "");
+    const label = nameOf(item);
     return {
-      key: item.kind + ":" + item.name + ":" + item.source,
+      key: item.kind + ":" + slug + ":" + item.source,
       group,
-      title: "/" + command.name + (item.hint ? " " + item.hint : ""),
-      subtitle: item.description || item.hint,
+      title: "/" + label + (item.hint && item.kind !== "Tool" ? " " + item.hint : ""),
+      subtitle: item.kind === "Tool" ? [item.source, item.description].filter(Boolean).join(" · ") : item.description || item.hint,
       leading: icon,
-      command,
+      slashCommand: slug,
+      capability: item,
     };
   };
   return [
     ...local.filter((option) => has(q, option.title.slice(1), option.subtitle)),
     ...commands.map((item) => toOption(item, "Commands", <SquareSlash size={18} color={iconColor} strokeWidth={2.2} />)),
     ...skills.map((item) => toOption(item, "Skills", <Sparkles size={18} color={iconColor} strokeWidth={2.2} />)),
+    ...tools.map((item) => toOption(item, "Tools", <Wrench size={18} color={iconColor} strokeWidth={2.2} />)),
   ];
 }
 
-/** A command's subcommands as rows (`prefix` is "/name" with the subcommands already typed), names that start with `query` first. */
+/** A command's subcommands as rows (`prefix` is the command + subcommands already typed, with or without leading "/"), names that start with `query` first. */
 export function optionRows(prefix: string, options: CommandOption[], query: string, iconColor: string): Option[] {
+  const cleanPrefix = prefix.replace(/^\//, "");
   return matchCommandOptions(options, query)
     .slice(0, LIMIT)
     .map((option) => ({
-      key: "option:" + prefix + " " + option.name,
-      group: prefix + " options",
-      title: prefix + " " + option.name + (option.hint ? " " + option.hint : ""),
+      key: "option:" + cleanPrefix + " " + option.name,
+      group: "/" + cleanPrefix + " options",
+      title: "/" + cleanPrefix + " " + option.name + (option.hint ? " " + option.hint : ""),
       subtitle: option.description || undefined,
       leading: <SquareSlash size={18} color={iconColor} strokeWidth={2.2} />,
+      slashCommand: cleanPrefix + " " + option.name,
       option,
     }));
 }

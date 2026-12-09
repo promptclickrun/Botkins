@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { focusRequestOnArrowUp } from "./shared/composerStack";
-import { ArrowUp, Square, BrainCircuit, ChevronDown, Plus, X, File, Folder, Quote, Sparkles, SquareSlash, Wrench } from "lucide-react";
+import { ArrowUp, Square, BrainCircuit, ChevronDown, Plus, X, File, Folder, Quote } from "lucide-react";
 import { Button, Glass } from "glisse";
 import {
   MAX_MENTIONS,
@@ -22,14 +22,14 @@ import {
   sharedCatalogCache,
 } from "./composerAutocomplete";
 import {
-  applyCommandOption,
+  findSlashParent,
+  insertSlashTag,
   isSideCommand,
   optionRows,
   parseSlashInput,
   resolveCommandOptions,
-  stripLeadingTrigger,
-  toDraftCommand,
-  type DraftCommand,
+  segmentSlashTags,
+  stripSlashRange,
 } from "./slashCommand";
 import { useComposerVoice } from "./ComposerVoice";
 import ProviderIcon, { hasProviderMark } from "./ProviderIcon";
@@ -77,9 +77,6 @@ type Props = {
   /** People, bots and pull requests picked with "@" and "#": rail chips, joined to the text only when sent. */
   refs?: RailRef[];
   setRefs?: (list: RailRef[]) => void;
-  /** Slash command, skill, or tool picked with "/", kept as a rail attachment with the draft. */
-  command?: DraftCommand | null;
-  setCommand?: (command: DraftCommand | null) => void;
   /** The bot this composer talks to, for the voice dock. */
   botName?: string;
   /** That bot's look, for the voice dock. */
@@ -95,12 +92,6 @@ type Props = {
   /** Text only, with no files to attach. */
   textOnly?: boolean;
 };
-
-function CommandIcon({ kind }: { kind: DraftCommand["kind"] }) {
-  if (kind === "Skill") return <Sparkles size={13} aria-hidden="true" />;
-  if (kind === "Tool") return <Wrench size={13} aria-hidden="true" />;
-  return <SquareSlash size={13} aria-hidden="true" />;
-}
 
 export default function Composer({
   botId,
@@ -128,8 +119,6 @@ export default function Composer({
   setMentions = () => {},
   refs = NO_REFS,
   setRefs = () => {},
-  command = null,
-  setCommand = () => {},
   botName,
   botLook,
   botVoice,
@@ -148,10 +137,13 @@ export default function Composer({
   };
   useEffect(() => cancelBlur, []);
   const [choices, setChoices] = useState<Capability[]>(() => sharedCatalogCache.peek(botId, chatId, sourceKey)?.choices ?? []);
+  // Remember picked capabilities locally so inline tags & nested subcommands stay highlighted even while the catalog refreshes.
+  const [pickedCaps, setPickedCaps] = useState<Capability[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLTextAreaElement>(null);
+  const backdrop = useRef<HTMLDivElement>(null);
   const listId = useId();
   // "@" and "#" at the caret open the mention menu: people/bots/teammates in the chat, or projects, wiki pages and files.
   const [caret, setCaret] = useState(draft.length);
@@ -189,17 +181,18 @@ export default function Composer({
   useEffect(() => {
     if (!onTyping) stopTyping();
   }, [onTyping]);
-  const slash = parseSlashInput(draft, caret);
+  const clampedCaret = Math.max(0, Math.min(caret, draft.length));
+  const slash = parseSlashInput(draft, clampedCaret);
   const showCatalog = focused && !dismissed && !!slash;
-  const attachedOptionMode = focused && !dismissed && !slash && !!command?.options?.length && /^\S*$/.test(draft);
-  const show = showCatalog || attachedOptionMode;
-  const side = isSideCommand(draft, command);
+  const hasSlashText = /(?:^|[\s(\[{])\//.test(draft);
+  const show = showCatalog;
+  const side = isSideCommand(draft);
   const [files, setFiles] = useState<Attachment[]>([]);
   const [attachError, setAttachError] = useState("");
   const [dragging, setDragging] = useState(false);
   const reply = useContext(QuoteContext);
   const composerDock = useContext(ComposerDockContext);
-  const trigger = findTrigger(draft, caret);
+  const trigger = findTrigger(draft, clampedCaret);
   const triggerOpen = focused && !dismissed && !!trigger;
   const found = useMentionables(triggerOpen && (trigger?.sigil === "#" || trigger?.sigil === "@"), chatId, botId);
   const pulls = useProjectPulls(listPulls && triggerOpen && trigger?.sigil === "#" ? chatId : undefined, trigger?.query ?? "");
@@ -229,7 +222,7 @@ export default function Composer({
       setRefs(list);
     }
     const before = draft.slice(0, trigger.start);
-    const after = draft.slice(caret);
+    const after = draft.slice(clampedCaret);
     const next = /\s$/.test(before) || !before ? before + after.replace(/^ /, "") : before + after;
     change(next);
     const at = before.length;
@@ -254,7 +247,7 @@ export default function Composer({
   // Dictation and Live Voice (src/ComposerVoice.tsx).
   const voice = useComposerVoice({ selection, chatId, bot: members?.length || textOnly || noVoice ? undefined : { id: botId, look: botLook }, botName, botVoice, draft, change, input, startChat });
   // Enter guides an active reply. Queue explicitly saves a separate turn.
-  const hasContent = !!draft.trim() || !!command || mentions.length > 0 || refs.length > 0;
+  const hasContent = !!draft.trim() || mentions.length > 0 || refs.length > 0;
   const ready = hasContent || files.length > 0;
   function addFiles(list: Attachment[]) {
     if (members?.length || textOnly) {
@@ -312,9 +305,10 @@ export default function Composer({
       setAttachError(e instanceof Error ? e.message : String(e));
     }
   }
+  const needCatalog = showCatalog || hasSlashText;
   useEffect(() => {
     const cached = sharedCatalogCache.peek(botId, chatId, sourceKey);
-    if (!showCatalog) {
+    if (!needCatalog) {
       if (cached) setChoices(cached.choices);
       setError("");
       setLoading(false);
@@ -357,27 +351,31 @@ export default function Composer({
       active = false;
       clearTimeout(again);
     };
-  }, [showCatalog, botId, chatId, sourceKey]);
-  const query = (attachedOptionMode ? draft : slash?.query ?? "").toLowerCase();
+  }, [needCatalog, botId, chatId, sourceKey]);
+  const knownCaps = useMemo(() => {
+    if (!pickedCaps.length) return choices;
+    const seen = new Set(choices.map((c) => c.command.toLowerCase()));
+    return [...choices, ...pickedCaps.filter((c) => !seen.has(c.command.toLowerCase()))];
+  }, [choices, pickedCaps]);
+  const segments = useMemo(() => segmentSlashTags(draft, knownCaps), [draft, knownCaps]);
+  const hasInlineTags = segments.some((s) => s.kind !== "text");
+  const query = (slash?.query ?? "").toLowerCase();
+  const atStart = slash ? slash.start === 0 : true;
   const parent =
     slash?.mode === "subcommand"
-      ? choices.find((c) =>
-          [c.command, ...(c.aliases || [])].includes(slash.parent.toLowerCase()),
-        )
+      ? findSlashParent(knownCaps, slash.parent, atStart)
       : undefined;
   // Subcommands typed so far ("/skill at tomorrow") pick the level of the skill's options that is offered.
   const subOptions = slash?.mode === "subcommand" && parent ? resolveCommandOptions(parent.options, slash.path) : [];
-  const options: Capability[] = attachedOptionMode
-    ? optionRows(command!, command!, command?.options ?? [])
-    : slash?.mode === "subcommand"
+  const options: Capability[] =
+    slash?.mode === "subcommand"
       ? parent
         ? optionRows(parent, { name: [parent.name, ...slash.path].join(" "), command: [parent.command, ...slash.path].join(" ") }, subOptions)
         : []
       : choices;
-  const matches = filterSlashOptions(options, query, busy, attachedOptionMode);
+  const matches = filterSlashOptions(options, query, busy, slash?.mode === "subcommand", atStart);
   const visible =
-    (showCatalog && (slash?.mode !== "subcommand" || (!!subOptions.length && !!matches.length))) ||
-    (attachedOptionMode && !!matches.length);
+    showCatalog && (slash?.mode !== "subcommand" || (!!subOptions.length && !!matches.length));
   const selected = Math.min(index, Math.max(0, matches.length - 1));
   useEffect(() => {
     document
@@ -387,33 +385,26 @@ export default function Composer({
   function select(i: number, activate = false) {
     cancelBlur();
     const pickedChoice = matches[i];
-    if (!pickedChoice) return;
-    if (attachedOptionMode && command) {
-      const opt = command.options?.find((o) => command.command + " " + o.name === pickedChoice.command);
-      if (opt) setCommand(applyCommandOption(command, opt));
-      else setCommand(toDraftCommand(pickedChoice));
-      change("");
-      setCaret(0);
-      setIndex(0);
-      placeCaret.current = { at: 0, value: "" };
-      input.current?.focus();
-      return;
-    }
-    const nextDraft = slash ? stripLeadingTrigger(draft, slash.end) : "";
-    if (activate && pickedChoice.command === "model" && pickModel) {
-      change(nextDraft);
-      setCommand(null);
-      setCaret(0);
+    if (!pickedChoice || !slash) return;
+    if (activate && slash.mode === "command" && slash.start === 0 && pickedChoice.command === "model" && pickModel) {
+      const stripped = stripSlashRange(draft, slash.start, slash.end);
+      change(stripped.text);
+      setCaret(stripped.caret);
       setIndex(0);
       pickModel();
       return;
     }
-    setCommand(toDraftCommand(pickedChoice));
-    change(nextDraft);
-    setCaret(0);
+    if (slash.mode === "command") {
+      setPickedCaps((prev) =>
+        prev.some((c) => c.command.toLowerCase() === pickedChoice.command.toLowerCase()) ? prev : [...prev, pickedChoice],
+      );
+    }
+    const inserted = insertSlashTag(draft, slash.start, slash.end, pickedChoice.command);
+    change(inserted.text);
+    setCaret(inserted.caret);
     setIndex(0);
     dismiss(false);
-    placeCaret.current = { at: 0, value: nextDraft };
+    placeCaret.current = { at: inserted.caret, value: inserted.text };
     input.current?.focus();
   }
   return (
@@ -437,7 +428,7 @@ export default function Composer({
       }}
     >
       {voice.strip}
-      {(quote || command || files.length > 0 || mentions.length > 0 || refs.length > 0 || attachError) && (
+      {(quote || files.length > 0 || mentions.length > 0 || refs.length > 0 || attachError) && (
         <div className="composer-extras">
           {quote && (
             <div className="reply-quote">
@@ -448,29 +439,8 @@ export default function Composer({
               </button>
             </div>
           )}
-          {(command || files.length > 0 || mentions.length > 0 || refs.length > 0) && (
+          {(files.length > 0 || mentions.length > 0 || refs.length > 0) && (
             <div className="composer-chips">
-          {command && (
-            <ul className="attach-chips command-chips" aria-label="Command">
-              <li
-                className={"command-chip " + command.kind.toLowerCase()}
-                title={[command.kind, "/" + command.command, command.description].filter(Boolean).join(" · ")}
-              >
-                <CommandIcon kind={command.kind} />
-                <span>/{command.name}</span>
-                <button
-                  type="button"
-                  aria-label={"Remove /" + command.name}
-                  onClick={() => {
-                    setCommand(null);
-                    input.current?.focus();
-                  }}
-                >
-                  <X size={12} />
-                </button>
-              </li>
-            </ul>
-          )}
           <RefChips list={refs} remove={(ref) => setRefs(refs.filter((x) => refKey(x) !== refKey(ref)))} openLink={(url) => void window.botkins.openLink(url)} />
           <MentionChips list={mentions} remove={(m) => setMentions(mentions.filter((x) => x !== m))} />
           {files.length > 0 && (
@@ -510,6 +480,21 @@ export default function Composer({
           if (!sending) void submit();
         }}
       >
+        <div className={"composer-editor" + (hasInlineTags ? " has-inline-tags" : "")}>
+          {hasInlineTags && (
+            <div className="composer-highlights" ref={backdrop} aria-hidden="true">
+              {segments.map((seg, i) =>
+                seg.kind === "text" ? (
+                  <Fragment key={i}>{seg.text}</Fragment>
+                ) : (
+                  <mark key={i} className={"composer-tag composer-tag-" + seg.kind}>
+                    {seg.text}
+                  </mark>
+                ),
+              )}
+              {draft.endsWith("\n") ? "\u200b" : null}
+            </div>
+          )}
         <textarea
           ref={input}
           role="combobox"
@@ -526,8 +511,11 @@ export default function Composer({
           }
           rows={1}
           maxLength={32000}
-          placeholder={command?.hint || placeholder}
+          placeholder={placeholder}
           value={draft}
+          onScroll={(e) => {
+            if (backdrop.current) backdrop.current.scrollTop = e.currentTarget.scrollTop;
+          }}
           onPaste={(e) => {
             if (e.clipboardData.files.length && fromFiles(e.clipboardData.files)) e.preventDefault();
           }}
@@ -560,14 +548,14 @@ export default function Composer({
             if (e.nativeEvent.isComposing) return;
             // ArrowUp from an empty box (no text and no chips) goes to the request waiting over it, to answer it from the keyboard (shared/composerStack.ts).
             const request = e.currentTarget.closest(".composewrap")?.querySelector<HTMLElement>(".request-panel button:not([disabled])");
-            if (focusRequestOnArrowUp({ key: e.key, empty: !draft.trim() && !command && !mentions.length && !refs.length, menuOpen: !!(show || mentioning || visible), request: !!request, modifiers: e.shiftKey || e.altKey || e.metaKey || e.ctrlKey })) {
+            if (focusRequestOnArrowUp({ key: e.key, empty: !draft.trim() && !mentions.length && !refs.length, menuOpen: !!(show || mentioning || visible), request: !!request, modifiers: e.shiftKey || e.altKey || e.metaKey || e.ctrlKey })) {
               e.preventDefault();
               request!.focus();
               return;
             }
             // Backspace at the very start takes the last chip off the rail.
             if (
-              (command || mentions.length || refs.length) &&
+              (mentions.length || refs.length) &&
               e.key === "Backspace" &&
               !e.metaKey &&
               !e.ctrlKey &&
@@ -577,8 +565,7 @@ export default function Composer({
             ) {
               e.preventDefault();
               if (refs.length) setRefs(refs.slice(0, -1));
-              else if (mentions.length) setMentions(mentions.slice(0, -1));
-              else setCommand(null);
+              else setMentions(mentions.slice(0, -1));
               return;
             }
             if (mentioning && !visible) {
@@ -638,6 +625,7 @@ export default function Composer({
             }
           }}
         />
+        </div>
         {/* Under the field, one row: + and the model at the left; dictate and the main button
             (talk, send or stop) at the right. */}
         <div className="composer-bar">
@@ -707,7 +695,7 @@ export default function Composer({
               className="send-glass"
               aria-label={busy && !side ? (busyDelivery === "queue" ? "Queue message" : busyDelivery === "interrupt" ? "Interrupt and send" : "Guide reply") : "Send message"}
               title={busy && !side ? (busyDelivery === "queue" ? "Send after this reply" : busyDelivery === "interrupt" ? "Stop this reply and send right away" : "Guide the current reply when supported, or send after it finishes") : undefined}
-              disabled={sending || (!command && !files.length && (!draft.trim() || draft.trim() === "/"))}
+              disabled={sending || (!files.length && !mentions.length && !refs.length && (!draft.trim() || draft.trim() === "/"))}
             />
           )}
         </div>
@@ -735,7 +723,11 @@ export default function Composer({
           onMouseDown={(e) => e.preventDefault()}
         >
           <div className="slash-heading">
-            {attachedOptionMode && command ? "/" + command.name + " options" : "Commands, skills and tools"}
+            {slash?.mode === "subcommand" && parent
+              ? "/" + [parent.name, ...slash.path].join(" ") + " options"
+              : atStart
+                ? "Commands, skills and tools"
+                : "Skills and tools"}
           </div>
           {loading ? (
             <p>Reading this bot’s capabilities…</p>

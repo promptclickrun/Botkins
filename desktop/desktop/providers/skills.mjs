@@ -67,7 +67,7 @@ export function skillSupport(spec) {
   if (!list.length) return { list, instructions: "", tools: [] };
   const instructions =
     "\n\nYou have skills: written instructions for particular kinds of work. Before you do work that a skill covers, call the skill_read tool with the skill's name and follow what it returns. " +
-    "A message that starts with a slash and a skill's name (such as /" + list[0].name + ") asks for that skill.\nYour skills:\n" +
+    "A slash and a skill's name anywhere in a message (such as /" + list[0].name + ") asks for that skill; if a message names multiple skills, call skill_read for each.\nYour skills:\n" +
     list.map((s) => "- " + s.name + ": " + s.description.replace(/\s+/g, " ").trim()).join("\n");
   const tool = defineTool("skill_read", {
     family: "plugins",
