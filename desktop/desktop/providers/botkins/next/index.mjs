@@ -10,7 +10,7 @@ import { EngineInstall } from "./install.mjs";
 import { trustedPrompts } from "../../../harness/next-scrub.mjs";
 import { STABLE_BRIDGE } from "../../../harness/next-names.mjs";
 import { abortBridgeTools, agentStopHook, cancelBridgeTool, errorOccurredHook, hasPreToolHook, hookAskCard, hookedTool, postToolUse, preToolUse, sessionEndHook, sessionStartHook, userPromptHook } from "./hooks.mjs";
-import { scrubDetails, scrubText } from "../gate.mjs";
+import { holdFor, scrubDetails, scrubText } from "../gate.mjs";
 import { contentFilterError, isContentFilterError } from "../../content-filter.mjs";
 import { meterLine, priceOf } from "../capabilities/meter.capability.mjs";
 import { resultFilters } from "../../../harness/next-results.mjs";
@@ -126,13 +126,7 @@ export class NextSession extends OpenCodeSession {
     try {
       const { spec } = this;
       const supplied = typeof spec.scrubSecrets === "function" ? spec.scrubSecrets() : spec.scrubSecrets;
-      const secrets = [...(supplied ?? []), ...(spec.inference?.providers ?? []).map((p) => p.config?.apiKey), ...(this.mcpSecrets ?? [])];
-      let longest = 0;
-      for (const secret of secrets) {
-        if (typeof secret !== "string" || !secret) continue;
-        longest = Math.max(longest, JSON.stringify(secret).length, encodeURIComponent(secret).length, Math.ceil(Buffer.byteLength(secret) / 3) * 4);
-      }
-      return Math.max(0, longest - 1);
+      return holdFor([...(supplied ?? []), ...(spec.inference?.providers ?? []).map((p) => p.config?.apiKey), ...(this.mcpSecrets ?? [])]);
     } catch {
       return Infinity;
     }

@@ -104,8 +104,14 @@ export class BotkinsHarnessSession extends ProviderSession {
         let accepted = false;
         try {
           accepted = await this.invoke('steer',{turn:turn.lease,message:next});
-          // The host takes a steer once the old reply has ended: its held tail lands before the workspace keeps it.
-          if (accepted) this.flushStream();
+          // The host acks a steer once the old reply has ended and the new prompt began: what it sent
+          // meanwhile is the old reply's end. It is shown, with the held tail, before the workspace
+          // keeps the old reply (on this return), so none of it lands in the new reply.
+          if (accepted && turn.admission === buffer && this.turn === turn) {
+            delete turn.admission;
+            buffer.finish(true,e => this.show(e.name,e.data));
+            this.flushStream();
+          }
           return accepted;
         }
         finally {setImmediate(() => {
