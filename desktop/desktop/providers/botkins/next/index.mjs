@@ -4,6 +4,7 @@ import { cliEnv } from "../../cli.mjs";
 import { OpenCodeProvider, OpenCodeSession } from "../../opencode/index.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "../../pi/plan.mjs";
 import { missingConversation, serversWithTokens } from "../../sessions.mjs";
+import { DirectMcpOAuth } from "../../pi/direct-mcp-oauth.mjs";
 import { skillSupport } from "../../skills.mjs";
 import { AGENT, COMPACTION_SYSTEM, connectionRoutes, engineCompaction, sharedCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
 import { EngineInstall } from "./install.mjs";
@@ -190,6 +191,11 @@ export class NextSession extends OpenCodeSession {
   }
   async resolveServers() {
     const servers = await super.resolveServers();
+    // A server whose sign-in renews (oauthId) reaches the engine through Botkins' relay, which adds
+    // a current token to each request: a turn that outlasts a token keeps working.
+    for (const [name, server] of Object.entries(servers)) {
+      if (server?.oauthId && server.url && (server.type ?? "http") === "http") servers[name] = await this.provider.signInRoute(this, name, server);
+    }
     this.mcpSecrets ??= new Set();
     for (const server of Object.values(servers)) {
       for (const value of Object.values(server?.headers ?? {})) {
@@ -202,6 +208,15 @@ export class NextSession extends OpenCodeSession {
       }
     }
     return servers;
+  }
+  /** A current token for one of this session's renewing servers, or null once the session or that server is gone. */
+  async signIn(name, url, serverId, reason, rejectedAccessToken) {
+    const admitted = () => !this.closed && !this.spec.sourcesOnly && this.spec.mcpServers?.[name]?.oauthId === serverId && this.spec.mcpServers[name].url === url;
+    if (!admitted() || typeof this.spec.mcpAuth !== "function") return null;
+    const token = await this.spec.mcpAuth({ server: name, url, serverId, reason, ...(rejectedAccessToken && { rejectedAccessToken }) }).catch(() => null);
+    if (!admitted()) return null;
+    if (token?.accessToken) this.mcpSecrets?.add(token.accessToken);
+    return token;
   }
   onAbort() {
     abortBridgeTools(this);
@@ -785,6 +800,38 @@ export class NextEngine extends OpenCodeProvider {
     }
     return Promise.all(parked.map((session) => session.dispose().catch(() => {})));
   }
+  /**
+   * The engine's config for a server whose sign-in renews: a loopback address on Botkins' relay
+   * (providers/pi/direct-mcp-oauth.mjs) that asks an open session using it for a token on every
+   * request (the engine shares one connection per folder). The address stays the same for the same
+   * server, so a warm turn sends no new config.
+   */
+  async signInRoute(session, name, server) {
+    const { oauthId, url, headers, ...rest } = server;
+    const relay = await (this.signInRelay ??= DirectMcpOAuth.listen());
+    const routes = (this.signInRoutes ??= new Map());
+    const key = JSON.stringify([name, oauthId, url, headers ?? null]);
+    let route = routes.get(key);
+    if (!route) {
+      route = relay.route({ url, headers, passthrough: true });
+      route.owners = new Set();
+      route.auth = async (reason, rejected) => {
+        for (const owner of [...route.owners].reverse()) {
+          if (owner.closed) {
+            route.owners.delete(owner);
+            continue;
+          }
+          const token = await owner.signIn(name, url, oauthId, reason, rejected);
+          if (token) return token;
+        }
+        return null;
+      };
+      routes.set(key, route);
+    }
+    route.owners.delete(session);
+    route.owners.add(session);
+    return { ...rest, type: "http", url: route.local };
+  }
   /** The environment the bot's shell commands start from: the person's own. */
   async shellBase() {
     return this.baseEnv ?? (await cliEnv());
@@ -956,6 +1003,10 @@ export class NextEngine extends OpenCodeProvider {
       this.warm.clear();
       this.live.clear();
       this.writtenConfig = null;
+      const relay = this.signInRelay;
+      this.signInRelay = null;
+      this.signInRoutes?.clear();
+      if (relay) (await relay.catch(() => null))?.close();
       // The config holds this run's gateway secret: it doesn't outlive the server.
       removeEngineConfig(this.dirs);
     } finally {

@@ -856,21 +856,85 @@ test("plugin hooks run on Next: a pre-tool hook can block a Botkins tool, and va
   void bridge;
 });
 
-test("Next sessions get their MCP sign-in tokens when they open; a server marked for live renewal would get none", async (t) => {
+test("a Next server whose sign-in renews gets a current token on every request, mid-turn, through Botkins' relay", async (t) => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("../desktop/workspace.mjs", import.meta.url), "utf8");
-  // Next never asks for live renewal, so its plugin and integration servers carry no oauthId.
-  assert.match(source, /const liveOAuth = PI_RUNTIMES\.has\(provider\.id\) && provider\.engineFor\?\.\(\) !== "next";/);
+  // Both engines ask for live renewal, so Next's plugin and integration servers carry their oauthId.
+  assert.match(source, /const liveOAuth = PI_RUNTIMES\.has\(provider\.id\);/);
+  const seen = [];
+  const upstream = createServer(async (request, response) => {
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    const rpc = JSON.parse(raw);
+    seen.push([rpc.method, request.headers.authorization]);
+    if (request.headers.authorization === "Bearer stale") return response.writeHead(401).end();
+    response.writeHead(200, { "content-type": "application/json", "mcp-session-id": "up-1" });
+    response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: rpc.method === "tools/call" ? { content: [{ type: "text", text: "done" }] } : {} }));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => (upstream.closeAllConnections(), upstream.close()));
+  const url = "http://127.0.0.1:" + upstream.address().port + "/mcp";
+  let token = "tok-1";
+  const asked = [];
+  const mcpAuth = async (request) => {
+    asked.push([request.server, request.serverId, request.reason]);
+    return request.reason === "reauth" ? { accessToken: "tok-3", tokenType: "Bearer" } : { accessToken: token, tokenType: "Bearer" };
+  };
+  const call = async (config, method, id) => {
+    const response = await fetch(config.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id, method, params: method === "tools/call" ? { name: "list_issues", arguments: {} } : {} }) });
+    return [response.headers.get("mcp-session-id"), await response.json()];
+  };
+  let mid;
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    const config = log.mcp.get("linear");
+    mid = [await call(config, "initialize", 1)];
+    // The token lapses and is renewed while the turn runs: the next request carries the new one.
+    token = "tok-2";
+    mid.push(await call(config, "tools/call", 2));
+    // The server refuses a token: the relay asks for a fresh one on the next request.
+    token = "stale";
+    mid.push(await call(config, "tools/call", 3));
+    mid.push(await call(config, "tools/call", 4));
+    turn.say("ok");
+  });
+  const mcpServers = { linear: { type: "http", url, oauthId: "cred-1" } };
+  const session = await provider.openSession(spec({ mcpAuth, mcpServers }));
+  await session.send({ prompt: "Hi" });
+  const config = log.mcp.get("linear");
+  // The engine never holds the token or the server's address: only the relay's loopback address.
+  assert.equal(config.headers, undefined);
+  assert.match(config.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\/[0-9a-f]{64}$/);
+  assert.notEqual(config.url, url);
+  assert.deepEqual(seen, [["initialize", "Bearer tok-1"], ["tools/call", "Bearer tok-2"], ["tools/call", "Bearer stale"], ["tools/call", "Bearer tok-3"]]);
+  assert.equal(mid[0][0], "up-1");
+  assert.equal(mid[1][1].result.content[0].text, "done");
+  assert.equal(mid[2][1].result.isError, true);
+  assert.equal(mid[3][1].result.content[0].text, "done");
+  assert.ok(asked.every(([server, serverId]) => server === "linear" && serverId === "cred-1"));
+  assert.ok(asked.some(([, , reason]) => reason === "reauth"));
+  // A token the relay handed out is scrubbed from what the session shows.
+  assert.ok(session.mcpSecrets.has("tok-2"));
+  // A warm turn sends the same address again, so the engine keeps its connection.
+  await session.close();
+  const before = log.requests.length;
+  const again = await provider.openSession(spec({ established: true, hasReplies: true, mcpAuth, mcpServers }));
+  assert.equal(again, session);
+  await again.send({ prompt: "Again" });
+  assert.equal(log.requests.slice(before).filter(([m, p]) => m === "PUT" && p === "/api/experimental/mcp/linear").length, 0);
+  // Once the session is gone, the relay hands out no token.
+  await again.close({ discard: true });
+  const count = seen.length;
+  const [, after] = await call(config, "tools/call", 5);
+  assert.equal(after.result.isError, true);
+  assert.equal(seen.length, count);
+});
+
+test("Next sessions without a renewing sign-in still get the current token when they open", async (t) => {
   const { provider, log } = await nextSetup(t);
   const mcpAuth = async ({ server }) => ({ accessToken: "linear-token-" + server, tokenType: "Bearer" });
   const session = await provider.openSession(spec({ mcpAuth, mcpServers: { linear: { type: "http", url: "https://mcp.linear.app/mcp" } } }));
   await session.send({ prompt: "Hi" });
-  const linear = log.mcp.get("linear");
-  assert.equal(linear.headers.Authorization, "Bearer linear-token-linear");
-  // What the bug did: a server marked for live renewal is sent with no token at all.
-  const { serversWithTokens } = await import("../desktop/providers/sessions.mjs");
-  const marked = await serversWithTokens({ mcpAuth, mcpServers: { linear: { type: "http", url: "https://mcp.linear.app/mcp", oauthId: "cred-1" } } });
-  assert.equal(marked.linear.headers, undefined);
+  assert.equal(log.mcp.get("linear").headers.Authorization, "Bearer linear-token-linear");
 });
 
 test("switching a chat from Next back to Standard drops Standard's stale Pi session, so the turn rebuilds from the transcript", async (t) => {

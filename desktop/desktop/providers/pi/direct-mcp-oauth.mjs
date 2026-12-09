@@ -97,6 +97,18 @@ export class DirectMcpOAuth {
     }));
   }
 
+  /**
+   * Adds one standing route, kept until the relay closes (Next's engine: providers/botkins/next/index.mjs).
+   * A `passthrough` route forwards every MCP message and DELETE as sent; a tools/call is checked
+   * with `takeGrant` only when one is given. Returns the entry with its loopback address in `local`.
+   */
+  route({ url, headers, auth, takeGrant, passthrough = false }) {
+    const path = "/mcp/" + randomBytes(32).toString("hex");
+    const entry = { key: path, path, url, headers, oauthId: null, auth, takeGrant, passthrough, local: "http://127.0.0.1:" + this.server.address().port + path };
+    this.entries.set(path, entry);
+    return entry;
+  }
+
   close() {
     if (this.closed) return;
     this.closed = true;
@@ -114,7 +126,7 @@ export class DirectMcpOAuth {
     const entry = this.entries.get(request.url);
     if (!entry || request.headers.origin || request.headers.host !== "127.0.0.1:" + this.server.address()?.port) return send(403);
     const method = request.method;
-    if (!["POST", "GET"].includes(method)) return send(405);
+    if (!["POST", "GET", ...(entry.passthrough ? ["DELETE"] : [])].includes(method)) return send(405);
     let body, rpc;
     const abort = new AbortController();
     let signal = abort.signal;
@@ -135,7 +147,8 @@ export class DirectMcpOAuth {
           if (body.length > MAX_BODY) return send(413);
         }
         rpc = JSON.parse(body);
-        if (rpc?.jsonrpc !== "2.0" || typeof rpc.method !== "string") return send(400);
+        // A passthrough route also carries the client's answers to the server's own requests (roots, elicitation).
+        if (rpc?.jsonrpc !== "2.0" || (typeof rpc.method !== "string" && !(entry.passthrough && Object.hasOwn(rpc, "id")))) return send(400);
         const hasId = typeof rpc.id === "string" || Number.isSafeInteger(rpc.id);
         // OMP tries its optional discovery RPC before MCP initialize. Decline it at the relay
         // without touching the upstream or vault; OMP falls back to standard MCP discovery.
@@ -146,12 +159,14 @@ export class DirectMcpOAuth {
           const valid = hasId &&
             typeof params?.name === "string" && (params.arguments === undefined || (params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)));
           if (!valid) return send(400);
-          const grant = entry.takeGrant(params, id);
-          if (!grant) return refused(403, "This MCP tool call was not approved for this turn.");
-          signal = AbortSignal.any([abort.signal, grant]);
+          if (entry.takeGrant) {
+            const grant = entry.takeGrant(params, id);
+            if (!grant) return refused(403, "This MCP tool call was not approved for this turn.");
+            signal = AbortSignal.any([abort.signal, grant]);
+          }
           // Forward only what was approved, not extra parameters or another interpretation of the wire JSON.
-          body = JSON.stringify({ jsonrpc: "2.0", id, method: rpc.method, params: { name: params.name, arguments: params.arguments ?? {} } });
-        } else {
+          if (!entry.passthrough) body = JSON.stringify({ jsonrpc: "2.0", id, method: rpc.method, params: { name: params.name, arguments: params.arguments ?? {} } });
+        } else if (!entry.passthrough) {
           const initialized = rpc.method === "notifications/initialized" && !Object.hasOwn(rpc, "id");
           if (!initialized && !(hasId && PASSIVE_REQUESTS.has(rpc.method))) return send(403);
           body = JSON.stringify({ jsonrpc: "2.0", id: rpc.id, method: rpc.method, params: rpc.params });
@@ -185,7 +200,7 @@ export class DirectMcpOAuth {
         }
         return refused(upstream.status, failed);
       }
-      if (rpc?.method === "tools/call") {
+      if (rpc?.method === "tools/call" && !entry.passthrough) {
         const reply = await toolReply(upstream, rpc.id);
         return reply ? send(200, JSON.stringify(reply)) : refused(502, failed);
       }

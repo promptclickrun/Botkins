@@ -278,7 +278,7 @@ export function appendStream(task, data) {
 const SAVE_SOON_MS = 750;
 /** The harnesses Botkins hands a plugin's MCP servers and hooks to. The others get its skills only. */
 const PLUGIN_RUNTIMES = new Set(["copilot", "pi", "botkins", "omp"]);
-/** The Pi-compatible harnesses: their MCP sign-ins renew while a session runs (liveOAuth). */
+/** The Pi-compatible harnesses, both Botkins harness engines included: their MCP sign-ins renew while a session runs (liveOAuth). */
 const PI_RUNTIMES = new Set(["pi", "botkins", "omp"]);
 /** Hook events a child doesn't run itself. A Copilot `task` child runs neither (test/subagent-hooks-probe-live.mjs). */
 const PARENT_ONLY_HOOKS = new Set(["onSessionStart", "onSessionEnd", "onSubagentStart", "onSubagentStop"]);
@@ -3438,9 +3438,10 @@ export class Workspace {
     // Botkins harness run the hooks in Botkins' approval step: providers/pi/index.mjs,
     // providers/botkins/gate.mjs). The others get its skills only.
     const fullPlugins = PLUGIN_RUNTIMES.has(provider.id);
-    // The Botkins harness's Next engine can't renew a sign-in mid-session: its servers get the
-    // current token when the session opens (providers/sessions.mjs serversWithTokens), as OpenCode's do.
-    const liveOAuth = PI_RUNTIMES.has(provider.id) && provider.engineFor?.() !== "next";
+    // Sign-ins renew mid-session on both Botkins harness engines: Standard's MCP client asks for a
+    // token per request, and Next's engine reaches the server through Botkins' relay, which adds a
+    // current token to each request (providers/botkins/next/index.mjs signInRoute).
+    const liveOAuth = PI_RUNTIMES.has(provider.id);
     const pluginSpec = allowPlugins
       ? await this.plugins.session(bot, chat, { skillsOnly: !fullPlugins, liveOAuth })
       : { directories: [], mcpServers: {}, hooks: undefined };
