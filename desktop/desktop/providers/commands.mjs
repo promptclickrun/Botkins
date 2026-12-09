@@ -104,8 +104,9 @@ export function buildInventory({ name, tools = [], servers = [], native = [], co
  */
 export async function resolvePrompt(session, prompt, run, chat, host) {
   if (!hasSlashCandidate(prompt)) return { kind: "agent-prompt", prompt };
-  // A /tool: prompt needs the tools' names; any other only the commands, never a live tool listing.
-  const { choices } = await session.inventory({ tools: /^\/tool:/.test(prompt.trim()) });
+  // A prompt naming a /tool: (anywhere, as scanInlineDirectives reads it) needs the tools' names;
+  // any other only the commands, never a live tool listing.
+  const { choices } = await session.inventory({ tools: /(?:^|[\s(\[{])\/tool:/.test(prompt) });
   const match = /^\/([^\s/]+)(?:\s+([\s\S]*))?$/.exec(prompt);
   if (match) {
     const [, typed, args = ""] = match;

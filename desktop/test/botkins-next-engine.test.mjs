@@ -2195,6 +2195,11 @@ test("a typed command never waits on an MCP server's tool listing, and a failed 
   await session.send({ prompt: "Hi" });
   await session.inventory({ tools: false });
   assert.equal(session.mcpToolLists?.get("local"), undefined, "a command lookup lists no server");
+  // A /tool: named mid-sentence still gets the full list, so a tool not yet called is found.
+  const { resolvePrompt } = await import("../desktop/providers/commands.mjs");
+  await resolvePrompt(session, "please use /tool:get_time for this", {}, {}, {});
+  assert.ok(session.mcpToolLists?.get("local"), "listed for a mid-sentence /tool:");
+  session.mcpToolLists = undefined;
   // A listing that fails stands for a while: the next menu doesn't wait on the server again.
   session.mcpToolLists = new Map([["local", { key: JSON.stringify(session.mcpResolved.local), listing: Promise.resolve(null) }]]);
   await session.inventory();
