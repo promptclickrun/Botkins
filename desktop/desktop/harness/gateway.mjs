@@ -36,6 +36,7 @@ import { completion } from "./opencode.mjs";
 import { KEYED, KEY_PATHS } from "../providers/keyed/config.mjs";
 import { speedLedger } from "../pricing/index.mjs";
 import { scrubNextRequest, trustedPrompts as appTrustedPrompts, UntrustedPrompt } from "./next-scrub.mjs";
+import { bridgeRoute, renameAnswer, toModelNames } from "./next-names.mjs";
 
 const MAX_BODY = 64 * 1024 * 1024;
 
@@ -159,9 +160,14 @@ export class Gateway {
       response.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }).end(body);
     };
     let path = new URL(request.url, "http://127.0.0.1").pathname.replace(/\/+$/, "");
-    // The Next engine's requests: the same routes, cleaned of the engine's own text first.
+    // The Next engine's requests: the same routes, cleaned of the engine's own text first. A
+    // session's bridge name comes in the route (/next/b/<bridge>/...), for stable tool names.
     const next = path.startsWith("/next/");
-    if (next) path = path.slice("/next".length);
+    let bridge = null;
+    if (next) {
+      ({ bridge, path } = bridgeRoute(path.slice("/next".length)));
+      path ??= "/not-found";
+    }
     const anthropic = path.startsWith("/claude") || path === "/copilot/v1/messages";
     try {
       // A page in a browser must never reach a plan: one that names an origin is turned away unread.
@@ -191,6 +197,12 @@ export class Gateway {
           // Refused, never forwarded: the log names the reason only, never the text.
           this.log("gateway: refused a Botkins harness (Next) request: " + error.reason + ".");
           throw new PlanError(400, "invalid_request_error", error.message);
+        }
+        // The model sees one stable name for Botkins' tools, so its prompt cache holds across chats;
+        // the engine gets its own names back in the answer.
+        if (bridge) {
+          body = toModelNames(body, bridge);
+          renameAnswer(response, bridge);
         }
         raw = JSON.stringify(body);
       }

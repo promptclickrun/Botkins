@@ -115,8 +115,9 @@ try {
   assert.ok(!/You are opencode|You are OpenCode, the best coding agent/i.test(system), "the engine's own prompt is absent");
   assert.ok(!/PLANTED/.test(all), "nothing planted in the engine's home or project config reached the engine");
   assert.ok(!agents.some((id) => ["build", "plan", "general", "explore"].includes(id)), "the engine's own agents are off");
-  assert.ok(tools.some((name) => /_note_add$/.test(name)), "Botkins' tools are on the bridge");
-  assert.ok(!tools.some((name) => ["execute", "skill", "subagent", "websearch"].includes(name) || /opencode/i.test(name)), "the engine's own reach is off");
+  // The complete tool set the model received: the engine's file and shell tools, its question tool,
+  // and Botkins' bridge tools under the stable name. Nothing else (no web fetch, no engine tools).
+  assert.deepEqual([...tools].sort(), ["botkins_note_add", "botkins_update_plan", "edit", "glob", "grep", "question", "read", "shell", "write"], "the complete tool set of a normal session");
   assert.equal(chat.auth, "Bearer upstream-key", "the engine held only the gateway's secret; the gateway added the key");
   assert.equal(usage.model, "live-1");
   // The shell command asked first (approval), then ran with the person's own home and git settings,
@@ -130,6 +131,23 @@ try {
   assert.ok(!/synthetic-live/.test(shellOutput) && /\n0\n?$/.test(shellOutput), "no secret of the app's environment reached the shell");
   assert.ok(Object.keys(JSON.parse(config).providers).every((id) => id.startsWith("botkins-live--")));
   await session.close();
+
+  // A sources-only session: Botkins' own tools only, nothing of the engine's.
+  requests.length = 0;
+  const sources = await engine.openSession({
+    sessionId: "live-sources", established: false, hasReplies: false, temporary: false, folder: work, coding: false, sourcesOnly: true,
+    model: { model: "live-1", source: "botkins-live" },
+    inference: { providers: [{ name: "botkins-live", config: { name: "Live", baseUrl: gateway + "/key/openrouter", api: "openai-completions", apiKey: SECRET_FOR_ENGINE, authHeader: true, models: [{ id: "live-1", name: "Live One", reasoning: false, input: ["text"], contextWindow: 100000, maxTokens: 4000 }] } }] },
+    approval: "all", instructions: "You are Pip.", context: "",
+    tools: [defineTool("source_search", { description: "Search the sources.", parameters: { type: "object", properties: {} }, handler: async () => "ok" })],
+    mcpServers: {}, history: () => [],
+    handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) },
+  });
+  await sources.send({ prompt: "Say hello." }, 120000);
+  const sourceTools = [...new Set(requests.flatMap((r) => (r.body?.tools ?? []).map((t) => t.function?.name)))].sort();
+  console.log(JSON.stringify({ sourcesOnlyTools: sourceTools }));
+  assert.deepEqual(sourceTools, ["botkins_source_search"], "the complete tool set of a sources-only session");
+  await sources.close();
 } catch (error) {
   failed = true;
   console.error("FAILED:", error.message);

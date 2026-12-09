@@ -625,6 +625,10 @@ export class OpenCodeProvider extends ModelProvider {
   say(text) {
     return text;
   }
+  /** What the person reads when the program isn't on this computer. */
+  missingMessage() {
+    return "OpenCode isn't installed. Install it from https://opencode.ai and try again.";
+  }
   /** The folder the server starts in, and its environment. */
   async serverEnv({ password }) {
     const home = join(this.dataDir, "server");
@@ -653,7 +657,7 @@ export class OpenCodeProvider extends ModelProvider {
       return this.client(url, password);
     }
     const file = await this.locate();
-    if (!file) throw new Error("OpenCode isn't installed. Install it from https://opencode.ai and try again.");
+    if (!file) throw new Error(this.missingMessage());
     const port = await freePort();
     const password = randomBytes(24).toString("base64url");
     // The server's own folder is an empty one: OpenCode loads the folder it starts in as a project,
@@ -678,7 +682,7 @@ export class OpenCodeProvider extends ModelProvider {
       };
       child.stdout.on("data", read);
       child.stderr.on("data", read);
-      child.on("error", (error) => (clearTimeout(timer), reject(error)));
+      child.on("error", (error) => (clearTimeout(timer), reject(new Error(this.say(this.brand + " couldn't start: " + (error?.message ?? error))))));
       child.on("close", (code) => (clearTimeout(timer), reject(new Error(this.say(this.brand + " stopped while starting (" + code + "). " + output.trim().split("\n").at(-1))))));
     }).catch((error) => {
       child.kill("SIGKILL");

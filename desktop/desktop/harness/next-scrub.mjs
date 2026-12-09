@@ -25,6 +25,9 @@ export const INJECTED = {
 /** The engine's own tool names that reach the model: none of them is Botkins'. */
 const ENGINE_TOOL = /opencode/i;
 
+/** The engine's native tools that are never Botkins': denied in the session's rules, and taken out here too. */
+export const ENGINE_ONLY_TOOLS = new Set(["webfetch", "websearch", "browser", "execute", "skill", "subagent", "task"]);
+
 /**
  * Sentences in the engine's own tools' descriptions that name the engine, as v2.3.2 writes them.
  * They are taken out and the tool kept; a tool that still names the engine after this is dropped.
@@ -142,7 +145,8 @@ function scrubTools(tools, dropped) {
     for (const sentence of TOOL_SENTENCES) holder.description = holder.description.replace(sentence, "");
   }
   return tools.filter((tool) => {
-    const engine = ENGINE_TOOL.test(JSON.stringify(tool));
+    const name = tool?.function?.name ?? tool?.name;
+    const engine = ENGINE_ONLY_TOOLS.has(name) || ENGINE_TOOL.test(JSON.stringify(tool));
     if (engine) dropped.push({ name: "tool", text: tool?.function?.name ?? tool?.name ?? "" });
     return !engine;
   });

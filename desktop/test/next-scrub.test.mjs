@@ -183,3 +183,52 @@ test("the gateway forwards a clean /next request, refuses an untrusted one witho
   assert.equal((await post("/key/openrouter/chat/completions", request(JOINED + "\nUnknown extra."))).status, 200);
   assert.equal(seen[1].body.messages[0].content, JOINED + "\nUnknown extra.");
 });
+
+test("the engine's native web fetch and its other own tools never reach the model", () => {
+  const tool = (name) => ({ type: "function", function: { name, description: "A tool.", parameters: {} } });
+  const body = { messages: [{ role: "system", content: BOTKINS }], tools: ["read", "shell", "webfetch", "websearch", "browser", "execute", "skill", "subagent", "task", "botkins_note_add"].map(tool) };
+  scrubNextRequest(body, "chat", trusted());
+  assert.deepEqual(body.tools.map((t) => t.function.name), ["read", "shell", "botkins_note_add"]);
+});
+
+test("stable tool names: two chats send the model the same tool names, and each engine gets its own bridge back in the stream", async (t) => {
+  const seen = [];
+  const upstream = createServer((request, response) => {
+    let text = "";
+    request.on("data", (chunk) => (text += chunk));
+    request.on("end", () => {
+      seen.push(JSON.parse(text));
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      // The tool call's name arrives split across two chunks.
+      response.write('data: {"choices":[{"delta":{"tool_calls":[{"function":{"name":"botk');
+      setTimeout(() => response.end('ins_note_add","arguments":"{}"}}]}}]}\n\ndata: {"text":"botkins_note_add is a tool"}\n\ndata: [DONE]\n\n'), 5);
+    });
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => upstream.close());
+  const gateway = new Gateway({ trustedPrompts: trusted(), keyed: () => ({ baseUrl: "http://127.0.0.1:" + upstream.address().port + "/v1", headers: { authorization: "Bearer real-key" }, secrets: ["real-key"] }) });
+  const base = await gateway.start();
+  t.after(() => gateway.stop());
+  const answers = [];
+  for (const bridge of ["botkins-0123456789abcdef", "botkins-fedcba9876543210"]) {
+    const body = { model: "m", messages: [{ role: "system", content: BOTKINS }, { role: "user", content: "hi" }], tools: [{ type: "function", function: { name: bridge + "_note_add", description: "Leave a note.", parameters: {} } }] };
+    const url = nextRoute(base + "/key/openrouter", bridge) + "/chat/completions";
+    assert.ok(url.includes("/next/b/" + bridge + "/key/openrouter"));
+    const answer = await fetch(url, { method: "POST", headers: { authorization: "Bearer " + gateway.secret, "content-type": "application/json" }, body: JSON.stringify(body) });
+    answers.push({ bridge, text: await answer.text() });
+  }
+  // The model saw one stable name in both chats: the cacheable start of the request is the same.
+  assert.deepEqual(seen[0].tools, seen[1].tools);
+  assert.equal(seen[0].tools[0].function.name, "botkins_note_add");
+  assert.ok(!JSON.stringify(seen).includes("botkins-0123") && !JSON.stringify(seen).includes("botkins-fedc"));
+  // Each engine got its own bridge's name back, even split across chunks; the model's words are left alone.
+  for (const { bridge, text } of answers) {
+    assert.ok(text.includes('"name":"' + bridge + '_note_add"'), text);
+    assert.ok(text.includes('"text":"botkins_note_add is a tool"'));
+  }
+  // A route with a bridge name that isn't one is refused and never forwarded.
+  const valid = { model: "m", messages: [{ role: "system", content: BOTKINS }] };
+  const bad = await fetch(base + "/next/b/not-a-bridge/key/openrouter/chat/completions", { method: "POST", headers: { authorization: "Bearer " + gateway.secret, "content-type": "application/json" }, body: JSON.stringify(valid) });
+  assert.ok(bad.status >= 400 && bad.status < 500);
+  assert.equal(seen.length, 2);
+});

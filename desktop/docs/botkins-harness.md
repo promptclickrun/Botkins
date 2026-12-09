@@ -12,13 +12,16 @@ Settings › Harness › Harness engine (`settings.harnessEngine`, `botkins pref
 chooses what runs the Botkins harness. Both keep the provider id `botkins`, so chats, usage rows and the
 model picker say Botkins harness. A change applies on a chat's next turn: the conversation the other
 engine ran is told again from Botkins' own transcript (`engines.json` remembers which engine ran each).
+Going back to Standard deletes Standard's own copy of the conversation, which is missing the Next turns.
 
 - **Standard** (the default): the Pi libraries in the harness host process, described below.
 - **Next** (`providers/botkins/next`): OpenCode's server, MIT licensed (THIRD-PARTY-NOTICES.txt), reusing
   `providers/opencode` for sessions, events, approvals, the tool bridge, usage, stop and compaction.
   - *Install.* The pinned release (`next/install.mjs` `ENGINE`, with each archive's SHA-256) is used from
     `botkins-harness/next/bin/<version>` first, then from PATH only when it is exactly that version,
-    else downloaded there and checked. Any other version is refused; PATH is never a silent fallback.
+    else downloaded there and checked. Any other version, prerelease or custom build is refused; PATH
+    is never a silent fallback. A download that sends nothing for a minute, or takes over ten, is
+    stopped; while it runs, the waiting turn's status says the engine is being installed.
   - *Isolation.* HOME and XDG_CONFIG/DATA/STATE/CACHE_HOME point at `botkins-harness/next/engine/`, every
     `OPENCODE_*` and model key of the parent is dropped, and project config and Claude Code files are
     off (`next/config.mjs` `engineEnv`). The person's `~/.config/opencode`, `~/.local/share/opencode`,
@@ -42,8 +45,19 @@ engine ran is told again from Botkins' own transcript (`engines.json` remembers 
     a Botkins error and logged by reason only, never forwarded. Tools that name the engine are
     dropped, and the engine's sentence in the shell tool is taken out. The engine's `title` and
     `summary` helpers are off; its compaction agent runs Standard's compaction prompt.
-  - *Reach.* The session's rules deny the engine's code runner, skills, web search, browser, subagents
-    and `opencode_*` tools. Botkins' tools, `update_plan` and `subagent_run` come through the bridge.
+  - *Reach.* The session's rules deny the engine's code runner, skills, web search, web fetch,
+    browser, subagents and `opencode_*` tools (`ENGINE_DENIED`), and the gateway drops them too.
+    Botkins' tools (its own web tools included), `update_plan` and `subagent_run` come through the
+    bridge. GPT models get the engine's `patch` tool in place of `edit` and `write`, and their prompt
+    names it (`fileTools`).
+  - *Stable tool names.* The bridge's name is per session, which would make every new chat's request
+    start differently and miss the model's prompt cache. The route carries the session's bridge
+    (`/next/b/<bridge>/...`); the gateway sends the model `botkins_<tool>` (as Standard does) and
+    renames the `name` fields in the answer back for the engine (harness/next-names.mjs).
+  - *Hooks and secrets.* Botkins' tools run through the plugin pre/post-tool hooks and secret scrubbing
+    (next/hooks.mjs, the Gate's logic). With a pre-tool hook, the engine's own tools ask first, so the
+    hook decides on that ask, even on approve-all. MCP sign-ins are given as tokens when the session
+    opens (`liveOAuth` is off on Next).
   - *Auth.* The engine's providers are Botkins' gateway connections (`engineProviders`), holding only
     the run's gateway secret, in a 0600 config that is removed when the engine stops. A connection
     whose API the engine can't speak is left out. Each session's connections are its own entries

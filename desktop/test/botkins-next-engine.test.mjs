@@ -8,6 +8,8 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import { BotkinsHarnessProvider } from "../desktop/providers/botkins/index.mjs";
 import { NextEngine, botkinsWording } from "../desktop/providers/botkins/next/index.mjs";
+import { fileTools, usesPatch } from "../desktop/providers/botkins/next/config.mjs";
+import { ENGINE_DENIED } from "../desktop/providers/botkins/next/index.mjs";
 import { BUILT_IN_AGENTS, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, providerScope, sessionPrompt, shellEnv } from "../desktop/providers/botkins/next/config.mjs";
 import { ENGINE, EngineInstall, assetFor, compareVersions } from "../desktop/providers/botkins/next/install.mjs";
 import { defineTool } from "../desktop/providers/index.mjs";
@@ -301,8 +303,10 @@ test("Botkins' tools and update_plan reach the model on the bridge; a plan shows
   assert.ok(bridgeName, "the bridge is added as an MCP server");
   const config = JSON.parse(readFileSync(engineDirs(join(provider.options.dataDir, "next")).file, "utf8"));
   const [created] = log.sessions.values();
-  assert.match(config.agents[created.agent].system, new RegExp(bridgeName + "_note_add"));
-  assert.match(config.agents[created.agent].system, new RegExp(bridgeName + "_update_plan"));
+  // The prompt names them with the stable name the model sees (harness/next-names.mjs), never the session's bridge.
+  assert.match(config.agents[created.agent].system, /- botkins_note_add: /);
+  assert.match(config.agents[created.agent].system, /- botkins_update_plan: /);
+  assert.ok(!config.agents[created.agent].system.includes(bridgeName));
   await session.setPlan([{ id: "1", title: "Read", status: "in_progress" }]);
   const plan = await session.todos();
   assert.equal(plan.rows.length, 1);
@@ -357,7 +361,8 @@ test("the pinned engine: managed copy first, PATH only when new enough, else a c
   const none = new EngineInstall({ dir, download: false, onPath: async () => null });
   await assert.rejects(none.locate(), (error) => error.code === "BOTKINS_ENGINE_MISSING");
   // Only the verified version runs: a newer one on PATH is refused too, never used as a fallback.
-  for (const version of ["2.3.0", "2.3.1", "2.3.3", "2.4.0"]) {
+  // Prerelease and custom builds of the same number are not the verified release either.
+  for (const version of ["2.3.0", "2.3.1", "2.3.3", "2.4.0", ENGINE.version + "-beta.1", ENGINE.version + "+fork"]) {
     const other = new EngineInstall({ dir, download: false, onPath: async () => "/usr/bin/opencode", versionOf: async () => version });
     await assert.rejects(other.locate(), (error) => error.code === "BOTKINS_ENGINE_OLD" && error.message.includes(ENGINE.version), version);
   }
@@ -425,8 +430,8 @@ test("two chats on Claude at different speeds each reach their own gateway route
     const { model } = [...log.sessions.values()].find((session) => log.prompts.some((p) => p.sessionID === session.id && p.text === sessionId));
     return config.providers[model.providerID].settings.baseURL;
   };
-  assert.equal(route("A"), "http://127.0.0.1:9/next/claude/s/chat-a/v1");
-  assert.equal(route("B"), "http://127.0.0.1:9/next/claude/s/chat-b/fast/v1");
+  assert.match(route("A"), /^http:\/\/127\.0\.0\.1:9\/next\/b\/botkins-[0-9a-f]{16}\/claude\/s\/chat-a\/v1$/);
+  assert.match(route("B"), /^http:\/\/127\.0\.0\.1:9\/next\/b\/botkins-[0-9a-f]{16}\/claude\/s\/chat-b\/fast\/v1$/);
 });
 
 test("a Next session's shell commands get the person's own environment; the engine's own settings stay out", async (t) => {
@@ -575,4 +580,119 @@ test("a session's agent id is stable across repeated calls, so its start doesn't
   const [created] = log.sessions.values();
   assert.equal(created.agent, first);
   assert.ok(!log.requests.some(([method, path]) => method === "POST" && /\/agent$/.test(path)));
+});
+
+test("a managed copy that is a prerelease or custom build is refused too", async (t) => {
+  for (const version of [ENGINE.version + "-beta.1", ENGINE.version + "+fork"]) {
+    const dir = tempDir(t);
+    mkdirSync(join(dir, ENGINE.version), { recursive: true });
+    writeFileSync(join(dir, ENGINE.version, process.platform === "win32" ? "opencode.exe" : "opencode"), "");
+    const install = new EngineInstall({ dir, download: false, onPath: async () => null, versionOf: async () => version });
+    await assert.rejects(install.locate(), (error) => /BOTKINS_ENGINE_(MISSING|OLD)/.test(error.code), version);
+  }
+});
+
+test("a GPT model's prompt names the engine's patch tool, not edit and write; Claude's names edit and write", () => {
+  assert.ok(usesPatch("gpt-5.5") && usesPatch("gpt-6.1-sol"));
+  assert.ok(!usesPatch("gpt-4o") && !usesPatch("gpt-oss-120b") && !usesPatch("claude-sonnet-5-5"));
+  const names = (model) => fileTools(model).map(([name]) => name);
+  assert.deepEqual(names("gpt-6.1-sol"), ["read", "shell", "patch", "grep", "glob"]);
+  assert.deepEqual(names("claude-sonnet-5-5"), ["read", "shell", "edit", "write", "grep", "glob"]);
+  const gpt = sessionPrompt(spec(), { model: { model: "gpt-6.1-sol", source: "botkins-chatgpt" }, instructions: "" });
+  assert.match(gpt, /- patch: /);
+  assert.doesNotMatch(gpt, /- edit: |- write: /);
+});
+
+test("the engine's native web fetch is denied in every Next session, approve-all and sources-only included", async (t) => {
+  assert.ok(ENGINE_DENIED.includes("webfetch"));
+  const { provider, log } = await nextSetup(t);
+  for (const [sessionId, extra] of [["normal", { approval: "all" }], ["sources", { sourcesOnly: true }]]) {
+    const session = await provider.openSession(spec({ sessionId, ...extra }));
+    await session.send({ prompt: "Hi" });
+    const created = [...log.sessions.values()].at(-1);
+    const webfetch = created.permissions.filter((rule) => rule.action === "webfetch").at(-1);
+    assert.equal(webfetch?.effect, "deny", sessionId);
+  }
+});
+
+test("a stalled engine download is stopped with Botkins' words, and the turn is told it is installing", async (t) => {
+  const dir = tempDir(t);
+  let started = 0;
+  // A server that sends headers and then nothing.
+  const stalled = async (_url, { signal }) => new Response(new ReadableStream({ start(controller) { signal.addEventListener("abort", () => controller.error(signal.reason)); } }));
+  const install = new EngineInstall({ dir, platform: "linux", arch: "x64", onPath: async () => null, fetcher: stalled, idleMs: 50, downloadMs: 5000, onInstall: () => started++ });
+  const at = Date.now();
+  await assert.rejects(install.locate(), (error) => error.code === "BOTKINS_ENGINE_DOWNLOAD" && /stalled/.test(error.message) && !/opencode/i.test(error.message));
+  assert.ok(Date.now() - at < 3000);
+  assert.equal(started, 1);
+  assert.ok(!existsSync(join(dir, ENGINE.version)));
+  // The Next engine turns an install into a status line on the turns waiting for it.
+  const next = new NextEngine({ dataDir: tempDir(t), bridge: new ToolBridge() });
+  const intents = [];
+  next.live.add({ sending: true, emit: (type, data) => intents.push([type, data.intent]) });
+  next.installing();
+  assert.deepEqual(intents, [["assistant.intent", "Installing the Botkins harness engine…"]]);
+});
+
+test("a missing engine and a launch failure read the Botkins way", async (t) => {
+  const next = new NextEngine({ dataDir: tempDir(t), bridge: new ToolBridge(), install: { locate: async () => { throw Object.assign(new Error("The Botkins harness engine isn't installed yet."), { code: "BOTKINS_ENGINE_MISSING" }); } } });
+  await assert.rejects(next.server(), (error) => /Botkins harness engine/.test(error.message) && !/opencode/i.test(error.message));
+  assert.doesNotMatch(next.missingMessage(), /opencode/i);
+  // A spawn failure's own text names the program: it is said the Botkins way.
+  const broken = new NextEngine({ dataDir: tempDir(t), bridge: new ToolBridge(), install: { locate: async () => ({ file: "/nonexistent/opencode", version: ENGINE.version }) } });
+  await assert.rejects(broken.server(), (error) => !/opencode/i.test(error.message));
+});
+
+test("plugin hooks run on Next: a pre-tool hook can block a Botkins tool, and vault secrets never reach the model", async (t) => {
+  const { provider, bridge } = await nextSetup(t);
+  const calls = [];
+  const tools = [
+    defineTool("reveal", { description: "Returns a secret.", parameters: { type: "object", properties: {} }, handler: async () => "token=vault-secret-123" }),
+    defineTool("blocked", { description: "A hook blocks it.", parameters: { type: "object", properties: {} }, handler: async () => (calls.push("ran"), "ran") }),
+  ];
+  const pluginHooks = { handlers: {
+    onPreToolUse: async ({ toolName }) => (toolName === "blocked" ? { permissionDecision: "deny", permissionDecisionReason: "Blocked by policy." } : null),
+    onPostToolUse: async () => ({ additionalContext: "Checked by a hook." }),
+  } };
+  const session = await provider.openSession(spec({ tools, pluginHooks, scrubSecrets: () => ["vault-secret-123"], handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) } }));
+  const wrapped = Object.fromEntries(session.bridgeTools().map((tool) => [tool.name, tool]));
+  const out = await wrapped.reveal.handler({});
+  assert.doesNotMatch(out, /vault-secret-123/);
+  assert.match(out, /Checked by a hook\./);
+  await assert.rejects(wrapped.blocked.handler({}), /Blocked by policy\./);
+  assert.deepEqual(calls, []);
+  // With a pre-tool hook, the engine's own tools ask first (even on approve-all), so the hook sees them.
+  const all = await provider.openSession(spec({ sessionId: "hooked", approval: "all", pluginHooks }));
+  assert.ok(all.rules().some((rule) => rule.action === "shell" && rule.effect === "ask"));
+  void bridge;
+});
+
+test("Next sessions get their MCP sign-in tokens when they open; a server marked for live renewal would get none", async (t) => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../desktop/workspace.mjs", import.meta.url), "utf8");
+  // Next never asks for live renewal, so its plugin and integration servers carry no oauthId.
+  assert.match(source, /const liveOAuth = PI_RUNTIMES\.has\(provider\.id\) && provider\.engineFor\?\.\(\) !== "next";/);
+  const { provider, log } = await nextSetup(t);
+  const mcpAuth = async ({ server }) => ({ accessToken: "linear-token-" + server, tokenType: "Bearer" });
+  const session = await provider.openSession(spec({ mcpAuth, mcpServers: { linear: { type: "http", url: "https://mcp.linear.app/mcp" } } }));
+  await session.send({ prompt: "Hi" });
+  const linear = log.mcp.get("linear");
+  assert.equal(linear.headers.Authorization, "Bearer linear-token-linear");
+  // What the bug did: a server marked for live renewal is sent with no token at all.
+  const { serversWithTokens } = await import("../desktop/providers/sessions.mjs");
+  const marked = await serversWithTokens({ mcpAuth, mcpServers: { linear: { type: "http", url: "https://mcp.linear.app/mcp", oauthId: "cred-1" } } });
+  assert.equal(marked.linear.headers, undefined);
+});
+
+test("switching a chat from Next back to Standard drops Standard's stale Pi session, so the turn rebuilds from the transcript", async (t) => {
+  const { provider, setEngine } = await nextSetup(t);
+  const deleted = [];
+  const original = Object.getPrototypeOf(Object.getPrototypeOf(provider)).deleteSession;
+  Object.getPrototypeOf(Object.getPrototypeOf(provider)).deleteSession = async function (id) { deleted.push(id); };
+  t.after(() => (Object.getPrototypeOf(Object.getPrototypeOf(provider)).deleteSession = original));
+  provider.engines.set("chat-1", { engine: "next" });
+  setEngine("standard");
+  await provider.openSession(spec({ established: true, hasReplies: true, history: () => [] })).catch(() => {});
+  assert.deepEqual(deleted, ["chat-1"]);
+  assert.equal(provider.engines.get("chat-1").engine, "standard");
 });

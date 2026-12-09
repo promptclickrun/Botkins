@@ -95,10 +95,12 @@ function engineModel(model) {
   };
 }
 
-/** A gateway address as its /next route: http://127.0.0.1:<port>/claude/s/x -> http://127.0.0.1:<port>/next/claude/s/x. */
-export function nextRoute(baseUrl) {
+/** A gateway address as its /next route: http://127.0.0.1:<port>/claude/s/x -> http://127.0.0.1:<port>/next[/b/<bridge>]/claude/s/x. */
+export function nextRoute(baseUrl, bridge = "") {
   const url = new URL(baseUrl);
-  url.pathname = "/next" + url.pathname;
+  // The session's bridge name rides in the route, so the gateway can give the model one stable
+  // name for Botkins' tools (harness/next-names.mjs).
+  url.pathname = "/next" + (bridge ? "/b/" + bridge : "") + url.pathname;
   return url.toString().replace(/\/$/, "");
 }
 
@@ -142,7 +144,7 @@ const SHELL_ALLOWED = /^(path|home|userprofile|systemroot|windir|comspec|pathext
  *   scope  The session's own suffix (providerScope), so each session's connections are its own.
  * Returns { providers, unsupported }: a connection whose API the engine can't speak is left out by name.
  */
-export function engineProviders(inference, scope = "") {
+export function engineProviders(inference, scope = "", bridge = "") {
   const providers = {};
   const unsupported = [];
   for (const { name, config } of inference?.providers ?? []) {
@@ -155,7 +157,7 @@ export function engineProviders(inference, scope = "") {
     // The Anthropic package adds /messages to a base that ends in /v1, as Anthropic's own does.
     // Through the gateway's /next routes, which take the engine's own prompt text and tools out
     // of each request (harness/next-scrub.mjs) before it goes to the plan or key.
-    const gateway = nextRoute(config.baseUrl);
+    const gateway = nextRoute(config.baseUrl, bridge);
     const baseURL = config.api === "anthropic-messages" ? gateway.replace(/\/$/, "") + "/v1" : gateway;
     providers[engineProviderId(name, scope)] = {
       name: config.name ?? name,
@@ -205,15 +207,32 @@ const FILE_TOOLS = [
   ["glob", "Find files by glob pattern (respects .gitignore)", []],
 ];
 
-function toolsBlock(files, bridgeTools, prefix) {
-  const lines = files ? FILE_TOOLS.map(([name, summary]) => "- " + name + ": " + summary) : [];
+/**
+ * GPT models get the engine's `patch` tool in place of `edit` and `write` (v2.3.2: a model id with
+ * "gpt-" that isn't gpt-4 or an open-weight "oss" model), so their prompt names `patch`.
+ */
+const PATCH_TOOL = ["patch", "Edit, create or delete files with one patch in the engine's patch format", ["Use patch for every file change: edits, new files and deletions. Batch changes to several files in one patch."]];
+
+export function usesPatch(modelId) {
+  const id = String(modelId ?? "").toLowerCase();
+  return id.includes("gpt-") && !id.includes("oss") && !id.includes("gpt-4");
+}
+
+/** The engine's file and shell tools this model gets. */
+export function fileTools(modelId) {
+  if (!usesPatch(modelId)) return FILE_TOOLS;
+  return FILE_TOOLS.flatMap((tool) => (tool[0] === "edit" ? [PATCH_TOOL] : tool[0] === "write" ? [] : [tool]));
+}
+
+function toolsBlock(files, bridgeTools, prefix, tools = FILE_TOOLS) {
+  const lines = files ? tools.map(([name, summary]) => "- " + name + ": " + summary) : [];
   for (const tool of bridgeTools ?? []) if (tool?.name) lines.push("- " + prefix + tool.name + ": " + String(tool.description ?? "").split("\n")[0].slice(0, 160));
   return "<tools>\n" + (lines.length ? lines.join("\n") : "(none)") + "\n\nAdditional tools may be available.\n</tools>";
 }
 
 /** Pi's rules section: its tool guidelines in tool order, then its two closing rules. */
-function rulesBlock(files) {
-  const rules = [...new Set([...(files ? FILE_TOOLS.flatMap(([, , guidelines]) => guidelines) : []), "Be concise in your responses", "Show file paths clearly when working with files"])];
+function rulesBlock(files, tools = FILE_TOOLS) {
+  const rules = [...new Set([...(files ? tools.flatMap(([, , guidelines]) => guidelines) : []), "Be concise in your responses", "Show file paths clearly when working with files"])];
   return "<rules>\n" + rules.map((rule) => "- " + rule).join("\n") + "\n</rules>";
 }
 
@@ -241,8 +260,8 @@ export function sessionPrompt(spec, { model, instructions, bridgeTools = [], too
   const files = !spec.sourcesOnly;
   const piShaped = [
     "You are an expert coding assistant operating inside pi, a coding agent harness.",
-    toolsBlock(files, bridgeTools, toolPrefix),
-    rulesBlock(files),
+    toolsBlock(files, bridgeTools, toolPrefix, fileTools(model?.model)),
+    rulesBlock(files, fileTools(model?.model)),
     project,
     "<cwd>\n" + String(spec.folder ?? "").replace(/\\/g, "/") + "\n</cwd>",
   ].filter(Boolean).join("\n\n");

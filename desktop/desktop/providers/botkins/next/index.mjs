@@ -6,6 +6,15 @@ import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "../../pi/plan.m
 import { AGENT, agentId, COMPACTION_SYSTEM, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, providerScope, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
 import { EngineInstall } from "./install.mjs";
 import { trustedPrompts } from "../../../harness/next-scrub.mjs";
+import { STABLE_BRIDGE } from "../../../harness/next-names.mjs";
+import { hasPreToolHook, hookedTool, preToolUse } from "./hooks.mjs";
+
+/**
+ * The engine's own tools that reach past Botkins: its code runner, skills, web search, web fetch,
+ * browser and subagents, and its own namespace. Botkins' tools (web tools included) come on the
+ * bridge, chosen and approved the Botkins way.
+ */
+export const ENGINE_DENIED = ["execute", "skill", "websearch", "webfetch", "browser", "subagent", "task", "opencode_*"];
 
 /** How long a rewritten config has to show the session's agent before the session starts anyway. */
 const AGENT_WAIT_MS = 10000;
@@ -41,11 +50,33 @@ export class NextSession extends OpenCodeSession {
     const deny = (action) => ({ action, resource: "*", effect: "deny" });
     // Botkins' own subagent tool runs helpers on the bridge, as on the Standard engine; the engine's is off.
     // "opencode_*" is the engine's own namespace (worktrees, sessions, artifacts, automations, models).
-    return [...super.rules(), ...["execute", "skill", "websearch", "browser", "subagent", "task", "opencode_*"].map(deny)];
+    return [...super.rules(), ...this.hookRules(), ...ENGINE_DENIED.map(deny)];
   }
   bridgeTools() {
     const plan = !this.spec.temporary && !this.spec.sourcesOnly ? [updatePlanTool(this)] : [];
-    return [...super.bridgeTools(), ...plan];
+    // Plugin hooks and secret scrubbing run on every Botkins tool call, as the Standard engine's Gate runs them.
+    return [...super.bridgeTools(), ...plan].map((tool) => hookedTool(this, tool));
+  }
+  /**
+   * The engine's own tools (shell, file changes, MCP servers) ask first when a plugin hook must see
+   * every call, so the hook runs on that ask even in approve-all.
+   */
+  hookRules() {
+    if (!hasPreToolHook(this.spec) || this.spec.sourcesOnly) return [];
+    const ask = (action) => ({ action, resource: "*", effect: "ask" });
+    const servers = Object.keys(this.spec.mcpServers ?? {}).map((name) => name + "_*");
+    return ["shell", "edit", "patch", "write", ...servers].map(ask);
+  }
+  /** On an ask, a plugin's pre-tool hook decides first, then the person (or approve-all) does. */
+  async permission(request) {
+    if (!hasPreToolHook(this.spec)) return super.permission(request);
+    const [tool, server] = this.toolName(request.action);
+    const pre = await preToolUse(this, server ? server + "-" + tool : request.action, { ...(request.metadata ?? {}), resources: request.resources ?? [] });
+    const api = await this.provider.serverIfRunning();
+    if (pre.deny) return void api?.post("/api/session/" + request.sessionID + "/permission/" + request.id + "/reply", { decision: "reject", message: pre.reason }).catch(() => {});
+    // Approve-all, and no hook asking the person: let it run.
+    if (this.spec.approval === "all" && !pre.ask) return void api?.post("/api/session/" + request.sessionID + "/permission/" + request.id + "/reply", { decision: "once" }).catch(() => {});
+    return super.permission(request);
   }
   /** The session's own agent: Botkins' prompt for this model and these flags, written into the engine's config. */
   async agent() {
@@ -58,7 +89,7 @@ export class NextSession extends OpenCodeSession {
   prompt() {
     const plan = this.bridgeTools().some((tool) => tool.name === "update_plan");
     const instructions = (this.spec.instructions ?? "") + (plan ? "\n\n" + PLAN_INSTRUCTIONS + "\n\n" : "") + this.skills.instructions + (this.spec.context ?? "");
-    return sessionPrompt(this.spec, { model: this.model, instructions, bridgeTools: this.bridgeTools(), toolPrefix: this.bridgeName + "_", project: this.project ?? "" });
+    return sessionPrompt(this.spec, { model: this.model, instructions, bridgeTools: this.bridgeTools(), toolPrefix: STABLE_BRIDGE + "_", project: this.project ?? "" });
   }
   async instruct(api, info) {
     // A resumed session goes on as the agent whose prompt matches this turn's.
@@ -129,7 +160,8 @@ export class NextEngine extends OpenCodeProvider {
   constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, ...rest }) {
     super({ dataDir: join(dataDir, "next"), bridge, ...rest });
     this.dirs = engineDirs(join(dataDir, "next"));
-    this.install = install ?? new EngineInstall({ dir: join(dataDir, "next", "bin") });
+    // While the engine downloads, each waiting turn says so (its status line), instead of seeming stuck.
+    this.install = install ?? new EngineInstall({ dir: join(dataDir, "next", "bin"), onInstall: () => this.installing() });
     this.baseEnv = baseEnv;
     this.agentPrompts = new Map();
     this.trusted = trusted;
@@ -150,6 +182,13 @@ export class NextEngine extends OpenCodeProvider {
   }
   say(text) {
     return botkinsWording(text);
+  }
+  missingMessage() {
+    return "The Botkins harness engine isn't installed and couldn't be installed. Check the internet connection and try again.";
+  }
+  /** Tells every session that is waiting for the engine that it is being installed. */
+  installing() {
+    for (const session of this.live) if (session.sending) session.emit("assistant.intent", { intent: "Installing the Botkins harness engine…" });
   }
   async locate() {
     try {
@@ -188,7 +227,7 @@ export class NextEngine extends OpenCodeProvider {
     const session = new NextSession(this, spec);
     // The session's connections, from Botkins' own sign-ins and keys (no second sign-in), under
     // its own ids: another chat's address (its Claude session, its speed) never serves this one.
-    const { providers, unsupported } = engineProviders(spec.inference, session.scope);
+    const { providers, unsupported } = engineProviders(spec.inference, session.scope, session.bridgeName);
     // A newer session of the same chat takes the scope over; the older one's close leaves it be.
     this.scoped.set(session.scope, { owner: session, providers, compaction: engineCompaction(spec.compaction) });
     this.unsupported = unsupported;

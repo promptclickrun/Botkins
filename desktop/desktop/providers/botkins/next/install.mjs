@@ -30,6 +30,11 @@ export const ENGINE = {
 
 const EXE = process.platform === "win32" ? "opencode.exe" : "opencode";
 
+/** The whole download may take this long (the release is about 100 MB). */
+export const DOWNLOAD_MS = 10 * 60_000;
+/** A download that sends nothing for this long has stalled, and is stopped. */
+export const IDLE_MS = 60_000;
+
 /** An engine problem, said the Botkins way. The engine's own name and output never reach the person. */
 export class EngineError extends Error {
   constructor(message, code = "BOTKINS_ENGINE") {
@@ -68,7 +73,11 @@ export class EngineInstall {
    * @param options.versionOf  Reads a program's version, for tests.
    * @param options.download False to never download (tests).
    */
-  constructor({ dir, fetcher = fetch, onPath, versionOf: readVersion, download = true, platform = process.platform, arch = process.arch } = {}) {
+  /**
+   * @param options.onInstall  Called when a download starts, so a turn can say so (the harness's status line).
+   * @param options.downloadMs / options.idleMs  The download's limits, for tests.
+   */
+  constructor({ dir, fetcher = fetch, onPath, versionOf: readVersion, download = true, platform = process.platform, arch = process.arch, onInstall = () => {}, downloadMs = DOWNLOAD_MS, idleMs = IDLE_MS } = {}) {
     if (!dir) throw new Error("The engine install needs a folder in the Botkins data folder.");
     this.dir = dir;
     this.fetcher = fetcher;
@@ -78,6 +87,9 @@ export class EngineInstall {
     this.platform = platform;
     this.arch = arch;
     this.installing = null;
+    this.onInstall = onInstall;
+    this.downloadMs = downloadMs;
+    this.idleMs = idleMs;
   }
   /** Where the managed copy of the pinned version is. */
   get managed() {
@@ -87,7 +99,9 @@ export class EngineInstall {
     if (!file) return null;
     const version = await this.readVersion(file).catch(() => "");
     if (!version) return { file, version: "", ok: false };
-    return { file, version, ok: compareVersions(version, ENGINE.version) === 0 };
+    // The exact release only: a prerelease (2.3.2-beta.1) or a custom build (2.3.2+fork) is not
+    // the verified release, and its prompt text may not match the gateway's check.
+    return { file, version, ok: version === ENGINE.version };
   }
   /** The program to run: { file, version }. Throws EngineError when none can run. */
   async locate() {
@@ -116,13 +130,30 @@ export class EngineInstall {
     mkdirSync(staging, { recursive: true, mode: 0o700 });
     try {
       const archive = join(staging, asset.file);
-      const response = await this.fetcher(ENGINE.base + ENGINE.version + "/" + asset.file).catch(() => null);
-      if (!response?.ok || !response.body) throw new EngineError("Botkins couldn't download its harness engine. Check the internet connection and try again.", "BOTKINS_ENGINE_DOWNLOAD");
-      const sha = createHash("sha256");
-      const body = Readable.fromWeb(response.body);
-      body.on("data", (chunk) => sha.update(chunk));
-      await pipeline(body, createWriteStream(archive, { mode: 0o600 }));
-      if (sha.digest("hex") !== asset.sha256) throw new EngineError("The Botkins harness engine download didn't match its checksum, so it wasn't installed.", "BOTKINS_ENGINE_CHECKSUM");
+      this.onInstall();
+      // A download that takes too long in all, or sends nothing for a while, is stopped: a turn never waits forever.
+      const stop = new AbortController();
+      const stalled = () => stop.abort(new EngineError("The Botkins harness engine download stalled. Check the internet connection and try again.", "BOTKINS_ENGINE_DOWNLOAD"));
+      let idle = setTimeout(stalled, this.idleMs);
+      const overall = setTimeout(stalled, this.downloadMs);
+      try {
+        const response = await this.fetcher(ENGINE.base + ENGINE.version + "/" + asset.file, { signal: stop.signal }).catch(() => null);
+        if (!response?.ok || !response.body) throw new EngineError("Botkins couldn't download its harness engine. Check the internet connection and try again.", "BOTKINS_ENGINE_DOWNLOAD");
+        const sha = createHash("sha256");
+        const body = Readable.fromWeb(response.body);
+        body.on("data", (chunk) => {
+          sha.update(chunk);
+          clearTimeout(idle);
+          idle = setTimeout(stalled, this.idleMs);
+        });
+        await pipeline(body, createWriteStream(archive, { mode: 0o600 }), { signal: stop.signal }).catch((error) => {
+          throw stop.signal.reason instanceof EngineError ? stop.signal.reason : error;
+        });
+        if (sha.digest("hex") !== asset.sha256) throw new EngineError("The Botkins harness engine download didn't match its checksum, so it wasn't installed.", "BOTKINS_ENGINE_CHECKSUM");
+      } finally {
+        clearTimeout(idle);
+        clearTimeout(overall);
+      }
       await unpack(archive, staging);
       rmSync(archive, { force: true });
       const file = await findExe(staging);

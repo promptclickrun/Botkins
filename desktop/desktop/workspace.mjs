@@ -3421,7 +3421,9 @@ export class Workspace {
     // Botkins harness run the hooks in Botkins' approval step: providers/pi/index.mjs,
     // providers/botkins/gate.mjs). The others get its skills only.
     const fullPlugins = PLUGIN_RUNTIMES.has(provider.id);
-    const liveOAuth = PI_RUNTIMES.has(provider.id);
+    // The Botkins harness's Next engine can't renew a sign-in mid-session: its servers get the
+    // current token when the session opens (providers/sessions.mjs serversWithTokens), as OpenCode's do.
+    const liveOAuth = PI_RUNTIMES.has(provider.id) && provider.engineFor?.() !== "next";
     const pluginSpec = allowPlugins
       ? await this.plugins.session(bot, chat, { skillsOnly: !fullPlugins, liveOAuth })
       : { directories: [], mcpServers: {}, hooks: undefined };
