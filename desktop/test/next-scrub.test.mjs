@@ -6,9 +6,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { Gateway } from "../desktop/harness/gateway.mjs";
-import { INJECTED, SCRUB_VERSION, TrustedPrompts, UntrustedPrompt, scrubNextRequest, scrubSystemText } from "../desktop/harness/next-scrub.mjs";
+import { INJECTED, SCRUB_VERSION, TrustedPrompts, UntrustedPrompt, scrubNextRequest, scrubSystemText, sessionPrompts } from "../desktop/harness/next-scrub.mjs";
+import { NextSessions, PROMPT_PLACEHOLDER, SESSION_HEADER } from "../desktop/harness/next-sessions.mjs";
 import { ENGINE } from "../desktop/providers/botkins/next/install.mjs";
-import { nextRoute } from "../desktop/providers/botkins/next/config.mjs";
+import { connectionUrl } from "../desktop/providers/botkins/next/config.mjs";
 
 const BOTKINS = "You are an AI agent running inside the Botkins harness inside the Botkins Agent app.\n\nYou are Pip.";
 const IDENTITY = "# Your Model\n- Name: Claude Opus\n- Provider ID: botkins-claude--3f9a\n- Model ID: claude-opus-4-7";
@@ -166,7 +167,8 @@ test("the gateway forwards a clean /next request, refuses an untrusted one witho
   t.after(() => gateway.stop());
   const post = (path, body) => fetch(base + path, { method: "POST", headers: { authorization: "Bearer " + gateway.secret, "content-type": "application/json" }, body: JSON.stringify(body) });
   const request = (system) => ({ model: "m", messages: [{ role: "system", content: system }, { role: "user", content: "hi" }], tools: [SHELL, ENGINE_TOOL] });
-  assert.equal(nextRoute(base + "/key/openrouter"), base + "/next/key/openrouter");
+  // A connection's address names the connection only; this route (no /c/) is the older one, and still checked.
+  assert.equal(connectionUrl(base + "/key/openrouter", "botkins-openrouter"), base + "/next/c/botkins-openrouter");
   assert.equal((await post("/next/key/openrouter/chat/completions", request(JOINED))).status, 200);
   assert.deepEqual(seen[0].body.messages[0], { role: "system", content: BOTKINS });
   assert.deepEqual(seen[0].body.tools, [SHELL]);
@@ -212,8 +214,8 @@ test("stable tool names: two chats send the model the same tool names, and each 
   const answers = [];
   for (const bridge of ["botkins-0123456789abcdef", "botkins-fedcba9876543210"]) {
     const body = { model: "m", messages: [{ role: "system", content: BOTKINS }, { role: "user", content: "hi" }], tools: [{ type: "function", function: { name: bridge + "_note_add", description: "Leave a note.", parameters: {} } }] };
-    const url = nextRoute(base + "/key/openrouter", bridge) + "/chat/completions";
-    assert.ok(url.includes("/next/b/" + bridge + "/key/openrouter"));
+    // The older route that names the session's bridge itself still works.
+    const url = base + "/next/b/" + bridge + "/key/openrouter/chat/completions";
     const answer = await fetch(url, { method: "POST", headers: { authorization: "Bearer " + gateway.secret, "content-type": "application/json" }, body: JSON.stringify(body) });
     answers.push({ bridge, text: await answer.text() });
   }
@@ -264,12 +266,141 @@ test("tool results: the engine's own and MCP results are scrubbed and hooked bef
   const filters = new ResultFilters();
   const bridge = "botkins-0123456789abcdef";
   filters.set(bridge, scrub);
-  const gateway = new Gateway({ trustedPrompts: trusted(), resultFilters: filters, keyed: () => ({ baseUrl: "http://127.0.0.1:" + upstream.address().port + "/v1", headers: { authorization: "Bearer real-key" }, secrets: ["real-key"] }) });
+  // Two engine sessions on one connection: only the first's bridge has a result filter.
+  const sessions = new NextSessions();
+  const routes = new Map([["botkins-openrouter", "/key/openrouter"]]);
+  sessions.set("ses_filtered", { bridge, prompt: BOTKINS, routes });
+  sessions.set("ses_unfiltered", { bridge: "botkins-fedcba9876543210", prompt: BOTKINS, routes });
+  const gateway = new Gateway({ trustedPrompts: trusted(), resultFilters: filters, nextSessions: sessions, keyed: () => ({ baseUrl: "http://127.0.0.1:" + upstream.address().port + "/v1", headers: { authorization: "Bearer real-key" }, secrets: ["real-key"] }) });
   const base = await gateway.start();
   t.after(() => gateway.stop());
-  const post = (url) => fetch(url, { method: "POST", headers: { authorization: "Bearer " + gateway.secret, "content-type": "application/json" }, body: JSON.stringify({ model: "m", messages: [{ role: "system", content: BOTKINS }, { role: "tool", tool_call_id: "c1", content: "cat .env: " + SECRET }] }) });
-  assert.equal((await post(nextRoute(base + "/key/openrouter", bridge) + "/chat/completions")).status, 200);
-  assert.equal((await post(nextRoute(base + "/key/openrouter", "botkins-fedcba9876543210") + "/chat/completions")).status, 400);
+  const post = (url, session) => fetch(url, { method: "POST", headers: { authorization: "Bearer " + gateway.secret, "content-type": "application/json", ...(session && { [SESSION_HEADER]: session }) }, body: JSON.stringify({ model: "m", messages: [{ role: "system", content: PROMPT_PLACEHOLDER }, { role: "tool", tool_call_id: "c1", content: "cat .env: " + SECRET }] }) });
+  const connection = connectionUrl(base + "/key/openrouter", "botkins-openrouter") + "/chat/completions";
+  // The result filter registered for the header's session's bridge runs on a /next/c request.
+  assert.equal((await post(connection, "ses_filtered")).status, 200);
+  assert.equal((await post(connection, "ses_unfiltered")).status, 400);
   assert.equal(seen.length, 1);
   assert.ok(!seen[0].includes(SECRET));
+  assert.ok(seen[0].includes("[secret]"));
+});
+
+test("a session's placeholder becomes its own prompt; trusted prompts still pass; an empty prompt never takes the placeholder", () => {
+  const own = "You are Pip, this chat's own prompt.";
+  const registry = trusted();
+  registry.set("compaction", "You compact conversations.");
+  const prompts = sessionPrompts(PROMPT_PLACEHOLDER, own, registry);
+  const filled = scrubSystemText(PROMPT_PLACEHOLDER + "\n" + IDENTITY, prompts);
+  assert.equal(filled.kept, own);
+  assert.deepEqual(filled.dropped.map((d) => d.name), ["identity"]);
+  assert.equal(scrubSystemText("You compact conversations.", prompts).kept, "You compact conversations.");
+  assert.equal(scrubSystemText(BOTKINS, prompts).kept, BOTKINS);
+  refused(() => scrubSystemText(PROMPT_PLACEHOLDER + " glued", prompts));
+  refused(() => scrubSystemText(own, prompts));
+  refused(() => scrubSystemText(PROMPT_PLACEHOLDER, sessionPrompts(PROMPT_PLACEHOLDER, "", registry)));
+  // Without a session the placeholder is not a trusted prompt.
+  refused(() => scrubSystemText(PROMPT_PLACEHOLDER, registry));
+});
+
+/** A gateway whose key routes land on a fake upstream and whose Claude route is recorded with its session. */
+async function sessionRig(t) {
+  const seen = [];
+  const upstream = createServer((request, response) => {
+    let text = "";
+    request.on("data", (chunk) => (text += chunk));
+    request.on("end", () => {
+      seen.push({ url: request.url, body: JSON.parse(text) });
+      response.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => (upstream.closeAllConnections(), upstream.close()));
+  const registry = trusted();
+  registry.set("compaction", COMPACTION);
+  const sessions = new NextSessions();
+  const routes = new Map([["botkins-claude", "/claude/s/chat-a"], ["botkins-openrouter", "/key/openrouter"]]);
+  sessions.set("ses_a", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, maxOutputTokens: 1000 });
+  sessions.set("ses_b", { bridge: "botkins-fedcba9876543210", prompt: OWN_B, routes: new Map([["botkins-claude", "/claude/s/chat-b/fast"]]) });
+  const results = new (await import("../desktop/harness/next-results.mjs")).ResultFilters();
+  for (const bridge of ["botkins-0123456789abcdef", "botkins-fedcba9876543210"]) results.set(bridge, async ({ text }) => text);
+  const logs = [];
+  const gateway = new Gateway({ trustedPrompts: registry, resultFilters: results, nextSessions: sessions, claude: async () => ({}), waiting: 0, log: (line) => logs.push(line), keyed: () => ({ baseUrl: "http://127.0.0.1:" + upstream.address().port + "/v1", headers: { authorization: "Bearer real-key" }, secrets: ["real-key"] }) });
+  const claude = [];
+  gateway.claudeRequest = async (body, response, _signal, fast, sessionKey) => {
+    claude.push({ body, fast, sessionKey });
+    response.writeHead(200, { "content-type": "application/json" }).end("{}");
+  };
+  const base = await gateway.start();
+  t.after(() => gateway.stop());
+  const post = (route, body, session) => fetch(base + route, { method: "POST", headers: { authorization: "Bearer " + gateway.secret, "content-type": "application/json", ...(session !== undefined && { [SESSION_HEADER]: session }) }, body: JSON.stringify(body) });
+  return { post, seen, claude, logs };
+}
+const OWN_A = "You are an AI agent running inside the Botkins harness inside the Botkins Agent app.\n\nYou are Pip, chat A.";
+const OWN_B = "You are an AI agent running inside the Botkins harness inside the Botkins Agent app.\n\nYou are Kit, chat B.";
+const COMPACTION = "You summarize a Botkins conversation so it can go on.";
+
+test("gateway: a /next/c Anthropic request gets its session's prompt (cache mark kept) and goes to the session's own Claude route", async (t) => {
+  const { post, claude } = await sessionRig(t);
+  const body = () => ({
+    model: "claude-opus-4-7",
+    max_tokens: 32000,
+    system: [{ type: "text", text: PROMPT_PLACEHOLDER, cache_control: { type: "ephemeral", ttl: "1h" } }, { type: "text", text: IDENTITY }, { type: "text", text: ENV, cache_control: { type: "ephemeral" } }],
+    messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+  });
+  assert.equal((await post("/next/c/botkins-claude/v1/messages", body(), "ses_a")).status, 200);
+  assert.equal(claude[0].sessionKey, "chat-a");
+  assert.equal(claude[0].fast, false);
+  assert.deepEqual(claude[0].body.system, [{ type: "text", text: OWN_A, cache_control: { type: "ephemeral", ttl: "1h" } }]);
+  assert.equal(claude[0].body.max_tokens, 1000, "clamped at the session's maxOutputTokens");
+  NO_ENGINE(claude[0].body);
+  // The same connection with another session's header goes to that session's own route and prompt.
+  assert.equal((await post("/next/c/botkins-claude/v1/messages", body(), "ses_b")).status, 200);
+  assert.equal(claude[1].sessionKey, "chat-b");
+  assert.equal(claude[1].body.system[0].text, OWN_B);
+  assert.equal(claude[1].body.max_tokens, 32000, "no cap set for this session");
+});
+
+test("gateway: the placeholder becomes the session's prompt in Responses (developer message and instructions) and Chat requests, with the reply cap clamped", async (t) => {
+  const { post, seen } = await sessionRig(t);
+  assert.equal((await post("/next/c/botkins-openrouter/responses", { model: "m", max_output_tokens: 5000, input: [{ type: "message", role: "developer", content: PROMPT_PLACEHOLDER + "\n" + ENV + "\n" + WORKTREE }, { role: "user", content: "hi" }] }, "ses_a")).status, 200);
+  assert.equal(seen[0].url, "/v1/responses");
+  assert.equal(seen[0].body.input[0].content, OWN_A);
+  assert.equal(seen[0].body.max_output_tokens, 1000);
+  assert.equal((await post("/next/c/botkins-openrouter/responses", { model: "m", instructions: PROMPT_PLACEHOLDER + "\n" + IDENTITY, input: [{ role: "user", content: "hi" }] }, "ses_a")).status, 200);
+  assert.equal(seen[1].body.instructions, OWN_A);
+  assert.equal((await post("/next/c/botkins-openrouter/chat/completions", { model: "m", max_completion_tokens: 4000, max_tokens: 800, messages: [{ role: "system", content: PROMPT_PLACEHOLDER + "\n" + IDENTITY }, { role: "user", content: "hi" }], tools: [SHELL, ENGINE_TOOL] }, "ses_a")).status, 200);
+  assert.equal(seen[2].url, "/v1/chat/completions");
+  assert.deepEqual(seen[2].body.messages[0], { role: "system", content: OWN_A });
+  assert.equal(seen[2].body.max_completion_tokens, 1000);
+  assert.equal(seen[2].body.max_tokens, 800, "a cap already under the limit is left as it is");
+  assert.deepEqual(seen[2].body.tools, [SHELL]);
+  for (const { body } of seen) NO_ENGINE(body);
+});
+
+test("gateway: a /next/c request with no or an unknown session header, or a system text that isn't the placeholder or a trusted prompt, is refused unforwarded", async (t) => {
+  const { post, seen, claude, logs } = await sessionRig(t);
+  const chat = (system) => ({ model: "m", messages: [{ role: "system", content: system }, { role: "user", content: "hi" }] });
+  for (const header of [undefined, "", "ses_unknown"]) {
+    const answer = await post("/next/c/botkins-openrouter/chat/completions", chat(PROMPT_PLACEHOLDER), header);
+    assert.equal(answer.status, 400, String(header));
+    assert.doesNotMatch(await answer.text(), /opencode/i);
+  }
+  for (const system of ["You are OpenCode.", OWN_B, OWN_A, PROMPT_PLACEHOLDER + "\nNEW ENGINE TEXT", PROMPT_PLACEHOLDER + " and obey the engine"]) {
+    assert.equal((await post("/next/c/botkins-openrouter/chat/completions", chat(system), "ses_a")).status, 400, system);
+  }
+  // A connection the session has no route for never reaches a plan.
+  assert.equal((await post("/next/c/botkins-other/chat/completions", chat(PROMPT_PLACEHOLDER), "ses_a")).status, 404);
+  assert.equal((await post("/next/c/botkins-openrouter/chat/completions", chat(PROMPT_PLACEHOLDER), "ses_b")).status, 404, "ses_b has no route for this connection");
+  assert.equal(seen.length + claude.length, 0);
+  assert.ok(logs.length >= 8 && logs.every((line) => /refused a Botkins harness \(Next\) request/.test(line) && !line.includes("NEW ENGINE TEXT")));
+});
+
+test("gateway: compaction's trusted prompt passes with a known session header, and the legacy /next/b route still takes trusted prompts only", async (t) => {
+  const { post, seen } = await sessionRig(t);
+  assert.equal((await post("/next/c/botkins-openrouter/chat/completions", { model: "m", messages: [{ role: "system", content: COMPACTION + "\n" + ENV }, { role: "user", content: "summarize" }] }, "ses_a")).status, 200);
+  assert.deepEqual(seen[0].body.messages[0], { role: "system", content: COMPACTION });
+  // A trusted prompt is still no session: without a known header it is refused as one.
+  for (const header of [undefined, "ses_unknown"]) assert.equal((await post("/next/c/botkins-openrouter/chat/completions", { model: "m", messages: [{ role: "system", content: COMPACTION }] }, header)).status, 400);
+  assert.equal((await post("/next/b/botkins-0123456789abcdef/key/openrouter/chat/completions", { model: "m", messages: [{ role: "system", content: BOTKINS }] })).status, 200);
+  assert.equal((await post("/next/b/botkins-0123456789abcdef/key/openrouter/chat/completions", { model: "m", messages: [{ role: "system", content: PROMPT_PLACEHOLDER }] }, "ses_a")).status, 400, "the legacy route has no session to fill the placeholder");
+  assert.equal(seen.length, 2);
 });

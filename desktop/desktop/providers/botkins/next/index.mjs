@@ -318,7 +318,7 @@ export class NextSession extends OpenCodeSession {
     this.spec = spec;
     this.model = { ...spec.model };
     if (!isDeepStrictEqual(spec.skills, prevSkills) || Boolean(spec.sourcesOnly) !== Boolean(prevSourcesOnly)) this.skills = skillSupport(spec);
-    this.provider.connect(spec);
+    this.provider.addConnections(spec);
     this.provider.results.set(this.bridgeName, this.resultFilter);
     this.provider.timings.set(this.bridgeName, this.timingHook);
     this.provider.timings.setRetention?.(this.bridgeName, spec.cacheRetention ?? "short");
@@ -744,10 +744,10 @@ export class NextEngine extends OpenCodeProvider {
     this.timings = timings;
     // Compaction runs as the engine's compaction agent, with Botkins' (Standard's) prompt.
     this.trusted.set(this.dirs.root + "#compaction", COMPACTION_SYSTEM);
-    // The engine's one entry per connection, by name (engineProviders), and the compaction settings
-    // seen this run (newest last). The config changes only when these do: never per chat or turn.
+    // The engine's one entry per connection, by name (engineProviders). The config changes only when
+    // these or the live chats' shared compaction do: never per chat or turn.
     this.connections = new Map();
-    this.compactions = new Map();
+
     // Every session from when it opens until it is disposed (active or parked warm), so a release
     // never misses one that is starting or parked.
     this.live = new Set();
@@ -770,6 +770,8 @@ export class NextEngine extends OpenCodeProvider {
     const parked = [...this.warm.values()];
     this.warm.clear();
     this.writtenConfig = null;
+    // The config holds this run's gateway secret: it doesn't outlive the server (the next start writes it again).
+    removeEngineConfig(this.dirs);
     for (const session of parked) {
       clearTimeout(session.idleTimer);
       session.idleTimer = null;
@@ -847,7 +849,7 @@ export class NextEngine extends OpenCodeProvider {
       await warm.dispose().catch(() => {});
     }
     const session = new NextSession(this, spec);
-    this.connect(spec);
+    this.addConnections(spec);
     this.live.add(session);
     return session;
   }
@@ -880,21 +882,20 @@ export class NextEngine extends OpenCodeProvider {
   forget(session) {
     this.live.delete(session);
     if (this.warm.get(session.id) === session) this.warm.delete(session.id);
+    // The compaction setting follows the live chats: rewritten only if this one's leaving changes it.
+    if (!this.stopping && existsSync(this.dirs.file)) this.writeConfig();
   }
   /**
-   * Adds a session's connections and compaction to the engine's config, rewriting it only when they
-   * change it (a connection or model the engine hasn't been given, or a new compaction setting).
+   * Adds a session's connections to the engine's config, rewriting it only when that changes it (a
+   * connection or model the engine hasn't been given, or a compaction setting the live chats now share).
    */
-  connect(spec) {
+  addConnections(spec) {
     const { providers, unsupported } = engineProviders(spec.inference);
     for (const [name, entry] of Object.entries(providers)) this.connections.set(name, entry);
     this.unsupported = unsupported;
-    const compaction = engineCompaction(spec.compaction);
-    const key = JSON.stringify(compaction);
-    this.compactions.delete(key);
-    this.compactions.set(key, compaction);
-    while (this.compactions.size > 16) this.compactions.delete(this.compactions.keys().next().value);
+    this.pendingCompaction = spec.compaction;
     if (existsSync(this.dirs.file) || this.running) this.writeConfig();
+    this.pendingCompaction = undefined;
   }
   /** Lets go of open or warm sessions: an idle one now, one in a turn or still starting (with `busy`) when that ends. */
   async releaseSessions({ busy = false } = {}) {
@@ -917,8 +918,10 @@ export class NextEngine extends OpenCodeProvider {
   writeConfig({ force = false } = {}) {
     const providers = Object.fromEntries(this.connections);
     // The engine has one compaction setting: Botkins' is the computer's, the same for every chat.
-    // Its kept tokens are set only when every setting seen would keep the same; else the engine's default.
-    const compaction = sharedCompaction([...this.compactions.values()]);
+    // Its kept tokens are set only when every live chat would keep the same; else the engine's default.
+    const settings = [...this.live].map((session) => session.spec.compaction);
+    if (this.pendingCompaction !== undefined) settings.push(this.pendingCompaction);
+    const compaction = sharedCompaction(settings.map((setting) => engineCompaction(setting)));
     const config = engineConfig({ providers, compaction });
     const text = JSON.stringify(config, null, 2);
     if (!force && this.writtenConfig === text && existsSync(this.dirs.file)) return false;

@@ -13,7 +13,8 @@ import { ENGINE_DENIED } from "../desktop/providers/botkins/next/index.mjs";
 import { hookedTool } from "../desktop/providers/botkins/next/hooks.mjs";
 import { Interactions } from "../desktop/interactions.mjs";
 import { ENGINE_ONLY_TOOLS } from "../desktop/harness/next-scrub.mjs";
-import { BUILT_IN_AGENTS, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, providerScope, sessionPrompt, shellEnv } from "../desktop/providers/botkins/next/config.mjs";
+import { AGENT, BUILT_IN_AGENTS, COMPACTION_SYSTEM, connectionRoutes, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, sessionPrompt, shellEnv } from "../desktop/providers/botkins/next/config.mjs";
+import { NextSessions, PROMPT_PLACEHOLDER, SESSION_HEADER } from "../desktop/harness/next-sessions.mjs";
 import { ENGINE, EngineInstall, assetFor, compareVersions } from "../desktop/providers/botkins/next/install.mjs";
 import { defineTool } from "../desktop/providers/index.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
@@ -66,10 +67,11 @@ test("Botkins' connections become the engine's providers, holding only the gatew
   assert.deepEqual(unsupported, ["botkins-odd"]);
   assert.equal(providers["botkins-claude"].package, "@opencode/ai/providers/anthropic-compatible");
   // Through the gateway's /next routes; the Anthropic package adds /messages to a base that ends in /v1.
-  assert.equal(providers["botkins-claude"].settings.baseURL, "http://127.0.0.1:9/next/claude/s/chat-1/v1");
+  // Each connection's address names the connection only (/next/c/<name>); the session comes in the engine's header.
+  assert.equal(providers["botkins-claude"].settings.baseURL, "http://127.0.0.1:9/next/c/botkins-claude/v1");
   assert.equal(providers["botkins-chatgpt"].package, "@opencode/ai/providers/openai-compatible-responses");
   assert.equal(providers["botkins-openrouter"].package, "@opencode/ai/providers/openai-compatible");
-  assert.equal(providers["botkins-openrouter"].settings.baseURL, "http://127.0.0.1:9/next/key/openrouter");
+  assert.equal(providers["botkins-openrouter"].settings.baseURL, "http://127.0.0.1:9/next/c/botkins-openrouter");
   for (const provider of Object.values(providers)) assert.equal(provider.settings.apiKey, SECRET);
   const opus = providers["botkins-claude"].models["claude-opus-4-7"];
   assert.deepEqual(opus.limit, { context: 200000, output: 32000 });
@@ -79,10 +81,13 @@ test("Botkins' connections become the engine's providers, holding only the gatew
   assert.deepEqual(engineModelRef({ model: "gpt-5.5", source: "botkins-chatgpt", reasoningEffort: "xhigh" }), { providerID: "botkins-chatgpt", id: "gpt-5.5", variant: "xhigh" });
   assert.deepEqual(engineModelRef({ model: "gpt-5.5", source: "botkins-chatgpt", reasoningEffort: "default" }), { providerID: "botkins-chatgpt", id: "gpt-5.5" });
   assert.throws(() => engineModelRef({ model: "gpt-5.5" }), /No model selected/);
-  // A session's scope is part of each id, so two chats' connections never share one entry.
-  const scoped = engineProviders(inference(), "abc");
-  assert.deepEqual(Object.keys(scoped.providers), ["botkins-claude--abc", "botkins-chatgpt--abc", "botkins-openrouter--abc"]);
-  assert.equal(engineModelRef({ model: "gpt-5.5", source: "botkins-chatgpt" }, "abc").providerID, "botkins-chatgpt--abc");
+  // Another chat's connections give the same entries: nothing in them is the session's.
+  const other = inference();
+  other.providers[0].config.baseUrl = "http://127.0.0.1:9/claude/s/chat-2/fast";
+  assert.deepEqual(engineProviders(other).providers, providers);
+  // Each session's own address for a connection is kept for the gateway instead.
+  assert.deepEqual([...connectionRoutes(inference())], [["botkins-claude", "/claude/s/chat-1"], ["botkins-chatgpt", "/chatgpt"], ["botkins-openrouter", "/key/openrouter"], ["botkins-odd", "/odd"]]);
+  assert.equal(connectionRoutes(other).get("botkins-claude"), "/claude/s/chat-2/fast");
 });
 
 test("the engine starts in Botkins' own folders, with the parent's engine settings and model keys left out", () => {
@@ -118,11 +123,14 @@ test("the generated config runs Botkins' prompt as its own agent, turns the engi
   assert.doesNotMatch(prompt, /opencode/i);
   const unattended = sessionPrompt(spec({ unattended: true }), { model: spec().model, instructions: "" });
   assert.notEqual(unattended, sessionPrompt(spec(), { model: spec().model, instructions: "" }));
-  const config = engineConfig({ providers: {}, agents: new Map([["botkins-abc", prompt]]), compaction: engineCompaction({ triggerPercent: 70 }), defaultAgent: "botkins-abc" });
+  const config = engineConfig({ providers: {}, compaction: engineCompaction({ triggerPercent: 70 }) });
   for (const id of BUILT_IN_AGENTS) assert.deepEqual(config.agents[id], { disabled: true });
-  assert.deepEqual(config.agents["botkins-abc"], { mode: "primary", hidden: true, system: prompt });
+  // One stable agent for every session: the gateway puts each session's own prompt in place of its text.
+  assert.deepEqual(config.agents[AGENT], { mode: "primary", hidden: true, system: PROMPT_PLACEHOLDER });
+  assert.deepEqual(config.agents.compaction, { system: COMPACTION_SYSTEM });
+  assert.ok(!JSON.stringify(config).includes(prompt));
   assert.deepEqual(config.compaction, { auto: true, buffer: "30%" });
-  assert.equal(config.default_agent, "botkins-abc");
+  assert.equal(config.default_agent, AGENT);
   assert.equal(config.share, "disabled");
   assert.deepEqual(engineCompaction(undefined), { auto: true });
 });
@@ -224,6 +232,7 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
         return;
       }
       const turn = {
+        sessionID,
         long: /^Long/.test(body.text ?? ""),
         emit: (type, data) => emit(type, { sessionID, ...data }),
         say(text) {
@@ -256,12 +265,16 @@ async function nextSetup(t, play, options = {}) {
   const dataDir = join(dir, "botkins-harness");
   const dirs = engineDirs(join(dataDir, "next"));
   const fake = await fakeEngine(t, dirs.file, play);
-  const next = new NextEngine({ dataDir, bridge, baseEnv: { PATH: "/usr/bin", HOME: "/home/person", OPENCODE_CONFIG: "/home/person/oc.json", ...SYNTHETIC_SECRETS }, connect: async () => ({ url: fake.url, password: PASSWORD }), install: { locate: async () => ({ file: "/managed/opencode", version: ENGINE.version }) }, ...options });
+  // The stand-in server starts as the real one does: its config is written before it runs (serverEnv).
+  const next = new NextEngine({ dataDir, bridge, baseEnv: { PATH: "/usr/bin", HOME: "/home/person", OPENCODE_CONFIG: "/home/person/oc.json", ...SYNTHETIC_SECRETS }, connect: async () => (await next.serverEnv({ password: PASSWORD }), { url: fake.url, password: PASSWORD }), install: { locate: async () => ({ file: "/managed/opencode", version: ENGINE.version }) }, sessions: new NextSessions(), ...options });
   let engine = "next";
   const provider = new BotkinsHarnessProvider({ dataDir, engine: () => engine, next });
   t.after(() => Promise.all([provider.stop(), bridge.stop()]));
   return { dir, dirs, next, provider, bridge, setEngine: (value) => (engine = value), ...fake };
 }
+
+/** The gateway's registry entry for an engine session (harness/next-sessions.mjs). */
+const registered = (next, engineId) => next.registry.get(engineId);
 
 test("a Next turn runs as Botkins' own agent with the bot's prompt, never as the engine's, and reports its usage as the Botkins harness", async (t) => {
   const { provider, dirs, log } = await nextSetup(t, async (turn) => {
@@ -276,20 +289,26 @@ test("a Next turn runs as Botkins' own agent with the bot's prompt, never as the
   const { text } = await session.send({ prompt: "Hi" });
   assert.equal(text, "Hello from Next.");
   const [created] = log.sessions.values();
-  assert.match(created.agent, /^botkins-[0-9a-f]{12}$/);
+  assert.equal(created.agent, AGENT);
   assert.ok(!["build", "plan", "general"].includes(created.agent));
-  assert.deepEqual(created.model, { providerID: "botkins-claude--" + providerScope("chat-1"), id: "claude-opus-4-7", variant: "high" });
-  // No instructions entry: the bot's prompt is the agent's.
+  assert.deepEqual(created.model, { providerID: "botkins-claude", id: "claude-opus-4-7", variant: "high" });
+  // No instructions entry: the bot's prompt is the session's, kept for the gateway by the engine's session id.
   assert.equal(log.instructionsEntry, undefined);
   const config = JSON.parse(readFileSync(dirs.file, "utf8"));
-  const system = config.agents[created.agent].system;
+  assert.equal(config.agents[AGENT].system, PROMPT_PLACEHOLDER);
+  const entry = registered(provider.options.next, created.id);
+  assert.equal(entry.bridge, session.bridgeName);
+  assert.equal(entry.routes.get("botkins-claude"), "/claude/s/chat-1");
+  const system = entry.prompt;
+  // The config file never holds a chat's prompt.
+  assert.doesNotMatch(readFileSync(dirs.file, "utf8"), /You are Pip|likes teal/);
   assert.match(system, /You are Pip, a careful helper\./);
   assert.match(system, /Memory: likes teal\./);
   for (const id of BUILT_IN_AGENTS) assert.equal(config.agents[id].disabled, true);
   assert.deepEqual(config.compaction, { auto: true, buffer: "30%", keep: { tokens: 40000 } });
   // The config holds the gateway secret only, readable by this user only.
   if (process.platform !== "win32") assert.equal(statSync(dirs.file).mode & 0o777, 0o600);
-  assert.equal(config.providers["botkins-claude--" + providerScope("chat-1")].settings.apiKey, SECRET);
+  assert.equal(config.providers["botkins-claude"].settings.apiKey, SECRET);
   // The engine's own reach is off: code runner, skills, web search, browser and its subagents.
   for (const action of ["execute", "skill", "websearch", "browser", "subagent"]) assert.ok(created.permissions.some((r) => r.action === action && r.effect === "deny"), action);
   const usage = events.find((e) => e.type === "assistant.usage");
@@ -313,12 +332,16 @@ test("approvals go through Botkins, approve-all lets calls through, and a model 
   assert.equal(asked, "once");
   const [created] = log.sessions.values();
   assert.ok(created.permissions.some((r) => r.action === "shell" && r.effect === "ask"));
-  const before = created.agent;
+  const before = registered(provider.options.next, created.id).prompt;
   await session.switchModel({ model: "gpt-5.5", source: "botkins-chatgpt" });
-  assert.deepEqual(created.model, { providerID: "botkins-chatgpt--" + providerScope("chat-1"), id: "gpt-5.5" });
-  assert.notEqual(created.agent, before);
+  assert.deepEqual(created.model, { providerID: "botkins-chatgpt", id: "gpt-5.5" });
+  // The agent stays the one stable agent; the session's prompt is the new model's own.
+  assert.equal(created.agent, AGENT);
+  const after = registered(provider.options.next, created.id).prompt;
+  assert.notEqual(after, before);
+  assert.equal(after, session.prompt());
   await session.send({ prompt: "Again" });
-  assert.equal(log.prompts.at(-1).agent, created.agent);
+  assert.equal(log.prompts.at(-1).agent, AGENT);
   // Approve-all: the session's rules allow everything but still keep the engine's own reach off.
   const all = await provider.openSession(spec({ sessionId: "chat-2", approval: "all" }));
   await all.send({ prompt: "Go" });
@@ -335,12 +358,12 @@ test("Botkins' tools and update_plan reach the model on the bridge; a plan shows
   await session.send({ prompt: "Hi" });
   const bridgeName = [...log.mcp.keys()].find((name) => name.startsWith("botkins-"));
   assert.ok(bridgeName, "the bridge is added as an MCP server");
-  const config = JSON.parse(readFileSync(engineDirs(join(provider.options.dataDir, "next")).file, "utf8"));
   const [created] = log.sessions.values();
+  const system = registered(provider.options.next, created.id).prompt;
   // The prompt names them with the stable name the model sees (harness/next-names.mjs), never the session's bridge.
-  assert.match(config.agents[created.agent].system, /- botkins_note_add: /);
-  assert.match(config.agents[created.agent].system, /- botkins_update_plan: /);
-  assert.ok(!config.agents[created.agent].system.includes(bridgeName));
+  assert.match(system, /- botkins_note_add: /);
+  assert.match(system, /- botkins_update_plan: /);
+  assert.ok(!system.includes(bridgeName));
   await session.setPlan([{ id: "1", title: "Read", status: "in_progress" }]);
   const plan = await session.todos();
   assert.equal(plan.rows.length, 1);
@@ -452,7 +475,7 @@ test("release and stop let go of Next sessions on either engine choice, and the 
 });
 
 test("two chats on Claude at different speeds each reach their own gateway route", async (t) => {
-  const { provider, dirs, log } = await nextSetup(t);
+  const { provider, next, dirs, log } = await nextSetup(t);
   const claude = (chat, speed) => ({ providers: [{ name: "botkins-claude", config: { name: "Claude", baseUrl: "http://127.0.0.1:9/claude/s/" + chat + speed, api: "anthropic-messages", apiKey: SECRET, models: [{ id: "claude-opus-4-7", reasoning: true }] } }] });
   // A opens first, B second (B's address would have replaced A's in a shared entry), then A runs.
   const a = await provider.openSession(spec({ sessionId: "chat-a", inference: claude("chat-a", "") }));
@@ -460,12 +483,20 @@ test("two chats on Claude at different speeds each reach their own gateway route
   await a.send({ prompt: "A" });
   await b.send({ prompt: "B" });
   const config = JSON.parse(readFileSync(dirs.file, "utf8"));
-  const route = (sessionId) => {
-    const { model } = [...log.sessions.values()].find((session) => log.prompts.some((p) => p.sessionID === session.id && p.text === sessionId));
-    return config.providers[model.providerID].settings.baseURL;
+  // One entry for the connection, shared by both chats.
+  assert.deepEqual(Object.keys(config.providers), ["botkins-claude"]);
+  assert.equal(config.providers["botkins-claude"].settings.baseURL, "http://127.0.0.1:9/next/c/botkins-claude/v1");
+  // Each session's own address is in the gateway's registry, found by the engine's session header.
+  const entry = (text) => {
+    const session = [...log.sessions.values()].find((each) => log.prompts.some((p) => p.sessionID === each.id && p.text === text));
+    assert.equal(session.model.providerID, "botkins-claude");
+    return registered(next, session.id);
   };
-  assert.match(route("A"), /^http:\/\/127\.0\.0\.1:9\/next\/b\/botkins-[0-9a-f]{16}\/claude\/s\/chat-a\/v1$/);
-  assert.match(route("B"), /^http:\/\/127\.0\.0\.1:9\/next\/b\/botkins-[0-9a-f]{16}\/claude\/s\/chat-b\/fast\/v1$/);
+  assert.equal(entry("A").routes.get("botkins-claude"), "/claude/s/chat-a");
+  assert.equal(entry("B").routes.get("botkins-claude"), "/claude/s/chat-b/fast");
+  assert.equal(entry("A").bridge, a.bridgeName);
+  assert.equal(entry("B").bridge, b.bridgeName);
+  assert.notEqual(a.bridgeName, b.bridgeName);
 });
 
 test("a Next session's shell commands get the person's own environment; the engine's own settings stay out", async (t) => {
@@ -520,11 +551,11 @@ test("parity: Standard and Next give an unattended, approve-all bot the same sys
   if (Array.isArray(standardPrompt)) standardPrompt = standardPrompt.map((part) => part.text ?? part).join("");
 
   // Next: the same session on the Next engine; the agent prompt it writes is what the model gets.
-  const { provider, dirs, log } = await nextSetup(t);
+  const { provider, next, log } = await nextSetup(t);
   const nextSession = await provider.openSession(spec({ ...common, model, inference: { providers: [{ name: "offline", config: { name: "Offline", baseUrl: "http://127.0.0.1:9/key/openrouter", api: "openai-completions", apiKey: SECRET, models: [{ id: "one" }] } }] }, tools: [], handlers: null }));
   await nextSession.send({ prompt: "Go" });
   const [created] = log.sessions.values();
-  const nextPrompt = JSON.parse(readFileSync(dirs.file, "utf8")).agents[created.agent].system;
+  const nextPrompt = registered(next, created.id).prompt;
 
   assert.ok(nextPrompt.includes(AUTONOMY_GUIDANCE.trim()), "the exact AUTONOMY_GUIDANCE text is in the Next prompt");
   assert.match(nextPrompt, /Project guidance: run npm test\./);
@@ -535,7 +566,7 @@ test("parity: Standard and Next give an unattended, approve-all bot the same sys
 test("the engine's model-family prompts never apply: every Next agent sets its own system prompt", () => {
   // The engine adds a family prompt (openai, anthropic, kimi, arcee, meta) only to an agent with no
   // `system` of its own; a live v2.3.2 capture showed it for an agent without one and never with one.
-  const config = engineConfig({ providers: {}, agents: new Map([["botkins-a", "A"], ["botkins-b", "B"]]), defaultAgent: "botkins-a" });
+  const config = engineConfig({ providers: {} });
   for (const [id, agent] of Object.entries(config.agents)) assert.ok(agent.disabled || (typeof agent.system === "string" && agent.system.length > 0), id);
 });
 
@@ -569,55 +600,128 @@ test("warm sessions stay bounded by pool cap, discard purges config at once, and
     await session.close();
   }
   assert.equal(next.warm.size, 2);
-  assert.equal(next.scoped.size, 2);
-  assert.equal(next.agentPrompts.size, 2);
+  // Only the warm sessions are registered for the gateway; evicted ones are gone from it.
+  assert.deepEqual([...next.registry.byEngineId.values()].map((entry) => entry.owner.id).sort(), ["chat-4", "chat-5"]);
   assert.deepEqual([...next.warm.keys()], ["chat-4", "chat-5"]);
   await provider.releaseSessions();
   assert.equal(next.warm.size, 0);
-  assert.equal(next.scoped.size, 0);
-  assert.equal(next.agentPrompts.size, 0);
+  assert.equal(next.registry.byEngineId.size, 0);
   // A chat's session is replaced while the old one is still open (a new turn opens a new session).
   const old = await provider.openSession(spec({ sessionId: "chat-r" }));
   await old.send({ prompt: "Hi" });
-  const current = await provider.openSession(spec({ sessionId: "chat-r" }));
+  const current = await provider.openSession(spec({ sessionId: "chat-r", instructions: "You are Pip, the newer session." }));
   await current.send({ prompt: "Again" });
   await old.close();
-  // The newer session keeps its connections and its agent.
-  assert.equal(next.scoped.get(current.scope)?.owner, current);
-  assert.ok(next.agentPrompts.has(current.agentName));
-  next.writeConfig({ force: true });
-  assert.ok(providersInConfig().every((id) => id.endsWith("--" + current.scope)) && providersInConfig().length > 0);
-  const afterOld = JSON.parse(readFileSync(dirs.file, "utf8"));
-  assert.ok(afterOld.agents[current.agentName]);
+  // The newer session keeps its own registration, with its own prompt.
+  assert.equal(registered(next, current.engineId)?.owner, current);
+  assert.match(registered(next, current.engineId).prompt, /You are Pip, the newer session\./);
+  assert.ok([...next.registry.byEngineId.values()].every((entry) => entry.owner !== old));
+  assert.deepEqual(providersInConfig(), ["botkins-claude", "botkins-chatgpt", "botkins-openrouter"]);
   await current.close({ discard: true });
-  assert.equal(next.scoped.size, 0);
-  assert.equal(next.agentPrompts.size, 0);
+  assert.equal(next.registry.byEngineId.size, 0);
   assert.equal(next.live.size, 0);
-  // Discarding rewrites the file on disk at once: no chat's prompt or gateway secret is left in it.
+  // The file on disk holds connections and the placeholder only: never a chat's prompt.
   const onDisk = readFileSync(dirs.file, "utf8");
   assert.doesNotMatch(onDisk, /You are Pip/);
-  assert.ok(!onDisk.includes(SECRET));
-  assert.deepEqual(JSON.parse(onDisk).providers, {});
+  assert.equal(JSON.parse(onDisk).agents[AGENT].system, PROMPT_PLACEHOLDER);
 });
 
-test("a session's agent id is stable across repeated calls, so its start doesn't switch agents or rewrite the config", async (t) => {
+test("a session's agent is the one stable agent across repeated calls, so its start doesn't switch agents or rewrite the config", async (t) => {
   const { provider, next, log } = await nextSetup(t);
   const session = await provider.openSession(spec({ sessionId: "stable" }));
   await session.send({ prompt: "Hi" });
   let writes = 0;
   const write = next.writeConfig.bind(next);
-  next.writeConfig = () => (writes++, write());
-  const first = await next.agentFor(session);
-  // What the session carries changes as it runs; its agent doesn't.
-  session.sessionId = "ses_changed";
-  session.agentName = "something-else";
-  const second = await next.agentFor(session);
-  assert.equal(first, second);
+  next.writeConfig = (...args) => (write(...args) && writes++, false);
+  const first = await session.agent();
+  const second = await session.agent();
+  assert.equal(first, AGENT);
+  assert.equal(second, AGENT);
   assert.equal(writes, 0);
   // The new session started as one agent and never switched (create and instruct agree).
   const [created] = log.sessions.values();
-  assert.equal(created.agent, first);
+  assert.equal(created.agent, AGENT);
   assert.ok(!log.requests.some(([method, path]) => method === "POST" && /\/agent$/.test(path)));
+  // Its registration follows the engine session it runs in: a new engine id takes the old one's place.
+  assert.equal(registered(next, created.id)?.owner, session);
+  session.register("ses_changed");
+  assert.equal(registered(next, created.id), undefined);
+  assert.equal(registered(next, "ses_changed")?.owner, session);
+  assert.equal(writes, 0);
+});
+
+test("config writes: a chat's open and first send write once; a changed context, a model switch, a temporary session and a second chat write nothing", async (t) => {
+  const { provider, next, dirs, log } = await nextSetup(t);
+  let writes = 0;
+  const write = next.writeConfig.bind(next);
+  next.writeConfig = (...args) => {
+    const wrote = write(...args);
+    if (wrote) writes++;
+    return wrote;
+  };
+  // One connection with two models, so a model switch stays within it.
+  const twoModels = () => {
+    const value = inference();
+    value.providers[0].config.models.push({ id: "claude-sonnet-4-6", name: "Claude Sonnet", reasoning: true, input: ["text"], contextWindow: 200000, maxTokens: 64000 });
+    return value;
+  };
+  const first = await provider.openSession(spec({ inference: twoModels() }));
+  await first.send({ prompt: "Hi" });
+  assert.equal(writes, 1, "the engine's start writes the config once");
+  const mtime = statSync(dirs.file).mtimeMs;
+  const [created] = log.sessions.values();
+
+  // A second turn with a changed context: the session's prompt changes, the config doesn't.
+  await first.close();
+  const again = await provider.openSession(spec({ inference: twoModels(), established: true, hasReplies: true, context: "\nMemory: now likes orange." }));
+  await again.send({ prompt: "Again" });
+  assert.match(registered(next, created.id).prompt, /likes orange/);
+  assert.equal(writes, 1, "changed context");
+
+  // A model switch within the connection.
+  await again.switchModel({ model: "claude-sonnet-4-6", source: "botkins-claude" });
+  await again.send({ prompt: "On Sonnet" });
+  assert.deepEqual(created.model, { providerID: "botkins-claude", id: "claude-sonnet-4-6" });
+  assert.equal(registered(next, created.id).prompt, again.prompt());
+  assert.equal(writes, 1, "model switch");
+
+  // A temporary session opens, runs and goes.
+  const temporary = await provider.openSession(spec({ sessionId: "tmp-writes", temporary: true, inference: twoModels() }));
+  await temporary.send({ prompt: "Once" });
+  await temporary.close();
+  assert.equal(registered(next, temporary.engineId), undefined);
+  assert.equal(writes, 1, "temporary session");
+
+  // A second chat on the same connections, at its own address.
+  const other = twoModels();
+  other.providers[0].config.baseUrl = "http://127.0.0.1:9/claude/s/chat-2";
+  const second = await provider.openSession(spec({ sessionId: "chat-2", inference: other }));
+  await second.send({ prompt: "Hello" });
+  assert.equal(registered(next, second.engineId).routes.get("botkins-claude"), "/claude/s/chat-2");
+  assert.equal(writes, 1, "second chat");
+  assert.equal(statSync(dirs.file).mtimeMs, mtime, "the file on disk was never rewritten");
+  // No session ever switched agents, so the engine never had to load a new one.
+  assert.ok(!log.requests.some(([method, path]) => (method === "POST" && /\/agent$/.test(path)) || (method === "GET" && path === "/api/agent")));
+});
+
+test("the engine's one compaction keep follows the live chats: a chat with another keep leaving restores it", async (t) => {
+  const { provider, next, dirs } = await nextSetup(t);
+  const window = (contextWindow) => {
+    const value = inference();
+    value.providers[0].config.models[0].contextWindow = contextWindow;
+    return value;
+  };
+  const first = await provider.openSession(spec({ inference: window(200000), compaction: { triggerPercent: 80, keepPercent: 20, contextWindow: 200000 } }));
+  await first.send({ prompt: "Hi" });
+  const keep = () => JSON.parse(readFileSync(dirs.file, "utf8")).compaction?.keep;
+  const own = keep();
+  assert.ok(own?.tokens > 0, "one chat: its own keep");
+  const other = await provider.openSession(spec({ sessionId: "chat-big", inference: window(1000000), compaction: { triggerPercent: 80, keepPercent: 20, contextWindow: 1000000 } }));
+  await other.send({ prompt: "Hello" });
+  assert.equal(keep(), undefined, "two keeps: the engine's default");
+  await other.close({ discard: true });
+  assert.deepEqual(keep(), own, "the other chat gone: the first chat's keep again");
+  void next;
 });
 
 test("a managed copy that is a prerelease or custom build is refused too", async (t) => {
@@ -940,11 +1044,13 @@ test("warm Next reuse: steady-state turn 2 does 0 config writes, 0 agent polls, 
     return wrote;
   };
 
-  // Turn 1: cold open, writes config once, PUTs MCP + bridge.
+  // Turn 1: cold open, writes config once, PUTs MCP + bridge, and registers the session for the gateway.
   const s1 = await provider.openSession(spec({ tools: [makeTool("t1")], mcpServers, mcpAuth, handlers: makeHandlers("h1") }));
   await s1.send({ prompt: "Turn 1" });
   const writesAfterT1 = configWrites;
   assert.equal(writesAfterT1, 1);
+  const engineId = s1.sessionId;
+  assert.match(registered(next, engineId).prompt, /You are Pip, a careful helper\./);
   await s1.close();
   // Closing a non-temporary session parks it warm: 0 config writes, 0 bridge DELETEs, and detaches SSE stream.
   assert.equal(configWrites, writesAfterT1);
@@ -981,12 +1087,16 @@ test("warm Next reuse: steady-state turn 2 does 0 config writes, 0 agent polls, 
   const s3 = await provider.openSession(spec({ established: true, hasReplies: true, instructions: "You are Pip, updated.", compaction: { triggerPercent: 80, keepPercent: 10 }, tools: [makeTool("t3")], mcpServers, mcpAuth, handlers: makeHandlers("h3") }));
   await s3.send({ prompt: "Turn 3" });
   const t3Reqs = log.requests.slice(reqBeforeT3);
-  assert.equal(configWrites, writesAfterT1 + 1, "changed prompt/compaction writes config once");
-  assert.ok(t3Reqs.some(([m, p]) => m === "GET" && p === "/api/agent"), "polls awaitAgent for new agent");
-  assert.ok(t3Reqs.some(([m, p]) => m === "POST" && /\/agent$/.test(p)), "switches session to updated agent");
+  // A changed prompt is the registry's, not the config's: only the changed compaction writes it, once.
+  assert.equal(configWrites, writesAfterT1 + 1, "changed compaction writes config once");
+  assert.equal(t3Reqs.filter(([m, p]) => m === "GET" && p === "/api/agent").length, 0, "no agent polls");
+  assert.equal(t3Reqs.filter(([m, p]) => m === "POST" && /\/agent$/.test(p)).length, 0, "the session stays on the one stable agent");
+  assert.match(registered(next, engineId).prompt, /You are Pip, updated\./, "the session's updated prompt is what the gateway sends");
+  assert.doesNotMatch(readFileSync(dirs.file, "utf8"), /You are Pip/);
   assert.deepEqual(t3Reqs.filter(([m, p]) => m === "PUT" && p.startsWith("/api/experimental/mcp/")).map(([, p]) => p), ["/api/experimental/mcp/linear"], "updates changed MCP token without re-PUTting unchanged bridge");
   assert.equal(log.mcp.get("linear").headers.Authorization, "Bearer tok-2");
   const updatedConfig = JSON.parse(readFileSync(dirs.file, "utf8"));
+  // The live chat's own setting, keep included: the compaction follows the live chats, not every setting seen this run.
   assert.deepEqual(updatedConfig.compaction, { auto: true, buffer: "20%", keep: { tokens: 20000 } });
   await s3.close();
 
@@ -1003,11 +1113,11 @@ test("cleanup and secret hygiene: discard, temporary, release, deleteSession, id
   const tool = defineTool("x", { description: "x", parameters: { type: "object", properties: {} }, handler: async () => "ok" });
   const handlers = { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) };
   const assertPurged = (session) => {
-    assert.equal(next.scoped.has(session.scope), false, "scoped purged");
-    assert.equal(next.bySession.has(session.id), false, "bySession purged");
-    assert.equal(next.agentPrompts.has(session.agentName), false, "agentPrompts purged");
-    assert.equal(next.trusted.byKey.has(next.trustKey(session.agentName)), false, "trusted key purged");
-    assert.equal(next.trusted.has(session.prompt()), false, "trusted prompt purged");
+    assert.ok(session.engineId, "the session was registered");
+    assert.equal(registered(next, session.engineId), undefined, "gateway registration purged");
+    assert.ok(![...next.registry.byEngineId.values()].some((entry) => entry.owner === session), "no entry owned by the session");
+    assert.equal(next.trusted.has(session.prompt()), false, "the session's prompt is never a trusted prompt");
+    assert.equal(next.trusted.has(COMPACTION_SYSTEM), true, "compaction's prompt stays trusted");
     assert.equal(next.results.get(session.bridgeName), undefined, "resultFilter purged");
     assert.equal(next.timings.get(session.bridgeName), undefined, "timingHook purged");
     assert.equal(bridge.kept.has(next.id + ":" + session.id), false, "bridge kept endpoint forgotten");
@@ -1123,18 +1233,21 @@ test("Next emits first-request turn.timing phases (host, session, request, respo
   t.after(() => gateway.stop());
 
   let nextRef;
+  let engineSession;
+  const sessions = new NextSessions();
+  gateway.nextSessions = sessions;
   const { provider, next, dirs } = await nextSetup(
     t,
     async (turn) => {
       // Simulate the engine sending two model requests during one turn (first request + follow-up after a tool call).
       const config = JSON.parse(readFileSync(dirs.file, "utf8"));
-      const [agentId, agent] = Object.entries(config.agents).find(([id]) => id.startsWith("botkins-"));
+      const agent = config.agents[AGENT];
       const prov = Object.values(config.providers)[0];
-      void agentId;
+      engineSession = turn.sessionID;
       for (let i = 0; i < 2; i++) {
         const res = await fetch(prov.settings.baseURL + "/chat/completions", {
           method: "POST",
-          headers: { "content-type": "application/json", authorization: "Bearer " + prov.settings.apiKey },
+          headers: { "content-type": "application/json", authorization: "Bearer " + prov.settings.apiKey, [SESSION_HEADER]: turn.sessionID },
           body: JSON.stringify({ model: "qwen/qwen3-coder", stream: false, messages: [{ role: "system", content: agent.system }, { role: "user", content: "step " + i }] }),
         });
         assert.equal(res.status, 200);
@@ -1142,7 +1255,7 @@ test("Next emits first-request turn.timing phases (host, session, request, respo
       }
       turn.say("Done");
     },
-    { trusted, results, timings },
+    { trusted, results, timings, sessions },
   );
   nextRef = next;
   const session = await provider.openSession(spec({
@@ -1165,11 +1278,11 @@ test("Next emits first-request turn.timing phases (host, session, request, respo
   // Outside a turn, gateway requests emit no turn.timing events.
   const beforeOut = timingEvents.length;
   const config = JSON.parse(readFileSync(dirs.file, "utf8"));
-  const [, agent] = Object.entries(config.agents).find(([id]) => id.startsWith("botkins-"));
+  const agent = config.agents[AGENT];
   const prov = Object.values(config.providers)[0];
   const outRes = await fetch(prov.settings.baseURL + "/chat/completions", {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: "Bearer " + prov.settings.apiKey },
+    headers: { "content-type": "application/json", authorization: "Bearer " + prov.settings.apiKey, [SESSION_HEADER]: engineSession },
     body: JSON.stringify({ model: "qwen/qwen3-coder", stream: false, messages: [{ role: "system", content: agent.system }, { role: "user", content: "out of turn" }] }),
   });
   assert.equal(outRes.status, 200);
@@ -1202,20 +1315,24 @@ test("onServerExit disposes parked warm sessions without HTTP calls and purges a
   assert.equal(log.requests.length, reqBefore, "onServerExit makes no HTTP calls to dead server");
   assert.equal(next.warm.size, 0);
   assert.equal(next.live.size, 0);
-  assert.equal(next.scoped.size, 0);
-  assert.equal(next.bySession.size, 0);
-  assert.equal(next.agentPrompts.size, 0);
+  assert.equal(next.registry.byEngineId.size, 0);
   for (const s of [a, b]) {
-    assert.equal(next.trusted.byKey.has(next.trustKey(s.agentName)), false);
+    assert.equal(registered(next, s.engineId), undefined);
     assert.equal(next.results.get(s.bridgeName), undefined);
     assert.equal(next.timings.get(s.bridgeName), undefined);
     assert.equal(bridge.kept.has(next.id + ":" + s.id), false);
   }
   assert.equal(bridge.endpoints.size, 0);
+  // The config, which holds the gateway secret, goes with the server; the next start writes it again.
+  assert.equal(existsSync(dirs.file), false);
+  assert.equal(next.writtenConfig, null);
+  const again = await provider.openSession(spec({ sessionId: "exit-c" }));
+  assert.equal(existsSync(dirs.file), false, "no server, no config");
+  await again.send({ prompt: "C" });
   const onDisk = readFileSync(dirs.file, "utf8");
   assert.doesNotMatch(onDisk, /Prompt exit-[ab]/);
-  assert.ok(!onDisk.includes(SECRET));
-  assert.deepEqual(JSON.parse(onDisk).providers, {});
+  assert.ok(onDisk.includes(SECRET));
+  await again.close({ discard: true });
 });
 
 test("setMode and switchModel before send on a reopened warm session defer to syncWarm and recover cleanly if the server lost the session", async (t) => {
@@ -1240,7 +1357,10 @@ test("setMode and switchModel before send on a reopened warm session defer to sy
   await s2.send({ prompt: "Plan this" });
   const [recovered] = log.sessions.values();
   assert.ok(recovered.permissions.some((r) => r.action === "edit" && r.effect === "deny"), "plan mode applied on recovered session");
-  assert.deepEqual(recovered.model, { providerID: "botkins-chatgpt--" + providerScope("plan-recover"), id: "gpt-5.5" });
+  assert.deepEqual(recovered.model, { providerID: "botkins-chatgpt", id: "gpt-5.5" });
+  // The recovered engine session is the one registered for the gateway; the lost one is not.
+  assert.equal(registered(provider.options.next, recovered.id)?.owner, s2);
+  assert.equal(provider.options.next.registry.byEngineId.size, 1);
   assert.match(log.prompts.at(-1).text, /<earlier-conversation>[\s\S]*Plan mode:/);
   await s2.close({ discard: true });
 });
@@ -1394,9 +1514,13 @@ test("Next supports native mid-turn steering via onReady (delivery: steer)", asy
 });
 
 test("Next runs plugin lifecycle hooks, wraps content-filter errors, scrubs events, appends cache-safe Model Meter, and honors maxOutputTokens", async (t) => {
-  // 1. maxOutputTokens cap in engineProviders
-  const capped = engineProviders(inference(), "cap", "", { maxOutputTokens: 1024 });
-  assert.equal(capped.providers["botkins-claude--cap"].models["claude-opus-4-7"].limit.output, 1024);
+  // 1. maxOutputTokens: the config keeps the model's own limit; the session's cap goes to the gateway, which clamps each request.
+  assert.equal(engineProviders(inference()).providers["botkins-claude"].models["claude-opus-4-7"].limit.output, 32000);
+  const capSetup = await nextSetup(t);
+  const capped = await capSetup.provider.openSession(spec({ sessionId: "cap-chat", maxOutputTokens: 1024 }));
+  await capped.send({ prompt: "Hi" });
+  assert.equal(registered(capSetup.next, capped.engineId).maxOutputTokens, 1024);
+  await capped.close({ discard: true });
 
   // 2. Lifecycle hooks + secret scrubbing on streamed events + Model Meter
   const hookLog = [];
@@ -1574,8 +1698,8 @@ test("Next enforces ask-mode reads, readOnly MCP metadata, persistent plans + hi
   // 1. todowrite denied + stripped; reasoningEffort "none" and "off" map to variant "none"
   assert.ok(ENGINE_DENIED.includes("todowrite"), "todowrite is denied on Next");
   assert.ok(ENGINE_ONLY_TOOLS.has("todowrite"), "todowrite is scrubbed from Next tool list");
-  assert.equal(engineModelRef({ source: "botkins-claude", model: "claude-opus-4-7", reasoningEffort: "none" }, "sc").variant, "none");
-  assert.equal(engineModelRef({ source: "botkins-claude", model: "claude-opus-4-7", reasoningEffort: "off" }, "sc").variant, "none");
+  assert.equal(engineModelRef({ source: "botkins-claude", model: "claude-opus-4-7", reasoningEffort: "none" }).variant, "none");
+  assert.equal(engineModelRef({ source: "botkins-claude", model: "claude-opus-4-7", reasoningEffort: "off" }).variant, "none");
 
   // 2. Ask-mode rules include native reads; read-only MCP permission passes readOnly=true; attached folders preserved; mcpSecrets scrubbed; plan persists across dispose
   const permissionRequests = [];
@@ -1646,9 +1770,10 @@ test("Gateway reports toolSchema in Next turn.timing and upgrades Copilot Messag
   const { ResultFilters } = await import("../desktop/harness/next-results.mjs");
 
   const trusted = new TrustedPrompts();
-  trusted.set("bot", "You are Botkins.");
   const timings = new NextTimings();
   const filters = new ResultFilters();
+  const sessions = new NextSessions();
+  sessions.set("ses_schema", { bridge: "botkins-1111222233334444", prompt: "You are Botkins.", routes: new Map([["botkins-copilot", "/copilot"]]) });
   const seenEvents = [];
   timings.set("botkins-1111222233334444", (phase, value) => seenEvents.push([phase, value]));
   timings.setRetention("botkins-1111222233334444", "long");
@@ -1657,6 +1782,7 @@ test("Gateway reports toolSchema in Next turn.timing and upgrades Copilot Messag
   let forwardedBody;
   const gw = new Gateway({
     trustedPrompts: trusted,
+    nextSessions: sessions,
     nextTimings: timings,
     resultFilters: filters,
     copilot: () => ({
@@ -1673,17 +1799,18 @@ test("Gateway reports toolSchema in Next turn.timing and upgrades Copilot Messag
   const base = await gw.start();
   t.after(() => gw.stop());
 
-  const res = await fetch(base + "/next/b/botkins-1111222233334444/copilot/v1/messages", {
+  const res = await fetch(base + "/next/c/botkins-copilot/v1/messages", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": gw.secret },
+    headers: { "content-type": "application/json", "x-api-key": gw.secret, [SESSION_HEADER]: "ses_schema" },
     body: JSON.stringify({
       model: "claude-opus-4-7",
-      system: [{ type: "text", text: "You are Botkins.", cache_control: { type: "ephemeral" } }],
+      system: [{ type: "text", text: PROMPT_PLACEHOLDER, cache_control: { type: "ephemeral" } }],
       tools: [{ name: "read", description: "Read a file", input_schema: { type: "object", properties: { path: { type: "string" } } } }],
       messages: [{ role: "user", content: [{ type: "text", text: "hi", cache_control: { type: "ephemeral" } }] }],
     }),
   });
   assert.equal(res.status, 200);
+  assert.equal(forwardedBody.system[0].text, "You are Botkins.");
   assert.deepEqual(forwardedBody.system[0].cache_control, { type: "ephemeral", ttl: "1h" });
   assert.deepEqual(forwardedBody.messages[0].content[0].cache_control, { type: "ephemeral", ttl: "1h" });
   const schemaEvent = seenEvents.find(([phase]) => phase === "toolSchema");
