@@ -546,3 +546,33 @@ test("with deferred loading, a server's tools that come up mid-session join on d
   const lists = specs.map((spec) => spec.tools.map(declared));
   assert.deepEqual(lists[1], lists[0], "the tools the session lists stay as they began");
 });
+
+test("a session a provider hands back warm is not told what a run-less open (a prewarm) would have told it", async (t) => {
+  const { ws, log } = setup(t);
+  // A warm pool that returns the same session object on the next open (the Next engine since #756).
+  const copilot = ws.providers.byId.get("copilot");
+  const open = copilot.openSession;
+  const kept = new Map();
+  copilot.openSession = async (spec) => {
+    if (kept.has(spec.sessionId)) return kept.get(spec.sessionId);
+    const session = await open(spec);
+    session.close = async () => {};
+    kept.set(spec.sessionId, session);
+    return session;
+  };
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "First");
+  await ws.prewarm(chatId);
+  await ws.send(chatId, "Second");
+  await ws.prewarm(chatId);
+  await ws.send(chatId, "Third");
+  const sent = log.sent.filter(([id]) => id === chatId).map(([, prompt]) => prompt);
+  assert.deepEqual(sent, ["First", "Second", "Third"], "opening the chat takes no tool away from the person's next turn");
+  // A note a turn gives is sent once, also when the pool hands the same session to the next turn.
+  ws.memory.write("pip", "- The person's dog is called Rex");
+  await ws.send(chatId, "Fourth");
+  await ws.send(chatId, "Fifth");
+  const later = log.sent.filter(([id]) => id === chatId).map(([, prompt]) => prompt).slice(3);
+  assert.match(later[0], /^Fourth\n\n\[Botkins: /);
+  assert.equal(later[1], "Fifth", "an earlier open's note is not sent again under a later one");
+});
