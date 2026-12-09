@@ -9,6 +9,7 @@ import { TrustedPrompts } from "../desktop/harness/next-scrub.mjs";
 import { ResultFilters } from "../desktop/harness/next-results.mjs";
 import { NextTimings } from "../desktop/harness/next-timing.mjs";
 import { compactNextResults, NextContexts } from "../desktop/harness/next-context.mjs";
+import { NextSessions, PROMPT_PLACEHOLDER, SESSION_HEADER } from "../desktop/harness/next-sessions.mjs";
 import { IMAGE_LEFT_OUT, KEEP_IMAGES, MAX_IMAGES } from "../desktop/providers/pi/extension-shared.mjs";
 import { CLEARED_MARKER } from "../desktop/providers/botkins/micro-compaction.mjs";
 import { engineCompaction, sharedCompaction } from "../desktop/providers/botkins/next/config.mjs";
@@ -18,6 +19,17 @@ import { spawn } from "node:child_process";
 
 const PROMPT = "You are Pip, a careful helper.";
 const BRIDGE = "botkins-0123456789abcdef";
+const ENGINE_SESSION = "ses_parity";
+/** The session's own gateway path for each connection, as connectionRoutes gives them. */
+const ROUTES = new Map([["botkins-copilot", "/copilot"], ["botkins-openrouter", "/key/openrouter"], ["botkins-claude", "/claude/s/chat-1"]]);
+
+/** A gateway route as the engine sends it: its connection's /next/c route, with its session in the header. */
+function connectionRequest(route) {
+  for (const [name, own] of ROUTES) if (route.startsWith(own + "/")) return "/next/c/" + name + route.slice(own.length);
+  throw new Error("no connection for " + route);
+}
+/** The engine's config holds the placeholder where the session's prompt goes. */
+const asEngineSends = (body) => JSON.parse(JSON.stringify(body).replaceAll(JSON.stringify(PROMPT).slice(1, -1), PROMPT_PLACEHOLDER));
 
 /** A gateway whose Copilot, key and Claude routes all land on one fake upstream that keeps each body. */
 async function rig(t, { retention = "long" } = {}) {
@@ -40,6 +52,8 @@ async function rig(t, { retention = "long" } = {}) {
   const timings = new NextTimings();
   timings.setRetention(BRIDGE, retention);
   const contexts = new NextContexts();
+  const sessions = new NextSessions();
+  sessions.set(ENGINE_SESSION, { bridge: BRIDGE, prompt: PROMPT, routes: ROUTES });
   const relay = { credentials: async () => ({ url: base + "/x", headers: { authorization: "Bearer lent" }, at: Date.now() }), forget() {} };
   const claudeBodies = [];
   const gateway = new Gateway({
@@ -47,6 +61,7 @@ async function rig(t, { retention = "long" } = {}) {
     resultFilters: results,
     nextTimings: timings,
     nextContexts: contexts,
+    nextSessions: sessions,
     copilot: () => relay,
     keyed: () => ({ baseUrl: base + "/v1", headers: { authorization: "Bearer real-key" }, secrets: ["real-key"] }),
     claude: async () => ({}),
@@ -60,7 +75,7 @@ async function rig(t, { retention = "long" } = {}) {
   const url = await gateway.start();
   t.after(() => gateway.stop());
   const send = async (route, body) => {
-    const res = await fetch(url + "/next/b/" + BRIDGE + route, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + gateway.secret }, body: JSON.stringify(body) });
+    const res = await fetch(url + connectionRequest(route), { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + gateway.secret, [SESSION_HEADER]: ENGINE_SESSION }, body: JSON.stringify(asEngineSends(body)) });
     const text = await res.text();
     assert.equal(res.status, 200, text);
   };
@@ -203,6 +218,7 @@ test("with the longer cache, a Next request on a Claude plan goes out with 1h ma
     return sent.at(-1);
   };
   timings.setRetention(BRIDGE, "long");
+  // The older /next/b/<bridge> route, which names the session itself, still works.
   const long = await send("/next/b/" + BRIDGE + "/claude/s/chat-1/v1/messages");
   assert.equal(long.system[0].cache_control.ttl, "1h");
   assert.equal(long.tools[0].cache_control.ttl, "1h");
@@ -221,7 +237,8 @@ test("Next reports Anthropic's exact 1h/5m cache-write split to the session, fro
   const results = new ResultFilters();
   results.set(BRIDGE, async ({ text }) => text);
   const trusted = new TrustedPrompts();
-  trusted.set("agent", PROMPT);
+  const sessions = new NextSessions();
+  sessions.set(ENGINE_SESSION, { bridge: BRIDGE, prompt: PROMPT, routes: ROUTES });
   const encoder = new TextEncoder();
   const sse = (event) => "event: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n";
   const start = sse({ type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "claude-x", content: [], usage: { input_tokens: 5, cache_creation_input_tokens: 700, cache_creation: { ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 500 }, output_tokens: 0 } } });
@@ -234,6 +251,7 @@ test("Next reports Anthropic's exact 1h/5m cache-write split to the session, fro
     resultFilters: results,
     nextTimings: timings,
     nextContexts: new NextContexts(),
+    nextSessions: sessions,
     copilot: () => ({ credentials: async () => ({ url: "https://copilot.example", headers: { authorization: "Bearer lent" }, at: Date.now() }), forget() {} }),
     fetch: async () => {
       if (!mode.stream) {
@@ -256,8 +274,8 @@ test("Next reports Anthropic's exact 1h/5m cache-write split to the session, fro
   });
   const url = await gateway.start();
   t.after(() => gateway.stop());
-  const request = { model: "claude-x", system: [{ type: "text", text: PROMPT, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: [{ type: "text", text: "hi", cache_control: { type: "ephemeral" } }] }] };
-  const post = () => fetch(url + "/next/b/" + BRIDGE + "/copilot/v1/messages", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + gateway.secret }, body: JSON.stringify(request) });
+  const request = { model: "claude-x", system: [{ type: "text", text: PROMPT_PLACEHOLDER, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: [{ type: "text", text: "hi", cache_control: { type: "ephemeral" } }] }] };
+  const post = () => fetch(url + "/next/c/botkins-copilot/v1/messages", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + gateway.secret, [SESSION_HEADER]: ENGINE_SESSION }, body: JSON.stringify(request) });
   const json = await post();
   assert.equal(json.status, 200);
   assert.equal((await json.json()).usage.cache_creation.ephemeral_1h_input_tokens, 600, "the answer passes on as it came");

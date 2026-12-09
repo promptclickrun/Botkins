@@ -107,11 +107,24 @@ export function scrubSystemText(text, trusted = trustedPrompts) {
   if (typeof text !== "string") throw new UntrustedPrompt("system text that isn't text");
   const prompt = trusted.prefixOf(text);
   if (!prompt) throw new UntrustedPrompt("system text that isn't a Botkins prompt");
+  // A session's placeholder becomes its own prompt (sessionPrompts).
+  const kept = trusted.keptFor?.(prompt) ?? prompt;
   const tail = text.slice(prompt.length);
-  if (!tail) return { kept: prompt, dropped: [] };
+  if (!tail) return { kept, dropped: [] };
   const dropped = tail.startsWith("\n") ? knownBlocks(tail.slice(1)) : null;
   if (!dropped) throw new UntrustedPrompt("text after the Botkins prompt that isn't the engine's known blocks");
-  return { kept: prompt, dropped };
+  return { kept, dropped };
+}
+
+/**
+ * What one session's request may carry as its system text: the engine's stable placeholder (which
+ * becomes the session's own prompt) or one of the app's own trusted prompts (compaction's).
+ */
+export function sessionPrompts(placeholder, prompt, trusted = trustedPrompts) {
+  return {
+    prefixOf: (text) => (typeof prompt === "string" && prompt && text.startsWith(placeholder) ? placeholder : trusted.prefixOf(text)),
+    keptFor: (matched) => (matched === placeholder ? prompt : matched),
+  };
 }
 
 /**
