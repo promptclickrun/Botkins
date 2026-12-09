@@ -20,7 +20,7 @@ import { TASK_LIMITS, taskLimits } from "../task-limits.mjs";
 import { BILLING_KINDS, USAGE_GROUPS, usageCsv } from "../usage.mjs";
 import { defaultWorkspacePrune, MAX_KEEP_DAYS, MIN_KEEP_DAYS, PRUNE_MODES, workspacePruneField } from "../workspace-prune.mjs";
 import { TOOL_LOADING_VALUES, toolLoadingField } from "../tool-defer.mjs";
-import { CHAT_BOT_TAPS, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, CHAT_USAGE_LINES, carouselOrderField, chatChipOrderField, chatDisplayField, usageViewsField } from "../link/settings-sync.mjs";
+import { CHAT_BOT_TAPS, CHAT_BUSY_DELIVERIES, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, CHAT_USAGE_LINES, carouselOrderField, chatChipOrderField, chatDisplayField, usageViewsField } from "../link/settings-sync.mjs";
 import { ControlError } from "./socket.mjs";
 
 const bad = (message, code = "BAD_ARGUMENT") => new ControlError(message, code);
@@ -101,6 +101,7 @@ export const PREFERENCES = {
   "chatDisplay.foldFinishedSteps": switches("Collapse finished work into one expandable line"),
   "chatDisplay.completionPosition": choice(CHAT_COMPLETION_POSITIONS, "Where a chat scrolls once a reply finishes: latest or beginning"),
   "chatDisplay.botTap": choice(CHAT_BOT_TAPS, "What selecting a bot opens: main, latest, or new"),
+  "chatDisplay.busyDelivery": choice(CHAT_BUSY_DELIVERIES, "What sending during an active reply does by default: steer, queue, or interrupt"),
   "chatDisplay.richCards": switches("Show rich cards, charts, tables and suggested replies"),
   "chatDisplay.markdown": switches("Render replies as Markdown"),
   "chatDisplay.highlight": switches("Syntax highlight code blocks"),

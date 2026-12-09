@@ -1334,9 +1334,10 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     recordVoiceLine: (chatId, id, text, final, author, options) => workspace.recordVoiceLine(chatId, id, text, final, author, options),
     send: (id, text, options) => {
       link?.clearTyping?.(id, "owner");
-      // The desktop steers by default. Queue is an explicit composer action.
+      // Honors explicit delivery ("steer" | "queue" | "interrupt"); otherwise uses the chat setting default (steer).
+      const delivery = options?.delivery === "steer" || options?.delivery === "queue" || options?.delivery === "interrupt" ? options.delivery : "default";
       const turn = workspace.submit(id, text, {
-        delivery: options?.delivery === "steer" ? "steer" : "queue",
+        delivery,
         attachments: options?.attachments,
         quote: options?.quote,
         mentions: options?.mentions,
@@ -1368,7 +1369,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       return paths ? validateAttachments(paths.slice(0, 10)) : [];
     },
     unqueue: (id, itemId) => workspace.unqueue(id, itemId),
-    sendNow: (id, itemId) => workspace.sendNow(id, itemId),
+    sendNow: (id, itemId, options) => workspace.sendNow(id, itemId, options),
     reactToMessage: (id, index, time, emoji, person = "owner") => workspace.reactToMessage(id, index, time, emoji, person === "owner" ? person : "member:" + person),
     "chat.cardAction": (chatId, target, action, payloadOrPerson = "owner", maybePerson = "owner") => {
       if (action === "a2ui") {

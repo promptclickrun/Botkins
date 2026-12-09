@@ -112,6 +112,7 @@ export function pushMobileChatPrefsPatch(patch: Partial<ChatPrefs>) {
   if (patch.foldFinishedSteps !== undefined) display.foldFinishedSteps = patch.foldFinishedSteps;
   if (patch.completionPosition !== undefined) display.completionPosition = patch.completionPosition;
   if (patch.botTap !== undefined) display.botTap = patch.botTap;
+  if (patch.busyDelivery !== undefined) display.busyDelivery = patch.busyDelivery;
   if (patch.richCards !== undefined) display.richCards = patch.richCards;
   if (patch.markdown !== undefined) display.markdown = patch.markdown;
   if (patch.highlight !== undefined) display.highlight = patch.highlight;
@@ -304,6 +305,7 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
       if (typeof clean.foldFinishedSteps === "boolean" && cur.foldFinishedSteps !== clean.foldFinishedSteps) diff.foldFinishedSteps = clean.foldFinishedSteps;
       if (clean.completionPosition !== undefined && cur.completionPosition !== clean.completionPosition) diff.completionPosition = clean.completionPosition;
       if (clean.botTap !== undefined && cur.botTap !== clean.botTap) diff.botTap = clean.botTap;
+      if (clean.busyDelivery !== undefined && cur.busyDelivery !== clean.busyDelivery) diff.busyDelivery = clean.busyDelivery;
       if (typeof clean.richCards === "boolean" && cur.richCards !== clean.richCards) diff.richCards = clean.richCards;
       if (typeof clean.markdown === "boolean" && cur.markdown !== clean.markdown) diff.markdown = clean.markdown;
       if (typeof clean.highlight === "boolean" && cur.highlight !== clean.highlight) diff.highlight = clean.highlight;

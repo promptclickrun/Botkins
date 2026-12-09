@@ -2299,6 +2299,14 @@ function ChatViewBody({
                   >
                     {!busy ? "Send now" : state.steerable?.[chat.id] && !q.text.startsWith("/") && !q.steerFailed ? "Steer now" : "Interrupt & send"}
                   </button>
+                  {busy && state.steerable?.[chat.id] && !q.text.startsWith("/") && !q.steerFailed && (
+                    <button
+                      className="secondary"
+                      onClick={() => void window.botkins.sendNow(chat.id, q.id, { mode: "interrupt" }).catch((e) => setNotice(e.message))}
+                    >
+                      Interrupt &amp; send
+                    </button>
+                  )}
                   <button
                     aria-label="Remove queued message"
                     onClick={() => void window.botkins.unqueue(chat.id, q.id).catch((e) => setNotice(e.message))}
@@ -2437,6 +2445,7 @@ function ChatViewBody({
             key={chat.id + ":" + (chat.activeFork ?? "")}
             rows={chatWorkers}
             bots={state.bots}
+            activeRunId={busy && latest?.status === "Working" ? latest.id : undefined}
             selectedId={paneShown && inspectWorker?.chatId === chat.id ? inspectWorker.workerId : undefined}
             open={openLedgerWorker}
           />

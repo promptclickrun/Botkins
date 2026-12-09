@@ -202,6 +202,7 @@ function App() {
       foldFinishedSteps: incoming.foldFinishedSteps,
       completionPosition: incoming.completionPosition,
       botTap: incoming.botTap,
+      busyDelivery: incoming.busyDelivery,
     };
     try {
       localStorage.setItem(chatDisplayEvent, JSON.stringify(merged));
@@ -848,7 +849,7 @@ function App() {
       }
     });
   }
-  async function send(key: string, options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" }, onDispatch?: () => void) {
+  async function send(key: string, options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) {
     const fileCount = options?.attachments?.length ?? 0;
     const rawPrompt = withRail(composeSlashPrompt(drafts[key] || "", draftCommands[key]), draftRefs[key]);
     const prompt = rawPrompt || (fileCount === 1 ? "See the attached file." : fileCount > 1 ? "See the attached files." : draftMentions[key]?.length ? RECORDS_ONLY_TEXT : "");
@@ -1048,6 +1049,7 @@ function App() {
         }
         pickModel={() => void pickModel(key).catch(fail)}
         busy={state?.streams[key] !== undefined}
+        busyDelivery={state!.settings.busyDelivery ?? "steer"}
         sending={sending}
         above={key !== "home"}
         change={(value) => setDrafts((prev) => ({ ...prev, [key]: value }))}

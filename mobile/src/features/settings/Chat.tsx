@@ -19,6 +19,11 @@ const USAGE_LINE: { value: ChatPrefs["usageLineShows"]; label: string }[] = [
   { value: "tokens", label: "Tokens" },
   { value: "cost", label: "Tokens + cost" },
 ];
+const BUSY_DELIVERY: { value: ChatPrefs["busyDelivery"]; label: string; subtitle: string }[] = [
+  { value: "steer", label: "Steer", subtitle: "Guides the active reply when supported; queues otherwise" },
+  { value: "queue", label: "Queue", subtitle: "Waits and sends after the current reply finishes" },
+  { value: "interrupt", label: "Interrupt & send", subtitle: "Stops the current reply and sends right away" },
+];
 const STEPS: { value: ChatPrefs["steps"]; label: string; subtitle: string }[] = [
   { value: "folded", label: "Folded", subtitle: "Steps stay in the working rail" },
   { value: "show", label: "Open", subtitle: "A live window of the newest steps" },
@@ -156,6 +161,14 @@ export default function Chat() {
           <ChoiceMenu title="Composer style" value={prefs.composerStyle}
             options={[{ value: "compressed", label: "Compressed" }, { value: "full", label: "Full width" }]}
             onChange={composerStyle => setChatPrefs({ composerStyle })} />
+          <ChoiceMenu
+            title="When sending during a reply"
+            subtitle={choiceLine(BUSY_DELIVERY, prefs.busyDelivery ?? "steer", "Guides the active reply when supported")}
+            value={prefs.busyDelivery ?? "steer"}
+            options={BUSY_DELIVERY}
+            onChange={(busyDelivery) => setChatPrefs({ busyDelivery })}
+            stacked
+          />
           <Row title="Return sends" subtitle="Off makes Return a new line" toggled={prefs.enterSends} onToggle={(enterSends) => setChatPrefs({ enterSends })} />
           <Row title="Keep keyboard open after send" toggled={prefs.keepKeyboardOpenAfterSend} onToggle={keepKeyboardOpenAfterSend => setChatPrefs({ keepKeyboardOpenAfterSend })} />
         </Group>

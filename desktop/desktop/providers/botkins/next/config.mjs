@@ -80,7 +80,9 @@ const PACKAGES = {
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 /** One model of a Botkins connection (the Pi model record harness/index.mjs piModel makes) as the engine's. */
-function engineModel(model) {
+function engineModel(model, maxOutputTokens) {
+  const baseOutput = model.maxTokens ?? 16384;
+  const output = Number.isInteger(maxOutputTokens) && maxOutputTokens > 0 ? Math.min(baseOutput, maxOutputTokens) : baseOutput;
   return {
     name: model.name ?? model.id,
     capabilities: {
@@ -89,7 +91,7 @@ function engineModel(model) {
       output: ["text"],
       ...(model.reasoning && { reasoning: { supported: true, effort: EFFORTS } }),
     },
-    limit: { context: model.contextWindow ?? 128000, output: model.maxTokens ?? 16384 },
+    limit: { context: model.contextWindow ?? 128000, output },
     // The gateway's plan or key pays; Botkins prices each request itself (pricing/index.mjs).
     cost: { input: 0, output: 0 },
   };
@@ -144,7 +146,7 @@ const SHELL_ALLOWED = /^(path|home|userprofile|systemroot|windir|comspec|pathext
  *   scope  The session's own suffix (providerScope), so each session's connections are its own.
  * Returns { providers, unsupported }: a connection whose API the engine can't speak is left out by name.
  */
-export function engineProviders(inference, scope = "", bridge = "") {
+export function engineProviders(inference, scope = "", bridge = "", { maxOutputTokens } = {}) {
   const providers = {};
   const unsupported = [];
   for (const { name, config } of inference?.providers ?? []) {
@@ -163,7 +165,7 @@ export function engineProviders(inference, scope = "", bridge = "") {
       name: config.name ?? name,
       package: pkg,
       settings: { baseURL, apiKey: config.apiKey },
-      models: Object.fromEntries(config.models.map((model) => [model.id, engineModel(model)])),
+      models: Object.fromEntries(config.models.map((model) => [model.id, engineModel(model, maxOutputTokens)])),
     };
   }
   return { providers, unsupported };

@@ -144,11 +144,15 @@ test("WorkerLedger notch is hidden with no workers and idle (muted, no count) wi
     ],
   });
 
-  const screen = await mount(el(mod.WorkerLedger, { chatId: "c1", bots: [] }));
+  const screenHidden = await mount(el(mod.WorkerLedger, { chatId: "c1", bots: [] }));
+  t.after(screenHidden.unmount);
+  assert.equal(screenHidden.root.toJSON(), null, "finished workers from earlier turns hide the notch when no turn is active");
+
+  const screen = await mount(el(mod.WorkerLedger, { chatId: "c1", bots: [], activeRunId: "r1" }));
   t.after(screen.unmount);
 
   const [trigger] = byId(screen, "worker-dock-trigger");
-  assert.ok(trigger, "the idle notch shows while the chat has finished workers");
+  assert.ok(trigger, "the idle notch shows while the same active turn has finished workers");
   assert.equal(trigger.props.accessibilityLabel, "Workers");
   assert.equal(trigger.props.accessibilityRole, "button");
   assert.equal(flattenStyle(trigger.props.style).minWidth, 112);
@@ -177,7 +181,7 @@ test("WorkerLedger reserves in-bounds layout space, avoids Send hitSlop overlap,
     ],
   });
 
-  const screen = await mount(el(mod.WorkerLedger, { chatId: "c1", bots: [], bottomOffset: 98, keyboardHeight: 0 }));
+  const screen = await mount(el(mod.WorkerLedger, { chatId: "c1", bots: [], activeRunId: "r1", bottomOffset: 98, keyboardHeight: 0 }));
   t.after(screen.unmount);
 
   // Trigger lives inside a real in-bounds layout slot (34–44px tall) rather than negative `top`.

@@ -89,6 +89,7 @@ const KEYS = [
   ["chatDisplay.foldFinishedSteps", "on | off", "Collapse finished work into one expandable line"],
   ["chatDisplay.completionPosition", "latest | beginning", "Where a chat scrolls once a reply finishes"],
   ["chatDisplay.botTap", "main | latest | new", "What selecting a bot opens"],
+  ["chatDisplay.busyDelivery", "steer | queue | interrupt", "What sending during an active reply does by default"],
   ["chatDisplay.richCards", "on | off", "Show rich cards, charts, tables and suggested replies"],
   ["chatDisplay.markdown", "on | off", "Render replies as Markdown"],
   ["chatDisplay.highlight", "on | off", "Syntax highlight code blocks"],

@@ -170,12 +170,14 @@ export function activeWorkersOf(rows: readonly ChildWorkRow[]): ChildWorkRow[] {
 export const WorkerLedger = memo(function WorkerLedger({
   chatId,
   bots,
+  activeRunId,
   maxHeight,
   bottomOffset = 0,
   keyboardHeight = 0,
 }: {
   chatId: string;
   bots: readonly Bot[];
+  activeRunId?: string;
   maxHeight?: number;
   /** Bottom clearance when the keyboard is down (e.g. composer + safe area dock). */
   bottomOffset?: number;
@@ -193,7 +195,7 @@ export const WorkerLedger = memo(function WorkerLedger({
   useEffect(() => {
     setOpen(false);
   }, [chatId, chat?.activeFork]);
-  const notch = workersNotch(rows);
+  const notch = workersNotch(rows, activeRunId);
   useEffect(() => {
     if (notch.state === "hidden") setOpen(false);
   }, [notch.state]);

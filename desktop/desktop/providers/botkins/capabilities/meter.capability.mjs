@@ -92,7 +92,7 @@ function tableFrom(pricesDir) {
   return shippedTable();
 }
 /** The API price of one request, with the person's overrides; null when unpriced. */
-function priceOf(request, overrides, pricesDir) {
+export function priceOf(request, overrides, pricesDir) {
   const key = (pricesDir ?? '') + '\n' + JSON.stringify(overrides ?? {});
   if (!pricers.has(key)) {
     if (pricers.size > 8) pricers.clear();

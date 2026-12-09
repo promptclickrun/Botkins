@@ -1,8 +1,10 @@
-// Plugin hooks and secret scrubbing for the Botkins harness's Next engine, as the Standard engine's
-// Gate runs them (providers/botkins/gate.mjs). On Next, Botkins' own tools run in this process on
-// the tool bridge, so their calls are wrapped here; the engine's own tools (shell, file changes,
-// MCP servers) ask permission first, and the pre-tool hook runs on that ask.
+// Plugin hooks, per-call cancellation and secret scrubbing for the Botkins harness's Next engine,
+// matching the Standard engine's Gate (providers/botkins/gate.mjs). On Next, Botkins' own tools
+// run in this process on the tool bridge, so their calls are wrapped here; the engine's own tools
+// (shell, file changes, MCP servers) ask permission first, and the pre-tool hook runs on that ask.
+import { isDeepStrictEqual } from "node:util";
 import { scrubText } from "../gate.mjs";
+import { errorText, EXTRA_USAGE } from "../../pi/index.mjs";
 
 const context = (out) => (typeof out?.additionalContext === "string" ? out.additionalContext.trim() : "");
 const object = (value) => !!value && typeof value === "object" && !Array.isArray(value);
@@ -20,6 +22,35 @@ export async function runHook(session, name, input, fallback = null) {
 /** True when a plugin hook must see every tool call before it runs. */
 export function hasPreToolHook(spec) {
   return typeof spec?.pluginHooks?.handlers?.onPreToolUse === "function";
+}
+
+/** Runs onSessionStart once per session (matching Gate.sessionStart). */
+export async function sessionStartHook(session, prompt) {
+  if (session.hookSessionStarted) return "";
+  session.hookSessionStarted = true;
+  return context(await runHook(session, "onSessionStart", { source: session.resumed ? "resume" : "new", initialPrompt: prompt }));
+}
+
+/** Runs onUserPromptSubmitted (matching Gate.prompt). */
+export async function userPromptHook(session, prompt) {
+  const out = await runHook(session, "onUserPromptSubmitted", { prompt });
+  if (out?.decision === "block") return { block: true };
+  const text = typeof out?.modifiedPrompt === "string" ? out.modifiedPrompt : prompt;
+  return { prompt: text + (context(out) ? `\n\n<system_reminder>\n${context(out)}\n</system_reminder>` : "") };
+}
+
+/** Runs onErrorOccurred and formats the display error (matching Gate.errorOccurred). */
+export async function errorOccurredHook(session, message) {
+  const error = scrubText(session, errorText(message)) || "The model request failed.";
+  await runHook(session, "onErrorOccurred", { error, errorContext: "model_call", recoverable: true });
+  return /out of extra usage/i.test(error) ? error + EXTRA_USAGE : error;
+}
+
+/** Runs onSessionEnd once when a started session is disposed (matching Gate.sessionEnd). */
+export async function sessionEndHook(session, reason = "user_exit") {
+  if (!session.hookSessionStarted || session.hookSessionEnded) return;
+  session.hookSessionEnded = true;
+  await runHook(session, "onSessionEnd", { reason });
 }
 
 /**
@@ -44,7 +75,41 @@ export async function postToolUse(session, toolName, args, text, isError) {
   return scrubText(session, next);
 }
 
-/** A Botkins tool whose calls go through the pre- and post-tool hooks, and whose results are scrubbed. */
+/** Finds an open bridge tool call matching `toolName` (and ideally `args`) from session.calls. */
+function matchCallId(session, toolName, args) {
+  const claimed = new Set([...(session.activeBridgeCalls ?? [])].map((entry) => entry.toolCallId).filter(Boolean));
+  let fallback = null;
+  for (const [id, call] of session.calls ?? []) {
+    if (claimed.has(id) || session.tools?.get(id)?.done) continue;
+    const [name] = session.toolName ? session.toolName(call.name) : [call.name];
+    if (name !== toolName) continue;
+    if (isDeepStrictEqual(call.input ?? {}, args ?? {})) return id;
+    fallback = id;
+  }
+  return fallback;
+}
+
+/** Cancels one running Botkins bridge tool call so only that call fails and the turn continues. */
+export function cancelBridgeTool(session, id, reason) {
+  const active = session.activeBridgeCalls;
+  if (!active?.size) return false;
+  let target = [...active].find((entry) => entry.toolCallId === id);
+  if (!target) {
+    const rawName = session.calls?.get(id)?.name ?? session.tools?.get(id)?.name;
+    if (rawName) {
+      const [name] = session.toolName ? session.toolName(rawName) : [rawName];
+      target = [...active].find((entry) => entry.toolName === name);
+    }
+  }
+  if (!target) return false;
+  active.delete(target);
+  const err = new Error(reason);
+  target.cancelled.reject(err);
+  target.controller.abort(err);
+  return true;
+}
+
+/** A Botkins tool whose calls go through pre/post hooks, per-call cancellation, and secret scrubbing. */
 export function hookedTool(session, tool) {
   return {
     ...tool,
@@ -55,11 +120,24 @@ export function hookedTool(session, tool) {
         const answer = await session.spec.handlers?.permission?.({ kind: "hook", toolName: tool.name, title: "Allow " + tool.name + "?", label: tool.name, preview: pre.reason ?? "", detail: "", remember: null, readOnly: false, sandboxEscape: false, managed: false });
         if (answer?.allow !== true) throw new Error("The person didn't allow this.");
       }
+      const active = (session.activeBridgeCalls ??= new Set());
+      const entry = {
+        toolCallId: matchCallId(session, tool.name, args ?? {}),
+        toolName: tool.name,
+        input: pre.input,
+        controller: new AbortController(),
+        cancelled: Promise.withResolvers(),
+      };
+      // Avoid unhandled rejection if cancel happens right as handler resolves.
+      entry.cancelled.promise.catch(() => {});
+      active.add(entry);
       let result;
       try {
-        result = await tool.handler(pre.input);
+        result = await Promise.race([tool.handler(pre.input, { signal: entry.controller.signal }), entry.cancelled.promise]);
       } catch (error) {
         throw new Error(await postToolUse(session, tool.name, pre.input, error?.message || "The tool failed.", true));
+      } finally {
+        active.delete(entry);
       }
       // The bridge sends the model a result as text (toolbridge.mjs content): this is that text, scrubbed.
       const text = typeof result === "string" ? result : result == null ? "" : JSON.stringify(result);

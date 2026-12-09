@@ -343,6 +343,13 @@ function Queued({ chatId, items, steerable, working }: { chatId: string; items: 
                 {actionLabel}
               </T>
             </Tap>
+            {working && steerable && !item.text.startsWith("/") && !item.steerFailed && (
+              <Tap onPress={() => void attempt(api.sendNow(chatId, item.id, { mode: "interrupt" }))} feel="select" hitSlop={{ top: 4, bottom: 4 }} accessibilityLabel="Interrupt and send" style={{ height: 40, justifyContent: "center", paddingHorizontal: space.xs }}>
+                <T variant="footnote" weight="600" color="ink2">
+                  Interrupt
+                </T>
+              </Tap>
+            )}
             <Tap onPress={() => void attempt(api.unqueue(chatId, item.id))} feel="select" hitSlop={{ top: 4, bottom: 4, right: 4 }} accessibilityLabel="Remove from queue" style={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}>
               <X size={15} color={colors.muted} strokeWidth={2.4} />
             </Tap>
@@ -1158,10 +1165,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     const bubble = { role: "user" as const, text: message, clientMessageId, time: Date.now(), attachments: sent?.attachments, quote: quoted, ...(agent && { agent }),
       mentions: card && boardMentions ? [{ kind: "board" as const, id: card.id, label: card.title, body: card.body, board: card.kind }, ...mentions].slice(0, MAX_MENTIONS) : mentions };
     const legacy = withIds ? undefined : { from: before.length, queued: new Set(queued?.map(q => q.id)) };
-    // Always send with delivery: "steer" as on the desktop app, so the host steers if a turn is
-    // active even when the phone hasn't received the first live state frame yet.
+    const delivery = options?.delivery ?? useChatPrefs.getState().busyDelivery ?? "steer";
     return pendingSends.send(chatId, bubble, () => api.send(chatId, message, {
-      ...sent, ...(withIds && { clientMessageId }), delivery: "steer", ...(agent && { agent }),
+      ...sent, ...(withIds && { clientMessageId }), delivery, ...(agent && { agent }),
     }), legacy).then(
       () => {
         // A model picked in a project chat is for that one message: the next goes to the agent's default.
@@ -1406,6 +1412,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     <WorkerLedger
       chatId={chatId}
       bots={allBots}
+      activeRunId={turnRun?.id}
       maxHeight={ledgerMaxHeight}
       bottomOffset={workerDockBottom}
       keyboardHeight={workerDockKeyboard}

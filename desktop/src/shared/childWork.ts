@@ -135,14 +135,19 @@ export type WorkersNotchState = "hidden" | "idle" | "running" | "waiting";
 
 /**
  * What the composer's Workers notch shows for a chat's workers. Waiting on the person wins over
- * running; idle (no count) only while the chat has finished workers; hidden when it has none.
+ * running; idle (no count) only while an active turn (`activeRunId`) has already run a worker in
+ * this same turn; hidden once the turn finishes and no workers are still running or waiting.
  */
-export function workersNotch(rows: readonly ChildWorkRow[]): { state: WorkersNotchState; count: number; label: string } {
+export function workersNotch(
+  rows: readonly ChildWorkRow[],
+  activeRunId?: string,
+): { state: WorkersNotchState; count: number; label: string } {
   const waiting = rows.filter((r) => r.status === "waiting").length;
   if (waiting) return { state: "waiting", count: waiting, label: `Workers, ${waiting} needs you` };
   const running = rows.filter((r) => r.status === "running").length;
   if (running) return { state: "running", count: running, label: `Workers, ${running} running` };
-  return rows.length ? { state: "idle", count: 0, label: "Workers" } : { state: "hidden", count: 0, label: "Workers" };
+  if (activeRunId && rows.some((r) => r.runId === activeRunId)) return { state: "idle", count: 0, label: "Workers" };
+  return { state: "hidden", count: 0, label: "Workers" };
 }
 
 /** Duration for a single step ("88ms", "2s", "1m 4s"), or empty when unfinished/unknown. */

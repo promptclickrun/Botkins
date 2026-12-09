@@ -1849,9 +1849,16 @@ export class Workspace {
     if (!this.active.has(chat.id)) return this.send(chat.id, text, messageOptions);
     if (isGroup(chat) && !chat.projectChat && options.attachments?.length)
       throw new Error("Group chats take text only. Send files in a chat with one bot.");
+    const defaultDelivery = this.state.settings.chatDisplay?.busyDelivery ?? "steer";
+    const effectiveDelivery =
+      delivery === "steer" || delivery === "queue" || delivery === "interrupt"
+        ? delivery
+        : delivery === "default"
+          ? defaultDelivery
+          : "queue";
     const item = {
       id: randomUUID(),
-      steer: delivery === "steer",
+      steer: effectiveDelivery === "steer",
       ...clientMessageTag(options.clientMessageId),
       ...(options.notify === false && { notify: false }),
       ...(options.allowScript === true && { allowScript: true }),
@@ -1870,13 +1877,15 @@ export class Workspace {
     };
     const list = this.queues.get(chat.id) ?? [];
     if (list.filter((q) => !q.taskReviewId).length >= 20) throw new Error("Up to 20 messages can wait at once.");
-    list.push(item);
+    if (effectiveDelivery === "interrupt") list.unshift(item);
+    else list.push(item);
     this.queues.set(chat.id, list);
     this.save();
     // A pure emoji-reaction turn that hasn't replied or started tool work gives way to the person: their message goes next.
     // Never silently abort a turn that is already revealed (doing tool work or replying), or a child-result / coordinator-wake turn.
     const activeRun = this.active.get(chat.id)?.run;
-    if (hiddenRun(activeRun) && !activeRun?.childOf && !activeRun?.coordinatorWake) void this.stop(chat.id);
+    if (effectiveDelivery === "interrupt") void this.stop(chat.id, { releaseQueueItemId: item.id });
+    else if (hiddenRun(activeRun) && !activeRun?.childOf && !activeRun?.coordinatorWake) void this.stop(chat.id);
     else if (item.steer) void this.flushSteering(chat);
     return null;
   }
@@ -1942,7 +1951,7 @@ export class Workspace {
     return task.steering;
   }
 
-  async sendNow(chatId, itemId) {
+  async sendNow(chatId, itemId, options = {}) {
     const list = this.queues.get(chatId) ?? [];
     const index = list.findIndex(q => q.id === itemId);
     if (index < 0) return;
@@ -1956,7 +1965,8 @@ export class Workspace {
       this.drain(chatId);
       return;
     }
-    const canSteer = !!task.deliverSteer && !task.stopped && !task.ended && !item.text.startsWith("/") && !item.steerFailed;
+    const forceInterrupt = options?.mode === "interrupt";
+    const canSteer = !forceInterrupt && !!task.deliverSteer && !task.stopped && !task.ended && !item.text.startsWith("/") && !item.steerFailed;
     if (canSteer) {
       item.steer = true;
       this.save();

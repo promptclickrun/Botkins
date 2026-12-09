@@ -138,11 +138,13 @@ export const workerNotchPath = (w: number) =>
 export function WorkerLedger({
   rows,
   bots,
+  activeRunId,
   selectedId,
   open,
 }: {
   rows: ChildWorkRow[];
   bots: Bot[];
+  activeRunId?: string;
   selectedId?: string;
   open: (row: ChildWorkRow) => void;
 }) {
@@ -151,8 +153,11 @@ export function WorkerLedger({
   const trigger = useRef<HTMLButtonElement>(null);
   const listId = useId();
   const working = rows.some(isWorking);
-  const notch = workersNotch(rows);
+  const notch = workersNotch(rows, activeRunId);
   const now = useNow(working && expanded);
+  useEffect(() => {
+    if (notch.state === "hidden") setExpanded(false);
+  }, [notch.state]);
   useEffect(() => {
     if (!expanded) return;
     const pointer = (event: PointerEvent) => {
