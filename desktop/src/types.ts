@@ -4426,6 +4426,8 @@ export type BotTask = {
   threadChatId?: string;
   branch?: string;
   mergedSha?: string;
+  /** The pull request an autonomous Ship opened for its branch (a GitHub link). */
+  prUrl?: string;
   verifier?: TaskActor;
 };
 export type TaskInput = {

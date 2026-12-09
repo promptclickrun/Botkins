@@ -629,8 +629,8 @@ test("preferences: autoSummarize takes off or 5 to 30 turns", { skip }, async (t
 
 test("preferences: tasksMax and tasksPerBot take a number in range, or default", { skip }, async (t) => {
   const { botkins, workspace } = await service(t);
-  assert.deepEqual((await botkins(["preferences", "show", "tasksMax", "--json"])).json(), { tasksMax: 2 });
-  assert.equal((await botkins(["preferences", "show", "tasksPerBot"])).out, "1\n");
+  assert.deepEqual((await botkins(["preferences", "show", "tasksMax", "--json"])).json(), { tasksMax: 6 });
+  assert.equal((await botkins(["preferences", "show", "tasksPerBot"])).out, "3\n");
   assert.equal((await botkins(["preferences", "set", "tasksPerBot", "3"])).exit, 0);
   assert.equal((await botkins(["preferences", "set", "tasksMax", "12"])).exit, 0);
   assert.deepEqual([workspace.state.settings.tasksMax, workspace.state.settings.tasksPerBot], [12, 3]);

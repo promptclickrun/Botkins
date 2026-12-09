@@ -583,6 +583,152 @@ test("autonomous Ship blocks cleanly when bring-in hits a merge conflict", async
   assert.match(task.problem, /clashes with your checkout/i);
 });
 
+/** A Build → autonomous Ship pipeline whose Build commits a new file in the task's worktree (feature.txt first). */
+function shipSetup(t, { gh } = {}) {
+  let n = 0;
+  const ctx = setup(t, {
+    reply: (prompt) => (prompt.includes("Stage 1 of 2: Build") ? "Added the feature and checked it." : null),
+    onSend: async (prompt, chatId) => {
+      if (!prompt.includes("Stage 1 of 2: Build")) return;
+      const chat = ctx.ws.state.chats.find((c) => c.id === chatId);
+      if (!chat?.job?.path) return;
+      writeFileSync(join(chat.job.path, n++ ? "feature-" + n + ".txt" : "feature.txt"), "new\n");
+      git(chat.job.path, "add", "-A");
+      git(chat.job.path, "commit", "-q", "-m", "build");
+    },
+  });
+  const { ws, dir } = ctx;
+  const folder = repo(dir);
+  const projectId = ws.projects.create({ name: "ShipApp", folder });
+  const pipe = ws.pipelines.save({
+    name: "Auto Ship",
+    projectId,
+    stages: [
+      { name: "Build", mappedStatus: "working", entryAction: { kind: "run", actor: "assignee", where: "worktree" }, exitGate: { kind: "auto" } },
+      { name: "Ship", mappedStatus: "working", entryAction: { kind: "ship", mode: "bring_in" }, exitGate: { kind: "auto" } },
+    ],
+  });
+  const calls = [];
+  ws.jobs.gh = async (args, opts) => {
+    calls.push(args);
+    return gh(args, opts, calls);
+  };
+  const add = (title) => ws.tasks.get(ws.tasks.save({ title, assignee: { kind: "bot", id: bots(ws)[0] }, status: "ready", projectId, pipelineId: pipe.id }));
+  return { ...ctx, folder, calls, add };
+}
+/** Points origin at github.com for reading, and pushes go to a local bare repository. */
+function fakeGithubRemote(dir, folder) {
+  const bare = join(dir, "remote.git");
+  git(dir, "init", "-q", "--bare", bare);
+  git(folder, "remote", "add", "origin", "https://github.com/acme/app.git");
+  git(folder, "config", "remote.origin.pushurl", bare);
+  return bare;
+}
+
+test("autonomous Ship with a GitHub remote pushes the branch, opens a PR for the owner, and is Done only with its link", async (t) => {
+  let fail = true;
+  const { ws, dir, folder, calls, add } = shipSetup(t, {
+    gh: (args) => {
+      if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+      if (args[0] === "repo") return { code: 0, stdout: "main\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: "\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "create") {
+        if (fail) return { code: 1, stdout: "", stderr: "GraphQL: something went wrong" };
+        return { code: 0, stdout: "https://github.com/acme/app/pull/7\n", stderr: "" };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected" };
+    },
+  });
+  const bare = fakeGithubRemote(dir, folder);
+  const head = git(folder, "rev-parse", "HEAD");
+  const task = add("Add the feature");
+
+  // The pull request can't be opened: the task stays in Ship, blocked, with no link and nothing merged.
+  await waitFor(ws, () => task.status === "blocked", "a failed PR to block Ship");
+  assert.equal(task.stageId, "ship");
+  assert.equal(task.prUrl, undefined);
+  assert.match(task.problem, /pull request couldn't be opened/);
+  const branch = task.branch;
+  assert.ok(branch);
+  assert.equal(git(bare, "rev-parse", "refs/heads/" + branch), git(folder, "rev-parse", branch), "the branch was pushed");
+  assert.equal(git(folder, "rev-parse", "HEAD"), head, "the checkout is never written to");
+
+  // Try again: the PR opens, assigned to the repository's owner, with the task's result as its body.
+  fail = false;
+  ws.tasks.move(task.id, "ready");
+  await waitFor(ws, () => task.status === "done", "Ship to open the PR");
+  assert.equal(task.prUrl, "https://github.com/acme/app/pull/7");
+  assert.equal(task.mergedSha, undefined, "nothing is brought in locally");
+  assert.equal(git(folder, "rev-parse", "HEAD"), head, "the checkout is never written to");
+  assert.equal(git(folder, "branch", "--show-current"), "main");
+  const create = calls.filter((a) => a[0] === "pr" && a[1] === "create").at(-1);
+  const flag = (name) => create[create.indexOf(name) + 1];
+  assert.equal(flag("--repo"), "acme/app");
+  assert.equal(flag("--head"), branch);
+  assert.equal(flag("--base"), "main");
+  assert.equal(flag("--assignee"), "acme");
+  assert.equal(flag("--title"), "Add the feature");
+  assert.match(flag("--body"), /Added the feature and checked it\./);
+  assert.deepEqual(task.stageHistory.map((h) => [h.stageId, h.outcome]).at(-1), ["ship", "passed"]);
+  assert.match(task.history.at(-1).note, /pull\/7/);
+  // The worktree stays open on its branch, so a follow-up can keep working on the same PR.
+  assert.equal(ws.chat(task.threadChatId).job.state, "open");
+  assert.equal(ws.chat(task.threadChatId).job.prUrl, "https://github.com/acme/app/pull/7");
+});
+
+test("autonomous Ship reuses an open PR for the branch, and an organization repo falls back to no assignee", async (t) => {
+  const { ws, dir, folder, calls, add } = shipSetup(t, {
+    gh: (args, _opts, seen) => {
+      if (args[0] === "auth" || args[0] === "repo") return { code: 0, stdout: "main\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: seen.filter((a) => a[1] === "create").length ? "https://github.com/acme/app/pull/9\n" : "\n", stderr: "" };
+      if (args.includes("--assignee")) return { code: 1, stdout: "", stderr: "could not assign user" };
+      return { code: 0, stdout: "https://github.com/acme/app/pull/9\n", stderr: "" };
+    },
+  });
+  fakeGithubRemote(dir, folder);
+  const task = add("Org change");
+  await waitFor(ws, () => task.status === "done", "Ship to open the PR without an assignee");
+  assert.equal(task.prUrl, "https://github.com/acme/app/pull/9");
+  const creates = calls.filter((a) => a[0] === "pr" && a[1] === "create");
+  assert.equal(creates.length, 2);
+  assert.ok(!creates[1].includes("--assignee"));
+  // The same branch shipped again finds the open PR instead of opening a second one.
+  const result = await ws.jobs.openPullRequest(task.threadChatId, { title: "Org change", body: "again" });
+  assert.equal(result.url, "https://github.com/acme/app/pull/9");
+  assert.equal(calls.filter((a) => a[0] === "pr" && a[1] === "create").length, 2);
+});
+
+test("autonomous Ship brings the branch in locally when there is no GitHub remote or the GitHub CLI isn't signed in", async (t) => {
+  const { ws, folder, calls, add } = shipSetup(t, { gh: () => ({ code: 1, stdout: "", stderr: "not logged in" }) });
+  // No remote: gh is never asked.
+  const local = add("Local only");
+  await waitFor(ws, () => local.status === "done", "local Bring in");
+  assert.ok(local.mergedSha);
+  assert.equal(local.prUrl, undefined);
+  assert.equal(git(folder, "show", "HEAD:feature.txt"), "new");
+  assert.equal(calls.length, 0);
+  // A GitHub remote without gh signed in: Bring in too, and nothing is pushed or opened.
+  git(folder, "remote", "add", "origin", "git@github.com:acme/app.git");
+  git(folder, "config", "remote.origin.pushurl", "/nonexistent/remote.git");
+  const signedOut = add("Signed out");
+  await waitFor(ws, () => signedOut.status === "done", "local Bring in without gh");
+  assert.ok(signedOut.mergedSha);
+  assert.equal(signedOut.prUrl, undefined);
+  assert.deepEqual(calls.map((a) => a[0]), ["auth"], "only the sign-in was checked");
+  assert.equal(ws.chat(signedOut.threadChatId).job.pushedAt, undefined);
+});
+
+test("githubRepoOf and pullRequestUrlOf read GitHub remotes and PR links", async () => {
+  const { githubRepoOf, pullRequestUrlOf } = await import("../desktop/jobs.mjs");
+  assert.equal(githubRepoOf("https://github.com/promptclickrun/Botkins.git"), "promptclickrun/Botkins");
+  assert.equal(githubRepoOf("https://x-access-token:abc@github.com/acme/app"), "acme/app");
+  assert.equal(githubRepoOf("git@github.com:acme/app.git"), "acme/app");
+  assert.equal(githubRepoOf("ssh://git@github.com/acme/app.git"), "acme/app");
+  for (const url of ["https://gitlab.com/acme/app.git", "https://github.com.evil.com/acme/app", "/srv/repo.git", "", null, "https://github.com/acme/../x"]) assert.equal(githubRepoOf(url), null, String(url));
+  assert.equal(pullRequestUrlOf("Opened https://github.com/acme/app/pull/42 for review."), "https://github.com/acme/app/pull/42");
+  assert.equal(pullRequestUrlOf("Opened PR #42."), null);
+});
+
 test("Ship stage in PR mode dispatches to assignee and respects auto vs merged exitGate", async (t) => {
   const { ws, dir, log } = setup(t, {
     reply: (prompt) => (prompt.includes("Ship") ? "Opened PR #42." : "Built."),

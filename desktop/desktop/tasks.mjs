@@ -1220,27 +1220,33 @@ export class Tasks {
    *   `orchestrationChatId`; a reviewer's never replaces it.
    * - Standalone tasks use the bot's chat for the task if the originating chat is missing, belongs to a different
    *   bot, or is currently busy as the bot's main chat, a worker task chat, or with an explicit orchestratorBotId.
+   * - A review never waits behind other work: when the chosen chat is busy (a turn running, or other work queued, such
+   *   as the review of another task), the review goes to the bot's own chat for this task instead. So one reviewer
+   *   reviews several tasks side by side, each in its own chat.
    */
   resolveReviewChat(task, reviewer) {
     const epic = this.ancestorEpic(task);
+    const busy = (chat) =>
+      !!chat && (this.ws.active.has(chat.id) || !!this.ws.jobs?.busy?.has(chat.id) || (this.ws.queues?.get(chat.id) ?? []).some((item) => item.taskReviewId !== task.id));
+    const dedicated = () => {
+      const chat = scopedChat(this.ws, reviewer.id, { kind: "task", id: task.id }, task.title, () => task.reviewChatId);
+      task.reviewChatId = chat.id;
+      this.ws.save();
+      return chat.id;
+    };
     if (epic) {
       const chat = scopedChat(this.ws, reviewer.id, { kind: "epic", id: epic.id }, epic.title, () => epic.orchestrationChatId);
+      if (busy(chat)) {
+        if (epic.orchestratorBotId ? epic.orchestratorBotId === reviewer.id : !epic.orchestrationChatId) epic.orchestrationChatId = chat.id;
+        return dedicated();
+      }
       if (epic.orchestratorBotId ? epic.orchestratorBotId === reviewer.id : !epic.orchestrationChatId) epic.orchestrationChatId = chat.id;
       task.reviewChatId = chat.id;
       this.ws.save();
       return chat.id;
     }
     const origin = task.createdChatId && this.ws.state.chats.find((c) => c.id === task.createdChatId && c.botId === reviewer.id);
-    const originBusy = Boolean(origin && (this.ws.active.has(origin.id) || this.ws.queues?.get(origin.id)?.length));
-    const originIsTaskChat = Boolean(origin && this.all.some((other) => other.chatId === origin.id));
-    const needsDedicated = !origin || (originBusy && (origin.main === true || Boolean(task.orchestratorBotId) || originIsTaskChat));
-    if (needsDedicated) {
-      const chat = scopedChat(this.ws, reviewer.id, { kind: "task", id: task.id }, task.title, () => task.reviewChatId);
-      task.reviewChatId = chat.id;
-      this.ws.save();
-      return chat.id;
-    }
-    return origin.id;
+    return !origin || busy(origin) ? dedicated() : origin.id;
   }
   /**
    * Delivers a task completion notice to the orchestrating/reviewing bot so it can review and

@@ -3,8 +3,8 @@
 // else the environment variable (for a headless host), else the built-in default. A setting that is cleared
 // (null, or "default" on the command line) falls back to the environment again.
 export const TASK_LIMITS = {
-  tasksMax: { min: 1, max: 16, fallback: 2, env: "BOTKINS_TASKS_MAX", what: "tasks at once" },
-  tasksPerBot: { min: 1, max: 8, fallback: 1, env: "BOTKINS_TASKS_PER_BOT", what: "tasks at once for each bot" },
+  tasksMax: { min: 1, max: 16, fallback: 6, env: "BOTKINS_TASKS_MAX", what: "tasks at once" },
+  tasksPerBot: { min: 1, max: 8, fallback: 3, env: "BOTKINS_TASKS_PER_BOT", what: "tasks at once for each bot" },
 };
 
 /** A setting's value as saved: a whole number in its range, or null to clear it. Anything else is refused. */
