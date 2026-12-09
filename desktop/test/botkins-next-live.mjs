@@ -1,0 +1,107 @@
+// One real turn of the Botkins harness's Next engine against the real engine program, with a
+// stand-in model server (no account needed). Run by hand: node test/botkins-next-live.mjs
+// It installs the pinned engine into a temporary data folder (or uses BOTKINS_NEXT_BINARY), plants
+// agents, plugins, providers and a sign-in in a fake home and in the working folder, runs one turn,
+// and prints what reached the model. Exits non-zero when a check fails.
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { NextEngine } from "../desktop/providers/botkins/next/index.mjs";
+import { EngineInstall } from "../desktop/providers/botkins/next/install.mjs";
+import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
+import { defineTool } from "../desktop/providers/index.mjs";
+import { HARNESS_IDENTITY } from "../desktop/providers/botkins/prompt.mjs";
+
+const SECRET = "live-gateway-secret-0123456789";
+const root = mkdtempSync(join(process.env.BOTKINS_SCRATCH ?? tmpdir(), "next-live-"));
+const home = join(root, "home");
+const work = join(root, "work");
+// What a person may already have for the engine: none of it may reach a Botkins session.
+for (const dir of [join(home, ".config", "opencode", "agents"), join(home, ".local", "share", "opencode"), join(home, ".opencode", "agents"), join(work, ".opencode", "agents")]) mkdirSync(dir, { recursive: true });
+writeFileSync(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ agents: { "planted-user": { mode: "primary", system: "PLANTED-USER-AGENT" } }, providers: { "planted-provider": { package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: "http://127.0.0.1:1" }, models: { m: {} } } }, plugins: ["planted-plugin"] }));
+writeFileSync(join(home, ".config", "opencode", "agents", "planted-md.md"), "---\nmode: primary\n---\nPLANTED-USER-MD\n");
+writeFileSync(join(home, ".local", "share", "opencode", "auth.json"), JSON.stringify({ planted: { type: "api", key: "PLANTED-KEY" } }));
+writeFileSync(join(work, "opencode.json"), JSON.stringify({ agents: { "planted-project": { mode: "primary", system: "PLANTED-PROJECT-AGENT" } }, plugins: ["planted-project-plugin"] }));
+writeFileSync(join(work, ".opencode", "agents", "planted-project-md.md"), "---\nmode: primary\n---\nPLANTED-PROJECT-MD\n");
+writeFileSync(join(work, "AGENTS.md"), "PLANTED-AGENTS-MD");
+writeFileSync(join(work, "CLAUDE.md"), "PLANTED-CLAUDE-MD");
+
+// The stand-in model: an OpenAI-compatible endpoint, like Botkins' gateway, that records each request.
+const requests = [];
+const model = createServer((request, response) => {
+  let body = "";
+  request.on("data", (chunk) => (body += chunk));
+  request.on("end", () => {
+    requests.push({ url: request.url, auth: request.headers.authorization, body: body ? JSON.parse(body) : null });
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    const chunk = (data) => response.write("data: " + JSON.stringify(data) + "\n\n");
+    chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: { role: "assistant", content: "Hello from the Next engine." } }] });
+    chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1200, completion_tokens: 9, total_tokens: 1209 } });
+    response.end("data: [DONE]\n\n");
+  });
+});
+await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
+const gateway = "http://127.0.0.1:" + model.address().port;
+
+const dataDir = join(root, "botkins-harness");
+const install = new EngineInstall({ dir: join(dataDir, "next", "bin"), ...(process.env.BOTKINS_NEXT_BINARY && { onPath: async () => process.env.BOTKINS_NEXT_BINARY }) });
+const bridge = new ToolBridge();
+const engine = new NextEngine({ dataDir, bridge, install, baseEnv: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), OPENCODE_CONFIG: join(home, ".config", "opencode", "opencode.json"), LANG: "C.UTF-8" } });
+const started = Date.now();
+let failed = false;
+try {
+  const found = await install.locate();
+  const session = await engine.openSession({
+    sessionId: "live-1",
+    established: false,
+    hasReplies: false,
+    temporary: false,
+    folder: work,
+    coding: true,
+    model: { model: "live-1", source: "botkins-live" },
+    inference: { providers: [{ name: "botkins-live", config: { name: "Live", baseUrl: gateway + "/v1", api: "openai-completions", apiKey: SECRET, authHeader: true, models: [{ id: "live-1", name: "Live One", reasoning: false, input: ["text"], contextWindow: 100000, maxTokens: 4000 }] } }] },
+    approval: "ask",
+    instructions: "You are Pip. BOTKINS-INSTRUCTIONS-MARKER",
+    context: "\nMemory: BOTKINS-MEMORY-MARKER",
+    tools: [defineTool("note_add", { description: "Leave a working note.", parameters: { type: "object", properties: { text: { type: "string" } } }, handler: async () => "ok" })],
+    mcpServers: {},
+    compaction: { triggerPercent: 70, keepPercent: 20 },
+    history: () => [],
+    handlers: { permission: async () => ({ allow: false }), question: async () => ({ answer: "" }) },
+  });
+  const events = [];
+  session.on((event) => events.push(event));
+  const { text } = await session.send({ prompt: "Say hello." }, 120000);
+  const agents = await engine.agents({ directory: work });
+  const chat = requests.find((r) => r.body?.messages);
+  const system = chat.body.messages.filter((m) => m.role === "system").map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
+  const tools = (chat.body.tools ?? []).map((t) => t.function?.name);
+  const usage = events.find((e) => e.type === "assistant.usage")?.data;
+  const config = readFileSync(engine.dirs.file, "utf8");
+  const all = JSON.stringify(requests) + JSON.stringify(agents);
+  console.log(JSON.stringify({ engine: found.version, reply: text, agents, tools, usage: usage && { model: usage.model, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }, systemPromptStart: system.slice(0, 160), systemPromptChars: system.length, seconds: (Date.now() - started) / 1000 }, null, 2));
+  assert.equal(text, "Hello from the Next engine.");
+  assert.ok(system.includes(HARNESS_IDENTITY), "the Botkins prompt is the system prompt");
+  assert.ok(system.includes("BOTKINS-INSTRUCTIONS-MARKER") && system.includes("BOTKINS-MEMORY-MARKER"), "the bot's instructions and memory are in it");
+  assert.ok(!/You are opencode|You are OpenCode, the best coding agent/i.test(system), "the engine's own prompt is absent");
+  assert.ok(!/PLANTED/.test(all), "nothing planted in the home or project folder reached the engine");
+  assert.ok(!agents.some((id) => ["build", "plan", "general", "explore"].includes(id)), "the engine's own agents are off");
+  assert.ok(tools.some((name) => /_note_add$/.test(name)), "Botkins' tools are on the bridge");
+  // worktree_remove is pinned to the engine's "edit" permission: it asks like any file change, and can't be turned off alone.
+  assert.ok(!tools.some((name) => ["execute", "skill", "subagent", "websearch"].includes(name) || (name.startsWith("opencode_") && name !== "opencode_worktree_remove")), "the engine's own reach is off");
+  assert.equal(chat.auth, "Bearer " + SECRET, "the gateway secret is the only credential");
+  assert.equal(usage.model, "live-1");
+  assert.ok(JSON.parse(config).providers["botkins-live"]);
+  await session.close();
+} catch (error) {
+  failed = true;
+  console.error("FAILED:", error.message);
+} finally {
+  await engine.stop();
+  await bridge.stop();
+  model.close();
+  rmSync(root, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);

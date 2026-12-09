@@ -20,6 +20,7 @@ import { AcpProvider } from "./providers/acp/index.mjs";
 import { PiProvider } from "./providers/pi/index.mjs";
 import { OmpProvider } from "./providers/omp/index.mjs";
 import { BotkinsHarnessProvider } from "./providers/botkins/index.mjs";
+import { NextEngine } from "./providers/botkins/next/index.mjs";
 import { keyedProviders } from "./providers/keyed/index.mjs";
 import { ACP_AGENTS } from "./providers/acp/agents.mjs";
 import { ToolBridge } from "./providers/toolbridge.mjs";
@@ -366,7 +367,13 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     // Pi-compatible harnesses for the other providers' models (desktop/harness), not model providers.
     pi,
     // The Botkins harness: Pi's libraries in one harness host process, with Pi's reviewed packages (desktop/providers/botkins).
-    new BotkinsHarnessProvider({ dataDir: join(dataDir, "botkins-harness"), packages: pi.packages }),
+    // Its engine is the person's choice (Settings › Harness › Harness engine): Standard, or Next (providers/botkins/next).
+    new BotkinsHarnessProvider({
+      dataDir: join(dataDir, "botkins-harness"),
+      packages: pi.packages,
+      engine: () => workspace?.state?.settings?.harnessEngine ?? "standard",
+      next: new NextEngine({ dataDir: join(dataDir, "botkins-harness"), bridge }),
+    }),
     new OmpProvider({ dataDir: join(dataDir, "omp"), bridge, packages: pi.packages }),
   ];
   // BOTKINS_PROVIDERS=copilot,claude keeps only those (in that list's order here), for tests

@@ -11,6 +11,7 @@ import { loadRegistry } from './capabilities/index.mjs';
 import { connect } from './ipc.mjs';
 import { disk, sweepOld } from '../../disk-health.mjs';
 import { tracked } from '../../stall-watch.mjs';
+import { SessionStore } from '../sessions.mjs';
 export { BotkinsHarnessSession };
 export const BOTKINS_ID = 'botkins';
 const entry = fileURLToPath(new URL('./host/main.mjs',import.meta.url));
@@ -27,9 +28,26 @@ export function hostTmp(dataDir, now = Date.now()) {
   return dir;
 }
 
+/** The Botkins harness's engines (Settings › Harness › Harness engine). */
+export const ENGINES = ['standard','next'];
+
 // One host owns SDK sessions. The main process owns every handler and approval.
+// The "next" engine (./next) runs the same provider id, chosen each time a session opens.
 export class BotkinsHarnessProvider extends SessionPool {
-  constructor(options) { super({...options,store:'plans.json'}); this.options = options; }
+  /**
+   * @param options.engine  () => "standard" | "next": the engine the person chose (settings.harnessEngine).
+   * @param options.next    The Next engine (next/index.mjs NextEngine), when this app has it.
+   */
+  constructor(options) {
+    super({...options,store:'plans.json'});
+    this.options = options;
+    this.engine = options.engine ?? (() => 'standard');
+    this.next = options.next ?? null;
+    // Which engine last ran each conversation: the other one's copy is then out of date.
+    this.engines = new SessionStore(options.dataDir ? join(options.dataDir,'engines.json') : undefined);
+  }
+  /** The engine for the next session: "next" only when chosen and this app has it. */
+  engineFor() { return this.engine() === 'next' && this.next ? 'next' : 'standard'; }
   createSession(spec) { return new BotkinsHarnessSession(this,spec); }
   /**
    * Marketplace Pi packages run only in the harness host. Their identity, version and folder are
@@ -42,7 +60,38 @@ export class BotkinsHarnessProvider extends SessionPool {
     const active = source.active?.() ?? source.activePaths().map(path => ({name:path,version:'',path}));
     return active.map(({name,version,path}) => ({name,version,path}));
   }
-  openSession(spec) { return super.openSession({...spec,packages:this.packagesFor(spec)}); }
+  /**
+   * Opens a session on the chosen engine. A conversation the other engine ran last starts its
+   * engine's session again from Botkins' own transcript, so no turn is missing from it.
+   */
+  async openSession(spec) {
+    const engine = this.engineFor();
+    if (!spec.temporary && spec.sessionId) {
+      const last = this.engines.get(spec.sessionId)?.engine;
+      if (last && last !== engine) {
+        if (engine === 'next') { await this.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); this.next.sessions.delete(spec.sessionId); }
+        else this.sessions.delete(spec.sessionId);
+      }
+      if (last !== engine) this.engines.set(spec.sessionId,{engine});
+    }
+    if (engine === 'next') return this.next.openSession(spec);
+    return super.openSession({...spec,packages:this.packagesFor(spec)});
+  }
+  async deleteSession(id) {
+    await super.deleteSession(id);
+    await this.next?.deleteSession(id).catch(()=>{});
+    this.engines.delete(id);
+  }
+  async forkSession(id,options) {
+    if (this.engines.get(id)?.engine !== 'next' || !this.next) return super.forkSession(id,options);
+    const fork = await this.next.forkSession(id,options);
+    if (fork) this.engines.set(fork,{engine:'next'});
+    return fork;
+  }
+  async releaseSessions(options) {
+    await Promise.all([super.releaseSessions(options),this.next?.releaseSessions(options)]);
+  }
+  async version() { return this.engineFor() === 'next' ? this.next.version() : super.version(); }
   async locate() {return entry;}
   async host() {return this.peer ?? (this.launching ??= this.launch().finally(()=>{this.launching=null;}));}
   async launch() {
@@ -85,7 +134,7 @@ export class BotkinsHarnessProvider extends SessionPool {
     // A tool's name only (a fixed string from the registry), never its input: for the stall log.
     return tracked(method === 'call' ? 'tool:' + String(args.toolName).slice(0,60) : method, () => entry.fn(args,s,signal));
   }
-  async warm() {await this.host();}
+  async warm() {if (this.engineFor() === 'standard') await this.host();}
   async deleteRemote(id) {await (await this.host()).request('session.delete',{id,lease:randomUUID()});}
-  async stop() {this.stopping=true; try {await super.stop(); await this.launching?.catch(()=>{}); this.peer?.close();} finally {this.stopping=false;}}
+  async stop() {this.stopping=true; try {await Promise.all([super.stop(),this.next?.stop()]); await this.launching?.catch(()=>{}); this.peer?.close();} finally {this.stopping=false;}}
 }

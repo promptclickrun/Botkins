@@ -6,6 +6,39 @@ runs every model and plan on the Pi libraries Botkins ships (`@earendil-works/pi
 `pi-agent-core`, `pi-ai`, `pi-mcp`). It has full parity with the Pi harness. It is built so a new
 Botkins feature that needs harness support is one capability module.
 
+## Engines
+
+Settings › Harness › Harness engine (`settings.harnessEngine`, `botkins preferences set harnessEngine standard|next`)
+chooses what runs the Botkins harness. Both keep the provider id `botkins`, so chats, usage rows and the
+model picker say Botkins harness. A change applies on a chat's next turn: the conversation the other
+engine ran is told again from Botkins' own transcript (`engines.json` remembers which engine ran each).
+
+- **Standard** (the default): the Pi libraries in the harness host process, described below.
+- **Next** (`providers/botkins/next`): OpenCode's server, MIT licensed (THIRD-PARTY-NOTICES.txt), reusing
+  `providers/opencode` for sessions, events, approvals, the tool bridge, usage, stop and compaction.
+  - *Install.* The pinned release (`next/install.mjs` `ENGINE`, with each archive's SHA-256) is used from
+    `botkins-harness/next/bin/<version>` first, then from PATH when it is at least `ENGINE.minimum`, else
+    downloaded there and checked. An older copy is refused; PATH is never a silent fallback.
+  - *Isolation.* HOME and XDG_CONFIG/DATA/STATE/CACHE_HOME point at `botkins-harness/next/engine/`, every
+    `OPENCODE_*` and model key of the parent is dropped, and project config and Claude Code files are
+    off (`next/config.mjs` `engineEnv`). The person's `~/.config/opencode`, `~/.local/share/opencode`,
+    `~/.opencode`, a project `opencode.json` or `.opencode/`, AGENTS.md and CLAUDE.md never load.
+  - *Prompt.* Each session runs as its own hidden primary agent whose `system` is `botkinsHarnessPrompt`
+    for its model and flags, with the bot's instructions, skills and memory. `build`, `plan`, `general`
+    and `explore` are disabled. The engine still adds its own short `# Your Model`, date and `<env>`
+    lines after the Botkins prompt; they can't be turned off in its config.
+  - *Reach.* The session's rules deny the engine's code runner, skills, web search, browser, subagents
+    and `opencode_*` tools. Its `worktree_remove` tool is tied to its `edit` permission, so it asks
+    like a file change. Botkins' tools, `update_plan` and `subagent_run` come through the bridge.
+  - *Auth.* The engine's providers are Botkins' gateway connections (`engineProviders`), holding only
+    the run's gateway secret, in a 0600 config that is removed when the engine stops. A connection
+    whose API the engine can't speak is left out.
+  - *Compaction.* `compaction.triggerPercent` becomes the engine's `compaction.buffer` (the share of
+    the window kept free). `keepPercent` has no equivalent and is not mapped.
+  - *Tool search.* Claude models use the bridge's tool_search, not the gateway's in-request deferral,
+    because the engine names Botkins' tools with the bridge prefix.
+  - `node test/botkins-next-live.mjs` runs one real turn on the pinned engine against a stand-in model.
+
 ## Processes
 
 ```

@@ -3895,6 +3895,8 @@ export type Preferences = {
   linkPreviews?: boolean;
   /** The Botkins harness's model meter (providers/botkins/capabilities/meter.capability.mjs). Absent from an older computer. */
   modelMeter?: "auto" | "on" | "off";
+  /** The engine that runs the Botkins harness: standard (the default) or next. Absent from an older computer. */
+  harnessEngine?: "standard" | "next";
   /** Per-model price overrides, USD per 1M tokens (desktop/pricing). */
   pricing?: { overrides?: Record<string, { input: number; output: number; cacheRead?: number; cacheWrite?: number }> };
   /** Speak each new reply aloud in the open chat. */

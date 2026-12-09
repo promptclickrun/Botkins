@@ -2985,7 +2985,10 @@ export class Workspace {
     }
 
     const modelSource = typeof model === "object" && model ? String(model.source ?? "") : "";
+    // The Botkins harness's Next engine names Botkins' tools its own way: the gateway can't mark them.
+    const claudeGateway = !(provider?.id === "botkins" && provider.engineFor?.() === "next");
     const isClaudeGateway =
+      claudeGateway &&
       (provider?.id === "copilot" || PI_RUNTIMES.has(provider?.id)) &&
       (modelSource === "claude" || modelSource === "botkins-claude");
     const hasActiveGatewayDeferral =
@@ -2995,6 +2998,7 @@ export class Workspace {
       providerId: provider?.id ?? "",
       model,
       settings: this.state.settings,
+      claudeGateway,
       // A session that began finding tools on demand goes on so, also in a turn with none to find (sessionLoading).
       hasDeferred: keepDeferral || deferredTools.length > 0 || (isClaudeGateway && (hasMcpServers || hasActiveGatewayDeferral)),
     });

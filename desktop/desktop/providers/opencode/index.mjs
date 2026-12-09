@@ -79,7 +79,7 @@ const contentText = (content) =>
     .filter(Boolean)
     .join("\n");
 
-class OpenCodeSession extends ProviderSession {
+export class OpenCodeSession extends ProviderSession {
   constructor(provider, spec) {
     super();
     this.provider = provider;
@@ -131,11 +131,11 @@ class OpenCodeSession extends ProviderSession {
     const known = provider.sessions.get(spec.sessionId);
     // Servers and the bridge are added to the folder before the session, so its first turn sees their tools.
     // The address stays with the conversation, so OpenCode keeps one connection to it from turn to turn.
-    const tools = [...(spec.tools ?? []), ...this.skills.tools];
+    const tools = this.bridgeTools();
     this.bridge = spec.handlers && tools.length ? await provider.bridge.open(tools, spec.temporary ? {} : { key: provider.id + ":" + spec.sessionId }) : null;
     const servers = await serversWithTokens(spec);
     await Promise.all([
-      ...Object.entries(servers).map(([name, server]) => api.put("/api/experimental/mcp/" + encodeURIComponent(name), { config: openCodeServer(server) }, this.location).catch((error) => console.error("OpenCode MCP server " + name + ":", error.message))),
+      ...Object.entries(servers).map(([name, server]) => api.put("/api/experimental/mcp/" + encodeURIComponent(name), { config: openCodeServer(server) }, this.location).catch((error) => console.error(provider.brand + " MCP server " + name + ":", error.message))),
       ...(this.bridge ? [api.put("/api/experimental/mcp/" + this.bridgeName, { config: { type: "remote", url: this.bridge.url, headers: this.bridge.headers, oauth: false, codemode: false, timeout: { execution: 900000 } } }, this.location)] : []),
     ]);
     // Only "not found" (404 / missing conversation) means OpenCode no longer has the session. A
@@ -150,12 +150,11 @@ class OpenCodeSession extends ProviderSession {
         if (!spec.temporary) provider.sessions.delete(spec.sessionId);
       },
       create: async () => {
-        const agents = await provider.agents(this.location);
+        const agent = await this.agent();
         const { data } = await api.post("/api/session", {
           location: this.location,
           model: this.modelRef(),
-          // The person's own default agent has a role of its own; a bot brings its own instructions.
-          ...(agents.includes("build") && { agent: "build" }),
+          ...(agent && { agent }),
           permissions: this.rules(),
           title: "Botkins",
         });
@@ -174,9 +173,21 @@ class OpenCodeSession extends ProviderSession {
       provider.sessions.set(spec.sessionId, { ref: info.id });
     }
     this.sessionId = info.id;
-    await api.put("/api/experimental/session/" + info.id + "/instructions/entries/" + INSTRUCTIONS_KEY, { value: spec.instructions + this.skills.instructions + (spec.context ?? "") });
+    await this.instruct(api, info);
     provider.attach(this);
     return info.id;
+  }
+  /** Botkins' own tools and the skill tools, offered on the session's bridge. */
+  bridgeTools() {
+    return [...(this.spec.tools ?? []), ...this.skills.tools];
+  }
+  /** The agent a new session runs as. The person's own default agent has a role of its own; a bot brings its own instructions. */
+  async agent() {
+    return (await this.provider.agents(this.location)).includes("build") ? "build" : undefined;
+  }
+  /** Gives the session the bot's instructions: OpenCode's instructions entry, written on every turn. */
+  async instruct(api, info) {
+    await api.put("/api/experimental/session/" + info.id + "/instructions/entries/" + INSTRUCTIONS_KEY, { value: this.spec.instructions + this.skills.instructions + (this.spec.context ?? "") });
   }
 
   /**
@@ -203,7 +214,7 @@ class OpenCodeSession extends ProviderSession {
       const finished = new Promise((resolve, reject) => Object.assign(turn, { resolve, reject }));
       finished.catch(() => {});
       if (timeoutMs > 0) {
-        timer = setTimeout(() => turn.reject(Object.assign(new Error("OpenCode didn't finish in time."), {code:"BOTKINS_TURN_TIMEOUT"})), timeoutMs);
+        timer = setTimeout(() => turn.reject(Object.assign(new Error(this.provider.brand + " didn't finish in time."), {code:"BOTKINS_TURN_TIMEOUT"})), timeoutMs);
         timer.unref?.();
       }
       watching = turn.quiet = watchQuiet({ every: this.provider.quietCheckMs, probe: () => this.alive(), onDead: (error) => turn.reject(error) });
@@ -254,7 +265,7 @@ class OpenCodeSession extends ProviderSession {
    * is finished from what OpenCode stored (resync). A check that fails or gets no answer is no news.
    */
   async alive() {
-    if (!(await this.provider.serverIfRunning?.())) throw Object.assign(new Error("OpenCode stopped."), { code: "BOTKINS_PROVIDER_EXIT" });
+    if (!(await this.provider.serverIfRunning?.())) throw Object.assign(new Error(this.provider.brand + " stopped."), { code: "BOTKINS_PROVIDER_EXIT" });
     await this.resync({ strict: true });
   }
   /**
@@ -267,12 +278,12 @@ class OpenCodeSession extends ProviderSession {
     const api = this.provider.serverIfRunning && (await this.provider.serverIfRunning());
     if (!turn || !api || !this.sessionId) return;
     const info = await api.get("/api/session/" + this.sessionId, undefined, 15000).then((r) => r.data, (error) => {
-      if (strict && error.status === 404) throw Object.assign(new Error("OpenCode no longer has this conversation."), { code: "BOTKINS_SESSION_LOST" });
+      if (strict && error.status === 404) throw Object.assign(new Error(this.provider.brand + " no longer has this conversation."), { code: "BOTKINS_SESSION_LOST" });
       return null;
     });
     if (this.turn !== turn || !turn.posted || !info?.time?.idle || info.time.idle < turn.started) return;
     turn.ended = true;
-    if (info.outcome === "failed") return turn.reject(new Error(turn.failure || "OpenCode couldn't finish this reply."));
+    if (info.outcome === "failed") return turn.reject(new Error(this.provider.say(turn.failure) || this.provider.brand + " couldn't finish this reply."));
     const messages = await api.get("/api/session/" + this.sessionId + "/message?order=desc&limit=20&type=assistant", undefined, 15000).then((r) => r.data ?? [], () => []);
     const latest = messages.find((m) => (m.time?.created ?? 0) >= turn.started - 1000);
     const text = (latest?.content ?? []).filter((part) => part.type === "text" && part.text).map((part) => part.text);
@@ -367,7 +378,7 @@ class OpenCodeSession extends ProviderSession {
         turn.failure = data.error?.message ?? data.message ?? turn.failure;
         if (type === "session.execution.failed" && turn.posted) {
           turn.ended = true;
-          turn.reject(new Error(turn.failure || "OpenCode couldn't finish this reply."));
+          turn.reject(new Error(this.provider.say(turn.failure) || this.provider.brand + " couldn't finish this reply."));
         }
         return;
       case "session.execution.succeeded":
@@ -496,7 +507,7 @@ class OpenCodeSession extends ProviderSession {
   async sideQuestion(question) {
     const sessionId = await this.session();
     const { data } = await (await this.provider.server()).post("/api/session/" + sessionId + "/generate", { prompt: question }, undefined, 180000);
-    if (!data?.text?.trim()) throw new Error("OpenCode returned an empty side answer.");
+    if (!data?.text?.trim()) throw new Error(this.provider.brand + " returned an empty side answer.");
     return data.text.trim();
   }
   async compact() {
@@ -534,7 +545,7 @@ class OpenCodeSession extends ProviderSession {
 }
 
 /** A small client for the OpenCode server's HTTP API. `location` is sent the way the API reads it. */
-function client(base, password, fetcher = fetch) {
+export function client(base, password, { brand = "OpenCode", say = (text) => text, fetcher = fetch } = {}) {
   const headers = { authorization: "Basic " + Buffer.from("opencode:" + password).toString("base64") };
   const call = async (method, path, body, location, timeoutMs = 60000) => {
     const url = new URL(base + path);
@@ -552,7 +563,7 @@ function client(base, password, fetcher = fetch) {
     } catch {
       data = null;
     }
-    if (!response.ok) throw Object.assign(new Error(data?.message || "OpenCode answered " + response.status + "."), { status: response.status, tag: data?._tag });
+    if (!response.ok) throw Object.assign(new Error(say(data?.message) || brand + " answered " + response.status + "."), { status: response.status, tag: data?._tag });
     return data;
   };
   // A server that has just started answers "not ready yet" while a folder's plugins load. Reads wait for it.
@@ -582,6 +593,8 @@ function client(base, password, fetcher = fetch) {
 export class OpenCodeProvider extends ModelProvider {
   id = "opencode";
   name = "OpenCode";
+  /** How errors and timeouts name the program. A provider that runs the program under another name changes it. */
+  brand = "OpenCode";
   // The person adds OpenCode themselves: it starts a server of its own, and its list of models can be long.
   defaultEnabled = false;
   description = "Any model you connect in OpenCode: its own free and paid models, API keys and other plans.";
@@ -608,6 +621,20 @@ export class OpenCodeProvider extends ModelProvider {
   locate() {
     return findBinary("opencode", { override: this.binary || env("OPENCODE_BINARY") });
   }
+  /** A message from the program, as the person reads it. */
+  say(text) {
+    return text;
+  }
+  /** The folder the server starts in, and its environment. */
+  async serverEnv({ password }) {
+    const home = join(this.dataDir, "server");
+    mkdirSync(home, { recursive: true });
+    return { cwd: home, env: await cliEnv({ OPENCODE_SERVER_PASSWORD: password }) };
+  }
+  /** Builds the API client for a server address. */
+  client(base, password) {
+    return client(base, password, { brand: this.brand, say: (text) => this.say(text) });
+  }
   /** The API client of the running server. The server starts on first use and again after it stops. */
   server() {
     this.running ??= this.start().catch((error) => {
@@ -623,7 +650,7 @@ export class OpenCodeProvider extends ModelProvider {
   async start() {
     if (this.connect) {
       const { url, password } = await this.connect();
-      return client(url, password);
+      return this.client(url, password);
     }
     const file = await this.locate();
     if (!file) throw new Error("OpenCode isn't installed. Install it from https://opencode.ai and try again.");
@@ -631,18 +658,17 @@ export class OpenCodeProvider extends ModelProvider {
     const password = randomBytes(24).toString("base64url");
     // The server's own folder is an empty one: OpenCode loads the folder it starts in as a project,
     // and each session names the folder it really works in.
-    const home = join(this.dataDir, "server");
-    mkdirSync(home, { recursive: true });
+    const { cwd, env: childEnv } = await this.serverEnv({ password });
     const child = spawn(file, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
-      cwd: home,
-      env: await cliEnv({ OPENCODE_SERVER_PASSWORD: password }),
+      cwd,
+      env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
     this.child = child;
     let output = "";
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("OpenCode took too long to start.")), 30000);
+      const timer = setTimeout(() => reject(new Error(this.brand + " took too long to start.")), 30000);
       const read = (chunk) => {
         output = (output + chunk).slice(-4000);
         if (/listening on http/i.test(output)) {
@@ -653,7 +679,7 @@ export class OpenCodeProvider extends ModelProvider {
       child.stdout.on("data", read);
       child.stderr.on("data", read);
       child.on("error", (error) => (clearTimeout(timer), reject(error)));
-      child.on("close", (code) => (clearTimeout(timer), reject(new Error("OpenCode stopped while starting (" + code + "). " + output.trim().split("\n").at(-1)))));
+      child.on("close", (code) => (clearTimeout(timer), reject(new Error(this.say(this.brand + " stopped while starting (" + code + "). " + output.trim().split("\n").at(-1))))));
     }).catch((error) => {
       child.kill("SIGKILL");
       throw error;
@@ -664,10 +690,10 @@ export class OpenCodeProvider extends ModelProvider {
       this.running = null;
       this.stream?.abort.abort();
       this.stream = null;
-      for (const session of this.open.values()) session.turn?.reject(Object.assign(new Error("OpenCode stopped."), { code: "BOTKINS_PROVIDER_EXIT" }));
+      for (const session of this.open.values()) session.turn?.reject(Object.assign(new Error(this.brand + " stopped."), { code: "BOTKINS_PROVIDER_EXIT" }));
       this.open.clear();
     });
-    return client("http://127.0.0.1:" + port, password);
+    return this.client("http://127.0.0.1:" + port, password);
   }
   /**
    * Follows the server's event stream while any session is open, and hands each event to its
@@ -680,9 +706,9 @@ export class OpenCodeProvider extends ModelProvider {
     const stream = (this.stream = { abort, ready: new Promise((resolve) => (connected = resolve)) });
     const follow = async () => {
       const api = await this.serverIfRunning();
-      if (!api) throw new Error("OpenCode isn't running.");
+      if (!api) throw new Error(this.brand + " isn't running.");
       const response = await fetch(api.base + "/api/event", { headers: api.headers, signal: abort.signal });
-      if (!response.ok || !response.body) throw new Error("OpenCode refused its event stream (" + response.status + ").");
+      if (!response.ok || !response.body) throw new Error(this.brand + " refused its event stream (" + response.status + ").");
       connected();
       // Connected again after a drop: turns that ended meanwhile are finished from what OpenCode stored.
       if (this.streamFailures) for (const session of this.open.values()) session.resync().catch(() => {});
@@ -703,7 +729,7 @@ export class OpenCodeProvider extends ModelProvider {
           try {
             this.dispatch(JSON.parse(data));
           } catch (error) {
-            console.error("OpenCode event:", error.message);
+            console.error(this.brand + " event:", error.message);
           }
         }
       }
@@ -720,7 +746,7 @@ export class OpenCodeProvider extends ModelProvider {
         this.streamFailures = (this.streamFailures ?? 0) + 1;
         if (this.streamFailures > 5) {
           this.streamFailures = 0;
-          for (const session of this.open.values()) session.turn?.reject(new Error("Botkins lost its connection to OpenCode. Send the message again."));
+          for (const session of this.open.values()) session.turn?.reject(new Error("Botkins lost its connection to " + this.brand + ". Send the message again."));
           return;
         }
         setTimeout(() => this.listen().catch(() => {}), 500 * this.streamFailures).unref?.();
