@@ -213,6 +213,69 @@ test("with the longer cache, a Next request on a Claude plan goes out with 1h ma
   assert.equal((await send("/claude/s/chat-1/v1/messages")).system[0].cache_control.ttl, undefined);
 });
 
+test("Next reports Anthropic's exact 1h/5m cache-write split to the session, from a JSON answer and from a stream it never holds", async (t) => {
+  const timings = new NextTimings();
+  const reported = [];
+  timings.set(BRIDGE, (phase, value) => phase === "cacheWrites" && reported.push(value));
+  timings.setRetention(BRIDGE, "long");
+  const results = new ResultFilters();
+  results.set(BRIDGE, async ({ text }) => text);
+  const trusted = new TrustedPrompts();
+  trusted.set("agent", PROMPT);
+  const encoder = new TextEncoder();
+  const sse = (event) => "event: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n";
+  const start = sse({ type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "claude-x", content: [], usage: { input_tokens: 5, cache_creation_input_tokens: 700, cache_creation: { ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 500 }, output_tokens: 0 } } });
+  const delta = sse({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3, cache_creation_input_tokens: 700, cache_creation: { ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 500 } } });
+  const stop = sse({ type: "message_stop" });
+  let releaseEnd;
+  const mode = { stream: false };
+  const gateway = new Gateway({
+    trustedPrompts: trusted,
+    resultFilters: results,
+    nextTimings: timings,
+    nextContexts: new NextContexts(),
+    copilot: () => ({ credentials: async () => ({ url: "https://copilot.example", headers: { authorization: "Bearer lent" }, at: Date.now() }), forget() {} }),
+    fetch: async () => {
+      if (!mode.stream) {
+        const message = { id: "m", type: "message", role: "assistant", content: [{ type: "text", text: "ok" }], usage: { input_tokens: 5, cache_creation_input_tokens: 1000, cache_creation: { ephemeral_5m_input_tokens: 400, ephemeral_1h_input_tokens: 600 }, output_tokens: 2 } };
+        return new Response(JSON.stringify(message), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      // The stream's end waits on the test: what came before it must already have reached the engine.
+      const body = new ReadableStream({
+        async start(controller) {
+          controller.enqueue(encoder.encode(start));
+          controller.enqueue(encoder.encode(delta.slice(0, 40)));
+          controller.enqueue(encoder.encode(delta.slice(40)));
+          await new Promise((resolve) => (releaseEnd = resolve));
+          controller.enqueue(encoder.encode(stop));
+          controller.close();
+        },
+      });
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  const url = await gateway.start();
+  t.after(() => gateway.stop());
+  const request = { model: "claude-x", system: [{ type: "text", text: PROMPT, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: [{ type: "text", text: "hi", cache_control: { type: "ephemeral" } }] }] };
+  const post = () => fetch(url + "/next/b/" + BRIDGE + "/copilot/v1/messages", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + gateway.secret }, body: JSON.stringify(request) });
+  const json = await post();
+  assert.equal(json.status, 200);
+  assert.equal((await json.json()).usage.cache_creation.ephemeral_1h_input_tokens, 600, "the answer passes on as it came");
+  assert.deepEqual(reported, [{ cacheWrite1h: 600, cacheWrite5m: 400 }]);
+  mode.stream = true;
+  const streamed = await post();
+  const reader = streamed.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  while (!text.includes("message_delta") || !text.endsWith("\n\n")) text += decoder.decode((await reader.read()).value, { stream: true });
+  assert.equal(text, start + delta, "the stream reaches the engine before upstream ends it, unchanged");
+  assert.deepEqual(reported.at(-1), { cacheWrite1h: 500, cacheWrite5m: 200 }, "reported by message_delta, before the engine reads the end");
+  releaseEnd();
+  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) text += decoder.decode(chunk.value, { stream: true });
+  assert.equal(text, start + delta + stop);
+  assert.equal(reported.length, 2, "one report per answer");
+});
+
 /** A Chat Completions conversation of `count` big file reads. */
 function chatWithReads(count, size = 40_000) {
   const messages = [{ role: "system", content: PROMPT }, { role: "user", content: "read them" }];
