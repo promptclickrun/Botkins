@@ -132,6 +132,8 @@ try {
   assert.deepEqual([...tools].sort(), ["botkins_note_add", "botkins_update_plan", "edit", "glob", "grep", "question", "read", "shell", "write"], "the complete tool set of a normal session");
   assert.equal(chat.auth, "Bearer upstream-key", "the engine held only the gateway's secret; the gateway added the key");
   assert.equal(usage.model, "live-1");
+  const contextInfo = events.filter((e) => e.type === "session.usage_info").at(-1)?.data;
+  assert.ok(contextInfo?.currentTokens > 0 && contextInfo?.tokenLimit === 100000, "live Next turn reports session.usage_info");
   // The shell command asked first (approval), then ran with the person's own home and git settings,
   // and without the engine's folders or its server password.
   assert.deepEqual(approvals, ["shell"]);

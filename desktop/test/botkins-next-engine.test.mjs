@@ -264,6 +264,7 @@ test("a Next turn runs as Botkins' own agent with the bot's prompt, never as the
   assert.equal(usage.data.outputTokens, 35);
   assert.equal(usage.data.cacheReadTokens, 40);
   assert.equal(usage.data.model, "claude-opus-4-7");
+  assert.deepEqual(events.filter((e) => e.type === "session.usage_info").map((e) => e.data), [{ currentTokens: 195, tokenLimit: 200000 }]);
 });
 
 test("approvals go through Botkins, approve-all lets calls through, and a model switch changes the agent and model", async (t) => {
@@ -849,4 +850,33 @@ test("engineNamer holds interleaved parallel split tool names and SSE heartbeats
     .map((call) => [call.index, call.function.name]);
   assert.deepEqual(names, [[0, bridge + "_note_add"], [1, "read"]]);
   assert.match(out, /: heartbeat\n\n/);
+});
+
+test("Next emits session.usage_info per step, tracks switchModel context limits, and ignores child helper steps", async (t) => {
+  let round = 0;
+  const { provider } = await nextSetup(t, async (turn) => {
+    if (++round === 1) {
+      turn.emit("session.step.ended", { tokens: { input: 500, output: 100, reasoning: 20, cache: { read: 1000, write: 50 } }, cost: 0 });
+      // A child/helper session step must not overwrite the chat's own context meter.
+      turn.emit("session.step.ended", { sessionID: "ses_child_1", tokens: { input: 99999, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 });
+      turn.emit("session.step.ended", { tokens: { input: 800, output: 120, reasoning: 0, cache: { read: 1500, write: 0 } }, cost: 0 });
+      turn.say("First.");
+    } else {
+      turn.emit("session.step.ended", { tokens: { input: 2000, output: 250, reasoning: 50, cache: { read: 3000, write: 100 } }, cost: 0 });
+      turn.say("Second.");
+    }
+  });
+  const session = await provider.openSession(spec());
+  const usageInfo = [];
+  session.on((event) => {
+    if (event.type === "session.usage_info") usageInfo.push(event.data);
+  });
+  await session.send({ prompt: "Turn 1" });
+  assert.deepEqual(usageInfo, [
+    { currentTokens: 1670, tokenLimit: 200000 },
+    { currentTokens: 2420, tokenLimit: 200000 },
+  ]);
+  await session.switchModel({ model: "gpt-5.5", source: "botkins-chatgpt" });
+  await session.send({ prompt: "Turn 2" });
+  assert.deepEqual(usageInfo.at(-1), { currentTokens: 5400, tokenLimit: 400000 });
 });

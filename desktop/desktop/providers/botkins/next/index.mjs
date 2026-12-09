@@ -55,6 +55,11 @@ export class NextSession extends OpenCodeSession {
     this.resultFilter = (result) => this.filterResult(result);
     provider.results.set(this.bridgeName, this.resultFilter);
   }
+  contextLimit() {
+    const entry = (this.spec.inference?.providers ?? []).find((p) => p?.name === this.model?.source);
+    const model = entry?.config?.models?.find((m) => m?.id === this.model?.model);
+    return model?.contextWindow > 0 ? model.contextWindow : undefined;
+  }
   modelRef() {
     return engineModelRef(this.model, this.scope);
   }
