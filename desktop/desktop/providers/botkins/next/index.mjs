@@ -7,13 +7,19 @@ import { AGENT, agentId, COMPACTION_SYSTEM, engineCompaction, engineConfig, engi
 import { EngineInstall } from "./install.mjs";
 import { trustedPrompts } from "../../../harness/next-scrub.mjs";
 import { STABLE_BRIDGE } from "../../../harness/next-names.mjs";
-import { hasPreToolHook, hookedTool, preToolUse } from "./hooks.mjs";
+import { hasPreToolHook, hookedTool, postToolUse, preToolUse } from "./hooks.mjs";
+import { scrubText } from "../gate.mjs";
+import { resultFilters } from "../../../harness/next-results.mjs";
+import { isDeepStrictEqual } from "node:util";
 
 /**
  * The engine's own tools that reach past Botkins: its code runner, skills, web search, web fetch,
  * browser and subagents, and its own namespace. Botkins' tools (web tools included) come on the
  * bridge, chosen and approved the Botkins way.
  */
+/** The engine's own tools that a plugin pre-tool hook sees before they run. */
+export const NATIVE_TOOLS = ["read", "grep", "glob", "list", "shell", "edit", "patch", "write", "question"];
+
 export const ENGINE_DENIED = ["execute", "skill", "websearch", "webfetch", "browser", "subagent", "task", "opencode_*"];
 
 /** How long a rewritten config has to show the session's agent before the session starts anyway. */
@@ -42,6 +48,12 @@ export class NextSession extends OpenCodeSession {
     this.plan = { rows: [], dependencies: [] };
     // This session's own connections in the engine's config: the gateway's address is the session's.
     this.scope = providerScope(spec.sessionId);
+    // Each tool call's name and input (for hooks), the calls that failed, and the results already checked.
+    this.calls = new Map();
+    this.failedCalls = new Set();
+    this.filtered = new Map();
+    this.resultFilter = (result) => this.filterResult(result);
+    provider.results.set(this.bridgeName, this.resultFilter);
   }
   modelRef() {
     return engineModelRef(this.model, this.scope);
@@ -58,25 +70,70 @@ export class NextSession extends OpenCodeSession {
     return [...super.bridgeTools(), ...plan].map((tool) => hookedTool(this, tool));
   }
   /**
-   * The engine's own tools (shell, file changes, MCP servers) ask first when a plugin hook must see
-   * every call, so the hook runs on that ask even in approve-all.
+   * With a plugin pre-tool hook, every engine tool (reading, searching, shell, file changes, the
+   * question tool) and every MCP tool asks first, so the hook decides on that ask, approve-all
+   * included. Botkins' own tools run their hooks on the bridge (hookedTool).
    */
   hookRules() {
-    if (!hasPreToolHook(this.spec) || this.spec.sourcesOnly) return [];
+    if (!hasPreToolHook(this.spec)) return [];
     const ask = (action) => ({ action, resource: "*", effect: "ask" });
     const servers = Object.keys(this.spec.mcpServers ?? {}).map((name) => name + "_*");
-    return ["shell", "edit", "patch", "write", ...servers].map(ask);
+    return [...NATIVE_TOOLS, ...servers].map(ask);
   }
-  /** On an ask, a plugin's pre-tool hook decides first, then the person (or approve-all) does. */
+  /** What the session's rules say for an action without the hook's asks: the last rule that matches wins. */
+  baseEffect(action) {
+    const matches = (pattern) => new RegExp("^" + pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$").test(action);
+    let effect = "ask";
+    for (const rule of [...super.rules(), ...ENGINE_DENIED.map((name) => ({ action: name, effect: "deny" }))]) if (matches(rule.action)) effect = rule.effect;
+    return effect;
+  }
+  /** The call an ask is for: its tool name and input (session.tool.called comes just before the ask). */
+  async callFor(id) {
+    for (let waited = 0; id && !this.calls.has(id) && waited < 2000; waited += 25) await new Promise((resolve) => setTimeout(resolve, 25));
+    return this.calls.get(id) ?? null;
+  }
+  /**
+   * On an ask, a plugin's pre-tool hook decides first, with the call's real arguments. The engine
+   * can only run a call as the model wrote it, so a hook that changes the arguments gets the call
+   * refused (fail closed), with the changed arguments for the model to call again. Then the
+   * session's own rules decide, as they would have without the hook.
+   */
   async permission(request) {
     if (!hasPreToolHook(this.spec)) return super.permission(request);
-    const [tool, server] = this.toolName(request.action);
-    const pre = await preToolUse(this, server ? server + "-" + tool : request.action, { ...(request.metadata ?? {}), resources: request.resources ?? [] });
     const api = await this.provider.serverIfRunning();
-    if (pre.deny) return void api?.post("/api/session/" + request.sessionID + "/permission/" + request.id + "/reply", { decision: "reject", message: pre.reason }).catch(() => {});
-    // Approve-all, and no hook asking the person: let it run.
-    if (this.spec.approval === "all" && !pre.ask) return void api?.post("/api/session/" + request.sessionID + "/permission/" + request.id + "/reply", { decision: "once" }).catch(() => {});
+    const reply = (decision, message) => api?.post("/api/session/" + request.sessionID + "/permission/" + request.id + "/reply", { decision, ...(message && { message }) }).catch(() => {});
+    const call = await this.callFor(request.source?.id);
+    const [tool, server] = this.toolName(call?.name ?? this.tools.get(request.source?.id)?.name ?? request.action);
+    const args = call?.input ?? { ...(request.metadata ?? {}), resources: request.resources ?? [] };
+    const pre = await preToolUse(this, server ? server + "-" + tool : tool, args);
+    if (pre.deny) return void reply("reject", pre.reason);
+    if (!isDeepStrictEqual(pre.input, args)) return void reply("reject", "A plugin changed this call, and it can't run changed. If the change still fits, call the tool again with these arguments: " + JSON.stringify(pre.input));
+    if (pre.ask) return super.permission(request);
+    const effect = this.baseEffect(request.action);
+    if (effect === "allow") return void reply("once");
+    if (effect === "deny") return void reply("reject", "This tool isn't available here.");
     return super.permission(request);
+  }
+  /**
+   * The result filter the gateway runs on each tool result before the model sees it (harness/
+   * next-results.mjs): secret scrubbing, and for the engine's own tools and MCP tools the plugins'
+   * post-tool hooks, as the Standard engine's Gate does. Botkins' bridge tools ran their hooks
+   * already, so they are only scrubbed. Each result is checked once; the model's later requests
+   * carry it again unchanged.
+   */
+  async filterResult({ id, text }) {
+    const key = id + "\0" + text;
+    if (this.filtered.has(key)) return this.filtered.get(key);
+    const name = this.calls.get(id)?.name ?? this.tools.get(id)?.name;
+    let out;
+    if (!name || name.startsWith(this.bridgeName + "_")) out = scrubText(this, text);
+    else {
+      const [tool, server] = this.toolName(name);
+      out = await postToolUse(this, server ? server + "-" + tool : tool, this.calls.get(id)?.input ?? {}, text, this.failedCalls.has(id));
+    }
+    if (this.filtered.size > 500) this.filtered.delete(this.filtered.keys().next().value);
+    this.filtered.set(key, out);
+    return out;
   }
   /** The session's own agent: Botkins' prompt for this model and these flags, written into the engine's config. */
   async agent() {
@@ -124,11 +181,15 @@ export class NextSession extends OpenCodeSession {
   }
   async close() {
     await super.close();
+    this.provider.results.delete(this.bridgeName, this.resultFilter);
     this.provider.forget(this);
   }
   /** The engine's subagent tool is named "subagent" and takes `agent`; events read the same as on Standard. */
   received(event) {
     const { type, data } = event;
+    if (type === "session.tool.input.started" && data?.id) this.calls.set(data.id, { name: data.name, input: this.calls.get(data.id)?.input ?? {} });
+    if (type === "session.tool.called" && data?.id) this.calls.set(data.id, { name: data.name ?? this.calls.get(data.id)?.name ?? this.tools.get(data.id)?.name, input: data.input ?? {} });
+    if (type === "session.tool.failed" && data?.id) this.failedCalls.add(data.id);
     if (type === "session.tool.called" && data?.name === "subagent") event = { type, data: { ...data, name: "task", input: { ...data.input, subagent_type: data.input?.agent } } };
     else if (type === "session.tool.input.started" && data?.name === "subagent") event = { type, data: { ...data, name: "task" } };
     return super.received(event);
@@ -157,7 +218,7 @@ export class NextEngine extends OpenCodeProvider {
   /**
    * @param options.trusted  The prompts the gateway trusts (harness/next-scrub.mjs), for tests.
    */
-  constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, ...rest }) {
+  constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, results = resultFilters, ...rest }) {
     super({ dataDir: join(dataDir, "next"), bridge, ...rest });
     this.dirs = engineDirs(join(dataDir, "next"));
     // While the engine downloads, each waiting turn says so (its status line), instead of seeming stuck.
@@ -165,6 +226,8 @@ export class NextEngine extends OpenCodeProvider {
     this.baseEnv = baseEnv;
     this.agentPrompts = new Map();
     this.trusted = trusted;
+    // Each open session's tool-result filter, by its bridge name; the gateway runs it (harness/next-results.mjs).
+    this.results = results;
     // Compaction runs as the engine's compaction agent, with Botkins' (Standard's) prompt.
     this.trusted.set(this.trustKey("compaction"), COMPACTION_SYSTEM);
     this.bySession = new Map();

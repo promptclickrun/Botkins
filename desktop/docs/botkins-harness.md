@@ -53,11 +53,19 @@ Going back to Standard deletes Standard's own copy of the conversation, which is
   - *Stable tool names.* The bridge's name is per session, which would make every new chat's request
     start differently and miss the model's prompt cache. The route carries the session's bridge
     (`/next/b/<bridge>/...`); the gateway sends the model `botkins_<tool>` (as Standard does) and
-    renames the `name` fields in the answer back for the engine (harness/next-names.mjs).
-  - *Hooks and secrets.* Botkins' tools run through the plugin pre/post-tool hooks and secret scrubbing
-    (next/hooks.mjs, the Gate's logic). With a pre-tool hook, the engine's own tools ask first, so the
-    hook decides on that ask, even on approve-all. MCP sign-ins are given as tokens when the session
-    opens (`liveOAuth` is off on Next).
+    renames tool names in the answer back for the engine (harness/next-names.mjs). The rewrite reads
+    the protocol: whole stream events however the network splits them, a chat tool name split over
+    several deltas joined and renamed in its first delta, and whole JSON answers.
+  - *Hooks and secrets.* Botkins' bridge tools run through the plugin pre/post-tool hooks and secret
+    scrubbing (next/hooks.mjs, the Gate's logic). The engine's own tools and MCP tools get the same:
+    with a pre-tool hook, every one of them (read, grep, glob, list, shell, file changes, question,
+    MCP) asks first, and the hook decides with the call's real arguments, approve-all included. A
+    hook that changes a call's arguments gets the call refused, with the changed arguments for the
+    model to call again, since the engine can only run a call as the model wrote it. Their results
+    pass the gateway, which runs the session's result filter (harness/next-results.mjs: secret
+    scrubbing and post-tool hooks) on every tool result before the model sees it; a request with
+    tool results and no session filter is refused. MCP sign-ins are given as tokens when the
+    session opens (`liveOAuth` is off on Next).
   - *Auth.* The engine's providers are Botkins' gateway connections (`engineProviders`), holding only
     the run's gateway secret, in a 0600 config that is removed when the engine stops. A connection
     whose API the engine can't speak is left out. Each session's connections are its own entries

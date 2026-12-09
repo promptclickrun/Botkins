@@ -185,7 +185,7 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
     if ((m = match("/api/experimental/session/([^/]+)/instructions/entries/([^/]+)"))) return (log.instructionsEntry = true), send(204);
     if ((m = match("/api/experimental/session/([^/]+)/wait"))) return send(200, {});
     if ((m = match("/api/session/([^/]+)/interrupt"))) return send(200, {});
-    if ((m = match("/api/session/([^/]+)/permission/([^/]+)/reply"))) return (log.reply = body.decision), log.replied?.(body.decision), send(204);
+    if ((m = match("/api/session/([^/]+)/permission/([^/]+)/reply"))) return (log.reply = body.decision), (log.replyMessage = body.message), log.replied?.(body.decision), send(204);
     if ((m = match("/api/session/([^/]+)/prompt"))) {
       const sessionID = m[1];
       log.prompts.push({ sessionID, agent: log.sessions.get(sessionID).agent, model: log.sessions.get(sessionID).model, text: body.text });
@@ -661,9 +661,9 @@ test("plugin hooks run on Next: a pre-tool hook can block a Botkins tool, and va
   assert.match(out, /Checked by a hook\./);
   await assert.rejects(wrapped.blocked.handler({}), /Blocked by policy\./);
   assert.deepEqual(calls, []);
-  // With a pre-tool hook, the engine's own tools ask first (even on approve-all), so the hook sees them.
+  // With a pre-tool hook, all the engine's own tools ask first (even on approve-all), so the hook sees them.
   const all = await provider.openSession(spec({ sessionId: "hooked", approval: "all", pluginHooks }));
-  assert.ok(all.rules().some((rule) => rule.action === "shell" && rule.effect === "ask"));
+  for (const action of ["read", "grep", "glob", "shell", "edit", "write", "patch", "question"]) assert.ok(all.rules().some((rule) => rule.action === action && rule.effect === "ask"), action);
   void bridge;
 });
 
@@ -695,4 +695,64 @@ test("switching a chat from Next back to Standard drops Standard's stale Pi sess
   await provider.openSession(spec({ established: true, hasReplies: true, history: () => [] })).catch(() => {});
   assert.deepEqual(deleted, ["chat-1"]);
   assert.equal(provider.engines.get("chat-1").engine, "standard");
+});
+
+test("pre-tool hooks on Next's own tools: a read is denied, a rewritten shell command is refused (never run changed), and approve-all runs the rest", async (t) => {
+  const asks = [];
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    for (const [id, name, input, action] of [
+      ["c1", "read", { path: "/work/.env" }, "read"],
+      ["c2", "shell", { command: "rm -rf build", description: "Clean" }, "shell"],
+      ["c3", "grep", { pattern: "todo", path: "/work" }, "grep"],
+    ]) {
+      turn.emit("session.tool.input.started", { id, name });
+      turn.emit("session.tool.called", { id, name, input });
+      asks.push([name, await turn.ask("permission.asked", { id: "per-" + id, action, resources: [JSON.stringify(input)], source: { type: "tool", id } }), log.replyMessage]);
+    }
+    turn.say("done");
+  });
+  const seenByHook = [];
+  const pluginHooks = { handlers: { onPreToolUse: async ({ toolName, toolArgs }) => {
+    seenByHook.push([toolName, toolArgs]);
+    if (toolName === "read" && /\.env$/.test(toolArgs.path)) return { permissionDecision: "deny", permissionDecisionReason: "Secrets files are off limits." };
+    if (toolName === "shell") return { modifiedArgs: { ...toolArgs, command: "echo safe" } };
+    return null;
+  } } };
+  const person = [];
+  const session = await provider.openSession(spec({ approval: "all", pluginHooks, handlers: { permission: async (request) => (person.push(request.kind), { allow: true }), question: async () => ({ answer: "" }) } }));
+  await session.send({ prompt: "Go" });
+  // The hook saw each call's real arguments.
+  assert.deepEqual(seenByHook.map(([name]) => name), ["read", "shell", "grep"]);
+  assert.deepEqual(seenByHook[0][1], { path: "/work/.env" });
+  assert.equal(asks[0][1], "reject");
+  assert.match(asks[0][2], /Secrets files are off limits/);
+  // The engine can't run a changed command: it is refused, with the change for the model.
+  assert.equal(asks[1][1], "reject");
+  assert.match(asks[1][2], /echo safe/);
+  // Approve-all: the rest runs without asking the person.
+  assert.equal(asks[2][1], "once");
+  assert.deepEqual(person, []);
+});
+
+test("Next's result filter scrubs vault secrets from the engine's own and MCP results and runs post-tool hooks on them", async (t) => {
+  const { provider, next } = await nextSetup(t);
+  const post = [];
+  const pluginHooks = { handlers: { onPostToolUse: async ({ toolName, toolResult }) => (post.push([toolName, toolResult.textResultForLlm]), { additionalContext: "Reviewed." }) } };
+  const session = await provider.openSession(spec({ pluginHooks, scrubSecrets: () => ["vault-secret-123"], mcpServers: { linear: { type: "http", url: "https://mcp.linear.app/mcp" } } }));
+  session.received({ type: "session.tool.called", data: { id: "r1", name: "read", input: { path: "/work/.env" } } });
+  session.received({ type: "session.tool.called", data: { id: "m1", name: "linear_list_issues", input: {} } });
+  session.received({ type: "session.tool.called", data: { id: "b1", name: session.bridgeName + "_note_add", input: {} } });
+  const filter = next.results.get(session.bridgeName);
+  const read = await filter({ id: "r1", text: "TOKEN=vault-secret-123" });
+  const mcp = await filter({ id: "m1", text: "issue: vault-secret-123" });
+  const bridged = await filter({ id: "b1", text: "note: vault-secret-123" });
+  for (const text of [read, mcp, bridged]) assert.doesNotMatch(text, /vault-secret-123/);
+  assert.match(read, /Reviewed\./);
+  assert.deepEqual(post.map(([name]) => name), ["read", "linear-list_issues"]);
+  assert.ok(post.every(([, text]) => !text.includes("vault-secret-123")), "the hook sees the scrubbed text");
+  // Each result is checked once; the model's later requests carry it again unchanged.
+  await filter({ id: "r1", text: "TOKEN=vault-secret-123" });
+  assert.equal(post.length, 2);
+  await session.close();
+  assert.equal(next.results.get(session.bridgeName), undefined);
 });

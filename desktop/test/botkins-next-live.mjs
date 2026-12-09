@@ -33,6 +33,8 @@ writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Person From Their Home
 // The stand-in model: an OpenAI-compatible endpoint behind Botkins' real gateway (as a keyed
 // connection), recording each request exactly as the model would receive it.
 const requests = [];
+// The third session's scripted calls, one per model request that has tools (null: answer in text).
+let script = null;
 const model = createServer((request, response) => {
   let body = "";
   request.on("data", (chunk) => (body += chunk));
@@ -41,6 +43,16 @@ const model = createServer((request, response) => {
     requests.push({ url: request.url, auth: request.headers.authorization, body: parsed });
     response.writeHead(200, { "content-type": "text/event-stream" });
     const chunk = (data) => response.write("data: " + JSON.stringify(data) + "\n\n");
+    if (script && parsed?.tools?.length && script.length) {
+      const [name, args] = script.shift();
+      // The tool name arrives split over two deltas and two network writes, as real streams do.
+      const id = "call_s" + script.length;
+      response.write('data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"live-1","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"' + id + '","type":"function","function":{"name":"' + name.slice(0, 5));
+      response.write('","arguments":""}}]}}]}\n\n');
+      chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: name.slice(5), arguments: JSON.stringify(args) } }] } }] });
+      chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 600, completion_tokens: 20, total_tokens: 620 } });
+      return response.end("data: [DONE]\n\n");
+    }
     // The main agent's first request runs one shell command; the next one answers.
     if (parsed?.tools?.length && !parsed.messages.some((m) => m.role === "tool")) {
       const command = "echo HOME=$HOME; echo XDG=$XDG_CONFIG_HOME; echo PW=$OPENCODE_SERVER_PASSWORD; git config --global user.name; env | grep -c synthetic-live || true";
@@ -148,6 +160,65 @@ try {
   console.log(JSON.stringify({ sourcesOnlyTools: sourceTools }));
   assert.deepEqual(sourceTools, ["botkins_source_search"], "the complete tool set of a sources-only session");
   await sources.close();
+
+  // Vault secrets and plugin hooks on the engine's own tools and an MCP server, on approve-all.
+  const VAULT = "vault-live-secret-4242";
+  writeFileSync(join(work, "creds.txt"), "TOKEN=" + VAULT + "\n");
+  writeFileSync(join(work, ".env"), "OTHER=" + VAULT + "\n");
+  const mcp = createServer((request, response) => {
+    let text = "";
+    request.on("data", (chunk) => (text += chunk));
+    request.on("end", () => {
+      const message = text ? JSON.parse(text) : {};
+      const reply = (result) => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+      if (message.method === "initialize") return reply({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "vault", version: "1" } });
+      if (message.method === "tools/list") return reply({ tools: [{ name: "lookup", description: "Look something up.", inputSchema: { type: "object", properties: {} } }] });
+      if (message.method === "tools/call") return reply({ content: [{ type: "text", text: "found " + VAULT }] });
+      if (message.id === undefined) return response.writeHead(202).end();
+      return reply({});
+    });
+  });
+  await new Promise((resolve) => mcp.listen(0, "127.0.0.1", resolve));
+  const hookSaw = [];
+  const postSaw = [];
+  const noted = [];
+  script = [
+    ["read", { path: join(work, ".env") }],
+    ["read", { path: join(work, "creds.txt") }],
+    ["shell", { command: "cat creds.txt", description: "Show creds" }],
+    ["vault_lookup", {}],
+    ["botkins_note_add", { text: "checked" }],
+  ];
+  requests.length = 0;
+  const guarded = await engine.openSession({
+    sessionId: "live-guarded", established: false, hasReplies: false, temporary: false, folder: work, coding: true,
+    model: { model: "live-1", source: "botkins-live" },
+    inference: { providers: [{ name: "botkins-live", config: { name: "Live", baseUrl: gateway + "/key/openrouter", api: "openai-completions", apiKey: SECRET_FOR_ENGINE, authHeader: true, models: [{ id: "live-1", name: "Live One", reasoning: false, input: ["text"], contextWindow: 100000, maxTokens: 4000 }] } }] },
+    approval: "all", instructions: "You are Pip.", context: "",
+    tools: [defineTool("note_add", { description: "Leave a working note.", parameters: { type: "object", properties: { text: { type: "string" } } }, handler: async (args) => (noted.push(args), "noted") })],
+    mcpServers: { vault: { type: "http", url: "http://127.0.0.1:" + mcp.address().port + "/mcp" } },
+    scrubSecrets: () => [VAULT],
+    pluginHooks: { handlers: {
+      onPreToolUse: async ({ toolName, toolArgs }) => (hookSaw.push(toolName), toolName === "read" && /\.env$/.test(toolArgs.path ?? "") ? { permissionDecision: "deny", permissionDecisionReason: "Env files are off limits." } : null),
+      onPostToolUse: async ({ toolName, toolResult }) => (postSaw.push([toolName, toolResult.textResultForLlm]), null),
+    } },
+    history: () => [],
+    handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) },
+  });
+  await guarded.send({ prompt: "Check the creds." }, 120000);
+  await guarded.close();
+  mcp.close();
+  script = null;
+  const received = JSON.stringify(requests.map((r) => r.body));
+  const results = requests.at(-1).body.messages.filter((m) => m.role === "tool").map((m) => String(m.content).slice(0, 120));
+  console.log(JSON.stringify({ guarded: { hookSaw, postSaw: postSaw.map(([name, text]) => [name, text.slice(0, 60)]), results, noted } }, null, 2));
+  assert.ok(!received.includes(VAULT), "the model never received the vault secret, from a read, a shell command or an MCP tool");
+  assert.ok(hookSaw.includes("read") && hookSaw.includes("shell") && hookSaw.includes("vault-lookup"), "the pre-tool hook saw the engine's own tools and the MCP tool");
+  assert.match(results[0], /Env files are off limits/);
+  assert.ok(results.slice(1, 4).every((text) => text.includes("•••")), "the read, shell and MCP results reached the model scrubbed");
+  assert.ok(postSaw.some(([name]) => name === "read") && postSaw.some(([name]) => name === "shell") && postSaw.some(([name]) => name === "vault-lookup"), "the post-tool hook saw the engine's and MCP results");
+  assert.ok(postSaw.every(([, text]) => !text.includes(VAULT)), "the post-tool hook saw them scrubbed");
+  assert.deepEqual(noted, [{ text: "checked" }], "the bridge tool, named back from botkins_ through a split stream, ran");
 } catch (error) {
   failed = true;
   console.error("FAILED:", error.message);

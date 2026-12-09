@@ -37,6 +37,7 @@ import { KEYED, KEY_PATHS } from "../providers/keyed/config.mjs";
 import { speedLedger } from "../pricing/index.mjs";
 import { scrubNextRequest, trustedPrompts as appTrustedPrompts, UntrustedPrompt } from "./next-scrub.mjs";
 import { bridgeRoute, renameAnswer, toModelNames } from "./next-names.mjs";
+import { filterResults, resultFilters as appResultFilters, UncheckedResults } from "./next-results.mjs";
 
 const MAX_BODY = 64 * 1024 * 1024;
 
@@ -53,8 +54,8 @@ export class Gateway {
    * @param options.settleMs How long such a run must have waited before it takes a request (tests pass 0).
    * @param options.fetch, options.launch  For tests.
    */
-  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger, trustedPrompts = appTrustedPrompts } = {}) {
-    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger, trustedPrompts });
+  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger, trustedPrompts = appTrustedPrompts, resultFilters = appResultFilters } = {}) {
+    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger, trustedPrompts, resultFilters });
     // Loopback relay stabilizing Claude Code's outbound POST /v1/messages request bodies for prompt caching.
     this.relay = claude ? new ClaudeRelay({ log }) : null;
     // Per-session cache-safe tool deferral registry for the Claude gateway path.
@@ -196,6 +197,15 @@ export class Gateway {
           if (!(error instanceof UntrustedPrompt)) throw error;
           // Refused, never forwarded: the log names the reason only, never the text.
           this.log("gateway: refused a Botkins harness (Next) request: " + error.reason + ".");
+          throw new PlanError(400, "invalid_request_error", error.message);
+        }
+        // The engine's own tool results and MCP results get the session's secret scrubbing and
+        // post-tool hooks before the model sees them (next-results.mjs), as the Standard Gate gives them.
+        try {
+          await filterResults(body, api, bridge && this.resultFilters.get(bridge));
+        } catch (error) {
+          if (!(error instanceof UncheckedResults)) throw error;
+          this.log("gateway: refused a Botkins harness (Next) request: tool results with no session to check them.");
           throw new PlanError(400, "invalid_request_error", error.message);
         }
         // The model sees one stable name for Botkins' tools, so its prompt cache holds across chats;

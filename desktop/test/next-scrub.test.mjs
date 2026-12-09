@@ -232,3 +232,44 @@ test("stable tool names: two chats send the model the same tool names, and each 
   assert.ok(bad.status >= 400 && bad.status < 500);
   assert.equal(seen.length, 2);
 });
+
+test("tool results: the engine's own and MCP results are scrubbed and hooked before the model sees them; with no session filter they are refused", async (t) => {
+  const { ResultFilters, filterResults, WITHHELD } = await import("../desktop/harness/next-results.mjs");
+  const SECRET = "vault-secret-xyz";
+  const scrub = async ({ text }) => text.split(SECRET).join("[secret]");
+  const chat = { messages: [{ role: "system", content: BOTKINS }, { role: "tool", tool_call_id: "c1", content: "file says " + SECRET }, { role: "tool", tool_call_id: "c2", content: [{ type: "text", text: "mcp: " + SECRET }] }] };
+  assert.equal(await filterResults(chat, "chat", scrub), 2);
+  assert.ok(!JSON.stringify(chat).includes(SECRET));
+  const responses = { input: [{ type: "function_call_output", call_id: "c1", output: "shell printed " + SECRET }] };
+  await filterResults(responses, "responses", scrub);
+  assert.ok(!JSON.stringify(responses).includes(SECRET));
+  const messages = { messages: [{ role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "read " + SECRET }] }, { type: "tool_result", tool_use_id: "t2", content: "grep " + SECRET }] }] };
+  await filterResults(messages, "messages", scrub);
+  assert.ok(!JSON.stringify(messages).includes(SECRET));
+  // A filter that fails withholds the result; no filter at all refuses the request.
+  const failing = { messages: [{ role: "tool", tool_call_id: "c", content: SECRET }] };
+  await filterResults(failing, "chat", async () => { throw new Error("vault locked"); });
+  assert.equal(failing.messages[0].content, WITHHELD);
+  await assert.rejects(filterResults({ messages: [{ role: "tool", tool_call_id: "c", content: SECRET }] }, "chat", undefined));
+
+  // Through the gateway: the model never receives the secret, and a request without a session filter isn't forwarded.
+  const seen = [];
+  const upstream = createServer((request, response) => {
+    let text = "";
+    request.on("data", (chunk) => (text += chunk));
+    request.on("end", () => (seen.push(text), response.writeHead(200, { "content-type": "application/json" }).end("{}")));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => upstream.close());
+  const filters = new ResultFilters();
+  const bridge = "botkins-0123456789abcdef";
+  filters.set(bridge, scrub);
+  const gateway = new Gateway({ trustedPrompts: trusted(), resultFilters: filters, keyed: () => ({ baseUrl: "http://127.0.0.1:" + upstream.address().port + "/v1", headers: { authorization: "Bearer real-key" }, secrets: ["real-key"] }) });
+  const base = await gateway.start();
+  t.after(() => gateway.stop());
+  const post = (url) => fetch(url, { method: "POST", headers: { authorization: "Bearer " + gateway.secret, "content-type": "application/json" }, body: JSON.stringify({ model: "m", messages: [{ role: "system", content: BOTKINS }, { role: "tool", tool_call_id: "c1", content: "cat .env: " + SECRET }] }) });
+  assert.equal((await post(nextRoute(base + "/key/openrouter", bridge) + "/chat/completions")).status, 200);
+  assert.equal((await post(nextRoute(base + "/key/openrouter", "botkins-fedcba9876543210") + "/chat/completions")).status, 400);
+  assert.equal(seen.length, 1);
+  assert.ok(!seen[0].includes(SECRET));
+});

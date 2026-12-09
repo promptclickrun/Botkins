@@ -32,29 +32,118 @@ export function toModelNames(body, bridge) {
 }
 
 /**
- * The answer as the engine gets it: renames the model's stable tool names back to the session's
- * bridge, chunk by chunk. A tool name is a JSON "name" field in every format (a chat tool call,
- * a Responses function call, a Messages tool_use block), so only that field is renamed, never the
- * model's own words. A name can be split across two chunks, so the last few characters wait for
- * the next chunk. Returns { push(chunk), flush() }.
+ * The answer as the engine gets it, with the model's stable tool names given back as the session's
+ * bridge names. The rewrite reads the protocol, never raw bytes:
+ *   - An event stream is cut into whole events (a blank line ends one), however the network
+ *     splits it; each event's JSON is parsed and only tool-name fields are renamed.
+ *   - A chat completion's tool name can come in pieces over several deltas. The engine takes a
+ *     tool's name from the first delta that has one, so the pieces are held and the whole name
+ *     (renamed) goes out in the first of them; the other deltas go out as they were, without a name.
+ *   - Any other answer (a JSON body, an error) is read whole and renamed the same way.
+ * Model text is never touched: only a `name` that belongs to a tool call, a tool_use block or a
+ * function call is. Returns { push(chunk) -> text, flush() -> text, type(contentType) }.
  */
 export function engineNamer(bridge) {
-  const field = new RegExp('("name"\\s*:\\s*")' + escape(STABLE_BRIDGE) + "_", "g");
-  const hold = 40;
+  const rename = (name) => (typeof name === "string" && name.startsWith(STABLE_BRIDGE + "_") ? bridge + "_" + name.slice(STABLE_BRIDGE.length + 1) : name);
   const decoder = new TextDecoder();
-  let carry = "";
-  const rename = (text) => text.replace(field, "$1" + bridge + "_");
+  let stream = null;
+  let buffer = "";
+  // Chat deltas held until a tool call's name is whole: { events: [{ lines, data }], calls: Map(key -> { first, name }) }.
+  let held = null;
+
+  /** Renames the tool names of one JSON message (any of the three APIs, whole or streamed). */
+  const renameMessage = (data) => {
+    for (const choice of Array.isArray(data?.choices) ? data.choices : []) {
+      for (const call of choice?.message?.tool_calls ?? []) if (call?.function) call.function.name = rename(call.function.name);
+    }
+    if (data?.content_block?.type === "tool_use" || data?.content_block?.type === "server_tool_use") data.content_block.name = rename(data.content_block.name);
+    for (const block of Array.isArray(data?.content) ? data.content : []) if (block?.type === "tool_use") block.name = rename(block.name);
+    if (data?.item?.type === "function_call") data.item.name = rename(data.item.name);
+    for (const list of [data?.output, data?.response?.output]) for (const item of Array.isArray(list) ? list : []) if (item?.type === "function_call") item.name = rename(item.name);
+    if (typeof data?.type === "string" && data.type.startsWith("response.function_call") && typeof data.name === "string") data.name = rename(data.name);
+    return data;
+  };
+  const serialize = (event) => event.lines.map((line) => (line === DATA ? "data: " + JSON.stringify(event.data) : line)).join("\n") + "\n\n";
+  const DATA = Symbol("data");
+
+  /** Gives out the held chat deltas: each held tool call's whole name, renamed, in its first delta. */
+  const release = () => {
+    if (!held) return "";
+    for (const { first, name } of held.calls.values()) first.name = rename(name);
+    const out = held.events.map(serialize).join("");
+    held = null;
+    return out;
+  };
+
+  /** One whole event of a stream. */
+  const onEvent = (text) => {
+    const lines = text.split(/\r?\n/);
+    const dataLines = lines.filter((line) => line.startsWith("data:"));
+    if (dataLines.length !== 1) return release() + text + "\n\n";
+    let data;
+    try {
+      data = JSON.parse(dataLines[0].slice(5).trim());
+    } catch {
+      return release() + text + "\n\n";
+    }
+    const event = { lines: lines.map((line) => (line === dataLines[0] ? DATA : line)), data };
+    // A chat delta that carries part of a tool call's name: held, with the name moved to the call's first delta.
+    const pieces = [];
+    for (const [c, choice] of (Array.isArray(data?.choices) ? data.choices : []).entries()) {
+      for (const call of choice?.delta?.tool_calls ?? []) if (typeof call?.function?.name === "string") pieces.push([(choice.index ?? c) + ":" + (call.index ?? 0), call]);
+    }
+    const finishing = (data?.choices ?? []).some((choice) => choice?.finish_reason);
+    if (pieces.length) {
+      held ??= { events: [], calls: new Map() };
+      for (const [key, call] of pieces) {
+        const known = held.calls.get(key);
+        // A delta with a call id starts a new call at this index.
+        if (!known || (call.id && known.id && call.id !== known.id)) {
+          if (known) known.first.name = rename(known.name);
+          held.calls.set(key, { first: call.function, name: call.function.name, id: call.id });
+        } else {
+          known.name += call.function.name;
+          delete call.function.name;
+        }
+      }
+      held.events.push(event);
+      return finishing ? release() : "";
+    }
+    if (held) {
+      held.events.push(renameMessage(event.data) && event);
+      // Anything but more of the same tool calls ends the wait: the names are whole.
+      return release();
+    }
+    renameMessage(event.data);
+    return serialize(event);
+  };
+
   return {
+    /** The answer's content type, given before its body. */
+    type(contentType) {
+      stream = /event-stream/i.test(String(contentType ?? ""));
+    },
     push(chunk) {
-      const text = carry + (typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true }));
-      const cut = Math.max(0, text.length - hold);
-      carry = text.slice(cut);
-      return rename(text.slice(0, cut));
+      buffer += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
+      if (!stream) return "";
+      let out = "";
+      for (let at = buffer.search(/\r?\n\r?\n/); at >= 0; at = buffer.search(/\r?\n\r?\n/)) {
+        const end = buffer.slice(at).match(/^\r?\n\r?\n/)[0].length;
+        out += onEvent(buffer.slice(0, at));
+        buffer = buffer.slice(at + end);
+      }
+      return out;
     },
     flush() {
-      const text = carry + decoder.decode();
-      carry = "";
-      return rename(text);
+      buffer += decoder.decode();
+      const rest = buffer;
+      buffer = "";
+      if (stream) return (rest.trim() ? onEvent(rest.replace(/\s+$/, "")) : rest) + release();
+      try {
+        return JSON.stringify(renameMessage(JSON.parse(rest)));
+      } catch {
+        return rest;
+      }
     },
   };
 }
@@ -69,7 +158,10 @@ export function renameAnswer(response, bridge) {
   const { writeHead, write, end } = response;
   response.writeHead = function (status, ...rest) {
     const headers = rest.find((item) => item && typeof item === "object");
-    if (headers) for (const key of Object.keys(headers)) if (key.toLowerCase() === "content-length") delete headers[key];
+    if (headers) {
+      for (const key of Object.keys(headers)) if (key.toLowerCase() === "content-length") delete headers[key];
+      namer.type(Object.entries(headers).find(([key]) => key.toLowerCase() === "content-type")?.[1]);
+    }
     return writeHead.call(this, status, ...rest);
   };
   response.write = function (chunk, encoding, callback) {
