@@ -17,7 +17,7 @@ import { isPanelFullscreenShortcut } from "./panelOpen";
 import { MOD } from "./places";
 import HtmlFrame from "./HtmlFrame";
 import LoadingGrid from "./LoadingGrid";
-import { isHtmlFile, openRoute, readWholePage } from "./shared/htmlFile";
+import { type ArtifactPick, isHtmlFile, openRoute, pickArtifact, readWholePage } from "./shared/htmlFile";
 import { ScreenPanel } from "./ScreenSettings";
 import { ComputerScreenGate } from "./ComputerScreen";
 import { AddToProjectDialog, canAddToProject } from "./ProjectExtras";
@@ -586,12 +586,15 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
   const [kind, setKind] = useState<"all" | "files" | "media">("all");
   const [items, setItems] = useState<Artifact[]>([]);
   const [folder, setFolder] = useState<Artifact | null>(null);
-  const [selected, setSelected] = useState<Artifact | null>(null);
+  // The previewed artifact and whether it is read by its path on this computer (shared/htmlFile.ts pickArtifact).
+  const [pick, setPick] = useState<ArtifactPick<Artifact>>({ item: null, local: false, localIds: new Set() });
+  const selected = pick.item;
+  const selectedLocal = pick.local;
+  const setSelected = (item: Artifact | null, local?: boolean) => setPick((now) => pickArtifact(now, item, local));
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [nextCursors, setNextCursors] = useState<Record<string, string | null>>({});
   const [contextMenu, setContextMenu] = useState<{ item: Artifact; x: number; y: number } | null>(null);
-  const [selectedLocal, setSelectedLocal] = useState(false);
   /** The artifact "Add to a project…" was chosen for. A file inside a shared folder can be added too. */
   const [toProject, setToProject] = useState<Artifact | null>(null);
   const projectsOffered = canAddToProject(state);
@@ -620,26 +623,25 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
       if (sequence === request.current) setError(e instanceof Error ? e.message : String(e));
     }
   };
-  useEffect(() => { setFolder(null); setSelected(null); setSelectedLocal(false); setNextCursors({}); }, [bot.id, chat.id, scope, kind]);
+  useEffect(() => { setFolder(null); setPick({ item: null, local: false, localIds: new Set() }); setNextCursors({}); }, [bot.id, chat.id, scope, kind]);
   useEffect(() => { void reload(); }, [bot.id, chat.id, scope, kind, folder?.id, state.artifacts?.revision]);
   useEffect(() => {
     if (!preview) return;
-    setSelected(preview.item);
-    setSelectedLocal(preview.local);
+    setSelected(preview.item, preview.local);
     setItems((old) => old.some((item) => item.id === preview.item.id) ? old : [preview.item, ...old]);
     setFolder(null);
   }, [preview?.item.id, preview?.local]);
   useEffect(() => {
     for (const item of items.filter((i) => (i.kind === "image" || i.kind === "video" || i.mime === "application/pdf") && !thumbs[i.id])) artifactThumbnail(item.id, { size: 160 }).then((image) => image && setThumbs((old) => ({ ...old, [item.id]: `data:${image.mime};base64,${image.data}` }))).catch(() => {});
   }, [items]);
-  const enterFolder = (item: Artifact) => { setSelected(item); setSelectedLocal(false); setFolder(item); };
+  const enterFolder = (item: Artifact) => { setSelected(item); setFolder(item); };
   // A file on another computer is copied here to open or save; its path means nothing on this one.
   const elsewhere = (item: Artifact) => !!state.remote?.using || item.id.startsWith("rh~");
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
   const open = (item: Artifact) => {
     const route = openRoute(item, elsewhere(item));
     // An HTML file opens as its rendered page here, with its source a toggle away.
-    if (route === "preview") return void (setSelected(item), setSelectedLocal(false));
+    if (route === "preview") return void setSelected(item);
     void (route === "link" ? artifactApi().openLink(item.url!) : route === "copy" ? artifactApi().artifactCopy(item.id, "open") : artifactApi().openChatPath(item.path, "open")).catch(fail);
   };
   const reveal = (item: Artifact) => void artifactApi().openChatPath(item.path, "reveal").catch(fail);
@@ -651,7 +653,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
       item={item}
       selected={selected?.id === item.id}
       thumbnail={thumbs[item.id]}
-      onSelect={() => item.kind === "folder" ? enterFolder(item) : (setSelected(item), setSelectedLocal(false))}
+      onSelect={() => item.kind === "folder" ? enterFolder(item) : setSelected(item)}
       onOpen={() => open(item)}
       onReveal={elsewhere(item) ? undefined : () => reveal(item)}
       onSave={item.url ? undefined : () => save(item)}
@@ -660,7 +662,6 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
       onContextMenu={(event) => {
         event.preventDefault();
         setSelected(item);
-        setSelectedLocal(false);
         setContextMenu({ item, x: event.clientX, y: event.clientY });
       }}
     />

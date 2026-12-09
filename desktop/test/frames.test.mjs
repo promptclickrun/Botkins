@@ -224,7 +224,15 @@ test("a bot's page is served with the guard first, whatever its markup begins wi
   assert.ok(served.indexOf(VIEW_GUARD) < served.indexOf("window.first = 1"), "a script the page puts before its head still runs after the guard");
   assert.ok(served.indexOf("window.first = 1") > 0 && served.indexOf('window, "botkins"') > 0);
   // Markup that would make a shadow root as the page is read is unnamed, in any spelling.
-  assert.equal(unshadow('<template shadowrootmode="open"><iframe></iframe></template><div ShadowRootMode=closed>'), '<template data-no-shadowrootmode="open"><iframe></iframe></template><div data-no-shadowrootMode=closed>'.replace("data-no-shadowrootMode", "data-no-shadowroot" + "Mode"));
+  // Only on a <template> (the one tag the parser makes a shadow root from); scripts, text and other attributes keep the word.
+  assert.equal(unshadow('<template shadowrootmode="open"><iframe></iframe></template><TEMPLATE\nShadowRootMode=closed shadowrootdelegatesfocus title="shadowroot">'), '<template data-no-shadowrootmode="open"><iframe></iframe></template><TEMPLATE\ndata-no-ShadowRootMode=closed data-no-shadowrootdelegatesfocus title="shadowroot">');
+  const script = '<script>const el = document.getElementById("host"); el.shadowRoot.textContent = "ready";</script><p>shadowRoot</p><div shadowrootmode=open>';
+  assert.equal(unshadow(script), script);
+  assert.doesNotThrow(() => new Function(/<script>(.*)<\/script>/.exec(unshadow(script))[1]));
+  // A quote that never closes (in a script's string) can't hide a later template.
+  assert.equal(unshadow(`<script>x='<template a="'</script><template shadowrootmode=open>`), `<script>x='<template a="'</script><template data-no-shadowrootmode=open>`);
+  assert.equal(unshadow('<template title="a>b" shadowrootmode=open>'), '<template title="a>b" data-no-shadowrootmode=open>');
+  assert.equal(unshadow("<templates shadowrootmode=open>"), "<templates shadowrootmode=open>");
   assert.equal(unshadow("<p>Plain</p>"), "<p>Plain</p>");
   // What the workspace serves for a frame is the guarded page.
   const { ws } = setup(t);

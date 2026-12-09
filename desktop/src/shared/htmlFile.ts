@@ -62,3 +62,19 @@ export function openRoute(item: { name?: string; path?: string; mime?: string; k
   if (isHtmlFile(item)) return "preview";
   return elsewhere ? "copy" : "path";
 }
+
+/**
+ * The artifact shown in the window's preview, and whether it is read from this computer by its path
+ * (a file a chat named that isn't in Artifacts: `local`). An item keeps its origin however it is
+ * picked again (a row, Open, a right-click), so a local file is never asked for by an id it lacks.
+ */
+export type ArtifactPick<T extends { id: string }> = { item: T | null; local: boolean; localIds: ReadonlySet<string> };
+
+export function pickArtifact<T extends { id: string }>(now: ArtifactPick<T>, item: T | null, local?: boolean): ArtifactPick<T> {
+  if (!item) return { item: null, local: false, localIds: now.localIds };
+  if (local === undefined) return { item, local: now.localIds.has(item.id), localIds: now.localIds };
+  const localIds = new Set(now.localIds);
+  if (local) localIds.add(item.id);
+  else localIds.delete(item.id);
+  return { item, local, localIds };
+}

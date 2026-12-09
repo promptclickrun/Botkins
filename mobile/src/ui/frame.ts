@@ -7,8 +7,9 @@
 // own bot gave it. The bridge is the same `window.botkins` the desktop app gives a page
 // (desktop/desktop/frames.mjs), so a page written for the computer runs here unchanged.
 import { type FrameLook, frameLook, lookStyle, schemeMeta } from "../../link-host/frame-look.mjs";
+import { unshadow } from "../../link-host/unshadow.mjs";
 
-export { type FrameLook, frameLook };
+export { type FrameLook, frameLook, unshadow };
 
 /** What a view's page may do: run its own inline code and styles and show inline pictures. Nothing loads from anywhere. */
 export const FRAME_CSP = [
@@ -104,19 +105,86 @@ export const NESTED_FRAME_GUARD = String.raw`  (() => {
     // string can be swapped by a page.)
     const codeAt = un(String.prototype.charCodeAt);
     const sliceOf = un(String.prototype.slice);
-    const WORD = "shadowroot";
+    const isSpace = (c) => c === 9 || c === 10 || c === 12 || c === 13 || c === 32;
+    const wordAt = (s, i, w) => {
+      if (i + w.length > s.length) return false;
+      for (let j = 0; j < w.length; j++) if ((codeAt(s, i + j) | 32) !== (codeAt(w, j) | 32)) return false;
+      return true;
+    };
+    const TAG = "<template";
+    // Written markup as the parser will read it: each <template> tag's shadowroot… attribute names get
+    // "data-no-" before them; scripts and text are left alone. A tag that isn't ended yet (or the start
+    // of "<template" at the very end) is never handed to the parser: it is held back and read again with
+    // the next write, so neither a later write nor the page's markup after the script can finish it.
+    let held = "";
     const plain = (value) => {
-      const html = "" + value;
+      const s = held + value;
       let out = "";
       let from = 0;
-      for (let i = 0; i + WORD.length <= html.length; i++) {
-        let hit = true;
-        for (let j = 0; j < WORD.length && hit; j++) hit = (codeAt(html, i + j) | 32) === codeAt(WORD, j);
-        if (!hit) continue;
-        out += sliceOf(html, from, i) + "data-no-";
-        from = i;
+      let cut = s.length;
+      for (let k = 1; k < TAG.length && k <= s.length; k++) if (wordAt(s, s.length - k, sliceOf(TAG, 0, k))) cut = s.length - k;
+      for (let at = 0; at < s.length; at++) {
+        if (!wordAt(s, at, TAG)) continue;
+        let i = at + TAG.length;
+        if (i < s.length) {
+          const c = codeAt(s, i);
+          if (!isSpace(c) && c !== 47 && c !== 62) continue;
+        }
+        const names = [];
+        let ended = false;
+        while (i < s.length) {
+          const c = codeAt(s, i);
+          if (c === 62) {
+            ended = true;
+            break;
+          }
+          if (isSpace(c) || c === 47) {
+            i++;
+            continue;
+          }
+          const start = i;
+          i++;
+          while (i < s.length) {
+            const d = codeAt(s, i);
+            if (isSpace(d) || d === 47 || d === 62 || d === 61) break;
+            i++;
+          }
+          names[names.length] = start;
+          let j = i;
+          while (j < s.length && isSpace(codeAt(s, j))) j++;
+          if (j >= s.length || codeAt(s, j) !== 61) {
+            i = j;
+            continue;
+          }
+          j++;
+          while (j < s.length && isSpace(codeAt(s, j))) j++;
+          if (j >= s.length) {
+            i = j;
+            break;
+          }
+          const q = codeAt(s, j);
+          if (q === 34 || q === 39) {
+            let e = j + 1;
+            while (e < s.length && codeAt(s, e) !== q) e++;
+            i = e < s.length ? e + 1 : s.length;
+          } else {
+            while (j < s.length && !isSpace(codeAt(s, j)) && codeAt(s, j) !== 62) j++;
+            i = j;
+          }
+        }
+        if (!ended) {
+          cut = at;
+          break;
+        }
+        for (let n = 0; n < names.length; n++) {
+          if (!wordAt(s, names[n], "shadowroot")) continue;
+          out += sliceOf(s, from, names[n]) + "data-no-";
+          from = names[n];
+        }
+        at = i;
       }
-      return out + sliceOf(html, from);
+      held = sliceOf(s, cut);
+      return out + sliceOf(s, from, cut);
     };
     const writeTo = un(Document.prototype.write);
     for (const name of ["write", "writeln"]) {
@@ -124,7 +192,7 @@ export const NESTED_FRAME_GUARD = String.raw`  (() => {
         value: function (...parts) {
           let text = "";
           for (let i = 0; i < parts.length; i++) text += parts[i];
-          return writeTo(this, plain(text) + (name === "writeln" ? "\n" : ""));
+          return writeTo(this, plain(name === "writeln" ? text + "\n" : text));
         },
         writable: false,
         configurable: false,
@@ -311,14 +379,6 @@ const frameInsets = (top?: number, bottom?: number) => {
  * `bottom` reserve room at the edges in that view so content starts below floating controls and
  * scrolls above the home indicator; the page can read them as `--inset-top` and `--inset-bottom`.
  */
-/**
- * A page's markup with no way to make a shadow root while it is parsed (`<template shadowrootmode>`):
- * the nested-frame guard watches the document and shadow roots made by code, not ones the parser
- * makes, so a frame put inside one would be out of its sight. The computer does the same
- * (desktop/view-guard.mjs unshadow).
- */
-export const unshadow = (html: string): string => String(html).replace(/shadowroot/gi, "data-no-shadowroot");
-
 /** Fills the bridge's markers in one pass, so a marker's words inside the page's data are never replaced. */
 export function fillBridge(template: string, values: Record<string, string>): string {
   return template.replace(/__([A-Z]+)__/g, (marker, name: string) => (Object.hasOwn(values, name) ? values[name]! : marker));

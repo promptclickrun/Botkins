@@ -7,7 +7,7 @@ import { MAX_ARTIFACT_CHUNK, MAX_RESOLVE_PATHS, REMOTE_METHODS, remoteArgs } fro
 import { detectPaths, isLinkablePath } from "../src/features/chat/paths";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import type { Artifact, ArtifactChunk, ArtifactPage } from "../src/link/types";
-import { isHtmlFile, openRoute, PAGE_LIMIT, readWholePage } from "../../desktop/src/shared/htmlFile";
+import { isHtmlFile, openRoute, PAGE_LIMIT, pickArtifact, readWholePage } from "../../desktop/src/shared/htmlFile";
 import { batches, canSaveToPhotos, extOf, FILTERS, groupGalleryParts, inFilter, isBig, isMedia, isTextPreview, isVisualMedia, kindOf, type Known, linkedSpans, linkKey, mediaOf, messageParts, PathResolver, type PreviewKind, previewKind, rowLine, sizeWords, sourceWord, TEXT_LIMIT, textView, uniquePaths, visualMediaFromParts } from "../src/features/artifacts/logic";
 
 const said = (fn: () => unknown) => {
@@ -487,4 +487,18 @@ test("Open on the computer shows an HTML file's page, and opens every other file
   assert.equal(openRoute({ name: "notes.txt", mime: "text/plain" }, false), "path");
   assert.equal(openRoute({ name: "notes.txt", mime: "text/plain" }, true), "copy");
   assert.equal(openRoute({ name: "a.html", url: "https://claude.ai/x" }, false), "link");
+});
+
+test("a file a chat named keeps being read from this computer when it is opened again", () => {
+  const chatFile = { id: "path:/work/report.html", name: "report.html" };
+  const listed = { id: "a1", name: "notes.txt" };
+  let pick = pickArtifact({ item: null, local: false, localIds: new Set<string>() }, chatFile, true);
+  assert.deepEqual([pick.item, pick.local], [chatFile, true]);
+  // Open (or a row, or a right-click) picks it again without saying where it is from.
+  pick = pickArtifact(pick, chatFile);
+  assert.equal(pick.local, true);
+  pick = pickArtifact(pick, listed);
+  assert.equal(pick.local, false);
+  assert.equal(pickArtifact(pick, chatFile).local, true, "and back again");
+  assert.equal(pickArtifact(pick, null).item, null);
 });

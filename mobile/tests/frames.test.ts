@@ -68,10 +68,27 @@ test("data with the bridge's marker words stays data, and the nested-frame guard
   assert.ok(scripts[1]!.includes('const look = "app";') && scripts[1]!.includes('let mode = "dark";'));
 });
 
-test("markup can't make a shadow root the nested-frame guard can't see", () => {
-  const page = framePage('<div><template shadowrootmode="open"><iframe src="about:blank"></iframe></template></div><template ShadowRoot="open"></template>', null, theme);
-  assert.ok(!/\sshadowroot/i.test(page.slice(page.indexOf("<body>"))));
-  assert.ok(page.includes('data-no-shadowrootmode="open"'));
+test("markup can't make a shadow root the nested-frame guard can't see, and the page's own shadowRoot code is untouched", () => {
+  const page = framePage('<div><template shadowrootmode="open"><iframe src="about:blank"></iframe></template></div><template ShadowRootMode="open"></template>', null, theme);
+  const body = page.slice(page.indexOf("<body>"));
+  assert.ok(body.includes('data-no-shadowrootmode="open"') && body.includes('data-no-ShadowRootMode="open"'));
+  const code = '<script>const el = document.getElementById("host"); el.shadowRoot.textContent = "ready";</script><p>shadowRoot</p>';
+  const served = framePage(code, null, theme);
+  assert.ok(served.includes(code), "scripts and text keep the word");
+  const own = [...served.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)![1]!;
+  assert.doesNotThrow(() => new Function(own));
+});
+
+test("a page's own custom properties are its own colors; only the app's tokens are the app's", () => {
+  const look = (html: string) => /const look = "(\w+)";/.exec(framePage(html, null, theme))?.[1];
+  assert.equal(look("<style>:root{--bg:#fff}body{background:var(--bg)}</style><p>Text</p>"), "own");
+  assert.equal(look("<style>body{color:var(--brand)}</style>"), "own");
+  assert.equal(look("<style>:root{--surface:#fff}body{background:var(--surface)}</style>"), "own", "a token the page redefines is its own");
+  assert.equal(look("<style>body{background:var(--surface, #fff)}</style>"), "own", "a literal fallback");
+  assert.equal(look("<style>body{color:var(--ink);background:var(--surface)}</style>"), "app");
+  // An own page keeps every token the app sends a view, in light.
+  const page = framePage("<style>body{background:#fff} p{color:var(--success)}</style>", null, theme);
+  for (const token of Object.keys(frameColors({}))) assert.ok(new RegExp("[{;]" + token + ":#[0-9a-f]{6}[;}]").test(page.slice(page.indexOf("<style>"), page.indexOf("</style>"))), token);
 });
 
 test("a page that mixes its own colors with the app's variables keeps a light ground and light variables", () => {

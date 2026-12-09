@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { guardedPage, unshadow } from "./view-guard.mjs";
-import { frameLook, lookStyle, schemeMeta } from "./link/frame-look.mjs";
+import { frameLook, LIGHT_VARS, lookStyle, schemeMeta } from "./link/frame-look.mjs";
 
 export const MAX_FRAME_HTML = 300_000;
 export const MAX_FRAME_DATA = 200_000;
@@ -154,7 +154,7 @@ export function normalizePanelFrameIds(frameIds) {
 
 const BASE_STYLE =
   // The Ink theme in light, until the app sends the colors in use (src/HtmlFrame.tsx).
-  ":root{--ink:#000000;--muted:#595959;--line:#e7e7e4;--paper:#f5f5f3;--surface:#f5f5f3;--canvas:#ffffff;--rail:#f7f7f5;--sunken:#ededea;--accent:#000000;--active:#ededea}" +
+  ":root{" + LIGHT_VARS + "}" +
   // In :where(), so any rule of the page's own wins.
   ':where(:root){font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}' +
   ":where(html,body){margin:0}";

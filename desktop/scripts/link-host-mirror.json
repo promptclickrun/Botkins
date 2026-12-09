@@ -98,6 +98,8 @@
     "tools.mjs",
     "totp.mjs",
     "typing.mjs",
+    "unshadow.d.mts",
+    "unshadow.mjs",
     "uploads.mjs",
     "vendor/qrcode.mjs",
     "video.mjs",
