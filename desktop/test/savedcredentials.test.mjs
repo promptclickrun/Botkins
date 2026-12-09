@@ -256,8 +256,9 @@ test("payment-card and id-card entries save multi-field secrets encrypted, expos
     DOC_NUM,
   );
 
-  // Neither PAN, CVV, PIN, DL number, nor audit number appear in disk JSON or list()
-  const rawDisk = readFileSync(join(dir, "credentials.json"), "utf8");
+  // Neither PAN, CVV, PIN, DL number, nor audit number appear in disk JSON or list().
+  // Strip numeric timestamps so a 3-digit CVV like "842" never collides with Date.now() (e.g. 1796842...).
+  const rawDisk = readFileSync(join(dir, "credentials.json"), "utf8").replace(/"(?:createdAt|updatedAt|lastUsedAt)":\s*\d+/g, "");
   for (const secret of [PAN, CVV, PIN, DL_NUM, DOC_NUM]) {
     assert.ok(!rawDisk.includes(secret), "credentials.json must not contain plaintext " + secret);
   }
