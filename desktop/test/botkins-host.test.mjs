@@ -216,3 +216,21 @@ test('Stop shows the held tail only once the host has sent its last delta',async
   assert.ok(!shown.join('').includes('sk-live-1234567890abcdef'),'the held tail never joins a late delta into a whole secret');
   assert.equal(shown.join(''),'Key: •••');
 });
+
+test('a steer replay that lands after the next turn started stays out of that turn',async()=>{
+  const {s,shown,host}=scripted({'session.steer':async()=>{host.event('assistant.message_delta',{deltaContent:'Steered reply.'});host.reply('');return true;}});
+  let deliver;
+  const first=s.send({prompt:'hi'},undefined,fn=>{deliver=fn;});
+  await new Promise(r=>setImmediate(r));
+  host.event('ready',{});
+  assert.equal(await deliver({prompt:'change of plan'}),true);
+  await first;
+  // The next turn starts at once, before the steer's replay runs.
+  const sent=Promise.withResolvers();
+  s.peer.request=async(method)=>method==='session.send'?sent.promise:undefined;
+  const second=s.send({prompt:'next'});
+  const before=shown.length;
+  await new Promise(r=>setImmediate(r));
+  assert.equal(shown.slice(before).join(''),'','nothing from the old turn lands in the new one');
+  sent.resolve({text:''});await second;
+});
