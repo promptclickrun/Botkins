@@ -26,7 +26,7 @@ export const INJECTED = {
 const ENGINE_TOOL = /opencode/i;
 
 /** The engine's native tools that are never Botkins': denied in the session's rules, and taken out here too. */
-export const ENGINE_ONLY_TOOLS = new Set(["webfetch", "websearch", "browser", "execute", "skill", "subagent", "task", "todowrite"]);
+export const ENGINE_ONLY_TOOLS = new Set(["webfetch", "websearch", "browser", "execute", "skill", "subagent", "task", "todowrite", "question"]);
 
 /**
  * Sentences in the engine's own tools' descriptions that name the engine, as v2.3.2 writes them.

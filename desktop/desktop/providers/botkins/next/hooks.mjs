@@ -5,6 +5,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { scrubText } from "../gate.mjs";
 import { errorText, EXTRA_USAGE } from "../../pi/index.mjs";
+import { describeRequest } from "../../copilot/permissions.mjs";
+import { displayValue } from "../../../display.mjs";
 
 const context = (out) => (typeof out?.additionalContext === "string" ? out.additionalContext.trim() : "");
 const object = (value) => !!value && typeof value === "object" && !Array.isArray(value);
@@ -77,6 +79,16 @@ export async function preToolUse(session, toolName, args, toolCallId = "") {
   return { input: object(out?.modifiedArgs) ? structuredClone(out.modifiedArgs) : original, ask: out?.permissionDecision === "ask", reason: out?.permissionDecisionReason };
 }
 
+/**
+ * The card for a plugin hook's "ask", as the Standard engine's Gate makes it: the plugin's words
+ * on the card, and never remembered, so an earlier "Always allow" doesn't answer it.
+ * `name` is the tool's own name, `hookName` the one hooks see ("server-tool" for an MCP tool).
+ */
+export function hookAskCard(name, input, reason, hookName = name) {
+  const request = describeRequest({ kind: "hook", toolName: name, toolArgs: input, hookMessage: reason });
+  return Object.assign(request, { detail: displayValue({ toolName: hookName, input }, Infinity), managed: false, sandboxEscape: false, remember: null });
+}
+
 /** The post-tool hook and secret scrubbing for one result's text. */
 export async function postToolUse(session, toolName, args, text, isError, toolCallId = "") {
   let next = scrubText(session, text);
@@ -142,7 +154,7 @@ export function hookedTool(session, tool) {
       const pre = await preToolUse(session, tool.name, args ?? {}, toolCallId);
       if (pre.deny) throw new Error(pre.reason);
       if (pre.ask) {
-        const answer = await session.spec.handlers?.permission?.({ kind: "hook", toolName: tool.name, title: "Allow " + tool.name + "?", label: tool.name, preview: pre.reason ?? "", detail: "", remember: null, readOnly: false, sandboxEscape: false, managed: false });
+        const answer = await session.spec.handlers?.permission?.(hookAskCard(tool.name, pre.input, pre.reason));
         if (answer?.allow !== true) throw new Error("The person didn't allow this.");
       }
       const active = (session.activeBridgeCalls ??= new Set());

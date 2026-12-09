@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { electronNodeExecutable } from '../../electron-node.mjs';
 import { cliEnv } from '../cli.mjs';
 import { SessionPool } from './host/pool.mjs';
@@ -12,6 +12,8 @@ import { connect } from './ipc.mjs';
 import { disk, sweepOld } from '../../disk-health.mjs';
 import { tracked } from '../../stall-watch.mjs';
 import { SessionStore } from '../sessions.mjs';
+import { BRIDGE_PREFIX } from '../opencode/index.mjs';
+import { nextContexts } from '../../harness/next-context.mjs';
 export { BotkinsHarnessSession };
 export const BOTKINS_ID = 'botkins';
 const entry = fileURLToPath(new URL('./host/main.mjs',import.meta.url));
@@ -26,6 +28,13 @@ export function hostTmp(dataDir, now = Date.now()) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   sweepOld(dir, { now });
   return dir;
+}
+
+/** The selected model's context window, from the session's connections, or undefined. */
+function contextWindowOf(spec) {
+  const config = spec.inference?.providers?.find(p => p.name === spec.model?.source)?.config;
+  const window = config?.models?.find(m => m?.id === spec.model?.model)?.contextWindow;
+  return Number.isFinite(window) && window > 0 ? window : undefined;
 }
 
 /** The Botkins harness's engines (Settings › Harness › Harness engine). */
@@ -43,11 +52,26 @@ export class BotkinsHarnessProvider extends SessionPool {
     this.options = options;
     this.engine = options.engine ?? (() => 'standard');
     this.next = options.next ?? null;
+    // Each Next session's settings the gateway fits its requests by (harness/next-context.mjs).
+    this.contexts = options.contexts ?? nextContexts;
     // Which engine last ran each conversation: the other one's copy is then out of date.
     this.engines = new SessionStore(options.dataDir ? join(options.dataDir,'engines.json') : undefined);
+    this.warnedPackages = false;
   }
-  /** The engine for the next session: "next" only when chosen and this app has it. */
-  engineFor() { return this.engine() === 'next' && this.next ? 'next' : 'standard'; }
+  /**
+   * The engine for the next session: "next" only when chosen and this app has it. Marketplace Pi
+   * packages load only in the Standard engine's host, so while any is switched on every session
+   * runs on Standard: a bot never silently loses a package's tools or commands. The choice is the
+   * same for every chat (not per spec), so the window's own checks (workspace.mjs) agree with it,
+   * and a change goes through the engine switch below, which rebuilds the chat from its transcript.
+   */
+  engineFor() {
+    if (this.engine() !== 'next' || !this.next) return 'standard';
+    if (!this.packagesFor({}).length) { this.warnedPackages = false; return 'next'; }
+    if (!this.warnedPackages) console.warn('Botkins harness: Marketplace Pi packages are switched on, so sessions run on the Standard engine instead of Next.');
+    this.warnedPackages = true;
+    return 'standard';
+  }
   createSession(spec) { return new BotkinsHarnessSession(this,spec); }
   /**
    * Marketplace Pi packages run only in the harness host. Their identity, version and folder are
@@ -76,11 +100,18 @@ export class BotkinsHarnessProvider extends SessionPool {
       }
       if (last !== engine) this.engines.set(spec.sessionId,{engine});
     }
-    if (engine === 'next') return this.next.openSession(spec);
+    if (engine === 'next') {
+      // The selected model's window sizes the engine's compaction keep and the gateway's micro-compaction.
+      const contextWindow = contextWindowOf(spec);
+      const session = await this.next.openSession(contextWindow && spec.compaction ? {...spec,compaction:{...spec.compaction,contextWindow}} : spec);
+      if (session?.bridgeName) this.contexts?.set(session.bridgeName,{compaction:spec.compaction,contextWindow});
+      return session;
+    }
     return super.openSession({...spec,packages:this.packagesFor(spec)});
   }
   async deleteSession(id) {
     await super.deleteSession(id);
+    this.contexts?.delete(BRIDGE_PREFIX + createHash('sha256').update(String(id)).digest('hex').slice(0,16));
     await this.next?.deleteSession(id).catch(()=>{});
     this.engines.delete(id);
   }

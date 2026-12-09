@@ -19,7 +19,9 @@
 //   POST /next/<any route above>                           → the same route, for the Botkins
 //                                                           harness's Next engine: its own
 //                                                           prompt text and tools are taken out
-//                                                           first (next-scrub.mjs)
+//                                                           first (next-scrub.mjs), and its images
+//                                                           and stale tool output fitted as the
+//                                                           Standard engine's (next-context.mjs)
 //
 // No plan's sign-in, and no key, passes through a harness: it is added here (or stays in the
 // program that holds it), for the one request that needs it.
@@ -39,6 +41,7 @@ import { scrubNextRequest, trustedPrompts as appTrustedPrompts, UntrustedPrompt 
 import { bridgeRoute, renameAnswer, toModelNames } from "./next-names.mjs";
 import { filterResults, resultFilters as appResultFilters, UncheckedResults } from "./next-results.mjs";
 import { nextTimings as appNextTimings } from "./next-timing.mjs";
+import { fitNextRequest, nextContexts as appNextContexts } from "./next-context.mjs";
 import { payloadTools, requestToolSchema } from "../tool-schema-size.mjs";
 
 const MAX_BODY = 64 * 1024 * 1024;
@@ -58,6 +61,18 @@ function applyLongCacheTtl(body) {
   }
 }
 
+/**
+ * The longer prompt cache (Settings › Keep prompt cache longer) on a Next request, as Pi asks for it
+ * on the Standard engine: cache_control ttl "1h" on Anthropic Messages (a Claude plan, Copilot's
+ * Claude), prompt_cache_retention "24h" on Copilot's OpenAI APIs (copilot.mjs copilotBody takes it
+ * out again where Copilot refuses it, for both engines). ChatGPT's plan and key providers keep the
+ * default, as on Standard (harness/index.mjs PI_PLANS, keyCompat).
+ */
+function applyLongCache(body, api, path) {
+  if (api === "messages" && (path.startsWith("/claude") || path === "/copilot/v1/messages")) applyLongCacheTtl(body);
+  else if ((path === "/copilot/responses" || path === "/copilot/chat/completions") && body.prompt_cache_retention === undefined) body.prompt_cache_retention = "24h";
+}
+
 export class Gateway {
   /**
    * @param options.chatgpt  { signIn(), renew() } for the ChatGPT plan, or null when there is none.
@@ -71,8 +86,8 @@ export class Gateway {
    * @param options.settleMs How long such a run must have waited before it takes a request (tests pass 0).
    * @param options.fetch, options.launch  For tests.
    */
-  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger, trustedPrompts = appTrustedPrompts, resultFilters = appResultFilters, nextTimings = appNextTimings } = {}) {
-    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger, trustedPrompts, resultFilters, nextTimings });
+  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger, trustedPrompts = appTrustedPrompts, resultFilters = appResultFilters, nextTimings = appNextTimings, nextContexts = appNextContexts } = {}) {
+    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger, trustedPrompts, resultFilters, nextTimings, nextContexts });
     // Loopback relay stabilizing Claude Code's outbound POST /v1/messages request bodies for prompt caching.
     this.relay = claude ? new ClaudeRelay({ log }) : null;
     // Per-session cache-safe tool deferral registry for the Claude gateway path.
@@ -227,14 +242,16 @@ export class Gateway {
           this.log("gateway: refused a Botkins harness (Next) request: tool results with no session to check them.");
           throw new PlanError(400, "invalid_request_error", error.message);
         }
+        // Stale tool output cleared and only the newest images sent, per session and in batches so
+        // the cached prefix holds, as the Standard engine does (next-context.mjs).
+        const retention = bridge ? this.nextTimings?.getRetention?.(bridge) : undefined;
+        fitNextRequest(body, api, bridge ? this.nextContexts?.state(bridge) ?? null : null, { cacheRetention: retention ?? "short" });
         // The model sees one stable name for Botkins' tools, so its prompt cache holds across chats;
         // the engine gets its own names back in the answer.
         if (bridge) {
           body = toModelNames(body, bridge);
           renameAnswer(response, bridge);
-          if (api === "messages" && path === "/copilot/v1/messages" && this.nextTimings?.getRetention?.(bridge) === "long") {
-            applyLongCacheTtl(body);
-          }
+          if (retention === "long") applyLongCache(body, api, path);
           const onTiming = this.nextTimings?.get(bridge);
           if (onTiming) {
             try { onTiming("request", Date.now()); } catch {}
