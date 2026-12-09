@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Gateway } from "../desktop/harness/gateway.mjs";
 import { COPILOT_CONNECTIONS, HARNESSES, Harness, PI_PLANS, PLANS, piModel } from "../desktop/harness/index.mjs";
-import { COPILOT_ENDPOINTS, choiceSchema, copilotHeaders, filledSchema, initiator } from "../desktop/harness/copilot.mjs";
+import { COPILOT_ENDPOINTS, choiceSchema, copilotHeaders, filledSchema, flatParameters, initiator } from "../desktop/harness/copilot.mjs";
 import { CONTINUE, OpenCodeRelay, RELAY_AGENT, completion, relayNames, transcript, usageOf } from "../desktop/harness/opencode.mjs";
 import { CopilotRelay, LENT_FOR_MS, LENT_HEADERS, copilotApi } from "../desktop/providers/copilot/relay.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
@@ -445,6 +445,39 @@ test("the gateway gives Gemini's Chat Completions tools anyOf in the shape it ta
 
 // Shapes Gemini on Copilot's Chat Completions API refused ("400 invalid request body" or "400 Bad
 // Request") for the whole turn, each checked against the live API on 2026-12-09.
+test("a tool whose parameters are a choice at the top reaches Gemini on Copilot as one object", () => {
+  // WorkIQ's shape, after choiceSchema: a top-level anyOf of object branches.
+  const workiq = choiceSchema({ type: "object", required: ["query"], properties: { query: { type: "string" } }, anyOf: [{ properties: { fileUrls: { type: "array", items: { type: "string" } } } }, { required: ["email"], properties: { email: { type: "string" } } }] });
+  assert.deepEqual(flatParameters(workiq), { type: "object", properties: { query: { type: "string" }, fileUrls: { type: "array", items: { type: "string" } }, email: { type: "string" } }, required: ["query"] });
+  const plain = { type: "object", properties: { a: { type: "string" } } };
+  assert.equal(flatParameters(plain), plain);
+  // A choice of non-objects at the top is left as it is.
+  const scalars = { anyOf: [{ type: "string" }, { type: "number" }] };
+  assert.equal(flatParameters(scalars), scalars);
+});
+
+test("filledSchema and choiceSchema read name maps as maps and fill an allOf's own type", () => {
+  // A property named like a keyword is a property: it is cleaned and filled like the others.
+  const named = { type: "object", properties: { default: { type: "array" }, enum: { properties: { a: { type: "string" } } } } };
+  assert.deepEqual(filledSchema(named).properties, { default: { type: "array", items: {} }, enum: { type: "object", properties: { a: { type: "string" } } } });
+  assert.deepEqual(choiceSchema({ type: "object", properties: { const: { type: "object", required: ["x"], anyOf: [{ properties: { x: {} } }] } } }).properties.const, { anyOf: [{ type: "object", required: ["x"], properties: { x: {} } }] });
+  // An allOf beside properties: the schema still says it is an object.
+  assert.equal(filledSchema({ type: "object", properties: { p: { properties: { a: {} }, allOf: [{ required: ["a"] }] } } }).properties.p.type, "object");
+  // Draft 3's `required: true` is not an object.
+  assert.equal(filledSchema({ type: "object", properties: { s: { required: true } } }).properties.s.type, undefined);
+  // A list of names in a dependency map stays a list; a dependency schema is filled.
+  const deps = filledSchema({ type: "object", properties: { a: {} }, dependentRequired: { a: ["required", "items"] }, dependencies: { b: { properties: { c: {} } } } });
+  assert.deepEqual(deps.dependentRequired, { a: ["required", "items"] });
+  assert.equal(deps.dependencies.b.type, "object");
+  // A $ref, an if and a not are handled; additionalProperties of an object is filled.
+  const misc = filledSchema({ type: "object", properties: { r: { $ref: "#/$defs/x" }, w: { if: { properties: { a: {} } }, not: { type: "array" } }, m: { type: "object", additionalProperties: { type: "array" } } }, $defs: { x: { properties: { y: {} } } } });
+  assert.equal(misc.properties.r.type, undefined);
+  assert.equal(misc.$defs.x.type, "object");
+  assert.equal(misc.properties.w.if.type, "object");
+  assert.deepEqual(misc.properties.w.not, { type: "array", items: {} });
+  assert.deepEqual(misc.properties.m.additionalProperties, { type: "array", items: {} });
+});
+
 test("filledSchema gives Gemini an array's items and a schema's type where a tool leaves them out", async (t) => {
   assert.deepEqual(filledSchema({ type: "object" }), { type: "object", properties: {} });
   assert.deepEqual(filledSchema({}), { type: "object", properties: {} });
