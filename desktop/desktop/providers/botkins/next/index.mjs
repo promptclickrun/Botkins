@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { cliEnv } from "../../cli.mjs";
-import { OpenCodeProvider, OpenCodeSession, openCodeServer } from "../../opencode/index.mjs";
+import { OpenCodeProvider, OpenCodeSession } from "../../opencode/index.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "../../pi/plan.mjs";
 import { missingConversation, serversWithTokens } from "../../sessions.mjs";
 import { skillSupport } from "../../skills.mjs";
@@ -9,12 +9,13 @@ import { AGENT, agentId, COMPACTION_SYSTEM, engineCompaction, engineConfig, engi
 import { EngineInstall } from "./install.mjs";
 import { trustedPrompts } from "../../../harness/next-scrub.mjs";
 import { STABLE_BRIDGE } from "../../../harness/next-names.mjs";
-import { abortBridgeTools, agentStopHook, cancelBridgeTool, errorOccurredHook, hasPreToolHook, hookedTool, postToolUse, preToolUse, sessionEndHook, sessionStartHook, userPromptHook } from "./hooks.mjs";
+import { abortBridgeTools, agentStopHook, cancelBridgeTool, errorOccurredHook, hasPreToolHook, hookAskCard, hookedTool, postToolUse, preToolUse, sessionEndHook, sessionStartHook, userPromptHook } from "./hooks.mjs";
 import { scrubDetails, scrubText } from "../gate.mjs";
 import { contentFilterError, isContentFilterError } from "../../content-filter.mjs";
 import { meterLine, priceOf } from "../capabilities/meter.capability.mjs";
 import { resultFilters } from "../../../harness/next-results.mjs";
 import { nextTimings } from "../../../harness/next-timing.mjs";
+import { nextContexts } from "../../../harness/next-context.mjs";
 import { isDeepStrictEqual } from "node:util";
 
 /** How long a parked warm session stays ready before its config and bridge are released. */
@@ -28,12 +29,18 @@ const MAX_WARM = 8;
  * bridge, chosen and approved the Botkins way.
  */
 /** The engine's own tools that a plugin pre-tool hook sees before they run. */
-export const NATIVE_TOOLS = ["read", "grep", "glob", "list", "shell", "edit", "patch", "write", "question"];
+export const NATIVE_TOOLS = ["read", "grep", "glob", "list", "shell", "edit", "patch", "write"];
 
 /** Native read-only file inspection tools that ask in "ask" mode (matching Standard Gate). */
 const NATIVE_READ_TOOLS = ["read", "grep", "glob", "list"];
 
-export const ENGINE_DENIED = ["execute", "skill", "websearch", "webfetch", "browser", "subagent", "task", "todowrite", "opencode_*"];
+// "question" is the engine's own way to ask the person. Botkins' ask_user and ask_person on the
+// bridge are the only ones, so the tool policy that keeps them from helpers, routines, tasks,
+// panels, workflows and channels decides, as on the Standard engine (which has no native ask tool).
+export const ENGINE_DENIED = ["execute", "skill", "websearch", "webfetch", "browser", "subagent", "task", "todowrite", "question", "opencode_*"];
+
+/** How many times one changed call is refused with "call again with these arguments" before it is denied. */
+const MAX_HOOK_REWRITES = 2;
 
 /** How long a rewritten config has to show the session's agent before the session starts anyway. */
 const AGENT_WAIT_MS = 10000;
@@ -271,11 +278,7 @@ export class NextSession extends OpenCodeSession {
       await provider.deleteMcp(api, this.location, this.bridgeName);
       this.bridge = null;
     }
-    const servers = await this.resolveServers();
-    await Promise.all([
-      ...Object.entries(servers).map(([name, server]) => provider.putMcp(api, this.location, name, openCodeServer(server)).catch((error) => console.error(provider.brand + " MCP server " + name + ":", error.message))),
-      ...(this.bridge ? [provider.putMcp(api, this.location, this.bridgeName, this.bridgeConfig())] : []),
-    ]);
+    await this.putServers(api, await this.resolveServers());
     const agent = await this.agent();
     const wanted = this.modelRef();
     const rules = this.rules();
@@ -376,7 +379,7 @@ export class NextSession extends OpenCodeSession {
   async permission(request) {
     if (!hasPreToolHook(this.spec)) return super.permission(request);
     const api = await this.provider.serverIfRunning();
-    const reply = (decision, message) => api?.post("/api/session/" + request.sessionID + "/permission/" + request.id + "/reply", { decision, ...(message && { message }) }).catch(() => {});
+    const reply = this.permissionReply(api, request);
     const effect = this.baseEffect(request.action);
     if (effect === "deny") return void reply("reject", "This tool isn't available here.");
     const call = await this.callFor(request.source?.id);
@@ -385,10 +388,39 @@ export class NextSession extends OpenCodeSession {
     const args = call.input;
     const pre = await preToolUse(this, server ? server + "-" + tool : tool, args, request.source?.id ?? "");
     if (pre.deny) return void reply("reject", pre.reason);
-    if (!isDeepStrictEqual(pre.input, args)) return void reply("reject", "A plugin changed this call, and it can't run changed. If the change still fits, call the tool again with these arguments: " + JSON.stringify(pre.input));
-    if (pre.ask) return super.permission(request);
+    if (!isDeepStrictEqual(pre.input, args)) {
+      // A hook that changes the call each time it is made (even differently each time) would have
+      // the model call it forever: a tool's call is offered changed twice, then refused for good this turn.
+      const rewrites = (this.turn ? (this.turn.hookRewrites ??= new Map()) : new Map());
+      const key = (server ? server + "-" : "") + tool;
+      const count = (rewrites.get(key) ?? 0) + 1;
+      rewrites.set(key, count);
+      if (count > MAX_HOOK_REWRITES) return void reply("reject", "A plugin changed this call again, and it can't run changed. Don't call " + tool + " with these arguments again in this turn.");
+      return void reply("reject", "A plugin changed this call, and it can't run changed. If the change still fits, call the tool again with these arguments: " + JSON.stringify(pre.input));
+    }
+    // A plugin's "ask" always reaches the person, never remembered (an earlier "Always allow"
+    // doesn't answer it), with the plugin's words on the card, as on the Standard engine's Gate.
+    if (pre.ask) {
+      if (!this.spec.handlers || !this.turn) return void reply("reject");
+      return this.askPermission(reply, hookAskCard(tool, args, pre.reason, server ? server + "-" + tool : tool));
+    }
     if (effect === "allow") return void reply("once");
     return super.permission(request);
+  }
+  /**
+   * Opens the conversation ahead of its first message (a chat the person opened): the engine, its
+   * session, the bot's MCP servers and agent. The session is parked when the workspace closes it,
+   * and the chat's next turn takes it over. Opened with no turn, it has no bridge, so it tells and
+   * offers nothing. An engine that isn't installed yet isn't downloaded for this.
+   */
+  async warm() {
+    if (this.closed) throw new Error("This session is closed.");
+    const { provider } = this;
+    if (!provider.running && !provider.connect) {
+      const found = await provider.install.findInstalled?.().catch(() => null);
+      if (!found) return;
+    }
+    await this.session();
   }
   /**
    * The result filter the gateway runs on each tool result before the model sees it (harness/
@@ -545,6 +577,8 @@ export class NextSession extends OpenCodeSession {
     this.provider.results.delete(this.bridgeName, this.resultFilter);
     this.provider.timings.delete(this.bridgeName, this.timingHook);
     this.provider.timings.deleteRetention?.(this.bridgeName);
+    // A one-shot session's fitting state goes with it, so it never pushes out a chat's.
+    if (this.spec.temporary && !hasReplacement()) nextContexts.delete(this.bridgeName);
     this.provider.forget(this);
   }
   /** The engine's subagent tool is named "subagent" and takes `agent`; events read the same as on Standard. */
@@ -811,7 +845,10 @@ export class NextEngine extends OpenCodeProvider {
     const scopes = [...this.scoped.values()];
     const providers = Object.assign({}, ...scopes.map((scope) => scope.providers));
     // The engine has one compaction setting: Botkins' is the computer's, the same for every chat.
-    const compaction = scopes.at(-1)?.compaction;
+    // Its kept tokens follow the smallest live window, so no chat keeps more than fits its own.
+    const windows = scopes.map((scope) => Number(scope.compaction?.contextWindow)).filter((w) => Number.isFinite(w) && w > 0);
+    const latest = scopes.at(-1)?.compaction;
+    const compaction = latest && { ...latest, contextWindow: windows.length ? Math.min(...windows) : undefined };
     const config = engineConfig({ providers, agents: this.agentPrompts, compaction, defaultAgent: this.agentPrompts.size ? [...this.agentPrompts.keys()].at(-1) : AGENT });
     const text = JSON.stringify(config, null, 2);
     if (!force && this.writtenConfig === text && existsSync(this.dirs.file)) return false;

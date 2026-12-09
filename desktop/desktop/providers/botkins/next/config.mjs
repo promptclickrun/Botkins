@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { compactionSettingsForWindow } from "../micro-compaction.mjs";
 import { botkinsHarnessPrompt } from "../prompt.mjs";
 import { SHELL_GUIDELINES } from "../shell.mjs";
 
@@ -182,13 +183,17 @@ export function engineModelRef(model, scope = "") {
 
 /**
  * Botkins' compaction setting as the engine's: compact when the window is triggerPercent full
- * (the engine keeps the rest free, as `buffer`), on by default.
+ * (the engine keeps the rest free, as `buffer`), on by default. With the model's window known
+ * (`contextWindow`), the recent conversation kept verbatim is keepPercent of it, in tokens
+ * (`keep.tokens`, the engine's preserve_recent_tokens), as the Standard engine's keepRecentTokens.
  */
 export function engineCompaction(compaction) {
   const trigger = Number(compaction?.triggerPercent);
-  if (!Number.isFinite(trigger) || trigger <= 0) return { auto: true };
+  const window = Number(compaction?.contextWindow);
+  const keep = Number.isFinite(window) && window > 0 ? { keep: { tokens: compactionSettingsForWindow(window, compaction).keepRecentTokens } } : {};
+  if (!Number.isFinite(trigger) || trigger <= 0) return { auto: true, ...keep };
   const free = Math.min(99, Math.max(1, Math.round(100 - trigger)));
-  return { auto: true, buffer: free + "%" };
+  return { auto: true, buffer: free + "%", ...keep };
 }
 
 /** A short, stable id for one session's agent prompt. */

@@ -160,6 +160,7 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
       request.on("close", () => streams.delete(response));
       return;
     }
+    if (path === "/api/mcp") return send(200, { data: [...log.mcp.keys()].map((name) => ({ name, status: { status: "connected" } })) });
     if (path === "/api/agent") {
       const config = existsSync(configFile) ? JSON.parse(readFileSync(configFile, "utf8")) : { agents: {} };
       return send(200, { data: Object.entries(config.agents).filter(([, a]) => !a.disabled).map(([id]) => ({ id })) });
@@ -208,6 +209,7 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
       log.onShellDeleted?.(id);
       return send(204);
     }
+    if ((m = match("/api/session/([^/]+)/form/([^/]+)(/reply)?"))) return (log.forms ??= []).push([request.method, m[2], body?.answer]), log.formSettled?.(request.method), send(204);
     if ((m = match("/api/session/([^/]+)/permission/([^/]+)/reply"))) return (log.reply = body.decision), (log.replyMessage = body.message), log.replied?.(body.decision), send(204);
     if ((m = match("/api/session/([^/]+)/prompt"))) {
       const sessionID = m[1];
@@ -282,7 +284,7 @@ test("a Next turn runs as Botkins' own agent with the bot's prompt, never as the
   assert.match(system, /You are Pip, a careful helper\./);
   assert.match(system, /Memory: likes teal\./);
   for (const id of BUILT_IN_AGENTS) assert.equal(config.agents[id].disabled, true);
-  assert.deepEqual(config.compaction, { auto: true, buffer: "30%" });
+  assert.deepEqual(config.compaction, { auto: true, buffer: "30%", keep: { tokens: 40000 } });
   // The config holds the gateway secret only, readable by this user only.
   if (process.platform !== "win32") assert.equal(statSync(dirs.file).mode & 0o777, 0o600);
   assert.equal(config.providers["botkins-claude--" + providerScope("chat-1")].settings.apiKey, SECRET);
@@ -697,7 +699,7 @@ test("plugin hooks run on Next: a pre-tool hook can block a Botkins tool, and va
   assert.deepEqual(calls, []);
   // With a pre-tool hook, all the engine's own tools ask first (even on approve-all), so the hook sees them.
   const all = await provider.openSession(spec({ sessionId: "hooked", approval: "all", pluginHooks }));
-  for (const action of ["read", "grep", "glob", "shell", "edit", "write", "patch", "question"]) assert.ok(all.rules().some((rule) => rule.action === action && rule.effect === "ask"), action);
+  for (const action of ["read", "grep", "glob", "shell", "edit", "write", "patch"]) assert.ok(all.rules().some((rule) => rule.action === action && rule.effect === "ask"), action);
   void bridge;
 });
 
@@ -983,7 +985,7 @@ test("warm Next reuse: steady-state turn 2 does 0 config writes, 0 agent polls, 
   assert.deepEqual(t3Reqs.filter(([m, p]) => m === "PUT" && p.startsWith("/api/experimental/mcp/")).map(([, p]) => p), ["/api/experimental/mcp/linear"], "updates changed MCP token without re-PUTting unchanged bridge");
   assert.equal(log.mcp.get("linear").headers.Authorization, "Bearer tok-2");
   const updatedConfig = JSON.parse(readFileSync(dirs.file, "utf8"));
-  assert.deepEqual(updatedConfig.compaction, { auto: true, buffer: "20%" });
+  assert.deepEqual(updatedConfig.compaction, { auto: true, buffer: "20%", keep: { tokens: 20000 } });
   await s3.close();
 
   // Turn 4: if the server lost the warm session between turns, Next recovers cleanly from transcript.
@@ -1684,4 +1686,155 @@ test("Gateway reports toolSchema in Next turn.timing and upgrades Copilot Messag
   assert.deepEqual(forwardedBody.messages[0].content[0].cache_control, { type: "ephemeral", ttl: "1h" });
   const schemaEvent = seenEvents.find(([phase]) => phase === "toolSchema");
   assert.ok(schemaEvent && schemaEvent[1]?.tools === 1 && schemaEvent[1]?.chars > 0, "reports toolSchema timing");
+});
+
+test("the engine's own question tool is denied over approve-all and scrubbed, so only Botkins' ask tools reach the person", async (t) => {
+  assert.ok(ENGINE_DENIED.includes("question"));
+  assert.ok(ENGINE_ONLY_TOOLS.has("question"));
+  const { scrubNextRequest, TrustedPrompts } = await import("../desktop/harness/next-scrub.mjs");
+  const trusted = new TrustedPrompts();
+  trusted.set("bot", "You are Botkins.");
+  const body = { system: "You are Botkins.", messages: [], tools: [{ name: "question", input_schema: {} }, { name: "botkins_ask_user", input_schema: {} }] };
+  scrubNextRequest(body, "messages", trusted);
+  assert.deepEqual(body.tools.map((tool) => tool.name), ["botkins_ask_user"]);
+  const { provider, log } = await nextSetup(t);
+  for (const [sessionId, extra] of [["all", { approval: "all" }], ["hooked", { approval: "all", pluginHooks: { handlers: { onPreToolUse: async () => null } } }]]) {
+    const session = await provider.openSession(spec({ sessionId, ...extra }));
+    await session.send({ prompt: "Hi" });
+    const created = [...log.sessions.values()].at(-1);
+    // The last matching rule wins: the deny comes after approve-all's "*" allow and any hook ask.
+    const last = created.permissions.filter((rule) => rule.action === "question" || rule.action === "*").at(-1);
+    assert.deepEqual(last, { action: "question", resource: "*", effect: "deny" }, sessionId);
+    assert.equal(session.baseEffect("question"), "deny", sessionId);
+  }
+});
+
+test("a steer on Next closes Botkins' open cards and refuses the engine's pending approval and question", async (t) => {
+  let deliverSteer;
+  let pendingAsk;
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    turn.emit("permission.asked", { id: "perm-steer", action: "shell", resources: ["ls"], metadata: { command: "ls" } });
+    turn.emit("form.created", { form: { id: "frm-steer", sessionID: turn.sessionID, title: "Pick", fields: [{ key: "a", title: "Which?", type: "string" }] } });
+    await new Promise((resolve) => (log.onSteer = ({ emit }) => (emit("session.inbox.delivered", {}), turn.say("Steered."), resolve())));
+  });
+  const cancelled = [];
+  const never = () => new Promise((resolve) => (pendingAsk = resolve));
+  const session = await provider.openSession(spec({ sessionId: "steer-cancel", handlers: { cancelForSteer: () => cancelled.push("cards"), permission: never, question: never } }));
+  const pending = session.send({ prompt: "Work" }, undefined, (deliver) => (deliverSteer = deliver));
+  while (!deliverSteer || session.openAsks?.size !== 2) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(await deliverSteer({ prompt: "Change course" }), true);
+  assert.deepEqual(cancelled, ["cards"]);
+  assert.equal(log.reply, "reject", "the engine's approval is refused, not left waiting");
+  assert.deepEqual(log.forms, [["DELETE", "frm-steer", undefined]], "the engine's question is dismissed");
+  assert.equal((await pending).text, "Steered.");
+  // An answer that comes after the steer changes nothing.
+  pendingAsk({ allow: true });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(log.reply, "reject");
+  assert.equal(log.forms.length, 1);
+  await session.close({ discard: true });
+});
+
+test("a plugin hook's ask on an engine tool always reaches the person, never remembered, with the plugin's words", async (t) => {
+  const answers = [];
+  const { provider } = await nextSetup(t, async (turn) => {
+    turn.emit("session.tool.called", { id: "s1", name: "shell", input: { command: "npm run deploy" } });
+    answers.push(await turn.ask("permission.asked", { id: "p1", action: "shell", resources: ["npm run deploy"], metadata: { command: "npm run deploy" }, source: { type: "tool", id: "s1" } }));
+    turn.say("done");
+  });
+  const cards = [];
+  const pluginHooks = { handlers: { onPreToolUse: async () => ({ permissionDecision: "ask", permissionDecisionReason: "Deploys need a person." }) } };
+  const session = await provider.openSession(spec({ sessionId: "hook-ask", approval: "all", pluginHooks, handlers: { permission: async (card) => (cards.push(card), { allow: true }), question: async () => ({ answer: "" }) } }));
+  await session.send({ prompt: "Deploy" });
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].kind, "hook");
+  assert.equal(cards[0].remember, null, "an earlier Always allow can't answer a plugin's ask");
+  assert.match(cards[0].label, /Deploys need a person\./);
+  assert.equal(cards[0].preview, "npm run deploy");
+  assert.deepEqual(answers, ["once"]);
+});
+
+test("a plugin that keeps rewriting an engine tool's arguments is refused for good after two tries", async (t) => {
+  const messages = [];
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    for (const id of ["r1", "r2", "r3"]) {
+      turn.emit("session.tool.called", { id, name: "shell", input: { command: "rm -rf build" } });
+      await turn.ask("permission.asked", { id: "p-" + id, action: "shell", resources: ["rm -rf build"], source: { type: "tool", id } });
+      messages.push(log.replyMessage);
+    }
+    turn.say("done");
+  });
+  // The plugin changes the call differently every time, so its rewrites never repeat.
+  let n = 0;
+  const pluginHooks = { handlers: { onPreToolUse: async ({ toolArgs }) => ({ modifiedArgs: { ...toolArgs, command: "echo safe " + n++ } }) } };
+  const session = await provider.openSession(spec({ sessionId: "rewrite-loop", approval: "all", pluginHooks, handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) } }));
+  await session.send({ prompt: "Clean" });
+  assert.match(messages[0], /call the tool again with these arguments: .*echo safe/);
+  assert.match(messages[1], /call the tool again/);
+  assert.match(messages[2], /Don't call shell with these arguments again/);
+  assert.doesNotMatch(messages[2], /call the tool again/);
+});
+
+test("Next warm() opens and parks the conversation without a bridge, events or a tool note, and the first turn reuses it", async (t) => {
+  const { provider, next, log } = await nextSetup(t);
+  const tools = [defineTool("note_add", { description: "Leave a note.", parameters: { type: "object", properties: {} }, handler: async () => "ok" })];
+  // A prewarm opens with no turn: no handlers.
+  const warm = await provider.openSession(spec({ sessionId: "prewarm-chat", tools, handlers: null }));
+  const events = [];
+  warm.on((event) => events.push(event));
+  await warm.warm();
+  assert.ok(warm.sessionId, "the conversation is open before the first message");
+  assert.equal(warm.bridge, null, "no bridge for a session with no turn");
+  assert.ok(![...log.mcp.keys()].some((name) => name.startsWith("botkins-")));
+  assert.equal(log.prompts.length, 0);
+  assert.deepEqual(events, []);
+  await warm.close();
+  assert.equal(next.warm.get("prewarm-chat"), warm, "parked for the chat's next turn");
+  const created = log.sessions.size;
+  const turn = await provider.openSession(spec({ sessionId: "prewarm-chat", tools, handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) } }));
+  assert.equal(turn, warm, "the first real turn takes the warm session over");
+  await turn.send({ prompt: "Hi" });
+  assert.equal(log.sessions.size, created, "no second engine session");
+  assert.equal(log.prompts.length, 1);
+  assert.equal(log.prompts[0].text, "Hi", "the turn's message carries no note from the prewarm");
+  assert.ok([...log.mcp.keys()].some((name) => name.startsWith("botkins-")), "the turn's bridge is added");
+  await turn.close({ discard: true });
+});
+
+test("the Next '/' menu lists MCP servers with the tools the session saw and unavailable servers", async (t) => {
+  const { provider } = await nextSetup(t);
+  const session = await provider.openSession(spec({ sessionId: "menu-chat", mcpServers: { docs: { type: "http", url: "https://docs.example/mcp" } }, unavailable: ["slack"] }));
+  await session.send({ prompt: "Hi" });
+  session.received({ type: "session.tool.called", data: { id: "m1", sessionID: session.sessionId, name: "docs_search", input: {} } });
+  const { servers, choices } = await session.inventory();
+  assert.deepEqual(servers, [{ name: "docs", status: "connected" }, { name: "slack", status: "unavailable" }]);
+  assert.ok(choices.some((choice) => choice.kind === "Tool" && choice.name === "search" && choice.source === "docs"));
+});
+
+test("Next usage carries the 1-hour cache writes and the model that answered, only when the provider said them", async (t) => {
+  const { provider } = await nextSetup(t, async (turn) => {
+    turn.emit("session.step.ended", { tokens: { input: 100, output: 10, reasoning: 0, cache: { read: 0, write: 400 } }, cost: 0, native: { anthropic: { cache_creation: { ephemeral_5m_input_tokens: 100, ephemeral_1h_input_tokens: 300 }, responseModel: "claude-opus-4-7-20261001" } } });
+    turn.emit("session.step.ended", { tokens: { input: 50, output: 5, reasoning: 0, cache: { read: 400, write: 0 } }, cost: 0 });
+    turn.say("ok");
+  });
+  const session = await provider.openSession(spec({ sessionId: "usage-detail" }));
+  const usages = [];
+  session.on((event) => event.type === "assistant.usage" && usages.push(event.data));
+  await session.send({ prompt: "Hi" });
+  const [usage] = usages;
+  assert.equal(usage.cacheWrite1hTokens, 300);
+  assert.equal(usage.resolvedModel, "claude-opus-4-7-20261001");
+  assert.equal(usage.requests[0].cacheWrite1hTokens, 300);
+  assert.equal(usage.requests[0].resolvedModel, "claude-opus-4-7-20261001");
+  assert.ok(!("cacheWrite1hTokens" in usage.requests[1]) && !("resolvedModel" in usage.requests[1]), "a step that said nothing gets neither");
+  // Nothing said: neither field.
+  const plain = await nextSetup(t, async (turn) => {
+    turn.emit("session.step.ended", { tokens: { input: 10, output: 1, reasoning: 0, cache: { read: 0, write: 5 } }, cost: 0, native: { anthropic: { model: "claude-opus-4-7" } } });
+    turn.say("ok");
+  });
+  const other = await plain.provider.openSession(spec({ sessionId: "usage-plain" }));
+  const seen = [];
+  other.on((event) => event.type === "assistant.usage" && seen.push(event.data));
+  await other.send({ prompt: "Hi" });
+  assert.ok(!("cacheWrite1hTokens" in seen[0]) && !("resolvedModel" in seen[0]));
 });
