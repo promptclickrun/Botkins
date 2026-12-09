@@ -13,8 +13,8 @@ import { EngineInstall } from "../desktop/providers/botkins/next/install.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 import { defineTool } from "../desktop/providers/index.mjs";
 import { HARNESS_IDENTITY } from "../desktop/providers/botkins/prompt.mjs";
+import { Gateway } from "../desktop/harness/gateway.mjs";
 
-const SECRET = "live-gateway-secret-0123456789";
 const root = mkdtempSync(join(process.env.BOTKINS_SCRATCH ?? tmpdir(), "next-live-"));
 const home = join(root, "home");
 const work = join(root, "work");
@@ -25,12 +25,13 @@ writeFileSync(join(home, ".config", "opencode", "agents", "planted-md.md"), "---
 writeFileSync(join(home, ".local", "share", "opencode", "auth.json"), JSON.stringify({ planted: { type: "api", key: "PLANTED-KEY" } }));
 writeFileSync(join(work, "opencode.json"), JSON.stringify({ agents: { "planted-project": { mode: "primary", system: "PLANTED-PROJECT-AGENT" } }, plugins: ["planted-project-plugin"] }));
 writeFileSync(join(work, ".opencode", "agents", "planted-project-md.md"), "---\nmode: primary\n---\nPLANTED-PROJECT-MD\n");
-writeFileSync(join(work, "AGENTS.md"), "PLANTED-AGENTS-MD");
-writeFileSync(join(work, "CLAUDE.md"), "PLANTED-CLAUDE-MD");
+// The project's AGENTS.md is the person's own guidance: it reaches the prompt the way the Standard engine reads it.
+writeFileSync(join(work, "AGENTS.md"), "PROJECT-GUIDANCE-MARKER");
 // The person's own git settings, which the bot's shell commands must see.
 writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Person From Their Home\n");
 
-// The stand-in model: an OpenAI-compatible endpoint, like Botkins' gateway, that records each request.
+// The stand-in model: an OpenAI-compatible endpoint behind Botkins' real gateway (as a keyed
+// connection), recording each request exactly as the model would receive it.
 const requests = [];
 const model = createServer((request, response) => {
   let body = "";
@@ -53,7 +54,11 @@ const model = createServer((request, response) => {
   });
 });
 await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-const gateway = "http://127.0.0.1:" + model.address().port;
+const upstream = "http://127.0.0.1:" + model.address().port;
+const gatewayLog = [];
+const botkinsGateway = new Gateway({ keyed: () => ({ baseUrl: upstream + "/v1", headers: { authorization: "Bearer upstream-key" }, secrets: ["upstream-key"] }), log: (line) => gatewayLog.push(line) });
+const gateway = await botkinsGateway.start();
+const SECRET_FOR_ENGINE = botkinsGateway.secret;
 
 const dataDir = join(root, "botkins-harness");
 const install = new EngineInstall({ dir: join(dataDir, "next", "bin"), ...(process.env.BOTKINS_NEXT_BINARY && { onPath: async () => process.env.BOTKINS_NEXT_BINARY }) });
@@ -72,7 +77,7 @@ try {
     folder: work,
     coding: true,
     model: { model: "live-1", source: "botkins-live" },
-    inference: { providers: [{ name: "botkins-live", config: { name: "Live", baseUrl: gateway + "/v1", api: "openai-completions", apiKey: SECRET, authHeader: true, models: [{ id: "live-1", name: "Live One", reasoning: false, input: ["text"], contextWindow: 100000, maxTokens: 4000 }] } }] },
+    inference: { providers: [{ name: "botkins-live", config: { name: "Live", baseUrl: gateway + "/key/openrouter", api: "openai-completions", apiKey: SECRET_FOR_ENGINE, authHeader: true, models: [{ id: "live-1", name: "Live One", reasoning: false, input: ["text"], contextWindow: 100000, maxTokens: 4000 }] } }] },
     approval: "ask",
     instructions: "You are Pip. BOTKINS-INSTRUCTIONS-MARKER",
     context: "\nMemory: BOTKINS-MEMORY-MARKER",
@@ -89,21 +94,30 @@ try {
   const chat = requests.find((r) => r.body?.tools?.length);
   const shellOutput = String(requests.flatMap((r) => r.body?.messages ?? []).find((m) => m.role === "tool")?.content ?? "");
   const system = chat.body.messages.filter((m) => m.role === "system").map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
+  // Every request the model received: its system messages and tools never name the engine.
+  const engineNamed = requests.flatMap((r, index) => [
+    ...(r.body?.messages ?? []).filter((m) => m.role === "system" || m.role === "developer").filter((m) => /opencode/i.test(JSON.stringify(m.content))).map(() => "request " + index + " system"),
+    ...(r.body?.tools ?? []).filter((tool) => /opencode/i.test(JSON.stringify(tool))).map((tool) => "request " + index + " tool " + (tool.function?.name ?? tool.name)),
+  ]);
   const tools = (chat.body.tools ?? []).map((t) => t.function?.name);
   const usage = events.find((e) => e.type === "assistant.usage")?.data;
   const config = readFileSync(engine.dirs.file, "utf8");
   const all = JSON.stringify(requests) + JSON.stringify(agents);
-  console.log(JSON.stringify({ engine: found.version, reply: text, agents, tools, approvals, shellOutput, usage: usage && { model: usage.model, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }, systemPromptStart: system.slice(0, 160), systemPromptChars: system.length, seconds: (Date.now() - started) / 1000 }, null, 2));
+  console.log(JSON.stringify({ engine: found.version, reply: text, requests: requests.length, agents, tools, approvals, shellOutput, engineNamed, gatewayLog, usage: usage && { model: usage.model, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }, systemPromptChars: system.length, systemPromptTail: system.slice(-200), seconds: (Date.now() - started) / 1000 }, null, 2));
+  assert.deepEqual(engineNamed, [], "no system message or tool the model received names the engine");
+  assert.ok(system.startsWith(HARNESS_IDENTITY.replace(/^the /, "You are an AI agent running inside the ")), "the system prompt is the Botkins prompt from its first line");
+  assert.ok(!/# Your Model|<env>|Today's date:|When you create a worktree/.test(system), "the engine's own blocks are gone");
   assert.equal(text, "Hello from the Next engine.");
   assert.ok(system.includes(HARNESS_IDENTITY), "the Botkins prompt is the system prompt");
   assert.ok(system.includes("BOTKINS-INSTRUCTIONS-MARKER") && system.includes("BOTKINS-MEMORY-MARKER"), "the bot's instructions and memory are in it");
+  assert.ok(system.includes("PROJECT-GUIDANCE-MARKER"), "the project's AGENTS.md is in it, as on Standard");
+  assert.ok(tools.includes("shell"), "the shell tool is kept, without the engine's sentence");
   assert.ok(!/You are opencode|You are OpenCode, the best coding agent/i.test(system), "the engine's own prompt is absent");
-  assert.ok(!/PLANTED/.test(all), "nothing planted in the home or project folder reached the engine");
+  assert.ok(!/PLANTED/.test(all), "nothing planted in the engine's home or project config reached the engine");
   assert.ok(!agents.some((id) => ["build", "plan", "general", "explore"].includes(id)), "the engine's own agents are off");
   assert.ok(tools.some((name) => /_note_add$/.test(name)), "Botkins' tools are on the bridge");
-  // worktree_remove is pinned to the engine's "edit" permission: it asks like any file change, and can't be turned off alone.
-  assert.ok(!tools.some((name) => ["execute", "skill", "subagent", "websearch"].includes(name) || (name.startsWith("opencode_") && name !== "opencode_worktree_remove")), "the engine's own reach is off");
-  assert.equal(chat.auth, "Bearer " + SECRET, "the gateway secret is the only credential");
+  assert.ok(!tools.some((name) => ["execute", "skill", "subagent", "websearch"].includes(name) || /opencode/i.test(name)), "the engine's own reach is off");
+  assert.equal(chat.auth, "Bearer upstream-key", "the engine held only the gateway's secret; the gateway added the key");
   assert.equal(usage.model, "live-1");
   // The shell command asked first (approval), then ran with the person's own home and git settings,
   // and without the engine's folders or its server password.
@@ -121,6 +135,7 @@ try {
 } finally {
   await engine.stop();
   await bridge.stop();
+  await botkinsGateway.stop();
   model.close();
   rmSync(root, { recursive: true, force: true });
 }

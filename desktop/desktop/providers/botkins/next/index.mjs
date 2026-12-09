@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { cliEnv } from "../../cli.mjs";
 import { OpenCodeProvider, OpenCodeSession } from "../../opencode/index.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "../../pi/plan.mjs";
-import { AGENT, agentId, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, providerScope, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
+import { AGENT, agentId, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, providerScope, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
 import { EngineInstall } from "./install.mjs";
 
 /** How long a rewritten config has to show the session's agent before the session starts anyway. */
@@ -48,6 +48,8 @@ export class NextSession extends OpenCodeSession {
   }
   /** The session's own agent: Botkins' prompt for this model and these flags, written into the engine's config. */
   async agent() {
+    // The project's own guidance, as the Standard engine reads it (read on every turn, as Standard does).
+    this.project = await projectContext(this.spec, this.provider.dirs.home).catch(() => "");
     this.agentName = await this.provider.agentFor(this);
     return this.agentName;
   }
@@ -55,7 +57,7 @@ export class NextSession extends OpenCodeSession {
   prompt() {
     const plan = this.bridgeTools().some((tool) => tool.name === "update_plan");
     const instructions = (this.spec.instructions ?? "") + (plan ? "\n\n" + PLAN_INSTRUCTIONS + "\n\n" : "") + this.skills.instructions + (this.spec.context ?? "");
-    return sessionPrompt(this.spec, { model: this.model, instructions, bridgeTools: this.bridgeTools(), toolPrefix: this.bridgeName + "_" });
+    return sessionPrompt(this.spec, { model: this.model, instructions, bridgeTools: this.bridgeTools(), toolPrefix: this.bridgeName + "_", project: this.project ?? "" });
   }
   async instruct(api, info) {
     // A resumed session goes on as the agent whose prompt matches this turn's.

@@ -16,6 +16,10 @@
 //   POST /key/<provider>/chat/completions | /responses     → OpenRouter, Azure Foundry or an
 //                                                           OpenAI endpoint, with the key the
 //                                                           person gave (providers/keyed)
+//   POST /next/<any route above>                           → the same route, for the Botkins
+//                                                           harness's Next engine: its own
+//                                                           prompt text and tools are taken out
+//                                                           first (next-scrub.mjs)
 //
 // No plan's sign-in, and no key, passes through a harness: it is added here (or stays in the
 // program that holds it), for the one request that needs it.
@@ -31,6 +35,7 @@ import { COPILOT_ENDPOINTS, copilotBody, copilotHeaders, copilotUrl } from "./co
 import { completion } from "./opencode.mjs";
 import { KEYED, KEY_PATHS } from "../providers/keyed/config.mjs";
 import { speedLedger } from "../pricing/index.mjs";
+import { scrubNextRequest } from "./next-scrub.mjs";
 
 const MAX_BODY = 64 * 1024 * 1024;
 
@@ -153,7 +158,10 @@ export class Gateway {
       const body = JSON.stringify(anthropic ? { type: "error", error: { type, message } } : { error: { message, type, code: type } });
       response.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }).end(body);
     };
-    const path = new URL(request.url, "http://127.0.0.1").pathname.replace(/\/+$/, "");
+    let path = new URL(request.url, "http://127.0.0.1").pathname.replace(/\/+$/, "");
+    // The Next engine's requests: the same routes, cleaned of the engine's own text first.
+    const next = path.startsWith("/next/");
+    if (next) path = path.slice("/next".length);
     const anthropic = path.startsWith("/claude") || path === "/copilot/v1/messages";
     try {
       // A page in a browser must never reach a plan: one that names an origin is turned away unread.
@@ -167,12 +175,19 @@ export class Gateway {
         if (size > MAX_BODY) throw new PlanError(413, "request_too_large", "The request is too large.");
         chunks.push(chunk);
       }
-      const raw = Buffer.concat(chunks).toString("utf8");
+      let raw = Buffer.concat(chunks).toString("utf8");
       let body;
       try {
         body = JSON.parse(raw);
       } catch {
         throw new PlanError(400, "invalid_request_error", "The request isn't JSON.");
+      }
+      if (next) {
+        const api = path.endsWith("/messages") ? "messages" : path.endsWith("/responses") ? "responses" : "chat";
+        const dropped = scrubNextRequest(body, api);
+        // Text that is none of the engine's known blocks is dropped too, and named in the log (its kind and size only).
+        for (const item of dropped.filter((each) => each.name === "unknown")) this.log("gateway: dropped " + item.text.length + " characters of unknown system text from a Botkins harness (Next) request.");
+        raw = JSON.stringify(body);
       }
       // The runtime hanging up ends the work behind the request.
       const gone = new AbortController();

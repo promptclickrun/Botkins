@@ -85,6 +85,13 @@ function engineModel(model) {
   };
 }
 
+/** A gateway address as its /next route: http://127.0.0.1:<port>/claude/s/x -> http://127.0.0.1:<port>/next/claude/s/x. */
+export function nextRoute(baseUrl) {
+  const url = new URL(baseUrl);
+  url.pathname = "/next" + url.pathname;
+  return url.toString().replace(/\/$/, "");
+}
+
 /**
  * The engine's id for one session's connection. Each session has its own: the gateway's address is
  * the session's (Claude's /s/<chat>, a speed's path), so two chats never share one entry.
@@ -129,7 +136,10 @@ export function engineProviders(inference, scope = "") {
       continue;
     }
     // The Anthropic package adds /messages to a base that ends in /v1, as Anthropic's own does.
-    const baseURL = config.api === "anthropic-messages" ? config.baseUrl.replace(/\/$/, "") + "/v1" : config.baseUrl;
+    // Through the gateway's /next routes, which take the engine's own prompt text and tools out
+    // of each request (harness/next-scrub.mjs) before it goes to the plan or key.
+    const gateway = nextRoute(config.baseUrl);
+    const baseURL = config.api === "anthropic-messages" ? gateway.replace(/\/$/, "") + "/v1" : gateway;
     providers[engineProviderId(name, scope)] = {
       name: config.name ?? name,
       package: pkg,
@@ -165,40 +175,59 @@ export function agentId(sessionId, prompt) {
 }
 
 /**
- * The tools part of Botkins' prompt for the engine: its file and shell tools, named the engine's
- * way, and the bot's own tools on the bridge. The engine keeps the tool schemas.
+ * The engine's file and shell tools, as the model sees them in the prompt. The rules are the
+ * Standard engine's (Pi's own tool guidelines and Botkins' shell rules), with the engine's tool
+ * names: shell for bash, glob for find. Only the tool names differ between the two engines.
  */
+const FILE_TOOLS = [
+  ["read", "Read file contents", ["Use read to examine files instead of cat or sed."]],
+  ["shell", "Run a shell command (git, builds, tests, package managers, scripts)", SHELL_GUIDELINES.map((rule) => rule.replaceAll("bash", "shell").replace("grep, find and ls", "grep and glob"))],
+  ["edit", "Make precise file edits with exact text replacement, including multiple disjoint edits in one call", ["Use edit for targeted changes. Batch changes to one file in a single call.", "Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions."]],
+  ["write", "Create or overwrite files", ["Use write only for new files or complete rewrites."]],
+  ["grep", "Search file contents for patterns (respects .gitignore)", []],
+  ["glob", "Find files by glob pattern (respects .gitignore)", []],
+];
+
 function toolsBlock(files, bridgeTools, prefix) {
-  const lines = files
-    ? [
-        "- read: Read file contents",
-        "- shell: Run a shell command (git, builds, tests, package managers, scripts)",
-        "- edit: Make precise file edits with exact text replacement",
-        "- write: Create or overwrite files",
-        "- grep: Search file contents for patterns",
-        "- glob: Find files by glob pattern",
-      ]
-    : [];
+  const lines = files ? FILE_TOOLS.map(([name, summary]) => "- " + name + ": " + summary) : [];
   for (const tool of bridgeTools ?? []) if (tool?.name) lines.push("- " + prefix + tool.name + ": " + String(tool.description ?? "").split("\n")[0].slice(0, 160));
-  return lines.length ? "<tools>\n" + lines.join("\n") + "\n\nAdditional tools may be available.\n</tools>" : "";
+  return "<tools>\n" + (lines.length ? lines.join("\n") : "(none)") + "\n\nAdditional tools may be available.\n</tools>";
+}
+
+/** Pi's rules section: its tool guidelines in tool order, then its two closing rules. */
+function rulesBlock(files) {
+  const rules = [...new Set([...(files ? FILE_TOOLS.flatMap(([, , guidelines]) => guidelines) : []), "Be concise in your responses", "Show file paths clearly when working with files"])];
+  return "<rules>\n" + rules.map((rule) => "- " + rule).join("\n") + "\n</rules>";
+}
+
+/**
+ * The project's own guidance (AGENTS.md or CLAUDE.md in the folder and its parents), found the
+ * way the Standard engine finds it (Pi's loadProjectContextFiles) and shown the same way. Only a
+ * coding session has it, as on Standard. `agentDir` is an empty folder: no global file.
+ */
+export async function projectContext(spec, agentDir) {
+  if (!spec.coding || spec.sourcesOnly || !spec.folder) return "";
+  const { loadProjectContextFiles } = await import("@earendil-works/pi-coding-agent");
+  const files = loadProjectContextFiles({ cwd: spec.folder, agentDir });
+  if (!files.length) return "";
+  return "<project_context>\nProject-specific instructions and guidelines:\n\n" + files.map(({ path, content }) => '<project_instructions path="' + path + '">\n' + content + "\n</project_instructions>").join("\n\n") + "\n</project_context>";
 }
 
 /**
  * The system prompt of one Next session: botkinsHarnessPrompt for the session's model, coding,
  * unattended and autonomous flags, with the bot's instructions, skills and context. It is built
- * from the same parts Pi gives the Standard engine, so both engines send the same Botkins prompt.
+ * from the same sections Pi gives the Standard engine, so both engines send the same Botkins
+ * prompt; only the tool list and its tool names differ.
  */
-export function sessionPrompt(spec, { model, instructions, bridgeTools = [], toolPrefix = "" }) {
+export function sessionPrompt(spec, { model, instructions, bridgeTools = [], toolPrefix = "", project = "" }) {
   // The engine's file and shell tools are in every session but a sources-only one, as Pi's are.
   const files = !spec.sourcesOnly;
-  const rules = files
-    ? "<rules>\n" + ["Use read, grep and glob to read, search and list files, not cat, grep, rg, find or ls in shell.", ...SHELL_GUIDELINES.map((rule) => rule.replaceAll("bash", "shell"))].map((rule) => "- " + rule).join("\n") + "\n</rules>"
-    : "";
   const piShaped = [
     "You are an expert coding assistant operating inside pi, a coding agent harness.",
     toolsBlock(files, bridgeTools, toolPrefix),
-    rules,
-    spec.folder ? "<cwd>\n" + spec.folder + "\n</cwd>" : "",
+    rulesBlock(files),
+    project,
+    "<cwd>\n" + String(spec.folder ?? "").replace(/\\/g, "/") + "\n</cwd>",
   ].filter(Boolean).join("\n\n");
   return botkinsHarnessPrompt(piShaped, instructions, {
     model,

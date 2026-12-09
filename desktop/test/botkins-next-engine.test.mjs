@@ -15,6 +15,10 @@ import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 import { resolveDeferralMode } from "../desktop/tool-defer.mjs";
 import { HARNESS_IDENTITY } from "../desktop/providers/botkins/prompt.mjs";
 import { tempDir } from "./fake-copilot.mjs";
+import { createFauxCore, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { SessionPool } from "../desktop/providers/botkins/host/pool.mjs";
+import { BotkinsHarnessSession } from "../desktop/providers/botkins/host/runtime.mjs";
+import { AUTONOMY_GUIDANCE } from "../desktop/preferences.mjs";
 
 const PASSWORD = "engine-password";
 const SECRET = "gateway-secret-value";
@@ -54,11 +58,11 @@ test("Botkins' connections become the engine's providers, holding only the gatew
   assert.deepEqual(Object.keys(providers), ["botkins-claude", "botkins-chatgpt", "botkins-openrouter"]);
   assert.deepEqual(unsupported, ["botkins-odd"]);
   assert.equal(providers["botkins-claude"].package, "@opencode/ai/providers/anthropic-compatible");
-  // The Anthropic package adds /messages to a base that ends in /v1.
-  assert.equal(providers["botkins-claude"].settings.baseURL, "http://127.0.0.1:9/claude/s/chat-1/v1");
+  // Through the gateway's /next routes; the Anthropic package adds /messages to a base that ends in /v1.
+  assert.equal(providers["botkins-claude"].settings.baseURL, "http://127.0.0.1:9/next/claude/s/chat-1/v1");
   assert.equal(providers["botkins-chatgpt"].package, "@opencode/ai/providers/openai-compatible-responses");
   assert.equal(providers["botkins-openrouter"].package, "@opencode/ai/providers/openai-compatible");
-  assert.equal(providers["botkins-openrouter"].settings.baseURL, "http://127.0.0.1:9/key/openrouter");
+  assert.equal(providers["botkins-openrouter"].settings.baseURL, "http://127.0.0.1:9/next/key/openrouter");
   for (const provider of Object.values(providers)) assert.equal(provider.settings.apiKey, SECRET);
   const opus = providers["botkins-claude"].models["claude-opus-4-7"];
   assert.deepEqual(opus.limit, { context: 200000, output: 32000 });
@@ -411,8 +415,8 @@ test("two chats on Claude at different speeds each reach their own gateway route
     const { model } = [...log.sessions.values()].find((session) => log.prompts.some((p) => p.sessionID === session.id && p.text === sessionId));
     return config.providers[model.providerID].settings.baseURL;
   };
-  assert.equal(route("A"), "http://127.0.0.1:9/claude/s/chat-a/v1");
-  assert.equal(route("B"), "http://127.0.0.1:9/claude/s/chat-b/fast/v1");
+  assert.equal(route("A"), "http://127.0.0.1:9/next/claude/s/chat-a/v1");
+  assert.equal(route("B"), "http://127.0.0.1:9/next/claude/s/chat-b/fast/v1");
 });
 
 test("a Next session's shell commands get the person's own environment; the engine's own settings stay out", async (t) => {
@@ -427,4 +431,58 @@ test("a Next session's shell commands get the person's own environment; the engi
   const sources = await provider.openSession(spec({ sessionId: "sources", sourcesOnly: true }));
   await sources.send({ prompt: "Hi" });
   assert.equal([...log.sessions.values()].at(-1).environment, undefined);
+});
+
+/** The tool list and tool names are each engine's own; everything else must be the same text. */
+function withoutTools(prompt) {
+  return prompt
+    .replace(/<tools>[\s\S]*?<\/tools>/, "<tools/>")
+    .replace(/\b(bash|shell)\b/g, "SHELL")
+    .replace(/read, grep, find and ls|read, grep and glob/g, "FILE-TOOLS");
+}
+
+test("parity: Standard and Next give an unattended, approve-all bot the same system prompt, apart from the tool list", async (t) => {
+  const dir = tempDir(t);
+  const folder = join(dir, "project");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "AGENTS.md"), "Project guidance: run npm test.");
+  // As the workspace builds them for a bot on approve-all (workspace.mjs instructions: `asking`).
+  const instructions = "You are Pip.\n" + AUTONOMY_GUIDANCE;
+  const common = { sessionId: "chat-parity", folder, coding: true, sourcesOnly: false, unattended: true, autonomous: true, approval: "all", instructions, context: "\nMemory: likes teal." };
+
+  // Standard: the real Pi session, with a stand-in model that records its system prompt.
+  const faux = createFauxCore({ provider: "offline", models: [{ id: "one" }], tokensPerSecond: 100000 });
+  class Standard extends SessionPool {
+    createSession(spec) {
+      return new BotkinsHarnessSession(this, spec);
+    }
+  }
+  // Botkins' real tool set (sessionTools: update_plan and skills), as on Next.
+  const standard = new Standard({ dataDir: join(dir, "standard"), mcpFor: () => ({}), gateFor: () => ({ prompt: (prompt) => ({ prompt }), sessionStart() {}, agentStop() {}, errorOccurred() {}, before: () => true, after: () => null }) });
+  t.after(() => standard.stop());
+  const model = { model: "one", source: "offline" };
+  const piSession = await standard.openSession({ ...common, model, inference: { providers: [{ name: "offline", config: { baseUrl: "https://invalid.invalid", apiKey: "test", api: faux.api, models: faux.models, streamSimple: faux.streamSimple } }] } });
+  let standardPrompt;
+  faux.setResponses([(ctx) => ((standardPrompt = ctx.systemPrompt ?? ctx.messages.find((m) => m.role === "system")?.content), fauxAssistantMessage("Done"))]);
+  await piSession.send({ prompt: "Go" });
+  if (Array.isArray(standardPrompt)) standardPrompt = standardPrompt.map((part) => part.text ?? part).join("");
+
+  // Next: the same session on the Next engine; the agent prompt it writes is what the model gets.
+  const { provider, dirs, log } = await nextSetup(t);
+  const nextSession = await provider.openSession(spec({ ...common, model, inference: { providers: [{ name: "offline", config: { name: "Offline", baseUrl: "http://127.0.0.1:9/key/openrouter", api: "openai-completions", apiKey: SECRET, models: [{ id: "one" }] } }] }, tools: [], handlers: null }));
+  await nextSession.send({ prompt: "Go" });
+  const [created] = log.sessions.values();
+  const nextPrompt = JSON.parse(readFileSync(dirs.file, "utf8")).agents[created.agent].system;
+
+  assert.ok(nextPrompt.includes(AUTONOMY_GUIDANCE.trim()), "the exact AUTONOMY_GUIDANCE text is in the Next prompt");
+  assert.match(nextPrompt, /Project guidance: run npm test\./);
+  assert.doesNotMatch(nextPrompt, /opencode/i);
+  assert.equal(withoutTools(nextPrompt), withoutTools(standardPrompt));
+});
+
+test("the engine's model-family prompts never apply: every Next agent sets its own system prompt", () => {
+  // The engine adds a family prompt (openai, anthropic, kimi, arcee, meta) only to an agent with no
+  // `system` of its own; a live v2.3.2 capture showed it for an agent without one and never with one.
+  const config = engineConfig({ providers: {}, agents: new Map([["botkins-a", "A"], ["botkins-b", "B"]]), defaultAgent: "botkins-a" });
+  for (const [id, agent] of Object.entries(config.agents)) assert.ok(agent.disabled || (typeof agent.system === "string" && agent.system.length > 0), id);
 });

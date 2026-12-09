@@ -28,11 +28,18 @@ engine ran is told again from Botkins' own transcript (`engines.json` remembers 
     the person's home and settings, as on Standard. The engine's own `OPENCODE_*` variables stay out.
   - *Prompt.* Each session runs as its own hidden primary agent whose `system` is `botkinsHarnessPrompt`
     for its model and flags, with the bot's instructions, skills and memory. `build`, `plan`, `general`
-    and `explore` are disabled. The engine still adds its own short `# Your Model`, date and `<env>`
-    lines after the Botkins prompt; they can't be turned off in its config.
+    and `explore` are disabled. The prompt is built from the same sections as Standard's (Pi's tool
+    rules, the project's AGENTS.md through Pi's own loader, `<cwd>`), so the two engines' prompts
+    differ only in the tool list and tool names (test: `parity:` in botkins-next-engine.test.mjs).
+    Since every agent sets `system`, the engine's model-family prompts never apply.
+  - *Gateway clean-up.* Next's connections use the gateway's `/next/...` routes, which take out what
+    the engine adds on its own (harness/next-scrub.mjs, pinned to `ENGINE.version`): its `# Your Model`
+    block, its date and `<env>` block, its worktree hint, any tool that names the engine and the
+    engine's sentence in the shell tool. Other text after the Botkins prompt, or a system message that
+    isn't the Botkins prompt, is dropped and logged by size (fail closed). The model never receives
+    a system message or tool that names the engine.
   - *Reach.* The session's rules deny the engine's code runner, skills, web search, browser, subagents
-    and `opencode_*` tools. Its `worktree_remove` tool is tied to its `edit` permission, so it asks
-    like a file change. Botkins' tools, `update_plan` and `subagent_run` come through the bridge.
+    and `opencode_*` tools. Botkins' tools, `update_plan` and `subagent_run` come through the bridge.
   - *Auth.* The engine's providers are Botkins' gateway connections (`engineProviders`), holding only
     the run's gateway secret, in a 0600 config that is removed when the engine stops. A connection
     whose API the engine can't speak is left out. Each session's connections are its own entries
