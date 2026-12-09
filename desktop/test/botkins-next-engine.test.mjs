@@ -170,6 +170,20 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
       request.on("close", () => streams.delete(response));
       return;
     }
+    // With log.reloadMs set, the engine loads a rewritten config that long after it changes, lists
+    // what it has loaded, and refuses a model it hasn't, as the real one does ("Model unavailable").
+    if (log.reloadMs !== undefined) {
+      const text = existsSync(configFile) ? readFileSync(configFile, "utf8") : "{}";
+      if (text !== log.seenConfig) {
+        log.seenConfig = text;
+        // The config the engine started with is loaded from the start.
+        if (!log.loaded) log.loaded = JSON.parse(text).providers ?? {};
+        else setTimeout(() => log.seenConfig === text && (log.loaded = JSON.parse(text).providers ?? {}), log.reloadMs);
+      }
+      const has = (ref) => Boolean(log.loaded?.[ref?.providerID]?.models?.[ref?.id]);
+      if (path === "/api/model") return send(200, { data: Object.entries(log.loaded ?? {}).flatMap(([providerID, p]) => Object.keys(p.models ?? {}).map((id) => ({ id, modelID: id, providerID }))) });
+      if (body?.model && /^\/api\/session(\/[^/]+\/model)?$/.test(path) && request.method === "POST" && !has(body.model)) return send(400, { message: "Model unavailable: " + body.model.providerID + "/" + body.model.id });
+    }
     if (path === "/api/mcp") return send(200, { data: [...log.mcp.keys()].map((name) => ({ name, status: { status: "connected" } })) });
     if (path === "/api/agent") {
       const config = existsSync(configFile) ? JSON.parse(readFileSync(configFile, "utf8")) : { agents: {} };
@@ -769,6 +783,51 @@ test("/model to another connection mid-chat gives the engine that connection and
   assert.ok(next.connections.has("botkins-other"));
   await session.send({ prompt: "Again" });
   assert.equal(next.registry.get(session.engineId)?.routes.get("botkins-other"), "/claude/s/chat-1/v1");
+});
+
+test("/model to a connection the engine hasn't loaded yet waits until it has, then names it", async (t) => {
+  const { provider, next, log, dirs } = await nextSetup(t);
+  log.reloadMs = 300;
+  const session = await provider.openSession(spec());
+  await session.send({ prompt: "Hi" });
+  const other = inference();
+  other.providers.push({ name: "botkins-other", config: { ...other.providers[0].config, baseUrl: new URL(other.providers[0].config.baseUrl).origin + "/claude/s/chat-1/v1" } });
+  await session.switchModel({ ...session.model, source: "botkins-other" }, other);
+  assert.ok(JSON.parse(readFileSync(dirs.file, "utf8")).providers["botkins-other"]);
+  await session.send({ prompt: "Again" });
+  assert.equal(log.prompts.at(-1).model.providerID, "botkins-other");
+  // A grown model list on a known connection is waited for too, and a write that adds nothing isn't.
+  const grown = structuredClone(other);
+  grown.providers[0].config.models.push({ ...grown.providers[0].config.models[0], id: "claude-new" });
+  await session.switchModel({ ...session.model, source: grown.providers[0].name, model: "claude-new" }, grown);
+  assert.equal(log.sessions.get(session.engineId).model.id, "claude-new");
+  assert.equal(next.addConnections(session.spec), false);
+});
+
+test("a connection no live session uses leaves the engine's config when the next session opens; one still in use stays", async (t) => {
+  const { provider, next, dirs } = await nextSetup(t);
+  const providersOf = () => Object.keys(JSON.parse(readFileSync(dirs.file, "utf8")).providers).sort();
+  const a = await provider.openSession(spec());
+  await a.send({ prompt: "Hi" });
+  const extra = inference();
+  extra.providers.push({ name: "botkins-signed-in", config: { ...extra.providers[0].config } });
+  const b = await provider.openSession(spec({ sessionId: "chat-b", inference: extra }));
+  await b.send({ prompt: "Hi" });
+  assert.ok(providersOf().includes("botkins-signed-in"));
+  // Signed out: b's next turn comes without it, so it leaves the config while a's connections stay.
+  await b.switchModel(b.model, inference());
+  assert.ok(!providersOf().includes("botkins-signed-in"));
+  assert.ok(providersOf().includes("botkins-claude"));
+  // A session leaving changes nothing (the next chat on these writes nothing); the next session that
+  // opens without a connection no live session uses takes it out.
+  await b.switchModel(b.model, extra);
+  await a.close({ discard: true });
+  await b.close({ discard: true });
+  assert.ok(providersOf().includes("botkins-signed-in"), "kept while no session opens");
+  const c = await provider.openSession(spec({ sessionId: "chat-c" }));
+  await c.send({ prompt: "Hi" });
+  assert.ok(!next.connections.has("botkins-signed-in"));
+  assert.ok(!providersOf().includes("botkins-signed-in"));
 });
 
 test("a managed copy that is a prerelease or custom build is refused too", async (t) => {
@@ -1901,8 +1960,12 @@ test("Next enforces ask-mode reads, readOnly MCP metadata, persistent plans + hi
     ],
   });
   assert.doesNotMatch(reply.text, new RegExp(MCP_TOKEN), "MCP bearer secret scrubbed from reply");
-  assert.match(log.prompts.at(-1).text, /Attached:\n- \/work\/src/, "attached directory is included in prompt text");
-  assert.deepEqual(log.prompts.at(-1).files, [{ uri: "file:///work/a.txt", name: "a.txt" }]);
+  // Every attachment goes by path, in Standard's words; a non-image file is never a file part.
+  assert.match(log.prompts.at(-1).text, /\n\nAttached:\n- \/work\/a\.txt\n- \/work\/src$/, "every attachment's path is in the prompt text");
+  assert.equal(log.prompts.at(-1).files, undefined);
+  await s1.send({ prompt: "Look", attachments: [{ name: "shot.png", path: "/work/shot.png", kind: "file" }, { name: "spec.pdf", path: "/work/spec.pdf", kind: "file" }] });
+  assert.match(log.prompts.at(-1).text, /\n\nAttached:\n- \/work\/shot\.png\n- \/work\/spec\.pdf$/);
+  assert.deepEqual(log.prompts.at(-1).files, [{ uri: "file:///work/shot.png", name: "shot.png" }], "only the image goes as a file part");
 
   // Verify permission metadata for native read and readOnlyHint MCP tool
   s1.turn = { posted: true };
@@ -2108,6 +2171,57 @@ test("the Next '/' menu lists MCP servers with the tools the session saw and una
   const { servers, choices } = await session.inventory();
   assert.deepEqual(servers, [{ name: "docs", status: "connected" }, { name: "slack", status: "unavailable" }]);
   assert.ok(choices.some((choice) => choice.kind === "Tool" && choice.name === "search" && choice.source === "docs"));
+});
+
+test("the Next '/' menu lists every tool of a connected MCP server, not only those already called", async (t) => {
+  const { provider } = await nextSetup(t);
+  const local = { type: "stdio", command: process.execPath, args: [new URL("./fixtures/mcp-app-server.mjs", import.meta.url).pathname] };
+  const session = await provider.openSession(spec({ sessionId: "menu-full", mcpServers: { local } }));
+  await session.send({ prompt: "Hi" });
+  const tools = (choices) => choices.filter((c) => c.kind === "Tool" && c.source === "local").map((c) => c.name);
+  const first = await session.inventory();
+  assert.ok(tools(first.choices).includes("get_time") && tools(first.choices).includes("set_alarm"), tools(first.choices).join(","));
+  assert.equal(first.choices.find((c) => c.name === "get_time").description.length > 0, true);
+  // Listed once per session and server while its config stays the same.
+  const cached = session.mcpToolLists.get("local");
+  await session.inventory();
+  assert.equal(session.mcpToolLists.get("local"), cached);
+});
+
+test("a typed command never waits on an MCP server's tool listing, and a failed listing isn't retried at once", async (t) => {
+  const { provider } = await nextSetup(t);
+  const local = { type: "stdio", command: process.execPath, args: [new URL("./fixtures/mcp-app-server.mjs", import.meta.url).pathname] };
+  const session = await provider.openSession(spec({ sessionId: "menu-typed", mcpServers: { local } }));
+  await session.send({ prompt: "Hi" });
+  await session.inventory({ tools: false });
+  assert.equal(session.mcpToolLists?.get("local"), undefined, "a command lookup lists no server");
+  // A /tool: named mid-sentence still gets the full list, so a tool not yet called is found.
+  const { resolvePrompt } = await import("../desktop/providers/commands.mjs");
+  await resolvePrompt(session, "please use /tool:get_time for this", {}, {}, {});
+  assert.ok(session.mcpToolLists?.get("local"), "listed for a mid-sentence /tool:");
+  session.mcpToolLists = undefined;
+  // A listing that fails stands for a while: the next menu doesn't wait on the server again.
+  session.mcpToolLists = new Map([["local", { key: JSON.stringify(session.mcpResolved.local), listing: Promise.resolve(null) }]]);
+  await session.inventory();
+  const failed = session.mcpToolLists.get("local");
+  assert.ok(failed.failedAt);
+  await session.inventory();
+  assert.equal(session.mcpToolLists.get("local"), failed);
+});
+
+test("the engine keeps its connections when the last session leaves, and stops waiting for a model taken out again", async (t) => {
+  const { provider, next, dirs } = await nextSetup(t);
+  const session = await provider.openSession(spec());
+  await session.send({ prompt: "Hi" });
+  const written = readFileSync(dirs.file, "utf8");
+  await session.close({ discard: true });
+  assert.equal(next.live.size, 0);
+  assert.deepEqual(JSON.parse(readFileSync(dirs.file, "utf8")).providers, JSON.parse(written).providers, "no session open: the connections stay");
+  // A wait for a model a later write took out ends at once.
+  const api = await next.running;
+  const started = Date.now();
+  await next.awaitModels(Promise.resolve(api), ["botkins-gone\nnope"], 5000);
+  assert.ok(Date.now() - started < 1000, String(Date.now() - started));
 });
 
 test("Next usage carries the 1-hour cache writes and the model that answered, only when the provider said them", async (t) => {
