@@ -488,21 +488,23 @@ export class NextSession extends OpenCodeSession {
     const reply = super.permissionReply(api, request);
     return (decision, message) => {
       if (decision === "once") {
-        const [tool, server] = this.toolName(request.action);
+        // Per server, not per tool: the engine's action names a tool as it sanitized it (dots and
+        // other marks as _), the server sees its own name; the engine already asked for this tool.
+        const [, server] = this.toolName(request.action);
         if (server) {
           const grants = (this.mcpGrants ??= []);
-          grants.push({ server, tool, until: Date.now() + MCP_GRANT_MS });
+          grants.push({ server, until: Date.now() + MCP_GRANT_MS });
           if (grants.length > 64) grants.shift();
         }
       }
       return reply(decision, message);
     };
   }
-  /** Takes one unexpired grant for `tool` on `server`, if there is one. */
-  takeMcpGrant(server, tool) {
+  /** Takes one unexpired grant for a call on `server`, if there is one. */
+  takeMcpGrant(server) {
     const now = Date.now();
     const grants = (this.mcpGrants ??= []).filter((grant) => grant.until > now);
-    const index = grants.findIndex((grant) => grant.server === server && grant.tool === tool);
+    const index = grants.findIndex((grant) => grant.server === server);
     this.mcpGrants = index < 0 ? grants : grants.filter((_, i) => i !== index);
     return index >= 0;
   }
@@ -835,7 +837,8 @@ export class NextEngine extends OpenCodeProvider {
     const { oauthId, url, headers, ...rest } = server;
     const relay = await (this.signInRelay ??= DirectMcpOAuth.listen());
     const routes = (this.signInRoutes ??= new Map());
-    const key = JSON.stringify([name, oauthId, url, headers ?? null]);
+    // One route per folder too: sessions in other folders never share its approvals.
+    const key = JSON.stringify([session.location?.directory ?? "", name, oauthId, url, headers ?? null]);
     let route = routes.get(key);
     if (!route) {
       // A tool call through the relay needs this run's say-so: a session that allows everything, or
@@ -846,8 +849,8 @@ export class NextEngine extends OpenCodeProvider {
         passthrough: true,
         takeGrant: (params) => {
           for (const owner of [...route.owners].reverse()) {
-            if (owner.closed) continue;
-            if (owner.spec.approval === "all" || owner.takeMcpGrant(name, params?.name)) return new AbortController().signal;
+            if (owner.closed || owner.parked || !owner.turn) continue;
+            if (owner.spec.approval === "all" || owner.takeMcpGrant(name)) return new AbortController().signal;
           }
           return null;
         },

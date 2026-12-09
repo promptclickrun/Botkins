@@ -53,9 +53,13 @@ const freePort = () =>
 export function sessionRules(approval, { plan = false, bridge, servers = [], others = [] } = {}) {
   const rule = (action, effect) => ({ action, resource: "*", effect });
   const own = new Set(servers);
+  const closed = others.filter((name) => !own.has(name) && !name.startsWith(BRIDGE_PREFIX));
+  const ownRule = (name) => rule(name + "_*", approval === "all" ? "allow" : "ask");
   return [
     ...(approval === "all" ? [rule("*", "allow")] : [rule("shell", "ask"), rule("edit", "ask"), rule("external_directory", "ask"), ...servers.map((name) => rule(name + "_*", "ask"))]),
-    ...others.filter((name) => !own.has(name) && !name.startsWith(BRIDGE_PREFIX)).map((name) => rule(name + "_*", "deny")),
+    ...closed.map((name) => rule(name + "_*", "deny")),
+    // A closed server's name can begin one of this session's own (git, git_hub): its own come after.
+    ...(closed.length ? servers.filter((name) => closed.some((other) => name.startsWith(other + "_"))).map(ownRule) : []),
     ...(plan ? [rule("edit", "deny")] : []),
     // Other sessions' bridges are in the same folder: closed to this one. Its own never asks.
     rule(BRIDGE_PREFIX + "*", "deny"),
@@ -456,6 +460,12 @@ export class OpenCodeSession extends ProviderSession {
     this.appliedAgent = info.agent;
     await this.instruct(api, info);
     provider.attach(this);
+    // Another session may have added a server to the folder while this one started: its rules close it now.
+    const settled = this.rules();
+    if (!isDeepStrictEqual(this.appliedRules, settled)) {
+      await api.patch("/api/session/" + info.id, { permissions: settled });
+      this.appliedRules = structuredClone(settled);
+    }
     return info.id;
   }
   /** Adds the MCP servers and the bridge to the folder; a server the engine refuses is listed as unavailable. */
@@ -812,7 +822,8 @@ export class OpenCodeSession extends ProviderSession {
   toolName(raw) {
     const name = String(raw ?? "tool");
     if (name.startsWith(this.bridgeName + "_")) return [name.slice(this.bridgeName.length + 1)];
-    const server = Object.keys(this.spec.mcpServers ?? {}).find((s) => name.startsWith(s + "_"));
+    // The longest server name that begins the action (git_hub before git).
+    const server = Object.keys(this.spec.mcpServers ?? {}).filter((s) => name.startsWith(s + "_")).sort((a, b) => b.length - a.length)[0];
     return server ? [name.slice(server.length + 1), server] : [name];
   }
   /** Answers one engine permission request: "once" or "reject", with an optional message for the model. */
@@ -1320,8 +1331,14 @@ export class OpenCodeProvider extends ModelProvider {
       if (session === except || !session.sessionId || !session.appliedRules || (session.location?.directory ?? "") !== dir) return;
       const rules = session.rules();
       if (isDeepStrictEqual(session.appliedRules, rules)) return;
-      await api.patch("/api/session/" + session.sessionId, { permissions: rules }).catch(() => {});
-      session.appliedRules = structuredClone(rules);
+      try {
+        await api.patch("/api/session/" + session.sessionId, { permissions: rules });
+        session.appliedRules = structuredClone(rules);
+      } catch {
+        // Not applied: the session syncs its rules again before its next request goes out.
+        session.appliedRules = null;
+        session.needsSync = true;
+      }
     }));
   }
   attach(session) {

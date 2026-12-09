@@ -188,7 +188,7 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
     if ((m = match("/api/session/([^/]+)"))) {
       const info = log.sessions.get(m[1]);
       if (request.method === "GET") return info ? send(200, { data: info }) : send(404, { message: "Session not found" });
-      if (request.method === "PATCH") return Object.assign(info, body), send(204);
+      if (request.method === "PATCH") return log.failPatch === m[1] ? send(500, { message: "busy" }) : (Object.assign(info, body), send(204));
       if (request.method === "DELETE") return log.sessions.delete(m[1]), send(204);
     }
     if ((m = match("/api/session/([^/]+)/environment"))) {
@@ -955,6 +955,37 @@ test("an MCP server another chat put in the same folder is closed to this one, e
   const third = await provider.openSession(spec({ sessionId: "chat-c", approval: "all", mcpServers: { github: { type: "http", url: "https://github.example/mcp" } } }));
   await third.send({ prompt: "Hi" });
   assert.ok(log.requests.slice(before).some(([m, p, body]) => m === "PATCH" && p === "/api/session/" + mine.sessionId && JSON.stringify(body).includes("github_*")));
+});
+
+test("folder MCP rules: a closed server's name never shuts this session's own, and a failed refresh resyncs", async (t) => {
+  const { sessionRules } = await import("../desktop/providers/opencode/index.mjs");
+  const effect = (rules, action) => rules.filter((rule) => rule.action === "*" || rule.action === action || (rule.action.endsWith("*") && action.startsWith(rule.action.slice(0, -1)))).at(-1)?.effect;
+  for (const approval of ["all", "ask"]) {
+    const rules = sessionRules(approval, { servers: ["git_hub"], others: ["git", "git_hub"] });
+    assert.equal(effect(rules, "git_hub_list_issues"), approval === "all" ? "allow" : "ask", approval);
+    assert.equal(effect(rules, "git_status"), "deny", approval);
+  }
+  const { provider, log } = await nextSetup(t);
+  const mine = await provider.openSession(spec({ approval: "all", mcpServers: {} }));
+  await mine.send({ prompt: "Hi" });
+  // The engine refuses the refresh: the session syncs again before its next request.
+  log.failPatch = mine.sessionId;
+  const other = await provider.openSession(spec({ sessionId: "chat-b", approval: "all", mcpServers: { linear: { type: "http", url: "https://linear.example/mcp" } } }));
+  await other.send({ prompt: "Hi" });
+  assert.equal(mine.needsSync, true);
+  log.failPatch = null;
+  const before = log.requests.length;
+  await mine.send({ prompt: "Again" });
+  assert.ok(log.requests.slice(before).some(([m, p, body]) => m === "PATCH" && p === "/api/session/" + mine.sessionId && JSON.stringify(body).includes("linear_*")));
+});
+
+test("an approved call on a renewing MCP server passes the relay even when the engine renamed the tool", async (t) => {
+  const { provider } = await nextSetup(t);
+  const session = await provider.openSession(spec({ approval: "ask", mcpServers: { linear: { type: "http", url: "https://linear.example/mcp", oauthId: "cred-1" } } }));
+  // The engine's action for a tool named "issues.list".
+  await session.permissionReply(null, { action: "linear_issues_list", sessionID: "x", id: "p" })("once");
+  assert.equal(session.takeMcpGrant("linear"), true);
+  assert.equal(session.takeMcpGrant("linear"), false, "one call per approval");
 });
 
 test("Next sessions without a renewing sign-in still get the current token when they open", async (t) => {
