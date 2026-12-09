@@ -166,14 +166,15 @@ test("tasks a bot adds during unattended work wait in Later and say who added th
   assert.match(tasks.prompt(tasks.get(tasks.save({ title: "Mine" }))), /from the person's task board/);
 });
 
-test("one tick starts as many ready tasks as the limits allow: 6 at once and 3 per bot by default, the settings after", async (t) => {
+test("one tick starts every ready task by default (no limit), and only as many as a cap the person sets", async (t) => {
   const { ws, tasks, pip, scout } = setup(t);
   const third = ws.state.bots[2].id;
-  const many = [pip, pip, pip, pip, scout, scout, scout, third].map((botId, i) => tasks.save({ title: "Many " + i, botId, status: "ready" }));
+  const many = [...Array(20).fill(pip), ...Array(5).fill(scout), third].map((botId, i) => tasks.save({ title: "Many " + i, botId, status: "ready" }));
   tasks.tick();
   const working = () => tasks.all.filter((x) => x.status === "working");
-  assert.equal(working().length, 6, "six at once on the computer by default");
-  assert.equal(working().filter((x) => x.botId === pip).length, 3, "three per bot by default");
+  assert.equal(working().length, 26, "every ready task starts: no limit on the computer");
+  assert.equal(working().filter((x) => x.botId === pip).length, 20, "no limit for one bot either");
+  assert.equal(new Set(working().map((x) => x.chatId)).size, 26, "each in its own chat");
   await settle(ws);
   for (const id of many) tasks.remove(id);
   ws.setPreferences({ tasksMax: 2, tasksPerBot: 1 });

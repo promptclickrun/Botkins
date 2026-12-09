@@ -43,10 +43,8 @@ export const PROJECT_COORDINATOR = "project-coordinator-v1";
 export const COORDINATOR_CALLS = ["setProjectCoordinator", "projectBrief", "setProjectBrief", "projectThreadStatus", "startProjectThread"];
 export const MAX_BRIEF = 20_000;
 const MAX_PROMPT = 32_000;
-/** Threads a coordinator may start in one turn. */
-export const MAX_THREADS_PER_TURN = 6;
-/** Open threads the coordinator started that may run in a project at once. */
-export const MAX_OPEN_THREADS = 12;
+/** Threads a coordinator may start in one turn: a guard against a runaway reply, not a throttle. Open threads have no cap. */
+export const MAX_THREADS_PER_TURN = 32;
 export const WAKE_LIMIT = 12;
 export const WAKE_WINDOW_MS = 60 * 60_000;
 /** A wake that would start from work its own wake chain began this many levels deep is not sent. */
@@ -270,10 +268,6 @@ export class Coordinator {
     const bot = this.ws.bot(botId);
     if (bot.hidden) throw new Error("Choose one of your bots.");
     assertProject(this.ws.state, bot, project);
-    if (by === "coordinator") {
-      const open = this.ws.projects.chats(project.id).filter((c) => c.thread?.by === "coordinator" && ["working", "needs-you"].includes(threadState(this.ws, c))).length;
-      if (open >= MAX_OPEN_THREADS) throw new Error("This project has " + open + " threads you started still running. Wait for some to finish first.");
-    }
     let chatId;
     if (where === "chat") {
       chatId = this.ws.projects.startChat([bot.id], project.id);

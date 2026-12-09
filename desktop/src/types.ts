@@ -3991,14 +3991,14 @@ export type Preferences = {
   proactive?: ProactiveSettings;
   /** Settings › Storage › Automatic workspace pruning (desktop/workspace-prune.mjs). Off by default. */
   workspacePrune?: WorkspacePruneSettings;
-  /** Task Board tasks that run at once on the computer, 1 to 16, when the person set it (desktop/task-limits.mjs). */
+  /** Task Board tasks that run at once on the computer when the person set a cap; 0 is unlimited (desktop/task-limits.mjs). Unset means the environment's, else unlimited. */
   tasksMax?: number;
-  /** Task Board tasks that one bot runs at once, 1 to 8, when the person set it. */
+  /** Task Board tasks that one bot runs at once when the person set a cap; 0 is unlimited. */
   tasksPerBot?: number;
   /** Opt-in migration: hand existing bot-created tasks in Review to their creator bot. */
   tasksCreatorReviewExisting?: boolean;
 };
-/** The Task Board's limits in force, and each one's value without the person's setting (the environment's, else the default). Missing on an older computer. */
+/** The Task Board's limits in force, and each one's value without the person's setting (the environment's, else unlimited). 0 is unlimited. Missing on an older computer. */
 export type TaskLimits = { tasksMax: number; tasksPerBot: number; defaults: { tasksMax: number; tasksPerBot: number } };
 export type ProactiveWatch = "runs" | "tasks" | "requests" | "context";
 /** The computer's switch for the Proactive agent. Off pauses every bot's agent without forgetting its settings. */

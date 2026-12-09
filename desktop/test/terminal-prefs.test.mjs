@@ -627,21 +627,26 @@ test("preferences: autoSummarize takes off or 5 to 30 turns", { skip }, async (t
   assert.equal(workspace.state.settings.autoSummarize, 0);
 });
 
-test("preferences: tasksMax and tasksPerBot take a number in range, or default", { skip }, async (t) => {
+test("preferences: tasksMax and tasksPerBot are unlimited by default, and take a number, unlimited, or default", { skip }, async (t) => {
   const { botkins, workspace } = await service(t);
-  assert.deepEqual((await botkins(["preferences", "show", "tasksMax", "--json"])).json(), { tasksMax: 6 });
-  assert.equal((await botkins(["preferences", "show", "tasksPerBot"])).out, "3\n");
+  assert.deepEqual((await botkins(["preferences", "show", "tasksMax", "--json"])).json(), { tasksMax: 0 }, "0 is unlimited");
+  assert.equal((await botkins(["preferences", "show", "tasksPerBot"])).out, "unlimited\n");
   assert.equal((await botkins(["preferences", "set", "tasksPerBot", "3"])).exit, 0);
-  assert.equal((await botkins(["preferences", "set", "tasksMax", "12"])).exit, 0);
-  assert.deepEqual([workspace.state.settings.tasksMax, workspace.state.settings.tasksPerBot], [12, 3]);
-  for (const [key, word] of [["tasksMax", "17"], ["tasksMax", "0"], ["tasksPerBot", "9"], ["tasksPerBot", "many"]]) {
+  assert.equal((await botkins(["preferences", "set", "tasksMax", "40"])).exit, 0, "a cap above the old ceiling of 16");
+  assert.deepEqual([workspace.state.settings.tasksMax, workspace.state.settings.tasksPerBot], [40, 3]);
+  assert.equal((await botkins(["preferences", "show", "tasksMax"])).out, "40\n");
+  for (const [key, word] of [["tasksMax", "lots"], ["tasksMax", "10000"], ["tasksPerBot", "many"], ["tasksPerBot", "2.5"]]) {
     const refused = await botkins(["preferences", "set", key, word]);
     assert.notEqual(refused.exit, 0);
-    assert.match(refused.err, new RegExp(key + " takes a number from 1 to (16|8), or default"));
+    assert.match(refused.err, new RegExp(key + " takes a number from 1 to 9999, unlimited, or default"));
   }
+  assert.equal((await botkins(["preferences", "set", "tasksMax", "unlimited"])).exit, 0);
+  assert.equal(workspace.state.settings.tasksMax, 0, "unlimited is saved as 0, and beats an environment cap");
   assert.equal((await botkins(["preferences", "set", "tasksMax", "default"])).exit, 0);
   assert.equal(Object.hasOwn(workspace.state.settings, "tasksMax"), false, "default clears the setting");
   assert.equal(workspace.state.settings.tasksPerBot, 3);
+  assert.equal((await botkins(["preferences", "set", "tasksPerBot", "0"])).exit, 0);
+  assert.equal(workspace.state.settings.tasksPerBot, 0);
 });
 
 test("preferences: toolCallTimeoutMinutes takes off or 1 to 240 minutes", { skip }, async (t) => {

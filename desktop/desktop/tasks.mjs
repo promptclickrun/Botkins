@@ -32,7 +32,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { textField } from "./panels.mjs";
 import { askToSchedule, scriptInvocation } from "./script-commands.mjs";
 import { shownText } from "./shown-text.mjs";
-import { taskLimits } from "./task-limits.mjs";
+import { atLimit, taskLimits } from "./task-limits.mjs";
 import { canUseProject, projectRefusal } from "./access.mjs";
 import { turnLive } from "./child-work.mjs";
 import { scopedChat } from "./scoped-chats.mjs";
@@ -1507,8 +1507,8 @@ export class Tasks {
     if (notifyOpts) this.notifyCreator(task, notifyOpts);
   }
   /**
-   * Starts the most urgent Ready tasks, as many as the limits allow (desktop/task-limits.mjs): Tasks at once on the
-   * whole computer, and Tasks at once per bot. Each task runs in its own chat, so one bot's tasks run side by side.
+   * Starts the most urgent Ready tasks: all of them by default, or as many as the person's limits allow
+   * (desktop/task-limits.mjs): Tasks at once on the whole computer, and Tasks at once per bot. Each task runs in its own chat, so one bot's tasks run side by side.
    */
   tick(now = Date.now()) {
     if (this.ws.closing) return;
@@ -1532,9 +1532,9 @@ export class Tasks {
       .sort((a, b) => rank(b) - rank(a) || this.all.indexOf(b) - this.all.indexOf(a));
     let count = running.length;
     for (const next of ready) {
-      if (count >= tasksMax || this.ws.closing) break;
+      if (atLimit(count, tasksMax) || this.ws.closing) break;
       const botId = runner(next);
-      if ((perBot.get(botId) ?? 0) >= tasksPerBot) continue;
+      if (atLimit(perBot.get(botId) ?? 0, tasksPerBot)) continue;
       try {
         this.start(next.id);
       } catch (error) {
