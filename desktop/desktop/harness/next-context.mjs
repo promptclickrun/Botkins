@@ -3,7 +3,7 @@
 // `context` hook) and stale tool output cleared (planMicroCompaction, the Standard engine's
 // micro-compaction). The engine keeps the whole conversation; only what is sent is changed, in the
 // gateway, for the three formats its /next routes carry (Anthropic Messages, OpenAI Chat
-// Completions and Responses).
+// Completions and Responses). Tool output is cleared before images are counted.
 //
 // Both stay cache-safe as on Standard: each session (by its bridge name) remembers which images it
 // left out and which tool results it cleared, so every later request carries the same prefix until
@@ -258,12 +258,15 @@ export function compactNextResults(body, api, state, { cacheRetention = "short",
 }
 
 /**
- * Fits one Next request as the Standard engine fits its own: only the newest images, then stale
- * tool output cleared. `state` is the session's (NextContexts.state), or null without a bridge.
+ * Fits one Next request as the Standard engine fits its own: stale tool output cleared first (the
+ * session's earlier stubs, then any new batch), then only the newest of the images left. A cleared
+ * result's images are gone, so they never count toward the limit or move the cached prefix, as on
+ * Standard, whose cap sees the conversation with its context edits applied. `state` is the
+ * session's (NextContexts.state), or null without a bridge.
  */
 export function fitNextRequest(body, api, state, { cacheRetention = "short", now = Date.now() } = {}) {
-  const imagesLeftOut = capNextImages(body, api, state?.images ?? null);
   const compacted = compactNextResults(body, api, state, { cacheRetention, now });
+  const imagesLeftOut = capNextImages(body, api, state?.images ?? null);
   if (state) state.lastAt = now;
   return { ...compacted, imagesLeftOut };
 }

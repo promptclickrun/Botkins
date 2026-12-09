@@ -87,10 +87,12 @@ export class BotkinsHarnessProvider extends SessionPool {
   /**
    * Opens a session on the chosen engine. A conversation the other engine ran last starts its
    * engine's session again from Botkins' own transcript, so no turn is missing from it.
+   * An open with no turn (no handlers: a prewarm, the "/" menu) never changes the engine that owns
+   * the conversation and drops nothing: only a real turn does.
    */
   async openSession(spec) {
     const engine = this.engineFor();
-    if (!spec.temporary && spec.sessionId) {
+    if (!spec.temporary && spec.sessionId && spec.handlers) {
       const last = this.engines.get(spec.sessionId)?.engine;
       if (last && last !== engine) {
         if (engine === 'next') { await super.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); await this.next.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); this.next.sessions.delete(spec.sessionId); }

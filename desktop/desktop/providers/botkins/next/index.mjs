@@ -5,7 +5,7 @@ import { OpenCodeProvider, OpenCodeSession } from "../../opencode/index.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "../../pi/plan.mjs";
 import { missingConversation, serversWithTokens } from "../../sessions.mjs";
 import { skillSupport } from "../../skills.mjs";
-import { AGENT, agentId, COMPACTION_SYSTEM, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, providerScope, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
+import { AGENT, agentId, COMPACTION_SYSTEM, engineCompaction, sharedCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, providerScope, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
 import { EngineInstall } from "./install.mjs";
 import { trustedPrompts } from "../../../harness/next-scrub.mjs";
 import { STABLE_BRIDGE } from "../../../harness/next-names.mjs";
@@ -44,6 +44,9 @@ const MAX_HOOK_REWRITES = 2;
 
 /** How long a rewritten config has to show the session's agent before the session starts anyway. */
 const AGENT_WAIT_MS = 10000;
+
+/** Events that come between two parts of the same reply text, so they don't show its held-back tail. */
+const STREAM_QUIET = new Set(["assistant.reasoning_delta", "assistant.reasoning", "assistant.intent", "tool.execution_progress", "tool.shell_output", "task.changed"]);
 
 /**
  * The engine's own name, said the Botkins way: no message from the engine names it. Applied to
@@ -97,8 +100,66 @@ export class NextSession extends OpenCodeSession {
     this.sendTiming = null;
   }
   emit(type, data, id, agentId) {
+    const field = type === "assistant.message_delta" ? "deltaContent" : type === "tool.shell_output" ? "text" : null;
+    if (field && typeof data?.[field] === "string") {
+      // A secret split across two deltas is whole in the joined live text and its recovery draft,
+      // so each stream holds back a tail long enough to hide one until the next delta or its end.
+      const toolCallId = field === "text" ? data.toolCallId : undefined;
+      const shown = this.streamText((toolCallId ?? "reply") + "\n" + (agentId ?? ""), data[field], toolCallId, agentId);
+      if (shown) super.emit(type, { ...scrubDetails(this, data), [field]: shown }, id, agentId);
+      return;
+    }
+    // A tool call, usage or any other step ends the reply text before it: show its held tail first.
+    // A shell command's output ends with its tool.
+    if (type === "tool.execution_complete") this.flushStreams((held) => held.toolCallId === data?.toolCallId);
+    else if (!STREAM_QUIET.has(type)) this.flushStreams((held) => !held.toolCallId && held.agentId === agentId);
     const clean = data && typeof data === "object" ? scrubDetails(this, data) : data;
     super.emit(type, clean, id, agentId);
+  }
+  /**
+   * How many characters of a live stream to hold back: the longest form a known secret can take in
+   * text (credentials.mjs scrub: as it is, JSON-escaped, URL-encoded, base64), less one. Infinity
+   * when the secrets can't be read, so nothing shows before the end (where scrubText withholds it).
+   */
+  streamHold() {
+    try {
+      const { spec } = this;
+      const supplied = typeof spec.scrubSecrets === "function" ? spec.scrubSecrets() : spec.scrubSecrets;
+      const secrets = [...(supplied ?? []), ...(spec.inference?.providers ?? []).map((p) => p.config?.apiKey), ...(this.mcpSecrets ?? [])];
+      let longest = 0;
+      for (const secret of secrets) {
+        if (typeof secret !== "string" || !secret) continue;
+        longest = Math.max(longest, JSON.stringify(secret).length, encodeURIComponent(secret).length, Math.ceil(Buffer.byteLength(secret) / 3) * 4);
+      }
+      return Math.max(0, longest - 1);
+    } catch {
+      return Infinity;
+    }
+  }
+  /** Adds one delta to a live stream and returns the scrubbed text that can be shown now. */
+  streamText(key, delta, toolCallId, agentId) {
+    const streams = (this.liveStreams ??= new Map());
+    const text = (streams.get(key)?.text ?? "") + delta;
+    // A secret that starts before the cut ends inside `text` (the tail is one shorter than any secret),
+    // so it is whole here: move the cut back until scrubbing the two halves hides what scrubbing all does.
+    let cut = Math.max(0, text.length - this.streamHold());
+    const whole = scrubText(this, text);
+    while (cut > 0 && scrubText(this, text.slice(0, cut)) + scrubText(this, text.slice(cut)) !== whole) cut--;
+    streams.set(key, { text: text.slice(cut), toolCallId, agentId });
+    return cut ? scrubText(this, text.slice(0, cut)) : "";
+  }
+  /** Shows what the live streams `which` picks (all of them by default) held back, scrubbed. */
+  flushStreams(which = () => true) {
+    const streams = this.liveStreams;
+    if (!streams?.size) return;
+    for (const [key, held] of [...streams]) {
+      if (!which(held)) continue;
+      streams.delete(key);
+      if (!held.text) continue;
+      const text = scrubText(this, held.text);
+      if (held.toolCallId) super.emit("tool.shell_output", { toolCallId: held.toolCallId, text }, undefined, held.agentId);
+      else super.emit("assistant.message_delta", { deltaContent: text }, undefined, held.agentId);
+    }
   }
   scrubOutput(text) {
     return scrubText(this, text);
@@ -145,6 +206,7 @@ export class NextSession extends OpenCodeSession {
   }
   onAbort() {
     abortBridgeTools(this);
+    this.flushStreams();
   }
   async formatFailure(raw) {
     const said = this.provider.say(raw);
@@ -164,7 +226,17 @@ export class NextSession extends OpenCodeSession {
     if (cancelBridgeTool(this, id, reason)) return true;
     return await super.cancelTool(id, reason);
   }
-  onStepUsage(tokens) {
+  /**
+   * The gateway gives every cache mark of a Claude request (Anthropic Messages: a Claude plan or
+   * key, Copilot's Claude) a 1-hour ttl when the longer cache is on (harness/gateway.mjs
+   * applyLongCache) and the engine sets none of its own, so then all of a step's writes are 1h.
+   */
+  cacheWrite1h(cacheWrite) {
+    if (this.spec.cacheRetention !== "long") return 0;
+    const entry = (this.spec.inference?.providers ?? []).find((p) => p?.name === this.model?.source);
+    return entry?.config?.api === "anthropic-messages" ? cacheWrite : 0;
+  }
+  onStepUsage(tokens, cacheWrite1h = 0) {
     const turn = this.turn;
     if (!turn || !tokens) return;
     const m = (turn.meter ??= { requests: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, apiCost: 0, priced: true, startedAt: turn.started ?? Date.now() });
@@ -185,6 +257,7 @@ export class NextSession extends OpenCodeSession {
         output,
         cacheRead,
         cacheWrite,
+        cacheWrite1h,
         ...(spec?.speed && { speed: spec.speed }),
       },
       spec?.overrides,
@@ -235,7 +308,7 @@ export class NextSession extends OpenCodeSession {
     this.provider.results.set(this.bridgeName, this.resultFilter);
     this.provider.timings.set(this.bridgeName, this.timingHook);
     this.provider.timings.setRetention?.(this.bridgeName, spec.cacheRetention ?? "short");
-    if (!this.plan?.rows?.length) {
+    if (!this.planSet) {
       const saved = this.storedPlan();
       if (saved) this.plan = saved;
     }
@@ -314,7 +387,8 @@ export class NextSession extends OpenCodeSession {
     this.reusedWarm = false;
     this.needsSync = false;
     this.provider.detach(this);
-    if (!this.spec.temporary) this.provider.sessions.delete(this.spec.sessionId);
+    // Only the engine's session is gone: the saved plan and folder stay with the conversation.
+    if (!this.spec.temporary) this.forgetRef();
     this.sessionId = null;
     this.starting = null;
     return await super.session();
@@ -378,6 +452,8 @@ export class NextSession extends OpenCodeSession {
    */
   async permission(request) {
     if (!hasPreToolHook(this.spec)) return super.permission(request);
+    // A steer admitted while the hook below still runs voids this request (openAsk).
+    const epoch = this.askEpoch ?? 0;
     const api = await this.provider.serverIfRunning();
     const reply = this.permissionReply(api, request);
     const effect = this.baseEffect(request.action);
@@ -402,10 +478,10 @@ export class NextSession extends OpenCodeSession {
     // doesn't answer it), with the plugin's words on the card, as on the Standard engine's Gate.
     if (pre.ask) {
       if (!this.spec.handlers || !this.turn) return void reply("reject");
-      return this.askPermission(reply, hookAskCard(tool, args, pre.reason, server ? server + "-" + tool : tool));
+      return this.askPermission(reply, hookAskCard(tool, args, pre.reason, server ? server + "-" + tool : tool), epoch);
     }
     if (effect === "allow") return void reply("once");
-    return super.permission(request);
+    return super.permission(request, epoch);
   }
   /**
    * Opens the conversation ahead of its first message (a chat the person opened): the engine, its
@@ -487,13 +563,15 @@ export class NextSession extends OpenCodeSession {
       this.appliedEnv = null;
     }
   }
+  /** The saved plan, an empty one included (a cleared checklist), as the Standard engine keeps it. */
   storedPlan() {
     if (this.spec.temporary) return null;
     const record = this.provider.sessions?.get(this.id);
-    return record?.folder === this.spec.folder && record?.plan?.rows?.length ? record.plan : null;
+    return record?.folder === this.spec.folder && Array.isArray(record?.plan?.rows) ? record.plan : null;
   }
   async setPlan(plan) {
-    this.plan = toTodoResult(plan);
+    this.plan = toTodoResult(plan) ?? { rows: [], dependencies: [] };
+    this.planSet = true;
     if (!this.spec.temporary && this.provider.sessions) {
       const prev = this.provider.sessions.get(this.id);
       this.provider.sessions.set(this.id, { ...(prev && typeof prev === "object" ? prev : {}), folder: this.spec.folder, plan: this.plan });
@@ -501,9 +579,8 @@ export class NextSession extends OpenCodeSession {
     this.emit("session.todos_changed", {});
   }
   async todos() {
-    if (this.plan?.rows?.length) return this.plan;
-    const stored = this.storedPlan();
-    return stored ?? (await super.todos());
+    if (this.planSet) return this.plan;
+    return this.storedPlan() ?? (await super.todos());
   }
   async switchModel(selection) {
     this.model = { ...selection };
@@ -529,6 +606,7 @@ export class NextSession extends OpenCodeSession {
       error.message = scrubText(this, error.message);
       throw error;
     } finally {
+      this.flushStreams();
       this.sendTiming = null;
       this.reusedWarm = false;
       // Released during the turn: let go once it has ended.
@@ -845,10 +923,8 @@ export class NextEngine extends OpenCodeProvider {
     const scopes = [...this.scoped.values()];
     const providers = Object.assign({}, ...scopes.map((scope) => scope.providers));
     // The engine has one compaction setting: Botkins' is the computer's, the same for every chat.
-    // Its kept tokens follow the smallest live window, so no chat keeps more than fits its own.
-    const windows = scopes.map((scope) => Number(scope.compaction?.contextWindow)).filter((w) => Number.isFinite(w) && w > 0);
-    const latest = scopes.at(-1)?.compaction;
-    const compaction = latest && { ...latest, contextWindow: windows.length ? Math.min(...windows) : undefined };
+    // Its kept tokens are set only when every live chat would keep the same; else the engine's default.
+    const compaction = sharedCompaction(scopes.map((scope) => scope.compaction));
     const config = engineConfig({ providers, agents: this.agentPrompts, compaction, defaultAgent: this.agentPrompts.size ? [...this.agentPrompts.keys()].at(-1) : AGENT });
     const text = JSON.stringify(config, null, 2);
     if (!force && this.writtenConfig === text && existsSync(this.dirs.file)) return false;

@@ -927,9 +927,11 @@ function failure(code, detail) {
  *                         send. Without a pool, or when the hand-over fails, a run is started for
  *                         the request.
  * @param options.relay    A ClaudeRelay (optional; pass false to bypass relay, or omit to use an ephemeral relay on cold runs).
+ * @param options.cacheTtl The time to live ("1h") the relay gives each cache mark of the request
+ *                         Claude Code sends: a Next session's longer cache (gateway.mjs). Null keeps Claude Code's own.
  * Throws PlanError. A failure after the reply began is thrown too; the caller decides how to tell the runtime.
  */
-export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFiles(cwd), bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, onDispatch, handoverMs = HANDOVER_MS }) {
+export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFiles(cwd), bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, onDispatch, cacheTtl = null, handoverMs = HANDOVER_MS }) {
   if (!file) throw new PlanError(503, "api_error", "Claude Code isn't installed. Install it from https://code.claude.com/docs/en/setup, then sign in under Settings › Model providers.");
   if (typeof body?.model !== "string" || !body.model) throw new PlanError(400, "invalid_request_error", "No model was named.");
   const names = toolNames(body.tools);
@@ -940,7 +942,7 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFile
   const turns = frames(body.messages, names, { availableTools, allowToolReferences });
   const queried = turns.at(-1).message.content;
   const toolReferences = collectToolReferenceResults(turns);
-  const relayOpts = { toolReferences: toolReferences.size ? toolReferences : null, onDispatch };
+  const relayOpts = { toolReferences: toolReferences.size ? toolReferences : null, onDispatch, cacheTtl };
   const system = (Array.isArray(body.system) ? body.system.map((block) => block?.text ?? "") : [typeof body.system === "string" ? body.system : ""]).filter(Boolean).join("\n\n");
   mkdirSync(cwd, { recursive: true });
   const extra = extraBody(body, tools);
