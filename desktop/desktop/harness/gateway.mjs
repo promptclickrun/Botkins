@@ -41,6 +41,7 @@ import { scrubNextRequest, trustedPrompts as appTrustedPrompts, UntrustedPrompt 
 import { bridgeRoute, renameAnswer, toModelNames } from "./next-names.mjs";
 import { filterResults, resultFilters as appResultFilters, UncheckedResults } from "./next-results.mjs";
 import { nextTimings as appNextTimings } from "./next-timing.mjs";
+import { tapCacheWrites } from "./next-cache-writes.mjs";
 import { fitNextRequest, nextContexts as appNextContexts } from "./next-context.mjs";
 import { payloadTools, requestToolSchema } from "../tool-schema-size.mjs";
 
@@ -270,6 +271,9 @@ export class Gateway {
               }
               return prevWriteHead.apply(this, args);
             };
+            // The engine keeps only the total of an answer's cache writes; Anthropic's own 1h/5m
+            // split is read here, as the answer passes (before the renaming), for the session's pricing.
+            if (anthropic) tapCacheWrites(response, (split) => onTiming("cacheWrites", split));
           }
         }
         raw = JSON.stringify(body);

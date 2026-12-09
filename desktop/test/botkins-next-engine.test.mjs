@@ -1940,6 +1940,29 @@ test("Next prices Claude cache writes at the 1-hour rate when the longer cache i
   assert.ok(meters[1] > meters[0] * 1.5, "the model meter prices 1-hour writes higher: " + meters);
 });
 
+test("Next prices cache writes with the 1h/5m split the gateway read from Anthropic's answer, over the long-cache assumption", async (t) => {
+  let session;
+  const { provider, next } = await nextSetup(t, async (turn) => {
+    // The gateway reads each answer's split as it passes, before the engine ends the step.
+    next.timings.get(session.bridgeName)("cacheWrites", { cacheWrite1h: 1000, cacheWrite5m: 3000 });
+    turn.emit("session.step.ended", { tokens: { input: 10, output: 0, reasoning: 0, cache: { read: 0, write: 4000 } }, cost: 0 });
+    // A step whose answer said nothing keeps the assumption.
+    turn.emit("session.step.ended", { tokens: { input: 10, output: 0, reasoning: 0, cache: { read: 0, write: 2000 } }, cost: 0 });
+    turn.say("ok");
+  });
+  const usages = [];
+  const priced = [];
+  session = await provider.openSession(spec({ sessionId: "cache-split", cacheRetention: "long" }));
+  session.on((event) => event.type === "assistant.usage" && usages.push(event.data));
+  const onStepUsage = session.onStepUsage.bind(session);
+  session.onStepUsage = (tokens, hour) => (priced.push(hour), onStepUsage(tokens, hour));
+  await session.send({ prompt: "Hi", meter: { on: true } });
+  assert.deepEqual(priced, [1000, 2000], "the meter prices the reported 1h part, and assumes only where nothing was said");
+  assert.deepEqual(usages[0].requests.map((r) => r.cacheWrite1hTokens), [1000, 2000]);
+  assert.equal(usages[0].cacheWrite1hTokens, 3000);
+  await session.close({ discard: true });
+});
+
 test("Next turns the engine's final output-limit failure into the 'ran out of room' error", async (t) => {
   const { provider } = await nextSetup(t, async (turn) => {
     for (let i = 0; i < 3; i++) turn.emit("session.step.ended", { finish: "length", tokens: { input: 10, output: 100, reasoning: 0, cache: { read: 0, write: 0 } } });
@@ -2007,6 +2030,29 @@ test("one decision per engine ask: an approval that beat the steer is sent as gi
   answer({ allow: true });
   await open;
   assert.deepEqual(replies, ["once", "reject", "reject"]);
+});
+
+test("a plugin hook that allows an engine tool after a steer was admitted gets the request refused, not run", async (t) => {
+  let hookDone;
+  let hookStarted;
+  const started = new Promise((resolve) => (hookStarted = resolve));
+  const answers = [];
+  let session;
+  const { provider } = await nextSetup(t, async (turn) => {
+    turn.emit("session.tool.called", { id: "s1", name: "shell", input: { command: "ls" } });
+    answers.push(await turn.ask("permission.asked", { id: "p1", action: "shell", resources: ["ls"], source: { type: "tool", id: "s1" } }));
+    turn.say("done");
+  });
+  const pluginHooks = { handlers: { onPreToolUse: () => (hookStarted(), new Promise((resolve) => (hookDone = resolve))) } };
+  session = await provider.openSession(spec({ sessionId: "hook-steer", approval: "all", pluginHooks, handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) } }));
+  const pending = session.send({ prompt: "List" });
+  await started;
+  // A steer is admitted while the hook still runs; then the hook allows the call.
+  await session.cancelAsks();
+  hookDone({});
+  await pending;
+  assert.deepEqual(answers, ["reject"]);
+  await session.close({ discard: true });
 });
 
 test("a form answer the engine refuses closes the form, so the engine is never left waiting", async (t) => {

@@ -81,6 +81,7 @@ export class NextSession extends OpenCodeSession {
     this.resultFilter = (result) => this.filterResult(result);
     provider.results.set(this.bridgeName, this.resultFilter);
     this.timingHook = (phase, at) => {
+      if (phase === "cacheWrites") return void this.noteCacheWrites(at);
       if (!this.turn) return;
       if (phase === "toolSchema") {
         if (!this.sending || !this.sendTiming || this.sendTiming.has("toolSchema")) return;
@@ -235,11 +236,28 @@ export class NextSession extends OpenCodeSession {
     return await super.cancelTool(id, reason);
   }
   /**
-   * The gateway gives every cache mark of a Claude request (Anthropic Messages: a Claude plan or
-   * key, Copilot's Claude) a 1-hour ttl when the longer cache is on (harness/gateway.mjs
-   * applyLongCache) and the engine sets none of its own, so then all of a step's writes are 1h.
+   * Anthropic's own split of one answer's cache writes, read by the gateway as the answer passed
+   * (harness/next-cache-writes.mjs). Kept until the step it belongs to ends (cacheWrite1h).
+   */
+  noteCacheWrites(split) {
+    const hour = split?.cacheWrite1h ?? 0;
+    const total = hour + (split?.cacheWrite5m ?? 0);
+    if (!(total > 0)) return;
+    const reported = (this.reportedCacheWrites ??= []);
+    reported.push({ total, hour });
+    if (reported.length > 64) reported.shift();
+  }
+  /**
+   * The 1-hour part of a step's cache writes: what Anthropic said for that step's answer (matched
+   * by its total, as helpers' steps can end out of order), else the assumption that every write is
+   * 1h when the longer cache is on, since the gateway gives every cache mark of a Claude request
+   * (Anthropic Messages: a Claude plan or key, Copilot's Claude) a 1-hour ttl then (applyLongCache)
+   * and the engine sets none of its own.
    */
   cacheWrite1h(cacheWrite) {
+    const reported = this.reportedCacheWrites ?? [];
+    const at = reported.findIndex((entry) => entry.total === cacheWrite);
+    if (at >= 0) return Math.min(reported.splice(at, 1)[0].hour, cacheWrite);
     if (this.spec.cacheRetention !== "long") return 0;
     const entry = (this.spec.inference?.providers ?? []).find((p) => p?.name === this.model?.source);
     return entry?.config?.api === "anthropic-messages" ? cacheWrite : 0;
@@ -488,7 +506,8 @@ export class NextSession extends OpenCodeSession {
       if (!this.spec.handlers || !this.turn) return void reply("reject");
       return this.askPermission(reply, hookAskCard(tool, args, pre.reason, server ? server + "-" + tool : tool), epoch);
     }
-    if (effect === "allow") return void reply("once");
+    // A steer admitted while the hook ran voids the request, as askPermission settles it (openAsk).
+    if (effect === "allow") return void reply(epoch === (this.askEpoch ?? 0) ? "once" : "reject");
     return super.permission(request, epoch);
   }
   /**
@@ -608,6 +627,8 @@ export class NextSession extends OpenCodeSession {
   }
   async send(message, timeoutMs, onReady) {
     this.sendTiming = new Set();
+    // A split reported for a request whose step never ended (a stopped turn) can't price this turn's.
+    this.reportedCacheWrites = [];
     try {
       return await super.send(message, timeoutMs, onReady);
     } catch (error) {
