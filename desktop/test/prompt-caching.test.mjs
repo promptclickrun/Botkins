@@ -575,4 +575,15 @@ test("a session a provider hands back warm is not told what a run-less open (a p
   const later = log.sent.filter(([id]) => id === chatId).map(([, prompt]) => prompt).slice(3);
   assert.match(later[0], /^Fourth\n\n\[Botkins: /);
   assert.equal(later[1], "Fifth", "an earlier open's note is not sent again under a later one");
+  // A tool that a prewarm is the first to see is told with the next turn's message.
+  const crm = { name: "crm", id: "crm", enabled: true };
+  ws.integrations.serversFor = () => ({ crm: { type: "http", url: "https://crm.example/mcp" } });
+  ws.mcpApps.prepare = async () => new Map([["crm", { server: crm, upstream: { call: async () => ({ content: [] }) }, tools: [{ name: "find", description: "Find a customer", inputSchema: { type: "object", properties: {} } }] }]]);
+  await ws.prewarm(chatId);
+  await ws.send(chatId, "Sixth");
+  await ws.send(chatId, "Seventh");
+  const last = log.sent.filter(([id]) => id === chatId).map(([, prompt]) => prompt).slice(5);
+  assert.match(last[0], /^Sixth\n\n\[Botkins: your tools changed\]\nNow yours to use[^\n]*crm__find/);
+  assert.doesNotMatch(last[0], /Not in this turn/);
+  assert.equal(last[1], "Seventh");
 });

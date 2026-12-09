@@ -3590,9 +3590,9 @@ export class Workspace {
     if (run && !chat.helper) run.toolLoading = toolLoadingFor(this.state.settings, provider.id);
     // Tools the session found on demand before count as its own when a turn lacks them, as listed ones do.
     const had = Object.entries(prompt.record.loading ?? {}).filter(([, how]) => how === "deferred").map(([name]) => name);
-    // A session opened without a turn (a prewarm, a side question, a menu) sends no message: it has
-    // only the tools a turn has with nobody in it, so what it lacks is never the next turn's news.
-    if (run) this.toolsFor(prompt, [...new Set([...listed, ...had])], current, { onDemand, seen });
+    // A session opened without a turn (a prewarm, a side question, a menu) works this out too, so a
+    // tool it is the first to see waits as untold; it sends nothing, so it tells nothing (tellSession).
+    this.toolsFor(prompt, [...new Set([...listed, ...had])], current, { onDemand, seen });
     if (hosted && (hosted.model?.source === "claude" || hosted.model?.source === "botkins-claude")) {
       if (task) task.claudeSessionKey = claudeSessionKey;
       const liveNames = new Set(current.map((t) => t.name));
