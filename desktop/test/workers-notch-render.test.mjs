@@ -50,8 +50,8 @@ try {
 }
 const { WorkerLedger, WORKER_NOTCH_WIDTH, workersNotch } = mod;
 
-const row = (id, status) => ({ id, kind: "subagent", label: id, chatId: "c1", runId: "r1", botId: "alfie", status, started: 1, steps: 1 });
-const render = (rows) => renderToStaticMarkup(React.createElement(WorkerLedger, { rows, bots: [], open: () => {} }));
+const row = (id, status, runId = "r1") => ({ id, kind: "subagent", label: id, chatId: "c1", runId, botId: "alfie", status, started: 1, steps: 1 });
+const render = (rows, activeRunId) => renderToStaticMarkup(React.createElement(WorkerLedger, { rows, bots: [], activeRunId, open: () => {} }));
 const trigger = (html) => html.match(/<button[^>]*class="cw-dock-trigger[^"]*"[^>]*>/)?.[0] ?? "";
 
 test("a chat that never had workers shows no notch", () => {
@@ -59,8 +59,16 @@ test("a chat that never had workers shows no notch", () => {
   assert.equal(workersNotch([]).state, "hidden");
 });
 
-test("idle: only finished workers show a muted 'Workers' with no count", () => {
-  const html = render([row("a", "done"), row("b", "failed")]);
+test("finished workers from earlier turns hide the notch when no turn or worker is active", () => {
+  const finished = [row("a", "done", "r1"), row("b", "failed", "r1")];
+  assert.equal(render(finished), "");
+  assert.equal(workersNotch(finished).state, "hidden");
+  assert.equal(render(finished, "r2"), "", "a newer turn with no workers of its own still hides the notch");
+  assert.equal(workersNotch(finished, "r2").state, "hidden");
+});
+
+test("idle: finished workers from the same active turn show a muted 'Workers' with no count", () => {
+  const html = render([row("a", "done", "r1"), row("b", "failed", "r1")], "r1");
   const button = trigger(html);
   assert.match(button, /class="cw-dock-trigger idle"/);
   assert.match(button, /aria-label="Workers"/);

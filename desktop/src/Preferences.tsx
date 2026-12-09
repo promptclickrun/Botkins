@@ -765,6 +765,30 @@ export function ChatDisplaySettings({ settings, change, chatMode, mainChats = tr
           </div>
         </div>
       )}
+      <Row
+        label="When sending during a reply"
+        help={({
+          steer: "Guides the active reply when supported; queues otherwise.",
+          queue: "Waits and sends after the current reply finishes.",
+          interrupt: "Stops the current reply and sends your message right away.",
+        })[settings.busyDelivery ?? "steer"]}
+      >
+        {(id, desc) => (
+          <select
+            id={id}
+            aria-describedby={desc}
+            value={settings.busyDelivery ?? "steer"}
+            onChange={(e) => {
+              const busyDelivery = (e.target.value === "queue" || e.target.value === "interrupt" ? e.target.value : "steer") as NonNullable<Values["busyDelivery"]>;
+              syncDisplay({ busyDelivery }, { busyDelivery });
+            }}
+          >
+            <option value="steer">Steer (default)</option>
+            <option value="queue">Queue</option>
+            <option value="interrupt">Interrupt &amp; send</option>
+          </select>
+        )}
+      </Row>
       <Row label="Position after response completes">
         {(id) => <select className="completion-position" id={id} value={settings.completionPosition ?? "latest"} onChange={e => {
           const completionPosition = e.target.value === "beginning" ? "beginning" : "latest";

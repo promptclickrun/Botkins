@@ -52,9 +52,11 @@ type Props = {
   draft: string;
   placeholder: string;
   busy: boolean;
+  /** Default action when sending while busy: steer (default), queue, or interrupt. */
+  busyDelivery?: "steer" | "queue" | "interrupt";
   sending: boolean;
   change: (value: string) => void;
-  send: (options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" }, onDispatch?: () => void) => Promise<boolean | void> | void;
+  send: (options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) => Promise<boolean | void> | void;
   stop: () => void;
   above?: boolean;
   model?: string;
@@ -109,6 +111,7 @@ export default function Composer({
   draft,
   placeholder,
   busy,
+  busyDelivery = "steer",
   sending,
   change,
   send,
@@ -278,14 +281,14 @@ export default function Composer({
     if (skipped) setAttachError("Only files saved on this computer can be attached.");
     return found.length + skipped > 0;
   }
-  async function submit(queue = false) {
+  async function submit(override?: "steer" | "queue" | "interrupt") {
     stopTyping();
     setAttachError("");
     const submittedFiles = files;
     let dispatched = false;
     try {
       const sent = await send({
-        delivery: queue ? "queue" : "steer",
+        delivery: override ?? busyDelivery,
         ...(submittedFiles.length && { attachments: submittedFiles }),
         ...(quote && { quote }),
         ...(mentions.length && { mentions: mentions.map(toInput) }),
@@ -680,9 +683,19 @@ export default function Composer({
               onClick={stop}
             />
           )}
-          {busy && !side && ready && (
-            <Button variant="glass" className="lg-compact" aria-label="Queue message" title="Send after this reply" disabled={sending} onClick={() => void submit(true)}>
+          {busy && !side && ready && busyDelivery !== "steer" && (
+            <Button variant="glass" className="lg-compact" aria-label="Steer reply" title="Guide the current reply" disabled={sending} onClick={() => void submit("steer")}>
+              Steer
+            </Button>
+          )}
+          {busy && !side && ready && busyDelivery !== "queue" && (
+            <Button variant="glass" className="lg-compact" aria-label="Queue message" title="Send after this reply" disabled={sending} onClick={() => void submit("queue")}>
               Queue
+            </Button>
+          )}
+          {busy && !side && ready && busyDelivery !== "interrupt" && (
+            <Button variant="glass" className="lg-compact" aria-label="Interrupt and send" title="Stop this reply and send right away" disabled={sending} onClick={() => void submit("interrupt")}>
+              Interrupt
             </Button>
           )}
           {!busy && !side && !ready && voice.live}
@@ -692,8 +705,8 @@ export default function Composer({
               variant="filled"
               icon={<ArrowUp size={18} />}
               className="send-glass"
-              aria-label={busy && !side ? "Guide reply" : "Send message"}
-              title={busy && !side ? "Guide the current reply when supported, or send after it finishes" : undefined}
+              aria-label={busy && !side ? (busyDelivery === "queue" ? "Queue message" : busyDelivery === "interrupt" ? "Interrupt and send" : "Guide reply") : "Send message"}
+              title={busy && !side ? (busyDelivery === "queue" ? "Send after this reply" : busyDelivery === "interrupt" ? "Stop this reply and send right away" : "Guide the current reply when supported, or send after it finishes") : undefined}
               disabled={sending || (!command && !files.length && (!draft.trim() || draft.trim() === "/"))}
             />
           )}

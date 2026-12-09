@@ -42,6 +42,8 @@ export type ChatPrefs = {
   completionPosition: CompletionPosition;
   /** What selecting a bot on Home opens: Main chat, its latest chat, or a new one each time (src/features/chat/habits.ts). */
   botTap: BotTap;
+  /** Default action when sending a message while a reply is running: steer (default), queue, or interrupt. */
+  busyDelivery: "steer" | "queue" | "interrupt";
   /** Return sends; off makes Return a new line. */
   enterSends: boolean;
   composerStyle: "compressed" | "full";
@@ -86,6 +88,7 @@ export const chatPrefDefaults: ChatPrefs = {
   usageLineShows: "cost",
   completionPosition: "latest",
   botTap: "main",
+  busyDelivery: "steer",
   // A phone has no Shift key, so Return makes a new line unless asked otherwise. A tablet with a keyboard may prefer sending.
   enterSends: tabletAtStart(),
   composerStyle: "compressed",
@@ -115,6 +118,7 @@ export function loadChatPrefs(): Promise<void> {
           foldFinishedSteps: typeof read.foldFinishedSteps === "boolean" ? read.foldFinishedSteps : true,
           completionPosition: completionPositionOf(read.completionPosition),
           botTap: botTapOf(read.botTap),
+          busyDelivery: read.busyDelivery === "queue" || read.busyDelivery === "interrupt" ? read.busyDelivery : "steer",
           composerStyle: read.composerStyle === "full" ? "full" : "compressed",
           keepKeyboardOpenAfterSend: read.keepKeyboardOpenAfterSend === true,
           textStreaming: typeof read.textStreaming === "boolean" ? read.textStreaming : chatPrefDefaults.textStreaming,

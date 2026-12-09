@@ -2361,8 +2361,8 @@ declare global {
       retry(runId: string): Promise<void>;
       compact(chatId: string): Promise<void>;
       unqueue(chatId: string, itemId: string): Promise<void>;
-      /** Steers the running turn if supported, otherwise moves this message to the front of the queue. */
-      sendNow(chatId: string, itemId: string): Promise<void>;
+      /** Steers the running turn if supported, otherwise interrupts and sends this message next (pass mode: "interrupt" to interrupt even when steerable). */
+      sendNow(chatId: string, itemId: string, options?: { mode?: "steer" | "interrupt" }): Promise<void>;
       copyText(text: string): Promise<void>;
       saveCardImage(
         rect: { x: number; y: number; width: number; height: number },
@@ -2668,11 +2668,11 @@ declare global {
       createChat(id: string): Promise<string>;
       /** A chat with 2 to 6 bots. Returns its id. */
       createGroupChat(botIds: string[], title?: string): Promise<string>;
-      /** Sends a message. While the chat is working, the message steers a supported turn by default. */
+      /** Sends a message. While the chat is working, uses `delivery` or the chat setting default (`busyDelivery`, default "steer"). */
       send(
         id: string,
         text: string,
-        options?: { clientMessageId?: string; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue"; agent?: MessageAgent },
+        options?: { clientMessageId?: string; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt"; agent?: MessageAgent },
       ): Promise<void>;
       stop(id: string): Promise<void>;
       /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */
@@ -3885,6 +3885,8 @@ export type Preferences = {
   completionPosition?: import("./chatDisplay").ChatDisplay["completionPosition"];
   /** What selecting a bot does on this device: open Main chat (the usual), its latest chat, or a new one. */
   botTap?: import("./chatDisplay").ChatDisplay["botTap"];
+  /** Default action when sending a message while a reply is running: steer (default), queue, or interrupt. */
+  busyDelivery?: import("./chatDisplay").ChatDisplay["busyDelivery"];
   steps?: "folded" | "open" | "failed";
   thinking?: "open" | "folded" | "hidden";
   /** Collapse finished work to one expandable elapsed-time/count line on this computer. */

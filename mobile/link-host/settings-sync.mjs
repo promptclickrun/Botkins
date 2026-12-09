@@ -20,6 +20,8 @@ export const CHAT_COMPLETION_POSITIONS = ["latest", "beginning"];
 export const CHAT_BOT_TAPS = ["main", "latest", "new"];
 /** What the usage line under each reply shows (Settings › Chat › Show usage under replies). */
 export const CHAT_USAGE_LINES = ["tokens", "cost"];
+/** What sending a message while a reply is running does by default (Settings › Chat). */
+export const CHAT_BUSY_DELIVERIES = ["steer", "queue", "interrupt"];
 
 export const DEFAULT_CHAT_DISPLAY = Object.freeze({
   // Quiet turns (2026-12-05): one folded line per turn; Open, the live island, is a choice.
@@ -29,6 +31,7 @@ export const DEFAULT_CHAT_DISPLAY = Object.freeze({
   foldFinishedSteps: true,
   completionPosition: "latest",
   botTap: "main",
+  busyDelivery: "steer",
   richCards: true,
   markdown: true,
   highlight: true,
@@ -68,6 +71,10 @@ export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
         if (!CHAT_BOT_TAPS.includes(entry)) throw new Error("Choose main, latest, or new");
         next.botTap = entry;
         break;
+      case "busyDelivery":
+        if (!CHAT_BUSY_DELIVERIES.includes(entry)) throw new Error("Choose steer, queue, or interrupt");
+        next.busyDelivery = entry;
+        break;
       case "usageLineShows":
         if (!CHAT_USAGE_LINES.includes(entry)) throw new Error("Choose tokens or cost for the usage line");
         next.usageLineShows = entry;
@@ -104,6 +111,7 @@ export function cleanChatDisplay(value) {
   }
   if (CHAT_COMPLETION_POSITIONS.includes(value.completionPosition)) out.completionPosition = value.completionPosition;
   if (CHAT_BOT_TAPS.includes(value.botTap)) out.botTap = value.botTap;
+  if (CHAT_BUSY_DELIVERIES.includes(value.busyDelivery)) out.busyDelivery = value.busyDelivery;
   if (CHAT_USAGE_LINES.includes(value.usageLineShows)) out.usageLineShows = value.usageLineShows;
   for (const key of ["updates", "foldFinishedSteps", "richCards", "markdown", "highlight", "wrapCode", "timestamps", "usageLine"]) {
     if (typeof value[key] === "boolean") out[key] = value[key];

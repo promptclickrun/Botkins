@@ -1854,6 +1854,7 @@ export type Preferences = {
     foldFinishedSteps?: boolean;
     completionPosition?: "latest" | "beginning";
     botTap?: "main" | "latest" | "new";
+    busyDelivery?: "steer" | "queue" | "interrupt";
     richCards?: boolean;
     markdown?: boolean;
     highlight?: boolean;
@@ -3323,9 +3324,9 @@ export type Calls = {
   catchUpJob(chatId: string): void;
   removeJobWorktree(chatId: string): void;
   startJobTurn(chatId: string): void;
-  /** While the chat works, `delivery: "steer"` hands the message to the turn under way where the provider can take it (the desktop app's default), and "queue" keeps it for after. */
+  /** While the chat works, `delivery` picks "steer" (default), "queue", or "interrupt" (stops the active reply and sends right away). */
   recordVoiceLine(chatId: string, id: string, text: string, final: boolean, options?: { role: "assistant"; sessionId: string; afterVoiceId?: string }): void;
-  send(chatId: string, text: string, options?: { clientMessageId?: string; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue"; agent?: { botId: string; model?: ModelChoice } }): void;
+  send(chatId: string, text: string, options?: { clientMessageId?: string; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue" | "interrupt"; agent?: { botId: string; model?: ModelChoice } }): void;
   mentionables(chatId: string | undefined, botId?: string): Mentionables;
   /** Sets or clears ("people-avatars-v1") the caller's own picture: a 256 × 256 JPEG data URL, or null. Answers what is kept. */
   setMyAvatar(image: string | null): { avatar?: string };
@@ -3336,7 +3337,7 @@ export type Calls = {
   /** One subagent or teammate worker in full, or null when it is gone ("child-work-v1"). */
   childWorkDetail(chatId: string, id: string): ChildWorkDetail | null;
   unqueue(chatId: string, itemId: string): void;
-  sendNow(chatId: string, itemId: string): void;
+  sendNow(chatId: string, itemId: string, options?: { mode?: "steer" | "interrupt" }): void;
   retry(runId: string): void;
   compact(chatId: string): void;
   sideQuestion(chatId: string, question: string): string;

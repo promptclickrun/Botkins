@@ -7,6 +7,7 @@ export type SyncedChatDisplay = {
   foldFinishedSteps: boolean;
   completionPosition: "latest" | "beginning";
   botTap: "main" | "latest" | "new";
+  busyDelivery: "steer" | "queue" | "interrupt";
   richCards: boolean;
   markdown: boolean;
   highlight: boolean;
@@ -20,6 +21,7 @@ export const CHAT_STEPS: readonly SyncedChatDisplay["steps"][];
 export const CHAT_THINKING: readonly SyncedChatDisplay["thinking"][];
 export const CHAT_COMPLETION_POSITIONS: readonly SyncedChatDisplay["completionPosition"][];
 export const CHAT_BOT_TAPS: readonly SyncedChatDisplay["botTap"][];
+export const CHAT_BUSY_DELIVERIES: readonly SyncedChatDisplay["busyDelivery"][];
 export const CHAT_USAGE_LINES: readonly SyncedChatDisplay["usageLineShows"][];
 export const DEFAULT_CHAT_DISPLAY: Readonly<SyncedChatDisplay>;
 

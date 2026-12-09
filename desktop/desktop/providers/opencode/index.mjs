@@ -93,6 +93,7 @@ export class OpenCodeSession extends ProviderSession {
     this.mode = "interactive";
     this.turn = null;
     this.tools = new Map();
+    this.shellPollers = new Map();
     this.children = new Set();
     this.todoList = null;
     this.bridgeName = BRIDGE_PREFIX + createHash("sha256").update(spec.sessionId).digest("hex").slice(0, 16);
@@ -103,6 +104,66 @@ export class OpenCodeSession extends ProviderSession {
   }
   emit(type, data, id, agentId) {
     for (const handler of this.handlers) handler({ type, data, ...(id && { id }), ...(agentId && { agentId }) });
+  }
+  /** Scrubs secrets from output before it reaches the UI or model (overridden by NextSession). */
+  scrubOutput(text) {
+    return text;
+  }
+  /** Formats a turn failure error (overridden by NextSession for content-filter & error hooks). */
+  async formatFailure(raw) {
+    return new Error(this.provider.say(raw) || this.provider.brand + " couldn't finish this reply.");
+  }
+  /** Runs session-start / prompt hooks before sending (overridden by NextSession). */
+  async preparePrompt(message) {
+    return { message, block: false };
+  }
+  /** Runs prompt hooks before a mid-turn steer (overridden by NextSession). */
+  async prepareSteer(message) {
+    return { message, block: false };
+  }
+  /** Builds the engine's /prompt request payload. */
+  promptPayload(message, { includeLost = false, includePlan = false } = {}) {
+    const attachments = message?.attachments ?? [];
+    const files = attachments.filter((a) => a.kind !== "directory" && a.path).map((a) => ({ uri: pathToFileURL(a.path).href, name: a.name }));
+    const text = (includeLost && this.lost ? this.lost + "\n\n" : "") + (includePlan && this.mode === "plan" ? "Plan mode: do not change any file. Work out a plan, show it, and ask before carrying it out.\n\n" + message.prompt : message.prompt);
+    return { text, ...(files.length && { files }) };
+  }
+  /** Polls a running native shell command's output stream so live output and step.lastActivity stay fresh. */
+  startShellPoller(toolCallId, shellId, agentId) {
+    if (!toolCallId || !shellId || this.shellPollers.has(toolCallId)) return;
+    const intervalMs = this.provider.shellPollMs ?? 1500;
+    const state = { shellId, cursor: 0, timer: null, stopped: false, inFlight: false };
+    this.shellPollers.set(toolCallId, state);
+    const tick = async () => {
+      if (state.stopped || state.inFlight || this.closed || !this.turn) return;
+      state.inFlight = true;
+      try {
+        const api = await this.provider.serverIfRunning();
+        if (!api || state.stopped || this.closed || !this.turn) return;
+        const res = await api.get("/api/shell/" + encodeURIComponent(shellId) + "/output?cursor=" + state.cursor + "&limit=32768", this.location, 10000).catch(() => null);
+        const payload = res?.data ?? res;
+        if (!payload || state.stopped) return;
+        if (typeof payload.cursor === "number" && payload.cursor > state.cursor) state.cursor = payload.cursor;
+        if (typeof payload.output === "string" && payload.output.length > 0) {
+          this.emit("tool.shell_output", { toolCallId, text: this.scrubOutput(payload.output) }, undefined, agentId);
+        }
+      } finally {
+        state.inFlight = false;
+      }
+    };
+    state.timer = setInterval(() => void tick(), intervalMs);
+    state.timer.unref?.();
+    void tick();
+  }
+  stopShellPoller(toolCallId) {
+    const state = this.shellPollers.get(toolCallId);
+    if (!state) return;
+    state.stopped = true;
+    clearInterval(state.timer);
+    this.shellPollers.delete(toolCallId);
+  }
+  stopAllShellPollers() {
+    for (const id of [...this.shellPollers.keys()]) this.stopShellPoller(id);
   }
   get location() {
     if (this.spec.sourcesOnly) return { directory: this.provider.isolatedDir() };
@@ -122,7 +183,8 @@ export class OpenCodeSession extends ProviderSession {
     if (this.turn) this.turn.reportedContext = true;
   }
   bridgeConfig() {
-    return { type: "remote", url: this.bridge.url, headers: this.bridge.headers, oauth: false, codemode: false, timeout: { execution: 900000 } };
+    // Botkins' own toolCallTimeoutMinutes + cancelTool governs per-tool limits; never cap bridge MCP calls at 15m.
+    return { type: "remote", url: this.bridge.url, headers: this.bridge.headers, oauth: false, codemode: false, timeout: { execution: 86_400_000 } };
   }
   modelRef() {
     const [providerID, ...rest] = this.model.model.split("/");
@@ -218,7 +280,7 @@ export class OpenCodeSession extends ProviderSession {
    * turn ends by itself when OpenCode's server stops, its session is gone, or it ended unheard
    * (see alive). `timeoutMs` is for a caller with nobody to stop it, such as a background summary.
    */
-  async send(message, timeoutMs) {
+  async send(message, timeoutMs, onReady) {
     if (this.turn || this.sending) throw new Error("This conversation is already working.");
     this.sending = true;
     this.stopRequested = false;
@@ -233,10 +295,23 @@ export class OpenCodeSession extends ProviderSession {
       // Stop was pressed while OpenCode was still starting: the turn never begins.
       if (this.stopRequested || this.closed) return { text: "" };
       this.onSessionReady?.();
+      const prepared = await this.preparePrompt(message);
+      if (prepared.block || this.stopRequested || this.closed) return { text: "" };
+      const initialMessage = prepared.message;
       // The turn before this one was given up on (it timed out, or its session was closed) before
       // OpenCode said it had ended. It is waited out, so its last events are not taken for this turn's.
       if (this.provider.unsettled.delete(sessionId)) await api.post("/api/experimental/session/" + sessionId + "/wait", undefined, undefined, 20000).catch(() => {});
-      const turn = (this.turn = { text: [], any: false, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, failure: "", started: Date.now(), posted: false, ended: false });
+      const turn = (this.turn = {
+        text: [],
+        any: false,
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
+        failure: "",
+        started: Date.now(),
+        posted: false,
+        ended: false,
+        pendingSteers: 0,
+        ...(initialMessage.meter && { meterSpec: initialMessage.meter }),
+      });
       const finished = new Promise((resolve, reject) => Object.assign(turn, { resolve, reject }));
       finished.catch(() => {});
       if (timeoutMs > 0) {
@@ -245,10 +320,7 @@ export class OpenCodeSession extends ProviderSession {
       }
       watching = turn.quiet = watchQuiet({ every: this.provider.quietCheckMs, probe: () => this.alive(), onDead: (error) => turn.reject(error) });
       try {
-        const payload = () => ({
-          text: (this.lost ? this.lost + "\n\n" : "") + (this.mode === "plan" ? "Plan mode: do not change any file. Work out a plan, show it, and ask before carrying it out.\n\n" + message.prompt : message.prompt),
-          ...(message.attachments?.length && { files: message.attachments.filter((a) => a.kind !== "directory").map((a) => ({ uri: pathToFileURL(a.path).href, name: a.name })) }),
-        });
+        const payload = () => this.promptPayload(initialMessage, { includeLost: true, includePlan: true });
         let data;
         try {
           ({ data } = await api.post("/api/session/" + sessionId + "/prompt", payload()));
@@ -267,6 +339,19 @@ export class OpenCodeSession extends ProviderSession {
         this.lost = "";
         // The message's id is the fork boundary (see OpenCodeProvider.forkSession).
         this.emit("user.message", {}, data?.id);
+        onReady?.(async (next) => {
+          if (this.turn !== turn || turn.ended || this.stopRequested || this.closed) return false;
+          const steered = await this.prepareSteer(next);
+          if (steered.block || this.turn !== turn || turn.ended || this.stopRequested || this.closed) return false;
+          turn.pendingSteers = (turn.pendingSteers ?? 0) + 1;
+          try {
+            await api.post("/api/session/" + sessionId + "/prompt", { ...this.promptPayload(steered.message), delivery: "steer" });
+            return true;
+          } catch (error) {
+            turn.pendingSteers = Math.max(0, (turn.pendingSteers ?? 1) - 1);
+            throw error;
+          }
+        });
         if (this.stopRequested) this.interrupt();
         await finished;
       } catch (error) {
@@ -275,9 +360,10 @@ export class OpenCodeSession extends ProviderSession {
           this.provider.unsettled.add(sessionId);
           await this.interrupt();
         }
-        throw error;
+        if (error?._formatted || error?.code === "BOTKINS_TURN_TIMEOUT" || error?.code === "BOTKINS_PROVIDER_EXIT" || error?.code === "BOTKINS_SESSION_LOST") throw error;
+        throw await this.formatFailure(error?.message || turn.failure);
       }
-      const text = turn.text.map((t) => t.trim()).filter(Boolean).join("\n\n");
+      const text = this.scrubOutput(turn.text.map((t) => t.trim()).filter(Boolean).join("\n\n"));
       const { usage } = turn;
       // OpenCode's tokens.input is the uncached input already: it takes the cache out of the providers that count it in.
       if (usage.input || usage.output || usage.cacheRead)
@@ -294,6 +380,7 @@ export class OpenCodeSession extends ProviderSession {
     } finally {
       clearTimeout(timer);
       watching?.stop();
+      this.stopAllShellPollers();
       this.turn = null;
       this.sending = false;
     }
@@ -322,7 +409,10 @@ export class OpenCodeSession extends ProviderSession {
     });
     if (this.turn !== turn || !turn.posted || !info?.time?.idle || info.time.idle < turn.started) return;
     turn.ended = true;
-    if (info.outcome === "failed") return turn.reject(new Error(this.provider.say(turn.failure) || this.provider.brand + " couldn't finish this reply."));
+    if (info.outcome === "failed") {
+      void this.formatFailure(turn.failure).then((err) => turn.reject(Object.assign(err, { _formatted: true })));
+      return;
+    }
     const messages = await api.get("/api/session/" + this.sessionId + "/message?order=desc&limit=20&type=assistant", undefined, 15000).then((r) => r.data ?? [], () => []);
     const latest = messages.find((m) => (m.time?.created ?? 0) >= turn.started - 1000);
     const text = (latest?.content ?? []).filter((part) => part.type === "text" && part.text).map((part) => part.text);
@@ -343,7 +433,17 @@ export class OpenCodeSession extends ProviderSession {
     const agentId = child ? data.sessionID : undefined;
     // OpenCode compacted the session: the workspace begins the next turn from the current prompt (desktop/session-prompts.mjs).
     if (!child && /^session\.compact(?:ed|ion\.(?:ended|completed?))$/.test(type)) this.emit("session.compaction_complete", {});
+    if (!child && type === "session.compaction.started") this.emit("session.compaction_start", {});
     switch (type) {
+      case "session.inbox.delivered":
+        if (!child && turn && turn.pendingSteers > 0) turn.pendingSteers--;
+        return;
+      case "session.status":
+        if (!child && data?.status?.type === "retry") {
+          const msg = this.provider.say(data.status.message);
+          this.emit("assistant.intent", { intent: msg ? "Retrying: " + msg : "Retrying…" });
+        }
+        return;
       case "session.text.started":
         if (turn && !child) turn.sectionDelta = false;
         if (turn && !child && turn.any) this.emit("assistant.message_delta", { deltaContent: "\n\n" });
@@ -382,13 +482,34 @@ export class OpenCodeSession extends ProviderSession {
         });
         return;
       }
+      case "session.tool.progress": {
+        if (!data?.id) return;
+        const tool = this.tools.get(data.id) ?? { name: data.name ?? "tool", started: true };
+        this.tools.set(data.id, tool);
+        const meta = data.metadata ?? {};
+        const shellId = typeof meta.shellID === "string" && meta.shellID ? meta.shellID : null;
+        if (shellId && tool.shellId !== shellId && !tool.done) {
+          tool.shellId = shellId;
+          this.emit("task.changed", { toolCallId: data.id });
+          this.startShellPoller(data.id, shellId, agentId);
+        }
+        const progressMessage = typeof meta.message === "string" && meta.message ? meta.message : typeof meta.status === "string" && meta.status ? meta.status : undefined;
+        this.emit("tool.execution_progress", { toolCallId: data.id, ...(progressMessage && { progressMessage }) }, undefined, agentId);
+        return;
+      }
       case "session.tool.success": {
-        const text = contentText(data.content);
-        if (this.tools.get(data.id)?.name === "todowrite" && Array.isArray(data.metadata?.todos) && !child) {
+        const tool = this.tools.get(data.id);
+        if (tool) {
+          tool.done = true;
+          this.stopShellPoller(data.id);
+          if (tool.shellId) this.emit("task.changed", { toolCallId: data.id });
+        }
+        const text = this.scrubOutput(contentText(data.content));
+        if (tool?.name === "todowrite" && Array.isArray(data.metadata?.todos) && !child) {
           this.todoList = data.metadata.todos.map((t, i) => ({ id: String(t.id ?? i + 1), title: t.content, status: t.status }));
           this.emit("session.todos_changed", {});
         }
-        if (!child && this.tools.get(data.id)?.name === "task") {
+        if (!child && tool?.name === "task") {
           const instanceId = data.metadata?.sessionId ?? data.metadata?.sessionID;
           if (instanceId) this.emit("subagent.started", { toolCallId:data.id, instanceId });
           this.emit("subagent.completed", { toolCallId:data.id, result:text });
@@ -396,10 +517,19 @@ export class OpenCodeSession extends ProviderSession {
         this.emit("tool.execution_complete", { toolCallId: data.id, success: true, ...(text && { result: { content: text } }) }, undefined, agentId);
         return;
       }
-      case "session.tool.failed":
-        if (!child && this.tools.get(data.id)?.name === "task") this.emit("subagent.failed", {toolCallId:data.id, error:data.error?.message});
-        this.emit("tool.execution_complete", { toolCallId: data.id, success: false, error: { message: data.error?.message ?? (typeof data.error === "string" ? data.error : "Failed") } }, undefined, agentId);
+      case "session.tool.failed": {
+        const tool = this.tools.get(data.id);
+        if (tool) {
+          tool.done = true;
+          this.stopShellPoller(data.id);
+          if (tool.shellId) this.emit("task.changed", { toolCallId: data.id });
+        }
+        const rawErr = data.error?.message ?? (typeof data.error === "string" ? data.error : "Failed");
+        const message = this.scrubOutput(rawErr);
+        if (!child && tool?.name === "task") this.emit("subagent.failed", {toolCallId:data.id, error:message});
+        this.emit("tool.execution_complete", { toolCallId: data.id, success: false, error: { message } }, undefined, agentId);
         return;
+      }
       case "session.step.ended":
         if (turn && data.tokens) {
           const input = data.tokens.input ?? 0;
@@ -414,7 +544,10 @@ export class OpenCodeSession extends ProviderSession {
           turn.usage.cacheRead += cacheRead;
           turn.usage.cacheWrite += cacheWrite;
           turn.usage.cost += data.cost ?? 0;
-          if (!child) this.reportContext(data.tokens);
+          if (!child) {
+            this.reportContext(data.tokens);
+            this.onStepUsage?.(data.tokens);
+          }
         }
         return;
       case "session.step.failed":
@@ -423,12 +556,13 @@ export class OpenCodeSession extends ProviderSession {
         turn.failure = data.error?.message ?? data.message ?? turn.failure;
         if (type === "session.execution.failed" && turn.posted) {
           turn.ended = true;
-          turn.reject(new Error(this.provider.say(turn.failure) || this.provider.brand + " couldn't finish this reply."));
+          void this.formatFailure(turn.failure).then((err) => turn.reject(Object.assign(err, { _formatted: true })));
         }
         return;
       case "session.execution.succeeded":
       case "session.execution.interrupted":
         if (child || !turn?.posted) return;
+        if (type === "session.execution.succeeded" && (turn.pendingSteers ?? 0) > 0) return;
         turn.ended = true;
         turn.resolve();
         return;
@@ -513,11 +647,36 @@ export class OpenCodeSession extends ProviderSession {
   async abort() {
     // Remembered too, for a Stop that arrives while OpenCode is still starting (see send).
     this.stopRequested = true;
+    this.stopAllShellPollers();
     if (this.turn) await this.interrupt();
+  }
+  canStopHelper(id) {
+    const tool = this.tools.get(id);
+    return Boolean(this.turn && tool?.shellId && !tool.done && !tool.cancelled);
+  }
+  async stopHelper(id) {
+    const ok = await this.cancelTool(id, "Stopped by the user.");
+    if (!ok) throw new Error("That command is no longer running.");
+  }
+  /** Ends one running native shell call via DELETE /api/shell/{id} so only that call fails and the turn continues. */
+  async cancelTool(id, _reason) {
+    const tool = this.tools.get(id);
+    if (!this.turn || !tool?.shellId || tool.done) return false;
+    const api = await this.provider.serverIfRunning();
+    if (!api) return false;
+    tool.cancelled = true;
+    this.stopShellPoller(id);
+    try {
+      await api.delete("/api/shell/" + encodeURIComponent(tool.shellId), this.location);
+      return true;
+    } catch {
+      return false;
+    }
   }
   async close({ keepBridge = false } = {}) {
     if (this.closed) return;
     this.closed = true;
+    this.stopAllShellPollers();
     this.handlers.clear();
     // A turn nobody waits for any more is not left running.
     if (this.turn) {
@@ -658,10 +817,10 @@ export class OpenCodeProvider extends ModelProvider {
    * @param options.pollMs   How often a sign-in that is waiting for the browser is asked about.
    * @param options.quietCheckMs  How long a turn is quiet before OpenCode is asked whether it still has the session.
    */
-  constructor({ dataDir, bridge, binary, connect, pollMs = 1500, quietCheckMs = QUIET_CHECK_MS } = {}) {
+  constructor({ dataDir, bridge, binary, connect, pollMs = 1500, quietCheckMs = QUIET_CHECK_MS, shellPollMs = 1500 } = {}) {
     super();
     if (typeof dataDir !== "string" || !dataDir) throw new Error("OpenCode needs a dataDir: Botkins keeps harness data only in its data folder, never in the temporary folder.");
-    Object.assign(this, { dataDir, bridge, binary, connect, pollMs, quietCheckMs });
+    Object.assign(this, { dataDir, bridge, binary, connect, pollMs, quietCheckMs, shellPollMs });
     this.sessions = new SessionStore(join(dataDir, "sessions.json"));
     this.open = new Map();
     this.modelLimits = new Map();

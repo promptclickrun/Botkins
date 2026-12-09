@@ -9,8 +9,10 @@ import { AGENT, agentId, COMPACTION_SYSTEM, engineCompaction, engineConfig, engi
 import { EngineInstall } from "./install.mjs";
 import { trustedPrompts } from "../../../harness/next-scrub.mjs";
 import { STABLE_BRIDGE } from "../../../harness/next-names.mjs";
-import { hasPreToolHook, hookedTool, postToolUse, preToolUse } from "./hooks.mjs";
-import { scrubText } from "../gate.mjs";
+import { cancelBridgeTool, errorOccurredHook, hasPreToolHook, hookedTool, postToolUse, preToolUse, sessionEndHook, sessionStartHook, userPromptHook } from "./hooks.mjs";
+import { scrubDetails, scrubText } from "../gate.mjs";
+import { contentFilterError, isContentFilterError } from "../../content-filter.mjs";
+import { meterLine, priceOf } from "../capabilities/meter.capability.mjs";
 import { resultFilters } from "../../../harness/next-results.mjs";
 import { nextTimings } from "../../../harness/next-timing.mjs";
 import { isDeepStrictEqual } from "node:util";
@@ -60,6 +62,8 @@ export class NextSession extends OpenCodeSession {
     this.calls = new Map();
     this.failedCalls = new Set();
     this.filtered = new Map();
+    this.activeBridgeCalls = new Set();
+    this.meterLines = new Map();
     this.resultFilter = (result) => this.filterResult(result);
     provider.results.set(this.bridgeName, this.resultFilter);
     this.timingHook = (phase, at) => {
@@ -72,6 +76,74 @@ export class NextSession extends OpenCodeSession {
     this.reusedWarm = false;
     this.serverRunning = null;
     this.sendTiming = null;
+  }
+  emit(type, data, id, agentId) {
+    const clean = data && typeof data === "object" ? scrubDetails(this, data) : data;
+    super.emit(type, clean, id, agentId);
+  }
+  scrubOutput(text) {
+    return scrubText(this, text);
+  }
+  async preparePrompt(message) {
+    const started = await sessionStartHook(this, message.prompt);
+    const hooked = await userPromptHook(this, message.prompt);
+    if (hooked.block) return { block: true, message };
+    const prompt = [started, hooked.prompt].filter(Boolean).join("\n\n");
+    return { block: false, message: { ...message, prompt } };
+  }
+  async prepareSteer(message) {
+    const hooked = await userPromptHook(this, message.prompt);
+    if (hooked.block) return { block: true, message };
+    return { block: false, message: { ...message, prompt: hooked.prompt } };
+  }
+  async formatFailure(raw) {
+    const said = this.provider.say(raw);
+    const clean = scrubText(this, said);
+    if (isContentFilterError(said) || isContentFilterError(clean)) return contentFilterError(clean);
+    if (!this.stopRequested) {
+      const display = await errorOccurredHook(this, clean || this.provider.brand + " couldn't finish this reply.");
+      return new Error(display);
+    }
+    return new Error(clean || this.provider.brand + " couldn't finish this reply.");
+  }
+  async sideQuestion(question) {
+    return scrubText(this, await super.sideQuestion(question));
+  }
+  async cancelTool(id, reason) {
+    if (!this.turn) return false;
+    if (cancelBridgeTool(this, id, reason)) return true;
+    return await super.cancelTool(id, reason);
+  }
+  onStepUsage(tokens) {
+    const turn = this.turn;
+    if (!turn || !tokens) return;
+    const m = (turn.meter ??= { requests: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, apiCost: 0, priced: true, startedAt: turn.started ?? Date.now() });
+    const input = tokens.input ?? 0;
+    const output = (tokens.output ?? 0) + (tokens.reasoning ?? 0);
+    const cacheRead = tokens.cache?.read ?? 0;
+    const cacheWrite = tokens.cache?.write ?? 0;
+    m.requests++;
+    m.input += input;
+    m.cacheRead += cacheRead;
+    m.cacheWrite += cacheWrite;
+    m.output += output;
+    const spec = turn.meterSpec;
+    const cost = priceOf(
+      {
+        model: this.model?.model,
+        input,
+        output,
+        cacheRead,
+        cacheWrite,
+        ...(spec?.speed && { speed: spec.speed }),
+      },
+      spec?.overrides,
+      spec?.pricesDir,
+    );
+    if (cost === null) m.priced = false;
+    else m.apiCost += cost;
+    const limit = spec?.contextLimit || this.contextLimit();
+    if (limit) m.context = { current: input + cacheRead + cacheWrite + output, limit };
   }
   markTiming(phase, at = Date.now()) {
     if (!this.sending || !this.sendTiming || this.sendTiming.has(phase)) return;
@@ -107,7 +179,7 @@ export class NextSession extends OpenCodeSession {
     this.spec = spec;
     this.model = { ...spec.model };
     if (!isDeepStrictEqual(spec.skills, prevSkills) || Boolean(spec.sourcesOnly) !== Boolean(prevSourcesOnly)) this.skills = skillSupport(spec);
-    const { providers, unsupported } = engineProviders(spec.inference, this.scope, this.bridgeName);
+    const { providers, unsupported } = engineProviders(spec.inference, this.scope, this.bridgeName, { maxOutputTokens: spec.maxOutputTokens });
     this.provider.scoped.set(this.scope, { owner: this, providers, compaction: engineCompaction(spec.compaction) });
     this.provider.unsupported = unsupported;
     this.provider.results.set(this.bridgeName, this.resultFilter);
@@ -274,18 +346,34 @@ export class NextSession extends OpenCodeSession {
    * already, so they are only scrubbed. Each result is checked once; the model's later requests
    * carry it again unchanged.
    */
-  async filterResult({ id, text }) {
+  async filterResult({ id, text, isLast = false }) {
     const key = id + "\0" + text;
-    if (this.filtered.has(key)) return scrubText(this, this.filtered.get(key));
-    const name = this.calls.get(id)?.name ?? this.tools.get(id)?.name;
     let out;
-    if (!name || name.startsWith(this.bridgeName + "_")) out = scrubText(this, text);
-    else {
-      const [tool, server] = this.toolName(name);
-      out = await postToolUse(this, server ? server + "-" + tool : tool, this.calls.get(id)?.input ?? {}, text, this.failedCalls.has(id));
+    if (this.filtered.has(key)) {
+      out = scrubText(this, this.filtered.get(key));
+    } else {
+      const name = this.calls.get(id)?.name ?? this.tools.get(id)?.name;
+      if (!name || name.startsWith(this.bridgeName + "_")) out = scrubText(this, text);
+      else {
+        const [tool, server] = this.toolName(name);
+        out = await postToolUse(this, server ? server + "-" + tool : tool, this.calls.get(id)?.input ?? {}, text, this.failedCalls.has(id));
+      }
+      if (this.filtered.size > 500) this.filtered.delete(this.filtered.keys().next().value);
+      this.filtered.set(key, out);
     }
-    if (this.filtered.size > 500) this.filtered.delete(this.filtered.keys().next().value);
-    this.filtered.set(key, out);
+    // Cache-safe model meter parity (capabilities/meter.capability.mjs): once attached to a tool
+    // result id, the same line is re-attached byte-identically on every later request; when meter
+    // is on, the newest tool result gets a fresh line.
+    if (id) {
+      let line = this.meterLines.get(id);
+      if (!line && isLast && this.turn?.meterSpec?.on && this.turn?.meter) {
+        const spec = this.turn.meterSpec;
+        line = meterLine({ turn: this.turn.meter, chat: { apiCost: spec.chatApi ?? 0, priced: spec.chatPriced !== false } });
+        if (this.meterLines.size > 2000) this.meterLines.delete(this.meterLines.keys().next().value);
+        this.meterLines.set(id, line);
+      }
+      if (line) out = out + "\n\n" + line;
+    }
     return out;
   }
   /** The session's own agent: Botkins' prompt for this model and these flags, written into the engine's config. */
@@ -339,10 +427,13 @@ export class NextSession extends OpenCodeSession {
       this.appliedModel = structuredClone(wanted);
     }
   }
-  async send(message, timeoutMs) {
+  async send(message, timeoutMs, onReady) {
     this.sendTiming = new Set();
     try {
-      return await super.send(message, timeoutMs);
+      return await super.send(message, timeoutMs, onReady);
+    } catch (error) {
+      error.message = scrubText(this, error.message);
+      throw error;
     } finally {
       this.sendTiming = null;
       this.reusedWarm = false;
@@ -385,6 +476,7 @@ export class NextSession extends OpenCodeSession {
     if (this.provider.warm.get(this.id) === this) this.provider.warm.delete(this.id);
     const hasReplacement = () => [...this.provider.live].some((other) => other !== this && other.id === this.id);
     await super.close({ keepBridge: hasReplacement() });
+    await sessionEndHook(this, "complete").catch(() => {});
     if (!hasReplacement() && !this.spec.temporary) this.provider.bridge?.forget(this.provider.id + ":" + this.id);
     this.provider.results.delete(this.bridgeName, this.resultFilter);
     this.provider.timings.delete(this.bridgeName, this.timingHook);
@@ -539,7 +631,7 @@ export class NextEngine extends OpenCodeProvider {
     const session = new NextSession(this, spec);
     // The session's connections, from Botkins' own sign-ins and keys (no second sign-in), under
     // its own ids: another chat's address (its Claude session, its speed) never serves this one.
-    const { providers, unsupported } = engineProviders(spec.inference, session.scope, session.bridgeName);
+    const { providers, unsupported } = engineProviders(spec.inference, session.scope, session.bridgeName, { maxOutputTokens: spec.maxOutputTokens });
     // A newer session of the same chat takes the scope over; the older one's close leaves it be.
     this.scoped.set(session.scope, { owner: session, providers, compaction: engineCompaction(spec.compaction) });
     this.unsupported = unsupported;

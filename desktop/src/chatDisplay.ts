@@ -9,6 +9,8 @@ export type ChatDisplay = {
   foldFinishedSteps: boolean;
   /** What selecting a bot does on this device. Main chat is the default. */
   botTap: "main" | "latest" | "new";
+  /** What sending a message while a reply is running does by default. Steer is the default. */
+  busyDelivery: "steer" | "queue" | "interrupt";
 };
 type Saved = Omit<Partial<ChatDisplay>, "steps" | "thinking"> & { steps?: unknown; thinking?: unknown; stepsPicked?: boolean; thinkingPicked?: boolean; foldTools?: boolean; showThinking?: boolean };
 const key = "botkins.chatDisplay";
@@ -42,6 +44,7 @@ export function settleChatDisplay(saved: Saved, showThinking = true): ChatDispla
     // missing new toggle turn that choice into a fold; all other old choices keep the new default.
     foldFinishedSteps: typeof saved?.foldFinishedSteps === "boolean" ? saved.foldFinishedSteps : !oldOpen,
     botTap: saved?.botTap === "new" || saved?.botTap === "latest" ? saved.botTap : "main",
+    busyDelivery: saved?.busyDelivery === "queue" || saved?.busyDelivery === "interrupt" ? saved.busyDelivery : "steer",
   };
 }
 export function readChatDisplay(): Saved {

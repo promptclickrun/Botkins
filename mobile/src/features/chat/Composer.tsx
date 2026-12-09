@@ -151,7 +151,7 @@ function ComposerSurface({ expansion, dock, children }: { expansion: SharedValue
 }
 
 export type ModelPill = { provider?: string; name: string; effort?: string };
-export type SendOptions = { mentions?: MentionInput[]; /** People, bots and pull requests on the rail, joined to the text when sent. */ refs?: RailRef[]; attachments?: { name: string; path: string }[]; /** A slash command or skill attached to the rail. */ command?: DraftCommand; /** A message being replied to (the chat screen adds it). */ quote?: string };
+export type SendOptions = { mentions?: MentionInput[]; /** People, bots and pull requests on the rail, joined to the text when sent. */ refs?: RailRef[]; attachments?: { name: string; path: string }[]; /** A slash command or skill attached to the rail. */ command?: DraftCommand; /** A message being replied to (the chat screen adds it). */ quote?: string; /** How to deliver when a reply is already running: steer, queue, or interrupt. */ delivery?: "steer" | "queue" | "interrupt" };
 
 /** A thin ring that fills as a file goes up. */
 function ProgressRing({ progress, size = 18 }: { progress: number; size?: number }) {
@@ -663,6 +663,12 @@ export function Composer({
     if (!botId) return;
     startChatVoice(chatId, botId);
   };
+  const defaultBusyDelivery = useChatPrefs((prefs) => prefs.busyDelivery ?? "steer");
+  const [busyOverride, setBusyOverride] = useState<"steer" | "queue" | "interrupt" | null>(null);
+  useEffect(() => {
+    if (!working) setBusyOverride(null);
+  }, [working]);
+  const activeBusyDelivery = busyOverride ?? defaultBusyDelivery;
   const submit = async () => {
     if (empty || uploading) return;
     stopTyping();
@@ -670,15 +676,18 @@ export function Composer({
     const sentMentions = mentions;
     const sentRefs = refs;
     const sentFiles = files;
+    const sentDelivery = working ? activeBusyDelivery : undefined;
     setCommand(null);
     setMentions([]);
     setRefs([]);
     setFiles([]);
+    setBusyOverride(null);
     const ok = await onSend({
       ...(sentCommand ? { command: sentCommand } : {}),
       ...(sentMentions.length ? { mentions: sentMentions.map(toInput) } : {}),
       ...(sentRefs.length ? { refs: sentRefs } : {}),
       ...(ready.length ? { attachments: ready.map((file) => ({ name: file.name, path: file.path! })) } : {}),
+      ...(sentDelivery ? { delivery: sentDelivery } : {}),
     }, sentMentions);
     if (!ok) {
       setCommand((current) => current ?? sentCommand);
@@ -690,7 +699,8 @@ export function Composer({
 
   const openMessageLink = useContext(MessageLink);
   const chips = !!command || mentions.length > 0 || files.length > 0 || refs.length > 0;
-  const mainLabel = stop ? "Stop" : endVoice ? "End voice" : voice ? (liveReady ? "Live voice" : "Talk") : uploading ? "Send, waiting for files" : working ? "Send, it waits its turn" : "Send";
+  const busyModeLabel = activeBusyDelivery === "queue" ? "Queue message" : activeBusyDelivery === "interrupt" ? "Interrupt and send" : "Steer reply";
+  const mainLabel = stop ? "Stop" : endVoice ? "End voice" : voice ? (liveReady ? "Live voice" : "Talk") : uploading ? "Send, waiting for files" : working ? busyModeLabel : "Send";
   const plus = (
     <View accessible accessibilityRole="button" accessibilityLabel="Attach" style={{ width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" }}>
       <Plus size={20} color={colors.ink2} strokeWidth={2.3} />
@@ -712,6 +722,45 @@ export function Composer({
       <ComposerSurface expansion={expansion} dock={dock}>
         {pinned && <PinnedCard item={pinned} onRemove={() => onUnpin?.()} />}
         {!!quote && <QuoteBar text={quote} onRemove={() => onUnquote?.()} />}
+        {working && !empty && (
+          <View
+            testID="composer-busy-delivery"
+            style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6, marginHorizontal: 10 }}
+          >
+            {([
+              { id: "steer", label: "Steer" },
+              { id: "queue", label: "Queue" },
+              { id: "interrupt", label: "Interrupt & send" },
+            ] as const).map((choice) => {
+              const selected = activeBusyDelivery === choice.id;
+              return (
+                <Tap
+                  key={choice.id}
+                  onPress={() => setBusyOverride(choice.id)}
+                  feel="select"
+                  testID={`composer-delivery-${choice.id}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={choice.label}
+                  style={{
+                    height: 28,
+                    paddingHorizontal: 10,
+                    borderRadius: radius.pill,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: selected ? colors.accentSoft : "transparent",
+                    borderWidth: 1,
+                    borderColor: selected ? colors.accent : colors.line,
+                  }}
+                >
+                  <T variant="caption" weight={selected ? "700" : "500"} color={selected ? "accentText" : "ink2"}>
+                    {choice.label}
+                  </T>
+                </Tap>
+              );
+            })}
+          </View>
+        )}
         {chips && (
           // Inset and rounded to sit inside the glass's 24pt corners: a full row of chips (five files or
           // more) otherwise scrolls past the box's curved edge. The ScrollView clips to its own bounds.

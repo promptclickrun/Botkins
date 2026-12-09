@@ -132,7 +132,7 @@ test("the engine's own name never reaches the person", () => {
 
 /** A stand-in engine server. It lists the agents the generated config names, as the real engine does after it reloads. */
 async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) {
-  const log = { requests: [], sessions: new Map(), mcp: new Map(), prompts: [] };
+  const log = { requests: [], sessions: new Map(), mcp: new Map(), prompts: [], shells: new Map(), deletedShells: [] };
   const streams = new Set();
   const emit = (type, data) => {
     for (const response of streams) response.write("data: " + JSON.stringify({ id: "evt", type, data }) + "\n\n");
@@ -194,13 +194,30 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
     if ((m = match("/api/experimental/session/([^/]+)/instructions/entries/([^/]+)"))) return (log.instructionsEntry = true), send(204);
     if ((m = match("/api/experimental/session/([^/]+)/wait"))) return send(200, {});
     if ((m = match("/api/session/([^/]+)/interrupt"))) return send(200, {});
+    if ((m = match("/api/shell/([^/]+)/output")) && request.method === "GET") {
+      const id = decodeURIComponent(m[1]);
+      const cursor = Number(url.searchParams.get("cursor") ?? 0);
+      const text = log.shells.get(id) ?? "";
+      const slice = text.slice(cursor);
+      return send(200, { output: slice, cursor: text.length, size: text.length, truncated: false });
+    }
+    if ((m = match("/api/shell/([^/]+)")) && request.method === "DELETE") {
+      const id = decodeURIComponent(m[1]);
+      log.deletedShells.push(id);
+      log.onShellDeleted?.(id);
+      return send(204);
+    }
     if ((m = match("/api/session/([^/]+)/permission/([^/]+)/reply"))) return (log.reply = body.decision), (log.replyMessage = body.message), log.replied?.(body.decision), send(204);
     if ((m = match("/api/session/([^/]+)/prompt"))) {
       const sessionID = m[1];
       const info = log.sessions.get(sessionID);
       if (!info) return send(404, { message: "Session not found" });
-      log.prompts.push({ sessionID, agent: info.agent, model: info.model, text: body.text });
+      log.prompts.push({ sessionID, agent: info.agent, model: info.model, text: body.text, ...(body.delivery && { delivery: body.delivery }) });
       send(200, { data: { id: "msg_" + ++seq, sessionID } });
+      if (body.delivery === "steer") {
+        log.onSteer?.({ sessionID, text: body.text, emit: (type, data) => emit(type, { sessionID, ...data }) });
+        return;
+      }
       const turn = {
         long: /^Long/.test(body.text ?? ""),
         emit: (type, data) => emit(type, { sessionID, ...data }),
@@ -212,8 +229,8 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
         ask: (type, data) => new Promise((resolve) => ((log.replied = resolve), emit(type, { sessionID, ...data }))),
       };
       setImmediate(async () => {
-        await play(turn);
-        emit("session.execution.succeeded", { sessionID });
+        const res = await play(turn);
+        if (res !== false) emit("session.execution.succeeded", { sessionID });
       });
       return;
     }
@@ -1264,4 +1281,168 @@ test("doDispose recomputes replacement after awaiting DELETE so a concurrent new
   assert.deepEqual(res, { text: "" });
   assert.equal(log.prompts.length, promptsBefore, "cancelled recovery never posts a prompt");
   await s2.close({ discard: true });
+});
+
+test("Next cancelTool ends a hung Botkins bridge tool without ending the turn", async (t) => {
+  let toolResult;
+  let releaseTurn;
+  let sessionRef;
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    const bridgeName = [...log.mcp.keys()].find((k) => k.startsWith("botkins-"));
+    const cfg = log.mcp.get(bridgeName);
+    turn.emit("session.tool.called", { id: "call-hung", name: bridgeName + "_slow_tool", input: { x: 1 } });
+    const mcpCall = fetch(cfg.url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...cfg.headers },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "slow_tool", arguments: { x: 1 } } }),
+    }).then((r) => r.json());
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const cancelled = await sessionRef.cancelTool("call-hung", "slow_tool was stopped: timed out");
+    assert.equal(cancelled, true);
+    toolResult = await mcpCall;
+    turn.emit("session.tool.failed", { id: "call-hung", error: { message: toolResult.result.content[0].text } });
+    turn.say("Recovered after tool timeout.");
+    releaseTurn?.();
+  });
+  const hungTool = defineTool("slow_tool", {
+    description: "Hangs until cancelled.",
+    parameters: { type: "object", properties: { x: { type: "number" } } },
+    handler: () => new Promise(() => {}),
+  });
+  sessionRef = await provider.openSession(spec({
+    sessionId: "cancel-bridge-chat",
+    tools: [hungTool],
+    handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) },
+  }));
+  const res = await sessionRef.send({ prompt: "Run slow tool" });
+  assert.equal(res.text, "Recovered after tool timeout.");
+  assert.equal(toolResult.result.isError, true);
+  assert.match(toolResult.result.content[0].text, /slow_tool was stopped: timed out/);
+  await sessionRef.close({ discard: true });
+});
+
+test("Next streams live shell output via session.tool.progress and cancels native shell via DELETE /api/shell/{id}", async (t) => {
+  let sessionRef;
+  const { provider, log } = await nextSetup(
+    t,
+    async (turn) => {
+      turn.emit("session.tool.called", { id: "call-sh", name: "shell", input: { command: "sleep 60" } });
+      log.shells.set("sh_42", "line 1\n");
+      turn.emit("session.tool.progress", { id: "call-sh", name: "shell", metadata: { shellID: "sh_42", status: "running" } });
+      await new Promise((resolve) => setTimeout(resolve, 45));
+      log.shells.set("sh_42", "line 1\nline 2\n");
+      await new Promise((resolve) => setTimeout(resolve, 45));
+      assert.equal(sessionRef.canStopHelper("call-sh"), true, "running shell is stoppable");
+      const killed = new Promise((resolve) => (log.onShellDeleted = resolve));
+      const ok = await sessionRef.cancelTool("call-sh", "Timed out");
+      assert.equal(ok, true);
+      assert.equal(await killed, "sh_42");
+      turn.emit("session.tool.failed", { id: "call-sh", error: { message: "Command killed" } });
+      assert.equal(sessionRef.canStopHelper("call-sh"), false, "finished shell is no longer stoppable");
+      turn.say("Shell cancelled, continuing.");
+    },
+    { shellPollMs: 20 },
+  );
+  sessionRef = await provider.openSession(spec({ sessionId: "shell-cancel-chat" }));
+  const shellChunks = [];
+  const progressEvents = [];
+  sessionRef.on((ev) => {
+    if (ev.type === "tool.shell_output") shellChunks.push(ev.data.text);
+    if (ev.type === "tool.execution_progress") progressEvents.push(ev.data);
+  });
+  const res = await sessionRef.send({ prompt: "Run shell" });
+  assert.equal(res.text, "Shell cancelled, continuing.");
+  assert.ok(progressEvents.length >= 1, "emits tool.execution_progress");
+  assert.equal(shellChunks.join(""), "line 1\nline 2\n", "streams incremental shell output without duplicates");
+  assert.deepEqual(log.deletedShells, ["sh_42"]);
+  await sessionRef.close({ discard: true });
+});
+
+test("Next supports native mid-turn steering via onReady (delivery: steer)", async (t) => {
+  let steered = false;
+  let releaseTurn;
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    await new Promise((resolve) => {
+      releaseTurn = resolve;
+      log.onSteer = ({ text, emit }) => {
+        steered = true;
+        emit("session.inbox.delivered", {});
+        turn.say("Steered: " + text);
+        resolve();
+      };
+    });
+  });
+  const session = await provider.openSession(spec({ sessionId: "steer-chat" }));
+  let deliverSteer;
+  const pending = session.send({ prompt: "Start long work" }, undefined, (deliver) => {
+    deliverSteer = deliver;
+  });
+  while (!deliverSteer) await new Promise((resolve) => setTimeout(resolve, 5));
+  const accepted = await deliverSteer({ prompt: "Focus on tests" });
+  assert.equal(accepted, true);
+  const res = await pending;
+  assert.equal(steered, true);
+  assert.equal(res.text, "Steered: Focus on tests");
+  assert.equal(log.prompts.at(-1).delivery, "steer");
+  assert.equal(log.prompts.at(-1).text, "Focus on tests");
+  await session.close({ discard: true });
+});
+
+test("Next runs plugin lifecycle hooks, wraps content-filter errors, scrubs events, appends cache-safe Model Meter, and honors maxOutputTokens", async (t) => {
+  // 1. maxOutputTokens cap in engineProviders
+  const capped = engineProviders(inference(), "cap", "", { maxOutputTokens: 1024 });
+  assert.equal(capped.providers["botkins-claude--cap"].models["claude-opus-4-7"].limit.output, 1024);
+
+  // 2. Lifecycle hooks + secret scrubbing on streamed events + Model Meter
+  const hookLog = [];
+  const SECRET_VAL = "vault-super-secret-xyz987";
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    turn.emit("session.step.ended", { tokens: { input: 1000, output: 200, reasoning: 0, cache: { read: 500, write: 0 } }, cost: 0 });
+    turn.say("Secret leak " + SECRET_VAL);
+  });
+  const session = await provider.openSession(spec({
+    sessionId: "hooks-meter-chat",
+    scrubSecrets: () => [SECRET_VAL],
+    pluginHooks: {
+      handlers: {
+        onSessionStart: async (p) => (hookLog.push(["start", p.source]), { additionalContext: "Start ctx" }),
+        onUserPromptSubmitted: async (p) => (hookLog.push(["prompt", p.prompt]), { modifiedPrompt: p.prompt + " [hooked]" }),
+        onErrorOccurred: async (p) => (hookLog.push(["error", p.error]), null),
+        onSessionEnd: async (p) => (hookLog.push(["end", p.reason]), null),
+      },
+    },
+  }));
+  const deltas = [];
+  session.on((ev) => {
+    if (ev.type === "assistant.message_delta") deltas.push(ev.data.deltaContent);
+  });
+  const res = await session.send({ prompt: "Hello", meter: { on: true, chatApi: 0.1, chatPriced: true } });
+  assert.doesNotMatch(res.text, new RegExp(SECRET_VAL), "final text scrubbed");
+  assert.doesNotMatch(deltas.join(""), new RegExp(SECRET_VAL), "streamed deltas scrubbed");
+  assert.match(log.prompts[0].text, /Start ctx[\s\S]*Hello \[hooked\]/);
+
+  // Verify cache-safe Model Meter line attaches once and stays byte-identical on repeat filter calls
+  session.turn = { started: Date.now() - 5000, meterSpec: { on: true, chatApi: 0.1, chatPriced: true }, meter: { requests: 1, input: 1000, cacheRead: 500, cacheWrite: 0, output: 200, apiCost: 0.02, priced: true, startedAt: Date.now() - 5000, context: { current: 1700, limit: 200000 } } };
+  const firstOut = await session.filterResult({ id: "t1", text: "ok", isLast: true });
+  assert.match(firstOut, /\[meter\] context 1\.7k\/200k/);
+  const secondOut = await session.filterResult({ id: "t1", text: "ok", isLast: false });
+  assert.equal(secondOut, firstOut, "remembered meter line stays byte-identical across requests");
+  session.turn = null;
+
+  await session.close({ discard: true });
+  assert.ok(hookLog.some(([k]) => k === "start"));
+  assert.ok(hookLog.some(([k]) => k === "prompt"));
+  assert.ok(hookLog.some(([k]) => k === "end"));
+
+  // 3. Content-filter error wrapping on Next
+  const cf = await nextSetup(t, async (turn) => {
+    turn.emit("session.execution.failed", { error: { message: "The model returned no content because the response was blocked by content filtering." } });
+    return false;
+  });
+  const cfSession = await cf.provider.openSession(spec({ sessionId: "cf-chat" }));
+  await assert.rejects(
+    cfSession.send({ prompt: "Trigger filter" }),
+    (err) => err.code === "BOTKINS_CONTENT_FILTER",
+  );
+  await cfSession.close({ discard: true });
 });

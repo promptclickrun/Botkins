@@ -69,10 +69,11 @@ export async function filterResults(body, api, filter) {
   const found = results(body, api);
   if (!found.length) return 0;
   if (typeof filter !== "function") throw new UncheckedResults();
-  for (const result of found) {
+  for (let i = 0; i < found.length; i++) {
+    const result = found[i];
     let text;
     try {
-      text = await filter({ id: result.id, text: result.get() });
+      text = await filter({ id: result.id, text: result.get(), isLast: i === found.length - 1 });
     } catch {
       text = WITHHELD;
     }

@@ -1955,12 +1955,12 @@ export type Calls = {
   startProjectChat(botIds: string[], projectId: string, mode?: ChatMode, folder?: string | null): string;
   /** While the chat works, `delivery: "steer"` hands the message to the turn under way where the provider can take it (the desktop app's default), and "queue" keeps it for after. */
   recordVoiceLine(chatId: string, id: string, text: string, final: boolean, options?: { role: "assistant"; sessionId: string; afterVoiceId?: string }): void;
-  send(chatId: string, text: string, options?: { clientMessageId?: string; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue" }): void;
+  send(chatId: string, text: string, options?: { clientMessageId?: string; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue" | "interrupt" }): void;
   mentionables(chatId: string | undefined, botId?: string): Mentionables;
   catalog(botId: string, chatId?: string, refresh?: boolean): Catalog;
   stop(chatId: string): void;
   unqueue(chatId: string, itemId: string): void;
-  sendNow(chatId: string, itemId: string): void;
+  sendNow(chatId: string, itemId: string, options?: { mode?: "steer" | "interrupt" }): void;
   retry(runId: string): void;
   compact(chatId: string): void;
   sideQuestion(chatId: string, question: string): string;
