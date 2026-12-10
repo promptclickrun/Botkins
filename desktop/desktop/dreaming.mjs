@@ -7,6 +7,7 @@ import {
   BOT_ID_RE,
   ENTRY_ID_RE,
   HIDDEN,
+  OWNER_SCOPE,
   STORE_CAPS,
   continuityGuard,
   continuityTextHash,
@@ -155,7 +156,7 @@ function safeReadBytes(ws, relPath) {
 
 // ── Fixed-heading Markdown parsing & validation (S7, S8) ──
 
-export function parseFixedSections(markdown, expectedHeadings) {
+export function parseFixedSections(markdown, expectedHeadings, { allowSubset = false } = {}) {
   if (typeof markdown !== "string") return { ok: false, reason: "invalid-text" };
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
   const foundOrder = [];
@@ -184,6 +185,19 @@ export function parseFixedSections(markdown, expectedHeadings) {
       continue;
     }
     if (trimmed) current.push(trimmed);
+  }
+
+  if (allowSubset) {
+    if (foundOrder.length === 0) {
+      return { ok: false, reason: "invalid-headings" };
+    }
+    let lastIdx = -1;
+    for (const heading of foundOrder) {
+      const idx = expectedHeadings.indexOf(heading);
+      if (idx <= lastIdx) return { ok: false, reason: "invalid-headings" };
+      lastIdx = idx;
+    }
+    return { ok: true, sections };
   }
 
   if (foundOrder.length !== expectedHeadings.length) {
@@ -397,7 +411,7 @@ export function trimSynthesisBody(rawBody, { maxBodyBytes = SYNTHESIS_MAX_BYTES,
   const body = typeof rawBody === "string" ? rawBody.trim() : "";
   if (!body) return "";
 
-  const parsed = parseFixedSections(body, SYNTHESIS_HEADINGS);
+  const parsed = parseFixedSections(body, SYNTHESIS_HEADINGS, { allowSubset: true });
   if (parsed.ok) {
     let anyRealContent = false;
     for (const lines of parsed.sections.values()) {
@@ -424,7 +438,10 @@ export function trimSynthesisBody(rawBody, { maxBodyBytes = SYNTHESIS_MAX_BYTES,
 
   const kept = new Map(parsed.sections);
   for (const dropHeading of SYNTHESIS_DROP_ORDER) {
+    if (!kept.has(dropHeading)) continue;
     kept.delete(dropHeading);
+    const anyLeft = [...kept.values()].some((lines) => hasRealSectionContent(lines));
+    if (!anyLeft) return "";
     const rendered = renderSectionMap(kept, SYNTHESIS_HEADINGS);
     if (Buffer.byteLength(rendered, "utf8") <= effectiveLimit) {
       return rendered;
@@ -545,7 +562,7 @@ function isPersonalOwnerChatForBot(ws, chat, botId) {
   return isOwnerOnlyChat(ws, chat);
 }
 
-function collectErasedHashesForBot(ws, botId, hostKey = "") {
+function collectErasedHashesForHost(ws, hostKey = "") {
   const erased = new Set();
   const scanJsonl = (relPath) => {
     const raw = safeReadUtf8(ws, relPath);
@@ -572,22 +589,44 @@ function collectErasedHashesForBot(ws, botId, hostKey = "") {
       }
     } catch { /* skip */ }
   };
-  scanDirJsonl(join("memory", "@owner", "bank"));
-  scanDirJsonl(join("memory", "@owner", "people"));
-  scanDirJsonl(join("memory", "@owner", "groups"));
-  scanJsonl(join("memory", "@owner", "goal-leads.jsonl"));
-  if (botId && BOT_ID_RE.test(botId)) {
-    scanDirJsonl(join("memory", botId, "daily"));
-    scanJsonl(join("memory", botId, "alignment", "repairs.jsonl"));
-    scanJsonl(join("memory", botId, "traces.jsonl"));
-    const stateRaw = safeReadUtf8(ws, join("memory", botId, "alignment", "state.json"));
-    if (stateRaw) {
+  scanDirJsonl(join("memory", OWNER_SCOPE, "bank"));
+  scanDirJsonl(join("memory", OWNER_SCOPE, "people"));
+  scanDirJsonl(join("memory", OWNER_SCOPE, "groups"));
+  scanJsonl(join("memory", OWNER_SCOPE, "goal-leads.jsonl"));
+
+  // Scan every bot's continuity stores across the host (§4.5 host-wide non-resurrection).
+  if (ws?.dir) {
+    const memRoot = safeResolveUnder(ws.dir, join(ws.dir, "memory"));
+    if (memRoot && existsSync(memRoot)) {
       try {
-        const parsed = JSON.parse(stateRaw);
-        for (const item of parsed?.items ?? []) {
-          if (item?.tombstone?.reason !== "erased") continue;
-          if (typeof item.textHash === "string" && item.textHash) erased.add(item.textHash);
-          if (typeof item.text === "string" && item.text) erased.add(continuityTextHash(item.text, hostKey));
+        for (const entry of readdirSync(memRoot, { withFileTypes: true })) {
+          if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+          if (entry.name === OWNER_SCOPE || !BOT_ID_RE.test(entry.name)) continue;
+          const bId = entry.name;
+          scanDirJsonl(join("memory", bId, "daily"));
+          scanJsonl(join("memory", bId, "alignment", "repairs.jsonl"));
+          scanJsonl(join("memory", bId, "traces.jsonl"));
+          const stateRaw = safeReadUtf8(ws, join("memory", bId, "alignment", "state.json"));
+          if (stateRaw) {
+            try {
+              const parsed = JSON.parse(stateRaw);
+              for (const item of parsed?.items ?? []) {
+                if (item?.tombstone?.reason !== "erased") continue;
+                if (typeof item.textHash === "string" && item.textHash) erased.add(item.textHash);
+                if (typeof item.text === "string" && item.text) erased.add(continuityTextHash(item.text, hostKey));
+              }
+            } catch { /* skip */ }
+          }
+        }
+      } catch { /* skip */ }
+    }
+
+    const goalsRoot = safeResolveUnder(ws.dir, join(ws.dir, "goals"));
+    if (goalsRoot && existsSync(goalsRoot)) {
+      try {
+        for (const g of readdirSync(goalsRoot, { withFileTypes: true })) {
+          if (g.isSymbolicLink() || !g.isDirectory()) continue;
+          scanJsonl(join("goals", g.name, "progress.jsonl"));
         }
       } catch { /* skip */ }
     }
@@ -622,14 +661,25 @@ function collectLiveEntryIdsForBot(ws, botId) {
       }
     } catch { /* skip */ }
   };
-  scanDirJsonl(join("memory", "@owner", "bank"));
-  scanDirJsonl(join("memory", "@owner", "people"));
-  scanDirJsonl(join("memory", "@owner", "groups"));
-  scanJsonl(join("memory", "@owner", "goal-leads.jsonl"));
+  scanDirJsonl(join("memory", OWNER_SCOPE, "bank"));
+  scanDirJsonl(join("memory", OWNER_SCOPE, "people"));
+  scanDirJsonl(join("memory", OWNER_SCOPE, "groups"));
+  scanJsonl(join("memory", OWNER_SCOPE, "goal-leads.jsonl"));
   if (botId && BOT_ID_RE.test(botId)) {
     scanDirJsonl(join("memory", botId, "daily"));
     scanJsonl(join("memory", botId, "alignment", "repairs.jsonl"));
     scanJsonl(join("memory", botId, "traces.jsonl"));
+    const stateRaw = safeReadUtf8(ws, join("memory", botId, "alignment", "state.json"));
+    if (stateRaw) {
+      try {
+        const parsed = JSON.parse(stateRaw);
+        for (const item of parsed?.items ?? []) {
+          if (item && !item.tombstone && typeof item.id === "string" && ENTRY_ID_RE.test(item.id)) {
+            ids.add(item.id);
+          }
+        }
+      } catch { /* skip */ }
+    }
   }
   return ids;
 }
@@ -709,7 +759,7 @@ function collectOwnerChatTurnsForDay(ws, botId, dateStr, timeZone, erasedHashes,
 
 export function hasOwnerActivityForDay(ws, botId, dateStr, timeZone, hostKey = "") {
   if (!botId || !BOT_ID_RE.test(botId) || !dateStr) return false;
-  const erased = collectErasedHashesForBot(ws, botId, hostKey);
+  const erased = collectErasedHashesForHost(ws, hostKey);
   if (readLiveDailyEntries(ws, botId, dateStr, erased, hostKey).length > 0) return true;
   const { ownerRefs } = collectOwnerChatTurnsForDay(ws, botId, dateStr, timeZone, erased, hostKey);
   return ownerRefs.length > 0;
@@ -758,7 +808,7 @@ export function pickDreamTargetDate(ws, botId, now, timeZone, { allowExisting = 
 }
 
 export function collectOwnerDayActivity(ws, botId, dateStr, timeZone, hostKey = "") {
-  const erased = collectErasedHashesForBot(ws, botId, hostKey);
+  const erased = collectErasedHashesForHost(ws, hostKey);
   const dailyEntries = readLiveDailyEntries(ws, botId, dateStr, erased, hostKey);
   const { turns, ownerRefs } = collectOwnerChatTurnsForDay(ws, botId, dateStr, timeZone, erased, hostKey);
 
@@ -890,7 +940,16 @@ function normalizeSectionInput(rawSection, heading, camelKey) {
   return [];
 }
 
-function buildDreamMarkdown(rawDream, ws) {
+function isErasedLine(line, erasedHashes, hostKey = "") {
+  if (!erasedHashes || erasedHashes.size === 0 || typeof line !== "string") return false;
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  if (erasedHashes.has(continuityTextHash(trimmed, hostKey))) return true;
+  const stripped = trimmed.replace(/^[-*]\s+/, "").trim();
+  return Boolean(stripped && stripped !== trimmed && erasedHashes.has(continuityTextHash(stripped, hostKey)));
+}
+
+function buildDreamMarkdown(rawDream, ws, { erasedHashes = null, hostKey = "" } = {}) {
   const camelKeys = {
     "What helped": "whatHelped",
     "Where I fell short": "whereIFellShort",
@@ -906,14 +965,14 @@ function buildDreamMarkdown(rawDream, ws) {
     for (const h of DREAM_HEADINGS) {
       const cleaned = (parsed.sections.get(h) ?? [])
         .map(cleanBullet)
-        .filter((l) => l && continuityGuard(l, { ws, forbidSensitive: false }).ok);
+        .filter((l) => l && !isErasedLine(l, erasedHashes, hostKey) && continuityGuard(l, { ws, forbidSensitive: false }).ok);
       sections.set(h, cleaned);
     }
   } else if (rawDream && typeof rawDream === "object") {
     sections = new Map();
     for (const h of DREAM_HEADINGS) {
       const cleaned = normalizeSectionInput(rawDream, h, camelKeys[h])
-        .filter((l) => l && continuityGuard(l, { ws, forbidSensitive: false }).ok);
+        .filter((l) => l && !isErasedLine(l, erasedHashes, hostKey) && continuityGuard(l, { ws, forbidSensitive: false }).ok);
       sections.set(h, cleaned);
     }
   } else {
@@ -965,7 +1024,7 @@ function buildDreamMarkdown(rawDream, ws) {
   return validateDreamMarkdown(rendered).ok ? rendered : null;
 }
 
-function buildSynthesisMarkdown(rawSynthesis, { ws, remainingOpenRepairs = [], existingSynthesis = "" } = {}) {
+function buildSynthesisMarkdown(rawSynthesis, { ws, remainingOpenRepairs = [], existingSynthesis = "", erasedHashes = null, hostKey = "" } = {}) {
   const camelKeys = {
     "Who this person is": "whoThisPersonIs",
     "What they value": "whatTheyValue",
@@ -989,14 +1048,14 @@ function buildSynthesisMarkdown(rawSynthesis, { ws, remainingOpenRepairs = [], e
     sections = existingParsed.ok ? existingParsed.sections : new Map(SYNTHESIS_HEADINGS.map((h) => [h, []]));
   }
 
-  // Guard every line (forbidSensitive: true, no secrets/IDs/injections/hidden chars, no volatile lines).
+  // Guard every line (forbidSensitive: true, no secrets/IDs/injections/hidden chars, no volatile lines, no erased lines).
   const safeSections = new Map();
   for (const h of SYNTHESIS_HEADINGS) {
     const seen = new Set();
     const kept = [];
     for (const rawLine of sections.get(h) ?? []) {
       const line = cleanBullet(rawLine);
-      if (!line || isVolatileSynthesisLine(line)) continue;
+      if (!line || isVolatileSynthesisLine(line) || isErasedLine(line, erasedHashes, hostKey)) continue;
       const guard = continuityGuard(line, { ws, forbidSensitive: true });
       if (!guard.ok) continue;
       const dedupeKey = line.toLowerCase();
@@ -1056,42 +1115,38 @@ function readExistingAlignmentState(ws, botId) {
 }
 
 function resolveCandidateSource(ws, rawSource, { botId, ownerRefs, dailyEntryIds }) {
-  if (rawSource && typeof rawSource === "object" && !Array.isArray(rawSource)) {
-    if (rawSource.type === "chat") {
-      const candidate = {
-        type: "chat",
-        chatId: rawSource.chatId,
-        message: rawSource.message,
-        ...(rawSource.messageTime !== undefined ? { messageTime: rawSource.messageTime } : {}),
-        botId: rawSource.botId || botId,
-      };
-      // Fill messageTime from today's ownerRefs if model omitted it.
-      if (candidate.messageTime === undefined) {
-        const match = ownerRefs.find((r) => r.chatId === candidate.chatId && r.message === candidate.message);
-        if (match) candidate.messageTime = match.messageTime;
-      }
-      if (validateSource(ws, candidate, { allowToolSource: false }).ok) {
-        return candidate;
-      }
-    } else if (rawSource.type === "derived" && Array.isArray(rawSource.from) && rawSource.from.length > 0) {
-      if (validateSource(ws, rawSource, { knownEntryIds: dailyEntryIds, allowToolSource: false }).ok) {
-        return { type: "derived", from: [...rawSource.from] };
-      }
-    } else if (rawSource.type === "import" || rawSource.type === "legacy") {
-      if (validateSource(ws, rawSource, { allowToolSource: false }).ok) {
-        return rawSource;
-      }
-    }
+  if (!rawSource || typeof rawSource !== "object" || Array.isArray(rawSource)) {
+    return null;
   }
-  // Fallback provenance: if today has S2 daily entries, derive from the first live entry; else first owner chat turn.
-  if (dailyEntryIds.size > 0) {
-    const [firstId] = dailyEntryIds;
-    if (firstId && ENTRY_ID_RE.test(firstId)) {
-      return { type: "derived", from: [firstId] };
+  if (rawSource.type === "chat") {
+    const candidate = {
+      type: "chat",
+      chatId: rawSource.chatId,
+      message: rawSource.message,
+      ...(rawSource.messageTime !== undefined ? { messageTime: rawSource.messageTime } : {}),
+      botId: rawSource.botId || botId,
+    };
+    // Fill messageTime from today's ownerRefs if model omitted it.
+    if (candidate.messageTime === undefined) {
+      const match = ownerRefs.find((r) => r.chatId === candidate.chatId && r.message === candidate.message);
+      if (match) candidate.messageTime = match.messageTime;
     }
+    if (validateSource(ws, candidate, { allowToolSource: false }).ok) {
+      return candidate;
+    }
+    return null;
   }
-  if (ownerRefs.length > 0) {
-    return ownerRefs[0];
+  if (rawSource.type === "derived" && Array.isArray(rawSource.from) && rawSource.from.length > 0) {
+    if (validateSource(ws, rawSource, { knownEntryIds: dailyEntryIds, allowToolSource: false }).ok) {
+      return { type: "derived", from: [...rawSource.from] };
+    }
+    return null;
+  }
+  if (rawSource.type === "import" || rawSource.type === "legacy") {
+    if (validateSource(ws, rawSource, { allowToolSource: false }).ok) {
+      return rawSource;
+    }
+    return null;
   }
   return null;
 }
@@ -1136,9 +1191,11 @@ function buildAlignmentStateJson(rawItems, { ws, botId, existingState, activity,
 
       const prev = typeof cand.id === "string" && existingById.has(cand.id) ? existingById.get(cand.id) : null;
       const id = prev ? prev.id : makeEntryId("mem", now);
-      const source = prev?.source && validateSource(ws, prev.source, { knownEntryIds: knownIds, allowToolSource: false }).ok
-        ? prev.source
-        : resolveCandidateSource(ws, cand.source, { botId, ownerRefs: activity.ownerRefs, dailyEntryIds: knownIds });
+      const source = cand.source !== undefined
+        ? resolveCandidateSource(ws, cand.source, { botId, ownerRefs: activity.ownerRefs, dailyEntryIds: knownIds })
+        : (prev?.source && validateSource(ws, prev.source, { knownEntryIds: knownIds, allowToolSource: false }).ok
+          ? prev.source
+          : null);
       if (!source) continue;
 
       const rawConf = typeof cand.confidence === "number" && Number.isFinite(cand.confidence) ? cand.confidence : 0.85;
@@ -1211,16 +1268,51 @@ function buildDreamPrompt({ bot, activity, openRepairs, existingSynthesis, exist
     "",
   ];
 
+  let s2Chars = 0;
+  const coveredChatMsgs = new Set();
   if (activity.usedDailyLog) {
     lines.push("## Today's daily log entries (S2)");
     for (const entry of activity.dailyEntries.slice(0, 80)) {
-      lines.push(`- [${entry.id}] (${entry.kind}, conf=${entry.confidence}) ${scrub(entry.text).slice(0, 300)}`);
+      if (entry?.source?.type === "chat" && entry.source.chatId && Number.isInteger(entry.source.message)) {
+        coveredChatMsgs.add(`${entry.source.chatId}:${entry.source.message}`);
+      }
+      const line = `- [${entry.id}] (${entry.kind}, conf=${entry.confidence}) ${scrub(entry.text).slice(0, 300)}`;
+      if (s2Chars + line.length > 10_000) break;
+      s2Chars += line.length;
+      lines.push(line);
     }
     lines.push("");
-  } else {
-    lines.push("## Today's owner-only chat turns");
-    let budgetChars = 16_000;
-    for (const chat of activity.turns) {
+  }
+
+  const turnsToInclude = [];
+  for (const chat of activity.turns) {
+    if (!activity.usedDailyLog) {
+      turnsToInclude.push(chat);
+      continue;
+    }
+    const unconsolidated = [];
+    let lastOwnerUncovered = false;
+    for (const m of chat.messages) {
+      if (m.role === "owner") {
+        if (coveredChatMsgs.has(`${chat.chatId}:${m.index}`)) {
+          lastOwnerUncovered = false;
+        } else {
+          lastOwnerUncovered = true;
+          unconsolidated.push(m);
+        }
+      } else if (lastOwnerUncovered) {
+        unconsolidated.push(m);
+      }
+    }
+    if (unconsolidated.some((m) => m.role === "owner")) {
+      turnsToInclude.push({ ...chat, messages: unconsolidated });
+    }
+  }
+
+  if (turnsToInclude.length > 0) {
+    lines.push(activity.usedDailyLog ? "## Today's unconsolidated owner-only chat turns" : "## Today's owner-only chat turns");
+    let budgetChars = activity.usedDailyLog ? Math.max(6_000, 16_000 - s2Chars) : 16_000;
+    for (const chat of turnsToInclude) {
       lines.push(`### Chat ${chat.chatId} (${chat.title})`);
       for (const m of chat.messages) {
         const line = m.role === "owner"
@@ -1335,7 +1427,10 @@ export function createDreamUpkeepPass(ws) {
       const parsed = extractJsonObject(rawText);
       if (!parsed || typeof parsed !== "object") return null;
 
-      const dreamContent = buildDreamMarkdown(parsed.dream, ws);
+      const dreamContent = buildDreamMarkdown(parsed.dream, ws, {
+        erasedHashes: activity.erasedHashes,
+        hostKey,
+      });
       if (!dreamContent) return null;
 
       // Gather repair closures (deterministic 7-day quiet closures + validated model closures).
@@ -1366,6 +1461,8 @@ export function createDreamUpkeepPass(ws) {
         ws,
         remainingOpenRepairs,
         existingSynthesis,
+        erasedHashes: activity.erasedHashes,
+        hostKey,
       });
       const stateContent = buildAlignmentStateJson(parsed.stateItems, {
         ws,

@@ -2182,14 +2182,15 @@ function isSynthesisTarget(t) {
   return t?.storeId === "S8" || /^memory\/[^/]+\/alignment\/SYNTHESIS\.md$/.test(String(t?.path ?? ""));
 }
 
-function staleSessionsForTargets(ws, targets) {
+function staleSessionsForTargets(ws, targets, { undo = false } = {}) {
   const releaseBots = new Set();
   const staleBots = new Set();
   const voiceDigestBots = new Set();
   for (const t of targets) {
     if (isSynthesisTarget(t) && t.botId) {
-      // SYNTHESIS.md is a LIVE_PART: keep warm sessions alive so the next turn emits a bounded contextNote delta,
-      // and schedule a debounced Continuity 2 voice digest rebuild.
+      // Forward promotes keep warm sessions alive so the next turn emits a bounded contextNote delta (§5.3);
+      // undo removes text that reached the prompt and must mark affected sessions stale (§7.5).
+      if (undo) staleBots.add(t.botId);
       voiceDigestBots.add(t.botId);
       continue;
     }
@@ -3017,7 +3018,7 @@ export async function undoPromote(ws, { scope, promoteId, withLock, hostKey = ""
       appendLedgerRow(ws, OWNER_SCOPE, undoRow);
     }
 
-    staleSessionsForTargets(ws, targetRow.targets ?? []);
+    staleSessionsForTargets(ws, targetRow.targets ?? [], { undo: true });
     ws?.notify?.();
     return { ok: true, status: "undone", promoteId, undoRow };
   };

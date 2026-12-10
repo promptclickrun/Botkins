@@ -96,6 +96,23 @@ function seedChat(ws, { id = "chat-owner", botId = "pip", title = "Owner chat", 
 }
 
 function validDreamPayload(overrides = {}) {
+  const { source, ...rest } = overrides;
+  const defaultStateItems = source
+    ? [
+        {
+          kind: "boundary",
+          text: "Never run destructive git resets without explicit approval.",
+          confidence: 0.95,
+          source,
+        },
+        {
+          kind: "value",
+          text: "Prefers concise direct answers backed by test results.",
+          confidence: 0.9,
+          source,
+        },
+      ]
+    : [];
   return {
     dream: {
       whatHelped: ["Direct answers with concrete diff snippets kept reviews fast."],
@@ -112,20 +129,9 @@ function validDreamPayload(overrides = {}) {
       openRepairs: [],
       howToDoBetter: ["Keep updates brief; see alignment/state.json and MEMORY.md for details."],
     },
-    stateItems: [
-      {
-        kind: "boundary",
-        text: "Never run destructive git resets without explicit approval.",
-        confidence: 0.95,
-      },
-      {
-        kind: "value",
-        text: "Prefers concise direct answers backed by test results.",
-        confidence: 0.9,
-      },
-    ],
+    stateItems: defaultStateItems,
     closedRepairs: [],
-    ...overrides,
+    ...rest,
   };
 }
 
@@ -174,7 +180,12 @@ test("dream pass registers on Workspace.upkeep and due() gates strictly on owner
   let modelCalls = 0;
   ws.upkeep.runPassModel = async () => {
     modelCalls++;
-    return { text: JSON.stringify(validDreamPayload()), apiCost: 0 };
+    return {
+      text: JSON.stringify(validDreamPayload({
+        source: { type: "chat", chatId: "chat-owner-dec10", message: 0, messageTime: dec10, botId: "pip" },
+      })),
+      apiCost: 0,
+    };
   };
 
   // Idle day -> not due, zero model calls.
@@ -776,3 +787,420 @@ test("dream respects per-bot pass off switch, bot upkeep off switch, global upke
   assert.equal(res.skipped, "budget");
   assert.equal(modelCalls, 0);
 });
+
+// ── 7. Round 1 regression tests ──
+
+test("trimSynthesisBody is idempotent across <16k renderSynthesisContext -> applyWholeContextCap and openSession", async (t) => {
+  const { ws, fake } = setupWorkspace(t);
+  const synthDir = join(ws.dir, "memory", "pip", "alignment");
+  mkdirSync(synthDir, { recursive: true });
+  writeFileSync(join(synthDir, "SYNTHESIS.md"), validSynthesisText({
+    "Boundaries": ["- BOUNDARY_FLOOR_MUST_SURVIVE: Never run destructive commands without approval."],
+    "Who this person is": ["- " + "Owner context detail. ".repeat(18)],
+    "How to do better": ["- " + "Long guidance line. ".repeat(18)],
+  }), "utf8");
+
+  // 1. Direct renderSynthesisContext -> applyWholeContextCap double-trim under <16k.
+  const preTrimmed = renderSynthesisContext(ws, "pip", { contextWindow: 8000 });
+  assert.ok(preTrimmed.includes("## Boundaries"));
+  assert.ok(preTrimmed.includes("BOUNDARY_FLOOR_MUST_SURVIVE"));
+  assert.ok(!preTrimmed.includes("## Who this person is"));
+
+  const doubleTrimmed = applyWholeContextCap({
+    profile: "",
+    synthesis: preTrimmed,
+    memory: "",
+    contextWindow: 8000,
+  });
+  assert.ok(doubleTrimmed.synthesis.includes("<bot_synthesis>"), "second trim under <16k must preserve synthesis envelope");
+  assert.ok(doubleTrimmed.synthesis.includes("## Boundaries"), "second trim under <16k must preserve Boundaries heading");
+  assert.ok(doubleTrimmed.synthesis.includes("BOUNDARY_FLOOR_MUST_SURVIVE"), "second trim under <16k must preserve Boundaries text");
+
+  // 2. Partial subset re-trim under 48 KiB pressure keeps drop order and Boundaries.
+  const partialInput = [
+    "## Who this person is",
+    "- " + "Who text ".repeat(25),
+    "",
+    "## Boundaries",
+    "- BOUNDARY_FLOOR_MUST_SURVIVE: Never run destructive commands without approval.",
+    "",
+    "## Current frictions",
+    "- Verify branch before editing.",
+  ].join("\n");
+  const partialTrimmed = trimSynthesisBody(partialInput, { maxBodyBytes: 220 });
+  assert.ok(!partialTrimmed.includes("## Who this person is"), "partial subset re-trim drops Who this person is first");
+  assert.ok(partialTrimmed.includes("## Boundaries"));
+  assert.ok(partialTrimmed.includes("BOUNDARY_FLOOR_MUST_SURVIVE"));
+
+  // 3. End-to-end ws.send -> openSession with an 8,000-token context window.
+  ws.providers.known = () => ({ contextWindow: 8000 });
+  const ownerChat = seedChat(ws, { id: "chat-small-window", botId: "pip" });
+  await ws.send(ownerChat.id, "Check small context window synthesis");
+  const sessionId = fake.log.created.at(-1);
+  const systemMsg = String(fake.log.configs.get(sessionId)?.systemMessage?.content ?? "");
+  assert.ok(systemMsg.includes("<bot_synthesis>"), "openSession on 8k model must retain <bot_synthesis>");
+  assert.ok(systemMsg.includes("## Boundaries"), "openSession on 8k model must retain Boundaries floor");
+  assert.ok(systemMsg.includes("BOUNDARY_FLOOR_MUST_SURVIVE"), "openSession on 8k model must retain boundary rule");
+  assert.ok(!systemMsg.includes("## How to do better"), "openSession on 8k model must drop non-boundary sections");
+});
+
+test("host-wide erased tombstones in goal-leads.jsonl, repairs.jsonl, and sibling bot stores block resurrection, and live single-file IDs validate derived provenance", async (t) => {
+  const dec10 = Date.UTC(2026, 11, 10, 15, 0, 0);
+  const dec11Night = Date.UTC(2026, 11, 11, 3, 5, 0);
+  const { ws } = setupWorkspace(t, { now: dec11Night, timeZone: "UTC" });
+
+  // Add a sibling bot so its continuity stores live under memory/sibling/...
+  ws.state.bots.push({ id: "sibling", name: "Sibling", role: "Helper" });
+
+  const erasedFromGoalLeads = "ERASED_FROM_GOAL_LEADS_NEVER_RESURRECT";
+  const erasedFromRepairs = "ERASED_FROM_REPAIRS_NEVER_RESURRECT";
+  const erasedFromSibling = "ERASED_FROM_SIBLING_BOT_NEVER_RESURRECT";
+
+  // Seed erased tombstones in single-file JSONL stores and a sibling bot store, plus a live entry in goal-leads.jsonl.
+  mkdirSync(join(ws.dir, "memory", "@owner"), { recursive: true });
+  const liveGoalLeadId = "mem_01J00000000000000000000077";
+  writeFileSync(
+    join(ws.dir, "memory", "@owner", "goal-leads.jsonl"),
+    [
+      JSON.stringify({
+        v: 1,
+        id: liveGoalLeadId,
+        kind: "goal-lead",
+        text: "Ship personal continuity layer cleanly.",
+        confidence: 0.9,
+        sensitivity: "normal",
+        source: { type: "chat", chatId: "chat-owner", message: 0, messageTime: dec10, botId: "pip" },
+        by: "upkeep:goals",
+        bots: ["pip"],
+        createdAt: dec10,
+        observedAt: dec10,
+        updatedAt: dec10,
+      }),
+      JSON.stringify({
+        v: 1,
+        id: "mem_01J00000000000000000000078",
+        kind: "goal-lead",
+        text: "",
+        textHash: continuityTextHash(erasedFromGoalLeads, ws.hostId),
+        tombstone: { at: dec10, by: "owner", reason: "erased" },
+      }),
+    ].join("\n") + "\n",
+    "utf8",
+  );
+
+  mkdirSync(join(ws.dir, "memory", "pip", "alignment"), { recursive: true });
+  writeFileSync(
+    join(ws.dir, "memory", "pip", "alignment", "repairs.jsonl"),
+    JSON.stringify({
+      v: 1,
+      id: "rep_01J00000000000000000000001",
+      text: "",
+      textHash: continuityTextHash(erasedFromRepairs, ws.hostId),
+      tombstone: { at: dec10, by: "owner", reason: "erased" },
+    }) + "\n",
+    "utf8",
+  );
+
+  mkdirSync(join(ws.dir, "memory", "sibling", "daily"), { recursive: true });
+  writeFileSync(
+    join(ws.dir, "memory", "sibling", "daily", "2026-12-10.jsonl"),
+    JSON.stringify({
+      v: 1,
+      id: "mem_01J00000000000000000000079",
+      kind: "preference",
+      text: "",
+      textHash: continuityTextHash(erasedFromSibling, ws.hostId),
+      tombstone: { at: dec10, by: "owner", reason: "erased" },
+    }) + "\n",
+    "utf8",
+  );
+
+  seedChat(ws, {
+    id: "chat-owner",
+    botId: "pip",
+    messages: [
+      { role: "user", text: "Keep answers direct.", time: dec10, runId: "r-clean" },
+      { role: "user", text: erasedFromGoalLeads, time: dec10 + 1000, runId: "r-gl" },
+      { role: "user", text: erasedFromRepairs, time: dec10 + 2000, runId: "r-rp" },
+      { role: "user", text: erasedFromSibling, time: dec10 + 3000, runId: "r-sb" },
+    ],
+  });
+
+  let capturedPrompt = "";
+  ws.upkeep.runPassModel = async (_ctx, opts) => {
+    capturedPrompt = opts.prompt;
+    return {
+      text: JSON.stringify(validDreamPayload({
+        stateItems: [
+          {
+            kind: "value",
+            text: "Derives from live goal-leads.jsonl entry.",
+            confidence: 0.9,
+            source: { type: "derived", from: [liveGoalLeadId] },
+          },
+          {
+            kind: "boundary",
+            text: erasedFromGoalLeads,
+            confidence: 0.9,
+            source: { type: "derived", from: [liveGoalLeadId] },
+          },
+          {
+            kind: "boundary",
+            text: erasedFromRepairs,
+            confidence: 0.9,
+            source: { type: "derived", from: [liveGoalLeadId] },
+          },
+          {
+            kind: "boundary",
+            text: erasedFromSibling,
+            confidence: 0.9,
+            source: { type: "derived", from: [liveGoalLeadId] },
+          },
+        ],
+      })),
+      apiCost: 0.001,
+    };
+  };
+
+  const res = await ws.upkeep.runPass("dream", { botId: "pip", trigger: "nightly" });
+  assert.equal(res.status, "promoted");
+  assert.ok(!capturedPrompt.includes(erasedFromGoalLeads), "erased goal-leads.jsonl hash must filter chat turn");
+  assert.ok(!capturedPrompt.includes(erasedFromRepairs), "erased repairs.jsonl hash must filter chat turn");
+  assert.ok(!capturedPrompt.includes(erasedFromSibling), "erased sibling bot store hash must filter chat turn");
+
+  const stateParsed = JSON.parse(readFileSync(join(ws.dir, "memory", "pip", "alignment", "state.json"), "utf8"));
+  assert.equal(stateParsed.items.length, 1, "only non-erased item with valid goal-leads.jsonl derived source survives");
+  assert.deepEqual(stateParsed.items[0].source, { type: "derived", from: [liveGoalLeadId] });
+});
+
+test("forward promote of SYNTHESIS.md keeps sessionPrompts warm while undoPromote marks sessionPrompts stale", async (t) => {
+  const { ws, fake } = setupWorkspace(t);
+  const synthDir = join(ws.dir, "memory", "pip", "alignment");
+  mkdirSync(synthDir, { recursive: true });
+  const initialSynth = validSynthesisText({
+    "How to do better": ["- INITIAL_GUIDANCE_LINE; see alignment/state.json."],
+  });
+  writeFileSync(join(synthDir, "SYNTHESIS.md"), initialSynth, "utf8");
+
+  const ownerChat = seedChat(ws, { id: "chat-undo-warm", botId: "pip" });
+  await ws.send(ownerChat.id, "Start warm session");
+  const promptRecordKey = [...ws.sessionPrompts.records.keys()].find((k) => ws.sessionPrompts.records.get(k)?.botId === "pip");
+  assert.ok(promptRecordKey, "sessionPrompts must record warm session for pip");
+  assert.equal(Boolean(ws.sessionPrompts.records.get(promptRecordKey)?.stale), false);
+
+  // Forward promote of SYNTHESIS.md must keep sessionPrompts warm (stale !== true).
+  const { createHash } = await import("node:crypto");
+  const baseHash = createHash("sha256").update(readFileSync(join(synthDir, "SYNTHESIS.md"))).digest("hex");
+  const updatedSynth = validSynthesisText({
+    "How to do better": ["- PROMOTED_GUIDANCE_LINE_TO_UNDO; see alignment/state.json."],
+  });
+  const staged = stageChangeSet(ws, {
+    passId: "dream",
+    scopes: ["bot"],
+    botId: "pip",
+    targets: [{ path: "memory/pip/alignment/SYNTHESIS.md", op: "replace", baseHash, content: updatedSynth }],
+  }, { hostKey: ws.hostId });
+  const promoted = await promoteStaged(ws, staged.runDir, { hostKey: ws.hostId });
+  assert.equal(promoted.status, "promoted");
+  assert.equal(Boolean(ws.sessionPrompts.records.get(promptRecordKey)?.stale), false, "forward promote keeps sessionPrompts warm");
+
+  // Second turn consumes the promoted update via contextNote while keeping session warm.
+  const createdBeforeUndo = fake.log.created.length;
+  await ws.send(ownerChat.id, "Turn after forward promote");
+  assert.equal(fake.log.created.length, createdBeforeUndo, "forward promote reuses warm session");
+  assert.ok(ws.sessionPrompts.records.get(promptRecordKey)?.told?.synthesis?.includes("PROMOTED_GUIDANCE_LINE_TO_UNDO"));
+
+  // Undo promote must mark sessionPrompts record stale so undone synthesis text leaves session prompt state.
+  const undone = await undoPromote(ws, { scope: "pip", promoteId: promoted.promoteId, hostKey: ws.hostId });
+  assert.equal(undone.ok, true);
+  assert.equal(ws.sessionPrompts.records.get(promptRecordKey)?.stale, true, "undoPromote must mark sessionPrompts stale for SYNTHESIS.md");
+
+  // Next turn resets sessionPrompts record to the restored synthesis without the undone line.
+  await ws.send(ownerChat.id, "Turn after undo");
+  const refreshedRecord = ws.sessionPrompts.records.get(promptRecordKey);
+  assert.equal(Boolean(refreshedRecord?.stale), false);
+  assert.ok(!refreshedRecord.parts.synthesis.includes("PROMOTED_GUIDANCE_LINE_TO_UNDO"));
+  assert.ok(refreshedRecord.parts.synthesis.includes("INITIAL_GUIDANCE_LINE"));
+});
+
+test("stateItems with missing, tool, bot-written, or member-chat sources are dropped without fabricated provenance", async (t) => {
+  const dec10 = Date.UTC(2026, 11, 10, 15, 0, 0);
+  const dec11Night = Date.UTC(2026, 11, 11, 3, 5, 0);
+  const { ws } = setupWorkspace(t, { now: dec11Night, timeZone: "UTC" });
+
+  // Seed @owner/bank with an unrelated live entry to prove fallback never launders into knownIds[0].
+  mkdirSync(join(ws.dir, "memory", "@owner", "bank"), { recursive: true });
+  writeFileSync(
+    join(ws.dir, "memory", "@owner", "bank", "prefs.jsonl"),
+    JSON.stringify({
+      v: 1,
+      id: "mem_01J00000000000000000000055",
+      kind: "preference",
+      text: "Unrelated bank fact.",
+      confidence: 0.9,
+      sensitivity: "normal",
+      source: { type: "legacy" },
+      by: "owner",
+      bots: ["*"],
+      createdAt: dec10,
+      observedAt: dec10,
+      updatedAt: dec10,
+    }) + "\n",
+    "utf8",
+  );
+
+  seedChat(ws, {
+    id: "chat-owner",
+    botId: "pip",
+    messages: [
+      { role: "user", text: "Always show the failing test first.", time: dec10, runId: "r-o1" },
+      { role: "assistant", text: "Understood, I will show failing tests first.", time: dec10 + 5000, runId: "r-o1" },
+    ],
+  });
+  seedChat(ws, {
+    id: "chat-member",
+    botId: "pip",
+    extra: { createdBy: "member-1", shared: true, members: ["member-1"] },
+    messages: [
+      { role: "user", text: "Member preference should never ground owner state.", author: { memberId: "member-1" }, time: dec10, runId: "r-m1" },
+    ],
+  });
+
+  ws.upkeep.runPassModel = async () => ({
+    text: JSON.stringify(validDreamPayload({
+      stateItems: [
+        {
+          kind: "value",
+          text: "Valid owner chat grounded preference.",
+          confidence: 0.9,
+          source: { type: "chat", chatId: "chat-owner", message: 0, messageTime: dec10, botId: "pip" },
+        },
+        {
+          kind: "boundary",
+          text: "Missing source item must be dropped.",
+          confidence: 0.9,
+        },
+        {
+          kind: "boundary",
+          text: "Tool source item must be dropped.",
+          confidence: 0.9,
+          source: { type: "tool", tool: "calendar_list", at: dec10 },
+        },
+        {
+          kind: "boundary",
+          text: "Assistant message source must be dropped.",
+          confidence: 0.9,
+          source: { type: "chat", chatId: "chat-owner", message: 1, messageTime: dec10 + 5000, botId: "pip" },
+        },
+        {
+          kind: "boundary",
+          text: "Member chat source must be dropped.",
+          confidence: 0.9,
+          source: { type: "chat", chatId: "chat-member", message: 0, messageTime: dec10, botId: "pip" },
+        },
+      ],
+    })),
+    apiCost: 0.001,
+  });
+
+  const res = await ws.upkeep.runPass("dream", { botId: "pip", trigger: "nightly" });
+  assert.equal(res.status, "promoted");
+  const stateParsed = JSON.parse(readFileSync(join(ws.dir, "memory", "pip", "alignment", "state.json"), "utf8"));
+  assert.equal(stateParsed.items.length, 1, "all ungrounded/forbidden stateItems must be dropped");
+  assert.equal(stateParsed.items[0].text, "Valid owner chat grounded preference.");
+  assert.equal(stateParsed.items[0].source.type, "chat");
+  assert.equal(stateParsed.items[0].source.chatId, "chat-owner");
+  assert.equal(stateParsed.items[0].source.message, 0);
+});
+
+test("contextNote enforces 2,048 B per-part cap with exact §5.3 trailer across mixed additions and removals", () => {
+  const label = LIVE_PARTS.synthesis;
+  const extractPartBody = (note) => note.split("\n").slice(1).join("\n");
+
+  // Case 1: Additions fill budget while removals also exist -> N counts omitted additions + all omitted removals.
+  const addedHeavy = Array.from({ length: 50 }, (_, i) => `- Added line ${String(i).padStart(2, "0")} ${"a".repeat(55)}`);
+  const removedHeavy = Array.from({ length: 12 }, (_, i) => `- Removed line ${String(i).padStart(2, "0")} ${"r".repeat(55)}`);
+  const note1 = contextNote({ synthesis: removedHeavy.join("\n") }, { synthesis: addedHeavy.join("\n") });
+  const part1 = extractPartBody(note1);
+  assert.ok(Buffer.byteLength(part1, "utf8") <= 2048, "per-part delta must not exceed 2,048 UTF-8 bytes");
+  assert.ok(!part1.includes("..."), "must not slice lines mid-line with ellipsis");
+  const keptAdded1 = part1.split("\n").filter((l) => l.startsWith("+ - Added line ")).length;
+  const expectedOmitted1 = (addedHeavy.length + removedHeavy.length) - keptAdded1;
+  assert.ok(keptAdded1 > 0 && expectedOmitted1 > removedHeavy.length);
+  assert.ok(
+    part1.endsWith(`+ ${expectedOmitted1} more changes to ${label}; search memory for the rest`),
+    `expected exact §5.3 trailer with N=${expectedOmitted1}, got: ${part1.split("\n").at(-1)}`,
+  );
+
+  // Case 2: All additions fit and removals overflow -> emits all additions, partial whole removals, and exact trailer.
+  const addedLight = Array.from({ length: 5 }, (_, i) => `- Added short ${i}`);
+  const removedOverflow = Array.from({ length: 45 }, (_, i) => `- Removed overflow ${String(i).padStart(2, "0")} ${"x".repeat(55)}`);
+  const note2 = contextNote({ synthesis: removedOverflow.join("\n") }, { synthesis: addedLight.join("\n") });
+  const part2 = extractPartBody(note2);
+  assert.ok(Buffer.byteLength(part2, "utf8") <= 2048);
+  assert.ok(part2.includes(`${label}, now also:`));
+  assert.ok(part2.includes(`${label}, no longer:`));
+  assert.ok(!part2.includes("..."));
+  const keptAdded2 = part2.split("\n").filter((l) => l.startsWith("+ - Added short ")).length;
+  const keptRemoved2 = part2.split("\n").filter((l) => l.startsWith("- - Removed overflow ")).length;
+  assert.equal(keptAdded2, addedLight.length);
+  assert.ok(keptRemoved2 > 0 && keptRemoved2 < removedOverflow.length);
+  const expectedOmitted2 = removedOverflow.length - keptRemoved2;
+  assert.ok(part2.endsWith(`+ ${expectedOmitted2} more changes to ${label}; search memory for the rest`));
+});
+
+test("buildDreamPrompt includes both S2 daily entries and unconsolidated same-day owner turns", async (t) => {
+  const dec10 = Date.UTC(2026, 11, 10, 14, 0, 0);
+  const dec11Night = Date.UTC(2026, 11, 11, 3, 5, 0);
+  const { ws } = setupWorkspace(t, { now: dec11Night, timeZone: "UTC" });
+
+  // Owner chat has turn 0 (consolidated into S2) and turn 2 (later same day, NOT yet in S2).
+  seedChat(ws, {
+    id: "chat-mixed",
+    botId: "pip",
+    messages: [
+      { role: "user", text: "CONSOLIDATED_MORNING_TURN_ZERO", time: dec10, runId: "r-m0" },
+      { role: "assistant", text: "Morning reply zero.", time: dec10 + 5000, runId: "r-m0" },
+      { role: "user", text: "UNCONSOLIDATED_EVENING_TURN_TWO", time: dec10 + 6 * HOUR, runId: "r-m2" },
+      { role: "assistant", text: "Evening reply two.", time: dec10 + 6 * HOUR + 5000, runId: "r-m2" },
+    ],
+  });
+
+  // Seed S2 daily JSONL covering only turn 0.
+  const dailyDir = join(ws.dir, "memory", "pip", "daily");
+  mkdirSync(dailyDir, { recursive: true });
+  const dailyEntry = {
+    v: 1,
+    id: "mem_01J00000000000000000000088",
+    kind: "preference",
+    text: "S2_ENTRY_FROM_MORNING_TURN",
+    confidence: 0.9,
+    sensitivity: "normal",
+    source: { type: "chat", chatId: "chat-mixed", message: 0, messageTime: dec10, botId: "pip" },
+    by: "upkeep:daily-extract",
+    bots: ["pip"],
+    createdAt: dec10,
+    observedAt: dec10,
+    updatedAt: dec10,
+  };
+  writeFileSync(join(dailyDir, "2026-12-10.jsonl"), JSON.stringify(dailyEntry) + "\n", "utf8");
+
+  let capturedPrompt = "";
+  ws.upkeep.runPassModel = async (_ctx, opts) => {
+    capturedPrompt = opts.prompt;
+    return {
+      text: JSON.stringify(validDreamPayload({
+        source: { type: "chat", chatId: "chat-mixed", message: 2, messageTime: dec10 + 6 * HOUR, botId: "pip" },
+      })),
+      apiCost: 0.001,
+    };
+  };
+
+  const res = await ws.upkeep.runPass("dream", { botId: "pip", trigger: "nightly" });
+  assert.equal(res.status, "promoted");
+  assert.ok(capturedPrompt.includes("S2_ENTRY_FROM_MORNING_TURN"), "prompt must include S2 daily log entries");
+  assert.ok(capturedPrompt.includes("UNCONSOLIDATED_EVENING_TURN_TWO"), "prompt must include unconsolidated same-day owner turns");
+  assert.ok(capturedPrompt.includes("Evening reply two."), "prompt must include bot reply to unconsolidated owner turn");
+  assert.ok(!capturedPrompt.includes("CONSOLIDATED_MORNING_TURN_ZERO"), "prompt should not duplicate turns already covered by S2");
+});
+
