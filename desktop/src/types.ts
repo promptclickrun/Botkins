@@ -4080,6 +4080,8 @@ export type Preferences = {
   selfImprovement?: boolean;
   /** On (the default): background upkeep passes run on this computer (desktop/upkeep.mjs). Each bot has its own switch too. Missing on an older computer. */
   upkeep?: boolean;
+  /** On (the default): inject owner continuity prompt parts such as alignment synthesis. Set to "off" to suppress them cleanly. */
+  continuityParts?: "on" | "off";
   /** Changes one self-improvement review may make, for bots without their own number (1 to 10). Missing until set or on an older computer. */
   selfImprovementMaxChanges?: number;
   /** On (the default): ask providers that support it to keep a chat's prompt cache for about an hour instead of five minutes. Missing on an older computer. */
@@ -4838,8 +4840,16 @@ export type UpkeepRunsView = {
 export type UpkeepUndoResult = { ok: boolean; promoteId?: string; restored?: string[]; revertedOps?: number; reason?: string };
 /** Result of `upkeepStop(botId?)`. */
 export type UpkeepStopResult = { stopped: { passId: string; botId: string | null }[]; id?: string; name?: string };
-/** An open content-free repair thread (desktop/hill-climber.mjs, §7.6). */
-export type RepairThread = { id: string; label: string; openedAt: string; status: string };
+/** A content-free repair thread record (desktop/hill-climber.mjs, §7.6). */
+export type RepairThread = {
+  id: string;
+  label: string;
+  openedAt: string;
+  status: string;
+  closedAt?: string;
+  changed?: string;
+  source?: { type: string; chatId?: string; message?: number; messageTime?: number }[];
+};
 /** A bot's self-improvement and background upkeep view, as `botLearning` answers it. */
 export type BotLearning = {
   id: string;
@@ -4873,6 +4883,7 @@ export type BotLearning = {
   upkeepRuns?: UpkeepRun[];
   upkeepPasses?: UpkeepPassInfo[];
   openRepairs?: RepairThread[];
+  repairs?: RepairThread[];
 };
 /** A §4.2 provenance reference attached to a learned skill's measure.evidence. */
 export type SkillEvidenceSource =

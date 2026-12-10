@@ -73,7 +73,23 @@ const learningText = (view) => {
   lines.push("Changes per review: " + view.maxChanges + (view.maxChangesFrom === "bot" ? " (this bot's own)" : view.maxChangesFrom === "computer" ? " (the computer's default)" : " (the default)") + ".");
   if (view.lastRetro) lines.push("Last review: " + view.lastRetro.at.slice(0, 16).replace("T", " ") + " (" + view.lastRetro.mode + ", " + (view.lastRetro.status ?? "done") + ")" + (view.lastRetro.error ? ": " + safe(view.lastRetro.error) : "") + ".");
   if (view.upkeepPasses?.length) lines.push("", "Background passes:", table(["PASS", "CADENCE", "ENABLED", "LAST RUN"], view.upkeepPasses.map((p) => [safe(p.id), safe(p.cadence), p.enabled ? "on" : "off", p.lastRun ? p.lastRun.slice(0, 16).replace("T", " ") : "-"])));
-  if (view.openRepairs?.length) lines.push("", "Open repairs:", table(["ID", "LABEL", "STATUS", "OPENED"], view.openRepairs.slice(0, 10).map((r) => [safe(r.id), safe(r.label).slice(0, 48), safe(r.status), String(r.openedAt ?? "").slice(0, 10)])));
+  const repairs = view.repairs?.length ? view.repairs : view.openRepairs ?? [];
+  if (repairs.length)
+    lines.push(
+      "",
+      "Repair threads:",
+      table(
+        ["ID", "LABEL", "STATUS", "OPENED", "REFS", "CHANGED"],
+        repairs.slice(0, 15).map((r) => [
+          safe(r.id),
+          safe(r.label).slice(0, 40),
+          safe(r.status),
+          String(r.openedAt ?? "").slice(0, 10),
+          String(r.source?.length ?? 0),
+          safe(r.changed ?? (r.closedAt ? "closed " + String(r.closedAt).slice(0, 10) : "-")).slice(0, 44),
+        ]),
+      ),
+    );
   if (view.upkeepRuns?.length) lines.push("", "Recent upkeep runs:", table(["PROMOTE ID", "PASS", "STATUS", "COST", "TIME", "CHANGES"], view.upkeepRuns.slice(0, 15).map((r) => [safe(r.promoteId ?? "-"), safe(r.passId ?? ""), safe(r.status ?? ""), r.cost != null ? "$" + Number(r.cost).toFixed(4) : "-", String(r.at ?? "").slice(0, 16).replace("T", " "), safe(r.summary ?? "").slice(0, 50)])));
   lines.push("", view.pending.length ? "Waiting to review:" : "Nothing waiting to review.");
   if (view.pending.length) lines.push(table(["PATTERN", "KIND", "TIMES", "CHATS", "LAST"], view.pending.slice(0, 10).map((p) => [safe(p.key).slice(0, 48), p.kind, String(p.count), String(p.chats.length), p.last.slice(0, 10)])));

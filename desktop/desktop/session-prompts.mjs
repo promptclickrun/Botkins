@@ -32,10 +32,67 @@ export const LIVE_PARTS = {
   wiki: "Wiki",
   notes: "Working notes",
   repairs: "Open repairs",
+  synthesis: "How to work with this person",
   memory: "Your memory",
 };
 
 export const NOTE_HEAD = "[Botkins: context updated since this session began]";
+/** Hard UTF-8 byte cap per live part delta in one context note (spec §5.3). */
+export const CONTEXT_NOTE_PART_MAX_BYTES = 2048;
+
+function formatCappedPart(label, added, removed, maxBytes = CONTEXT_NOTE_PART_MAX_BYTES) {
+  const fullBlocks = [];
+  if (added.length) fullBlocks.push(label + ", now also:\n" + added.map((line) => "+ " + line).join("\n"));
+  if (removed.length) fullBlocks.push(label + ", no longer:\n" + removed.map((line) => "- " + line).join("\n"));
+  const fullText = fullBlocks.join("\n");
+  if (Buffer.byteLength(fullText, "utf8") <= maxBytes) return fullText;
+
+  const total = added.length + removed.length;
+  const trailer = (omitted) => `+ ${omitted} more changes to ${label}; search memory for the rest`;
+  const fits = (body, kept) => {
+    const omitted = total - kept;
+    const text = omitted > 0 ? (body ? `${body}\n${trailer(omitted)}` : trailer(omitted)) : body;
+    return Buffer.byteLength(text, "utf8") <= maxBytes;
+  };
+
+  let body = "";
+  let kept = 0;
+  let stopped = false;
+
+  if (added.length) {
+    const addedHeader = label + ", now also:";
+    let startedAdded = false;
+    for (const line of added) {
+      const nextBody = startedAdded ? `${body}\n+ ${line}` : `${addedHeader}\n+ ${line}`;
+      if (!fits(nextBody, kept + 1)) {
+        stopped = true;
+        break;
+      }
+      body = nextBody;
+      startedAdded = true;
+      kept += 1;
+    }
+  }
+
+  if (!stopped && removed.length) {
+    const removedHeader = label + ", no longer:";
+    let startedRemoved = false;
+    for (const line of removed) {
+      const prefix = startedRemoved ? body : (body ? `${body}\n${removedHeader}` : removedHeader);
+      const nextBody = `${prefix}\n- ${line}`;
+      if (!fits(nextBody, kept + 1)) {
+        break;
+      }
+      body = nextBody;
+      startedRemoved = true;
+      kept += 1;
+    }
+  }
+
+  const omitted = total - kept;
+  if (omitted <= 0) return body;
+  return body ? `${body}\n${trailer(omitted)}` : trailer(omitted);
+}
 
 const linesOf = (text) =>
   String(text ?? "")
@@ -73,8 +130,8 @@ export function contextNote(told, now) {
     if ((told?.[part] ?? "") === (now?.[part] ?? "")) continue;
     const { added, removed } = lineDelta(told?.[part], now?.[part]);
     if (!added.length && !removed.length) continue;
-    if (added.length) sections.push(label + ", now also:\n" + added.map((line) => "+ " + line).join("\n"));
-    if (removed.length) sections.push(label + ", no longer:\n" + removed.map((line) => "- " + line).join("\n"));
+    const section = formatCappedPart(label, added, removed, CONTEXT_NOTE_PART_MAX_BYTES);
+    if (section) sections.push(section);
   }
   return sections.length ? NOTE_HEAD + " These replace what your instructions said above where they differ.\n" + sections.join("\n") : "";
 }

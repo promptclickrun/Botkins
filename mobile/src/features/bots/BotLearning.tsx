@@ -4,7 +4,7 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, View } from "react-native";
-import type { BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, SkillEvidenceLink, UpkeepRun, UpkeepUndoResult } from "@/link/types";
+import type { BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, RepairThread, SkillEvidenceLink, UpkeepRun, UpkeepUndoResult } from "@/link/types";
 import { ChoiceMenu } from "@/features/settings/Chat";
 import { useBot, useCapability, usePart } from "@/state/hooks";
 import { api, attempt, callHost } from "@/state/link";
@@ -19,7 +19,7 @@ const TITLES: Record<Detail, string> = {
   open: "Changes being watched",
   recent: "Recently decided",
   skills: "Learned skills",
-  repairs: "Open repairs",
+  repairs: "Repair threads",
   passes: "Upkeep passes",
   upkeep: "Recent upkeep runs",
 };
@@ -28,6 +28,7 @@ const KIND: Record<LearningPattern["kind"], string> = { correction: "Correction"
 const VERDICT: Record<LearningChange["verdict"], string> = { keep: "Keep", revert: "Take back", wait: "Watching", kept: "Kept", reverted: "Taken back" };
 const UPKEEP_STATUS: Record<string, string> = { promoted: "Promoted", undone: "Undone", skipped: "Skipped", rejected: "Rejected" };
 const SKILL_STATUS: Record<string, string> = { trial: "Trial", kept: "Kept", retired: "Retired" };
+const REPAIR_STATUS: Record<string, string> = { open: "Open", repaired: "Repaired", expired: "Closed" };
 const LIMIT_CHOICES = [0.1, 0.25, 0.5, 1, 2, 5];
 const fmtUsd = (n: number) => "$" + (Number.isFinite(n) ? n : 0).toFixed(2);
 const skillStatus = (s: LearnedSkill) => {
@@ -40,6 +41,15 @@ const fmtDate = (iso?: string | null) => {
   const ms = Date.parse(iso);
   return Number.isFinite(ms) ? new Date(ms).toLocaleDateString() : "";
 };
+const repairMeta = (r: RepairThread) =>
+  [
+    REPAIR_STATUS[r.status] ?? r.status,
+    "Opened " + new Date(r.openedAt).toLocaleString(),
+    r.closedAt ? "Closed " + new Date(r.closedAt).toLocaleString() : "",
+    r.source?.length ? r.source.length + (r.source.length === 1 ? " message ref" : " message refs") : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 const runSummary = (r: UpkeepRun) => {
   if (r.summary) return r.summary;
   if (r.changes?.length) return r.changes.map((c) => c.summary || `${c.op} ${c.target}`).join("; ");
@@ -188,7 +198,7 @@ export default function BotLearning() {
         />
       </Page>
     );
-  const repairs = view.openRepairs ?? [];
+  const repairs = view.repairs ?? view.openRepairs ?? [];
   const upkeepRuns = view.upkeepRuns ?? [];
   const upkeepPasses = view.upkeepPasses ?? [];
   const rows: [Detail, number][] = [
@@ -332,8 +342,13 @@ function DetailList({
   if (detail === "repairs")
     return (
       <Group>
-        {(view.openRepairs ?? []).map((r) => (
-          <Row key={r.id} title={r.label} subtitle={"Opened " + new Date(r.openedAt).toLocaleString() + " · " + r.status} subtitleLines={2} />
+        {(view.repairs ?? view.openRepairs ?? []).map((r) => (
+          <Row
+            key={r.id}
+            title={r.label}
+            subtitle={[r.changed, repairMeta(r)].filter(Boolean).join("\n")}
+            subtitleLines={4}
+          />
         ))}
       </Group>
     );

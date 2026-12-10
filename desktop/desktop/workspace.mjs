@@ -174,6 +174,7 @@ import { botVoiceField } from "./link/voice.mjs";
 import { Board } from "./board.mjs";
 import { createFeedTasteUpkeepPass, createIdeasRetireUpkeepPass, FeedUpkeep } from "./feed-upkeep.mjs";
 import { createSkillsReviewUpkeepPass } from "./learned-skills.mjs";
+import { applyWholeContextCap, createDreamUpkeepPass, renderSynthesisContext } from "./dreaming.mjs";
 import { Projects } from "./projects.mjs";
 import { Jobs } from "./jobs.mjs";
 import { Coordinator, COORDINATOR_WAKE_NOTE } from "./coordinator.mjs";
@@ -727,6 +728,7 @@ export class Workspace {
     this.upkeep.registerPass(createFeedTasteUpkeepPass(this));
     this.upkeep.registerPass(createVoiceDigestUpkeepPass(this, this.voiceContext));
     this.upkeep.registerPass(createSkillsReviewUpkeepPass(this));
+    this.upkeep.registerPass(createDreamUpkeepPass(this));
     // Pages of panels and cards, each a person's (desktop/spaces.mjs). Every panel and card is in one.
     this.spaces = new Spaces(this);
     this.projects = new Projects(this);
@@ -1261,6 +1263,12 @@ export class Workspace {
       this.sessionPrompts?.staleWhere(() => true);
       if (toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred") {
         this.mcpApps?.warm({ routeAll: true });
+      }
+    }
+    if (patch && Object.hasOwn(patch, "continuityParts")) {
+      this.sessionPrompts?.staleWhere(() => true);
+      for (const provider of [...this.providers.list, ...this.providers.harnesses]) {
+        provider.releaseSessions({ busy: true }).catch(() => {});
       }
     }
     this.save();
@@ -2516,8 +2524,19 @@ export class Workspace {
    * changes in its turn's message. Nothing here depends on the turn: a session's turns (a person's,
    * a routine's) share one prompt. A panel's own chat and a helper are sessions of their own.
    */
-  instructionParts(chat, bot, { deferredToolsLine = "", lightContext = false } = {}) {
+  /** Resolves the active model's token context window for §5.4 prompt budget trimming, or null when unknown. */
+  contextWindowFor(model) {
+    if (!model) return null;
+    const fromCatalog = meterLimit(this.providers?.known?.(model));
+    if (Number.isFinite(fromCatalog) && fromCatalog > 0) return fromCatalog;
+    if (Number.isFinite(model?.contextWindow) && model.contextWindow > 0) return model.contextWindow;
+    return null;
+  }
+  instructionParts(chat, bot, { deferredToolsLine = "", lightContext = false, model = null } = {}) {
     const interactive = !chat.helper && !chat.panelId;
+    const ownerOnly = isOwnerOnlyChat(this, chat);
+    const continuityOff = this.state.settings?.continuityParts === "off";
+    const contextWindow = this.contextWindowFor(model);
     const folder = this.artifactEvents.folder(chat, bot.id);
     const autonomous = this.effectiveApproval(chat) === "all";
     const head =
@@ -2564,9 +2583,11 @@ export class Workspace {
         wiki: this.wiki.context(),
         // How working notes work, where there is a project or a task to note on (desktop/notes.mjs). No note is in it.
         notes: this.notes.context(chat, bot),
-        // Content-free open repair pointers for owner-only chats (desktop/hill-climber.mjs).
-        repairs: lightContext || !isOwnerOnlyChat(this, chat) ? "" : this.hillClimber.openRepairsNote(bot.id),
-        // The bot's memory goes to a session as its `context`, after the instructions.
+        // Content-free open repair pointers for this owner-only chat (desktop/hill-climber.mjs).
+        repairs: lightContext || !ownerOnly || continuityOff ? "" : this.hillClimber.openRepairsNote(bot.id, chat.id),
+        // Alignment synthesis (S8) goes to provider `context` before `memory` for owner-only chats.
+        synthesis: lightContext || !ownerOnly || continuityOff ? "" : renderSynthesisContext(this, bot.id, { contextWindow }),
+        // The bot's memory goes to a session as its `context`, after synthesis.
         memory: lightContext ? "" : this.memory.context(bot),
       },
     };
@@ -3425,15 +3446,28 @@ export class Workspace {
       const checks = join(this.dir, "scratch", "checks");
       mkdirSync(checks, { recursive: true, mode: 0o700 });
       const folder = task.temporaryFolder = mkdtempSync(join(checks, "botkins-check-"));
-      // Owner proactive checks receive the bot's profile (AGENTS.md, USER.md, IDENTITY.md, TOOLS.md) and memory
-      // (MEMORY.md), so standing rules and suppressed items are honored. The bot's own instructions and its
-      // PROACTIVE_PREFERENCES.md are in every check's prompt, the owner's and a member's alike (proactive.mjs), and
-      // never outrank its JSON contract. Member checks stay isolated from the owner's other files.
+      // Owner proactive checks receive the bot's profile (AGENTS.md, USER.md, IDENTITY.md, TOOLS.md), synthesis
+      // (alignment/SYNTHESIS.md), and memory (MEMORY.md), so standing rules and suppressed items are honored.
+      // Member checks stay isolated from the owner's personal files.
       const ownerProactive = Boolean(check && check.person === "owner");
+      const continuityOff = this.state.settings?.continuityParts === "off";
+      const proactiveProfile = ownerProactive ? profileContext(this, bot.id, { skip: ["PROACTIVE_PREFERENCES.md"] }) : "";
       const proactiveInstructions =
         "Generate evidence-grounded suggestions for this person's Botkins agent. Use only the supplied evidence and source tools. Return the requested JSON." +
-        (ownerProactive ? profileContext(this, bot.id, { skip: ["PROACTIVE_PREFERENCES.md"] }) : "");
-      const proactiveContext = ownerProactive ? this.memory.context(bot) : "";
+        proactiveProfile;
+      let proactiveContext = "";
+      if (ownerProactive) {
+        const proactiveWindow = this.contextWindowFor(hosted?.model ?? choice);
+        const rawSynthesis = continuityOff ? "" : renderSynthesisContext(this, bot.id, { contextWindow: proactiveWindow });
+        const rawMemory = this.memory.context(bot);
+        const cappedProactive = applyWholeContextCap({
+          profile: proactiveProfile,
+          synthesis: rawSynthesis,
+          memory: rawMemory,
+          contextWindow: proactiveWindow,
+        });
+        proactiveContext = [cappedProactive.synthesis, cappedProactive.memory].filter(Boolean).join("\n\n");
+      }
       return provider.openSession({
         sessionId: prefix + randomUUID(), established: false, hasReplies: false, temporary: true, sourcesOnly: true, unattended: true,
         folder, coding: false, model: hosted?.model ?? choice, ...(hosted && { inference: hosted.inference }),
@@ -3448,7 +3482,19 @@ export class Workspace {
     if (!chat.temporary) migrateSessionHolder(chat, this.providers.default.id);
     const defaultSessionId = chat.sessionId ?? chat.id;
     let entry = !chat.temporary ? chat.sessions?.[provider.id] : undefined;
-    // A restart (project move, /compact, etc.) invalidates every harness's native session on this chat.
+    // §5.3 privacy boundary: if an established owner-only chat flips to non-owner-only, restart native sessions
+    // so cached owner synthesis/memory never carry into a shared or member turn.
+    const chatOwnerOnly = isOwnerOnlyChat(this, chat);
+    const trackPrivacyFlip = !chat.temporary && !chat.helper && !chat.channel && !chat.panelId && !chat.hostDispatch && !chat.subagent;
+    if (trackPrivacyFlip && !chatOwnerOnly) {
+      const priorEntries = chat.sessions ? Object.values(chat.sessions) : [];
+      const hadOwnerSession = priorEntries.some((s) => s && s.ownerOnly !== false) || (chat.established && priorEntries.length === 0);
+      if (hadOwnerSession) {
+        chat.restartSession = true;
+        this.sessionPrompts.staleWhere?.((r) => r.chatId === chat.id && r.botId === bot.id);
+      }
+    }
+    // A restart (project move, /compact, privacy flip, etc.) invalidates every harness's native session on this chat.
     if (chat.restartSession) {
       this.harness.gateway.clearClaudeSession?.(claudeSessionKey);
       if (chat.sessions) {
@@ -3819,6 +3865,14 @@ export class Workspace {
       // A model on hold (a quota, a sign-out) isn't asked again before its hold ends when a backup can stand in.
       if (!previous) await this.holdGate(bot, choice, task);
     }
+    const sessionContextWindow = this.contextWindowFor(hosted?.model ?? choice);
+    const cappedContext = applyWholeContextCap({
+      profile: prompt.profile ?? "",
+      synthesis: prompt.record.parts.synthesis ?? "",
+      memory: prompt.record.parts.memory ?? "",
+      contextWindow: sessionContextWindow,
+    });
+    const sessionContext = [cappedContext.synthesis, cappedContext.memory].filter(Boolean).join("\n\n");
     const session = await provider.openSession({
       sessionId: providerSessionId,
       established: providerEstablished,
@@ -3856,8 +3910,8 @@ export class Workspace {
       },
       // The same on every turn of the session; what changed since is told in the turn's message (tellSession).
       instructions: prompt.instructions,
-      // The bot's memory, kept apart from the instructions, as the session began with it.
-      context: prompt.record.parts.memory,
+      // Alignment synthesis (cache-warm before memory) and memory, kept apart from the instructions.
+      context: sessionContext,
       tools,
       // Skills and MCP servers come from Settings and apply to every bot (desktop/integrations.mjs).
       skills: allowSkills ? this.integrations.skillsFor(bot, { member: access.member }) : { directories: [], disabled: [] },
@@ -3884,10 +3938,13 @@ export class Workspace {
       const sessions = (chat.sessions ??= {});
       const prevEntry = sessions[provider.id];
       const nextThrough = prevEntry?.through ?? (chat.group || chat.helper ? 0 : priorEnd);
-      const entryChanged = !prevEntry || prevEntry.folder !== nextFolder || (entry?.ref && prevEntry.ref !== entry.ref);
+      const markNonOwner = trackPrivacyFlip && !chatOwnerOnly;
+      const prevNonOwner = prevEntry?.ownerOnly === false;
+      const entryChanged = !prevEntry || prevEntry.folder !== nextFolder || prevNonOwner !== markNonOwner || (entry?.ref && prevEntry.ref !== entry.ref);
       sessions[provider.id] = {
         ...(entry?.ref && { ref: entry.ref }),
         ...(nextFolder !== undefined && { folder: nextFolder }),
+        ...(markNonOwner && { ownerOnly: false }),
         through: nextThrough,
       };
       const metaChanged = !chat.established || chat.sessionProvider !== provider.id || chat.sessionFolder !== nextFolder;
@@ -4116,7 +4173,7 @@ export class Workspace {
    */
   sessionPrompt(chat, bot, provider, model, sessionId = chat.sessionId ?? chat.id, established = !!chat.established, { deferredToolsLine = "", lightContext = false } = {}) {
     const key = provider.id + ":" + sessionId;
-    const parts = this.instructionParts(chat, bot, { deferredToolsLine, lightContext });
+    const parts = this.instructionParts(chat, bot, { deferredToolsLine, lightContext, model });
     const rest = [
       provider.id, model?.model ?? "", model?.source ?? "",
       toolLoadingFor(this.state.settings, provider.id),
@@ -4124,8 +4181,10 @@ export class Workspace {
       chat.spaceId ? this.turnPeople(chat).people.toSorted() : null,
       // Channel tool profile changes must always open a fresh session with the new tool list.
       chat.channel ? this.channels?.toolProfileForChat(chat) ?? "restricted" : null,
-      // Only a light routine adds to the basis, so every other session's basis stays as it was.
+      // Only a light routine, non-owner-only chat, or continuityParts=off adds to the basis.
       ...(lightContext ? ["light"] : []),
+      ...(!isOwnerOnlyChat(this, chat) ? ["shared-chat"] : []),
+      ...(this.state.settings?.continuityParts === "off" ? ["continuity-off"] : []),
     ];
     // The line naming the families found on demand is not part of the basis: it follows the turn's
     // tools (a person's turn has families a routine's hasn't), and the session keeps the line it
@@ -4148,7 +4207,7 @@ export class Workspace {
       record = this.sessionPrompts.set(key, { chatId: chat.id, botId: bot.id, basis, deferredTools: parts.fixed.deferredTools, parts: parts.live, told: parts.live, tools: [], routes: {} }, { temporary: !!chat.temporary });
     else this.sessionPrompts.used(key);
     const fixed = { ...parts.fixed, deferredTools: record.deferredTools ?? parts.fixed.deferredTools };
-    return { key, record, instructions: this.composeInstructions({ fixed, live: record.parts }), live: parts.live, note: contextNote(record.told, parts.live) };
+    return { key, record, instructions: this.composeInstructions({ fixed, live: record.parts }), profile: fixed.profile, live: parts.live, note: contextNote(record.told, parts.live) };
   }
   /**
    * The session's tools for this turn, in the order and with the definitions it began with
@@ -5709,6 +5768,7 @@ export class Workspace {
       title: chat.title,
       approval: chat.approval,
       ...(chat.channel && { channel: chat.channel }),
+      ...(chat.createdBy && { createdBy: chat.createdBy }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: chat.fastMode,
       ...(chat.projectChat && await this.projectModel(chat, bot, run)),
@@ -5816,6 +5876,7 @@ export class Workspace {
       title: chat.title,
       approval: chat.approval,
       ...(chat.channel && { channel: chat.channel }),
+      ...(chat.createdBy && { createdBy: chat.createdBy }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: chat.fastMode,
       // A real model chosen for the whole chat: every member without a model of its own for this message runs on it.

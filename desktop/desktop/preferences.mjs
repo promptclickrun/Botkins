@@ -21,6 +21,8 @@ import { backgroundSyncField, defaultBackgroundSync } from "./background-sync.mj
 export { DEFAULT_TOOL_LOADING, TOOL_LOADING_VALUES, toolLoadingField };
 /** The model meter's choices (Settings › General › Advanced). */
 export const MODEL_METER_VALUES = ["auto", "on", "off"];
+/** Continuity prompt-part injection kill switch (spec §5.3 / §11). */
+export const CONTINUITY_PARTS_VALUES = ["on", "off"];
 /** The Botkins harness's engines (Settings › Harness): "standard" (Pi's libraries, the default) or "next" (providers/botkins/next). */
 export const HARNESS_ENGINE_VALUES = ["standard", "next"];
 
@@ -283,6 +285,8 @@ export const defaultSettings = {
   selfImprovement: true,
   // Background continuity upkeep runner (desktop/upkeep.mjs). Each bot has its own switch too.
   upkeep: true,
+  // Personal continuity prompt parts ("on" or "off" kill switch; "off" drops continuity parts without deleting files).
+  continuityParts: "on",
   // Off by default: native desktop computer use via bundled cua-driver (desktop/computer-use.mjs).
   // Owner chats only; turns on curated computer_apps / computer_observe / computer_act / computer_desktop tools.
   computerUse: false,
@@ -687,6 +691,10 @@ export function changeSettings(settings, patch) {
       case "modelMeter":
         if (!MODEL_METER_VALUES.includes(value)) throw new Error("Choose auto, on or off for the model meter.");
         next.modelMeter = value;
+        break;
+      case "continuityParts":
+        if (!CONTINUITY_PARTS_VALUES.includes(value)) throw new Error("Choose on or off for continuity prompt parts.");
+        next.continuityParts = value;
         break;
       case "harnessEngine":
         if (!HARNESS_ENGINE_VALUES.includes(value)) throw new Error("Choose standard or next for the Botkins harness engine.");

@@ -48,6 +48,7 @@ const KEYS = [
   ["teamwork", "on | off", "Bots may ask each other for help from a chat"],
   ["selfImprovement", "on | off", "Bots learn from your corrections and their own failures (each bot's own switch is `botkins bots learning`)"],
   ["upkeep", "on | off", "Run background learning and memory upkeep passes when chats go quiet and overnight (each bot's own switch is `botkins bots learning`)"],
+  ["continuityParts", "on | off", "Inject owner continuity prompt parts such as alignment synthesis (set to off to suppress them)"],
   ["nativeBrowser", "on | off", "Allow interactive owner chats to use the built-in isolated Chromium browser"],
   ["nativeBrowserDisplay", "auto | visible | headless", "How the built-in Chromium browser displays (auto shows on Linux X11 Screen, headless elsewhere)"],
   ["nativeBrowserArgs", "text", "Extra Chromium flags for the built-in browser, separated by spaces (used from its next start; flags that weaken its isolation are refused)"],

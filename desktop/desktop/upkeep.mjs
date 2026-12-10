@@ -713,6 +713,7 @@ export class Upkeep {
         chatId,
         now,
         timeZone: tz,
+        trigger,
         lastRunAt: this.state.passLastRun[`${pass.id}:${scopeKey}`] ?? 0,
         state: this.state,
       });
@@ -783,6 +784,8 @@ export class Upkeep {
           model,
           now: this.now(),
           timeZone: tz,
+          trigger,
+          force: Boolean(force),
           signal: abort.signal,
           budget: pass.budget ?? {},
           recordApiUsage: (usageData) => {
@@ -875,6 +878,13 @@ export class Upkeep {
           _faultInject,
           now: this.now(),
         });
+        if (promoted?.ok && promoted.status === "promoted" && typeof pass.onPromoted === "function") {
+          try {
+            await pass.onPromoted(ctx, promoted);
+          } catch {
+            // Post-promote housekeeping (such as 30-night dream pruning) must not undo a committed promotion.
+          }
+        }
         return promoted;
       } finally {
         if (botId) this.runningBots.delete(botId);

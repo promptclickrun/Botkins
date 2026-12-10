@@ -159,6 +159,13 @@ const COSTLY_LABEL_PATTERNS = [
   ["wasted time", /\bwasted (an|another|the|my|\d+) (hour|hours|day|afternoon|morning)\b/],
   ["double charge", /\bdouble[- ]?(charged|booked|paid)\b/],
 ];
+export const REPAIR_LABELS = new Set([
+  "wrong recipient",
+  "lost work",
+  "wasted time",
+  "double charge",
+  "repeated correction",
+]);
 /** Fixed content-free repair label for a folded costly-miss message, or null. */
 export function repairLabel(foldedText) {
   for (const [label, re] of COSTLY_LABEL_PATTERNS) {
@@ -464,8 +471,8 @@ export class HillClimber {
     if (!validBot(botId)) throw new Error("Invalid bot id.");
     return join(this.ws.dir, "memory", botId, "alignment", "repairs.jsonl");
   }
-  /** Active open repair records for a bot (never holds chat text). */
-  openRepairs(botId) {
+  /** All non-tombstone repair records for a bot (open and closed, content-free). */
+  repairs(botId) {
     if (!validBot(botId)) return [];
     const byId = new Map();
     for (const row of readLines(this.repairsFile(botId))) {
@@ -473,17 +480,28 @@ export class HillClimber {
       if (row.tombstone) byId.delete(row.id);
       else byId.set(row.id, row);
     }
-    return [...byId.values()].filter((r) => r.status === "open");
+    return [...byId.values()];
   }
-  /** Single `Open repairs` line for the next owner turn's note, or "" when none are open. */
-  openRepairsNote(botId) {
-    const open = this.openRepairs(botId);
+  /** Active open repair records for a bot (never holds chat text). */
+  openRepairs(botId) {
+    return this.repairs(botId).filter((r) => r.status === "open");
+  }
+  /** Single `Open repairs` line for the next owner turn's note, or "" when none apply. */
+  openRepairsNote(botId, chatId = null) {
+    let open = this.openRepairs(botId);
+    if (chatId) {
+      open = open.filter((r) => {
+        const refs = Array.isArray(r.source) ? r.source : [];
+        const chatRefs = refs.filter((s) => typeof s?.chatId === "string" && s.chatId);
+        return chatRefs.length === 0 || chatRefs.some((s) => s.chatId === chatId);
+      });
+    }
     if (!open.length) return "";
     const labels = [...new Set(open.map((r) => r.label).filter(Boolean))];
     return labels.length ? "\nOpen repairs: " + labels.join(", ") + "\n" : "";
   }
   /** Opens a content-free repair thread in `memory/<botId>/alignment/repairs.jsonl` (no model call). */
-  openRepair(botId, { label, chat, message, now = Date.now() }) {
+  openRepair(botId, { label, chat, message, sourceRefs = null, now = Date.now() }) {
     if (!validBot(botId) || !label || !chat?.id) return null;
     const open = this.openRepairs(botId);
     if (open.length >= REPAIRS_MAX_OPEN) return null;
@@ -497,12 +515,26 @@ export class HillClimber {
     const messages = Array.isArray(chat.messages) ? chat.messages : [];
     let msgIndex = messages.indexOf(message);
     if (msgIndex < 0) msgIndex = Math.max(0, messages.length - 1);
+    const primaryRef = { type: "chat", chatId: chat.id, message: msgIndex, messageTime: message?.time ?? now, botId };
+    const source = [];
+    const seenRef = new Set();
+    const addRef = (ref) => {
+      if (!ref || ref.type !== "chat" || typeof ref.chatId !== "string" || !Number.isInteger(ref.message) || ref.message < 0) return;
+      const key = `${ref.chatId}#${ref.message}`;
+      if (seenRef.has(key)) return;
+      seenRef.add(key);
+      source.push(ref);
+    };
+    if (Array.isArray(sourceRefs)) {
+      for (const ref of sourceRefs) addRef(ref);
+    }
+    addRef(primaryRef);
     const record = {
       v: 1,
       id: "rep_" + ulid(now),
       kind: "repair",
       label,
-      source: [{ type: "chat", chatId: chat.id, message: msgIndex, messageTime: message?.time ?? now, botId }],
+      source: source.slice(-6),
       openedAt: new Date(now).toISOString(),
       status: "open",
     };
@@ -561,7 +593,15 @@ export class HillClimber {
           (r) => r.kind === "correction" && r.chat === chat.id && now - r.t <= HOUR && r.t <= now,
         );
         if (recentCorrections.length >= 2) {
-          this.openRepair(botId, { label: "repeated correction", chat, message, now });
+          const msgs = Array.isArray(chat.messages) ? chat.messages : [];
+          const sourceRefs = [];
+          for (const sig of recentCorrections.slice(-6)) {
+            const idx = msgs.findIndex((m) => m.role === "user" && m.runId === sig.run);
+            if (idx >= 0) {
+              sourceRefs.push({ type: "chat", chatId: chat.id, message: idx, messageTime: msgs[idx]?.time ?? sig.t, botId });
+            }
+          }
+          this.openRepair(botId, { label: "repeated correction", chat, message, sourceRefs, now });
         }
       }
     }
@@ -1587,7 +1627,25 @@ export class HillClimber {
       turns30,
       pending: this.pending(botId).slice(0, 20),
       open: scored.map(({ id, at, target, change, undo, verdict, reason, scope }) => ({ id, at, target, change, ...(undo && { undo }), verdict, reason, scope })),
-      openRepairs: this.openRepairs(botId).map(({ id, label, openedAt, status }) => ({ id, label, openedAt, status })),
+      openRepairs: this.openRepairs(botId).map(({ id, label, openedAt, status, source }) => ({
+        id,
+        label,
+        openedAt,
+        status,
+        ...(Array.isArray(source) && source.length > 0 && { source: source.map((s) => ({ type: s.type, chatId: s.chatId, message: s.message, ...(s.messageTime !== undefined && { messageTime: s.messageTime }) })) }),
+      })),
+      repairs: this.repairs(botId)
+        .slice(-30)
+        .reverse()
+        .map(({ id, label, openedAt, status, closedAt, changed, source }) => ({
+          id,
+          label,
+          openedAt,
+          status,
+          ...(closedAt && { closedAt }),
+          ...(changed && { changed }),
+          ...(Array.isArray(source) && source.length > 0 && { source: source.map((s) => ({ type: s.type, chatId: s.chatId, message: s.message, ...(s.messageTime !== undefined && { messageTime: s.messageTime }) })) }),
+        })),
       recent: this.ledger(botId, 10).filter((c) => c.verdict).reverse(),
       ...(upkeepView && {
         upkeepRunning: upkeepView.running,

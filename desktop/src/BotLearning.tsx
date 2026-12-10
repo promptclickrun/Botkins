@@ -8,7 +8,7 @@ import { BookOpen, ChevronRight, Clock, Eye, History, ListChecks, Minus, Plus, R
 import LoadingGrid from "./LoadingGrid";
 import { useAsk } from "./Pages";
 import { errorText } from "./SettingsRows";
-import type { Bot, BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, State, UpkeepRun } from "./types";
+import type { Bot, BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, RepairThread, State, UpkeepRun } from "./types";
 import "./access.css";
 
 /** Whether the computer this window uses has per-bot self-improvement. */
@@ -21,7 +21,7 @@ const TITLES: Record<Detail, string> = {
   open: "Changes being watched",
   recent: "Recently decided",
   skills: "Learned skills",
-  repairs: "Open repairs",
+  repairs: "Repair threads",
   passes: "Upkeep passes",
   upkeep: "Recent upkeep runs",
 };
@@ -29,8 +29,18 @@ const FROM = { bot: "This bot's own number.", computer: "The computer's default.
 const KIND: Record<LearningPattern["kind"], string> = { correction: "Correction", preference: "Preference", tool_failure: "Tool failed", error: "Turn failed" };
 const VERDICT: Record<LearningChange["verdict"], string> = { keep: "Keep", revert: "Take back", wait: "Watching", kept: "Kept", reverted: "Taken back" };
 const UPKEEP_STATUS: Record<string, string> = { promoted: "Promoted", undone: "Undone", skipped: "Skipped", rejected: "Rejected" };
+const REPAIR_STATUS: Record<string, string> = { open: "Open", repaired: "Repaired", expired: "Closed" };
 const LIMIT_CHOICES = [0.1, 0.25, 0.5, 1, 2, 5];
 const fmtUsd = (n: number) => "$" + (Number.isFinite(n) ? n : 0).toFixed(2);
+const repairMeta = (r: RepairThread) =>
+  [
+    REPAIR_STATUS[r.status] ?? r.status,
+    "Opened " + new Date(r.openedAt).toLocaleString(),
+    r.closedAt ? "Closed " + new Date(r.closedAt).toLocaleString() : "",
+    r.source?.length ? r.source.length + (r.source.length === 1 ? " message ref" : " message refs") : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 const runSummary = (r: UpkeepRun) => {
   if (r.summary) return r.summary;
   if (r.changes?.length) return r.changes.map((c) => c.summary || `${c.op} ${c.target}`).join("; ");
@@ -159,7 +169,7 @@ export default function BotLearning({ state, bot, openChat }: { state: State; bo
     const yes = await dialogs.ask({ title: "Remove the skill " + skill.name + "?", body: bot.name + " stops using what it learned here. Its other skills, memory and profile stay as they are.", confirm: "Remove", danger: true });
     if (yes) set({ forgetSkill: skill.name });
   };
-  const repairs = view?.openRepairs ?? [];
+  const repairs = view?.repairs ?? view?.openRepairs ?? [];
   const upkeepRuns = view?.upkeepRuns ?? [];
   const upkeepPasses = view?.upkeepPasses ?? [];
   const rows: { key: Detail; icon: typeof Eye; title: string; count: number }[] = view
@@ -398,10 +408,11 @@ function LearningDetail({
               </li>
             ))
           : detail === "repairs"
-          ? (view.openRepairs ?? []).map((r) => (
+          ? (view.repairs ?? view.openRepairs ?? []).map((r) => (
               <li key={r.id}>
                 <strong>{r.label}</strong>
-                <small className="muted">Opened {new Date(r.openedAt).toLocaleString()} · {r.status}</small>
+                {r.changed && <p>{r.changed}</p>}
+                <small className="muted">{repairMeta(r)}</small>
               </li>
             ))
           : detail === "upkeep"
