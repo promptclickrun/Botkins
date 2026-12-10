@@ -228,7 +228,7 @@ test("holdDictate setting defaults off in preferences and stays computer-local",
   assert.equal(Object.hasOwn(LOCAL_ONLY, "onHoldDictateStatus"), true);
 });
 
-const { createDictationCaptureController } = await import("../src/dictationCapture.ts");
+const { createDictationCaptureController } = await import("../src/dictationCaptureController.ts");
 
 function makeDeferred() {
   let resolve;

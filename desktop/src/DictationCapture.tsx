@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { applyAppearance } from "./appearance";
-import { createDictationCaptureController } from "./dictationCapture";
+import { createDictationCaptureController } from "./dictationCaptureController";
 import { dictationPhase, phaseLine, secondLine } from "./shared/voicePhase";
 import { Recorder, toSttWav, voiceError } from "./voice";
 import "./quick-chat.css";
