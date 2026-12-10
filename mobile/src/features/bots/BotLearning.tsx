@@ -4,11 +4,11 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, View } from "react-native";
-import type { BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, UpkeepRun, UpkeepUndoResult } from "@/link/types";
+import type { BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, SkillEvidenceLink, UpkeepRun, UpkeepUndoResult } from "@/link/types";
 import { ChoiceMenu } from "@/features/settings/Chat";
 import { useBot, useCapability, usePart } from "@/state/hooks";
 import { api, attempt, callHost } from "@/state/link";
-import { parseScopedId } from "@/state/unified";
+import { parseScopedId, scopeId } from "@/state/unified";
 import { EmptyState, Group, Label, Loading, Page, Row, space, T } from "@/ui";
 
 export const SELF_IMPROVEMENT = "self-improvement-v1";
@@ -27,8 +27,19 @@ const FROM = { bot: "This bot's own number", computer: "The computer's default",
 const KIND: Record<LearningPattern["kind"], string> = { correction: "Correction", preference: "Preference", tool_failure: "Tool failed", error: "Turn failed" };
 const VERDICT: Record<LearningChange["verdict"], string> = { keep: "Keep", revert: "Take back", wait: "Watching", kept: "Kept", reverted: "Taken back" };
 const UPKEEP_STATUS: Record<string, string> = { promoted: "Promoted", undone: "Undone", skipped: "Skipped", rejected: "Rejected" };
+const SKILL_STATUS: Record<string, string> = { trial: "Trial", kept: "Kept", retired: "Retired" };
 const LIMIT_CHOICES = [0.1, 0.25, 0.5, 1, 2, 5];
 const fmtUsd = (n: number) => "$" + (Number.isFinite(n) ? n : 0).toFixed(2);
+const skillStatus = (s: LearnedSkill) => {
+  if (s.measure?.status) return SKILL_STATUS[s.measure.status] ?? s.measure.status;
+  if (s.verdict) return s.verdict === "watching" ? "Watching" : s.verdict === "kept" ? "Kept" : "Taken back";
+  return "Legacy";
+};
+const fmtDate = (iso?: string | null) => {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? new Date(ms).toLocaleDateString() : "";
+};
 const runSummary = (r: UpkeepRun) => {
   if (r.summary) return r.summary;
   if (r.changes?.length) return r.changes.map((c) => c.summary || `${c.op} ${c.target}`).join("; ");
@@ -59,7 +70,7 @@ export default function BotLearning() {
   useEffect(() => reload(), [reload, turns]);
   const set = (patch: LearningPatch) => {
     // The control moves at once; the computer's answer then replaces it.
-    if (view)
+    if (view && !patch.keepSkill && !patch.retireSkill && !patch.restoreSkill)
       setView({
         ...view,
         ...(patch.on !== undefined && { on: patch.on }),
@@ -73,7 +84,26 @@ export default function BotLearning() {
         ...(typeof patch.maxChanges === "number" && { maxChanges: patch.maxChanges, maxChangesFrom: "bot" as const }),
         ...(patch.forgetSkill && { learnedSkills: view.learnedSkills?.filter((s) => s.name !== patch.forgetSkill) }),
       });
-    void attempt(api.setBotLearning(id, patch), patch.reset ? "Reset" : patch.forgetSkill ? "Skill removed" : undefined).then((v) => v && setView(v));
+    const toast = patch.reset
+      ? "Reset"
+      : patch.forgetSkill
+        ? "Skill removed"
+        : patch.keepSkill
+          ? "Skill kept"
+          : patch.retireSkill
+            ? "Skill retired"
+            : patch.restoreSkill
+              ? "Skill restored"
+              : undefined;
+    void attempt(api.setBotLearning(id, patch), toast).then((v) => v && setView(v));
+  };
+  const openEvidenceChat = (link: Extract<SkillEvidenceLink, { type: "chat" }>) => {
+    const scoped = parseScopedId(id);
+    const chatId = scoped ? scopeId(scoped.hostId, link.chatId) : link.chatId;
+    router.push({
+      pathname: "/chat/[id]",
+      params: { id: chatId, ...(typeof link.message === "number" ? { at: String(link.message) } : {}) },
+    });
   };
   const stopUpkeep = () => {
     setStopping(true);
@@ -110,6 +140,13 @@ export default function BotLearning() {
       ],
     );
   };
+  const keep = (name: string) => set({ keepSkill: name });
+  const retire = (name: string) =>
+    Alert.alert("Retire the skill " + name + "?", (bot?.name ?? "This bot") + " stops loading this skill in new sessions, while keeping its record and measurement history so you can restore it later.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Retire", style: "destructive", onPress: () => set({ retireSkill: name }) },
+    ]);
+  const restore = (name: string) => set({ restoreSkill: name });
   const forget = (name: string) =>
     Alert.alert("Remove the skill " + name + "?", (bot?.name ?? "This bot") + " stops using what it learned here. Its other skills, memory and profile stay as they are.", [
       { text: "Cancel", style: "cancel" },
@@ -142,7 +179,11 @@ export default function BotLearning() {
           busyId={busyId}
           upkeepEnabled={upkeepEnabled}
           togglePass={(passId, enabled) => set({ passes: { [passId]: enabled } })}
+          keep={keep}
+          retire={retire}
+          restore={restore}
           forget={forget}
+          openEvidenceChat={openEvidenceChat}
           undoRun={undoRun}
         />
       </Page>
@@ -254,7 +295,11 @@ function DetailList({
   busyId,
   upkeepEnabled,
   togglePass,
+  keep,
+  retire,
+  restore,
   forget,
+  openEvidenceChat,
   undoRun,
 }: {
   view: Learning;
@@ -262,7 +307,11 @@ function DetailList({
   busyId?: string;
   upkeepEnabled: boolean;
   togglePass: (passId: string, enabled: boolean) => void;
+  keep: (name: string) => void;
+  retire: (name: string) => void;
+  restore: (name: string) => void;
   forget: (name: string) => void;
+  openEvidenceChat: (link: Extract<SkillEvidenceLink, { type: "chat" }>) => void;
   undoRun: (run: UpkeepRun) => void;
 }) {
   if (detail === "passes")
@@ -322,15 +371,64 @@ function DetailList({
   if (detail === "skills")
     return (
       <View style={{ gap: space.md }}>
-        {(view.learnedSkills ?? []).map((s) => (
-          <View key={s.name}>
-            <Label>{s.name + (s.verdict ? " · " + (s.verdict === "watching" ? "Watching" : s.verdict === "kept" ? "Kept" : "Taken back") : "")}</Label>
-            <Group>
-              <Row title={s.description} titleLines={3} subtitle={s.instructions} subtitleLines={12} />
-              <Row title="Remove…" tone="danger" onPress={() => forget(s.name)} />
-            </Group>
-          </View>
-        ))}
+        {(view.learnedSkills ?? []).map((s) => {
+          const status = s.measure?.status;
+          const isRetired = status === "retired";
+          const nextReviewText = fmtDate(s.nextReview);
+          const metaLines = [
+            !isRetired && nextReviewText ? "Next review: " + nextReviewText : isRetired ? "Retired (not loaded in sessions)" : "",
+            s.measure?.proxy ? "Proxy: " + s.measure.proxy : "",
+            s.measure?.successCriterion ? "Criterion: " + s.measure.successCriterion : "",
+            s.measure?.rationale ? "Note: " + s.measure.rationale : "",
+          ].filter(Boolean);
+          const links = s.evidenceLinks ?? [];
+          return (
+            <View key={s.name}>
+              <Label>{s.name + " · " + skillStatus(s)}</Label>
+              <Group>
+                <Row title={s.description} titleLines={3} subtitle={s.instructions} subtitleLines={12} />
+                {(s.trend || metaLines.length > 0) && (
+                  <Row
+                    title={s.trend ? "Trend: " + s.trend.summary : "Measurement"}
+                    titleLines={2}
+                    subtitle={metaLines.join("\n") || undefined}
+                    subtitleLines={6}
+                  />
+                )}
+                {links.map((ev, idx) =>
+                  ev.type === "chat" && ev.available ? (
+                    <Row
+                      key={ev.chatId + ":" + ev.message + ":" + idx}
+                      title={"Evidence: " + (ev.chatTitle || "Chat")}
+                      subtitle={ev.messageTime ? new Date(ev.messageTime).toLocaleDateString() : undefined}
+                      chevron
+                      onPress={() => openEvidenceChat(ev)}
+                    />
+                  ) : (
+                    <Row
+                      key={idx}
+                      title={"Evidence: " + (ev.type === "chat" ? (ev.chatTitle || "Chat") : ev.label)}
+                      subtitle={ev.type === "chat" ? (ev.status || "no longer in the chat") : undefined}
+                      disabled
+                    />
+                  ),
+                )}
+                {isRetired ? (
+                  <>
+                    <Row title="Restore" tone="accent" onPress={() => restore(s.name)} />
+                    <Row title="Keep" tone="accent" onPress={() => keep(s.name)} />
+                  </>
+                ) : (
+                  <>
+                    {status !== "kept" && <Row title="Keep" tone="accent" onPress={() => keep(s.name)} />}
+                    <Row title="Retire…" tone="danger" onPress={() => retire(s.name)} />
+                  </>
+                )}
+                <Row title="Remove…" tone="danger" onPress={() => forget(s.name)} />
+              </Group>
+            </View>
+          );
+        })}
       </View>
     );
   if (detail === "pending")

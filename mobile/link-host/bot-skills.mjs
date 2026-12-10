@@ -1,6 +1,8 @@
 /** The skills shown on a bot's page, with the same name precedence as its sessions: what it learned, then its template's, then the shared ones. */
 export function botSkillRows(shared, bot, disabled = []) {
-  const learned = (bot?.learnedSkills ?? []).map(({ name, description }) => ({ name, description, enabled: true, shared: null, learned: true }));
+  const learned = (bot?.learnedSkills ?? [])
+    .filter((skill) => skill?.measure?.status !== "retired")
+    .map(({ name, description }) => ({ name, description, enabled: true, shared: null, learned: true }));
   const learnedNames = new Set(learned.map((skill) => skill.name));
   const bundled = (bot?.bundle?.skills ?? []).filter((skill) => !learnedNames.has(skill.name)).map(({ name, description }) => ({ name, description, enabled: true, shared: null }));
   const ownNames = new Set([...learnedNames, ...bundled.map((skill) => skill.name)]);

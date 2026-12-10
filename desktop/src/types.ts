@@ -4798,8 +4798,69 @@ export type BotLearning = {
   upkeepPasses?: UpkeepPassInfo[];
   openRepairs?: RepairThread[];
 };
-/** A skill a bot's self-improvement wrote for itself, with the verdict of its latest change. */
-export type LearnedSkill = { name: string; description: string; instructions: string; at?: string; verdict?: "watching" | "kept" | "reverted"; changeId?: string };
+/** A §4.2 provenance reference attached to a learned skill's measure.evidence. */
+export type SkillEvidenceSource =
+  | { type: "chat"; chatId: string; message: number; messageTime: number; botId: string; runId?: string }
+  | { type: "tool"; tool: string; evidenceId: string; at: number }
+  | { type: "import"; importId: string; provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar"; file?: string; line?: number }
+  | { type: "legacy"; file: "MEMORY.md" | "USER.md" | "AGENTS.md" | "IDENTITY.md" | "proactive.instructions"; line: number; botId: string }
+  | { type: "derived"; from: string[] };
+/** Measurement metadata stored on bot.learnedSkills[i].measure (§4, §9). */
+export type SkillMeasure = {
+  evidence: SkillEvidenceSource[];
+  proxy: string;
+  successCriterion: string;
+  windowDays: number;
+  reviewAfter: string;
+  status: "trial" | "kept" | "retired";
+  rationale: string;
+};
+/** Proxy-metric trend computed from Hill Climber's friction ledger. */
+export type SkillTrend = {
+  verdict: "keep" | "revert" | "wait";
+  reason: string;
+  metric: "watched" | "friction";
+  beforeRate: number | null;
+  afterRate: number | null;
+  beforeCount: number;
+  afterCount: number;
+  beforeTurns: number;
+  afterTurns: number;
+  minTurns: number;
+  summary: string;
+};
+/** Resolved evidence link for the Learning inspector (clickable when the owner chat message still exists). */
+export type SkillEvidenceLink =
+  | {
+      type: "chat";
+      chatId: string;
+      chatTitle?: string;
+      message: number;
+      messageTime: number;
+      botId: string;
+      runId?: string;
+      available: boolean;
+      status?: string;
+    }
+  | {
+      type: "tool" | "import" | "legacy" | "derived";
+      label: string;
+      available: false;
+    };
+/** A skill a bot's self-improvement wrote for itself, with measurement metadata, trend and evidence links. */
+export type LearnedSkill = {
+  name: string;
+  description: string;
+  instructions: string;
+  at?: string;
+  updatedAt?: string;
+  measure?: SkillMeasure;
+  trend?: SkillTrend;
+  evidenceLinks?: SkillEvidenceLink[];
+  nextReview?: string | null;
+  verdict?: "watching" | "kept" | "reverted";
+  changeId?: string;
+};
 /** What setBotLearning changes: only what it names. maxChanges or upkeepLimit null goes back to the default. */
 export type LearningPatch = {
   on?: boolean;
@@ -4809,6 +4870,9 @@ export type LearningPatch = {
   upkeepLimit?: number | null;
   passes?: Record<string, boolean>;
   forgetSkill?: string;
+  keepSkill?: string;
+  retireSkill?: string;
+  restoreSkill?: string;
   reset?: true;
 };
 

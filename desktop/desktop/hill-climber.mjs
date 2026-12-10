@@ -30,6 +30,18 @@ import { maxBytes as PROFILE_MAX_BYTES, profileFiles, readProfile, writeProfile 
 import { ENTRY_MAX, MEMORY_MAX } from "./memory.mjs";
 import { turnLive } from "./child-work.mjs";
 import { isOwnerOnlyChat } from "./continuity-guard.mjs";
+import {
+  DEFAULT_REVIEW_WINDOW_DAYS,
+  MAX_ACTIVE_LEARNED_SKILLS,
+  activeLearnedSkills,
+  buildInitialSkillMeasure,
+  dedupeEvidence,
+  evaluateLearnedSkill,
+  findNearDuplicateSkill,
+  isRetiredLearnedSkill,
+  mergeLearnedSkill,
+  resolveEvidenceLinks,
+} from "./learned-skills.mjs";
 import { promoteStaged, stageChangeSet } from "./upkeep-staging.mjs";
 
 const DAY = 86_400_000;
@@ -262,7 +274,7 @@ const matches = (re, r) => re.test([r.text, r.tool, r.error, r.key].filter(Boole
 /** Distinct (pattern, day) pairs: 38 identical failures in a day are one, a pattern that returns each day counts each day. */
 const units = (list) => new Set(list.map((r) => keyOf(r) + "@" + dayOf(r.t))).size;
 
-function windowStats(signals, turnsByDay, from, to, watch) {
+export function windowStats(signals, turnsByDay, from, to, watch) {
   let turns = 0;
   for (const [day, n] of Object.entries(turnsByDay ?? {})) if (day >= dayOf(from) && day < dayOf(to)) turns += n;
   const inside = signals.filter((r) => FRICTION.has(r.kind) && r.t >= from && r.t < to);
@@ -381,6 +393,8 @@ export class HillClimber {
     this.root = join(ws.dir, "hill-climber");
     this.timers = new Map();
     this.running = new Map();
+    this.windowStats = windowStats;
+    this.judge = judge;
     // Tests replace this to run a retro without a model.
     this.runRetro = (botId, plan) => this.retroSession(botId, plan);
     try {
@@ -735,6 +749,7 @@ export class HillClimber {
         writes: [],
         counted: new Set(),
         skills: new Map(),
+        mergedNames: new Map(),
         staged: new Map(),
         readBase: new Map(),
         pendingLedger: [],
@@ -997,6 +1012,12 @@ export class HillClimber {
         (args) => {
           let more = extra;
           if (job) {
+            if (learnedTarget(args.target)) {
+              const targetName = args.target.slice(6);
+              if (!job.skills.has(targetName) && job.mergedNames?.has(targetName)) {
+                args = { ...args, target: "skill:" + job.mergedNames.get(targetName) };
+              }
+            }
             if (!ownTarget(args.target) && !learnedTarget(args.target)) throw new Error("With nobody watching, only memory, USER.md, AGENTS.md and your learned skills change. Use hill_propose for " + args.target + ".");
             if (learnedTarget(args.target) && !job.skills.has(args.target.slice(6))) throw new Error("Write the skill with skill_write in this review first, then log it.");
             spend(args.target);
@@ -1182,11 +1203,11 @@ export class HillClimber {
         if (job.skillOverlay?.size) {
           for (const [name, entry] of job.skillOverlay) {
             const idx = list.findIndex((s) => s.name === name);
-            if (entry.op === "save") {
+            if (entry.op === "save" && !isRetiredLearnedSkill(entry.skill)) {
               const item = { name, description: entry.skill.description, source: "learned" };
               if (idx >= 0) list[idx] = item;
               else list.unshift(item);
-            } else if (entry.op === "remove" && idx >= 0 && list[idx].source === "learned") {
+            } else if ((entry.op === "remove" || isRetiredLearnedSkill(entry.skill)) && idx >= 0 && list[idx].source === "learned") {
               list.splice(idx, 1);
             }
           }
@@ -1195,43 +1216,168 @@ export class HillClimber {
       }),
       tool("skill_read", "Read one of your skills' SKILL.md by name.", { name: str }, ["name"], ({ name }) => {
         const staged = job.skillOverlay?.get(name);
-        if (staged?.op === "save") {
+        if (staged?.op === "save" && !isRetiredLearnedSkill(staged.skill)) {
           const text = `---\nname: ${staged.skill.name}\ndescription: ${JSON.stringify(staged.skill.description)}\n---\n\n${staged.skill.instructions}\n`;
           return { name, source: "learned", text: text.slice(0, 12_000) };
         }
         const found = integrations.effectiveSkills(bot).find((s) => s.name === name);
-        if (!found?.path || (staged?.op === "remove" && found.source === "learned")) {
+        if (!found?.path || ((staged?.op === "remove" || isRetiredLearnedSkill(staged?.skill)) && found.source === "learned")) {
           throw new Error("You have no skill named " + String(name).slice(0, 64) + ".");
         }
         return { name, source: found.source, text: readFileSync(join(found.path, "SKILL.md"), "utf8").slice(0, 12_000) };
       }),
       tool(
         "skill_write",
-        "Create or improve one of your learned skills: a repeatable procedure of 3+ steps, or a tool quirk that cost a retry. Giving the name of a shared or built-in skill makes your own private version of it, for you only; the shared copy never changes. SKILL.md only: name (lowercase-dashes), description (when to use it, starting \"Use when…\", up to " + SKILL_LIMITS.description + " characters) and instructions (no header, up to " + SKILL_LIMITS.lines + " lines: the steps, the gotcha, the check that proves it worked). Then hill_log it with target skill:<name>.",
-        { name: str, description: str, instructions: str },
+        "Create or improve one of your learned skills: a repeatable procedure of 3+ steps, or a tool quirk that cost a retry. Giving the name of a shared or built-in skill makes your own private version of it, for you only; the shared copy never changes. If a near-duplicate active learned skill already exists, Botkins merges into it instead of creating a duplicate. SKILL.md only: name (lowercase-dashes), description (when to use it, starting \"Use when…\", up to " + SKILL_LIMITS.description + " characters) and instructions (no header, up to " + SKILL_LIMITS.lines + " lines: the steps, the gotcha, the check that proves it worked). Optional measurement fields: proxy, successCriterion, windowDays (default 21), rationale. Then hill_log it with target skill:<name>.",
+        {
+          name: str,
+          description: str,
+          instructions: str,
+          proxy: str,
+          successCriterion: str,
+          windowDays: { type: "integer", minimum: 1, maximum: 365 },
+          rationale: str,
+          evidence: { type: "array", items: { type: "object" } },
+        },
         ["name", "description", "instructions"],
         (args) => {
+          const skill = learnedSkillText(args);
+          const now = Date.now();
+          const current = currentLearnedSkills();
+          const activeList = activeLearnedSkills([...current.values()]);
+          const snapshotOriginal = (name) => {
+            if (job.skills.has(name)) return;
+            const orig = (bot.learnedSkills ?? []).find((s) => s.name === name) ?? null;
+            job.skills.set(
+              name,
+              orig
+                ? {
+                    name: orig.name,
+                    description: orig.description,
+                    instructions: orig.instructions,
+                    ...(orig.at && { at: orig.at }),
+                    ...(orig.updatedAt && { updatedAt: orig.updatedAt }),
+                    measure: orig.measure ? structuredClone(orig.measure) : null,
+                  }
+                : null,
+            );
+          };
+          const selectTriggeringSignals = () => {
+            const out = [];
+            if (job.plan?.signal) out.push(job.plan.signal);
+            const reviewed = this.state(botId).reviewed ?? 0;
+            const all = this.signals(botId);
+            const pool = all.filter((r) => r.t > reviewed);
+            const sourcePool = pool.length ? pool : all.slice(-12);
+            const needleTokens = new Set(
+              `${skill.name} ${skill.description} ${args.proxy ?? ""}`
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, " ")
+                .split(/\s+/)
+                .filter((w) => w.length >= 4),
+            );
+            const matchedSignals = sourcePool.filter((r) => {
+              if (job.plan?.signal?.key && r.key === job.plan.signal.key) return true;
+              const hay = `${r.text ?? ""} ${r.tool ?? ""} ${r.error ?? ""} ${r.key ?? ""}`.toLowerCase();
+              for (const tok of needleTokens) if (hay.includes(tok)) return true;
+              return false;
+            });
+            for (const sig of (matchedSignals.length ? matchedSignals : sourcePool).slice(-6)) out.push(sig);
+            return out;
+          };
+          const triggeringSignals = selectTriggeringSignals();
+          const incomingMeasure = buildInitialSkillMeasure({
+            ws: this.ws,
+            botId,
+            skill,
+            signals: triggeringSignals,
+            proxy: args.proxy,
+            successCriterion: args.successCriterion,
+            windowDays: args.windowDays,
+            rationale: args.rationale,
+            evidence: args.evidence,
+            now,
+          });
+
+          const exact = current.get(skill.name) ?? null;
+          if (!exact) {
+            const nearDupMatch = findNearDuplicateSkill(skill, activeList);
+            const nearDup = nearDupMatch?.skill ?? null;
+            if (nearDup) {
+              const dupRefused = skillRefusal(nearDup.name);
+              if (dupRefused) throw new Error(dupRefused);
+              const mergedTarget = "skill:" + nearDup.name;
+              if (!waiting(mergedTarget)) spend(mergedTarget);
+              const mergedSkill = mergeLearnedSkill(nearDup, skill, {
+                incomingMeasure,
+                limits: SKILL_LIMITS,
+                now,
+                ws: this.ws,
+              });
+              job.mergedNames?.set(skill.name, nearDup.name);
+              if (job.pendingSkills && job.skillOverlay) {
+                snapshotOriginal(nearDup.name);
+                job.pendingSkills.push({ op: "save", skill: mergedSkill });
+                job.skillOverlay.set(nearDup.name, { op: "save", skill: mergedSkill });
+                return {
+                  saved: nearDup.name,
+                  merged: true,
+                  mergedFrom: skill.name,
+                  log: "hill_log target " + mergedTarget,
+                };
+              }
+              snapshotOriginal(nearDup.name);
+              integrations.saveLearnedSkill(bot, mergedSkill);
+              return {
+                saved: nearDup.name,
+                merged: true,
+                mergedFrom: skill.name,
+                log: "hill_log target " + mergedTarget,
+              };
+            }
+          }
+
           const refused = skillRefusal(args.name);
           if (refused) throw new Error(refused);
-          const skill = learnedSkillText(args);
           const target = "skill:" + skill.name;
           if (!waiting(target)) spend(target);
-          if (job.pendingSkills && job.skillOverlay) {
-            const current = currentLearnedSkills();
-            const previous = current.get(skill.name) ?? null;
-            if (!previous && current.size >= 20) throw new Error("A bot keeps up to 20 learned skills. Improve or remove one first.");
-            if (!job.skills.has(skill.name)) {
-              const orig = (bot.learnedSkills ?? []).find((s) => s.name === skill.name) ?? null;
-              job.skills.set(skill.name, orig ? { name: orig.name, description: orig.description, instructions: orig.instructions } : null);
-            }
-            job.pendingSkills.push({ op: "save", skill });
-            job.skillOverlay.set(skill.name, { op: "save", skill });
-            return { saved: skill.name, ...(previous ? { replaced: true } : { created: true }), log: "hill_log target " + target };
+
+          const wasActive = Boolean(exact && !isRetiredLearnedSkill(exact));
+          if (!wasActive && activeList.length >= MAX_ACTIVE_LEARNED_SKILLS) {
+            throw new Error("A bot keeps up to 20 active learned skills. Improve, retire, or remove one first.");
           }
-          const previous = integrations.saveLearnedSkill(bot, skill);
-          // What was there before this review's first write to it: restored on a revert.
-          if (!job.skills.has(skill.name)) job.skills.set(skill.name, previous ? { name: previous.name, description: previous.description, instructions: previous.instructions } : null);
-          return { saved: skill.name, ...(previous ? { replaced: true } : { created: true }), log: "hill_log target " + target };
+
+          let nextMeasure;
+          if (wasActive && exact?.measure) {
+            const windowDays =
+              Number.isInteger(args.windowDays) && args.windowDays >= 1 && args.windowDays <= 365
+                ? args.windowDays
+                : exact.measure.windowDays ?? DEFAULT_REVIEW_WINDOW_DAYS;
+            nextMeasure = {
+              ...structuredClone(exact.measure),
+              evidence: dedupeEvidence([...(exact.measure.evidence ?? []), ...(incomingMeasure.evidence ?? [])]),
+              ...(typeof args.proxy === "string" && args.proxy.trim() && { proxy: incomingMeasure.proxy }),
+              ...(typeof args.successCriterion === "string" && args.successCriterion.trim() && { successCriterion: incomingMeasure.successCriterion }),
+              ...(Number.isInteger(args.windowDays) && { windowDays }),
+              ...(typeof args.rationale === "string" && args.rationale.trim() && { rationale: incomingMeasure.rationale }),
+            };
+          } else {
+            nextMeasure = {
+              ...incomingMeasure,
+              evidence: dedupeEvidence([...(exact?.measure?.evidence ?? []), ...(incomingMeasure.evidence ?? [])]),
+            };
+          }
+          const skillToSave = { ...skill, measure: nextMeasure };
+
+          if (job.pendingSkills && job.skillOverlay) {
+            snapshotOriginal(skill.name);
+            job.pendingSkills.push({ op: "save", skill: skillToSave });
+            job.skillOverlay.set(skill.name, { op: "save", skill: skillToSave });
+            return { saved: skill.name, ...(exact ? { replaced: true } : { created: true }), log: "hill_log target " + target };
+          }
+          snapshotOriginal(skill.name);
+          integrations.saveLearnedSkill(bot, skillToSave);
+          return { saved: skill.name, ...(exact ? { replaced: true } : { created: true }), log: "hill_log target " + target };
         },
       ),
       tool("skill_remove", "Remove a learned skill that a logged change of yours created (a revert or a cleanup). Other skills: propose with hill_propose.", { name: str }, ["name"], ({ name }) => {
@@ -1292,6 +1438,45 @@ export class HillClimber {
     if (!this.ws.integrations.removeLearnedSkill(bot, name)) throw new Error(bot.name + " has no learned skill named " + String(name).slice(0, 64) + ".");
     for (const c of this.ledger(botId, Infinity)) if (!c.verdict && c.target === "skill:" + name) this.decide(botId, c.id, "reverted", "removed by the person");
   }
+  /** Builds a validated manual measure transition for Keep, Retire, or Restore. */
+  buildManualSkillMeasure(previous, status, now = Date.now()) {
+    const prev = previous?.measure;
+    const windowDays = Number.isInteger(prev?.windowDays) && prev.windowDays >= 1 && prev.windowDays <= 365 ? prev.windowDays : DEFAULT_REVIEW_WINDOW_DAYS;
+    const evidence = Array.isArray(prev?.evidence) ? structuredClone(prev.evidence) : [];
+    const proxy = (typeof prev?.proxy === "string" && prev.proxy.trim()) || `Matching friction signals for ${previous?.name ?? "learned skill"}`;
+    const successCriterion =
+      (typeof prev?.successCriterion === "string" && prev.successCriterion.trim()) ||
+      "Matching friction signal rate drops after review window.";
+    const reviewAfter =
+      status === "trial"
+        ? new Date(now + windowDays * DAY).toISOString()
+        : status === "kept"
+          ? new Date(now + Math.max(windowDays * 3, 60) * DAY).toISOString()
+          : prev?.reviewAfter ?? new Date(now).toISOString();
+    const rationale =
+      status === "kept"
+        ? "Marked kept by owner."
+        : status === "retired"
+          ? "Retired by owner."
+          : "Restored by owner for a new review window.";
+    return { evidence, proxy, successCriterion, windowDays, reviewAfter, status, rationale };
+  }
+  /** Owner marks a learned skill kept (activating it if retired, enforcing the 20 active cap). */
+  keepSkill(botId, name, now = Date.now()) {
+    const bot = this.ws.bot(botId);
+    return this.ws.integrations.updateLearnedSkillMeasure(bot, name, (prev) => this.buildManualSkillMeasure(prev, "kept", now), now);
+  }
+  /** Owner retires a learned skill (moved aside from sessions/disk while retaining record and measure). */
+  retireSkill(botId, name, now = Date.now()) {
+    const bot = this.ws.bot(botId);
+    return this.ws.integrations.updateLearnedSkillMeasure(bot, name, (prev) => this.buildManualSkillMeasure(prev, "retired", now), now);
+  }
+  /** Owner restores a retired learned skill back to active trial with a refreshed review window (or kept when requested). */
+  restoreSkill(botId, name, { keep = false, now = Date.now() } = {}) {
+    const bot = this.ws.bot(botId);
+    const nextStatus = keep ? "kept" : "trial";
+    return this.ws.integrations.updateLearnedSkillMeasure(bot, name, (prev) => this.buildManualSkillMeasure(prev, nextStatus, now), now);
+  }
   /**
    * A learned skill that was kept, for a pattern other bots have too, is offered to the person as a shared skill:
    * one Idea, once per skill. Saying yes on it saves the skill for every bot (Board.act). Never done unattended.
@@ -1302,7 +1487,7 @@ export class HillClimber {
     const bot = this.ws.bot(botId);
     const skill = (bot.learnedSkills ?? []).find((s) => s.name === name);
     const shared = this.ws.integrations.skills().find((s) => s.name === name);
-    if (!skill || (shared && shared.origin !== "botkins")) return null;
+    if (!skill || isRetiredLearnedSkill(skill) || (shared && shared.origin !== "botkins")) return null;
     const others = this.ws.state.bots.filter((b) => b.id !== botId && this.signals(b.id).some((r) => keyOf(r) === change.pattern));
     if (!others.length) return null;
     const state = this.state(botId);
@@ -1319,7 +1504,7 @@ export class HillClimber {
   promote({ botId, name }) {
     const bot = this.ws.bot(botId);
     const skill = (bot.learnedSkills ?? []).find((s) => s.name === name);
-    if (!skill) throw new Error("That learned skill is gone.");
+    if (!skill || isRetiredLearnedSkill(skill)) throw new Error("That learned skill is gone.");
     const shared = this.ws.integrations.skills().find((s) => s.name === name);
     if (shared && shared.origin !== "botkins") throw new Error("A " + shared.origin + " skill named " + name + " exists; it can't be replaced from here.");
     return this.ws.integrations.saveSkill({ name, description: skill.description, instructions: skill.instructions, ...(shared && { original: name }) });
@@ -1357,6 +1542,8 @@ export class HillClimber {
     let turns30 = 0;
     for (const [day, n] of Object.entries(state.turns ?? {})) if (day >= dayOf(now - 30 * DAY)) turns30 += n;
     const upkeepView = this.ws.upkeep?.view?.(botId, { limit: 25 }) ?? null;
+    const fullLedger = this.ledger(botId, Infinity);
+    const allSignals = this.signals(botId);
     return {
       id: bot.id,
       name: bot.name,
@@ -1370,9 +1557,31 @@ export class HillClimber {
       passes: { ...(bot.learning?.passes ?? {}) },
       maxChanges: this.maxChanges(botId).value,
       maxChangesFrom: this.maxChanges(botId).source,
-      learnedSkills: (bot.learnedSkills ?? []).map(({ name, description, instructions, at }) => {
-        const change = this.ledger(botId, Infinity).findLast((c) => c.target === "skill:" + name);
-        return { name, description, instructions, ...(at && { at }), ...(change && { verdict: change.verdict ?? "watching", changeId: change.id }) };
+      learnedSkills: (bot.learnedSkills ?? []).map((skill) => {
+        const { name, description, instructions, at, updatedAt, measure } = skill;
+        const change = fullLedger.findLast((c) => c.target === "skill:" + name);
+        const evaluated = evaluateLearnedSkill(skill, {
+          signals: allSignals,
+          turns: state.turns ?? {},
+          ledger: fullLedger,
+          windowStats,
+          judge,
+          now,
+        });
+        const evidenceLinks = resolveEvidenceLinks(this.ws, measure?.evidence);
+        const nextReview = !isRetiredLearnedSkill(skill) && measure?.reviewAfter ? measure.reviewAfter : null;
+        return {
+          name,
+          description,
+          instructions,
+          ...(at && { at }),
+          ...(updatedAt && { updatedAt }),
+          ...(measure && { measure: structuredClone(measure) }),
+          trend: evaluated.trend,
+          evidenceLinks,
+          ...(nextReview && { nextReview }),
+          ...(change && { verdict: change.verdict ?? "watching", changeId: change.id }),
+        };
       }),
       running: this.running.has(botId),
       turns30,
@@ -1395,20 +1604,25 @@ export class HillClimber {
     };
   }
   /**
-   * { on?, report?, maxChanges?, upkeep?, upkeepLimit?, passes?, forgetSkill?, reset? }: changes only what it names.
-   * `maxChanges` is a whole number from 1 to 10, or null for the computer's default. `upkeepLimit` is a non-negative
-   * USD number (at most 1000) or null for the default ($0.25/day). `passes` maps pass id to boolean.
+   * { on?, report?, maxChanges?, upkeep?, upkeepLimit?, passes?, forgetSkill?, keepSkill?, retireSkill?, restoreSkill?, reset? }:
+   * changes only what it names. `maxChanges` is a whole number from 1 to 10, or null for the computer's default.
+   * `upkeepLimit` is a non-negative USD number (at most 1000) or null for the default ($0.25/day). `passes` maps pass id to boolean.
    */
   set(botId, patch) {
     const bot = this.ws.bot(botId);
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("Give what to change.");
     for (const key of Object.keys(patch)) {
-      if (!["on", "report", "maxChanges", "upkeep", "upkeepLimit", "passes", "forgetSkill", "reset"].includes(key)) {
+      if (!["on", "report", "maxChanges", "upkeep", "upkeepLimit", "passes", "forgetSkill", "keepSkill", "retireSkill", "restoreSkill", "reset"].includes(key)) {
         throw new Error("Unknown self-improvement setting: " + key);
       }
     }
     for (const key of ["on", "report", "upkeep"]) {
       if (patch[key] !== undefined && typeof patch[key] !== "boolean") throw new Error("Choose on or off.");
+    }
+    for (const key of ["forgetSkill", "keepSkill", "retireSkill", "restoreSkill"]) {
+      if (patch[key] !== undefined && (typeof patch[key] !== "string" || !patch[key].trim())) {
+        throw new Error("Give the learned skill name.");
+      }
     }
     if (patch.maxChanges !== undefined && patch.maxChanges !== null) maxChangesField(patch.maxChanges);
     if (patch.upkeepLimit !== undefined && patch.upkeepLimit !== null) {
@@ -1427,6 +1641,9 @@ export class HillClimber {
       }
     }
     if (patch.forgetSkill !== undefined) this.forgetSkill(botId, patch.forgetSkill);
+    if (patch.keepSkill !== undefined) this.keepSkill(botId, patch.keepSkill);
+    if (patch.retireSkill !== undefined) this.retireSkill(botId, patch.retireSkill);
+    if (patch.restoreSkill !== undefined) this.restoreSkill(botId, patch.restoreSkill);
     if (patch.reset === true) this.removeBot(botId);
     const next = { ...bot.learning };
     for (const key of ["on", "report", "upkeep"]) if (patch[key] !== undefined) next[key] = patch[key];
