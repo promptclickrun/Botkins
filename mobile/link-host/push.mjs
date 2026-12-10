@@ -32,7 +32,7 @@
 //
 // Nothing here throws into the caller. A failed send is logged and forgotten: a notification that
 // is late is worse than one that is missing.
-import { ALL_CARD, askDetail, botCard, CARD_AAD, cardOver } from "./cards.mjs";
+import { ALL_CARD, askDetail, botCard, CARD_AAD, cardMarks, cardOver, CARD_STATUS_GAP_MS, defaultLook } from "./cards.mjs";
 import { b64u, hkdf, random, seal } from "./crypto.mjs";
 import { proactiveSees } from "./proactive-rules.mjs";
 import { resolveRoutineTargets } from "./notify-targets.mjs";
@@ -745,7 +745,7 @@ export class Push {
       this.stay(device.id + ":" + run.chatId, false);
       if (!record.prefs.activities || !record.start || record.activities?.[run.chatId] || this.present(device.id)) continue;
       this.started.add(device.id + ":" + run.chatId);
-      const look = bot?.look ?? this.store.data.looks?.[bot?.id] ?? {};
+      const look = bot?.look ?? this.store.data.looks?.[bot?.id] ?? (bot?.id ? defaultLook(bot.id) : {});
       sends.push({
         token: record.start,
         env: record.env,
@@ -907,7 +907,8 @@ export class Push {
     const card = botCard(state, bot.id, { previews: record.prefs.previews, now: this.now(), visible: (chat) => this.maySeeChat(device, chat) });
     if (!card) return;
     this.started.add(key);
-    const look = bot.look ?? this.store.data.looks?.[bot.id] ?? {};
+    // A Botkin with no saved look starts its card with the character the apps give it, not a blank face.
+    const look = bot.look ?? this.store.data.looks?.[bot.id] ?? defaultLook(bot.id);
     const sealed = card.detail ? this.seal(device.id, card.detail, CARD_AAD) : null;
     sends.push({
       token: record.start,
@@ -933,7 +934,7 @@ export class Push {
   /**
    * Brings the cards up to date on the phones that have one for all Botkins or one per Botkin. A
    * change that matters (a chat needs the person, a chat ended, a new turn on a card) goes at once;
-   * steps and thinking at most every ACTIVITY_GAP_MS at priority 5, and not while the phone is in front (it draws its own cards then). A card whose
+   * steps, status and thinking at most every CARD_STATUS_GAP_MS at priority 5, and not while the phone is in front (it draws its own cards then). A card whose
    * chats have all ended says so for `overHold`, then is ended, and its final state stays a few
    * minutes; one with no chat left to show is ended at once. On the card for all Botkins, the first
    * update that shows a new request, or that every chat has ended, carries an alert (the island
@@ -1030,17 +1031,16 @@ export class Push {
           continue;
         }
         if (last?.text === text) continue;
-        const marks = card.state.chats
-          .filter((chat) => chat.phase === "needs-you" || chat.phase === "done" || chat.phase === "failed")
-          .map((chat) => chat.id + ":" + chat.phase)
-          .join();
+        // A request, an end, a row coming or going, or a new title (a rename) goes at once; a
+        // status line alone waits for CARD_STATUS_GAP_MS.
+        const marks = cardMarks(card.state, card.detail);
         // A card that said done and has a new turn to show changes at once.
         // So does one the phone drew while it was in front (setPresence emptied its text).
         const asking = cardKey === ALL_CARD ? card.state.chats.filter((chat) => chat.phase === "needs-you" && chimes?.get(chat.id)?.kind === "request") : [];
         const urgent = !last || marks !== last.marks || last.over === true || last.text === "" || asking.length > 0;
         if (!urgent) {
           if (this.present(device.id)) continue;
-          const wait = ACTIVITY_GAP_MS - (now - (last?.at ?? 0));
+          const wait = CARD_STATUS_GAP_MS - (now - (last?.at ?? 0));
           if (wait > 0) {
             later(now + wait + 50);
             continue;

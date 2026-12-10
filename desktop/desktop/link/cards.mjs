@@ -5,6 +5,7 @@
 // Plain functions with no Node imports. The computer uses them for its pushes (push.mjs), and the
 // phone uses the same file for the cards it draws while the app is open (src/state/cards.ts), so the
 // two never show different things. Tests: tests/cards.test.ts.
+import { originalHeadIds } from "./botkin-heads.mjs";
 
 /** A chat stays on its Botkin's card this long after its turn ends. (push.mjs: ACTIVITY_LINGER_MS.) */
 export const CARD_LINGER_MS = 30 * 60_000;
@@ -14,6 +15,11 @@ export const CARD_LINGER_MS = 30 * 60_000;
  * has lost its ending: it leaves the card. A live turn stays however quiet it is.
  */
 export const CARD_HEARTBEAT_MS = 10 * 60_000;
+/**
+ * A card's status line changes at most this often on the Lock Screen (pushes at priority 5). A new
+ * title, a request, an end or a row coming or going goes at once (cardMarks).
+ */
+export const CARD_STATUS_GAP_MS = 15_000;
 /** The most chats one card shows; the rest are counted in `more`. */
 export const CARD_CHATS = 3;
 /** The sealed part is kept under this many bytes, so a push stays under Apple's 4 KB. */
@@ -25,13 +31,53 @@ export const ALL_CARD = "all";
 /** What the sealed part of a card is authenticated as: never the same as an alert's ("botkins-push-v1"). */
 export const CARD_AAD = "botkins-card-v1";
 
+/** The longest row title a card carries, in characters as a person counts them (grapheme clusters). */
+export const ROW_TITLE_MAX = 60;
+/** The longest status line ("Waiting for approval", a plan step, a tool's words). */
+export const ROW_STATUS_MAX = 48;
+/** The longest Botkin's name on a row. */
+export const BOT_NAME_MAX = 40;
+
 const TEXT = 180;
 const secs = (ms) => Math.floor(ms / 1000);
 const bytes = (text) => unescape(encodeURIComponent(text)).length;
-const clip = (text, max) => {
+
+// What a person sees as one character: a base and what joins it (combining marks, variation
+// selectors, skin tones, tags, a zero-width joiner and what follows it, a pair of flag letters).
+// Written out, not Intl.Segmenter, which the phone's engine (Hermes) lacks: both sides cut the same.
+// A cluster longer than CLUSTER_POINTS (no real emoji is) is cut, so one "character" stays small.
+const JOINS = /^(?:\p{M}|\u200d|[\u{1f3fb}-\u{1f3ff}]|[\u{e0020}-\u{e007f}])$/u;
+const FLAG = /^[\u{1f1e6}-\u{1f1ff}]$/u;
+const CLUSTER_POINTS = 16;
+/** `text` as a list of what a person sees as characters, so a cut never splits an emoji. */
+export function graphemes(text) {
+  const out = [];
+  let joined = false;
+  let flags = 0;
+  let points = 0;
+  for (const point of String(text ?? "")) {
+    const last = out.length - 1;
+    const flag = FLAG.test(point);
+    if (last >= 0 && points < CLUSTER_POINTS && (joined || JOINS.test(point) || (flag && flags % 2 === 1))) {
+      out[last] += point;
+      points += 1;
+    } else {
+      out.push(point);
+      points = 1;
+    }
+    joined = point === "\u200d";
+    flags = flag ? flags + 1 : 0;
+  }
+  return out;
+}
+/** `text` cut to `max` characters with "…" at the end, never inside an emoji or a letter's marks. */
+export function clipText(text, max) {
   const plain = String(text ?? "").trim();
-  return plain.length > max ? plain.slice(0, max - 1).trimEnd() + "…" : plain;
-};
+  if (plain.length <= max) return plain;
+  const parts = graphemes(plain);
+  return parts.length > max ? parts.slice(0, Math.max(0, max - 1)).join("").trimEnd() + "…" : plain;
+}
+const clip = clipText;
 
 /** The first line of some Markdown, as plain words: a banner and a card read it without marks. */
 export function firstLine(text) {
@@ -40,7 +86,7 @@ export function firstLine(text) {
     .map((part) => part.trim())
     .find(Boolean);
   const plain = (line ?? "").replace(/^#{1,6}\s+/, "").replace(/[*_`~]+/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
-  return plain.length > TEXT ? plain.slice(0, TEXT - 1) + "…" : plain;
+  return clip(plain, TEXT);
 }
 
 /**
@@ -57,7 +103,9 @@ export function latestThought(text, max = 140) {
   const parts = (plain.match(/[^.!?]+(?:[.!?]+["')\]]*|$)/g) ?? [plain]).map((part) => part.trim()).filter(Boolean);
   let last = parts[parts.length - 1] ?? plain;
   if (!/[.!?]["')\]]*$/.test(last) && parts.length > 1 && last.length < 40) last = parts[parts.length - 2];
-  return last.length > max ? "…" + last.slice(-(max - 1)).trimStart() : last;
+  if (last.length <= max) return last;
+  const chars = graphemes(last);
+  return chars.length > max ? "…" + chars.slice(-(max - 1)).join("").trimStart() : last;
 }
 
 // The desktop app's kinds of work (desktop/canvas.mjs, workSummary; the phone's turn.ts), folded to
@@ -196,11 +244,34 @@ export function nextExpiry(rows, linger = CARD_LINGER_MS) {
 
 /** Whether a chat's title is one a person would recognize: not empty, and not the placeholder a new chat starts with. */
 const UNTITLED = /^(new chat|chat)$/i;
-/** A row's title: the chat's, else its Botkin's name, else "Botkins". Never "Chat" or "New chat". */
-export function rowTitle(chat, botName) {
-  const title = firstLine(chat?.title);
-  if (title && !UNTITLED.test(title)) return title;
-  return firstLine(botName) || "Botkins";
+const named = (text) => {
+  const line = firstLine(text);
+  return line && !UNTITLED.test(line) ? line : "";
+};
+/**
+ * A row's title, as the chat list names the chat: the chat's title, else the task's (a task's run),
+ * else its Botkin's name, else "Botkins". An empty title, or the placeholder "Chat" or "New chat",
+ * is skipped at every step, so a row is never called "Chat".
+ */
+export function rowTitle(chat, botName, taskTitle) {
+  return named(chat?.title) || named(taskTitle) || named(botName) || "Botkins";
+}
+
+/** The title of the task a run works on (its `taskId`, else the task whose chat this is), or "". */
+export function taskTitleOf(state, chat, run) {
+  const tasks = Array.isArray(state?.tasks) ? state.tasks : [];
+  if (!tasks.length || !chat) return "";
+  // A task names its chat as `chatId`, or as `threadChatId` once a pipeline gives it a thread of its own.
+  const task =
+    (run?.taskId ? tasks.find((item) => item?.id === run.taskId) : undefined) ??
+    tasks.find((item) => (item?.chatId && item.chatId === chat.id) || (item?.threadChatId && item.threadChatId === chat.id));
+  return typeof task?.title === "string" ? task.title : "";
+}
+
+/** The Botkin a bot with no saved look shows: the same character the apps give it (src/data/botLook.ts, defaultLook). */
+export function defaultLook(botId) {
+  const hash = [...String(botId ?? "")].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 7);
+  return { head: originalHeadIds[hash % originalHeadIds.length], palette: "original" };
 }
 
 const HIDDEN_STEP = /^(tool_search|tool_get|toolsearch|tool_call)$/i;
@@ -214,24 +285,56 @@ function rowPhase(row, state) {
 }
 const PLAIN = { "needs-you": "Needs you", thinking: "Thinking", working: "Working", done: "Done", failed: "Stopped" };
 
+// A step's kind in plain words, for a step whose own words are an argument (a path, a query, a command).
+const KIND_WORDS = { run: "Running a command", read: "Reading files", edit: "Editing files", search: "Searching files", web: "Searching the web", helper: "Working with a helper" };
+// What gives an argument away: a path, an address, a flag, a file name, code.
+const RAW = /[/\\~`$|&;<>={}[\]()*@#]|https?:|\s--?\w|\.\w{1,6}\b|^\w+$/;
 /**
- * What a chat is doing now, in a few words (sealed: a step's name is the bot's content): the step
- * that runs, else what the bot says it is doing, else the step it did last. A step takes moments
- * and the thinking between two takes most of a turn, so without that last one a row would say
- * "Working…" nearly all the time.
+ * A running step in plain words. A step's own words are kept only when they read as a sentence a
+ * bot wrote about it (a capital first, no path, address, flag, file name or code), and only for a
+ * command, a helper or another tool: for reading, editing, searching and the web they name a file,
+ * a query or an address. Otherwise the kind says it, or the tool's name in words (never its id).
+ */
+export function stepWords(step) {
+  const kind = stepKind(step?.name);
+  const own = firstLine(step?.label);
+  if ((kind === "run" || kind === "helper" || kind === "tool") && /^\p{Lu}/u.test(own) && !RAW.test(own)) return own;
+  if (KIND_WORDS[kind]) return KIND_WORDS[kind];
+  const tool = String(step?.name ?? "")
+    .split(/__|[./:]/)
+    .filter(Boolean)
+    .pop()
+    ?.replace(/[_-]+/g, " ")
+    .trim()
+    .toLowerCase();
+  return tool ? "Using " + tool : "Using a tool";
+}
+
+/** The plan step under way: the turn's to-do that is in progress. */
+function planStep(row) {
+  const todos = row.run?.todos ?? row.chat?.todos;
+  if (!Array.isArray(todos)) return "";
+  return firstLine(todos.find((todo) => todo?.status === "in_progress")?.title);
+}
+
+/**
+ * What a chat is doing now, in plain words (sealed: they can be the bot's), in this order: it waits
+ * for the person ("Waiting for approval", "Waiting for your answer"), the plan step under way, the
+ * step that runs, what the computer says the turn is doing, then "Writing…" once the reply streams
+ * and "Thinking…" before it. "Working…" only for a turn the computer no longer says anything about.
  */
 function rowLabel(row, state) {
-  if (row.request) return clip(firstLine(row.request.title), 60) || "Needs you";
+  if (row.request) return row.request.kind === "permission" ? "Waiting for approval" : "Waiting for your answer";
   if (!row.working) return endedWord(row.run);
-  if (state.streams?.[row.chat.id]) return "Replying…";
+  const plan = planStep(row);
+  if (plan) return clip(plan, ROW_STATUS_MAX);
   const step = running(row.run);
-  if (step) return clip(firstLine(step.label || step.name), 60) || "Working…";
+  if (step) return clip(stepWords(step), ROW_STATUS_MAX);
   const intent = firstLine(state.intents?.[row.chat.id]);
-  if (intent) return clip(intent, 60);
-  const visible = cardSteps(row.run);
-  const last = visible[visible.length - 1];
-  if (last) return clip(firstLine(last.label || last.name), 60) || "Working…";
-  return "Thinking…";
+  if (intent) return clip(intent, ROW_STATUS_MAX);
+  if (state.streams?.[row.chat.id]) return "Writing…";
+  if (liveTurn(state, row.chat.id) || state.thinking?.[row.chat.id]) return "Thinking…";
+  return "Working…";
 }
 
 /** The newest message of the turn that is the reply (not text written on the way). */
@@ -240,23 +343,45 @@ function defaultReply(chat, run) {
   return reply?.text;
 }
 
-/** The sealed part, trimmed to fit: thinking goes first, then steps, then the reply, then long words. */
+// Each pass shortens every row's words a step further: title, Botkin's name, status, request.
+const SHORTER = [
+  { t: 30, b: 24, l: 30, q: 60 },
+  { t: 20, b: 16, l: 20, q: 40 },
+  { t: 12, b: 10, l: 12, q: 24 },
+];
+/**
+ * The sealed part, trimmed to fit `max` bytes: thinking goes first, then steps, then the reply,
+ * then words get shorter. The title and the Botkin's name are what a row is read by: they are
+ * shortened, never dropped. Null when even the shortest words don't fit (the card then has fewer rows).
+ */
 function fit(detail, max) {
-  if (bytes(JSON.stringify(detail)) <= max) return detail;
+  const size = (value) => bytes(JSON.stringify(value));
+  if (size(detail) <= max) return detail;
   const next = { c: detail.c.map((row) => ({ ...row })) };
   for (const field of ["th", "s", "r"]) {
     for (const row of next.c) delete row[field];
-    if (bytes(JSON.stringify(next)) <= max) return next;
+    if (size(next) <= max) return next;
   }
-  // The title and the Botkin's name are what a row is read by: they are shortened, never dropped.
-  for (const row of next.c) {
-    row.t = clip(row.t, 30);
-    if (row.b) row.b = clip(row.b, 24);
-    row.l = clip(row.l, 30);
-    if (row.q) row.q = { ...row.q, t: clip(row.q.t, 60), ...(row.q.p && { p: clip(row.q.p, 60) }) };
+  for (const pass of SHORTER) {
+    for (const row of next.c) {
+      row.t = clip(row.t, pass.t);
+      if (row.b) row.b = clip(row.b, pass.b);
+      row.l = clip(row.l, pass.l);
+      if (row.m) row.m = clip(row.m, pass.q);
+      if (row.q) row.q = { ...row.q, t: clip(row.q.t, pass.q), ...(row.q.p && { p: clip(row.q.p, pass.q) }), ...(row.q.ch && { ch: row.q.ch.map((choice) => clip(choice, pass.q)) }) };
+    }
+    if (size(next) <= max) return next;
   }
-  return next;
+  for (const row of next.c) delete row.m;
+  return size(next) <= max ? next : null;
 }
+
+/** Apple's limit on a Live Activity push's whole payload. */
+export const CARD_PAYLOAD_MAX = 4096;
+/** What a push adds around the card's state: the event, its dates and relevance, an alert, and a start's attributes. */
+export const CARD_ENVELOPE = 640;
+/** How long `detail` is once sealed and in base64: a 12-byte nonce and a 16-byte tag around it. */
+export const sealedLength = (detail) => Math.ceil((bytes(JSON.stringify(detail)) + 28) / 3) * 4;
 
 /**
  * A Botkin's card now (the card for all Botkins when `botId` is null), or null when it has no chat
@@ -279,13 +404,23 @@ export function botCard(state, botId, { previews = true, now = Date.now(), linge
   if (!rows.length) return null;
   const all = botId == null;
   const botOf = (row) => (state.bots ?? []).find((item) => item.id === (all ? row.chat.botId : botId));
-  const shown = rows.slice(0, CARD_CHATS);
+  // The rows on show, fewer when even the shortest words of all of them don't fit Apple's 4 KB.
+  for (let count = Math.min(CARD_CHATS, rows.length); ; count--) {
+    const card = drawCard(state, rows, rows.slice(0, count), { all, botId, botOf, previews, now, linger, reply, look });
+    if (card || count === 1) return card ?? drawCard(state, rows, rows.slice(0, 1), { all, botId, botOf, previews: false, now, linger, reply, look });
+  }
+}
+
+/** One card's state and sealed part with `shown` as its rows, or null when they don't fit the push. */
+function drawCard(state, rows, shown, { all, botOf, previews, now, linger, reply, look }) {
   const single = shown.length === 1;
   const chats = shown.map((row) => {
     const phase = rowPhase(row, state);
     const model = row.chat.model ?? botOf(row)?.model ?? state.settings?.model;
     const ask = askOf(row.request);
-    const face = all ? look(row.chat.botId) : undefined;
+    // Every row carries its Botkin's look as a key (a character, a palette, eyes); the widget draws
+    // it from the pictures it has. A Botkin with no saved look has the one the apps give it.
+    const face = all ? (look(row.chat.botId)?.head ? look(row.chat.botId) : defaultLook(row.chat.botId)) : undefined;
     return {
       id: row.chat.id,
       phase,
@@ -317,11 +452,13 @@ export function botCard(state, botId, { previews = true, now = Date.now(), linge
   };
   let detail = null;
   if (previews) {
+    // What is left of Apple's 4 KB for the sealed part once the plain state and the push around it are counted.
+    const room = Math.floor((CARD_PAYLOAD_MAX - CARD_ENVELOPE - bytes(JSON.stringify(plain)) - 12) / 4) * 3 - 28;
     detail = fit({
       c: shown.map((row) => {
         const model = row.chat.model ?? botOf(row)?.model ?? state.settings?.model;
-        const out = { id: row.chat.id, t: clip(rowTitle(row.chat, botOf(row)?.name), 60), l: rowLabel(row, state) };
-        if (all && botOf(row)?.name) out.b = clip(botOf(row).name, 40);
+        const out = { id: row.chat.id, t: clip(rowTitle(row.chat, botOf(row)?.name, taskTitleOf(state, row.chat, row.run)), ROW_TITLE_MAX), l: rowLabel(row, state) };
+        if (all && named(botOf(row)?.name)) out.b = clip(named(botOf(row).name), BOT_NAME_MAX);
         if (typeof model?.model === "string" && model.model) out.m = clip(model.model, 60);
         if (single && row.run) {
           const steps = cardSteps(row.run).slice(-3).map((step) => ({ k: stepKind(step.name), l: clip(firstLine(step.label || step.name), 60) || "Step", d: step.status === "Running" ? 0 : /fail|error/i.test(step.status) ? 2 : 1, ...(step.started && { at: secs(step.started) }) }));
@@ -343,10 +480,23 @@ export function botCard(state, botId, { previews = true, now = Date.now(), linge
         if (row.request) out.q = askDetail(row.request);
         return out;
       }),
-    }, all ? ALL_SEALED_MAX : SEALED_MAX);
+    }, Math.min(all ? ALL_SEALED_MAX : SEALED_MAX, room));
+    // Even the shortest words of these rows don't fit: the card shows one row fewer.
+    if (!detail) return null;
   }
   const relevance = chats.some((chat) => chat.phase === "needs-you") ? 100 : chats.some((chat) => chat.phase === "working" || chat.phase === "thinking") ? 50 : 10;
   return { state: plain, detail, relevance, expires: nextExpiry(rows, linger) };
+}
+
+/**
+ * A card's changes that go at once, past the throttle (CARD_STATUS_GAP_MS): which chats it shows,
+ * each one's phase (a request, an end; thinking and working count as one), how many more, and each
+ * row's title (a rename or an automatic title). Anything else, such as the status line, waits its turn.
+ */
+export function cardMarks(state, detail) {
+  const titles = new Map((detail?.c ?? []).map((row) => [row.id, row.t]));
+  const mark = (phase) => (phase === "thinking" ? "working" : phase);
+  return state.chats.map((chat) => chat.id + ":" + mark(chat.phase) + (titles.has(chat.id) ? ":" + titles.get(chat.id) : "")).join(",") + "+" + (state.more ?? 0);
 }
 
 /** Whether every chat on a card has ended (the card says done, and stays a while). */

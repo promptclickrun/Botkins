@@ -11,6 +11,7 @@ import { LinkHost } from "../link-host/index.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { type FetchLike, LinkClient, checkJoin, pair, startJoin, type Pairing } from "../src/link/client";
 import { agree, fromUtf8, hkdf, open, unb64u, utf8 } from "../src/link/crypto";
+import { defaultLook } from "../link-host/cards.mjs";
 
 const fetcher = fetch as unknown as FetchLike;
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -304,6 +305,10 @@ test("a Live Activity is started for a turn begun elsewhere, follows it, and is 
     assert.equal(start.payload.aps["attributes-type"], "BotkinActivityAttributes");
     assert.equal(start.payload.aps.attributes.chatId, "chat-blog");
     assert.equal(start.payload.aps.attributes.botName, "Quill");
+    // The card starts with Quill's own look: the one the computer keeps, else the one the apps give it. Never a blank face.
+    const quillLook = link.push.store.data.looks?.["bot-quill"] ?? defaultLook("bot-quill");
+    assert.equal(start.payload.aps.attributes.head, quillLook.head);
+    assert.ok(start.payload.aps.attributes.head);
     assert.ok(["thinking", "working"].includes(start.payload.aps["content-state"].phase));
 
     // The phone's activity has its own token; updates go to it, and so does the word that the turn is over.

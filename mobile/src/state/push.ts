@@ -602,7 +602,7 @@ async function followCards(previews: boolean, mode: "all" | "bots", leaving = fa
       if (card && Activities.startAllCard) {
         shown.set(ALL_CARD, null);
         drawn.set(ALL_CARD, JSON.stringify([card.state, card.detail]));
-        marked.set(ALL_CARD, cardMarks(card.state));
+        marked.set(ALL_CARD, cardMarks(card.state, card.detail));
         try {
           await Activities.startAllCard(JSON.stringify(card.state), card.detail && JSON.stringify(card.detail), host, card.relevance);
         } catch {
@@ -620,7 +620,7 @@ async function followCards(previews: boolean, mode: "all" | "bots", leaving = fa
         const face = lookOf(bot);
         shown.set(key, null);
         drawn.set(key, JSON.stringify([card.state, card.detail]));
-        marked.set(key, cardMarks(card.state));
+        marked.set(key, cardMarks(card.state, card.detail));
         try {
           await Activities.startCard({ botId, botName: bot.name, head: face.head, palette: face.palette, eyes: face.eyes ?? "oval", colors: face.colors ?? [] }, JSON.stringify(card.state), card.detail && JSON.stringify(card.detail), host, card.relevance);
         } catch {
@@ -657,7 +657,7 @@ async function followCards(previews: boolean, mode: "all" | "bots", leaving = fa
     }
     if (drawn.get(key) === text) continue;
     // Nobody sees the card now: it changes for a milestone only, and in full when the app leaves.
-    const marks = cardMarks(card.state);
+    const marks = cardMarks(card.state, card.detail);
     if (quiet && drawn.has(key) && marked.get(key) === marks) continue;
     drawn.set(key, text);
     marked.set(key, marks);

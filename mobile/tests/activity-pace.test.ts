@@ -88,4 +88,7 @@ test("in front, a Live Activity changes only for a milestone: a new phase or a c
   assert.notEqual(cardMarks(card(["working"])), cardMarks(card(["needs-you"])));
   assert.notEqual(cardMarks(card(["working"])), cardMarks(card(["working", "thinking"])));
   assert.notEqual(cardMarks(card(["working"])), cardMarks(card(["working"], 1)));
+  assert.equal(cardMarks(card(["working"])), cardMarks(card(["thinking"])), "thinking and working are one mark: no urgent push for the flip");
+  const titled = (t: string) => ({ c: [{ id: "c0", t, l: "Thinking…" }] });
+  assert.notEqual(cardMarks(card(["working"]), titled("Old")), cardMarks(card(["working"]), titled("New")), "a rename is a milestone");
 });

@@ -38,10 +38,11 @@ export function activityMilestone(shown: { phase: string } | null | undefined, n
   return !shown || shown.phase !== next.phase;
 }
 
-/** The milestones a card for several chats shows: which chats it has, in which phase, and how many more. */
-export function cardMarks(state: { chats: { id: string; phase: string }[]; more?: number }): string {
-  return state.chats.map((chat) => chat.id + ":" + chat.phase).join(",") + "+" + (state.more ?? 0);
-}
+/**
+ * The milestones a card for several chats shows: which chats it has, in which phase, how many more,
+ * and each row's title (a rename). The computer paces its pushes by the same marks (link-host/cards.mjs).
+ */
+export { cardMarks } from "../../link-host/cards.mjs";
 
 export function createCoalescedPacer({ quietMs, minIntervalMs, run, now = Date.now, leading = false }: PacerOptions): CoalescedPacer {
   let timer: ReturnType<typeof setTimeout> | null = null;

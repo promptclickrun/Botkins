@@ -6,6 +6,12 @@ export const SEALED_MAX: number;
 export const ALL_SEALED_MAX: number;
 export const ALL_CARD: "all";
 export const CARD_AAD: string;
+export const CARD_STATUS_GAP_MS: number;
+export const CARD_PAYLOAD_MAX: number;
+export const CARD_ENVELOPE: number;
+export const ROW_TITLE_MAX: number;
+export const ROW_STATUS_MAX: number;
+export const BOT_NAME_MAX: number;
 export const CHOICE_MAX: number;
 export const DANGER: RegExp;
 
@@ -48,7 +54,9 @@ export type Card = { state: CardState; detail: CardDetail | null; relevance: num
 export type CardWorld = {
   bots?: { id: string; name?: string; model?: { provider?: string; model?: string } }[];
   chats?: { id: string; botId: string; botIds?: string[]; temporary?: boolean; panelId?: string; title: string; model?: { provider?: string; model?: string } }[];
-  runs?: { id: string; chatId: string; status: string; time: number; finished?: number; detail?: string; ending?: string; scheduleId?: number | null; trigger?: string; panelId?: string; steps?: { name: string; label?: string; status: string; started?: number }[] }[];
+  runs?: { id: string; chatId: string; status: string; time: number; finished?: number; detail?: string; ending?: string; scheduleId?: number | null; trigger?: string; panelId?: string; taskId?: string; todos?: { title?: string; status?: string }[]; steps?: { name: string; label?: string; status: string; started?: number }[] }[];
+  /** The Task Board's tasks: a task's title names a row whose chat has none. */
+  tasks?: { id: string; title?: string; chatId?: string; threadChatId?: string }[];
   requests?: { id: string; chatId: string; kind: string; dispatch?: true; title: string; label?: string; preview?: string; choices?: string[]; freeform?: boolean; remember?: string }[];
   streams?: Record<string, unknown>;
   thinking?: Record<string, string | undefined>;
@@ -66,7 +74,14 @@ export function askOf(request: CardWorld["requests"] extends (infer R)[] | undef
 export function askDetail(request: NonNullable<CardWorld["requests"]>[number]): AskDetail;
 export function endedWord(run: { status: string; detail?: string; ending?: string }): string;
 export function lastBeat(run: { time: number; steps?: { started?: number; finished?: number }[] } | undefined): number;
-export function rowTitle(chat: { title?: string } | undefined, botName: string | undefined): string;
+export function graphemes(text: unknown): string[];
+export function clipText(text: unknown, max: number): string;
+export function rowTitle(chat: { title?: string } | undefined, botName: string | undefined, taskTitle?: string): string;
+export function taskTitleOf(state: CardWorld, chat: { id: string } | undefined, run: { taskId?: string } | undefined): string;
+export function stepWords(step: { name?: string; label?: string } | undefined): string;
+export function defaultLook(botId: string): { head: string; palette: string };
+export function sealedLength(detail: unknown): number;
+export function cardMarks(state: { chats: { id: string; phase: string }[]; more?: number }, detail?: { c: { id: string; t: string }[] } | null): string;
 export function cardRows(state: CardWorld, botId: string | null, options?: { now?: number; linger?: number; heartbeat?: number; visible?: (chat: any) => boolean }): any[];
 export function nextExpiry(rows: any[], linger?: number): number | null;
 /** A Botkin's card, or the card for all Botkins when `botId` is null. */
