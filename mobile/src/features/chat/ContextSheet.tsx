@@ -6,7 +6,7 @@ import { CircleHelp } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import type { Catalog } from "@/link/types";
-import { useBot, useChat, useModels, usePart, useProviders, useSettings, useWatchedChat } from "@/state/hooks";
+import { useBot, useChat, useModelsFor, usePart, useProvidersFor, useSettings, useWatchedChat } from "@/state/hooks";
 import { myPlace, myself } from "./people";
 import { api, attempt } from "@/state/link";
 import { effectiveModel, findModel, modelName } from "@/state/models";
@@ -52,8 +52,8 @@ export default function ContextSheet() {
   const activeRun = useApp((state) => state.running[chatId]);
   const running = activeRun?.status === "Working";
   const settings = useSettings();
-  const models = useModels();
-  const providers = useProviders();
+  const models = useModelsFor(chat?.hostId);
+  const providers = useProvidersFor(chat?.hostId);
   const loaded = useLoaded(chat?.botId, chatId);
   const [compacting, setCompacting] = useState(false);
 

@@ -173,7 +173,7 @@ const appSnapshot = () => {
         localServerId,
         settingsHost: activeSettingsHost,
         unifiedHosts: [
-          { id: LOCAL_HOST_ID, name: localName, state: "online", local: true, bots: localBots, requests: localRequests },
+          { id: LOCAL_HOST_ID, name: localName, state: "online", local: true, bots: localBots, requests: localRequests, providersRevision: localView.providers?.revision ?? 0 },
           ...remote.unifiedHostsStatus(),
         ],
         hosts: remote.list(),

@@ -79,16 +79,27 @@ export function useProviderUsage(hostId?: string | null): ProviderUsageView {
       void loadProviderUsage(false, effectiveHost);
     }
   }, [supported, effectiveHost]);
+  // Another computer's answer never shows for this one, not even for the render before the ask.
+  const items = loadedHost === effectiveHost ? state.items : undefined;
   return {
     ...state,
+    items,
     supported,
     refresh: () => loadProviderUsage(true, effectiveHost),
-    of: (provider) => state.items?.find((item) => item.provider === provider),
+    of: (provider) => items?.find((item) => item.provider === provider),
   };
 }
 
-/** The last answer as it stands, outside a screen (the widgets' snapshot, src/state/widgets.ts). */
-export const providerUsageNow = () => useUsageStore.getState();
+/**
+ * The last answer as it stands, outside a screen (the widgets' snapshot, src/state/widgets.ts): the
+ * computer Settings applies to's own, never one read for a picker of a bot on another computer.
+ */
+export const providerUsageNow = (): State => {
+  const state = useUsageStore.getState();
+  // Loaded for no computer in particular, or for the one Settings applies to (null is the primary).
+  const own = loadedHost === undefined || (loadedHost ?? null) === (usePrefs.getState().settingsHost ?? null);
+  return own ? state : { loading: false };
+};
 /** Calls `listener` whenever the answer changes. Returns a function that stops it. */
 export const watchProviderUsage = (listener: () => void) => useUsageStore.subscribe(listener);
 

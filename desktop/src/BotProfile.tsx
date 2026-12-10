@@ -43,7 +43,7 @@ import { BotStudio } from "./BotStudio";
 import { availableHeads, lookOf, sameLook } from "./botkins";
 import { AGENT_BUBBLE_SWATCHES, inkOn } from "./themes";
 import ModelPicker from "./ModelPicker";
-import { modelName, openProviderSettings } from "./providers";
+import { listHost, modelName, openProviderSettings } from "./providers";
 import { ChatRow, deleteBot, keepsMainChats, useAsk, type PageActions } from "./Pages";
 import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 import { BotRoutines, routineItems } from "./Routines";
@@ -498,6 +498,7 @@ export default function BotProfile({
                       speedSettings={!state.remote?.using || state.remote.using.capabilities.includes("fast-mode-v1") ? { value: bot.fastMode, inherited: state.settings.fastMode } : undefined}
                       inherited={state.settings.model}
                       bot={bot}
+                      hostId={listHost(state, bot.hostId)}
                       openProviders={openProviderSettings}
                     />
                   </section>
@@ -512,6 +513,7 @@ export default function BotProfile({
                         value={bot.backupModel}
                         inherited={state.settings.backupModel}
                         bot={bot}
+                        hostId={listHost(state, bot.hostId)}
                         openProviders={openProviderSettings}
                       />
                     </section>

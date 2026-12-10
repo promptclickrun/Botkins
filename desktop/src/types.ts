@@ -1213,6 +1213,8 @@ export type UnifiedHostStatus = {
   requests?: number;
   /** What that computer can do (its link's capabilities). */
   capabilities?: string[];
+  /** That computer's State.providers.revision: goes up when its providers or models may have changed. */
+  providersRevision?: number;
 };
 /** One computer on Settings › Computers (desktop/fleet.mjs). "local" is this computer. */
 export type FleetHost = {
@@ -2097,7 +2099,11 @@ declare global {
       profileRevoke(id: string): Promise<ProfileState>;
       profileConnect(serverId: string): Promise<{ id: string; name: string; member?: true }>;
       profileMarkMigrationPrompted(): Promise<ProfileState>;
-      models(): Promise<ModelInfo[]>;
+      /**
+       * The models of every switched-on, connected provider. `hostId` asks one computer of the unified
+       * view (a bot's or chat's own); without it, the computer Settings applies to.
+       */
+      models(options?: { hostId?: string }): Promise<ModelInfo[]>;
       setModel(
         scope: "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat",
         id: string | null,
@@ -2861,7 +2867,7 @@ declare global {
        * Answers are kept for half a minute; pass true to ask each provider again.
        * State.providers.revision goes up when the answer may have changed.
        */
-      providers(refresh?: boolean): Promise<ProviderStatus[]>;
+      providers(refresh?: boolean, options?: { hostId?: string }): Promise<ProviderStatus[]>;
       /** The harnesses that are programs of their own (Pi and OMP), with whether each is installed. Missing on an older app. */
       harnesses?(): Promise<HarnessStatus[]>;
       installProvider(id: string): Promise<{ session: string }>;
@@ -3123,7 +3129,7 @@ declare global {
         params?: Record<string, unknown>,
       ): Promise<{ hostId: string; hostName: string; action: string; nodeHost: NodeHostState }>;
       /** Each connected provider's plan and limits. `refresh` reads every provider again first. */
-      providerUsage(options?: { refresh?: boolean }): Promise<ProviderUsage[]>;
+      providerUsage(options?: { refresh?: boolean; hostId?: string }): Promise<ProviderUsage[]>;
       /** A read that nobody waited for has come in: ask again. */
       onProviderUsage(fn: () => void): () => void;
       exportUsage(days: number, filter?: UsageFilter): Promise<boolean>;

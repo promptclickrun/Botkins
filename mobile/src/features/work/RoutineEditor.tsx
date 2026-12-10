@@ -6,7 +6,7 @@ import { Alert, View } from "react-native";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
 import type { ChannelNotifyTarget, ModelChoice } from "@/link/types";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
-import { type RoutineEntry, useBots, useCan, useMember, useModels, usePart, useProviders, useRoutines, useSettings } from "@/state/hooks";
+import { type RoutineEntry, useBots, useCan, useMember, useModelsFor, usePart, useProvidersFor, useRoutines, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { routineDefault } from "@/state/models";
 import { useApp } from "@/state/store";
@@ -174,8 +174,9 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   const needsPrompt = !scripted || draft.followUp;
   const bot = bots.find((item) => item.id === draft.botId);
   const settings = useSettings();
-  const models = useModels();
-  const defaultProvider = defaultProviderOf(useProviders());
+  // The routine runs on its bot's computer, with that computer's models.
+  const models = useModelsFor(bot?.hostId);
+  const defaultProvider = defaultProviderOf(useProvidersFor(bot?.hostId));
   const shownModel = describeChoice(draft.model ?? routineDefault(settings, bot), models, defaultProvider);
   const pickModel = () => {
     holdRoutineModel(draft.model, (model) => set({ model }));

@@ -4,7 +4,7 @@ import { CheckCircle2, Copy, ExternalLink, KeyRound, Plus, RefreshCw, Trash2, Tr
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Linking, Modal, View } from "react-native";
 import type { WorkflowGithubCatalog, WorkflowGithubDelivery, WorkflowGithubStatus, WorkflowNode, WorkflowRun, WorkflowTriggerKind } from "@/link/types";
-import { useBots, useCapability, useChats, useModels, usePart, useRoutines } from "@/state/hooks";
+import { useBots, useCapability, useChats, useModelsFor, usePart, useRoutines } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { Button, Field, Group, IconButton, Label, radius, Row, Segmented, Sheet, space, T, useTheme } from "@/ui";
@@ -1183,7 +1183,8 @@ function AskEditor({
 }) {
   const cfg = node.config ?? {};
   const bots = useBots();
-  const models = useModels();
+  // The step's bot runs it on its own computer, with that computer's models.
+  const models = useModelsFor(bots.find((b) => b.id === cfg.botId)?.hostId);
   const outputs: { name: string; type?: string; choices?: string[] }[] = Array.isArray(cfg.outputFields) ? cfg.outputFields : [];
   const setOutputs = (next: typeof outputs) => setConfig({ outputFields: next });
   return (

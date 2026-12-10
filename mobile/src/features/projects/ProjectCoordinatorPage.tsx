@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { canUseProject } from "@/features/bots/projectAccess";
 import type { Project } from "@/link/types";
-import { useBots, useCapability, useMember, useModels, usePart } from "@/state/hooks";
+import { useBots, useCapability, useMember, useModelsFor, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { BotAvatar, EmptyState, Field, Group, Label, Loading, Markdown, Page, Row, space, T, useTheme } from "@/ui";
@@ -42,7 +42,8 @@ export function CoordinatorContent({ project }: { project: Project }) {
   const { colors } = useTheme();
   const settings = usePart("settings");
   const bots = useBots().filter((bot) => !bot.hidden && canUseProject(settings, bot, project));
-  const models = useModels() ?? [];
+  // The project's own computer runs its coordinator, with that computer's models.
+  const models = useModelsFor((project as Project & { hostId?: string }).hostId) ?? [];
   const current = project.coordinator;
   const [busy, setBusy] = useState(false);
   const save = async (next: CoordinatorSetting | null) => {
