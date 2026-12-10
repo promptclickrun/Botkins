@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } fr
 import { AlertCircle, ArrowLeft, Bot, Check, CheckCircle2, ChevronRight, LayoutGrid, Loader2, Search, ShieldAlert } from "lucide-react";
 import { SearchField } from "glisse";
 import { useAsk } from "./Pages";
-import { Group, SwitchRow, errorText } from "./SettingsRows";
-import { canSetBackgroundSync } from "./McpSettings";
+import { Group, SwitchRow, canSetBackgroundSync, errorText } from "./SettingsRows";
 import type { ComposioAccount, ComposioCatalog, ComposioToolkit, McpServer, State } from "./types";
 import MacTools from "./MacTools";
 import { CatalogBrowser, CatalogEntryPage, reloadMcpCatalog, useMcpCatalog } from "./McpCatalog";

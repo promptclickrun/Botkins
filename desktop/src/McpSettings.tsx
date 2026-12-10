@@ -25,7 +25,7 @@ import {
 import type { BackgroundSyncSetting, Credential, Credentials, McpServer, McpServerInput, State } from "./types";
 import { when } from "./wikiModel";
 import { useAsk } from "./Pages";
-import { Group, Sheet, SwitchRow, errorText } from "./SettingsRows";
+import { Group, Sheet, SwitchRow, canSetBackgroundSync, errorText } from "./SettingsRows";
 import { stopCancel } from "./SkillsSettings";
 import MacTools from "./MacTools";
 import { CatalogSheet, supportsMcpCatalog } from "./McpCatalog";
@@ -34,10 +34,7 @@ import "./integrations.css";
 
 const api = window.botkins;
 
-/** Whether the owner can change per-connector Background Sync on the active host. */
-export const canSetBackgroundSync = (state: State) =>
-  !(state.team && "me" in state.team) &&
-  (!state.remote?.using || (!state.remote.using.member && !!state.remote.using.capabilities?.includes("background-sync-v1")));
+export { canSetBackgroundSync };
 
 /** "a", "a and b", "a, b and c". */
 export const listText = (items: string[]) => (items.length < 2 ? items.join("") : items.slice(0, -1).join(", ") + " and " + items.at(-1));
