@@ -1,0 +1,19 @@
+#!/bin/sh
+# Stable-path launcher for Botkins on a Muse computer.
+#
+# Muse network grants are keyed to the exact script path plus host. The
+# release launcher resolves the `current` symlink to the versioned folder,
+# so every Botkins update looks like a new program and re-prompts the user
+# for the relay, the profile service, and GitHub. Preserving symlinks keeps
+# the process at current/cli/botkins.mjs across versions, so approvals stick.
+set -eu
+node=${BOTKINS_NODE:-}
+if [ -z "$node" ]; then
+  if [ -x "$HOME/.local/share/botkins-terminal/node/bin/node" ]; then
+    node="$HOME/.local/share/botkins-terminal/node/bin/node"
+  else
+    node=$(command -v node)
+  fi
+fi
+exec "$node" --preserve-symlinks --preserve-symlinks-main \
+  "$HOME/.local/share/botkins-terminal/current/cli/botkins.mjs" "$@"
