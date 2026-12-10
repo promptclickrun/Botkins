@@ -112,4 +112,16 @@ describe("Continuity 14 — Mobile Permissions screen & Link parity", () => {
     assert.equal(serialized.includes("otpHandles"), false);
     assert.equal(serialized.includes("recipientGrants"), false);
   });
+
+  it("retains Device Simulators controls and per-bot /bot/access navigation in mobile Permissions screens", async () => {
+    const { readFileSync } = await import("node:fs");
+    const accessSrc = readFileSync(new URL("../src/features/settings/Access.tsx", import.meta.url), "utf8");
+    const sectionSrc = readFileSync(new URL("../src/features/settings/PermissionsSection.tsx", import.meta.url), "utf8");
+    assert.ok(accessSrc.includes("simulators-v1"));
+    assert.ok(accessSrc.includes("deviceSimulators"));
+    assert.ok(sectionSrc.includes("deviceSimulatorAgentControl"));
+    assert.ok(sectionSrc.includes('simulators.status'));
+    assert.ok(sectionSrc.includes('simulators.install'));
+    assert.ok(sectionSrc.includes('"/bot/access"'));
+  });
 });

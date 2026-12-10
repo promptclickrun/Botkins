@@ -1,7 +1,7 @@
 // Settings › Safety › Permissions: one unified grouped overview (Bots, Routines, Spaces,
-// Recipients, Codes) following the Channels pattern, with details one tap deeper.
+// Recipients, Codes) following the Channels pattern, plus This computer (Device simulators).
 import { router } from "expo-router";
-import { Bot, CalendarClock, KeyRound, Layers, MailCheck } from "lucide-react-native";
+import { Bot, CalendarClock, KeyRound, Layers, MailCheck, Smartphone } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
 import { View } from "react-native";
 import { useBots, useCapability, usePart } from "@/state/hooks";
@@ -21,6 +21,7 @@ export default function Access() {
   const bots = useBots();
   const settings = usePart("settings");
   const capable = useCapability("permissions-v1");
+  const supportsSim = useCapability("simulators-v1");
   const [overview, setOverview] = useState<PermissionsOverview | null>(null);
   const [loading, setLoading] = useState(capable);
   const [refreshing, setRefreshing] = useState(false);
@@ -53,6 +54,8 @@ export default function Access() {
     codes: { count: 0 },
   };
   const rows = permissionsRows(overview ?? fallbackOverview);
+  const simEnabled = settings?.deviceSimulators === true;
+  const simAgent = settings?.deviceSimulatorAgentControl === true;
 
   return (
     <Page title="Permissions" refreshing={refreshing} onRefresh={reload}>
@@ -85,6 +88,26 @@ export default function Access() {
           </Group>
         )}
       </View>
+      {supportsSim && (
+        <View>
+          <Label>Computer controls</Label>
+          <Group>
+            <Row
+              leading={<IconTile icon={Smartphone} color={brand.honey} />}
+              title="This computer"
+              subtitle={
+                simEnabled
+                  ? simAgent
+                    ? "Device simulators on · Bot control on"
+                    : "Device simulators on · View only for bots"
+                  : "Device simulators off"
+              }
+              chevron
+              onPress={() => router.push({ pathname: "/settings/permissions/[section]", params: { section: "computer" } })}
+            />
+          </Group>
+        </View>
+      )}
     </Page>
   );
 }

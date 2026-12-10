@@ -1379,9 +1379,12 @@ export class SecureInputs {
       chatId: chat.id,
       unattended: false,
       member: false,
-      forUseCredential: true,
+      forUseCredential: false,
     });
-    if (!resolvedTarget?.extension && this.pageUnavailable) {
+    if (explicitTarget && !resolvedTarget) {
+      throw new Error(`Could not find the requested browser tab on ${entry.origin}.`);
+    }
+    if (!resolvedTarget && this.pageUnavailable) {
       throw new Error(this.pageUnavailable);
     }
 
@@ -1415,7 +1418,7 @@ export class SecureInputs {
     this.#forgetOtp(current, { notify: true });
 
     const values = Object.fromEntries(planFields.map((f) => [f.key, code]));
-    const execPlan = resolvedTarget?.extension ? { ...plan, extension: resolvedTarget.extension } : plan;
+    const execPlan = resolvedTarget ? { ...plan, extension: resolvedTarget } : plan;
     const controller = new AbortController();
     this.#inFlight.set(controller, chat.id);
     try {

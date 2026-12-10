@@ -70,7 +70,13 @@ function sdkServer(server) {
 
 /** A tool request in Botkins' neutral terms (desktop/providers/provider.mjs). */
 export function describeRequest(toolName, input, hints = {}) {
-  const base = { toolName, detail: displayValue({ tool: toolName, input, reason: hints.decisionReason, path: hints.blockedPath }, Infinity), sandboxEscape: !!hints.blockedPath, managed: false };
+  const base = {
+    toolName,
+    ...(input && typeof input === "object" ? { toolArgs: input } : {}),
+    detail: displayValue({ tool: toolName, input, reason: hints.decisionReason, path: hints.blockedPath }, Infinity),
+    sandboxEscape: !!hints.blockedPath,
+    managed: false,
+  };
   const title = hints.title || undefined;
   const mcp = /^mcp__(.+?)__(.+)$/.exec(toolName);
   if (mcp)

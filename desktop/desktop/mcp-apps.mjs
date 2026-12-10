@@ -1326,7 +1326,7 @@ export class McpApps {
    * idle-closed server is served at once, and its tools connect when called. Only a server with no rows
    * yet (first contact) is waited on, for at most `firstListMs`.
    */
-  async prepare(bot, { readOnly = false, routeAll = false, allowServer = null, extraServers = [] } = {}) {
+  async prepare(bot, { readOnly = false, routeAll = false, allowServer = null, mustRouteServer = null, extraServers = [] } = {}) {
     const off = new Set(bot?.mcpOff ?? []);
     const candidates = (this.ws.integrations?.servers ?? []).filter((server) => server.enabled && !off.has(server.id));
     const seenNames = new Set(candidates.map((s) => s.name));
@@ -1345,7 +1345,7 @@ export class McpApps {
     };
     const firsts = [];
     for (const server of servers) {
-      if (!readOnly && !routeAll && !this.wanted(server)) {
+      if (!readOnly && !routeAll && !mustRouteServer?.(server) && !this.wanted(server)) {
         this.discover(server);
         continue;
       }

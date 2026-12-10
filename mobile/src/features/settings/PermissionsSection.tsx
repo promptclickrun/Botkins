@@ -1,10 +1,14 @@
 // Drill-down screens for Settings › Safety › Permissions:
-// Bots, Routines, Spaces, Recipients (owner-gated), and Codes (owner-gated, zero digits).
+// Bots (project access + tools), Routines, Spaces, Recipients (owner-gated), Codes (owner-gated, zero digits),
+// and This computer (Device simulators).
 import { router, useLocalSearchParams } from "expo-router";
 import { CalendarClock, KeyRound, Layers, ShieldCheck, ShieldOff } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Switch, View } from "react-native";
 import { GateView, useGate } from "@/features/credentials/shared";
+import { grantSummary } from "./computer";
+import { useHeld } from "./shared";
+import type { SimulatorStatus } from "@/link/types";
 import { useBots, useCapability, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { Badge, BotAvatar, brand, EmptyState, Group, IconTile, Label, Page, Row, Skeleton, space, switchColors, T, Tap, useTheme } from "@/ui";
@@ -21,28 +25,24 @@ import {
   type SpaceScopeSummary,
 } from "./permissionsShared";
 
-function botProjectSummary(bot: { access?: { all?: boolean; projects?: string[] } }, totalProjects: number): string {
-  if (!bot.access || bot.access.all !== false) return "All projects";
-  const count = bot.access.projects?.length ?? 0;
-  if (!count) return "No projects";
-  return `${count} of ${totalProjects} ${totalProjects === 1 ? "project" : "projects"}`;
-}
+type SectionKey = PermissionsSectionId | "computer";
 
-const TITLES: Record<PermissionsSectionId, string> = {
+const TITLES: Record<SectionKey, string> = {
   bots: "Bots",
   routines: "Routines",
   spaces: "Spaces",
   recipients: "Recipients",
   codes: "Codes",
+  computer: "This computer",
 };
 
-function isSection(value: string): value is PermissionsSectionId {
-  return value === "bots" || value === "routines" || value === "spaces" || value === "recipients" || value === "codes";
+function isSection(value: string): value is SectionKey {
+  return value === "bots" || value === "routines" || value === "spaces" || value === "recipients" || value === "codes" || value === "computer";
 }
 
 export default function PermissionsSection() {
   const params = useLocalSearchParams<{ section?: string }>();
-  const section: PermissionsSectionId = params.section && isSection(params.section) ? params.section : "bots";
+  const section: SectionKey = params.section && isSection(params.section) ? params.section : "bots";
   const needsOwnerGate = section === "recipients" || section === "codes";
   const gate = useGate();
 
@@ -56,21 +56,42 @@ export default function PermissionsSection() {
   return <SectionBody section={section} />;
 }
 
-function SectionBody({ section }: { section: PermissionsSectionId }) {
+function SectionBody({ section }: { section: SectionKey }) {
   const { colors } = useTheme();
   const bots = useBots();
   const settings = usePart("settings");
   const projects = usePart("projects") ?? [];
   const capable = useCapability("permissions-v1");
+  const supportsSim = useCapability("simulators-v1");
 
   const [routines, setRoutines] = useState<RoutineScopeSummary[] | null>(null);
   const [spaces, setSpaces] = useState<SpaceScopeSummary[] | null>(null);
   const [recipients, setRecipients] = useState<RecipientGrant[] | null>(null);
   const [audit, setAudit] = useState<RecipientAuditEntry[] | null>(null);
   const [codes, setCodes] = useState<OtpHandleMeta[] | null>(null);
+  const [simStatus, setSimStatus] = useState<SimulatorStatus | null>(null);
+  const [installingSim, setInstallingSim] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
+  const [simPrefs, holdSim] = useHeld(
+    settings ? { deviceSimulators: settings.deviceSimulators === true, deviceSimulatorAgentControl: settings.deviceSimulatorAgentControl === true } : undefined,
+  );
+  const simEnabled = simPrefs?.deviceSimulators === true;
+  const simAgent = simPrefs?.deviceSimulatorAgentControl === true;
+  const flipSimEnabled = (v: boolean) => {
+    void holdSim({ deviceSimulators: v, deviceSimulatorAgentControl: simAgent }, () => api.setPreferences({ deviceSimulators: v }));
+  };
+  const flipSimAgent = (v: boolean) => {
+    void holdSim({ deviceSimulators: simEnabled, deviceSimulatorAgentControl: v }, () => api.setPreferences({ deviceSimulatorAgentControl: v }));
+  };
+
   const load = useCallback(async () => {
+    if (section === "computer") {
+      if (!supportsSim) return;
+      const status = await api["simulators.status"]().catch(() => null);
+      if (status) setSimStatus(status);
+      return;
+    }
     if (!capable || section === "bots") return;
     if (section === "routines") {
       const res = (await attempt(api.routineToolScopes())) as { routines?: RoutineScopeSummary[] } | undefined;
@@ -89,7 +110,7 @@ function SectionBody({ section }: { section: PermissionsSectionId }) {
       const list = await attempt(api["link.otp.list"]());
       if (list) setCodes(list);
     }
-  }, [capable, section]);
+  }, [capable, section, supportsSim]);
 
   useEffect(() => {
     void load();
@@ -103,6 +124,17 @@ function SectionBody({ section }: { section: PermissionsSectionId }) {
 
   const everyone = settings?.access?.allBots !== false;
   const setEveryone = (allBots: boolean) => void attempt(api.setPreferences({ access: { allBots } }));
+
+  const installSimToolchain = async () => {
+    if (installingSim) return;
+    setInstallingSim(true);
+    try {
+      const res = await attempt(api["simulators.install"](), "Simulator toolchain installed");
+      if (res) setSimStatus(res);
+    } finally {
+      setInstallingSim(false);
+    }
+  };
 
   const revokeRecipient = (grant: RecipientGrant) =>
     Alert.alert(
@@ -134,25 +166,90 @@ function SectionBody({ section }: { section: PermissionsSectionId }) {
       ],
     );
 
+  if (section === "computer") {
+    return (
+      <Page title="This computer" refreshing={refreshing} onRefresh={reload}>
+        {supportsSim ? (
+          <View>
+            <Label>Device simulators (iOS &amp; Android)</Label>
+            <Group>
+              <Row
+                title="Device simulators"
+                subtitle="Stream iOS Simulator or Android Emulator screens inside chats."
+                trailing={
+                  <Switch
+                    value={simEnabled}
+                    onValueChange={flipSimEnabled}
+                    {...switchColors(colors, simEnabled)}
+                  />
+                }
+              />
+              {simEnabled && (
+                <Row
+                  title="Allow bots to control simulators"
+                  subtitle="When off, bots can open and screenshot simulators, while only you can tap, swipe, or type."
+                  trailing={
+                    <Switch
+                      value={simAgent}
+                      onValueChange={flipSimAgent}
+                      {...switchColors(colors, simAgent)}
+                    />
+                  }
+                />
+              )}
+              {simEnabled && simStatus && !simStatus.toolchain.installed && (
+                <Row
+                  title={installingSim ? "Installing simulator toolchain…" : "Install simulator toolchain (MIT)"}
+                  subtitle="Faster streaming and iOS touch input"
+                  onPress={installingSim ? undefined : () => void installSimToolchain()}
+                  chevron={!installingSim}
+                />
+              )}
+            </Group>
+          </View>
+        ) : (
+          <EmptyState title="Update your computer" text="Update the app on your computer to manage device simulator settings from your phone." />
+        )}
+      </Page>
+    );
+  }
+
   if (section === "bots") {
     return (
       <Page title="Bots">
         <Group>
           <Row
             title="All bots can use every project"
-            subtitle={everyone ? "Any bot can access any project." : "Managed per bot on each bot's page."}
+            subtitle={everyone ? "Any bot can access any project." : "Managed per bot below."}
             trailing={<Switch value={everyone} onValueChange={setEveryone} {...switchColors(colors, everyone)} />}
           />
         </Group>
+        {!everyone && (
+          <View>
+            <Label>Project access by bot</Label>
+            <Group>
+              {bots.map((bot) => (
+                <Row
+                  key={bot.id}
+                  leading={<BotAvatar bot={bot} size={32} />}
+                  title={bot.name}
+                  subtitle={grantSummary(false, bot, projects)}
+                  chevron
+                  onPress={() => router.push({ pathname: "/bot/access", params: { id: bot.id } })}
+                />
+              ))}
+            </Group>
+          </View>
+        )}
         <View>
-          <Label>Access &amp; tools by bot</Label>
+          <Label>Tools &amp; policies by bot</Label>
           <Group>
             {bots.map((bot) => (
               <Row
                 key={bot.id}
                 leading={<BotAvatar bot={bot} size={32} />}
                 title={bot.name}
-                subtitle={everyone ? "All projects · Open bot tools" : botProjectSummary(bot, projects.length)}
+                subtitle="Manage tools, connectors, and policies"
                 chevron
                 onPress={() => router.push({ pathname: "/bot/[id]/tools", params: { id: bot.id } })}
               />

@@ -17,7 +17,7 @@ import { describeCapabilities, ImsgStatusCache, probeImsgStatus, SEND_EFFECTS, S
 import { turnLive } from "./child-work.mjs";
 import { isBackgroundTurn, isMacSourceAllowedInBackground } from "./background-sync.mjs";
 import { evaluateToolScopeDecision } from "./tool-policy.mjs";
-import { evaluateRecipientSendApproval } from "./recipient-grants.mjs";
+import { canonicalRecipientApprovalKey, evaluateRecipientSendApproval } from "./recipient-grants.mjs";
 import { displayValue } from "./display.mjs";
 
 const IMESSAGE_RECIPIENT_SEND_TOOLS = new Set([
@@ -41,6 +41,7 @@ const TEXT_MAX = 2000; // characters in one text
 const ITEMS_MAX = 20; // entries in one list inside an item
 const OUTPUT_MAX = 40000; // characters in one answer
 const CHATS = { fallback: 20, max: 50 };
+export const MAC_CHATS_MAX = CHATS.max;
 const HISTORY = { fallback: 25, max: 100 };
 const SEARCH = { fallback: 20, max: 50 };
 const MAILBOXES_MAX = 200;
@@ -434,7 +435,7 @@ export class MacTools {
             fail(scopeDecision.reason || `Tool "${name}" is not allowed in this turn.`);
           }
           if (this.ws.recipientGrants && (name === "mail_send" || IMESSAGE_RECIPIENT_SEND_TOOLS.has(name))) {
-            const approvedKey = JSON.stringify([name, args ?? {}]);
+            const approvedKey = canonicalRecipientApprovalKey(name, args ?? {});
             const alreadyApproved = task?._recipientApproved?.has?.(approvedKey);
             if (alreadyApproved) {
               task._recipientApproved.delete(approvedKey);

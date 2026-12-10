@@ -1119,10 +1119,49 @@ export function isDeniedByBackgroundSync(context, chat, run, toolName, family, t
 }
 
 /**
+ * Return whether the turn has ANY active routine/Space connector scope narrowing targeting Composio
+ * (`composio` itself or any `composio:<toolkit>` entry set to `off` or `read`).
+ */
+export function hasNarrowingComposioScope(context, chat, run) {
+  if (!context) return false;
+  const checkMap = (map) => {
+    if (!map || typeof map !== "object") return false;
+    for (const [target, entry] of Object.entries(map)) {
+      if (target !== "composio" && !target.startsWith("composio:")) continue;
+      const level = typeof entry === "string" ? entry : entry?.scope;
+      if (level === "off" || level === "read") return true;
+    }
+    return false;
+  };
+  for (const routineId of resolveRoutineIdsForTurn(chat, run)) {
+    const map = context.getRoutineToolScope
+      ? context.getRoutineToolScope(routineId)
+      : context.state?.toolPolicies?.routines?.[routineId];
+    if (checkMap(map)) return true;
+  }
+  const spaceId = resolveSpaceIdForTurn(context, chat, run);
+  if (spaceId) {
+    const map = context.getSpaceToolScope
+      ? context.getSpaceToolScope(spaceId)
+      : context.state?.toolPolicies?.spaces?.[spaceId];
+    if (checkMap(map)) return true;
+  }
+  return false;
+}
+
+/**
  * Evaluate full policy + routine/Space connector scope narrowing for one tool invocation.
  * Returns `{ setting, allowed, reason, scope, scopeSource, scopeId, scopeTarget, readOnly }`.
  */
-export function evaluateToolScopeDecision(context, bot, chat, run, task, toolName, { tool = null } = {}) {
+export function evaluateToolScopeDecision(
+  context,
+  bot,
+  chat,
+  run,
+  task,
+  toolName,
+  { tool = null, allowMultiExecuteOuter = true } = {},
+) {
   const catalogMap = context?.toolCatalogMap?.() ?? context?.catalogMap ?? null;
   const family = familyForTool(toolName, tool, catalogMap);
   if (isDeniedByTurn(context, bot, chat, run, task, toolName, family)) {
@@ -1185,7 +1224,11 @@ export function evaluateToolScopeDecision(context, bot, chat, run, task, toolNam
     const bareUpper = String(toolName ?? "").replace(/^composio__/i, "").toUpperCase();
     // Allow COMPOSIO_MULTI_EXECUTE_TOOL outer wrapper under `read` scope only because mcp-apps.mjs
     // enforces fail-closed inner-slug verification on every batch item before execution.
-    if (bareUpper === "COMPOSIO_MULTI_EXECUTE_TOOL" && (family === "composio" || String(toolName ?? "").startsWith("composio__"))) {
+    if (
+      allowMultiExecuteOuter &&
+      bareUpper === "COMPOSIO_MULTI_EXECUTE_TOOL" &&
+      (family === "composio" || String(toolName ?? "").startsWith("composio__"))
+    ) {
       return {
         setting: baseline,
         allowed: true,
@@ -1228,12 +1271,33 @@ export function evaluateToolScopeDecision(context, bot, chat, run, task, toolNam
  * Returns `{ allowed: boolean, blocked: Array<{ slug, target, reason }> }`.
  */
 export function evaluateComposioMultiExecuteScopes(context, bot, chat, run, task, args, { innerToolLookup = null } = {}) {
-  const items = Array.isArray(args?.tools) ? args.tools : [];
+  const hasToolsArray = Array.isArray(args?.tools);
+  const items = hasToolsArray ? args.tools : [];
   const blocked = [];
+  if (!hasToolsArray || items.length === 0) {
+    // Fail closed when any narrowing Composio scope (`composio` or `composio:*` set to off/read) is active.
+    if (hasNarrowingComposioScope(context, chat, run)) {
+      blocked.push({
+        slug: "(empty)",
+        target: "composio",
+        reason: "COMPOSIO_MULTI_EXECUTE_TOOL requires a non-empty tools array when a Composio connector scope is active.",
+      });
+    }
+    return { allowed: blocked.length === 0, blocked };
+  }
   for (const item of items) {
     const slug = String(item?.tool_slug ?? item?.toolSlug ?? item?.slug ?? item?.name ?? "").trim();
     if (!slug) {
       blocked.push({ slug: "(missing)", target: "composio", reason: "Missing inner tool_slug in COMPOSIO_MULTI_EXECUTE_TOOL batch." });
+      continue;
+    }
+    const bareUpper = slug.replace(/^composio__/i, "").toUpperCase();
+    if (bareUpper === "COMPOSIO_MULTI_EXECUTE_TOOL") {
+      blocked.push({
+        slug,
+        target: "composio",
+        reason: "Nested COMPOSIO_MULTI_EXECUTE_TOOL calls are not allowed.",
+      });
       continue;
     }
     const proxyName = slug.startsWith("composio__") ? slug : `composio__${slug}`;
@@ -1244,7 +1308,10 @@ export function evaluateComposioMultiExecuteScopes(context, bot, chat, run, task
       family: "composio",
       ...(meta?.annotations && { annotations: meta.annotations }),
     };
-    const decision = evaluateToolScopeDecision(context, bot, chat, run, task, proxyName, { tool: toolObj });
+    const decision = evaluateToolScopeDecision(context, bot, chat, run, task, proxyName, {
+      tool: toolObj,
+      allowMultiExecuteOuter: false,
+    });
     if (!decision.allowed) {
       blocked.push({ slug, target: toolkit ? `composio:${toolkit}` : "composio", reason: decision.reason });
     }

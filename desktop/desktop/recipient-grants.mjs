@@ -123,28 +123,112 @@ export function isComposioEmailSendTool(toolName) {
   return COMPOSIO_EMAIL_SEND_EXACT.has(bare) || COMPOSIO_EMAIL_SEND_RE.test(bare);
 }
 
+const KNOWN_EMAIL_RECIPIENT_KEYS = new Set([
+  "to",
+  "to_email",
+  "to_emails",
+  "to_recipients",
+  "toRecipients",
+  "recipient",
+  "recipients",
+  "recipient_email",
+  "recipient_emails",
+  "cc",
+  "cc_email",
+  "cc_emails",
+  "cc_recipients",
+  "ccRecipients",
+  "bcc",
+  "bcc_email",
+  "bcc_emails",
+  "bcc_recipients",
+  "bccRecipients",
+  "extra_recipients",
+  "additional_recipients",
+]);
+
+const SAFE_NON_RECIPIENT_KEYS = new Set([
+  "reply_to",
+  "replyTo",
+  "reply_to_email",
+  "replyToEmail",
+  "reply_to_message_id",
+  "in_reply_to",
+  "inReplyTo",
+  "in_reply_to_message_id",
+  "auto_reply",
+  "autoReply",
+  "subject",
+  "body",
+  "text",
+  "html",
+  "is_html",
+  "isHtml",
+  "content",
+  "message",
+  "attachments",
+  "attachment",
+  "from",
+  "from_email",
+  "fromEmail",
+  "sender",
+  "account",
+  "mailbox",
+  "user_id",
+  "userId",
+  "thread_id",
+  "threadId",
+  "draft_id",
+  "draftId",
+  "message_id",
+  "messageId",
+  "importance",
+  "save_to_sent_items",
+  "saveToSentItems",
+]);
+
+const RECIPIENT_LIKE_KEY_RE =
+  /(?:^|_)(?:to|cc|bcc|recipient|recipients|addressee|addressees|email_to|mail_to|send_to)(?:$|_)|(?:To|Cc|Bcc|Recipient|Recipients|Addressee|Addressees)$/;
+
+/**
+ * Deterministic canonical key for deduplicating recipient approval checks across harness permission
+ * callbacks (`interactions.mjs`) and tool handlers (`mactools.mjs`).
+ */
+export function canonicalRecipientApprovalKey(toolName, args) {
+  const sortDeep = (val) => {
+    if (Array.isArray(val)) return val.map(sortDeep);
+    if (val && typeof val === "object") {
+      const sorted = {};
+      for (const k of Object.keys(val).sort()) {
+        if (val[k] !== undefined) sorted[k] = sortDeep(val[k]);
+      }
+      return sorted;
+    }
+    return val;
+  };
+  return JSON.stringify([String(toolName ?? ""), sortDeep(args && typeof args === "object" ? args : {})]);
+}
+
 /**
  * Extract all email recipients across `to`, `cc`, and `bcc` from a `mail_send` or Composio email send payload.
- * Fail-closed: if any entry is invalid, wildcarded, or missing, `valid` is `false`.
+ * Fail-closed: if any entry is invalid, wildcarded, missing, or an unknown recipient-like key is populated, `valid` is `false`.
  */
 export function extractEmailSendTargets(args, { allowAngleBracket = false } = {}) {
   if (!args || typeof args !== "object") {
     return { valid: false, recipients: [], account: "", reason: "Missing email arguments." };
   }
-  const rawFields = [
-    args.to,
-    args.recipient_email,
-    args.recipient,
-    args.recipients,
-    args.to_recipients,
-    args.cc,
-    args.cc_recipients,
-    args.bcc,
-    args.bcc_recipients,
-    args.extra_recipients,
-  ];
+  const account = normalizeRecipientAccount(args.account ?? args.from ?? args.mailbox ?? args.user_id ?? "");
+  // Fail closed if any unknown recipient-like key carries a populated value.
+  for (const [key, value] of Object.entries(args)) {
+    if (KNOWN_EMAIL_RECIPIENT_KEYS.has(key) || SAFE_NON_RECIPIENT_KEYS.has(key)) continue;
+    if (value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0)) continue;
+    if (RECIPIENT_LIKE_KEY_RE.test(key)) {
+      return { valid: false, recipients: [], account, reason: `Unknown email recipient field "${key}" requires interactive approval.` };
+    }
+  }
   const rawItems = [];
-  for (const field of rawFields) {
+  for (const key of KNOWN_EMAIL_RECIPIENT_KEYS) {
+    const field = args[key];
     if (field === undefined || field === null || field === "") continue;
     if (Array.isArray(field)) {
       for (const entry of field) {
@@ -167,7 +251,6 @@ export function extractEmailSendTargets(args, { allowAngleBracket = false } = {}
       rawItems.push("__invalid__");
     }
   }
-  const account = normalizeRecipientAccount(args.account ?? args.from ?? args.mailbox ?? args.user_id ?? "");
   if (!rawItems.length) {
     return { valid: false, recipients: [], account, reason: "No explicit email recipients found." };
   }

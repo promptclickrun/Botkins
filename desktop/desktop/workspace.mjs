@@ -86,6 +86,7 @@ import {
   buildCatalogEntry,
   evaluateToolScopeDecision,
   familyForTool,
+  hasNarrowingComposioScope,
   isMcpServerFamily,
   mcpServerFamilyId,
   mcpServerSlug,
@@ -97,6 +98,7 @@ import {
   parentFamilyForScopeTarget,
   policyFor as computeToolPolicy,
   resolveBotToolSetting,
+  resolveEffectiveConnectorScope,
   resolveHostFamilySetting,
   resolveMcpServerSetting,
   sanitizeScopePolicyMap,
@@ -3838,12 +3840,31 @@ export class Workspace {
     // answers otherwise prepares them again below.
     const expectDeferred = toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred";
     const backgroundRun = isBackgroundTurn(chat, run);
-    const allowMcpServer = (server) =>
-      backgroundRun
+    const allIntegrationServers = this.integrations?.servers ?? [];
+    const serverScopeState = (server) => {
+      const name = typeof server === "string" ? server : server?.name;
+      if (!name) return { scope: "inherit", isComposio: false };
+      const rec = typeof server === "string" ? allIntegrationServers.find((s) => s.name === name) ?? { name } : server;
+      const isComp = mcpServerFamilyId(name) === "composio" || isComposioServer(rec, allIntegrationServers);
+      const targets = [mcpServerFamilyId(name), "mcp", ...(isComp ? ["composio"] : [])].filter(Boolean);
+      const eff = resolveEffectiveConnectorScope(this, chat, run, targets);
+      return { scope: eff.scope, isComposio: isComp };
+    };
+    const mustRouteMcpServer = (server) => {
+      const { scope, isComposio } = serverScopeState(server);
+      if (scope !== "inherit") return true;
+      if (isComposio && (hasNarrowingComposioScope(this, chat, run) || Boolean(this.recipientGrants))) return true;
+      return false;
+    };
+    const allowMcpServer = (server) => {
+      const { scope } = serverScopeState(server);
+      if (scope === "off") return false;
+      return backgroundRun
         ? allowBackgroundServer(this, bot, server)
         : this.mcpServerPolicy(bot, typeof server === "string" ? server : server?.name).setting !== "off";
+    };
     let routing = access.mcp && !check && !task?.compactRequested
-      ? this.mcpApps.prepare(bot, { routeAll: expectDeferred, allowServer: allowMcpServer })
+      ? this.mcpApps.prepare(bot, { routeAll: expectDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer })
       : null;
     routing?.catch(() => {});
     const previous = task?.recovering && run?.recovery?.botId === bot.id ? run.recovery.route : null;
@@ -4072,7 +4093,9 @@ export class Workspace {
     // (desktop/mcp-apps.mjs) so their tools are family-tagged and partitioned under the same
     // Always/On demand/Off policy as Botkins tools. Each server stays on the side it began the
     // session on (`prompt.record.routes`), changing the tool list at most once.
-    const routed = allowMcp ? await (routing ?? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer })) : new Map();
+    const routed = allowMcp
+      ? await (routing ?? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer }))
+      : new Map();
     const ownServers = allowMcp ? this.integrations.serversFor(bot, { liveOAuth }) : {};
     for (const name of Object.keys(ownServers)) {
       const rec = (this.integrations?.servers ?? []).find((s) => s.name === name);
@@ -4083,8 +4106,12 @@ export class Workspace {
       const cfg = pluginMcpServers[name];
       if (!allowMcpServer({ name, ...(cfg ?? {}), _directConfig: cfg })) delete pluginMcpServers[name];
     }
-    if (allowMcp && isDeferred && Object.keys(pluginMcpServers).length > 0) {
-      const pluginExtraServers = Object.entries(pluginMcpServers).map(([name, cfg]) => ({
+    const pluginEntriesToRoute =
+      allowMcp && Object.keys(pluginMcpServers).length > 0
+        ? Object.entries(pluginMcpServers).filter(([name, cfg]) => isDeferred || mustRouteMcpServer({ name, ...(cfg ?? {}), _directConfig: cfg }))
+        : [];
+    if (pluginEntriesToRoute.length > 0) {
+      const pluginExtraServers = pluginEntriesToRoute.map(([name, cfg]) => ({
         // The catalog's id: two plugins' servers of the same name never share rows.
         id: "plugin-mcp:" + (pluginSpec.serverOrigins?.[name] ? pluginSpec.serverOrigins[name].pluginId + ":" + pluginSpec.serverOrigins[name].name : name),
         name,
@@ -4128,7 +4155,7 @@ export class Workspace {
       ? this.wrapToolsForUsage(
           bot,
           this.mcpApps.tools(bot, chat, run, task, routed).filter((tool) => {
-            const decision = this.policyFor(bot, chat, run, task, tool.name, { family: tool.family });
+            const decision = this.policyFor(bot, chat, run, task, tool.name, { tool, family: tool.family });
             return decision === "always" || decision === "deferred";
           }),
         )
@@ -4184,6 +4211,7 @@ export class Workspace {
       const candidate = rec ?? { name, ...(ownServers[name] ?? {}), _directConfig: ownServers[name] };
       if (
         routes[name] === "botkins" ||
+        mustRouteMcpServer(candidate) ||
         (isDeferred && this.mcpServerPolicy(bot, name).setting === "deferred") ||
         (denyDirectComposio && isComposioServer(candidate, allServers))
       ) {
@@ -4192,10 +4220,12 @@ export class Workspace {
     }
     for (const name of Object.keys(pluginMcpServers)) {
       const cfg = pluginMcpServers[name];
+      const candidate = { name, ...(cfg ?? {}), _directConfig: cfg };
       if (
         routes[name] === "botkins" ||
+        mustRouteMcpServer(candidate) ||
         (isDeferred && this.mcpServerPolicy(bot, name).setting === "deferred") ||
-        (denyDirectComposio && isComposioServer({ name, ...(cfg ?? {}), _directConfig: cfg }, allServers))
+        (denyDirectComposio && isComposioServer(candidate, allServers))
       ) {
         delete pluginMcpServers[name];
       }

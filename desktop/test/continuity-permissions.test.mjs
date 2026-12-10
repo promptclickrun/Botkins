@@ -26,6 +26,9 @@ import {
 import { createDeferralBridge } from "../desktop/tool-defer.mjs";
 import { readWorkspace } from "../desktop/workspace-file.mjs";
 import { authorize, defaultTeam, OWNER_DEVICE_ONLY } from "../desktop/link/team.mjs";
+import { describeRequest as describeClaudeRequest } from "../desktop/providers/claude/index.mjs";
+import { describeToolCall as describePiToolCall } from "../desktop/providers/pi/permissions.mjs";
+import { describeRequest as describeCopilotRequest } from "../desktop/providers/copilot/permissions.mjs";
 import { fakeClient } from "./fake-copilot.mjs";
 
 function tempDir(t) {
@@ -530,6 +533,186 @@ describe("Continuity 14 — Pillar 2: Per-Recipient Standing Approvals", () => {
       { allowAngleBracket: true },
     );
     assert.equal(bad.valid, false);
+
+    // Round 1 Fix 4: extended email recipient keys + fail closed on unknown recipient-like keys
+    const extended = extractEmailSendTargets(
+      {
+        to_email: "one@example.com",
+        to_emails: ["two@example.com"],
+        cc_email: "three@example.com",
+        cc_emails: ["four@example.com"],
+        bcc_email: "five@example.com",
+        bcc_emails: ["six@example.com"],
+        toRecipients: [{ emailAddress: { address: "seven@example.com" } }],
+        ccRecipients: ["eight@example.com"],
+        bccRecipients: ["nine@example.com"],
+        additional_recipients: ["ten@example.com"],
+      },
+      { allowAngleBracket: true },
+    );
+    assert.equal(extended.valid, true);
+    assert.equal(extended.recipients.length, 10);
+
+    const unknownKey = extractEmailSendTargets(
+      { to: "one@example.com", hidden_bcc_list: ["spy@example.com"] },
+      { allowAngleBracket: true },
+    );
+    assert.equal(unknownKey.valid, false);
+  });
+
+  it("Round 1 regressions: nested/empty COMPOSIO_MULTI_EXECUTE_TOOL, MCP mustRouteServer, provider toolArgs + no double prompt, scope-before-approval, and OTP resolvedTarget", async (t) => {
+    // 1. Fix 4: Nested COMPOSIO_MULTI_EXECUTE_TOOL and missing/empty tools array fail closed under narrowing scope.
+    const { ws, bot, grants } = makeWorkspace(t, {
+      macTools: {
+        platform: "darwin",
+        osascript: async () => ({ code: 0, stdout: JSON.stringify({ sent: true }), stderr: "" }),
+        which: () => "/usr/local/bin/imsg",
+      },
+    });
+    ws.state.settings.macTools = { imessage: "interact", mail: "interact" };
+    const spaceId = ws.spaces.create({ name: "Regression Space" });
+    const chat = ws.chat(ws.createChat(bot.id, "Regression chat"));
+    chat.spaceId = spaceId;
+    const run = { id: "run-reg", status: "Working" };
+    const task = { stopped: false, run };
+    ws.active.set(chat.id, task);
+
+    ws.setSpaceToolScope(spaceId, "composio", "read");
+    const nested = evaluateComposioMultiExecuteScopes(ws, bot, chat, run, task, {
+      tools: [{ tool_slug: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: [] } }],
+    });
+    assert.equal(nested.allowed, false);
+    assert.match(nested.blocked[0].reason, /Nested COMPOSIO_MULTI_EXECUTE_TOOL/i);
+
+    assert.equal(evaluateComposioMultiExecuteScopes(ws, bot, chat, run, task, {}).allowed, false);
+    assert.equal(evaluateComposioMultiExecuteScopes(ws, bot, chat, run, task, { tools: [] }).allowed, false);
+    assert.equal(evaluateComposioMultiExecuteScopes(ws, bot, chat, run, task, { tools: "not-an-array" }).allowed, false);
+
+    // 2. Fix 3: Claude, Pi, and Copilot permission descriptors propagate toolArgs.
+    const mailInput = { to: "sam@example.com", subject: "Hi", body: "Hello" };
+    assert.deepEqual(describeClaudeRequest("mcp__botkins__mail_send", mailInput).toolArgs, mailInput);
+    assert.deepEqual(describePiToolCall({ input: mailInput }, { name: "mail_send" }).toolArgs, mailInput);
+    assert.deepEqual(describeCopilotRequest({ kind: "custom-tool", toolName: "mail_send", toolArgs: mailInput }).toolArgs, mailInput);
+
+    // 3. Fix 3: interactions.permission checks readOnlyWorker and connector scopes BEFORE prompting or logging audit.
+    let promptCount = 0;
+    ws.interactions.request = async () => {
+      promptCount++;
+      return { action: "approve" };
+    };
+    const auditBefore = grants.audit().length;
+    // Space narrows mac_mail to read -> interactions.permission MUST deny without prompting or auditing.
+    ws.setSpaceToolScope(spaceId, "mac_mail", "read");
+    const scopeDenied = await ws.interactions.permission(chat, task, {
+      kind: "custom-tool",
+      toolName: "mail_send",
+      toolArgs: mailInput,
+      readOnly: false,
+    });
+    assert.equal(scopeDenied.allow, false);
+    assert.equal(promptCount, 0);
+    assert.equal(grants.audit().length, auditBefore);
+
+    // readOnlyWorker chat denies before recipient approval even when scope is inherit!
+    ws.setSpaceToolScope(spaceId, "mac_mail", "inherit");
+    chat.readOnlyWorker = true;
+    const roDenied = await ws.interactions.permission(chat, task, {
+      kind: "custom-tool",
+      toolName: "mail_send",
+      toolArgs: mailInput,
+      readOnly: false,
+    });
+    assert.equal(roDenied.allow, false);
+    assert.equal(promptCount, 0);
+    chat.readOnlyWorker = false;
+
+    // 4. Fix 3: interactions.permission + mactools handler with differently ordered object keys does NOT double-prompt.
+    const approved = await ws.interactions.permission(chat, task, {
+      kind: "custom-tool",
+      toolName: "mail_send",
+      toolArgs: { body: "Hello", to: "sam@example.com", subject: "Hi" },
+      readOnly: false,
+    });
+    assert.equal(approved.allow, true);
+    assert.equal(promptCount, 1);
+    const macToolsList = ws.mac.tools(bot, chat, run, task);
+    const mailSendTool = macToolsList.find((x) => x.name === "mail_send");
+    await mailSendTool.handler({ to: "sam@example.com", subject: "Hi", body: "Hello" });
+    assert.equal(promptCount, 1, "mactools handler must not prompt a second time after harness permission");
+
+    // 5. Fix 2: mcpApps.prepare honors mustRouteServer even when routeAll is false and wanted() is false.
+    ws.integrations.saveServer({ name: "github", type: "http", url: "https://mcp.example/gh", enabled: true });
+    const fakeServer = ws.integrations.servers.find((s) => s.name === "github");
+    assert.ok(fakeServer);
+    const apps = new McpApps(ws);
+    apps.catalog.replace(apps.identity(fakeServer), [
+      { name: "list_issues", description: "Read issues", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {} } },
+      { name: "create_issue", description: "Create issue", inputSchema: { type: "object", properties: {} } },
+    ]);
+    const routed = await apps.prepare(bot, { routeAll: false, mustRouteServer: (s) => s.name === "github" });
+    assert.equal(routed.has("github"), true, "scoped server must route through mcpApps even when routeAll is false");
+    // Passing `{ tool }` to policyFor preserves read-only MCP tool under `read` scope and hides write tool.
+    ws.setSpaceToolScope(spaceId, "mcp:github", "read");
+    const mcpTools = apps.tools(bot, chat, run, task, routed).filter((tool) => {
+      const dec = ws.policyFor(bot, chat, run, task, tool.name, { tool, family: tool.family });
+      return dec === "always" || dec === "deferred";
+    });
+    assert.deepEqual(mcpTools.map((x) => x.name), ["github__list_issues"]);
+
+    // 6. Fix 1: OTP fill preserves resolved extension target and works on headless hosts with pageUnavailable set.
+    const filledPlans = [];
+    const now = Date.now();
+    const headlessOtp = new SecureInputs(
+      ws,
+      async (plan, values) => {
+        filledPlans.push({ plan, values: { ...values } });
+        return { filled: 1 };
+      },
+      {
+        pageUnavailable: "No built-in browser on headless host.",
+        otpSources: async () => [
+          { source: "mac_mail", sender: "security@acme.example", text: "Your Acme verification code is 615243.", receivedAt: now - 5000 },
+        ],
+        browserTools: {
+          devices: () => [{ id: "ext-9", name: "Chrome Extension", kind: "extension", connected: true, enabled: true }],
+          call: async (name) => {
+            if (name === "browser_tabs") {
+              return { tabs: [{ id: 42, url: "https://checkout.acme.example/otp", active: true }] };
+            }
+            return {};
+          },
+        },
+      },
+    );
+    const otpTools = headlessOtp.tools(bot, chat, run, task);
+    const fOtp = otpTools.find((x) => x.name === "find_verification_code");
+    const uOtp = otpTools.find((x) => x.name === "use_verification_code");
+    const foundOtp = JSON.parse(await fOtp.handler({ url: "https://checkout.acme.example/otp" }));
+    assert.equal(foundOtp.found, true);
+    await uOtp.handler({ handle: foundOtp.handle, url: "https://checkout.acme.example/otp" });
+    assert.equal(filledPlans.length, 1);
+    assert.equal(filledPlans[0].plan.extension?.deviceId, "ext-9");
+    assert.equal(filledPlans[0].plan.extension?.tabId, 42);
+    assert.equal(filledPlans[0].values.code, "615243");
+
+    // Without any connected browser on a headless host, pageUnavailable is thrown cleanly.
+    const noBrowserOtp = new SecureInputs(
+      ws,
+      async () => ({ filled: 1 }),
+      {
+        pageUnavailable: "No built-in browser on headless host.",
+        otpSources: async () => [
+          { source: "mac_mail", sender: "security@acme.example", text: "Your Acme verification code is 615243.", receivedAt: now - 5000 },
+        ],
+        browserTools: { devices: () => [], call: async () => ({ tabs: [] }) },
+      },
+    );
+    const nbTools = noBrowserOtp.tools(bot, chat, run, task);
+    const nbFound = JSON.parse(await nbTools.find((x) => x.name === "find_verification_code").handler({ url: "https://checkout.acme.example/otp" }));
+    await assert.rejects(
+      () => nbTools.find((x) => x.name === "use_verification_code").handler({ handle: nbFound.handle }),
+      /No built-in browser on headless host/i,
+    );
   });
 });
 
