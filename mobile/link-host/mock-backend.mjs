@@ -3232,11 +3232,26 @@ export class MockBackend {
             minTurns: 30,
             summary: s.measure?.status === "kept" ? "12.0/100 -> 0.0/100 (32 turns)" : "18/30 turns since start",
           },
-          evidenceLinks: (s.measure?.evidence ?? []).map((ev) =>
-            ev.type === "chat"
-              ? { type: "chat", chatId: ev.chatId, chatTitle: this.state.chats.find((c) => c.id === ev.chatId)?.title ?? "Chat", message: ev.message, messageTime: ev.messageTime, botId: ev.botId, available: this.state.chats.some((c) => c.id === ev.chatId) }
-              : { type: ev.type, label: String(ev.type), available: false },
-          ),
+          evidenceLinks: (s.measure?.evidence ?? []).map((ev) => {
+            if (ev.type === "chat") {
+              const chat = this.state.chats.find((c) => c.id === ev.chatId);
+              const available = Boolean(chat);
+              return {
+                type: "chat",
+                chatId: ev.chatId,
+                ...(chat ? { chatTitle: chat.title || "Chat" } : {}),
+                message: ev.message,
+                messageTime: ev.messageTime,
+                botId: ev.botId,
+                available,
+                ...(!available ? { status: "no longer in the chat" } : {}),
+              };
+            }
+            if (ev.type === "derived") {
+              return { type: "derived", label: "Derived from " + (ev.from?.join(", ") || "entries"), available: false };
+            }
+            return { type: ev.type, label: String(ev.type), available: false };
+          }),
         })),
         pending: fresh ? [{ key: "said:correction:central-time", kind: "correction", count: 3, chats: ["a", "b"], first: day(9), last: day(1), samples: ["No, I told you to use Central time."], rule: false }] : [],
         open: fresh ? [{ id: "c1", at: day(5), target: "AGENTS.md", change: "Give times in Central", undo: "remove the line 'Give times in Central'", scope: "own", verdict: "wait", reason: "18/30 turns since the change" }] : [],

@@ -471,12 +471,16 @@ function LearningDetail({
                               openChat(ev.chatId, ev.message);
                             }}
                           >
-                            {ev.chatTitle}
+                            {ev.chatTitle || "Chat"}
                             {ev.messageTime ? " (" + new Date(ev.messageTime).toLocaleDateString() + ")" : ""}
                           </button>
                         ) : (
                           <span key={idx} className="learning-evidence-muted">
-                            {ev.type === "chat" ? ev.chatTitle : ev.label}
+                            {ev.type === "chat"
+                              ? ev.available
+                                ? (ev.chatTitle || "Chat") + (ev.messageTime ? " (" + new Date(ev.messageTime).toLocaleDateString() + ")" : "")
+                                : (ev.chatTitle ? ev.chatTitle + ": " : "") + (ev.status || "no longer in the chat")
+                              : ev.label}
                           </span>
                         ),
                       )}

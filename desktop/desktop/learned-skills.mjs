@@ -2,10 +2,19 @@
 // bot.learnedSkills[i].measure schema & validation, evidence capture, near-duplicate consolidation,
 // proxy metric evaluation reusing Hill Climber's judge(), and the daily `skills-review` upkeep pass.
 import { isDeepStrictEqual } from "node:util";
-import { continuityGuard, isOwnerOnlyChat, resolveChatSource, scrubText, validateSource } from "./continuity-guard.mjs";
+import {
+  BOT_ID_RE,
+  ENTRY_ID_RE,
+  VALID_IMPORT_PROVIDERS,
+  VALID_LEGACY_FILES,
+  continuityGuard,
+  isOwnerOnlyChat,
+  resolveChatSource,
+  scrubText,
+  validateSource,
+} from "./continuity-guard.mjs";
 
 const DAY = 86_400_000;
-const BOT_ID_RE = /^[\w-]{1,80}$/;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 export const MAX_ACTIVE_LEARNED_SKILLS = 20;
@@ -17,7 +26,11 @@ export const MAX_EVIDENCE_ITEMS = 12;
 export const SKILL_MEASURE_STATUSES = new Set(["trial", "kept", "retired"]);
 const SKILL_MEASURE_KEYS = new Set(["evidence", "proxy", "successCriterion", "windowDays", "reviewAfter", "status", "rationale"]);
 const SOURCE_TYPES = new Set(["chat", "tool", "import", "legacy", "derived"]);
-const IMPORT_PROVIDERS = new Set(["chatgpt", "claude", "gemini", "markdown"]);
+const CHAT_SOURCE_KEYS = new Set(["type", "chatId", "message", "messageTime", "botId", "runId"]);
+const TOOL_SOURCE_KEYS = new Set(["type", "tool", "evidenceId", "at"]);
+const IMPORT_SOURCE_KEYS = new Set(["type", "importId", "provider", "file", "line"]);
+const LEGACY_SOURCE_KEYS = new Set(["type", "file", "line", "botId"]);
+const DERIVED_SOURCE_KEYS = new Set(["type", "from"]);
 
 const STOP_WORDS = new Set([
   "a",
@@ -127,13 +140,16 @@ export function nextSkillUpdatedAt(previous, now = Date.now()) {
   return new Date(now + 1).toISOString();
 }
 
-/** Structural §4.2 Source validator used for inverse ops, offline checks, and deleted-chat historical preservation. */
+/** Structural §4.2 Source validator aligned with `continuity-guard.mjs:validateSource`, used for inverse ops, offline checks, and deleted-chat historical preservation. */
 function validateSourceStructure(source, { botId = null } = {}) {
   if (!isPlainObject(source) || hasForbiddenKeys(source)) return { ok: false, reason: "invalid-source:missing-source" };
   if (typeof source.type !== "string" || !SOURCE_TYPES.has(source.type)) {
     return { ok: false, reason: "invalid-source:unsupported-source-type" };
   }
   if (source.type === "chat") {
+    for (const k of Object.keys(source)) {
+      if (!CHAT_SOURCE_KEYS.has(k)) return { ok: false, reason: "workspace-op-disallowed-field" };
+    }
     if (typeof source.chatId !== "string" || !source.chatId.trim() || source.chatId.length > 120) {
       return { ok: false, reason: "invalid-source:missing-chat-id" };
     }
@@ -152,32 +168,45 @@ function validateSourceStructure(source, { botId = null } = {}) {
     if (source.runId !== undefined && (typeof source.runId !== "string" || !source.runId.trim() || source.runId.length > 120)) {
       return { ok: false, reason: "invalid-source:invalid-chat-source" };
     }
-    for (const k of Object.keys(source)) {
-      if (!["type", "chatId", "message", "messageTime", "botId", "runId"].includes(k)) {
-        return { ok: false, reason: "invalid-source:invalid-chat-source" };
-      }
-    }
     return { ok: true };
   }
   if (source.type === "tool") {
+    for (const k of Object.keys(source)) {
+      if (!TOOL_SOURCE_KEYS.has(k)) return { ok: false, reason: "workspace-op-disallowed-field" };
+    }
     if (typeof source.tool !== "string" || !source.tool.trim()) return { ok: false, reason: "invalid-source:invalid-tool-name" };
     if (typeof source.evidenceId !== "string" || !source.evidenceId.trim()) return { ok: false, reason: "invalid-source:invalid-evidence-id" };
     if (typeof source.at !== "number" || !Number.isFinite(source.at) || source.at <= 0) return { ok: false, reason: "invalid-source:invalid-tool-timestamp" };
     return { ok: true };
   }
   if (source.type === "import") {
+    for (const k of Object.keys(source)) {
+      if (!IMPORT_SOURCE_KEYS.has(k)) return { ok: false, reason: "workspace-op-disallowed-field" };
+    }
     if (typeof source.importId !== "string" || !source.importId.trim()) return { ok: false, reason: "invalid-source:invalid-import-id" };
-    if (typeof source.provider !== "string" || !IMPORT_PROVIDERS.has(source.provider)) return { ok: false, reason: "invalid-source:invalid-import-provider" };
+    if (typeof source.provider !== "string" || !VALID_IMPORT_PROVIDERS.has(source.provider)) return { ok: false, reason: "invalid-source:invalid-import-provider" };
+    if (source.file !== undefined && (typeof source.file !== "string" || !source.file.trim())) return { ok: false, reason: "invalid-source:invalid-import-file" };
+    if (source.line !== undefined && (!Number.isInteger(source.line) || source.line < 1)) return { ok: false, reason: "invalid-source:invalid-import-line" };
     return { ok: true };
   }
   if (source.type === "legacy") {
-    if (typeof source.file !== "string" || !source.file.trim()) return { ok: false, reason: "invalid-source:invalid-legacy-file" };
+    for (const k of Object.keys(source)) {
+      if (!LEGACY_SOURCE_KEYS.has(k)) return { ok: false, reason: "workspace-op-disallowed-field" };
+    }
+    if (typeof source.file !== "string" || !VALID_LEGACY_FILES.has(source.file)) return { ok: false, reason: "invalid-source:invalid-legacy-file" };
     if (!Number.isInteger(source.line) || source.line < 1) return { ok: false, reason: "invalid-source:invalid-legacy-line" };
+    if (typeof source.botId !== "string" || !BOT_ID_RE.test(source.botId)) return { ok: false, reason: "invalid-source:invalid-legacy-bot" };
+    if (botId && source.botId !== botId) return { ok: false, reason: "invalid-source:invalid-legacy-bot" };
     return { ok: true };
   }
   if (source.type === "derived") {
-    if (typeof source.pass !== "string" || !source.pass.trim()) return { ok: false, reason: "invalid-source:invalid-derived-ref" };
+    for (const k of Object.keys(source)) {
+      if (!DERIVED_SOURCE_KEYS.has(k)) return { ok: false, reason: "workspace-op-disallowed-field" };
+    }
     if (!Array.isArray(source.from) || source.from.length === 0) return { ok: false, reason: "invalid-source:empty-derived-from" };
+    for (const ref of source.from) {
+      if (typeof ref !== "string" || !ENTRY_ID_RE.test(ref)) return { ok: false, reason: "invalid-source:invalid-derived-ref" };
+    }
     return { ok: true };
   }
   return { ok: false, reason: "invalid-source:unsupported-source-type" };
@@ -188,7 +217,8 @@ function evidenceKey(ev) {
   if (ev.type === "chat") return `chat:${ev.chatId}:${ev.message}:${ev.messageTime}:${ev.botId}`;
   if (ev.type === "tool") return `tool:${ev.tool}:${ev.evidenceId}:${ev.at}`;
   if (ev.type === "import") return `import:${ev.provider}:${ev.importId}:${ev.file ?? ""}:${ev.line ?? ""}`;
-  if (ev.type === "legacy") return `legacy:${ev.file}:${ev.line}`;
+  if (ev.type === "legacy") return `legacy:${ev.botId ?? ""}:${ev.file}:${ev.line}`;
+  if (ev.type === "derived") return `derived:${Array.isArray(ev.from) ? ev.from.join(",") : ""}`;
   return JSON.stringify(ev);
 }
 
@@ -315,14 +345,6 @@ export function collectSignalEvidence(ws, botId, signals, { limit = 6 } = {}) {
         if (dist <= 120_000 && dist < bestDist) {
           bestDist = dist;
           idx = i;
-        }
-      }
-    }
-    if (idx < 0) {
-      for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i]?.role === "user") {
-          idx = i;
-          break;
         }
       }
     }
@@ -745,18 +767,33 @@ export function resolveEvidenceLinks(ws, evidence) {
   for (const ev of evidence ?? []) {
     if (!ev || typeof ev !== "object") continue;
     if (ev.type === "chat") {
-      const chat = chats.find((c) => c.id === ev.chatId);
-      const available = Boolean(chat && isOwnerOnlyChat(ws, chat));
-      out.push({
-        type: "chat",
-        chatId: ev.chatId,
-        chatTitle: available ? (chat.title || "Chat") : "Deleted chat",
-        message: ev.message,
-        messageTime: ev.messageTime,
-        botId: ev.botId,
-        ...(ev.runId ? { runId: ev.runId } : {}),
-        available,
-      });
+      const res = resolveChatSource(ws, ev);
+      if (res.ok) {
+        out.push({
+          type: "chat",
+          chatId: ev.chatId,
+          chatTitle: res.chat?.title || "Chat",
+          message: res.index,
+          messageTime: res.message?.time ?? ev.messageTime,
+          botId: ev.botId,
+          ...(ev.runId ? { runId: ev.runId } : {}),
+          available: true,
+        });
+      } else {
+        const existing = chats.find((c) => c.id === ev.chatId);
+        const chatTitle = existing && isOwnerOnlyChat(ws, existing) ? (existing.title || "Chat") : undefined;
+        out.push({
+          type: "chat",
+          chatId: ev.chatId,
+          ...(chatTitle ? { chatTitle } : {}),
+          message: ev.message,
+          messageTime: ev.messageTime,
+          botId: ev.botId,
+          ...(ev.runId ? { runId: ev.runId } : {}),
+          available: false,
+          status: "no longer in the chat",
+        });
+      }
     } else if (ev.type === "tool") {
       out.push({
         type: "tool",
@@ -766,13 +803,23 @@ export function resolveEvidenceLinks(ws, evidence) {
     } else if (ev.type === "import") {
       out.push({
         type: "import",
-        label: `Import: ${ev.provider}${ev.file ? " / " + ev.file : ""}`,
+        label: `Import: ${ev.provider}${ev.file ? " / " + ev.file : ""}${Number.isInteger(ev.line) ? ":" + ev.line : ""}`,
         available: false,
       });
     } else if (ev.type === "legacy") {
       out.push({
         type: "legacy",
         label: `${ev.file}:${ev.line}`,
+        available: false,
+      });
+    } else if (ev.type === "derived") {
+      const refs = Array.isArray(ev.from) ? ev.from.filter((r) => typeof r === "string" && r) : [];
+      const label = refs.length <= 2
+        ? `Derived from ${refs.join(", ") || "entries"}`
+        : `Derived from ${refs.slice(0, 2).join(", ")} (+${refs.length - 2})`;
+      out.push({
+        type: "derived",
+        label,
         available: false,
       });
     }

@@ -399,7 +399,7 @@ function DetailList({
                   ev.type === "chat" && ev.available ? (
                     <Row
                       key={ev.chatId + ":" + ev.message + ":" + idx}
-                      title={"Evidence: " + ev.chatTitle}
+                      title={"Evidence: " + (ev.chatTitle || "Chat")}
                       subtitle={ev.messageTime ? new Date(ev.messageTime).toLocaleDateString() : undefined}
                       chevron
                       onPress={() => openEvidenceChat(ev)}
@@ -407,8 +407,8 @@ function DetailList({
                   ) : (
                     <Row
                       key={idx}
-                      title={"Evidence: " + (ev.type === "chat" ? ev.chatTitle : ev.label)}
-                      subtitle={ev.type === "chat" ? "Chat unavailable" : undefined}
+                      title={"Evidence: " + (ev.type === "chat" ? (ev.chatTitle || "Chat") : ev.label)}
+                      subtitle={ev.type === "chat" ? (ev.status || "no longer in the chat") : undefined}
                       disabled
                     />
                   ),

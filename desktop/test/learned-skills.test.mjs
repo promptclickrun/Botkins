@@ -19,6 +19,7 @@ import {
   MAX_ACTIVE_LEARNED_SKILLS,
   activeLearnedSkills,
   buildInitialSkillMeasure,
+  collectSignalEvidence,
   evaluateLearnedSkill,
   findNearDuplicateSkill,
   isSkillDueForReview,
@@ -525,12 +526,16 @@ test("skills-review upkeep pass: zero-model due(), keep/retire/wait on synthetic
   assert.equal(pass.due({ botId: bot.id, now }), true);
   assert.equal(modelCalls, 0);
 
-  // Run via Upkeep runner with deterministic clock.
+  // Run via Upkeep runner with deterministic clock and verify catalog cache invalidation.
+  ws.catalogs.set("sentinel", { cached: true });
+  const genBeforePromote = ws.catalogGeneration;
   ws.upkeep.now = () => now;
   const result = await ws.upkeep.runPass("skills-review", { botId: bot.id, window: "daily:2026-12-22" });
   assert.equal(result.ok, true);
   assert.equal(result.status, "promoted");
   assert.equal(modelCalls, 0, "skills-review makes zero model calls");
+  assert.ok(ws.catalogGeneration > genBeforePromote, "skills-review promote increments catalogGeneration");
+  assert.equal(ws.catalogs.has("sentinel"), false, "skills-review promote clears ws.catalogs");
 
   const keptSkill = bot.learnedSkills.find((s) => s.name === "skill-helps");
   const retiredSkill = bot.learnedSkills.find((s) => s.name === "skill-hurts");
@@ -547,9 +552,13 @@ test("skills-review upkeep pass: zero-model due(), keep/retire/wait on synthetic
   assert.equal(ws.integrations.effectiveSkills(bot).some((s) => s.name === "skill-hurts"), false);
   assert.equal(ws.integrations.effectiveSkills(bot).some((s) => s.name === "skill-helps"), true);
 
-  // Undo restores both skills cleanly back to trial and reinstalls skill-hurts/SKILL.md.
+  // Undo restores both skills cleanly back to trial, reinstalls skill-hurts/SKILL.md, and clears catalogs.
+  ws.catalogs.set("sentinel-undo", { cached: true });
+  const genBeforeUndo = ws.catalogGeneration;
   const undone = await ws.upkeep.undo(bot.id, result.promoteId);
   assert.equal(undone.ok, true);
+  assert.ok(ws.catalogGeneration > genBeforeUndo, "skills-review undo increments catalogGeneration");
+  assert.equal(ws.catalogs.has("sentinel-undo"), false, "skills-review undo clears ws.catalogs");
   assert.equal(bot.learnedSkills.find((s) => s.name === "skill-helps").measure.status, "trial");
   assert.equal(bot.learnedSkills.find((s) => s.name === "skill-hurts").measure.status, "trial");
   assert.ok(existsSync(retiredFile), "Undo reinstalls retired SKILL.md");
@@ -732,6 +741,181 @@ test("hillClimber.view() exposes status, evidence links (live + deleted chats), 
   assert.equal(row.evidenceLinks[0].available, true);
   assert.equal(row.evidenceLinks[0].chatTitle, "Release checklist");
   assert.equal(row.evidenceLinks[1].available, false);
+  assert.equal(row.evidenceLinks[1].status, "no longer in the chat");
+  assert.equal(row.evidenceLinks[1].chatTitle, undefined);
+});
+
+test("resolveEvidenceLinks uses resolveChatSource for deleted messages, shifted indices, and derived sources", (t) => {
+  const { ws } = setup(t);
+  const bot = ws.bot("pip");
+  const t0 = Date.parse("2026-11-20T12:00:00.000Z");
+  const t1 = t0 + 60_000;
+  const tDeleted = t0 + 120_000;
+
+  // Live owner chat where original message at index 0 was shifted to index 2 by earlier prepended messages,
+  // and another message (tDeleted) was deleted while the chat itself remains live.
+  addOwnerChat(ws, {
+    id: "chat-shifted",
+    botId: bot.id,
+    title: "Release checklist",
+    messages: [
+      { role: "user", text: "Earlier note", time: t0 - 120_000 },
+      { role: "assistant", text: "Got it", time: t0 - 60_000 },
+      { role: "user", text: "Always verify changelog", time: t0 },
+      { role: "assistant", text: "Will do", time: t1 },
+    ],
+  });
+  // Non-owner (member) chat whose title must never leak.
+  ws.state.chats.push({
+    id: "chat-shared",
+    botId: bot.id,
+    title: "Private group chat",
+    createdBy: "member-1",
+    time: t0,
+    messages: [{ role: "user", text: "Group message", time: t0 }],
+  });
+
+  const links = resolveEvidenceLinks(ws, [
+    // Shifted index: stored as message 0, now lives at index 2 with matching messageTime.
+    { type: "chat", chatId: "chat-shifted", message: 0, messageTime: t0, botId: bot.id },
+    // Deleted message inside a still-live owner chat: preserves chatTitle, marks unavailable with "no longer in the chat".
+    { type: "chat", chatId: "chat-shifted", message: 1, messageTime: tDeleted, botId: bot.id },
+    // Shared chat: unavailable, must not expose chatTitle.
+    { type: "chat", chatId: "chat-shared", message: 0, messageTime: t0, botId: bot.id },
+    // Derived source: preserved (not dropped).
+    { type: "derived", from: ["mem_abcd1234", "skl_efgh5678"] },
+    // Import source with file and line.
+    { type: "import", importId: "imp_01", provider: "summary", file: "notes.md", line: 7 },
+  ]);
+
+  assert.equal(links.length, 5);
+
+  assert.equal(links[0].type, "chat");
+  assert.equal(links[0].available, true);
+  assert.equal(links[0].message, 2, "shifted index resolved via messageTime");
+  assert.equal(links[0].chatTitle, "Release checklist");
+
+  assert.equal(links[1].type, "chat");
+  assert.equal(links[1].available, false);
+  assert.equal(links[1].chatTitle, "Release checklist", "keeps owner chat title when chat still exists");
+  assert.equal(links[1].status, "no longer in the chat");
+
+  assert.equal(links[2].type, "chat");
+  assert.equal(links[2].available, false);
+  assert.equal(links[2].chatTitle, undefined, "does not leak non-owner chat title");
+  assert.equal(links[2].status, "no longer in the chat");
+
+  assert.equal(links[3].type, "derived");
+  assert.equal(links[3].available, false);
+  assert.match(links[3].label, /mem_abcd1234/);
+  assert.match(links[3].label, /skl_efgh5678/);
+
+  assert.equal(links[4].type, "import");
+  assert.equal(links[4].label, "Import: summary / notes.md:7");
+});
+
+test("validateSkillMeasure aligns source validation with §4.2 schema for derived, legacy, import, and unknown keys", (t) => {
+  const { ws } = setup(t);
+  const bot = ws.bot("pip");
+
+  // Valid §4.2 derived (no pass key), legacy (with botId + allowed file), and import (with importId + allowed provider + optional file/line).
+  const validSources = [
+    { type: "derived", from: ["mem_abcd1234"] },
+    { type: "legacy", file: "MEMORY.md", line: 12, botId: bot.id },
+    { type: "import", importId: "imp_42", provider: "summary", file: "export.json", line: 4 },
+  ];
+
+  // Passes both online (with ws) and offline (ws: null) and in inverse mode.
+  assert.equal(validateSkillMeasure(makeMeasure({ evidence: validSources }), { ws, botId: bot.id }).ok, true);
+  assert.equal(validateSkillMeasure(makeMeasure({ evidence: validSources }), { ws: null, botId: bot.id }).ok, true);
+  assert.equal(validateSkillMeasure(makeMeasure({ evidence: validSources }), { ws, botId: bot.id, mode: "inverse" }).ok, true);
+
+  // Derived source with extra `pass` key rejected.
+  const badDerivedExtra = validateSkillMeasure(
+    makeMeasure({ evidence: [{ type: "derived", from: ["mem_abcd1234"], pass: "skills-review" }] }),
+    { ws: null, botId: bot.id },
+  );
+  assert.equal(badDerivedExtra.ok, false);
+  assert.equal(badDerivedExtra.reason, "workspace-op-disallowed-field");
+
+  // Derived source with malformed entry ID rejected.
+  const badDerivedRef = validateSkillMeasure(
+    makeMeasure({ evidence: [{ type: "derived", from: ["not-an-entry-id"] }] }),
+    { ws: null, botId: bot.id },
+  );
+  assert.equal(badDerivedRef.ok, false);
+  assert.equal(badDerivedRef.reason, "invalid-source:invalid-derived-ref");
+
+  // Legacy source missing botId or using disallowed file rejected even offline and in inverse mode.
+  for (const mode of ["patch", "inverse"]) {
+    const missingBot = validateSkillMeasure(
+      makeMeasure({ evidence: [{ type: "legacy", file: "MEMORY.md", line: 3 }] }),
+      { ws: mode === "inverse" ? ws : null, botId: bot.id, mode },
+    );
+    assert.equal(missingBot.ok, false);
+    assert.equal(missingBot.reason, "invalid-source:invalid-legacy-bot");
+
+    const badFile = validateSkillMeasure(
+      makeMeasure({ evidence: [{ type: "legacy", file: "RANDOM.md", line: 3, botId: bot.id }] }),
+      { ws: mode === "inverse" ? ws : null, botId: bot.id, mode },
+    );
+    assert.equal(badFile.ok, false);
+    assert.equal(badFile.reason, "invalid-source:invalid-legacy-file");
+  }
+
+  // Import source using legacy `at` key or unknown provider rejected.
+  const badImportAt = validateSkillMeasure(
+    makeMeasure({ evidence: [{ type: "import", importId: "imp_1", provider: "claude", at: Date.now() }] }),
+    { ws: null, botId: bot.id },
+  );
+  assert.equal(badImportAt.ok, false);
+  assert.equal(badImportAt.reason, "workspace-op-disallowed-field");
+
+  const badImportProvider = validateSkillMeasure(
+    makeMeasure({ evidence: [{ type: "import", importId: "imp_1", provider: "markdown" }] }),
+    { ws: null, botId: bot.id },
+  );
+  assert.equal(badImportProvider.ok, false);
+  assert.equal(badImportProvider.reason, "invalid-source:invalid-import-provider");
+
+  // Tool source with extra unknown key rejected.
+  const badToolExtra = validateSkillMeasure(
+    makeMeasure({ evidence: [{ type: "tool", tool: "bash", evidenceId: "ev_1", at: Date.now(), extra: true }] }),
+    { ws: null, botId: bot.id },
+  );
+  assert.equal(badToolExtra.ok, false);
+  assert.equal(badToolExtra.reason, "workspace-op-disallowed-field");
+});
+
+test("collectSignalEvidence skips unmatched signals instead of binding the latest unrelated user message", (t) => {
+  const { ws } = setup(t);
+  const bot = ws.bot("pip");
+  const tEarly = Date.parse("2026-11-01T10:00:00.000Z");
+  const tMatched = Date.parse("2026-11-10T10:00:00.000Z");
+  const tUnrelatedLater = Date.parse("2026-11-25T15:00:00.000Z");
+
+  addOwnerChat(ws, {
+    id: "chat-match-check",
+    botId: bot.id,
+    title: "Long-running chat",
+    messages: [
+      { role: "user", text: "Fix the export date format", time: tMatched, runId: "run-matched" },
+      { role: "assistant", text: "Fixed.", time: tMatched + 5_000, runId: "run-matched" },
+      { role: "user", text: "Unrelated later lunch question", time: tUnrelatedLater, runId: "run-later" },
+    ],
+  });
+
+  const evidence = collectSignalEvidence(ws, bot.id, [
+    // Unmatched run AND timestamp weeks away from every message -> must be skipped, NOT bound to index 2.
+    { t: tEarly, chat: "chat-match-check", run: "run-missing" },
+    // Matched by timestamp within 120s of index 0 -> should bind to index 0.
+    { t: tMatched + 15_000, chat: "chat-match-check" },
+  ]);
+
+  assert.equal(evidence.length, 1);
+  assert.equal(evidence[0].chatId, "chat-match-check");
+  assert.equal(evidence[0].message, 0);
+  assert.equal(evidence[0].messageTime, tMatched);
 });
 
 const skipCli = process.platform === "win32" && "The terminal host runs on Linux and macOS.";

@@ -1091,6 +1091,7 @@ function syncSkillWorkspaceOps(ws, ops, fallbackBotId = null) {
     const id = op.botId || fallbackBotId;
     if (id) botIds.add(id);
   }
+  if (!botIds.size) return;
   for (const botId of botIds) {
     const bot = (ws?.state?.bots ?? []).find((b) => b.id === botId);
     if (!bot) continue;
@@ -1102,6 +1103,7 @@ function syncSkillWorkspaceOps(ws, ops, fallbackBotId = null) {
     ws?.releaseBotSessions?.(bot.id, { busy: true });
     ws?.sessionPrompts?.staleWhere?.((r) => r.botId === bot.id);
   }
+  ws?.clearCatalogs?.();
 }
 
 const VALID_BOT_WRITTEN_CODES = new Set([

@@ -4125,8 +4125,9 @@ export type BotLearning = {
 export type SkillEvidenceSource =
   | { type: "chat"; chatId: string; message: number; messageTime: number; botId: string; runId?: string }
   | { type: "tool"; tool: string; evidenceId: string; at: number }
-  | { type: "import"; provider: string; file?: string; at: number }
-  | { type: "legacy"; file: string; line: number };
+  | { type: "import"; importId: string; provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar"; file?: string; line?: number }
+  | { type: "legacy"; file: "MEMORY.md" | "USER.md" | "AGENTS.md" | "IDENTITY.md" | "proactive.instructions"; line: number; botId: string }
+  | { type: "derived"; from: string[] };
 /** Measurement metadata stored on bot.learnedSkills[i].measure (§4, §9). */
 export type SkillMeasure = {
   evidence: SkillEvidenceSource[];
@@ -4151,20 +4152,21 @@ export type SkillTrend = {
   minTurns: number;
   summary: string;
 };
-/** Resolved evidence link for the Learning inspector (clickable when the owner chat still exists). */
+/** Resolved evidence link for the Learning inspector (clickable when the owner chat message still exists). */
 export type SkillEvidenceLink =
   | {
       type: "chat";
       chatId: string;
-      chatTitle: string;
+      chatTitle?: string;
       message: number;
       messageTime: number;
       botId: string;
       runId?: string;
       available: boolean;
+      status?: string;
     }
   | {
-      type: "tool" | "import" | "legacy";
+      type: "tool" | "import" | "legacy" | "derived";
       label: string;
       available: false;
     };
