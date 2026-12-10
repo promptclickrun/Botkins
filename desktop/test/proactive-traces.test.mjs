@@ -89,8 +89,20 @@ const failedRun = (ws, id, title) =>
   ws.state.runs.unshift({ id, chatId: ws.createChat("pip"), scheduleId: 9, status: "Needs you", title, time: Date.now(), finished: Date.now() });
 
 test("verification gate binds factual alerts to host-observed primary evidence, allows actual gentle questions, and preserves local signals and nonfactual suggestions", () => {
-  const signalEvidence = [{ id: "sig-1", kind: "signal", key: "sig-1" }];
-  const base = { method: "alert", title: "Invoice overdue", refs: ["sig-1"], why: "Payment is due today.", next: "Confirm invoice status." };
+  const signalEvidence = [{
+    id: "sig-1",
+    kind: "signal",
+    key: "sig-1",
+    text: 'Task "Invoice review" is blocked: Waiting on approval.',
+    signalMeta: { kind: "task", status: "blocked", title: "Invoice review", problem: "Waiting on approval" },
+  }];
+  const base = {
+    method: "alert",
+    title: "Invoice review is blocked",
+    refs: ["sig-1"],
+    why: "Waiting on approval.",
+    next: "Unblock the task.",
+  };
 
   // Secondary-only email notification fails verification and is held with controlled reason code.
   const secondary = evaluateSuggestions([{ ...base, verification: { status: "secondary_only", reason: "Only saw notification email." } }], signalEvidence);
@@ -1710,4 +1722,426 @@ test("non-owner member proactive runs never write into the owner's memory/<botId
   assert.equal(existsSync(join(dir, "memory", "pip", TRACES_FILE)), false, "member proactive run does not create owner traces.jsonl");
   assert.equal(readTracesRaw(ws, "pip"), "");
 });
+
+test("primary record binding rejects wrong subject, end-as-start, and wrong cent/dollar/currency amounts while host-rendering verified facts", async (t) => {
+  const liveFact = (id, tool, proof) => ({
+    id,
+    kind: "live",
+    key: id,
+    tool,
+    sourceRole: proof.role,
+    sourceConnector: proof.connector,
+    sourceOperation: proof.operation,
+    sourceRecordTypes: proof.recordTypes,
+    sourceRecordIds: proof.recordIds,
+    sourceRecords: proof.records,
+  });
+
+  // 1) Calendar event: Design review 09:00-10:00.
+  const calProof = classifyLiveSource(
+    "composio__GOOGLECALENDAR_GET_EVENT",
+    { event_id: "ev_design_1" },
+    { kind: "composio", operation: "GOOGLECALENDAR_GET_EVENT" },
+    {
+      id: "ev_design_1",
+      summary: "Design review",
+      start: { dateTime: "2026-12-11T09:00:00Z" },
+      end: { dateTime: "2026-12-11T10:00:00Z" },
+      status: "confirmed",
+    },
+  );
+  const calEvidence = [liveFact("live-cal-1", "composio__GOOGLECALENDAR_GET_EVENT", calProof)];
+
+  // End time must never satisfy a "starts at" or untagged meeting-time claim.
+  for (const badCalTitle of [
+    "Your design review meeting starts at 10am",
+    "Your design review meeting is at 10am",
+  ]) {
+    const endAsStart = evaluateSuggestions(
+      [{
+        method: "alert",
+        title: badCalTitle,
+        refs: ["live-cal-1"],
+        why: "Calendar shows 10am.",
+        next: "Join on time.",
+        timeSensitive: true,
+        verification: { status: "verified", evidenceId: "live-cal-1" },
+      }],
+      calEvidence,
+    );
+    assert.equal(endAsStart.winner, null, `end time 10:00 must not verify '${badCalTitle}'`);
+    assert.equal(endAsStart.candidates[0].reason, "mismatched_primary_evidence");
+  }
+
+  // Wrong subject must never borrow a matching start time.
+  const wrongSubject = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Your dentist appointment starts at 9am",
+      refs: ["live-cal-1"],
+      why: "Starts at 9am.",
+      next: "Leave early.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-cal-1" },
+    }],
+    calEvidence,
+  );
+  assert.equal(wrongSubject.winner, null, "wrong subject 'dentist appointment' must not borrow Design review start time");
+  assert.equal(wrongSubject.candidates[0].reason, "mismatched_primary_evidence");
+
+  // Matching subject + start time selects and host-renders strictly from the observed record.
+  const rightStart = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Your design review meeting starts at 9am",
+      refs: ["live-cal-1"],
+      why: "Arbitrary model prose that should not appear verbatim.",
+      next: "Click this unverified link.",
+      offer: { label: "Reschedule now", prompt: "Move meeting" },
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-cal-1" },
+    }],
+    calEvidence,
+  );
+  assert.ok(rightStart.winner, "matching Design review 9am claim passes");
+  assert.equal(rightStart.winner.candidate.title, "Design review starts at 9:00 AM");
+  assert.equal(rightStart.winner.offer, null, "host-rendered verified alert strips model-written offer");
+  assert.equal(/Arbitrary model prose|unverified link/i.test(rightStart.winner.text), false);
+
+  // Explicit end-time claim still binds to the end field.
+  const rightEnd = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Design review ends at 10am",
+      refs: ["live-cal-1"],
+      why: "Ends at 10.",
+      next: "Wrap up.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-cal-1" },
+    }],
+    calEvidence,
+  );
+  assert.ok(rightEnd.winner, "explicit end-time claim binds to end slot");
+  assert.equal(rightEnd.winner.candidate.title, "Design review ends at 10:00 AM");
+
+  // 2) Stripe USD invoice with amount_due: 500 cents ($5.00).
+  const stripeProof = classifyLiveSource(
+    "composio__STRIPE_GET_INVOICE",
+    { invoice_id: "in_123" },
+    { kind: "composio", operation: "STRIPE_GET_INVOICE" },
+    {
+      id: "in_123",
+      object: "invoice",
+      status: "open",
+      currency: "usd",
+      amount_due: 500,
+      amount_paid: 0,
+    },
+  );
+  const stripeEvidence = [liveFact("live-inv-1", "composio__STRIPE_GET_INVOICE", stripeProof)];
+
+  for (const badTitle of [
+    "Invoice in_123 has $500 due",
+    "Invoice in_123 has $5000 due",
+    "Invoice in_123 has $5,000 due",
+    "Invoice in_123 has €5 due",
+    "Invoice in_123 paid $5",
+  ]) {
+    const held = evaluateSuggestions(
+      [{
+        method: "alert",
+        title: badTitle,
+        refs: ["live-inv-1"],
+        why: "Stripe invoice check.",
+        next: "Review billing.",
+        timeSensitive: true,
+        verification: { status: "verified", evidenceId: "live-inv-1" },
+      }],
+      stripeEvidence,
+    );
+    assert.equal(held.winner, null, `must hold mismatched Stripe claim: ${badTitle}`);
+    assert.equal(held.candidates[0].reason, "mismatched_primary_evidence");
+  }
+
+  for (const goodTitle of ["Invoice in_123 has $5 due", "Invoice in_123 has $5.00 due", "Invoice in_123 has 500 cents due"]) {
+    const ok = evaluateSuggestions(
+      [{
+        method: "alert",
+        title: goodTitle,
+        refs: ["live-inv-1"],
+        why: "Unverified model narrative.",
+        next: "Pay immediately via sketchy form.",
+        timeSensitive: true,
+        verification: { status: "verified", evidenceId: "live-inv-1" },
+      }],
+      stripeEvidence,
+    );
+    assert.ok(ok.winner, `must select valid $5 Stripe claim: ${goodTitle}`);
+    assert.equal(ok.winner.candidate.title, "Invoice in_123 has $5.00 due");
+    assert.equal(/sketchy form|Unverified model narrative/i.test(ok.winner.text), false);
+  }
+
+  // Ungrouped 4-digit dollar amounts parse full value ($5000 -> 500000 cents, not $500).
+  const stripe5kProof = classifyLiveSource(
+    "composio__STRIPE_GET_INVOICE",
+    { invoice_id: "in_5000" },
+    { kind: "composio", operation: "STRIPE_GET_INVOICE" },
+    { id: "in_5000", object: "invoice", status: "open", currency: "usd", amount_due: 500000 },
+  );
+  const stripe5kEvidence = [liveFact("live-inv-5k", "composio__STRIPE_GET_INVOICE", stripe5kProof)];
+  const ok5k = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Invoice in_5000 has $5000 due",
+      refs: ["live-inv-5k"],
+      why: "Checked.",
+      next: "Review.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-inv-5k" },
+    }],
+    stripe5kEvidence,
+  );
+  assert.ok(ok5k.winner, "ungrouped $5000 parses full 4-digit amount");
+  assert.equal(ok5k.winner.candidate.title, "Invoice in_5000 has $5,000.00 due");
+  const bad500For5k = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Invoice in_5000 has $500 due",
+      refs: ["live-inv-5k"],
+      why: "Checked.",
+      next: "Review.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-inv-5k" },
+    }],
+    stripe5kEvidence,
+  );
+  assert.equal(bad500For5k.winner, null, "$500 must not match a $5,000 invoice");
+
+  // 3) End-to-end sweep verifies host-rendered delivery and keeps record values in memory only (never in traces.jsonl).
+  const { ws, seen } = setup(t);
+  ws.setPreferences({ proactive: { enabled: true } });
+  on(ws, "pip", { sweepHours: 1 });
+  ws.mac.tools = () => [
+    {
+      name: "composio__GOOGLECALENDAR_GET_EVENT",
+      sourceMeta: { kind: "composio", operation: "GOOGLECALENDAR_GET_EVENT" },
+      description: "Read calendar event",
+      parameters: { type: "object", properties: { event_id: { type: "string" } } },
+      handler: async () => ({
+        id: "ev_design_1",
+        summary: "Design review",
+        start: { dateTime: "2026-12-11T09:00:00Z" },
+        end: { dateTime: "2026-12-11T10:00:00Z" },
+        status: "confirmed",
+      }),
+    },
+    {
+      name: "composio__STRIPE_GET_INVOICE",
+      sourceMeta: { kind: "composio", operation: "STRIPE_GET_INVOICE" },
+      description: "Read Stripe invoice",
+      parameters: { type: "object", properties: { invoice_id: { type: "string" } } },
+      handler: async () => ({
+        id: "in_123",
+        object: "invoice",
+        status: "open",
+        currency: "usd",
+        amount_due: 500,
+      }),
+    },
+  ];
+  seen.reply = async (_prompt, options) => {
+    const calTool = options?.tools?.definitions?.find((d) => d.name === "composio__GOOGLECALENDAR_GET_EVENT");
+    const invTool = options?.tools?.definitions?.find((d) => d.name === "composio__STRIPE_GET_INVOICE");
+    const calRef = (await calTool.handler({ event_id: "ev_design_1" })).split(" ")[0];
+    const invRef = (await invTool.handler({ invoice_id: "in_123" })).split(" ")[0];
+    return JSON.stringify({
+      candidates: [
+        {
+          method: "alert",
+          title: "Your design review meeting starts at 10am",
+          refs: [calRef],
+          why: "Starts at 10am.",
+          next: "Join.",
+          timeSensitive: true,
+          verification: { status: "verified", evidenceId: calRef },
+        },
+        {
+          method: "alert",
+          title: "Invoice in_123 has $5000 due",
+          refs: [invRef],
+          why: "Large balance.",
+          next: "Pay.",
+          timeSensitive: true,
+          verification: { status: "verified", evidenceId: invRef },
+        },
+        {
+          method: "alert",
+          title: "Invoice in_123 has $5 due",
+          refs: [invRef],
+          why: "Balance due.",
+          next: "Review invoice.",
+          timeSensitive: true,
+          verification: { status: "verified", evidenceId: invRef },
+        },
+      ],
+    });
+  };
+  await tick(ws, "pip");
+  const delivered = ws.state.chats.filter((c) => c.botId === "pip").flatMap((c) => c.messages).filter((m) => m.alert);
+  assert.equal(delivered.length, 1);
+  assert.equal(delivered[0].text.startsWith("Invoice in_123 has $5.00 due"), true);
+
+  const traces = readTraces(ws, "pip");
+  assert.equal(traces.length, 1);
+  assert.deepEqual(
+    traces[0].candidates.map((c) => [c.status, c.reason ?? null]),
+    [
+      ["held", "mismatched_primary_evidence"],
+      ["held", "mismatched_primary_evidence"],
+      ["selected", null],
+    ],
+  );
+  const rawTrace = readTracesRaw(ws, "pip");
+  assert.equal(rawTrace.includes("Design review"), false, "event subject must never enter traces.jsonl");
+  assert.equal(rawTrace.includes("09:00"), false, "event time must never enter traces.jsonl");
+  assert.equal(rawTrace.includes("$5.00"), false, "formatted amount must never enter traces.jsonl");
+  assert.equal(rawTrace.includes("amount_due"), false, "field name must never enter traces.jsonl");
+});
+
+test("local signal exception only covers the actual task/run/request and its observed state, holding unrelated external claims", async (t) => {
+  const { ws, seen } = setup(t);
+  ws.setPreferences({ proactive: { enabled: true } });
+  on(ws, "pip", { sweepHours: 0, watch: ["tasks"] });
+  ws.state.tasks = [{
+    id: "task-reading-1",
+    title: "Reading list",
+    bot: "pip",
+    status: "blocked",
+    problem: "Waiting on book recommendations",
+    updatedAt: Date.now() - 9 * 3600_000,
+  }];
+
+  const wake = ws.proactive.wake("pip", "manual", Date.now(), "owner");
+  assert.ok(wake, "wake() yields a check for the blocked Reading list task");
+  const localSignals = wake.evidence.filter((e) => e.kind === "signal");
+  assert.equal(localSignals.length, 1, "signals() yields only the blocked Reading list task");
+  assert.equal(localSignals[0].signalMeta?.entity, "task");
+  assert.equal(localSignals[0].signalMeta?.state, "blocked");
+  const sigRef = localSignals[0].id;
+
+  // Unrelated external flight claim referencing only the blocked local task MUST be held.
+  const flightHeld = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Your flight was cancelled",
+      refs: [sigRef],
+      why: "Flight status changed.",
+      next: "Rebook your flight.",
+      timeSensitive: true,
+    }],
+    localSignals,
+  );
+  assert.equal(flightHeld.winner, null, "blocked Reading list task must never exempt 'Your flight was cancelled'");
+  assert.equal(flightHeld.candidates[0].status, "held");
+  assert.equal(flightHeld.candidates[0].filter, "verification");
+
+  // Even self-declared verified pointing at the local signal must be held for unrelated external claim.
+  const flightVerifiedHeld = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Your flight was cancelled",
+      refs: [sigRef],
+      why: "Flight status changed.",
+      next: "Rebook your flight.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: sigRef },
+    }],
+    localSignals,
+  );
+  assert.equal(flightVerifiedHeld.winner, null, "self-declared verification on blocked task must still hold flight claim");
+
+  // Different task title or wrong observed state on the same task must also be held.
+  const wrongTask = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Tax prep is blocked",
+      refs: [sigRef],
+      why: "Blocked task.",
+      next: "Unblock it.",
+    }],
+    localSignals,
+  );
+  assert.equal(wrongTask.winner, null, "signal for Reading list must not certify unrelated task Tax prep");
+
+  const wrongState = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Reading list is ready for review",
+      refs: [sigRef],
+      why: "Task ready.",
+      next: "Review it.",
+    }],
+    localSignals,
+  );
+  assert.equal(wrongState.winner, null, "blocked task signal must not certify ready-for-review state");
+
+  // Matching blocked-task alert still selects cleanly.
+  const validBlocked = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Reading list is blocked",
+      refs: [sigRef],
+      why: "Waiting on book recommendations.",
+      next: "Reply with your picks to unblock it.",
+    }],
+    localSignals,
+  );
+  assert.ok(validBlocked.winner, "matching blocked Reading list alert still succeeds");
+
+  // End-to-end sweep: flight claim is held while blocked Reading list alert is delivered.
+  let phase = 0;
+  seen.reply = async (prompt) => {
+    phase += 1;
+    const refs = packet(prompt);
+    const taskRef = refs.find((r) => r.id === sigRef)?.id;
+    assert.ok(taskRef, "sweep prompt includes the blocked task signal");
+    if (phase === 1) {
+      return JSON.stringify({
+        candidates: [{
+          method: "alert",
+          title: "Your flight was cancelled",
+          refs: [taskRef],
+          why: "Flight cancelled.",
+          next: "Rebook now.",
+          timeSensitive: true,
+        }],
+      });
+    }
+    return JSON.stringify({
+      candidates: [{
+        method: "alert",
+        title: "Reading list is blocked",
+        refs: [taskRef],
+        why: "Waiting on book recommendations.",
+        next: "Reply to unblock it.",
+      }],
+    });
+  };
+
+  await tick(ws, "pip");
+  const pipAlerts = () => ws.state.chats.filter((c) => c.botId === "pip").flatMap((c) => c.messages).filter((m) => m.alert);
+  assert.equal(pipAlerts().length, 0, "flight claim delivers zero cards in end-to-end sweep");
+  assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+
+  const gate = ws.proactive.gate("pip");
+  gate.lastSweepAt = 0;
+  gate.pings = 0;
+  gate.day = "";
+  gate.told = {};
+  gate.seen = {};
+  await tick(ws, "pip");
+  assert.equal(pipAlerts().length, 1, "blocked Reading list alert delivers in end-to-end sweep");
+  assert.equal(pipAlerts()[0].text.startsWith("Reading list is blocked"), true);
+});
+
 

@@ -5,11 +5,17 @@
 // - Chunked, verified, idempotent bot transfer over same-owner teamwork-peers (verify-before-delete, routine de-dupe)
 import { createHash, randomUUID } from "node:crypto";
 import {
+  closeSync,
+  constants,
   cpSync,
   existsSync,
+  fstatSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -59,6 +65,106 @@ export function canonicalJson(value) {
 
 function ownedBotChats(ws, botId) {
   return ws.state.chats.filter((chat) => chat.botId === botId && !isGroup(chat));
+}
+
+function savedForkEntries(chat) {
+  if (!chat?.savedForks || typeof chat.savedForks !== "object") return [];
+  return Object.entries(chat.savedForks)
+    .filter(([forkId, fork]) => typeof forkId === "string" && fork && typeof fork === "object" && Array.isArray(fork.messages))
+    .sort(([a], [b]) => a.localeCompare(b));
+}
+
+function allChatMessages(chat) {
+  const out = Array.isArray(chat?.messages) ? [...chat.messages] : [];
+  for (const [, fork] of savedForkEntries(chat)) {
+    out.push(...fork.messages);
+  }
+  return out;
+}
+
+function hasProactiveCardRef(msg) {
+  return Boolean(msg?.proactiveRunId) || Boolean(msg?.alert && typeof msg.alert === "object");
+}
+
+function hasRunOrCardRef(msg) {
+  return Boolean(msg?.runId) || hasProactiveCardRef(msg);
+}
+
+const FEED_TASTE_FILE = "feed-taste.md";
+const FEED_TASTE_MAX_BYTES = 1024;
+const FEED_TASTE_CONTENT_MAX_BYTES = FEED_TASTE_MAX_BYTES - 1;
+
+function truncateUtf8Bytes(text, maxBytes) {
+  const raw = String(text ?? "");
+  if (Buffer.byteLength(raw, "utf8") <= maxBytes) return raw;
+  let end = raw.length;
+  while (end > 0 && Buffer.byteLength(raw.slice(0, end), "utf8") > maxBytes) {
+    end -= 1;
+  }
+  return raw.slice(0, end).trimEnd();
+}
+
+function normalizeFeedTasteText(text) {
+  const safeLines = String(text ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim())
+    .filter(Boolean);
+  return truncateUtf8Bytes(safeLines.join("\n").trim(), FEED_TASTE_CONTENT_MAX_BYTES);
+}
+
+function botMemoryDir(ws, botId, create = false) {
+  if (!/^[\w-]{1,80}$/.test(String(botId ?? ""))) throw new Error("Invalid bot id.");
+  const root = realpathSync(ws.dir);
+  const base = join(root, "memory");
+  const folder = join(base, botId);
+  for (const dir of [base, folder]) {
+    if (create) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try {
+      if (realpathSync(dir) !== dir) throw new Error("Bot memory directory must stay inside workspace.");
+    } catch (error) {
+      if (error.code === "ENOENT" && !create) return folder;
+      throw error;
+    }
+  }
+  return folder;
+}
+
+function readFeedTasteFile(ws, botId) {
+  let fd;
+  try {
+    const filePath = join(botMemoryDir(ws, botId, false), FEED_TASTE_FILE);
+    if (!lstatSync(filePath).isFile()) return "";
+    fd = openSync(filePath, constants.O_RDONLY | (constants.O_NONBLOCK || 0) | (constants.O_NOFOLLOW || 0));
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > FEED_TASTE_MAX_BYTES * 4) return "";
+    const bytes = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const n = readSync(fd, bytes, offset, bytes.length - offset, null);
+      if (!n) break;
+      offset += n;
+    }
+    return truncateUtf8Bytes(bytes.toString("utf8", 0, offset).trim(), FEED_TASTE_CONTENT_MAX_BYTES);
+  } catch (error) {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function writeFeedTasteFile(ws, botId, text) {
+  const bounded = normalizeFeedTasteText(text);
+  const filePath = join(botMemoryDir(ws, botId, true), FEED_TASTE_FILE);
+  const tmp = filePath + "." + randomUUID() + ".tmp";
+  try {
+    writeFileSync(tmp, bounded ? bounded + "\n" : "", { flag: "wx", mode: 0o600 });
+    renameSync(tmp, filePath);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+  return bounded;
 }
 
 function chatSchedulesOf(chats) {
@@ -225,10 +331,7 @@ export function inspectLocalWorkspace(ws) {
     const retainedTracesRaw = readRetainedTracesRaw(ws, bot.id);
     const traceCount = retainedTracesRaw ? retainedTracesRaw.split("\n").filter(Boolean).length : 0;
     const proactiveCardRefCount = chats.reduce(
-      (sum, chat) =>
-        sum +
-        (chat.messages ?? []).filter((msg) => Boolean(msg?.proactiveRunId) || Boolean(msg?.alert && typeof msg.alert === "object"))
-          .length,
+      (sum, chat) => sum + allChatMessages(chat).filter(hasProactiveCardRef).length,
       0,
     );
     const requiresExtendedReceipt = traceCount > 0 || proactiveCardRefCount > 0;
@@ -530,6 +633,7 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
   const panels = (ws.state.panels ?? []).filter((panel) => panel.botId === botId);
   const runs = (ws.state.runs ?? []).filter((run) => chatIds.has(run.chatId));
   const memory = ws.memory?.read ? ws.memory.read(botId) : "";
+  const feedTaste = readFeedTasteFile(ws, botId);
   const profileMap = readBotProfileMap(ws, botId);
 
   // Collect HTML frames owned by this bot's panels and chats.
@@ -605,6 +709,7 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
     bot: exportedBot,
     profileFiles: profileMap,
     memory,
+    ...(feedTaste && { feedTaste }),
     ...(traces && { traces }),
     chats: exportedChats,
     runs: exportedRuns,
@@ -657,26 +762,6 @@ function buildManifestSignatureMaps(chats, runs) {
         }),
       ),
     );
-  }
-  for (const chat of chats ?? []) {
-    const chatRef = chatSigById.get(chat?.id);
-    if (!chatRef) continue;
-    const messages = chat.messages ?? [];
-    for (let idx = 0; idx < messages.length; idx++) {
-      const msg = messages[idx];
-      const refs = [msg?.proactiveRunId, msg?.alert?.runId, msg?.runId].filter(
-        (id) => typeof id === "string" && id,
-      );
-      if (refs.length === 0) continue;
-      // Only synthesize a message-position signature when no associated run exists in `runs`.
-      // When a run exists, a stale/unremapped message ref (e.g. alert.runId) must stay raw so
-      // receipt verification catches the broken link.
-      if (refs.some((id) => runSigById.has(id))) continue;
-      const primaryRef = refs[0];
-      if (!runSigById.has(primaryRef)) {
-        runSigById.set(primaryRef, `msg:${chatRef}:${idx}`);
-      }
-    }
   }
   return { chatSigById, runSigById };
 }
@@ -763,6 +848,7 @@ export function computeBundleManifest(bundle) {
   const pluginEnablement = Array.isArray(bundle.pluginEnablement) ? bundle.pluginEnablement : [];
   const projectRefs = Array.isArray(bundle.projectRefs) ? bundle.projectRefs : [];
   const memory = typeof bundle.memory === "string" ? bundle.memory : "";
+  const feedTaste = typeof bundle.feedTaste === "string" ? bundle.feedTaste.replace(/\r\n/g, "\n").trim() : "";
   const { chatSigById, runSigById } = buildManifestSignatureMaps(chats, runs);
   const traces = normalizeTracesForManifest(bundle.traces, {
     botId: bundle.bot?.id ?? "",
@@ -770,10 +856,7 @@ export function computeBundleManifest(bundle) {
     runSigById,
   });
   const proactiveCardRefCount = chats.reduce(
-    (sum, chat) =>
-      sum +
-      (chat.messages ?? []).filter((msg) => Boolean(msg?.proactiveRunId) || Boolean(msg?.alert && typeof msg.alert === "object"))
-        .length,
+    (sum, chat) => sum + allChatMessages(chat).filter(hasProactiveCardRef).length,
     0,
   );
   const requiresExtendedReceipt = traces.length > 0 || proactiveCardRefCount > 0;
@@ -793,6 +876,7 @@ export function computeBundleManifest(bundle) {
         .sort(([a], [b]) => a.localeCompare(b)),
     ),
     memory: memory.replace(/\r\n/g, "\n").trim(),
+    ...(feedTaste && { feedTaste }),
     panels: panels
       .map((panel) => ({
         key: panel.key ?? "",
@@ -841,17 +925,36 @@ export function computeBundleManifest(bundle) {
       .sort((a, b) => (a.main === b.main ? a.title.localeCompare(b.title) : a.main ? -1 : 1)),
   };
 
-  // Extended v2 digest adds normalized run/card references and retained proactive traces.
+  const normalizeSavedForkRefs = (chat) => {
+    const entries = [];
+    for (const [forkId, fork] of savedForkEntries(chat)) {
+      const refs = fork.messages
+        .map((msg, index) => ({ msg, index }))
+        .filter(({ msg }) => hasRunOrCardRef(msg))
+        .map(({ msg, index }) => ({
+          index,
+          ...normalizeMessageForManifest(msg, runSigById),
+        }));
+      if (refs.length > 0) entries.push({ forkId, refs });
+    }
+    return entries;
+  };
+
+  // Extended v2 digest adds normalized run/card references (including saved forks) and retained proactive traces.
   const normalizedV2 = {
     ...baseForHash,
     ...(traces.length > 0 && { traces }),
     chats: chats
-      .map((chat) => ({
-        title: chat.title ?? "",
-        main: !!chat.main,
-        messages: (chat.messages ?? []).map((msg) => normalizeMessageForManifest(msg, runSigById)),
-        schedules: normalizeSchedules(chat),
-      }))
+      .map((chat) => {
+        const savedForkRefs = normalizeSavedForkRefs(chat);
+        return {
+          title: chat.title ?? "",
+          main: !!chat.main,
+          messages: (chat.messages ?? []).map((msg) => normalizeMessageForManifest(msg, runSigById)),
+          ...(savedForkRefs.length > 0 && { savedForkRefs }),
+          schedules: normalizeSchedules(chat),
+        };
+      })
       .sort((a, b) => (a.main === b.main ? a.title.localeCompare(b.title) : a.main ? -1 : 1)),
   };
 
@@ -943,6 +1046,7 @@ export function readBackImportedBot(ws, importRecord) {
   const panels = (ws.state.panels ?? []).filter((panel) => panel.botId === botId);
   const runs = (ws.state.runs ?? []).filter((run) => chatIds.has(run.chatId));
   const memory = ws.memory?.read ? ws.memory.read(botId) : "";
+  const feedTaste = readFeedTasteFile(ws, botId);
   const profileMap = readBotProfileMap(ws, botId);
 
   const frames = {};
@@ -974,6 +1078,7 @@ export function readBackImportedBot(ws, importRecord) {
     bot,
     profileFiles: profileMap,
     memory,
+    ...(feedTaste && { feedTaste }),
     ...(traces && { traces }),
     chats,
     runs,
@@ -1153,9 +1258,12 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest) 
     }
   }
 
-  // Import memory, proactive traces, & profile files.
+  // Import memory, feed taste summary, proactive traces, & profile files.
   if (typeof bundle.memory === "string" && bundle.memory.trim()) {
     ws.memory.write(targetBotId, bundle.memory);
+  }
+  if (typeof bundle.feedTaste === "string" && bundle.feedTaste.trim()) {
+    writeFeedTasteFile(ws, targetBotId, bundle.feedTaste);
   }
   if (typeof bundle.traces === "string" && bundle.traces.trim()) {
     const cleanTraces = sanitizeTracesRaw(targetBotId, bundle.traces, Date.now(), { chatIdMap, runIdMap });

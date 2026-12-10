@@ -90,23 +90,75 @@ export function signals(state, requests, watch, now, scope, keep = new Set()) {
       if ((!failed && !open) || !scope.run(run)) continue;
       const key = (failed ? "run:" : "stopped:") + run.id;
       if (now - (run.finished ?? run.time ?? 0) > RUN_WINDOW && !keep.has(key)) continue;
-      const title = "“" + String(run.title ?? "").slice(0, 100) + "”";
-      if (failed) out.push({ key, text: (run.taskId ? "Task " : "Routine ") + title + (run.status === "Needs you" ? " needs the person" : " failed") + (run.detail ? ": " + String(run.detail).slice(0, 200) : ".") });
+      const rawTitle = String(run.title ?? "").slice(0, 100);
+      const title = "“" + rawTitle + "”";
+      if (failed) {
+        const detail = run.detail ? String(run.detail).slice(0, 200) : "";
+        out.push({
+          key,
+          text: (run.taskId ? "Task " : "Routine ") + title + (run.status === "Needs you" ? " needs the person" : " failed") + (detail ? ": " + detail : "."),
+          signalMeta: {
+            entity: run.taskId ? "task" : "routine",
+            entityId: String(run.taskId ?? run.id ?? ""),
+            runId: String(run.id ?? ""),
+            title: rawTitle,
+            state: run.status === "Needs you" ? "needs_you" : "failed",
+            ...(detail && { detail }),
+          },
+        });
+      }
       // A turn that stopped part-way is raised only while it is the last thing that happened in its chat.
-      else if (latest.get(run.chatId) === run) out.push({ key, text: "A turn " + title + " stopped with " + open + (open === 1 ? " step" : " steps") + " left of its plan." });
+      else if (latest.get(run.chatId) === run) {
+        out.push({
+          key,
+          text: "A turn " + title + " stopped with " + open + (open === 1 ? " step" : " steps") + " left of its plan.",
+          signalMeta: {
+            entity: "turn",
+            entityId: String(run.id ?? ""),
+            runId: String(run.id ?? ""),
+            title: rawTitle,
+            state: "stopped",
+            openSteps: open,
+          },
+        });
+      }
     }
   }
   if (watch.includes("tasks"))
     for (const task of state.tasks ?? []) {
       const needsPerson = task.status === "blocked" || (task.status === "review" && !task.reviewerBotId);
       if (!needsPerson || now - (task.updatedAt ?? 0) < TASK_WAIT || !scope.task(task)) continue;
-      out.push({ key: "task:" + task.id + ":" + task.status + ":" + task.updatedAt, text: "Task “" + task.title.slice(0, 100) + "” has waited in " + (task.status === "review" ? "Review" : "Blocked") + " since " + new Date(task.updatedAt).toISOString() + (task.problem ? " (" + String(task.problem).slice(0, 200) + ")" : "") + "." });
+      const rawTitle = String(task.title ?? "").slice(0, 100);
+      const detail = task.problem ? String(task.problem).slice(0, 200) : "";
+      out.push({
+        key: "task:" + task.id + ":" + task.status + ":" + task.updatedAt,
+        text: "Task “" + rawTitle + "” has waited in " + (task.status === "review" ? "Review" : "Blocked") + " since " + new Date(task.updatedAt).toISOString() + (detail ? " (" + detail + ")" : "") + ".",
+        signalMeta: {
+          entity: "task",
+          entityId: String(task.id ?? ""),
+          title: rawTitle,
+          state: task.status === "review" ? "review" : "blocked",
+          ...(detail && { detail }),
+        },
+      });
     }
   if (watch.includes("requests"))
     for (const request of requests ?? []) {
       const asked = request.time ?? request.createdAt;
       if (!scope.request(request) || (asked != null && now - asked < REQUEST_WAIT)) continue;
-      out.push({ key: "request:" + request.id, text: "A bot is waiting for the person to answer " + (request.kind === "permission" ? "an approval" : "a question") + ": " + String(request.title ?? "").slice(0, 160) });
+      const rawTitle = String(request.title ?? "").slice(0, 160);
+      const requestKind = request.kind === "permission" ? "approval" : "question";
+      out.push({
+        key: "request:" + request.id,
+        text: "A bot is waiting for the person to answer " + (requestKind === "approval" ? "an approval" : "a question") + ": " + rawTitle,
+        signalMeta: {
+          entity: "request",
+          entityId: String(request.id ?? ""),
+          title: rawTitle,
+          state: "waiting",
+          requestKind,
+        },
+      });
     }
   return out;
 }
@@ -534,7 +586,7 @@ export class Proactive {
     const review = config.watch.includes("context") && gate.review?.at <= now ? gate.review : null;
     if (trigger !== "manual" && !fresh.length && !changed && !sweep && !review) return null;
     const reason = trigger === "manual" ? "check" : fresh.length ? "signals" : review ? "review" : changed ? "context" : "sweep";
-    const evidence = [...fresh.map((s) => ({ ...fact("signal", s.key, s.text), key: s.key })), ...personal];
+    const evidence = [...fresh.map((s) => ({ ...fact("signal", s.key, s.text), key: s.key, ...(s.signalMeta && { signalMeta: s.signalMeta }) })), ...personal];
     return { person, at: now, reason, signals: fresh.length, sweep, evidence, contextKey, keys: fresh.map((s) => s.key), ...(review && { review }) };
   }
   prompt(botId, check) {

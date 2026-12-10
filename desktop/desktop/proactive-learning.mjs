@@ -184,23 +184,63 @@ const RECORD_BOOL_STATUS_KEYS = {
   shipped: ["shipped", null],
   confirmed: ["confirmed", null],
 };
-const RECORD_WHEN_KEYS = new Set([
-  "start", "start_time", "starttime", "datetime", "date_time", "end", "end_time", "endtime",
-  "due", "due_date", "duedate", "due_at", "departure", "departure_time", "boarding",
-  "boarding_time", "arrival", "arrival_time", "scheduled_at", "scheduled", "eta",
-  "estimated_delivery", "time", "date", "expires_at", "renewal_date",
-]);
+const RECORD_TIME_FIELD_ROLES = {
+  start: "start", start_time: "start", starttime: "start", starts_at: "start", begin: "start", begin_time: "start",
+  end: "end", end_time: "end", endtime: "end", ends_at: "end", finish: "end", finish_time: "end",
+  due: "due", due_date: "due", duedate: "due", due_at: "due", deadline: "due", expires_at: "due", renewal_date: "due",
+  departure: "departure", departure_time: "departure", departs_at: "departure", scheduled_departure: "departure", estimated_departure: "departure",
+  arrival: "arrival", arrival_time: "arrival", arrives_at: "arrival", scheduled_arrival: "arrival", estimated_arrival: "arrival", eta: "arrival", estimated_delivery: "arrival",
+  boarding: "boarding", boarding_time: "boarding", boards_at: "boarding",
+  datetime: "scheduled", date_time: "scheduled", scheduled_at: "scheduled", scheduled: "scheduled", time: "scheduled", date: "scheduled",
+};
 const RECORD_LOCATION_KEYS = new Set([
   "location", "gate", "terminal", "venue", "room", "suite", "platform", "airport", "origin", "destination",
 ]);
-const RECORD_AMOUNT_KEYS = new Set([
-  "amount", "amount_due", "amount_paid", "amount_remaining", "total", "total_price", "balance", "subtotal", "price", "charge",
+const RECORD_AMOUNT_ROLES = {
+  amount_due: "due",
+  amount_paid: "paid",
+  amount_remaining: "remaining",
+  balance: "balance",
+  balance_cents: "balance",
+  subtotal: "subtotal",
+  subtotal_cents: "subtotal",
+  amount_refunded: "refund",
+  refund_amount: "refund",
+  amount: "total",
+  unit_amount: "total",
+  amount_capturable: "total",
+  amount_received: "paid",
+  total: "total",
+  total_price: "total",
+  total_cents: "total",
+  amount_cents: "total",
+  price: "total",
+  price_cents: "total",
+  charge: "total",
+};
+const MINOR_UNIT_CONNECTORS = new Set(["stripe", "square", "braintree", "adyen"]);
+const MINOR_UNIT_OBJECT_TYPES = new Set([
+  "invoice", "charge", "payment_intent", "subscription", "payout", "refund", "credit_note", "checkout.session", "invoiceitem",
 ]);
+const MINOR_UNIT_AMOUNT_KEYS = new Set([
+  "amount_due", "amount_paid", "amount_remaining", "unit_amount", "amount_capturable", "amount_received",
+  "amount_refunded", "total_cents", "amount_cents", "price_cents", "subtotal_cents", "balance_cents",
+]);
+const ZERO_DECIMAL_CURRENCIES = new Set([
+  "BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF",
+]);
+const THREE_DECIMAL_CURRENCIES = new Set(["BHD", "JOD", "KWD", "OMR", "TND"]);
+const ISO_CURRENCY_CODES = new Set([
+  "USD", "EUR", "GBP", "CAD", "AUD", "CHF", "NZD", "SGD", "HKD", "MXN", "JPY", "KRW", "BRL", "INR",
+  "SEK", "NOK", "DKK", "PLN", "CZK", "ILS", "ZAR", "AED", "SAR", "BHD", "JOD", "KWD", "OMR", "TND",
+]);
+const SUBJECT_KEYS_PRIORITY = ["summary", "title", "subject", "event_name", "name", "headline", "event"];
 const RECORD_LABEL_KEYS = new Set([
-  "title", "summary", "subject", "name", "detail", "reason", "status_detail", "headline", "event",
+  "title", "summary", "subject", "event_name", "name", "detail", "reason", "status_detail", "headline", "event",
+  "customer_name", "merchant", "vendor", "organizer", "airline", "carrier", "product", "repo", "repository", "project",
 ]);
 const RECORD_SUBOBJECT_KEYS = new Set([
-  "fulfillment", "shipment", "payment", "departure", "arrival", "start", "end", "attributes",
+  "fulfillment", "shipment", "payment", "attributes",
 ]);
 const LABEL_STOP_WORDS = new Set([
   "this", "that", "with", "from", "your", "have", "been", "were", "will", "into", "about",
@@ -208,6 +248,61 @@ const LABEL_STOP_WORDS = new Set([
   "flights", "task", "tasks", "status", "state", "check", "today", "tomorrow", "shows",
   "showed", "currently", "item", "items", "record", "records", "account", "primary", "source",
 ]);
+const SUBJECT_STOP_WORDS = new Set([
+  "a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "by", "with", "from", "about", "into",
+  "your", "my", "our", "their", "his", "her", "its", "this", "that", "these", "those",
+  "is", "are", "was", "were", "be", "been", "being", "has", "have", "had", "do", "does", "did",
+  "will", "would", "shall", "should", "can", "could", "may", "might", "must",
+]);
+const GENERIC_CLAIM_WORDS = new Set([
+  ...SUBJECT_STOP_WORDS,
+  "it", "as", "up", "out", "off", "not", "no", "all", "both", "one", "now", "still", "just", "already", "yet", "soon",
+  "today", "tomorrow", "tonight", "yesterday", "morning", "afternoon", "evening", "next", "last", "upcoming", "new", "latest", "current", "recent",
+  "order", "orders", "shipment", "shipments", "package", "packages", "parcel", "delivery", "tracking",
+  "event", "events", "meeting", "meetings", "appointment", "appointments", "call", "calls", "session", "sessions", "calendar", "invite", "schedule",
+  "flight", "flights", "plane", "trip", "boarding", "gate", "terminal", "platform", "room", "suite", "track",
+  "invoice", "invoices", "bill", "bills", "billing", "payment", "payments", "charge", "charges", "balance", "subtotal", "total", "refund", "account", "subscription",
+  "issue", "issues", "ticket", "tickets", "pull", "request", "requests", "pr", "task", "tasks", "routine", "routines", "turn", "plan", "step", "steps",
+  "item", "items", "record", "records", "status", "state", "update", "alert", "notice", "reminder", "attention", "check", "confirm", "needs", "need",
+  "starts", "start", "starting", "started", "begins", "begin", "beginning", "began", "ends", "end", "ending", "ended", "finishes", "finish", "runs", "running",
+  "departs", "depart", "departing", "departed", "departure", "leaves", "leaving", "arrives", "arrive", "arriving", "arrived", "arrival", "boards", "board",
+  "due", "owed", "owing", "remaining", "left", "paid", "unpaid", "open", "closed", "resolved", "pending", "overdue", "delayed", "late",
+  "cancelled", "canceled", "cancellation", "void", "voided", "delivered", "fulfilled", "shipped", "transit", "dispatched",
+  "confirmed", "rescheduled", "moved", "changed", "postponed", "blocked", "waiting", "stopped", "failed", "failing", "declined", "refunded", "ready", "active", "past",
+  "am", "pm", "noon", "midnight", "until", "til", "through", "between", "around", "before", "after",
+  "usd", "eur", "gbp", "cad", "aud", "chf", "nzd", "sgd", "hkd", "mxn", "jpy", "krw", "brl", "inr",
+  "dollar", "dollars", "cent", "cents", "euro", "euros", "pound", "pounds", "yen",
+  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "mon", "tue", "wed", "thu", "fri", "sat", "sun",
+  "jan", "january", "feb", "february", "mar", "march", "apr", "april", "may", "jun", "june", "jul", "july", "aug", "august",
+  "sep", "sept", "september", "oct", "october", "nov", "november", "dec", "december",
+]);
+const CONNECTOR_DISPLAY_NAMES = {
+  googlecalendar: "Google Calendar",
+  outlookcalendar: "Outlook Calendar",
+  applecalendar: "Calendar",
+  cal: "Calendar",
+  calendly: "Calendly",
+  stripe: "Stripe",
+  shopify: "Shopify",
+  github: "GitHub",
+  linear: "Linear",
+  jira: "Jira",
+  asana: "Asana",
+  trello: "Trello",
+  notion: "Notion",
+  quickbooks: "QuickBooks",
+  xero: "Xero",
+  square: "Square",
+  paypal: "PayPal",
+  shippo: "Shippo",
+  easypost: "EasyPost",
+  fedex: "FedEx",
+  ups: "UPS",
+  usps: "USPS",
+  dhl: "DHL",
+  flightaware: "FlightAware",
+  amadeus: "Amadeus",
+};
 const MONTHS_BY_PREFIX = {
   jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
   jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12",
@@ -452,6 +547,17 @@ function pad2(n) {
   return String(n).padStart(2, "0");
 }
 
+function formatClockToken(token) {
+  const m = /^t:(\d{2}):(\d{2})$/.exec(String(token ?? ""));
+  if (!m) return "";
+  const h24 = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isFinite(h24) || !Number.isFinite(min)) return "";
+  const period = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 || 12;
+  return `${h12}:${pad2(min)} ${period}`;
+}
+
 function extractClockTimeTokens(text) {
   if (typeof text !== "string" || !text) return [];
   const out = new Set();
@@ -467,12 +573,6 @@ function extractClockTimeTokens(text) {
     const hour = Number(m[1]);
     const min = Number(m[2]);
     out.add(`t:${pad2(hour)}:${pad2(min)}`);
-  }
-  for (const m of text.matchAll(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})\b/gi)) {
-    const parsed = new Date(m[0]);
-    if (Number.isFinite(parsed.getTime())) {
-      out.add(`t:${pad2(parsed.getHours())}:${pad2(parsed.getMinutes())}`);
-    }
   }
   return [...out];
 }
@@ -505,30 +605,289 @@ function extractDateAndWeekdayTokens(text) {
   return [...out];
 }
 
-function extractScheduleTokens(text) {
-  return [...new Set([...extractClockTimeTokens(text), ...extractDateAndWeekdayTokens(text)])];
+function inferTimeRoleBefore(prefix) {
+  const tail = String(prefix ?? "").slice(-40).toLowerCase();
+  if (/(?:\b(?:ends?|ending|finish(?:es|ing)?)\s+(?:at|by|on)?|\b(?:until|til|through))\s*$/.test(tail)) return "end";
+  if (/(?:\b(?:starts?|starting|begins?|beginning)\s+(?:at|by|on)?|\bfrom)\s*$/.test(tail)) return "start";
+  if (/\b(?:departs?|departing|departure|leaves?|leaving)\s*(?:at|by|on)?\s*$/.test(tail)) return "departure";
+  if (/\b(?:arrives?|arriving|arrival|lands?|landing|eta)\s*(?:at|by|on)?\s*$/.test(tail)) return "arrival";
+  if (/\b(?:boards?|boarding)\s*(?:at|by)?\s*$/.test(tail)) return "boarding";
+  if (/\b(?:due|deadline|expires?|expiring|renews?|renewal)\s*(?:at|by|on)?\s*$/.test(tail)) return "due";
+  return "default";
+}
+
+function extractRoleTaggedClockClaims(text) {
+  if (typeof text !== "string" || !text) return [];
+  const matches = [];
+  const addMatch = (start, end, token) => {
+    if (matches.some((m) => start < m.end && end > m.start)) return;
+    matches.push({ start, end, token, kind: "clock", role: inferTimeRoleBefore(text.slice(0, start)) });
+  };
+  for (const m of text.matchAll(/\b(noon|midnight)\b/gi)) {
+    addMatch(m.index, m.index + m[0].length, m[1].toLowerCase() === "noon" ? "t:12:00" : "t:00:00");
+  }
+  for (const m of text.matchAll(/\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)\b/gi)) {
+    let hour = Number(m[1]) % 12;
+    if (m[3].toLowerCase() === "pm") hour += 12;
+    const min = m[2] ? Number(m[2]) : 0;
+    addMatch(m.index, m.index + m[0].length, `t:${pad2(hour)}:${pad2(min)}`);
+  }
+  for (const m of text.matchAll(/(?:^|[\sT(])([01]?\d|2[0-3]):([0-5]\d)(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?!\s*(?:am|pm)\b)/gi)) {
+    const offset = m[0].length - m[0].trimStart().length;
+    const start = m.index + (/^[\sT(]/.test(m[0]) ? 1 : offset);
+    const end = m.index + m[0].length;
+    const hour = Number(m[1]);
+    const min = Number(m[2]);
+    addMatch(start, end, `t:${pad2(hour)}:${pad2(min)}`);
+  }
+  matches.sort((a, b) => a.start - b.start);
+  for (let i = 1; i < matches.length; i += 1) {
+    const between = text.slice(matches[i - 1].end, matches[i].start);
+    if (/^\s*(?:to|-|–|—|until|til|through)\s*$/i.test(between)) {
+      if (matches[i - 1].role === "default") matches[i - 1].role = "start";
+      matches[i].role = "end";
+    }
+  }
+  return matches.map(({ token, kind, role }) => ({ token, kind, role }));
+}
+
+function extractRoleTaggedDateClaims(text) {
+  if (typeof text !== "string" || !text) return [];
+  const out = [];
+  const seen = new Set();
+  const push = (token, role) => {
+    const key = `${role}|${token}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ token, kind: "date", role });
+  };
+  for (const m of text.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      const role = inferTimeRoleBefore(text.slice(0, m.index));
+      push(`d:${m[1]}-${m[2]}-${m[3]}`, role);
+    }
+  }
+  for (const m of text.matchAll(
+    /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/gi,
+  )) {
+    const month = MONTHS_BY_PREFIX[m[1].slice(0, 3).toLowerCase()];
+    const day = Number(m[2]);
+    if (month && day >= 1 && day <= 31) {
+      const role = inferTimeRoleBefore(text.slice(0, m.index));
+      push(`md:${month}-${pad2(day)}`, role);
+    }
+  }
+  for (const m of text.matchAll(/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/gi)) {
+    const wd = WEEKDAY_MAP[m[1].toLowerCase()];
+    if (wd) {
+      const role = inferTimeRoleBefore(text.slice(0, m.index));
+      push(`w:${wd}`, role);
+    }
+  }
+  return out;
+}
+
+function currencyDecimals(code) {
+  const upper = String(code ?? "").trim().toUpperCase();
+  if (ZERO_DECIMAL_CURRENCIES.has(upper)) return 0;
+  if (THREE_DECIMAL_CURRENCIES.has(upper)) return 3;
+  return 2;
+}
+
+function normalizeCurrencyCode(raw) {
+  const upper = String(raw ?? "").trim().toUpperCase();
+  return ISO_CURRENCY_CODES.has(upper) ? upper : "";
+}
+
+function currencyFromSymbol(sym) {
+  switch (sym) {
+    case "$":
+    case "US$": return "USD";
+    case "CA$": return "CAD";
+    case "A$": return "AUD";
+    case "NZ$": return "NZD";
+    case "HK$": return "HKD";
+    case "S$": return "SGD";
+    case "€": return "EUR";
+    case "£": return "GBP";
+    case "¥": return "JPY";
+    default: return "";
+  }
+}
+
+function formatMinorAmount(minorUnits, currency, decimals) {
+  if (!Number.isFinite(minorUnits)) return "";
+  const dec = Number.isInteger(decimals) ? decimals : currencyDecimals(currency);
+  const factor = 10 ** dec;
+  const neg = minorUnits < 0 ? "-" : "";
+  const absMajor = Math.abs(minorUnits) / factor;
+  const formattedNum = absMajor.toLocaleString("en-US", {
+    minimumFractionDigits: dec,
+    maximumFractionDigits: dec,
+  });
+  const code = normalizeCurrencyCode(currency);
+  if (code === "USD") return `${neg}$${formattedNum}`;
+  if (code === "EUR") return `${neg}€${formattedNum}`;
+  if (code === "GBP") return `${neg}£${formattedNum}`;
+  if (code === "JPY") return `${neg}¥${formattedNum}`;
+  if (code) return `${neg}${code} ${formattedNum}`;
+  return `${neg}${formattedNum}`;
+}
+
+function inferAmountRoleAround(text, start, end) {
+  const before = text.slice(Math.max(0, start - 36), start).toLowerCase();
+  const after = text.slice(end, Math.min(text.length, end + 24)).toLowerCase();
+  const ctx = `${before} ${after}`;
+  if (/\b(?:refunded|refund)\b/.test(ctx)) return "refund";
+  if (/\bsubtotal\b/.test(ctx)) return "subtotal";
+  if (/\b(?:paid|received|settled)\b/.test(ctx)) return "paid";
+  if (/\b(?:remaining|left\s+to\s+pay)\b/.test(ctx)) return "remaining";
+  if (/\bbalance\b/.test(ctx)) return "balance";
+  if (/\b(?:due|owed|owing|payable|overdue)\b/.test(ctx)) return "due";
+  if (/\b(?:total|charged|charge|billed|costs?|price)\b/.test(ctx)) return "total";
+  return "any";
+}
+
+function extractAssertedAmounts(text) {
+  if (typeof text !== "string" || !text) return [];
+  const spans = [];
+  const add = (start, end, currency, minorUnits, decimals, role, isMinorLiteral = false) => {
+    if (!Number.isFinite(minorUnits)) return;
+    if (spans.some((s) => start < s.end && end > s.start)) return;
+    spans.push({ start, end, currency, minorUnits, decimals, role, isMinorLiteral });
+  };
+  const numSrc = "((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?)(?![\\d,])";
+  const isoSrc = "(USD|EUR|GBP|CAD|AUD|CHF|NZD|SGD|HKD|MXN|JPY|KRW|BRL|INR|SEK|NOK|DKK|PLN|CZK|ILS|ZAR|AED|SAR|BHD|JOD|KWD|OMR|TND)";
+  const prefixRe = new RegExp(`(?:(CA\\$|US\\$|A\\$|NZ\\$|HK\\$|S\\$|[$€£¥])|\\b${isoSrc}\\b)\\s*${numSrc}(?:\\s*\\b${isoSrc}\\b)?`, "gi");
+  for (const m of text.matchAll(prefixRe)) {
+    const sym = m[1] || "";
+    const preCode = m[2] ? normalizeCurrencyCode(m[2]) : "";
+    const numStr = m[3];
+    const postCode = m[4] ? normalizeCurrencyCode(m[4]) : "";
+    let currency = preCode || currencyFromSymbol(sym);
+    if (postCode) {
+      if (preCode && preCode !== postCode) continue;
+      if (sym && sym !== "$" && currencyFromSymbol(sym) !== postCode) continue;
+      currency = postCode;
+    }
+    const major = Number(numStr.replace(/,/g, ""));
+    if (!Number.isFinite(major)) continue;
+    const decimals = currencyDecimals(currency);
+    const minorUnits = Number((major * (10 ** decimals)).toFixed(4));
+    const role = inferAmountRoleAround(text, m.index, m.index + m[0].length);
+    add(m.index, m.index + m[0].length, currency, minorUnits, decimals, role, false);
+  }
+  const suffixRe = new RegExp(`\\b${numSrc}\\s*(${isoSrc.slice(1, -1)}|dollars?|euros?|pounds?|yen|cents?)\\b`, "gi");
+  for (const m of text.matchAll(suffixRe)) {
+    const numStr = m[1];
+    const unitRaw = m[2].toLowerCase();
+    const numeric = Number(numStr.replace(/,/g, ""));
+    if (!Number.isFinite(numeric)) continue;
+    const role = inferAmountRoleAround(text, m.index, m.index + m[0].length);
+    if (unitRaw === "cent" || unitRaw === "cents") {
+      add(m.index, m.index + m[0].length, "", Number(numeric.toFixed(4)), 2, role, true);
+      continue;
+    }
+    let currency = normalizeCurrencyCode(unitRaw);
+    if (!currency) {
+      if (unitRaw.startsWith("dollar")) currency = "USD";
+      else if (unitRaw.startsWith("euro")) currency = "EUR";
+      else if (unitRaw.startsWith("pound")) currency = "GBP";
+      else if (unitRaw === "yen") currency = "JPY";
+    }
+    const decimals = currencyDecimals(currency);
+    const minorUnits = Number((numeric * (10 ** decimals)).toFixed(4));
+    add(m.index, m.index + m[0].length, currency, minorUnits, decimals, role, false);
+  }
+  return spans.map(({ currency, minorUnits, decimals, role, isMinorLiteral }) => ({
+    currency,
+    minorUnits,
+    decimals,
+    role,
+    isMinorLiteral,
+  }));
+}
+
+function extractLocationEntries(text) {
+  if (typeof text !== "string" || !text) return [];
+  const out = [];
+  const seen = new Set();
+  for (const m of text.matchAll(/\b(gate|terminal|platform|track|room|suite)\s+([a-z]{0,2}\d[a-z0-9-]{0,7})\b/gi)) {
+    const kind = m[1].toLowerCase();
+    const val = m[2].trim();
+    const token = `${kind}:${val.toLowerCase()}`;
+    if (seen.has(token)) continue;
+    seen.add(token);
+    out.push({ token, display: `${kind} ${val.toUpperCase()}` });
+  }
+  for (const m of text.matchAll(/\b(gate|terminal)\s+([A-Z])(?=\s|$|[.,?!])/g)) {
+    const kind = m[1].toLowerCase();
+    const val = m[2];
+    const token = `${kind}:${val.toLowerCase()}`;
+    if (seen.has(token)) continue;
+    seen.add(token);
+    out.push({ token, display: `${kind} ${val}` });
+  }
+  return out;
 }
 
 function extractLocationTokens(text) {
-  if (typeof text !== "string" || !text) return [];
-  const out = new Set();
-  for (const m of text.matchAll(/\b(gate|terminal|platform|track|room|suite)\s+([a-z]{0,2}\d[a-z0-9-]{0,7})\b/gi)) {
-    out.add(`${m[1].toLowerCase()}:${m[2].toLowerCase()}`);
-  }
-  for (const m of text.matchAll(/\b(gate|terminal)\s+([A-Z])(?=\s|$|[.,?!])/g)) {
-    out.add(`${m[1].toLowerCase()}:${m[2].toLowerCase()}`);
-  }
-  return [...out];
+  return extractLocationEntries(text).map((entry) => entry.token);
 }
 
-function extractAmountTokens(text) {
+function extractSubjectTokens(text, limit = 16) {
   if (typeof text !== "string" || !text) return [];
-  const out = new Set();
-  for (const m of text.matchAll(/\$\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/g)) {
-    const n = Number(m[1].replace(/,/g, ""));
-    if (Number.isFinite(n)) out.add(`$${n.toFixed(2)}`);
+  const out = [];
+  const seen = new Set();
+  for (const m of text.toLowerCase().matchAll(/[a-z][a-z0-9]{1,23}/g)) {
+    const word = m[0];
+    if (SUBJECT_STOP_WORDS.has(word) || seen.has(word)) continue;
+    seen.add(word);
+    out.push(word);
+    if (out.length >= limit) break;
   }
-  return [...out];
+  return out;
+}
+
+function extractClaimWords(text, limit = 32) {
+  if (typeof text !== "string" || !text) return [];
+  const out = [];
+  const seen = new Set();
+  for (const m of text.toLowerCase().matchAll(/[a-z][a-z0-9]{1,23}/g)) {
+    const word = m[0];
+    if (SUBJECT_STOP_WORDS.has(word) || seen.has(word)) continue;
+    seen.add(word);
+    out.push(word);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function extractSpecificSubjectWords(text, idTokens = new Set()) {
+  if (typeof text !== "string" || !text) return [];
+  const out = [];
+  const seen = new Set();
+  for (const m of text.toLowerCase().matchAll(/[a-z][a-z0-9_-]{1,23}/g)) {
+    const raw = m[0];
+    if (idTokens.has(raw)) continue;
+    for (const part of raw.split(/[_-]+/)) {
+      if (!part || part.length < 3 || /^\d+$/.test(part)) continue;
+      if (GENERIC_CLAIM_WORDS.has(part) || idTokens.has(part) || seen.has(part)) continue;
+      seen.add(part);
+      out.push(part);
+    }
+  }
+  return out;
+}
+
+function wordSetContains(set, word) {
+  if (!word || !set || set.size === 0) return false;
+  if (set.has(word)) return true;
+  if (word.length > 4 && word.endsWith("s") && set.has(word.slice(0, -1))) return true;
+  if (set.has(`${word}s`)) return true;
+  return false;
 }
 
 function extractObservedStatusesFromText(text, out) {
@@ -575,23 +934,92 @@ function collectRecordIdsShallow(obj, out) {
   }
 }
 
-function buildRecordFromObject(obj, fallbackIds = []) {
+function addTimeValueToSlot(timeFields, role, rawValue) {
+  if (!role) return;
+  const strings = [];
+  if (typeof rawValue === "string" && rawValue.trim()) {
+    strings.push(rawValue.trim());
+  } else if (rawValue && typeof rawValue === "object" && !Array.isArray(rawValue)) {
+    for (const [subKey, subVal] of Object.entries(rawValue)) {
+      const sl = subKey.toLowerCase();
+      if (typeof subVal === "string" && subVal.trim() && (sl.includes("date") || sl.includes("time") || sl === "at" || sl === "scheduled" || sl === "estimated")) {
+        strings.push(subVal.trim());
+      }
+    }
+  }
+  if (strings.length === 0) return;
+  if (!timeFields[role]) {
+    timeFields[role] = { clocks: [], dates: [], clockDisplay: "", dateDisplay: "" };
+  }
+  const slot = timeFields[role];
+  const clockSet = new Set(slot.clocks);
+  const dateSet = new Set(slot.dates);
+  for (const s of strings) {
+    for (const tok of extractClockTimeTokens(s)) {
+      clockSet.add(tok);
+      if (!slot.clockDisplay) slot.clockDisplay = formatClockToken(tok);
+    }
+    for (const tok of extractDateAndWeekdayTokens(s)) {
+      dateSet.add(tok);
+      if (!slot.dateDisplay && tok.startsWith("d:")) slot.dateDisplay = tok.slice(2);
+    }
+  }
+  slot.clocks = [...clockSet];
+  slot.dates = [...dateSet];
+}
+
+function addLocationEntry(locationMap, token, display) {
+  if (!token || locationMap.has(token)) return;
+  locationMap.set(token, { token, display: display || token });
+}
+
+function buildRecordFromObject(obj, fallbackIds = [], context = {}) {
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
   const ids = new Set();
   const canonicalStatuses = new Set();
-  const whenTokens = new Set();
-  const locationTokens = new Set();
-  const amountTokens = new Set();
+  const timeFields = {};
+  const locationMap = new Map();
+  const amountFields = [];
   const labelTokens = new Set();
-  const hasCurrency = typeof obj.currency === "string" && obj.currency.trim().length > 0;
+  const connector = String(context?.connector ?? "").trim().toLowerCase();
+  const objectType = typeof obj.object === "string"
+    ? obj.object.trim().toLowerCase()
+    : typeof obj.type === "string" ? obj.type.trim().toLowerCase() : "";
+  const recordCurrency = normalizeCurrencyCode(obj.currency ?? obj.currency_code ?? obj.presentment_currency);
+  const recordUsesMinorUnits = MINOR_UNIT_CONNECTORS.has(connector) || MINOR_UNIT_OBJECT_TYPES.has(objectType);
+
+  let subject = "";
+  for (const key of SUBJECT_KEYS_PRIORITY) {
+    const val = obj[key];
+    if (typeof val === "string" && val.trim()) {
+      subject = val.trim().replace(/\s+/g, " ").slice(0, 90);
+      break;
+    }
+  }
 
   collectRecordIdsShallow(obj, ids);
   if (ids.size === 0) {
     for (const id of fallbackIds) ids.add(id);
   }
 
+  const inspectLocation = (lower, val) => {
+    if (typeof val !== "string" || !val.trim()) return;
+    const trimmed = val.trim();
+    for (const entry of extractLocationEntries(trimmed)) {
+      addLocationEntry(locationMap, entry.token, entry.display);
+    }
+    if (lower === "gate" || lower === "terminal" || lower === "platform" || lower === "room" || lower === "suite") {
+      const cleanLoc = trimmed.replace(new RegExp(`^${lower}\\s+`, "i"), "").trim();
+      if (cleanLoc && /^[a-z0-9][a-z0-9-]{0,10}$/i.test(cleanLoc)) {
+        addLocationEntry(locationMap, `${lower}:${cleanLoc.toLowerCase()}`, `${lower} ${cleanLoc.toUpperCase()}`);
+      }
+    }
+    for (const w of extractSubjectTokens(trimmed, 8)) labelTokens.add(w);
+  };
+
   const inspectFields = (source, allowRecurse) => {
     if (!source || typeof source !== "object" || Array.isArray(source)) return;
+    const localCurrency = normalizeCurrencyCode(source.currency ?? source.currency_code) || recordCurrency;
     for (const [k, v] of Object.entries(source)) {
       const lower = k.toLowerCase();
       if (typeof v === "boolean" && Object.hasOwn(RECORD_BOOL_STATUS_KEYS, lower)) {
@@ -600,43 +1028,73 @@ function buildRecordFromObject(obj, fallbackIds = []) {
       } else if (RECORD_STATUS_KEYS.has(lower) && typeof v === "string" && v.trim()) {
         extractObservedStatusesFromText(v, canonicalStatuses);
       }
-      if (RECORD_WHEN_KEYS.has(lower)) {
-        if (typeof v === "string" && v.trim()) {
-          for (const tok of extractScheduleTokens(v)) whenTokens.add(tok);
-        } else if (v && typeof v === "object" && !Array.isArray(v)) {
-          for (const subVal of Object.values(v)) {
-            if (typeof subVal === "string" && subVal.trim()) {
-              for (const tok of extractScheduleTokens(subVal)) whenTokens.add(tok);
+
+      if (Object.hasOwn(RECORD_TIME_FIELD_ROLES, lower)) {
+        const role = RECORD_TIME_FIELD_ROLES[lower];
+        addTimeValueToSlot(timeFields, role, v);
+        if (v && typeof v === "object" && !Array.isArray(v) && (role === "departure" || role === "arrival")) {
+          for (const [sk, sv] of Object.entries(v)) {
+            const sLower = sk.toLowerCase();
+            if (RECORD_LOCATION_KEYS.has(sLower)) inspectLocation(sLower, sv);
+          }
+        }
+      }
+
+      if (RECORD_LOCATION_KEYS.has(lower) && typeof v === "string" && v.trim()) {
+        inspectLocation(lower, v);
+      }
+
+      if (Object.hasOwn(RECORD_AMOUNT_ROLES, lower)) {
+        const role = RECORD_AMOUNT_ROLES[lower];
+        const fieldIsMinor = MINOR_UNIT_AMOUNT_KEYS.has(lower) || lower.endsWith("_cents") || lower.endsWith("_minor");
+        if (typeof v === "number" && Number.isFinite(v)) {
+          const decimals = currencyDecimals(localCurrency);
+          const isMinor = Number.isInteger(v) && (fieldIsMinor || recordUsesMinorUnits);
+          const minorUnits = isMinor ? v : Number((v * (10 ** decimals)).toFixed(4));
+          amountFields.push({
+            field: lower,
+            role,
+            currency: localCurrency,
+            minorUnits,
+            decimals,
+            formatted: formatMinorAmount(minorUnits, localCurrency, decimals),
+          });
+        } else if (typeof v === "string" && v.trim()) {
+          const parsedAmounts = extractAssertedAmounts(v);
+          if (parsedAmounts.length === 1) {
+            const parsed = parsedAmounts[0];
+            const currency = parsed.currency || localCurrency;
+            const decimals = currencyDecimals(currency);
+            amountFields.push({
+              field: lower,
+              role,
+              currency,
+              minorUnits: parsed.minorUnits,
+              decimals,
+              formatted: formatMinorAmount(parsed.minorUnits, currency, decimals),
+            });
+          } else {
+            const numeric = Number(v.replace(/[$,\s]/g, ""));
+            if (Number.isFinite(numeric)) {
+              const decimals = currencyDecimals(localCurrency);
+              const minorUnits = Number((numeric * (10 ** decimals)).toFixed(4));
+              amountFields.push({
+                field: lower,
+                role,
+                currency: localCurrency,
+                minorUnits,
+                decimals,
+                formatted: formatMinorAmount(minorUnits, localCurrency, decimals),
+              });
             }
           }
         }
       }
-      if (RECORD_LOCATION_KEYS.has(lower) && typeof v === "string" && v.trim()) {
-        const trimmed = v.trim();
-        for (const tok of extractLocationTokens(trimmed)) locationTokens.add(tok);
-        if (lower === "gate" || lower === "terminal" || lower === "platform" || lower === "room" || lower === "suite") {
-          const cleanLoc = trimmed.replace(new RegExp(`^${lower}\\s+`, "i"), "").trim().toLowerCase();
-          if (cleanLoc && /^[a-z0-9][a-z0-9-]{0,10}$/.test(cleanLoc)) {
-            locationTokens.add(`${lower}:${cleanLoc}`);
-          }
-        }
-        for (const w of extractSignificantWords(trimmed, 8)) labelTokens.add(w);
-      }
-      if (RECORD_AMOUNT_KEYS.has(lower)) {
-        if (typeof v === "number" && Number.isFinite(v)) {
-          amountTokens.add(`$${v.toFixed(2)}`);
-          if (hasCurrency && Number.isInteger(v) && Math.abs(v) >= 100) {
-            amountTokens.add(`$${(v / 100).toFixed(2)}`);
-          }
-        } else if (typeof v === "string" && v.trim()) {
-          for (const tok of extractAmountTokens(v)) amountTokens.add(tok);
-          const numeric = Number(v.replace(/[$,\s]/g, ""));
-          if (Number.isFinite(numeric)) amountTokens.add(`$${numeric.toFixed(2)}`);
-        }
-      }
+
       if (RECORD_LABEL_KEYS.has(lower) && typeof v === "string" && v.trim()) {
-        for (const w of extractSignificantWords(v, 16)) labelTokens.add(w);
+        for (const w of extractSubjectTokens(v, 16)) labelTokens.add(w);
       }
+
       if (allowRecurse && v && typeof v === "object" && !Array.isArray(v) && RECORD_SUBOBJECT_KEYS.has(lower)) {
         inspectFields(v, false);
       }
@@ -644,23 +1102,30 @@ function buildRecordFromObject(obj, fallbackIds = []) {
   };
 
   inspectFields(obj, true);
+  const subjectTokens = extractSubjectTokens(subject, 16);
+  const locationFields = [...locationMap.values()];
+  const hasTime = Object.values(timeFields).some((slot) => slot.clocks.length > 0 || slot.dates.length > 0);
   if (
     ids.size === 0 &&
     canonicalStatuses.size === 0 &&
-    whenTokens.size === 0 &&
-    locationTokens.size === 0 &&
-    amountTokens.size === 0 &&
-    labelTokens.size === 0
+    !hasTime &&
+    locationFields.length === 0 &&
+    amountFields.length === 0 &&
+    labelTokens.size === 0 &&
+    !subject
   ) {
     return null;
   }
   return {
     ids: [...ids].slice(0, 8),
+    objectType,
+    subject,
+    subjectTokens,
     canonicalStatuses: [...canonicalStatuses],
-    whenTokens: [...whenTokens],
-    locationTokens: [...locationTokens],
-    amountTokens: [...amountTokens],
-    labelTokens: [...labelTokens].slice(0, 24),
+    timeFields,
+    locationFields,
+    amountFields,
+    labelTokens: [...labelTokens].slice(0, 32),
     structured: true,
   };
 }
@@ -684,7 +1149,7 @@ function unwrapPrimaryPayload(value, depth = 0) {
   return value;
 }
 
-function extractPrimaryRecords(args, result) {
+function extractPrimaryRecords(args, result, context = {}) {
   const argIds = new Set();
   if (args && typeof args === "object") collectIdsFromObject(args, argIds);
   const fallbackIds = [...argIds];
@@ -708,13 +1173,13 @@ function extractPrimaryRecords(args, result) {
       const records = [];
       for (const item of unwrapped.slice(0, 16)) {
         const inner = unwrapPrimaryPayload(item);
-        const rec = buildRecordFromObject(inner, unwrapped.length === 1 ? fallbackIds : []);
+        const rec = buildRecordFromObject(inner, unwrapped.length === 1 ? fallbackIds : [], context);
         if (rec) records.push(rec);
       }
       return records;
     }
     if (unwrapped && typeof unwrapped === "object") {
-      const rec = buildRecordFromObject(unwrapped, fallbackIds);
+      const rec = buildRecordFromObject(unwrapped, fallbackIds, context);
       return rec ? [rec] : [];
     }
   }
@@ -724,26 +1189,55 @@ function extractPrimaryRecords(args, result) {
     collectIdsFromText(parsed, ids);
     const canonicalStatuses = new Set();
     extractObservedStatusesFromText(parsed, canonicalStatuses);
-    const whenTokens = extractScheduleTokens(parsed);
-    const locationTokens = extractLocationTokens(parsed);
-    const amountTokens = extractAmountTokens(parsed);
-    const labelTokens = extractSignificantWords(parsed, 24);
+    const timeFields = {};
+    for (const claim of extractRoleTaggedClockClaims(parsed)) {
+      const slotRole = claim.role === "default" ? "scheduled" : claim.role;
+      if (!timeFields[slotRole]) timeFields[slotRole] = { clocks: [], dates: [], clockDisplay: "", dateDisplay: "" };
+      if (!timeFields[slotRole].clocks.includes(claim.token)) {
+        timeFields[slotRole].clocks.push(claim.token);
+        if (!timeFields[slotRole].clockDisplay) timeFields[slotRole].clockDisplay = formatClockToken(claim.token);
+      }
+    }
+    for (const claim of extractRoleTaggedDateClaims(parsed)) {
+      const slotRole = claim.role === "default" ? "scheduled" : claim.role;
+      if (!timeFields[slotRole]) timeFields[slotRole] = { clocks: [], dates: [], clockDisplay: "", dateDisplay: "" };
+      if (!timeFields[slotRole].dates.includes(claim.token)) {
+        timeFields[slotRole].dates.push(claim.token);
+        if (!timeFields[slotRole].dateDisplay && claim.token.startsWith("d:")) {
+          timeFields[slotRole].dateDisplay = claim.token.slice(2);
+        }
+      }
+    }
+    const locationFields = extractLocationEntries(parsed);
+    const amountFields = extractAssertedAmounts(parsed).map((amt) => ({
+      field: amt.role === "any" ? "amount" : amt.role,
+      role: amt.role === "any" ? "total" : amt.role,
+      currency: amt.currency,
+      minorUnits: amt.minorUnits,
+      decimals: amt.decimals,
+      formatted: formatMinorAmount(amt.minorUnits, amt.currency, amt.decimals),
+    }));
+    const labelTokens = extractSubjectTokens(parsed, 24);
+    const hasTime = Object.keys(timeFields).length > 0;
     if (
       ids.size === 0 &&
       canonicalStatuses.size === 0 &&
-      whenTokens.length === 0 &&
-      locationTokens.length === 0 &&
-      amountTokens.length === 0 &&
+      !hasTime &&
+      locationFields.length === 0 &&
+      amountFields.length === 0 &&
       labelTokens.length === 0
     ) {
       return [];
     }
     return [{
       ids: [...ids].slice(0, 8),
+      objectType: "",
+      subject: "",
+      subjectTokens: [],
       canonicalStatuses: [...canonicalStatuses],
-      whenTokens,
-      locationTokens,
-      amountTokens,
+      timeFields,
+      locationFields,
+      amountFields,
       labelTokens,
       structured: false,
     }];
@@ -884,10 +1378,11 @@ export function classifyLiveSource(toolName, args, sourceMeta = null, result = n
       const idSet = new Set(items.flatMap((item) => item.recordIds));
       for (const id of extractSourceRecordIds(null, result)) idSet.add(id);
       const batchArgs = entries.length === 1 ? entries[0].args : null;
-      const records = extractPrimaryRecords(batchArgs, result);
+      const batchConnector = items.length === 1 ? items[0].connector : "composio";
+      const records = extractPrimaryRecords(batchArgs, result, { connector: batchConnector, recordTypes });
       return {
         role: recordTypes.length > 0 ? "primary" : "unknown",
-        connector: items.length === 1 ? items[0].connector : "composio",
+        connector: batchConnector,
         operation: items.length === 1 ? items[0].operation : rawOp,
         recordTypes,
         recordIds: [...idSet].slice(0, 16),
@@ -912,7 +1407,7 @@ export function classifyLiveSource(toolName, args, sourceMeta = null, result = n
         operation,
         recordTypes: [...rule.recordTypes],
         recordIds: extractSourceRecordIds(args, result),
-        records: extractPrimaryRecords(args, result),
+        records: extractPrimaryRecords(args, result, { connector, recordTypes: rule.recordTypes }),
       };
     }
     return { ...empty, connector, operation: operation || rawOp };
@@ -937,7 +1432,7 @@ export function classifyLiveSource(toolName, args, sourceMeta = null, result = n
         operation: strippedOp,
         recordTypes: [...rule.recordTypes],
         recordIds: extractSourceRecordIds(args, result),
-        records: extractPrimaryRecords(args, result),
+        records: extractPrimaryRecords(args, result, { connector, recordTypes: rule.recordTypes }),
       };
     }
     return { ...empty, connector, operation: rawOp };
@@ -1252,20 +1747,224 @@ export function normalizeVerification(proposal) {
   };
 }
 
-function primaryProofFailure(target, candidate) {
+const LOCAL_WORKFLOW_WORDS = new Set([
+  "routine", "routines", "job", "jobs", "run", "runs", "bot", "bots", "approval", "approvals", "approve",
+  "question", "questions", "review", "plan", "step", "steps", "work", "something", "check", "unfinished",
+  "incomplete", "input", "reply", "answer", "sign", "signin", "login", "auth", "token", "reauth",
+]);
+const ROUTINE_ARTIFACT_WORDS = new Set(["report", "reports", "summary", "digest", "brief", "briefing"]);
+
+const EXTERNAL_EVENT_VERB_RE = /\b(?:towed|shipped|delivered|cancelled|canceled|rescheduled|postponed|charged|billed|debited|refunded|declined|departed|landed|boarded)\b/gi;
+
+const STATUS_PREDICATES = {
+  delivered: "was delivered",
+  cancelled: "was cancelled",
+  shipped: "shipped",
+  delayed: "is delayed",
+  rescheduled: "was rescheduled",
+  overdue: "is overdue",
+  paid: "is paid",
+  unpaid: "is unpaid",
+  open: "is open",
+  closed: "is closed",
+  pending: "is pending",
+  failed: "failed",
+  blocked: "is blocked",
+  refunded: "was refunded",
+  declined: "was declined",
+  confirmed: "is confirmed",
+};
+
+const OBJECT_TYPE_NOUNS = {
+  invoice: "Invoice",
+  charge: "Charge",
+  payment_intent: "Payment",
+  subscription: "Subscription",
+  payout: "Payout",
+  refund: "Refund",
+  order: "Order",
+  shipment: "Shipment",
+  fulfillment: "Shipment",
+  event: "Event",
+  issue: "Issue",
+  pull_request: "PR",
+  flight: "Flight",
+  task: "Task",
+};
+
+const DOMAIN_NOUNS = {
+  billing: "Invoice",
+  order: "Order",
+  shipping: "Shipment",
+  calendar: "Event",
+  flight: "Flight",
+  issue: "Issue",
+  task: "Task",
+};
+
+function connectorDisplayName(connector) {
+  const key = String(connector ?? "").trim().toLowerCase();
+  if (!key) return "the primary source";
+  if (CONNECTOR_DISPLAY_NAMES[key]) return CONNECTOR_DISPLAY_NAMES[key];
+  return key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+function amountRolesCompatible(claimRole, obsRole) {
+  if (claimRole === "any") {
+    return obsRole === "due" || obsRole === "remaining" || obsRole === "balance" || obsRole === "total";
+  }
+  if (claimRole === "due") return obsRole === "due" || obsRole === "remaining" || obsRole === "balance";
+  if (claimRole === "remaining") return obsRole === "remaining" || obsRole === "due" || obsRole === "balance";
+  if (claimRole === "balance") return obsRole === "balance" || obsRole === "due" || obsRole === "remaining";
+  if (claimRole === "total") return obsRole === "total" || obsRole === "due" || obsRole === "balance";
+  return claimRole === obsRole;
+}
+
+function resolveTimeSlotsForRole(timeFields, role) {
+  if (!timeFields || typeof timeFields !== "object") return [];
+  if (role === "start") {
+    if (timeFields.start) return [{ role: "start", slot: timeFields.start }];
+    if (timeFields.scheduled) return [{ role: "scheduled", slot: timeFields.scheduled }];
+    return [];
+  }
+  if (role === "end") {
+    return timeFields.end ? [{ role: "end", slot: timeFields.end }] : [];
+  }
+  if (role === "departure") {
+    if (timeFields.departure) return [{ role: "departure", slot: timeFields.departure }];
+    if (timeFields.start) return [{ role: "start", slot: timeFields.start }];
+    return [];
+  }
+  if (role === "arrival") {
+    if (timeFields.arrival) return [{ role: "arrival", slot: timeFields.arrival }];
+    if (timeFields.end) return [{ role: "end", slot: timeFields.end }];
+    return [];
+  }
+  if (role === "boarding") {
+    return timeFields.boarding ? [{ role: "boarding", slot: timeFields.boarding }] : [];
+  }
+  if (role === "due") {
+    if (timeFields.due) return [{ role: "due", slot: timeFields.due }];
+    if (timeFields.scheduled) return [{ role: "scheduled", slot: timeFields.scheduled }];
+    return [];
+  }
+  // Default / unspecified time claims bind only to the primary start/departure/due/scheduled field, never end or arrival.
+  for (const primaryRole of ["start", "departure", "due", "scheduled"]) {
+    if (timeFields[primaryRole]) return [{ role: primaryRole, slot: timeFields[primaryRole] }];
+  }
+  return [];
+}
+
+function formatAmountClause(obs) {
+  if (!obs?.formatted) return "";
+  switch (obs.role) {
+    case "due": return `has ${obs.formatted} due`;
+    case "remaining": return `has ${obs.formatted} remaining`;
+    case "balance": return `has a balance of ${obs.formatted}`;
+    case "paid": return `was paid ${obs.formatted}`;
+    case "refund": return `was refunded ${obs.formatted}`;
+    case "subtotal": return `has a subtotal of ${obs.formatted}`;
+    default: return `totals ${obs.formatted}`;
+  }
+}
+
+function formatTimeClause(role, matchedClock, matchedDate) {
+  const clock = matchedClock ? formatClockToken(matchedClock) : "";
+  const date = matchedDate?.startsWith("d:")
+    ? matchedDate.slice(2)
+    : matchedDate?.startsWith("md:")
+      ? matchedDate.slice(3)
+      : matchedDate?.startsWith("w:")
+        ? matchedDate.slice(2)
+        : "";
+  if (!clock && !date) return "";
+  const when = clock && date ? `at ${clock} on ${date}` : clock ? `at ${clock}` : `on ${date}`;
+  switch (role) {
+    case "start": return `starts ${when}`;
+    case "end": return `ends ${when}`;
+    case "departure": return `departs ${when}`;
+    case "arrival": return `arrives ${when}`;
+    case "boarding": return `boards ${when}`;
+    case "due": return `is due ${when}`;
+    default: return `is scheduled ${when}`;
+  }
+}
+
+function renderVerifiedRecordAlert(rec, matched, meta, candidateTypes, candidateIds) {
+  const connectorLabel = connectorDisplayName(meta.connector);
+  const entityNoun = OBJECT_TYPE_NOUNS[rec.objectType]
+    || DOMAIN_NOUNS[candidateTypes[0]]
+    || DOMAIN_NOUNS[meta.recordTypes[0]]
+    || "Record";
+  const matchedId = candidateIds.length > 0
+    ? (rec.ids.find((sid) => idMatches(candidateIds[0], sid)) || rec.ids[0] || "")
+    : (rec.ids[0] || "");
+  const subjectText = rec.subject
+    ? rec.subject
+    : matchedId
+      ? `${entityNoun} ${matchedId}`
+      : entityNoun;
+
+  const clauses = [];
+  for (const amt of matched.amounts) {
+    const clause = formatAmountClause(amt);
+    if (clause && !clauses.includes(clause)) clauses.push(clause);
+  }
+  for (const t of matched.times) {
+    const clause = formatTimeClause(t.role, t.clock, t.date);
+    if (clause && !clauses.includes(clause)) clauses.push(clause);
+  }
+  for (const loc of matched.locations) {
+    const clause = `at ${loc.display}`;
+    if (!clauses.includes(clause)) clauses.push(clause);
+  }
+  const subjectLower = subjectText.toLowerCase();
+  const statusClauses = [];
+  for (const st of matched.statuses) {
+    const pred = STATUS_PREDICATES[st];
+    if (!pred) continue;
+    // Avoid duplicating a status already stated in the bound record's subject.
+    if (rec.subject && clauses.length === 0 && subjectLower.includes(st)) continue;
+    if (!statusClauses.includes(pred)) statusClauses.push(pred);
+  }
+
+  let title = "";
+  if (clauses.length > 0) {
+    const allClauses = [...clauses, ...statusClauses];
+    title = `${subjectText} ${allClauses.join(", ")}`;
+  } else if (statusClauses.length > 0) {
+    title = `${subjectText} ${statusClauses.join(", ")}`;
+  } else if (rec.subject && matched.statuses.length > 0) {
+    title = rec.subject;
+  } else {
+    return null;
+  }
+
+  title = title.trim().replace(/\s+/g, " ").slice(0, 120);
+  if (!title || title.includes("\n")) return null;
+  const why = `Verified in ${connectorLabel}: ${title}.`;
+  const next = `Open ${connectorLabel} to review.`;
+  return { title, why, next, offer: null };
+}
+
+function evaluatePrimaryProof(target, candidate) {
   const meta = liveSourceMeta(target);
-  if (meta.role === "secondary") return "secondary_only";
-  if (meta.role !== "primary") return "mismatched_primary_evidence";
-  if (!meta.recordTypes.length) return "mismatched_primary_evidence";
+  if (meta.role === "secondary") return { error: "secondary_only", rendered: null };
+  if (meta.role !== "primary") return { error: "mismatched_primary_evidence", rendered: null };
+  if (!meta.recordTypes.length) return { error: "mismatched_primary_evidence", rendered: null };
 
   const candidateTypes = inferCandidateRecordTypes(candidate);
   const candidateIds = extractCandidateRecordIds(candidate);
   if (candidateTypes.length > 0 && !candidateTypes.every((rt) => meta.recordTypes.includes(rt))) {
-    return "mismatched_primary_evidence";
+    return { error: "mismatched_primary_evidence", rendered: null };
   }
   if (candidateIds.length > 0 && !recordIdsMatch(candidateIds, meta.recordIds)) {
-    return "mismatched_primary_evidence";
+    return { error: "mismatched_primary_evidence", rendered: null };
   }
+
+  // Bind the candidate to one specific observed primary record held in memory for this run.
+  const allRecords = Array.isArray(meta.records) ? meta.records : [];
+  if (allRecords.length === 0) return { error: "mismatched_primary_evidence", rendered: null };
 
   if (candidateTypes.length === 0) {
     const hasMatchingId = candidateIds.length > 0 && recordIdsMatch(candidateIds, meta.recordIds);
@@ -1274,22 +1973,25 @@ function primaryProofFailure(target, candidate) {
       .join(" ")
       .toLowerCase();
     const mentionsConnector = Boolean(meta.connector && fullText.includes(meta.connector));
-    if (!hasMatchingId && !mentionsConnector) return "mismatched_primary_evidence";
+    const titleWords = new Set(extractClaimWords(candidate.title, 32));
+    const matchesRecordSubject = allRecords.some(
+      (r) =>
+        Array.isArray(r.subjectTokens) &&
+        r.subjectTokens.length > 0 &&
+        r.subjectTokens.every((w) => wordSetContains(titleWords, w)),
+    );
+    if (!hasMatchingId && !mentionsConnector && !matchesRecordSubject) {
+      return { error: "mismatched_primary_evidence", rendered: null };
+    }
   }
-
-  // Bind the candidate to the specific observed primary record(s) held in memory for this run.
-  const allRecords = Array.isArray(meta.records) ? meta.records : [];
-  if (allRecords.length === 0) return "mismatched_primary_evidence";
 
   let boundRecords;
   if (candidateIds.length > 0) {
-    const matched = [];
-    for (const cid of candidateIds) {
-      const rec = allRecords.find((r) => Array.isArray(r.ids) && r.ids.some((sid) => idMatches(cid, sid)));
-      if (!rec) return "mismatched_primary_evidence";
-      if (!matched.includes(rec)) matched.push(rec);
-    }
-    boundRecords = matched;
+    const matching = allRecords.filter(
+      (r) => Array.isArray(r.ids) && candidateIds.every((cid) => r.ids.some((sid) => idMatches(cid, sid))),
+    );
+    if (matching.length !== 1) return { error: "mismatched_primary_evidence", rendered: null };
+    boundRecords = matching;
   } else {
     boundRecords = allRecords;
   }
@@ -1305,63 +2007,317 @@ function primaryProofFailure(target, candidate) {
     .join("\n");
 
   const { positive: assertedStatuses, negated: negatedStatuses } = extractCandidateStatuses(allText);
-  const assertedClockTimes = extractClockTimeTokens(allText);
-  const assertedDateTokens = extractDateAndWeekdayTokens(claimText);
-  const assertedLocations = extractLocationTokens(allText);
-  const assertedAmounts = extractAmountTokens(allText);
-  const claimWords = new Set(extractSignificantWords(claimText, 48));
+  const clockClaims = extractRoleTaggedClockClaims(allText);
+  const dateClaims = extractRoleTaggedDateClaims(claimText);
+  const timeClaims = [...clockClaims, ...dateClaims];
+  const locationClaims = extractLocationEntries(allText);
+  const amountClaims = extractAssertedAmounts(allText);
+  const claimWords = new Set(extractClaimWords(claimText, 48));
+  const connectorWords = new Set(extractSubjectTokens(`${meta.connector} ${connectorDisplayName(meta.connector)}`, 8));
 
-  const recordSupportsClaim = (rec) => {
+  const matchRecord = (rec) => {
     const obsStatuses = new Set(Array.isArray(rec.canonicalStatuses) ? rec.canonicalStatuses : []);
-    const obsWhen = new Set(Array.isArray(rec.whenTokens) ? rec.whenTokens : []);
-    const obsLocations = new Set(Array.isArray(rec.locationTokens) ? rec.locationTokens : []);
-    const obsAmounts = new Set(Array.isArray(rec.amountTokens) ? rec.amountTokens : []);
-    const obsLabels = new Set(Array.isArray(rec.labelTokens) ? rec.labelTokens : []);
+    const obsTimeFields = rec.timeFields && typeof rec.timeFields === "object" ? rec.timeFields : {};
+    const obsLocations = Array.isArray(rec.locationFields) ? rec.locationFields : [];
+    const obsAmounts = Array.isArray(rec.amountFields) ? rec.amountFields : [];
+    const obsSubjectTokens = Array.isArray(rec.subjectTokens) ? rec.subjectTokens : [];
+    const obsLabels = Array.isArray(rec.labelTokens) ? rec.labelTokens : [];
 
+    // 1. Status binding
     for (const neg of negatedStatuses) {
-      if (obsStatuses.has(neg)) return false;
+      if (obsStatuses.has(neg)) return null;
     }
+    const matchedStatuses = [];
     for (const st of assertedStatuses) {
-      if (!obsStatuses.has(st)) return false;
-    }
-    for (const tok of assertedClockTimes) {
-      if (!obsWhen.has(tok)) return false;
-    }
-    for (const tok of assertedDateTokens) {
-      if (!obsWhen.has(tok)) return false;
-    }
-    for (const loc of assertedLocations) {
-      if (!obsLocations.has(loc)) return false;
-    }
-    for (const amt of assertedAmounts) {
-      if (!obsAmounts.has(amt)) return false;
+      if (!obsStatuses.has(st)) return null;
+      if (!matchedStatuses.includes(st)) matchedStatuses.push(st);
     }
 
-    const matchedStatus = assertedStatuses.some((st) => obsStatuses.has(st));
-    const matchedWhen = assertedClockTimes.some((t) => obsWhen.has(t)) || assertedDateTokens.some((t) => obsWhen.has(t));
-    const matchedLocation = assertedLocations.some((l) => obsLocations.has(l));
-    const matchedAmount = assertedAmounts.some((a) => obsAmounts.has(a));
-    const matchedLabel = [...obsLabels].some((w) => claimWords.has(w));
-    if (matchedStatus || matchedWhen || matchedLocation || matchedAmount) return true;
-    if (obsStatuses.size === 0 && obsWhen.size === 0 && obsAmounts.size === 0 && matchedLabel) return true;
-    return false;
+    // 2. Role-bound temporal field matching (start != end, departure != arrival)
+    const matchedTimeByRole = new Map();
+    for (const claim of timeClaims) {
+      const slots = resolveTimeSlotsForRole(obsTimeFields, claim.role);
+      const hit = slots.find(({ slot }) =>
+        claim.kind === "clock"
+          ? Array.isArray(slot.clocks) && slot.clocks.includes(claim.token)
+          : Array.isArray(slot.dates) && slot.dates.includes(claim.token),
+      );
+      if (!hit) return null;
+      if (!matchedTimeByRole.has(hit.role)) {
+        matchedTimeByRole.set(hit.role, { role: hit.role, clock: "", date: "" });
+      }
+      const entry = matchedTimeByRole.get(hit.role);
+      if (claim.kind === "clock" && !entry.clock) entry.clock = claim.token;
+      if (claim.kind === "date" && !entry.date) entry.date = claim.token;
+    }
+    const matchedTimes = [...matchedTimeByRole.values()];
+
+    // 3. Field-, unit-, and currency-bound monetary matching
+    const matchedAmounts = [];
+    for (const claim of amountClaims) {
+      const hit = obsAmounts.find((obs) => {
+        if (Math.abs(obs.minorUnits - claim.minorUnits) > 1e-6) return false;
+        if (!amountRolesCompatible(claim.role, obs.role)) return false;
+        if (claim.isMinorLiteral) {
+          if (obs.decimals !== 2) return false;
+          if (claim.currency && obs.currency !== claim.currency) return false;
+          return true;
+        }
+        if (obs.currency && claim.currency !== obs.currency) return false;
+        if (!obs.currency && claim.currency) return false;
+        return true;
+      });
+      if (!hit) return null;
+      if (!matchedAmounts.some((a) => a.field === hit.field && a.minorUnits === hit.minorUnits && a.currency === hit.currency)) {
+        matchedAmounts.push(hit);
+      }
+    }
+
+    // 4. Location binding
+    const matchedLocations = [];
+    for (const loc of locationClaims) {
+      const hit = obsLocations.find((obs) => obs.token === loc.token);
+      if (!hit) return null;
+      if (!matchedLocations.some((l) => l.token === hit.token)) matchedLocations.push(hit);
+    }
+
+    // 5. Subject binding: prevent substituting a foreign subject (e.g. dentist appointment for Design review)
+    const idTokens = new Set();
+    for (const rawId of [...(rec.ids ?? []), ...candidateIds]) {
+      const low = String(rawId).toLowerCase();
+      idTokens.add(low);
+      for (const part of low.split(/[_-]+/)) {
+        if (part) idTokens.add(part);
+      }
+    }
+    const allowedWords = new Set([...obsSubjectTokens, ...obsLabels, ...connectorWords, ...idTokens]);
+    const titleSpecific = extractSpecificSubjectWords(candidate.title, idTokens);
+    for (const word of titleSpecific) {
+      if (!wordSetContains(allowedWords, word)) return null;
+    }
+    if (obsSubjectTokens.length > 0 && candidateIds.length === 0) {
+      const hasSubjectOverlap = obsSubjectTokens.some((w) => wordSetContains(claimWords, w));
+      if (!hasSubjectOverlap) return null;
+    }
+
+    // 6. Require at least one representable, matched primary fact and host-render it.
+    if (
+      matchedStatuses.length === 0 &&
+      matchedTimes.length === 0 &&
+      matchedAmounts.length === 0 &&
+      matchedLocations.length === 0
+    ) {
+      return null;
+    }
+    const rendered = renderVerifiedRecordAlert(
+      rec,
+      { statuses: matchedStatuses, times: matchedTimes, amounts: matchedAmounts, locations: matchedLocations },
+      meta,
+      candidateTypes,
+      candidateIds,
+    );
+    if (!rendered) return null;
+    return rendered;
   };
 
-  if (candidateIds.length > 0) {
-    if (!boundRecords.every(recordSupportsClaim)) return "mismatched_primary_evidence";
-  } else if (!boundRecords.some(recordSupportsClaim)) {
-    return "mismatched_primary_evidence";
+  const renderedMatches = [];
+  for (const rec of boundRecords) {
+    const rendered = matchRecord(rec);
+    if (rendered) renderedMatches.push(rendered);
   }
-
-  return "";
+  if (renderedMatches.length === 0) return { error: "mismatched_primary_evidence", rendered: null };
+  // Hold if multiple unindexed records match with different facts.
+  const firstTitle = renderedMatches[0].title;
+  if (renderedMatches.length > 1 && renderedMatches.some((r) => r.title !== firstTitle)) {
+    return { error: "mismatched_primary_evidence", rendered: null };
+  }
+  return { error: "", rendered: renderedMatches[0] };
 }
 
-/**
- * Enforces the primary-source verification gate against host-observed evidence for this run
- * and the final text that would be delivered.
- * Returns a controlled reason code from `VERIFICATION_REASON_CODES` when the candidate must be held, or "".
- */
-export function verificationFailure(
+function extractSignalInfo(fact) {
+  if (fact?.signalMeta && typeof fact.signalMeta === "object") {
+    return {
+      entity: String(fact.signalMeta.entity ?? "generic"),
+      entityId: String(fact.signalMeta.entityId ?? ""),
+      runId: String(fact.signalMeta.runId ?? ""),
+      title: String(fact.signalMeta.title ?? ""),
+      state: String(fact.signalMeta.state ?? ""),
+      detail: String(fact.signalMeta.detail ?? ""),
+      requestKind: String(fact.signalMeta.requestKind ?? ""),
+      text: typeof fact.text === "string" ? fact.text : "",
+    };
+  }
+  const key = String(fact?.key ?? "");
+  const text = typeof fact?.text === "string" ? fact.text : "";
+  const quotedTitle = /[“"]([^”"]{1,120})[”"]/.exec(text)?.[1] ?? "";
+  if (key.startsWith("task:")) {
+    const state = /\bblocked\b/i.test(text) ? "blocked" : /\breview\b/i.test(text) ? "review" : "";
+    return { entity: "task", entityId: key.slice(5), runId: "", title: quotedTitle, state, detail: "", requestKind: "", text };
+  }
+  if (key.startsWith("run:")) {
+    const state = /\bneeds the person\b/i.test(text) ? "needs_you" : /\bfailed\b/i.test(text) ? "failed" : "";
+    const detailMatch = /(?:\bfailed\b|\bneeds the person\b)\s*(?:\([^)]*\))?:\s*(.+)$/i.exec(text);
+    return { entity: "routine", entityId: key.slice(4), runId: key.slice(4), title: quotedTitle, state, detail: detailMatch?.[1]?.trim() ?? "", requestKind: "", text };
+  }
+  if (key.startsWith("turn:")) {
+    return { entity: "turn", entityId: key.slice(5), runId: key.slice(5), title: quotedTitle, state: "stopped", detail: "", requestKind: "", text };
+  }
+  if (key.startsWith("request:")) {
+    const requestKind = /\bapproval\b/i.test(text) ? "approval" : /\bquestion\b/i.test(text) ? "question" : "";
+    return { entity: "request", entityId: key.slice(8), runId: "", title: quotedTitle, state: "waiting", detail: "", requestKind, text };
+  }
+  return { entity: "generic", entityId: "", runId: "", title: quotedTitle, state: "", detail: "", requestKind: "", text };
+}
+
+function allowedSignalStatuses(state) {
+  switch (state) {
+    case "failed": return ["failed", "blocked"];
+    case "needs_you": return ["failed", "blocked", "pending"];
+    case "stopped": return ["pending", "blocked", "failed"];
+    case "blocked": return ["blocked", "pending"];
+    case "review": return ["pending", "open"];
+    case "waiting": return ["pending"];
+    default: return ["failed", "blocked", "pending", "open"];
+  }
+}
+
+function signalSupportsCandidate(sigFact, candidate) {
+  const sig = extractSignalInfo(sigFact);
+  const sigText = [sig.title, sig.detail, sig.text].filter(Boolean).join(" ");
+  const sigTextLower = sigText.toLowerCase();
+
+  const claimText = [candidate.title, candidate.why].filter((v) => typeof v === "string" && v.trim()).join("\n");
+  const allText = [
+    candidate.title,
+    candidate.why,
+    candidate.next,
+    typeof candidate.offer === "string" ? candidate.offer : candidate.offer?.label,
+  ]
+    .filter((v) => typeof v === "string" && v.trim())
+    .join("\n");
+
+  // 1. Domain scoping: a local signal never exempts an unrelated external domain (e.g. flight, order, calendar).
+  const sigDomains = new Set(inferCandidateRecordTypes({ title: sig.title, why: sig.detail || sig.text }));
+  if (sig.entity === "task") sigDomains.add("task");
+  const candidateTypes = inferCandidateRecordTypes(candidate);
+  for (const dom of candidateTypes) {
+    if (!sigDomains.has(dom)) return false;
+  }
+
+  // 2. Observed state scoping: asserted statuses must match the observed signal state or text.
+  const baseStatuses = new Set(allowedSignalStatuses(sig.state));
+  const allowedStatuses = new Set(baseStatuses);
+  if (
+    sig.entity === "routine" &&
+    sig.state === "needs_you" &&
+    /\b(?:sign[- ]?in|login|session|token|auth|oauth|credential)\b/i.test(allText) &&
+    !/\b(?:card|subscription|passport|domain|license|warranty|coupon|voucher)\b/i.test(allText)
+  ) {
+    allowedStatuses.add("expired");
+  }
+  extractObservedStatusesFromText(sigText, allowedStatuses);
+  const { positive: assertedStatuses, negated: negatedStatuses } = extractCandidateStatuses(allText);
+  for (const st of assertedStatuses) {
+    if (!allowedStatuses.has(st)) return false;
+  }
+  for (const neg of negatedStatuses) {
+    if (sig.state && baseStatuses.has(neg)) return false;
+  }
+  if (sig.state === "blocked" && /\b(?:in|needs?|ready\s+for|waiting\s+for)\s+review\b/i.test(allText) && !/\breview\b/i.test(sigText)) {
+    return false;
+  }
+  if (sig.state === "review" && /\bblocked\b/i.test(allText) && !/\bblocked\b/i.test(sigText)) {
+    return false;
+  }
+
+  // 3. Concrete value scoping: IDs, times, dates, amounts, and locations must come from the signal itself.
+  const sigIds = new Set();
+  for (const rawId of [sig.entityId, sig.runId]) {
+    const norm = normalizeRecordId(rawId);
+    if (norm) sigIds.add(norm);
+  }
+  collectIdsFromText(sigText, sigIds);
+  const candidateIds = extractCandidateRecordIds(candidate);
+  for (const cid of candidateIds) {
+    if (![...sigIds].some((sid) => idMatches(cid, sid))) return false;
+  }
+
+  const sigClocks = new Set(extractClockTimeTokens(sigText));
+  const assertedClocks = extractClockTimeTokens(allText);
+  for (const tok of assertedClocks) {
+    if (!sigClocks.has(tok)) return false;
+  }
+
+  const sigDates = new Set(extractDateAndWeekdayTokens(sigText));
+  const assertedDates = extractDateAndWeekdayTokens(claimText);
+  for (const tok of assertedDates) {
+    if (!sigDates.has(tok)) return false;
+  }
+
+  const sigAmounts = extractAssertedAmounts(sigText);
+  const assertedAmounts = extractAssertedAmounts(allText);
+  for (const amt of assertedAmounts) {
+    const matched = sigAmounts.some(
+      (sa) => Math.abs(sa.minorUnits - amt.minorUnits) < 1e-6 && (!amt.currency || !sa.currency || sa.currency === amt.currency),
+    );
+    if (!matched) return false;
+  }
+
+  const sigLocations = new Set(extractLocationTokens(sigText));
+  const assertedLocations = extractLocationTokens(allText);
+  for (const loc of assertedLocations) {
+    if (!sigLocations.has(loc)) return false;
+  }
+
+  // 4. Reject external-event verbs absent from the signal itself.
+  for (const m of claimText.matchAll(EXTERNAL_EVENT_VERB_RE)) {
+    const verb = m[0].toLowerCase();
+    if (!sigTextLower.includes(verb)) return false;
+  }
+
+  // 5. Subject scoping when making a factual/status assertion against a titled local signal.
+  const hasAssertion =
+    containsFactualClaim(candidate) ||
+    assertedStatuses.length > 0 ||
+    candidateTypes.length > 0 ||
+    candidateIds.length > 0 ||
+    assertedClocks.length > 0 ||
+    assertedDates.length > 0 ||
+    assertedAmounts.length > 0 ||
+    assertedLocations.length > 0;
+  if (hasAssertion && sig.title && (sig.entity === "task" || sig.entity === "request" || sig.entity === "routine" || sig.entity === "turn")) {
+    const sigIdTokens = new Set();
+    for (const rawId of sigIds) {
+      sigIdTokens.add(rawId);
+      for (const part of rawId.split(/[_-]+/)) {
+        if (part) sigIdTokens.add(part);
+      }
+    }
+    const sigTitleWords = extractSubjectTokens(sig.title, 24);
+    const sigAllowedWords = new Set([
+      ...sigTitleWords,
+      ...extractSubjectTokens(sig.detail, 24),
+      ...extractSubjectTokens(sig.text, 32),
+      ...sigIdTokens,
+      ...LOCAL_WORKFLOW_WORDS,
+      ...(sig.entity === "routine" ? ROUTINE_ARTIFACT_WORDS : []),
+      sig.entity,
+      ...(sig.requestKind ? [sig.requestKind] : []),
+    ]);
+    const titleSpecific = extractSpecificSubjectWords(candidate.title, sigIdTokens);
+    const hasForeignWord = titleSpecific.some((word) => !wordSetContains(sigAllowedWords, word));
+    if (hasForeignWord) {
+      if (sig.entity === "task" || sig.entity === "request") return false;
+      const candidateTitleWords = new Set(extractClaimWords(candidate.title, 24));
+      const mentionsSigTitle = sigTitleWords.some((word) => wordSetContains(candidateTitleWords, word));
+      if (!mentionsSigTitle) return false;
+    }
+  }
+
+  return true;
+}
+
+function verifyCandidate(
   verification,
   { method, facts = [], byId = null, title = "", why = "", next = "", offer = null, timeSensitive = false } = {},
 ) {
@@ -1370,78 +2326,106 @@ export function verificationFailure(
   const liveFacts = facts.filter((e) => e.kind === "live");
   const primaryLiveFacts = liveFacts.filter((e) => liveSourceRole(e) === "primary");
   const secondaryLiveFacts = liveFacts.filter((e) => liveSourceRole(e) === "secondary");
-  const hasSignal = facts.some((e) => e.kind === "signal");
+  const signalFacts = facts.filter((e) => e.kind === "signal");
+  const hasSignal = signalFacts.length > 0;
   const hasLive = liveFacts.length > 0;
   const finalCandidate = { title, why, next, offer };
 
   if (verification) {
-    if (verification.status === "secondary_only") return "secondary_only";
-    if (verification.status === "unverified") return "unverified";
-    if (verification.status === "failed") return "failed";
+    if (verification.status === "secondary_only") return { error: "secondary_only", rendered: null };
+    if (verification.status === "unverified") return { error: "unverified", rendered: null };
+    if (verification.status === "failed") return { error: "failed", rendered: null };
     if (verification.pending === true && verification.rechecked !== true && verification.status !== "gentle_check") {
-      return "pending_unrechecked";
+      return { error: "pending_unrechecked", rendered: null };
     }
     if (verification.status === "gentle_check") {
-      if (verification.topic !== undefined && !sanitizeGentleTopic(verification.topic)) return "not_gentle_question";
-      if (hasFactsContext && !isGentleQuestion({ title })) return "not_gentle_question";
-      return "";
+      if (verification.topic !== undefined && !sanitizeGentleTopic(verification.topic)) {
+        return { error: "not_gentle_question", rendered: null };
+      }
+      if (hasFactsContext && !isGentleQuestion({ title })) {
+        return { error: "not_gentle_question", rendered: null };
+      }
+      return { error: "", rendered: null };
     }
     if (verification.evidenceId && hasFactsContext) {
       const target = (byId ? byId.get(verification.evidenceId) : null) ?? facts.find((e) => e.id === verification.evidenceId);
-      if (!target || !factIds.has(target.id)) return "mismatched_primary_evidence";
+      if (!target || !factIds.has(target.id)) return { error: "mismatched_primary_evidence", rendered: null };
       if (target.kind === "live") {
-        const proofErr = primaryProofFailure(target, finalCandidate);
-        if (proofErr) return proofErr;
-      } else if (hasLive) {
-        return "mismatched_primary_evidence";
-      } else if (target.kind !== "signal") {
-        return "mismatched_primary_evidence";
+        const proof = evaluatePrimaryProof(target, finalCandidate);
+        if (proof.error) return proof;
+        return proof;
       }
+      if (hasLive) return { error: "mismatched_primary_evidence", rendered: null };
+      if (target.kind !== "signal") return { error: "mismatched_primary_evidence", rendered: null };
+      if (!signalSupportsCandidate(target, finalCandidate)) {
+        return { error: "mismatched_primary_evidence", rendered: null };
+      }
+      return { error: "", rendered: null };
     }
   }
 
-  if (!hasFactsContext) return "";
+  if (!hasFactsContext) return { error: "", rendered: null };
 
   // Any non-gentle_check candidate referencing live external tool reads must verify against a bound
   // host-observed primary record; unverified live leads must use a neutral host-rendered gentle_check.
   if (hasLive) {
     const id = verification?.evidenceId;
     if (verification?.status !== "verified" || !id) {
-      return secondaryLiveFacts.length > 0 && primaryLiveFacts.length === 0
-        ? "secondary_only"
-        : "missing_primary_evidence";
+      return {
+        error: secondaryLiveFacts.length > 0 && primaryLiveFacts.length === 0
+          ? "secondary_only"
+          : "missing_primary_evidence",
+        rendered: null,
+      };
     }
     const target = (byId ? byId.get(id) : null) ?? facts.find((e) => e.id === id);
-    if (!target || !factIds.has(target.id) || target.kind !== "live") return "mismatched_primary_evidence";
-    return primaryProofFailure(target, finalCandidate);
+    if (!target || !factIds.has(target.id) || target.kind !== "live") {
+      return { error: "mismatched_primary_evidence", rendered: null };
+    }
+    return evaluatePrimaryProof(target, finalCandidate);
+  }
+
+  // Local Botkins signals only certify claims scoped to that observed task, run, turn, or request.
+  if (hasSignal) {
+    if (!signalFacts.some((sig) => signalSupportsCandidate(sig, finalCandidate))) {
+      return { error: "missing_primary_evidence", rendered: null };
+    }
+    return { error: "", rendered: null };
   }
 
   // Without a directly observed local Botkins signal or verified primary live source,
   // alerts or record-specific assertions cannot be stated as fact from memory/chat/goal alone.
-  if (!hasSignal) {
-    const candidateTypes = inferCandidateRecordTypes(finalCandidate);
-    const candidateIds = extractCandidateRecordIds(finalCandidate);
-    const claimText = [title, why].filter((v) => typeof v === "string" && v.trim()).join("\n");
-    const allText = [title, why, next, typeof offer === "string" ? offer : offer?.label]
-      .filter((v) => typeof v === "string" && v.trim())
-      .join("\n");
-    const { positive: assertedStatuses } = extractCandidateStatuses(allText);
-    const assertedTimes = [...extractClockTimeTokens(allText), ...extractDateAndWeekdayTokens(claimText)];
-    const assertedLocations = extractLocationTokens(allText);
-    const assertedAmounts = extractAmountTokens(allText);
-    const hasRecordAssertion =
-      candidateIds.length > 0 ||
-      (candidateTypes.length > 0 &&
-        (assertedStatuses.length > 0 ||
-          assertedTimes.length > 0 ||
-          assertedLocations.length > 0 ||
-          assertedAmounts.length > 0));
-    if (method === "alert" || hasRecordAssertion || containsFactualClaim(finalCandidate)) {
-      return "missing_primary_evidence";
-    }
+  const candidateTypes = inferCandidateRecordTypes(finalCandidate);
+  const candidateIds = extractCandidateRecordIds(finalCandidate);
+  const claimText = [title, why].filter((v) => typeof v === "string" && v.trim()).join("\n");
+  const allText = [title, why, next, typeof offer === "string" ? offer : offer?.label]
+    .filter((v) => typeof v === "string" && v.trim())
+    .join("\n");
+  const { positive: assertedStatuses } = extractCandidateStatuses(allText);
+  const assertedTimes = [...extractClockTimeTokens(allText), ...extractDateAndWeekdayTokens(claimText)];
+  const assertedLocations = extractLocationTokens(allText);
+  const assertedAmounts = extractAssertedAmounts(allText);
+  const hasRecordAssertion =
+    candidateIds.length > 0 ||
+    (candidateTypes.length > 0 &&
+      (assertedStatuses.length > 0 ||
+        assertedTimes.length > 0 ||
+        assertedLocations.length > 0 ||
+        assertedAmounts.length > 0));
+  if (method === "alert" || hasRecordAssertion || containsFactualClaim(finalCandidate)) {
+    return { error: "missing_primary_evidence", rendered: null };
   }
 
-  return "";
+  return { error: "", rendered: null };
+}
+
+/**
+ * Enforces the primary-source verification gate against host-observed evidence for this run
+ * and the final text that would be delivered.
+ * Returns a controlled reason code from `VERIFICATION_REASON_CODES` when the candidate must be held, or "".
+ */
+export function verificationFailure(verification, options = {}) {
+  return verifyCandidate(verification, options).error;
 }
 
 /**
@@ -1515,11 +2499,11 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
       continue;
     }
     const isGentle = verification?.status === "gentle_check";
-    const title = isGentle ? renderGentleCheckTitle(verification?.topic) : shortText(proposal.title, 120);
-    const why = isGentle ? GENTLE_CHECK_WHY : shortText(proposal.why, 600);
-    const next = isGentle ? GENTLE_CHECK_NEXT : shortText(proposal.next, 300);
+    let title = isGentle ? renderGentleCheckTitle(verification?.topic) : shortText(proposal.title, 120);
+    let why = isGentle ? GENTLE_CHECK_WHY : shortText(proposal.why, 600);
+    let next = isGentle ? GENTLE_CHECK_NEXT : shortText(proposal.next, 300);
     // Unverified gentle checks never carry model-written text or action offers.
-    const offer = isGentle ? null : offerFrom(proposal.offer);
+    let offer = isGentle ? null : offerFrom(proposal.offer);
     if (isGentle && !title) {
       counts.verificationHeld++;
       if (!firstHoldReason) firstHoldReason = "not_gentle_question";
@@ -1533,7 +2517,7 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
       traceEntry.filter = "invalid";
       continue;
     }
-    const verifyError = verificationFailure(verification, {
+    const verified = verifyCandidate(verification, {
       method,
       facts,
       byId,
@@ -1543,13 +2527,20 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
       offer,
       timeSensitive: proposal.timeSensitive === true,
     });
-    if (verifyError) {
+    if (verified.error) {
       counts.verificationHeld++;
-      if (!firstHoldReason) firstHoldReason = verifyError;
+      if (!firstHoldReason) firstHoldReason = verified.error;
       traceEntry.status = "held";
       traceEntry.filter = "verification";
-      traceEntry.reason = verifyError;
+      traceEntry.reason = verified.error;
       continue;
+    }
+    // Host-render verified external primary-record facts strictly from observed fields.
+    if (verified.rendered) {
+      title = verified.rendered.title;
+      why = verified.rendered.why;
+      next = verified.rendered.next;
+      offer = null;
     }
     const key = digest(facts.map((e) => e.key).sort().join("\n"));
     const wording = digest(normalized(title + " " + why + " " + next));
