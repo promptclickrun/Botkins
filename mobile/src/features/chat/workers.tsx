@@ -6,12 +6,15 @@
 // shared (childWork.ts, and contextRail.ts for the rail).
 import { router } from "expo-router";
 import { ChevronDown, ChevronRight, GitFork } from "lucide-react-native";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { GestureDetector, GestureHandlerRootView, usePanGesture } from "react-native-gesture-handler";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { scheduleOnRN } from "react-native-worklets";
 import type { Bot } from "@/link/types";
 import { useCapability, useChat, usePart } from "@/state/hooks";
-import { Badge, BotAvatar, Dot, lift, Glass, space, T, Tap, type Tone, useOnShow, useTheme } from "@/ui";
+import { Badge, BotAvatar, Dot, EDGE_SWIPE, lift, Glass, shouldDismissSheetDown, space, T, Tap, type Tone, useBackLayer, useOnShow, useTheme } from "@/ui";
 import {
   CHILD_WORK_CAP,
   chatWorkersLine,
@@ -245,6 +248,8 @@ export const WorkerLedger = memo(function WorkerLedger({
   maxHeight,
   bottomOffset = 0,
   keyboardHeight = 0,
+  openAgentsRef,
+  onHasAgentsChange,
 }: {
   chatId: string;
   bots: readonly Bot[];
@@ -254,6 +259,10 @@ export const WorkerLedger = memo(function WorkerLedger({
   bottomOffset?: number;
   /** Live software keyboard height (from react-native-keyboard-controller) so the modal stays clear of the keyboard while it dismisses, without double-counting the composer. */
   keyboardHeight?: number;
+  /** Optional ref populated with an opener callback so trailing-edge swipe can open Agents. */
+  openAgentsRef?: { current: (() => void) | null };
+  /** Notifies parent when the Agents rail segment is available to open. */
+  onHasAgentsChange?: (hasAgents: boolean) => void;
 }) {
   const theme = useTheme();
   const { colors } = theme;
@@ -270,11 +279,67 @@ export const WorkerLedger = memo(function WorkerLedger({
   const shownAgents = !!words;
   useEffect(() => {
     if (!shownAgents) setOpen(false);
+    onHasAgentsChange?.(shownAgents);
+    return () => onHasAgentsChange?.(false);
+  }, [shownAgents, onHasAgentsChange]);
+  const openSheet = useCallback(() => {
+    if (!shownAgents) return;
+    Keyboard.dismiss();
+    setOpen(true);
   }, [shownAgents]);
+  useEffect(() => {
+    if (!openAgentsRef) return;
+    openAgentsRef.current = shownAgents ? openSheet : null;
+    return () => {
+      openAgentsRef.current = null;
+    };
+  }, [openAgentsRef, shownAgents, openSheet]);
   const onShow = useOnShow();
+  const reduceMotion = !!useReducedMotion();
   const now = useElapsedClock(open && working && onShow);
   const tree = useMemo(() => workerTree(rows), [rows]);
-  const close = () => setOpen(false);
+  const close = useCallback(() => setOpen(false), []);
+  const dragY = useSharedValue(0);
+  useEffect(() => {
+    if (!open) dragY.value = 0;
+  }, [open, dragY]);
+  useBackLayer("sheet", close, open);
+  const sheetDismissPan = usePanGesture({
+    enabled: open,
+    activeOffsetY: 14,
+    failOffsetY: -10,
+    failOffsetX: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
+    onUpdate: (event) => {
+      "worklet";
+      dragY.value = Math.max(0, event.translationY);
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      if (!event.canceled && shouldDismissSheetDown(event.translationY, event.velocityY)) {
+        scheduleOnRN(close);
+      } else {
+        dragY.value = reduceMotion
+          ? withTiming(0, { duration: 120 })
+          : withSpring(0, { damping: 24, stiffness: 320, mass: 0.7 });
+      }
+    },
+    onFinalize: (event) => {
+      "worklet";
+      if (event.canceled) dragY.value = withTiming(0, { duration: 120 });
+    },
+  });
+  const sheetDragStyle = useAnimatedStyle(() => {
+    if (reduceMotion) {
+      return {
+        opacity: Math.max(0.25, 1 - dragY.value / 240),
+        transform: [{ translateY: 0 }],
+      };
+    }
+    return {
+      opacity: 1,
+      transform: [{ translateY: dragY.value }],
+    };
+  }, [reduceMotion]);
   const toggle = () => {
     setOpen((was) => {
       const next = !was;
@@ -320,6 +385,7 @@ export const WorkerLedger = memo(function WorkerLedger({
           supportedOrientations={[...WORKER_MODAL_ORIENTATIONS]}
           onRequestClose={close}
         >
+          <GestureHandlerRootView style={{ flex: 1 }}>
           <View
             testID="worker-dock-modal-frame"
             style={{
@@ -337,47 +403,53 @@ export const WorkerLedger = memo(function WorkerLedger({
               onPress={close}
               style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]}
             />
-            <View
+            <Animated.View
               testID="worker-dock-sheet"
               accessibilityViewIsModal
               accessibilityLabel={"Agents in this chat, " + stats}
-              style={[{ borderRadius: 16, overflow: "hidden", maxWidth: 468, width: "100%", alignSelf: "center" }, lift(theme, 2)]}
+              onAccessibilityEscape={() => {
+                close();
+                return true;
+              }}
+              style={[{ borderRadius: 16, overflow: "hidden", maxWidth: 468, width: "100%", alignSelf: "center" }, lift(theme, 2), sheetDragStyle]}
             >
               <View pointerEvents="none" style={StyleSheet.absoluteFill}>
                 <Glass style={{ flex: 1, borderRadius: 16 }} />
               </View>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: space.sm,
-                  paddingHorizontal: space.md,
-                  paddingVertical: space.sm,
-                  borderBottomWidth: StyleSheet.hairlineWidth,
-                  borderBottomColor: colors.line,
-                }}
-              >
-                <T variant="footnote" weight="700" color="ink" accessibilityRole="header">
-                  Agents
-                </T>
-                <T variant="caption" color="muted" numberOfLines={1} style={{ flex: 1, fontVariant: ["tabular-nums"] }}>
-                  {stats}
-                </T>
-                <Tap
-                  testID="worker-dock-close"
-                  onPress={close}
-                  feel="select"
-                  sink={1}
-                  accessibilityRole="button"
-                  accessibilityLabel="Close agents"
-                  hitSlop={10}
-                  style={{ minHeight: 32, minWidth: 44, alignItems: "flex-end", justifyContent: "center", paddingHorizontal: space.xs }}
+              <GestureDetector gesture={sheetDismissPan}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: space.sm,
+                    paddingHorizontal: space.md,
+                    paddingVertical: space.sm,
+                    borderBottomWidth: StyleSheet.hairlineWidth,
+                    borderBottomColor: colors.line,
+                  }}
                 >
-                  <T variant="caption" weight="600" color="muted">
-                    Done
+                  <T variant="footnote" weight="700" color="ink" accessibilityRole="header">
+                    Agents
                   </T>
-                </Tap>
-              </View>
+                  <T variant="caption" color="muted" numberOfLines={1} style={{ flex: 1, fontVariant: ["tabular-nums"] }}>
+                    {stats}
+                  </T>
+                  <Tap
+                    testID="worker-dock-close"
+                    onPress={close}
+                    feel="select"
+                    sink={1}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close agents"
+                    hitSlop={10}
+                    style={{ minHeight: 32, minWidth: 44, alignItems: "flex-end", justifyContent: "center", paddingHorizontal: space.xs }}
+                  >
+                    <T variant="caption" weight="600" color="muted">
+                      Done
+                    </T>
+                  </Tap>
+                </View>
+              </GestureDetector>
               <ScrollView style={{ maxHeight: modalLayout.maxListHeight }} nestedScrollEnabled keyboardShouldPersistTaps="handled" bounces={false}>
                 {tree.length === 0 ? (
                   <View style={{ paddingVertical: space.xl, paddingHorizontal: space.md, alignItems: "center" }}>
@@ -398,8 +470,9 @@ export const WorkerLedger = memo(function WorkerLedger({
                   ))
                 )}
               </ScrollView>
-            </View>
+            </Animated.View>
           </View>
+          </GestureHandlerRootView>
         </Modal>
       )}
     </View>

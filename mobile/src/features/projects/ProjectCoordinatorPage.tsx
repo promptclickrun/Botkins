@@ -2,10 +2,10 @@
 // the bot that wears the role, with its model and thinking (`/projects/[id]/coordinator`), and the project's Brief,
 // read and edited (`/projects/[id]/brief`). Both are the owner's, as on the computer.
 import { MenuView } from "@react-native-menu/menu";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { Check, FileText, Sparkles } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { Alert, View } from "react-native";
 import { canUseProject } from "@/features/bots/projectAccess";
 import type { Project } from "@/link/types";
 import { useBots, useCapability, useMember, useModelsFor, usePart } from "@/state/hooks";
@@ -155,6 +155,13 @@ export function BriefContent({ project }: { project: Project }) {
   useEffect(() => {
     if (!editing) setDraft(brief?.text ?? "");
   }, [brief?.text, brief?.updatedAt, editing]);
+  const dirty = editing && draft !== (brief?.text ?? "");
+  usePreventRemove(dirty, ({ repeat }) =>
+    Alert.alert("Discard your changes?", undefined, [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: repeat },
+    ]),
+  );
   const save = async () => {
     setBusy(true);
     const saved = await attempt(api.setProjectBrief(project.id, draft), "Saved the Brief");

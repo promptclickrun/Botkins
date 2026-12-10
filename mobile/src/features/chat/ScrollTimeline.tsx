@@ -2,7 +2,7 @@
 // fan out in a Gaussian fisheye wave under the finger, show a floating preview tooltip, and jump
 // straight to the chosen turn with haptic feedback.
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { type AccessibilityActionEvent, type LayoutChangeEvent, StyleSheet, View } from "react-native";
+import { type AccessibilityActionEvent, I18nManager, type LayoutChangeEvent, StyleSheet, View } from "react-native";
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from "react-native-gesture-handler";
 import Animated, {
   type SharedValue,
@@ -232,10 +232,12 @@ export function ScrollTimeline({ chatId, data, viewport, top, bottom, atLatest, 
     viewport.timeline.release("scrub");
   }, [viewport]);
 
+  const rtl = I18nManager.isRTL;
   const pan = usePanGesture({
     enabled: visible,
     activeOffsetY: [-4, 4],
-    failOffsetX: [-20, 20],
+    // Tight horizontal fail threshold so a trailing-edge horizontal swipe wins immediately.
+    failOffsetX: [-10, 10],
     onBegin: (event) => {
       "worklet";
       const count = countSV.value;
@@ -244,14 +246,21 @@ export function ScrollTimeline({ chatId, data, viewport, top, bottom, atLatest, 
       didScrubSV.value = 0;
       const raw = (event.y - RAIL_PAD_Y) / pitch;
       const pos = Math.max(0, Math.min(count - 1, raw));
+      const idx = Math.round(pos);
+      lastIndexSV.value = idx;
+    },
+    onActivate: (event) => {
+      "worklet";
+      const count = countSV.value;
+      const pitch = pitchSV.value;
+      if (count <= 1 || pitch <= 0) return;
+      didScrubSV.value = 1;
+      const raw = (event.y - RAIL_PAD_Y) / pitch;
+      const pos = Math.max(0, Math.min(count - 1, raw));
       focusPos.value = pos;
       const idx = Math.round(pos);
       lastIndexSV.value = idx;
       scheduleOnRN(handleScrubStart, idx);
-    },
-    onActivate: () => {
-      "worklet";
-      didScrubSV.value = 1;
     },
     onUpdate: (event) => {
       "worklet";
@@ -343,17 +352,16 @@ export function ScrollTimeline({ chatId, data, viewport, top, bottom, atLatest, 
       style={[
         {
           position: "absolute",
-          right: 0,
+          ...(rtl ? { left: 0, alignItems: "flex-start" } : { right: 0, alignItems: "flex-end" }),
           top: top + 10,
           bottom: bottom + 14,
           justifyContent: "center",
-          alignItems: "flex-end",
           zIndex: 8,
         },
         railAnimatedStyle,
       ]}
     >
-      <View style={{ position: "relative", alignItems: "flex-end" }} pointerEvents={visible ? "box-none" : "none"}>
+      <View style={{ position: "relative", alignItems: rtl ? "flex-start" : "flex-end" }} pointerEvents={visible ? "box-none" : "none"}>
         {scrubbedTick && (
           <View
             pointerEvents="none"

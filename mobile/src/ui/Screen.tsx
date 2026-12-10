@@ -14,6 +14,7 @@ import { useApp } from "@/state/store";
 import { LINK_BANNER_GRACE_MS, linkBanner } from "@/state/launch";
 import { useConnectingFor } from "@/state/useLaunchTiming";
 import { BackdropLayer } from "./Backdrop";
+import { triggerAccessibilityEscape } from "./backHandler";
 import { Glass } from "./Glass";
 import { LoadingGrid } from "./LoadingGrid";
 import { Tap } from "./Tap";
@@ -158,9 +159,13 @@ export function Page({ title, caption, actions, children, tab, scroll = true, on
       {children}
     </>
   );
+  const onEscape = () => {
+    triggerAccessibilityEscape();
+    return true;
+  };
   if (!scroll)
     return (
-      <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+      <View onAccessibilityEscape={onEscape} style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
         {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
         <View style={[{ flex: 1 }, padding, contentStyle]}>{body}</View>
         {footer}
@@ -168,7 +173,7 @@ export function Page({ title, caption, actions, children, tab, scroll = true, on
     );
   const Scroller = keyboard ? KeyboardAwareScrollView : ScrollView;
   return (
-    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+    <View onAccessibilityEscape={onEscape} style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       <Scroller
         ref={
@@ -253,7 +258,14 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
   );
   const padding = { paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: insets.bottom + space.xxl, gap: space.xl };
   return (
-    <View collapsable={false} style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+    <View
+      collapsable={false}
+      onAccessibilityEscape={() => {
+        close();
+        return true;
+      }}
+      style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}
+    >
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {header}
       {scroll ? (

@@ -5,26 +5,31 @@
 // - an up or down move gives the touch to the list's scroll at once (FAIL_Y).
 // Worklets, so they run on the UI thread; no React Native imports, so tests/message-swipe.test.ts runs them.
 
+import { EDGE_SWIPE_ZONE } from "@/ui/edgeSwipe";
+
 export const MESSAGE_SWIPE = {
   /** Sideways travel before the swipe takes the touch. */
   ACTIVATE_X: 18,
   /** Up or down travel that hands the touch to the list. */
   FAIL_Y: 10,
-  /** The screen's left edge: the back swipe and the drawer's pan. */
-  EDGE_GUARD: 28,
-  /** The screen's right edge: the scroll timeline's bar. */
-  TIMELINE_GUARD: 36,
-  /** Travel at which letting go replies (right) or how far the time is revealed (left). */
+  /** Leading screen edge (>= EDGE_SWIPE_ZONE): native interactive back swipe and drawer. */
+  EDGE_GUARD: Math.max(28, EDGE_SWIPE_ZONE),
+  /** Trailing screen edge (>= EDGE_SWIPE_ZONE): trailing side pane / forward swipe and scroll timeline. */
+  TIMELINE_GUARD: Math.max(36, EDGE_SWIPE_ZONE),
+  /** Travel at which letting go replies (inward from leading) or how far the time is revealed (toward leading). */
   REPLY_X: 64,
   PEEK_X: 72,
   /** The furthest the bubble moves, with a rubber band past the trigger. */
   MAX_X: 96,
 } as const;
 
-/** Whether a touch that starts at `x` on a screen `width` wide may start a swipe. */
-export function swipeStartsAt(x: number, width: number): boolean {
+/** Whether a touch that starts at `x` on a screen `width` wide may start a swipe (mirrored for RTL). */
+export function swipeStartsAt(x: number, width: number, rtl: boolean = false): boolean {
   "worklet";
-  return x >= MESSAGE_SWIPE.EDGE_GUARD && x <= width - MESSAGE_SWIPE.TIMELINE_GUARD;
+  if (width <= 0) return false;
+  const leftGuard = rtl ? MESSAGE_SWIPE.TIMELINE_GUARD : MESSAGE_SWIPE.EDGE_GUARD;
+  const rightGuard = rtl ? MESSAGE_SWIPE.EDGE_GUARD : MESSAGE_SWIPE.TIMELINE_GUARD;
+  return x >= leftGuard && x <= width - rightGuard;
 }
 
 /** How far the bubble is drawn for a finger `dx` away: 1:1 up to the trigger, then damped, capped at MAX_X. */

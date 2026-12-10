@@ -11,13 +11,14 @@
 // makes the hold and the double tap give up at once, so a long or a double press there is still a press.
 import { CornerUpLeft } from "lucide-react-native";
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { I18nManager, useWindowDimensions, View } from "react-native";
 import { GestureDetector, GestureStateManager, useCompetingGestures, useLongPressGesture, usePanGesture, useTapGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { haptic, T, useTheme } from "@/ui";
+import { edgeSafeHitSlop, leadingDirection } from "@/ui/edgeSwipe";
 import { HOLD_MS } from "@/ui/Tap";
 import { type TouchClaim, TouchTargets, type TouchTargetsApi } from "@/ui/touchTargets";
 import { MESSAGE_SWIPE, peekOpacity, swipeDrawn, swipeRelease, swipeStartsAt } from "./messageSwipe";
@@ -37,6 +38,8 @@ const FeedSwipe = createContext<SwipeLook | null>(null);
 /** Around a chat's list: its rows' holds, double taps and swipes are recognized here. */
 export function FeedTouch({ children }: { children: ReactNode }) {
   const { width } = useWindowDimensions();
+  const rtl = Boolean(I18nManager?.isRTL);
+  const replyDir = leadingDirection(rtl);
   // What the touch under way would do, said by the row's parts as it began.
   const [touch] = useState(() => ({ event: null as unknown, hold: undefined as TouchClaim["hold"], twice: undefined as TouchClaim["twice"], swipe: undefined as TouchClaim["swipe"], lastTwice: undefined as string | undefined }));
   const [row] = useState(() => createStore<string | null>(() => null));
@@ -80,6 +83,7 @@ export function FeedTouch({ children }: { children: ReactNode }) {
   // edges (messageSwipe.ts): the list's scroll, the back swipe and the scroll timeline keep theirs.
   const pan = usePanGesture({
     manualActivation: true,
+    hitSlop: edgeSafeHitSlop(),
     onTouchesDown: (event) => {
       "worklet";
       const first = event.allTouches[0];
@@ -88,6 +92,9 @@ export function FeedTouch({ children }: { children: ReactNode }) {
       may.value = -1;
       // A bubble still springing back from the last swipe is put back at once: the one sliding style is about to move to this touch's row.
       if (x.value !== 0) x.value = 0;
+      if (first && !swipeStartsAt(first.absoluteX, width, rtl)) {
+        GestureStateManager.fail(event.handlerTag);
+      }
     },
     onTouchesMove: (event) => {
       "worklet";
@@ -97,7 +104,7 @@ export function FeedTouch({ children }: { children: ReactNode }) {
       const dy = first.absoluteY - down.value.y;
       if (Math.abs(dy) > MESSAGE_SWIPE.FAIL_Y) GestureStateManager.fail(event.handlerTag);
       else if (Math.abs(dx) >= MESSAGE_SWIPE.ACTIVATE_X) {
-        if (!swipeStartsAt(down.value.x, width) || may.value === 0) GestureStateManager.fail(event.handlerTag);
+        if (!swipeStartsAt(down.value.x, width, rtl) || may.value === 0) GestureStateManager.fail(event.handlerTag);
         else if (may.value > 0) GestureStateManager.activate(event.handlerTag);
         // Not known yet: the next move decides.
       }
@@ -105,14 +112,16 @@ export function FeedTouch({ children }: { children: ReactNode }) {
     onUpdate: (event) => {
       "worklet";
       const canReply = may.value > 1;
-      x.value = swipeDrawn(canReply ? event.translationX : Math.min(0, event.translationX));
-      const nowArmed = swipeRelease(event.translationX, canReply) === "reply";
+      const logicalDx = event.translationX * replyDir;
+      x.value = swipeDrawn(canReply ? logicalDx : Math.min(0, logicalDx)) * replyDir;
+      const nowArmed = swipeRelease(logicalDx, canReply) === "reply";
       if (nowArmed && !armed.value) scheduleOnRN(haptic.select);
       armed.value = nowArmed;
     },
     onDeactivate: (event) => {
       "worklet";
-      if (!event.canceled && swipeRelease(event.translationX, may.value > 1) === "reply") scheduleOnRN(fireReply);
+      const logicalDx = event.translationX * replyDir;
+      if (!event.canceled && swipeRelease(logicalDx, may.value > 1) === "reply") scheduleOnRN(fireReply);
       armed.value = false;
       x.value = withSpring(0, SPRING);
     },
@@ -120,8 +129,11 @@ export function FeedTouch({ children }: { children: ReactNode }) {
   const gesture = useCompetingGestures(pan, hold, twice);
 
   const moving = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
-  const replyMark = useAnimatedStyle(() => ({ opacity: x.value > 0 ? Math.min(1, x.value / MESSAGE_SWIPE.REPLY_X) : 0 }));
-  const stamp = useAnimatedStyle(() => ({ opacity: peekOpacity(x.value) }));
+  const replyMark = useAnimatedStyle(() => {
+    const logical = x.value * replyDir;
+    return { opacity: logical > 0 ? Math.min(1, logical / MESSAGE_SWIPE.REPLY_X) : 0 };
+  }, [replyDir]);
+  const stamp = useAnimatedStyle(() => ({ opacity: peekOpacity(x.value * replyDir) }), [replyDir]);
   const look = useMemo<SwipeLook>(() => ({ row, moving, replyMark, stamp }), [row, moving, replyMark, stamp]);
 
   const targets = useMemo<TouchTargetsApi>(() => ({

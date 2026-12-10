@@ -8,12 +8,33 @@ import { MenuView } from "@react-native-menu/menu";
 import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { Ellipsis, Globe, RefreshCw, TriangleAlert } from "lucide-react-native";
-import { useEffect, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { I18nManager, ScrollView, useWindowDimensions, View } from "react-native";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import type { PanePanel } from "@/link/types";
 import { useBots, usePart, useWatchedChat } from "@/state/hooks";
 import { api, attempt, freshSync } from "@/state/link";
-import { Blocks, Button, Chip, Dot, EmptyState, HtmlFrame, LoadingGrid, Sheet, space, T, Tap, useTheme } from "@/ui";
+import {
+  Blocks,
+  Button,
+  Chip,
+  Dot,
+  EDGE_SWIPE,
+  edgeStripHitSlop,
+  EmptyState,
+  HtmlFrame,
+  LoadingGrid,
+  Sheet,
+  shouldCommitEdgeSwipe,
+  space,
+  T,
+  Tap,
+  trailingDirection,
+  useBackLayer,
+  useTheme,
+} from "@/ui";
 import { handToChat } from "./inbox";
 import { askForPage, paneBody, paneFront, paneUrl } from "./pane";
 import { PaneDevice } from "./PaneDevice";
@@ -110,12 +131,68 @@ function Body({ panel, chatId }: { panel: PanePanel; chatId: string }) {
 export default function PaneSheet() {
   const { pull, pulls, chatId } = useLocalSearchParams<{ pull?: string; pulls?: string; chatId?: string }>();
   const meta = usePart("meta");
+  const { width } = useWindowDimensions();
+  const reduceMotion = !!useReducedMotion();
+  const rtl = I18nManager.isRTL;
+  const close = useCallback(() => {
+    if (router.canGoBack()) router.back();
+  }, []);
+
+  useBackLayer("pane", close, true);
+
+  // Leading-edge swipe toward the trailing edge dismisses the pane while leaving interior
+  // horizontal content (tab chips, wide tables, HtmlFrame, PR diffs, PaneDevice) completely free.
+  const closeDir: 1 | -1 = trailingDirection(rtl) > 0 ? -1 : 1;
+  const dragX = useSharedValue(0);
+  const dismissPan = usePanGesture({
+    hitSlop: edgeStripHitSlop("leading", rtl),
+    activeOffsetX: closeDir > 0 ? EDGE_SWIPE.ACTIVATE_X : -EDGE_SWIPE.ACTIVATE_X,
+    failOffsetX: closeDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
+    failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
+    onUpdate: (event) => {
+      "worklet";
+      dragX.value = Math.max(0, event.translationX * closeDir);
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      if (!event.canceled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, closeDir, width)) {
+        scheduleOnRN(close);
+      } else {
+        dragX.value = reduceMotion
+          ? withTiming(0, { duration: 120 })
+          : withSpring(0, { damping: 24, stiffness: 320, mass: 0.7 });
+      }
+    },
+    onFinalize: (event) => {
+      "worklet";
+      if (event.canceled) dragX.value = withTiming(0, { duration: 120 });
+    },
+  });
+
+  const dragStyle = useAnimatedStyle(() => {
+    if (reduceMotion) {
+      const fraction = width > 0 ? Math.max(0.25, 1 - dragX.value / width) : 1;
+      return { opacity: fraction, transform: [{ translateX: 0 }] };
+    }
+    return { opacity: 1, transform: [{ translateX: dragX.value * closeDir }] };
+  }, [closeDir, reduceMotion, width]);
+
   const target = pullRequestUrl(pull);
   const canShowPulls = !!meta?.capabilities.includes("pr-panel-v1") && meta.you?.kind !== "member";
-  if (target && canShowPulls) return <PullRequestSheet key={target.url} url={target.url} />;
-  // The chat's pull requests as a list (the rail's segment, when the chat names several).
-  if (pulls && chatId && canShowPulls) return <ChatPullRequestsSheet chatId={chatId} />;
-  return <BotPaneSheet />;
+  const content =
+    target && canShowPulls ? (
+      <PullRequestSheet key={target.url} url={target.url} />
+    ) : pulls && chatId && canShowPulls ? (
+      <ChatPullRequestsSheet chatId={chatId} />
+    ) : (
+      <BotPaneSheet />
+    );
+
+  return (
+    <GestureDetector gesture={dismissPan}>
+      <Animated.View style={[{ flex: 1 }, dragStyle]}>{content}</Animated.View>
+    </GestureDetector>
+  );
 }
 
 function BotPaneSheet() {

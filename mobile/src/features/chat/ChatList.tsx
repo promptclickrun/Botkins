@@ -20,7 +20,7 @@ import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { type AppState, useApp } from "@/state/store";
 import { isTablet } from "@/ui/shape";
-import { BackdropLayer, Chip, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, T, Tap, tint, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
+import { BackdropLayer, Chip, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, T, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
 import { ChatBoard, type ChatBoardFrame, useDropHold } from "./ChatBoard";
 import { ChatPane } from "./ChatScreen";
 import { workersByChat } from "./childWork";
@@ -398,6 +398,13 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   }, [split, pickedId, chats, showRoutineChats]);
   const paneId = pickedId ?? firstShownId;
   const focused = useIsFocused();
+  const paneChat = paneId ? chats.find((chat) => chat.id === paneId) : undefined;
+  const bookChat = split && !tablet && shape.pose === "book" && !bookListShown && !!paneChat?.projectId && !!projects?.find((project) => project.id === paneChat.projectId)?.folder;
+  useEdgePaneRegistration({
+    active: focused && bookChat && Boolean(paneId),
+    leading: { open: openBookList, label: "Threads" },
+  });
+  useBackLayer("pane", () => setChatListShown(false), focused && split && !tablet && shape.pose === "book" && bookListShown);
   useEffect(() => {
     useChatSplit.setState({ active: split });
   }, [split]);
@@ -442,8 +449,6 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   }
 
   // Non-tablet wide (iPhone Duo / foldables): preserve existing book-pose and fold-snapped split.
-  const paneChat = paneId ? chats.find((chat) => chat.id === paneId) : undefined;
-  const bookChat = shape.pose === "book" && !bookListShown && !!paneChat?.projectId && !!projects?.find((project) => project.id === paneChat.projectId)?.folder;
   if (bookChat && paneId)
     return (
       <View style={{ flex: 1, paddingLeft: shape.left, paddingRight: shape.right, backgroundColor: colors.canvas }}>

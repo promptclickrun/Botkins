@@ -1,7 +1,7 @@
 import { type Href, router, useLocalSearchParams } from "expo-router";
 import { Check, ScanLine, Users } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, AppState, BackHandler, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, View } from "react-native";
 import type { JoinAttempt, JoinTarget, Pairing } from "@/link/client";
 import { checkTeamJoin, findTeamInvite, joinWithPairing, startTeamJoin } from "@/state/link";
 import { trackResource } from "@/state/ledger";
@@ -9,7 +9,7 @@ import { forget, keep, readKept } from "@/state/keep";
 import { askPersonName } from "./askName";
 import { useApp } from "@/state/store";
 import { useAppActive } from "@/state/useAppActive";
-import { Button, EmptyState, Field, haptic, IconTile, Sheet, space, T, useOnShow, useTheme } from "@/ui";
+import { Button, EmptyState, Field, haptic, IconTile, Sheet, space, T, useBackLayer, useOnShow, useTheme } from "@/ui";
 import {
   JOIN_ATTEMPT_KEY,
   type JoinViewState,
@@ -179,15 +179,16 @@ export default function Join() {
     return () => subscription.remove();
   }, [attempt, view.phase, visible, poll]);
 
-  // Android's back button closes Join, also when it is the only screen (the app opened from an invite link).
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+  // Unified back handler: closes Join even when it is the only screen (opened from an invite link).
+  useBackLayer(
+    "route",
+    () => {
       if (router.canGoBack()) return false;
       leave();
       return true;
-    });
-    return () => subscription.remove();
-  }, []);
+    },
+    true,
+  );
 
   const cancel = () => {
     void forget(JOIN_ATTEMPT_KEY).catch(() => {});

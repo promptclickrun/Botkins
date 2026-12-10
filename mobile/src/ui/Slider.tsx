@@ -1,9 +1,11 @@
 // A slider over whole steps: drag the thumb or tap the track. VoiceOver adjusts it a step at a time.
-import { type ReactNode, useRef, useState } from "react";
-import { type LayoutChangeEvent, type StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
-import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from "react-native-gesture-handler";
+import { type ReactNode, useCallback, useRef, useState } from "react";
+import { type LayoutChangeEvent, type StyleProp, StyleSheet, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { GestureDetector, GestureStateManager, useCompetingGestures, usePanGesture, useTapGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { usePrefs } from "@/state/prefs";
+import { EDGE_SWIPE_ZONE, isInEdgeZone } from "./edgeSwipe";
 import { Glass, hasGlass } from "./Glass";
 import { haptic } from "./haptics";
 import { useTheme } from "./theme";
@@ -31,6 +33,7 @@ export type SliderProps = {
 
 export function Slider({ value, min, max, step = 1, onChange, onEnd, label, start, end, style }: SliderProps) {
   const { colors, dark } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const [width, setWidth] = useState(0);
   // The value last picked, for onEnd: the gesture's end can come before the screen has drawn it.
@@ -41,38 +44,62 @@ export function Slider({ value, min, max, step = 1, onChange, onEnd, label, star
   // A dot for each step, only where they fit apart: a 0 to 100 slider in a row would draw them past its end.
   const ticks = width > 0 && (steps + 1) * TICK_ROOM <= width - THUMB_W;
 
-  const liftThumb = (up: boolean) => {
-    thumbScale.value = withSpring(up ? 1.15 : 1, { damping: 16, stiffness: 320 });
-  };
   const thumbAnim = useAnimatedStyle(() => ({
     transform: [{ scale: thumbScale.value }],
   }));
 
-  const pick = (x: number) => {
-    if (width <= 0) return;
-    const at = Math.max(0, Math.min(1, (x - THUMB_W / 2) / Math.max(1, width - THUMB_W)));
-    const next = min + Math.round(at * steps) * step;
-    last.current = next;
-    if (next !== value) {
-      haptic.select();
-      onChange(next);
-    }
-  };
-  const pan = usePanGesture({
-    runOnJS: true,
-    onBegin: () => {
+  const pick = useCallback(
+    (x: number) => {
+      if (width <= 0) return;
+      const at = Math.max(0, Math.min(1, (x - THUMB_W / 2) / Math.max(1, width - THUMB_W)));
+      const next = min + Math.round(at * steps) * step;
+      last.current = next;
+      if (next !== value) {
+        haptic.select();
+        onChange(next);
+      }
+    },
+    [width, min, steps, step, value, onChange],
+  );
+  const startPick = useCallback(
+    (x: number) => {
       last.current = value;
-      liftThumb(true);
+      pick(x);
     },
-    activeOffsetX: [-4, 4],
+    [value, pick],
+  );
+  const finishPick = useCallback(() => {
+    onEnd?.(last.current);
+  }, [onEnd]);
+
+  const pan = usePanGesture({
+    activeOffsetX: [-6, 6],
     failOffsetY: [-12, 12],
-    onActivate: (event) => pick(event.x),
-    onUpdate: (event) => pick(event.x),
-    onDeactivate: () => {
-      liftThumb(false);
-      onEnd?.(last.current);
+    onTouchesDown: (event) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (touch && isInEdgeZone(touch.absoluteX, windowWidth, EDGE_SWIPE_ZONE)) {
+        GestureStateManager.fail(event.handlerTag);
+      }
     },
-    onFinalize: () => liftThumb(false),
+    onActivate: (event) => {
+      "worklet";
+      thumbScale.value = withSpring(1.15, { damping: 16, stiffness: 320 });
+      scheduleOnRN(startPick, event.x);
+    },
+    onUpdate: (event) => {
+      "worklet";
+      scheduleOnRN(pick, event.x);
+    },
+    onDeactivate: () => {
+      "worklet";
+      thumbScale.value = withSpring(1, { damping: 16, stiffness: 320 });
+      scheduleOnRN(finishPick);
+    },
+    onFinalize: () => {
+      "worklet";
+      thumbScale.value = withSpring(1, { damping: 16, stiffness: 320 });
+    },
   });
   const tap = useTapGesture({
     runOnJS: true,

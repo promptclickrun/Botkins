@@ -12,6 +12,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import type { BoardScroll } from "@/features/home/BotBoard";
 import { DRAG, pickSlot, restingTop, shiftOf } from "@/features/home/drag";
 import { haptic, radius, useTheme } from "@/ui";
+import { edgeSafeHitSlop } from "@/ui/edgeSwipe";
 
 /** One item of a list that can be put in order: a heading opens a group, a row is a place in it, and a fixed item neither moves nor takes a drop. */
 export type SortItem = { key: string; kind: "head" | "row"; zone: string } | { key: string; kind: "fixed" };
@@ -111,6 +112,7 @@ export function SortHandle({ itemKey, disabled, children }: { itemKey: string; d
   const down = useSharedValue({ t: 0, x: 0, y: 0 });
   const pan = usePanGesture({
     manualActivation: true,
+    hitSlop: edgeSafeHitSlop(),
     onTouchesDown: (event) => {
       "worklet";
       const touch = event.allTouches[0];

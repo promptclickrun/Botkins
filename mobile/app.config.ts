@@ -67,6 +67,8 @@ const config: ExpoConfig = {
     package: "app.botkins.mobile",
     // Each upload to Google Play needs a higher number: scripts/android-play.sh passes it in.
     versionCode: Number(process.env.BOTKINS_BUILD ?? "1"),
+    // Enables Android's native predictive back gesture (android:enableOnBackInvokedCallback="true").
+    predictiveBackGestureEnabled: true,
     adaptiveIcon: {
       backgroundColor: "#A83519",
       foregroundImage: "./assets/images/adaptive-foreground.png",

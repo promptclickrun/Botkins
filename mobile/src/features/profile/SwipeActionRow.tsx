@@ -1,12 +1,13 @@
 // Shared swipe-to-reveal destructive row for Profile subpages (Computers & Devices).
 // HARD RULE: Swiping only reveals the destructive button. Tapping that button invokes onAction,
 // which MUST open a confirmation Alert before any API call runs.
-import { type ReactNode, useEffect } from "react";
-import { View } from "react-native";
-import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
+import { type ReactNode, useCallback, useEffect } from "react";
+import { I18nManager, useWindowDimensions, View } from "react-native";
+import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { usePrefs } from "@/state/prefs";
-import { HoldMenu, T, Tap, useTheme } from "@/ui";
+import { EDGE_SWIPE, EDGE_SWIPE_ZONE, edgeSafeHitSlop, HoldMenu, isInEdgeZone, T, Tap, trailingDirection, useTheme } from "@/ui";
 
 const ACTION_WIDTH = 86;
 
@@ -30,30 +31,58 @@ export function SwipeActionRow({
   onAction: () => void;
 }) {
   const { colors } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const reduceMotion = !!useReducedMotion();
+  const rtl = I18nManager.isRTL;
+  // Trailing inward swipe opens the destructive button (-1 leftward in LTR, +1 rightward in RTL).
+  const revealDir = trailingDirection(rtl);
+  const openX = ACTION_WIDTH * revealDir;
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
-  const translateX = useSharedValue(revealed ? -ACTION_WIDTH : 0);
+  const translateX = useSharedValue(revealed ? openX : 0);
 
   useEffect(() => {
-    translateX.value = withSpring(revealed ? -ACTION_WIDTH : 0, { damping: 22, stiffness: 280 });
-  }, [revealed, translateX]);
+    translateX.value = reduceMotion
+      ? withTiming(revealed ? openX : 0, { duration: 120 })
+      : withSpring(revealed ? openX : 0, { damping: 22, stiffness: 280 });
+  }, [revealed, openX, translateX, reduceMotion]);
+
+  const setRevealed = useCallback((next: boolean) => onRevealChange(next), [onRevealChange]);
 
   const pan = usePanGesture({
-    runOnJS: true,
     enabled: !disabled,
-    activeOffsetX: [-12, 12],
+    hitSlop: edgeSafeHitSlop(),
+    activeOffsetX: revealed ? [-12, 12] : revealDir > 0 ? 12 : -12,
+    failOffsetX: revealed ? undefined : revealDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
     failOffsetY: [-10, 10],
+    onTouchesDown: (event) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (touch && isInEdgeZone(touch.absoluteX, windowWidth, EDGE_SWIPE_ZONE)) {
+        GestureStateManager.fail(event.handlerTag);
+      }
+    },
     onUpdate: (e) => {
-      const base = revealed ? -ACTION_WIDTH : 0;
-      translateX.value = Math.max(-ACTION_WIDTH, Math.min(0, base + e.translationX));
+      "worklet";
+      const base = revealed ? openX : 0;
+      const inward = Math.max(0, Math.min(ACTION_WIDTH, (base + e.translationX) * revealDir));
+      translateX.value = inward * revealDir;
     },
     onDeactivate: (e) => {
-      const base = revealed ? -ACTION_WIDTH : 0;
-      const next = base + e.translationX < -ACTION_WIDTH / 2;
-      onRevealChange(next);
-      translateX.value = withSpring(next ? -ACTION_WIDTH : 0, { damping: 22, stiffness: 280 });
+      "worklet";
+      const base = revealed ? openX : 0;
+      const next = (base + e.translationX) * revealDir > ACTION_WIDTH / 2;
+      scheduleOnRN(setRevealed, next);
+      translateX.value = reduceMotion
+        ? withTiming(next ? openX : 0, { duration: 120 })
+        : withSpring(next ? openX : 0, { damping: 22, stiffness: 280 });
     },
-    onFinalize: () => {
-      translateX.value = withSpring(revealed ? -ACTION_WIDTH : 0, { damping: 22, stiffness: 280 });
+    onFinalize: (e) => {
+      "worklet";
+      if (e.canceled) {
+        translateX.value = reduceMotion
+          ? withTiming(revealed ? openX : 0, { duration: 120 })
+          : withSpring(revealed ? openX : 0, { damping: 22, stiffness: 280 });
+      }
     },
   });
 
@@ -62,8 +91,8 @@ export function SwipeActionRow({
   }));
 
   const actionRevealStyle = useAnimatedStyle(() => ({
-    opacity: translateX.value < -2 ? 1 : 0,
-  }));
+    opacity: translateX.value * revealDir > 2 ? 1 : 0,
+  }), [revealDir]);
 
   return (
     <View style={{ overflow: "hidden" }}>
@@ -74,7 +103,7 @@ export function SwipeActionRow({
             position: "absolute",
             top: 0,
             bottom: 0,
-            right: 0,
+            ...(rtl ? { left: 0 } : { right: 0 }),
             width: ACTION_WIDTH,
             backgroundColor: colors.danger,
           },

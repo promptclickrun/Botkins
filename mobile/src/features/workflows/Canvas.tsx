@@ -2,13 +2,13 @@
 // Edges are SVG under the steps. A plus at each way out adds a step there.
 import { BellOff, LocateFixed, Minus, Plus, Rows3, TriangleAlert } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type LayoutChangeEvent, View } from "react-native";
-import { GestureDetector, useCompetingGestures, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture } from "react-native-gesture-handler";
+import { type LayoutChangeEvent, useWindowDimensions, View } from "react-native";
+import { GestureDetector, GestureStateManager, useCompetingGestures, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture } from "react-native-gesture-handler";
 import Animated, { type SharedValue, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import Svg, { Path, Text as SvgText } from "react-native-svg";
 import type { WorkflowNode } from "@/link/types";
-import { Glass, haptic, IconButton, radius, space, T, Tap, tint, useTheme } from "@/ui";
+import { EDGE_SWIPE_ZONE, edgeSafeHitSlop, Glass, haptic, IconButton, isInEdgeZone, radius, space, T, Tap, tint, useTheme } from "@/ui";
 import type { NodeFieldAnalysis } from "./fields";
 import { BRANCH_LABEL, type Branch, branchesOf, branchOf, bounds, credentialBadgeText, type Graph, NODE_H, NODE_W, summary } from "./graph";
 import { iconFor, useKindColor } from "./parts";
@@ -33,6 +33,7 @@ const CANVAS_SPRING = { damping: 24, stiffness: 260, mass: 0.9 };
 
 export function Canvas({ graph, analysis, direction, botName, editable, onOpen, onAdd, onMove, onTidy }: Props) {
   const { colors } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
   const [view, setView] = useState({ w: 0, h: 0 });
   const scale = useSharedValue(1);
   const x = useSharedValue(0);
@@ -83,8 +84,17 @@ export function Canvas({ graph, analysis, direction, botName, editable, onOpen, 
   };
 
   // One finger moves around; two belong to the pinch, which also follows the fingers' middle.
+  // Leaves both navigation edge zones clear so interactive back and forward swipes work on the workflow designer.
   const pan = usePanGesture({
     maxPointers: 1,
+    hitSlop: edgeSafeHitSlop(),
+    onTouchesDown: (event) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (touch && isInEdgeZone(touch.absoluteX, windowWidth, EDGE_SWIPE_ZONE)) {
+        GestureStateManager.fail(event.handlerTag);
+      }
+    },
     onBegin: () => {
       "worklet";
       start.value = { x: x.value, y: y.value, scale: scale.value };

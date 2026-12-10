@@ -5,9 +5,12 @@
 // one tap away while the first tab shows its row of bots. The lists are drawerModel.ts and needsYou.ts.
 import { type Href, router } from "expo-router";
 import { House, LayoutGrid, Search as SearchIcon, Settings, SquarePen, X } from "lucide-react-native";
-import { useMemo } from "react";
-import { ScrollView, useWindowDimensions, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { I18nManager, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { scheduleOnRN } from "react-native-worklets";
 import { openOtherMain } from "@/features/all/open";
 import { openChat } from "@/features/chat/navigate";
 import { isUnreadChat } from "@/features/chat/unread";
@@ -17,7 +20,26 @@ import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useProfileHosts } from "@/state/profile";
 import { useApp } from "@/state/store";
-import { BotAvatar, Dot, Glass, Group, HoldMenu, IconButton, Label, radius, Row, space, T, Tap, tint, useTheme } from "@/ui";
+import {
+  BotAvatar,
+  Dot,
+  EDGE_SWIPE,
+  Glass,
+  Group,
+  HoldMenu,
+  IconButton,
+  Label,
+  leadingDirection,
+  radius,
+  Row,
+  shouldCommitEdgeSwipe,
+  space,
+  T,
+  Tap,
+  tint,
+  useBackLayer,
+  useTheme,
+} from "@/ui";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { runComputerChoice } from "./computers";
 import { computerLine, drawerThreads } from "./drawerModel";
@@ -27,11 +49,16 @@ import { needsYouList, needsYouTitle } from "./needsYou";
 
 /** The drawer's width: most of a phone, never so wide the chat behind can't be tapped to close it. */
 const drawerWidth = (width: number) => Math.min(360, Math.round(width * 0.86));
+const OPEN_MS = 220;
+const CLOSE_MS = 180;
 
 export default function Drawer() {
   const { colors, dark } = useTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  const reduceMotion = !!useReducedMotion();
+  const rtl = I18nManager.isRTL;
+  const panelWidth = drawerWidth(width);
   const bots = useBots();
   const chats = useChats();
   const canChat = useCan("agents", "chat");
@@ -51,10 +78,87 @@ export default function Drawer() {
   const directory = useProfileHosts();
   const computer = computerLine({ unified, name, hosts: hosts.filter((h) => h.included).map((h) => ({ online: h.state === "online" })) });
   const online = unified ? computer.online : link === "online";
-  const close = () => router.back();
+
+  const progress = useSharedValue(0);
+  const dragOffset = useSharedValue(0);
+  const closingRef = useRef(false);
+  const leadDir = leadingDirection(rtl);
+  const closeDir: 1 | -1 = leadDir > 0 ? -1 : 1;
+
+  useEffect(() => {
+    progress.value = withTiming(1, { duration: reduceMotion ? 140 : OPEN_MS, easing: Easing.out(Easing.cubic) });
+  }, [progress, reduceMotion]);
+
+  const finishClose = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    if (router.canGoBack()) router.back();
+  }, []);
+
+  const close = useCallback(() => {
+    if (closingRef.current) return;
+    progress.value = withTiming(0, { duration: reduceMotion ? 110 : CLOSE_MS, easing: Easing.out(Easing.cubic) }, (finished) => {
+      if (finished) scheduleOnRN(finishClose);
+    });
+  }, [progress, reduceMotion, finishClose]);
+
+  useBackLayer("pane", close, true);
+
+  const dismissPan = usePanGesture({
+    activeOffsetX: closeDir > 0 ? 14 : -14,
+    failOffsetX: closeDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
+    failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
+    onUpdate: (event) => {
+      "worklet";
+      const towardClose = Math.max(0, event.translationX * closeDir);
+      dragOffset.value = Math.min(panelWidth, towardClose);
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      if (!event.canceled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, closeDir, panelWidth)) {
+        progress.value = withTiming(0, { duration: reduceMotion ? 100 : 150, easing: Easing.out(Easing.cubic) }, (done) => {
+          if (done) scheduleOnRN(finishClose);
+        });
+      } else {
+        dragOffset.value = reduceMotion
+          ? withTiming(0, { duration: 120 })
+          : withSpring(0, { damping: 24, stiffness: 320, mass: 0.7 });
+      }
+    },
+    onFinalize: (event) => {
+      "worklet";
+      if (event.canceled) {
+        dragOffset.value = withTiming(0, { duration: 120 });
+      }
+    },
+  });
+
+  const scrimStyle = useAnimatedStyle(() => {
+    const dragFraction = panelWidth > 0 ? Math.max(0, 1 - dragOffset.value / panelWidth) : 1;
+    return {
+      opacity: progress.value * dragFraction * (dark ? 0.36 : 0.2),
+    };
+  }, [dark, panelWidth]);
+
+  const drawerStyle = useAnimatedStyle(() => {
+    const dragFraction = panelWidth > 0 ? Math.max(0, 1 - dragOffset.value / panelWidth) : 1;
+    if (reduceMotion) {
+      return {
+        opacity: progress.value * dragFraction,
+        transform: [{ translateX: 0 }],
+      };
+    }
+    const baseSlide = (1 - progress.value) * -(panelWidth + 16) * leadDir;
+    const dragSlide = dragOffset.value * closeDir;
+    return {
+      opacity: Math.min(1, progress.value * 4),
+      transform: [{ translateX: baseSlide + dragSlide }],
+    };
+  }, [panelWidth, leadDir, closeDir, reduceMotion]);
+
   // Each choice closes the drawer first, then goes, so the next screen isn't drawn under it.
   const go = (then: () => void) => () => {
-    close();
+    finishClose();
     setTimeout(then, 0);
   };
   const botName = (id: string) => bots.find((b) => b.id === id);
@@ -73,8 +177,27 @@ export default function Drawer() {
   };
 
   return (
-    <View style={{ flex: 1, flexDirection: "row" }}>
-      <Glass tintColor={tint(colors.canvas, dark ? 0.72 : 0.8)} style={{ width: drawerWidth(width), paddingTop: insets.top + space.xs, paddingBottom: insets.bottom, borderTopRightRadius: radius.xl, borderBottomRightRadius: radius.xl, overflow: "hidden" }}>
+    <View
+      onAccessibilityEscape={() => {
+        close();
+        return true;
+      }}
+      style={{ flex: 1, flexDirection: "row" }}
+    >
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: "#000000" }, scrimStyle]} />
+      <GestureDetector gesture={dismissPan}>
+        <Animated.View style={[{ width: panelWidth }, drawerStyle]}>
+          <Glass
+            tintColor={tint(colors.canvas, dark ? 0.72 : 0.8)}
+            style={{
+              flex: 1,
+              paddingTop: insets.top + space.xs,
+              paddingBottom: insets.bottom,
+              borderTopEndRadius: radius.xl,
+              borderBottomEndRadius: radius.xl,
+              overflow: "hidden",
+            }}
+          >
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.lg, paddingBottom: space.sm }}>
           <T variant="title2" accessibilityRole="header">
             Botkins
@@ -157,7 +280,9 @@ export default function Drawer() {
             <IconButton icon={Settings} label="Settings" variant="soft" size={44} onPress={go(() => router.push("/settings" as Href))} />
           </View>
         </View>
-      </Glass>
+          </Glass>
+        </Animated.View>
+      </GestureDetector>
       {/* The chat behind: a tap here closes the drawer. */}
       <Tap onPress={close} accessibilityLabel="Close drawer" style={{ flex: 1 }} feel="none">
         <View style={{ flex: 1 }} />

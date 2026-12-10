@@ -5,12 +5,15 @@ import { router, useLocalSearchParams } from "expo-router";
 import { CircleAlert, Download, Film, Image as ImageIcon, ImageDown, Play, Share, X } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, FlatList, type NativeScrollEvent, type NativeSyntheticEvent, ScrollView, useWindowDimensions, View } from "react-native";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { scheduleOnRN } from "react-native-worklets";
 import { WebView } from "react-native-webview";
 import type { Artifact } from "@/link/types";
 import { shareLocalFile } from "@/state/files";
 import { showToast } from "@/state/store";
-import { EmptyState, Loading, radius, space, T, Tap } from "@/ui";
+import { EmptyState, Loading, radius, shouldDismissSheetDown, space, T, Tap } from "@/ui";
 import { download, readMediaGallery, saveToPhotos, stopDownload, useDownloads, useThumbnail } from "./data";
 import { isBig, previewKind, sizeWords } from "./logic";
 
@@ -209,6 +212,39 @@ export default function MediaGalleryView() {
   const listRef = useRef<FlatList<Artifact>>(null);
   const [index, setIndex] = useState(startIndex);
   const [busy, setBusy] = useState<"save" | "share" | null>(null);
+  const reduceMotion = !!useReducedMotion();
+  const dragY = useSharedValue(0);
+  const closeGallery = useCallback(() => {
+    if (router.canGoBack()) router.back();
+  }, []);
+  const dismissPan = usePanGesture({
+    activeOffsetY: 16,
+    failOffsetY: -10,
+    failOffsetX: [-16, 16],
+    onUpdate: (event) => {
+      "worklet";
+      dragY.value = Math.max(0, event.translationY);
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      if (!event.canceled && shouldDismissSheetDown(event.translationY, event.velocityY)) {
+        scheduleOnRN(closeGallery);
+      } else {
+        dragY.value = reduceMotion
+          ? withTiming(0, { duration: 120 })
+          : withSpring(0, { damping: 24, stiffness: 320, mass: 0.7 });
+      }
+    },
+    onFinalize: (event) => {
+      "worklet";
+      if (event.canceled) dragY.value = withTiming(0, { duration: 120 });
+    },
+  });
+  const dismissStyle = useAnimatedStyle(() => {
+    const fade = Math.max(0.25, 1 - dragY.value / Math.max(240, height * 0.6));
+    if (reduceMotion) return { opacity: fade, transform: [{ translateY: 0 }] };
+    return { opacity: fade, transform: [{ translateY: dragY.value }] };
+  }, [height, reduceMotion]);
 
   useEffect(() => {
     return () => {
@@ -277,7 +313,14 @@ export default function MediaGalleryView() {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: "#000" }}>
+    <GestureDetector gesture={dismissPan}>
+    <Animated.View
+      onAccessibilityEscape={() => {
+        closeGallery();
+        return true;
+      }}
+      style={[{ flex: 1, backgroundColor: "#000" }, dismissStyle]}
+    >
       <View
         style={{
           paddingTop: insets.top + 8,
@@ -412,6 +455,7 @@ export default function MediaGalleryView() {
           </Tap>
         </View>
       </View>
-    </View>
+    </Animated.View>
+    </GestureDetector>
   );
 }

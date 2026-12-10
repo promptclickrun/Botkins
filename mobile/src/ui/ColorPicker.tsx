@@ -5,11 +5,12 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { Check } from "lucide-react-native";
 import { type ComponentProps, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type LayoutChangeEvent, StyleSheet, View } from "react-native";
-import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import { type LayoutChangeEvent, StyleSheet, useWindowDimensions, View } from "react-native";
+import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { type Hsv, hexToHsv, hsvToHex, isHex, parseHex } from "@/data/lookTemplates";
+import { EDGE_SWIPE_ZONE, isInEdgeZone } from "./edgeSwipe";
 import { Field } from "./Field";
 import { Tap } from "./Tap";
 import { radius, space, useTheme } from "./theme";
@@ -38,6 +39,7 @@ const percent = (unit: number) => Math.round(unit * 100) + "%";
 
 export function ColorPicker({ value, onChange, onCommit, swatches = [], onDragging, label }: ColorPickerProps) {
   const { colors, control } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
   const start = hexToHsv(isHex(value) ? value : "#000000");
   const h = useSharedValue(start.h);
   const s = useSharedValue(start.s);
@@ -86,6 +88,13 @@ export function ColorPicker({ value, onChange, onCommit, swatches = [], onDraggi
 
   const square = usePanGesture({
     minDistance: 0,
+    onTouchesDown: (event) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (touch && isInEdgeZone(touch.absoluteX, windowWidth, EDGE_SWIPE_ZONE)) {
+        GestureStateManager.fail(event.handlerTag);
+      }
+    },
     onBegin: (event) => {
       "worklet";
       if (width.value <= 0) return;
@@ -110,6 +119,14 @@ export function ColorPicker({ value, onChange, onCommit, swatches = [], onDraggi
 
   const hue = usePanGesture({
     minDistance: 0,
+    failOffsetY: [-14, 14],
+    onTouchesDown: (event) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (touch && isInEdgeZone(touch.absoluteX, windowWidth, EDGE_SWIPE_ZONE)) {
+        GestureStateManager.fail(event.handlerTag);
+      }
+    },
     onBegin: (event) => {
       "worklet";
       if (hueWidth.value <= THUMB) return;
