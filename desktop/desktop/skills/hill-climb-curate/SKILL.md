@@ -5,14 +5,14 @@ description: Use when the person asks to clean up, prune, dedupe or audit your m
 
 Learning helps only if what you keep stays short, current and loadable. This pass removes, merges and sharpens. It adds nothing new.
 
-1. **Inventory.** `memory_read`; `profile_read` AGENTS.md, USER.md and IDENTITY.md; `skill_list` for your learned skills; `hill_score` for the changes still being watched. Changes scored `revert` go first: undo them as hill-climb-retro says and record `hill_verdict` reverted. Lines that were kept earned their place: cut them only when they repeat something.
+1. **Inventory.** `memory_read`; `profile_read` AGENTS.md, USER.md, TOOLS.md, PROACTIVE_PREFERENCES.md and IDENTITY.md; `skill_list` for your learned skills; `hill_score` for the changes still being watched. Changes scored `revert` go first: undo them as hill-climb-retro says and record `hill_verdict` reverted. Lines that were kept earned their place: cut them only when they repeat something.
 2. **Find the waste.**
-   - Duplicates across files: the same rule or fact stored in more than one of `memory`, `USER.md` and `AGENTS.md`. Keep one copy in the file that matches its role.
-   - Misplaced entries: check each line against the file's job. `memory` holds durable non-profile facts and standing decisions; `USER.md` holds who the person is and how they want you to communicate (current directives only, no dated history); `AGENTS.md` holds this bot's operating instructions and working habits; `IDENTITY.md` holds this bot's persona, role and voice.
+   - Duplicates across files: the same rule or fact stored in more than one of `memory` and the profile files. Keep one copy in the file that matches its role.
+   - Misplaced entries: check each line against the file's job. `memory` holds durable non-profile facts and standing decisions; `USER.md` holds who the person is and how they want you to communicate (current directives only, no dated history); `AGENTS.md` holds this bot's operating instructions and working habits; `TOOLS.md` holds notes about this computer and the person's devices; `PROACTIVE_PREFERENCES.md` holds every rule about what the bot tells the person on its own (move such a line out of `AGENTS.md`); `IDENTITY.md` holds this bot's persona, role and voice.
    - Contradictions: an older line the person later reversed. The newer evidence wins.
    - Stale facts: a finished project, an old address, a tool that's gone, or a logged change whose `revalidate` condition has come true.
    - Vague rules that change nothing ("be careful", "be thorough").
-   - Files over budget: AGENTS.md about 60 lines, USER.md about 40, a learned skill about 80.
+   - Files over budget: AGENTS.md about 60 lines, USER.md about 40, TOOLS.md about 40, PROACTIVE_PREFERENCES.md about 60, a learned skill about 80.
    - Two learned skills that cover the same work: merge into one.
 3. **Plan** a short list of edits: merge, cut, sharpen, move to a better home.
 4. **Apply** only what is clearly safe and yours: merging duplicates you added, taking back a line a logged change added, tightening wording without changing meaning. Removing a rule the person set, deleting a skill, or changing IDENTITY.md needs the person's yes: ask in a chat, or `hill_propose` in a review nobody watches.

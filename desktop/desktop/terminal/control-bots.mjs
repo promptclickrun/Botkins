@@ -250,6 +250,20 @@ export function botsApi({ workspace, handlers, bot }) {
       return { id: found.id, name: found.name, characters: (await handlers.botMemory(found.id)).length };
     },
 
+    // ── A bot's profile files (desktop/bot-profile-files.mjs) ──
+    /** A bot's profile files: each one's name, what it is for and its text. */
+    async "bots.profile"([ref]) {
+      const found = bot(ref);
+      return { id: found.id, name: found.name, ...(await handlers.botProfile(found.id)) };
+    },
+    /** Saves one profile file over the text it had when it was read (`previous`), so an edit made meanwhile is never lost. */
+    async "bots.profile.set"([ref, file, previous, text]) {
+      const found = bot(ref);
+      if (typeof file !== "string" || typeof previous !== "string" || typeof text !== "string") throw new ControlError("Give the file's name, the text it had and its new text.", "BAD_ARGUMENT");
+      const saved = await handlers.setBotProfile(found.id, file, previous, text);
+      return { id: found.id, name: found.name, file: saved.file, characters: saved.text.length };
+    },
+
     // ── A bot's self-improvement (desktop/hill-climber.mjs) ──
     /** What a bot learned: its switch, the patterns waiting, its changes being watched with their verdicts, and the latest decided. */
     async "bots.learning"([ref]) {

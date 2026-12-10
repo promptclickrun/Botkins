@@ -190,7 +190,8 @@ test("memory can be changed only in a turn the person is part of, and is recalle
   const task = { stopped: false };
   ws.active.set(chat.id, task);
   const names = (view, run) => ws.memory.tools(ws.bot("pip"), view, run, task).map((x) => x.name);
-  assert.deepEqual(names(chat, { id: "r" }), ["memory_save", "memory_forget", "memory_read", "profile_read", "profile_write"]);
+  assert.deepEqual(names(chat, { id: "r" }), ["memory_save", "memory_forget", "memory_read", "profile_read", "profile_write", "proactive_rule"]);
+  assert.ok(!names(chat, { id: "r", reaction: true }).includes("proactive_rule"), "a reaction is a one-time dismissal, never a standing rule");
   // Scheduled runs, tasks, panel refreshes and a teammate's help read text nobody is watching.
   assert.deepEqual(names(chat, { id: "r", scheduleId: 3 }), ["memory_read", "profile_read"]);
   assert.deepEqual(names(chat, { id: "r", taskId: "t" }), ["memory_read", "profile_read"]);

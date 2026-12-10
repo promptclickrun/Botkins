@@ -2583,6 +2583,10 @@ declare global {
       /** A bot's persistent memory (its MEMORY.md), as text. */
       botMemory(botId: string): Promise<string>;
       setBotMemory(botId: string, text: string): Promise<void>;
+      /** A bot's profile files (desktop/bot-profile-files.mjs). The owner's alone; from another computer, needs "bot-profile-files-v1". */
+      botProfile(botId: string): Promise<BotProfileFiles>;
+      /** Saves one profile file over the text it had when it was read; refused with a plain sentence when it changed since. */
+      setBotProfile(botId: string, file: BotProfileFileName, previous: string, text: string): Promise<{ file: BotProfileFileName; text: string }>;
       /** What a bot learned (desktop/hill-climber.mjs), and its switch. */
       botLearning(botId: string): Promise<BotLearning>;
       setBotLearning(botId: string, patch: LearningPatch): Promise<BotLearning>;
@@ -4088,7 +4092,11 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
 };
 export type ProactivePart = { chatMode?: "main" | "new"; enabled: boolean; bots: Record<string, ProactiveBot | undefined> };
 /** What the Proactive agent did at each wake (desktop/proactive.mjs), newest first. */
-export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "failed"; runId: string; said?: string };
+/** The files of a bot's profile, in the order the computer lists them (desktop/bot-profile-files.mjs). */
+export type BotProfileFileName = "AGENTS.md" | "USER.md" | "IDENTITY.md" | "TOOLS.md" | "PROACTIVE_PREFERENCES.md";
+/** A bot's profile files as `botProfile` answers them: each with what it is for, its text, and a sentence when it can't be read. */
+export type BotProfileFiles = { maxBytes: number; files: { file: BotProfileFileName; purpose: string; text: string; error?: string }[] };
+export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "silenced" | "failed"; runId: string; said?: string; stage?: "term" | "model" | "error"; matched?: string };
 export type Step = {
   background?: boolean;
   agentId?: string;

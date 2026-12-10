@@ -450,6 +450,7 @@ test("cleaned move preserves activate-only checkpoint when target is absent on r
   assert.equal(tgtBots.length, 1);
   assert.equal(targetWs.memory.read(tgtBots[0].id).trim(), "- Preserved memory");
   assert.equal(readProfile(targetWs, tgtBots[0].id, "AGENTS.md"), "# ActivateOnly rules");
+  assert.match(readProfile(targetWs, tgtBots[0].id, "PROACTIVE_PREFERENCES.md"), /## Never tell me about/, "the new profile files move too");
   const tgtSched = targetWs.state.chats.find((c) => c.botId === tgtBots[0].id).schedules[0];
   assert.equal(tgtSched.enabled, true);
   assert.equal(tgtSched.cron, "0 8 * * *");

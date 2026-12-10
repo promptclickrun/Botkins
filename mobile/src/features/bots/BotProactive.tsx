@@ -13,7 +13,9 @@ import { useBot, useCan, useCapability, useChats, usePart } from "@/state/hooks"
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { Button, EmptyState, Field, Group, Label, Loading, Page, Row, space, T } from "@/ui";
-import { CAP, EVERY, minutes, OUTCOME, personLine, proactiveOf, proactiveRules, proactiveStanding, PROACTIVE_CAPABILITY, PROACTIVE_TEAM, REASON, recentLog, SWEEP, WIZARD } from "./proactive";
+import { CAP, EVERY, minutes, OUTCOME, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveOf, proactiveRules, proactiveStanding, PROACTIVE_CAPABILITY, PROACTIVE_TEAM, REASON, recentLog, SWEEP, WIZARD } from "./proactive";
+import { ProfileFileField } from "./ProfileFiles";
+import { PROFILE_FILES_CAPABILITY } from "./profileFileTabs";
 
 const everyOptions = EVERY.map((m) => ({ value: String(m), label: "Every " + minutes(m) }));
 const sweepOptions = SWEEP.map((h) => ({ value: String(h), label: h ? "Every " + minutes(h * 60) : "Never" }));
@@ -37,6 +39,8 @@ export default function BotProactive() {
   const learning = useCapability("proactive-learning-v1");
   const supported = useCapability(PROACTIVE_CAPABILITY);
   const teams = useCapability(PROACTIVE_TEAM);
+  // The rules are the bot's PROACTIVE_PREFERENCES.md, which only the owner edits whole. A computer from before it keeps the rules box.
+  const preferences = useCapability(PROFILE_FILES_CAPABILITY);
   const manages = useCan("agents", "manage");
   const [draft, setDraft] = useState<string>();
   if (!bot) return <Page title="Proactive">{synced ? <EmptyState title="This bot is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}</Page>;
@@ -146,10 +150,17 @@ export default function BotProactive() {
               ))}
             </Group>
           </View>
-          <View style={{ gap: space.md }}>
-            <Field label="Rules" hint="What is worth telling people, and what isn't." placeholder={WIZARD.rulesPlaceholder} value={instructions} onChangeText={setDraft} maxLength={2000} area />
-            <Button title="Save rules" variant="secondary" disabled={instructions.trim() === p.instructions} onPress={() => (set({ instructions }), setDraft(undefined))} />
-          </View>
+          {rules.all && preferences ? (
+            <View style={{ gap: space.md }}>
+              <Label>{PREFERENCES_TITLE}</Label>
+              <ProfileFileField botId={bot.id} file="PROACTIVE_PREFERENCES.md" help={PREFERENCES_HELP} minHeight={220} />
+            </View>
+          ) : (
+            <View style={{ gap: space.md }}>
+              <Field label="Rules" hint={preferences ? "Your words under Tell me about in " + bot.name + "'s proactive preferences." : "What is worth telling people, and what isn't."} placeholder={WIZARD.rulesPlaceholder} value={instructions} onChangeText={setDraft} maxLength={2000} area />
+              <Button title="Save rules" variant="secondary" disabled={instructions.trim() === p.instructions} onPress={() => (set({ instructions }), setDraft(undefined))} />
+            </View>
+          )}
         </>
       ) : (
         <View>

@@ -326,6 +326,8 @@ for (const name of [
   "setHostToolPolicy",
   "botMemory",
   "setBotMemory",
+  "botProfile",
+  "setBotProfile",
   "botLearning",
   "setBotLearning",
   "mentionables",

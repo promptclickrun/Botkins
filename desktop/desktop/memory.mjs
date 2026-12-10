@@ -133,7 +133,7 @@ export class Memory {
     let changes = 0;
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
-        family: name.startsWith("profile_") ? "profile" : "memory",
+        family: name.startsWith("profile_") || name === "proactive_rule" ? "profile" : "memory",
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         handler: (args) => {
@@ -168,9 +168,19 @@ export class Memory {
       ),
       read,
       profileRead,
-      tool("profile_write", "Create or edit your own operating instructions and working habits (AGENTS.md), compact user profile and communication style (USER.md), or role and voice (IDENTITY.md). Put durable non-profile facts and standing decisions in memory instead. Pass the exact previous text from profile_read, or an empty string for a new file.",
+      tool("profile_write", "Create or edit your own operating instructions and working habits (AGENTS.md), compact user profile and communication style (USER.md), role and voice (IDENTITY.md), device and machine notes (TOOLS.md), or proactive rules: what to tell the person about and never (PROACTIVE_PREFERENCES.md). Put durable non-profile facts and standing decisions in memory instead. Pass the exact previous text from profile_read, or an empty string for a new file.",
         { file: filename, previous: { type: "string" }, text: { type: "string" } }, ["file", "previous", "text"],
         (args) => writeProfile(this.ws, bot.id, args)),
+      // A standing rule about alerts goes to PROACTIVE_PREFERENCES.md. A one-time dismissal (a thumbs-down, "Not now",
+      // a reaction) never reaches this: it is the person's words in their own turn, so a reaction's turn has no tool.
+      ...(run?.reaction || chat.channel || (chat.createdBy && chat.createdBy !== "owner")
+        ? []
+        : [tool(
+            "proactive_rule",
+            "Save a standing rule the person just stated about what you tell them on your own. \"Stop telling me about X\" or \"never tell me about X\": rule never, topic X. \"Always tell me about Y\": rule always, topic Y. Give the topic in a few of the person's own words. Never use it for a one-time dismissal (a thumbs-down, \"Not now\", \"not this one\").",
+            { rule: { type: "string", enum: ["never", "always"] }, topic: { type: "string" } }, ["rule", "topic"],
+            limited(({ rule, topic }) => this.ws.proactive.learn(bot.id, rule, topic)),
+          )]),
     ];
   }
 }

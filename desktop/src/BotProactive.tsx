@@ -6,7 +6,8 @@
 // The phone has the same card (mobile/src/features/bots/BotProactive.tsx), in the same words.
 import { useEffect, useId, useState } from "react";
 import { Switch } from "glisse";
-import { personLine, proactiveStanding, WIZARD, type ProactiveViewer } from "../desktop/link/proactive-words.mjs";
+import { personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveStanding, WIZARD, type ProactiveViewer } from "../desktop/link/proactive-words.mjs";
+import { ProfileFileEditor } from "./BotProfileFiles";
 import { hasProactiveTeam } from "./AlertActions";
 import { useAsk } from "./Pages";
 import ProactiveSetup from "./ProactiveSetup";
@@ -29,7 +30,7 @@ const WATCH: { id: ProactiveWatch; label: string; help: string }[] = [
   { id: "requests", label: "Unanswered requests", help: "An approval or question open for more than 15 minutes." },
 ];
 const minutes = (m: number) => (m < 60 ? m + " minutes" : m / 60 + (m === 60 ? " hour" : " hours"));
-const OUTCOME = { alerted: "Told you", silent: "Nothing to say", failed: "Failed" } as const;
+const OUTCOME = { alerted: "Told you", silent: "Nothing to say", silenced: "Kept quiet: on your never list", failed: "Failed" } as const;
 const REASON = { review: "Planned follow-up", context: "Personal context changed", signals: "Something changed", sweep: "Look around", check: "Check now" } as const;
 
 /** Whether the computer this window uses has per-bot Proactive agents ("proactive-agent-v2"). */
@@ -52,6 +53,8 @@ export const showsProactive = (state: State, bot: Bot) => {
 /** The bot page's Proactive card. `setUpNow` opens the setup steps as the card appears (the shell's `proactiveSetup`). */
 export default function BotProactive({ state, bot, setUpNow }: { state: State; bot: Bot; setUpNow?: boolean }) {
   const learning = !state.remote?.using || state.remote.using.capabilities?.includes("proactive-learning-v1");
+  // The rules are the bot's PROACTIVE_PREFERENCES.md, which only the owner edits whole. A computer from before it keeps the rules box.
+  const preferences = !state.remote?.using || state.remote.using.capabilities?.includes("bot-profile-files-v1");
   const teams = hasProactiveTeam(state);
   const entry = state.proactive?.bots[bot.id];
   const p = proactiveOf(entry);
@@ -244,21 +247,32 @@ export default function BotProactive({ state, bot, setUpNow }: { state: State; b
               </label>
             ))}
           </fieldset>
-          <label>
-            Rules
-            <textarea rows={3} maxLength={2000} value={instructions} placeholder={WIZARD.rulesPlaceholder} onChange={(e) => setInstructions(e.target.value)} />
-            <small>What is worth telling people, and what isn't. Up to 2,000 characters.</small>
-          </label>
-          <div className="profile-save">
-            <button type="button" className="secondary" disabled={instructions.trim() === p.instructions} onClick={() => set({ instructions })}>
-              Save rules
-            </button>
-            {owner && (
+          {owner && preferences ? (
+            <>
+              <h3>{PREFERENCES_TITLE}</h3>
+              <ProfileFileEditor bot={bot} file="PROACTIVE_PREFERENCES.md" rows={12} help={PREFERENCES_HELP} />
+            </>
+          ) : (
+            <>
+              <label>
+                Rules
+                <textarea rows={3} maxLength={2000} value={instructions} placeholder={WIZARD.rulesPlaceholder} onChange={(e) => setInstructions(e.target.value)} />
+                <small>{preferences ? "Your words under Tell me about in " + bot.name + "'s proactive preferences." : "What is worth telling people, and what isn't. Up to 2,000 characters."}</small>
+              </label>
+              <div className="profile-save">
+                <button type="button" className="secondary" disabled={instructions.trim() === p.instructions} onClick={() => set({ instructions })}>
+                  Save rules
+                </button>
+              </div>
+            </>
+          )}
+          {owner && (
+            <div className="profile-save">
               <button type="button" className="textbutton" onClick={() => void forget()}>
                 Forget settings
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </>
       ) : (
         <p className="muted">

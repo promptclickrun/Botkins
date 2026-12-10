@@ -2182,7 +2182,7 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
   };
 };
 export type ProactivePart = { chatMode?: "main" | "new"; enabled: boolean; bots: Record<string, ProactiveBot | undefined> };
-export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "failed"; runId: string; said?: string };
+export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "silenced" | "failed"; runId: string; said?: string; stage?: "term" | "model" | "error"; matched?: string };
 export type ChannelKind = "slack" | "telegram" | "discord" | "imessage";
 export type ChannelDmPolicy = "pairing" | "allowlist" | "open" | "off";
 export type ChannelGroupMode = "mention" | "all";
@@ -3271,6 +3271,13 @@ export type Calls = {
   proactiveAct(botId: string, runId: string, action: "take" | "later"): { chatId?: string; until?: number };
   botMemory(botId: string): string;
   setBotMemory(botId: string, text: string): void;
+  /** A bot's profile files, the owner's alone. Needs "bot-profile-files-v1". */
+  botProfile(botId: string): BotProfileFiles;
+  /**
+   * Saves one profile file over the text it had when it was read (`previous`). When it changed since, the computer
+   * refuses with a sentence that says to reload. Needs "bot-profile-files-v1".
+   */
+  setBotProfile(botId: string, file: BotProfileFileName, previous: string, text: string): { file: BotProfileFileName; text: string };
   /** What a bot learned, and its switch. Needs "self-improvement-v1". */
   botLearning(botId: string): BotLearning;
   setBotLearning(botId: string, patch: LearningPatch): BotLearning;
@@ -3954,6 +3961,11 @@ export type WikiPage = WikiPageInfo & {
 };
 /** An earlier version: the page as it was until `by` changed it at `time`. */
 export type WikiVersion = { id: string; time: number; by: string };
+
+/** The files of a bot's profile, in the order the computer lists them (desktop/bot-profile-files.mjs). */
+export type BotProfileFileName = "AGENTS.md" | "USER.md" | "IDENTITY.md" | "TOOLS.md" | "PROACTIVE_PREFERENCES.md";
+/** A bot's profile files as `botProfile` answers them: each with what it is for, its text, and a sentence when it can't be read. */
+export type BotProfileFiles = { maxBytes: number; files: { file: BotProfileFileName; purpose: string; text: string; error?: string }[] };
 
 /** A pattern of friction a bot noted and has not reviewed yet (the computer's desktop/hill-climber.mjs). */
 export type LearningPattern = { key: string; kind: "correction" | "preference" | "tool_failure" | "error"; count: number; chats: string[]; first: string; last: string; samples: string[]; rule?: boolean; costly?: boolean };

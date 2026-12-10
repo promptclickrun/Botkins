@@ -7,6 +7,7 @@ import {
   Copy,
   EyeOff,
   Eye,
+  FileText,
   FolderKanban,
   LibraryBig,
   MessageSquarePlus,
@@ -53,6 +54,7 @@ import BotVoiceCard from "./BotVoiceCard";
 import BotCredentials from "./BotCredentials";
 import BotIntegrations from "./BotIntegrations";
 import BotMemory from "./BotMemory";
+import BotProfileFiles from "./BotProfileFiles";
 import BotTools from "./BotTools";
 import { grantSummary } from "./access";
 import { memberTeam, teamCan } from "./teamAccess";
@@ -71,6 +73,7 @@ const DETAIL_TITLES: Record<BotDetail, string> = {
   vault: "Credential Vault",
   instructions: "Instructions",
   memory: "Memory",
+  files: "Profile files",
   apps: "Apps & Skills",
   routines: "Routines",
   proactive: "Proactive",
@@ -117,6 +120,7 @@ function BotSettingsRows({ state, bot, panels, open }: { state: State; bot: Bot;
   const firstLine = bot.instructions.split("\n").find((line) => line.trim())?.trim();
   const muted = state.settings.notifications?.mutedBots?.includes(bot.id) ?? false;
   const toolPolicy = !state.remote?.using || state.remote.using.capabilities.includes("tool-policy-v1");
+  const profileFiles = !state.remote?.using || state.remote.using.capabilities.includes("bot-profile-files-v1");
   return (
     <div className="bot-settings">
       <SettingGroup label="Brain">
@@ -128,6 +132,7 @@ function BotSettingsRows({ state, bot, panels, open }: { state: State; bot: Bot;
       <SettingGroup label="Knowledge">
         {manages && <SettingRow icon={ScrollText} tile="fern" title="Instructions" value={firstLine ? (firstLine.length > 28 ? firstLine.slice(0, 27) + "…" : firstLine) : "None yet"} onClick={() => open("instructions")} />}
         <SettingRow icon={Brain} tile="fern" title="Memory" onClick={() => open("memory")} />
+        {owner && profileFiles && <SettingRow icon={FileText} tile="fern" title="Profile files" onClick={() => open("files")} />}
         <SettingRow icon={LibraryBig} tile="fern" title="Wiki" onClick={() => window.dispatchEvent(new CustomEvent("botkins-open-wiki"))} />
       </SettingGroup>
       <SettingGroup label="Actions">
@@ -663,6 +668,11 @@ export default function BotProfile({
               {detail === "memory" && (
                 <section className="profile-card">
                   <BotMemory bot={bot} />
+                </section>
+              )}
+              {detail === "files" && (
+                <section className="profile-card">
+                  <BotProfileFiles bot={bot} />
                 </section>
               )}
               {detail === "apps" && <BotApps state={state} bot={bot} openTools={() => setDetail("tools")} />}
