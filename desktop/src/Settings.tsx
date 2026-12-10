@@ -1,5 +1,5 @@
 import { DecisionModelSetting, hasDecisionRouting } from "./DecisionRouting";
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   Bell,
   Bug,
@@ -68,6 +68,7 @@ import { ImageGenSettings } from "./ImageGenSettings";
 import { NativeBrowserSection } from "./AccessSettings";
 import { memberTeam, teamCan } from "./teamAccess";
 import { UpdateHost } from "./UpdateHost";
+import { detectClientTimeZone, listIanaTimeZones } from "./shared/timezones";
 import { botViewFor, pageFor, pagesOf, parentOf, SECTION_TEXT, sectionFor, type BotView, type SectionId } from "./settingsLayout";
 import { hasModelRouter, RouterRow, RouterSettings } from "./RouterSettings";
 import { GROUPS } from "./settingsLayout";
@@ -476,6 +477,14 @@ export default function Settings({
                 </Group>
               )}
               {!memberHost && (
+                <TimeZoneLocationSettings
+                  state={state}
+                  timezones={preferences.timezones}
+                  change={(timezones) => changePreferences({ timezones })}
+                  fail={fail}
+                />
+              )}
+              {!memberHost && (
                 <Group>
                   <button type="button" className="set-row set-row-link" onClick={() => setSection("harness")}>
                     <span className="set-label">
@@ -792,6 +801,86 @@ function About() {
 }
 
 /** Settings › Notifications: what alerts, per-agent filters, quiet hours and a test. */
+function TimeZoneLocationSettings({
+  state,
+  timezones,
+  change,
+  fail,
+}: {
+  state: State;
+  timezones: Preferences["timezones"];
+  change: (timezones: { home?: string | null; work?: string | null }) => Promise<void>;
+  fail: (error: unknown) => void;
+}) {
+  const remote = state.remote?.using;
+  const supported = !remote || !!remote.capabilities?.includes("timezones-v1");
+  const zones = useMemo(() => listIanaTimeZones(), []);
+  const localTz = useMemo(() => detectClientTimeZone(), []);
+  const home = timezones?.home ?? "";
+  const work = timezones?.work ?? "";
+
+  if (!supported && remote) {
+    return (
+      <Group title="Time zones and location">
+        <UpdateHost name={remote.name} hostId={remote.id} what="configure home and work time zones from here" />
+      </Group>
+    );
+  }
+
+  return (
+    <Group
+      title="Time zones and location"
+      footer="Turns from a device use that device's time zone first, then your home time zone, then this computer's time zone. Opt-in geofence places (Home, Work, Gym) are managed on your paired phone in Settings › Location; place coordinates stay on your phone."
+    >
+      <Row
+        label="Home time zone"
+        help={localTz ? `Defaults to this computer (${localTz}) when unset.` : "Used as fallback for turns, routines, and upkeep."}
+      >
+        {(id) => (
+          <select
+            id={id}
+            value={home}
+            onChange={(e) => void change({ home: e.target.value || null }).catch(fail)}
+          >
+            <option value="">{localTz ? `Computer default (${localTz})` : "Computer default"}</option>
+            {home && !zones.includes(home) && <option value={home}>{home}</option>}
+            {zones.map((tz) => (
+              <option key={tz} value={tz}>
+                {tz.replace(/_/g, " ")}
+              </option>
+            ))}
+          </select>
+        )}
+      </Row>
+      <Row
+        label="Work time zone"
+        help="Optional separate time zone for work schedules and context."
+      >
+        {(id) => (
+          <select
+            id={id}
+            value={work}
+            onChange={(e) => void change({ work: e.target.value || null }).catch(fail)}
+          >
+            <option value="">Not set (optional)</option>
+            {work && !zones.includes(work) && <option value={work}>{work}</option>}
+            {zones.map((tz) => (
+              <option key={tz} value={tz}>
+                {tz.replace(/_/g, " ")}
+              </option>
+            ))}
+          </select>
+        )}
+      </Row>
+      <ValueRow
+        label="Phone geofences"
+        help="Opt-in low-power region monitoring is configured on your phone."
+        value="Managed on phone (Settings › Location)"
+      />
+    </Group>
+  );
+}
+
 function NotificationPreferences({
   value,
   bots,

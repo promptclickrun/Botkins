@@ -251,6 +251,7 @@ export class Upkeep {
   timeZone() {
     return (
       this.ws?.state?.settings?.proactive?.timezone ||
+      this.ws?.state?.settings?.timezones?.home ||
       this.ws?.proactive?.zone ||
       Intl.DateTimeFormat().resolvedOptions().timeZone ||
       "UTC"

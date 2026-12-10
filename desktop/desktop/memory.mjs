@@ -9,7 +9,7 @@ import { defineTool } from "./providers/provider.mjs";
 
 import { profileFiles, readProfile, writeProfile } from "./bot-profile-files.mjs";
 import { turnLive } from "./child-work.mjs";
-import { BANK_KINDS, isOwnerOnlyChat, normalizeContinuityText } from "./continuity-guard.mjs";
+import { BANK_KINDS, isOwnerOnlyChat, isPreciseLocationText, normalizeContinuityText } from "./continuity-guard.mjs";
 import {
   appendDailyLogEntry,
   eraseTieredEntry,
@@ -126,7 +126,11 @@ export class Memory {
     return text ? text.split("\n") : [];
   }
   save(botId, text, replaces) {
-    const entry = "- " + entryText(text);
+    const clean = entryText(text);
+    if (isPreciseLocationText(clean)) {
+      throw new Error("Precise location (coordinates, street/home addresses, or live location) is sensitive and cannot be saved to memory.");
+    }
+    const entry = "- " + clean;
     const lines = this.lines(botId);
     if (lines.some((l) => l.trim() === entry)) return { saved: true, note: "Already remembered." };
     if (typeof replaces === "string" && replaces.trim()) {

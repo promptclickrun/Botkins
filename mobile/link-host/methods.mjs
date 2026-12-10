@@ -1012,14 +1012,45 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
   }
   if (method === "send" && args[2] && typeof args[2] === "object") {
     // routerPolicy and dispatchModel are Botkins' own (routed work handing on its policy and model): never from a device.
-    const { attachments, mentions, routerPolicy: _policy, dispatchModel: _model, ...options } = args[2];
+    const { attachments, mentions, tz: rawTz, location: rawLocation, routerPolicy: _policy, dispatchModel: _model, ...options } = args[2];
     const own = [];
     for (const item of Array.isArray(attachments) ? attachments : []) {
       const path = uploads?.ownFile(deviceId, item?.path);
       if (path && own.length < MAX_ATTACHMENTS && !own.some((a) => a.path === path)) own.push({ name: typeof item.name === "string" ? safeName(item.name) : basename(path), path, kind: "file" });
     }
     const said = cleanMentions(mentions);
-    return [args[0], args[1], { ...options, ...(own.length && { attachments: own }), ...(said.length && { mentions: said }) }];
+    let tz;
+    if (typeof rawTz === "string") {
+      const trimmed = rawTz.trim();
+      if (trimmed.length > 0 && trimmed.length <= 64 && !/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/.test(trimmed)) {
+        try {
+          new Intl.DateTimeFormat("en-US", { timeZone: trimmed });
+          tz = trimmed;
+        } catch {
+          // Drop invalid IANA zone silently so sending never breaks.
+        }
+      }
+    }
+    let location;
+    if (typeof rawLocation === "string") {
+      const label = rawLocation.trim().slice(0, 240);
+      if (label) location = { label };
+    } else if (rawLocation && typeof rawLocation === "object" && !Array.isArray(rawLocation)) {
+      const loc = {};
+      for (const key of ["label", "name", "city", "region", "country", "address", "street", "postalCode"]) {
+        if (typeof rawLocation[key] === "string" && rawLocation[key].trim()) {
+          loc[key] = rawLocation[key].trim().slice(0, 240);
+        }
+      }
+      const lat = Number.isFinite(rawLocation.latitude) ? rawLocation.latitude : Number.isFinite(rawLocation.lat) ? rawLocation.lat : null;
+      const lon = Number.isFinite(rawLocation.longitude) ? rawLocation.longitude : Number.isFinite(rawLocation.lon) ? rawLocation.lon : Number.isFinite(rawLocation.lng) ? rawLocation.lng : null;
+      if (lat !== null && lon !== null && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+        loc.latitude = lat;
+        loc.longitude = lon;
+      }
+      if (Object.keys(loc).length > 0) location = loc;
+    }
+    return [args[0], args[1], { ...options, ...(tz && { tz }), ...(location && { location }), ...(own.length && { attachments: own }), ...(said.length && { mentions: said }) }];
   }
   if (method === "saveTask" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) && args[0].attachments !== undefined) {
     const data = args[0];

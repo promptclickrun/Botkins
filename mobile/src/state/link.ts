@@ -17,6 +17,7 @@ import { streamFetch } from "@/link/stream";
 import type { A2uiActionPayload, A2uiFunctionRpcPayload, A2uiPatchDataPayload, Calls, ChatDetail, Parts, ScreenFrame, ScreenInput } from "@/link/types";
 import { textMode, useChatPrefs } from "./chatPrefs";
 import { loadPrefs, setPrefs, usePrefs } from "./prefs";
+import { bootGeofences } from "@/device/geofences";
 import { newPresenceKey, removePresenceKey } from "./presence";
 import { currentOf, hasRoom, indexOf, type Kept, NO_COMPUTERS, pairingKey, readKeptComputers, savedIds, startupComputers, tidy, TOO_MANY, using, withDetails, withPairing, without } from "./computers";
 import { applyParts, forgetComputer, mergeChat, onComputerChange, showToast, useApp } from "./store";
@@ -853,6 +854,7 @@ async function startApp() {
     }
   }
   await prefsRead;
+  void bootGeofences();
   kept = startupComputers(kept, usePrefs.getState().primaryHost);
   const held = useApp.getState();
   const pairing = savedStorageLocked ? held.pairing : currentOf(kept);

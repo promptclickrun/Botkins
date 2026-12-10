@@ -273,7 +273,7 @@ test("unit: fake timer grace period, hold counts, and idempotent release", () =>
 
   // Hold acquired during background cancels grace; releasing twice is safe.
   const release = ctrl.hold("watch");
-  assert.deepEqual(ctrl.holds(), { upload: 0, voice: 0, watch: 1, push: 0 });
+  assert.deepEqual(ctrl.holds(), { upload: 0, voice: 0, watch: 1, push: 0, geofence: 0 });
   ctrl.setAppState("background");
   assert.equal(timers.size, 0, "no grace timer scheduled while held");
   release();

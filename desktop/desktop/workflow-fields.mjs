@@ -4,8 +4,8 @@
 export const WEBHOOK_AUTH_MODES = ["standard", "none", "legacy"];
 
 export const NODE_KINDS = ["trigger", "agent", "model", "condition", "approval", "output"];
-export const TRIGGER_KINDS = ["task", "schedule", "manual", "routine", "chat", "webhook", "github", "channel"];
-export const WORKFLOW_EXTERNAL_TRIGGER_KINDS = ["github", "webhook", "channel"];
+export const TRIGGER_KINDS = ["task", "schedule", "manual", "routine", "chat", "webhook", "github", "channel", "geofence"];
+export const WORKFLOW_EXTERNAL_TRIGGER_KINDS = ["github", "webhook", "channel", "geofence"];
 export const MAX_WORKFLOW_CREDENTIALS = 10;
 export const OUTPUT_DESTINATIONS = ["chat", "feed", "idea", "goal", "notification", "github", "task"];
 /** What a Task output step does ("task-pipelines-v1"): make a task, move it (lane or pipeline stage), change its roles, or add a note. */
@@ -142,6 +142,11 @@ export const TRIGGER_FIELDS = {
     { name: "isDirect", type: "boolean", description: "True when the message is a direct message" },
     { name: "mentionsBot", type: "boolean", description: "True when the message mentions or replies to the bot" },
   ],
+  geofence: [
+    { name: "label", type: "string", description: "Named place label (never coordinates)" },
+    { name: "event", type: "string", choices: ["enter", "exit"], description: "Transition event (enter or exit)" },
+    { name: "at", type: "string", description: "ISO timestamp of the place transition" },
+  ],
 };
 
 const FIELD_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$/;
@@ -234,6 +239,7 @@ export function defaultNodeLabel(node) {
           webhook: "Webhook trigger",
           github: "GitHub trigger",
           channel: "Channel message trigger",
+          geofence: "Place trigger",
         }[node.triggerKind] ?? "Trigger"
       );
     case "agent":
@@ -283,7 +289,7 @@ export function lookupField(context, name) {
   return cur;
 }
 
-export const EXTERNAL_TRIGGER_KINDS = new Set(["github", "webhook", "channel"]);
+export const EXTERNAL_TRIGGER_KINDS = new Set(["github", "webhook", "channel", "geofence"]);
 const EXTERNAL_BODY_CAP = 16 * 1024;
 const EXTERNAL_BODY_FALLBACK_CAP = 1024;
 const EXTERNAL_TOTAL_CAP = 64 * 1024;

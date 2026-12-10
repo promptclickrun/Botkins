@@ -553,6 +553,7 @@ export function seed() {
       // Turns between a chat's summaries into a new title: 5 to 30, or 0 for off (the desktop's desktop/summaries.mjs).
       autoSummarize: 10,
       proactive: { enabled: true },
+      timezones: { home: null, work: null },
       workspacePrune: { auto: false, keepDays: 30, mode: "trim" },
       harness: "copilot",
       longPromptCache: true,
@@ -1646,7 +1647,14 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    if (process.env.BOTKINS_DEV_GEOFENCES !== "off") {
+      this.geofenceEvents = [];
+      this.onGeofence = (payload, meta) => {
+        this.geofenceEvents.push({ ...payload, deviceId: meta?.deviceId });
+        return { ok: true, deduped: false, event: payload, routines: [], workflows: [], proactive: { delivered: false, reason: "demo" } };
+      };
+    }
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
@@ -3030,6 +3038,27 @@ export class MockBackend {
       if (rest.taskFilters !== undefined) {
         rest.taskFilters = taskFiltersField(rest.taskFilters);
       }
+      if (rest.timezones !== undefined) {
+        const cleanZone = (v, label) => {
+          if (v === null || v === "") return null;
+          if (typeof v !== "string" || !v.trim() || v.trim().length > 64 || /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/.test(v)) {
+            throw new Error("Invalid " + label + " time zone.");
+          }
+          try { new Intl.DateTimeFormat("en-US", { timeZone: v.trim() }); } catch { throw new Error("Invalid " + label + " time zone."); }
+          return v.trim();
+        };
+        if (rest.timezones === null) {
+          rest.timezones = { home: null, work: null };
+        } else {
+          if (!rest.timezones || typeof rest.timezones !== "object" || Array.isArray(rest.timezones)) throw new Error("Invalid timezones setting.");
+          for (const k of Object.keys(rest.timezones)) if (k !== "home" && k !== "work") throw new Error("Unknown timezones field: " + k);
+          const cur = settings.timezones ?? { home: null, work: null };
+          rest.timezones = {
+            home: Object.hasOwn(rest.timezones, "home") && rest.timezones.home !== undefined ? cleanZone(rest.timezones.home, "home") : (cur.home ?? null),
+            work: Object.hasOwn(rest.timezones, "work") && rest.timezones.work !== undefined ? cleanZone(rest.timezones.work, "work") : (cur.work ?? null),
+          };
+        }
+      }
       if (rest.background) {
         const next = { ...settings.background, ...rest.background };
         // BOTKINS_DEV_STARTUP=refuse: the system won't change what starts with the computer, so the choice goes back.
@@ -4035,7 +4064,10 @@ export class MockBackend {
         : [];
       const run = { id: "run-" + randomUUID().slice(0, 8), chatId: id, title: scheduled?.name ?? prompt.slice(0, 80), time: now(), status: "Working", detail: "", ...(options?.notify === false && { notify: false }), ...(scheduled?.deliver?.to === "none" && { noOutput: true }), ...(scheduled && { trigger: "scheduled", scheduleId: scheduled.id }) };
       this.state.runs.unshift(run);
-      addUserMessage(chat, { role: "user", text: prompt, ...tag, ...(agent && { agent }), runId: run.id, time: now(), ...(options?.author && { author: options.author }), ...(attachments.length && { attachments }), ...(typeof options?.quote === "string" && options.quote && { quote: options.quote }) }, options?.voiceId);
+      const clientTz = !options?.author?.memberId && !scheduled && typeof options?.tz === "string" && options.tz.trim().length > 0 && options.tz.trim().length <= 64
+        ? (() => { try { new Intl.DateTimeFormat("en-US", { timeZone: options.tz.trim() }); return options.tz.trim(); } catch { return undefined; } })()
+        : undefined;
+      addUserMessage(chat, { role: "user", text: prompt, ...tag, ...(clientTz && { tz: clientTz }), ...(agent && { agent }), runId: run.id, time: now(), ...(options?.author && { author: options.author }), ...(attachments.length && { attachments }), ...(typeof options?.quote === "string" && options.quote && { quote: options.quote }) }, options?.voiceId);
       if (attachments.length) {
         const botId = agent?.botId ?? chat.botId;
         const messageIndex = chat.messages.length - 1;

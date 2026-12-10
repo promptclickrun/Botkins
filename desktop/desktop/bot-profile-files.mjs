@@ -2,6 +2,7 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { stripPreciseLocationLines } from "./continuity-guard.mjs";
 
 // TOOLS.md holds this computer's and the person's devices' local notes (speaker and camera names, host quirks), kept
 // apart from skills, which are shared. PROACTIVE_PREFERENCES.md is what the bot tells its people about on its own
@@ -116,7 +117,7 @@ export function profileContext(ws, botId, { skip = [], files = PROMPT_PROFILE_FI
   for (const file of files) {
     if (skip.includes(file)) continue;
     try {
-      const text = readProfile(ws, botId, file).trim();
+      const text = stripPreciseLocationLines(readProfile(ws, botId, file).trim());
       if (!text) continue;
       const truncated = text.length > promptChars;
       const shown = truncated

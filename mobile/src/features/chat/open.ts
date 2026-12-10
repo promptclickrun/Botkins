@@ -1,6 +1,8 @@
 import { openChat } from "./navigate";
 import type { BoardItem } from "@/link/types";
-import { api, attempt, boundApi } from "@/state/link";
+import { api, attempt, boundApi, hostView } from "@/state/link";
+import { parseScopedId } from "@/state/unified";
+import { detectClientTimeZone } from "@/state/timezones";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { showToast, useApp } from "@/state/store";
 import { boardMessage } from "./compose";
@@ -81,5 +83,7 @@ export async function actOnIdea(item: BoardItem) {
   const id = await attempt(api.createChat(item.botId));
   if (!id) return;
   openChat(id);
-  await attempt(api.send(id, boardMessage(item, "Let's do it!")).then(() => api.boardAct(item.id, "yes")));
+  const destHostId = parseScopedId(id)?.hostId ?? useApp.getState().pairing?.serverId;
+  const tz = destHostId && hostView(destHostId).parts.meta?.you?.kind === "owner" ? detectClientTimeZone() : undefined;
+  await attempt(api.send(id, boardMessage(item, "Let's do it!"), tz ? { tz } : undefined).then(() => api.boardAct(item.id, "yes")));
 }

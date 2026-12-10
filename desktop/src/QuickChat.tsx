@@ -5,6 +5,7 @@ import { AvatarAnimations, BotAvatar } from "./Avatar";
 import { WindowState, type HotMessage } from "./hotState";
 import { RichText } from "./RichText";
 import { errorText } from "./SettingsRows";
+import { detectClientTimeZone } from "./shared/timezones";
 import type { Bot, Chat, State } from "./types";
 import "./quick-chat.css";
 
@@ -208,7 +209,8 @@ export default function QuickChat() {
       }
       savePickedBot(activeBot.id);
       setDraft("");
-      await api.send(chatId, prompt);
+      const tz = state.remote?.using?.member !== true ? detectClientTimeZone() : undefined;
+      await api.send(chatId, prompt, tz ? { tz } : undefined);
     } catch (e) {
       setError(errorText(e));
     } finally {

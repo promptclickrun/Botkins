@@ -111,6 +111,8 @@ const KEYS = [
   ["modelMeter", "auto | on | off", "The Botkins harness's model meter after each tool round: auto (on for frontier models, the default), on or off"],
   ["harnessEngine", "standard | next", "The engine that runs the Botkins harness: standard (the default) or next. A chat's next turn uses the new one"],
   ["toolLoading", "auto | always | deferred", "How tools load on a turn: auto (default: on demand on the Botkins harness, up front elsewhere), always or deferred on every harness"],
+  ["timezones.home", "IANA zone | none", "Owner home IANA time zone (used as fallback for routines, quiet hours, and upkeep; none falls back to the computer's zone)"],
+  ["timezones.work", "IANA zone | none", "Owner work IANA time zone (optional; none clears it)"],
 ];
 /** The keys, for the help of `preferences set`. */
 export const PREFERENCE_KEYS = KEYS.map(([key]) => key);

@@ -92,6 +92,12 @@ export function cadenceLabel(cadence: Cadence | undefined): string {
       return (cadence.days.length === 7 ? "Every day" : cadence.days.map((day) => DAYS[day]).join(", ")) + " at " + clockLabel(cadence.time);
     case "custom":
       return "Custom schedule";
+    case "geofence": {
+      const where = cadence.label === "*" ? "any place" : cadence.label;
+      if (cadence.event === "enter") return "When entering " + where;
+      if (cadence.event === "exit") return "When leaving " + where;
+      return "When entering or leaving " + where;
+    }
     default:
       return "Scheduled";
   }

@@ -42,7 +42,7 @@ import { fileURLToPath } from "node:url";
 import { Panels, textField } from "./panels.mjs";
 import { isSilent, mayBeSilent, visibleStream } from "./link/silent-reply.mjs";
 import { resolveRoutineTargets as resolveRoutineNotifyTargets } from "./link/notify-targets.mjs";
-import { Providers } from "./providers/index.mjs";
+import { defineTool, Providers } from "./providers/index.mjs";
 import { CopilotProvider } from "./providers/copilot/index.mjs";
 import { Integrations } from "./integrations.mjs";
 import { Plugins } from "./plugins.mjs";
@@ -52,7 +52,21 @@ import { SecureInputs } from "./secure-input.mjs";
 import { LinkWallet } from "./link-wallet.mjs";
 import { AgentPayments } from "./agent-payments.mjs";
 import { updateTools } from "./updates.mjs";
-import { profileContext, writeProfile } from "./bot-profile-files.mjs";
+import { profileContext, readProfile, writeProfile } from "./bot-profile-files.mjs";
+import { GeofenceRouter } from "./geofences.mjs";
+import {
+  DEFAULT_TIMEZONES,
+  extractHomeAddressFromUserMd,
+  formatTurnTimeZoneMetadata,
+  isLocationToolName,
+  LOCATION_GUIDANCE,
+  normalizeTimeZone,
+  redactLocationStepInput,
+  redactLocationStepOutput,
+  resolveLocation,
+  timezonesField,
+} from "./time-location.mjs";
+import { localZone } from "./routines.mjs";
 import { DEFAULT_PREFERENCES, PREFERENCES_FILE } from "./proactive-preferences.mjs";
 import { Memory } from "./memory.mjs";
 import { Teamwork, helperSessionId } from "./teamwork.mjs";
@@ -244,7 +258,11 @@ import { HillClimber } from "./hill-climber.mjs";
 import { createVoiceDigestUpkeepPass, VoiceContext } from "./voice-context.mjs";
 import { createBankCurateUpkeepPass, createConsolidateUpkeepPass } from "./upkeep-memory.mjs";
 import { Upkeep } from "./upkeep.mjs";
-import { isOwnerOnlyChat } from "./continuity-guard.mjs";
+import {
+  isOwnerOnlyChat,
+  isPreciseLocationText,
+  stripPreciseLocationLines,
+} from "./continuity-guard.mjs";
 import { findMatchingGoalLeads, formatGoalLeadsPromptSection, markGoalLeadOffered } from "./goal-workspaces.mjs";
 import { buildPersonalContext, composePersonalContext } from "./continuity-context.mjs";
 import { Reminders } from "./reminders.mjs";
@@ -363,8 +381,10 @@ export function projectAgentChoice(value) {
 
 function mergeMessages(first, all) {
   const attachments = [...new Map(all.flatMap((each) => each.attachments).map((a) => [a.path, a])).values()];
+  const tz = all.findLast((each) => typeof each.tz === "string" && each.tz.trim())?.tz ?? first.tz;
   return {
     ...first,
+    ...(tz && { tz }),
     text: mergedPrompt(all.map((each) => quotedPrompt(each.text, each.quote))),
     quote: undefined,
     attachments,
@@ -636,6 +656,11 @@ export class Workspace {
       this.state.settings.workspacePrune = workspacePruneField();
     }
     try {
+      this.state.settings.timezones = timezonesField(this.state.settings.timezones);
+    } catch {
+      this.state.settings.timezones = { ...DEFAULT_TIMEZONES };
+    }
+    try {
       this.state.settings.toolCallTimeoutMinutes = toolCallTimeoutField(this.state.settings.toolCallTimeoutMinutes);
     } catch {
       this.state.settings.toolCallTimeoutMinutes = TOOL_CALL_TIMEOUT_DEFAULT;
@@ -827,6 +852,12 @@ export class Workspace {
     });
     registerBuiltInAdapters(this.channels);
     this.proactive = new Proactive(this);
+    // Opt-in owner phone geofence transition router (`{ label, event, at }` only; never coordinates).
+    this.geofences = new GeofenceRouter(this);
+    // Ephemeral last owner client time zone (stamped only by validated owner human messages in owner-only chats).
+    this.ownerClientTz = null;
+    // Ephemeral turn-scoped owner message locations keyed by run.id (never persisted to disk or synced over Link).
+    this.turnLocations = new Map();
     // One plain nudge for what is left waiting on a person, with no model (desktop/reminders.mjs).
     this.reminders = new Reminders(this);
     // Recent human @mention alerts, kept in memory so Link push can deliver them across both embedded and split hosts.
@@ -1038,6 +1069,14 @@ export class Workspace {
     }
     const clean = (text) => (typeof text === "string" && text ? this.scrubOutput(text) : text);
     const clipText = (text) => (maxChars && typeof text === "string" && text.length > maxChars ? text.slice(0, maxChars - 1) + "…" : text);
+    if (isLocationToolName(step.name)) {
+      const redactedIn = redactLocationStepInput(step.name, input);
+      const redactedOut = redactLocationStepOutput(step.name, output, step.status === "Failed" ? "error" : "ok");
+      return {
+        ...(redactedIn && { input: redactedIn }),
+        ...(redactedOut && { output: redactedOut }),
+      };
+    }
     return {
       ...(input && { input: clipText(clean(input)) }),
       ...(output && { output: clipText(clean(output)) }),
@@ -1873,6 +1912,10 @@ export class Workspace {
       ...(context.scheduleId != null && this.panels.routines.noOutput(chat, context.scheduleId) && { noOutput: true }),
     };
     this.state.runs.unshift(run);
+    const isAutomatic = Boolean((context.scheduleId != null || context.panelId || context.taskId || proactiveCheck) && !author && !from);
+    const tz = this.ownerMessageTz(chat, { ...context, author, from, proactiveCheck });
+    const turnLoc = this.ownerMessageLocation(chat, { ...context, author, from, proactiveCheck });
+    if (turnLoc) this.turnLocations.set(run.id, turnLoc);
     const message = addUserMessage(chat, {
       role: "user",
       text: prompt,
@@ -1881,7 +1924,8 @@ export class Workspace {
       time: chat.time,
       // A routine's, a task's or a panel refresh's prompt: no person wrote it. Kept on the message, so a
       // fork (which drops run ids) and a prune (which drops runs) still know it (desktop/link/chat-export.mjs).
-      ...((context.scheduleId != null || context.panelId || context.taskId || proactiveCheck) && !author && !from && { automatic: true }),
+      ...(isAutomatic && { automatic: true }),
+      ...(tz && { tz }),
       ...(author && { author }),
       ...(from && { from }),
       ...(also.length && { also }),
@@ -1903,14 +1947,136 @@ export class Workspace {
         time: chat.time,
       });
     }
-    run.recovery = { extra, ...(proactiveCheck && { proactiveCheck }), ...(message.voiceId && { voicePrompt: prompt }), ...(idleMs > 0 && { idleMs }) };
+    run.recovery = { extra, ...(tz && { tz }), ...(proactiveCheck && { proactiveCheck }), ...(message.voiceId && { voicePrompt: prompt }), ...(idleMs > 0 && { idleMs }) };
     // Keep or resume a task in Working when the person continues or retries in its chat.
     if (!context.panelId && context.scheduleId == null && !proactiveCheck && !context.reaction && !context.workflowRunId && !chat.helper && !isGroup(chat)) {
       this.tasks?.chatTurnStarted(chat, run, prompt);
     }
     // With auto-summarize on, the first message is named while the bot replies (desktop/summaries.mjs).
     if (first && !context.panelId && context.scheduleId == null) this.summaries.started(chat);
-    return this.startTurn(chat, bot, joined.length ? this.joinMessages(chat, run, message, refs, joined) : message, run, false);
+    const turnMessage = joined.length ? this.joinMessages(chat, run, message, refs, joined) : message;
+    if (turnMessage.tz && isOwnerOnlyChat(this, chat)) run.recovery.tz = turnMessage.tz;
+    return this.startTurn(chat, bot, turnMessage, run, false);
+  }
+
+  /**
+   * Validates and records an owner client IANA time zone for a human message in an owner-only chat.
+   * Member messages, automatic turns, and non-owner-only chats never stamp or overwrite owner client tz state.
+   */
+  ownerMessageTz(chat, opts = {}) {
+    if (!chat || !isOwnerOnlyChat(this, chat)) return undefined;
+    if (opts.author?.memberId || opts.from) return undefined;
+    if (opts.scheduleId != null || opts.panelId || opts.taskId || opts.proactive || opts.proactiveCheck || opts.reaction || opts.workflowRunId || opts.helper || opts.internal) {
+      return undefined;
+    }
+    const clean = normalizeTimeZone(opts.tz);
+    if (!clean) return undefined;
+    this.ownerClientTz = clean;
+    return clean;
+  }
+
+  /**
+   * Validates a turn-scoped owner `message.location` payload in an owner-only chat.
+   * Stored strictly in memory (`this.turnLocations`) for step 2 of `resolve_location` and never persisted.
+   */
+  ownerMessageLocation(chat, opts = {}) {
+    if (!chat || !isOwnerOnlyChat(this, chat)) return null;
+    if (opts.author?.memberId || opts.from) return null;
+    if (opts.scheduleId != null || opts.panelId || opts.taskId || opts.proactive || opts.proactiveCheck || opts.reaction || opts.workflowRunId || opts.helper || opts.internal) {
+      return null;
+    }
+    const raw = opts.location;
+    if (typeof raw === "string") {
+      const label = raw.trim().slice(0, 240);
+      return label ? { label } : null;
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const out = {};
+    for (const key of ["label", "name", "city", "region", "country", "address", "street", "postalCode"]) {
+      if (typeof raw[key] === "string" && raw[key].trim()) out[key] = raw[key].trim().slice(0, 240);
+    }
+    const lat = Number.isFinite(raw.latitude) ? raw.latitude : Number.isFinite(raw.lat) ? raw.lat : null;
+    const lon = Number.isFinite(raw.longitude) ? raw.longitude : Number.isFinite(raw.lon) ? raw.lon : Number.isFinite(raw.lng) ? raw.lng : null;
+    if (lat !== null && lon !== null && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+      out.latitude = lat;
+      out.longitude = lon;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  /**
+   * Per-turn time zone metadata line attached to owner turn messages outside the cached system prompt prefix.
+   * Never included for non-owner-only chats (member, shared, or channel chats).
+   */
+  turnTimeZoneMetadata(chat, run, task) {
+    if (!chat || !isOwnerOnlyChat(this, chat)) return "";
+    const runMsg = run ? chat.messages.find((m) => m.role === "user" && m.runId === run.id) : null;
+    const messageTz = task?.message?.tz ?? run?.recovery?.tz ?? runMsg?.tz ?? undefined;
+    const tzSettings = this.state.settings?.timezones;
+    if (!messageTz && !tzSettings?.home && !tzSettings?.work) return "";
+    return formatTurnTimeZoneMetadata({
+      messageTz,
+      settings: this.state.settings,
+      hostZone: localZone(),
+    });
+  }
+
+  /**
+   * Owner-only `resolve_location` tool exposing the exact 5-step Spec resolution order:
+   * stated_in_chat -> message_location -> phone_read (interactive owner turns only) -> last_seen -> home_address.
+   */
+  resolveLocationTool(bot, chat, run, task) {
+    return defineTool("resolve_location", {
+      description:
+        "Resolve the person's current location using Botkins' location resolution order: " +
+        "(1) stated in chat, (2) location shared in a message, (3) fresh phone read (interactive chats only), " +
+        "(4) last seen place, (5) home address. Always returns which source was used. Never save precise location to memory or cards.",
+      parameters: {
+        type: "object",
+        properties: {
+          stated_in_chat: { type: "string", description: "Location explicitly stated by the person in this chat, if any." },
+          detail: { type: "string", enum: ["city", "exact"], description: "Phone location granularity when step 3 runs (default city)." },
+        },
+        additionalProperties: false,
+      },
+      handler: async (args = {}) => {
+        const ownerOnly = isOwnerOnlyChat(this, chat);
+        const interactive = Boolean(
+          ownerOnly &&
+          !chat.helper &&
+          !run?.panelId &&
+          run?.scheduleId == null &&
+          !run?.taskId &&
+          !run?.proactive &&
+          !run?.recovery?.proactiveCheck &&
+          !run?.workflowRunId &&
+          !isRoutineChat(chat),
+        );
+        const latestMsgLoc = ownerOnly
+          ? (this.turnLocations.get(run?.id) ?? chat.messages.findLast((m) => m.role === "user" && m.location)?.location ?? null)
+          : null;
+        let homeAddress = null;
+        if (ownerOnly && bot?.id) {
+          try {
+            homeAddress = extractHomeAddressFromUserMd(readProfile(this, bot.id, "USER.md"));
+          } catch {
+            homeAddress = null;
+          }
+        }
+        const result = await resolveLocation({
+          ownerOnly,
+          interactive,
+          statedInChat: args?.stated_in_chat,
+          messageLocation: latestMsgLoc,
+          readPhoneLocation: interactive
+            ? () => this.phone.readLocation({ detail: args?.detail === "exact" ? "exact" : "city", botId: bot?.id, chatId: chat.id, task, run })
+            : undefined,
+          lastSeen: ownerOnly ? this.geofences?.lastSeen?.() : null,
+          homeAddress,
+        });
+        return JSON.stringify(result);
+      },
+    });
   }
 
   /**
@@ -1919,16 +2085,20 @@ export class Workspace {
    * is started from one message that holds them all, prefixed so the model reads every one.
    */
   joinMessages(chat, run, first, firstRefs, joined) {
-    const all = [{ text: first.text, quote: first.quote, attachments: first.attachments ?? [], refs: firstRefs }];
+    const all = [{ text: first.text, quote: first.quote, attachments: first.attachments ?? [], refs: firstRefs, ...(first.tz && { tz: first.tz }) }];
     for (const { item, attachments, refs } of joined) {
+      const itemTz = this.ownerMessageTz(chat, item);
+      const itemLoc = this.ownerMessageLocation(chat, item);
+      if (itemLoc && run?.id) this.turnLocations.set(run.id, itemLoc);
       const added = { role: "user", text: textField(item.text, 32000, "message"), ...clientMessageTag(item.clientMessageId), steeredRunId: run.id, joined: true, time: Date.now(),
+        ...(itemTz && { tz: itemTz }),
         ...(item.author && { author: item.author }),
         ...(typeof item.quote === "string" && item.quote.trim() && { quote: item.quote.trim().slice(0, 4000) }),
         ...(attachments.length && { attachments }),
         ...(refs.list.length && { mentions: refs.list, context: refs.context }) };
       chat.messages.push(added);
       this.recordHumanMentions(chat, added.text, { senderId: item.author?.memberId ?? "owner", senderName: item.author?.name });
-      all.push({ text: added.text, quote: added.quote, attachments, refs });
+      all.push({ text: added.text, quote: added.quote, attachments, refs, ...(itemTz && { tz: itemTz }) });
     }
     return mergeMessages(first, all);
   }
@@ -1942,7 +2112,7 @@ export class Workspace {
     if (!first) return first;
     const rest = chat.messages.filter((m) => m.role === "user" && m.joined && m.steeredRunId === run.id);
     if (!rest.length) return first;
-    const each = (m) => ({ text: m.text, quote: m.quote, attachments: m.attachments ?? [], refs: { list: m.mentions ?? [], context: m.context } });
+    const each = (m) => ({ text: m.text, quote: m.quote, attachments: m.attachments ?? [], refs: { list: m.mentions ?? [], context: m.context }, ...(m.tz && { tz: m.tz }) });
     return mergeMessages(first, [each(first), ...rest.map(each)]);
   }
 
@@ -2052,10 +2222,14 @@ export class Workspace {
         : delivery === "default"
           ? defaultDelivery
           : "queue";
+    const queuedTz = this.ownerMessageTz(chat, options);
+    const queuedLoc = this.ownerMessageLocation(chat, options);
     const item = {
       id: randomUUID(),
       steer: effectiveDelivery === "steer",
       ...clientMessageTag(options.clientMessageId),
+      ...(queuedTz && { tz: queuedTz }),
+      ...(queuedLoc && { location: queuedLoc }),
       ...(options.notify === false && { notify: false }),
       ...(options.allowScript === true && { allowScript: true }),
       ...(typeof options.voiceId === "string" && options.voiceId.length <= 256 && { voiceId: options.voiceId }),
@@ -2114,7 +2288,13 @@ export class Workspace {
           const mentioned = refs.list.filter(m => m.kind === "file" && !attachments.some(a => a.path === m.path))
             .map(m => ({ kind: "file", path: m.path, name: m.label }));
           const authored = this.speakerPrompt(item.text, chat, null, { author: item.author }, { line: false });
-          const accepted = await task.deliverSteer({ prompt: quotedPrompt(authored, item.quote) + (refs.context || ""), attachments: [...attachments, ...mentioned] });
+          const steerTz = this.ownerMessageTz(chat, item);
+          const steerLoc = this.ownerMessageLocation(chat, item);
+          if (steerLoc && task.run?.id) this.turnLocations.set(task.run.id, steerLoc);
+          const steerMeta = steerTz && isOwnerOnlyChat(this, chat)
+            ? formatTurnTimeZoneMetadata({ messageTz: steerTz, settings: this.state.settings, hostZone: localZone() }) + "\n\n"
+            : "";
+          const accepted = await task.deliverSteer({ prompt: steerMeta + quotedPrompt(authored, item.quote) + (refs.context || ""), attachments: [...attachments, ...mentioned] });
           if (!accepted) {
             if (task.deliverSteer && !task.stopped && !task.ended) {
               item.steer = false;
@@ -2124,7 +2304,9 @@ export class Workspace {
           }
           if (task.routerHold) holdInterim(task);
           else commitInterim(chat, task.run, task);
+          if (steerTz && task.run?.recovery && isOwnerOnlyChat(this, chat)) task.run.recovery.tz = steerTz;
           addUserMessage(chat, { role: "user", text: item.text, ...clientMessageTag(item.clientMessageId), steeredRunId: task.run.id, time: Date.now(),
+            ...(steerTz && { tz: steerTz }),
             ...(item.author && { author: item.author }),
             ...(item.quote && { quote: item.quote }), ...(attachments.length && { attachments }),
             ...(refs.list.length && { mentions: refs.list, context: refs.context }) }, item.voiceId);
@@ -2218,6 +2400,8 @@ export class Workspace {
         ...(next.allowScript === true && !rest.length && { allowScript: true }),
         voiceId: next.voiceId,
         clientMessageId: next.clientMessageId,
+        ...(next.tz && { tz: next.tz }),
+        ...(next.location && { location: next.location }),
         ...(next.agent && { agent: next.agent }),
         ...(next.routerPolicy && { routerPolicy: next.routerPolicy }),
         ...(next.dispatchModel && { dispatchModel: next.dispatchModel }),
@@ -2300,12 +2484,13 @@ export class Workspace {
     // A turn that began with several messages begins with all of them again.
     const merged = chat.messages
       .filter((m) => m.role === "user" && m.steeredRunId === runId && m.joined)
-      .map(({ text, quote, attachments, mentions, author }) => ({ text, quote, attachments, mentions, author }))
+      .map(({ text, quote, attachments, mentions, author, tz }) => ({ text, quote, attachments, mentions, author, ...(tz && { tz }) }))
       .filter((item) => this.canSend(chat, item));
     return this.submit(chat.id, message.text, {
       attachments,
       quote: message.quote,
       author: message.author,
+      ...(message.tz && { tz: message.tz }),
       ...(merged.length && { merged }),
       ...(message.also?.length && { also: message.also }),
       ...(mentions.length && { mentions }),
@@ -2605,6 +2790,7 @@ export class Workspace {
       HARNESS_NOTICES +
       (chat.helper ? "" : scratchGuidance(this.dir)) +
       (chat.helper ? "" : "\nConfirm an action only after its tool succeeds." + ROUTINE_CONFIRM) +
+      (interactive && ownerOnly ? LOCATION_GUIDANCE : "") +
       (interactive
         ? REACTION_GUIDANCE +
           deliveryGuidance(folder, !chat.createdBy || chat.createdBy === "owner") +
@@ -3461,6 +3647,8 @@ export class Workspace {
           ...this.mac.tools(bot, chat, run, task),
           // The phone's calendar, contacts, health, location, photos, music and mail, for what the person switched on there.
           ...this.phone.tools(bot, chat, run, task),
+          // Owner-only location resolution helper following the 5-step Spec order.
+          ...(isOwnerOnlyChat(this, chat) && !chat.helper && !run?.panelId ? [this.resolveLocationTool(bot, chat, run, task)] : []),
           // Paired Chromium browser extensions (Chrome / Edge), for driving the person's signed-in browser profile.
           ...(access.member ? [] : this.browser.tools(bot, chat, run, task)),
           // Native desktop computer use (bundled MIT cua-driver), only when enabled in Settings and in owner chats.
@@ -3899,15 +4087,15 @@ export class Workspace {
       // config.instructions are gated to check.person === OWNER in proactive.mjs. Member checks stay isolated.
       const ownerProactive = Boolean(check && check.person === "owner");
       const continuityOff = this.state.settings?.continuityParts === "off";
-      const proactiveProfile = ownerProactive ? profileContext(this, bot.id, { skip: ["PROACTIVE_PREFERENCES.md"] }) : "";
+      const proactiveProfile = ownerProactive ? stripPreciseLocationLines(profileContext(this, bot.id, { skip: ["PROACTIVE_PREFERENCES.md"] })) : "";
       const proactiveInstructions =
         "Generate evidence-grounded suggestions for this person's Botkins agent. Use only the supplied evidence and source tools. Return the requested JSON." +
         proactiveProfile;
       let proactiveContext = "";
       if (ownerProactive) {
         const proactiveWindow = this.contextWindowFor(hosted?.model ?? choice);
-        const rawSynthesis = continuityOff ? "" : renderSynthesisContext(this, bot.id, { contextWindow: proactiveWindow });
-        const rawMemory = this.memory.context(bot);
+        const rawSynthesis = continuityOff ? "" : stripPreciseLocationLines(renderSynthesisContext(this, bot.id, { contextWindow: proactiveWindow }));
+        const rawMemory = stripPreciseLocationLines(this.memory.context(bot));
         const cappedProactive = applyWholeContextCap({
           profile: proactiveProfile,
           synthesis: rawSynthesis,
@@ -5707,6 +5895,10 @@ export class Workspace {
     // Botkins' own note (a continuation) is not from the person, so no speaker is put in front of it.
     const { note, ...sent } = input;
     let prompt = note ? input.prompt : this.speakerPrompt(input.prompt, chat, run, task, { labelled: isGroup(chat) });
+    if (!note && isOwnerOnlyChat(this, chat)) {
+      const tzMeta = this.turnTimeZoneMetadata(chat, run, task);
+      if (tzMeta) prompt = prompt + "\n\n" + tzMeta;
+    }
     if (!note && !run?.scheduleId && !run?.panelId && !run?.taskId && typeof input.prompt === "string") {
       const leadSection = this.goalLeadsContextForTurn(chat, bot.id, input.prompt, { markOffered: true });
       if (leadSection) prompt += "\n\n" + leadSection;
@@ -5990,6 +6182,7 @@ export class Workspace {
       settleQuietRun(run);
       if (run.status !== "Stopped" && !hiddenRun(run) && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
+      if (run?.id) this.turnLocations.delete(run.id);
       if (this.active.get(chat.id) === task) this.active.delete(chat.id);
       for (const item of this.queues.get(chat.id) ?? []) delete item.steerFailed;
       this.events.emit("turn", { chat, run });
@@ -7064,6 +7257,7 @@ export class Workspace {
       // A finished reply marks its conversation unread until the person opens it. Panel refreshes stay quiet.
       if (run.status !== "Stopped" && !run.panelId && !chat.temporary && !hiddenRun(run) && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
+      if (run?.id) this.turnLocations.delete(run.id);
       if (this.active.get(chat.id) === task) this.active.delete(chat.id);
       for (const item of this.queues.get(chat.id) ?? []) delete item.steerFailed;
       // Routine delivery may make a chat or Feed card and call save several times.

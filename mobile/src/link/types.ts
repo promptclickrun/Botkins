@@ -388,6 +388,8 @@ export type Message = {
   modelSwitch?: { from: ModelSwitchSide; to: ModelSwitchSide; cause?: "picker" | "command" | "bot-default" | "router" };
   role: "assistant" | "user" | "command";
   text: string;
+  /** Validated IANA time zone of the client device when the owner sent this message ("timezones-v1"). */
+  tz?: string;
   mentions?: Mention[];
   plain?: boolean;
   runId?: string;
@@ -763,7 +765,8 @@ export type Cadence =
   | { kind: "once"; date: string; time: string }
   | { kind: "daily" | "weekdays"; time: string }
   | { kind: "weekly"; time: string; days: number[] }
-  | { kind: "custom"; cron: string };
+  | { kind: "custom"; cron: string }
+  | { kind: "geofence"; label: string; event: "enter" | "exit" | "both" };
 export type ChatSchedule = {
   id: number;
   prompt: string;
@@ -2078,7 +2081,36 @@ export type ModelHold = {
   reason?: string;
 };
 
+export type MessageLocation =
+  | string
+  | {
+      label?: string;
+      name?: string;
+      city?: string;
+      region?: string;
+      country?: string;
+      address?: string;
+      street?: string;
+      postalCode?: string;
+      latitude?: number;
+      longitude?: number;
+    };
+/** Owner home and optional work IANA time zones ("timezones-v1"). */
+export type Timezones = { home?: string | null; work?: string | null };
+/** Opt-in phone geofence transition event sent to host ("geofences-v1"). Never includes coordinates or radius. */
+export type GeofenceEvent = { label: string; event: "enter" | "exit"; at: number };
+export type GeofenceEventResult = {
+  ok: boolean;
+  deduped: boolean;
+  event: GeofenceEvent;
+  routines: string[];
+  workflows: { workflowId: string; runId: string }[];
+  proactive: { delivered: boolean; reason?: string; bots?: string[] };
+};
+
 export type Preferences = {
+  /** Owner home and optional work IANA time zones ("timezones-v1", owner-only). */
+  timezones?: Timezones;
   fastMode?: FastMode;
   model: ModelChoice;
   /** The Default routines model ("routine-models-v1"): routines without their own use it before their bot's. */
@@ -2696,7 +2728,7 @@ export type ChannelAuditEntry = {
   replyParts?: number;
 };
 
-export type WorkflowTriggerKind = "task" | "schedule" | "manual" | "routine" | "chat" | "webhook" | "github" | "channel";
+export type WorkflowTriggerKind = "task" | "schedule" | "manual" | "routine" | "chat" | "webhook" | "github" | "channel" | "geofence";
 
 export type WorkflowGithubSignIn = {
   status: "idle" | "starting" | "waiting" | "done" | "failed";
@@ -3725,7 +3757,7 @@ export type Calls = {
   startJobTurn(chatId: string): void;
   /** While the chat works, `delivery` picks "steer" (default), "queue", or "interrupt" (stops the active reply and sends right away). */
   recordVoiceLine(chatId: string, id: string, text: string, final: boolean, options?: { role: "assistant"; sessionId: string; afterVoiceId?: string }): void;
-  send(chatId: string, text: string, options?: { clientMessageId?: string; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue" | "interrupt"; agent?: { botId: string; model?: ModelChoice } }): void;
+  send(chatId: string, text: string, options?: { clientMessageId?: string; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue" | "interrupt"; agent?: { botId: string; model?: ModelChoice }; tz?: string; location?: MessageLocation }): void;
   mentionables(chatId: string | undefined, botId?: string): Mentionables;
   /** Sets or clears ("people-avatars-v1") the caller's own picture: a 256 × 256 JPEG data URL, or null. Answers what is kept. */
   setMyAvatar(image: string | null): { avatar?: string };
@@ -4351,6 +4383,8 @@ export type Calls = {
   "link.device.answer"(id: string, answer: DeviceAnswer): void;
   /** The file an ask sends along (a picture to save), as base64. Only for the phone the ask is addressed to, while it is open. */
   "link.device.file"(id: string): { name: string; data: string };
+  /** Opt-in owner phone geofence transition ("geofences-v1"): carries only place label, enter/exit, and timestamp. */
+  "link.device.geofence"(event: GeofenceEvent): GeofenceEventResult;
   // ---- Voice ("voice-v1")
   "link.voice.set"(patch: VoicePatch): void;
   /** Saves a provider's key on the computer (a string, or a saved credential), or removes it with null. It is never sent back. */

@@ -132,6 +132,11 @@ export const TRIGGER_FIELDS: Record<WorkflowTriggerKind, Array<{ name: string; t
     { name: "isDirect", type: "boolean", description: "Whether the message was a direct message" },
     { name: "mentionsBot", type: "boolean", description: "Whether the message mentioned the bot" },
   ],
+  geofence: [
+    { name: "label", type: "string", description: "Named place label (never coordinates)" },
+    { name: "event", type: "string", choices: ["enter", "exit"], description: "Transition event (enter or exit)" },
+    { name: "at", type: "string", description: "ISO timestamp of the place transition" },
+  ],
 };
 
 const FIELD_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$/;

@@ -9,6 +9,7 @@ import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openS
 import { join, resolve } from "node:path";
 import { readProfile } from "./bot-profile-files.mjs";
 import { cheapModel, scrub } from "./hill-climber.mjs";
+import { isPreciseLocationText } from "./continuity-guard.mjs";
 
 /** Capability advertised over the link when read-only voice digest viewing and rebuilding are available (owner-only). */
 export const BOT_VOICE_CONTEXT = "bot-voice-context-v1";
@@ -315,6 +316,7 @@ export function findSensitiveMatch(line) {
   for (const { category, re } of SENSITIVE_CATEGORY_PATTERNS) {
     if (re.test(line)) return category;
   }
+  if (isPreciseLocationText(line)) return "location_precise";
   if (CHILD_REF_RE.test(line) && CHILD_DETAIL_RE.test(line)) return "children_details";
   return null;
 }

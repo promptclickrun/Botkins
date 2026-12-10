@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { random } from "./crypto.mjs";
 import { SILENT } from "./silent-reply.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
+import { isGeofenceRoutineChat, isGeofenceWorkflow, sanitizeMessageForMember } from "./parts.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
 import { taskFiltersField } from "./task-factory.mjs";
 import { memberCanAccessTask } from "./task-roles.mjs";
@@ -453,6 +454,7 @@ const POLICY = {
   "link.device.sources": "owner",
   "link.device.answer": "owner",
   "link.device.file": "owner",
+  "link.device.geofence": "owner",
   "link.browser.state": "owner",
   "link.browser.answer": "owner",
   // Gadgets (gadget.mjs) are the owner's: an owner device names one, and a gadget makes its own calls.
@@ -1453,6 +1455,8 @@ export const OWNER_DEVICE_ONLY = new Set([
   "telemetryStatus", "setTelemetry",
   // Permanent memory erase (personal-continuity-spec.md §4.5): owner's phone or computer only, never a gadget.
   "botMemoryErase",
+  // Opt-in phone geofence transitions (personal-continuity-spec.md §6.2 / §9): owner's phone only, never a gadget.
+  "link.device.geofence",
 ]);
 
 /** Whether a saved credential's reference ({ "$credential": id }) is anywhere in what was sent. */
@@ -1529,6 +1533,34 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     return "Only the owner can remove, turn off, replace or edit a script command.";
   // A routine's script runs on the owner's computer, so only the owner writes or changes one ("routine-scripts-v1").
   if ((method === "createRoutine" && args[0]?.script != null) || (method === "updateRoutine" && args[1]?.script !== undefined)) return "Only the owner can add or change a routine's script.";
+  // Geofence triggers belong strictly to the owner's phone and places ("geofences-v1").
+  if ((method === "createRoutine" && args[0]?.cadence?.kind === "geofence") || (method === "updateRoutine" && args[1]?.cadence?.kind === "geofence")) {
+    return "Only the owner can create or edit a geofence routine.";
+  }
+  if (["updateRoutine", "setRoutineEnabled", "deleteRoutine", "runRoutine", "duplicateRoutine", "routineRuns", "routineRunDetail"].includes(method)) {
+    const routineChat = lookup("chat", args[0], lookups);
+    if (isGeofenceRoutineChat(routineChat)) return "Only the owner can manage a geofence routine.";
+  }
+  if (method === "workflowCreate" && isGeofenceWorkflow(args[0])) {
+    return "Only the owner can create a geofence workflow.";
+  }
+  if (method === "workflowUpdate") {
+    const savedWf = lookup("workflow", args[0], lookups);
+    if (isGeofenceWorkflow(savedWf) || isGeofenceWorkflow(args[1])) {
+      return "Only the owner can edit a geofence workflow.";
+    }
+  }
+  if (["workflowRun", "workflowPause", "workflowResume", "workflowDelete"].includes(method)) {
+    const savedWf = lookup("workflow", args[0], lookups);
+    if (isGeofenceWorkflow(savedWf)) return "Only the owner can run or manage a geofence workflow.";
+  }
+  if (method === "workflowRetryRun" || method === "workflowCancelRun" || method === "workflowRespondApproval") {
+    const wfRun = lookup("workflowRun", args[0], lookups);
+    const wf = wfRun ? lookup("workflow", wfRun.workflowId, lookups) : null;
+    if (wfRun?.triggerKind === "geofence" || isGeofenceWorkflow(wf)) {
+      return "Only the owner can manage a geofence workflow run.";
+    }
+  }
   // Channel destinations reach the owner's Telegram, iMessage, Slack and Discord ("channel-notify-v1"): only the owner chooses them.
   if ((method === "createRoutine" && args[0]?.notifyChannels != null) || (method === "updateRoutine" && args[1]?.notifyChannels !== undefined)) return "Only the owner can send a routine's notifications to a channel.";
   if ((method === "workflowCreate" || method === "workflowUpdate") && addsWorkflowChannels(method === "workflowCreate" ? null : lookup("workflow", args[0], lookups), (method === "workflowCreate" ? args[0] : args[1])?.nodes)) return "Only the owner can send a workflow's notifications to a channel.";
@@ -1864,10 +1896,30 @@ export function filterParts(parts, principal, team, extra = {}) {
   out.runs = (parts.runs ?? []).filter((run) => ownChats.has(run.chatId));
   // Subagents and teammate workers ("child-work-v1") go with their parent chat.
   if (Array.isArray(parts.childWork)) out.childWork = parts.childWork.filter((child) => ownChats.has(child.chatId));
+  const geofenceWorkflowIds = new Set((parts.workflows ?? []).filter(isGeofenceWorkflow).map((w) => w.id));
+  if (Array.isArray(parts.workflows)) {
+    out.workflows = parts.workflows.filter((w) => !isGeofenceWorkflow(w));
+  }
+  if (Array.isArray(parts.workflowRuns)) {
+    out.workflowRuns = parts.workflowRuns.filter(
+      (r) => r?.triggerKind !== "geofence" && !geofenceWorkflowIds.has(r?.workflowId),
+    );
+  }
   for (const name of Object.keys(parts)) {
     const chat = /^chat:(.+)$/.exec(name);
     const run = /^run:(.+)$/.exec(name);
-    if (chat && !ownChats.has(chat[1])) out[name] = null;
+    if (chat) {
+      const chatObj = (parts.chats ?? []).find((c) => c.id === chat[1]);
+      if (!ownChats.has(chat[1]) || isGeofenceRoutineChat(chatObj)) {
+        out[name] = null;
+      } else if (out[name] && Array.isArray(out[name].messages)) {
+        // Owner client time zones (`message.tz`), locations, and geofence trigger prompts never leak to members.
+        out[name] = {
+          ...out[name],
+          messages: out[name].messages.map(sanitizeMessageForMember),
+        };
+      }
+    }
     if (run && !ownChats.has(run[1])) out[name] = null;
     const context = /^context:(.+)$/.exec(name);
     if (context && !ownChats.has(context[1])) out[name] = null;

@@ -25,7 +25,7 @@ import { cleanPresenceKey, GRANT_CAPABILITY, GRANT_RELAY_CAPABILITY, ScreenGrant
 import { REMOTE_METHODS, remoteArgs } from "./methods.mjs";
 import { currentBotBundle } from "./template-bundle.mjs";
 import { isNear, reachable } from "./net.mjs";
-import { baseParts, CHAT_PAGE, CHUNK_HOLD_MAX_MS, CHUNK_LIVE_MS, CHUNK_MS, chatPart, chunkDelta, compactWorkingRun, lightPart, quietLive, reasoningDelta, runPart, runsByChat, stepDetail, textDelta } from "./parts.mjs";
+import { baseParts, CHAT_PAGE, CHUNK_HOLD_MAX_MS, CHUNK_LIVE_MS, CHUNK_MS, chatPart, chunkDelta, compactWorkingRun, isGeofenceRoutineChat, isGeofenceWorkflow, lightPart, quietLive, reasoningDelta, runPart, runsByChat, stepDetail, textDelta } from "./parts.mjs";
 import { chatPageFor, chatRowsFor, rememberChatPageBase, runRowsFor } from "./run-step-delta.mjs";
 import { jsonFragments, sameFragments } from "./json-cache.mjs";
 import { reasoningPreview } from "./reasoning-preview.mjs";
@@ -139,6 +139,32 @@ const JOIN_PENDING_MAX = 50;
 const JOIN_TRIES_PER_SOURCE = 8;
 const INVITE_CARD_TIMEOUT = 15_000;
 const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const GEOFENCE_KEYS = new Set(["label", "event", "at"]);
+const GEOFENCE_CONTROL_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/;
+const GEOFENCE_PRECISE_RE = /(?<![\d.])-?(?:[1-8]?\d\.\d{4,}|90\.0+)\s*,\s*-?(?:1[0-7]\d\.\d{4,}|[1-9]?\d\.\d{4,}|180\.0+)(?![\d.])|\b\d{1,6}\s+(?:[NSEW]\.?\s+)?[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,3}\s+(?:street|st\.?|avenue|ave\.?|road|rd\.?|boulevard|blvd\.?|drive|dr\.?|lane|ln\.?|court|ct\.?|way|place|pl\.?|circle|cir\.?|parkway|pkwy\.?|terrace|ter\.?|trail|trl\.?)\b/i;
+
+/** Strictly validates a phone geofence transition: only `{ label, event: "enter" | "exit", at }`, never coordinates. */
+function cleanGeofenceEvent(raw) {
+  if (!isPlainObject(raw)) throw new Failure("Invalid geofence event.");
+  for (const key of Object.keys(raw)) {
+    if (!GEOFENCE_KEYS.has(key)) throw new Failure("Geofence events only accept label, event, and at.");
+  }
+  if (typeof raw.label !== "string") throw new Failure("Geofence event needs a place label.");
+  const label = raw.label.trim();
+  if (!label || label.length > 64 || GEOFENCE_CONTROL_RE.test(label)) {
+    throw new Failure("Geofence place label must be 1 to 64 plain characters.");
+  }
+  if (GEOFENCE_PRECISE_RE.test(label)) {
+    throw new Failure("Geofence place label cannot contain coordinates or a street address.");
+  }
+  if (raw.event !== "enter" && raw.event !== "exit") {
+    throw new Failure("Geofence event must be enter or exit.");
+  }
+  if (typeof raw.at !== "number" || !Number.isFinite(raw.at) || raw.at <= 0 || raw.at > 8.64e15) {
+    throw new Failure("Geofence event needs a valid timestamp.");
+  }
+  return { label, event: raw.event, at: Math.round(raw.at) };
+}
 function validCursors(value, watching) {
   if (!isPlainObject(value) || watching.some((id) => !id.length || id.length > 128)) return false;
   const entries = Object.entries(value);
@@ -443,6 +469,22 @@ export class LinkHost extends EventEmitter {
       "link.device.sources": async (session, a) => this.device.setSources(session.deviceId, a[0]),
       "link.device.answer": async (session, a) => this.device.answer(session.deviceId, a[0], a[1]),
       "link.device.file": async (session, a) => this.device.file(session.deviceId, a[0]),
+      "link.device.geofence": async (session, a) => {
+        if (typeof this.backend.onGeofence !== "function") {
+          throw new Failure("Update the app on your computer to receive place transitions.");
+        }
+        const device = this.store.device(session.deviceId);
+        if (!device || device.memberId || device.kind !== "phone") {
+          throw new Failure("Only an enrolled owner phone can report place transitions.");
+        }
+        const payload = cleanGeofenceEvent(a[0]);
+        return this.backend.onGeofence(payload, {
+          deviceId: session.deviceId,
+          deviceName: device.name,
+          kind: device.kind,
+          memberId: device.memberId,
+        });
+      },
       "link.browser.state": async (session, a) => this.browser.setState(session.deviceId, a[0]),
       "link.browser.answer": async (session, a) => this.browser.answer(session.deviceId, a[0], a[1]),
       // The devices paired with this computer (docs/link-contract.md): any paired device may read
@@ -2198,6 +2240,7 @@ export class LinkHost extends EventEmitter {
     if (chat.hostDispatch) throw new Failure("A cross-host Teamwork chat is private to the owner.");
     if (chat.main) throw new Failure("Main chat stays private. Invite people to a new chat instead.");
     if (privateProactiveChat(chat)) throw new Failure("This chat holds one person's alerts and can't be shared.");
+    if (isGeofenceRoutineChat(chat)) throw new Failure("Geofence routine chats stay private to the owner.");
     if (person !== OWNER && !team.members.some((member) => member.id === person)) throw new Failure("That person is no longer on the team.");
     const people = chatPeople(team, chat);
     if (people.createdBy === person || people.invited.includes(person)) return people.invited;
@@ -2838,8 +2881,9 @@ export class LinkHost extends EventEmitter {
       const limit = Math.max(1, Math.min(Number(args[2]) || CHAT_PAGE, 200));
       const id = String(args[0]);
       const chat = (state.chats ?? []).find((item) => item.id === id);
+      if (principal.kind === "member" && isGeofenceRoutineChat(chat)) throw new Failure("Only the owner can view a geofence routine chat.");
       const redact = chat && session.deviceId !== undefined && principal.kind === "owner" && !principal.admin && !inChat(this.store.data.team, chat, OWNER);
-      const page = chatPart(redact ? { ...state, chats: [withoutProactiveAlerts(chat)] } : state, id, undefined, { before: Number(args[1]), limit });
+      const page = chatPart(redact ? { ...state, chats: [withoutProactiveAlerts(chat)] } : state, id, undefined, { before: Number(args[1]), limit, member: principal.kind === "member" });
       // A session that follows with light steps gets its earlier pages the same way.
       return session.light ? lightPart(page) : page;
     }
@@ -2898,6 +2942,18 @@ export class LinkHost extends EventEmitter {
     const secrets = inlineSecrets.length ? [...new Set([...resolvedSecrets, ...inlineSecrets])] : resolvedSecrets;
     if (!secrets.length) {
       const answer = await this.backend.call(method, callArgs, { principal });
+      // Exclude owner geofence workflows and runs from member workflowsList calls.
+      if (method === "workflowsList" && principal.kind === "member" && answer && typeof answer === "object") {
+        const workflows = Array.isArray(answer.workflows) ? answer.workflows : [];
+        const geofenceIds = new Set(workflows.filter(isGeofenceWorkflow).map((w) => w.id));
+        return {
+          ...answer,
+          workflows: workflows.filter((w) => !isGeofenceWorkflow(w)),
+          runs: Array.isArray(answer.runs)
+            ? answer.runs.filter((r) => r?.triggerKind !== "geofence" && !geofenceIds.has(r?.workflowId))
+            : answer.runs,
+        };
+      }
       // A space a person makes starts pinned for them (the pins are theirs, kept here).
       if (method === "spaces.create" && typeof answer === "string" && answer) {
         const person = personOf(principal);
@@ -2973,7 +3029,7 @@ export class LinkHost extends EventEmitter {
       protocol: PROTOCOL,
       // The app names what it supports itself (`backend.capabilities`); a look with eyes and its own
       // colors is one of those when the app keeps looks on its bots, and the link's own otherwise.
-      capabilities: [...new Set([...Object.keys(this.backend.extras ?? {}), ...(Array.isArray(this.backend.capabilities) ? this.backend.capabilities : []), ...CAPABILITIES.filter((c) => (c !== "stream-appends-v1" && c !== "reasoning-appends-v1") || this.backend.streamAppends !== false), ...(this.backend.protonSetup === false ? [] : [PROTON_SETUP]), ...(this.headless() ? [GRANT_CAPABILITY, ...(this.ownRelay() ? [GRANT_RELAY_CAPABILITY] : [])] : []), ...(typeof this.backend.frames?.page === "function" ? ["frames-v1"] : []), ...(typeof this.backend.setLook === "function" ? [] : ["looks-v2", ...headCapabilities]), ...(this.spaces.on ? [SPACE_ALERTS_CAPABILITY] : []), ...(this.backend.voice?.localModels ? [LOCAL_VOICE_MODELS] : [])])],
+      capabilities: [...new Set([...Object.keys(this.backend.extras ?? {}), ...(Array.isArray(this.backend.capabilities) ? this.backend.capabilities : []), ...CAPABILITIES.filter((c) => (c !== "stream-appends-v1" && c !== "reasoning-appends-v1") || this.backend.streamAppends !== false), ...(this.backend.protonSetup === false ? [] : [PROTON_SETUP]), ...(this.headless() ? [GRANT_CAPABILITY, ...(this.ownRelay() ? [GRANT_RELAY_CAPABILITY] : [])] : []), ...(typeof this.backend.frames?.page === "function" ? ["frames-v1"] : []), ...(typeof this.backend.onGeofence === "function" ? ["geofences-v1"] : []), ...(typeof this.backend.setLook === "function" ? [] : ["looks-v2", ...headCapabilities]), ...(this.spaces.on ? [SPACE_ALERTS_CAPABILITY] : []), ...(this.backend.voice?.localModels ? [LOCAL_VOICE_MODELS] : [])])],
       a2uiRendererCapabilities: getA2uiRendererCapabilities(),
     };
   }

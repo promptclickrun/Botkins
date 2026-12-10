@@ -17,7 +17,7 @@ export function cadenceFromCron(cron: string): Cadence {
 /** A panel's routine is kept as cron; this is the computer's own compile. A panel routine can't run once. */
 export function cronFromCadence(cadence: Cadence): string {
   if (cadence.kind === "custom") return cadence.cron.trim().replace(/\s+/g, " ");
-  if (cadence.kind === "once") throw new Error("Panel routines repeat. Choose Daily, Weekdays, Weekly or Custom.");
+  if (cadence.kind === "once" || cadence.kind === "geofence") throw new Error("Panel routines repeat on a schedule. Choose Daily, Weekdays, Weekly or Custom.");
   const [h, m] = cadence.time.split(":").map(Number);
   return m + " " + h + " * * " + (cadence.kind === "weekly" ? [...cadence.days].sort((a, b) => a - b).join(",") : cadence.kind === "daily" ? "*" : "1-5");
 }

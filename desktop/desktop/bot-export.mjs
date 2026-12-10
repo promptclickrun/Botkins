@@ -20,6 +20,7 @@ import { profileFiles, readProfile, writeProfile } from "./bot-profile-files.mjs
 import { cadenceField, MAX_ROUTINES_PER_BOT, scriptField, zoneField } from "./routines.mjs";
 import { botVoiceField } from "./link/voice.mjs";
 import { GOAL_CATEGORIES } from "./board.mjs";
+import { isPreciseLocationText, stripPreciseLocationLines } from "./continuity-guard.mjs";
 
 export const AGENT_FORMAT = "botkins.agent-bundle";
 /** The schema version this Botkins writes. A reader takes this version and older ones. */
@@ -94,6 +95,13 @@ export function scrubValue(value, { roots = [], notes = [], at = "" } = {}) {
     let secret = text;
     for (const shape of SECRET_SHAPES) secret = secret.replace(shape, SECRET_MARK);
     if (secret !== text) notes.push({ field: at, kind: "secret" });
+    if (isPreciseLocationText(secret)) {
+      const stripped = stripPreciseLocationLines(secret);
+      if (stripped !== secret) {
+        notes.push({ field: at, kind: "location" });
+        return stripped;
+      }
+    }
     return secret;
   }
   if (Array.isArray(value)) return value.map((item, index) => scrubValue(item, { roots, notes, at: at + "[" + index + "]" }));
@@ -237,6 +245,7 @@ function finish(ws, bot, document, notes, warnings) {
   const where = (kind) => [...new Set(notes.filter((note) => note.kind === kind).map((note) => note.field.replace(/^agent\./, "").replace(/^template\./, "")))];
   if (where("path").length) warnings.push("Removed paths of this computer from: " + where("path").join(", ") + ".");
   if (where("secret").length) warnings.push("Removed text that looks like a key or token from: " + where("secret").join(", ") + ".");
+  if (where("location").length) warnings.push("Removed precise location from: " + where("location").join(", ") + ".");
   return { name: bot.name, file: agentSlug(bot.name) + (document.format === AGENT_FORMAT ? AGENT_EXTENSION : ".json"), text, warnings };
 }
 

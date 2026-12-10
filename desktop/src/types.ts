@@ -362,6 +362,8 @@ export type Message = {
   modelSwitch?: { from: ModelSwitchSide; to: ModelSwitchSide; cause?: "picker" | "command" | "bot-default" | "router" };
   role: "assistant" | "user" | "command";
   text: string;
+  /** Validated IANA time zone of the client device when the owner sent this message ("timezones-v1"). */
+  tz?: string;
   interim?: boolean;
   steeredRunId?: string;
   receipt?: boolean;
@@ -769,7 +771,7 @@ export type Run = {
   calls?: AgentCall[];
 };
 export type WorkflowNodeKind = "trigger" | "agent" | "model" | "condition" | "approval" | "output";
-export type WorkflowTriggerKind = "task" | "schedule" | "manual" | "routine" | "chat" | "webhook" | "github" | "channel";
+export type WorkflowTriggerKind = "task" | "schedule" | "manual" | "routine" | "chat" | "webhook" | "github" | "channel" | "geofence";
 export type WorkflowWebhookAuthMode = "standard" | "none" | "legacy";
 
 export interface WorkflowGithubSignIn {
@@ -1869,7 +1871,8 @@ export type Cadence =
   | { kind: "once"; date: string; time: string }
   | { kind: "daily" | "weekdays"; time: string }
   | { kind: "weekly"; time: string; days: number[] }
-  | { kind: "custom"; cron: string };
+  | { kind: "custom"; cron: string }
+  | { kind: "geofence"; label: string; event: "enter" | "exit" | "both" };
 /** Where a routine's finished reply is sent. Missing still means the historical routine chat. */
 export type RoutineDelivery = {
   to: "none" | "routine" | "chat" | "feed" | "idea" | "goal";
@@ -2800,7 +2803,7 @@ declare global {
       send(
         id: string,
         text: string,
-        options?: { clientMessageId?: string; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt"; agent?: MessageAgent },
+        options?: { clientMessageId?: string; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt"; agent?: MessageAgent; tz?: string; location?: MessageLocation },
       ): Promise<void>;
       stop(id: string): Promise<void>;
       /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */
@@ -4070,7 +4073,27 @@ export type ComputerUseStatus = {
   notes: string[];
 };
 
+/** Owner home and optional work IANA time zones ("timezones-v1"). */
+export type MessageLocation =
+  | string
+  | {
+      label?: string;
+      name?: string;
+      city?: string;
+      region?: string;
+      country?: string;
+      address?: string;
+      street?: string;
+      postalCode?: string;
+      latitude?: number;
+      longitude?: number;
+    };
+
+export type Timezones = { home?: string | null; work?: string | null };
+
 export type Preferences = {
+  /** Owner home and optional work IANA time zones ("timezones-v1", owner-only). */
+  timezones?: Timezones;
   fastMode?: FastMode;
   model: ModelChoice;
   /** The Default routines model: routines without their own use it before their bot's (desktop/workspace.mjs, effectiveModel). */

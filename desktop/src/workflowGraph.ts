@@ -171,7 +171,7 @@ export function orphanNodes(nodes: WorkflowNode[], edges: WorkflowEdge[]): Workf
 
 export function workflowHasExternalTrigger(workflow: Pick<Workflow, "nodes">): boolean {
   return (workflow.nodes ?? []).some(
-    (n) => n.kind === "trigger" && (n.triggerKind === "github" || n.triggerKind === "webhook" || n.triggerKind === "channel"),
+    (n) => n.kind === "trigger" && (n.triggerKind === "github" || n.triggerKind === "webhook" || n.triggerKind === "channel" || n.triggerKind === "geofence"),
   );
 }
 
@@ -205,6 +205,7 @@ export function defaultWorkflowNode(
       webhook: "Webhook",
       github: "GitHub event",
       channel: "Channel message",
+      geofence: "Place transition",
     };
     const configs: Record<WorkflowTriggerKind, Record<string, any>> = {
       task: { event: "status_changed", toStatus: "review" },
@@ -215,6 +216,7 @@ export function defaultWorkflowNode(
       webhook: { authMode: "standard", fields: [] },
       github: { repos: [], events: ["issue.opened"], notBot: true, pollMinutes: 5 },
       channel: { channel: "telegram" },
+      geofence: { label: "Home", event: "enter" },
     };
     return {
       id: makeWorkflowId("trig"),
