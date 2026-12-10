@@ -14,7 +14,7 @@ import { isSilentMessage } from "../link/silent-reply.mjs";
 import { withoutProactiveAlerts } from "../link/team.mjs";
 import { toolKind } from "../tool-kind.mjs";
 import { exportChatFor } from "../chat-transcripts.mjs";
-import { parseScopedId, scopeId } from "../unified-hosts.mjs";
+import { parseScopedId, rescopeResult, scopeId } from "../unified-hosts.mjs";
 import { isRemoteChatWorking, remoteChatCount } from "./control-remote.mjs";
 
 const MODES = ["default", "plan", "yolo"];
@@ -435,9 +435,24 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
       if (resolved.kind === "remote") {
         try {
           const file = await callRemote(resolved.host.id, "exportChatText", [resolved.rawId, options]);
-          return { name: file.name, format: options?.format ?? "md", text: file.text };
+          const format = options?.format ?? "md";
+          const botName = (resolved.snapshot.bots ?? []).find((b) => b.id === resolved.chat.botId)?.name ?? "";
+          const transcript = {
+            id: resolved.id,
+            title: resolved.chat.title,
+            bot: botName,
+            hostId: resolved.host.id,
+            hostName: resolved.host.name,
+            count: remoteChatCount(resolved.chat),
+            format,
+            text: file.text,
+          };
+          return { name: file.name, format, text: file.text, transcript };
         } catch (error) {
-          throw new ControlError(error.message, "BAD_ARGUMENT");
+          if (error instanceof ControlError) throw error;
+          const message = String(error?.message ?? error);
+          const unavailable = /not connected|can't be reached|offline|no longer knows|doesn't support/i.test(message);
+          throw new ControlError(message, unavailable ? "UNAVAILABLE" : "BAD_ARGUMENT");
         }
       }
       try {
@@ -460,7 +475,18 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
     async "chats.react"([ref, index, emoji], { signal } = {}) {
       const resolved = await resolveChat(ref, signal);
       if (resolved.kind === "remote") {
-        await callRemote(resolved.host.id, "reactToMessage", [resolved.rawId, index, null, emoji]);
+        let messageTime = null;
+        const loaded = resolved.chat.loaded;
+        const loadedMessages = Array.isArray(resolved.chat.messages) ? resolved.chat.messages : [];
+        if (loaded && Number.isInteger(index) && index >= loaded.from && index < loaded.from + loadedMessages.length) {
+          messageTime = loadedMessages[index - loaded.from]?.time ?? null;
+        } else if (Number.isInteger(index) && index >= 0) {
+          const page = await callRemote(resolved.host.id, "link.messages", [resolved.rawId, index + 1, 1]);
+          if (page && page.from === index && Array.isArray(page.messages) && page.messages.length > 0) {
+            messageTime = page.messages[0]?.time ?? null;
+          }
+        }
+        await callRemote(resolved.host.id, "reactToMessage", [resolved.rawId, index, messageTime, emoji]);
         return { id: resolved.id, index, emoji };
       }
       await handlers.reactToMessage(resolved.chat.id, index, resolved.chat.messages[index]?.time ?? null, emoji);
@@ -469,7 +495,8 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
     async "chats.card"([ref, target, action], { signal } = {}) {
       const resolved = await resolveChat(ref, signal);
       if (resolved.kind === "remote") {
-        const res = await callRemote(resolved.host.id, "chat.cardAction", [resolved.rawId, target, action]);
+        const rawRes = await callRemote(resolved.host.id, "chat.cardAction", [resolved.rawId, target, action]);
+        const res = resolved.scoped ? rescopeResult("chat.cardAction", resolved.host.id, rawRes) : rawRes;
         return { id: resolved.id, ...res };
       }
       const res = await handlers["chat.cardAction"](resolved.chat.id, target, action);
@@ -573,6 +600,8 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
         const { host, snapshot } = await remote.ensureFocusedReady(signal);
         let onlyBot = null;
         if (botRef !== undefined) {
+          const parsed = parseScopedId(String(botRef).trim());
+          if (parsed && parsed.hostId !== host.id) remote.refuseInactiveScopedId(botRef, "bot");
           const found = remote.findRemoteBot(botRef, [{ host, snapshot }]);
           if (!found) throw new ControlError("There is no bot called " + botRef + ". See `botkins bots list`.", "NOT_FOUND");
           onlyBot = found.bot.id;
@@ -585,19 +614,36 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
       }
       let ids;
       if (botRef !== undefined) {
-        if (isUnified() && parseScopedId(String(botRef).trim())) {
-          const found = remote.findRemoteBot(botRef);
-          if (!found) throw new ControlError("There is no bot called " + botRef + ". See `botkins bots list`.", "NOT_FOUND");
-          const entry = remote.hostEntryFor(found.host.id);
-          const rawIds = (entry?.snapshot.chats ?? [])
-            .filter((item) => !item.archived && !item.panelId && !isRoutineChat(item) && item.unread && item.botId === found.bot.id)
-            .map((item) => item.id);
-          if (rawIds.length) await callRemote(found.host.id, "markChatsRead", [rawIds]);
-          ids = rawIds.map((raw) => scopeId(found.host.id, raw));
-          return { ids, count: ids.length };
+        if (isUnified()) {
+          const parsed = parseScopedId(String(botRef).trim());
+          const markRemoteBot = async (found) => {
+            const entry = remote.hostEntryFor(found.host.id);
+            const rawIds = (entry?.snapshot.chats ?? [])
+              .filter((item) => !item.archived && !item.panelId && !isRoutineChat(item) && item.unread && item.botId === found.bot.id)
+              .map((item) => item.id);
+            if (rawIds.length) await callRemote(found.host.id, "markChatsRead", [rawIds]);
+            const scopedIds = rawIds.map((raw) => scopeId(found.host.id, raw));
+            return { ids: scopedIds, count: scopedIds.length };
+          };
+          if (parsed) {
+            const found = remote.findRemoteBot(botRef);
+            if (!found) throw new ControlError("There is no bot called " + botRef + ". See `botkins bots list`.", "NOT_FOUND");
+            return markRemoteBot(found);
+          }
+          try {
+            const who = bot(botRef);
+            ids = state().chats.filter((entry) => !entry.archived && !entry.panelId && !isRoutineChat(entry) && entry.unread && entry.botId === who.id).map((entry) => entry.id);
+          } catch (error) {
+            if (error?.code !== "NOT_FOUND") throw error;
+            const found = remote.findRemoteBot(botRef);
+            if (!found) throw error;
+            return markRemoteBot(found);
+          }
+        } else {
+          remote?.refuseInactiveScopedId?.(botRef, "bot");
+          const who = bot(botRef);
+          ids = state().chats.filter((entry) => !entry.archived && !entry.panelId && !isRoutineChat(entry) && entry.unread && entry.botId === who.id).map((entry) => entry.id);
         }
-        const who = bot(botRef);
-        ids = state().chats.filter((entry) => !entry.archived && !entry.panelId && !isRoutineChat(entry) && entry.unread && entry.botId === who.id).map((entry) => entry.id);
       } else {
         ids = state().chats.filter((entry) => !entry.archived && !isRoutineChat(entry) && entry.unread).map((entry) => entry.id);
         if (isUnified()) {
@@ -669,7 +715,7 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
           return { ...remoteView(chatEntry, host, snapshot, false), runId: runById.id, started: true };
         }
         const resolved = await resolveChat(ref, signal);
-        const own = (resolved.snapshot.runs ?? []).find((entry) => entry.chatId === resolved.rawId);
+        const own = (resolved.snapshot.runs ?? []).find((entry) => entry.chatId === resolved.rawId && (!resolved.chat.main || entry.forkId === resolved.chat.activeFork));
         if (!own) throw new ControlError("This chat has no turn to send again.", "NOT_FOUND");
         if (isRemoteChatWorking(resolved.snapshot, resolved.rawId)) throw new ControlError("This chat is working. Wait for it to finish, or stop it, before you send a turn again.", "BAD_ARGUMENT");
         await callRemote(resolved.host.id, "retry", [own.id]);
@@ -697,7 +743,7 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
       }
       const resolved = await resolveChat(ref, signal);
       if (resolved.kind === "remote") {
-        const own = (resolved.snapshot.runs ?? []).find((entry) => entry.chatId === resolved.rawId);
+        const own = (resolved.snapshot.runs ?? []).find((entry) => entry.chatId === resolved.rawId && (!resolved.chat.main || entry.forkId === resolved.chat.activeFork));
         if (!own) throw new ControlError("This chat has no turn to send again.", "NOT_FOUND");
         if (isRemoteChatWorking(resolved.snapshot, resolved.rawId)) throw new ControlError("This chat is working. Wait for it to finish, or stop it, before you send a turn again.", "BAD_ARGUMENT");
         await callRemote(resolved.host.id, "retry", [own.id]);

@@ -308,8 +308,9 @@ export const chatsCommands = {
             ...(o["include-tools"] === true && { includeTools: true }),
           });
           const path = o.output;
+          const transcript = file.transcript ?? { title: file.name, count: 0, format: file.format, text: file.text };
           if (path === undefined) {
-            if (context.json) return void context.print(file.transcript);
+            if (context.json) return void context.print(transcript);
             return void context.stdout.write(file.text);
           }
           if (existsSync(path) && !(await confirm(context, "Replace " + path + "?"))) return EXIT.failed;
@@ -318,8 +319,8 @@ export const chatsCommands = {
           } catch (error) {
             throw new CliError("The file " + path + " cannot be written: " + error.message);
           }
-          const done = { name: file.name, format: file.format, saved: path, bytes: Buffer.byteLength(file.text), messages: file.transcript.count };
-          context.print(context.json ? { ...done, transcript: file.transcript } : done, (saved) => "Saved " + saved.messages + " message" + (saved.messages === 1 ? "" : "s") + " of " + JSON.stringify(safe(file.transcript.title)) + " to " + safe(path) + ".");
+          const done = { name: file.name, format: file.format, saved: path, bytes: Buffer.byteLength(file.text), messages: transcript.count };
+          context.print(context.json ? { ...done, transcript } : done, (saved) => "Saved " + saved.messages + " message" + (saved.messages === 1 ? "" : "s") + " of " + JSON.stringify(safe(transcript.title)) + " to " + safe(path) + ".");
         },
       },
       rename: {

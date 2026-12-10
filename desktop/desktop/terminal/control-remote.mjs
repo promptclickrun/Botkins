@@ -12,8 +12,23 @@ const FOCUSED_CONNECT_MS = 10_000;
 const SYNC_FALLBACK_MS = 6_000;
 const SYNC_TIMEOUT_MS = 15_000;
 const PENDING_TTL_MS = 10 * 60_000;
+const FALLBACK_PAGE_TTL_MS = 60_000;
 const MAX_MESSAGE_PAGES = 5;
-const SLASH_NO_RUN_RE = /^\/(?:new|clear|reload-tools|cost|pair)(?:\s|$)/i;
+const MAIN_RESET_RE = /^\/(?:new|clear)\s*$/i;
+const RELOAD_TOOLS_RE = /^\/reload-tools\s*$/i;
+const COST_COMMAND_RE = /^\/cost(?:\s+(\S+))?\s*$/i;
+const PAIR_COMMAND_RE = /^\/pair(?:\s+[\s\S]*)?$/i;
+
+/** Matches the exact slash commands that `workspace.mjs` handles without starting a model turn. */
+export function isNoRunSlashCommand(body, isMain = false) {
+  const trimmed = String(body ?? "").trim();
+  return (
+    (Boolean(isMain) && MAIN_RESET_RE.test(trimmed)) ||
+    RELOAD_TOOLS_RE.test(trimmed) ||
+    COST_COMMAND_RE.test(trimmed) ||
+    PAIR_COMMAND_RE.test(trimmed)
+  );
+}
 
 /** Raw chat IDs currently running a turn in a remote host's snapshot (from `snapshotOf`). */
 export function remoteWorkingIds(snapshot) {
@@ -137,6 +152,8 @@ export function chatViewMark(view) {
 export function createRemoteControl({ service, workspace, link }) {
   const pendingById = new Map();
   const latestPendingByChat = new Map();
+  const fallbackPages = new Map();
+  const pageWaitStart = new Map();
 
   const remote = () => service.remote ?? null;
   const isUnified = () => remote()?.isUnified() === true;
@@ -176,7 +193,9 @@ export function createRemoteControl({ service, workspace, link }) {
     const until = Date.now() + timeoutMs;
     for (;;) {
       const host = focusedHost();
-      if (!host) return null;
+      if (!host) {
+        throw new ControlError("This terminal is no longer focused on that computer. Try again.", "UNAVAILABLE");
+      }
       assertHostReachable(host);
       const parts = remote()?.parts ?? {};
       const ready = host.state === "online" && (Array.isArray(parts.bots) || Array.isArray(parts.chats) || parts.live != null);
@@ -282,21 +301,30 @@ export function createRemoteControl({ service, workspace, link }) {
         if (latestPendingByChat.get(entry.chatKey) === id) latestPendingByChat.delete(entry.chatKey);
       }
     }
+    const pageCutoff = Date.now() - FALLBACK_PAGE_TTL_MS;
+    for (const [key, cached] of fallbackPages) {
+      if (cached.fetchedAt < pageCutoff) fallbackPages.delete(key);
+    }
+    for (const [key, since] of pageWaitStart) {
+      if (since < pageCutoff) pageWaitStart.delete(key);
+    }
   };
 
   const pendingKey = (hostId, rawId) => hostId + "\0" + rawId;
 
   const newClientMessageId = () => "cli_" + randomUUID().replace(/-/g, "").slice(0, 16);
 
-  const recordPendingSend = (hostId, rawId, { clientMessageId, text, beforeCount }) => {
+  const recordPendingSend = (hostId, rawId, { clientMessageId, text, beforeCount, isMain = false }) => {
     prunePending();
     const chatKey = pendingKey(hostId, rawId);
+    fallbackPages.delete(chatKey);
+    pageWaitStart.delete(chatKey);
     pendingById.set(clientMessageId, {
       chatKey,
       clientMessageId,
       text: String(text ?? ""),
       beforeCount: Number.isFinite(beforeCount) ? beforeCount : 0,
-      isSlash: SLASH_NO_RUN_RE.test(String(text ?? "").trim()),
+      isSlash: isNoRunSlashCommand(text, isMain),
       sentAt: Date.now(),
     });
     latestPendingByChat.set(chatKey, clientMessageId);
@@ -382,12 +410,14 @@ export function createRemoteControl({ service, workspace, link }) {
     const scoped = options.scoped !== false && isUnified();
     const displayChatId = scoped ? scopeId(hostId, rawId) : rawId;
     const displayId = (id) => (scoped ? scopeId(hostId, id) : id);
-    const pending = getPendingSend(hostId, rawId, options.clientMessageId);
+    const chatKey = pendingKey(hostId, rawId);
+    const explicitClientMessageId = typeof options.clientMessageId === "string" && options.clientMessageId ? options.clientMessageId : null;
+    const pending = getPendingSend(hostId, rawId, explicitClientMessageId);
     const after = Number.isInteger(options.after) ? options.after : 0;
 
     followChat(hostId, rawId);
 
-    const buildView = (fallbackPage = null) => {
+    const buildView = (overridePage = null) => {
       const entry = hostEntryFor(hostId);
       if (!entry) {
         const known = remote()?.list().find((h) => h.id === hostId);
@@ -396,6 +426,17 @@ export function createRemoteControl({ service, workspace, link }) {
       assertHostReachable(entry.host, { duringTurn: Boolean(pending) });
       const snap = entry.snapshot;
       const chat = snap.chats?.find((c) => c.id === rawId) ?? null;
+
+      const cached = fallbackPages.get(chatKey);
+      if (
+        cached?.page &&
+        chat?.loaded &&
+        Number.isFinite(chat.loaded.total) &&
+        chat.loaded.total >= (cached.page.total ?? cached.page.messages?.length ?? 0)
+      ) {
+        fallbackPages.delete(chatKey);
+      }
+      const fallbackPage = overridePage ?? fallbackPages.get(chatKey)?.page ?? null;
 
       if (!chat && !fallbackPage) {
         if (pending || entry.host.state === "connecting") {
@@ -434,7 +475,14 @@ export function createRemoteControl({ service, workspace, link }) {
 
       const cid = pending?.clientMessageId ?? null;
       const queuedList = Array.isArray(snap.queued?.[rawId]) ? snap.queued[rawId] : [];
-      const queuedForMe = Boolean(cid && queuedList.some((item) => item?.clientMessageId === cid));
+      const queuedForMe = Boolean(
+        cid &&
+          queuedList.some(
+            (item) =>
+              item?.clientMessageId === cid ||
+              (!item?.clientMessageId && pending?.text != null && item?.text === pending.text),
+          ),
+      );
 
       let heardIdx = cid ? rawMessages.findIndex((m) => m.role === "user" && m.clientMessageId === cid) : -1;
       if (cid && heardIdx < 0 && pageLoaded && !pageStale && pending?.text != null) {
@@ -459,7 +507,7 @@ export function createRemoteControl({ service, workspace, link }) {
         ? (runs.find((r) => r.id === heardRunId) ?? null)
         : (runs.find((r) => r.chatId === rawId && (!chat?.main || r.forkId === chat.activeFork)) ?? null);
       const hasFinalReply = Boolean(
-        heardRunId && rawMessages.some((m) => m.role === "assistant" && !m.interim && m.runId === heardRunId),
+        heardRunId && rawMessages.some((m) => m.role !== "user" && !m.interim && m.runId === heardRunId),
       );
       // `link.messages` omits Working runs from `page.runs`; if our user message already has a `runId`
       // with neither a run record nor a final assistant reply yet, the run is still active or syncing.
@@ -478,7 +526,10 @@ export function createRemoteControl({ service, workspace, link }) {
         }))
         .filter((message) => !message.interim && !isSilentMessage(message));
 
-      const messages = (heardRunId
+      // Filter to the single turn's assistant messages only when the caller explicitly passes `clientMessageId`
+      // (e.g. `botkins chat -m`); TUI transcript polls omit it and need full user + assistant history.
+      const filterToTurn = Boolean(explicitClientMessageId && heardRunId);
+      const messages = (filterToTurn
         ? mapped.filter((message) => message.role !== "user" && (message.runId === heardRunId || (!message.runId && message.index > heardAbsIndex)))
         : mapped.filter((message) => message.index >= after)
       ).map(({ runId: _runId, ...rest }) => rest);
@@ -514,41 +565,76 @@ export function createRemoteControl({ service, workspace, link }) {
 
     const stripInternal = ({ _awaitingSync, _waitingForPage, ...publicView }) => publicView;
 
+    const notePageWait = (view) => {
+      if (view._waitingForPage) {
+        if (!pageWaitStart.has(chatKey)) pageWaitStart.set(chatKey, Date.now());
+      } else {
+        pageWaitStart.delete(chatKey);
+      }
+    };
+
+    const checkSyncTimeout = (view) => {
+      const now = Date.now();
+      const sendTimedOut = Boolean(view._awaitingSync && pending && now - pending.sentAt >= SYNC_TIMEOUT_MS);
+      const pageSince = pageWaitStart.get(chatKey);
+      const pageTimedOut = Boolean(view._waitingForPage && pageSince !== undefined && now - pageSince >= SYNC_TIMEOUT_MS);
+      if (sendTimedOut || pageTimedOut) {
+        if (pending) clearPendingSend(hostId, rawId, pending.clientMessageId);
+        fallbackPages.delete(chatKey);
+        pageWaitStart.delete(chatKey);
+        throw new ControlError("Timed out waiting for " + view.hostName + " to sync this chat.", "TIMEOUT");
+      }
+    };
+
     let view = buildView();
+    notePageWait(view);
     if (options.wait && typeof options.seen === "string") {
       const until = Date.now() + WAIT_MS;
       let revision = service.revision();
-      let lastFallbackAt = 0;
       while (chatViewMark(view) === options.seen && Date.now() < until && !signal?.aborted) {
         const now = Date.now();
+        const lastFallbackAt = fallbackPages.get(chatKey)?.fetchedAt ?? 0;
         const needFallback =
           view._waitingForPage ||
           (view._awaitingSync && pending && now - pending.sentAt >= SYNC_FALLBACK_MS);
         if (needFallback && now - lastFallbackAt >= 1500) {
-          lastFallbackAt = now;
+          const prevCached = fallbackPages.get(chatKey);
+          fallbackPages.set(chatKey, { page: prevCached?.page ?? null, fetchedAt: now });
           try {
             const page = await remote().callHost(hostId, "link.messages", [rawId, Number.MAX_SAFE_INTEGER, 60]);
-            if (page && typeof page === "object") view = buildView(page);
-          } catch {
+            if (page === null) {
+              if (pending) clearPendingSend(hostId, rawId, pending.clientMessageId);
+              fallbackPages.delete(chatKey);
+              pageWaitStart.delete(chatKey);
+              throw new ControlError("No chat " + displayChatId + " is available on " + view.hostName + ".", "NOT_FOUND");
+            }
+            if (page && typeof page === "object") {
+              fallbackPages.set(chatKey, { page, fetchedAt: Date.now() });
+              view = buildView(page);
+            }
+          } catch (error) {
+            if (error instanceof ControlError && error.code === "NOT_FOUND") throw error;
             // Re-evaluate live host state below (throws immediately if offline/revoked).
             view = buildView();
           }
+          notePageWait(view);
           if (chatViewMark(view) !== options.seen) break;
-          if (view._awaitingSync && pending && Date.now() - pending.sentAt >= SYNC_TIMEOUT_MS) {
-            clearPendingSend(hostId, rawId, pending.clientMessageId);
-            throw new ControlError("Timed out waiting for " + view.hostName + " to sync this chat.", "TIMEOUT");
-          }
+          checkSyncTimeout(view);
+        } else {
+          checkSyncTimeout(view);
         }
         const remaining = until - Date.now();
         if (remaining <= 0) break;
         const stepMs = view._waitingForPage || view._awaitingSync ? Math.min(remaining, 1500) : remaining;
         ({ revision } = await service.waitForChange({ after: revision, ms: Math.max(1, stepMs), signal }));
         view = buildView();
+        notePageWait(view);
       }
     }
 
-    if (!view.working && pending) {
-      clearPendingSend(hostId, rawId, pending.clientMessageId);
+    if (!view.working) {
+      pageWaitStart.delete(chatKey);
+      if (pending) clearPendingSend(hostId, rawId, pending.clientMessageId);
     }
 
     const publicView = stripInternal(view);

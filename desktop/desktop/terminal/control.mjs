@@ -487,7 +487,27 @@ export function controlApi(service) {
       return botView(bot(id));
     },
     async "bots.edit"([ref, patch = {}]) {
-      const found = bot(ref);
+      if (focusedHost()) {
+        throw new ControlError("Editing bots on " + focusedHost().name + " isn't supported from this terminal yet.", "UNSUPPORTED");
+      }
+      const parsed = parseScopedId(String(ref ?? "").trim());
+      if (parsed) {
+        if (isUnified()) {
+          const entry = remoteControl.hostEntryFor(parsed.hostId);
+          throw new ControlError("Editing bots on " + (entry?.host?.name ?? parsed.hostId) + " isn't supported from this terminal yet.", "UNSUPPORTED");
+        }
+        remoteControl.refuseInactiveScopedId(ref, "bot");
+      }
+      let found;
+      try {
+        found = bot(ref);
+      } catch (error) {
+        if (error?.code === "NOT_FOUND" && isUnified()) {
+          const remoteMatch = findRemoteBot(ref);
+          if (remoteMatch) throw new ControlError("Editing bots on " + remoteMatch.host.name + " isn't supported from this terminal yet.", "UNSUPPORTED");
+        }
+        throw error;
+      }
       const fields = {};
       for (const key of ["name", "role", "instructions", "bubbleColor"]) if (patch[key] !== undefined) fields[key] = patch[key];
       // A voice of its own: what is named changes and the rest stays; "" goes back to Settings › Voice; null clears it all.
@@ -497,7 +517,27 @@ export function controlApi(service) {
       return botView(bot(found.id));
     },
     async "bots.remove"([ref]) {
-      const found = bot(ref);
+      if (focusedHost()) {
+        throw new ControlError("Removing bots on " + focusedHost().name + " isn't supported from this terminal yet.", "UNSUPPORTED");
+      }
+      const parsed = parseScopedId(String(ref ?? "").trim());
+      if (parsed) {
+        if (isUnified()) {
+          const entry = remoteControl.hostEntryFor(parsed.hostId);
+          throw new ControlError("Removing bots on " + (entry?.host?.name ?? parsed.hostId) + " isn't supported from this terminal yet.", "UNSUPPORTED");
+        }
+        remoteControl.refuseInactiveScopedId(ref, "bot");
+      }
+      let found;
+      try {
+        found = bot(ref);
+      } catch (error) {
+        if (error?.code === "NOT_FOUND" && isUnified()) {
+          const remoteMatch = findRemoteBot(ref);
+          if (remoteMatch) throw new ControlError("Removing bots on " + remoteMatch.host.name + " isn't supported from this terminal yet.", "UNSUPPORTED");
+        }
+        throw error;
+      }
       await handlers.deleteBot(found.id);
       return { removed: found.id, name: found.name };
     },
@@ -861,7 +901,7 @@ export function controlApi(service) {
         const clientMessageId = remoteControl.newClientMessageId();
         remoteControl.followChat(target.hostId, target.rawId);
         await remote().callHost(target.hostId, "send", [target.rawId, body, { delivery: "queue", clientMessageId }]);
-        remoteControl.recordPendingSend(target.hostId, target.rawId, { clientMessageId, text: body, beforeCount: before });
+        remoteControl.recordPendingSend(target.hostId, target.rawId, { clientMessageId, text: body, beforeCount: before, isMain: existing?.main === true });
         return { chatId: target.chatId, after: before, clientMessageId };
       }
       const chat = workspace.chat(String(chatId));

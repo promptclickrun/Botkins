@@ -5,6 +5,7 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../../desktop/terminal/config.mjs";
+import { shownText } from "../../desktop/shown-text.mjs";
 import { serviceManager } from "../../desktop/terminal/manager.mjs";
 import { inBotShell, launchedByApp } from "../../desktop/terminal/reach.mjs";
 import { installLayout, notRootOwned, notRootOwnedWords } from "../../desktop/terminal/update-install.mjs";
@@ -102,7 +103,7 @@ export async function examine({ paths, client, env, fetcher = fetch, node = proc
       checks.push(check("Provider: " + provider.name, ok, provider.error ? provider.error : !provider.installed ? (provider.message ?? "Its command-line tool isn't installed.") : provider.connected ? "Signed in" + (provider.account ? " as " + provider.account : "") + (provider.plan ? " (" + provider.plan + ")" : "") + "." : (provider.message ?? "Signed out."), provider.connected || provider.error ? undefined : provider.installed ? "`botkins providers login " + provider.id + "`" : undefined));
     }
     if (!seen.providers.some((provider) => provider.enabled && provider.connected)) {
-      const pairedHosts = Array.isArray(seen.hosts) ? seen.hosts : [];
+      const pairedHosts = Array.isArray(seen.hosts) ? seen.hosts.filter((host) => host.state !== "revoked") : [];
       if (pairedHosts.length > 0) {
         const onlineCount = pairedHosts.filter((host) => host.state === "online").length;
         checks.push(check("Model providers", null, "No local provider is signed in (" + pairedHosts.length + " paired computer" + (pairedHosts.length === 1 ? "" : "s") + (onlineCount ? ", " + onlineCount + " online" : "") + " can still answer remotely).", "Sign one in with `botkins providers login <provider>` if you also want local bots."));
@@ -234,7 +235,7 @@ export const service = {
             ...(status.unified
               ? [["View", "Unified (" + (status.hosts?.length ?? 0) + " paired computer" + ((status.hosts?.length ?? 0) === 1 ? "" : "s") + ")"]]
               : status.using
-                ? [["View", "Focused on " + status.using.name + " (" + status.using.state + ")"]]
+                ? [["View", "Focused on " + shownText(status.using.name) + " (" + shownText(status.using.state) + ")"]]
                 : []),
             ["Workspace", status.workspace.bots + " bots, " + status.workspace.chats + " chats, " + status.workspace.routines + " routines" + (status.workspace.working ? ", " + status.workspace.working + " working" : "") + (status.workspace.waiting ? ", " + status.workspace.waiting + " waiting for an answer" : "")],
             ["Secrets", status.vault.locked ? color.red("vault locked") : "wrapped by the " + status.secrets.where],

@@ -4,7 +4,7 @@
 // remote chat listing/show/messages, focused view bot/chat counts and commands, and doctor parity.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -16,6 +16,8 @@ import { EXIT } from "../cli/output.mjs";
 import { terminalPaths } from "../desktop/terminal/paths.mjs";
 import { startService } from "../desktop/terminal/serve.mjs";
 import { controlClient } from "../desktop/terminal/socket.mjs";
+import { createRemoteControl, isNoRunSlashCommand } from "../desktop/terminal/control-remote.mjs";
+import { ControlError } from "../desktop/terminal/socket.mjs";
 import { scopeId } from "../desktop/unified-hosts.mjs";
 
 const skip = process.platform === "win32" && "The terminal host runs on Linux and macOS.";
@@ -351,4 +353,135 @@ test("remote chat -m reports truthful failure when remote turn fails or remote h
   const dropped = await pendingChat;
   assert.equal(dropped.exit, EXIT.failed, "dropped remote host must fail with non-zero exit");
   assert.match(dropped.err + dropped.out, /offline|disconnected|not connected|can't be reached/i);
+});
+
+test("remote chats support queued sends, >4 concurrent turns, react, export, read --bot, TUI read, slash commands, and safe bots.edit refusal", { skip }, async (t) => {
+  const { dir, cloudHostId, orbit, nova, botkins, localControl, localService, cloudService } = await startPairedHosts(t, { pieceMs: "30" });
+  await botkins(["hosts", "unified", "on"]);
+  await until("Cloud Host online", async () => {
+    const status = await localControl.call("hosts.status");
+    return status.hosts.find((h) => h.id === cloudHostId)?.state === "online";
+  });
+  const scopedOrbit = scopeId(cloudHostId, orbit.id);
+  const scopedNova = scopeId(cloudHostId, nova.id);
+
+  // 1. Queued send while remote chat is busy: second turn returns ONLY its own reply.
+  const opened = await localControl.call("chat.open", scopedOrbit);
+  const firstBusy = botkins(["chat", scopedOrbit, "--chat", opened.chatId, "--json", "-m", "Busy first turn"]);
+  await until("first turn active on Cloud Host", () => cloudService.runtime.workspace.active.size > 0);
+  const secondQueued = botkins(["chat", scopedOrbit, "--chat", opened.chatId, "--json", "-m", "Queued second turn"]);
+  const [res1, res2] = await Promise.all([firstBusy, secondQueued]);
+  assert.equal(res1.exit, EXIT.ok, res1.err);
+  assert.equal(res2.exit, EXIT.ok, res2.err);
+  assert.match(res1.json().reply, /Busy first turn/);
+  assert.match(res2.json().reply, /Queued second turn/);
+  assert.doesNotMatch(res2.json().reply, /Busy first turn/);
+
+  // 2. TUI-style `chat.read` without `clientMessageId` preserves user + assistant history.
+  const tuiView = await localControl.call("chat.read", opened.chatId, { after: 0 });
+  assert.ok(tuiView.messages.some((m) => m.role === "user"), "TUI read must keep user messages");
+  assert.ok(tuiView.messages.some((m) => m.role === "assistant"), "TUI read must keep assistant messages");
+
+  // 3. >4 concurrent remote chats (exceeds WATCHED = 4): every turn completes with its real reply.
+  const five = await Promise.all(
+    [1, 2, 3, 4, 5].map((n) => botkins(["chat", n % 2 ? scopedOrbit : scopedNova, "--new", "--json", "-m", "Concurrent turn #" + n])),
+  );
+  for (let i = 0; i < five.length; i++) {
+    assert.equal(five[i].exit, EXIT.ok, five[i].err);
+    assert.equal(five[i].json().status, "Completed");
+    assert.match(five[i].json().reply, new RegExp("Concurrent turn #" + (i + 1)));
+  }
+
+  // 4. Remote `chats react` resolves real message timestamp instead of failing with time = null.
+  const reactRes = await botkins(["chats", "react", opened.chatId, "1", "👍", "--json"]);
+  assert.equal(reactRes.exit, EXIT.ok, reactRes.err);
+  assert.equal(reactRes.json().emoji, "👍");
+
+  // 5. Remote `chats export --json` and `--output` work cleanly with `transcript` metadata.
+  const exportJson = await botkins(["chats", "export", opened.chatId, "--json"]);
+  assert.equal(exportJson.exit, EXIT.ok, exportJson.err);
+  assert.equal(exportJson.json().id, opened.chatId);
+  assert.ok(exportJson.json().count >= 4);
+  assert.match(exportJson.json().text, /Queued second turn/);
+  const exportPath = join(dir, "remote-export.md");
+  const exportFile = await botkins(["chats", "export", opened.chatId, "--output", exportPath]);
+  assert.equal(exportFile.exit, EXIT.ok, exportFile.err);
+  assert.match(exportFile.out, /Saved \d+ messages of/);
+  assert.match(readFileSync(exportPath, "utf8"), /Queued second turn/);
+
+  // 6. `chats read --bot Orbit` resolves bare remote bot name in unified mode.
+  await botkins(["chats", "flags", opened.chatId, "--unread"]);
+  await until("unread synced", async () => (await botkins(["chats", "show", opened.chatId, "--json"])).json().unread === true);
+  const markedRead = await botkins(["chats", "read", "--bot", "Orbit", "--json"]);
+  assert.equal(markedRead.exit, EXIT.ok, markedRead.err);
+  assert.ok(markedRead.json().ids.includes(opened.chatId));
+
+  // 7. Slash command precision: `/new` in a non-main remote chat starts a real turn and returns its reply.
+  assert.equal(isNoRunSlashCommand("/new", false), false);
+  assert.equal(isNoRunSlashCommand("/new", true), true);
+  assert.equal(isNoRunSlashCommand("/new extra", true), false);
+  assert.equal(isNoRunSlashCommand("/reload-tools extra", false), false);
+  assert.equal(isNoRunSlashCommand("/reload-tools", false), true);
+  assert.equal(isNoRunSlashCommand("/cost", false), true);
+  assert.equal(isNoRunSlashCommand("/cost a b", false), false);
+  const slashTurn = await botkins(["chat", scopedOrbit, "--new", "--json", "-m", "/new"]);
+  assert.equal(slashTurn.exit, EXIT.ok, slashTurn.err);
+  assert.match(slashTurn.json().reply, /\/new/);
+
+  // 8. `bots.edit` and `bots.remove` refuse remote bots clearly instead of hitting a local bot or crashing.
+  const editRemote = await botkins(["bots", "edit", scopedOrbit, "--role", "Changed"]);
+  assert.equal(editRemote.exit, EXIT.failed);
+  assert.match(editRemote.err, /isn't supported from this terminal yet/);
+  const editByName = await botkins(["bots", "edit", "Orbit", "--role", "Changed"]);
+  assert.equal(editByName.exit, EXIT.failed);
+  assert.match(editByName.err, /isn't supported from this terminal yet/);
+
+  // 9. `ensureFocusedReady` throws a clean ControlError (never TypeError) when focus leaves mid-connect.
+  let usingHost = { id: "h1", name: "Cloud", state: "connecting" };
+  let rev = 0;
+  const control = createRemoteControl({
+    service: {
+      remote: {
+        isUnified: () => false,
+        inUse: () => usingHost,
+        parts: {},
+        snapshot: () => ({}),
+        list: () => [],
+      },
+      revision: () => rev,
+      waitForChange: async () => {
+        usingHost = null;
+        rev++;
+        return { revision: rev };
+      },
+    },
+    workspace: { state: { settings: {} } },
+    link: { status: () => ({ name: "Local" }) },
+  });
+  await assert.rejects(control.ensureFocusedReady(), (err) => err instanceof ControlError && err.code === "UNAVAILABLE");
+
+  // 10. `doctor` keeps `Model providers` as FAIL when all paired hosts are revoked.
+  const revokedDoc = await examine({
+    paths: localService.paths,
+    client: {
+      running: async () => true,
+      call: async () => ({
+        version: "9.9.9",
+        node: "24.1.0",
+        link: { enabled: true, listening: true, port: 47610, locked: false },
+        relay: { enabled: false, connected: false, url: "https://relay.botkins.app" },
+        vault: { locked: false },
+        secrets: { source: "file", where: "file" },
+        providers: [],
+        hosts: [{ id: cloudHostId, name: "Cloud Host", state: "revoked", current: false, included: true }],
+        unified: true,
+        desktopOnly: [],
+      }),
+    },
+    env: {},
+    fetcher: async () => ({ status: 200 }),
+    freePort: async () => true,
+    node: "24.1.0",
+  });
+  assert.equal(revokedDoc.checks.find((c) => c.name === "Model providers")?.ok, false);
 });
