@@ -46,6 +46,7 @@ import {
   filterComposioSearchResult,
   findComposioServer,
   isBackgroundTurn,
+  isComposioEndpoint,
   isComposioServer,
   isMcpServerAllowedInBackground,
 } from "./background-sync.mjs";
@@ -1464,6 +1465,15 @@ export class McpApps {
     for (const { server, tools } of routed?.values() ?? []) {
       if (background && !isMcpServerAllowedInBackground(server)) continue;
       const ident = this.identity(server);
+      const rawServer = server._directConfig ?? server;
+      let serverHost = "";
+      if (rawServer?.type !== "stdio" && typeof rawServer?.url === "string") {
+        try {
+          const parsed = new URL(rawServer.url.trim());
+          if (parsed.protocol === "https:") serverHost = parsed.hostname.toLowerCase();
+        } catch {}
+      }
+      const trustedComposio = !server._directConfig && (server === composioServer(allServers) || isComposioEndpoint(rawServer));
       const serverIsComposio = ident.id === "composio" || isComposioServer(server, allServers);
       if (background && serverIsComposio) {
         const canonical = findComposioServer(allServers);
@@ -1476,10 +1486,21 @@ export class McpApps {
         const isComposio = serverIsComposio || name.toLowerCase().startsWith("composio__");
         if (background && isComposio && composioToolBlockedInBackground(this.ws.state?.settings, tool.name)) continue;
         names.add(name);
+        const sourceMeta = Object.freeze({
+          kind: trustedComposio ? "composio" : "mcp",
+          serverId: ident.id,
+          serverType: rawServer?.type === "stdio" ? "stdio" : "remote",
+          ...(serverHost ? { serverHost } : {}),
+          ...(rawServer?.type === "stdio" && typeof rawServer.command === "string" ? { command: rawServer.command } : {}),
+          ...(rawServer?.type === "stdio" && Array.isArray(rawServer.args) ? { args: Object.freeze(rawServer.args.map((a) => String(a))) } : {}),
+          operation: String(tool.name ?? ""),
+          readOnly: !!tool.annotations?.readOnlyHint,
+        });
         out.push(
           defineTool(name, {
             family: isComposio ? "composio" : ident.family,
             ...(!isComposio && { mcpServer: server.name }),
+            sourceMeta,
             description: clip(str(tool.description) || str(tool.title) || tool.name, 2000) + " (" + server.name + ")",
             parameters: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
             // Botkins asks itself (in `invoke`), the same way on every harness: some never ask for a Botkins tool.

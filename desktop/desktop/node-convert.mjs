@@ -598,8 +598,7 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
   return { payload, manifest };
 }
 
-function normalizeTracesForManifest(tracesRaw, { botId, chats, runs }) {
-  if (typeof tracesRaw !== "string" || !tracesRaw.trim()) return [];
+function buildManifestSignatureMaps(chats, runs) {
   const chatSigById = new Map();
   for (const chat of chats ?? []) {
     if (!chat?.id) continue;
@@ -640,14 +639,25 @@ function normalizeTracesForManifest(tracesRaw, { botId, chats, runs }) {
     const messages = chat.messages ?? [];
     for (let idx = 0; idx < messages.length; idx++) {
       const msg = messages[idx];
-      for (const refId of [msg?.proactiveRunId, msg?.runId]) {
-        if (typeof refId === "string" && refId && !runSigById.has(refId)) {
-          runSigById.set(refId, `msg:${chatRef}:${idx}`);
-        }
+      const refs = [msg?.proactiveRunId, msg?.alert?.runId, msg?.runId].filter(
+        (id) => typeof id === "string" && id,
+      );
+      if (refs.length === 0) continue;
+      // Only synthesize a message-position signature when no associated run exists in `runs`.
+      // When a run exists, a stale/unremapped message ref (e.g. alert.runId) must stay raw so
+      // receipt verification catches the broken link.
+      if (refs.some((id) => runSigById.has(id))) continue;
+      const primaryRef = refs[0];
+      if (!runSigById.has(primaryRef)) {
+        runSigById.set(primaryRef, `msg:${chatRef}:${idx}`);
       }
     }
   }
+  return { chatSigById, runSigById };
+}
 
+function normalizeTracesForManifest(tracesRaw, { botId, chatSigById, runSigById }) {
+  if (typeof tracesRaw !== "string" || !tracesRaw.trim()) return [];
   const out = [];
   for (const line of tracesRaw.replace(/\r\n/g, "\n").split("\n")) {
     const trimmed = line.trim();
@@ -689,6 +699,29 @@ function normalizeTracesForManifest(tracesRaw, { botId, chats, runs }) {
   return out;
 }
 
+function normalizeMessageForManifest(msg, runSigById) {
+  const normalizeRunRef = (id) => (typeof id === "string" && id ? (runSigById.get(id) ?? id) : undefined);
+  const runId = normalizeRunRef(msg?.runId);
+  const proactiveRunId = normalizeRunRef(msg?.proactiveRunId);
+  let alert;
+  if (msg?.alert && typeof msg.alert === "object") {
+    const alertRunId = normalizeRunRef(msg.alert.runId);
+    alert = {
+      ...(alertRunId !== undefined && { runId: alertRunId }),
+      ...(msg.alert.offer !== undefined && { offer: msg.alert.offer }),
+      ...(msg.alert.chosen !== undefined && { chosen: msg.alert.chosen }),
+    };
+  }
+  return {
+    role: msg?.role ?? "",
+    text: msg?.text ?? "",
+    time: msg?.time ?? 0,
+    ...(runId !== undefined && { runId }),
+    ...(proactiveRunId !== undefined && { proactiveRunId }),
+    ...(alert !== undefined && { alert }),
+  };
+}
+
 /**
  * Computes deterministic counts and SHA-256 checksum for a bot bundle.
  * Used on both source (before send) and target (read-back after persist) for verify-before-delete.
@@ -705,10 +738,11 @@ export function computeBundleManifest(bundle) {
   const pluginEnablement = Array.isArray(bundle.pluginEnablement) ? bundle.pluginEnablement : [];
   const projectRefs = Array.isArray(bundle.projectRefs) ? bundle.projectRefs : [];
   const memory = typeof bundle.memory === "string" ? bundle.memory : "";
+  const { chatSigById, runSigById } = buildManifestSignatureMaps(chats, runs);
   const traces = normalizeTracesForManifest(bundle.traces, {
     botId: bundle.bot?.id ?? "",
-    chats,
-    runs,
+    chatSigById,
+    runSigById,
   });
 
   const normalizedForHash = {
@@ -731,11 +765,7 @@ export function computeBundleManifest(bundle) {
       .map((chat) => ({
         title: chat.title ?? "",
         main: !!chat.main,
-        messages: (chat.messages ?? []).map((msg) => ({
-          role: msg.role ?? "",
-          text: msg.text ?? "",
-          time: msg.time ?? 0,
-        })),
+        messages: (chat.messages ?? []).map((msg) => normalizeMessageForManifest(msg, runSigById)),
         schedules: (chat.schedules ?? []).map((sched) => ({
           name: sched.name ?? "",
           prompt: sched.prompt ?? "",
@@ -973,12 +1003,24 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest) 
   }
   ws.state.runs.push(...importedRuns);
 
-  // Rebind chat message run references when colliding run IDs were remapped.
+  // Rebind chat message run references (including nested delivered-card alert.runId) when colliding run IDs were remapped.
   if (runIdMap.size > 0) {
+    const rebindMessageRuns = (messages) => {
+      for (const msg of messages ?? []) {
+        if (!msg || typeof msg !== "object") continue;
+        if (msg.runId && runIdMap.has(msg.runId)) msg.runId = runIdMap.get(msg.runId);
+        if (msg.proactiveRunId && runIdMap.has(msg.proactiveRunId)) msg.proactiveRunId = runIdMap.get(msg.proactiveRunId);
+        if (msg.alert && typeof msg.alert === "object" && msg.alert.runId && runIdMap.has(msg.alert.runId)) {
+          msg.alert = { ...msg.alert, runId: runIdMap.get(msg.alert.runId) };
+        }
+      }
+    };
     for (const chat of importedChats) {
-      for (const msg of chat.messages ?? []) {
-        if (msg?.runId && runIdMap.has(msg.runId)) msg.runId = runIdMap.get(msg.runId);
-        if (msg?.proactiveRunId && runIdMap.has(msg.proactiveRunId)) msg.proactiveRunId = runIdMap.get(msg.proactiveRunId);
+      rebindMessageRuns(chat.messages);
+      if (chat.savedForks && typeof chat.savedForks === "object") {
+        for (const fork of Object.values(chat.savedForks)) {
+          rebindMessageRuns(fork?.messages);
+        }
       }
     }
   }

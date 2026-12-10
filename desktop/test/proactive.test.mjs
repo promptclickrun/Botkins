@@ -145,7 +145,7 @@ test("the gate wakes the bot once per signal, sweeps on its clock, and keeps qui
   assert.equal(seen.prompts.length, 2, "Check now always wakes it");
 
   ws.memory.save("pip", "The Bills routine depends on the Gmail sign-in.");
-  seen.reply = proposal("Bills routine is failing: Gmail sign-in expired.", "unblock");
+  seen.reply = proposal("Refresh the Gmail sign-in used by the Bills routine.", "unblock");
   ws.proactive.setBot("pip", { sweepHours: 1 });
   ws.state.proactive.bots.pip.people.owner.lastSweepAt = 0;
   await go();
@@ -153,7 +153,7 @@ test("the gate wakes the bot once per signal, sweeps on its clock, and keeps qui
   assert.match(seen.prompts[2], /inbox, calendar/, "the owner's bot may look at the sources its tools reach");
   assert.equal(ws.state.proactive.bots.pip.people.owner.log[0].outcome, "alerted");
   assert.equal(ws.state.proactive.bots.pip.people.owner.pings, 1);
-  assert.match(ws.proactive.prompt("pip", ws.proactive.wake("pip", "manual")), /already told the person[\s\S]*Gmail sign-in expired/);
+  assert.match(ws.proactive.prompt("pip", ws.proactive.wake("pip", "manual")), /already told the person[\s\S]*Gmail sign-in/);
 
   ws.state.proactive.bots.pip.people.owner.pings = 3;
   ws.state.proactive.bots.pip.people.owner.lastSweepAt = 0;
@@ -538,7 +538,7 @@ test("an enabled live read supplies an evidence ID, invented IDs cannot alert, o
     const ref = result.split(" ")[0];
     return JSON.stringify({ candidates: [
       { ...candidate("Check gate seven", ["live-unknown"]), timeSensitive: true },
-      { ...candidate("Should you leave for the train earlier?", [ref]), timeSensitive: true, verification: { status: "gentle_check" } },
+      { ...candidate("Should you leave for the train earlier?", [ref]), timeSensitive: true, verification: { status: "gentle_check", topic: "your train departure" } },
     ] });
   };
   await tick(ws, "pip");
@@ -547,8 +547,9 @@ test("an enabled live read supplies an evidence ID, invented IDs cannot alert, o
   const run = ws.state.runs[0];
   assert.equal(run.delivery?.to, "chat");
   const deliveredText = ws.chat(run.delivery.chatId).messages.at(-1).text;
-  assert.match(deliveredText, /Should you leave for the train earlier\?/);
+  assert.match(deliveredText, /Could you confirm the current status of your train departure\?/);
   assert.match(deliveredText, /not been confirmed against the primary source/i);
+  assert.doesNotMatch(deliveredText, /Should you leave for the train earlier\?/);
   assert.doesNotMatch(deliveredText, /This affects the next step\./);
   assert.doesNotMatch(deliveredText, /Check the details today\./);
   assert.equal(ws.proactive.view("pip").pings, 1);

@@ -620,7 +620,11 @@ function resolveAuthorizedCardText(ws, botId, entry) {
     }
     if (invitedCount > 0) return "";
     const msg = (chat.messages ?? []).findLast(
-      (m) => m?.role === "assistant" && (m.proactiveRunId === entry.runId || m.runId === entry.runId),
+      (m) =>
+        m?.role === "assistant" &&
+        (m.alert?.runId
+          ? m.alert.runId === entry.runId
+          : m.proactiveRunId === entry.runId || m.runId === entry.runId),
     );
     if (!msg?.text) return "";
     const first = String(msg.text).split("\n")[0] ?? "";

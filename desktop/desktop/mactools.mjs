@@ -401,6 +401,12 @@ export class MacTools {
       const source = name.startsWith("mail_") ? "mail" : "imessage";
       return defineTool(name, {
         family: "mac",
+        sourceMeta: Object.freeze({
+          kind: "mac",
+          connector: source === "mail" ? "mac_mail" : "mac_imessage",
+          operation: name,
+          readOnly: true,
+        }),
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         skipPermission,

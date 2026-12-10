@@ -11,7 +11,7 @@ import { memberCanSpaces, memberManagesBot, memberSeesBot, personName } from "./
 import { proactiveChats, proactivePatch, proactiveStart } from "./link/proactive-rules.mjs";
 
 import { fact, personalEvidence } from "./proactive-context.mjs";
-import { classifyLiveSourceRole, digest, evaluateSuggestions, learningView, METHODS, rateSuggestion, rememberSuggestion, reviewFrom, selectSuggestion, skillCatalog, SKILL_STEPS } from "./proactive-learning.mjs";
+import { classifyLiveSource, digest, evaluateSuggestions, learningView, METHODS, rateSuggestion, rememberSuggestion, reviewFrom, selectSuggestion, skillCatalog, SKILL_STEPS } from "./proactive-learning.mjs";
 import { allowBackgroundServer } from "./background-sync.mjs";
 import { appendTrace, extractFetchedUrl } from "./proactive-traces.mjs";
 import { turnLive } from "./child-work.mjs";
@@ -574,7 +574,7 @@ export class Proactive {
         const weight = gate.learning?.weights?.[id] ?? 0;
         return { id, text, ...(at && { observed: new Date(at).toISOString() }), ...(weight && { feedback: weight > 0 ? "favor this interest" : "less emphasis on this interest" }) };
       })),
-      'Return only JSON {"candidates":[{"method":"prepare","steps":["window","fit"],"refs":["evidence ID"],"title":"one short headline","why":"the concrete facts and why they matter now","next":"a suggested next step","timeSensitive":false,"verification":{"status":"verified","evidenceId":"primary evidence ID","pending":false,"rechecked":false},"offer":{"label":"a few words for a button","prompt":"the full request, as the person would ask it"}}]}. For factual alerts, set verification.status to "verified" and verification.evidenceId to the host-issued primary-source evidence ID in refs, or set verification.status to "gentle_check" with a single neutral question headline (assertions and action offers are stripped on gentle checks). Use "secondary_only", "unverified", or "failed" when unconfirmed. Cite 1 to 4 supplied evidence IDs per candidate. Offer at most 4 distinct candidates. Return {"candidates":[]} or ' + SILENT + ' to stay quiet.',
+      'Return only JSON {"candidates":[{"method":"prepare","steps":["window","fit"],"refs":["evidence ID"],"title":"one short headline","why":"the concrete facts and why they matter now","next":"a suggested next step","timeSensitive":false,"verification":{"status":"verified","evidenceId":"primary evidence ID","pending":false,"rechecked":false},"offer":{"label":"a few words for a button","prompt":"the full request, as the person would ask it"}}]}. For factual claims, set verification.status to "verified" and verification.evidenceId to the host-issued primary-source evidence ID in refs, or set verification.status to "gentle_check" with a short neutral noun-phrase verification.topic (1 to 5 words, no status or change words; the host renders the neutral question and strips model prose and action offers). Use "secondary_only", "unverified", or "failed" when unconfirmed. Cite 1 to 4 supplied evidence IDs per candidate. Offer at most 4 distinct candidates. Return {"candidates":[]} or ' + SILENT + ' to stay quiet.',
     ].filter(Boolean).join("\n\n");
   }
   /** Reads use the existing Mac and enabled MCP connectors (never on-device phone tools, so
@@ -588,25 +588,40 @@ export class Proactive {
     const routed = await this.ws.mcpApps.prepare(bot, { readOnly: true, allowServer });
     const mcp = this.ws.mcpApps.tools(bot, chat, run, task, routed).filter((tool) => !this.ws.policyFor || this.ws.policyFor(bot, chat, run, task, tool.name, { family: tool.family }) !== "off");
     const tools = [...this.ws.mac.tools(bot, chat, run, task), ...mcp];
-    return tools.map((tool) => ({ ...tool, handler: async (...args) => {
-      const permitted = () => this.current(chat, OWNER) && this.config(bot.id).sweepHours > 0 && turnLive(this.ws, chat, task) && !task.stopped && !task.ended && !this.ws.closing;
-      if (!permitted()) throw new Error("This proactive check has ended.");
-      const result = await tool.handler(...args);
-      if (!permitted()) throw new Error("This proactive check has ended.");
-      const text = typeof result === "string" ? result : JSON.stringify(result);
-      const id = "live-" + digest(tool.name + "\n" + text);
-      const live = check.live ??= [];
-      if (!live.some((e) => e.id === id)) {
-        if (live.length >= 24) throw new Error("Use the evidence already collected for this check.");
-        live.push({ id, key: id, kind: "live", tool: tool.name, sourceRole: classifyLiveSourceRole(tool.name, args[0]) });
-      }
-      const url = extractFetchedUrl(tool.name, args[0], result);
-      const traceSources = check.traceSources ??= [];
-      if (!traceSources.some((entry) => entry.tool === tool.name && entry.evidenceId === id)) {
-        traceSources.push({ tool: tool.name, evidenceId: id, ...(url && { url }) });
-      }
-      return id + " (" + tool.name + ")\n" + text;
-    } }));
+    return tools.map((tool) => {
+      const { sourceMeta, ...publicTool } = tool;
+      const provenance = sourceMeta ?? { kind: "unknown", operation: tool.name };
+      return { ...publicTool, handler: async (...args) => {
+        const permitted = () => this.current(chat, OWNER) && this.config(bot.id).sweepHours > 0 && turnLive(this.ws, chat, task) && !task.stopped && !task.ended && !this.ws.closing;
+        if (!permitted()) throw new Error("This proactive check has ended.");
+        const result = await tool.handler(...args);
+        if (!permitted()) throw new Error("This proactive check has ended.");
+        const text = typeof result === "string" ? result : JSON.stringify(result);
+        const id = "live-" + digest(tool.name + "\n" + text);
+        const live = check.live ??= [];
+        if (!live.some((e) => e.id === id)) {
+          if (live.length >= 24) throw new Error("Use the evidence already collected for this check.");
+          const classified = classifyLiveSource(tool.name, args[0], provenance, result);
+          live.push({
+            id,
+            key: id,
+            kind: "live",
+            tool: tool.name,
+            sourceRole: classified.role,
+            ...(classified.connector && { sourceConnector: classified.connector }),
+            ...(classified.operation && { sourceOperation: classified.operation }),
+            sourceRecordTypes: classified.recordTypes,
+            sourceRecordIds: classified.recordIds,
+          });
+        }
+        const url = extractFetchedUrl(tool.name, args[0], result);
+        const traceSources = check.traceSources ??= [];
+        if (!traceSources.some((entry) => entry.tool === tool.name && entry.evidenceId === id)) {
+          traceSources.push({ tool: tool.name, evidenceId: id, ...(url && { url }) });
+        }
+        return id + " (" + tool.name + ")\n" + text;
+      } };
+    });
   }
   /** The only text a learning run may deliver. Recheck local evidence at the decision
    * boundary so an erased memory or inaccessible conversation cannot ground a new alert. */

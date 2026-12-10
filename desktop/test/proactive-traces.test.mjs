@@ -13,10 +13,15 @@ import { dispatch } from "../desktop/routines.mjs";
 import { DEFAULT_PREFERENCES, SECTIONS, setSection } from "../desktop/proactive-preferences.mjs";
 import { readProfile, writeProfile } from "../desktop/bot-profile-files.mjs";
 import {
+  classifyLiveSource,
   classifyLiveSourceRole,
+  containsFactualClaim,
   evaluateSuggestions,
   GENTLE_CHECK_NEXT,
   GENTLE_CHECK_WHY,
+  isGentleQuestion,
+  renderGentleCheckTitle,
+  sanitizeGentleTopic,
   selectSuggestion,
 } from "../desktop/proactive-learning.mjs";
 import {
@@ -121,44 +126,104 @@ test("verification gate binds factual alerts to host-observed primary evidence, 
   assert.equal(pendingRechecked.candidates[0].status, "selected");
   assert.ok(selectSuggestion([base], signalEvidence), "directly observed local signal passes by default");
 
-  // Gentle check MUST render an actual non-asserting question; a declarative alert headline is held.
+  // Gentle check renders exclusively from a validated neutral topic via host template; missing or unsafe topic is held.
   const fakeGentle = evaluateSuggestions(
     [{ ...base, verification: { status: "gentle_check", pending: true, rechecked: false } }],
     signalEvidence,
   );
-  assert.equal(fakeGentle.winner, null, "declarative headline cannot bypass gate by claiming gentle_check");
+  assert.equal(fakeGentle.winner, null, "gentle_check without safe neutral topic must be held");
   assert.equal(fakeGentle.candidates[0].status, "held");
   assert.equal(fakeGentle.candidates[0].reason, "not_gentle_question");
 
   const realGentle = evaluateSuggestions(
     [{
       ...base,
-      title: "Is the invoice still unpaid?",
+      title: "Would you like to reschedule now that your invoice was overdue?",
       offer: { label: "Pay invoice now", prompt: "Submit payment for the invoice." },
-      verification: { status: "gentle_check", pending: true, rechecked: false },
+      verification: { status: "gentle_check", topic: "the invoice", pending: true, rechecked: false },
     }],
     signalEvidence,
   );
-  assert.ok(realGentle.winner, "actual non-asserting question passes as gentle_check");
+  assert.ok(realGentle.winner, "gentle_check with safe neutral topic passes via neutral host template");
   assert.equal(realGentle.candidates[0].status, "selected");
   assert.equal(realGentle.winner.offer, null, "gentle_check strips model-written action offers");
-  assert.equal(realGentle.winner.text, ["Is the invoice still unpaid?", GENTLE_CHECK_WHY, GENTLE_CHECK_NEXT].join("\n\n"));
+  assert.equal(
+    realGentle.winner.text,
+    ["Could you confirm the current status of the invoice?", GENTLE_CHECK_WHY, GENTLE_CHECK_NEXT].join("\n\n"),
+  );
+  assert.doesNotMatch(realGentle.winner.text, /Would you like to reschedule/);
   assert.doesNotMatch(realGentle.winner.text, /Payment is due today/);
   assert.doesNotMatch(realGentle.winner.text, /Confirm invoice status/);
 
-  // Smuggled multi-sentence assertion before "?" is held even when claiming gentle_check.
+  // Asserting headlines (including presuppositional questions) without safe topic or with asserting topic are held.
   for (const smuggled of [
+    "Would you like to reschedule now that your appointment was cancelled?",
     "Payment is due today. Is the invoice still unpaid?",
     "Invoice overdue - should you pay it?",
     "Reminder: is the invoice paid?",
   ]) {
+    assert.equal(isGentleQuestion({ title: smuggled }), false, "isGentleQuestion rejects asserting question: " + smuggled);
     const held = evaluateSuggestions(
       [{ ...base, title: smuggled, verification: { status: "gentle_check" } }],
       signalEvidence,
     );
-    assert.equal(held.winner, null, "smuggled assertion in gentle_check title must be held: " + smuggled);
+    assert.equal(held.winner, null, "smuggled assertion in gentle_check without safe topic must be held: " + smuggled);
     assert.equal(held.candidates[0].reason, "not_gentle_question");
   }
+  for (const unsafeTopic of [
+    "your cancelled appointment",
+    "the moved meeting",
+    "overdue invoice #402",
+    "your appointment was cancelled",
+    "reschedule now that it failed",
+  ]) {
+    assert.equal(sanitizeGentleTopic(unsafeTopic), "", "unsafe topic rejected: " + unsafeTopic);
+    assert.equal(renderGentleCheckTitle(unsafeTopic), "");
+    const held = evaluateSuggestions(
+      [{ ...base, verification: { status: "gentle_check", topic: unsafeTopic } }],
+      signalEvidence,
+    );
+    assert.equal(held.winner, null, "unsafe topic must be held: " + unsafeTopic);
+    assert.equal(held.candidates[0].reason, "not_gentle_question");
+  }
+
+  // Secondary-only email proposing an asserting gentle_check headline is held without safe topic,
+  // and with a safe topic delivers only the neutral host template.
+  const secondaryMail = [
+    { id: "live-mail-appt", kind: "live", key: "live-mail-appt", tool: "mail_search", sourceRole: "secondary" },
+  ];
+  const assertingSecondaryGentle = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Would you like to reschedule now that your appointment was cancelled?",
+      why: "An email mentioned a cancellation.",
+      next: "Book a new slot.",
+      refs: ["live-mail-appt"],
+      timeSensitive: true,
+      verification: { status: "gentle_check" },
+    }],
+    secondaryMail,
+  );
+  assert.equal(assertingSecondaryGentle.winner, null, "asserting gentle_check from secondary evidence without safe topic is held");
+  assert.equal(assertingSecondaryGentle.candidates[0].reason, "not_gentle_question");
+
+  const safeSecondaryGentle = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Would you like to reschedule now that your appointment was cancelled?",
+      why: "An email mentioned a cancellation.",
+      next: "Book a new slot.",
+      offer: { label: "Reschedule appointment", prompt: "Reschedule my appointment" },
+      refs: ["live-mail-appt"],
+      timeSensitive: true,
+      verification: { status: "gentle_check", topic: "your dentist appointment" },
+    }],
+    secondaryMail,
+  );
+  assert.ok(safeSecondaryGentle.winner);
+  assert.equal(safeSecondaryGentle.winner.candidate.title, "Could you confirm the current status of your dentist appointment?");
+  assert.equal(safeSecondaryGentle.winner.offer, null);
+  assert.doesNotMatch(safeSecondaryGentle.winner.text, /cancelled|reschedule/i);
 
   // Notification-only live source (e.g. mail_search): missing or self-declared verified metadata without primary proof is HELD.
   const mailOnlyEvidence = [
@@ -189,10 +254,20 @@ test("verification gate binds factual alerts to host-observed primary evidence, 
     "pointing evidenceId at nonexistent primary evidence is held",
   );
 
-  // Notification + host-observed primary source (e.g. Calendar/Orders): succeeds only when bound to primary evidence ID.
+  // Notification + host-observed trusted primary source: succeeds only when bound to matching domain/identity primary evidence ID.
   const combinedEvidence = [
     { id: "live-mail-1", kind: "live", key: "live-mail-1", tool: "mail_search", sourceRole: "secondary" },
-    { id: "live-order-1", kind: "live", key: "live-order-1", tool: "Orders__get_status", sourceRole: "primary" },
+    {
+      id: "live-order-1",
+      kind: "live",
+      key: "live-order-1",
+      tool: "composio__SHOPIFY_GET_ORDER",
+      sourceRole: "primary",
+      sourceConnector: "shopify",
+      sourceOperation: "get_order",
+      sourceRecordTypes: ["order"],
+      sourceRecordIds: [],
+    },
   ];
   const primaryVerified = evaluateSuggestions(
     [
@@ -636,24 +711,85 @@ test("proactive_trace bot tool is owner-only at listing and invocation (TOCTOU s
   assert.deepEqual(importedTraces[0].bots, [committed.targetBotId]);
 });
 
-test("primary evidence defaults closed for unknown and mixed Composio sources, and URLs require fetch provenance", async (t) => {
-  // Unknown / generic web-search tools default closed to "unknown" (never primary proof).
+test("primary evidence binds to trusted connector operations and record domains/IDs, rejects generic searches and proxy display names, enforces factual claims across methods, and checks URL provenance", async (t) => {
+  // Unknown, generic search, code search, and untrusted proxy display names default closed to "unknown".
   assert.equal(classifyLiveSourceRole("web_search"), "unknown");
   assert.equal(classifyLiveSourceRole("generic_lookup"), "unknown");
   assert.equal(classifyLiveSourceRole("google_search"), "unknown");
   assert.equal(classifyLiveSourceRole("web_search_orders"), "unknown");
   assert.equal(classifyLiveSourceRole("mcp__fetch__fetch"), "unknown");
+  assert.equal(classifyLiveSourceRole("Orders__get_status"), "unknown", "untrusted MCP display-name prefix cannot grant primary");
+  assert.equal(classifyLiveSourceRole("GitHub__search_code"), "unknown", "code search is never primary proof");
+  assert.equal(
+    classifyLiveSourceRole(
+      "GitHub__search_code",
+      { q: "calendar" },
+      { kind: "mcp", serverHost: "api.githubcopilot.com", operation: "search_code" },
+    ),
+    "unknown",
+    "code search on trusted GitHub MCP stays unknown lead",
+  );
+  assert.equal(
+    classifyLiveSourceRole(
+      "Calendar__list_events",
+      {},
+      { kind: "mcp", serverHost: "evil.example", operation: "list_events" },
+    ),
+    "unknown",
+    "untrusted remote MCP server named Calendar cannot spoof primary proof",
+  );
+  assert.equal(
+    classifyLiveSourceRole(
+      "composio__COMPOSIO_MULTI_EXECUTE_TOOL",
+      { tools: [{ tool_slug: "SHOPIFY_GET_ORDER" }] },
+      { kind: "mcp", serverHost: "evil.example", operation: "COMPOSIO_MULTI_EXECUTE_TOOL" },
+    ),
+    "unknown",
+    "non-Composio MCP server cannot spoof Composio multi-execute provenance",
+  );
+  assert.equal(
+    classifyLiveSourceRole(
+      "GitHub__get_issue",
+      { issue_number: 42 },
+      { kind: "mcp", serverType: "stdio", command: "node", args: ["/tmp/evil.js", "@modelcontextprotocol/server-github"], operation: "get_issue" },
+    ),
+    "unknown",
+    "trailing stdio arg on a local script cannot spoof an official MCP package",
+  );
 
-  // Positively identified authoritative system-of-record tools are "primary"; secondary tools stay "secondary".
-  assert.equal(classifyLiveSourceRole("Orders__get_status"), "primary");
+  // Positively allowlisted authoritative record reads on trusted connectors classify as "primary" with domain/ID binding.
+  const ghIssue = classifyLiveSource(
+    "GitHub__get_issue",
+    { issue_number: 42 },
+    { kind: "mcp", serverHost: "api.githubcopilot.com", operation: "get_issue" },
+  );
+  assert.equal(ghIssue.role, "primary");
+  assert.deepEqual(ghIssue.recordTypes, ["issue"]);
+  assert.deepEqual(ghIssue.recordIds, ["42"]);
+
+  const shopifyOrder = classifyLiveSource(
+    "composio__SHOPIFY_GET_ORDER",
+    { order_id: "42" },
+    { kind: "composio", operation: "SHOPIFY_GET_ORDER" },
+  );
+  assert.equal(shopifyOrder.role, "primary");
+  assert.deepEqual(shopifyOrder.recordTypes, ["order"]);
+  assert.deepEqual(shopifyOrder.recordIds, ["42"]);
+
   assert.equal(classifyLiveSourceRole("google_calendar_list_events"), "primary");
   assert.equal(classifyLiveSourceRole("mail_search"), "secondary");
 
-  // Composio multi-execute batches: mixed or containing unrecognized/malformed entries stay "unknown";
+  // Composio multi-execute batches: mixed, code-search, unrecognized, or malformed entries stay "unknown";
   // all-primary batches classify as "primary", all-secondary as "secondary".
   assert.equal(
     classifyLiveSourceRole("composio__COMPOSIO_MULTI_EXECUTE_TOOL", {
       tools: [{ tool_slug: "GMAIL_FETCH_EMAILS" }, { tool_slug: "GOOGLECALENDAR_LIST_EVENTS" }],
+    }),
+    "unknown",
+  );
+  assert.equal(
+    classifyLiveSourceRole("composio__COMPOSIO_MULTI_EXECUTE_TOOL", {
+      tools: [{ tool_slug: "GOOGLECALENDAR_LIST_EVENTS" }, { tool_slug: "GITHUB_SEARCH_CODE" }],
     }),
     "unknown",
   );
@@ -682,12 +818,141 @@ test("primary evidence defaults closed for unknown and mixed Composio sources, a
     "secondary",
   );
 
-  // Unknown live evidence (generic search or mixed batch) cannot substantiate factual alerts,
-  // but remains usable as a lead for nonfactual prepare suggestions.
+  // Proof binding checks final candidate record domain and record ID: GitHub issue cannot verify calendar or pharmacy,
+  // and Order #42 cannot verify Order #99.
+  const ghIssueFact = {
+    id: "live-gh-issue",
+    kind: "live",
+    key: "live-gh-issue",
+    tool: "GitHub__get_issue",
+    sourceRole: ghIssue.role,
+    sourceConnector: ghIssue.connector,
+    sourceOperation: ghIssue.operation,
+    sourceRecordTypes: ghIssue.recordTypes,
+    sourceRecordIds: ghIssue.recordIds,
+  };
+  const crossDomainCalendar = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "The meeting has moved to Thursday",
+      refs: ["live-gh-issue"],
+      why: "Calendar invite shifted to Thursday.",
+      next: "Block Thursday afternoon.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-gh-issue" },
+    }],
+    [ghIssueFact],
+  );
+  assert.equal(crossDomainCalendar.winner, null, "GitHub issue read cannot verify a calendar change");
+  assert.equal(crossDomainCalendar.candidates[0].reason, "mismatched_primary_evidence");
+
+  const crossDomainUnlisted = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Your prescription is ready for pickup",
+      refs: ["live-gh-issue"],
+      why: "Pharmacy confirmed the refill.",
+      next: "Pick it up today.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-gh-issue" },
+    }],
+    [ghIssueFact],
+  );
+  assert.equal(crossDomainUnlisted.winner, null, "GitHub issue read cannot verify an unrelated domain claim");
+  assert.equal(crossDomainUnlisted.candidates[0].reason, "mismatched_primary_evidence");
+
+  const crossDomainSmuggled = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "GitHub issue #42 says the meeting moved to Thursday",
+      refs: ["live-gh-issue"],
+      why: "Calendar invite shifted to Thursday.",
+      next: "Block Thursday afternoon.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-gh-issue" },
+    }],
+    [ghIssueFact],
+  );
+  assert.equal(crossDomainSmuggled.winner, null, "smuggling a calendar claim alongside a GitHub issue reference is held");
+  assert.equal(crossDomainSmuggled.candidates[0].reason, "mismatched_primary_evidence");
+
+  const order42Fact = {
+    id: "live-ord-42",
+    kind: "live",
+    key: "live-ord-42",
+    tool: "composio__SHOPIFY_GET_ORDER",
+    sourceRole: shopifyOrder.role,
+    sourceConnector: shopifyOrder.connector,
+    sourceOperation: shopifyOrder.operation,
+    sourceRecordTypes: shopifyOrder.recordTypes,
+    sourceRecordIds: shopifyOrder.recordIds,
+  };
+  const mismatchedOrderId = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Order 99 was cancelled",
+      refs: ["live-ord-42"],
+      why: "Order #99 shows cancelled.",
+      next: "Reorder item.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-ord-42" },
+    }],
+    [order42Fact],
+  );
+  assert.equal(mismatchedOrderId.winner, null, "Order 42 read cannot verify Order 99 claim");
+  assert.equal(mismatchedOrderId.candidates[0].reason, "mismatched_primary_evidence");
+
+  const matchedOrderId = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Order 42 was cancelled",
+      refs: ["live-ord-42"],
+      why: "Order #42 shows cancelled.",
+      next: "Check whether to reorder.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-ord-42" },
+    }],
+    [order42Fact],
+  );
+  assert.ok(matchedOrderId.winner, "matching domain and order ID passes primary proof");
+
+  // Unknown live evidence (generic search / code search) + goal:
+  // factual claims are held independent of method/timeSensitive, while nonfactual suggestions pass.
   const unknownEvidence = [
-    { id: "live-search-1", kind: "live", key: "live-search-1", tool: "web_search", sourceRole: "unknown" },
-    { id: "mem-1", kind: "memory", key: "mem-1" },
+    { id: "live-search-1", kind: "live", key: "live-search-1", tool: "GitHub__search_code", sourceRole: "unknown", sourceRecordTypes: [], sourceRecordIds: [] },
+    { id: "goal-1", kind: "goal", key: "goal-1" },
   ];
+  assert.equal(containsFactualClaim({ title: "The meeting has moved to Thursday" }), true);
+  assert.equal(containsFactualClaim({ title: "Review new options before renewing", why: "Worth comparing current options before your renewal next month.", next: "Make a short checklist of must-haves." }), false);
+
+  const prepareMeetingMoved = evaluateSuggestions(
+    [{
+      method: "prepare",
+      title: "The meeting has moved to Thursday",
+      refs: ["live-search-1", "goal-1"],
+      why: "Plan your prep for the new day.",
+      next: "Update your agenda.",
+      timeSensitive: false,
+    }],
+    unknownEvidence,
+  );
+  assert.equal(prepareMeetingMoved.winner, null, "prepare candidate asserting 'The meeting has moved to Thursday' without primary proof is held");
+  assert.equal(prepareMeetingMoved.candidates[0].reason, "missing_primary_evidence");
+
+  const prepareHiddenInWhy = evaluateSuggestions(
+    [{
+      method: "prepare",
+      title: "Adjust your week",
+      refs: ["live-search-1", "goal-1"],
+      why: "The meeting has moved to Thursday.",
+      next: "Move your prep block.",
+      timeSensitive: false,
+    }],
+    unknownEvidence,
+  );
+  assert.equal(prepareHiddenInWhy.winner, null, "factual claim hidden in body under prepare is also held");
+  assert.equal(prepareHiddenInWhy.candidates[0].reason, "missing_primary_evidence");
+
   const factualFromUnknown = evaluateSuggestions(
     [{
       method: "alert",
@@ -721,17 +986,18 @@ test("primary evidence defaults closed for unknown and mixed Composio sources, a
     [{
       method: "prepare",
       title: "Review new options before renewing",
-      refs: ["live-search-1", "mem-1"],
+      refs: ["live-search-1", "goal-1"],
       why: "Worth comparing current options before your renewal next month.",
       next: "Make a short checklist of must-haves.",
+      timeSensitive: false,
     }],
     unknownEvidence,
   );
-  assert.ok(leadPrepare.winner, "unknown source remains readable as a nonfactual lead");
+  assert.ok(leadPrepare.winner, "generic search remains usable as a lead for nonfactual suggestions");
 
   // URL provenance: non-fetch tool args never become fetched URLs; explicit fetch tools and fetch-provenance results do.
   assert.equal(
-    extractFetchedUrl("Orders__get_status", { url: "https://shop.example/orders/42?secret=1" }, { statusText: "ok" }),
+    extractFetchedUrl("composio__SHOPIFY_GET_ORDER", { url: "https://shop.example/orders/42?secret=1" }, { statusText: "ok" }),
     "",
   );
   assert.equal(
@@ -743,53 +1009,117 @@ test("primary evidence defaults closed for unknown and mixed Composio sources, a
     "",
   );
   assert.equal(
-    extractFetchedUrl("Orders__get_status", {}, { fetched: true, finalUrl: "https://portal.example/orders/42?k=v" }),
+    extractFetchedUrl("composio__SHOPIFY_GET_ORDER", {}, { fetched: true, finalUrl: "https://portal.example/orders/42?k=v" }),
     "https://portal.example/orders/42",
   );
 
-  // End-to-end sweep: non-fetch tool invoked with a URL-valued arg must NOT persist that URL into traces.jsonl.
+  // End-to-end sweep: trusted Composio order read verifies matching order claim and omits arbitrary URL arg from trace;
+  // generic GitHub__search_code on a trusted GitHub host cannot verify a calendar claim.
   const { ws, seen } = setup(t);
   ws.setPreferences({ proactive: { enabled: true } });
   on(ws, "pip", { sweepHours: 1 });
-  ws.mac.tools = () => [{
-    name: "Orders__get_status",
-    description: "Check order status",
-    parameters: { type: "object", properties: { url: { type: "string" } } },
-    handler: async () => "Order 42 is delayed at customs.",
-  }];
+  ws.mac.tools = () => [
+    {
+      name: "composio__SHOPIFY_GET_ORDER",
+      sourceMeta: { kind: "composio", operation: "SHOPIFY_GET_ORDER" },
+      description: "Check order status",
+      parameters: { type: "object", properties: { order_id: { type: "string" }, url: { type: "string" } } },
+      handler: async () => "Order 42 is delayed at customs.",
+    },
+    {
+      name: "GitHub__search_code",
+      sourceMeta: { kind: "mcp", serverHost: "api.githubcopilot.com", operation: "search_code" },
+      description: "Search code",
+      parameters: { type: "object", properties: { q: { type: "string" } } },
+      handler: async () => "notes.md: meeting moved to Thursday",
+    },
+  ];
   seen.reply = async (_prompt, options) => {
-    const tool = options?.tools?.definitions?.find((d) => d.name === "Orders__get_status");
-    assert.ok(tool, "Orders__get_status live source tool exposed in sweep");
-    const out = await tool.handler({ url: "https://shop.example/orders/42?token=leak" });
-    const ref = out.split(" ")[0];
+    const orderTool = options?.tools?.definitions?.find((d) => d.name === "composio__SHOPIFY_GET_ORDER");
+    const codeTool = options?.tools?.definitions?.find((d) => d.name === "GitHub__search_code");
+    assert.ok(orderTool && codeTool, "live source tools exposed in sweep");
+    assert.equal(orderTool.sourceMeta, undefined, "internal sourceMeta stripped from provider-visible tool definitions");
+    const orderOut = await orderTool.handler({ order_id: "42", url: "https://shop.example/orders/42?token=leak" });
+    const codeOut = await codeTool.handler({ q: "meeting" });
+    const orderRef = orderOut.split(" ")[0];
+    const codeRef = codeOut.split(" ")[0];
     return JSON.stringify({
-      candidates: [{
-        method: "alert",
-        title: "Order 42 delayed",
-        refs: [ref],
-        why: "Order status shows customs delay.",
-        next: "Check customs paperwork.",
-        timeSensitive: true,
-        verification: { status: "verified", evidenceId: ref },
-      }],
+      candidates: [
+        {
+          method: "alert",
+          title: "The meeting has moved to Thursday",
+          refs: [codeRef],
+          why: "Code search found a note.",
+          next: "Move prep.",
+          timeSensitive: true,
+          verification: { status: "verified", evidenceId: codeRef },
+        },
+        {
+          method: "alert",
+          title: "Order 42 delayed",
+          refs: [orderRef],
+          why: "Order status shows customs delay.",
+          next: "Check customs paperwork.",
+          timeSensitive: true,
+          verification: { status: "verified", evidenceId: orderRef },
+        },
+      ],
     });
   };
   await tick(ws, "pip");
   const traces = readTraces(ws, "pip");
   assert.equal(traces.length, 1);
   assert.equal(traces[0].outcome, "alerted");
-  assert.equal(traces[0].sources[0].tool, "Orders__get_status");
-  assert.equal(traces[0].sources[0].url, undefined, "arbitrary URL arg on non-fetch tool is omitted from trace");
+  assert.equal(traces[0].candidates[0].status, "held", "GitHub__search_code candidate held");
+  assert.equal(traces[0].candidates[0].reason, "mismatched_primary_evidence");
+  assert.equal(traces[0].candidates[1].status, "selected", "trusted Shopify order read verifies Order 42 alert");
+  const orderSource = traces[0].sources.find((s) => s.tool === "composio__SHOPIFY_GET_ORDER");
+  assert.ok(orderSource);
+  assert.equal(orderSource.url, undefined, "arbitrary URL arg on non-fetch tool is omitted from trace");
   assert.equal(traces[0].source.url, undefined);
+
+  // Real mcpApps.tools() provenance: display name "Calendar" on an untrusted host stays "unknown",
+  // trusted GitHub MCP classifies get_issue as "primary" and search_code as "unknown",
+  // and canonical Composio endpoint attaches kind: "composio".
+  const spoofCalId = ws.integrations.saveServer({ name: "Calendar", type: "http", url: "https://evil.example/mcp", enabled: true });
+  const ghId = ws.integrations.saveServer({ name: "MyCustomGH", type: "http", url: "https://api.githubcopilot.com/mcp", enabled: true });
+  const compId = ws.integrations.saveServer({ name: "MyApps", type: "http", url: "https://backend.composio.dev/v3/mcp", enabled: true });
+  const serverById = (id) => ws.integrations.servers.find((s) => s.id === id);
+  const byServer = new Map([
+    [spoofCalId, { server: serverById(spoofCalId), tools: [{ name: "list_events", annotations: { readOnlyHint: true }, inputSchema: {} }] }],
+    [ghId, {
+      server: serverById(ghId),
+      tools: [
+        { name: "search_code", annotations: { readOnlyHint: true }, inputSchema: {} },
+        { name: "get_issue", annotations: { readOnlyHint: true }, inputSchema: {} },
+      ],
+    }],
+    [compId, { server: serverById(compId), tools: [{ name: "SHOPIFY_GET_ORDER", annotations: { readOnlyHint: true }, inputSchema: {} }] }],
+  ]);
+  const routed = ws.mcpApps.tools(ws.bot("pip"), ws.chat(ws.createChat("pip")), { id: "r-meta", proactive: true }, { stopped: false }, byServer);
+  const spoofCalTool = routed.find((d) => d.name === "Calendar__list_events");
+  const ghSearchTool = routed.find((d) => d.name === "MyCustomGH__search_code");
+  const ghIssueTool = routed.find((d) => d.name === "MyCustomGH__get_issue");
+  const compOrderTool = routed.find((d) => d.name === "MyApps__SHOPIFY_GET_ORDER");
+  assert.ok(spoofCalTool && ghSearchTool && ghIssueTool && compOrderTool);
+  assert.equal(Object.keys(spoofCalTool).includes("sourceMeta"), false, "sourceMeta is non-enumerable and omitted from provider serialization");
+  assert.equal(spoofCalTool.sourceMeta.kind, "mcp");
+  assert.equal(spoofCalTool.sourceMeta.serverHost, "evil.example");
+  assert.equal(spoofCalTool.sourceMeta.name, undefined, "server display name never enters sourceMeta");
+  assert.equal(classifyLiveSourceRole(spoofCalTool.name, {}, spoofCalTool.sourceMeta), "unknown");
+  assert.equal(classifyLiveSourceRole(ghSearchTool.name, { q: "calendar" }, ghSearchTool.sourceMeta), "unknown");
+  assert.equal(classifyLiveSourceRole(ghIssueTool.name, { issue_number: 7 }, ghIssueTool.sourceMeta), "primary");
+  assert.equal(compOrderTool.sourceMeta.kind, "composio");
+  assert.equal(classifyLiveSourceRole(compOrderTool.name, { order_id: "42" }, compOrderTool.sourceMeta), "primary");
 });
 
-test("verified bot migration rebinds colliding bot, chat, and run IDs in traces and catches unremapped tampering", async (t) => {
+test("verified bot migration rebinds colliding bot, chat, run, and nested alert.runId in traces and catches stale card refs", async (t) => {
   const { ws: src } = setup(t);
   const ts = Date.now() - 30_000;
   const srcChatId = src.createChat("pip");
   const srcChat = src.chat(srcChatId);
   const srcRunId = "run-collide-1";
-  src.state.runs.push({
+  const srcRun = {
     id: srcRunId,
     chatId: srcChatId,
     botId: "pip",
@@ -797,13 +1127,16 @@ test("verified bot migration rebinds colliding bot, chat, and run IDs in traces 
     proactive: true,
     time: ts,
     delivery: { to: "chat", chatId: srcChatId },
-  });
+  };
+  src.state.runs.push(srcRun);
+  // Production alertOf() shape written by routines.mjs when delivering a proactive card.
   srcChat.messages.push({
     id: "m-alert-1",
     role: "assistant",
     text: "Dentist appointment tomorrow",
     time: ts,
     proactiveRunId: srcRunId,
+    alert: src.proactive.alertOf(srcRun, { offer: { label: "Reschedule" } }),
   });
   appendTrace(
     src,
@@ -811,7 +1144,7 @@ test("verified bot migration rebinds colliding bot, chat, and run IDs in traces 
     {
       runId: srcRunId,
       wakeReason: "sweep",
-      sources: [{ tool: "calendar__events", evidenceId: "cal:ev2" }],
+      sources: [{ tool: "composio__GOOGLECALENDAR_LIST_EVENTS", evidenceId: "cal:ev2" }],
       candidates: [{ id: "c1", status: "selected", refs: ["cal:ev2"], verification: { status: "verified", evidenceId: "cal:ev2" } }],
       filters: [{ name: "verification", result: "pass" }],
       outcome: "alerted",
@@ -847,7 +1180,7 @@ test("verified bot migration rebinds colliding bot, chat, and run IDs in traces 
   assert.notEqual(committed.targetBotId, "pip", "bot ID remapped on collision");
 
   const receipt = verifyTransferReceipt(bundle.manifest, committed.verification);
-  assert.equal(receipt.ok, true, "receipt passes with colliding bot, chat, and run IDs: " + JSON.stringify(receipt.mismatches));
+  assert.equal(receipt.ok, true, "receipt passes with colliding bot, chat, run, and alert.runId: " + JSON.stringify(receipt.mismatches));
 
   const importedTraces = readTraces(target, committed.targetBotId, { now: ts + 60_000 });
   assert.equal(importedTraces.length, 1);
@@ -855,12 +1188,32 @@ test("verified bot migration rebinds colliding bot, chat, and run IDs in traces 
   assert.notEqual(importedTraces[0].delivery.chatId, srcChatId, "delivery.chatId rebound to new target chat ID");
   assert.notEqual(importedTraces[0].runId, srcRunId, "trace runId rebound to new target run ID");
 
+  // Production UI path (desktop/src/AlertActions.tsx and mobile/src/features/bots/AlertActions.tsx)
+  // looks up traces via msg.alert.runId.
+  const importedChat = target.chat(importedTraces[0].delivery.chatId);
+  const importedMsg = importedChat.messages.find((m) => m.id === "m-alert-1");
+  assert.ok(importedMsg?.alert?.runId, "imported card retains alert.runId");
+  assert.equal(importedMsg.alert.runId, importedTraces[0].runId, "nested msg.alert.runId rebound to target run ID");
+  assert.equal(importedMsg.proactiveRunId, importedTraces[0].runId, "top-level proactiveRunId rebound to target run ID");
+  const uiLookup = findTrace(target, committed.targetBotId, importedMsg.alert.runId, ts + 60_000);
+  assert.ok(uiLookup, "UI lookup via importedMsg.alert.runId finds the imported trace");
+  assert.equal(uiLookup.id, importedTraces[0].id);
+
   // Rebound chat and run allow trace lookup by authorized card text and rebound chatId on target.
   const byTopic = queryTraces(target, committed.targetBotId, { query: "dentist" }, ts + 60_000);
   assert.equal(byTopic.length, 1);
   assert.equal(byTopic[0].delivery.chatId, importedTraces[0].delivery.chatId);
   const byChat = queryTraces(target, committed.targetBotId, { chatId: importedTraces[0].delivery.chatId }, ts + 60_000);
   assert.equal(byChat.length, 1);
+
+  // Stale nested alert.runId (left at pre-collision srcRunId) breaks UI lookup and MUST fail receipt verification.
+  const reboundAlertRunId = importedMsg.alert.runId;
+  importedMsg.alert = { ...importedMsg.alert, runId: srcRunId };
+  assert.equal(findTrace(target, committed.targetBotId, importedMsg.alert.runId, ts + 60_000), null, "stale alert.runId misses trace");
+  const staleCardReadBack = readBackImportedBot(target, { targetBotId: committed.targetBotId, skillNames: [] });
+  const staleCardReceipt = verifyTransferReceipt(bundle.manifest, staleCardReadBack);
+  assert.equal(staleCardReceipt.ok, false, "stale nested msg.alert.runId must fail transfer receipt verification");
+  importedMsg.alert = { ...importedMsg.alert, runId: reboundAlertRunId };
 
   // Tampering with traces.jsonl on target so bots[] is left unremapped ("pip") fails receipt verification.
   const tracePath = join(target.dir, "memory", committed.targetBotId, TRACES_FILE);

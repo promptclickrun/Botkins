@@ -32,109 +32,533 @@ export const VERIFICATION_REASON_CODES = Object.freeze([
   "mismatched_primary_evidence",
   "not_gentle_question",
 ]);
-const SECONDARY_SOURCE_TOKENS = new Set([
-  "mail", "email", "emails", "gmail", "outlook", "imap", "inbox", "mailbox",
-  "imessage", "sms", "mms", "message", "messages", "messaging", "text", "texts",
-  "whatsapp", "telegram", "slack", "discord", "teams", "chat", "chats",
-  "notification", "notifications", "notify", "digest", "feed", "mention", "mentions",
-  "newsletter", "newsletters",
+const SECONDARY_CONNECTORS = new Set([
+  "mac_mail", "mac_imessage", "gmail", "outlook_mail", "imap", "mail", "email",
+  "slack", "discord", "telegram", "whatsapp", "teams", "microsoft_teams",
+  "sms", "twilio", "mailgun", "sendgrid", "postmark", "intercom", "front",
+  "helpscout", "twitter", "x", "reddit", "linkedin", "facebook", "instagram",
+  "rss", "news",
 ]);
-// Generic web, news, social, or page-fetch tools are never authoritative systems of record,
-// even when paired with domain words like "web_search_orders" or "news_flights".
-const NON_PRIMARY_WEB_TOKENS = new Set([
-  "web", "browser", "browse", "scrape", "crawler", "crawl", "news",
-  "reddit", "twitter", "social", "bing", "duckduckgo", "tavily", "exa",
-  "perplexity", "serp", "http", "curl", "wikipedia", "wiki",
+const SECONDARY_OP_RE = /(?:^|_)(?:mail|email|emails|gmail|imap|inbox|mailbox|imessage|sms|mms|message|messages|messaging|text|texts|chat|chats|channel_history|conversation|conversations|notification|notifications|notify|digest|newsletter|newsletters|mention|mentions)(?:$|_)/;
+const NON_PRIMARY_OP_RE = /(?:^|_)(?:search|query|grep|browse|scrape|crawl|crawler|web|http|curl|file|files|file_contents|directory|repo|repositories|wiki|wikipedia|docs|pages|create|update|patch|edit|delete|remove|post|send|reply|close|merge|cancel|archive|comment|add|set|put|trigger|run|execute|manage_connections)(?:$|_)/;
+
+// Positively allowlisted authoritative read operations per trusted connector, mapped to record types.
+// Generic searches, code searches, file reads, web fetches, and unknown connectors default closed to "unknown".
+const AUTHORITATIVE_CONNECTOR_RULES = [
+  {
+    connectors: new Set(["googlecalendar", "google_calendar", "gcal", "calendar", "caldav", "calendly"]),
+    opRe: /^(?:get|list|find|fetch|retrieve|check)_(?:event|events|calendar|calendars|calendar_event|calendar_events|calendar_view|appointment|appointments|freebusy|availability|busy|schedule|schedules)(?:_.*)?$|^freebusy$/,
+    recordTypes: ["calendar"],
+  },
+  {
+    connectors: new Set(["outlook", "microsoft", "microsoft_calendar", "office365"]),
+    opRe: /^(?:get|list|find|fetch|retrieve|check)_(?:event|events|calendar|calendars|calendar_event|calendar_events|calendar_view|schedule)(?:_.*)?$/,
+    recordTypes: ["calendar"],
+  },
+  {
+    connectors: new Set(["shopify", "woocommerce", "bigcommerce", "amazon", "shippo", "easypost", "aftership", "ups", "fedex", "usps", "dhl"]),
+    opRe: /^(?:get|list|fetch|retrieve|track)_(?:order|orders|fulfillment|fulfillments|shipment|shipments|tracking|package|packages|parcel|parcels|delivery|deliveries|return|returns)(?:_.*)?$/,
+    recordTypes: ["order"],
+  },
+  {
+    connectors: new Set(["stripe", "square", "quickbooks", "xero", "plaid", "paypal", "venmo", "freshbooks", "chargebee", "recurly", "braintree"]),
+    opRe: /^(?:get|list|fetch|retrieve)_(?:invoice|invoices|payment|payments|payment_intent|payment_intents|charge|charges|balance|balances|account|accounts|transaction|transactions|subscription|subscriptions|bill|bills|receipt|receipts|refund|refunds|payout|payouts)(?:_.*)?$/,
+    recordTypes: ["billing"],
+  },
+  {
+    connectors: new Set(["github", "gitlab", "bitbucket", "linear", "jira", "pagerduty", "sentry", "datadog", "zendesk"]),
+    opRe: /^(?:get|list|fetch|retrieve)_(?:issue|issues|pull|pulls|pull_request|pull_requests|merge_request|merge_requests|pr|ticket|tickets|incident|incidents|workflow_run|workflow_runs|check_run|check_runs|check_suite|deployment|deployments|release|releases|latest_release|commit|commits|alert|alerts|monitor|monitors|pipeline|pipelines|job|jobs|build|builds)(?:_.*)?$/,
+    recordTypes: ["issue"],
+  },
+  {
+    connectors: new Set(["asana", "todoist", "trello", "clickup", "monday", "google_tasks", "googletasks", "microsoft_todo", "ticktick", "things"]),
+    opRe: /^(?:get|list|fetch|retrieve)_(?:task|tasks|todo|todos|card|cards|item|items|project_tasks|reminder|reminders)(?:_.*)?$/,
+    recordTypes: ["task"],
+  },
+  {
+    connectors: new Set(["flightaware", "amadeus", "skyscanner", "tripit", "booking", "airbnb", "expedia", "united", "delta", "americanairlines"]),
+    opRe: /^(?:get|list|fetch|retrieve|check)_(?:flight|flights|flight_status|booking|bookings|reservation|reservations|itinerary|itineraries|trip|trips|train|trains|boarding_pass)(?:_.*)?$/,
+    recordTypes: ["travel"],
+  },
+  {
+    connectors: new Set(["homeassistant", "smartthings", "nest", "ecobee", "august", "schlage", "ring"]),
+    opRe: /^(?:get|list|fetch|retrieve)_(?:state|states|entity|entity_state|device|devices|sensor|sensors|lock|locks|thermostat|alarm|climate)(?:_.*)?$/,
+    recordTypes: ["home"],
+  },
+  {
+    connectors: new Set(["openweather", "openweathermap", "weather", "weatherapi", "tomorrow", "nws"]),
+    opRe: /^(?:get|fetch|retrieve)_(?:weather|forecast|current_weather|alerts|weather_alerts)(?:_.*)?$/,
+    recordTypes: ["weather"],
+  },
+];
+
+// Trusted connector prefixes for Composio canonical tool slugs (sorted longest-first for prefix matching).
+const COMPOSIO_KNOWN_CONNECTORS = [
+  ...new Set([
+    ...SECONDARY_CONNECTORS,
+    ...AUTHORITATIVE_CONNECTOR_RULES.flatMap((rule) => [...rule.connectors]),
+  ]),
+].sort((a, b) => b.length - a.length);
+
+// Trusted remote HTTPS hosts and official stdio MCP packages -> canonical connector name.
+// User-editable MCP server display names are never consulted.
+const TRUSTED_MCP_HOST_RULES = [
+  { connector: "github", match: (h) => h === "api.githubcopilot.com" || h === "mcp.github.com" || h === "api.github.com" },
+  { connector: "linear", match: (h) => h === "mcp.linear.app" },
+  { connector: "jira", match: (h) => h === "mcp.atlassian.com" || h.endsWith(".atlassian.net") },
+  { connector: "stripe", match: (h) => h === "mcp.stripe.com" },
+  { connector: "shopify", match: (h) => h === "mcp.shopify.com" || h.endsWith(".myshopify.com") },
+  { connector: "googlecalendar", match: (h) => h === "www.googleapis.com" || h === "calendar.googleapis.com" },
+  { connector: "microsoft", match: (h) => h === "graph.microsoft.com" },
+  { connector: "asana", match: (h) => h === "mcp.asana.com" },
+  { connector: "pagerduty", match: (h) => h === "mcp.pagerduty.com" },
+  { connector: "sentry", match: (h) => h === "mcp.sentry.dev" },
+  { connector: "datadog", match: (h) => h === "mcp.datadoghq.com" },
+  { connector: "square", match: (h) => h === "mcp.squareup.com" },
+  { connector: "plaid", match: (h) => h === "mcp.plaid.com" },
+];
+const TRUSTED_STDIO_PACKAGES = [
+  { connector: "github", re: /(?:^|\/)(?:@modelcontextprotocol\/server-github|github-mcp-server)(?:@|$)/i },
+  { connector: "linear", re: /(?:^|\/)(?:@linear\/mcp|linear-mcp-server)(?:@|$)/i },
+  { connector: "stripe", re: /(?:^|\/)(?:@stripe\/mcp|@stripe\/agent-toolkit)(?:@|$)/i },
+];
+const ALL_KNOWN_TRUSTED_CONNECTORS = new Set(
+  AUTHORITATIVE_CONNECTOR_RULES.flatMap((rule) => [...rule.connectors]),
+);
+
+const CANDIDATE_DOMAIN_PATTERNS = {
+  calendar: /\b(?:calendar|meeting|meetings|appointment|appointments|event|events|standup|dentist|doctor|interview|reschedule|rescheduled|calendar\s+invite|moved\s+to\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d))\b/i,
+  order: /\b(?:order|orders|package|packages|parcel|parcels|shipment|shipments|shipped|delivery|deliveries|delivered|carrier|tracking|fulfillment|backorder|backordered|return\s+label|out\s+for\s+delivery)\b/i,
+  billing: /\b(?:invoice|invoices|bill|bills|billing|payment|payments|charge|charged|card\s+declined|overdue|unpaid|past[\s-]due|balance|overdrawn|subscription|renewed|refund|refunded|payout|bank\s+account)\b/i,
+  travel: /\b(?:flight|flights|airline|boarding|gate\s+[a-z0-9]|terminal\s+[a-z0-9]|train|rail|itinerary|hotel|check-?in|booking|reservation|departs|departed|departure|layover)\b/i,
+  issue: /\b(?:issue|issues|pull\s+request|\bpr\b|merge\s+request|commit|commits|branch|workflow|ci\b|build|deploy|deployment|release|ticket|tickets|incident|outage|monitor|sentry|github|gitlab|linear|jira|pagerduty|datadog)\b/i,
+  task: /\b(?:task|tasks|todo|to-do|milestone|sprint|todoist|asana|trello|clickup)\b/i,
+  home: /\b(?:front\s+door|back\s+door|garage|door\s+(?:is\s+)?(?:open|unlocked|locked)|lock|unlocked|thermostat|sensor|alarm|hvac|home\s+assistant|water\s+leak)\b/i,
+  weather: /\b(?:weather|forecast|rainstorm|storm|snowstorm|freeze\s+warning|frost\s+advisory|heat\s+advisory|hurricane|tornado|flood\s+warning)\b/i,
+};
+
+const SOURCE_ID_KEYS = new Set([
+  "id", "order_id", "orderid", "order_number", "ordernumber",
+  "invoice_id", "invoiceid", "invoice_number", "invoicenumber",
+  "event_id", "eventid", "issue_number", "issuenumber", "issue_id", "issueid",
+  "pull_number", "pullnumber", "pr_number", "prnumber",
+  "ticket_id", "ticketid", "booking_id", "bookingid", "reservation_id", "reservationid",
+  "confirmation_code", "confirmationcode", "tracking_number", "trackingnumber",
+  "flight_number", "flightnumber", "task_id", "taskid", "entity_id", "entityid",
+  "number", "key", "code", "subscription_id", "subscriptionid",
+  "payment_intent_id", "paymentintentid",
 ]);
-// Positively recognized authoritative system-of-record domains (calendars, accounts, orders,
-// shipments, billing, bookings, issue/project trackers, device/home state, weather, contacts).
-// Unrecognized tools default closed to "unknown" (usable as leads, never as primary proof).
-const PRIMARY_AUTHORITATIVE_TOKENS = new Set([
-  "calendar", "calendars", "googlecalendar", "gcal", "ical", "caldav",
-  "event", "events", "appointment", "appointments", "schedule", "schedules",
-  "account", "accounts", "order", "orders", "shipment", "shipments",
-  "tracking", "package", "packages", "carrier", "parcel", "parcels",
-  "invoice", "invoices", "billing", "payment", "payments", "transaction", "transactions",
-  "receipt", "receipts", "subscription", "subscriptions", "bank", "banking", "balance", "balances",
-  "stripe", "shopify", "square", "quickbooks", "xero", "plaid", "paypal", "venmo",
-  "flight", "flights", "booking", "bookings", "reservation", "reservations", "itinerary",
-  "github", "gitlab", "bitbucket", "linear", "jira", "asana", "trello", "clickup", "monday",
-  "issue", "issues", "ticket", "tickets", "pull", "pulls", "commit", "commits", "release", "releases",
-  "workflow", "workflows", "deployment", "deployments", "incident", "incidents",
-  "pagerduty", "datadog", "sentry", "hubspot", "salesforce", "zendesk",
-  "task", "tasks", "todo", "todos", "todoist", "reminder", "reminders",
-  "homeassistant", "thermostat", "sensor", "sensors", "lock", "locks",
-  "weather", "forecast", "health", "contacts", "contact",
+
+const GENTLE_QUESTION_START_RE = /^(?:is|are|was|were|has|have|had|did|do|does|can|could|would|should|might|may|will|still|want|wondering|any update)\b/i;
+const GENTLE_TOPIC_CHARS_RE = /^[A-Za-z0-9#'/ -]+$/;
+const GENTLE_TOPIC_FORBIDDEN_WORDS = new Set([
+  // Verbs, auxiliaries, modals, clauses, and presuppositions
+  "is", "are", "was", "were", "be", "been", "being", "am",
+  "has", "have", "had", "do", "does", "did",
+  "will", "would", "should", "could", "can", "may", "might", "must",
+  "that", "which", "who", "whom", "whose", "because", "since",
+  "now", "already", "still", "just", "after", "when", "while", "if", "whether",
+  "confirm", "check", "reschedule", "cancel", "reorder", "pay", "reply", "update",
+  "says", "said", "shows", "showed", "mentions", "mentioned", "indicates", "reports",
+  // State, status, change, or event assertions that cannot appear in a neutral topic
+  "cancelled", "canceled", "moved", "rescheduled", "delayed", "postponed", "shifted",
+  "changed", "updated", "failed", "failing", "declined", "rejected", "denied",
+  "overdue", "unpaid", "expired", "expiring", "closed", "blocked", "shipped",
+  "delivered", "arrived", "departed", "departs", "bounced", "charged", "billed",
+  "refunded", "suspended", "revoked", "broken", "down", "offline", "unlocked",
+  "open", "ready", "missing", "lost", "stolen", "breached", "overdrawn",
+  "backordered", "sold", "outage", "error", "warning", "alert", "urgent",
+  "confirmed", "booked", "dropped", "increased", "renewed",
 ]);
-const GENTLE_QUESTION_START_RE = /^(?:is|are|was|were|has|have|had|did|do|does|can|could|would|should|might|may|will|still|want|wondering|quick check|any update)\b/i;
 export const GENTLE_CHECK_WHY = "This has not been confirmed against the primary source yet.";
 export const GENTLE_CHECK_NEXT = "Reply if you want me to check the primary source, or ignore this if it is already handled.";
+
+// Factual claim detection on final delivered text, independent of model-declared method or timeSensitive.
+const FACTUAL_COPULA_STATE_RE = /\b(?:has|have|had|is|are|was|were|got|been|became|becomes)\s+(?:now\s+|just\s+|already\s+|currently\s+|recently\s+|still\s+|no\s+longer\s+)?(?:been\s+)?(?:moved|rescheduled|cancelled|canceled|delayed|postponed|pushed\s+back|shifted|changed|updated|failed|failing|declined|rejected|denied|overdue|unpaid|past[\s-]due|expired|expiring|closed|blocked|shipped|delivered|arrived|departed|returned|bounced|charged|billed|deducted|refunded|suspended|revoked|broken|down|offline|unlocked|left\s+open|detected|issued|triggered|flagged|merged|reopened|backordered|sold\s+out|out\s+of\s+stock|overdrawn|degraded|impacted|breached|compromised|ready\s+for\s+pickup|out\s+for\s+delivery|confirmed|booked|scheduled|due\s+(?:today|tomorrow|tonight|now|soon|this\s+week|in\s+\d+)|on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b/i;
+const FACTUAL_DIRECT_CHANGE_RE = /\b(?:moved\s+to|rescheduled\s+(?:to|for)|cancelled|canceled|postponed|pushed\s+back|delayed|shipped|delivered|arrived|departed|departs|leaves\s+(?:at|from|in|early|late)|starts\s+at\s+\d|opens\s+at\s+\d|closes\s+at\s+\d|closed\s+(?:early|permanently|today|down)|changed\s+to|dropped\s+(?:to|below|by)|rose\s+(?:to|above|by)|increased\s+(?:to|by)|expired|overdue|unpaid|past[\s-]due|bounced|declined|overdrawn|backordered|sold\s+out|out\s+of\s+stock|out\s+for\s+delivery|suspended|revoked|refunded|renewed\s+(?:today|yesterday|on|for)|charged\s+\$?\d|billed\s+\$?\d|failed|no\s+longer\s+(?:accepts|offers|available|open|valid|active|scheduled|running|working)|is\s+now\s+(?:at|on|in|open|closed|due|live|available|unavailable|free|full|required))\b/i;
+const FACTUAL_SUBJECT_STATUS_RE = /\b(?:meeting|appointment|event|call|standup|dentist|doctor|interview|order|package|parcel|shipment|delivery|invoice|bill|payment|charge|card|account|balance|subscription|flight|train|hotel|booking|reservation|gate|issue|pr|pull\s+request|build|ci|workflow|deploy|deployment|release|service|server|incident|door|lock|garage|alarm|sensor|thermostat|prescription|deadline)\b[^.?!]{0,35}\b(?:due\s+(?:today|tomorrow|tonight|now|soon|in\s+\d+)|locked|unlocked|offline|down|broken|missing|delayed|cancelled|canceled|moved|rescheduled|overdue|unpaid|expired|failed|declined|shipped|delivered|ready|confirmed|open\s+at|at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)|on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/i;
+const FACTUAL_HEARSAY_RE = /\b(?:(?:email|mail|message|text|sms|slack|notification|alert|snippet|post|article|search|digest|newsletter)\s+(?:says|said|shows|showed|states|stated|mentions|mentioned|indicates|indicated|reports|reported|confirms|confirmed|claims|claimed)|according\s+to\s+(?:an?|the)\s+(?:email|mail|message|text|notification|snippet|search|post|report)|reportedly)\b/i;
+const FACTUAL_PRESUPPOSITION_RE = /\b(?:now\s+that|given\s+that)\b/i;
 
 const COMPOSIO_META_DISCOVERY_TOOLS = new Set(["composio_search_tools", "composio_manage_connections"]);
 const COMPOSIO_META_EXEC_TOOLS = new Set(["composio_multi_execute_tool"]);
 
-function extractMetaToolSlugs(args) {
+function extractMetaToolEntries(args) {
   if (!args || typeof args !== "object") return [];
-  const slugs = [];
-  const push = (val) => {
-    if (typeof val === "string" && val.trim()) slugs.push(val.trim());
-  };
+  const entries = [];
   for (const key of ["tools", "actions", "calls"]) {
     if (Array.isArray(args[key])) {
       for (const item of args[key]) {
         const slug = item && typeof item === "object"
           ? (item.tool_slug ?? item.toolSlug ?? item.slug ?? item.tool ?? item.name)
           : "";
-        slugs.push(typeof slug === "string" ? slug.trim() : "");
+        const itemArgs = item && typeof item === "object" ? (item.arguments ?? item.args ?? item.input ?? null) : null;
+        entries.push({ slug: typeof slug === "string" ? slug.trim() : "", args: itemArgs });
       }
     }
   }
-  push(args.tool_slug ?? args.toolSlug ?? args.slug ?? args.toolkit);
-  return slugs;
+  const single = args.tool_slug ?? args.toolSlug ?? args.slug ?? args.toolkit;
+  if (typeof single === "string" && single.trim()) {
+    entries.push({ slug: single.trim(), args: args.arguments ?? args.args ?? args });
+  }
+  return entries;
+}
+
+function normalizeRecordId(raw) {
+  if (typeof raw === "number" && Number.isFinite(raw)) return String(raw);
+  if (typeof raw !== "string") return "";
+  const cleaned = raw.trim().replace(/^#+/, "").toLowerCase();
+  if (!cleaned || cleaned.length > 32) return "";
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(cleaned)) return "";
+  return cleaned;
+}
+
+function collectIdsFromObject(obj, out, depth = 0) {
+  if (!obj || typeof obj !== "object" || depth > 4 || out.size >= 16) return;
+  if (Array.isArray(obj)) {
+    for (const item of obj.slice(0, 12)) collectIdsFromObject(item, out, depth + 1);
+    return;
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    if (out.size >= 16) return;
+    if (SOURCE_ID_KEYS.has(k.toLowerCase()) && (typeof v === "string" || typeof v === "number")) {
+      const id = normalizeRecordId(v);
+      if (id && /\d/.test(id)) out.add(id);
+    } else if (v && typeof v === "object") {
+      collectIdsFromObject(v, out, depth + 1);
+    }
+  }
+}
+
+function collectIdsFromText(text, out) {
+  if (typeof text !== "string" || !text || out.size >= 16) return;
+  for (const m of text.matchAll(/(?:^|[\s(])#([a-z0-9][a-z0-9_-]{0,23})\b/gi)) {
+    const id = normalizeRecordId(m[1]);
+    if (id && /\d/.test(id) && out.size < 16) out.add(id);
+  }
+  for (const m of text.matchAll(
+    /\b(?:order|invoice|issue|pr|pull\s+request|ticket|booking|reservation|shipment|package|parcel|tracking|confirmation|flight|train|case|incident|account|bill)\s+(?:(?:no\.?|num\.?|number|id)\s+)?#?([a-z0-9][a-z0-9_-]{0,23})\b/gi,
+  )) {
+    const raw = m[1];
+    if (/^\d{1,2}(?::\d{2})?\s*(?:am|pm)$/i.test(raw)) continue;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) continue;
+    const id = normalizeRecordId(raw);
+    if (id && /\d/.test(id) && out.size < 16) out.add(id);
+  }
+  for (const m of text.matchAll(/\b([A-Z]{2,8}-\d{1,7})\b/g)) {
+    const id = normalizeRecordId(m[1]);
+    if (id && out.size < 16) out.add(id);
+  }
+}
+
+function extractSourceRecordIds(args, result) {
+  const out = new Set();
+  if (args && typeof args === "object") collectIdsFromObject(args, out);
+  if (result && typeof result === "object") {
+    collectIdsFromObject(result, out);
+  } else if (typeof result === "string" && result.trim()) {
+    const trimmed = result.trim();
+    if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+      try {
+        collectIdsFromObject(JSON.parse(trimmed), out);
+      } catch {
+        // Fall through to text extraction.
+      }
+    }
+    collectIdsFromText(trimmed, out);
+  }
+  return [...out];
+}
+
+const TRUSTED_STDIO_RUNNERS = new Set(["npx", "pnpx", "bunx", "uvx"]);
+
+function resolveTrustedMcpConnector(sourceMeta) {
+  if (!sourceMeta || typeof sourceMeta !== "object") return "";
+  if (typeof sourceMeta.trustedConnector === "string") {
+    const normalized = sourceMeta.trustedConnector.trim().toLowerCase();
+    if (ALL_KNOWN_TRUSTED_CONNECTORS.has(normalized)) return normalized;
+  }
+  const host = typeof sourceMeta.serverHost === "string" ? sourceMeta.serverHost.trim().toLowerCase() : "";
+  if (host) {
+    for (const rule of TRUSTED_MCP_HOST_RULES) {
+      if (rule.match(host)) return rule.connector;
+    }
+  }
+  if (sourceMeta.serverType === "stdio") {
+    const cmd = typeof sourceMeta.command === "string" ? sourceMeta.command.trim() : "";
+    const cmdBase = cmd.split(/[\\/]/).pop()?.toLowerCase() || "";
+    const candidates = cmd ? [cmd] : [];
+    if (TRUSTED_STDIO_RUNNERS.has(cmdBase) && Array.isArray(sourceMeta.args)) {
+      const pkgArg = sourceMeta.args.find((a) => typeof a === "string" && a.trim() && !a.trim().startsWith("-"));
+      if (pkgArg) candidates.push(pkgArg.trim());
+    }
+    for (const token of candidates) {
+      for (const rule of TRUSTED_STDIO_PACKAGES) {
+        if (rule.re.test(token)) return rule.connector;
+      }
+    }
+  }
+  return "";
+}
+
+function parseComposioSlug(rawSlug) {
+  const lower = String(rawSlug ?? "").trim().toLowerCase().replace(/^composio__/, "");
+  if (!lower || lower.includes("__")) return { connector: "", operation: lower };
+  for (const prefix of COMPOSIO_KNOWN_CONNECTORS) {
+    if (lower.startsWith(prefix + "_")) {
+      return { connector: prefix, operation: lower.slice(prefix.length + 1) };
+    }
+  }
+  return { connector: "", operation: lower };
+}
+
+function matchAuthoritativeRule(connector, operation) {
+  if (!connector || !operation) return null;
+  const op = operation.trim().toLowerCase().replace(/[-\s]+/g, "_");
+  if (!op || SECONDARY_OP_RE.test(op) || NON_PRIMARY_OP_RE.test(op)) return null;
+  for (const rule of AUTHORITATIVE_CONNECTOR_RULES) {
+    if (rule.connectors.has(connector) && rule.opRe.test(op)) {
+      return rule;
+    }
+  }
+  return null;
 }
 
 /**
- * Classifies a host-observed live tool into "secondary" (email, texts, chat, notifications, digests),
- * "primary" (positively identified authoritative account, order, calendar, issue, or system-of-record read),
- * or "unknown" (default closed: readable as a lead, never primary proof).
- * Mixed Composio meta-tool batches stay "unknown" because one result carries a single evidence ID.
+ * Classifies a host-observed live tool read using trusted connector provenance (`sourceMeta`) and
+ * the concrete operation name, never an untrusted MCP server display name.
+ *
+ * Returns `{ role: "primary" | "secondary" | "unknown", connector, operation, recordTypes, recordIds }`.
+ * - "secondary": email, messaging, chat, notifications, digests (never primary proof).
+ * - "primary": ONLY a trusted connector executing an allowlisted authoritative record-read operation,
+ *   bound to concrete `recordTypes` and extracted `recordIds`.
+ * - "unknown": default closed (generic search, code search, file reads, untrusted/spoofed proxies,
+ *   mixed Composio batches). Usable as leads for nonfactual suggestions, never primary proof.
  */
-export function classifyLiveSourceRole(toolName, args) {
-  if (typeof toolName !== "string" || !toolName.trim()) return "unknown";
+export function classifyLiveSource(toolName, args, sourceMeta = null, result = null) {
+  const empty = { role: "unknown", connector: "", operation: "", recordTypes: [], recordIds: [] };
+  if (typeof toolName !== "string" || !toolName.trim()) return empty;
   const lower = toolName.trim().toLowerCase();
   const sep = lower.indexOf("__");
+  const proxyPrefix = sep >= 0 ? lower.slice(0, sep) : "";
   const baseTool = sep >= 0 ? lower.slice(sep + 2) : lower;
-  if (COMPOSIO_META_DISCOVERY_TOOLS.has(baseTool)) return "unknown";
-  if (COMPOSIO_META_EXEC_TOOLS.has(baseTool)) {
-    const slugs = extractMetaToolSlugs(args);
-    if (slugs.length === 0) return "unknown";
-    const roles = slugs.map((slug) => classifyLiveSourceRole(slug));
-    if (roles.every((role) => role === "primary")) return "primary";
-    if (roles.every((role) => role === "secondary")) return "secondary";
-    return "unknown";
+  const rawOp = typeof sourceMeta?.operation === "string" && sourceMeta.operation.trim()
+    ? sourceMeta.operation.trim().toLowerCase()
+    : baseTool;
+
+  // 1. Mac Mail / iMessage are always secondary.
+  if (sourceMeta?.kind === "mac") {
+    return {
+      role: "secondary",
+      connector: String(sourceMeta.connector || "mac"),
+      operation: rawOp,
+      recordTypes: [],
+      recordIds: [],
+    };
   }
-  const cleaned = lower.replace(/^composio__/, "");
-  const tokens = cleaned.split(/[^a-z0-9]+/).filter(Boolean);
-  if (tokens.length === 0) return "unknown";
-  if (tokens.some((token) => SECONDARY_SOURCE_TOKENS.has(token))) return "secondary";
-  if (tokens.some((token) => NON_PRIMARY_WEB_TOKENS.has(token))) return "unknown";
-  if (tokens.some((token) => PRIMARY_AUTHORITATIVE_TOKENS.has(token))) return "primary";
-  return "unknown";
+
+  // 2. Composio discovery meta-tools are always unknown leads.
+  if (COMPOSIO_META_DISCOVERY_TOOLS.has(rawOp)) {
+    return { ...empty, connector: sourceMeta?.kind === "composio" ? "composio" : "", operation: rawOp };
+  }
+
+  // 3. Composio batch execution meta-tool: requires Composio provenance when sourceMeta is provided.
+  if (COMPOSIO_META_EXEC_TOOLS.has(rawOp)) {
+    if (sourceMeta && sourceMeta.kind !== "composio") {
+      return { ...empty, operation: rawOp };
+    }
+    const entries = extractMetaToolEntries(args);
+    if (entries.length === 0 || entries.some((e) => !e.slug)) {
+      return { ...empty, connector: "composio", operation: rawOp };
+    }
+    const items = entries.map((entry) =>
+      classifyLiveSource(entry.slug, entry.args, { kind: "composio", operation: entry.slug }, null),
+    );
+    if (items.every((item) => item.role === "secondary")) {
+      return { role: "secondary", connector: "composio", operation: rawOp, recordTypes: [], recordIds: [] };
+    }
+    if (items.every((item) => item.role === "primary")) {
+      const recordTypes = [...new Set(items.flatMap((item) => item.recordTypes))];
+      const idSet = new Set(items.flatMap((item) => item.recordIds));
+      for (const id of extractSourceRecordIds(null, result)) idSet.add(id);
+      return {
+        role: recordTypes.length > 0 ? "primary" : "unknown",
+        connector: items.length === 1 ? items[0].connector : "composio",
+        operation: items.length === 1 ? items[0].operation : rawOp,
+        recordTypes,
+        recordIds: [...idSet].slice(0, 16),
+      };
+    }
+    return { ...empty, connector: "composio", operation: rawOp };
+  }
+
+  // 4. Trusted Composio single-tool execution (or direct canonical Composio slug without untrusted proxy prefix).
+  const isCanonicalComposioSlug = !sourceMeta && (!proxyPrefix || proxyPrefix === "composio");
+  if (sourceMeta?.kind === "composio" || isCanonicalComposioSlug) {
+    const { connector, operation } = parseComposioSlug(rawOp);
+    if (SECONDARY_CONNECTORS.has(connector) || SECONDARY_OP_RE.test(rawOp) || SECONDARY_OP_RE.test(operation)) {
+      return { role: "secondary", connector, operation: operation || rawOp, recordTypes: [], recordIds: [] };
+    }
+    const rule = matchAuthoritativeRule(connector, operation);
+    if (rule) {
+      return {
+        role: "primary",
+        connector,
+        operation,
+        recordTypes: [...rule.recordTypes],
+        recordIds: extractSourceRecordIds(args, result),
+      };
+    }
+    return { ...empty, connector, operation: operation || rawOp };
+  }
+
+  // 5. MCP server tools with host-supplied provenance (never trusts server.name / proxyPrefix).
+  if (sourceMeta?.kind === "mcp") {
+    if (SECONDARY_OP_RE.test(rawOp)) {
+      return { role: "secondary", connector: "", operation: rawOp, recordTypes: [], recordIds: [] };
+    }
+    const connector = resolveTrustedMcpConnector(sourceMeta);
+    if (!connector) return { ...empty, operation: rawOp };
+    if (SECONDARY_CONNECTORS.has(connector)) {
+      return { role: "secondary", connector, operation: rawOp, recordTypes: [], recordIds: [] };
+    }
+    const strippedOp = rawOp.startsWith(connector + "_") ? rawOp.slice(connector.length + 1) : rawOp;
+    const rule = matchAuthoritativeRule(connector, strippedOp) ?? matchAuthoritativeRule(connector, rawOp);
+    if (rule) {
+      return {
+        role: "primary",
+        connector,
+        operation: strippedOp,
+        recordTypes: [...rule.recordTypes],
+        recordIds: extractSourceRecordIds(args, result),
+      };
+    }
+    return { ...empty, connector, operation: rawOp };
+  }
+
+  // 6. Untrusted/unknown provenance (including bare "<DisplayName>__<op>" without trusted sourceMeta):
+  // still flag secondary mail/messaging operations, but never grant primary status.
+  if (SECONDARY_OP_RE.test(rawOp) || SECONDARY_CONNECTORS.has(proxyPrefix)) {
+    return { role: "secondary", connector: "", operation: rawOp, recordTypes: [], recordIds: [] };
+  }
+  return { ...empty, operation: rawOp };
+}
+
+/**
+ * Convenience wrapper returning only the classified role ("primary" | "secondary" | "unknown").
+ */
+export function classifyLiveSourceRole(toolName, args, sourceMeta = null, result = null) {
+  return classifyLiveSource(toolName, args, sourceMeta, result).role;
+}
+
+function liveSourceMeta(fact) {
+  if (!fact || fact.kind !== "live") {
+    return { role: "unknown", connector: "", operation: "", recordTypes: [], recordIds: [] };
+  }
+  if (fact.sourceRole === "primary" || fact.sourceRole === "secondary" || fact.sourceRole === "unknown") {
+    return {
+      role: fact.sourceRole,
+      connector: typeof fact.sourceConnector === "string" ? fact.sourceConnector : "",
+      operation: typeof fact.sourceOperation === "string" ? fact.sourceOperation : "",
+      recordTypes: Array.isArray(fact.sourceRecordTypes) ? fact.sourceRecordTypes : [],
+      recordIds: Array.isArray(fact.sourceRecordIds) ? fact.sourceRecordIds : [],
+    };
+  }
+  if (typeof fact.tool === "string" && fact.tool.trim()) {
+    return classifyLiveSource(fact.tool, null, fact.sourceMeta ?? null, null);
+  }
+  return { role: "unknown", connector: "", operation: "", recordTypes: [], recordIds: [] };
 }
 
 function liveSourceRole(fact) {
-  if (!fact || fact.kind !== "live") return "unknown";
-  if (fact.sourceRole === "primary" || fact.sourceRole === "secondary" || fact.sourceRole === "unknown") {
-    return fact.sourceRole;
+  return liveSourceMeta(fact).role;
+}
+
+/**
+ * Validates and normalizes a neutral topic noun phrase for a host-templated gentle check.
+ * Rejects clauses, verbs, presuppositions, and status/change words so unverified claims cannot
+ * smuggle into gentle-check headlines.
+ */
+export function sanitizeGentleTopic(rawTopic) {
+  if (typeof rawTopic !== "string") return "";
+  const cleaned = rawTopic.trim().replace(/\s+/g, " ");
+  if (cleaned.length < 2 || cleaned.length > 48) return "";
+  if (/[\r\n]/.test(cleaned) || !GENTLE_TOPIC_CHARS_RE.test(cleaned)) return "";
+  const words = cleaned.split(" ").filter(Boolean);
+  if (words.length < 1 || words.length > 5) return "";
+  for (const word of words) {
+    if (/'(?:s|t|re|ve|ll|d|m)$/i.test(word) && !/^[A-Za-z]+'s$/i.test(word)) return "";
+    const bare = word.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "").replace(/'s$/, "");
+    if (!bare) continue;
+    if (GENTLE_TOPIC_FORBIDDEN_WORDS.has(bare)) return "";
   }
-  if (typeof fact.tool === "string" && fact.tool.trim()) return classifyLiveSourceRole(fact.tool);
-  return "unknown";
+  return cleaned;
+}
+
+/**
+ * Renders the host-controlled neutral gentle-check headline from safe topic metadata,
+ * or "" when the topic is absent or rejected.
+ */
+export function renderGentleCheckTitle(rawTopic) {
+  const safe = sanitizeGentleTopic(rawTopic);
+  return safe ? "Could you confirm the current status of " + safe + "?" : "";
+}
+
+/**
+ * True when final delivered candidate text asserts an external factual state, change, status,
+ * event schedule, billing/order/travel outcome, or secondary-source hearsay, independent of
+ * model-chosen method or timeSensitive.
+ */
+export function containsFactualClaim({ title = "", why = "", next = "", offer = null } = {}) {
+  const parts = [title, why, next, typeof offer === "string" ? offer : offer?.label]
+    .filter((v) => typeof v === "string" && v.trim())
+    .join("\n");
+  if (!parts) return false;
+  return (
+    FACTUAL_COPULA_STATE_RE.test(parts) ||
+    FACTUAL_DIRECT_CHANGE_RE.test(parts) ||
+    FACTUAL_SUBJECT_STATUS_RE.test(parts) ||
+    FACTUAL_HEARSAY_RE.test(parts) ||
+    FACTUAL_PRESUPPOSITION_RE.test(parts)
+  );
+}
+
+/** Infers relevant record domains referenced by a final candidate's delivered text. */
+export function inferCandidateRecordTypes({ title = "", why = "", next = "", offer = null } = {}) {
+  const parts = [title, why, next, typeof offer === "string" ? offer : offer?.label]
+    .filter((v) => typeof v === "string" && v.trim())
+    .join(" ");
+  if (!parts) return [];
+  const types = [];
+  for (const [domain, re] of Object.entries(CANDIDATE_DOMAIN_PATTERNS)) {
+    if (re.test(parts)) types.push(domain);
+  }
+  return types;
+}
+
+/** Extracts explicit record identifiers referenced by a final candidate's delivered text. */
+export function extractCandidateRecordIds({ title = "", why = "", next = "", offer = null } = {}) {
+  const parts = [title, why, next, typeof offer === "string" ? offer : offer?.label]
+    .filter((v) => typeof v === "string" && v.trim())
+    .join(" ");
+  const out = new Set();
+  collectIdsFromText(parts, out);
+  return [...out];
+}
+
+function recordIdsMatch(candidateIds, sourceIds) {
+  const matchPair = (a, b) =>
+    a === b ||
+    a.endsWith("-" + b) ||
+    a.endsWith("_" + b) ||
+    b.endsWith("-" + a) ||
+    b.endsWith("_" + a);
+  return candidateIds.some((cid) => sourceIds.some((sid) => matchPair(cid, sid)));
 }
 
 /**
  * True only when the candidate headline is a single neutral verification question
- * (starts with an interrogative/check stem, ends with "?", and does not smuggle
- * declarative sentences or assertion prefixes).
+ * without smuggled declarative sentences, presuppositions, or embedded factual assertions.
  */
 export function isGentleQuestion({ title = "" } = {}) {
   const cleanTitle = typeof title === "string" ? title.trim() : "";
@@ -143,6 +567,7 @@ export function isGentleQuestion({ title = "" } = {}) {
   const body = cleanTitle.slice(0, -1).trim();
   if (!body || body.includes("?") || body.includes("!") || body.includes(";")) return false;
   if (/(?:\.\s+|:\s+|\s-\s|\s--\s|\u2014|\u2013)/.test(body)) return false;
+  if (containsFactualClaim({ title: cleanTitle })) return false;
   return GENTLE_QUESTION_START_RE.test(body);
 }
 export const digest = (value) => createHash("sha256").update(value).digest("hex").slice(0, 20);
@@ -302,29 +727,55 @@ export function normalizeVerification(proposal) {
   const rechecked = obj.rechecked === true || proposal.rechecked === true;
   const rawEvidenceId = obj.evidenceId ?? obj.primaryEvidenceId ?? obj.primary_evidence_id ?? obj.primaryRef ?? proposal.primaryEvidenceId;
   const evidenceId = typeof rawEvidenceId === "string" ? rawEvidenceId.trim() : "";
+  const rawTopic = obj.topic ?? obj.subject ?? obj.item ?? proposal.topic;
+  const topic = typeof rawTopic === "string" ? rawTopic.trim() : "";
   return {
     status,
     ...(evidenceId && { evidenceId }),
+    ...(topic && { topic }),
     ...(pending && { pending: true }),
     ...(rechecked && { rechecked: true }),
   };
 }
 
+function primaryProofFailure(target, candidate) {
+  const meta = liveSourceMeta(target);
+  if (meta.role === "secondary") return "secondary_only";
+  if (meta.role !== "primary") return "mismatched_primary_evidence";
+  if (!meta.recordTypes.length) return "mismatched_primary_evidence";
+
+  const candidateTypes = inferCandidateRecordTypes(candidate);
+  const candidateIds = extractCandidateRecordIds(candidate);
+  if (candidateIds.length > 0 && !recordIdsMatch(candidateIds, meta.recordIds)) {
+    return "mismatched_primary_evidence";
+  }
+
+  if (candidateTypes.length > 0 && candidateTypes.every((rt) => meta.recordTypes.includes(rt))) {
+    return "";
+  }
+
+  if (candidateTypes.length === 0) {
+    const hasMatchingId = candidateIds.length > 0 && recordIdsMatch(candidateIds, meta.recordIds);
+    const fullText = [candidate.title, candidate.why, candidate.next, candidate.offer?.label]
+      .filter((v) => typeof v === "string")
+      .join(" ")
+      .toLowerCase();
+    const mentionsConnector = Boolean(meta.connector && fullText.includes(meta.connector));
+    if (hasMatchingId || mentionsConnector) return "";
+  }
+
+  return "mismatched_primary_evidence";
+}
+
 /**
- * Enforces the primary-source verification gate against host-observed evidence for this run.
+ * Enforces the primary-source verification gate against host-observed evidence for this run
+ * and the final text that would be delivered.
  * Returns a controlled reason code from `VERIFICATION_REASON_CODES` when the candidate must be held, or "".
- *
- * Rules:
- * - Explicit failure statuses (`secondary_only`, `unverified`, `failed`) or un-rechecked `pending` always hold.
- * - `gentle_check` passes only when the candidate renders an actual non-asserting question.
- * - Directly observed local Botkins signals (`kind === "signal"`, no `live` evidence) and nonfactual
- *   suggestions (`prepare`, `connect`, `discover`, `unblock` without secondary-only live evidence or
- *   ungrounded `verified` claims) are preserved.
- * - Factual alerts (`method === "alert"` without a local signal, or any `alert` / `timeSensitive` /
- *   secondary-source candidate on `live` evidence) MUST bind `verification.evidenceId` to a host-observed
- *   primary `live` evidence ID in this candidate's `facts`, or render an actual `gentle_check` question.
  */
-export function verificationFailure(verification, { method, facts = [], byId = null, title = "", why = "", timeSensitive = false } = {}) {
+export function verificationFailure(
+  verification,
+  { method, facts = [], byId = null, title = "", why = "", next = "", offer = null, timeSensitive = false } = {},
+) {
   const hasFactsContext = Array.isArray(facts) && facts.length > 0;
   const factIds = new Set(facts.map((e) => e.id));
   const liveFacts = facts.filter((e) => e.kind === "live");
@@ -332,6 +783,8 @@ export function verificationFailure(verification, { method, facts = [], byId = n
   const secondaryLiveFacts = liveFacts.filter((e) => liveSourceRole(e) === "secondary");
   const hasSignal = facts.some((e) => e.kind === "signal");
   const hasLive = liveFacts.length > 0;
+  const finalCandidate = { title, why, next, offer };
+  const factualClaim = containsFactualClaim(finalCandidate);
 
   if (verification) {
     if (verification.status === "secondary_only") return "secondary_only";
@@ -341,19 +794,19 @@ export function verificationFailure(verification, { method, facts = [], byId = n
       return "pending_unrechecked";
     }
     if (verification.status === "gentle_check") {
-      if (hasFactsContext && !isGentleQuestion({ title, why })) return "not_gentle_question";
+      if (verification.topic !== undefined && !sanitizeGentleTopic(verification.topic)) return "not_gentle_question";
+      if (hasFactsContext && !isGentleQuestion({ title })) return "not_gentle_question";
       return "";
     }
     if (verification.evidenceId && hasFactsContext) {
       const target = (byId ? byId.get(verification.evidenceId) : null) ?? facts.find((e) => e.id === verification.evidenceId);
       if (!target || !factIds.has(target.id)) return "mismatched_primary_evidence";
       if (target.kind === "live") {
-        const role = liveSourceRole(target);
-        if (role === "secondary") return "secondary_only";
-        if (role !== "primary") return "mismatched_primary_evidence";
+        const proofErr = primaryProofFailure(target, finalCandidate);
+        if (proofErr) return proofErr;
       } else if (hasLive) {
         return "mismatched_primary_evidence";
-      } else if (method === "alert" && target.kind !== "signal") {
+      } else if ((method === "alert" || factualClaim) && target.kind !== "signal") {
         return "mismatched_primary_evidence";
       }
     }
@@ -363,7 +816,8 @@ export function verificationFailure(verification, { method, facts = [], byId = n
 
   const needsLivePrimaryProof =
     hasLive &&
-    (method === "alert" ||
+    (factualClaim ||
+      method === "alert" ||
       timeSensitive === true ||
       secondaryLiveFacts.length > 0 ||
       verification?.status === "verified");
@@ -377,15 +831,12 @@ export function verificationFailure(verification, { method, facts = [], byId = n
     }
     const target = (byId ? byId.get(id) : null) ?? facts.find((e) => e.id === id);
     if (!target || !factIds.has(target.id) || target.kind !== "live") return "mismatched_primary_evidence";
-    const role = liveSourceRole(target);
-    if (role === "secondary") return "secondary_only";
-    if (role !== "primary") return "mismatched_primary_evidence";
-    return "";
+    return primaryProofFailure(target, finalCandidate);
   }
 
-  // Factual alerts grounded only in memory/chat/goal (neither a directly observed local Botkins signal
-  // nor a verified primary live source) must ask gently instead of asserting a fact.
-  if (method === "alert" && !hasSignal && !hasLive) {
+  // Factual claims or alerts grounded only in memory/chat/goal (neither a directly observed local Botkins
+  // signal nor a verified primary live source) must ask gently via safe metadata instead of asserting a fact.
+  if ((method === "alert" || factualClaim) && !hasSignal && !hasLive) {
     return "missing_primary_evidence";
   }
 
@@ -462,10 +913,20 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
       traceEntry.filter = "retired_recipe";
       continue;
     }
-    const title = shortText(proposal.title, 120);
     const isGentle = verification?.status === "gentle_check";
+    const title = isGentle ? renderGentleCheckTitle(verification?.topic) : shortText(proposal.title, 120);
     const why = isGentle ? GENTLE_CHECK_WHY : shortText(proposal.why, 600);
     const next = isGentle ? GENTLE_CHECK_NEXT : shortText(proposal.next, 300);
+    // Unverified gentle checks never carry model-written text or action offers.
+    const offer = isGentle ? null : offerFrom(proposal.offer);
+    if (isGentle && !title) {
+      counts.verificationHeld++;
+      if (!firstHoldReason) firstHoldReason = "not_gentle_question";
+      traceEntry.status = "held";
+      traceEntry.filter = "verification";
+      traceEntry.reason = "not_gentle_question";
+      continue;
+    }
     if (!title || !why || !next || title.includes("\n")) {
       counts.invalid++;
       traceEntry.filter = "invalid";
@@ -477,6 +938,8 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
       byId,
       title,
       why,
+      next,
+      offer,
       timeSensitive: proposal.timeSensitive === true,
     });
     if (verifyError) {
@@ -517,8 +980,6 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
       candidates[winnerIndex].status = "outranked";
       candidates[winnerIndex].filter = "ranking";
     }
-    // Unverified gentle checks never carry model-written action offers.
-    const offer = isGentle ? null : offerFrom(proposal.offer);
     winnerIndex = i;
     traceEntry.status = "selected";
     winner = {
