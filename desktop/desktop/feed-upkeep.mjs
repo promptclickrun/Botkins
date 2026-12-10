@@ -5,6 +5,7 @@ import {
   appendFileSync,
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -16,9 +17,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { isSensitiveText, scrubText, truncateUtf8Bytes } from "./continuity-guard.mjs";
+import { isOwnerOnlyChat, isSensitiveText, scrubText, truncateUtf8Bytes } from "./continuity-guard.mjs";
 
 function personOf(person) {
   if (!person) return "owner";
@@ -29,9 +30,26 @@ function personOf(person) {
 
 export const FEED_TASTE_FILE = "feed-taste.md";
 export const FEED_TASTE_MAX_BYTES = 1024;
+const FEED_TASTE_CONTENT_MAX_BYTES = FEED_TASTE_MAX_BYTES - 1; // Reserve 1 byte for the trailing newline on disk.
 export const UPKEEP_LEDGER_FILE = "upkeep.jsonl";
 export const IDEA_DEFAULT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 export const UPKEEP_CADENCE_MS = 24 * 60 * 60 * 1000;
+
+function computeRunId(passId, scopes, botId, window) {
+  return createHash("sha256")
+    .update(`${passId}\n${scopes.join(",")}\n${botId ?? ""}\n${window}`)
+    .digest("hex")
+    .slice(0, 24);
+}
+
+function normalizeFeedTasteText(text) {
+  const safeLines = String(text ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => scrubText(line, { multiline: false }))
+    .filter((line) => line && !isSensitiveText(line));
+  return truncateUtf8Bytes(safeLines.join("\n").trim(), FEED_TASTE_CONTENT_MAX_BYTES);
+}
 
 const DONE_TASK_STATUSES = new Set(["done"]);
 const CANCELLED_TASK_STATUSES = new Set(["archived", "cancelled", "canceled"]);
@@ -106,7 +124,7 @@ export function readFeedTaste(ws, botId) {
       if (!n) break;
       offset += n;
     }
-    return truncateUtf8Bytes(bytes.toString("utf8", 0, offset), FEED_TASTE_MAX_BYTES);
+    return truncateUtf8Bytes(bytes.toString("utf8", 0, offset).trim(), FEED_TASTE_CONTENT_MAX_BYTES);
   } catch (error) {
     if (error.code === "ENOENT") return "";
     throw error;
@@ -116,12 +134,7 @@ export function readFeedTaste(ws, botId) {
 }
 
 export function writeFeedTaste(ws, botId, text) {
-  const safeLines = String(text ?? "")
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map((line) => scrubText(line, { multiline: false }))
-    .filter((line) => !isSensitiveText(line));
-  const bounded = truncateUtf8Bytes(safeLines.join("\n").trim(), FEED_TASTE_MAX_BYTES);
+  const bounded = normalizeFeedTasteText(text);
   const filePath = feedTastePath(ws, botId, true);
   const tmp = filePath + "." + randomUUID() + ".tmp";
   try {
@@ -159,7 +172,8 @@ export function readUpkeepLedger(ws, botId) {
 
 export function appendUpkeepLedger(ws, botId, row) {
   const filePath = upkeepLedgerPath(ws, botId, true);
-  const entry = { id: row.id ?? "upkeep-" + randomUUID(), ...row };
+  const promoteId = row.promoteId ?? "promote-" + randomUUID();
+  const entry = { promoteId, ...row };
   appendFileSync(filePath, JSON.stringify(entry) + "\n", { mode: 0o600 });
   return entry;
 }
@@ -185,12 +199,13 @@ function retirementReason(ws, item, now) {
 }
 
 /**
- * Apply §7.4 `workspaceOps` mutations atomically against live workspace state and append ledger inverses.
+ * Apply §7.4 `workspaceOps` mutations atomically against live workspace state,
+ * persist via `ws.save()` FIRST, then append one §7.5 ledger row with inverses.
  */
 export function applyWorkspaceOps(ws, botId, passId, ops, now = Date.now()) {
   const applied = [];
+  const appliedLedgerOps = [];
   const skipped = [];
-  let changed = false;
   for (const op of ops) {
     if (op.kind === "board-retire") {
       const item = (ws.state.board ?? []).find((entry) => entry.id === op.id);
@@ -207,49 +222,79 @@ export function applyWorkspaceOps(ws, botId, passId, ops, now = Date.now()) {
       item.retiredAt = op.patch.retiredAt;
       item.retiredReason = op.patch.retiredReason;
       item.updatedAt = now;
-      changed = true;
-      const row = appendUpkeepLedger(ws, botId, {
-        pass: passId,
-        at: now,
-        kind: "workspace-op",
-        op,
+      appliedLedgerOps.push({
+        kind: "board-retire",
+        id: item.id,
         promotedUpdatedAt: now,
         inverse: op.inverse,
+        summary: scrubText(`Retired idea (${op.patch.retiredReason})`, { multiline: false }).slice(0, 140),
       });
-      applied.push({ id: item.id, reason: op.patch.retiredReason, rowId: row.id });
+      applied.push({ id: item.id, reason: op.patch.retiredReason });
     }
   }
-  if (changed) ws.save();
+  if (appliedLedgerOps.length > 0) {
+    ws.save();
+    const scopes = ["bot"];
+    const window = new Date(now).toISOString().slice(0, 10);
+    const row = appendUpkeepLedger(ws, botId, {
+      promoteId: "promote-" + randomUUID(),
+      runId: computeRunId(passId, scopes, botId, window),
+      passId,
+      scopes,
+      primaryScope: botId,
+      botId,
+      at: now,
+      model: null,
+      cost: 0,
+      status: "promoted",
+      changes: [],
+      workspaceOps: appliedLedgerOps,
+    });
+    for (const entry of applied) entry.rowId = row.promoteId;
+    return { applied, skipped, promoteId: row.promoteId, runId: row.runId };
+  }
   return { applied, skipped };
 }
 
 /**
- * Undo a retired idea using its upkeep ledger inverse (with concurrency verification).
+ * Undo a retired idea using its §7.5 upkeep ledger inverse (with concurrency verification).
+ * Persists `ws.save()` before appending the `status: "undone"` ledger row.
  * Extends an expired `expiresAt` by 14 days and pauses auto-retire on already-completed links so Undo sticks.
  */
-export function undoRetiredIdea(ws, itemId, { now = Date.now(), extendMs = IDEA_DEFAULT_TTL_MS } = {}) {
+export function undoRetiredIdea(ws, itemId, { now = Date.now(), extendMs = IDEA_DEFAULT_TTL_MS, by, touchSpace = false } = {}) {
   const item = (ws.state.board ?? []).find((entry) => entry.id === itemId);
   if (!item) throw new Error("Unknown board item.");
   if (item.status !== "retired") return { item, undone: false };
 
   const botId = item.botId;
   let ledgerRow = null;
+  let matchedOp = null;
   if (botId && ws.state.bots?.some((b) => b.id === botId)) {
     const rows = readUpkeepLedger(ws, botId);
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
+      if (row.status === "promoted" && Array.isArray(row.workspaceOps)) {
+        const op = row.workspaceOps.find((w) => w?.kind === "board-retire" && w.id === itemId);
+        if (op) {
+          ledgerRow = row;
+          matchedOp = op;
+          break;
+        }
+      }
       if (row.kind === "workspace-op" && row.op?.kind === "board-retire" && row.op?.id === itemId) {
         ledgerRow = row;
+        matchedOp = { promotedUpdatedAt: row.promotedUpdatedAt, inverse: row.inverse };
         break;
       }
     }
-    if (ledgerRow && ledgerRow.promotedUpdatedAt !== undefined && item.updatedAt !== ledgerRow.promotedUpdatedAt) {
-      throw new Error("This idea changed after it was retired.");
+    if (matchedOp && matchedOp.promotedUpdatedAt !== undefined && item.updatedAt !== matchedOp.promotedUpdatedAt) {
+      throw new Error("A later change touched this item. Undo that first.");
     }
   }
 
   const prevReason = item.retiredReason;
-  const inverse = ledgerRow?.inverse ?? { status: "open", retiredAt: null, retiredReason: null };
+  const prevRetiredAt = item.retiredAt;
+  const inverse = matchedOp?.inverse ?? { status: "open", retiredAt: null, retiredReason: null };
   item.status = inverse.status ?? "open";
   if (inverse.retiredAt == null) delete item.retiredAt;
   else item.retiredAt = inverse.retiredAt;
@@ -263,19 +308,45 @@ export function undoRetiredIdea(ws, itemId, { now = Date.now(), extendMs = IDEA_
   if (prevReason === "task_done" || prevReason === "task_cancelled" || prevReason === "event_passed") {
     item.autoRetirePaused = true;
   }
+  if (by !== undefined) {
+    if (typeof by === "string" && by) item.by = by;
+    else delete item.by;
+  }
   item.updatedAt = now;
+  if (touchSpace && item.spaceId) ws.spaces?.touch?.(item.spaceId, now);
 
+  // §7.5 step 3 before step 4: save workspace state before recording the undo ledger row.
+  ws.save();
+
+  const rowId = ledgerRow?.promoteId ?? ledgerRow?.id ?? null;
   if (botId && ws.state.bots?.some((b) => b.id === botId)) {
+    const scopes = ["bot"];
+    const window = new Date(now).toISOString().slice(0, 10);
     appendUpkeepLedger(ws, botId, {
-      pass: "ideas-retire",
+      promoteId: "undo-" + randomUUID(),
+      runId: ledgerRow?.runId ?? computeRunId("ideas-retire", scopes, botId, window),
+      passId: "ideas-retire",
+      scopes,
+      primaryScope: botId,
+      botId,
       at: now,
-      kind: "undo",
-      targetRowId: ledgerRow?.id ?? null,
-      itemId: item.id,
+      model: null,
+      cost: 0,
+      status: "undone",
+      reason: rowId ? `undid ${rowId}` : "undid retired idea",
+      changes: [],
+      workspaceOps: [
+        {
+          kind: "board-retire",
+          id: item.id,
+          promotedUpdatedAt: now,
+          inverse: { status: "retired", retiredAt: prevRetiredAt ?? null, retiredReason: prevReason ?? null },
+          summary: scrubText(`Restored retired idea (${prevReason ?? "retired"})`, { multiline: false }).slice(0, 140),
+        },
+      ],
     });
   }
-  ws.save();
-  return { item, undone: true, rowId: ledgerRow?.id ?? null };
+  return { item, undone: true, rowId };
 }
 
 function isOwnerBoardItem(ws, item) {
@@ -302,10 +373,16 @@ function topEntries(counts, limit, minCount = 1) {
 function countDiscussedItems(ws, botId, ownerItemIds) {
   const discussed = new Set();
   for (const chat of ws.state.chats ?? []) {
-    if (chat.botId !== botId) continue;
-    if (personOf(chat.createdBy) !== "owner") continue;
-    if (Array.isArray(chat.people) && chat.people.some((p) => personOf(p) !== "owner")) continue;
+    if (chat.botId !== botId || chat.botIds) continue;
+    if (!isOwnerOnlyChat(ws, chat)) continue;
     for (const msg of chat.messages ?? []) {
+      if (Array.isArray(msg?.mentions)) {
+        for (const mention of msg.mentions) {
+          if (mention?.kind === "board" && typeof mention.id === "string" && ownerItemIds.has(mention.id)) {
+            discussed.add(mention.id);
+          }
+        }
+      }
       const text = typeof msg?.text === "string" ? msg.text : "";
       if (!text) continue;
       for (const id of ownerItemIds) {
@@ -408,7 +485,7 @@ export function buildFeedTasteSummary(ws, botId, now = Date.now()) {
     if (topReasons.length) lines.push("- Downvote reasons: " + topReasons.join(", "));
   }
 
-  return truncateUtf8Bytes(lines.join("\n"), FEED_TASTE_MAX_BYTES);
+  return normalizeFeedTasteText(lines.join("\n"));
 }
 
 /**
@@ -443,7 +520,7 @@ export const ideasRetirePass = {
 
 /**
  * Continuity 4 §7.2-compatible pass: `feed-taste`.
- * Builds `memory/<botId>/feed-taste.md` (<= 1 KiB) with zero chat transcript text.
+ * Builds `memory/<botId>/feed-taste.md` (<= 1 KiB on disk) with zero chat transcript text.
  */
 export const feedTastePass = {
   id: "feed-taste",
@@ -458,17 +535,37 @@ export const feedTastePass = {
     if (dryRun) {
       return { written: false, bytes: Buffer.byteLength(summary, "utf8"), text: summary };
     }
-    if (summary === existing) {
+    const withoutDate = (text) => text.replace(/^Updated:.*$/m, "").trim();
+    if (summary.trim() === existing.trim() || (existing && withoutDate(summary) === withoutDate(existing))) {
       return { written: false, bytes: Buffer.byteLength(existing, "utf8"), text: existing };
     }
+    const created = !existsSync(feedTastePath(ws, botId, false));
     const stored = writeFeedTaste(ws, botId, summary);
     const bytes = Buffer.byteLength(stored, "utf8");
+    const scopes = ["bot"];
+    const window = new Date(now).toISOString().slice(0, 10);
     appendUpkeepLedger(ws, botId, {
-      pass: "feed-taste",
+      promoteId: "promote-" + randomUUID(),
+      runId: computeRunId("feed-taste", scopes, botId, window),
+      passId: "feed-taste",
+      scopes,
+      primaryScope: botId,
+      botId,
       at: now,
-      kind: "write",
-      file: FEED_TASTE_FILE,
-      bytes,
+      model: null,
+      cost: 0,
+      status: "promoted",
+      changes: [
+        {
+          path: `memory/${botId}/${FEED_TASTE_FILE}`,
+          op: "replace",
+          created,
+          added: stored ? stored.split("\n").length : 0,
+          removed: existing ? existing.split("\n").length : 0,
+          entryIds: [],
+          summary: `Updated ${FEED_TASTE_FILE} (${bytes} B)`.slice(0, 140),
+        },
+      ],
     });
     return { written: true, bytes, text: stored };
   },

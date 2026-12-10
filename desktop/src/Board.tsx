@@ -35,9 +35,9 @@ const reasons = ["Not relevant", "Too frequent", "Already knew", "Wrong timing"]
 export const categories = ["health", "relationships", "finance", "career", "interests", "productivity", "other"];
 const RETIRED_REASONS: Record<string, string> = {
   expired: "Expired",
-  "task-done": "Task done",
-  "task-cancelled": "Task cancelled",
-  "event-passed": "Event passed",
+  task_done: "Task done",
+  task_cancelled: "Task cancelled",
+  event_passed: "Event passed",
 };
 const ago = (t: number) => {
   const m = Math.round((Date.now() - t) / 60000);
@@ -52,19 +52,19 @@ const hasFeedBrief = (state: State) =>
   typeof window.botkins?.setFeedBrief === "function" &&
   (!state.remote?.using || !!state.remote.using.capabilities?.includes("feed-brief-v1"));
 
-function formatSourceTime(at?: string) {
-  if (!at) return "";
-  const ms = Date.parse(at);
-  if (!Number.isFinite(ms)) return "";
+function sourceTime(src: ProvenanceSource): string {
+  const ms = src.type === "tool" ? src.at : src.type === "chat" ? src.messageTime : undefined;
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return "";
   return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 function sourceLabel(src: ProvenanceSource): string {
   if (src.type === "tool") return src.tool || "Tool";
   if (src.type === "chat") return "Chat";
-  if (src.type === "import") return src.label || "Imported";
-  if (src.type === "derived") return src.pass ? `Pass: ${src.pass}` : "Derived";
-  return "Saved note";
+  if (src.type === "import") return src.file ? `Imported (${src.provider}): ${src.file}` : `Imported (${src.provider})`;
+  if (src.type === "legacy") return src.file ? `${src.file}:${src.line}` : "Saved note";
+  const count = Array.isArray(src.from) ? src.from.length : 0;
+  return count === 1 ? "Derived from 1 note" : count > 1 ? `Derived from ${count} notes` : "Derived";
 }
 
 function verifiedSourceUrl(src: ProvenanceSource): string | undefined {
@@ -394,7 +394,7 @@ export default function BoardPanel({
                               <ul className="board-provenance-sources">
                                 {provenance.evidence.map((src, idx) => {
                                   const url = verifiedSourceUrl(src);
-                                  const time = formatSourceTime(src.at);
+                                  const time = sourceTime(src);
                                   const label = sourceLabel(src);
                                   return (
                                     <li key={`${src.type}-${idx}`}>

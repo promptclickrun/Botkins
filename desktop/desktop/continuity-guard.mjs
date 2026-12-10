@@ -21,8 +21,9 @@ const SECRET_PATTERNS = [
   [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, REDACT],
 ];
 
-// Sensitivity categories from docs/personal-continuity-spec.md §4.3 & §9:
-// health, finances, religion, politics, children's details, precise location, legal matters, credentials.
+// Sensitivity categories from docs/personal-continuity-spec.md §4.3, §6.2 & §9:
+// health, finances, religion, politics, children's details, precise location, legal matters,
+// credentials, sexual orientation / sex life, ethnicity / race, and immigration status.
 const SENSITIVE_PATTERNS = [
   // Health & medical
   /\b(diagnosis|prescription|medication|dosage|symptom|therapist|therapy session|psychiatrist|psychologist|pediatrician|oncologist|cardiologist|blood pressure|cholesterol|lab results?|biopsy|surgery|hospitaliz\w+|medical record|medical history|mental health|antidepressant|insulin|chemotherapy|pregnan\w+|miscarriage|hiv|cancer|diabetes|seizure|autism diagnosis|adhd diagnosis)\b/i,
@@ -32,6 +33,12 @@ const SENSITIVE_PATTERNS = [
   /\b(church service|mosque|synagogue|baptism|confession|communion|pastor|rabbi|imam|religious belief|denomination|bible study|torah|quran|prayer group|tithing)\b/i,
   // Politics
   /\b(political party|voting record|my vote|voted for|ballot|campaign donation|political affiliation|democrat|republican|libertarian|primary election|political donor)\b/i,
+  // Sexual orientation & sex life
+  /\b(sexual orientation|sex life|sexuality|heterosexual|homosexual|(?:is|am|identif\w+\s+as)\s+straight|gay|lesbian|bisexual|pansexual|asexual|queer|transgender|non-?binary|gender identity|dating profile|hookup|intimacy issues?|contracepti\w+|std test|sti test)\b/i,
+  // Ethnicity, race & national origin
+  /\b(ethnic background|ethnicity|racial background|race identity|my ethnicity|ancestry test|dna ancestry|national origin|minority status)\b/i,
+  // Immigration status
+  /\b(immigration status|visa status|green card|permanent residen\w+|asylum seeker|refugee status|deportation|undocumented|naturalization|uscis|daca|h-?1b\b|work permit|citizenship application|passport number)\b/i,
   // Children's details
   /\b((?:my|our|his|her)\s+(?:son|daughter|child|kid|kids|children|toddler|baby|infant)(?:'s)?\s+(?:school|teacher|daycare|grade|iep|504|doctor|pediatrician|birthday|address|allerg\w+|diagnosis|name))\b/i,
   /\b(elementary school|middle school|high school|daycare pickup|custody schedule|child support)\b/i,
@@ -48,6 +55,7 @@ const SENSITIVE_PATTERNS = [
 const OWNER_STORE_FILES = new Set([
   "MEMORY.md",
   "USER.md",
+  "proactive.instructions",
   "SYNTHESIS.md",
   "PROACTIVE_PREFERENCES.md",
   "TOOLS.md",
@@ -55,17 +63,42 @@ const OWNER_STORE_FILES = new Set([
   "voice-context.md",
 ]);
 
-const WRITE_OR_META_TOOLS = new Set([
-  "board_post",
-  "board_update",
-  "feed_brief_get",
-  "feed_brief_update",
-  "memory_save",
-  "memory_forget",
-  "note_add",
-  "note_resolve",
-  "task_create",
-  "profile_write",
+export const IMPORT_PROVIDERS = new Set(["summary", "chatgpt", "claude", "gemini", "mail", "calendar"]);
+export const LEGACY_FILES = new Set(["MEMORY.md", "USER.md", "AGENTS.md", "IDENTITY.md", "proactive.instructions"]);
+
+// Only explicit network/web/browser retrieval tools can verify fetched URLs.
+// Local reads (memory_read, wiki_read, read_file, session_search, board_list, etc.) and write tools are excluded.
+const DIRECT_URL_FETCH_TOOLS = new Set([
+  "web_fetch",
+  "webfetch",
+  "fetch",
+  "fetch_url",
+  "http_get",
+  "http_request",
+  "https_get",
+  "https_header",
+  "https_form",
+  "bearer_get",
+  "browse",
+  "browser_open",
+  "browser_navigate",
+  "firecrawl_scrape",
+  "firecrawl_crawl",
+  "tavily_extract",
+]);
+
+const OUTPUT_ONLY_FETCH_TOOLS = new Set([
+  "web_search",
+  "websearch",
+  "search_web",
+  "bing_search",
+  "google_search",
+  "exa_search",
+  "exa_get_contents",
+  "brave_web_search",
+  "tavily_search",
+  "browser_snapshot",
+  "browser_tabs",
 ]);
 
 const URL_REGEX = /\bhttps?:\/\/[^\s"'<>()[\]{}]+/gi;
@@ -73,6 +106,70 @@ const URL_REGEX = /\bhttps?:\/\/[^\s"'<>()[\]{}]+/gi;
 export const FEED_BRIEF_MAX = 2000;
 export const PROVENANCE_RATIONALE_MAX = 400;
 export const PROVENANCE_EVIDENCE_MAX = 8;
+
+function bareToolName(rawName) {
+  const lower = String(rawName ?? "").trim().toLowerCase();
+  if (!lower) return "";
+  const afterDouble = lower.includes("__") ? lower.split("__").pop() : lower;
+  return afterDouble.includes("/") ? afterDouble.split("/").pop() : afterDouble;
+}
+
+export function isUrlFetchTool(rawName) {
+  const bare = bareToolName(rawName);
+  return DIRECT_URL_FETCH_TOOLS.has(bare) || OUTPUT_ONLY_FETCH_TOOLS.has(bare);
+}
+
+export function extractDirectFetchArgUrls(rawName, input, out = new Set()) {
+  const bare = bareToolName(rawName);
+  if (!DIRECT_URL_FETCH_TOOLS.has(bare) || input == null) return out;
+  let obj = null;
+  if (typeof input === "object" && !Array.isArray(input)) {
+    obj = input;
+  } else if (typeof input === "string") {
+    const trimmed = input.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) obj = parsed;
+      } catch {
+        // Handle truncated JSON previews from activity displayValue by matching only the explicit "url" field.
+        const m = trimmed.match(/"url"\s*:\s*"(https?:\/\/[^"]+)"/i);
+        if (m) {
+          const cleaned = cleanMatchedUrl(m[1]);
+          if (cleaned) out.add(cleaned);
+        }
+      }
+    }
+  }
+  if (!obj) return out;
+  if (typeof obj.url === "string") {
+    const cleaned = cleanMatchedUrl(obj.url);
+    if (cleaned) out.add(cleaned);
+  }
+  if (Array.isArray(obj.urls)) {
+    for (const candidate of obj.urls) {
+      if (typeof candidate !== "string") continue;
+      const cleaned = cleanMatchedUrl(candidate);
+      if (cleaned) out.add(cleaned);
+    }
+  }
+  return out;
+}
+
+/**
+ * Spec §6.1: true only for a normal owner-created chat with zero invited members and no non-1:1 system flags.
+ */
+export function isOwnerOnlyChat(ws, chat) {
+  if (!chat || typeof chat !== "object") return false;
+  if ((chat.createdBy ?? "owner") !== "owner") return false;
+  if (chat.channel || chat.temporary || chat.helper || chat.panelId || chat.hostDispatch || chat.subagent) return false;
+  if (typeof ws?.chatPeople === "function") {
+    const people = ws.chatPeople(chat.id);
+    if (!people || (people.createdBy ?? "owner") !== "owner") return false;
+    if (Array.isArray(people.invited) && people.invited.length > 0) return false;
+  }
+  return true;
+}
 
 export function stripHidden(text, { multiline = false } = {}) {
   if (typeof text !== "string") return "";
@@ -155,10 +252,14 @@ export function collectRunFetchedUrls(run, extraUrls = []) {
   }
   for (const step of run?.steps ?? []) {
     if (!step || step.status !== "Done") continue;
-    const name = String(step.name ?? "").trim().toLowerCase();
-    if (!name || WRITE_OR_META_TOOLS.has(name)) continue;
-    extractUrls(step.input, urls);
-    extractUrls(step.output, urls);
+    const bare = bareToolName(step.name);
+    if (!bare) continue;
+    if (DIRECT_URL_FETCH_TOOLS.has(bare)) {
+      extractDirectFetchArgUrls(step.name, step.input, urls);
+      extractUrls(step.output, urls);
+    } else if (OUTPUT_ONLY_FETCH_TOOLS.has(bare)) {
+      extractUrls(step.output, urls);
+    }
   }
   return urls;
 }
@@ -182,9 +283,9 @@ function shortField(value, max, secrets = []) {
 /**
  * Validate and normalize one §4.2 Source entry.
  * For `tool` sources, `url` is retained ONLY if that exact URL appears in `fetchedUrls`.
- * Drops sensitive entries and blocks owner stores when `isMember` is true.
+ * Drops sensitive entries and blocks owner stores / inaccessible chats when `isMember` is true.
  */
-export function normalizeProvenanceSource(raw, { fetchedUrls = new Set(), isMember = false, secrets = [] } = {}) {
+export function normalizeProvenanceSource(raw, { fetchedUrls = new Set(), isMember = false, canAccessChat = null, secrets = [] } = {}) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const type = typeof raw.type === "string" ? raw.type.trim() : "";
   if (type === "chat") {
@@ -193,7 +294,11 @@ export function normalizeProvenanceSource(raw, { fetchedUrls = new Set(), isMemb
     const message = Number(raw.message);
     const messageTime = Number(raw.messageTime);
     if (!chatId || !botId || !Number.isInteger(message) || message < 0 || !Number.isFinite(messageTime) || messageTime <= 0) return null;
-    return { type: "chat", chatId, message, messageTime, botId };
+    if (isSensitiveText(chatId) || isSensitiveText(botId)) return null;
+    if (isMember && (typeof canAccessChat !== "function" || !canAccessChat(chatId))) return null;
+    const runId = typeof raw.runId === "string" ? shortField(raw.runId, 120, secrets) : "";
+    if (runId && isSensitiveText(runId)) return null;
+    return { type: "chat", chatId, message, messageTime, botId, ...(runId ? { runId } : {}) };
   }
   if (type === "tool") {
     const tool = shortField(raw.tool, 120, secrets);
@@ -211,22 +316,30 @@ export function normalizeProvenanceSource(raw, { fetchedUrls = new Set(), isMemb
     return { type: "tool", tool, evidenceId, at, ...(url ? { url } : {}) };
   }
   if (type === "import") {
-    const file = shortField(raw.file, 200, secrets);
-    const section = raw.section ? shortField(raw.section, 160, secrets) : undefined;
-    const at = Number(raw.at);
-    if (!file || !Number.isFinite(at) || at <= 0) return null;
-    if (isMember && isOwnerStoreFile(file)) return null;
-    if (isSensitiveText(file) || (section && isSensitiveText(section))) return null;
-    return { type: "import", file, ...(section ? { section } : {}), at };
+    if (isMember) return null;
+    const importId = shortField(raw.importId, 120, secrets);
+    const provider = typeof raw.provider === "string" ? raw.provider.trim() : "";
+    if (!importId || !IMPORT_PROVIDERS.has(provider)) return null;
+    if (isSensitiveText(importId)) return null;
+    const file = typeof raw.file === "string" && raw.file.trim() ? shortField(raw.file, 200, secrets) : undefined;
+    if (file && isSensitiveText(file)) return null;
+    const line = raw.line != null && Number.isInteger(Number(raw.line)) && Number(raw.line) > 0 ? Number(raw.line) : undefined;
+    return {
+      type: "import",
+      importId,
+      provider,
+      ...(file ? { file } : {}),
+      ...(line !== undefined ? { line } : {}),
+    };
   }
   if (type === "legacy") {
-    const file = shortField(raw.file, 200, secrets);
-    if (!file) return null;
+    const file = typeof raw.file === "string" ? raw.file.trim() : "";
+    const line = Number(raw.line);
+    const botId = shortField(raw.botId, 80, secrets);
+    if (!LEGACY_FILES.has(file) || !Number.isInteger(line) || line <= 0 || !botId) return null;
     if (isMember && isOwnerStoreFile(file)) return null;
-    if (isSensitiveText(file)) return null;
-    const line = raw.line != null && Number.isInteger(Number(raw.line)) && Number(raw.line) > 0 ? Number(raw.line) : undefined;
-    const botId = raw.botId ? shortField(raw.botId, 80, secrets) : undefined;
-    return { type: "legacy", file, ...(line !== undefined ? { line } : {}), ...(botId ? { botId } : {}) };
+    if (isSensitiveText(botId)) return null;
+    return { type: "legacy", file, line, botId };
   }
   if (type === "derived") {
     if (isMember) return null;
@@ -248,7 +361,7 @@ export function normalizeProvenanceSource(raw, { fetchedUrls = new Set(), isMemb
  * Sanitize card provenance `{ rationale, evidence: Source[] }` per docs/personal-continuity-spec.md §4.2 & §9.
  * Returns `undefined` if empty or if `rationale` contains sensitive information.
  */
-export function sanitizeProvenance(raw, { fetchedUrls = new Set(), isMember = false, secrets = [] } = {}) {
+export function sanitizeProvenance(raw, { fetchedUrls = new Set(), isMember = false, canAccessChat = null, secrets = [] } = {}) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const rawRationale = typeof raw.rationale === "string" ? raw.rationale : "";
   if (isSensitiveText(rawRationale)) return undefined;
@@ -259,7 +372,7 @@ export function sanitizeProvenance(raw, { fetchedUrls = new Set(), isMember = fa
   const evidence = [];
   const seen = new Set();
   for (const entry of list) {
-    const normalized = normalizeProvenanceSource(entry, { fetchedUrls, isMember, secrets });
+    const normalized = normalizeProvenanceSource(entry, { fetchedUrls, isMember, canAccessChat, secrets });
     if (!normalized) continue;
     const key = JSON.stringify(normalized);
     if (seen.has(key)) continue;

@@ -4224,11 +4224,11 @@ export type AgentRequest = {
 };
 
 export type ProvenanceSource =
-  | { type: "chat"; chatId: string; messageIndex?: number; at: string }
-  | { type: "tool"; tool: string; evidenceId: string; at: string; url?: string }
-  | { type: "import"; label: string; at: string }
-  | { type: "legacy"; at: string }
-  | { type: "derived"; pass: string; at: string; sourceIds?: string[] };
+  | { type: "chat"; chatId: string; message: number; messageTime: number; botId: string; runId?: string }
+  | { type: "import"; importId: string; provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar"; file?: string; line?: number }
+  | { type: "legacy"; file: "MEMORY.md" | "USER.md" | "AGENTS.md" | "IDENTITY.md" | "proactive.instructions"; line: number; botId: string }
+  | { type: "derived"; from: string[] }
+  | { type: "tool"; tool: string; evidenceId: string; at: number; url?: string };
 
 export type CardProvenance = {
   rationale: string;
@@ -4265,7 +4265,7 @@ export type BoardItem = {
   expiresAt?: number;
   /** When an idea was quietly retired. */
   retiredAt?: number;
-  /** Why an idea was quietly retired (expired, task-done, task-cancelled, event-passed). */
+  /** Why an idea was quietly retired (expired, task_done, task_cancelled, event_passed). */
   retiredReason?: string;
   /** Linked task ID for early idea auto-retire. */
   linkedTaskId?: string;

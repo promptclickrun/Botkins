@@ -129,7 +129,9 @@ export class Board {
     const now = Date.now();
     spaceId ??= this.ws.spaces.forCards("owner", kind).id;
     const space = this.ws.state.spaces?.find((s) => s.id === spaceId);
-    const isMember = opts.isMember ?? (space ? personOf(space.createdBy) !== "owner" : false);
+    const spacePerson = opts.person ?? (space ? personOf(space.createdBy) : "owner");
+    const isMember = opts.isMember ?? (spacePerson !== "owner");
+    const canAccessChat = opts.canAccessChat ?? ((chatId) => this.ws.inChat?.(chatId, spacePerson) === true);
     const parsedDeadline = optionalTimestamp(deadlineAt, "deadlineAt");
     const parsedExpires = kind === "idea"
       ? (optionalTimestamp(expiresAt, "expiresAt") ?? (now + IDEA_DEFAULT_TTL_MS))
@@ -137,7 +139,7 @@ export class Board {
     const parsedLinkedTaskId = kind === "idea" ? optionalText(linkedTaskId, 120, "linkedTaskId") : "";
     const parsedLinkedEventAt = kind === "idea" ? optionalTimestamp(linkedEventAt, "linkedEventAt") : undefined;
     const cleanProvenance = (kind === "feed" || kind === "idea") && provenance != null
-      ? sanitizeProvenance(provenance, { fetchedUrls: opts.fetchedUrls ?? new Set(), isMember })
+      ? sanitizeProvenance(provenance, { fetchedUrls: opts.fetchedUrls ?? new Set(), isMember, canAccessChat })
       : undefined;
     const item = {
       id: randomUUID(),
@@ -223,8 +225,10 @@ export class Board {
         delete item.provenance;
       } else {
         const space = this.ws.state.spaces?.find((s) => s.id === item.spaceId);
-        const isMember = opts.isMember ?? (space ? personOf(space.createdBy) !== "owner" : false);
-        const clean = sanitizeProvenance(patch.provenance, { fetchedUrls: opts.fetchedUrls ?? new Set(), isMember });
+        const spacePerson = opts.person ?? (space ? personOf(space.createdBy) : "owner");
+        const isMember = opts.isMember ?? (spacePerson !== "owner");
+        const canAccessChat = opts.canAccessChat ?? ((chatId) => this.ws.inChat?.(chatId, spacePerson) === true);
+        const clean = sanitizeProvenance(patch.provenance, { fetchedUrls: opts.fetchedUrls ?? new Set(), isMember, canAccessChat });
         if (clean) item.provenance = clean;
         else delete item.provenance;
       }
@@ -266,11 +270,11 @@ export class Board {
         break;
       case "reopen":
         if (item.status === "retired") {
-          undoRetiredIdea(this.ws, id, { now });
-        } else {
-          item.status = "open";
-          delete item.snoozedUntil;
+          undoRetiredIdea(this.ws, id, { now, by: person ?? null, touchSpace: true });
+          return undefined;
         }
+        item.status = "open";
+        delete item.snoozedUntil;
         break;
       case "yes":
         if (item.kind !== "idea") throw new Error("Only ideas take Let's do it.");
@@ -375,12 +379,14 @@ export class Board {
               message: { type: "integer" },
               messageTime: { type: "number" },
               botId: string,
+              runId: string,
               tool: string,
               evidenceId: string,
               at: { type: "number" },
               url: string,
+              importId: string,
+              provider: { type: "string", enum: ["summary", "chatgpt", "claude", "gemini", "mail", "calendar"] },
               file: string,
-              section: string,
               line: { type: "integer" },
               from: { type: "array", items: string },
             },
@@ -416,7 +422,9 @@ export class Board {
           changes(space);
           const item = this.post(bot.id, args, space.id, {
             fetchedUrls: collectRunFetchedUrls(run),
+            person: turn.starter,
             isMember: turn.starter !== "owner",
+            canAccessChat: (chatId) => turn.people.every((p) => this.ws.inChat?.(chatId, p) === true),
           });
           return { posted: item.id, kind: item.kind, title: item.title };
         },
@@ -452,7 +460,9 @@ export class Board {
           changes(spaces.of(item));
           return this.update(bot.id, id, patch, {
             fetchedUrls: collectRunFetchedUrls(run),
+            person: turn.starter,
             isMember: turn.starter !== "owner",
+            canAccessChat: (chatId) => turn.people.every((p) => this.ws.inChat?.(chatId, p) === true),
           });
         },
       ),

@@ -3,7 +3,7 @@
 // daily feed-taste.md upkeep, and backwards compatibility with older clients.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ import { remoteArgs, REMOTE_METHODS } from "../desktop/link/methods.mjs";
 import { baseParts } from "../desktop/link/parts.mjs";
 import { authorize, defaultTeam, filterParts, TEAM_METHODS } from "../desktop/link/team.mjs";
 import {
+  isSensitiveText,
   sanitizeProvenance,
   sanitizeFeedBriefText,
   collectRunFetchedUrls,
@@ -26,9 +27,11 @@ import {
   applyWorkspaceOps,
   buildFeedTasteSummary,
   feedTastePass,
+  feedTastePath,
   ideasRetirePass,
   readFeedTaste,
   readUpkeepLedger,
+  undoRetiredIdea,
   writeFeedTaste,
 } from "../desktop/feed-upkeep.mjs";
 import { exportBotBundle, receiveMigration } from "../desktop/node-convert.mjs";
@@ -289,21 +292,83 @@ test("saving a changed Feed Brief queues one proactive check without mutating ex
   assert.equal(seen.prompts.length, 1);
 });
 
-test("provenance round-trips across restart, keeps only fetched URLs, scrubs secrets/sensitive info, and isolates members", (t) => {
-  const { ws, dir } = makeProactiveWorkspace(t);
+test("provenance round-trips all Spec 4.2 source variants across restart, keeps only fetched URLs, scrubs secrets/sensitive info, and isolates members", (t) => {
+  const { team } = makeTeamWithAlice();
+  const { ws, dir } = makeProactiveWorkspace(t, { team });
+  const ownerChat = ws.chat(ws.mainChat("pip", "owner"));
+  const aliceChat = ws.chat(ws.mainChat("pip", "member-alice"));
+  const sharedChat = ws.chat(ws.createChat("pip", "Shared", undefined, "owner"));
+  ws.peopleOf = (id) => (id === sharedChat.id ? { invited: ["member-alice"] } : { invited: [] });
+
   const fetched = collectRunFetchedUrls(
     {
       steps: [
         {
           name: "web_fetch",
           status: "Done",
-          input: { url: "https://example.org/changelog?v=2" },
+          input: JSON.stringify({ url: "https://example.org/changelog?v=2", note: "https://ignored-arg.example/nope" }),
           output: "ok",
+        },
+        {
+          name: "mcp__tinyfish__web_search",
+          status: "Done",
+          input: { query: "https://ignored-query.example/nope" },
+          output: "Result: https://docs.example.org/release-2",
+        },
+        {
+          name: "memory_read",
+          status: "Done",
+          input: { url: "https://local-memory.example/nope" },
+          output: "Saved link https://local-memory.example/output",
+        },
+        {
+          name: "wiki_read",
+          status: "Done",
+          input: {},
+          output: "https://local-wiki.example/output",
+        },
+        {
+          name: "read_file",
+          status: "Done",
+          input: {},
+          output: "https://local-file.example/output",
+        },
+        {
+          name: "session_search",
+          status: "Done",
+          input: {},
+          output: "https://local-session.example/output",
+        },
+        {
+          name: "board_list",
+          status: "Done",
+          input: {},
+          output: "https://local-board.example/output",
+        },
+        {
+          name: "mcp__botkins__board_post",
+          status: "Done",
+          input: { url: "https://prefixed-write.example/nope" },
+          output: "Posted https://prefixed-write.example/out",
         },
       ],
     },
     [],
   );
+
+  // Only verified URL fetches/web retrieval outputs count as fetched URLs.
+  assert.equal(fetched.has("https://example.org/changelog?v=2"), true);
+  assert.equal(fetched.has("https://docs.example.org/release-2"), true);
+  assert.equal(fetched.has("https://ignored-arg.example/nope"), false);
+  assert.equal(fetched.has("https://ignored-query.example/nope"), false);
+  assert.equal(fetched.has("https://local-memory.example/nope"), false);
+  assert.equal(fetched.has("https://local-memory.example/output"), false);
+  assert.equal(fetched.has("https://local-wiki.example/output"), false);
+  assert.equal(fetched.has("https://local-file.example/output"), false);
+  assert.equal(fetched.has("https://local-session.example/output"), false);
+  assert.equal(fetched.has("https://local-board.example/output"), false);
+  assert.equal(fetched.has("https://prefixed-write.example/nope"), false);
+  assert.equal(fetched.has("https://prefixed-write.example/out"), false);
 
   const item = ws.board.post(
     "pip",
@@ -330,9 +395,28 @@ test("provenance round-trips across restart, keeps only fetched URLs, scrubs sec
           },
           {
             type: "chat",
-            chatId: "chat-1",
-            messageId: "msg-2",
-            at: 1700000002000,
+            chatId: ownerChat.id,
+            message: 4,
+            messageTime: 1700000002000,
+            botId: "pip",
+            runId: "run-42",
+          },
+          {
+            type: "import",
+            importId: "imp-7",
+            provider: "mail",
+            file: "inbox.mbox",
+            line: 12,
+          },
+          {
+            type: "legacy",
+            file: "MEMORY.md",
+            line: 3,
+            botId: "pip",
+          },
+          {
+            type: "derived",
+            from: ["ev-fetched", "imp-7"],
           },
         ],
       },
@@ -346,11 +430,41 @@ test("provenance round-trips across restart, keeps only fetched URLs, scrubs sec
   assert.equal(item.provenance.rationale.includes("\u200B"), false);
   assert.equal(item.provenance.rationale.includes("[redacted]"), true);
 
-  // Fetched URL kept; unfetched URL stripped.
+  // All 5 Spec §4.2 source variants survive with exact fields; unfetched URL stripped.
+  assert.equal(item.provenance.evidence.length, 6);
   const evFetched = item.provenance.evidence.find((e) => e.evidenceId === "ev-fetched");
   const evInvented = item.provenance.evidence.find((e) => e.evidenceId === "ev-invented");
+  const evChat = item.provenance.evidence.find((e) => e.type === "chat");
+  const evImport = item.provenance.evidence.find((e) => e.type === "import");
+  const evLegacy = item.provenance.evidence.find((e) => e.type === "legacy");
+  const evDerived = item.provenance.evidence.find((e) => e.type === "derived");
   assert.equal(evFetched.url, "https://example.org/changelog?v=2");
   assert.equal("url" in evInvented, false);
+  assert.deepEqual(evChat, {
+    type: "chat",
+    chatId: ownerChat.id,
+    message: 4,
+    messageTime: 1700000002000,
+    botId: "pip",
+    runId: "run-42",
+  });
+  assert.deepEqual(evImport, {
+    type: "import",
+    importId: "imp-7",
+    provider: "mail",
+    file: "inbox.mbox",
+    line: 12,
+  });
+  assert.deepEqual(evLegacy, {
+    type: "legacy",
+    file: "MEMORY.md",
+    line: 3,
+    botId: "pip",
+  });
+  assert.deepEqual(evDerived, {
+    type: "derived",
+    from: ["ev-fetched", "imp-7"],
+  });
 
   // Round-trip across workspace reload.
   const reloaded = new Workspace(dir, fakeClient().client, () => {});
@@ -362,32 +476,53 @@ test("provenance round-trips across restart, keeps only fetched URLs, scrubs sec
   const saved = reloaded.state.board.find((entry) => entry.id === item.id);
   assert.deepEqual(saved.provenance, item.provenance);
 
-  // Sensitive rationale is dropped completely (never stored in rationale).
-  const sensitiveProv = sanitizeProvenance(
-    {
-      rationale: "Your doctor diagnosis and blood test prescription arrived today.",
-      evidence: [{ type: "legacy", file: "memory/pip/MEMORY.md" }],
-    },
-    { fetchedUrls: new Set(), isMember: false },
-  );
-  assert.equal(sensitiveProv, undefined);
+  // Sensitive rationale is dropped completely (Spec §6.2 categories including health, sexual orientation, ethnicity, immigration).
+  for (const sensitiveRationale of [
+    "Your doctor diagnosis and blood test prescription arrived today.",
+    "Mentioned sexual orientation and dating life details.",
+    "Discussed ethnicity and racial background.",
+    "Upcoming immigration visa status renewal deadline.",
+  ]) {
+    assert.equal(isSensitiveText(sensitiveRationale), true, sensitiveRationale);
+    const dropped = sanitizeProvenance(
+      {
+        rationale: sensitiveRationale,
+        evidence: [{ type: "legacy", file: "MEMORY.md", line: 1, botId: "pip" }],
+      },
+      { fetchedUrls: new Set(), isMember: false },
+    );
+    assert.equal(dropped, undefined);
+  }
 
-  // Member card provenance strips owner-only stores (MEMORY.md, USER.md, feed-taste.md, derived/).
-  const memberProv = sanitizeProvenance(
+  // Member card provenance strips owner-only stores and inaccessible chats (ws.inChat check), keeping accessible chats & tool refs.
+  const aliceSpace = ws.spaces.forCards("member-alice", "feed");
+  const memberCard = ws.board.post(
+    "pip",
     {
-      rationale: "Upcoming sprint milestone this Friday.",
-      evidence: [
-        { type: "legacy", file: "memory/pip/MEMORY.md" },
-        { type: "legacy", file: "memory/pip/feed-taste.md" },
-        { type: "derived", from: ["memory/pip/USER.md"], pass: "voice-digest", at: 1700000000000 },
-        { type: "tool", tool: "tasks", evidenceId: "task-7", at: 1700000000000 },
-      ],
+      kind: "feed",
+      title: "Sprint checkpoint",
+      body: "Milestone is Friday.",
+      provenance: {
+        rationale: "Upcoming sprint milestone this Friday.",
+        evidence: [
+          { type: "legacy", file: "MEMORY.md", line: 2, botId: "pip" },
+          { type: "import", importId: "imp-1", provider: "calendar" },
+          { type: "derived", from: ["ev-1"] },
+          { type: "chat", chatId: ownerChat.id, message: 0, messageTime: 1700000000000, botId: "pip" },
+          { type: "chat", chatId: aliceChat.id, message: 1, messageTime: 1700000000500, botId: "pip" },
+          { type: "chat", chatId: sharedChat.id, message: 2, messageTime: 1700000000800, botId: "pip" },
+          { type: "tool", tool: "tasks", evidenceId: "task-7", at: 1700000000000 },
+        ],
+      },
     },
-    { fetchedUrls: new Set(), isMember: true },
+    aliceSpace.id,
+    { fetchedUrls: new Set() },
   );
-  assert.ok(memberProv);
-  assert.equal(memberProv.evidence.length, 1);
-  assert.equal(memberProv.evidence[0].evidenceId, "task-7");
+  assert.ok(memberCard.provenance);
+  assert.deepEqual(
+    memberCard.provenance.evidence.map((e) => (e.type === "chat" ? `chat:${e.chatId}` : `${e.type}:${e.evidenceId}`)),
+    [`chat:${aliceChat.id}`, `chat:${sharedChat.id}`, "tool:task-7"],
+  );
 
   // Feed brief sanitizer scrubs secrets and hidden controls.
   const cleanedBrief = sanitizeFeedBriefText("Keep\u202E updates short sk-secretvalue123456789012345");
@@ -521,8 +656,18 @@ test("Idea 14-day default expiresAt, daily ideas-retire workspaceOps with ledger
   const spaceBefore = ws.state.spaces.find((s) => s.id === freshIdea.spaceId);
   const touchedBefore = spaceBefore?.updatedAt;
 
+  // Verify §7.5 save-before-ledger order during ideas-retire.
+  let ledgerCountDuringSave = -1;
+  const origSave = ws.save.bind(ws);
+  ws.save = (...args) => {
+    ledgerCountDuringSave = readUpkeepLedger(ws, "pip").length;
+    return origSave(...args);
+  };
+
   // Run daily ideas-retire pass.
   const res = ideasRetirePass.run({ ws, botId: "pip", now: baseNow + 1000 });
+  ws.save = origSave;
+  assert.equal(ledgerCountDuringSave, 0, "ws.save() runs BEFORE appending upkeep ledger row");
   assert.equal(res.applied.length, 4);
   assert.equal(res.skipped.length, 0);
 
@@ -533,17 +678,47 @@ test("Idea 14-day default expiresAt, daily ideas-retire workspaceOps with ledger
   assert.equal(ws.state.board.find((i) => i.id === taskCancelIdea.id).retiredReason, "task_cancelled");
   assert.equal(ws.state.board.find((i) => i.id === passedEventIdea.id).retiredReason, "event_passed");
 
+  // Desktop and mobile RETIRED_REASONS maps match every emitted underscore retiredReason.
+  const desktopBoardSrc = readFileSync(new URL("../src/Board.tsx", import.meta.url), "utf8");
+  const mobileTodaySrc = readFileSync(new URL("../../mobile/src/features/today/Today.tsx", import.meta.url), "utf8");
+  for (const key of ["expired", "task_done", "task_cancelled", "event_passed"]) {
+    assert.ok(desktopBoardSrc.includes(`${key}:`), `Board.tsx RETIRED_REASONS contains ${key}`);
+    assert.ok(mobileTodaySrc.includes(`${key}:`), `Today.tsx RETIRED_REASONS contains ${key}`);
+  }
+  assert.equal(desktopBoardSrc.includes("Date.parse(src.at)"), false);
+  assert.equal(mobileTodaySrc.includes("Date.parse(src.at)"), false);
+
   // Quiet retirement does not bump space unread timestamps.
   assert.equal(ws.state.spaces.find((s) => s.id === freshIdea.spaceId)?.updatedAt, touchedBefore);
 
-  // Ledger holds §7.4 workspaceOps inverses and promotedUpdatedAt.
+  // Ledger holds §7.5 fields and §7.4 workspaceOps inverses and promotedUpdatedAt.
   const ledger = readUpkeepLedger(ws, "pip");
-  const retireRows = ledger.filter((r) => r.pass === "ideas-retire" && r.kind === "workspace-op" && r.op?.kind === "board-retire");
-  assert.equal(retireRows.length, 4);
-  for (const row of retireRows) {
-    assert.deepEqual(row.inverse, { status: "open", retiredAt: null, retiredReason: null });
-    assert.equal(typeof row.promotedUpdatedAt, "number");
+  const retireRows = ledger.filter((r) => r.passId === "ideas-retire" && r.status === "promoted");
+  assert.equal(retireRows.length, 1);
+  const promoteRow = retireRows[0];
+  assert.ok(typeof promoteRow.promoteId === "string" && promoteRow.promoteId.startsWith("promote-"));
+  assert.ok(typeof promoteRow.runId === "string" && promoteRow.runId.length > 0);
+  assert.deepEqual(promoteRow.scopes, ["bot"]);
+  assert.equal(promoteRow.primaryScope, "pip");
+  assert.equal(promoteRow.botId, "pip");
+  assert.equal(promoteRow.at, baseNow + 1000);
+  assert.equal(promoteRow.model, null);
+  assert.equal(promoteRow.cost, 0);
+  assert.deepEqual(promoteRow.changes, []);
+  assert.equal(promoteRow.workspaceOps.length, 4);
+  for (const op of promoteRow.workspaceOps) {
+    assert.equal(op.kind, "board-retire");
+    assert.deepEqual(op.inverse, { status: "open", retiredAt: null, retiredReason: null });
+    assert.equal(typeof op.promotedUpdatedAt, "number");
+    assert.ok(typeof op.summary === "string" && op.summary.length > 0 && op.summary.length <= 140);
   }
+
+  // Concurrency check refuses undo when a later mutation touched the retired item.
+  const tampered = ws.state.board.find((i) => i.id === passedEventIdea.id);
+  const origUpdatedAt = tampered.updatedAt;
+  tampered.updatedAt = origUpdatedAt + 50;
+  assert.throws(() => undoRetiredIdea(ws, passedEventIdea.id), /A later change touched this item\. Undo that first\./);
+  tampered.updatedAt = origUpdatedAt;
 
   // Optimistic lock skips stale expectedUpdatedAt.
   const staleOp = applyWorkspaceOps(
@@ -565,9 +740,22 @@ test("Idea 14-day default expiresAt, daily ideas-retire workspaceOps with ledger
   assert.equal(staleOp.skipped.length, 1);
   assert.equal(ws.state.board.find((i) => i.id === freshIdea.id).status, "open");
 
-  // Undo retired ideas via board.act(id, "reopen") restores open status and resists re-retirement.
-  ws.board.act(expiredIdea.id, "reopen", { person: "owner" });
-  ws.board.act(taskDoneIdea.id, "reopen", { person: "owner" });
+  // Undo retired ideas via board.act(id, "reopen") saves BEFORE appending the undone ledger row.
+  const ledgerBeforeUndo = readUpkeepLedger(ws, "pip").length;
+  let ledgerDuringUndoSave = -1;
+  ws.save = (...args) => {
+    ledgerDuringUndoSave = readUpkeepLedger(ws, "pip").length;
+    return origSave(...args);
+  };
+  ws.board.act(expiredIdea.id, "reopen", undefined, "owner");
+  ws.save = origSave;
+  assert.equal(ledgerDuringUndoSave, ledgerBeforeUndo, "undoRetiredIdea saves before appending undone ledger row");
+  const ledgerAfterUndo = readUpkeepLedger(ws, "pip");
+  assert.equal(ledgerAfterUndo.length, ledgerBeforeUndo + 1);
+  assert.equal(ledgerAfterUndo.at(-1).status, "undone");
+  assert.equal(ledgerAfterUndo.at(-1).passId, "ideas-retire");
+
+  ws.board.act(taskDoneIdea.id, "reopen", undefined, "owner");
   const restoredExpired = ws.state.board.find((i) => i.id === expiredIdea.id);
   const restoredTaskDone = ws.state.board.find((i) => i.id === taskDoneIdea.id);
   assert.equal(restoredExpired.status, "open");
@@ -600,37 +788,121 @@ test("feed-taste.md stays within 1 KiB, omits transcript text and sensitive entr
   const mainChat = ws.chat(ws.mainChat("pip", "owner"));
   mainChat.messages.push({
     role: "user",
-    text: `RAW_TRANSCRIPT_SECRET_LINE discussing ${good1.id} verbatim`,
+    text: "RAW_TRANSCRIPT_SECRET_LINE let us discuss this benchmark card",
+    mentions: [{ kind: "board", id: good1.id, title: good1.title }],
     time: Date.now(),
   });
 
-  const passRes = feedTastePass.run({ ws, botId: "pip" });
+  // Shared/system/multi-bot chats discussing another card must NOT be counted in owner taste.
+  const sharedOnlyCard = ws.board.post("pip", { kind: "feed", title: "Shared channel roadmap card", body: "Team item.", category: "Team" });
+  const invitedChat = ws.chat(ws.createChat("pip", "Invited chat", undefined, "owner"));
+  ws.peopleOf = (id) => (id === invitedChat.id ? { invited: ["member-alice"] } : { invited: [] });
+  invitedChat.messages.push({
+    role: "user",
+    text: `Discussing ${sharedOnlyCard.id}`,
+    mentions: [{ kind: "board", id: sharedOnlyCard.id, title: sharedOnlyCard.title }],
+    time: Date.now(),
+  });
+  for (const flags of [
+    { channel: "slack" },
+    { temporary: true },
+    { helper: true },
+    { panelId: "panel-1" },
+    { hostDispatch: true },
+    { subagent: true },
+    { botIds: ["pip", "other"] },
+  ]) {
+    ws.state.chats.push({
+      id: "chat-excluded-" + Object.keys(flags)[0],
+      botId: "pip",
+      createdBy: "owner",
+      time: Date.now(),
+      ...flags,
+      messages: [
+        {
+          role: "user",
+          text: `Discussing ${sharedOnlyCard.id}`,
+          mentions: [{ kind: "board", id: sharedOnlyCard.id, title: sharedOnlyCard.title }],
+          time: Date.now(),
+        },
+      ],
+    });
+  }
+
+  const runNow = Date.UTC(2026, 11, 10, 12, 0, 0);
+  const passRes = feedTastePass.run({ ws, botId: "pip", now: runNow });
   assert.equal(passRes.written, true);
   assert.ok(passRes.bytes > 0 && passRes.bytes <= FEED_TASTE_MAX_BYTES);
+  assert.ok(statSync(feedTastePath(ws, "pip")).size <= 1024, "on-disk feed-taste.md <= 1024 bytes");
+
+  // Second run (same day and next day with unchanged signals) is idempotent and appends no duplicate ledger row.
+  const ledgerAfterFirst = readUpkeepLedger(ws, "pip");
+  assert.equal(ledgerAfterFirst.length, 1);
+  const tasteRow = ledgerAfterFirst[0];
+  assert.equal(tasteRow.passId, "feed-taste");
+  assert.equal(tasteRow.status, "promoted");
+  assert.deepEqual(tasteRow.scopes, ["bot"]);
+  assert.equal(tasteRow.primaryScope, "pip");
+  assert.equal(tasteRow.botId, "pip");
+  assert.equal(tasteRow.model, null);
+  assert.equal(tasteRow.cost, 0);
+  assert.equal(tasteRow.changes[0].path, "memory/pip/feed-taste.md");
+  assert.equal(tasteRow.changes[0].op, "replace");
+  assert.equal(tasteRow.changes[0].created, true);
+
+  const secondSameDay = feedTastePass.run({ ws, botId: "pip", now: runNow + 1000 });
+  assert.equal(secondSameDay.written, false);
+  const secondNextDay = feedTastePass.run({ ws, botId: "pip", now: runNow + DAY });
+  assert.equal(secondNextDay.written, false);
+  assert.equal(readUpkeepLedger(ws, "pip").length, 1, "idempotent repeat runs append zero ledger rows");
 
   const taste = readFeedTaste(ws, "pip");
   assert.ok(Buffer.byteLength(taste, "utf8") <= 1024);
   assert.equal(taste.includes("RAW_TRANSCRIPT_SECRET_LINE"), false, "no raw chat transcript text");
   assert.equal(/doctor|prescription|blood|medical/i.test(taste), false, "no sensitive entries");
   assert.ok(taste.includes("compiler") || taste.includes("benchmark"));
-  assert.ok(taste.includes("1 discussed"));
+  assert.ok(taste.includes("1 discussed"), "counts msg.mentions in 1:1 owner chat and excludes shared/system chats");
+  assert.equal(taste.includes("roadmap"), false, "excluded chats do not leak topics");
   assert.ok(taste.includes("noisy or repetitive posts"));
 
-  // Multi-byte UTF-8 truncation strictly respects the 1024-byte ceiling.
+  // Oversized ASCII and multi-byte UTF-8 stay strictly <= 1024 bytes ON DISK (including trailing newline).
+  writeFeedTaste(ws, "pip", "a".repeat(2000));
+  assert.ok(statSync(feedTastePath(ws, "pip")).size <= 1024, "oversized ASCII on-disk size <= 1024 B");
   const hugeUnicode = "🌟".repeat(400) + " feed taste summary";
   const written = writeFeedTaste(ws, "pip", hugeUnicode);
   assert.ok(Buffer.byteLength(written, "utf8") <= FEED_TASTE_MAX_BYTES);
+  assert.ok(statSync(feedTastePath(ws, "pip")).size <= 1024, "oversized UTF-8 on-disk size <= 1024 B");
   assert.ok(Buffer.byteLength(truncateUtf8Bytes(hugeUnicode, 1024), "utf8") <= 1024);
 
   // Restore realistic taste for prompt and node-convert checks.
-  feedTastePass.run({ ws, botId: "pip" });
+  feedTastePass.run({ ws, botId: "pip", now: runNow });
   const expectedTaste = readFeedTaste(ws, "pip");
 
-  // Chat LIVE_PARTS never include feed-taste.md.
-  assert.equal("feedTaste" in LIVE_PARTS, false);
-  assert.equal("feed-taste" in LIVE_PARTS, false);
+  // Non-proactive Feed routines receive <feed_brief> (and owner-only <feed_taste>); non-feed routines receive neither.
+  ws.board.setFeedBrief("Owner focus: build times and compiler regressions", "owner");
+  ws.board.setFeedBrief("Alice focus: design system tokens", "member-alice");
+  const ownerFeedChat = ws.chat(ws.createChat("pip", "Owner digest", undefined, "owner"));
+  ownerFeedChat.schedules = [{ id: 1, routine: true, title: "Morning digest", deliver: { to: "feed" }, createdBy: "owner" }];
+  const ownerFeedNote = ws.panels.routines.destinationNote(ownerFeedChat, 1);
+  assert.ok(ownerFeedNote.includes("<feed_brief>"), "owner Feed routine includes <feed_brief>");
+  assert.ok(ownerFeedNote.includes("compiler regressions"));
+  assert.ok(ownerFeedNote.includes("<feed_taste>"), "owner Feed routine includes <feed_taste>");
 
-  // Proactive owner prompt includes <feed_taste>; member proactive prompt excludes it.
+  const aliceFeedChat = ws.chat(ws.createChat("pip", "Alice digest", undefined, "member-alice"));
+  aliceFeedChat.schedules = [{ id: 2, routine: true, title: "Alice digest", deliver: { to: "feed" }, createdBy: "member-alice" }];
+  const aliceFeedNote = ws.panels.routines.destinationNote(aliceFeedChat, 2);
+  assert.ok(aliceFeedNote.includes("<feed_brief>"), "member Feed routine includes member <feed_brief>");
+  assert.ok(aliceFeedNote.includes("design system tokens"));
+  assert.equal(aliceFeedNote.includes("compiler regressions"), false, "member Feed routine excludes owner brief");
+  assert.equal(aliceFeedNote.includes("<feed_taste>"), false, "member Feed routine excludes owner <feed_taste>");
+
+  const plainRoutineChat = ws.chat(ws.createChat("pip", "Chat ping", undefined, "owner"));
+  plainRoutineChat.schedules = [{ id: 3, routine: true, title: "Chat ping", deliver: { to: "chat" }, createdBy: "owner" }];
+  const plainNote = ws.panels.routines.destinationNote(plainRoutineChat, 3);
+  assert.equal(plainNote.includes("<feed_brief>"), false, "non-feed routine excludes <feed_brief>");
+  assert.equal(plainNote.includes("<feed_taste>"), false, "non-feed routine excludes <feed_taste>");
+
+  // Verify proactive.wake() passes numeric `at` and Spec §4.2 `source` to fact("signal", ...) (Bug 7).
   ws.setPreferences({ proactive: { enabled: true } });
   ws.proactive.setBot("pip", {
     enabled: true,
@@ -640,14 +912,29 @@ test("feed-taste.md stays within 1 KiB, omits transcript text and sensitive entr
     people: { owner: { on: true }, "member-alice": { on: true } },
   });
   ws.state.runs.unshift({
-    id: "run-taste-owner",
+    id: "run-signal-check",
     chatId: mainChat.id,
     scheduleId: 9,
     status: "Needs you",
-    title: "Owner build warning",
-    time: Date.now(),
-    finished: Date.now(),
+    title: "Signal evidence check",
+    time: runNow,
+    finished: runNow,
   });
+  const woken = ws.proactive.wake("pip", "manual", runNow, "owner");
+  assert.ok(woken?.evidence?.length);
+  const sigFact = woken.evidence.find((e) => e.kind === "signal");
+  assert.ok(sigFact, "proactive.wake includes signal evidence");
+  assert.equal(sigFact.at, runNow);
+  assert.equal(sigFact.source?.type, "tool");
+  assert.equal(sigFact.source?.tool, "signal");
+  assert.equal(sigFact.source?.at, runNow);
+  assert.ok(typeof sigFact.source?.evidenceId === "string" && sigFact.source.evidenceId.startsWith("signal-"));
+
+  // Chat LIVE_PARTS never include feed-taste.md.
+  assert.equal("feedTaste" in LIVE_PARTS, false);
+  assert.equal("feed-taste" in LIVE_PARTS, false);
+
+  // Proactive owner prompt includes <feed_taste>; member proactive prompt excludes it.
   const ownerRoutine = ws.proactive.routine("pip", "owner");
   await dispatch(ws, ownerRoutine.chat, ownerRoutine.entry, "scheduled");
   assert.ok(seen.prompts.at(-1).includes("<feed_taste>"));

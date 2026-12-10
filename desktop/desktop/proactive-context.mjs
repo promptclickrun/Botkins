@@ -74,7 +74,7 @@ export function personalEvidence(ws, botId, person) {
       const reply = id && tail.findLast((m) => m.runId === id && m.role === "assistant" && !m.interim);
       const text = reply?.text ? "Person: " + message.text.slice(0, 280) + " / Earlier bot reply: " + reply.text.slice(0, 220) : message.text;
       const source = Number.isFinite(message.time) && message.time > 0
-        ? { type: "chat", chatId: chat.id, message: index, messageTime: message.time, botId }
+        ? { type: "chat", chatId: chat.id, message: index, messageTime: message.time, botId, ...(id && { runId: id }) }
         : undefined;
       facts.push(fact("chat", chat.id, text, message.time, source));
     }

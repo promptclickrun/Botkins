@@ -1018,11 +1018,11 @@ export type SpaceContent = { id: string; rev: number; /** When the person last o
 export type PanelStart = "checklist" | "tracker" | "chart" | "table" | "notes" | "app";
 export type SpaceShareInput = { access: SpaceAccess; grants?: { id: string; can: "view" | "edit" }[]; teamCan?: "view" | "edit" };
 export type ProvenanceSource =
-  | { type: "chat"; chatId: string; messageId?: string; at?: number }
-  | { type: "tool"; tool: string; evidenceId: string; at?: number; url?: string }
-  | { type: "import"; file: string; lineRange?: [number, number] }
-  | { type: "legacy"; store: string; id?: string }
-  | { type: "derived"; pass: string; inputs?: string[] };
+  | { type: "chat"; chatId: string; message: number; messageTime: number; botId: string; runId?: string }
+  | { type: "import"; importId: string; provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar"; file?: string; line?: number }
+  | { type: "legacy"; file: "MEMORY.md" | "USER.md" | "AGENTS.md" | "IDENTITY.md" | "proactive.instructions"; line: number; botId: string }
+  | { type: "derived"; from: string[] }
+  | { type: "tool"; tool: string; evidenceId: string; at: number; url?: string };
 
 export type CardProvenance = {
   rationale: string;

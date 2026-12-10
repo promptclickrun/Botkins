@@ -16,7 +16,7 @@ import { turnLive } from "./child-work.mjs";
 import { readProfile, writeProfile } from "./bot-profile-files.mjs";
 import { DEFAULT_PREFERENCES, learnRule, mergeTellMe, neverItems, PREFERENCES_FILE, sectionText, setSection, silenceAnswer, silencePrompt, TELL, termMatch } from "./proactive-preferences.mjs";
 import { cheapModel } from "./hill-climber.mjs";
-import { extractUrls, FEED_BRIEF_MAX, sanitizeProvenance } from "./continuity-guard.mjs";
+import { extractDirectFetchArgUrls, extractUrls, FEED_BRIEF_MAX, isUrlFetchTool, sanitizeProvenance } from "./continuity-guard.mjs";
 import { readFeedTaste } from "./feed-upkeep.mjs";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -587,7 +587,7 @@ export class Proactive {
     const review = config.watch.includes("context") && gate.review?.at <= now ? gate.review : null;
     if (trigger !== "manual" && trigger !== "brief" && !fresh.length && !changed && !sweep && !review) return null;
     const reason = trigger === "brief" ? "brief" : trigger === "manual" ? "check" : fresh.length ? "signals" : review ? "review" : changed ? "context" : "sweep";
-    const evidence = [...fresh.map((s) => ({ ...fact("signal", s.key, s.text, { source: { type: "tool", tool: "signal", evidenceId: "signal-" + digest(s.key), at: now } }), key: s.key })), ...personal];
+    const evidence = [...fresh.map((s) => ({ ...fact("signal", s.key, s.text, now, { type: "tool", tool: "signal", evidenceId: "signal-" + digest(s.key), at: now }), key: s.key })), ...personal];
     return { person, at: now, reason, signals: fresh.length, sweep, evidence, contextKey, keys: fresh.map((s) => s.key), ...(review && { review }) };
   }
   prompt(botId, check) {
@@ -661,10 +661,11 @@ export class Proactive {
       const id = "live-" + digest(tool.name + "\n" + text);
       const live = check.live ??= [];
       const fetchedUrls = check.fetchedUrls ??= new Set();
-      const argUrls = extractUrls(args);
+      const argUrls = extractDirectFetchArgUrls(tool.name, args[0]);
       const resultUrl = result && typeof result === "object" && typeof result.url === "string" ? extractUrls(result.url) : [];
       const finalUrl = result && typeof result === "object" && typeof result.finalUrl === "string" ? extractUrls(result.finalUrl) : [];
-      const callFetched = [...argUrls, ...resultUrl, ...finalUrl];
+      const outputUrls = isUrlFetchTool(tool.name) ? extractUrls(result) : [];
+      const callFetched = [...argUrls, ...resultUrl, ...finalUrl, ...outputUrls];
       for (const u of callFetched) fetchedUrls.add(u);
       const primaryUrl = callFetched[0];
       if (!live.some((e) => e.id === id)) {
@@ -759,7 +760,11 @@ export class Proactive {
       .filter(Boolean);
     const deliveryProvenance = sanitizeProvenance(
       { rationale: choice.rationale || choice.candidate.why, evidence: provenanceSources },
-      { fetchedUrls: check.fetchedUrls ?? new Set(), isMember: check.person !== OWNER },
+      {
+        fetchedUrls: check.fetchedUrls ?? new Set(),
+        isMember: check.person !== OWNER,
+        canAccessChat: (chatId) => this.ws.inChat?.(chatId, check.person) === true,
+      },
     );
     if (deliveryProvenance) check.deliveryProvenance = deliveryProvenance;
     else delete check.deliveryProvenance;
