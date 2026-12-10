@@ -176,6 +176,27 @@ export async function readAloud(key: string, text: string, botId?: string) {
   }
 }
 
+export async function previewSystemVoice(key: string, text: string, voiceName?: string, speed = 1) {
+  const same = reading.get().key === key;
+  stopReading();
+  if (same) return;
+  const words = speakable(text);
+  if (!words) return;
+  const mine = ++generation;
+  reading.set({ key, error: "", errorKey: null });
+  const finish = (error = "") => {
+    if (mine !== generation) return;
+    stopCurrent = null;
+    reading.set({ key: null, error, errorKey: error ? key : null });
+  };
+  try {
+    await speakWithSystem(words, voiceName, speed, mine);
+    finish();
+  } catch (e) {
+    finish(voiceError(e));
+  }
+}
+
 async function speakWithSystem(words: string, voiceName: string | undefined, speed: number, mine: number) {
   const synth = window.speechSynthesis;
   if (!synth) throw new Error("This computer has no voice for reading aloud.");

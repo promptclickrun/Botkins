@@ -2070,7 +2070,7 @@ declare global {
       /** Ends one hold early; answers the holds left. */
       clearModelHold(key: string): Promise<ModelHold[]>;
       setPreferences(
-        patch: Partial<Omit<Preferences, "model" | "appearance" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot">> & {
+        patch: Partial<Omit<Preferences, "model" | "appearance" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "quickChat" | "holdDictate">> & {
           appearance?: Partial<Appearance>;
           chatDisplay?: Partial<import("../desktop/link/settings-sync.mjs").SyncedChatDisplay>;
           /** null clears the setting: the limit is then the environment's, else the default. */
@@ -2079,6 +2079,8 @@ declare global {
           /** Only what changes: the computer lays it over what it has (desktop/proactive-settings.mjs). */
           proactive?: Partial<ProactiveSettings>;
           workspacePrune?: Partial<WorkspacePruneSettings>;
+          quickChat?: Partial<{ enabled: boolean; shortcut: string }>;
+          holdDictate?: Partial<{ enabled: boolean; key: string }>;
         },
       ): Promise<void>;
       sideQuestion(id: string, question: string): Promise<string>;
@@ -2821,6 +2823,14 @@ declare global {
       }): Promise<{ kind: "audio"; audio: Uint8Array; format: "mp3" | "wav" } | { kind: "webrtc"; id: string; sdp: string } | { ok: boolean } | void>;
       /** Starts the system's own dictation into the focused field (macOS). started is false where there is none. */
       startDictation(): Promise<{ started: boolean; platform: string }>;
+      quickChatStatus(): Promise<QuickChatStatus>;
+      quickChatHide(): Promise<void>;
+      quickChatOpenInBotkins(chatId?: string): Promise<void>;
+      holdDictateStatus(): Promise<HoldDictateStatus>;
+      holdDictateRequestPermission(kind: "accessibility" | "microphone"): Promise<{ granted: boolean; status: HoldDictateStatus }>;
+      holdDictateOpenPermissionSettings(kind: "accessibility" | "microphone"): Promise<boolean>;
+      holdDictateComplete(payload: { text?: string; error?: string; cancelled?: boolean }): Promise<{ ok: boolean; inserted?: boolean; error?: string }>;
+      holdDictatePhase(payload: { phase: string; line?: string; detail?: string }): Promise<void>;
       /** { prepare: true } readies this window for WebRTC, before the offer is made. */
       /**
        * Binds a live call before the microphone opens: on another computer, to that computer and connection, the chat and the
@@ -2963,9 +2973,57 @@ declare global {
       onOpenSettings(fn: (tab: string) => void): () => void;
       onTeamJoin(fn: (url: string) => void): () => void;
       onOpenSpace(fn: (target: { space: string; panel?: string }) => void): () => void;
+      onQuickChatFocus(fn: () => void): () => void;
+      onQuickChatStatus(fn: (status: QuickChatStatus) => void): () => void;
+      onHoldDictateEvent(fn: (event: HoldDictateEvent) => void): () => void;
+      onHoldDictateStatus(fn: (status: HoldDictateStatus) => void): () => void;
     };
   }
 }
+
+export type QuickChatStatus = {
+  supported: boolean;
+  platform: string;
+  enabled: boolean;
+  shortcut: string;
+  label: string;
+  registered: boolean;
+  registeredShortcut?: string | null;
+  registeredLabel?: string | null;
+  active?: boolean;
+  conflict?: boolean;
+  error: string;
+  presets?: { accelerator: string; label: string }[];
+};
+
+export type HoldDictateStatus = {
+  supported: boolean;
+  platform: string;
+  enabled: boolean;
+  key: string;
+  keyLabel?: string;
+  active: boolean;
+  armed: boolean;
+  holding?: boolean;
+  conflict?: boolean;
+  error: string;
+  unsupportedReason?: string | null;
+  permissions: {
+    accessibility: "granted" | "denied" | "not-determined" | "restricted" | "unsupported" | "unknown";
+    microphone: "granted" | "denied" | "not-determined" | "restricted" | "unsupported" | "unknown";
+  };
+  prompts: {
+    accessibility: { title: string; body: string; reason?: string; settingsLabel: string; settingsUrl?: string };
+    microphone: { title: string; body: string; reason?: string; settingsLabel: string; settingsUrl?: string };
+  };
+  choices?: { id: string; label: string; description: string }[];
+};
+
+export type HoldDictateEvent = {
+  type: "start" | "stop" | "cancel";
+  key?: string;
+  error?: string;
+};
 
 /** An MCP server as the page sees it: `env` and `headers` list names only, never values. */
 export type McpServer = {
@@ -3968,6 +4026,10 @@ export type Preferences = {
    * without a window, when the person signs in to the computer.
    */
   background?: { keepRunning: boolean; runAtStartup: boolean };
+  /** Desktop Quick Chat global launcher shortcut (computer-local, desktop/quick-chat.mjs). */
+  quickChat?: { enabled: boolean; shortcut: string };
+  /** Global hold-to-dictate into any focused app (macOS first, off by default, computer-local). */
+  holdDictate?: { enabled: boolean; key: string };
   /** On (the default): a bot in a one-bot chat may ask other bots for help (desktop/teamwork.mjs). */
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures (desktop/hill-climber.mjs). Each bot has its own switch too. Missing on an older computer. */

@@ -41,7 +41,7 @@ import type { AppUpdate, AppInfo, TelemetryStatus, Bot, MarketAgentTemplate, Pre
 import ModelPicker from "./ModelPicker";
 import ModelHolds from "./ModelHolds";
 import { useModelCatalog } from "./providers";
-import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, CompactOnResumeSettings, BackgroundSettings, HarnessSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
+import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, CompactOnResumeSettings, BackgroundSettings, HarnessSettings, QuickChatSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
 import Usage from "./Usage";
 import FleetSettings from "./FleetSettings";
 import AccessSettings from "./AccessSettings";
@@ -502,6 +502,7 @@ export default function Settings({
           )}
           {section === "running" && (
             <>
+              <QuickChatSettings settings={preferences} change={changePreferences} fail={fail} />
               <BackgroundSettings settings={preferences} change={changePreferences} fail={fail} />
               <TaskSettings settings={preferences} limits={state.taskLimits} change={changePreferences} fail={fail} />
             </>
@@ -564,7 +565,7 @@ export default function Settings({
           {section === "node" && <NodeHostSettings state={state} fail={fail} />}
           {section === "channels" && <ChannelsSettings state={state} />}
           {section === "github" && <GithubSettings state={state} />}
-          {section === "voice" && <VoiceSettings state={state} />}
+          {section === "voice" && <VoiceSettings state={state} preferences={preferences} changePreferences={changePreferences} />}
           {section === "usage" && (
             <Usage
               key={state.remote?.unified ? (state.remote.settingsHost ?? "local") : (state.remote?.using?.id ?? "local")}

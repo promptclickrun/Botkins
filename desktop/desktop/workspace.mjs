@@ -123,6 +123,8 @@ import {
 import { carouselOrderField, chatChipOrderField, chatDisplayField, usageViewsField } from "./link/settings-sync.mjs";
 import { taskFiltersField } from "./link/task-factory.mjs";
 import { backgroundField } from "./startup.mjs";
+import { defaultQuickChat, quickChatField } from "./quick-chat.mjs";
+import { defaultHoldDictate, holdDictateField } from "./hold-dictate.mjs";
 import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, Harness, harnessField } from "./harness/index.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
 import { friendlyModel } from "./modelnames.mjs";
@@ -543,6 +545,16 @@ export class Workspace {
       this.state.settings.background = backgroundField(this.state.settings.background);
     } catch {
       this.state.settings.background = backgroundField();
+    }
+    try {
+      this.state.settings.quickChat = quickChatField(this.state.settings.quickChat);
+    } catch {
+      this.state.settings.quickChat = defaultQuickChat();
+    }
+    try {
+      this.state.settings.holdDictate = holdDictateField(this.state.settings.holdDictate);
+    } catch {
+      this.state.settings.holdDictate = defaultHoldDictate();
     }
     // The iMessage and Mail choice made whole: both tools, Off unless saved as a known level.
     this.state.settings.macTools = macToolsField(this.state.settings.macTools);

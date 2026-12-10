@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { backgroundField } from "./startup.mjs";
+import { defaultQuickChat, quickChatField } from "./quick-chat.mjs";
+import { defaultHoldDictate, holdDictateField } from "./hold-dictate.mjs";
 import { DEFAULT_HARNESS, HARNESSES } from "./harness/index.mjs";
 import { AUTO_SUMMARIZE_DEFAULT, autoSummarizeField } from "./summaries.mjs";
 import { maxChangesField } from "./hill-climber.mjs";
@@ -330,6 +332,10 @@ export const defaultSettings = {
   // Model for headless Claude Code artifact sub-runs ("haiku" | "sonnet" | "opus").
   claudeArtifactModel: "haiku",
   background: backgroundField(),
+  // Global Quick Chat launcher shortcut, computer-local (desktop/quick-chat.mjs).
+  quickChat: defaultQuickChat(),
+  // Global hold-to-dictate into any focused app (macOS first, off by default, computer-local).
+  holdDictate: defaultHoldDictate(),
   // Model providers the person switched on or off: { [id]: { enabled } }. A provider that isn't
   // named here is on or off as it comes (desktop/providers). Changed with Workspace.setProviderEnabled.
   providers: {},
@@ -632,6 +638,12 @@ export function changeSettings(settings, patch) {
         break;
       case "background":
         next.background = backgroundField(value, backgroundField(settings.background));
+        break;
+      case "quickChat":
+        next.quickChat = quickChatField(value, quickChatField(settings.quickChat));
+        break;
+      case "holdDictate":
+        next.holdDictate = holdDictateField(value, holdDictateField(settings.holdDictate));
         break;
       case "proactive":
         next.proactive = proactiveField(value, settings.proactive);

@@ -73,6 +73,15 @@ export const HERE = new Set([
   "openSignIn",
   // System dictation types into this window, on this computer, whichever computer the chat is on.
   "startDictation",
+  // Quick Chat launcher and global hold-to-dictate belong to this computer's desktop shell.
+  "quickChatStatus",
+  "quickChatHide",
+  "quickChatOpenInBotkins",
+  "holdDictateStatus",
+  "holdDictateRequestPermission",
+  "holdDictateOpenPermissionSettings",
+  "holdDictateComplete",
+  "holdDictatePhase",
   "remoteHosts",
   "remoteScreen",
   "pairRemoteHost",
@@ -163,7 +172,7 @@ const LINK_NAMES = {
 /** The desktop calls above, for a test that checks each maps to a call the host's link answers. */
 export const REMOTE_LINK_NAMES = LINK_NAMES;
 /** Settings that belong only to this local computer, never synced to or from another host. */
-const OWN_SETTINGS = ["background", "onboarded"];
+const OWN_SETTINGS = ["background", "onboarded", "quickChat", "holdDictate"];
 /** Settings synced across devices: written to both the active host and local workspace when connected remotely. */
 export const SYNCED_SETTINGS = ["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters", "usageViews"];
 
