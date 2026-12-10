@@ -574,7 +574,7 @@ function accountsFixture(t, steps, auth) {
           },
           cancel: async () => void calls.push(["cancel"]),
         },
-        set: async (params) => (calls.push(["set", params]), { ok: true }),
+        logout: async (...args) => (calls.push(["logout", ...args]), false),
       },
     }),
   });
@@ -766,7 +766,7 @@ test("sign-in refuses a link that isn't GitHub, reports failure, and can be canc
 test("sign-out removes a Copilot sign-in and explains the ones Botkins can't remove", async (t) => {
   const user = accountsFixture(t, { first: {}, next: [] }, () => ({ isAuthenticated: true, authType: "user" }));
   await user.copilot.signOut();
-  assert.deepEqual(user.calls, [["set", { command: { kind: "logout" } }]]);
+  assert.deepEqual(user.calls, [["logout"]]);
   const gh = accountsFixture(t, { first: {}, next: [] }, () => ({ isAuthenticated: true, authType: "gh-cli" }));
   await assert.rejects(gh.copilot.signOut(), /gh auth logout/);
   assert.deepEqual(gh.calls, []);
@@ -815,9 +815,9 @@ test("phone sign-in while Copilot is off and sign-out when the host keychain ref
             },
             cancel: async () => {},
           },
-          set: async () => {
+          logout: async () => {
             logoutCalls++;
-            if (rejectLogout) throw new Error("Request session.accounts.set failed with message: Failed to remove token: Keychain error: Couldn't access platform storage: Invalid attempt to change the owner of this item.");
+            if (rejectLogout) throw new Error("Request session.accounts.logout failed with message: Failed to remove token: Keychain error: Couldn't access platform storage: Invalid attempt to change the owner of this item.");
             saved = this.connected = false;
             return { ok: true };
           },

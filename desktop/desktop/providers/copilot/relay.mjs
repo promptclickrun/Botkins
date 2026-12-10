@@ -53,6 +53,16 @@ export function copilotApi(id, endpoints) {
 
 const first = (value) => (Array.isArray(value) ? value[0] : value);
 
+/** Whether a request the runtime makes is one to a model (an API in ENDPOINT_API), not a listing or a lookup. */
+export function isModelRequest(url) {
+  try {
+    const path = new URL(String(url)).pathname.replace(/\/$/, "");
+    return Object.keys(ENDPOINT_API).some((endpoint) => path.endsWith(endpoint));
+  } catch {
+    return false;
+  }
+}
+
 export class CopilotRelay {
   /**
    * @param options.start  async (requestHandler) => client: starts the runtime that lends its
@@ -73,6 +83,10 @@ export class CopilotRelay {
     const take = (ctx) => {
       const wait = ctx.sessionId && relay.waiting.get(ctx.sessionId);
       if (!wait) return null;
+      // Only a model request lends its headers. The runtime first reads the model list (/models)
+      // when the model isn't in its catalog yet; headers taken from that request sign the model API
+      // as an integration GitHub refuses every model to ("The requested model is not supported").
+      if (!isModelRequest(ctx.url)) return null;
       relay.waiting.delete(ctx.sessionId);
       const headers = {};
       for (const name of LENT_HEADERS) {
