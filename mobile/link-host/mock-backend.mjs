@@ -1700,7 +1700,32 @@ export class MockBackend {
     this.demoRecipesInstalled = new Map();
     this.demoRecipeTokens = new Map();
     // Each person's own picture ("people-avatars-v1"): `setMyAvatar`, kept on the team's people.
-    this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "native-browser-v1", "payments-v1");
+    this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "native-browser-v1", "payments-v1");
+    this.routineScopes = new Map();
+    this.spaceScopes = new Map();
+    this.mockRecipientGrants = [
+      { id: "rcpt_demo_1", botId: "pip", botName: "Pip", channel: "email", connector: "mac_mail", recipient: "alex@example.com", createdAt: Date.now() - 3600_000, updatedAt: Date.now() - 3600_000, lastUsedAt: Date.now() - 1200_000, useCount: 3 },
+    ];
+    this.mockRecipientAudit = [
+      { id: "raud_demo_1", at: Date.now() - 1200_000, botId: "pip", botName: "Pip", channel: "email", connector: "mac_mail", recipient: "alex@example.com", outcome: "allowed", grantId: "rcpt_demo_1" },
+    ];
+    this.mockOtpHandles = [];
+    this.recipientGrants = {
+      list: (filter = {}) => this.mockRecipientGrants.filter((g) => (!filter.botId || g.botId === filter.botId) && (!filter.channel || g.channel === filter.channel)),
+      set: (input = {}) => {
+        const rec = { id: "rcpt_" + Date.now(), botId: String(input.botId || "pip"), botName: String(input.botName || input.botId || "Pip"), channel: input.channel === "imessage" ? "imessage" : "email", connector: String(input.connector || "mac_mail"), recipient: String(input.recipient || "").trim().toLowerCase(), createdAt: Date.now(), updatedAt: Date.now(), lastUsedAt: null, useCount: 0 };
+        this.mockRecipientGrants.unshift(rec);
+        this.notify?.();
+        return rec;
+      },
+      revoke: (id) => {
+        const before = this.mockRecipientGrants.length;
+        this.mockRecipientGrants = this.mockRecipientGrants.filter((g) => g.id !== id);
+        if (this.mockRecipientGrants.length !== before) { this.notify?.(); return true; }
+        return false;
+      },
+      audit: (filter = {}) => this.mockRecipientAudit.filter((a) => (!filter.botId || a.botId === filter.botId)),
+    };
     this.toolPolicies = new Map();
     this.channelSecrets = new Map();
     this.channelAudit = this.seedChannelAudit();
@@ -3183,6 +3208,96 @@ export class MockBackend {
       else policy[scope][target] = setting;
       this.toolPolicies.set(id, policy);
       return this.botTools(id);
+    },
+    permissionsOverview() {
+      const routines = (this.handlers?.routineToolScopes ?? this.routineToolScopes).call(this).routines;
+      const spaces = (this.handlers?.spaceToolScopes ?? this.spaceToolScopes).call(this).spaces;
+      return {
+        bots: { count: this.state.bots.length, allProjects: this.state.settings?.access?.allBots !== false },
+        routines: { count: routines.length, scopedCount: routines.filter((r) => r.overrideCount > 0).length },
+        spaces: { count: spaces.length, scopedCount: spaces.filter((s) => s.overrideCount > 0).length },
+        recipients: { count: this.mockRecipientGrants.length },
+        codes: { count: this.mockOtpHandles.length },
+      };
+    },
+    routineToolScopes(routineId = null) {
+      const baseConnectors = [
+        { id: "mac_mail", label: "Mail (Mac)", kind: "mac", family: "mac", maxLevel: "read" },
+        { id: "mac_imessage", label: "iMessage (Mac)", kind: "mac", family: "mac", maxLevel: "read" },
+        { id: "browser", label: "Browser", kind: "family", family: "browser", maxLevel: "write" },
+        { id: "composio", label: "Connected apps (Composio)", kind: "composio", family: "composio", maxLevel: "write" },
+      ];
+      const list = (this.state.routines ?? []).map((r) => {
+        const map = this.routineScopes.get(r.id) ?? {};
+        const bot = this.state.bots.find((b) => b.id === r.botId);
+        return {
+          id: r.id,
+          scheduleId: r.scheduleId ?? r.id,
+          name: r.name || "Routine",
+          botId: r.botId,
+          botName: bot?.name ?? r.botId,
+          enabled: r.enabled !== false,
+          overrideCount: Object.keys(map).length,
+          scopes: { ...map },
+          connectors: baseConnectors.map((c) => ({ ...c, scope: map[c.id]?.scope ?? "inherit", updatedAt: map[c.id]?.updatedAt ?? 0 })),
+        };
+      });
+      if (routineId) {
+        const hit = list.find((r) => r.id === routineId);
+        if (!hit) throw new Error("Unknown routine: " + routineId);
+        return hit;
+      }
+      return { routines: list };
+    },
+    setRoutineToolScope(routineId, target, level) {
+      const map = this.routineScopes.get(routineId) ?? {};
+      if (!level || level === "inherit") delete map[target];
+      else map[target] = { scope: level, updatedAt: Date.now() };
+      this.routineScopes.set(routineId, map);
+      this.notify?.();
+      return (this.handlers?.routineToolScopes ?? this.routineToolScopes).call(this, routineId);
+    },
+    spaceToolScopes(spaceId = null) {
+      const baseConnectors = [
+        { id: "mac_mail", label: "Mail (Mac)", kind: "mac", family: "mac" },
+        { id: "mac_imessage", label: "iMessage (Mac)", kind: "mac", family: "mac" },
+        { id: "browser", label: "Browser", kind: "family", family: "browser" },
+        { id: "composio", label: "Connected apps (Composio)", kind: "composio", family: "composio" },
+      ];
+      const list = (this.spaceRecords ?? []).map((s) => {
+        const map = this.spaceScopes.get(s.id) ?? {};
+        return {
+          id: s.id,
+          name: s.name,
+          builtin: s.builtin === true,
+          overrideCount: Object.keys(map).length,
+          scopes: { ...map },
+          connectors: baseConnectors.map((c) => ({ ...c, scope: map[c.id]?.scope ?? "inherit", updatedAt: map[c.id]?.updatedAt ?? 0 })),
+        };
+      });
+      if (spaceId) {
+        const hit = list.find((s) => s.id === spaceId);
+        if (!hit) throw new Error("Unknown Space: " + spaceId);
+        return hit;
+      }
+      return { spaces: list };
+    },
+    setSpaceToolScope(spaceId, target, level) {
+      const map = this.spaceScopes.get(spaceId) ?? {};
+      if (!level || level === "inherit") delete map[target];
+      else map[target] = { scope: level, updatedAt: Date.now() };
+      this.spaceScopes.set(spaceId, map);
+      this.notify?.();
+      return (this.handlers?.spaceToolScopes ?? this.spaceToolScopes).call(this, spaceId);
+    },
+    otpHandles() {
+      return [...this.mockOtpHandles];
+    },
+    revokeOtpHandle(id) {
+      const before = this.mockOtpHandles.length;
+      this.mockOtpHandles = this.mockOtpHandles.filter((h) => h.id !== id && h.handle !== id);
+      if (this.mockOtpHandles.length !== before) { this.notify?.(); return true; }
+      return false;
     },
     // A bot's Proactive agent ("proactive-team-v1"), changed as the person who calls. Who may change what is the same
     // rule the app on a computer uses (proactive-rules.mjs); the desktop's desktop/proactive.mjs is the real thing.

@@ -19,6 +19,8 @@ export type NeedsYouRequest = {
   nodeJob?: unknown;
   credentialGrant?: unknown;
   artifactGrant?: unknown;
+  recipientGrant?: unknown;
+  otpGrant?: unknown;
 };
 
 /** A command or words that look destructive: these open where they can be read whole, never Allowed from a list. */
@@ -33,7 +35,7 @@ export const looksRisky = (request: Pick<NeedsYouRequest, "preview" | "label" | 
  * node job), a credential or file grant, a question, a form and a secure input open where they can be read.
  */
 export function answersInline(request: NeedsYouRequest): boolean {
-  return request.kind === "permission" && !request.review && !request.dispatch && !request.nodeJob && !request.credentialGrant && !request.artifactGrant && !looksRisky(request);
+  return request.kind === "permission" && !request.review && !request.dispatch && !request.nodeJob && !request.credentialGrant && !request.artifactGrant && !request.recipientGrant && !request.otpGrant && !looksRisky(request);
 }
 
 export type NeedsYouRow<R extends NeedsYouRequest = NeedsYouRequest> = { request: R; inline: boolean };

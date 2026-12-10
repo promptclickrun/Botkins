@@ -200,6 +200,50 @@
   font-size: calc(12px * var(--text-scale));
   color: var(--muted);
 }
+
+/* Unified Permissions screen: segmented connector scope picker and skeleton rows. */
+.perm-scope-row {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.perm-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+.perm-seg-btn {
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: calc(var(--radius-sm) - 2px);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 500;
+  cursor: pointer;
+}
+.perm-seg-btn.active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+}
+.perm-seg-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.perm-skeleton-list {
+  display: grid;
+  gap: 8px;
+}
+.perm-skeleton-row {
+  height: 52px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  opacity: 0.65;
+}
 .access-cua-warn {
   margin: 0;
   font-size: calc(12px * var(--text-scale));

@@ -6,6 +6,19 @@ import { createHash, randomUUID } from "node:crypto";
 import { secureAnswer } from "./secure-input.mjs";
 import { checkQuestionAnswer, questionView, restoredQuestion } from "./ask.mjs";
 import { approvalFields, riskOf } from "./approval-fields.mjs";
+import { canonicalRecipientApprovalKey, evaluateRecipientSendApproval } from "./recipient-grants.mjs";
+import { evaluateToolScopeDecision } from "./tool-policy.mjs";
+import { MAC_CHATS_MAX } from "./mactools.mjs";
+
+const MAC_RECIPIENT_SEND_TOOLS = new Set([
+  "mail_send",
+  "imessage_send",
+  "imessage_send_rich",
+  "imessage_poll",
+  "imessage_tapback",
+  "imessage_edit",
+  "imessage_unsend",
+]);
 
 export { displayValue } from "./display.mjs";
 
@@ -117,7 +130,7 @@ export class Interactions {
     // that opens the phone never do, so none of them can approve one.
     if (view.review && ["approve", "today", "remember"].includes(answer.action) && answer.reviewed !== true)
       throw new Error("This approval holds a script that has to be read first. Open the request in the app, where all of it is shown, and answer it there.");
-    if (answer.action === "remember" && !view.remember && !view.dispatch)
+    if (answer.action === "remember" && (!view.remember || view.otpGrant) && !view.dispatch)
       throw new Error("This approval cannot be remembered.");
     if (view.kind === "question") answer = checkQuestionAnswer(view, answer);
     if (view.kind === "secure") answer = secureAnswer(view, answer);
@@ -170,6 +183,57 @@ export class Interactions {
   async permission(chat, task, request) {
     // A turn that has ended approves nothing, even when a teammate it started is still winding down.
     if (task.stopped || task.ended || this.ws.closing) return { allow: false };
+    // A Botkins Router reviewer (desktop/router.mjs) reads and reports: anything else is refused, never asked.
+    if (chat.readOnlyWorker && (!request.readOnly || request.sandboxEscape)) return { allow: false };
+    // Route outbound Mail / iMessage tool approvals through per-recipient standing grants AFTER
+    // verifying readOnlyWorker and connector scopes so scope-blocked sends never prompt or log.
+    if (this.ws.recipientGrants && MAC_RECIPIENT_SEND_TOOLS.has(request?.toolName)) {
+      const toolArgs = request.toolArgs && typeof request.toolArgs === "object" ? request.toolArgs : {};
+      const isMail = request.toolName === "mail_send";
+      const bot = this.ws.state?.bots?.find((b) => b.id === chat.botId) ?? { id: chat.botId };
+      const scopeCheck = evaluateToolScopeDecision(this.ws, bot, chat, task.run ?? null, task, request.toolName, {
+        tool: {
+          name: request.toolName,
+          family: "mac",
+          readOnly: false,
+          sourceMeta: {
+            kind: "mac",
+            connector: isMail ? "mac_mail" : "mac_imessage",
+            operation: request.toolName,
+            readOnly: false,
+          },
+        },
+      });
+      if (!scopeCheck.allowed) return { allow: false };
+      let resolvedChat = null;
+      if (!isMail && toolArgs.chat_id != null && !toolArgs.to && this.ws.mac?.chats) {
+        try {
+          const list = await this.ws.mac.chats({ limit: MAC_CHATS_MAX });
+          resolvedChat = (list?.chats ?? []).find((c) => String(c?.id ?? c?.chat_id ?? "") === String(toolArgs.chat_id)) ?? null;
+        } catch {
+          resolvedChat = null;
+        }
+      }
+      const decision = await evaluateRecipientSendApproval({
+        ws: this.ws,
+        bot,
+        chat,
+        run: task.run ?? null,
+        task,
+        channel: isMail ? "email" : "imessage",
+        connector: isMail ? "mac_mail" : "mac_imessage",
+        args: toolArgs,
+        title: request.title || (isMail ? "Send email via Mail?" : "Send iMessage?"),
+        label: request.label || (isMail ? "Mail / mail_send" : "iMessage / " + request.toolName),
+        preview: request.preview,
+        resolvedChat,
+      });
+      if (decision.allow) {
+        task._recipientApproved ??= new Set();
+        task._recipientApproved.add(canonicalRecipientApprovalKey(request.toolName, toolArgs));
+      }
+      return decision;
+    }
     // "Always allow" remembers the kind of request and what identifies its scope.
     const key = request.remember
       ? createHash("sha256")
@@ -177,8 +241,6 @@ export class Interactions {
           .digest("hex")
       : null;
     const mode = this.ws.effectiveApproval ? this.ws.effectiveApproval(chat) : (chat.approval ?? this.ws.state.settings.approval);
-    // A Botkins Router reviewer (desktop/router.mjs) reads and reports: anything else is refused, never asked.
-    if (chat.readOnlyWorker && (!request.readOnly || request.sandboxEscape)) return { allow: false };
     if (
       !request.managed &&
       (mode === "all" ||

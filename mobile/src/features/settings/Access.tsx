@@ -1,129 +1,110 @@
-// Settings › Access (the desktop's src/AccessSettings.tsx): whether every bot can use every
-// project, and if not, who can use what. A bot's row opens its access card.
-import { type Href, router } from "expo-router";
-import { FolderLock, Smartphone } from "lucide-react-native";
+// Settings › Safety › Permissions: one unified grouped overview (Bots, Routines, Spaces,
+// Recipients, Codes) following the Channels pattern, plus This computer (Device simulators).
+import { router } from "expo-router";
+import { Bot, CalendarClock, KeyRound, Layers, MailCheck, Smartphone } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
 import { View } from "react-native";
-import type { SimulatorStatus } from "@/link/types";
-import { useBots, useOnline, usePart, useSettings } from "@/state/hooks";
+import { useBots, useCapability, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { BotAvatar, brand, Group, IconTile, Label, Loading, Page, Row, space, T } from "@/ui";
-import { everyBotAllowed, grantSummary } from "./computer";
-import { useHeld } from "./shared";
+import { brand, Group, IconTile, Label, Page, Row, Skeleton, T } from "@/ui";
+import { permissionsRows, type PermissionsOverview, type PermissionsSectionId } from "./permissionsShared";
+
+const ICONS: Record<PermissionsSectionId, typeof Bot> = {
+  bots: Bot,
+  routines: CalendarClock,
+  spaces: Layers,
+  recipients: MailCheck,
+  codes: KeyRound,
+};
 
 export default function Access() {
-  const online = useOnline();
-  const settings = useSettings();
-  const meta = usePart("meta");
   const bots = useBots();
-  const projects = usePart("projects") ?? [];
-  const [access, hold] = useHeld(settings?.access);
-  const [simPrefs, holdSim] = useHeld(
-    settings ? { deviceSimulators: settings.deviceSimulators === true, deviceSimulatorAgentControl: settings.deviceSimulatorAgentControl === true } : undefined,
-  );
-  const [simStatus, setSimStatus] = useState<SimulatorStatus | null>(null);
-  const [installingSim, setInstallingSim] = useState(false);
+  const settings = usePart("settings");
+  const capable = useCapability("permissions-v1");
+  const supportsSim = useCapability("simulators-v1");
+  const [overview, setOverview] = useState<PermissionsOverview | null>(null);
+  const [loading, setLoading] = useState(capable);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const supportsSim = Boolean(meta?.capabilities.includes("simulators-v1")) && meta?.you?.kind !== "member";
-  const simEnabled = simPrefs?.deviceSimulators === true;
-  const simAgent = simPrefs?.deviceSimulatorAgentControl === true;
-
-  const loadSimStatus = useCallback(async () => {
-    if (!supportsSim || !online) return;
-    try {
-      setSimStatus(await api["simulators.status"]());
-    } catch {
-      // ignore if host doesn't expose it yet
+  const load = useCallback(async () => {
+    if (!capable) {
+      setLoading(false);
+      return;
     }
-  }, [supportsSim, online]);
+    const data = await attempt(api.permissionsOverview());
+    if (data) setOverview(data);
+    setLoading(false);
+  }, [capable]);
 
   useEffect(() => {
-    if (simEnabled) void loadSimStatus();
-  }, [simEnabled, loadSimStatus]);
+    void load();
+  }, [load, bots.length, settings?.access?.allBots]);
 
-  if (!settings || !access)
-    return (
-      <Page title="Access">
-        <Loading />
-      </Page>
-    );
-  const everyone = everyBotAllowed({ access });
+  const reload = async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  };
+
+  const fallbackOverview: PermissionsOverview = {
+    bots: { count: bots.length, allProjects: settings?.access?.allBots !== false },
+    routines: { count: 0, scopedCount: 0 },
+    spaces: { count: 0, scopedCount: 0 },
+    recipients: { count: 0 },
+    codes: { count: 0 },
+  };
+  const rows = permissionsRows(overview ?? fallbackOverview);
+  const simEnabled = settings?.deviceSimulators === true;
+  const simAgent = settings?.deviceSimulatorAgentControl === true;
+
   return (
-    <Page title="Access">
-      {supportsSim && (
-        <View>
-          <Label>Device simulators</Label>
-          <Group>
-            <Row
-              leading={<IconTile icon={Smartphone} color={brand.tide} />}
-              title="Device simulators (iOS & Android)"
-              subtitle="Use simulators in the chat side pane"
-              toggled={simEnabled}
-              disabled={!online}
-              onToggle={(on) => void holdSim({ deviceSimulators: on }, () => api.setPreferences({ deviceSimulators: on }))}
-            />
-            {simEnabled && (
-              <Row
-                title="Allow bots to control simulators"
-                subtitle="Only in your own chats, never in routines"
-                toggled={simAgent}
-                disabled={!online}
-                onToggle={(on) => void holdSim({ deviceSimulatorAgentControl: on }, () => api.setPreferences({ deviceSimulatorAgentControl: on }))}
-              />
-            )}
-            {simEnabled && simStatus && !simStatus.toolchain.installed && (
-              <Row
-                title={installingSim ? "Installing simulator toolchain…" : "Install simulator toolchain (MIT)"}
-                subtitle="Faster streaming and iOS touch input"
-                disabled={!online || installingSim}
-                chevron
-                onPress={async () => {
-                  setInstallingSim(true);
-                  try {
-                    const next = await attempt(api["simulators.install"]());
-                    if (next) setSimStatus(next);
-                  } finally {
-                    setInstallingSim(false);
-                  }
-                }}
-              />
-            )}
-          </Group>
-        </View>
-      )}
-      <Group>
-        <Row
-          leading={<IconTile icon={FolderLock} color={brand.fern} />}
-          title="All bots can use every project"
-          subtitle={everyone ? "Any bot can chat in any project" : "Each bot uses the projects on its page"}
-          toggled={everyone}
-          disabled={!online}
-          onToggle={(allBots) => void hold({ allBots }, () => api.setPreferences({ access: { allBots } }))}
-        />
-      </Group>
-
-      {!everyone && (
-        <View>
-          <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" }}>
-            <Label>Access by bot</Label>
-            <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-              {projects.length + (projects.length === 1 ? " project" : " projects")}
+    <Page title="Permissions" refreshing={refreshing} onRefresh={reload}>
+      {!capable && (
+        <Group>
+          <View style={{ padding: 14 }}>
+            <T variant="subhead" color="muted">
+              Update the app on your computer to manage routine scopes, Space scopes, standing recipient approvals, and verification codes from here.
             </T>
           </View>
-          <Group flat inset={space.lg + 40 + space.md}>
-            {bots.map((bot) => {
-              const summary = grantSummary(false, bot, projects);
-              return (
-                <Row
-                  key={bot.id}
-                  leading={<BotAvatar bot={bot} size={40} badge={false} />}
-                  title={bot.name}
-                  subtitle={summary}
-                  chevron
-                  onPress={() => router.push({ pathname: "/bot/access" as Href, params: { id: bot.id } } as Href)}
-                />
-              );
-            })}
+        </Group>
+      )}
+      <View>
+        <Label>Overview</Label>
+        {loading && !overview ? (
+          <Skeleton rows={5} />
+        ) : (
+          <Group>
+            {rows.map((row) => (
+              <Row
+                key={row.id}
+                leading={<IconTile icon={ICONS[row.id]} color={brand.honey} />}
+                title={row.title}
+                subtitle={row.subtitle}
+                value={String(row.count)}
+                chevron
+                onPress={() => router.push({ pathname: "/settings/permissions/[section]", params: { section: row.id } })}
+              />
+            ))}
+          </Group>
+        )}
+      </View>
+      {supportsSim && (
+        <View>
+          <Label>Computer controls</Label>
+          <Group>
+            <Row
+              leading={<IconTile icon={Smartphone} color={brand.honey} />}
+              title="This computer"
+              subtitle={
+                simEnabled
+                  ? simAgent
+                    ? "Device simulators on · Bot control on"
+                    : "Device simulators on · View only for bots"
+                  : "Device simulators off"
+              }
+              chevron
+              onPress={() => router.push({ pathname: "/settings/permissions/[section]", params: { section: "computer" } })}
+            />
           </Group>
         </View>
       )}

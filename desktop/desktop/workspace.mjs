@@ -80,20 +80,28 @@ import { BrowserExtensionTools } from "./browsertools.mjs";
 import { DEVICE_TOOLS } from "./link/device.mjs";
 import { BROWSER_TOOLS } from "./link/browser.mjs";
 import {
+  CONNECTOR_SCOPE_TARGETS,
   LINK_WALLET_AUTO_REASON,
   TOOL_FAMILIES,
   buildCatalogEntry,
+  evaluateToolScopeDecision,
   familyForTool,
+  hasNarrowingComposioScope,
   isMcpServerFamily,
   mcpServerFamilyId,
   mcpServerSlug,
   normalizeFamilyId,
   normalizeHostPolicy,
+  normalizeScopeLevel,
+  normalizeScopeTarget,
   normalizeToolSetting,
+  parentFamilyForScopeTarget,
   policyFor as computeToolPolicy,
   resolveBotToolSetting,
+  resolveEffectiveConnectorScope,
   resolveHostFamilySetting,
   resolveMcpServerSetting,
+  sanitizeScopePolicyMap,
   summarizeBotTools,
 } from "./tool-policy.mjs";
 import {
@@ -482,6 +490,7 @@ export class Workspace {
     this.events = new EventEmitter();
     this.events.setMaxListeners(32);
     this.secureInputs = new SecureInputs(this, options?.secureUse, options);
+    this.recipientGrants = options?.recipientGrants ?? null;
     this.linkWallet = options?.linkWallet ?? new LinkWallet({
       dir,
       vault: this.vault,
@@ -2766,11 +2775,354 @@ export class Workspace {
 
   /** Read a bot's persisted tool policy overrides (`{ families, tools }`). */
   getBotToolPolicy(botId) {
+    if (!botId || botId === "routines" || botId === "spaces") return { families: {}, tools: {} };
     if (this.sqlite) return this.sqlite.getBotToolPolicy(botId);
     const stored = this.state.toolPolicies?.[botId];
     return {
       families: { ...(stored?.families ?? {}) },
       tools: { ...(stored?.tools ?? {}) },
+    };
+  }
+
+  /** Read a routine's persisted connector scopes (`{ [target]: { scope, updatedAt } }`). */
+  getRoutineToolScope(routineId) {
+    const id = routineId == null ? "" : String(routineId).trim();
+    if (!id) return {};
+    if (this.sqlite) return this.sqlite.getScopeToolPolicy("routine", id);
+    const stored = this.state.toolPolicies?.routines?.[id];
+    return stored && typeof stored === "object" ? { ...stored } : {};
+  }
+
+  /** Read a Space's persisted connector scopes (`{ [target]: { scope, updatedAt } }`). */
+  getSpaceToolScope(spaceId) {
+    const id = spaceId == null ? "" : String(spaceId).trim();
+    if (!id) return {};
+    if (this.sqlite) return this.sqlite.getScopeToolPolicy("space", id);
+    const stored = this.state.toolPolicies?.spaces?.[id];
+    return stored && typeof stored === "object" ? { ...stored } : {};
+  }
+
+  /** Resolve a scope target, accepting connector IDs, family names/aliases, and configured MCP server names. */
+  resolveScopeTarget(raw) {
+    const direct = normalizeScopeTarget(raw);
+    if (direct) return direct;
+    return this.resolveFamilyTarget(raw);
+  }
+
+  /** Discover available connectors that routines and Spaces can scope (Mac, Phone, MCP servers, Composio toolkits, families). */
+  availableScopeConnectors() {
+    const list = [];
+    const seen = new Set();
+    const push = (id, label, kind, family) => {
+      const norm = normalizeScopeTarget(id);
+      if (!norm || seen.has(norm)) return;
+      seen.add(norm);
+      list.push({ id: norm, label, kind, family: family ?? parentFamilyForScopeTarget(norm) ?? norm });
+    };
+    for (const c of CONNECTOR_SCOPE_TARGETS) {
+      push(c.id, c.label, c.family === "mac" ? "mac" : "phone", c.family);
+    }
+    push("browser", "Browser", "family", "browser");
+    push("computerUse", "Computer use", "family", "computerUse");
+    push("composio", "Connected apps (Composio)", "composio", "composio");
+    push("mcp", "MCP servers (all)", "mcp", "mcp");
+    for (const server of this.integrations?.servers ?? []) {
+      if (!server?.name) continue;
+      const fam = mcpServerFamilyId(server.name);
+      if (fam === "composio") continue;
+      push(fam, server.name, "mcp", fam);
+    }
+    for (const slug of Object.keys(this.state.settings?.backgroundSync?.composio ?? {})) {
+      push(`composio:${slug}`, `Composio · ${slug}`, "composio", "composio");
+    }
+    for (const fam of TOOL_FAMILIES) {
+      if (["mac", "phone", "browser", "computerUse", "composio", "mcp", "secureInputs", "payments"].includes(fam.id)) continue;
+      push(fam.id, fam.label, "family", fam.id);
+    }
+    return list;
+  }
+
+  /**
+   * Compute a routine's effective baseline cap (`"off" | "read" | "write"`) for one connector target
+   * based on its assigned bot's policy, host settings, Background Sync, and unattended routine rules.
+   */
+  routineBaselineCap(botId, target) {
+    const norm = normalizeScopeTarget(target);
+    if (!norm) return "off";
+    const parentFam = parentFamilyForScopeTarget(norm) ?? norm;
+    // Routines never receive on-device phone tools, secureInputs, or payments.
+    if (parentFam === "phone" || parentFam === "secureInputs" || parentFam === "payments" || parentFam === "plugins" || parentFam === "scriptCommands") {
+      return "off";
+    }
+    const bot = this.state.bots.find((b) => b.id === botId) ?? null;
+    if (!bot) return "off";
+    const policy = this.getBotToolPolicy(bot.id);
+    const hostPolicy = this.getHostToolPolicy();
+    const botSetting = resolveBotToolSetting(policy, "", parentFam, hostPolicy).setting;
+    if (botSetting === "off") return "off";
+    // Check Mac levels & background sync (unattended routines are always read-only on Mac tools).
+    if (norm === "mac_imessage" || norm === "mac_mail") {
+      const src = norm === "mac_mail" ? "mail" : "imessage";
+      const levels = this.mac?.levels?.() ?? { imessage: "off", mail: "off" };
+      if (!this.mac?.available?.() || levels[src] === "off") return "off";
+      if (this.state.settings?.backgroundSync?.mac?.[src] === "deny") return "off";
+      return "read";
+    }
+    if (norm === "mac") {
+      const levels = this.mac?.levels?.() ?? { imessage: "off", mail: "off" };
+      if (!this.mac?.available?.() || (levels.imessage === "off" && levels.mail === "off")) return "off";
+      return "read";
+    }
+    if (norm.startsWith("composio:")) {
+      const slug = norm.slice("composio:".length);
+      if (this.state.settings?.backgroundSync?.composio?.[slug] === "deny") return "off";
+    }
+    if (isMcpServerFamily(norm)) {
+      const slug = norm.slice("mcp:".length);
+      const server = (this.integrations?.servers ?? []).find((s) => s?.name && mcpServerSlug(s.name) === slug);
+      if (server && (!server.enabled || bot.mcpOff?.includes(server.id) || server.backgroundSync === "deny")) return "off";
+    }
+    return "write";
+  }
+
+  /** Set or clear one connector scope on a routine (`inherit` clears the override). Narrowing-only at enforcement. */
+  setRoutineToolScope(routineId, rawTarget, rawLevel) {
+    const id = String(routineId ?? "").trim();
+    if (!id) throw new Error("Choose a routine.");
+    const found = this.#findRoutineForScope(id);
+    if (!found) throw new Error("Unknown routine: " + id);
+    const target = this.resolveScopeTarget(rawTarget);
+    if (!target) throw new Error(`Unknown connector or tool family "${rawTarget}".`);
+    const level = normalizeScopeLevel(rawLevel);
+    if (!level) throw new Error(`Invalid scope level "${rawLevel}". Use inherit, off, read, or write.`);
+
+    const key = found.chat.id;
+    const now = Date.now();
+    if (this.sqlite) {
+      this.sqlite.setScopeToolPolicy("routine", key, target, level === "inherit" ? null : level, now);
+    }
+    const all = (this.state.toolPolicies ??= {});
+    const routines = (all.routines ??= {});
+    if (level === "inherit") {
+      if (routines[key]) {
+        delete routines[key][target];
+        if (!Object.keys(routines[key]).length) delete routines[key];
+      }
+      if (!Object.keys(routines).length) delete all.routines;
+      if (!Object.keys(all).length) delete this.state.toolPolicies;
+    } else {
+      (routines[key] ??= {})[target] = { scope: level, updatedAt: now };
+    }
+    if (!this.sqlite) this.save();
+    else this.notify();
+    this.sessionPrompts?.staleWhere((chat) => chat?.id === key);
+    return this.routineToolScopes(key);
+  }
+
+  /** Set or clear one connector scope on a Space (`inherit` clears the override). Narrowing-only at enforcement. */
+  setSpaceToolScope(spaceId, rawTarget, rawLevel) {
+    const id = String(spaceId ?? "").trim();
+    if (!id) throw new Error("Choose a Space.");
+    const space = this.spaces?.all?.find((s) => s.id === id);
+    if (!space) throw new Error("Unknown Space: " + id);
+    const target = this.resolveScopeTarget(rawTarget);
+    if (!target) throw new Error(`Unknown connector or tool family "${rawTarget}".`);
+    const level = normalizeScopeLevel(rawLevel);
+    if (!level) throw new Error(`Invalid scope level "${rawLevel}". Use inherit, off, read, or write.`);
+
+    const now = Date.now();
+    if (this.sqlite) {
+      this.sqlite.setScopeToolPolicy("space", id, target, level === "inherit" ? null : level, now);
+    }
+    const all = (this.state.toolPolicies ??= {});
+    const spaces = (all.spaces ??= {});
+    if (level === "inherit") {
+      if (spaces[id]) {
+        delete spaces[id][target];
+        if (!Object.keys(spaces[id]).length) delete spaces[id];
+      }
+      if (!Object.keys(spaces).length) delete all.spaces;
+      if (!Object.keys(all).length) delete this.state.toolPolicies;
+    } else {
+      (spaces[id] ??= {})[target] = { scope: level, updatedAt: now };
+    }
+    if (!this.sqlite) this.save();
+    else this.notify();
+    this.sessionPrompts?.staleWhere((chat) => chat?.spaceId === id);
+    return this.spaceToolScopes(id);
+  }
+
+  /** Remove saved connector scopes when a routine or chat schedule is deleted. */
+  clearRoutineToolScopes(...ids) {
+    let changed = false;
+    for (const raw of ids) {
+      const id = raw == null ? "" : String(raw).trim();
+      if (!id) continue;
+      if (this.sqlite) this.sqlite.deleteScopeToolPolicies("routine", id);
+      if (this.state.toolPolicies?.routines && Object.hasOwn(this.state.toolPolicies.routines, id)) {
+        delete this.state.toolPolicies.routines[id];
+        changed = true;
+      }
+    }
+    if (this.state.toolPolicies?.routines && !Object.keys(this.state.toolPolicies.routines).length) {
+      delete this.state.toolPolicies.routines;
+    }
+    if (this.state.toolPolicies && !Object.keys(this.state.toolPolicies).length) {
+      delete this.state.toolPolicies;
+    }
+    if (changed && !this.sqlite) this.save();
+  }
+
+  /** Remove saved connector scopes when a Space is deleted. */
+  clearSpaceToolScopes(spaceId) {
+    const id = spaceId == null ? "" : String(spaceId).trim();
+    if (!id) return;
+    if (this.sqlite) this.sqlite.deleteScopeToolPolicies("space", id);
+    let changed = false;
+    if (this.state.toolPolicies?.spaces && Object.hasOwn(this.state.toolPolicies.spaces, id)) {
+      delete this.state.toolPolicies.spaces[id];
+      changed = true;
+    }
+    if (this.state.toolPolicies?.spaces && !Object.keys(this.state.toolPolicies.spaces).length) {
+      delete this.state.toolPolicies.spaces;
+    }
+    if (this.state.toolPolicies && !Object.keys(this.state.toolPolicies).length) {
+      delete this.state.toolPolicies;
+    }
+    if (changed && !this.sqlite) this.save();
+  }
+
+  #findRoutineForScope(routineId) {
+    for (const chat of this.state.chats ?? []) {
+      const entry = chat.schedules?.find((s) => s.routine);
+      if (!entry) continue;
+      if (chat.id === routineId || String(entry.id) === routineId) return { chat, entry };
+    }
+    return null;
+  }
+
+  /** Return connector scopes for one routine (with bot baseline caps) or all routines. */
+  routineToolScopes(routineId = null) {
+    const connectors = this.availableScopeConnectors();
+    const buildOne = (chat, entry) => {
+      const scopes = sanitizeScopePolicyMap({ [chat.id]: this.getRoutineToolScope(chat.id) })[chat.id] ?? {};
+      const bot = this.state.bots.find((b) => b.id === chat.botId);
+      const items = connectors.map((c) => {
+        const stored = scopes[c.id] ?? null;
+        return {
+          ...c,
+          scope: stored?.scope ?? "inherit",
+          updatedAt: stored?.updatedAt ?? 0,
+          maxLevel: this.routineBaselineCap(chat.botId, c.id),
+        };
+      });
+      // Preserve any persisted override for a connector currently offline or removed.
+      for (const [target, rec] of Object.entries(scopes)) {
+        if (items.some((i) => i.id === target)) continue;
+        items.push({
+          id: target,
+          label: target,
+          kind: "custom",
+          family: parentFamilyForScopeTarget(target) ?? target,
+          scope: rec.scope,
+          updatedAt: rec.updatedAt,
+          maxLevel: this.routineBaselineCap(chat.botId, target),
+        });
+      }
+      return {
+        id: chat.id,
+        scheduleId: entry.id,
+        name: entry.name || chat.title || "Routine",
+        botId: chat.botId,
+        botName: bot?.name ?? chat.botId,
+        enabled: entry.enabled !== false,
+        overrideCount: Object.keys(scopes).length,
+        scopes,
+        connectors: items,
+      };
+    };
+    if (routineId) {
+      const found = this.#findRoutineForScope(String(routineId).trim());
+      if (!found) throw new Error("Unknown routine: " + routineId);
+      return buildOne(found.chat, found.entry);
+    }
+    const list = [];
+    for (const chat of this.state.chats ?? []) {
+      const entry = chat.schedules?.find((s) => s.routine);
+      if (!entry) continue;
+      list.push(buildOne(chat, entry));
+    }
+    return { routines: list };
+  }
+
+  /** Return connector scopes for one Space or all Spaces. */
+  spaceToolScopes(spaceId = null) {
+    const connectors = this.availableScopeConnectors();
+    const buildOne = (space) => {
+      const scopes = sanitizeScopePolicyMap({ [space.id]: this.getSpaceToolScope(space.id) })[space.id] ?? {};
+      const items = connectors.map((c) => {
+        const stored = scopes[c.id] ?? null;
+        return {
+          ...c,
+          scope: stored?.scope ?? "inherit",
+          updatedAt: stored?.updatedAt ?? 0,
+        };
+      });
+      for (const [target, rec] of Object.entries(scopes)) {
+        if (items.some((i) => i.id === target)) continue;
+        items.push({
+          id: target,
+          label: target,
+          kind: "custom",
+          family: parentFamilyForScopeTarget(target) ?? target,
+          scope: rec.scope,
+          updatedAt: rec.updatedAt,
+        });
+      }
+      return {
+        id: space.id,
+        name: space.name,
+        builtin: space.builtin === true,
+        overrideCount: Object.keys(scopes).length,
+        scopes,
+        connectors: items,
+      };
+    };
+    if (spaceId) {
+      const space = this.spaces?.all?.find((s) => s.id === String(spaceId).trim());
+      if (!space) throw new Error("Unknown Space: " + spaceId);
+      return buildOne(space);
+    }
+    const list = (this.spaces?.all ?? []).map(buildOne);
+    return { spaces: list };
+  }
+
+  /** Grouped overview for the unified Permissions screen (Bots, Routines, Spaces, Recipients, Codes). */
+  permissionsOverview() {
+    const bots = this.state.bots ?? [];
+    const routines = this.routineToolScopes().routines;
+    const spaces = this.spaceToolScopes().spaces;
+    const recipients = this.recipientGrants?.list?.() ?? [];
+    const codes = this.secureInputs?.listOtpHandles?.() ?? [];
+    return {
+      bots: {
+        count: bots.length,
+        allProjects: this.state.settings?.access?.allBots !== false,
+      },
+      routines: {
+        count: routines.length,
+        scopedCount: routines.filter((r) => r.overrideCount > 0).length,
+      },
+      spaces: {
+        count: spaces.length,
+        scopedCount: spaces.filter((s) => s.overrideCount > 0).length,
+      },
+      recipients: {
+        count: recipients.length,
+      },
+      codes: {
+        count: codes.length,
+      },
     };
   }
 
@@ -3051,6 +3403,7 @@ export class Workspace {
       delete this.state.toolUsage[botId];
       if (!Object.keys(this.state.toolUsage).length) delete this.state.toolUsage;
     }
+    this.recipientGrants?.revokeForBot?.(botId);
   }
 
   /** Duplicate saved tool policies when a bot is cloned. */
@@ -3139,10 +3492,28 @@ export class Workspace {
     // Per-bot tool policy enforcement: in PR 1, `always` and `deferred` are both sent while
     // `off` and `denied` omit the tool. Turn-kind and channel cuts always win over bot settings.
     const allowed = turnAllowed.filter((tool) => {
-      const decision = this.policyFor(bot, chat, run, task, tool.name, { family: tool.family });
+      const decision = this.policyFor(bot, chat, run, task, tool.name, { tool, family: tool.family });
       return decision === "always" || decision === "deferred";
     });
-    return this.wrapToolsForUsage(bot, allowed);
+    const enforced = allowed.map((tool) => {
+      if (!tool || typeof tool.handler !== "function") return tool;
+      const origHandler = tool.handler;
+      const wrapped = {
+        ...tool,
+        handler: (...args) => {
+          const check = evaluateToolScopeDecision(this, bot, chat, run, task, tool.name, { tool });
+          if (!check.allowed) {
+            throw new Error(check.reason || `Tool "${tool.name}" is not allowed in this turn.`);
+          }
+          return origHandler(...args);
+        },
+      };
+      if (tool.sourceMeta) {
+        Object.defineProperty(wrapped, "sourceMeta", { value: tool.sourceMeta, enumerable: false, configurable: true });
+      }
+      return wrapped;
+    });
+    return this.wrapToolsForUsage(bot, enforced);
   }
 
   /**
@@ -3469,12 +3840,31 @@ export class Workspace {
     // answers otherwise prepares them again below.
     const expectDeferred = toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred";
     const backgroundRun = isBackgroundTurn(chat, run);
-    const allowMcpServer = (server) =>
-      backgroundRun
+    const allIntegrationServers = this.integrations?.servers ?? [];
+    const serverScopeState = (server) => {
+      const name = typeof server === "string" ? server : server?.name;
+      if (!name) return { scope: "inherit", isComposio: false };
+      const rec = typeof server === "string" ? allIntegrationServers.find((s) => s.name === name) ?? { name } : server;
+      const isComp = mcpServerFamilyId(name) === "composio" || isComposioServer(rec, allIntegrationServers);
+      const targets = [mcpServerFamilyId(name), "mcp", ...(isComp ? ["composio"] : [])].filter(Boolean);
+      const eff = resolveEffectiveConnectorScope(this, chat, run, targets);
+      return { scope: eff.scope, isComposio: isComp };
+    };
+    const mustRouteMcpServer = (server) => {
+      const { scope, isComposio } = serverScopeState(server);
+      if (scope !== "inherit") return true;
+      if (isComposio && (hasNarrowingComposioScope(this, chat, run) || Boolean(this.recipientGrants))) return true;
+      return false;
+    };
+    const allowMcpServer = (server) => {
+      const { scope } = serverScopeState(server);
+      if (scope === "off") return false;
+      return backgroundRun
         ? allowBackgroundServer(this, bot, server)
         : this.mcpServerPolicy(bot, typeof server === "string" ? server : server?.name).setting !== "off";
+    };
     let routing = access.mcp && !check && !task?.compactRequested
-      ? this.mcpApps.prepare(bot, { routeAll: expectDeferred, allowServer: allowMcpServer })
+      ? this.mcpApps.prepare(bot, { routeAll: expectDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer })
       : null;
     routing?.catch(() => {});
     const previous = task?.recovering && run?.recovery?.botId === bot.id ? run.recovery.route : null;
@@ -3703,7 +4093,9 @@ export class Workspace {
     // (desktop/mcp-apps.mjs) so their tools are family-tagged and partitioned under the same
     // Always/On demand/Off policy as Botkins tools. Each server stays on the side it began the
     // session on (`prompt.record.routes`), changing the tool list at most once.
-    const routed = allowMcp ? await (routing ?? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer })) : new Map();
+    const routed = allowMcp
+      ? await (routing ?? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer }))
+      : new Map();
     const ownServers = allowMcp ? this.integrations.serversFor(bot, { liveOAuth }) : {};
     for (const name of Object.keys(ownServers)) {
       const rec = (this.integrations?.servers ?? []).find((s) => s.name === name);
@@ -3714,8 +4106,12 @@ export class Workspace {
       const cfg = pluginMcpServers[name];
       if (!allowMcpServer({ name, ...(cfg ?? {}), _directConfig: cfg })) delete pluginMcpServers[name];
     }
-    if (allowMcp && isDeferred && Object.keys(pluginMcpServers).length > 0) {
-      const pluginExtraServers = Object.entries(pluginMcpServers).map(([name, cfg]) => ({
+    const pluginEntriesToRoute =
+      allowMcp && Object.keys(pluginMcpServers).length > 0
+        ? Object.entries(pluginMcpServers).filter(([name, cfg]) => isDeferred || mustRouteMcpServer({ name, ...(cfg ?? {}), _directConfig: cfg }))
+        : [];
+    if (pluginEntriesToRoute.length > 0) {
+      const pluginExtraServers = pluginEntriesToRoute.map(([name, cfg]) => ({
         // The catalog's id: two plugins' servers of the same name never share rows.
         id: "plugin-mcp:" + (pluginSpec.serverOrigins?.[name] ? pluginSpec.serverOrigins[name].pluginId + ":" + pluginSpec.serverOrigins[name].name : name),
         name,
@@ -3759,7 +4155,7 @@ export class Workspace {
       ? this.wrapToolsForUsage(
           bot,
           this.mcpApps.tools(bot, chat, run, task, routed).filter((tool) => {
-            const decision = this.policyFor(bot, chat, run, task, tool.name, { family: tool.family });
+            const decision = this.policyFor(bot, chat, run, task, tool.name, { tool, family: tool.family });
             return decision === "always" || decision === "deferred";
           }),
         )
@@ -3815,6 +4211,7 @@ export class Workspace {
       const candidate = rec ?? { name, ...(ownServers[name] ?? {}), _directConfig: ownServers[name] };
       if (
         routes[name] === "botkins" ||
+        mustRouteMcpServer(candidate) ||
         (isDeferred && this.mcpServerPolicy(bot, name).setting === "deferred") ||
         (denyDirectComposio && isComposioServer(candidate, allServers))
       ) {
@@ -3823,10 +4220,12 @@ export class Workspace {
     }
     for (const name of Object.keys(pluginMcpServers)) {
       const cfg = pluginMcpServers[name];
+      const candidate = { name, ...(cfg ?? {}), _directConfig: cfg };
       if (
         routes[name] === "botkins" ||
+        mustRouteMcpServer(candidate) ||
         (isDeferred && this.mcpServerPolicy(bot, name).setting === "deferred") ||
-        (denyDirectComposio && isComposioServer({ name, ...(cfg ?? {}), _directConfig: cfg }, allServers))
+        (denyDirectComposio && isComposioServer(candidate, allServers))
       ) {
         delete pluginMcpServers[name];
       }
@@ -4592,11 +4991,13 @@ export class Workspace {
     for (const s of this.harness?.bridge?.secrets?.() ?? []) add(s);
     return [...out];
   }
-  /** Redacts any active host secret from `text` before persisting step output or returning to a model. */
+  /** Redacts any active host secret or recent secure-input/OTP secret from `text` before persisting step output or returning to a model. */
   scrubOutput(text) {
     if (typeof text !== "string" || !text) return text;
     const secrets = this.activeSecrets();
-    return secrets.length ? scrub(text, secrets) : text;
+    let out = secrets.length ? scrub(text, secrets) : text;
+    if (this.secureInputs?.scrubRecent) out = this.secureInputs.scrubRecent(out);
+    return out;
   }
   /** Open sessions reconnect to their MCP servers: a sign-in changed, so what they hold is out of date. */
   releaseServerSessions({ pluginId = null } = {}) {

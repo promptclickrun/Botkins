@@ -247,7 +247,7 @@ export default function Settings() {
       label: "Safety",
       rows: [
         ...(chatSettings ? [row("approvals", "Approvals", <Row leading={<IconTile icon={ShieldCheck} color={brand.honey} />} title="Approvals" value={owner && settings ? APPROVAL_SHORT[settings.approval] : undefined} chevron onPress={go("/settings/approvals")} />, { words: "approvals ask first allow permissions yolo tools" })] : []),
-        ...(owner && !!settings?.access ? [row("access", "Project access", <Row leading={<IconTile icon={FolderLock} color={brand.honey} />} title="Project access" value={settings.access.allBots ? "Every project" : "By bot"} chevron onPress={go("/settings/access")} />, { words: "access projects folders files permissions" })] : []),
+        ...(owner && !!settings?.access ? [row("access", "Permissions", <Row leading={<IconTile icon={FolderLock} color={brand.honey} />} title="Permissions" chevron onPress={go("/settings/access")} />, { words: "access permissions bots routines spaces recipients codes otp verification approvals projects folders files" })] : []),
         ...(owner ? [row("credentials", "Credential Vault", <Row leading={<IconTile icon={KeyRound} color={brand.honey} />} title="Credential Vault" chevron onPress={go("/credentials")} />, { words: "credentials keys secrets passwords vault 1password bitwarden proton grants audit totp autofill" })] : []),
       ],
     },

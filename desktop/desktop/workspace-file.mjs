@@ -5,6 +5,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { dirname, join } from "node:path";
 import { botAccess } from "./access.mjs";
 import { writeAtomic } from "./atomic-write.mjs";
+import { sanitizeScopePolicyMap } from "./tool-policy.mjs";
 
 const workspaceFields = new Set([
   "apps", "board", "bots", "channels", "chats", "claudeArtifacts", "feedBriefs", "frames", "mcpServers", "mediaPass", "panels",
@@ -211,6 +212,18 @@ export function readWorkspace(file, options = {}) {
   for (const chat of state.chats) for (const message of chat.messages) restoreMentions(message, true);
   for (const queue of Object.values(state.pendingMessages ?? {})) {
     for (const message of queue) restoreMentions(message, false);
+  }
+  if (state.toolPolicies && typeof state.toolPolicies === "object") {
+    if (state.toolPolicies.routines !== undefined) {
+      const cleanRoutines = sanitizeScopePolicyMap(state.toolPolicies.routines);
+      if (Object.keys(cleanRoutines).length) state.toolPolicies.routines = cleanRoutines;
+      else delete state.toolPolicies.routines;
+    }
+    if (state.toolPolicies.spaces !== undefined) {
+      const cleanSpaces = sanitizeScopePolicyMap(state.toolPolicies.spaces);
+      if (Object.keys(cleanSpaces).length) state.toolPolicies.spaces = cleanSpaces;
+      else delete state.toolPolicies.spaces;
+    }
   }
   return state;
 }

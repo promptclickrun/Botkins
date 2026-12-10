@@ -18,6 +18,7 @@
 import { defineTool } from "./providers/index.mjs";
 import { turnLive } from "./child-work.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
+import { evaluateToolScopeDecision } from "./tool-policy.mjs";
 
 /** A tool name the link may hand over: "phone_…", small letters and underscores, 50 characters at most. */
 const NAME = /^phone_[a-z_]{1,44}$/;
@@ -68,9 +69,18 @@ export class PhoneTools {
     const attended = !(chat.helper || run?.panelId || run?.taskId || run?.workflowRunId);
     return this.listed()
       .filter((tool) => tool.readOnly === true || attended)
-      .map((tool) =>
-        defineTool(tool.name, {
+      .map((tool) => {
+        const sourceName = tool.source || tool.name.slice("phone_".length).split("_")[0];
+        const sourceMeta = Object.freeze({
+          kind: "phone",
+          connector: "phone_" + sourceName,
+          operation: tool.name,
+          readOnly: tool.readOnly === true,
+        });
+        const def = defineTool(tool.name, {
           family: "phone",
+          readOnly: tool.readOnly === true,
+          sourceMeta,
           description: tool.description,
           parameters: tool.parameters,
           // Only a tool the link itself marks as looking skips the approval.
@@ -78,6 +88,8 @@ export class PhoneTools {
           handler: async (args) => {
             const active = () => !(task?.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task));
             if (!active()) throw new Error("This turn is no longer active");
+            const check = evaluateToolScopeDecision(this.ws, bot, chat, run, task, tool.name, { tool: def });
+            if (!check.allowed) throw new Error(check.reason || `Tool "${tool.name}" is not allowed in this turn.`);
             const link = this.source();
             if (!link?.call) throw new Error("The phone link isn't running.");
             // A phone can take most of a minute to answer: stopping the turn stops the wait.
@@ -90,7 +102,8 @@ export class PhoneTools {
               clearInterval(watch);
             }
           },
-        }),
-      );
+        });
+        return def;
+      });
   }
 }

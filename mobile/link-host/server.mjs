@@ -295,9 +295,9 @@ export class LinkHost extends EventEmitter {
    * @param options.uploadReferences  async (paths) → Set of the paths a chat still names. With it, a phone's
    *   upload older than a week is removed only when no chat names it (uploads.mjs). Without it, by age alone.
    */
-  constructor({ dir, backend, port, protect, reveal, extraHosts = [], searchPath, managerSearchPath, screenInput, relay, fetch, profileFetch, botkins, demoSpaceLinks = false, spaceLinkTiming, chunkTiming, credentialGrants = null, uploadReferences = null, log = () => {} }) {
+  constructor({ dir, backend, port, protect, reveal, extraHosts = [], searchPath, managerSearchPath, screenInput, relay, fetch, profileFetch, botkins, demoSpaceLinks = false, spaceLinkTiming, chunkTiming, credentialGrants = null, recipientGrants = null, uploadReferences = null, log = () => {} }) {
     super();
-    Object.assign(this, { backend, log, portOverride: port, extraHosts, credentialGrants, fetch: fetch ?? globalThis.fetch, profileFetch: profileFetch ?? fetch ?? globalThis.fetch });
+    Object.assign(this, { backend, log, portOverride: port, extraHosts, credentialGrants, recipientGrants, fetch: fetch ?? globalThis.fetch, profileFetch: profileFetch ?? fetch ?? globalThis.fetch });
     this.botkins = botkins === undefined ? botkinRenderer() : botkins;
     // How often a phone that asked for text in chunks gets thinking and sentences (`every`) and the reply's own text (`live`), and how long text may wait for a sentence's end (tests set shorter ones).
     this.chunkTiming = { every: CHUNK_MS, live: CHUNK_LIVE_MS, holdMax: CHUNK_HOLD_MAX_MS, ...chunkTiming };
@@ -512,6 +512,29 @@ export class LinkHost extends EventEmitter {
         return this.credentialGrants.revoke(a[0]);
       },
       "link.credentials.audit": (_session, a) => (this.credentialGrants ? this.credentialGrants.audit(a[0] ?? {}) : []),
+      "link.recipients.grants": (_session, a) => {
+        const store = this.recipientGrants ?? this.backend?.recipientGrants ?? null;
+        return store ? store.list(a[0] ?? {}) : [];
+      },
+      "link.recipients.setGrant": (_session, a) => {
+        const store = this.recipientGrants ?? this.backend?.recipientGrants ?? null;
+        if (!store) throw new Failure("Recipient grants are not available on this host.");
+        return store.set(a[0] ?? {});
+      },
+      "link.recipients.revokeGrant": (_session, a) => {
+        const store = this.recipientGrants ?? this.backend?.recipientGrants ?? null;
+        if (!store) throw new Failure("Recipient grants are not available on this host.");
+        return store.revoke(a[0]);
+      },
+      "link.recipients.audit": (_session, a) => {
+        const store = this.recipientGrants ?? this.backend?.recipientGrants ?? null;
+        return store ? store.audit(a[0] ?? {}) : [];
+      },
+      "link.otp.list": () => (typeof this.backend?.otpHandles === "function" ? this.backend.otpHandles() : []),
+      "link.otp.revoke": (_session, a) => {
+        if (typeof this.backend?.revokeOtpHandle !== "function") throw new Failure("Verification code handles are not available on this host.");
+        return this.backend.revokeOtpHandle(a[0]);
+      },
       workflowCredentialChoices: (_session, a) => this.credentials.workflowChoices(a[0] ?? {}),
       "link.credentials.protonPassInstallPlan": () => this.protonPass("protonPassInstallPlan"),
       "link.credentials.protonPassInstall": (_session, a) => this.protonPass("protonPassInstall", a[0]),

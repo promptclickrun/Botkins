@@ -35,7 +35,8 @@ import { defineTool } from "./providers/provider.mjs";
 import { displayValue } from "./display.mjs";
 import { searchPath } from "./providers/cli.mjs";
 import { composioServer, connectionResults, payloadOf } from "./composio.mjs";
-import { mcpServerFamilyId } from "./tool-policy.mjs";
+import { composioToolkitFromSlug, evaluateComposioMultiExecuteScopes, evaluateToolScopeDecision, mcpServerFamilyId } from "./tool-policy.mjs";
+import { evaluateRecipientSendApproval, isComposioEmailSendTool } from "./recipient-grants.mjs";
 import { createSpanWriter, serverTimingMs } from "./mcp-spans.mjs";
 import { turnLive } from "./child-work.mjs";
 import { McpCatalog, unavailableReason } from "./mcp-tool-catalog.mjs";
@@ -1325,7 +1326,7 @@ export class McpApps {
    * idle-closed server is served at once, and its tools connect when called. Only a server with no rows
    * yet (first contact) is waited on, for at most `firstListMs`.
    */
-  async prepare(bot, { readOnly = false, routeAll = false, allowServer = null, extraServers = [] } = {}) {
+  async prepare(bot, { readOnly = false, routeAll = false, allowServer = null, mustRouteServer = null, extraServers = [] } = {}) {
     const off = new Set(bot?.mcpOff ?? []);
     const candidates = (this.ws.integrations?.servers ?? []).filter((server) => server.enabled && !off.has(server.id));
     const seenNames = new Set(candidates.map((s) => s.name));
@@ -1344,7 +1345,7 @@ export class McpApps {
     };
     const firsts = [];
     for (const server of servers) {
-      if (!readOnly && !routeAll && !this.wanted(server)) {
+      if (!readOnly && !routeAll && !mustRouteServer?.(server) && !this.wanted(server)) {
         this.discover(server);
         continue;
       }
@@ -1506,6 +1507,7 @@ export class McpApps {
         const defined = defineTool(name, {
           family: isComposio ? "composio" : ident.family,
           ...(!isComposio && { mcpServer: server.name }),
+          ...(tool.annotations && typeof tool.annotations === "object" && { annotations: tool.annotations }),
           sourceMeta,
           description: clip(str(tool.description) || str(tool.title) || tool.name, 2000) + " (" + server.name + ")",
           parameters: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
@@ -1578,8 +1580,15 @@ export class McpApps {
       if (composioToolBlockedInBackground(this.ws.state?.settings, tool.name)) return "is denied for background sync";
     }
     if (this.ws.mcpServerPolicy?.(bot, server.name)?.setting === "off") return "is set to Off";
-    const decision = this.ws.policyFor?.(bot, chat, run, task, proxyName(server.name, tool.name), { family: this.identity(server).family });
-    if (decision === "off" || decision === "denied") return "is set to Off";
+    const fullProxy = proxyName(server.name, tool.name);
+    const fam = isComposio ? "composio" : this.identity(server).family;
+    const toolMeta = {
+      name: fullProxy,
+      family: fam,
+      ...(tool.annotations && typeof tool.annotations === "object" && { annotations: tool.annotations }),
+    };
+    const scopeCheck = evaluateToolScopeDecision(this.ws, bot, chat, run, task, fullProxy, { tool: toolMeta });
+    if (!scopeCheck.allowed) return scopeCheck.scope === "read" ? "is set to Read only" : "is set to Off";
     return "";
   }
   /**
@@ -1672,11 +1681,87 @@ export class McpApps {
       throw await this.callFailed(server, stored, error, { commit });
     }
     const tool = live.find((item) => item?.name === stored.name);
+    const liveProxyName = proxyName(server.name, tool.name);
+    const liveFamily = isComposio ? "composio" : ident.family;
+    const liveScopeCheck = evaluateToolScopeDecision(this.ws, bot, chat, run, task, liveProxyName, {
+      tool: {
+        name: liveProxyName,
+        family: liveFamily,
+        ...(tool.annotations && typeof tool.annotations === "object" && { annotations: tool.annotations }),
+      },
+    });
+    if (!liveScopeCheck.allowed) {
+      throw new Error(liveScopeCheck.reason || (server.name + " / " + tool.name + " is not allowed by this turn's connector scope."));
+    }
+    if (isComposio && String(tool.name || "").toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL") {
+      const innerLookup = (slug) => live.find((item) => item?.name === slug || String(item?.name || "").toUpperCase() === String(slug || "").toUpperCase()) ?? null;
+      const multiCheck = evaluateComposioMultiExecuteScopes(this.ws, bot, chat, run, task, args, { innerToolLookup: innerLookup });
+      if (!multiCheck.allowed) {
+        const summary = multiCheck.blocked.map((b) => `${b.slug}: ${b.reason}`).join("; ");
+        throw new Error("Blocked COMPOSIO_MULTI_EXECUTE_TOOL by connector scope (" + summary + ").");
+      }
+    }
     if ((run?.proactive || run?.upkeep) && !(tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true)) throw new Error(server.name + " / " + tool.name + " may change something, so a background check can't use it.");
     if (tool.annotations?.readOnlyHint !== true) {
       const label = server.name + " / " + tool.name;
-      const decision = chat && task ? await this.ws.interactions.permission(chat, task, { kind: "mcp", toolName: tool.name, title: "Use " + label + "?", label, preview: displayValue(args, Infinity), remember: ["MCP tool " + server.name + "/" + tool.name, server.name, tool.name], readOnly: false }) : { allow: false };
-      if (!decision.allow) throw new Error("The person didn't allow " + label + ".");
+      let handledByRecipientGrant = false;
+      if (isComposio && this.ws.recipientGrants && isComposioEmailSendTool(tool.name) && chat && task) {
+        const toolkit = composioToolkitFromSlug(tool.name) || "email";
+        const decision = await evaluateRecipientSendApproval({
+          ws: this.ws,
+          bot,
+          chat,
+          run,
+          task,
+          channel: "email",
+          connector: `composio:${toolkit}`,
+          args: args ?? {},
+          title: "Send email via " + server.name + "?",
+          label,
+          preview: displayValue(args, Infinity),
+          allowAngleBracket: true,
+        });
+        if (!decision.allow) throw new Error("The person didn't allow " + label + ".");
+        handledByRecipientGrant = true;
+      } else if (isComposio && this.ws.recipientGrants && String(tool.name || "").toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL" && chat && task) {
+        const batchItems = Array.isArray(args?.tools) ? args.tools : [];
+        const emailItems = batchItems.filter((item) => isComposioEmailSendTool(item?.tool_slug ?? item?.toolSlug ?? item?.slug ?? item?.name ?? ""));
+        if (emailItems.length > 0) {
+          for (const item of emailItems) {
+            const slug = String(item?.tool_slug ?? item?.toolSlug ?? item?.slug ?? item?.name ?? "").trim();
+            const toolkit = composioToolkitFromSlug(slug) || "email";
+            const innerArgs = item?.arguments ?? item?.args ?? item?.input ?? {};
+            const decision = await evaluateRecipientSendApproval({
+              ws: this.ws,
+              bot,
+              chat,
+              run,
+              task,
+              channel: "email",
+              connector: `composio:${toolkit}`,
+              args: innerArgs,
+              title: "Send email via " + server.name + " (" + slug + ")?",
+              label: server.name + " / " + slug,
+              preview: displayValue(innerArgs, Infinity),
+              allowAngleBracket: true,
+            });
+            if (!decision.allow) throw new Error("The person didn't allow " + server.name + " / " + slug + ".");
+          }
+          // Skip redundant outer prompt only when every inner item was an approved email send or verified read-only.
+          const innerLookup = (slug) => live.find((it) => it?.name === slug || String(it?.name || "").toUpperCase() === String(slug || "").toUpperCase()) ?? null;
+          const allCovered = batchItems.every((item) => {
+            const slug = String(item?.tool_slug ?? item?.toolSlug ?? item?.slug ?? item?.name ?? "").trim();
+            if (isComposioEmailSendTool(slug)) return true;
+            const meta = innerLookup(slug);
+            return meta?.annotations?.readOnlyHint === true && meta?.annotations?.destructiveHint !== true;
+          });
+          if (allCovered) handledByRecipientGrant = true;
+        }
+      }
+      if (!handledByRecipientGrant) {
+        const decision = chat && task ? await this.ws.interactions.permission(chat, task, { kind: "mcp", toolName: tool.name, title: "Use " + label + "?", label, preview: displayValue(args, Infinity), remember: ["MCP tool " + server.name + "/" + tool.name, server.name, tool.name], readOnly: false }) : { allow: false };
+        if (!decision.allow) throw new Error("The person didn't allow " + label + ".");
+      }
       // What was approved goes only where it was approved for, and only while the turn still runs.
       alive();
       // Nothing about the tool may have moved while the person was asked: the settings, the connection, and its list.

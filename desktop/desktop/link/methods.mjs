@@ -174,11 +174,22 @@ export const NODE_METHODS = [
   "nodeConvertInspect", "nodeConvertPlan", "nodeConvertRun", "nodeConvertStatus", "nodeConvertUndo",
 ];
 /**
+ * Unified Permissions screen & connector scopes ("permissions-v1"): per-routine and per-Space
+ * connector overrides, plus the grouped overview counts. Owner-device-only (team.mjs).
+ */
+export const PERMISSIONS_METHODS = [
+  "permissionsOverview",
+  "routineToolScopes",
+  "setRoutineToolScope",
+  "spaceToolScopes",
+  "setSpaceToolScope",
+];
+/**
  * Calls an owner's own paired device (a phone, or this app used from another computer) makes on the
- * computer's behalf, that a team member never may: the node host and the tool servers' vault reset.
+ * computer's behalf, that a team member never may: the node host, permissions scopes, and the tool servers' vault reset.
  * Each is "owner" in team.mjs, and test/owner-parity.test.mjs checks a member is refused every one.
  */
-export const OWNER_REMOTE_METHODS = [...NODE_METHODS, "resetVault"];
+export const OWNER_REMOTE_METHODS = [...NODE_METHODS, ...PERMISSIONS_METHODS, "resetVault"];
 /** How a new panel may start, and the limits of what people write into a space. */
 export const PANEL_STARTS = ["checklist", "tracker", "chart", "table", "notes", "app"];
 export const SPACE_SIZES = { name: 40, prompt: 4000, note: 2000, label: 80, state: 64 * 1024, stateKeys: 200 };
@@ -808,6 +819,26 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
     const validSetting = setting === null || ["always", "deferred", "off", "default"].includes(setting);
     if (!validSetting) throw new Error("Choose always, deferred, off, or default.");
     return [family.trim(), setting];
+  }
+  if (method === "permissionsOverview") {
+    if (args.length > 0) throw new Error("permissionsOverview takes no arguments.");
+    return [];
+  }
+  if (method === "routineToolScopes" || method === "spaceToolScopes") {
+    if (args.length === 0 || args[0] === undefined || args[0] === null) return [];
+    if (args.length !== 1 || !clean(args[0]) || args[0].length > 160) {
+      throw new Error(method === "routineToolScopes" ? "Choose a routine." : "Choose a Space.");
+    }
+    return [args[0].trim()];
+  }
+  if (method === "setRoutineToolScope" || method === "setSpaceToolScope") {
+    const [ownerId, target, level] = args;
+    if (args.length !== 3 || !clean(ownerId) || ownerId.length > 160 || !clean(target) || target.length > 100) {
+      throw new Error(method === "setRoutineToolScope" ? "Choose a routine, connector, and scope." : "Choose a Space, connector, and scope.");
+    }
+    const validLevel = level === null || ["inherit", "off", "read", "write"].includes(String(level).trim().toLowerCase());
+    if (!validLevel) throw new Error("Choose inherit, off, read, or write.");
+    return [ownerId.trim(), target.trim(), level === null ? "inherit" : String(level).trim().toLowerCase()];
   }
   if (method === "chat.cardAction") {
     const [chatId, target, action, payload] = args;

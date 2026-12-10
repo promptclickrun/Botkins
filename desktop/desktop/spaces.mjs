@@ -257,6 +257,7 @@ export class Spaces {
     this.ws.state.board = this.ws.state.board.filter((card) => card.spaceId !== id);
     this.ws.board.cleanupGoalIds(removedGoalIds);
     this.ws.state.spaces = this.all.filter((item) => item !== space);
+    this.ws.clearSpaceToolScopes?.(id);
     for (const chat of this.ws.state.chats) if (chat.spaceId === id) delete chat.spaceId;
     this.ws.save();
     // A refresh chat is of no use without its panel. A chat that is gone already is no reason to stop.
