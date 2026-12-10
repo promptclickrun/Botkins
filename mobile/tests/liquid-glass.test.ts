@@ -219,12 +219,20 @@ test("LiquidToggle, LiquidSegmented, and LiquidSlider emit expected values and h
   const { LiquidToggle, LiquidSegmented, LiquidSlider } = phoneModule(
     "../src/ui/liquid-glass/LiquidControls",
     {
-      "react-native": { StyleSheet: { hairlineWidth: 0.5 }, View: "View" },
+      "react-native": {
+        StyleSheet: { hairlineWidth: 0.5 },
+        useWindowDimensions: () => ({ width: 390, height: 844 }),
+        View: "View",
+      },
       "react-native-gesture-handler": {
         GestureDetector: (p: { children?: unknown }) => el("GestureDetector", null, p.children as never),
+        GestureStateManager: { fail() {}, activate() {} },
         useCompetingGestures: () => ({}),
         usePanGesture: () => ({}),
         useTapGesture: () => ({}),
+      },
+      "react-native-worklets": {
+        scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
       },
       "react-native-reanimated": reanim.mock,
       "../Glass": {
@@ -299,12 +307,20 @@ test("LiquidSegmented supports lg header size, accessibilityHint, and measured u
   const { LiquidSegmented } = phoneModule(
     "../src/ui/liquid-glass/LiquidControls",
     {
-      "react-native": { StyleSheet: { hairlineWidth: 0.5 }, View: "View" },
+      "react-native": {
+        StyleSheet: { hairlineWidth: 0.5 },
+        useWindowDimensions: () => ({ width: 390, height: 844 }),
+        View: "View",
+      },
       "react-native-gesture-handler": {
         GestureDetector: (p: { children?: unknown }) => el("GestureDetector", null, p.children as never),
+        GestureStateManager: { fail() {}, activate() {} },
         useCompetingGestures: () => ({}),
         usePanGesture: () => ({}),
         useTapGesture: () => ({}),
+      },
+      "react-native-worklets": {
+        scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
       },
       "react-native-reanimated": reanim.mock,
       "../Glass": {

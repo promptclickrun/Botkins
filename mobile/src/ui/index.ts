@@ -41,6 +41,7 @@ export { useOnShow } from "./useOnShow";
 export { useLoopLedger, useMotion } from "./useMotion";
 export {
   allowsFullScreenSwipe,
+  androidInnerBandHitSlop,
   androidInteriorEdgeStart,
   decideEdgeSwipe,
   EDGE_SWIPE,
@@ -50,6 +51,7 @@ export {
   edgeStripHitSlop,
   FULL_SCREEN_SWIPE_EXCLUDED,
   GESTURE_DISABLED_ROUTES,
+  isInAndroidInnerBand,
   isInEdgeZone,
   isInLeadingEdge,
   isInTrailingEdge,

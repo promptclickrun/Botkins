@@ -7,7 +7,14 @@ import { transformFileSync } from "@babel/core";
 import Module, { createRequire } from "node:module";
 import { act, createElement as el } from "react";
 import test from "node:test";
-import { EDGE_SWIPE, EDGE_SWIPE_ZONE, edgeSafeHitSlop, edgeStripHitSlop } from "../src/ui/edgeSwipe";
+import {
+  androidInnerBandHitSlop,
+  EDGE_SWIPE,
+  EDGE_SWIPE_ZONE,
+  edgeSafeHitSlop,
+  edgeStripHitSlop,
+  isInAndroidInnerBand,
+} from "../src/ui/edgeSwipe";
 import { mount, phoneModule } from "./render-phone";
 
 const load = createRequire(__filename);
@@ -258,13 +265,13 @@ test("IPadThreadsDrawer: AutoClose opens via leading edge, closes via swipe towa
         sel({ threadsMenuMode: "auto-close", threadsMenuWidth: null }),
     },
     "@/ui": {
-      androidInteriorEdgeStart: (x: number, w: number) => x > 24 && x < w - 24,
+      androidInnerBandHitSlop,
       clampThreadsMenuWidth: (w: number) => w,
       EDGE_SWIPE,
       EDGE_SWIPE_ZONE,
-      edgeSafeHitSlop,
       edgeStripHitSlop,
       haptic: { select() {} },
+      isInAndroidInnerBand,
       isInEdgeZone: (x: number, w: number, z = EDGE_SWIPE_ZONE) => x <= z || x >= w - z,
       leadingDirection: (rtl: boolean) => (rtl ? -1 : 1),
       listWidth: () => 320,
@@ -388,9 +395,17 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
     }
 
     const mounted = await mount(el(mod.EdgeSwipeHost, null, el(Screen)));
-    // Last 3 registered pans are leadingPan, trailingPan, androidInteriorPan.
-    const [leadingPan, trailingPan, androidPan] = h.pans.slice(-3);
-    return { leadingPan: leadingPan!, trailingPan: trailingPan!, androidPan: androidPan!, actions, failedTags: h.failedTags, unmount: mounted.unmount };
+    // Last 4 registered pans are leadingPan, trailingPan, androidLeadingPan, androidTrailingPan.
+    const [leadingPan, trailingPan, androidLeadingPan, androidTrailingPan] = h.pans.slice(-4);
+    return {
+      leadingPan: leadingPan!,
+      trailingPan: trailingPan!,
+      androidLeadingPan: androidLeadingPan!,
+      androidTrailingPan: androidTrailingPan!,
+      actions,
+      failedTags: h.failedTags,
+      unmount: mounted.unmount,
+    };
   };
 
   // 1. iOS root screen with leading drawer + forward history (no trailing pane).
@@ -399,7 +414,8 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
   assert.deepEqual(rootIos.leadingPan.hitSlop, { left: 0, width: EDGE_SWIPE_ZONE });
   assert.equal(rootIos.trailingPan.enabled, true);
   assert.deepEqual(rootIos.trailingPan.hitSlop, { right: 0, width: EDGE_SWIPE_ZONE });
-  assert.equal(rootIos.androidPan.enabled, false);
+  assert.equal(rootIos.androidLeadingPan.enabled, false);
+  assert.equal(rootIos.androidTrailingPan.enabled, false);
   // Leading swipe commits drawer open; trailing swipe commits forward navigation.
   await act(async () => {
     rootIos.leadingPan.onDeactivate?.({ canceled: false, translationX: 72, translationY: 0, velocityX: 100, velocityY: 0 });
@@ -430,19 +446,32 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
   assert.deepEqual(rtlIos.actions, ["open-leading", "forward"]);
   await rtlIos.unmount();
 
-  // 4. Android disables both edge pans and opens panes only on interior swipes outside system edge zones.
+  // 4. Android disables both OS edge pans and uses directional 40pt inner-edge bands leaving both OS edges and middle free.
   const androidRoot = await runScenario({ os: "android", canGoBack: false, hasLeading: true, hasTrailing: true, canGoForward: true });
   assert.equal(androidRoot.leadingPan.enabled, false);
   assert.equal(androidRoot.trailingPan.enabled, false);
-  assert.equal(androidRoot.androidPan.enabled, true);
-  assert.deepEqual(androidRoot.androidPan.hitSlop, { left: -EDGE_SWIPE.ANDROID_SYSTEM_EDGE, right: -EDGE_SWIPE.ANDROID_SYSTEM_EDGE });
-  androidRoot.androidPan.onTouchesDown?.({ handlerTag: 51, allTouches: [{ absoluteX: 10, absoluteY: 200 }] });
-  androidRoot.androidPan.onTouchesDown?.({ handlerTag: 52, allTouches: [{ absoluteX: 380, absoluteY: 200 }] });
-  assert.deepEqual(androidRoot.failedTags, [51, 52], "Android interior pan must fail on both system back edges");
+  assert.equal(androidRoot.androidLeadingPan.enabled, true);
+  assert.equal(androidRoot.androidTrailingPan.enabled, true);
+  assert.deepEqual(androidRoot.androidLeadingPan.hitSlop, { left: -EDGE_SWIPE.ANDROID_SYSTEM_EDGE, width: EDGE_SWIPE.ANDROID_INTERIOR_BAND_WIDTH });
+  assert.deepEqual(androidRoot.androidTrailingPan.hitSlop, { right: -EDGE_SWIPE.ANDROID_SYSTEM_EDGE, width: EDGE_SWIPE.ANDROID_INTERIOR_BAND_WIDTH });
+  assert.equal(androidRoot.androidLeadingPan.activeOffsetX, EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X);
+  assert.equal(androidRoot.androidLeadingPan.failOffsetX, -EDGE_SWIPE.FAIL_OPPOSITE_X);
+  assert.equal(androidRoot.androidTrailingPan.activeOffsetX, -EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X);
+  assert.equal(androidRoot.androidTrailingPan.failOffsetX, EDGE_SWIPE.FAIL_OPPOSITE_X);
+  // OS edges (10, 380) and middle content (195) all fail Android inner-edge pans.
+  androidRoot.androidLeadingPan.onTouchesDown?.({ handlerTag: 51, allTouches: [{ absoluteX: 10, absoluteY: 200 }] });
+  androidRoot.androidLeadingPan.onTouchesDown?.({ handlerTag: 52, allTouches: [{ absoluteX: 195, absoluteY: 200 }] });
+  androidRoot.androidTrailingPan.onTouchesDown?.({ handlerTag: 53, allTouches: [{ absoluteX: 380, absoluteY: 200 }] });
+  androidRoot.androidTrailingPan.onTouchesDown?.({ handlerTag: 54, allTouches: [{ absoluteX: 195, absoluteY: 200 }] });
+  // Inside inner-edge bands (40 for leading, 340 for trailing) are accepted.
+  androidRoot.androidLeadingPan.onTouchesDown?.({ handlerTag: 55, allTouches: [{ absoluteX: 40, absoluteY: 200 }] });
+  androidRoot.androidTrailingPan.onTouchesDown?.({ handlerTag: 56, allTouches: [{ absoluteX: 340, absoluteY: 200 }] });
+  assert.deepEqual(androidRoot.failedTags, [51, 52, 53, 54]);
   await act(async () => {
-    androidRoot.androidPan.onDeactivate?.({ canceled: false, translationX: 80, translationY: 0, velocityX: 100, velocityY: 0 });
+    androidRoot.androidLeadingPan.onDeactivate?.({ canceled: false, translationX: 80, translationY: 0, velocityX: 100, velocityY: 0 });
+    androidRoot.androidTrailingPan.onDeactivate?.({ canceled: false, translationX: -80, translationY: 0, velocityX: -100, velocityY: 0 });
   });
-  assert.deepEqual(androidRoot.actions, ["open-leading"]);
+  assert.deepEqual(androidRoot.actions, ["open-leading", "open-trailing"]);
   await androidRoot.unmount();
 });
 
@@ -527,7 +556,8 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
     dismissPan.onDeactivate?.({ canceled: false, translationX: rtl ? 20 : -20, translationY: 0, velocityX: 0, velocityY: 0 });
     assert.equal(closed, 0);
 
-    // Dragging toward leading edge past threshold closes the drawer.
+    // Dragging toward leading edge past threshold closes the drawer once; rapid repeat never double-pops.
+    dismissPan.onDeactivate?.({ canceled: false, translationX: rtl ? 90 : -90, translationY: 0, velocityX: 0, velocityY: 0 });
     dismissPan.onDeactivate?.({ canceled: false, translationX: rtl ? 90 : -90, translationY: 0, velocityX: 0, velocityY: 0 });
     assert.equal(closed, 1);
 

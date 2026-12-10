@@ -19,10 +19,10 @@ import { goForward, useCanGoForward, useForwardHistory } from "@/state/forwardHi
 import { isNonForwardableRoute } from "@/state/forwardHistoryLogic";
 import { backRegistry, triggerAccessibilityEscape } from "./backHandler";
 import {
-  androidInteriorEdgeStart,
+  androidInnerBandHitSlop,
   EDGE_SWIPE,
-  edgeSafeHitSlop,
   edgeStripHitSlop,
+  isInAndroidInnerBand,
   leadingDirection,
   shouldCommitEdgeSwipe,
   trailingDirection,
@@ -140,10 +140,9 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
   const iosLeadingEnabled = isIOS && !canGoBack && !isModalOrSheet && !overlayOpen && Boolean(activeLeading);
   // iOS: trailing edge opens trailing side pane if present, else Safari-style forward navigation.
   const iosTrailingEnabled = isIOS && !isModalOrSheet && !overlayOpen && (Boolean(activeTrailing) || canGoForward);
-  // Android: never touch system edges; allow interior swipe only for screens with a leading or trailing pane.
+  // Android: never touch OS back edges (0..24pt) or middle content; use directional 40pt inner-edge bands.
   const androidLeadingEnabled = isAndroid && !canGoBack && !isModalOrSheet && !overlayOpen && Boolean(activeLeading);
   const androidTrailingEnabled = isAndroid && !isModalOrSheet && !overlayOpen && Boolean(activeTrailing);
-  const androidInteriorEnabled = androidLeadingEnabled || androidTrailingEnabled;
 
   const triggerLeading = useCallback(() => {
     activeLeading?.open();
@@ -244,33 +243,51 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
     },
   });
 
-  // Android interior swipe: leaves both left/right system back edges free and opens panes cleanly.
-  const androidInteriorPan = usePanGesture({
-    enabled: androidInteriorEnabled,
-    hitSlop: edgeSafeHitSlop(EDGE_SWIPE.ANDROID_SYSTEM_EDGE),
-    activeOffsetX: [-EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X, EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X],
+  // Android directional inner-edge band pans (just inside the 24pt OS back edges):
+  // leaves both Android OS back edges AND middle horizontal scrollers/FeedTouch completely untouched.
+  const androidLeadingPan = usePanGesture({
+    enabled: androidLeadingEnabled,
+    hitSlop: androidInnerBandHitSlop("leading", rtl),
+    activeOffsetX: leadDir > 0 ? EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X : -EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X,
+    failOffsetX: leadDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
     failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
     onTouchesDown: (event) => {
       "worklet";
       const touch = event.allTouches[0];
-      if (!touch || !androidInteriorEdgeStart(touch.absoluteX, width)) {
+      if (!touch || !isInAndroidInnerBand(touch.absoluteX, width, "leading", rtl)) {
         GestureStateManager.fail(event.handlerTag);
       }
     },
     onDeactivate: (event) => {
       "worklet";
-      if (event.canceled) return;
-      if (androidLeadingEnabled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, leadDir, width)) {
+      if (!event.canceled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, leadDir, width)) {
         scheduleOnRN(triggerLeading);
-        return;
       }
-      if (androidTrailingEnabled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, trailDir, width)) {
+    },
+  });
+
+  const androidTrailingPan = usePanGesture({
+    enabled: androidTrailingEnabled,
+    hitSlop: androidInnerBandHitSlop("trailing", rtl),
+    activeOffsetX: trailDir > 0 ? EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X : -EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X,
+    failOffsetX: trailDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
+    failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
+    onTouchesDown: (event) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (!touch || !isInAndroidInnerBand(touch.absoluteX, width, "trailing", rtl)) {
+        GestureStateManager.fail(event.handlerTag);
+      }
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      if (!event.canceled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, trailDir, width)) {
         scheduleOnRN(triggerTrailing);
       }
     },
   });
 
-  const gesture = useSimultaneousGestures(leadingPan, trailingPan, androidInteriorPan);
+  const gesture = useSimultaneousGestures(leadingPan, trailingPan, androidLeadingPan, androidTrailingPan);
 
   const leadingStyle = useAnimatedStyle(() => {
     const p = leadingProgress.value;

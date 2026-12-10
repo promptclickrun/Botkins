@@ -204,5 +204,5 @@ test("PaneSheet keys rich_ui by frame id and IPadThreadsDrawer keeps flush attac
   assert.match(drawer, /function StickySplit/);
   // AutoCloseSplit must render flush full-height attached to the left edge (not a floating rounded popup card).
   assert.doesNotMatch(drawer, /borderRadius:\s*radius\.xl/);
-  assert.match(drawer, /borderRightWidth:\s*StyleSheet\.hairlineWidth/);
+  assert.match(drawer, /border(?:Right|End)Width:\s*StyleSheet\.hairlineWidth/);
 });

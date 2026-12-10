@@ -22,6 +22,7 @@ import {
   Chip,
   Dot,
   EDGE_SWIPE,
+  edgeStripHitSlop,
   EmptyState,
   HtmlFrame,
   LoadingGrid,
@@ -139,11 +140,13 @@ export default function PaneSheet() {
 
   useBackLayer("pane", close, true);
 
-  // Swipe toward the trailing edge (right in LTR, left in RTL) dismisses the pane smoothly.
+  // Leading-edge swipe toward the trailing edge dismisses the pane while leaving interior
+  // horizontal content (tab chips, wide tables, HtmlFrame, PR diffs, PaneDevice) completely free.
   const closeDir: 1 | -1 = trailingDirection(rtl) > 0 ? -1 : 1;
   const dragX = useSharedValue(0);
   const dismissPan = usePanGesture({
-    activeOffsetX: closeDir > 0 ? 18 : -18,
+    hitSlop: edgeStripHitSlop("leading", rtl),
+    activeOffsetX: closeDir > 0 ? EDGE_SWIPE.ACTIVATE_X : -EDGE_SWIPE.ACTIVATE_X,
     failOffsetX: closeDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
     failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
     onUpdate: (event) => {

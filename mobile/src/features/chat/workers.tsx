@@ -8,7 +8,7 @@ import { router } from "expo-router";
 import { ChevronDown, ChevronRight, GitFork } from "lucide-react-native";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
-import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import { GestureDetector, GestureHandlerRootView, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
@@ -385,6 +385,7 @@ export const WorkerLedger = memo(function WorkerLedger({
           supportedOrientations={[...WORKER_MODAL_ORIENTATIONS]}
           onRequestClose={close}
         >
+          <GestureHandlerRootView style={{ flex: 1 }}>
           <View
             testID="worker-dock-modal-frame"
             style={{
@@ -402,52 +403,53 @@ export const WorkerLedger = memo(function WorkerLedger({
               onPress={close}
               style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]}
             />
-            <GestureDetector gesture={sheetDismissPan}>
-              <Animated.View
-                testID="worker-dock-sheet"
-                accessibilityViewIsModal
-                accessibilityLabel={"Agents in this chat, " + stats}
-                onAccessibilityEscape={() => {
-                  close();
-                  return true;
-                }}
-                style={[{ borderRadius: 16, overflow: "hidden", maxWidth: 468, width: "100%", alignSelf: "center" }, lift(theme, 2), sheetDragStyle]}
-              >
+            <Animated.View
+              testID="worker-dock-sheet"
+              accessibilityViewIsModal
+              accessibilityLabel={"Agents in this chat, " + stats}
+              onAccessibilityEscape={() => {
+                close();
+                return true;
+              }}
+              style={[{ borderRadius: 16, overflow: "hidden", maxWidth: 468, width: "100%", alignSelf: "center" }, lift(theme, 2), sheetDragStyle]}
+            >
               <View pointerEvents="none" style={StyleSheet.absoluteFill}>
                 <Glass style={{ flex: 1, borderRadius: 16 }} />
               </View>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: space.sm,
-                  paddingHorizontal: space.md,
-                  paddingVertical: space.sm,
-                  borderBottomWidth: StyleSheet.hairlineWidth,
-                  borderBottomColor: colors.line,
-                }}
-              >
-                <T variant="footnote" weight="700" color="ink" accessibilityRole="header">
-                  Agents
-                </T>
-                <T variant="caption" color="muted" numberOfLines={1} style={{ flex: 1, fontVariant: ["tabular-nums"] }}>
-                  {stats}
-                </T>
-                <Tap
-                  testID="worker-dock-close"
-                  onPress={close}
-                  feel="select"
-                  sink={1}
-                  accessibilityRole="button"
-                  accessibilityLabel="Close agents"
-                  hitSlop={10}
-                  style={{ minHeight: 32, minWidth: 44, alignItems: "flex-end", justifyContent: "center", paddingHorizontal: space.xs }}
+              <GestureDetector gesture={sheetDismissPan}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: space.sm,
+                    paddingHorizontal: space.md,
+                    paddingVertical: space.sm,
+                    borderBottomWidth: StyleSheet.hairlineWidth,
+                    borderBottomColor: colors.line,
+                  }}
                 >
-                  <T variant="caption" weight="600" color="muted">
-                    Done
+                  <T variant="footnote" weight="700" color="ink" accessibilityRole="header">
+                    Agents
                   </T>
-                </Tap>
-              </View>
+                  <T variant="caption" color="muted" numberOfLines={1} style={{ flex: 1, fontVariant: ["tabular-nums"] }}>
+                    {stats}
+                  </T>
+                  <Tap
+                    testID="worker-dock-close"
+                    onPress={close}
+                    feel="select"
+                    sink={1}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close agents"
+                    hitSlop={10}
+                    style={{ minHeight: 32, minWidth: 44, alignItems: "flex-end", justifyContent: "center", paddingHorizontal: space.xs }}
+                  >
+                    <T variant="caption" weight="600" color="muted">
+                      Done
+                    </T>
+                  </Tap>
+                </View>
+              </GestureDetector>
               <ScrollView style={{ maxHeight: modalLayout.maxListHeight }} nestedScrollEnabled keyboardShouldPersistTaps="handled" bounces={false}>
                 {tree.length === 0 ? (
                   <View style={{ paddingVertical: space.xl, paddingHorizontal: space.md, alignItems: "center" }}>
@@ -468,9 +470,9 @@ export const WorkerLedger = memo(function WorkerLedger({
                   ))
                 )}
               </ScrollView>
-              </Animated.View>
-            </GestureDetector>
+            </Animated.View>
           </View>
+          </GestureHandlerRootView>
         </Modal>
       )}
     </View>

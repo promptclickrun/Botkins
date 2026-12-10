@@ -27,6 +27,8 @@ export const EDGE_SWIPE = {
   SHEET_DISMISS_VELOCITY: 600,
   /** Margin inside left/right screen edges on Android where the OS owns system back gestures. */
   ANDROID_SYSTEM_EDGE: 24,
+  /** Width of Android's inner-edge pane swipe band sitting just inside ANDROID_SYSTEM_EDGE. */
+  ANDROID_INTERIOR_BAND_WIDTH: 40,
   /** Horizontal travel before an Android interior pane swipe activates. */
   ANDROID_INTERIOR_ACTIVATE_X: 24,
 } as const;
@@ -135,6 +137,41 @@ export function edgeSafeStartsAt(
   const leftGuard = rtl ? trailingZone : leadingZone;
   const rightGuard = rtl ? leadingZone : trailingZone;
   return x >= leftGuard && x <= width - rightGuard;
+}
+
+/**
+ * RNGH hitSlop for an Android inner-edge pane band sitting just inside Android's system back edge
+ * (e.g. [24, 64] on the leading side or [width - 64, width - 24] on the trailing side, mirrored in RTL).
+ * Leaves both Android OS back edges AND middle scrollable content completely untouched.
+ */
+export function androidInnerBandHitSlop(
+  side: EdgeSide,
+  rtl: boolean,
+  edgeInset: number = EDGE_SWIPE.ANDROID_SYSTEM_EDGE,
+  bandWidth: number = EDGE_SWIPE.ANDROID_INTERIOR_BAND_WIDTH,
+): { left?: number; right?: number; width: number } {
+  const onLeft = (side === "leading" && !rtl) || (side === "trailing" && rtl);
+  return onLeft ? { left: -edgeInset, width: bandWidth } : { right: -edgeInset, width: bandWidth };
+}
+
+/**
+ * Whether screen-space x falls inside the Android inner-edge band for the requested logical side,
+ * leaving Android's left/right system edges AND the screen's middle content free.
+ */
+export function isInAndroidInnerBand(
+  x: number,
+  width: number,
+  side: EdgeSide,
+  rtl: boolean,
+  edgeInset: number = EDGE_SWIPE.ANDROID_SYSTEM_EDGE,
+  bandWidth: number = EDGE_SWIPE.ANDROID_INTERIOR_BAND_WIDTH,
+): boolean {
+  "worklet";
+  if (width <= (edgeInset + bandWidth) * 2) return false;
+  const onLeft = (side === "leading" && !rtl) || (side === "trailing" && rtl);
+  return onLeft
+    ? x >= edgeInset && x <= edgeInset + bandWidth
+    : x >= width - edgeInset - bandWidth && x <= width - edgeInset;
 }
 
 /**
@@ -302,6 +339,8 @@ export type StackSwipeOptions = {
   fullScreenGestureEnabled: boolean;
   keyboardHandlingEnabled: boolean;
   animation: "default" | "fade";
+  /** Required by react-native-screens with animation: "fade" so iOS interactive edge swipe stays finger-following. */
+  animationMatchesGesture?: boolean;
 };
 
 /** Computes native-stack gesture and motion options for a pushed route. */
@@ -317,5 +356,6 @@ export function screenSwipeOptions(
     fullScreenGestureEnabled: isIOS && allowsFullScreenSwipe(routeName, isSheetOrModal),
     keyboardHandlingEnabled: true,
     animation: opts.reduceMotion ? "fade" : "default",
+    ...(opts.reduceMotion ? { animationMatchesGesture: true } : {}),
   };
 }

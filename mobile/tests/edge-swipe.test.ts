@@ -12,10 +12,12 @@ import {
   reduceForwardHistory,
   resolveValidForward,
   routeToForwardEntry,
+  snapshotFromRootState,
 } from "../src/state/forwardHistoryLogic";
 import { createBackRegistry } from "../src/ui/backPriority";
 import {
   allowsFullScreenSwipe,
+  androidInnerBandHitSlop,
   androidInteriorEdgeStart,
   decideEdgeSwipe,
   EDGE_SWIPE,
@@ -24,6 +26,7 @@ import {
   edgeSafeHitSlop,
   edgeSafeStartsAt,
   edgeStripHitSlop,
+  isInAndroidInnerBand,
   isInEdgeZone,
   isInLeadingEdge,
   isInTrailingEdge,
@@ -167,10 +170,22 @@ test("edge geometry, hitSlop, commit math, and Android interior band mirror clea
   assert.equal(edgeSafeStartsAt(19, w, false), false);
   assert.equal(edgeSafeStartsAt(371, w, false), false);
 
-  // Android interior start excludes both 24pt system back edges.
+  // Android interior start excludes both 24pt system back edges; inner bands sit at [24, 64] / [w-64, w-24].
   assert.equal(androidInteriorEdgeStart(12, w), false);
   assert.equal(androidInteriorEdgeStart(378, w), false);
   assert.equal(androidInteriorEdgeStart(60, w), true);
+
+  assert.deepEqual(androidInnerBandHitSlop("leading", false), { left: -24, width: 40 });
+  assert.deepEqual(androidInnerBandHitSlop("trailing", false), { right: -24, width: 40 });
+  assert.deepEqual(androidInnerBandHitSlop("leading", true), { right: -24, width: 40 });
+  assert.deepEqual(androidInnerBandHitSlop("trailing", true), { left: -24, width: 40 });
+  assert.equal(isInAndroidInnerBand(12, w, "leading", false), false, "OS left back edge stays free");
+  assert.equal(isInAndroidInnerBand(40, w, "leading", false), true, "inside leading inner band");
+  assert.equal(isInAndroidInnerBand(180, w, "leading", false), false, "middle content stays free");
+  assert.equal(isInAndroidInnerBand(340, w, "trailing", false), true, "inside trailing inner band");
+  assert.equal(isInAndroidInnerBand(378, w, "trailing", false), false, "OS right back edge stays free");
+  assert.equal(isInAndroidInnerBand(340, w, "leading", true), true, "RTL leading band mirrors to right");
+  assert.equal(isInAndroidInnerBand(40, w, "trailing", true), true, "RTL trailing band mirrors to left");
 
   // Commit on distance OR speed (and cancel midway on short slow drag or opposite direction).
   assert.equal(shouldCommitEdgeSwipe(70, 0, 1, w), true);
@@ -238,6 +253,7 @@ test("full-screen swipe policy restricts fullScreenGestureEnabled to vertical-on
     fullScreenGestureEnabled: false,
     keyboardHandlingEnabled: true,
     animation: "fade",
+    animationMatchesGesture: true,
   });
 
   const android = screenSwipeOptions("settings/index", { reduceMotion: false, isIOS: false });
@@ -326,6 +342,108 @@ test("forward history records pops, navigates forward, clears on new navigation 
   }
 });
 
+test("snapshotFromRootState unwraps Expo Router __root container, slices to active index, and tracks activeTab", () => {
+  const wrappedRoot = {
+    index: 0,
+    routes: [
+      {
+        key: "__root-1",
+        name: "__root",
+        state: {
+          index: 1,
+          routes: [
+            {
+              key: "tabs-1",
+              name: "(tabs)",
+              state: {
+                index: 1,
+                routes: [
+                  { key: "t-index", name: "index" },
+                  { key: "t-chats", name: "chats" },
+                ],
+              },
+            },
+            { key: "chat-1", name: "chat/[id]", params: { id: "c42" } },
+            // Unfocused preloaded/stale route above `index` must be sliced out.
+            { key: "stale-2", name: "settings/index" },
+          ],
+        },
+      },
+    ],
+  };
+
+  const snap1 = snapshotFromRootState(wrappedRoot);
+  assert.deepEqual(snap1, {
+    routes: [
+      { key: "tabs-1", name: "(tabs)", params: undefined },
+      { key: "chat-1", name: "chat/[id]", params: { id: "c42" } },
+    ],
+    activeTab: "chats",
+  });
+
+  // Pop back to `(tabs)` inside `__root` records `/chat/c42` in forward history.
+  const wrappedAfterPop = {
+    index: 0,
+    routes: [
+      {
+        key: "__root-1",
+        name: "__root",
+        state: {
+          index: 0,
+          routes: [
+            {
+              key: "tabs-1",
+              name: "(tabs)",
+              state: {
+                index: 1,
+                routes: [
+                  { key: "t-index", name: "index" },
+                  { key: "t-chats", name: "chats" },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    ],
+  };
+  let fh = initialForwardHistoryState();
+  fh = reduceForwardHistory(fh, snap1!);
+  fh = reduceForwardHistory(fh, snapshotFromRootState(wrappedAfterPop)!);
+  assert.equal(fh.stack.length, 1);
+  assert.equal(fh.stack[0]?.href, "/chat/c42");
+
+  // Switching tab inside `__root -> (tabs)` clears forward history.
+  const wrappedTabSwitch = {
+    index: 0,
+    routes: [
+      {
+        key: "__root-1",
+        name: "__root",
+        state: {
+          index: 0,
+          routes: [
+            {
+              key: "tabs-1",
+              name: "(tabs)",
+              state: {
+                index: 0,
+                routes: [
+                  { key: "t-index", name: "index" },
+                  { key: "t-chats", name: "chats" },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    ],
+  };
+  fh = reduceForwardHistory(fh, snapshotFromRootState(wrappedTabSwitch)!);
+  assert.equal(fh.stack.length, 0);
+  assert.equal(fh.lastNav?.activeTab, "index");
+});
+
 test("unified back priority closes drawer/pane first, then sheet, then route guard, then pops stack", () => {
   const reg = createBackRegistry();
   const events: string[] = [];
@@ -380,6 +498,9 @@ test("static audit: Android predictive back, native swipe options, Reduce Motion
   const joinScreen = readFileSync(join(root, "src/features/pair/Join.tsx"), "utf8");
   const coordinator = readFileSync(join(root, "src/features/projects/ProjectCoordinatorPage.tsx"), "utf8");
   const profileFiles = readFileSync(join(root, "src/features/bots/ProfileFiles.tsx"), "utf8");
+  const paneSheet = readFileSync(join(root, "src/features/pane/PaneSheet.tsx"), "utf8");
+  const workers = readFileSync(join(root, "src/features/chat/workers.tsx"), "utf8");
+  const forwardHistory = readFileSync(join(root, "src/state/forwardHistory.ts"), "utf8");
 
   assert.match(appConfig, /predictiveBackGestureEnabled:\s*true/);
   assert.match(layout, /screenSwipeOptions/);
@@ -390,6 +511,10 @@ test("static audit: Android predictive back, native swipe options, Reduce Motion
   assert.match(screen, /onAccessibilityEscape/);
   assert.match(drawer, /useBackLayer\("pane"/);
   assert.match(drawer, /onAccessibilityEscape/);
+  assert.match(drawer, /closingRef/);
+  assert.match(paneSheet, /edgeStripHitSlop\("leading",\s*rtl\)/);
+  assert.match(workers, /<GestureHandlerRootView/);
+  assert.match(forwardHistory, /state\.parts\.channels/);
   assert.doesNotMatch(joinScreen, /BackHandler\.addEventListener/);
   assert.match(joinScreen, /useBackLayer\(\s*"route"/);
   assert.match(coordinator, /usePreventRemove/);

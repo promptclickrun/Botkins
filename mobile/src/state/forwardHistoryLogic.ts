@@ -174,6 +174,68 @@ export function initialForwardHistoryState(): ForwardHistoryState {
   return { stack: [], lastNav: null, pendingHref: null };
 }
 
+type RawNavState = {
+  index?: number;
+  routes?: readonly {
+    key?: string;
+    name?: string;
+    params?: Record<string, unknown>;
+    state?: RawNavState;
+  }[];
+};
+
+/**
+ * Extracts the active root stack snapshot from `navRef.getRootState()`.
+ * Unwraps Expo Router's `__root` wrapper route when present and slices to `index + 1`
+ * so unfocused routes above the active stack index are ignored.
+ */
+export function snapshotFromRootState(raw: unknown): NavStackSnapshot | null {
+  if (!raw || typeof raw !== "object") return null;
+  let current = raw as RawNavState;
+
+  // Unwrap Expo Router's `__root` container (`{ routes: [{ name: "__root", state: { index, routes } }] }`).
+  while (Array.isArray(current.routes) && current.routes.length > 0) {
+    const activeIndex =
+      typeof current.index === "number" && current.index >= 0 && current.index < current.routes.length
+        ? current.index
+        : current.routes.length - 1;
+    const activeRoute = current.routes[activeIndex];
+    if (activeRoute?.name === "__root" && activeRoute.state?.routes?.length) {
+      current = activeRoute.state;
+      continue;
+    }
+    break;
+  }
+
+  if (!Array.isArray(current.routes) || current.routes.length === 0) return null;
+  const end =
+    typeof current.index === "number" && current.index >= 0 && current.index < current.routes.length
+      ? current.index + 1
+      : current.routes.length;
+  const visible = current.routes.slice(0, end);
+
+  let activeTab: string | undefined;
+  const routes: NavRouteSnapshot[] = visible.map((route) => {
+    if (route.name === "(tabs)" && route.state?.routes?.length) {
+      const tabIndex =
+        typeof route.state.index === "number" &&
+        route.state.index >= 0 &&
+        route.state.index < route.state.routes.length
+          ? route.state.index
+          : 0;
+      const tab = route.state.routes[tabIndex];
+      if (tab?.name) activeTab = tab.name;
+    }
+    return {
+      key: route.key ?? route.name ?? "",
+      name: route.name ?? "",
+      params: route.params,
+    };
+  });
+
+  return { routes, activeTab };
+}
+
 function samePrefix(a: readonly NavRouteSnapshot[], b: readonly NavRouteSnapshot[], count: number): boolean {
   for (let i = 0; i < count; i++) {
     if (a[i]?.key !== b[i]?.key) return false;

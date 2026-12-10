@@ -14,13 +14,13 @@ import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, w
 import { scheduleOnRN } from "react-native-worklets";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import {
-  androidInteriorEdgeStart,
+  androidInnerBandHitSlop,
   clampThreadsMenuWidth,
   EDGE_SWIPE,
   EDGE_SWIPE_ZONE,
-  edgeSafeHitSlop,
   edgeStripHitSlop,
   haptic,
+  isInAndroidInnerBand,
   isInEdgeZone,
   leadingDirection,
   listWidth,
@@ -202,10 +202,10 @@ function AutoCloseSplit({
   const isIOS = Platform.OS === "ios";
   const isAndroid = Platform.OS === "android";
 
-  // Interactive UI-thread open gesture: leading 20pt edge on iOS, interior-safe swipe on Android.
+  // Interactive UI-thread open gesture: leading 20pt edge on iOS, directional 40pt inner-edge band on Android.
   const openPan = usePanGesture({
     enabled: !open && (isIOS || isAndroid),
-    hitSlop: isIOS ? edgeStripHitSlop("leading", rtl) : edgeSafeHitSlop(EDGE_SWIPE.ANDROID_SYSTEM_EDGE),
+    hitSlop: isIOS ? edgeStripHitSlop("leading", rtl) : androidInnerBandHitSlop("leading", rtl),
     activeOffsetX: isIOS
       ? leadDir > 0 ? EDGE_SWIPE.ACTIVATE_X : -EDGE_SWIPE.ACTIVATE_X
       : leadDir > 0 ? EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X : -EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X,
@@ -215,7 +215,7 @@ function AutoCloseSplit({
       "worklet";
       if (!isAndroid) return;
       const touch = event.allTouches[0];
-      if (!touch || !androidInteriorEdgeStart(touch.absoluteX, windowWidth)) {
+      if (!touch || !isInAndroidInnerBand(touch.absoluteX, windowWidth, "leading", rtl)) {
         GestureStateManager.fail(event.handlerTag);
       }
     },

@@ -132,6 +132,7 @@ function loadWorkers(initial: {
     },
     "react-native-gesture-handler": {
       GestureDetector: (p: Record<string, unknown>) => el("GestureDetector", p, p.children as never),
+      GestureHandlerRootView: (p: Record<string, unknown>) => el("GestureHandlerRootView", p, p.children as never),
       usePanGesture: (config: unknown) => config,
     },
     "react-native-reanimated": {

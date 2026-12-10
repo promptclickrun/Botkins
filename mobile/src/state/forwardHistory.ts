@@ -9,9 +9,9 @@ import {
   type ForwardEntry,
   type ForwardHistoryState,
   initialForwardHistoryState,
-  type NavStackSnapshot,
   reduceForwardHistory,
   resolveValidForward,
+  snapshotFromRootState,
 } from "./forwardHistoryLogic";
 
 // Named like a hook so the React Compiler recognizes it (see mobile/AGENTS.md).
@@ -47,7 +47,8 @@ export function entityExists(entity: ForwardEntity): boolean {
     case "computer":
       return pairings.some((pairing) => pairing.serverId === entity.id);
     case "device":
-      return Boolean(parts.phones?.[entity.id]);
+      // Gadgets load on demand via link.devices.list rather than parts.phones; allow forward nav.
+      return true;
     case "channel":
       return Boolean(parts.channels?.some((channel) => channel.id === entity.id));
     case "wiki":
@@ -90,42 +91,17 @@ export function useCanGoForward(): boolean {
   const projects = useApp((state) => state.parts.projects);
   const spaces = useApp((state) => state.parts.spaces);
   const workflows = useApp((state) => state.parts.workflows);
+  const channels = useApp((state) => state.parts.channels);
   const pairings = useApp((state) => state.pairings);
   void chats;
   void bots;
   void projects;
   void spaces;
   void workflows;
+  void channels;
   void pairings;
   if (stack.length === 0) return false;
   return resolveValidForward(stack, entityExists).entry !== null;
-}
-
-function snapshotFromRootState(raw: unknown): NavStackSnapshot | null {
-  if (!raw || typeof raw !== "object") return null;
-  const state = raw as {
-    routes?: readonly {
-      key?: string;
-      name?: string;
-      params?: Record<string, unknown>;
-      state?: { index?: number; routes?: readonly { key?: string; name?: string }[] };
-    }[];
-  };
-  if (!Array.isArray(state.routes) || state.routes.length === 0) return null;
-  let activeTab: string | undefined;
-  const routes = state.routes.map((route) => {
-    if (route.name === "(tabs)" && route.state?.routes?.length) {
-      const idx = typeof route.state.index === "number" ? route.state.index : 0;
-      const tab = route.state.routes[idx];
-      if (tab?.name) activeTab = tab.name;
-    }
-    return {
-      key: route.key ?? route.name ?? "",
-      name: route.name ?? "",
-      params: route.params,
-    };
-  });
-  return { routes, activeTab };
 }
 
 /** Tracks root stack transitions and keeps forward history synchronized. Call once in RootLayout. */

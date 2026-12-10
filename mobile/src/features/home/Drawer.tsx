@@ -5,7 +5,7 @@
 // one tap away while the first tab shows its row of bots. The lists are drawerModel.ts and needsYou.ts.
 import { type Href, router } from "expo-router";
 import { House, LayoutGrid, Search as SearchIcon, Settings, SquarePen, X } from "lucide-react-native";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { I18nManager, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
@@ -81,6 +81,7 @@ export default function Drawer() {
 
   const progress = useSharedValue(0);
   const dragOffset = useSharedValue(0);
+  const closingRef = useRef(false);
   const leadDir = leadingDirection(rtl);
   const closeDir: 1 | -1 = leadDir > 0 ? -1 : 1;
 
@@ -89,10 +90,13 @@ export default function Drawer() {
   }, [progress, reduceMotion]);
 
   const finishClose = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
     if (router.canGoBack()) router.back();
   }, []);
 
   const close = useCallback(() => {
+    if (closingRef.current) return;
     progress.value = withTiming(0, { duration: reduceMotion ? 110 : CLOSE_MS, easing: Easing.out(Easing.cubic) }, (finished) => {
       if (finished) scheduleOnRN(finishClose);
     });
