@@ -369,10 +369,19 @@ const usdText = (v) => (v < 0.1 ? "$" + v.toFixed(3) : v < 100 ? "$" + v.toFixed
  * "Where to save": tips from rules, never a model. Each names its numbers, in a steady order.
  *   cache      two bots on the same model whose cache hit rates differ by 15 points or more
  *   fast       fast mode's share of a model's turns and of their API price
- *   long       requests that went over a long-context price tier
+ *   long       requests that went over a long-context price tier; and tool definitions that were
+ *              all loaded up front and took 20,000 tokens or more of each request, in three turns
+ *              or more (`toolSchemas`: each turn's { tools, tokens, loading, time }), unless the
+ *              newest turn loads its tools on demand (the person has switched since). Both make
+ *              every prompt long, so they share the kind: a phone or computer from before the
+ *              second one shows it under a title it knows. The second is `perHost`: each computer
+ *              has its own setting, so a report of several computers names whose it is.
  *   unpriced   turns of models with no known price
  */
-export function savingTips({ byBotModel, byModel, totals }) {
+const HEAVY_TOOLS_TOKENS = 20_000;
+const HEAVY_TOOLS_TURNS = 3;
+const kTokens = (n) => (n >= 1000 ? Math.round(n / 1000) + "k" : String(n));
+export function savingTips({ byBotModel, byModel, totals, toolSchemas = [] }) {
   const tips = [];
   const models = new Map();
   for (const row of byBotModel) {
@@ -403,6 +412,18 @@ export function savingTips({ byBotModel, byModel, totals }) {
   }
   if (totals.longContext > 0)
     tips.push({ kind: "long", text: totals.longContext + (totals.longContext === 1 ? " request went" : " requests went") + " over a long-context price tier, at " + usdText(totals.longContextCost) + " API price. Compacting a long chat sooner keeps its prompts under the tier." });
+  const heavy = toolSchemas.filter((schema) => schema.loading === "always" && schema.tokens >= HEAVY_TOOLS_TOKENS);
+  const latest = toolSchemas.reduce((newest, schema) => (!newest || schema.time > newest.time ? schema : newest), null);
+  if (heavy.length >= HEAVY_TOOLS_TURNS && latest?.loading === "always") {
+    const tools = median(heavy.map((schema) => schema.tools).filter((count) => Number.isFinite(count)));
+    tips.push({
+      kind: "long",
+      perHost: true,
+      text:
+        "Tool definitions took about " + kTokens(median(heavy.map((schema) => schema.tokens))) + " tokens of each request in " + heavy.length + " turns (" + (tools ? tools + " tools, " : "") + "all loaded up front). " +
+        "With Tool loading on Deferred (Settings › General › Harness), extra tools load only when a bot searches for them.",
+    });
+  }
   const unpriced = byModel.filter((row) => row.unpriced > 0);
   if (unpriced.length) {
     const turns = unpriced.reduce((sum, row) => sum + row.unpriced, 0);
@@ -515,7 +536,13 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
     ...(filters.billing !== undefined && { billing: filters.billing }),
     byGroup: [...byGroup.values()].sort((a, b) => a.key.localeCompare(b.key)),
     topChats: chats,
-    tips: savingTips({ byBotModel: [...byBotModel.values()], byModel: models, totals }),
+    tips: savingTips({
+      byBotModel: [...byBotModel.values()],
+      byModel: models,
+      totals,
+      // What each turn's tool definitions weighed and how they were loaded (workspace.mjs recordToolSchema).
+      toolSchemas: runs.filter((run) => toolSchemaTokens(run) !== null).map((run) => ({ tools: run.toolSchema.tools, tokens: run.toolSchema.tokens, loading: run.toolSchema.loading ?? run.toolLoading, time: run.time })),
+    }),
     totals,
     byDay: [...byDay.values()],
     byModel: models,

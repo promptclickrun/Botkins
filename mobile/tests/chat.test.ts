@@ -283,11 +283,13 @@ test("both controls wait for the last pixel of a tall reply to pass the composer
 });
 
 test("an optimistic send or streaming reply takes precedence over the last saved message", () => {
-  const data = [{ key: "status", kind: "fold" }, { key: "live", kind: "live" }, { key: "m12", kind: "message" }];
+  // The list runs oldest to newest (ChatFeed.tsx); the keys come back newest first, as they are measured from the end.
+  const data = [{ key: "m12", kind: "message" }, { key: "live", kind: "live" }, { key: "status", kind: "fold" }];
   assert.deepEqual(latestMessageKeys(data, "send1"), ["pending:send1"]);
   assert.deepEqual(latestMessageKeys(data), ["status", "live"]);
-  assert.deepEqual(latestMessageKeys(data.slice(2)), ["m12"]);
+  assert.deepEqual(latestMessageKeys(data.slice(0, 1)), ["m12"]);
   assert.deepEqual(latestMessageKeys([]), []);
+  assert.deepEqual(latestMessageKeys([{ key: "status", kind: "fold" }]), [], "no message to measure from: nothing is tracked");
 });
 
 test("a send that seemed to fail is not put back as a draft when the message did arrive", () => {

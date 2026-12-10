@@ -519,6 +519,9 @@ botkins tasks list --status review
 botkins notes list --project Site
 botkins artifacts list --bot Nova
 botkins artifacts read <artifact> --output ./notes.pdf
+botkins files places <chat>
+botkins files ls <chat> /Users/me/Code
+botkins files find <chat> header --in /Users/me/Code
 ```
 
 - Use `botkins projects folder <project> <add|remove|default> <path>` to manage the ordered list. `botkins projects clone <owner/repo> [--parent <path>] [--project <project>]` clones on this host, creating a project when none is given. The default parent is the host user's home directory.
@@ -539,6 +542,7 @@ botkins artifacts read <artifact> --output ./notes.pdf
 - **To-dos are a project's own.** Name a to-do by its id, its words, the start of its words, or its number in `botkins todos list <project>` (1 is the first). `todos remove` asks first. The log has the project's name, never a to-do's words.
 - **A task has a lane.** The lanes are later, ready, working, review, blocked, done and archived. Only Botkins puts a task in working. **A task that is Ready and has a bot starts by itself** when the bot is free: a turn of the bot's model, in a chat of its own. `tasks start` does the same now. Tasks can move back: `tasks move <task> ready --note "…"` sends a Review task back for changes (or reopens a Done task, or retries a Blocked task), keeping the same chat session and delivering the note plus the previous result as the next turn; every move records a history entry (`tasks show` prints it). When a bot creates a task (`task_create`), review defaults to `creator` (results return to the creating bot in its originating chat to approve or send back; the person isn't asked and it stays out of the Needs you count, though the board shows `Reviewing: <bot>` and the person can override at any time), or `auto` (auto-accepts to `done` and notifies the creator), or `person`. Existing bot-created tasks sitting in Review stay untouched by default unless `botkins preferences set tasksCreatorReviewExisting on` is enabled. Routines create tasks in Later by default unless the owner opts a routine in (`--allow-ready-tasks` / "Allow creating Ready tasks" in the Routine editor), which lets that routine create a `ready` task when assigned to a bot. It says what starts, and a tool that needs an approval waits for a person. `tasks remove` asks first. The log names a task by its title (a title that is longer than 80 characters or has a line break is left out), never by its details.
 - **`artifacts read` prints text and saves anything.** A text artifact (a text type, JSON, XML and the like) goes to standard output: exact in a pipe, made safe to show at a terminal, and the `text` field with `--json`. An artifact that is not text (an image, a PDF, a program) is never printed: give `--output <path>`. The file is written whole or not at all, and a file that is there already is replaced only after a yes (`--yes` with no terminal). An artifact is named by its id or its full path; `artifacts list --bot <bot>` shows both. `projects add-artifact` and `projects remove-artifact` change only the list on the project, not the file.
+- **`files` browses this computer's files, read-only** (`workspace-files-v1`): it starts at the folder a chat works in and reaches any folder Botkins may read, up to the top of the disk, as `artifacts read` does with a full path. `files places <chat>` says where it starts and its quick places (the project's folders, home); `files ls <chat> [<folder>]` lists one folder by its full path (folders first, at most 2,000 entries, hidden and git-ignored entries marked; a folder the computer doesn't let Botkins read is refused in words); `files find <chat> <text>… [--in <folder>] [--limit <n>]` finds files and folders by name under a folder, with a cap on files, depth and time, and says when it stopped early. A file's contents are read with `artifacts read <its full path>`. All three are the owner's; nothing is changed.
 - **A name is found as in the other commands:** its id, then its exact name, then the start of a name when only one has it. When more than one matches, the error says which.
 
 ### The wiki
@@ -676,6 +680,22 @@ echo "$OPENAI_KEY" | botkins voice key openai
 - **`voice options <kind> <provider>` can start a request with the saved key.** The kind is `stt`, `tts` or `live`. The lists of `openai`, `gemini`, `device` and (for speech to text) `elevenlabs` are built in, and no request is made. For the others this computer asks the provider, with the key that is saved for it: `elevenlabs` at `api.elevenlabs.io` (its voices, and for `tts` its models), `azure` with Speech at the endpoint or region that the app saved (its models and voices; `live` is built in), and `custom` at the server address that the app saved. For `live codex` the Codex program on this computer lists its voices. The caller gives no address: it is always the one that the app saved.
 - The log has `voice.set` with the names of the sections that changed (`stt`, `tts`, `live`) and the provider of an address that changed (`openai address`), and `voice.key` with the provider. It never has a choice, an address or a key. `voice options` and `voice show` leave no line.
 - **Local speech models run on this computer, with no key or account.** `botkins voice models list` shows each model's size, license and state. `botkins voice models install phonon-31m-en` downloads it, checks every file against the size and SHA-256 pinned in the app, and puts the model in place only when all of them match. It waits and shows the progress. `botkins voice models cancel <model>` stops a download and keeps what came, so installing again resumes it. `botkins voice models remove <model>` deletes the files and asks first (`--yes` with no terminal). Then `botkins voice set --tts local --tts-model phonon-31m-en` reads replies with it. The log has `voice.models.install`, `cancel` and `remove` with the model's id. Only Phonon runs on a computer so far; the other models are listed as not on this computer yet.
+
+### Image generation
+
+```sh
+botkins images show
+botkins images set --provider openai --aspect 3:2
+echo "$OPENAI_KEY" | botkins images key openai
+botkins images set --provider a1111 --server a1111=http://127.0.0.1:7860
+botkins images test
+```
+
+- **Bots make pictures with the `generate_image` tool**, on the provider chosen here: `openai`, `chatgpt` (the ChatGPT subscription, through the Codex sign-in), `foundry` (the Azure Foundry model provider's endpoint and key; the model is the deployment's name), `gemini`, `fal`, `compatible` (any server that speaks the OpenAI Images API), `a1111` (AUTOMATIC1111 or Forge with `--api`) and `comfyui` (its default graph, with the checkpoint as the model). Each picture is an item in the chat where the bot called the tool, and is saved in the bot's files folder.
+- **A key is a secret.** `botkins images key <provider>` takes it from a hidden question or standard input, for `openai`, `gemini`, `fal` and `compatible`. It is kept in the credential vault, never printed and never in the log. Replacing or removing one asks (`--yes` with no terminal).
+- **A server's address takes its key with it.** `images set --server compatible=<url>` removes the key saved for that server, so it asks first; the call `images.set` takes `servers` only with `{ "agreed": true }`. An address is https, or http on this computer or your own network.
+- `botkins images test` makes one test picture with the chosen provider and says how it went; nothing is saved. `botkins images retry <chat> <turn> <item>` is a chat item's Try again.
+- The log has `images.set` with the fields that changed (and `compatible address`), `images.key` with the provider, and `images.retry` with the chat. `images show` and `images test` leave no line.
 
 ### Spaces and panels
 

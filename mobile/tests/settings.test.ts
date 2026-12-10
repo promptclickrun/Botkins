@@ -274,19 +274,19 @@ test("thinking and interim updates are controlled independently on phone and com
   const sample = { stream: "Looking at your calendar…", thinking: "Check conflicts first", intent: "Checking calendar" };
 
   assert.deepEqual(
-    liveTurnDisplay({ ...sample, thinkingMode: "hide", showUpdates: true }),
+    liveTurnDisplay({ ...sample, work: "off", showUpdates: true }),
     { thinking: undefined, stream: "Looking at your calendar…", intent: "Checking calendar" },
   );
   assert.deepEqual(
-    liveTurnDisplay({ ...sample, thinkingMode: "show", showUpdates: false }),
+    liveTurnDisplay({ ...sample, work: "full", showUpdates: false }),
     { thinking: "Check conflicts first", stream: "", intent: undefined },
   );
   assert.deepEqual(
-    liveTurnDisplay({ ...sample, thinkingMode: "folded", showUpdates: true }),
+    liveTurnDisplay({ ...sample, work: "lines", showUpdates: true }),
     { thinking: "Check conflicts first", stream: "Looking at your calendar…", intent: "Checking calendar" },
   );
   assert.deepEqual(
-    liveTurnDisplay({ ...sample, thinkingMode: "hide", showUpdates: false }),
+    liveTurnDisplay({ ...sample, work: "off", showUpdates: false }),
     { thinking: undefined, stream: "", intent: undefined },
   );
 

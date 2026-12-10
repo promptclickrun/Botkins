@@ -64,9 +64,51 @@ function toRuns(html: string): CodeRun[] {
 }
 
 // Finished blocks are colored once: a list that scrolls or a reply that grows asks again for the same code.
+// At most CACHE_SIZE blocks are held, none longer than MAX_LENGTH characters, the oldest used going first.
 const cache = new Map<string, CodeRun[] | null>();
 const CACHE_SIZE = 120;
 const MAX_LENGTH = 60_000;
+
+/** Whether this code can be colored at all: a known language and not too long. */
+export function canHighlight(code: string, lang: string | undefined): boolean {
+  const name = (lang ?? "").toLowerCase();
+  return !!name && !!hljs.getLanguage(name) && code.length <= MAX_LENGTH;
+}
+
+/** The colored runs of code that was colored before; undefined when it wasn't yet. Never does the work. */
+export function heldHighlight(code: string, lang: string | undefined): CodeRun[] | null | undefined {
+  if (!canHighlight(code, lang)) return null;
+  return cache.get((lang ?? "").toLowerCase() + "\u0000" + code);
+}
+
+// Coloring is done a block at a time, each in a turn of its own after the rows that asked were
+// drawn, so a long block never holds up the frame that scrolls it into view.
+const waiting: { code: string; lang: string | undefined; done: (runs: CodeRun[] | null) => void; stopped: boolean }[] = [];
+let scheduled = false;
+function work() {
+  scheduled = false;
+  let job = waiting.shift();
+  while (job?.stopped) job = waiting.shift();
+  if (!job) return;
+  job.done(highlightCode(job.code, job.lang));
+  if (waiting.length && !scheduled) {
+    scheduled = true;
+    setTimeout(work, 0);
+  }
+}
+
+/** Colors `code` later, in a turn of its own, and hands the runs to `done`. The function it returns takes the request back. */
+export function highlightLater(code: string, lang: string | undefined, done: (runs: CodeRun[] | null) => void): () => void {
+  const job = { code, lang, done, stopped: false };
+  waiting.push(job);
+  if (!scheduled) {
+    scheduled = true;
+    setTimeout(work, 0);
+  }
+  return () => {
+    job.stopped = true;
+  };
+}
 
 /** The code as colored runs, or null when the language isn't known or the code is too long to color quickly. */
 export function highlightCode(code: string, lang: string | undefined): CodeRun[] | null {

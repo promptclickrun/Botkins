@@ -95,7 +95,38 @@ Going back to Standard deletes Standard's own copy of the conversation, which is
     the window kept free). `keepPercent` has no equivalent and is not mapped.
   - *Tool search.* Claude models use the bridge's tool_search, not the gateway's in-request deferral,
     because the engine names Botkins' tools with the bridge prefix.
+  - *What a chat's requests were changed by is kept with the chat.* The gateway clears stale tool
+    output in batches, leaves old images out and adds the model meter's lines (harness/
+    next-context.mjs, `NextSession.filterResult`). The engine keeps none of that, so each chat's is
+    written to `botkins-harness/next/contexts/<bridge>.json` (0600): the results cleared and their
+    stubs, the images left out, each meter line by its tool call, and when the chat last reached the
+    model. A session object let go while idle, or a restart of Botkins, then sends the conversation
+    byte for byte as it was last sent: what was cleared stays cleared (the chat doesn't grow back),
+    the model's cache of it holds, and a pause that spans the restart still counts as a cold cache.
+    A batch or a left-out image is written at once, a meter line within ten seconds, the time of
+    the last request within half a minute and on stop (whole files, never flushed to the disk: a
+    lost file costs one request's cache). A one-off session writes nothing, a deleted
+    chat's file goes with it, and a file not written for 30 days is removed at the next start.
+    The Standard engine keeps its cleared results in the session's own file (Pi's `context_edit`).
+    A session object made anew for its chat (the pool lets an idle one go after fifteen minutes)
+    takes its past from that file too: when it last ran and how many results came after its last
+    batch (`sweepHistory`, capabilities/compaction.capability.mjs), so a long pause still counts as
+    a cold cache and no second batch is cleared at once. Its meter lines are kept beside the file,
+    in `<session file>.meter.json` (capabilities/meter.capability.mjs).
   - `node test/botkins-next-live.mjs` runs one real turn on the pinned engine against a stand-in model.
+  - `node test/next-cache-audit-live.mjs` is the prompt-cache audit: the whole app against a
+    stand-in model, through tool calls, saved memory, meter lines, a batch of cleared tool output,
+    a restart and a second chat. For every request it prints how much of the request before it is
+    repeated byte for byte at its start (what a provider's cache can serve), where two requests
+    first differ, and how much of a request is tool definitions and instructions. It fails when a
+    request other than the one clearing batch repeats less than all of the one before it.
+    `--standard` runs the same chat on the Standard engine. Run it after any change to what a
+    session is told, to its tools, or to the gateway's /next routes.
+  - `node test/cache-turns-live.mjs next:copilot:claude-haiku-5.5` asks a real provider: two turns
+    of one chat on this computer's sign-in, printing what the provider read from its cache beside
+    what it could have read. Measured 2026-12-09: Claude (Copilot's, and a Claude plan) serves
+    99.8% of a follow-up turn on both engines; Copilot's Gemini caches by itself and best-effort
+    (byte-identical requests were served between 0% and 88%), which no request can change.
 
 ## Processes
 

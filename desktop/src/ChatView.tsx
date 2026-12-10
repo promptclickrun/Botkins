@@ -3,6 +3,7 @@ import { handoffSlot, routerDetail, routerLabel } from "./shared/modelRouter";
 import { ChatDivider, HandoffDivider, TurnTag, handoffDividers } from "./TurnRoute";
 import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./shared/modelSwitch";
 import { callDividers, dividerSlot } from "./shared/agentCalls";
+import { ImageGenItem } from "./ImageGenItem"; // Image generation mount
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
 import AlertActions, { hasProactiveTeam } from "./AlertActions";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
@@ -10,6 +11,7 @@ import WorkflowActionCard from "./WorkflowActionCard";
 import A2uiSurface from "./A2uiSurface";
 import {
   Fragment,
+  memo,
   startTransition,
   useCallback,
   useSyncExternalStore,
@@ -49,6 +51,7 @@ import { type CompletionScroll, finalReplyIndex } from "./completionScroll";
 import { isSilentMessage } from "../desktop/link/silent-reply.mjs";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
 import { pullRequestUrl } from "../desktop/link/pr-url.mjs";
+import { ChatPullRequests } from "./ChatPullRequests"; // PR card mount
 import { RichText } from "./RichText";
 import { ScrollTimeline } from "./ScrollTimeline";
 import type { TimelineAnchor } from "./scrollTimelineModel";
@@ -66,12 +69,13 @@ import {
   RunCards,
   TaskChip,
   TaskDrawer,
-  TimelineFold,
   WorkSteps,
   duration,
   useNow,
 } from "./ChatActivity";
-import { ActivityIsland, IslandReceipt } from "./ActivityIsland";
+// Work display: a finished turn is one quiet line (WorkStory.tsx); the turn under way is the rail's live segment (LiveSegment.tsx).
+import { WorkStory, type StoryNote } from "./WorkStory";
+import { useLiveActivityOpener } from "./LiveSegment";
 import { runActivityMenuSummary } from "./island";
 import { ChapterSummary, CrewCard, canStopHelpers, crewCardProps } from "./ActivityInspector";
 import { finishedCrewLine, storyChapters, storySteps, type StoryUpdate } from "./activityStory";
@@ -83,7 +87,7 @@ import { isStepCoveredByRail } from "./activityModel";
 import RequestPanel from "./RequestPanel";
 import { LinkPreviewCard, useReadAloud } from "./Extras";
 import { liveTurnDisplay, updateInChat } from "./liveDisplay";
-import { islandExpandedByDefault, thoughtParts, type IslandUpdate } from "./island";
+import { type IslandUpdate } from "./island";
 import { clearReadingError, readAloud, useReading } from "./voice";
 import MessageDrawer from "./MessageDrawer";
 import type { MessageMenuTarget } from "./messageMenu";
@@ -131,6 +135,9 @@ import {
   isAtScrollEnd,
   isPrimaryPointerPress,
   opensDisclosure,
+  slideTranscriptWindow,
+  activePin,
+  type ReleasedPin,
   SWITCH_HOLD_MS,
   TRANSCRIPT_WINDOW_MAX,
   TRANSCRIPT_WINDOW_MIN,
@@ -144,6 +151,34 @@ import "./projects.css";
 import "./groups.css";
 // Last, so the simplified chat (header, column, message box, Details) wins over the older rules.
 import "./chat.css";
+import "./transcript.css";
+
+/**
+ * One row of the transcript (a message, or a turn with its work and replies). It draws again only
+ * when one of `deps` changed, each compared as it is, so an update elsewhere in the app costs the
+ * rows nothing; `render` is read only then. The deps name everything the row shows.
+ */
+const Row = memo(
+  function Row({ render }: { deps: readonly unknown[]; render: () => ReactNode }) {
+    return <>{render()}</>;
+  },
+  (before, after) => before.deps.length === after.deps.length && before.deps.every((dep, at) => Object.is(dep, after.deps[at])),
+);
+
+/** The list from the last render while its items are the same objects, so what depends on it holds still. */
+function useSameList<T>(list: readonly T[]): readonly T[] {
+  const kept = useRef(list);
+  if (kept.current !== list && (kept.current.length !== list.length || list.some((item, at) => item !== kept.current[at]))) kept.current = list;
+  return kept.current;
+}
+
+type Owned = { message: Message; index: number };
+/**
+ * The newest rows are drawn in full: a reply that streams or lands there gets its real size at
+ * once. Older ones are settled (data-settled) and skipped by the browser while off screen.
+ */
+const SETTLED_AFTER = 8;
+const NONE: readonly Owned[] = [];
 
 /** A bot's face in a mention tag (src/PersonBadge.tsx): one function, so the chat's mention directory stays the same object. */
 const mentionBotFace = (bot: Bot) => <BotAvatar bot={bot} size={14} badge={false} />;
@@ -269,8 +304,11 @@ function ContextRing({ percent }: { percent: number }) {
   );
 }
 
-/** Only this leaf follows a reply's text after the chat has switched to its writing state. */
-function LiveReply({ updates, files, follow }: { updates: WindowState; files: ChatFiles; follow: () => void }) {
+/**
+ * Only this leaf follows a reply's text after the chat has switched to its writing state. Each
+ * revealed frame asks the view to follow; while a chase runs that reads nothing (transcriptViewport.ts).
+ */
+function LiveReply({ updates, files, follow }: { updates: WindowState; files: ChatFiles; follow?: () => void }) {
   const subscribe = useCallback((fn: () => void) => updates.subscribeText(files.chatId, fn), [updates, files.chatId]);
   const text = useSyncExternalStore(subscribe, () => updates.text(files.hostId ?? "local", files.chatId));
   const done = !updates.streaming(files.hostId ?? "local", files.chatId);
@@ -364,12 +402,16 @@ function ChatViewBody({
   // Staged first-frame paint (newest 20 rows on thread open) + selection-safe windowing (120..240, up to 480 with selection).
   const [stagedChatId, setStagedChatId] = useState(chat.id);
   const [stagedFirstFrame, setStagedFirstFrame] = useState(true);
-  const [windowSize, setWindowSize] = useState(TRANSCRIPT_WINDOW_MIN);
+  // How many rows the window holds, and where it starts once it slid toward older rows (null: it ends at the newest).
+  const [windowRequest, setWindowRequest] = useState<{ size: number; start: number | null }>({ size: TRANSCRIPT_WINDOW_MIN, start: null });
   const [selectionActive, setSelectionActive] = useState(false);
   const [selectionRange, setSelectionRange] = useState<{ start: number; end: number } | null>(null);
   const [pinnedEntryIndex, setPinnedEntryIndex] = useState<number | null>(null);
+  // The jump the reader has since moved away from: it no longer holds the window (transcriptViewport.ts).
+  const [releasedPin, setReleasedPin] = useState<ReleasedPin<typeof messageTarget>>(null);
   const pendingAnchor = useRef<RowAnchor | null>(null);
   const windowSentinelRef = useRef<HTMLDivElement>(null);
+  const newerSentinelRef = useRef<HTMLDivElement>(null);
   const [quotes, setQuotes] = useState<Record<string, string>>({});
   const [drawer, setDrawer] = useState<"" | "tasks">("");
   const screenMenu = useMenu();
@@ -449,23 +491,24 @@ function ChatViewBody({
   const thinkingMode = state.settings.thinking ?? (state.settings.showThinking === false ? "hidden" : state.settings.foldThinking === false ? "open" : "folded");
   const stepsMode = state.settings.steps ?? (state.settings.foldTools ? "folded" : "open");
   // Updates are their own switch: they land in the chat whatever Thinking is set to.
+  // Work display: one choice, Work in chat (chatDisplay.ts). Off: no line under a reply and no thinking while a turn runs.
+  const work = state.settings.work ?? "lines";
   const { showThinking, showUpdates, liveThinking, liveStream, liveIntent } = liveTurnDisplay({
-    settings: { showThinking: thinkingMode !== "hidden", showUpdates: state.settings.showUpdates },
+    settings: { showThinking: work !== "off", showUpdates: state.settings.showUpdates },
     stream: state.streams[chat.id],
     thinking,
     intent: state.intents[chat.id],
   });
   const foldFinishedSteps = state.settings.foldFinishedSteps ?? state.settings.foldTools !== false;
-  // A one-bot turn's work shows in the activity island (ActivityIsland.tsx) instead of row by row:
-  // the card when Steps or Thinking is Open, else the chip, while the turn runs. A finished turn folds
-  // to its done chip (IslandReceipt). A group chat keeps its rows, one bot after another.
-  const islandMode = !group;
-  const islandExpanded = islandExpandedByDefault({ steps: stepsMode, thinking: showThinking ? thinkingMode : "hidden" });
-  const chatRuns = state.runs.filter((r) => r.chatId === chat.id);
-  const runs = new Map(chatRuns.map((r) => [r.id, r]));
+  // Work display: no island and no step rows. Every finished turn, one bot's or a group's, folds to
+  // its quiet line (WorkStory.tsx); while it runs, its step and clock are the rail's (LiveSegment.tsx).
+  const islandMode = false;
+  // This chat's turns, the same list (and map) while none of them changed: a turn elsewhere leaves them be.
+  const chatRuns = useSameList(useMemo(() => state.runs.filter((r) => r.chatId === chat.id), [state.runs, chat.id]));
+  const runs = useMemo(() => new Map(chatRuns.map((r) => [r.id, r])), [chatRuns]);
   // Settings › Chat › Show usage under replies (synced chatDisplay): a faint line under the last finished reply of each turn.
   const usageLine = state.settings.chatDisplay?.usageLine === true ? (state.settings.chatDisplay.usageLineShows ?? "cost") : null;
-  const chatApiByRun = useMemo(() => (usageLine === "cost" ? runningApi(chatRuns as CostRun[]) : null), [usageLine, state.runs, chat.id]);
+  const chatApiByRun = useMemo(() => (usageLine === "cost" ? runningApi(chatRuns as unknown as CostRun[]) : null), [usageLine, chatRuns]);
   const lastReplyOfRun = useMemo(() => {
     const last = new Map<string, number>();
     if (!usageLine) return last;
@@ -505,23 +548,42 @@ function ChatViewBody({
   const turnWaits = requests.some((r) => !r.detached);
   const todos = sessionTodos(latest?.todos, chat.todos ?? chatRuns.find((run) => run.todos)?.todos) ?? [];
   const todoRail = todos.length > 0 && <TaskChip todos={todos} open={drawer === "tasks"} toggle={() => setDrawer(drawer === "tasks" ? "" : "tasks")} />;
+  // Each turn's messages, by turn: the same list for a turn while its messages are the same, so its row holds still.
+  const ownedKept = useRef(new Map<string, readonly Owned[]>());
+  const ownedByRun = useMemo(() => {
+    const lists = new Map<string, Owned[]>();
+    chat.messages.forEach((message, index) => {
+      const owner = messageTimelineOwner(message);
+      if (!owner) return;
+      const list = lists.get(owner);
+      if (list) list.push({ message, index });
+      else lists.set(owner, [{ message, index }]);
+    });
+    const kept = new Map<string, readonly Owned[]>();
+    for (const [id, list] of lists) {
+      const old = ownedKept.current.get(id);
+      kept.set(id, old && old.length === list.length && old.every((item, at) => item.message === list[at].message && item.index === list[at].index) ? old : list);
+    }
+    ownedKept.current = kept;
+    return kept;
+  }, [chat.messages]);
   // The to-do chip rides beside the latest turn's finished fold whenever that fold is drawn.
-  const todoBesideFold = latest && !islandMode && latest.status !== "Working" && foldFinishedSteps &&
-    chat.messages.some((message) => message.role === "user" && message.runId === latest.id && !message.steeredRunId && !message.answer);
-  const lastUserRun = [...chat.messages].reverse().find((m) => m.role === "user" && m.runId)?.runId;
+  // Work display: the to-do chip stays over the message box (as it did with the island), not beside
+  // the turn's quiet line, which keeps to one row in a narrow window.
+  const todoBesideFold = false;
+  const lastUserRun = useMemo(() => {
+    for (let at = chat.messages.length - 1; at >= 0; at--) {
+      const m = chat.messages[at];
+      if (m.role === "user" && m.runId) return m.runId;
+    }
+    return undefined;
+  }, [chat.messages]);
   // What the chat's bot is doing now; when a reply ends, the avatar plays how it went once.
   const activity = chatActivity(state, chat.id);
   const face = useOutcome(activity, !!latest && failed.includes(latest.status), {
     idleSince: chat.messages.length ? chat.time : undefined,
   });
   const doing = activityLabel(activity);
-  // Whether the live ActivityIsland is currently visible in the scroller: when it is, hide the quiet status line above the composer.
-  const [islandVisible, setIslandVisible] = useState(false);
-  // The island's Cancel stops the turn, as the composer's Stop does.
-  const stopTurn = useCallback(() => void window.botkins.stop(chat.id).catch((e: unknown) => setNotice(String(e))), [chat.id]);
-  useEffect(() => {
-    if (!islandMode || latest?.status !== "Working") setIslandVisible(false);
-  }, [islandMode, latest?.id, latest?.status]);
   // The side pane's open or closed choice is kept per computer, for every chat. In a narrow window
   // the pane is a drawer over the conversation instead, open only when asked for.
   const [sideOpen, setSideOpen] = useState(() => {
@@ -585,6 +647,8 @@ function ChatViewBody({
     setInspect({ chatId: chat.id, tab, runId, select, seq: ++inspectSeq.current });
     showPane(true);
   };
+  // Work display: a click on the rail's live segment opens the turn's Activity in the side pane.
+  useLiveActivityOpener(chat.id, (runId) => inspectNow.current("activity", runId));
   // What a click on a turn's line opens: a helper's or background command's step opens Crew on it, anything else Activity.
   const routeNow = useRef((runId: string, key?: string) => {});
   routeNow.current = (runId, key) => {
@@ -653,7 +717,10 @@ function ChatViewBody({
   // A bot asked for the pane to open on a panel, or to close.
   usePaneAsk(state, chat, (close) => showPane(!close));
   const unseen = !paneShown && panels.some((p) => p.unseen);
-  const sentCount = chat.messages.filter((m) => m.role === "user").length + queued.length + pending.length;
+  const userCount = useMemo(() => chat.messages.reduce((count, m) => count + (m.role === "user" ? 1 : 0), 0), [chat.messages]);
+  const sentCount = userCount + queued.length + pending.length;
+  // Media and cards the chat's replies already show, so a folded update does not show them twice.
+  const seenStandalone = useMemo(() => collectReplyMediaAndSurfaces(chat.messages), [chat.messages]);
   const loadedFrom = chat.loaded?.from ?? 0;
   const timelineBusy = latest?.status === "Working";
   const displayEntries = useMemo(
@@ -674,30 +741,50 @@ function ChatViewBody({
     );
     return idx >= 0 ? idx : pinnedEntryIndex;
   }, [messageTarget, loadedFrom, displayEntries, chat.messages, pinnedEntryIndex]);
-  const transcriptWindow = useMemo(
+  const windowPin = activePin(targetPinnedEntry, messageTarget, releasedPin);
+  const heldPin = useRef<ReleasedPin<typeof messageTarget>>(null);
+  heldPin.current = windowPin == null ? null : { pin: windowPin, target: messageTarget };
+  // The reader moves the window: the jump's row no longer holds it.
+  const releasePin = useCallback(() => {
+    if (heldPin.current) setReleasedPin(heldPin.current);
+  }, []);
+  // The same object while the window's rows are the same, so a step that changes nothing (a
+  // selection holds the window in place) does not start the markers' watch again.
+  const keptWindow = useRef<ReturnType<typeof computeTranscriptWindow> | null>(null);
+  const computedWindow = useMemo(
     () =>
       computeTranscriptWindow({
         totalRows: displayEntries.length,
         stagedFirstFrame: isStagedFirstFrame,
-        requestedWindowSize: windowSize,
+        requestedWindowSize: windowRequest.size,
+        requestedStart: windowRequest.start,
         selectionActive,
-        pinnedEntryIndex: targetPinnedEntry,
+        pinnedEntryIndex: windowPin,
         selectionRange,
       }),
-    [displayEntries.length, isStagedFirstFrame, windowSize, selectionActive, targetPinnedEntry, selectionRange],
+    [displayEntries.length, isStagedFirstFrame, windowRequest, selectionActive, windowPin, selectionRange],
   );
+  const held = keptWindow.current;
+  const transcriptWindow =
+    held && held.start === computedWindow.start && held.end === computedWindow.end && held.cap === computedWindow.cap && held.hasOlder === computedWindow.hasOlder && held.hasNewer === computedWindow.hasNewer
+      ? held
+      : computedWindow;
+  keptWindow.current = transcriptWindow;
+  // While the window slid toward older rows, the end of the scroller is not the end of the chat.
+  const hasNewer = useRef(false);
+  hasNewer.current = transcriptWindow.hasNewer;
 
   // Two-state follow FSM + interruptible rAF exponential chase (src/transcriptViewport.ts).
   const isAtEnd = () => {
     const el = scroller.current;
-    return !el || isAtScrollEnd(el.scrollHeight, el.scrollTop, el.clientHeight);
+    return !el || (!hasNewer.current && isAtScrollEnd(el.scrollHeight, el.scrollTop, el.clientHeight));
   };
   const chaser = useMemo(
     () =>
       createScrollChaser({
         onInterrupt: () => {
           const el = scroller.current;
-          const end = el ? isAtScrollEnd(el.scrollHeight, el.scrollTop, el.clientHeight) : false;
+          const end = el ? !hasNewer.current && isAtScrollEnd(el.scrollHeight, el.scrollTop, el.clientHeight) : false;
           followState.current = transitionFollow(followState.current, { type: "user-scroll", atEnd: end });
           setAway(followState.current.mode !== "following");
         },
@@ -716,14 +803,26 @@ function ChatViewBody({
   const toBottom = useCallback(() => {
     clearBeginning();
     const el = scroller.current;
+    // A window that slid toward older rows goes back to the newest; the snap follows once they are drawn.
+    if (hasNewer.current) {
+      releasePin();
+      setWindowRequest({ size: TRANSCRIPT_WINDOW_MIN, start: null });
+    }
     setFollowState(transitionFollow(followState.current, { type: "reset-to-bottom" }));
     if (el) chaser.snap(el);
-  }, [chaser, setFollowState]);
+  }, [chaser, setFollowState, releasePin]);
   // Scroll to latest message: chases down smoothly and re-locks follow. User scroll cancels on frame 1.
   const glideToBottom = () => {
     const el = scroller.current;
     if (!el) return;
     clearBeginning();
+    if (hasNewer.current) {
+      // The newest rows are not drawn: draw them, then land at the end at once.
+      releasePin();
+      setWindowRequest({ size: TRANSCRIPT_WINDOW_MIN, start: null });
+      setFollowState(transitionFollow(followState.current, { type: "jump-to-latest" }));
+      return;
+    }
     setFollowState(transitionFollow(followState.current, { type: "jump-to-latest" }));
     chaser.chase(el);
   };
@@ -752,7 +851,8 @@ function ChatViewBody({
         );
         const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
         el.scrollTo({ top: targetTop, behavior: options.instant || reduced ? "instant" : "smooth" });
-        const end = isAtScrollEnd(el.scrollHeight, targetTop, el.clientHeight);
+        // The end of a window that slid toward older rows is not the end of the chat: nothing to follow there.
+        const end = !hasNewer.current && isAtScrollEnd(el.scrollHeight, targetTop, el.clientHeight);
         setFollowState(end ? { mode: "following" } : { mode: "released", atEnd: false });
         if (options.highlight) {
           clearTimeout(highlightTimer.current);
@@ -781,6 +881,7 @@ function ChatViewBody({
             )),
       );
       if (entryIdx >= 0) {
+        setReleasedPin(null);
         setPinnedEntryIndex(entryIdx);
         requestAnimationFrame(() => {
           const mounted = document.getElementById(`message-${chat.id}-${anchor.messageIndex}`);
@@ -810,8 +911,9 @@ function ChatViewBody({
   useEffect(() => {
     setStagedChatId(chat.id);
     setStagedFirstFrame(true);
-    setWindowSize(TRANSCRIPT_WINDOW_MIN);
+    setWindowRequest({ size: TRANSCRIPT_WINDOW_MIN, start: null });
     setPinnedEntryIndex(null);
+    setReleasedPin(null);
     pendingAnchor.current = null;
     const cancel = afterPaint(() => {
       const el = scroller.current;
@@ -835,29 +937,35 @@ function ChatViewBody({
     } else if (followState.current.mode === "following") {
       chaser.snap(el);
     }
-  }, [transcriptWindow.start, isStagedFirstFrame, chaser]);
-  // Expand the active DOM window upward (120 -> 240, or up to 480 with active selection) as the
-  // reader nears the top sentinel (1.5x viewport lookahead).
+  }, [transcriptWindow.start, transcriptWindow.end, isStagedFirstFrame, chaser]);
+  // Load older rows as the reader nears the top marker (1.5x viewport lookahead): the window grows
+  // to its cap (240, or 480 with a selection), then slides, letting go of its newest rows; nearing
+  // the bottom marker of a slid window brings them back. The first visible row stays where it is.
   useEffect(() => {
     const el = scroller.current;
-    const sentinel = windowSentinelRef.current;
-    if (!el || !sentinel || !transcriptWindow.hasOlder || isStagedFirstFrame || typeof IntersectionObserver === "undefined") {
-      return;
-    }
-    const maxCap = selectionActive ? TRANSCRIPT_WINDOW_SELECTION_MAX : TRANSCRIPT_WINDOW_MAX;
-    if (windowSize >= maxCap) return;
+    if (!el || isStagedFirstFrame || typeof IntersectionObserver === "undefined") return;
+    const cap = selectionActive ? TRANSCRIPT_WINDOW_SELECTION_MAX : TRANSCRIPT_WINDOW_MAX;
     const margin = Math.max(240, Math.round(el.clientHeight * 1.5));
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        pendingAnchor.current = captureRowAnchor(el);
-        setWindowSize((prev) => Math.min(maxCap, prev + 60));
-      },
-      { root: el, rootMargin: `${margin}px 0px 0px 0px` },
-    );
-    io.observe(sentinel);
-    return () => io.disconnect();
-  }, [transcriptWindow.hasOlder, isStagedFirstFrame, selectionActive, windowSize, chat.id]);
+    const observers: IntersectionObserver[] = [];
+    const watch = (marker: HTMLElement | null, direction: "older" | "newer") => {
+      if (!marker) return;
+      const io = new IntersectionObserver(
+        (entries) => {
+          if (!entries.some((entry) => entry.isIntersecting)) return;
+          io.disconnect();
+          pendingAnchor.current = captureRowAnchor(el);
+          releasePin();
+          setWindowRequest(slideTranscriptWindow(transcriptWindow, direction, { totalRows: displayEntries.length, cap }));
+        },
+        { root: el, rootMargin: direction === "older" ? `${margin}px 0px 0px 0px` : `0px 0px ${margin}px 0px` },
+      );
+      io.observe(marker);
+      observers.push(io);
+    };
+    if (transcriptWindow.hasOlder) watch(windowSentinelRef.current, "older");
+    if (transcriptWindow.hasNewer) watch(newerSentinelRef.current, "newer");
+    return () => observers.forEach((io) => io.disconnect());
+  }, [transcriptWindow, displayEntries.length, isStagedFirstFrame, selectionActive, chat.id, releasePin]);
   // Selection-safe windowing: monitor active text selection inside the transcript and widen cap up to 480 rows.
   useEffect(() => {
     const onSelectionChange = () => {
@@ -919,10 +1027,12 @@ function ChatViewBody({
     follow();
     // A turn that ends, and a teammate row that appears, add rows below the last message too.
   }, [follow, chat.messages.length, hasText, liveStream, liveThinking, liveSteps, requests.length, side?.answer, latest?.status, latest?.teamwork?.length, latest?.taskHandoffs?.length]);
-  // Rows also change size without any of the above changing: a card loads, a row or the task
-  // list is opened. While the view follows the latest, growth is chased smoothly, except just after
-  // the person opened something: that stays where it is, and Scroll to latest message shows if the end
-  // moved out of view.
+  // Rows also change size without any of the above changing: a reply streams in, a card loads, a
+  // row or the task list is opened. The column's size is watched (read once a frame, after layout).
+  // While the view follows the latest, growth is chased smoothly, except just after the person
+  // opened something: that stays where it is, and Scroll to latest message shows if the end moved
+  // out of view.
+  const column = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -935,10 +1045,9 @@ function ChatViewBody({
         chaser.chase(el);
       }
     };
-    const mutations = new MutationObserver(settle);
-    mutations.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "hidden", "aria-expanded"] });
     const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(settle);
     sizes?.observe(el);
+    if (column.current) sizes?.observe(column.current);
     const mark = (event: Event) => {
       if (opensDisclosure(event.target as Element | null)) opened.current = Date.now();
     };
@@ -946,7 +1055,6 @@ function ChatViewBody({
     document.addEventListener("pointerdown", mark, true);
     document.addEventListener("keydown", mark, true);
     return () => {
-      mutations.disconnect();
       sizes?.disconnect();
       document.removeEventListener("pointerdown", mark, true);
       document.removeEventListener("keydown", mark, true);
@@ -1340,6 +1448,8 @@ function ChatViewBody({
     </div>
   );
 
+  /** A row this far from the newest is settled: its text is drawn only near the screen (transcript.css). */
+  const settledAt = (entryIndex?: number) => (entryIndex !== undefined && entryIndex < displayEntries.length - SETTLED_AFTER ? "" : undefined);
   const timelineMessage = (m: Message, index: number, footer?: ReactNode, entryIndex?: number) =>
     isAgentMessage(m) ? (
       <IncomingAgentMessage
@@ -1366,6 +1476,7 @@ function ChatViewBody({
       id={`message-${chat.id}-${loadedFrom + index}`}
       data-mid={`${chat.id}-${loadedFrom + index}`}
       data-entry-index={entryIndex}
+      data-settled={settledAt(entryIndex)}
       className={messageClass(m, chat.messages, index)}
       key={`timeline-message-${index}`}
       onContextMenu={e => messageMenu(e, m, loadedFrom + index)}
@@ -1440,20 +1551,20 @@ function ChatViewBody({
 
   const renderTimeline = (run: NonNullable<typeof latest>, entryIndex?: number) => {
     const live = run.status === "Working";
-    const related = chat.messages
-      .map((message, index) => ({ message, index }))
-      .filter(({ message }) => messageTimelineOwner(message) === run.id);
+    const related = ownedByRun.get(run.id) ?? NONE;
     const reply = related.filter(({ message }) => message.role === "assistant" && !message.interim && !isSilentMessage(message));
     const allSteps = run.steps ?? [];
     // The bot is on its work now: the turn runs and nothing waits for the person. Its live line
     // shimmers (T3 Code's look): the running step, or the lead while no step runs in view.
     const onIt = run.status === "Working" && !turnWaits;
-    const showStep = (step: NonNullable<typeof run.steps>[number]) => !isStepCoveredByRail(step, run) && !islandMode && (stepsMode === "open" || (stepsMode === "failed" && step.status === "Failed"));
-    type Event = { kind: RunTimelineEvent["kind"] | "crew" | "interim-canvas" | "handoff" | "call"; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
+    // Work display: no step is a row of its own in the conversation.
+    const showStep = (_step: NonNullable<typeof run.steps>[number]) => false;
+    type Event = { kind: RunTimelineEvent["kind"] | "crew" | "interim-canvas" | "handoff" | "call" | "image" /* Image generation mount */; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
     const events: Event[] = [];
     // The turn's updates for the island's receipt, where they fold with the thinking once it ended.
     const receiptUpdates: IslandUpdate[] = [];
-    const folded = foldFinishedSteps;
+    // Work display: every finished turn folds to its line.
+    const folded = true;
     const interimUpdateOnCanvas =
       (group ? live || !folded : live || !folded || islandMode) &&
       updateInChat({ live, showUpdates, showThinking, thinkingMode, islandMode });
@@ -1467,7 +1578,11 @@ function ChatViewBody({
     // step rows so they aren't duplicated in the transcript. Agent calls are dividers (callDividers).
     // Background commands and older runs outside the notch stay inline.
     const inlineRun = filterRunForWorkerLedger(run, chatWorkerIds);
-    const timelineEvents = orderedRunEvents(orderedRun, chat.messages, { includeReplies: group, includeHelperSteps: true });
+    // The turn's own messages at their places in the chat, the rest left as holes: the events are
+    // the same as from the whole chat, without reading all of it for every turn.
+    const placed: Message[] = new Array(chat.messages.length);
+    for (const { message, index } of related) placed[index] = message;
+    const timelineEvents = orderedRunEvents(orderedRun, placed, { includeReplies: group, includeHelperSteps: true });
     const lastActiveInterimKey = latestActiveInterimKey(timelineEvents, live);
     for (const event of timelineEvents) {
       if (event.kind === "interim" || event.kind === "reasoning") {
@@ -1483,7 +1598,8 @@ function ChatViewBody({
           const settled = isReasoning ? update : <InterimUpdate text={event.value.text} files={files} active={false} />;
           events.push({
             kind: event.kind, at: event.at, order: event.order, key: event.key,
-            body: isReasoning ? (showThinking && thinkingMode === "open" && !islandMode ? update : null) : (updateInChat({ live, showUpdates, showThinking, thinkingMode, islandMode }) ? update : null),
+            // Work display: a thought is no row of its own; the newest streams in the live row below.
+            body: isReasoning ? null : (updateInChat({ live, showUpdates, showThinking, thinkingMode, islandMode }) ? update : null),
             fold: isReasoning ? (showThinking && thinkingMode !== "hidden" ? update : null) : (showUpdates ? settled : null),
             details: settled,
           });
@@ -1532,9 +1648,8 @@ function ChatViewBody({
     // Agent calls (asks, task handoffs, @mentions, project picks) are rows in the Workers notch and
     // dividers here: "Alfie called Glory" where each was sent, "Glory responded" where it answered.
     const receiptExtra = crewFinished || undefined;
-    const crewCard = crewInfo && (live || crewRunning) ? (
-      <CrewCard key={"crew-" + run.id} run={inlineRun} line={crewInfo.line} marks={crewInfo.marks} open={crewOpen.has(run.id)} toggle={toggleCrew} openMember={openMember} botName={bot.name} canStop={canStop} />
-    ) : null;
+    // Work display: no crew card in the conversation; helpers and commands are the rail's Agents and the side pane's Crew.
+    const crewCard: ReactNode = null;
     if (crewCard && live) {
       const at = events.findIndex((event) => event.at > crewInfo!.crew.at);
       events.splice(at < 0 ? events.length : at, 0, { kind: "crew", at: crewInfo!.crew.at, order: 0, key: "crew-" + run.id, body: crewCard, fold: null, details: null });
@@ -1548,7 +1663,9 @@ function ChatViewBody({
       const divider = <ChatDivider key={"call-" + call.id} text={call.text} live={call.live} />;
       events.splice(dividerSlot(events, call.at), 0, { kind: "call", at: call.at, order: 0, key: "call-" + run.id + "-" + call.id, body: divider, fold: null, details: null });
     }
-    const activityEvents = events.filter((event) => event.kind !== "reply" && event.kind !== "step" && event.kind !== "interim-canvas" && event.kind !== "handoff" && event.kind !== "call");
+    // Image generation mount: each picture the bot made sits where it was made, live and after, in one box keyed by its id (src/ImageGenItem.tsx).
+    for (const job of run.images ?? []) events.splice(dividerSlot(events, job.at), 0, { kind: "image", at: job.at, order: 0, key: "image-" + job.id, body: <ImageGenItem key={"image-" + job.id} job={job} run={run} files={files} />, fold: null, details: null });
+    const activityEvents = events.filter((event) => event.kind !== "reply" && event.kind !== "step" && event.kind !== "interim-canvas" && event.kind !== "handoff" && event.kind !== "call" && event.kind !== "image" /* Image generation mount */);
     // Older records can have a summary and distinct tool names without individual call records.
     const olderWork = !allSteps.length && (run.summary || run.usedTools?.length)
       ? <div className="timeline-legacy-work">{run.summary && <p>{run.summary}</p>}{!!run.usedTools?.length && <ul>{run.usedTools.map((name) => <li key={name}>{name}</li>)}</ul>}</div>
@@ -1556,19 +1673,10 @@ function ChatViewBody({
     const elapsed = run.finished === undefined ? run.usage?.durationMs : run.finished - run.time;
     // The bot's own steps, as the island's receipt and the Activity tab count them: a helper's steps are the crew card's.
     const count = storySteps(allSteps, run).length;
-    // The fold opened in place: the turn's chapters, one line each, folded dispatches, and the person's own messages.
-    // Details opens the whole story in the side pane.
-    const eventBody = (
-      <>
-        <FoldChapters run={run} updates={receiptUpdates} thoughts={showThinking} open={openerFor(run.id)} files={files} />
-        {olderWork}
-        {activityEvents.filter((event) => event.kind === "person" || event.kind === "command").map((event) => <Fragment key={event.key}>{event.fold}</Fragment>)}
-      </>
-    );
     // Person messages and surfaced interim media/A2UI remain in the transcript even when the bot's
     // work is folded. They are part of the conversation, not activity hidden behind the work summary.
     const personBody = events
-      .filter((event) => event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call")
+      .filter((event) => event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "image" /* Image generation mount */)
       .map((event) => <Fragment key={event.key}>{event.body}</Fragment>);
     const endingLabel = run.ending === "timed-out" ? "Timed out" : run.ending === "interrupted" ? "Interrupted" : run.ending === "stopped" ? "Stopped" : run.ending === "failed" ? "Needs you" : "";
     const countLabel = count ? count + (count === 1 ? " step" : " steps") : undefined;
@@ -1591,54 +1699,35 @@ function ChatViewBody({
     const lastReplyIndex = reply.at(-1)?.index;
     // Merge finished folded/receipt rails inline into the final reply's footer alongside message actions;
     // reply-less turns keep the standalone rail below.
-    const canInlineFold = !live && !islandMode && (folded || hasActivity) && lastReplyIndex !== undefined;
-    const canInlineReceipt = !live && islandMode && lastReplyIndex !== undefined;
-    const fold = (
-      <TimelineFold
-        key={live || !folded ? "activity" : "completed-fold"}
-        line={line}
-        live={live}
-        since={run.time}
-        body={eventBody}
-        todoRail={run === latest && todoBesideFold && todoRail}
-        avatar={stillFace(20)}
-        count={countLabel}
-        onDetails={openerFor(run.id)}
+    // Work display: the turn's quiet line (WorkStory.tsx), under its last reply (with the reply's
+    // actions) or on its own for a turn with no reply. Not drawn with Work in chat Off: the turn's
+    // work is then in the message's menu and the rail.
+    const persons: StoryNote[] = [];
+    for (const event of timelineEvents) if (event.kind === "person") persons.push({ key: event.key, at: event.at, text: (event.value.answer?.title ? event.value.answer.title + ": " : "") + event.value.text });
+    const showLine = !live && work !== "off" && (hasActivity || storySteps(allSteps, run).length > 0 || receiptUpdates.length > 0 || !!run.reasoning?.some((thought) => /\S/.test(thought.text)));
+    const canInlineFold = showLine && lastReplyIndex !== undefined;
+    const storyLine = (actions?: ReactNode) => (
+      <WorkStory
+        chatId={chat.id}
+        run={orderedRun}
+        updates={receiptUpdates}
+        persons={persons}
+        open={openerFor(run.id)}
+        byDefault={work === "full"}
+        extra={receiptExtra}
         onToggle={disclosed}
+        actions={actions}
+        more={olderWork}
       />
     );
+    const fold = showLine ? storyLine() : null;
     const replyFooterFor = (message: Message, index: number): ReactNode => {
-      if (index !== lastReplyIndex) return undefined;
-      if (canInlineReceipt) {
-        return (
-          <MessageFooter actions={actions(message, index)}>
-            <IslandReceipt inline run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />
-          </MessageFooter>
-        );
-      }
-      if (canInlineFold) {
-        return (
-          <TimelineFold
-            key="completed-fold"
-            inline
-            inlineActions={actions(message, index)}
-            line={line}
-            live={false}
-            since={run.time}
-            body={eventBody}
-            todoRail={run === latest && todoBesideFold && todoRail}
-            avatar={stillFace(20)}
-            count={countLabel}
-            onDetails={openerFor(run.id)}
-            onToggle={disclosed}
-          />
-        );
-      }
-      return undefined;
+      if (index !== lastReplyIndex || !canInlineFold) return undefined;
+      return storyLine(actions(message, index));
     };
     const groupTranscript = group
       ? events.map((event) => {
-          const visible = event.kind === "reply" || live || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call";
+          const visible = event.kind === "reply" || live || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "image" /* Image generation mount */;
           if (!visible) return <Fragment key={event.key}>{null}</Fragment>;
           if (event.kind === "reply" && event.reply) {
             return <Fragment key={event.key}>{timelineMessage(event.reply.message, event.reply.index, replyFooterFor(event.reply.message, event.reply.index), entryIndex)}</Fragment>;
@@ -1650,9 +1739,8 @@ function ChatViewBody({
       <Fragment key={`timeline-${run.id}`}>
         {(live || !folded) && stepsMode === "open" && olderWork}
         {group ? groupTranscript : (live || !folded || islandMode) ? events.map((event) => <Fragment key={event.key}>{event.body}</Fragment>) : personBody}
-        {/* Reply-less finished turns keep the standalone fold; turns with a reply inline it in the reply footer. */}
-        {!group && !live && !islandMode && !canInlineFold && (folded || hasActivity) && fold}
-        {!group && !live && !islandMode && crewRunning && crewCard}
+        {/* Work display: a reply-less finished turn keeps its line on its own; a turn with a reply has it under the reply. */}
+        {!group && !canInlineFold && fold}
         {/* Botkins gave the bot more turns in this run by itself: said just before the reply it kept going for. */}
         {!group && keptLine(run) && <div className="timeline-kept">{keptLine(run)}</div>}
         {!group && reply.map(({ message, index }) => timelineMessage(message, index, replyFooterFor(message, index), entryIndex))}
@@ -1667,26 +1755,13 @@ function ChatViewBody({
             {renderAssistantBody(currentBot ?? bot, <LiveReply updates={updates} files={files} follow={follow} />)}
           </article>
         )}
-        {islandMode && !live && !canInlineReceipt && <IslandReceipt run={orderedRun} who={who} subtitle={currentBot?.role} avatar={stillFace(20)} thoughts={showThinking} updates={receiptUpdates} files={files} extra={receiptExtra} onToggle={disclosed} onOpen={openerFor(run.id)} />}
-        {islandMode && !live && crewRunning && crewCard}
-        {islandMode && live ? (
-          <ActivityIsland
-            run={orderedRun}
-            who={who}
-            subtitle={currentBot?.role}
-            avatar={stillFace(20)}
-            waiting={turnWaits}
-            request={requests.find((request) => !request.detached)}
-            expanded={islandExpanded}
-            failedOnly={stepsMode === "failed"}
-            thoughts={showThinking}
-            onToggle={disclosed}
-            onOpen={openerFor(run.id)}
-            onStop={stopTurn}
-            onVisibility={setIslandVisible}
-          />
-        ) : !live && group && !canInlineFold && (folded || hasActivity) && fold}
-        {group && !live && crewRunning && crewCard}
+        {/* Work display: while the turn runs, its newest thought streams here (muted, its last lines), until the reply starts. */}
+        {live && !hasText && work !== "off" && !!orderedRun.reasoning?.at(-1)?.text.trim() && (
+          <div className="live-thought" aria-live="polite">
+            <p>{orderedRun.reasoning!.at(-1)!.text.trim()}</p>
+          </div>
+        )}
+        {group && !canInlineFold && fold}
         <RunCards
           run={run}
           prefill={prefill}
@@ -1723,6 +1798,186 @@ function ChatViewBody({
           </div>
         )}
       </Fragment>
+    );
+  };
+
+  // What every row of the transcript shows from outside its own messages and turn. A row draws
+  // again when one of these changes (src/ChatView.tsx, Row); what is its own is in its deps.
+  const proactiveTeam = hasProactiveTeam(state);
+  const rowShared = useMemo(
+    () => ({}),
+    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, proactiveTeam, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, thinkingMode, stepsMode, showThinking, showUpdates, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, canManageAgents, canStop, chatWorkerIds, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel],
+  );
+  // One message that is not part of a turn's row (a turn's first message, a voice line, a command).
+  const renderMessage = (rawM: Message, i: number, entryIndex: number) => {
+    // A model switch: "<previous> → <selected>" as a divider, where it happened.
+    if (isModelSwitch(rawM))
+      return <ChatDivider id={`message-${chat.id}-${loadedFrom + i}`} text={modelSwitchLine(rawM)} spoken={modelSwitchSpoken(rawM)} />;
+    const rawInterim = !!rawM.interim && !isVoiceTranscriptInterim(rawM);
+    let m = rawM;
+    let interim = rawInterim;
+    if (rawInterim && thinkingMode !== "open") {
+      const payload = interimCanvasPayload(rawM, seenStandalone.mediaPaths, seenStandalone.surfaceIds, { includeMedia: true });
+      if (!payload) return null;
+      interim = false;
+      m = {
+        ...rawM,
+        interim: undefined,
+        text: payload.mediaText,
+        a2uiSurfaces: payload.a2uiSurfaces.length ? payload.a2uiSurfaces : undefined,
+        actionCard: payload.actionCard,
+        textFromCards: !payload.mediaText && payload.a2uiSurfaces.length > 0 ? true : undefined,
+      };
+    }
+    const prev = i > 0 ? chat.messages[i - 1] : undefined;
+    const samePrevAssistant =
+      prev?.role === "assistant" &&
+      !!prev.text &&
+      prev.botId === m.botId &&
+      (!prev.interim || isVoiceTranscriptInterim(prev)) &&
+      !messageTimelineOwner(prev);
+    return (
+      <>
+        {(m.text || m.actionCard || !!m.a2uiSurfaces?.length || m.role !== "assistant") && (
+          m.projectCard ? (
+            <ProjectResultCard id={`message-${chat.id}-${loadedFrom + i}`} card={m.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} />
+          ) : isAgentMessage(m) ? (
+            <IncomingAgentMessage
+              id={`message-${chat.id}-${loadedFrom + i}`}
+              message={m}
+              bots={state.bots}
+              calledBotId={chat.botId}
+              files={files}
+            />
+          ) : isAnswerReceipt(m, chat.messages[i - 1]) ? (
+            <div
+              id={`message-${chat.id}-${loadedFrom + i}`}
+              data-mid={`${chat.id}-${loadedFrom + i}`}
+              data-entry-index={entryIndex}
+              className="answer-receipt"
+              role="note"
+            >
+              {answerReceiptLabel(m)}
+            </div>
+          ) : (
+          <article
+            id={`message-${chat.id}-${loadedFrom + i}`}
+            data-mid={`${chat.id}-${loadedFrom + i}`}
+            data-entry-index={entryIndex}
+            data-settled={settledAt(entryIndex)}
+            className={messageClass(m, chat.messages, i)}
+            onContextMenu={e => messageMenu(e, m, loadedFrom + i)}
+          >
+            {interim ? (
+              <>
+                {m.text.trim() && <InterimUpdate text={m.text} files={files} onToggle={disclosed} />}
+                {m.actionCard && (
+                  <WorkflowActionCard
+                    chatId={chat.id}
+                    card={m.actionCard}
+                    readOnly={!!(state.team && "me" in state.team)}
+                    openChat={openChat}
+                  />
+                )}
+                {!!m.a2uiSurfaces?.length &&
+                  m.a2uiSurfaces.map((surface) => (
+                    <A2uiSurface
+                      key={surface.surfaceId}
+                      chatId={chat.id}
+                      surface={surface}
+                      bots={state.bots}
+                      spaces={state.spaces}
+                      openChat={openChat}
+                      openSpace={openSpace}
+                    />
+                  ))}
+              </>
+            ) : m.role === "assistant" ? (
+              // Consecutive replies from one bot share its label: only the first of a run shows it.
+              !samePrevAssistant && (
+                <b className="speaker">
+                  {(() => {
+                    const who = group ? state.bots.find((b) => b.id === m.botId) : bot;
+                    return who && <BotAvatar bot={who} size={22} />;
+                  })()}
+                  <span className="speaker-name">{group ? nameOf(m) : bot.name}</span>
+                </b>
+              )
+            ) : m.role === "user" ? (
+              <>
+                {personLabel(m, chat.messages, i)}
+                {agentCaption(m)}
+              </>
+            ) : (
+              <b className="command-label">Command output</b>
+            )}
+            {!interim && <>
+              {m.quote && <blockquote className="msg-quote">{m.quote}</blockquote>}
+              {m.actionCard ? (
+                <WorkflowActionCard
+                  chatId={chat.id}
+                  card={m.actionCard}
+                  readOnly={!!(state.team && "me" in state.team)}
+                  openChat={openChat}
+                />
+              ) : m.role === "command" && m.plain ? (
+                <pre className="command-output">{m.text}</pre>
+              ) : m.textFromCards && m.a2uiSurfaces?.length ? null : m.role === "assistant" ? (
+                (m.voiceCaption ?? m.text).trim()
+                  ? renderAssistantBody(speakerOf(m.botId), <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
+                  : null
+              ) : (
+                <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />
+              )}
+              {!!m.a2uiSurfaces?.length &&
+                m.a2uiSurfaces.map((surface) => (
+                  <A2uiSurface
+                    key={surface.surfaceId}
+                    chatId={chat.id}
+                    surface={surface}
+                    bots={state.bots}
+                    spaces={state.spaces}
+                    openChat={openChat}
+                    openSpace={openSpace}
+                  />
+                ))}
+              <Attachments list={m.attachments} files={files} />
+            {!!m.mentions?.length && (
+              <MentionChips
+                sent
+                list={m.mentions}
+                canOpen={(r) =>
+                  r.kind === "wiki"
+                    ? !!openWiki
+                    : r.kind === "board"
+                      ? !!openToday
+                      : r.kind === "task"
+                        ? !!openTask && !!state.tasks?.some((t) => t.id === r.id && t.status !== "archived")
+                        : r.kind === "project" && !!openProject && !!state.projects?.some((p) => p.id === r.id)
+                }
+                open={(r) => {
+                  if (r.kind === "project") openProject?.(r.id);
+                  else if (r.kind === "task") openTask?.(r.id);
+                  else if (r.kind === "wiki") openWiki?.(r.path);
+                  else if (r.kind === "board") openToday?.();
+                }}
+              />
+            )}
+              {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
+              <Reactions state={state} message={m} botId={chat.botId} />
+              {/* The turn's tag; a reply from before it keeps the router's quiet line. */}
+              {turnTagUnder(m, i) ?? (m.role === "assistant" && m.router && (
+                <small className="message-router" title={routerDetail(m.router) || undefined}>
+                  {routerLabel(m.router, routeName)}
+                </small>
+              ))}
+              {usageUnder(m, i)}
+              {restFooter(m, i)}
+            </>}
+          </article>
+          )
+        )}
+      </>
     );
   };
 
@@ -1875,6 +2130,17 @@ function ChatViewBody({
           />
         </div>
       </div>
+      {/* PR card mount: the list the rail's pull request segment opens, and the link previews. It must stay inside .chat-main. */}
+      <ChatPullRequests
+        chatId={chat.id}
+        messages={chat.messages}
+        host={state.remote?.using}
+        open={(url) => {
+          setPreview(undefined);
+          setPull({ url, chatId: chat.id });
+          showPane(true);
+        }}
+      />
       <div className="messages-wrap">
         <ChatFind
           root={scroller}
@@ -1905,7 +2171,7 @@ function ChatViewBody({
           onTouchStart={noteUserScrollIntent}
           onKeyDown={noteUserScrollIntent}
         >
-          <div className="chat-column">
+          <div className="chat-column" ref={column}>
           {chat.messages.length === 0 && !timelineBusy && !pending.length && chat.projectChat && (
             <div className="emptychat group-empty">
               <h2>{"Talk about " + (project?.name ?? "this project")}</h2>
@@ -2055,185 +2321,42 @@ function ChatViewBody({
           {transcriptWindow.hasOlder && (
             <div ref={windowSentinelRef} className="transcript-window-sentinel" aria-hidden="true" />
           )}
-          {(() => {
-            const seenStandalone = collectReplyMediaAndSurfaces(chat.messages);
-            const windowedEntries = displayEntries.slice(transcriptWindow.start, transcriptWindow.end);
-            return windowedEntries.map((entry, offset) => {
-            const entryIndex = transcriptWindow.start + offset;
-            if (entry.kind === "timeline") return renderTimeline(entry.run, entryIndex);
-            const { message: rawM, index: i } = entry;
-            if (isSilentMessage(rawM)) return null;
-            // A model switch: "<previous> → <selected>" as a divider, where it happened.
-            if (isModelSwitch(rawM))
-              return <ChatDivider key={i} id={`message-${chat.id}-${loadedFrom + i}`} text={modelSwitchLine(rawM)} spoken={modelSwitchSpoken(rawM)} />;
-            const rawInterim = !!rawM.interim && !isVoiceTranscriptInterim(rawM);
-            let m = rawM;
-            let interim = rawInterim;
-            if (rawInterim && thinkingMode !== "open") {
-              const payload = interimCanvasPayload(rawM, seenStandalone.mediaPaths, seenStandalone.surfaceIds, { includeMedia: true });
-              if (!payload) return null;
-              interim = false;
-              m = {
-                ...rawM,
-                interim: undefined,
-                text: payload.mediaText,
-                a2uiSurfaces: payload.a2uiSurfaces.length ? payload.a2uiSurfaces : undefined,
-                actionCard: payload.actionCard,
-                textFromCards: !payload.mediaText && payload.a2uiSurfaces.length > 0 ? true : undefined,
-              };
-            }
-            const prev = i > 0 ? chat.messages[i - 1] : undefined;
-            const samePrevAssistant =
-              prev?.role === "assistant" &&
-              !!prev.text &&
-              prev.botId === m.botId &&
-              (!prev.interim || isVoiceTranscriptInterim(prev)) &&
-              !messageTimelineOwner(prev);
-            return (
-              <Fragment key={i}>
-                {(m.text || m.actionCard || !!m.a2uiSurfaces?.length || m.role !== "assistant") && (
-                  m.projectCard ? (
-                    <ProjectResultCard id={`message-${chat.id}-${loadedFrom + i}`} card={m.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} />
-                  ) : isAgentMessage(m) ? (
-                    <IncomingAgentMessage
-                      id={`message-${chat.id}-${loadedFrom + i}`}
-                      message={m}
-                      bots={state.bots}
-                      calledBotId={chat.botId}
-                      files={files}
-                    />
-                  ) : isAnswerReceipt(m, chat.messages[i - 1]) ? (
-                    <div
-                      id={`message-${chat.id}-${loadedFrom + i}`}
-                      data-mid={`${chat.id}-${loadedFrom + i}`}
-                      data-entry-index={entryIndex}
-                      className="answer-receipt"
-                      role="note"
-                    >
-                      {answerReceiptLabel(m)}
-                    </div>
-                  ) : (
-                  <article
-                    id={`message-${chat.id}-${loadedFrom + i}`}
-                    data-mid={`${chat.id}-${loadedFrom + i}`}
-                    data-entry-index={entryIndex}
-                    className={messageClass(m, chat.messages, i)}
-                    onContextMenu={e => messageMenu(e, m, loadedFrom + i)}
-                  >
-                    {interim ? (
-                      <>
-                        {m.text.trim() && <InterimUpdate text={m.text} files={files} onToggle={disclosed} />}
-                        {m.actionCard && (
-                          <WorkflowActionCard
-                            chatId={chat.id}
-                            card={m.actionCard}
-                            readOnly={!!(state.team && "me" in state.team)}
-                            openChat={openChat}
-                          />
-                        )}
-                        {!!m.a2uiSurfaces?.length &&
-                          m.a2uiSurfaces.map((surface) => (
-                            <A2uiSurface
-                              key={surface.surfaceId}
-                              chatId={chat.id}
-                              surface={surface}
-                              bots={state.bots}
-                              spaces={state.spaces}
-                              openChat={openChat}
-                              openSpace={openSpace}
-                            />
-                          ))}
-                      </>
-                    ) : m.role === "assistant" ? (
-                      // Consecutive replies from one bot share its label: only the first of a run shows it.
-                      !samePrevAssistant && (
-                        <b className="speaker">
-                          {(() => {
-                            const who = group ? state.bots.find((b) => b.id === m.botId) : bot;
-                            return who && <BotAvatar bot={who} size={22} />;
-                          })()}
-                          <span className="speaker-name">{group ? nameOf(m) : bot.name}</span>
-                        </b>
-                      )
-                    ) : m.role === "user" ? (
-                      <>
-                        {personLabel(m, chat.messages, i)}
-                        {agentCaption(m)}
-                      </>
-                    ) : (
-                      <b className="command-label">Command output</b>
-                    )}
-                    {!interim && <>
-                      {m.quote && <blockquote className="msg-quote">{m.quote}</blockquote>}
-                      {m.actionCard ? (
-                        <WorkflowActionCard
-                          chatId={chat.id}
-                          card={m.actionCard}
-                          readOnly={!!(state.team && "me" in state.team)}
-                          openChat={openChat}
-                        />
-                      ) : m.role === "command" && m.plain ? (
-                        <pre className="command-output">{m.text}</pre>
-                      ) : m.textFromCards && m.a2uiSurfaces?.length ? null : m.role === "assistant" ? (
-                        (m.voiceCaption ?? m.text).trim()
-                          ? renderAssistantBody(speakerOf(m.botId), <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
-                          : null
-                      ) : (
-                        <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />
-                      )}
-                      {!!m.a2uiSurfaces?.length &&
-                        m.a2uiSurfaces.map((surface) => (
-                          <A2uiSurface
-                            key={surface.surfaceId}
-                            chatId={chat.id}
-                            surface={surface}
-                            bots={state.bots}
-                            spaces={state.spaces}
-                            openChat={openChat}
-                            openSpace={openSpace}
-                          />
-                        ))}
-                      <Attachments list={m.attachments} files={files} />
-                    {!!m.mentions?.length && (
-                      <MentionChips
-                        sent
-                        list={m.mentions}
-                        canOpen={(r) =>
-                          r.kind === "wiki"
-                            ? !!openWiki
-                            : r.kind === "board"
-                              ? !!openToday
-                              : r.kind === "task"
-                                ? !!openTask && !!state.tasks?.some((t) => t.id === r.id && t.status !== "archived")
-                                : r.kind === "project" && !!openProject && !!state.projects?.some((p) => p.id === r.id)
-                        }
-                        open={(r) => {
-                          if (r.kind === "project") openProject?.(r.id);
-                          else if (r.kind === "task") openTask?.(r.id);
-                          else if (r.kind === "wiki") openWiki?.(r.path);
-                          else if (r.kind === "board") openToday?.();
-                        }}
-                      />
-                    )}
-                      {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
-                      <Reactions state={state} message={m} botId={chat.botId} />
-                      {/* The turn's tag; a reply from before it keeps the router's quiet line. */}
-                      {turnTagUnder(m, i) ?? (m.role === "assistant" && m.router && (
-                        <small className="message-router" title={routerDetail(m.router) || undefined}>
-                          {routerLabel(m.router, routeName)}
-                        </small>
-                      ))}
-                      {usageUnder(m, i)}
-                      {restFooter(m, i)}
-                    </>}
-                  </article>
-                  )
-                )}
-              </Fragment>
-            );
-          });
-          })()}
-          {busy && !timelineBusy && group && hasText && showUpdates && (
+          {/* Keyed by the chat: opening another chat mounts its rows afresh instead of reshaping this chat's. */}
+          <Fragment key={chat.id}>
+            {displayEntries.slice(transcriptWindow.start, transcriptWindow.end).map((entry, offset) => {
+              const entryIndex = transcriptWindow.start + offset;
+              if (entry.kind === "timeline") {
+                const run = entry.run;
+                // The turn under way, and the newest turn (its to-do chip and its buttons), draw on every render.
+                if (run.status === "Working" || run === latest) return <Row key={"t:" + run.id} deps={[{}]} render={() => renderTimeline(run, entryIndex)} />;
+                const owned = ownedByRun.get(run.id) ?? NONE;
+                const deps: unknown[] = [rowShared, run, owned, entryIndex, settledAt(entryIndex), crewOpen.has(run.id), run.id === lastUserRun];
+                // A message's look depends on the one before it (a person's run of messages, an answer's receipt).
+                for (const { message, index } of owned) deps.push(chat.messages[index - 1], message.role === "user" && startsPersonRun(chat.messages, index, viewer));
+                return <Row key={"t:" + run.id} deps={deps} render={() => renderTimeline(run, entryIndex)} />;
+              }
+              const { message, index } = entry;
+              if (isSilentMessage(message)) return null;
+              const owner = message.runId ? runs.get(message.runId) : undefined;
+              const deps = [
+                rowShared,
+                message,
+                entryIndex,
+                settledAt(entryIndex),
+                chat.messages[index - 1],
+                startsPersonRun(chat.messages, index, viewer),
+                owner,
+                !!message.runId && turnReplyOf.get(message.runId) === index,
+                !!message.runId && lastReplyOfRun.get(message.runId) === index,
+                message.interim ? seenStandalone : null,
+              ];
+              return <Row key={"m:" + (message.clientMessageId ?? loadedFrom + index + ":" + (message.time ?? ""))} deps={deps} render={() => renderMessage(message, index, entryIndex)} />;
+            })}
+          </Fragment>
+          {transcriptWindow.hasNewer && (
+            <div ref={newerSentinelRef} className="transcript-window-sentinel" aria-hidden="true" />
+          )}
+          {busy && !timelineBusy && group && hasText && showUpdates && !transcriptWindow.hasNewer && (
             <article className="assistant live">
               {speaker && (
                 <b className="speaker">
@@ -2244,7 +2367,7 @@ function ChatViewBody({
               {renderAssistantBody(speaker ?? bot, <LiveReply updates={updates} files={files} follow={follow} />)}
             </article>
           )}
-          {busy && !timelineBusy && !group && hasText && showUpdates && (
+          {busy && !timelineBusy && !group && hasText && showUpdates && !transcriptWindow.hasNewer && (
             <article className="assistant live">
               {!(chat.messages.at(-1)?.role === "assistant" && chat.messages.at(-1)?.text) && (
                 <b className="speaker">
@@ -2422,34 +2545,22 @@ function ChatViewBody({
             </div>
           );
         })()}
-        {(busy || latest?.status === "Working") && (!islandMode || !islandVisible) && (
-          <TurnStatusLine
-            label={(() => {
-              if (turnWaits) return "Waiting for you";
-              const latestThought = showThinking && thinkingMode === "open" ? latest?.reasoning?.at(-1)?.text : undefined;
-              const stepRunning = latest?.steps?.some((s) => !s.agentId && !s.background && s.status === "Running");
-              if (!stepRunning && latestThought) {
-                const heading = thoughtParts(latestThought).heading;
-                if (heading) return heading;
-              }
-              return liveIntent.trim() || doing || (group && speaker ? `${speaker.name} is working` : "Working…");
-            })()}
-            since={latest?.time ?? Date.now()}
-            steps={latest ? storySteps(latest.steps ?? [], latest).length : 0}
-            waiting={turnWaits}
-            onOpen={latest ? () => inspectNow.current("activity", latest.id) : undefined}
-          />
-        )}
-        <ComposerDockContext.Provider value={chatWorkers.length > 0 ? (
+        {/* Work display: the turn under way is the rail's live segment (LiveSegment.tsx), not a line of its own here. */}
+        {/* The rail over the message box: always there, and it draws nothing while no segment shows
+            (a side pane, pull requests or files can be attached to a chat that has no agents). */}
+        <ComposerDockContext.Provider value={(
           <WorkerLedger
             key={chat.id + ":" + (chat.activeFork ?? "")}
+            chatId={chat.id}
             rows={chatWorkers}
             bots={state.bots}
-            activeRunId={busy && latest?.status === "Working" ? latest.id : undefined}
+            // The turn the rail is about: the chat's latest, under way or just finished (its agents
+            // stay in the rail until the next message, since the rail is the way to what they did).
+            activeRunId={latest?.id}
             selectedId={paneShown && inspectWorker?.chatId === chat.id ? inspectWorker.workerId : undefined}
             open={openLedgerWorker}
           />
-        ) : null}>
+        )}>
           <QuoteContext.Provider value={{ quote, setQuote }}>{composer}</QuoteContext.Provider>
         </ComposerDockContext.Provider>
       </div>
@@ -2473,52 +2584,6 @@ function ChatViewBody({
       )}
     </div>
   );
-}
-
-function formatStatusClock(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = String(total % 60).padStart(2, "0");
-  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`;
-}
-
-/** One quiet status line directly above the composer while a turn runs (and the island is not in view). */
-function TurnStatusLine({
-  label,
-  since,
-  steps,
-  waiting,
-  onOpen,
-}: {
-  label: string;
-  since: number;
-  steps: number;
-  waiting: boolean;
-  onOpen?: () => void;
-}) {
-  const now = useNow(!waiting);
-  const elapsed = formatStatusClock(Math.max(0, now - since));
-  const meta = steps > 0 ? `${elapsed} · ${steps} ${steps === 1 ? "step" : "steps"}` : elapsed;
-  return (
-    <button
-      type="button"
-      className={"turn-status-line" + (waiting ? " waiting" : "")}
-      onClick={onOpen}
-      disabled={!onOpen}
-      aria-label={`${label}, ${meta}. Open turn activity`}
-    >
-      <span className="turn-status-dot" aria-hidden="true" />
-      <span className="turn-status-label">{label}</span>
-      <span className="turn-status-meta">{meta}</span>
-    </button>
-  );
-}
-
-/** A finished turn's fold, opened: its chapters, worked out only while the fold is open. */
-function FoldChapters({ run, updates, thoughts, open, files }: { run: Run; updates: StoryUpdate[]; thoughts: boolean; open: (key?: string) => void; files?: ChatFiles }) {
-  const chapters = useMemo(() => storyChapters(thoughts ? run : { ...run, reasoning: [] }, updates), [run.steps, run.reasoning, thoughts, updates]);
-  return <ChapterSummary chapters={chapters} open={open} files={files} />;
 }
 
 /** The window's functions from the page above are made anew on every render; the rows below keep what they were given. */

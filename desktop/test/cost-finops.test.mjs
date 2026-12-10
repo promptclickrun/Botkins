@@ -44,6 +44,29 @@ const state = {
   ],
 };
 
+test("where to save: tool definitions sent in full with every request are named, with their size", async () => {
+  const heavy = (id, tokens, ago, loading = "always") => ({ ...run(id, "a1", u(), { ago }), toolLoading: loading, toolSchema: { tools: 229, chars: tokens * 4, tokens, loading } });
+  const tipOf = (runs) => usageReport({ ...state, runs }, { days: 1, now, timeZone: "UTC" }).tips.find((each) => /Tool definitions/.test(each.text));
+  // Three heavy turns, a small one with every tool loaded and an older one on demand: only the heavy ones are counted.
+  const tip = tipOf([heavy("h1", 53_444, 1000), heavy("h2", 53_444, 2000), heavy("h3", 51_000, 3000), heavy("h4", 900, 4000), heavy("h5", 11_000, 5000, "deferred")]);
+  assert.ok(tip, "three turns that sent every tool");
+  // The same kind as other long prompts, so a phone or computer from before this tip shows it under a title it knows.
+  assert.equal(tip.kind, "long");
+  assert.equal(tip.text, "Tool definitions took about 53k tokens of each request in 3 turns (229 tools, all loaded up front). With Tool loading on Deferred (Settings › General › Harness), extra tools load only when a bot searches for them.");
+  // Loaded on demand, or small, or too few turns to say: no tip.
+  assert.equal(tipOf([heavy("l1", 11_000, 1000, "deferred"), heavy("l2", 11_000, 2000, "deferred"), heavy("l3", 11_000, 3000, "deferred")]), undefined);
+  assert.equal(tipOf([heavy("s1", 9_000, 1000), heavy("s2", 9_000, 2000), heavy("s3", 9_000, 3000)]), undefined);
+  assert.equal(tipOf([heavy("f1", 53_444, 1000), heavy("f2", 53_444, 2000), heavy("f3", 900, 3000)]), undefined, "two heavy turns and a small one are not three");
+  // The person has switched since: the newest turn loads on demand, so there is nothing left to tell.
+  assert.equal(tipOf([heavy("n0", 11_000, 500, "deferred"), heavy("n1", 53_444, 1000), heavy("n2", 53_444, 2000), heavy("n3", 51_000, 3000)]), undefined);
+  // Each computer has its own setting: in a report of several computers the tip says whose it is.
+  const { mergeUsageReports } = await import("../src/shared/usageView.ts");
+  const a = usageReport({ ...state, runs: [heavy("h1", 53_444, 1000), heavy("h2", 53_444, 2000), heavy("h3", 51_000, 3000)] }, { days: 1, now, timeZone: "UTC" });
+  const b = usageReport({ ...state, runs: [heavy("l1", 11_000, 1000, "deferred")] }, { days: 1, now, timeZone: "UTC" });
+  const merged = mergeUsageReports([{ hostId: "a", hostName: "Mac Studio", isPrimary: true, report: a }, { hostId: "b", hostName: "Cloud", report: b }]);
+  assert.match(merged.tips.find((each) => /Tool definitions/.test(each.text)).text, /^Mac Studio: Tool definitions took about 53k tokens/);
+});
+
 // ── The report ────────────────────────────────────────────────────────────────────────────────
 test("ranges and groups: today, 7, 30 and 90 days, by day, week or month, every group present", () => {
   const today = usageReport(state, { days: 1, now, timeZone: "UTC" });

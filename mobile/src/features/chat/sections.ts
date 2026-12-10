@@ -69,6 +69,15 @@ export function runningChatIds(live: { active?: readonly string[]; streams?: Rea
   return new Set([...(live?.active ?? []), ...Object.keys(live?.streams ?? {})]);
 }
 
+/**
+ * `runningChatIds` as one string. A screen asks the store for this, not for `live`, so it hears of a
+ * turn starting or ending and of nothing else that `live` carries (requests, typing, queues).
+ */
+export function runningKey(live: Parameters<typeof runningChatIds>[0]): string {
+  return [...runningChatIds(live)].sort().join("\n");
+}
+export const runningFromKey = (key: string): Set<string> => new Set(key ? key.split("\n") : []);
+
 /** The chats a chip shows. A section that is gone shows every chat. */
 export function chatsForFilter<T extends Pick<ChatSummary, "id" | "sectionId" | "matchedSectionIds">>(chats: T[], filter: ChatFilter, sections: Section[] | undefined, unread: ReadonlySet<string>, running: ReadonlySet<string> = new Set()): T[] {
   if (filter === "unread") return chats.filter((chat) => unread.has(chat.id));
@@ -148,6 +157,44 @@ export function groupAt(items: readonly ListItem[], ys: readonly number[], hs: r
       }
     }
     start = i;
+  }
+  return best;
+}
+
+/** A place a dragged chat can be dropped on: Pinned, or one of the person's sections. Its `key` is a group's, as `chatDropPlan` takes it. */
+export type DropTarget = { key: string; title: string };
+
+/**
+ * The places that show over the list while a chat is dragged: Pinned, then each section in the
+ * person's order. The list itself is no target: letting go anywhere else puts the chat back.
+ */
+export function dropTargets(sections: readonly Section[] | undefined): DropTarget[] {
+  return [{ key: "pinned", title: "Pinned" }, ...(sections ?? []).map((section) => ({ key: "section:" + section.id, title: section.name }))];
+}
+
+/** Where a drop target is on the screen (the window's coordinates). */
+export type TargetRect = { x: number; y: number; w: number; h: number };
+
+/**
+ * The drop target under the finger: its place in `rects`, or -1 over none of them. A target reaches
+ * `slop` points past its edges, so the gaps between two are not dead; of two that both reach the
+ * finger, the nearer middle wins. Only these few frames are tested, never the list's rows. Runs on
+ * the UI thread.
+ */
+export function targetAt(rects: readonly TargetRect[], x: number, y: number, slop = 4): number {
+  "worklet";
+  let best = -1;
+  let bestDistance = Infinity;
+  for (let i = 0; i < rects.length; i++) {
+    const rect = rects[i];
+    if (!rect || x < rect.x - slop || x > rect.x + rect.w + slop || y < rect.y - slop || y > rect.y + rect.h + slop) continue;
+    const dx = x - (rect.x + rect.w / 2);
+    const dy = y - (rect.y + rect.h / 2);
+    const distance = dx * dx + dy * dy;
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = i;
+    }
   }
   return best;
 }

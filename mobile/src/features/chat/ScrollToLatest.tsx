@@ -1,6 +1,6 @@
 // The round button that floats over the bottom of a chat when the newest message is out of view.
-// A tap goes back to it. The chat is drawn newest-first from the bottom (an inverted list), so
-// "how far from the newest" is simply the list's scroll offset (scroll.ts has when it shows).
+// A tap goes back to it. The chat's list rests at its end (ChatFeed.tsx), and "how far from the
+// newest" is the distance from that end (scroll.ts has when it shows).
 import { ArrowDown } from "lucide-react-native";
 import { useEffect } from "react";
 import { View } from "react-native";

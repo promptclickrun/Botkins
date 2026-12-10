@@ -442,6 +442,25 @@ A project keeps a list of artifacts: `Project.artifacts?: string[]`, artifact id
 
 The link cuts each call to a project id (200 characters) and an artifact id or path (4,096). All three are the owner's, like every project call. The computer's sentences: "This artifact no longer exists.", "A project holds up to 200 artifacts. Remove one first.", "Unknown project". An artifact that is gone drops out of the list by itself.
 
+## A chat's workspace files (`workspace-files-v1`)
+
+A read-only file browser beside a chat. It opens at the agent's workspace (the folder the chat works in) and can go up from there to the top of the disk, and into any folder the computer lets the app read. The computer's app names the capability. All three calls are the owner's (a member is refused as for every owner call): it is the same reach the owner already has through `artifacts.read` with a whole path. None of them writes, renames or deletes anything.
+
+| Call | Answer |
+| --- | --- |
+| `files.places(chatId)` | `{ start, places: FilePlace[] }`: `{ path, name, kind: "working" \| "project" \| "home" \| "disk" }` |
+| `files.list({ chatId, path? })` | `{ path, name, parent, repo, entries: FileEntry[], omitted }` |
+| `files.find({ chatId, path?, query, limit? })` | `{ path, query, items: FileMatch[], more, partial }` |
+
+- **Where it starts.** `start` is the chat's working folder: a subagent's own folder, a job's or pipeline's worktree, the project folder the chat uses, or else the bot's own files folder for a one-bot chat. A chat with none (a group chat with no project) starts at the home folder. `places` are quick places to jump to, each once: the working folder, the project's other folders (up to 12), the home folder, and on Windows each drive. A place that no longer exists is left out. They are places, not limits.
+- **`path`** is a whole path from the top of a disk (`/…`, or `C:\…` on Windows), at most 4,096 characters, with no `..` step, no NUL and no line break; the link refuses anything else, and the computer checks it again as `artifacts.read` does (no network share path, no reserved Windows name). Without `path`, `files.list` and `files.find` use `start`. `parent` is the folder above (`null` at the top of a disk). `repo` says the folder is in a git repository.
+- **`FileEntry`** is `{ name, path, kind: "file" | "folder", size: number | null, mtime, hidden?: true, ignored?: true, link?: true }`, `path` whole. Folders come first, then names in natural order. Hidden entries (a name that starts with a dot) are listed and marked `hidden`; in a git repository what it ignores is marked `ignored` (one bounded `git check-ignore` per folder; no git means nothing is marked). A link is listed as what it leads to, marked `link`; a link that leads nowhere is a file with `size: null`. A folder lists at most 2,000 entries; `omitted` counts the rest.
+- **A folder the computer refuses** (no permission, or a Mac's privacy-protected folder that Botkins hasn't been allowed into) is refused in plain words: "Botkins can't open “Documents”: the computer doesn't allow it." with, on a Mac, where to allow it. A folder still waiting on a Mac's question after 5 seconds answers "The computer is still asking whether Botkins may open “Documents”. Answer on the computer, then try again." The computer asks the system once for a folder while it waits, and remembers a refusal for 30 seconds, so a phone never raises the question again and again.
+- **`files.find`** finds files and folders by name under `path`: from `git ls-files` (tracked, and untracked files that are not ignored) inside a repository, else a walk. The walk follows links but never into a folder it has been in, goes at most 12 folders deep, skips `.git`, `node_modules` and hidden folders, and on a Mac does not go into the folders it guards (Desktop, Documents, Downloads, Library, Movies, Music, Pictures, and the disks under `/Volumes`) unless it starts inside one. It looks at no more than 50,000 files and stops after 8 seconds; `partial` says it stopped early. The query is 1 to 200 characters and matches a name or path by substring or, failing that, by its letters in order. `limit` is 1 to 200 (50 when left out). `FileMatch` is `{ name, path, kind }`, best first; `more` says more matched.
+- **Contents** come through `artifacts.read` with the file's whole path, and its preview kinds; there is no second reader.
+- The computer's other sentences: "This chat isn't on this computer.", "That folder can't be shown.", "That folder doesn't exist any more.", "That folder can't be read.", "Type something to find."
+- On the computer itself, the side pane's Files tab uses the same calls, and `botkins files places|ls|find` prints them (`--json` for the answers as they are).
+
 ## The computer's own updates (`app-update-v1`)
 
 A phone can see which Botkins its computer runs, check for a newer release, and start the update. On a server (the terminal host) the phone is the only screen, so this is how it is kept up to date. The computer's app names `app-update-v1` in `meta.capabilities` when it can report on updates.
@@ -565,6 +584,19 @@ An owner can open a github.com pull request from any readable repository. The ho
 - `link.pullRequestDiff({ url, path })` returns `{ available: true, text }` for the selected changed file. Tool output is limited to 1 MiB and a displayed patch to 128 KiB and 3,000 lines.
 - An unavailable read returns `{ available: false, reason }`. Both reads accept the overview, files and commits URLs and fragments. They time out after 15 seconds and cache answers for 30 seconds. Members cannot call either method.
 
+### More detail (`pr-panel-v2`)
+
+A computer with `pr-panel-v2` adds these fields to `pull` in the same `link.pullRequest` answer. Each is optional, so a client reads it only when it is there, and an older client ignores it. A client that finds the capability missing says "Update the app on your computer" where it would show them. Nothing here writes to GitHub.
+
+- `additions`, `deletions` and `changedFiles`: the totals GitHub counts for the whole pull request (the `files` list can be shorter).
+- `mergeable`: `"mergeable"`, `"conflicting"` or `"unknown"` (GitHub has not finished checking). `mergeState`: GitHub's merge state in lower case with spaces (`"clean"`, `"behind"`, `"blocked"`, `"dirty"`, `"draft"`, `"has hooks"`, `"unstable"`, `"unknown"`).
+- `labels: [{ name, color? }]` (at most 30; `color` is GitHub's six hex digits) and `reviewers: string[]` (people and teams asked to review, at most 30).
+- `mergedAt` and `closedAt` when the pull request is merged or closed.
+- Each entry of `checks` can have `url` (the run on GitHub, https only), `startedAt`, `completedAt` and `workflow`.
+- `timeline`: comments, reviews and commits, oldest first, the newest 150 at most. Each is `{ kind: "comment", author?, at, body, url? }`, `{ kind: "review", author?, at, body, state }` (`state` is `"approved"`, `"changes requested"`, `"commented"` or `"dismissed"`) or `{ kind: "commit", author?, at, title, sha }`. A body is cut at 4,000 characters and a title at 300. The description is not repeated in it: a client puts `body` first itself.
+- `timelineNote`: one plain sentence when the timeline was cut ("Showing the newest 150 of 412 events.") or could not be read. Then `timeline` is missing or shorter and the rest of `pull` is still whole.
+- The timeline is read with a second `gh pr view` at the same time as the rest, with its own 1 MiB limit, so a long discussion never stops the pull request from opening.
+
 ## Skill uploads and the skills.sh catalog
 
 With `skill-upload-v1`, `skills.upload({filename, data, replace?})` accepts one Markdown or zip file. `data` is standard base64. The computer accepts up to 3 MiB before encoding, 12 MiB unpacked, 512 archive entries and 24 skills. It checks paths and file types, imports the folders and enables the skills. The result is `{added: string[], conflicts: string[]}`. A conflict leaves the batch untouched. Ask the person, then repeat with only the approved names in `replace`.
@@ -666,3 +698,12 @@ Throughput and stuck tasks are worked out on each device from `task.stageHistory
 - **Saved task filters** are the synced setting `settings.taskFilters` (`sync-settings-v1`): a list of at most 24 `{ id, name, filter }`, where `filter` is `{ project?, epic?, assignee?, reviewer?, stages?, priorities?, stuck?, blocked? }`. An actor is `"me"`, `"none"`, `"bot:<id>"` or `"person:<id>"`; `"__none"` as a project or epic means none. They are each person's own: a member's are kept in their view, beside `chatChipOrder`, and `setPreferences({ taskFilters })` saves them. Ids that start with `builtin:` are the built-in presets and are never stored.
 - **A task waits on you.** When a task newly waits on a person (a review or pipeline gate they must pass, a task assigned to them, or for a member one of theirs that is blocked), that person's devices get one alert by their "A bot needs me" choice: `{ k: "task", ti: <task id>, c?: <its chat> }`. The same wait is told once; a new one (sent back, the next gate) is told again. A phone from before opens the chat; a newer one opens the task.
 - **Jobs.** With the coordinator, the New jobs composer is retired: work starts from the project chat. The jobs calls stay for worktree threads, Bring in and Catch up.
+
+### Work in chat ("work-in-chat-v1")
+
+Settings › Chat › Work in chat replaced the pair Steps and Thinking on both apps (direction C of the work display, 2026-12-09). It is one synced choice in `settings.chatDisplay` (`sync-settings-v1`): `work: "off" | "lines" | "full"`. Off draws no line under a reply (the work stays in the message's menu and the rail); Lines (the default) is one quiet line under a reply that opens in place; Full opens that line by default. How a turn's work is drawn is `desktop/src/shared/workStory.ts`.
+
+- **A computer with the capability** keeps `work` beside the pair and sets the pair from it (`WORK_PAIRS` in `link/settings-sync.mjs`: off is folded steps and hidden thinking, lines is folded and folded, full is open and open), so an older device reads the pair. A pair sent alone (an older device) that no longer matches the saved `work` clears it, and each device then reads the pair.
+- **A computer without it** refuses `work` ("Unknown chat display setting"). A phone sends it only to a computer with the capability and sends an older one the pair; the desktop window sends the pair, then `work` alone, so an older computer keeps the pair and refuses only `work`.
+- **Reading a record:** `work` when there is one; else the pair, where Open steps or Open thinking is Full and anything else Lines; and a device keeps its own choice when the pair that comes back is the one it sent (`syncedWork` in `workStory.ts`): Off has no pair of its own and would otherwise come back as Lines.
+- The terminal sets it with `botkins preferences set chatDisplay.work off|lines|full`.

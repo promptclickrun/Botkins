@@ -9,6 +9,7 @@ import type { Artifact, Message, Run } from "../src/link/types";
 import { messageParts, mediaOf, linkedSpans } from "../src/features/artifacts/logic";
 import { detectPaths } from "../src/features/chat/paths";
 import { chatTimeline } from "../src/features/chat/turn";
+import { foldStory } from "../src/features/chat/fold";
 import { mount, phoneModule } from "./render-phone";
 
 const native = { Text: "Text", View: "View", StyleSheet: { hairlineWidth: 0.5 }, Platform: { OS: "ios" }, ActivityIndicator: "ActivityIndicator" };
@@ -82,7 +83,7 @@ function fakeUseMessageLinks(chatId: string, text: string, active: boolean) {
 
 const prefs = {
   useChatPrefs: (sel: (p: { thinking: string; updates: boolean; markdown: boolean }) => unknown) =>
-    sel({ thinking: "show", updates: true, markdown: true }),
+    sel({ work: "full", updates: true, markdown: true }),
 };
 const uiStub = {
   BotAvatar: "BotAvatar",
@@ -128,11 +129,9 @@ const { TurnText } = phoneModule("../src/features/chat/LiveTurn", {
   "@/state/store": { useApp: (sel: (s: Record<string, unknown>) => unknown) => sel({ parts: {}, texts: {}, running: {} }) },
   "@/ui": uiStub,
   "./Aside": { Aside },
-  "./bits": { workWidth: {} },
-  "./islandModel": { islandOn: () => false },
   "./liveDisplay": { liveTurnDisplay: () => ({ stream: "" }) },
+  "./LiveThought": { LiveThought: "LiveThought" },
   "./turn": { resolveLiveBody: () => ({ text: "", thinking: "" }), segmentThinking: () => "" },
-  "./WorkRows": { FACE_INDENT: 26, StepLine: "StepLine" },
 });
 
 const longUpdate = [
@@ -174,7 +173,7 @@ test("mobile TurnText and Aside render InlineMedia for known MEDIA: in interim u
     live: { stream: "" },
     timeline: true,
     group: false,
-    prefs: { steps: "show", thinking: "show", updates: true, foldFinishedSteps: false },
+    prefs: { work: "full", updates: true },
   });
   const liveTextItem = during.find((item) => item.kind === "text");
   assert.ok(liveTextItem && liveTextItem.kind === "text", "timeline emits a text item for interim update during Working");
@@ -193,7 +192,7 @@ test("mobile TurnText and Aside render InlineMedia for known MEDIA: in interim u
   assert.ok(mdTexts.every((txt) => !txt.includes(knownShot.path) && !txt.includes(knownPdf.path)), "raw MEDIA: lines for known files are stripped");
   assert.ok(mdTexts.some((txt) => txt.includes("MEDIA:/tmp/secret.txt")), "unknown MEDIA: path stays raw text");
 
-  // After the run completes, the interim message in Every-step mode still renders InlineMedia.
+  // After the run completes, its work folds to the turn's line; the attachments stay in the chat as a row of their own.
   const after = chatTimeline({
     messages: [ask, interim, reply],
     from: 0,
@@ -201,54 +200,18 @@ test("mobile TurnText and Aside render InlineMedia for known MEDIA: in interim u
     running: null,
     timeline: true,
     group: false,
-    prefs: { steps: "show", thinking: "show", updates: true, foldFinishedSteps: false },
+    prefs: { work: "full", updates: true },
   });
-  const doneTextItem = after.find((item) => item.kind === "text");
-  assert.ok(doneTextItem && doneTextItem.kind === "text");
-
-  const screenDone = await mount(el(TurnText, { chatId: "chat-1", item: doneTextItem }));
-  t.after(screenDone.unmount);
-  assert.deepEqual(
-    screenDone.root.root.findAllByType("InlineMedia" as never).map((n) => n.props.artifact.id),
-    ["art-shot", "art-pdf"],
-    "TurnText renders InlineMedia after the run completes",
-  );
-
-  // Also verify FoldRow forwards chatId into Aside when an ended turn's fold is expanded.
-  const foldModule = phoneModule("../src/features/chat/FoldRow", {
-    "react-native": native,
-    "expo-router": { router: { push: () => {} } },
-    "lucide-react-native": { ChevronDown: "ChevronDown", ChevronRight: "ChevronRight", CornerDownRight: "CornerDownRight" },
-    "react-native-reanimated": { __esModule: true, default: { View: "View" }, FadeIn: { duration: () => ({}) } },
-    "@/ui": uiStub,
-    "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
-    "./Aside": { Aside },
-    "./bits": { workWidth: {} },
-    "./WorkRows": { FACE: 18, FACE_INDENT: 26, StepLine: "StepLine" },
-  });
-  const foldedTimeline = chatTimeline({
-    messages: [ask, interim, reply],
-    from: 0,
-    runs: { r1: doneRun },
-    running: null,
-    timeline: true,
-    group: false,
-    prefs: { steps: "folded", thinking: "folded", updates: true, foldFinishedSteps: true },
-  });
-  const foldItem = foldedTimeline.find((item) => item.kind === "fold");
-  assert.ok(foldItem && foldItem.kind === "fold", "folded timeline emits a fold item containing the interim update");
-  const foldScreen = await mount(el(foldModule.FoldRow, { chatId: "chat-1", group: false, item: foldItem }));
-  t.after(foldScreen.unmount);
-  // Tap the fold header to expand it.
-  const headerTap = foldScreen.root.root.findAllByType("Tap" as never)[0];
-  await (await import("react")).act(async () => {
-    headerTap.props.onPress();
-  });
-  assert.deepEqual(
-    foldScreen.root.root.findAllByType("InlineMedia" as never).map((n) => n.props.artifact.id),
-    ["art-shot", "art-pdf"],
-    "expanded FoldRow renders InlineMedia for MEDIA: in folded interim updates",
-  );
+  assert.equal(after.some((item) => item.kind === "text"), false, "the update itself is in the turn's line");
+  const surfaced = after.find((item) => item.kind === "message" && item.key.startsWith("im"));
+  assert.ok(surfaced && surfaced.kind === "message", "the update's attachments are a message row in the chat");
+  assert.ok(surfaced.message.text.includes(knownShot.path) && surfaced.message.text.includes(knownPdf.path));
+  // Opened, the turn's line says what the bot wrote without the MEDIA: lines its row already shows.
+  const fold = after.find((item) => item.kind === "fold");
+  assert.ok(fold && fold.kind === "fold");
+  const said = foldStory(fold.entries).find((line) => line.kind === "said");
+  assert.ok(said && said.kind === "said");
+  assert.equal(said.text, "Here is the screenshot:");
 });
 
 test("mobile TurnText renders InlineMedia for macOS Application Support MEDIA: path with spaces in interim updates", async (t) => {
@@ -265,7 +228,7 @@ test("mobile TurnText renders InlineMedia for macOS Application Support MEDIA: p
     live: { stream: "" },
     timeline: true,
     group: false,
-    prefs: { steps: "show", thinking: "show", updates: true, foldFinishedSteps: false },
+    prefs: { work: "full", updates: true },
   });
   const liveTextItem = during.find((item) => item.kind === "text");
   assert.ok(liveTextItem && liveTextItem.kind === "text");

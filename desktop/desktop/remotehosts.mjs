@@ -55,6 +55,9 @@ export const HERE = new Set([
   "telemetryStatus", "setTelemetry",
   "viewing",
   "chooseFiles",
+  // Pasted data and copied files are kept and read on this computer; a send uploads them to the one in use, as it does a chosen file.
+  "savePastedFile",
+  "clipboardFiles",
   "openLink",
   "copyText",
   "saveCardImage",

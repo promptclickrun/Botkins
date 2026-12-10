@@ -1,0 +1,232 @@
+// The Workers panel's plain logic (src/shared/childWork.ts), shared with the phone: a chat's
+// workers as a tree (children under the worker that started them, indent capped at three levels,
+// working ones first, then newest), each row's one-line progress preview, the words at its right
+// ("Running · 45s", "Finished 3m ago"), and a worker's history read as a conversation (its task,
+// then its steps, thinking and messages in time order, then its reply or how it ended).
+// The phone runs these same cases (mobile/tests/child-work-tree.test.ts imports this file).
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  WORKER_TREE_DEPTH_CAP,
+  agoWords,
+  endedWords,
+  previewWords,
+  workerHistory,
+  workerStatusWords,
+  workerTree,
+} from "../src/shared/childWork.ts";
+
+const T0 = 1_700_000_000_000;
+const S = 1000;
+const MIN = 60 * S;
+const row = (over) => ({ kind: "subagent", label: over.id, chatId: "c1", runId: "r1", botId: "alfie", status: "running", started: T0, steps: 0, ...over });
+const ids = (tree) => tree.map((node) => node.row.id);
+
+test("a flat list: working ones first, each part newest first; no indent, no children", () => {
+  const rows = [
+    row({ id: "old-done", status: "done", started: T0, finished: T0 + 2 * MIN }),
+    row({ id: "new-done", status: "done", started: T0 + 1 * MIN, finished: T0 + 5 * MIN }),
+    row({ id: "old-run", started: T0 + 2 * MIN }),
+    row({ id: "wait", status: "waiting", started: T0 + 3 * MIN }),
+    row({ id: "new-run", started: T0 + 4 * MIN }),
+  ];
+  const tree = workerTree(rows);
+  assert.deepEqual(ids(tree), ["new-run", "wait", "old-run", "new-done", "old-done"]);
+  for (const node of tree) {
+    assert.equal(node.depth, 0);
+    assert.equal(node.indent, 0);
+    assert.equal(node.children, 0);
+    assert.deepEqual(node.through, []);
+  }
+  assert.deepEqual(workerTree([]), []);
+  assert.deepEqual(workerTree(undefined), []);
+});
+
+test("a finished worker sorts by when it finished, not when it started", () => {
+  const rows = [
+    row({ id: "long", status: "done", started: T0, finished: T0 + 10 * MIN }),
+    row({ id: "short", status: "failed", started: T0 + 1 * MIN, finished: T0 + 2 * MIN }),
+  ];
+  assert.deepEqual(ids(workerTree(rows)), ["long", "short"]);
+});
+
+test("children sit under the worker that started them, with their depth, child count and last-sibling mark", () => {
+  const rows = [
+    row({ id: "parent", started: T0 }),
+    row({ id: "a", parentAgentId: "parent", status: "done", started: T0 + 1 * MIN, finished: T0 + 2 * MIN }),
+    row({ id: "b", parentAgentId: "parent", started: T0 + 3 * MIN }),
+    row({ id: "a1", parentAgentId: "a", status: "done", started: T0 + 1 * MIN, finished: T0 + 90 * S }),
+    row({ id: "other", status: "done", started: T0 - MIN, finished: T0 }),
+  ];
+  const tree = workerTree(rows);
+  assert.deepEqual(ids(tree), ["parent", "b", "a", "a1", "other"]);
+  const by = Object.fromEntries(tree.map((node) => [node.row.id, node]));
+  assert.equal(by.parent.children, 2);
+  assert.equal(by.a.children, 1);
+  assert.equal(by.b.children, 0);
+  assert.deepEqual([by.parent.depth, by.b.depth, by.a.depth, by.a1.depth, by.other.depth], [0, 1, 1, 2, 0]);
+  assert.equal(by.b.last, false, "b has a sibling under it");
+  assert.equal(by.a.last, true);
+  assert.equal(by.a1.last, true);
+  // The parent's rail runs past a1 only while a sibling of a1's ancestor still follows: here none does.
+  assert.deepEqual(by.a1.through, []);
+  assert.deepEqual(by.b.through, []);
+});
+
+test("an ancestor's rail runs through a deeper row while that ancestor has more children below", () => {
+  const rows = [
+    row({ id: "p", started: T0 }),
+    row({ id: "x", parentAgentId: "p", started: T0 + 2 * MIN }),
+    row({ id: "x1", parentAgentId: "x", started: T0 + 3 * MIN }),
+    row({ id: "y", parentAgentId: "p", started: T0 + 1 * MIN }),
+  ];
+  const tree = workerTree(rows);
+  assert.deepEqual(ids(tree), ["p", "x", "x1", "y"]);
+  const x1 = tree.find((node) => node.row.id === "x1");
+  assert.deepEqual(x1.through, [1], "p's rail (level 1) passes x1 on its way to y");
+});
+
+test("a parent with a working child counts as working, so it sorts with the working ones", () => {
+  const rows = [
+    row({ id: "fresh-done", status: "done", started: T0 + 5 * MIN, finished: T0 + 6 * MIN }),
+    row({ id: "busy-parent", status: "done", started: T0, finished: T0 + MIN }),
+    row({ id: "kid", parentAgentId: "busy-parent", started: T0 + 2 * MIN }),
+  ];
+  assert.deepEqual(ids(workerTree(rows)), ["busy-parent", "kid", "fresh-done"]);
+});
+
+test("indent stops at three levels; deeper rows keep their true depth", () => {
+  const chain = ["d0", "d1", "d2", "d3", "d4"].map((id, i) => row({ id, parentAgentId: i ? "d" + (i - 1) : undefined, started: T0 + i * S }));
+  const tree = workerTree(chain);
+  assert.equal(WORKER_TREE_DEPTH_CAP, 3);
+  assert.deepEqual(tree.map((node) => node.depth), [0, 1, 2, 3, 4]);
+  assert.deepEqual(tree.map((node) => node.indent), [0, 1, 2, 3, 3]);
+  for (const node of tree) assert.ok(node.through.every((level) => level >= 1 && level < Math.max(1, node.indent)), node.row.id);
+});
+
+test("a row whose parent isn't listed, names itself, or sits in a loop shows at the top, once", () => {
+  const rows = [
+    row({ id: "orphan", parentAgentId: "gone", started: T0 + 3 * MIN }),
+    row({ id: "self", parentAgentId: "self", started: T0 + 2 * MIN }),
+    row({ id: "loop-a", parentAgentId: "loop-b", started: T0 + 1 * MIN }),
+    row({ id: "loop-b", parentAgentId: "loop-a", started: T0 }),
+  ];
+  const tree = workerTree(rows);
+  assert.equal(tree.length, 4, "every row shows exactly once");
+  assert.deepEqual(new Set(ids(tree)), new Set(["orphan", "self", "loop-a", "loop-b"]));
+  for (const id of ["orphan", "self"]) assert.equal(tree.find((node) => node.row.id === id).depth, 0, id);
+  assert.ok(tree.some((node) => node.row.id.startsWith("loop") && node.depth === 0), "a loop is broken at one of its rows");
+});
+
+test("a child in another chat is not nested under a same-id parent of this chat", () => {
+  const rows = [row({ id: "p" }), row({ id: "kid", chatId: "c2", parentAgentId: "p" })];
+  assert.deepEqual(workerTree(rows).map((node) => node.depth), [0, 0]);
+});
+
+test("the preview line: latest step or intent while working, a short result or why it ended once finished", () => {
+  assert.equal(previewWords(row({ id: "a", latest: { id: "s", label: "Read cart.ts" }, intent: "Reading" })), "Read cart.ts");
+  assert.equal(previewWords(row({ id: "b", intent: "Reading the docs" })), "Reading the docs");
+  assert.equal(previewWords(row({ id: "c" })), "Starting");
+  assert.equal(previewWords(row({ id: "w", status: "waiting" })), "Waiting on you");
+  assert.equal(previewWords(row({ id: "d", status: "done", resultPreview: "Two places: **cart.ts:88** and `subscription.ts`.\nMore below.", latest: { id: "s", label: "Read" } })), "Two places: cart.ts:88 and subscription.ts.");
+  assert.equal(previewWords(row({ id: "e", status: "done", latest: { id: "s", label: "Ran the tests" }, steps: 4 })), "Ran the tests");
+  assert.equal(previewWords(row({ id: "f", status: "done", steps: 1 })), "1 step");
+  assert.equal(previewWords(row({ id: "g", status: "failed", detail: "Model refused", resultPreview: "partial" })), "Model refused");
+  assert.equal(previewWords(row({ id: "h", status: "stopped" })), "Stopped");
+  assert.equal(previewWords(row({ id: "i", status: "done", resultPreview: "See [the docs](https://example.com/x) for more" })), "See the docs for more");
+  const long = previewWords(row({ id: "j", status: "done", resultPreview: "word ".repeat(80) }));
+  assert.ok(long.length <= 160 && long.endsWith("…"), long);
+});
+
+test("the words at a row's right: the status and how long, coloured by what it is", () => {
+  const now = T0 + 75 * S;
+  assert.deepEqual(workerStatusWords(row({ id: "r" }), now), { status: "Running", elapsed: "1m 15s", tone: "active" });
+  assert.deepEqual(workerStatusWords(row({ id: "w", status: "waiting" }), now), { status: "Needs you", elapsed: "1m 15s", tone: "attention" });
+  assert.deepEqual(workerStatusWords(row({ id: "f", status: "failed", finished: T0 + 9 * S }), now), { status: "Failed", elapsed: "9s", tone: "danger" });
+  assert.deepEqual(workerStatusWords(row({ id: "d", status: "done", finished: T0 + 30 * S }), now), { status: "Done", elapsed: "30s", tone: "muted" });
+  assert.deepEqual(workerStatusWords(row({ id: "s", status: "stopped", finished: T0 + 30 * S }), now), { status: "Stopped", elapsed: "30s", tone: "muted" });
+});
+
+test("how long ago, and when a finished worker ended", () => {
+  const now = T0 + 10 * 24 * 60 * MIN;
+  assert.equal(agoWords(now - 20 * S, now), "just now");
+  assert.equal(agoWords(now - 3 * MIN, now), "3m ago");
+  assert.equal(agoWords(now - 2 * 60 * MIN, now), "2h ago");
+  assert.equal(agoWords(now - 3 * 24 * 60 * MIN, now), "3d ago");
+  assert.equal(agoWords(now + MIN, now), "just now", "a clock a little ahead never reads as the future");
+  const end = now - 3 * MIN;
+  assert.equal(endedWords(row({ id: "d", status: "done", finished: end }), now), "Finished 3m ago");
+  assert.equal(endedWords(row({ id: "f", status: "failed", finished: end }), now), "Failed 3m ago");
+  assert.equal(endedWords(row({ id: "s", status: "stopped", finished: end }), now), "Stopped 3m ago");
+  assert.equal(endedWords(row({ id: "r" }), now), "");
+});
+
+test("history reads as a conversation: the task, then steps, thinking and messages by time, then the reply", () => {
+  const detail = {
+    ...row({ id: "h", status: "done", started: T0, finished: T0 + 60 * S }),
+    prompt: "Find where discountTotal changes.",
+    result: "Two places: cart.ts and subscription.ts.",
+    reasoning: [
+      { id: "t1", text: "Start with the cart.", started: T0 + 1 * S, finished: T0 + 2 * S },
+      { id: "t2", text: "Now subscriptions.", started: T0 + 20 * S },
+    ],
+    messages: [
+      { role: "user", text: "Find where discountTotal changes.", time: T0 },
+      { role: "assistant", text: "Looking at the cart first.", time: T0 + 5 * S },
+      { role: "assistant", text: "Two places: cart.ts and subscription.ts.", time: T0 + 59 * S },
+    ],
+    log: [
+      { id: "s1", name: "grep", label: "Searched for discountTotal", status: "Done", started: T0 + 3 * S, finished: T0 + 4 * S },
+      { id: "s2", name: "view", label: "Read subscription.ts", status: "Done", started: T0 + 21 * S, finished: T0 + 22 * S },
+    ],
+  };
+  const items = workerHistory(detail);
+  assert.deepEqual(
+    items.map((item) => item.kind + ":" + (item.kind === "step" ? item.step.id : item.kind === "thought" ? item.id : item.text)),
+    [
+      "task:Find where discountTotal changes.",
+      "thought:t1",
+      "step:s1",
+      "message:Looking at the cart first.",
+      "thought:t2",
+      "step:s2",
+      "reply:Two places: cart.ts and subscription.ts.",
+    ],
+    "the task's own message and the reply's own message are not shown twice",
+  );
+  assert.equal(new Set(items.map((item) => item.key)).size, items.length, "every item has its own key");
+});
+
+test("history: a thought at the same moment as a step comes first; untimed messages keep their place", () => {
+  const detail = {
+    ...row({ id: "h", started: T0 }),
+    prompt: "Check the cart.",
+    reasoning: [{ id: "t", text: "Plan", started: T0 + 5 * S }],
+    log: [{ id: "s", label: "Read", status: "Done", started: T0 + 5 * S }],
+    messages: [
+      { role: "user", text: "Also check tax." },
+      { role: "assistant", text: "Will do.", time: T0 + 9 * S },
+      { role: "assistant", text: "Untimed after a timed one." },
+    ],
+  };
+  assert.deepEqual(
+    workerHistory(detail).map((item) => item.kind),
+    ["task", "message", "thought", "step", "message", "message"],
+  );
+  assert.equal(workerHistory(detail).at(-1).text, "Untimed after a timed one.");
+});
+
+test("history: no prompt makes the first person's message the task; a failed or stopped worker ends with why", () => {
+  const failed = workerHistory({
+    ...row({ id: "h", status: "failed", finished: T0 + 9 * S, detail: "The model gave up." }),
+    messages: [{ role: "user", text: "Check the build.", time: T0 }],
+    log: [{ id: "s", label: "npm run build", status: "Failed", started: T0 + 2 * S }],
+  });
+  assert.deepEqual(failed.map((item) => item.kind), ["task", "step", "ended"]);
+  assert.equal(failed[0].text, "Check the build.");
+  assert.deepEqual({ status: failed.at(-1).status, text: failed.at(-1).text }, { status: "failed", text: "The model gave up." });
+  const stopped = workerHistory({ ...row({ id: "s", status: "stopped", finished: T0 + S }), prompt: "Go", result: "Half done", log: [] });
+  assert.deepEqual(stopped.map((item) => item.kind), ["task", "reply", "ended"]);
+  assert.equal(stopped.at(-1).text, "Stopped");
+  assert.deepEqual(workerHistory({ ...row({ id: "e" }), log: [] }), [], "a worker with nothing yet has no history");
+});

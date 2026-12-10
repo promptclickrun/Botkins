@@ -210,7 +210,7 @@ With `chat-title-regeneration-v1`, `regenerateChatTitle(chatId)` asks the host's
 
 With `stop-helper-v1`, `stopHelper(chatId, id)` stops one helper or one background command of the chat's turn and leaves the turn running. `id` is a helper's id (the id of the step that started it) or a background step's id. The computer offers it only for an item that carries `stoppable: true` on its `Subagent` or `Step`: set while that item runs and the model provider can stop it on its own (Claude Code once it has the task's id, GitHub Copilot through its task list; the others cannot), never after it ended. A stopped helper ends as "Stopped" with the detail "Stopped by you", a stopped command's step as "Stopped". The call rejects with a plain sentence when the item already finished, isn't part of the running turn, or the provider could not stop it. It needs the same permission as `stop`.
 
-With `child-work-v1`, the parts carry `childWork`: every subagent (`subagent_run`) and teammate worker (`ask_teammate`) that runs now or ended in the last day, newest first after the ones that run, at most 40 finished ones. A row says `id`, `kind` ("subagent", "teammate" or "helper"), `label`, the parent `chatId`, `runId` and `botId`, a teammate's own `workerBotId` (and `host` for one on another computer), `model` when known, `status` ("running", "waiting" on a request the person must answer, "done", "failed" or "stopped"), `started`, `finished`, `intent`, `latest` (its newest step), `steps` (a count), `detail` (why it failed or stopped) and `stoppable`. A member is sent only the rows of chats they are in. `childWorkDetail(chatId, id)` answers one row with its `prompt`, its `result` and `log` (its steps, without tool text: `link.step` with the row's `runId` reads that), or null. Stop one with `stopHelper(chatId, id)`. Both calls need the same permission as `stop`. A computer without `child-work-v1` sends no `childWork`; a phone then shows workers only inside their chat's turn, as before.
+With `child-work-v1`, the parts carry `childWork`: every subagent (`subagent_run`) and teammate worker (`ask_teammate`) that runs now or ended in the last day, newest first after the ones that run, at most 40 finished ones. A row says `id`, `kind` ("subagent", "teammate" or "helper"), `label`, the parent `chatId`, `runId` and `botId`, a teammate's own `workerBotId` (and `host` for one on another computer), `model` when known, `status` ("running", "waiting" on a request the person must answer, "done", "failed" or "stopped"), `started`, `finished`, `intent`, `latest` (its newest step), `steps` (a count), `detail` (why it failed or stopped) and `stoppable`. Two optional fields may follow, and a client shows the row as before without them: `parentAgentId`, the id of the worker that started this one (a client lists it under that row when the row is there, and at the top otherwise; the computer rolls Router workers under a listed parent into that parent's row, so it is rare), and `resultPreview`, the first 200 characters of its answer once it is "done" (`childWorkDetail` has all of it). A member is sent only the rows of chats they are in. `childWorkDetail(chatId, id)` answers one row with its `prompt`, its `result` and `log` (its steps, without tool text: `link.step` with the row's `runId` reads that), or null. Stop one with `stopHelper(chatId, id)`. Both calls need the same permission as `stop`. A computer without `child-work-v1` sends no `childWork`; a phone then shows workers only inside their chat's turn, as before.
 
 
 ## Devices: list, rename, remove (`devices-v1`)
@@ -447,6 +447,59 @@ A project keeps a list of artifacts: `Project.artifacts?: string[]`, artifact id
 
 The link cuts each call to a project id (200 characters) and an artifact id or path (4,096). All three are the owner's, like every project call. The computer's sentences: "This artifact no longer exists.", "A project holds up to 200 artifacts. Remove one first.", "Unknown project". An artifact that is gone drops out of the list by itself.
 
+## Image generation (`image-gen-v1`)
+
+A bot makes pictures with the `generate_image` tool, on the provider the owner chose (Settings › Advanced › Image generation, on the computer and on the phone). The computer's app names the capability. A computer without it sends no `images`; a phone then shows nothing new.
+
+**The item.** Each call is one entry of `Run.images?: ImageGen[]`, in the order they started, on the run like its other cards. It travels with the run in every form (whole, light steps, a steps patch's `metadata`), so a phone needs nothing more to follow it. The shape, and every rule of what it shows, is shared plain logic: `desktop/src/shared/imageGen.ts` (`ImageGen`, `imageGenView`, `imageGenLayout`; the phone re-exports it).
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `at` | The item's id, and when it started (ms): it sits in the turn by this time, as a screen card does. |
+| `prompt` | What the bot asked for; a finished picture's accessibility description. |
+| `status` | `"working"`, `"done"` or `"failed"`. |
+| `width`, `height` | The asked shape as two numbers (3 and 2 for 3:2). The item keeps this shape in every state, so nothing moves when the picture arrives. |
+| `count` | How many pictures were asked for, 1 to 4. |
+| `progress`, `percent` | The provider's own progress while working ("In queue · 2 ahead", "Making the image · 45%"), and a share from 0 to 1 when it gives one. Both go when it ends. |
+| `images` | When done: `{ path, width?, height?, mime?, size? }[]`. Each path is an artifact of the chat (source `media`), read with `artifacts.resolve`, `artifacts.thumbnail` and `artifacts.read`, and opened in the app's own picture viewer. |
+| `failure` | When failed: `{ kind, detail? }`. `kind` is `refused` (turned down for its content), `setup` (the provider isn't set up), `provider` (the service failed, a rate or plan limit), `timeout`, `stopped`, `interrupted` or `invalid` (it sent something that isn't a picture). `detail` is the provider's own short message with anything secret taken out. |
+| `provider`, `model` | Who made it, as shown ("OpenAI", "fal"). |
+| `edit`, `inputs` | It changed pictures the bot gave it (their paths). |
+| `again` | "Try again" is making it again after its turn ended. |
+
+**Never a stuck grid.** An item still `"working"` in a run that is no longer `Working`, without `again`, was cut off: it shows as interrupted (stopped, when the run's `ending` is `"stopped"`). The computer also marks such items failed when it starts.
+
+| Call | Answer |
+| --- | --- |
+| `images.settings(refresh?)` | `{ provider, aspect, foundryRoute, aspects, ready, needs?, providers: [{ id, name, key, reuses?, hasKey?, server?, serverDefault?, model, models, fixedModel, modelRequired, edits, keyUrl?, ready, needs? }] }`. Never a key. `refresh` asks Codex again whether it is signed in. |
+| `images.set(patch)` | The same, after `{ provider?: id \| null, aspect?, models?: { [id]: name \| null }, servers?: { [id]: url \| null }, foundryRoute?: "auto" \| "images" \| "mai" }`. A server's new address removes the key saved for it. |
+| `images.setKey(provider, key \| null)` | The same. For `openai`, `gemini`, `fal` and `compatible`; the key is an argument inside the sealed session, kept in the computer's vault, and never comes back. |
+| `images.test()` | `{ ok: true, provider, model?, ms, image: { mime, width?, height?, size, base64? } }` (the picture only when it is at most 3 MB) or `{ ok: false, failure: { kind, message, detail? } }`. Nothing is saved. |
+| `images.retry(chatId, runId, id)` | `{ ok: true }` at once; the item goes back to working and ends in place. Refused for a refusal, one still being made and one already made. |
+
+Providers: `openai`, `chatgpt` (the ChatGPT subscription through the Codex sign-in; ready when Codex is signed in to a plan), `foundry` (the Azure Foundry model provider's endpoint and key), `gemini`, `fal`, `compatible` (an OpenAI Images API server), `a1111` (AUTOMATIC1111 / Forge) and `comfyui`. Shapes: `1:1`, `3:2`, `2:3`, `16:9`, `9:16`. The settings calls and `images.setKey` are the owner's (`images.setKey` from the owner's phone or computer only, never a gadget); `images.retry` is for the people in the chat, as sending is. The link cuts each call to its shape (`imageArgs` in `link-host/methods.mjs`).
+
+The demo computer has all three states: say `image` to the demo bot for a slow success, `image fail` for a failure.
+
+## A chat's workspace files (`workspace-files-v1`)
+
+A read-only file browser beside a chat. It opens at the agent's workspace (the folder the chat works in) and can go up from there to the top of the disk, and into any folder the computer lets the app read. The computer's app names the capability. All three calls are the owner's (a member is refused as for every owner call): it is the same reach the owner already has through `artifacts.read` with a whole path. None of them writes, renames or deletes anything.
+
+| Call | Answer |
+| --- | --- |
+| `files.places(chatId)` | `{ start, places: FilePlace[] }`: `{ path, name, kind: "working" \| "project" \| "home" \| "disk" }` |
+| `files.list({ chatId, path? })` | `{ path, name, parent, repo, entries: FileEntry[], omitted }` |
+| `files.find({ chatId, path?, query, limit? })` | `{ path, query, items: FileMatch[], more, partial }` |
+
+- **Where it starts.** `start` is the chat's working folder: a subagent's own folder, a job's or pipeline's worktree, the project folder the chat uses, or else the bot's own files folder for a one-bot chat. A chat with none (a group chat with no project) starts at the home folder. `places` are quick places to jump to, each once: the working folder, the project's other folders (up to 12), the home folder, and on Windows each drive. A place that no longer exists is left out. They are places, not limits.
+- **`path`** is a whole path from the top of a disk (`/…`, or `C:\…` on Windows), at most 4,096 characters, with no `..` step, no NUL and no line break; the link refuses anything else, and the computer checks it again as `artifacts.read` does (no network share path, no reserved Windows name). Without `path`, `files.list` and `files.find` use `start`. `parent` is the folder above (`null` at the top of a disk). `repo` says the folder is in a git repository.
+- **`FileEntry`** is `{ name, path, kind: "file" | "folder", size: number | null, mtime, hidden?: true, ignored?: true, link?: true }`, `path` whole. Folders come first, then names in natural order. Hidden entries (a name that starts with a dot) are listed and marked `hidden`; in a git repository what it ignores is marked `ignored` (one bounded `git check-ignore` per folder; no git means nothing is marked). A link is listed as what it leads to, marked `link`; a link that leads nowhere is a file with `size: null`. A folder lists at most 2,000 entries; `omitted` counts the rest.
+- **A folder the computer refuses** (no permission, or a Mac's privacy-protected folder that Botkins hasn't been allowed into) is refused in plain words: "Botkins can't open “Documents”: the computer doesn't allow it." with, on a Mac, where to allow it. A folder still waiting on a Mac's question after 5 seconds answers "The computer is still asking whether Botkins may open “Documents”. Answer on the computer, then try again." The computer asks the system once for a folder while it waits, and remembers a refusal for 30 seconds, so a phone never raises the question again and again.
+- **`files.find`** finds files and folders by name under `path`: from `git ls-files` (tracked, and untracked files that are not ignored) inside a repository, else a walk. The walk follows links but never into a folder it has been in, goes at most 12 folders deep, skips `.git`, `node_modules` and hidden folders, and on a Mac does not go into the folders it guards (Desktop, Documents, Downloads, Library, Movies, Music, Pictures, and the disks under `/Volumes`) unless it starts inside one. It looks at no more than 50,000 files and stops after 8 seconds; `partial` says it stopped early. The query is 1 to 200 characters and matches a name or path by substring or, failing that, by its letters in order. `limit` is 1 to 200 (50 when left out). `FileMatch` is `{ name, path, kind }`, best first; `more` says more matched.
+- **Contents** come through `artifacts.read` with the file's whole path, and its preview kinds; there is no second reader.
+- The computer's other sentences: "This chat isn't on this computer.", "That folder can't be shown.", "That folder doesn't exist any more.", "That folder can't be read.", "Type something to find."
+- On the computer itself, the side pane's Files tab uses the same calls, and `botkins files places|ls|find` prints them (`--json` for the answers as they are).
+
 ## The computer's own updates (`app-update-v1`)
 
 A phone can see which Botkins its computer runs, check for a newer release, and start the update. On a server (the terminal host) the phone is the only screen, so this is how it is kept up to date. The computer's app names `app-update-v1` in `meta.capabilities` when it can report on updates.
@@ -567,6 +620,19 @@ An owner can open a github.com pull request from any readable repository. The ho
 - `link.pullRequest({ url })` returns `{ available: true, pull }`. The list item's fields are joined by `body`, `createdAt`, `checks: [{ name, result }]`, overall `summary`, `review` and `files: [{ path, additions, deletions }]`.
 - `link.pullRequestDiff({ url, path })` returns `{ available: true, text }` for the selected changed file. Tool output is limited to 1 MiB and a displayed patch to 128 KiB and 3,000 lines.
 - An unavailable read returns `{ available: false, reason }`. Both reads accept the overview, files and commits URLs and fragments. They time out after 15 seconds and cache answers for 30 seconds. Members cannot call either method.
+
+### More detail (`pr-panel-v2`)
+
+A computer with `pr-panel-v2` adds these fields to `pull` in the same `link.pullRequest` answer. Each is optional, so a client reads it only when it is there, and an older client ignores it. A client that finds the capability missing says "Update the app on your computer" where it would show them. Nothing here writes to GitHub.
+
+- `additions`, `deletions` and `changedFiles`: the totals GitHub counts for the whole pull request (the `files` list can be shorter).
+- `mergeable`: `"mergeable"`, `"conflicting"` or `"unknown"` (GitHub has not finished checking). `mergeState`: GitHub's merge state in lower case with spaces (`"clean"`, `"behind"`, `"blocked"`, `"dirty"`, `"draft"`, `"has hooks"`, `"unstable"`, `"unknown"`).
+- `labels: [{ name, color? }]` (at most 30; `color` is GitHub's six hex digits) and `reviewers: string[]` (people and teams asked to review, at most 30).
+- `mergedAt` and `closedAt` when the pull request is merged or closed.
+- Each entry of `checks` can have `url` (the run on GitHub, https only), `startedAt`, `completedAt` and `workflow`.
+- `timeline`: comments, reviews and commits, oldest first, the newest 150 at most. Each is `{ kind: "comment", author?, at, body, url? }`, `{ kind: "review", author?, at, body, state }` (`state` is `"approved"`, `"changes requested"`, `"commented"` or `"dismissed"`) or `{ kind: "commit", author?, at, title, sha }`. A body is cut at 4,000 characters and a title at 300. The description is not repeated in it: a client puts `body` first itself.
+- `timelineNote`: one plain sentence when the timeline was cut ("Showing the newest 150 of 412 events.") or could not be read. Then `timeline` is missing or shorter and the rest of `pull` is still whole.
+- The timeline is read with a second `gh pr view` at the same time as the rest, with its own 1 MiB limit, so a long discussion never stops the pull request from opening.
 
 ## Skill uploads and the skills.sh catalog
 

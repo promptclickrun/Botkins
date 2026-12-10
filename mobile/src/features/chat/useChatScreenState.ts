@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { byId } from "@/state/byId";
 import { api } from "@/state/link";
 import { useOnline } from "@/state/hooks";
 import { useApp } from "@/state/store";
@@ -9,12 +10,16 @@ import { chatScreenState, type ChatScreenState } from "./chatScreenState";
  * is asked for once the phone is in step with the computer: only its "no such chat" (`link.messages`
  * answers null) makes it gone. Any other answer, or none (offline), leaves it loading. A chat made
  * or opened before the list has it is found by the same question, and the list then has it.
+ * The list is read through one selector that gives a plain yes or no, so the page is drawn again
+ * only when that answer changes.
  */
 export function useChatScreenState(id: string | undefined, leaving: boolean): ChatScreenState {
   const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(new Set());
   const online = useOnline();
   const synced = useApp((state) => state.synced);
-  const listed = useApp((state) => !!id && !!state.parts.chats?.some((chat) => chat.id === id));
+  // Asked of the list's index (byId.ts), which is built once for each list: the store changes with
+  // every flush of a reply's words, and reading every chat for each of those, twice, was this hook's cost.
+  const listed = useApp((state) => !!byId(state.parts.chats, id));
   useEffect(() => {
     if (!id || listed || !synced || !online) return;
     let current = true;
@@ -26,5 +31,5 @@ export function useChatScreenState(id: string | undefined, leaving: boolean): Ch
       current = false;
     };
   }, [id, listed, synced, online]);
-  return useApp((state) => chatScreenState({ id, chats: state.parts.chats, synced, deletedIds, leaving }));
+  return chatScreenState({ id, listed, synced, deletedIds, leaving });
 }

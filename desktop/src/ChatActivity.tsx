@@ -36,6 +36,8 @@ import { ConnectCard } from "./ConnectCard";
 import { McpAppCard } from "./McpAppCard";
 import { RichText } from "./RichText";
 import { Shimmer } from "./Shimmer";
+// A live line's shimmer runs only while it is on screen (transcript.css reads --visible-animation-state).
+import { observeVisibleAnimation } from "./visibleAnimation";
 import {
   type FoldBlock,
   type OpenWorkGroup,
@@ -201,7 +203,7 @@ export function Reasoning({
           }}
         >
           <Brain size={14} className="reasoning-brain" />
-          <span className={running ? "shimmer-text" : undefined}>{title}</span>
+          <span className={running ? "shimmer-text" : undefined} ref={running ? observeVisibleAnimation : undefined}>{title}</span>
           <ChevronDown size={13} className="reasoning-chevron" />
         </button>
         {open && (
@@ -237,7 +239,7 @@ export function Reasoning({
         }}
       >
         <Brain size={14} className="reasoning-brain" />
-        <span className={running ? "shimmer-text" : undefined}>{title}</span>
+        <span className={running ? "shimmer-text" : undefined} ref={running ? observeVisibleAnimation : undefined}>{title}</span>
         <ChevronRight size={13} className="reasoning-chevron" />
       </button>
       {open && (
@@ -724,7 +726,7 @@ function OpenWorkGroupRow({ group, chatId, runId, onToggle }: { group: OpenWorkG
         <span className="open-work-icon" aria-hidden="true">
           {group.running ? <LoaderCircle size={14} className="spin" /> : <KindIcon kind={group.primaryKind} size={14} />}
         </span>
-        <span className={"open-work-label" + (group.running ? " shimmer-text" : "")}>{group.label}</span>
+        <span className={"open-work-label" + (group.running ? " shimmer-text" : "")} ref={group.running ? observeVisibleAnimation : undefined}>{group.label}</span>
         {singleParsed?.diff && (
           <span className="diff-stats">
             {singleParsed.diff.added > 0 && <span className="diff-add">+{singleParsed.diff.added}</span>}
@@ -781,7 +783,7 @@ function FoldGroupRow({
         }}
       >
         <IconStack kinds={block.kinds} size={11} />
-        <span className={"fold-group-label" + (block.running ? " shimmer-text" : "")}>{block.label}</span>
+        <span className={"fold-group-label" + (block.running ? " shimmer-text" : "")} ref={block.running ? observeVisibleAnimation : undefined}>{block.label}</span>
         {block.failedCount > 0 && <span className="fold-line-failed">{block.failedCount} failed</span>}
         <ChevronRight size={13} className="fold-chevron" />
       </button>
@@ -810,12 +812,6 @@ function Elapsed({ since }: { since: number }) {
 }
 
 /**
- * The row under a turn. Live, it is the status line: "Crumb is coding · 0:42 · 3 steps", and a
- * click opens the side pane's Activity on the turn. Finished, it is the fold: the bot's still face,
- * "Worked for 41s · 5 steps" and a chevron, opening to the turn's chapters, with Details for the
- * whole story in the side pane.
- */
-/**
  * A reply's footer row: what sits under the reply (its receipt, folded line or nothing) fills the row,
  * and its actions float in at the right end on hover or focus.
  */
@@ -825,85 +821,6 @@ export function MessageFooter({ children, actions, className }: { children?: Rea
       <div className="msg-footer-main">{children}</div>
       {actions}
     </div>
-  );
-}
-
-export function TimelineFold({
-  line,
-  live = false,
-  since,
-  body,
-  avatar,
-  count,
-  onDetails,
-  onToggle,
-  todoRail,
-  inline = false,
-  failed = false,
-  inlineActions,
-}: {
-  line: string;
-  live?: boolean;
-  /** When the live turn started, for its clock. */
-  since?: number;
-  body?: ReactNode;
-  /** The bot's still face, at the start of the finished row. */
-  avatar?: ReactNode;
-  count?: string;
-  /** Opens the side pane's Activity tab on this turn. */
-  onDetails?: () => void;
-  /** The fold opened or closed in place. */
-  onToggle?: () => void;
-  todoRail?: ReactNode;
-  /** Render compactly inside the final reply's footer alongside message actions. */
-  inline?: boolean;
-  /** True when a folded dispatch failed in this turn: show a subtle alert icon instead of the check mark. */
-  failed?: boolean;
-  /** Hover message actions, floated in at the right end of the row when `inline` is set. */
-  inlineActions?: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const toggle = () => {
-    if (live) {
-      onDetails?.();
-      return;
-    }
-    onToggle?.();
-    setOpen((value) => !value);
-  };
-  const foldLine = (
-    <button className={"timeline-fold-line" + (failed ? " failed" : "")} aria-expanded={live ? undefined : open} onClick={toggle}>
-      {!live && (inline ? (
-        failed ? <CircleAlert size={13} className="fold-status-icon failed" aria-hidden="true" /> : <Check size={13} className="fold-status-icon" aria-hidden="true" />
-      ) : avatar)}
-      <span>
-        {line}
-        {live && since !== undefined && <> · <Elapsed since={since} /></>}
-        {count && " · " + count}
-      </span>
-      {!live && <ChevronRight size={inline ? 12 : 14} className="fold-chevron" aria-hidden="true" />}
-    </button>
-  );
-  return (
-    <section className={"timeline-fold" + (live ? " live" : "") + (inline ? " inline" : "")} aria-label={live ? "Turn status" : "Turn activity"}>
-      {inline ? (
-        <MessageFooter className="turn-rails" actions={inlineActions}>
-          {foldLine}
-          {todoRail}
-        </MessageFooter>
-      ) : (
-        <div className="turn-rails">
-          {foldLine}
-          {todoRail}
-        </div>
-      )}
-      {open && !live && (
-        <div className="timeline-fold-body">
-          {body}
-          {onDetails && <button className="timeline-details" onClick={() => onDetails()}>Details</button>}
-        </div>
-      )}
-    </section>
   );
 }
 
@@ -1052,7 +969,7 @@ export function ToolTrail({
           <>
             <button className="fold-tool-line" aria-expanded={expanded} onClick={toggle}>
               <IconStack kinds={foldedKinds} size={11} />
-              <span className={"fold-line-label" + (liveCodingIds.size === 0 ? " shimmer-text" : "")}>
+              <span className={"fold-line-label" + (liveCodingIds.size === 0 ? " shimmer-text" : "")} ref={liveCodingIds.size === 0 ? observeVisibleAnimation : undefined}>
                 {foldedLabel || (count === 1 ? "1 step" : count + " steps")}
               </span>
               {failedCount > 0 && <span className="fold-line-failed">{failedCount} failed</span>}

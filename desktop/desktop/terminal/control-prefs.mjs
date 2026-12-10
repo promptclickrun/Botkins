@@ -20,7 +20,7 @@ import { TASK_LIMITS, taskLimits } from "../task-limits.mjs";
 import { BILLING_KINDS, USAGE_GROUPS, usageCsv } from "../usage.mjs";
 import { defaultWorkspacePrune, MAX_KEEP_DAYS, MIN_KEEP_DAYS, PRUNE_MODES, workspacePruneField } from "../workspace-prune.mjs";
 import { TOOL_LOADING_VALUES, toolLoadingField } from "../tool-defer.mjs";
-import { CHAT_BOT_TAPS, CHAT_BUSY_DELIVERIES, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, CHAT_USAGE_LINES, carouselOrderField, chatChipOrderField, chatDisplayField, usageViewsField } from "../link/settings-sync.mjs";
+import { CHAT_BOT_TAPS, CHAT_BUSY_DELIVERIES, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, CHAT_USAGE_LINES, CHAT_WORK, carouselOrderField, chatChipOrderField, chatDisplayField, usageViewsField } from "../link/settings-sync.mjs";
 import { ControlError } from "./socket.mjs";
 
 const bad = (message, code = "BAD_ARGUMENT") => new ControlError(message, code);
@@ -95,8 +95,9 @@ export const PREFERENCES = {
   "sidebar.order": { type: "list", values: SIDEBAR, about: "The order of the places on the side menu: " + SIDEBAR.join(", ") },
   "sidebar.hidden": { type: "list", values: SIDEBAR, about: "The places kept off the side menu, as tiles on the All page: any of " + SIDEBAR.join(", ") + ", or none" },
   "sidebar.collapsed": switches("The side menu shows icons only"),
-  "chatDisplay.steps": choice(CHAT_STEPS, "How tool steps show in chat: open, folded, or failed"),
-  "chatDisplay.thinking": choice(CHAT_THINKING, "How thinking shows in chat: open, folded, or hidden"),
+  "chatDisplay.work": choice(CHAT_WORK, "Work in chat: off (no line under a reply), lines (one quiet line a click opens), or full (that line open). It sets steps and thinking for an older device"),
+  "chatDisplay.steps": choice(CHAT_STEPS, "The older pair, which Work in chat replaced: how tool steps show in chat on an older device: open, folded, or failed"),
+  "chatDisplay.thinking": choice(CHAT_THINKING, "The older pair, which Work in chat replaced: how thinking shows in chat on an older device: open, folded, or hidden"),
   "chatDisplay.updates": switches("Show interim messages and status updates in chat"),
   "chatDisplay.foldFinishedSteps": switches("Collapse finished work into one expandable line"),
   "chatDisplay.completionPosition": choice(CHAT_COMPLETION_POSITIONS, "Where a chat scrolls once a reply finishes: latest or beginning"),
@@ -179,7 +180,16 @@ function wholeSettings(settings = {}) {
     selfImprovementMaxChanges: settings.selfImprovementMaxChanges ?? MAX_CHANGES,
   };
 }
-const lookup = (settings, key) => key.split(".").reduce((value, part) => value?.[part], settings);
+const lookup = (settings, key) => {
+  const value = key.split(".").reduce((at, part) => at?.[part], settings);
+  // Work in chat is saved only once someone picks it; until then it is what the older pair says
+  // (the same rule as `workFromPair` in src/shared/workStory.ts), so the list always has a value for it.
+  if (key === "chatDisplay.work" && value === undefined) {
+    const { steps, thinking } = settings?.chatDisplay ?? {};
+    return steps === "open" || thinking === "open" ? "full" : "lines";
+  }
+  return value;
+};
 /** A preference's own key: exactly one of the list. */
 function preference(key) {
   if (typeof key !== "string" || !Object.hasOwn(PREFERENCES, key)) throw bad("There is no preference called " + (typeof key === "string" && key.length <= 60 && /^[\w.-]+$/.test(key) ? key : "that") + ". The keys are: " + Object.keys(PREFERENCES).join(", ") + ".", "NOT_FOUND");

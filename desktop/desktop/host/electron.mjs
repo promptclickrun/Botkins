@@ -28,6 +28,7 @@ import { pathToFileURL } from "node:url";
 import { env } from "../home.mjs";
 import { hasEarlierKeychain, keyStore, lockedKeys, openWithEarlierKeychain } from "../keychain.mjs";
 import { desktopUpdates } from "../mac-update.mjs";
+import { readClipboardFilePaths } from "../pasted-files.mjs";
 import { screenAdapter } from "../screenshare.mjs";
 import { releasePage } from "../updates.mjs";
 import { checkHost } from "./index.mjs";
@@ -208,7 +209,7 @@ export function electronHost({ window, showWindow, viewing, fillSecurePage, star
       openPath: (path) => shell.openPath(path),
       showItemInFolder: (path) => shell.showItemInFolder(path),
     },
-    clipboard: { writeText: (text) => clipboard.writeText(text) },
+    clipboard: { writeText: (text) => clipboard.writeText(text), readFilePaths: () => readClipboardFilePaths(clipboard, process.platform) },
     dialogs: {
       async save(options) {
         const { canceled, filePath } = await dialog.showSaveDialog(window(), options);

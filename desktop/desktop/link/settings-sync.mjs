@@ -22,6 +22,19 @@ export const CHAT_BOT_TAPS = ["main", "latest", "new"];
 export const CHAT_USAGE_LINES = ["tokens", "cost"];
 /** What sending a message while a reply is running does by default (Settings › Chat). */
 export const CHAT_BUSY_DELIVERIES = ["steer", "queue", "interrupt"];
+/**
+ * Settings › Chat › Work in chat ("work-in-chat-v1"), the one choice that replaced Steps and
+ * Thinking: off, lines (the default) or full. An older device still reads and sends the pair, so
+ * the pair follows `work` (WORK_PAIRS, the same table as desktop/src/shared/workStory.ts
+ * `pairOfWork`), and a pair sent alone by an older device clears a `work` it no longer matches.
+ */
+export const CHAT_WORK = ["off", "lines", "full"];
+export const WORK_IN_CHAT_CAP = "work-in-chat-v1";
+export const WORK_PAIRS = Object.freeze({
+  off: Object.freeze({ steps: "folded", thinking: "hidden" }),
+  lines: Object.freeze({ steps: "folded", thinking: "folded" }),
+  full: Object.freeze({ steps: "open", thinking: "open" }),
+});
 
 export const DEFAULT_CHAT_DISPLAY = Object.freeze({
   // Quiet turns (2026-12-05): one folded line per turn; Open, the live island, is a choice.
@@ -79,6 +92,9 @@ export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
         if (!CHAT_USAGE_LINES.includes(entry)) throw new Error("Choose tokens or cost for the usage line");
         next.usageLineShows = entry;
         break;
+      case "work":
+        if (!CHAT_WORK.includes(entry)) throw new Error("Choose off, lines, or full for work in chat");
+        break;
       case "updates":
       case "foldFinishedSteps":
       case "richCards":
@@ -93,6 +109,15 @@ export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
       default:
         throw new Error("Unknown chat display setting: " + key);
     }
+  }
+  // Work in chat sets the pair an older device reads; a pair from an older device that no longer
+  // matches the saved `work` clears it, so each device then reads the pair.
+  if (CHAT_WORK.includes(value.work)) {
+    next.work = value.work;
+    next.steps = WORK_PAIRS[value.work].steps;
+    next.thinking = WORK_PAIRS[value.work].thinking;
+  } else if (next.work !== undefined && (!CHAT_WORK.includes(next.work) || next.steps !== WORK_PAIRS[next.work].steps || next.thinking !== WORK_PAIRS[next.work].thinking)) {
+    delete next.work;
   }
   return next;
 }
@@ -113,6 +138,7 @@ export function cleanChatDisplay(value) {
   if (CHAT_BOT_TAPS.includes(value.botTap)) out.botTap = value.botTap;
   if (CHAT_BUSY_DELIVERIES.includes(value.busyDelivery)) out.busyDelivery = value.busyDelivery;
   if (CHAT_USAGE_LINES.includes(value.usageLineShows)) out.usageLineShows = value.usageLineShows;
+  if (CHAT_WORK.includes(value.work)) out.work = value.work;
   for (const key of ["updates", "foldFinishedSteps", "richCards", "markdown", "highlight", "wrapCode", "timestamps", "usageLine"]) {
     if (typeof value[key] === "boolean") out[key] = value[key];
   }

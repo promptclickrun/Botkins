@@ -1,0 +1,431 @@
+// The Threads screen as a windowed list, with the real ChatList, ChatBoard and ThreadRows:
+// 1. 1,200 chats mount a screenful of rows, and nothing mounts the rest afterwards.
+// 2. One chat's change draws that chat's row again, and no other.
+// 3. A change the list does not show (a reply being written in another chat, a queued message)
+//    draws no row.
+// 4. A chip or a search keeps the rows that stay: a row is reused, never thrown away and made again.
+// 5. The header (title, search, chips) and everything else scroll as one list, and the list's
+//    props are the ones a recycling list needs.
+// 6. A chat that is working holds its face still in the list: no animation loop is started.
+// 7. Hold-then-move: the chat lifts into a layer over the list, Pinned and the sections show as
+//    places, and letting go on one pins or files it; no row is measured but the lifted one.
+// 8. Two panes: the chat open beside the list is the marked row, and picking another redraws two rows.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { act, createElement as el, useState } from "react";
+import { DRAG } from "../src/features/home/drag";
+import { applyParts, useApp } from "../src/state/store";
+import { LIST_WINDOW } from "./legend-list-stub";
+import { mount, phoneModule } from "./render-phone";
+import { IDLE_LIVE, makeChat, manyChats, threadsScreen, TWELVE_BOTS, TWO_SECTIONS } from "./threads-screen";
+
+const settle = async (turns = 40) => {
+  for (let i = 0; i < turns; i++) await act(async () => void (await new Promise((done) => setTimeout(done, 2))));
+};
+
+test("1,200 chats mount one screenful of rows, and no batch follows", async (t) => {
+  const chats = manyChats(1200);
+  const ctx = threadsScreen({ chats, bots: TWELVE_BOTS, sections: TWO_SECTIONS });
+  const view = await ctx.show();
+  t.after(view.unmount);
+
+  // The list holds every chat, and one label above them.
+  assert.equal(ctx.list.props!.data.length, 1201);
+  const first = view.rows().length;
+  assert.ok(first > 0 && first <= LIST_WINDOW, `a screenful of rows is mounted, not 1,200 (got ${first})`);
+  assert.equal(ctx.mounts.length, first, "each mounted row was created once");
+  assert.equal(new Set(ctx.rowRenders).size, first, "only the mounted rows drew");
+
+  // Nothing follows: no frame adds more rows, and no row draws again.
+  const draws = ctx.rowRenders.length;
+  await settle();
+  assert.equal(view.rows().length, first, "no further rows mount after the first frame");
+  assert.equal(ctx.mounts.length, first);
+  assert.equal(ctx.rowRenders.length, draws, "the mounted rows are not drawn again");
+
+  // The newest chats are the ones on screen, in order.
+  assert.deepEqual(view.titles().slice(0, 3), ["Conversation 0", "Conversation 1", "Conversation 2"]);
+  t.diagnostic(`1,200 chats: ${first} rows mounted, ${draws} row draws at mount, ${ctx.list.renderItemCalls} renderItem calls`);
+});
+
+test("the list is one recycling list with the header inside it", async (t) => {
+  const ctx = threadsScreen({ chats: manyChats(60), bots: TWELVE_BOTS, sections: TWO_SECTIONS });
+  const view = await ctx.show();
+  t.after(view.unmount);
+
+  const props = ctx.list.props!;
+  assert.equal(props.recycleItems, true);
+  assert.equal(props.drawDistance, 1000);
+  assert.equal(typeof props.estimatedItemSize, "number");
+  assert.equal(typeof props.keyExtractor, "function");
+  assert.equal(typeof props.getItemType, "function");
+  assert.equal(typeof props.itemsAreEqual, "function");
+  assert.equal(props.extraData, undefined, "nothing volatile rides in extraData: it would redraw every row");
+  assert.equal(props.keyboardDismissMode, "interactive");
+  assert.equal(props.keyboardShouldPersistTaps, "handled");
+  assert.equal(props.scrollEnabled, true);
+
+  // Keys are unique and stable; types are the few kinds of row.
+  const data = props.data;
+  const keys = data.map((item, index) => props.keyExtractor!(item, index));
+  assert.equal(new Set(keys).size, keys.length);
+  assert.deepEqual([...new Set(data.map((item, index) => props.getItemType!(item, index)))], ["label", "chat"]);
+
+  // The title, its actions, the link banner, search and the chips are the list's header: they scroll with the rows.
+  const header = view.root().findByType("ListHeader" as never);
+  assert.equal(header.findAllByType("T" as never).length, 1);
+  assert.equal(header.findAllByType("LinkBanner" as never).length, 1);
+  assert.equal(header.findAllByType("TextInput" as never).length, 1);
+  assert.equal(header.findAllByType("ChatChips" as never).length, 1);
+  assert.equal(header.findAll((one) => one.type === ("IconButton" as never) && one.props.label === "New chat").length, 1);
+  assert.equal(view.root().findAllByType("ScrollView" as never).length, 0, "no plain scroll view of rows is left");
+  // The top and bottom room (status bar, tab bar) is the list's padding.
+  assert.deepEqual(props.contentContainerStyle, { paddingTop: 44 + 12, paddingBottom: 64 + 34 + 24 });
+});
+
+test("one chat's change draws that chat's row again, and no other", async (t) => {
+  const chats = manyChats(1200);
+  const ctx = threadsScreen({ chats, bots: TWELVE_BOTS, sections: TWO_SECTIONS });
+  const view = await ctx.show();
+  t.after(view.unmount);
+
+  ctx.rowRenders.length = 0;
+  await act(async () => void applyParts({ chats: chats.map((chat) => (chat.id === "c7" ? { ...chat, title: "Renamed" } : chat)) }));
+  assert.deepEqual(ctx.rowRenders, ["c7"], "only the changed chat's row drew");
+  assert.equal(view.titles()[7], "Renamed");
+
+  // A chat far off screen changes: no row draws at all.
+  ctx.rowRenders.length = 0;
+  const now = useApp.getState().parts.chats!;
+  await act(async () => void applyParts({ chats: now.map((chat) => (chat.id === "c900" ? { ...chat, title: "Far away" } : chat)) }));
+  assert.deepEqual(ctx.rowRenders, []);
+  assert.equal(ctx.mounts.length, view.rows().length, "and no row was made for it");
+});
+
+test("a change the list does not show draws no row", async (t) => {
+  const chats = manyChats(1200);
+  const ctx = threadsScreen({ chats, bots: TWELVE_BOTS, sections: TWO_SECTIONS, live: { ...IDLE_LIVE, active: ["c1"], streams: { c1: "Hel" }, intents: {} } });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  assert.equal(view.titles()[0], "Conversation 1", "the working chat is first");
+
+  // The reply's text arrives, word by word: the store changes, the list does not.
+  ctx.rowRenders.length = 0;
+  const builds = ctx.list.renderItemCalls;
+  const data = ctx.list.props!.data;
+  for (const text of ["Hello", "Hello there", "Hello there, how"]) {
+    await act(async () => void applyParts({ live: { ...IDLE_LIVE, active: ["c1"], streams: { c1: text }, intents: {} } }));
+    await act(async () => void useApp.setState({ texts: { ...useApp.getState().texts, c1: text } }));
+  }
+  assert.deepEqual(ctx.rowRenders, [], "streaming text draws no row");
+  assert.equal(ctx.list.renderItemCalls, builds);
+  assert.equal(ctx.list.props!.data, data, "and the list is not handed a new array");
+
+  // Something else in `live` changes (a message queued in a chat far down): still nothing.
+  await act(async () => void applyParts({ live: { ...IDLE_LIVE, active: ["c1"], streams: { c1: "Hello there, how" }, intents: {}, queued: { c900: [{ id: "q1", text: "later" }] } } }));
+  assert.deepEqual(ctx.rowRenders, []);
+  assert.equal(ctx.list.props!.data, data);
+
+  // The turn ends: that chat's row says so, and it alone draws for what it is doing.
+  await act(async () => void applyParts({ live: IDLE_LIVE }));
+  assert.ok(ctx.rowRenders.includes("c1"));
+  assert.ok(ctx.rowRenders.every((id) => id === "c1" || id === "c0"), "only the chat whose turn ended, and the one it changes places with: " + ctx.rowRenders.join(","));
+});
+
+test("a chip or a search keeps the rows that stay", async (t) => {
+  const chats = manyChats(1200);
+  const ctx = threadsScreen({ chats, bots: TWELVE_BOTS, sections: TWO_SECTIONS });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  const made = ctx.mounts.length;
+
+  // "Work" holds every third chat: more than a screenful, so every row on screen is reused.
+  await view.pressChip("Work");
+  assert.equal(ctx.pickedChip(), "section:s1");
+  assert.deepEqual(view.titles().slice(0, 3), ["Conversation 0", "Conversation 3", "Conversation 6"]);
+  assert.equal(ctx.mounts.length, made, "no row was made for the new filter");
+  assert.equal(ctx.unmounts.length, 0, "and none was thrown away");
+
+  // A chat in both lists keeps its row and is not drawn again.
+  ctx.rowRenders.length = 0;
+  await view.pressChip("All");
+  assert.equal(ctx.mounts.length, made);
+  assert.equal(ctx.unmounts.length, 0);
+  assert.ok(!ctx.rowRenders.includes("c0"), "a row that shows the same chat does not draw again");
+
+  // Typing in search: the same.
+  ctx.rowRenders.length = 0;
+  await view.search("conversation 1");
+  assert.deepEqual(view.titles().slice(0, 3), ["Conversation 1", "Conversation 10", "Conversation 11"]);
+  assert.equal(ctx.mounts.length, made);
+  assert.equal(ctx.unmounts.length, 0);
+  assert.ok(!ctx.rowRenders.includes("c1"), "the chat that stays on screen keeps its row as it is");
+
+  // A search with few matches leaves the spare rows in the list's pool, not thrown away.
+  await view.search("conversation 1199");
+  assert.deepEqual(view.titles(), ["Conversation 1199"]);
+  assert.equal(ctx.unmounts.length, 0);
+  await view.search("");
+  assert.equal(view.rows().length, made);
+  assert.equal(ctx.mounts.length, made, "clearing the search makes no new rows either");
+  await settle(10);
+  assert.equal(ctx.mounts.length, made);
+});
+
+test("pinned chats are rows of faces, pinned messages and Archived are rows of their own, and an empty list says why", async (t) => {
+  const now = Date.now();
+  const chats = [
+    makeChat({ id: "p1", title: "Pinned one", pinned: true, time: now - 1000 }),
+    makeChat({ id: "p2", title: "Pinned two", pinned: true, time: now - 2000 }),
+    makeChat({ id: "p3", title: "Pinned three", pinned: true, time: now - 3000 }),
+    makeChat({ id: "p4", title: "Pinned four", pinned: true, time: now - 4000 }),
+    makeChat({ id: "c1", title: "Recent one", time: now - 5000, messagePins: [{ index: 2, preview: "Remember the milk", pinnedAt: now - 100, time: now - 200 }] }),
+    makeChat({ id: "c2", title: "Recent two", time: now - 6000, unread: true }),
+    makeChat({ id: "a1", title: "Old one", time: now - 7000, archived: true }),
+  ];
+  const ctx = threadsScreen({ chats });
+  const view = await ctx.show();
+  t.after(view.unmount);
+
+  const types = () => ctx.list.props!.data.map((item, index) => ctx.list.props!.getItemType!(item, index));
+  assert.deepEqual(types(), ["faces", "faces", "label", "pin", "label", "chat", "chat", "archived"]);
+  const faces = view.root().findAll((one) => one.type === ("Tap" as never) && String(one.props.accessibilityLabel).endsWith(", pinned"));
+  assert.deepEqual(faces.map((one) => String(one.props.accessibilityLabel).split(",")[0]), ["Pinned one", "Pinned two", "Pinned three", "Pinned four"]);
+  assert.deepEqual(view.titles(), ["Recent one", "Recent two"], "a pinned chat is not listed again under Recent");
+  // A face opens its chat; a hold offers Unpin.
+  await act(async () => void faces[1]!.props.onPress());
+  assert.deepEqual(ctx.opened, ["p2"]);
+  const menus = view.root().findAll((one) => one.type === ("HoldMenu" as never) && (one.props.actions as { id: string }[])[0]?.id === "unpin");
+  await act(async () => void menus[0]!.props.onPressAction({ nativeEvent: { event: "unpin" } }));
+  assert.deepEqual(ctx.flagCalls, [{ id: "p1", flags: { pinned: false } }]);
+
+  // Archived: a row at the end with its count; a tap shows the archived chats under it.
+  const archived = view.root().findAll((one) => one.type === ("Tap" as never) && one.props.accessibilityLabel === "Archived, 1")[0]!;
+  assert.deepEqual(archived.props.accessibilityState, { expanded: false });
+  await act(async () => void archived.props.onPress());
+  assert.deepEqual(types().slice(-2), ["archived", "chat"]);
+  assert.deepEqual(view.titles(), ["Recent one", "Recent two", "Old one"]);
+
+  // Put away again, then nothing unread but one: the chip's list; then a search that matches nothing says so.
+  await act(async () => void archived.props.onPress());
+  assert.deepEqual(view.titles(), ["Recent one", "Recent two"]);
+  await view.pressChip("Unread");
+  assert.deepEqual(view.titles(), ["Recent two"]);
+  await view.search("zebra");
+  assert.deepEqual(types(), ["empty"], "the Archived row goes too when no archived chat matches");
+  assert.equal((ctx.list.props!.data[0] as { text: string }).text, "No matches");
+});
+
+test("hold a chat, then move: it lifts into a layer over the list and a drop on a place files it", async (t) => {
+  const origNow = Date.now;
+  let now = 50_000;
+  Date.now = () => now;
+  t.after(() => void (Date.now = origNow));
+  const chats = manyChats(1200, 40_000);
+  const ctx = threadsScreen({ chats, bots: TWELVE_BOTS, sections: TWO_SECTIONS });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  const { drag } = ctx.pans();
+  assert.equal(ctx.panConfigs.length, 2, "the whole list has two pans, not two for every row");
+  assert.equal(view.root().findAllByType("GestureDetector" as never).length, 1);
+  const rowsBefore = view.rows().length;
+
+  // A finger not on a chat (the title, a chip): holding and moving lifts nothing, so the page scrolls.
+  drag.onTouchesDown!({ handlerTag: 1, allTouches: [{ absoluteX: 100, absoluteY: 100 }] });
+  now += DRAG.HOLD_MS + 10;
+  drag.onTouchesMove!({ handlerTag: 1, allTouches: [{ absoluteX: 100, absoluteY: 100 + DRAG.START_PT }] });
+  // (The drag is never started there. It is not made to give up either: what is under the finger
+  // is said from JS a moment after the touch, and a busy JS thread must not lose a real drag.)
+  assert.deepEqual(ctx.failedTags, []);
+  assert.deepEqual(ctx.activatedTags, []);
+
+  // A quick move on a chat is a scroll, not a drag.
+  drag.onTouchesDown!({ handlerTag: 2, allTouches: [{ absoluteX: 100, absoluteY: 320 }] });
+  await view.touch("Conversation 2");
+  now += 20;
+  drag.onTouchesMove!({ handlerTag: 2, allTouches: [{ absoluteX: 100, absoluteY: 320 + DRAG.SWIPE_SLOP + 1 }] });
+  assert.deepEqual(ctx.failedTags, [2]);
+
+  // Hold on a chat, then move: it lifts.
+  ctx.places.current = 3;
+  ctx.rowRenders.length = 0;
+  drag.onTouchesDown!({ handlerTag: 3, allTouches: [{ absoluteX: 100, absoluteY: 320 }] });
+  await view.touch("Conversation 4");
+  now += DRAG.HOLD_MS + 10;
+  drag.onTouchesMove!({ handlerTag: 3, allTouches: [{ absoluteX: 100, absoluteY: 320 + DRAG.START_PT }] });
+  assert.deepEqual(ctx.activatedTags, [3]);
+  await act(async () => void drag.onActivate!({ absoluteX: 100, absoluteY: 328 }));
+  assert.equal(ctx.counts.taps, 1, "the lift is felt");
+  assert.equal(ctx.list.props!.scrollEnabled, false, "the page's own scrolling stops while a chat is lifted");
+  assert.equal(view.rows().length, rowsBefore, "lifting mounts no more rows");
+  assert.equal(ctx.mounts.length, rowsBefore + 1, "only the lifted chat's copy is made");
+  assert.ok(ctx.rowRenders.every((id) => id === "c4" || id === "c2"), "only the touched rows draw: " + ctx.rowRenders.join(","));
+
+  // The places: Pinned and each section, in a tray over the list; the lifted row's copy floats.
+  const places = () => view.root().findAll((one) => one.type === ("Text" as never) && ["Pinned", "Work", "Personal"].includes(String(one.props.children)));
+  assert.deepEqual([...new Set(places().map((one) => one.props.children))], ["Pinned", "Work", "Personal"]);
+  assert.equal(view.root().findAllByType("Glass" as never).length, 2, "the ⋯ button and the tray");
+
+  // Over "Work" (the second place), then let go: the chat is filed there. Until the tray is laid out no place is under the finger.
+  await act(async () => void drag.onUpdate!({ translationX: 0, absoluteX: 20 + 120 + 30, absoluteY: 80 }));
+  assert.equal(ctx.counts.haptics, 0);
+  await view.layoutTray();
+  await act(async () => void drag.onUpdate!({ translationX: 0, absoluteX: 20 + 120 + 30, absoluteY: 80 }));
+  assert.equal(ctx.counts.haptics, 1, "coming over a place is felt");
+  await act(async () => void drag.onFinalize!());
+  assert.deepEqual(ctx.sectionCalls, [{ id: "c4", sectionId: "s1" }]);
+  assert.equal(ctx.list.props!.scrollEnabled, true);
+  assert.equal(places().length, 0, "the tray goes with the drag");
+  assert.equal(ctx.unmounts.length, 1, "and so does the copy");
+
+  // Lift another and let go over nothing: it goes back, and nothing is asked of the computer.
+  drag.onTouchesDown!({ handlerTag: 4, allTouches: [{ absoluteX: 100, absoluteY: 320 }] });
+  await view.touch("Conversation 5");
+  now += DRAG.HOLD_MS + 10;
+  drag.onTouchesMove!({ handlerTag: 4, allTouches: [{ absoluteX: 100, absoluteY: 320 + DRAG.START_PT }] });
+  await act(async () => void drag.onActivate!({ absoluteX: 100, absoluteY: 328 }));
+  await view.layoutTray();
+  await act(async () => void drag.onUpdate!({ translationX: 0, absoluteX: 100, absoluteY: 500 }));
+  await act(async () => void drag.onFinalize!());
+  assert.equal(ctx.sectionCalls.length, 1);
+  assert.equal(ctx.flagCalls.length, 0);
+
+  // Onto Pinned: it is pinned, and shows as a face at once.
+  drag.onTouchesDown!({ handlerTag: 5, allTouches: [{ absoluteX: 100, absoluteY: 320 }] });
+  await view.touch("Conversation 5");
+  now += DRAG.HOLD_MS + 10;
+  drag.onTouchesMove!({ handlerTag: 5, allTouches: [{ absoluteX: 100, absoluteY: 320 + DRAG.START_PT }] });
+  await act(async () => void drag.onActivate!({ absoluteX: 100, absoluteY: 328 }));
+  await view.layoutTray();
+  await act(async () => void drag.onUpdate!({ translationX: 0, absoluteX: 40, absoluteY: 80 }));
+  await act(async () => void drag.onFinalize!());
+  assert.deepEqual(ctx.flagCalls, [{ id: "c5", flags: { pinned: true } }]);
+  assert.equal(view.root().findAll((one) => one.type === ("Tap" as never) && one.props.accessibilityLabel === "Conversation 5, unread, pinned").length, 1);
+  assert.ok(!view.titles().includes("Conversation 5"));
+});
+
+test("an archived chat, and a person who cannot chat, lift nothing; VoiceOver still moves a chat", async (t) => {
+  const origNow = Date.now;
+  let now = 50_000;
+  Date.now = () => now;
+  t.after(() => void (Date.now = origNow));
+  const chats = [makeChat({ id: "c1", title: "Mine", time: 30_000, sectionId: "s1" }), makeChat({ id: "c2", title: "Other", time: 29_000 })];
+  const viewer = threadsScreen({ chats, sections: TWO_SECTIONS, canChat: false });
+  const view = await viewer.show();
+  t.after(view.unmount);
+  const { drag } = viewer.pans();
+  drag.onTouchesDown!({ handlerTag: 1, allTouches: [{ absoluteX: 100, absoluteY: 320 }] });
+  await view.touch("Mine");
+  now += DRAG.HOLD_MS + 10;
+  drag.onTouchesMove!({ handlerTag: 1, allTouches: [{ absoluteX: 100, absoluteY: 320 + DRAG.START_PT }] });
+  // Nothing lifts: the drag is never started, and the page keeps its scroll.
+  assert.deepEqual(viewer.activatedTags, []);
+  assert.equal(view.row("Mine").props.accessibilityActions, undefined);
+  await view.unmount();
+
+  const owner = threadsScreen({ chats, sections: TWO_SECTIONS });
+  const mine = await owner.show();
+  t.after(mine.unmount);
+  assert.deepEqual(mine.row("Mine").props.accessibilityActions, [
+    { name: "unread", label: "Mark as unread" },
+    { name: "section:s2", label: "Move to Personal" },
+    { name: "none", label: "Move out of its section" },
+  ]);
+  await act(async () => void mine.row("Mine").props.onAccessibilityAction({ nativeEvent: { actionName: "section:s2" } }));
+  await act(async () => void mine.row("Other").props.onAccessibilityAction({ nativeEvent: { actionName: "section:s1" } }));
+  assert.deepEqual(owner.sectionCalls, [{ id: "c1", sectionId: "s2" }, { id: "c2", sectionId: "s1" }]);
+});
+
+test("a held chat's menu is built when a finger comes down on it, not for every row", async (t) => {
+  const ctx = threadsScreen({ chats: manyChats(40), bots: TWELVE_BOTS, sections: TWO_SECTIONS });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  const menuOf = (title: string) => {
+    let at = view.row(title).parent;
+    while (at && at.type !== ("HoldMenu" as never)) at = at.parent;
+    return at!;
+  };
+  assert.deepEqual(menuOf("Conversation 3").props.actions, []);
+  ctx.rowRenders.length = 0;
+  await view.touch("Conversation 3");
+  assert.deepEqual(ctx.rowRenders, ["c3"], "the touch draws that row and no other");
+  assert.deepEqual((menuOf("Conversation 3").props.actions as { id: string }[]).map((one) => one.id), ["pin", "section", "unread", "rename", "archive", "delete"]);
+  await act(async () => void menuOf("Conversation 3").props.onPressAction({ nativeEvent: { event: "pin" } }));
+  assert.deepEqual(ctx.flagCalls, [{ id: "c3", flags: { pinned: true } }]);
+  // The next touch moves the menu, and the sliding style, to the next row.
+  ctx.rowRenders.length = 0;
+  await view.touch("Conversation 6");
+  assert.deepEqual([...ctx.rowRenders].sort(), ["c3", "c6"]);
+  assert.deepEqual(menuOf("Conversation 3").props.actions, []);
+  // A tap opens the chat.
+  await act(async () => void view.row("Conversation 6").props.onPress());
+  assert.deepEqual(ctx.opened, ["c6"]);
+});
+
+test("two panes: the chat open beside the list is the marked row, and picking another draws two rows", async (t) => {
+  const chats = manyChats(1200);
+  const ctx = threadsScreen({ chats, bots: TWELVE_BOTS, sections: TWO_SECTIONS, split: { active: true, id: "c2" }, wide: true });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  assert.equal(view.root().findAllByType("ChatPane" as never).length, 1, "the chosen chat is beside the list");
+  assert.deepEqual(view.row("Conversation 2").props.accessibilityState, { selected: true });
+  assert.equal(view.row("Conversation 3").props.accessibilityState, undefined);
+  ctx.rowRenders.length = 0;
+  await act(async () => void ctx.useChatSplit.setState({ id: "c5" }));
+  assert.deepEqual([...ctx.rowRenders].sort(), ["c2", "c5"]);
+  assert.deepEqual(view.row("Conversation 5").props.accessibilityState, { selected: true });
+  assert.equal(view.row("Conversation 2").props.accessibilityState, undefined);
+});
+
+test("scrolling reuses the rows: a row that leaves the screen draws the next chat", async (t) => {
+  const ctx = threadsScreen({ chats: manyChats(1200), bots: TWELVE_BOTS, sections: TWO_SECTIONS });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  const made = ctx.mounts.length;
+  for (const at of [10, 200, 900, 1176, 0]) await act(async () => void ctx.list.showFrom(at));
+  assert.equal(ctx.mounts.length, made + 1, "scrolling the whole list makes one more row (the label's place freed) and no others");
+  assert.equal(ctx.unmounts.length, 0, "and throws none away");
+  assert.deepEqual(view.titles().slice(0, 2), ["Conversation 0", "Conversation 1"]);
+});
+
+test("a working chat's face holds still in the list: no animation loop is started", async (t) => {
+  let loops = 0;
+  let timings = 0;
+  const animation = { start() {}, stop() {} };
+  const { BotAvatar } = phoneModule("../src/ui/BotAvatar", {
+    "react-native": {
+      Text: "Text", View: "View", StyleSheet: {},
+      Animated: { View: "AnimatedView", timing: () => (timings++, animation), loop: () => (loops++, animation), sequence: () => animation },
+      Easing: { ease: (value: number) => value, linear: (value: number) => value, inOut: (ease: unknown) => ease },
+      AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove() {} }) },
+      useAnimatedValue: () => useState(() => ({ setValue() {}, interpolate: () => 0 }))[0],
+    },
+    "react-native-svg": { __esModule: true, default: "Svg", G: "G", Circle: "Circle", Ellipse: "Ellipse", Path: "Path", Text: "SvgText" },
+    "expo-image": { Image: "Image" },
+    "@/state/useAppActive": { useAppActive: (on: boolean) => on },
+    "@/state/ledger": { trackResource: () => ({ bump() {}, release() {} }) },
+    "@/data/botLook": { lookOf: () => ({}), resolveLook: () => ({ head: { name: "Blue", left: 85, right: 158, y: 121, tx: 0, ty: 0, scale: 1 }, eyes: "oval", ink: "black" }) },
+    "@/data/downloadedFaces": { useFaces: () => null },
+    // The phone-wide setting is on, and Reduce Motion is off: only the list's own word holds the face still.
+    "@/state/prefs": { usePrefs: (select: (prefs: { avatarAnimations: boolean }) => unknown) => select({ avatarAnimations: true }) },
+    "./useOnShow": { useOnShow: (on: boolean) => on },
+    "./avatarMotion": { useAvatarMotion: () => false },
+  });
+  const settled = async () => act(async () => void (await new Promise((done) => setTimeout(done, 5))));
+
+  // As the Threads list draws a working chat: its state's pose and its dots, and nothing that moves.
+  const still = await mount(el(BotAvatar, { bot: { id: "b1" }, size: 44, state: "thinking", animated: false, still: true }));
+  t.after(still.unmount);
+  await settled();
+  assert.equal(loops, 0, "no loop is started for the dots");
+  assert.equal(timings, 0);
+  assert.equal(still.root.root.findAllByType("AnimatedView" as never).length, 0, "nothing in it is animated");
+  const dots = still.root.root.findAll((one) => one.type === ("View" as never) && one.props.style?.borderRadius > 0 && one.props.style?.opacity === 0.72);
+  assert.equal(dots.length, 3, "the three dots still show that it is working");
+
+  // Elsewhere nothing changed: `animated={false}` alone still lets a working state's dots move.
+  const elsewhere = await mount(el(BotAvatar, { bot: { id: "b1" }, size: 44, state: "thinking", animated: false }));
+  t.after(elsewhere.unmount);
+  await settled();
+  assert.ok(loops >= 1, "other callers keep their moving dots");
+});

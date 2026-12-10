@@ -1,6 +1,8 @@
-// The Workers notch on the composer's top-left edge (src/ChildWork.tsx WorkerLedger): hidden with
-// no workers, idle with only finished ones, a count while running, amber when one needs you, and
-// never animated.
+// The rail over the message box where the Workers notch was (src/ChildWork.tsx WorkerLedger, drawn
+// by src/ContextRail.tsx): hidden with no workers or only an earlier turn's, "N done" when this
+// turn's all finished, "running/total" in the info colour while they run, amber when one needs
+// you; a tap opens the Agents list in the side pane. The composer keeps room for it, and its
+// motion stops with reduced motion.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, unlinkSync } from "node:fs";
@@ -16,7 +18,7 @@ const outFile = join(new URL(".", import.meta.url).pathname, `.workers-notch-bun
 const srcDir = new URL("../src/", import.meta.url).pathname;
 
 await build({
-  stdin: { contents: `export { WorkerLedger, WORKER_NOTCH_WIDTH } from "./ChildWork"; export { workersNotch } from "./shared/childWork";`, resolveDir: srcDir, loader: "ts" },
+  stdin: { contents: `export { WorkerLedger, AGENTS_LIST } from "./ChildWork"; export { workersNotch } from "./shared/childWork";`, resolveDir: srcDir, loader: "ts" },
   outfile: outFile,
   bundle: true,
   format: "esm",
@@ -48,63 +50,76 @@ try {
 } finally {
   try { unlinkSync(outFile); } catch {}
 }
-const { WorkerLedger, WORKER_NOTCH_WIDTH, workersNotch } = mod;
+const { WorkerLedger, AGENTS_LIST, workersNotch } = mod;
 
 const row = (id, status, runId = "r1") => ({ id, kind: "subagent", label: id, chatId: "c1", runId, botId: "alfie", status, started: 1, steps: 1 });
 const render = (rows, activeRunId) => renderToStaticMarkup(React.createElement(WorkerLedger, { rows, bots: [], activeRunId, open: () => {} }));
-const trigger = (html) => html.match(/<button[^>]*class="cw-dock-trigger[^"]*"[^>]*>/)?.[0] ?? "";
+const segment = (html) => html.match(/<button[^>]*class="cw-rail-seg[^"]*"[^>]*data-key="agents"[^>]*>[^]*?<\/button>/)?.[0] ?? "";
 
-test("a chat that never had workers shows no notch", () => {
+test("a chat that never had workers shows no rail", () => {
   assert.equal(render([]), "");
   assert.equal(workersNotch([]).state, "hidden");
 });
 
-test("finished workers from earlier turns hide the notch when no turn or worker is active", () => {
+test("finished workers from earlier turns hide the Agents segment when no turn or worker is active", () => {
   const finished = [row("a", "done", "r1"), row("b", "failed", "r1")];
   assert.equal(render(finished), "");
   assert.equal(workersNotch(finished).state, "hidden");
-  assert.equal(render(finished, "r2"), "", "a newer turn with no workers of its own still hides the notch");
+  assert.equal(render(finished, "r2"), "", "a newer turn with no workers of its own still hides it");
   assert.equal(workersNotch(finished, "r2").state, "hidden");
 });
 
-test("idle: finished workers from the same active turn show a muted 'Workers' with no count", () => {
+test("idle: this turn's finished workers show a muted 'N done' that still opens them", () => {
   const html = render([row("a", "done", "r1"), row("b", "failed", "r1")], "r1");
-  const button = trigger(html);
-  assert.match(button, /class="cw-dock-trigger idle"/);
-  assert.match(button, /aria-label="Workers"/);
-  assert.match(button, new RegExp(`width:${WORKER_NOTCH_WIDTH.idle}px`));
-  assert.match(html, /<span class="cw-dock-label">Workers<\/span>/);
-  assert.doesNotMatch(html, /cw-dock-count/);
-  assert.match(html, /<rect x="3\.5" y="8\.5" width="17" height="12" rx="5\.5"/, "the Pip icon, not Orbit");
+  const button = segment(html);
+  assert.match(html, /<div class="cw-rail" role="toolbar" aria-label="Attached to this chat">/);
+  assert.match(button, /class="cw-rail-seg tone-muted"/);
+  assert.match(button, /aria-label="Agents, 2 finished"/);
+  assert.match(button, /aria-description="Opens this chat&#x27;s agents"/);
+  assert.match(button, /<span class="cw-rail-text">2 done<\/span>/);
+  assert.doesNotMatch(button, /busy/);
 });
 
-test("running: a count pill and 'Workers, N running'", () => {
+test("running: running of this turn's total in the info colour, and the icon may breathe", () => {
   const html = render([row("a", "running"), row("b", "running"), row("c", "done")]);
-  const button = trigger(html);
-  assert.match(button, /class="cw-dock-trigger running"/);
-  assert.match(button, /aria-label="Workers, 2 running"/);
-  assert.match(button, /aria-expanded="false"/);
-  assert.match(button, new RegExp(`width:${WORKER_NOTCH_WIDTH.count}px`));
-  assert.match(html, /<span class="cw-dock-count" aria-hidden="true">2<\/span>/);
+  const button = segment(html);
+  assert.match(button, /class="cw-rail-seg tone-active"/);
+  assert.match(button, /aria-label="Agents, 2 of 3 working"/);
+  assert.match(button, /<span class="cw-rail-icon busy" aria-hidden="true">/);
+  assert.match(button, /<span class="cw-rail-text">2\/3<\/span>/);
 });
 
-test("waiting wins over running at the same width, as 'Workers, N needs you'", () => {
-  const html = render([row("a", "running"), row("b", "waiting")]);
-  const button = trigger(html);
-  assert.match(button, /class="cw-dock-trigger waiting"/);
-  assert.match(button, /aria-label="Workers, 1 needs you"/);
-  assert.match(button, new RegExp(`width:${WORKER_NOTCH_WIDTH.count}px`));
-  assert.match(html, /<span class="cw-dock-count" aria-hidden="true">1<\/span>/);
+test("waiting wins over running, called out in amber", () => {
+  const button = segment(render([row("a", "running"), row("b", "waiting")]));
+  assert.match(button, /class="cw-rail-seg tone-attention"/);
+  assert.match(button, /aria-label="Agents, 2 of 2 working, 1 needs you"/);
+  assert.match(button, /<span class="cw-rail-text">2\/2<\/span>/);
 });
 
-test("the notch sits on the left and never animates", () => {
+test("a tap opens the Agents list (not one worker), and shows as selected while the pane shows it", () => {
+  const opened = [];
+  const rows = [row("a", "running")];
+  const element = WorkerLedger({ rows, bots: [], open: (r) => opened.push(r) });
+  const [agents] = element.props.own;
+  agents.onPress();
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].id, AGENTS_LIST, "the list, not a worker");
+  assert.equal(opened[0].chatId, "c1");
+  assert.equal(agents.selected, false);
+  assert.equal(WorkerLedger({ rows, bots: [], selectedId: AGENTS_LIST, open: () => {} }).props.own[0].selected, true);
+  assert.match(renderToStaticMarkup(React.createElement(WorkerLedger, { rows, bots: [], selectedId: "a", open: () => {} })), /aria-pressed="true"/);
+});
+
+test("the composer keeps room for the rail, the capsule sits centred over it, and nothing moves with reduced motion", () => {
   const css = readFileSync(new URL("../src/childwork.css", import.meta.url), "utf8");
-  const rules = css.split("}").filter((r) => /\.cw-dock-(trigger|shape|label|count|icon)/.test(r));
-  const base = rules.find((r) => /^\s*(\/\*[^]*?\*\/\s*)?\.cw-dock-trigger\s*\{/.test(r)) ?? "";
-  assert.match(base, /left:\s*22px/);
-  assert.doesNotMatch(base, /right:/);
-  assert.match(base, /height:\s*(3[6-9]|[4-9]\d)px/, "at least 36px tall");
-  for (const rule of rules) assert.doesNotMatch(rule, /animation:(?!\s*none)|transition:(?!\s*none)/, rule.trim());
-  const ledger = css.split("}").find((r) => /^\s*\.cw-ledger\s*\{/.test(r)) ?? "";
-  assert.match(ledger, /left:\s*0/, "the list opens anchored at the left, above the notch");
+  const rule = (selector) => css.split("}").find((r) => r.trim().replace(/\/\*[^]*?\*\//g, "").trim().startsWith(selector + " {")) ?? "";
+  assert.match(rule(".cw-composer-anchor:has(> .cw-rail)"), /padding-top:\s*(3[6-9]|[4-9]\d)px/, "room above the composer, as the notch had");
+  assert.match(rule(".cw-rail"), /justify-content:\s*center/);
+  assert.match(rule(".cw-rail"), /pointer-events:\s*none/, "the empty band over the composer passes clicks through");
+  assert.match(rule(".cw-rail-capsule"), /pointer-events:\s*auto/);
+  assert.match(rule(".cw-rail-seg"), /font-variant-numeric:\s*tabular-nums/);
+  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+  assert.match(reduced, /\.cw-rail-capsule \{ transition: none; \}/);
+  assert.match(reduced, /\.cw-rail-seg, \.cw-rail-seg\.leaving, \.cw-rail-icon\.busy \{ animation: none; \}/);
+  assert.match(rule(".cw-rail-icon.busy"), /animation-play-state:\s*var\(--visible-animation-state, paused\)/, "it breathes only while on screen");
 });

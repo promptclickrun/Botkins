@@ -1,0 +1,83 @@
+/*
+ * The Threads list drawn as a window onto its items (src/Pages.tsx, ChatList): the list keeps its
+ * full height, and each group on screen, its label and the piece of its card around the drawn rows
+ * are placed where they would be. Theme tokens only; the look is home.css's and ui.css's.
+ */
+.chatlist-virtual {
+  position: relative;
+  flex: none;
+  width: 100%;
+  /* Between two groups, and between a group's label and its card. */
+  --group-gap: 28px;
+  --head-gap: 8px;
+}
+.chatlist-scroll .chatlist-virtual {
+  --group-gap: 10px;
+  --head-gap: 4px;
+}
+.chatlist-virtual .chatgroup,
+.chatlist-virtual .chatgroups-loose,
+.chatlist-virtual .chat-rows,
+.chatlist-virtual .chatlist-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  margin: 0;
+}
+.chatlist-virtual .chatgroup,
+.chatlist-virtual .chatgroups-loose {
+  display: block;
+}
+.chatlist-headslot {
+  box-sizing: border-box;
+  padding: var(--group-gap) 0 var(--head-gap);
+}
+.chatlist-headslot.first {
+  padding-top: 0;
+}
+.chatlist-headslot > .group-label,
+.chatlist-headslot > .group-foot {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.chatlist-virtual .chatsection-none {
+  margin: 0 4px;
+}
+/* A card cut by the edge of what is drawn keeps square corners there; nobody sees that edge. */
+.chatlist-virtual .chat-rows.cut-top {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.chatlist-virtual .chat-rows.cut-bottom {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+/* The hairline between two rows of a card (ui.css draws it between sibling rows). */
+.chatlist-virtual .chatlist-rowslot + .chatlist-rowslot > .group-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--row-inset);
+  right: 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+/* A card is a ground behind its rows (the rows are the group's children, not the card's), so it takes no pointer and a row at its edge is rounded as it is. */
+.chatlist-virtual .chat-rows {
+  pointer-events: none;
+}
+.chatlist-virtual .chatlist-rowslot.card-top {
+  border-top-left-radius: var(--card-radius);
+  border-top-right-radius: var(--card-radius);
+  overflow: hidden;
+}
+.chatlist-virtual .chatlist-rowslot.card-bottom {
+  border-bottom-left-radius: var(--card-radius);
+  border-bottom-right-radius: var(--card-radius);
+  overflow: hidden;
+}
+.chatlist-scroll .chatlist-virtual .chatlist-rowslot > .group-row::before {
+  display: none;
+}

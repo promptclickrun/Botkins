@@ -1,0 +1,414 @@
+/* The message box: shell, field, footer, send and stop, attach and its tiles, the model button.
+   Its layout and sizes are adapted from T3 Code's web composer (MIT, Copyright (c) 2026 T3 Tools
+   Inc.; see desktop/THIRD-PARTY-NOTICES.txt): ComposerSurface, ChatComposer's body and footer,
+   the prompt editor's height, ComposerPrimaryActions, ComposerAttachmentStrip and ComposerControl.
+   Colours are Botkins' theme tokens; the glass is Botkins' Liquid Glass (glisse `Glass`). */
+
+.composer-shell {
+  /* The card's 1px outline, its top highlight and its shadow (T3's --chat-composer-outline,
+     --chat-composer-highlight and --shadow-composer, in the theme's ink). */
+  --composer-outline: color-mix(in srgb, var(--ink) 8%, transparent);
+  --composer-highlight: transparent;
+  --composer-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent);
+  --composer-glass-blur: 12px;
+  --composer-glass-saturation: 1.14;
+  --composer-control-radius: 8px;
+}
+:root[data-mode="dark"] .composer-shell {
+  --composer-outline: color-mix(in srgb, var(--ink) 5%, transparent);
+  --composer-highlight: color-mix(in srgb, var(--ink) 3%, transparent);
+  --composer-shadow: 0 0 transparent;
+  --composer-glass-blur: 16px;
+  --composer-glass-saturation: 1.08;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode]) .composer-shell {
+    --composer-outline: color-mix(in srgb, var(--ink) 5%, transparent);
+    --composer-highlight: color-mix(in srgb, var(--ink) 3%, transparent);
+    --composer-shadow: 0 0 transparent;
+    --composer-glass-blur: 16px;
+    --composer-glass-saturation: 1.08;
+  }
+}
+
+/* ---- Shell: a 16px-round glass card, 80% of the surface, a hairline outline, a small shadow --- */
+.composer-shell .composer-glass.lg-glass {
+  --lg-glass: color-mix(in srgb, var(--surface) 80%, transparent);
+  --lg-blur: var(--composer-glass-blur);
+  --lg-filter: saturate(var(--composer-glass-saturation));
+  border-radius: 16px;
+  box-shadow:
+    inset 0 0 0 1px var(--composer-outline),
+    inset 0 1px 0 var(--composer-highlight),
+    var(--composer-shadow);
+  transition: box-shadow 0.15s ease;
+}
+.composer-shell .composer-glass.lg-glass[hidden] {
+  display: none;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .composer-shell .composer-glass.lg-glass {
+    --lg-glass: var(--surface);
+  }
+}
+/* Botkins keeps a visible edge while you type in it. */
+.composer-shell .composer-glass.lg-glass:focus-within {
+  --composer-outline: var(--line-strong);
+}
+.composer-shell.dragging .composer-glass.lg-glass {
+  --composer-outline: var(--accent);
+  --lg-glass: color-mix(in srgb, var(--accent-soft) 40%, var(--surface));
+}
+
+/* ---- The form: the body (tiles and field), then the footer row --------------------------------- */
+.composer-shell .composer {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+.composer-body {
+  position: relative;
+  min-width: 0;
+  padding: 16px 16px 8px;
+}
+
+/* The field: two lines tall at rest, growing with the text to 208px, then scrolling. Its 4px
+   padding sits in a -4px margin, so the text lines up with the body's padding. */
+.composer-body > .composer-editor {
+  margin: -4px;
+  align-self: stretch;
+}
+.composer-body > .composer-editor > textarea,
+.composer-body > .composer-editor > .composer-highlights {
+  padding: 4px;
+  font-size: calc(15px * var(--text-scale));
+  line-height: 1.625;
+  min-height: calc(2lh + 8px);
+  max-height: 208px;
+}
+.composer-body > .composer-editor > textarea {
+  resize: none;
+  field-sizing: content;
+  overflow-y: auto;
+  color: var(--ink);
+}
+.composer-body > .composer-editor > textarea:focus-visible {
+  outline: none;
+}
+.composer-body > .composer-editor > textarea::placeholder {
+  color: var(--faint);
+}
+
+.composer-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 8px 8px;
+}
+.composer-bar > .composer-attach {
+  margin-inline-end: 6px;
+}
+.composer-bar-gap {
+  flex: 1 1 auto;
+}
+.composer-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---- Ghost icon button: attach, dictate ---------------------------------------------------- */
+.composer-icon-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--composer-control-radius);
+  background: transparent;
+  color: var(--muted);
+  transition: background-color 0.15s ease, color 0.15s ease, scale 0.15s ease;
+}
+.composer-icon-button:hover,
+.composer-icon-button[aria-pressed="true"] {
+  background: var(--hover);
+  color: var(--ink);
+  filter: none;
+}
+.composer-icon-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.composer-icon-button:disabled {
+  opacity: 0.64;
+  pointer-events: none;
+}
+/* The clip's weight sits in its upper loop; 1px down reads as centered on the row. */
+.composer-attach > svg {
+  translate: 0 1px;
+}
+
+/* ---- Text controls: the model, and Steer, Queue and Interrupt while a reply runs ------------ */
+.composer-control {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--composer-control-radius);
+  background: transparent;
+  color: color-mix(in srgb, var(--ink) 80%, transparent);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, scale 0.15s ease;
+}
+.composer-control > svg {
+  flex: none;
+  color: var(--muted);
+}
+.composer-control:hover {
+  background: var(--hover);
+  color: var(--ink);
+  filter: none;
+}
+.composer-control:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.composer-control:disabled {
+  opacity: 0.64;
+  pointer-events: none;
+}
+.composer-delivery {
+  border-color: var(--line);
+}
+.composer-model-pick {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+/* The provider's mark on the model button is drawn in the text color, as on the phone. */
+.composer-model-pick .provider-icon {
+  color: var(--ink);
+}
+.composer-model-name {
+  min-width: 0;
+  max-width: 224px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-model-more {
+  margin-inline-end: -2px;
+}
+
+/* ---- Send (and Live voice in its place): a 32px circle in the action colour ----------------- */
+.composer-send,
+.composer-stop {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: scale 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+.composer-send > svg,
+.composer-stop > svg {
+  pointer-events: none;
+}
+.composer-send {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--on-accent) 16%, transparent),
+    0 1px 2px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.composer-send:hover:not(:disabled) {
+  scale: 1.05;
+  background: color-mix(in srgb, var(--accent) 90%, var(--canvas));
+  filter: none;
+}
+.composer-send:active:not(:disabled) {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.composer-send:disabled {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  color: var(--muted);
+  box-shadow: none;
+  scale: 1;
+  cursor: default;
+  filter: none;
+}
+.composer-send:focus-visible,
+.composer-stop:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.composer-spin {
+  animation: composer-spin 0.8s linear infinite;
+}
+@keyframes composer-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
+/* ---- Stop: a danger circle with a small rounded square. Quieter beside a Send. ---------------- */
+.composer-stop {
+  background: color-mix(in srgb, var(--danger) 90%, var(--surface));
+  color: var(--canvas);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--canvas) 16%, transparent),
+    0 1px 2px color-mix(in srgb, var(--danger) 24%, transparent);
+}
+.composer-stop:hover:not(:disabled) {
+  background: var(--danger);
+  filter: none;
+}
+.composer-stop:active:not(:disabled) {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.composer-stop:disabled {
+  opacity: 0.64;
+  cursor: default;
+}
+.composer-stop.quiet {
+  background: var(--sunken);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.composer-stop.quiet:hover:not(:disabled) {
+  background: var(--active);
+}
+
+/* ---- Attachment tiles: a 64px square per file, its remove button in the corner --------------- */
+.composer-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.composer-tile {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 64px;
+  height: 64px;
+  padding: 6px 4px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--line-strong) 80%, transparent);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--muted);
+}
+.composer-tile > svg {
+  flex: none;
+}
+.composer-tile-name {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--ink-2);
+  font-size: calc(10px * var(--text-scale));
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.composer-tile-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--composer-control-radius);
+  background: color-mix(in srgb, var(--ink) 65%, transparent);
+  color: var(--canvas);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--canvas) 20%, transparent),
+    0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent);
+  transition: background-color 0.15s ease, scale 0.15s ease;
+}
+.composer-tile-remove:hover {
+  background: color-mix(in srgb, var(--ink) 80%, transparent);
+  filter: none;
+}
+.composer-tile-remove:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+/* Buttons answer the press. */
+.composer-icon-button:active:not(:disabled),
+.composer-control:active:not(:disabled),
+.composer-tile-remove:active {
+  scale: 0.97;
+}
+
+/* Touch: the round buttons grow to 36px and the small ones to 32px, as T3 Code does under sm. */
+@media (pointer: coarse) {
+  .composer-send,
+  .composer-stop {
+    width: 36px;
+    height: 36px;
+  }
+  .composer-icon-button {
+    width: 32px;
+    height: 32px;
+  }
+  .composer-control {
+    height: 32px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-shell *,
+  .composer-shell .composer-glass.lg-glass {
+    transition: none;
+  }
+  .composer-send:hover:not(:disabled),
+  .composer-icon-button:active:not(:disabled),
+  .composer-control:active:not(:disabled),
+  .composer-tile-remove:active {
+    scale: 1;
+  }
+  .composer-spin {
+    animation: none;
+  }
+}

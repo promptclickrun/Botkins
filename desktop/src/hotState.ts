@@ -38,8 +38,16 @@ export function share<T>(prev: unknown, next: T): T {
   return (same ? prev : out) as T;
 }
 
-/** What changed of one running turn: its fields but the steps, the order of its steps, and the steps that changed. */
-export type HotRun = { id: string; rest?: Record<string, unknown>; order?: string[] | null; steps?: Step[] };
+/**
+ * A running turn's thinking block that grew (`from` is its text's length before, `add` what follows),
+ * or a block that is new or changed otherwise (`entry`), at its place in `reasoning`.
+ */
+export type ThoughtPatch = { at: number; from?: number; add?: string; entry?: NonNullable<Run["reasoning"]>[number] };
+/**
+ * What changed of one running turn: its fields but the steps (whole), or only its thinking as
+ * patches; the order of its steps, and the steps that changed.
+ */
+export type HotRun = { id: string; rest?: Record<string, unknown>; reasoning?: ThoughtPatch[]; order?: string[] | null; steps?: Step[] };
 /**
  * A hot message. It applies to the whole state numbered `base` (every whole state carries its `seq`,
  * and a hot message does not change it), and to nothing else. `fields` holds the top-level fields that changed: null removes one.
@@ -54,7 +62,21 @@ export type HotMessage = {
 
 function mergeRun(prev: Run, patch: HotRun): Run | null {
   const { steps: prevSteps, ...prevRest } = prev;
-  const rest = patch.rest ? share(prevRest, patch.rest as typeof prevRest) : prevRest;
+  let rest = patch.rest ? share(prevRest, patch.rest as typeof prevRest) : prevRest;
+  if (patch.reasoning?.length) {
+    const list = [...(rest.reasoning ?? [])];
+    for (const { at, from, add, entry } of patch.reasoning) {
+      if (entry) list[at] = share(list[at], entry);
+      else {
+        const old = list[at];
+        // A block the window does not have as it was: it missed a message, and asks for the whole state.
+        if (!old || typeof old.text !== "string" || old.text.length !== from) return null;
+        list[at] = { ...old, text: old.text + (add ?? "") };
+      }
+    }
+    for (let i = 0; i < list.length; i++) if (!list[i]) return null;
+    rest = { ...rest, reasoning: list };
+  }
   let steps = prevSteps;
   if (patch.order !== undefined || patch.steps?.length) {
     if (patch.order === null) steps = undefined;
@@ -137,6 +159,8 @@ export class WindowState {
   private seq = 0;
   private listeners = new Set<Listener>();
   private rows = new Map<string, Set<Listener>>();
+  private live = new Map<string, Set<Listener>>();
+  private liveSeen = new Map<string, number>();
 
   workspace = () => this.lastWorkspace;
   subscribe = (fn: Listener) => {
@@ -176,24 +200,83 @@ export class WindowState {
     if (!next) return false;
     this.seq = hot.seq;
     if (next === prev) return true;
-    const before = prev.streams, after = next.streams;
-    const textOnly = before !== after && prev.thinking === next.thinking && prev.runs === next.runs && Object.keys(hot.fields ?? {}).every(key => key === "streams")
-      && Object.keys(before).length === Object.keys(after).length
-      && Object.keys(before).every(id => Object.hasOwn(after, id) && !!before[id] === !!after[id]);
-    this.publish(next, !textOnly, next.queued !== prev.queued ? observeQueue : undefined);
+    const live = liveChats(prev, next, hot);
+    this.publish(next, !live, next.queued !== prev.queued ? observeQueue : undefined, live ?? undefined);
     return true;
   }
 
-  private publish(next: State, workspaceChanged: boolean, observe?: (next: State) => void) {
+  /**
+   * Thinking that grew (`state.thinking` and the running turn's `reasoning`) is shown only in its
+   * own chat, so it does not wake the whole window: `fn` hears of it for `chat` ("*" for every chat).
+   * The workspace snapshot already holds it when the window draws for this or any other reason.
+   */
+  subscribeLive(chat: string, fn: Listener) {
+    const listeners = this.live.get(chat) ?? new Set<Listener>();
+    this.live.set(chat, listeners);
+    listeners.add(fn);
+    return () => {
+      listeners.delete(fn);
+      if (!listeners.size) this.live.delete(chat);
+    };
+  }
+  /** A number that changes each time `chat`'s thinking does ("*": anyone's; "": never). */
+  liveVersion(chat: string) {
+    return chat ? (this.liveSeen.get(chat) ?? 0) : 0;
+  }
+
+  private publish(next: State, workspaceChanged: boolean, observe?: (next: State) => void, live?: LiveChange) {
     const prev = this.current;
     this.current = next;
-    if (workspaceChanged) this.lastWorkspace = next;
+    if (workspaceChanged || live?.thought.size) this.lastWorkspace = next;
     observe?.(next);
     if (workspaceChanged) for (const fn of this.listeners) fn();
+    else if (live?.thought.size) {
+      this.liveSeen.set("*", (this.liveSeen.get("*") ?? 0) + 1);
+      for (const chat of live.thought) this.liveSeen.set(chat, (this.liveSeen.get(chat) ?? 0) + 1);
+      for (const fn of this.live.get("*") ?? []) fn();
+      for (const chat of live.thought) for (const fn of this.live.get(chat) ?? []) fn();
+    }
     const switched = hostOf(prev) !== hostOf(next);
     if (!switched && prev?.streams === next.streams) return;
     for (const [id, listeners] of this.rows) {
       if (switched || prev?.streams[id] !== next.streams[id]) for (const fn of listeners) fn();
     }
   }
+}
+
+/** What a live-only hot message changed: the chats whose thinking did. */
+type LiveChange = { thought: Set<string> };
+
+const sameKeys = (a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined) => {
+  const ka = Object.keys(a ?? {});
+  return ka.length === Object.keys(b ?? {}).length && ka.every((id) => Object.hasOwn(b ?? {}, id));
+};
+
+/**
+ * Whether a hot message changed only text that grows while a bot works, and in which chats: the
+ * reply's text (as long as no reply started or ended, and none went from empty to written, which
+ * moves an avatar), the thinking text, and a running turn's thinking (`reasoning`), nothing else of
+ * it. Null when it changed anything else, which the whole window hears of.
+ */
+export function liveChats(prev: State, next: State, hot: HotMessage): LiveChange | null {
+  for (const key of Object.keys(hot.fields ?? {})) if (key !== "streams" && key !== "thinking") return null;
+  const before = prev.streams, after = next.streams;
+  if (before !== after && (!sameKeys(before, after) || Object.keys(before).some((id) => !!before[id] !== !!after[id]))) return null;
+  const thought = new Set<string>();
+  if (prev.thinking !== next.thinking) {
+    const a = prev.thinking ?? {}, b = next.thinking ?? {};
+    for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) if (a[id] !== b[id]) thought.add(id);
+  }
+  if (prev.runs !== next.runs) {
+    if (prev.runs.length !== next.runs.length) return null;
+    for (let i = 0; i < next.runs.length; i++) {
+      const a = prev.runs[i], b = next.runs[i];
+      if (a === b) continue;
+      if (a.id !== b.id || a.steps !== b.steps) return null;
+      const keys = Object.keys(b) as (keyof Run)[];
+      if (keys.length !== Object.keys(a).length || keys.some((key) => key !== "reasoning" && a[key] !== b[key])) return null;
+      thought.add(b.chatId);
+    }
+  }
+  return { thought };
 }

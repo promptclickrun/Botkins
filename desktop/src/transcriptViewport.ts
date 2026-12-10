@@ -3,7 +3,8 @@
 // 2. Interruptible frame-rate-independent rAF exponential chase.
 // 3. Word-boundary secret redaction hold + grapheme/ZWJ-safe burst pacer.
 // 4. Staged first-frame paint (newest 20 rows), 150 ms thread-switch hold,
-//    and selection-safe DOM windowing (120..240 rows, widening up to 480).
+//    and selection-safe DOM windowing (120..240 rows, widening up to 480) that slides toward
+//    older rows as the reader scrolls up, so every message can be reached.
 // 5. Press-down menu pointer/click helper semantics.
 
 /* ----------------------------------------------------------- 1. Follow FSM */
@@ -254,6 +255,9 @@ export function createScrollChaser(
 
   return {
     chase(el) {
+      // Already chasing this element: its next frame reads the new height, so nothing is read now
+      // (a reply that streams in calls this on every revealed frame).
+      if (rafId !== null && activeEl === el) return;
       const targetTop = Math.max(0, el.scrollHeight - el.clientHeight);
       const diff = targetTop - el.scrollTop;
       if (Math.abs(diff) <= 0.5) {
@@ -270,10 +274,6 @@ export function createScrollChaser(
         cancel();
         writeTop(el, targetTop);
         lastWrittenTop = null;
-        return;
-      }
-      if (rafId !== null && activeEl === el) {
-        // Already chasing this element; next rAF tick picks up the new scrollHeight.
         return;
       }
       cancel();
@@ -461,6 +461,8 @@ export const SWITCH_HOLD_MS = 150;
 export const TRANSCRIPT_WINDOW_MIN = 120;
 export const TRANSCRIPT_WINDOW_MAX = 240;
 export const TRANSCRIPT_WINDOW_SELECTION_MAX = 480;
+/** Rows loaded at a time when the reader nears either end of the window. */
+export const TRANSCRIPT_WINDOW_STEP = 60;
 
 export type TranscriptWindowInput = {
   /** Total number of display entries in the transcript. */
@@ -469,6 +471,8 @@ export type TranscriptWindowInput = {
   stagedFirstFrame: boolean;
   /** Currently expanded window size (clamped between 120..240, or up to 480 with selection). */
   requestedWindowSize: number;
+  /** Where a window that slid toward older rows starts; null or absent while it ends at the newest. */
+  requestedStart?: number | null;
   /** True when the user has an active non-collapsed text selection inside the transcript. */
   selectionActive: boolean;
   /** Optional explicit entry index that must stay mounted (e.g. search/timeline jump target). */
@@ -486,7 +490,21 @@ export type TranscriptWindow = {
   cap: number;
   /** True if older entries above `start` exist and can be expanded into the DOM window. */
   hasOlder: boolean;
+  /** True if newer entries below `end` exist: the window slid toward older rows. */
+  hasNewer: boolean;
 };
+
+/**
+ * A jump to a message (a pin, a search match, a timeline tick) holds the window around its row.
+ * That hold lasts only until the reader moves the window themselves: scrolling it to older or
+ * newer rows, or asking for the latest message. Without this the window could never leave the
+ * jump's row, and the newest messages could not be reached again. A jump to another row, or the
+ * same row asked for again (`target` is then another object), holds once more.
+ */
+export type ReleasedPin<T> = { pin: number; target: T } | null;
+export function activePin<T>(pin: number | null, target: T, released: ReleasedPin<T>): number | null {
+  return pin != null && released && released.pin === pin && released.target === target ? null : pin;
+}
 
 /**
  * Computes the active slice of transcript entries to render in the DOM:
@@ -498,7 +516,7 @@ export type TranscriptWindow = {
 export function computeTranscriptWindow(input: TranscriptWindowInput): TranscriptWindow {
   const total = Math.max(0, input.totalRows);
   const cap = input.selectionActive ? TRANSCRIPT_WINDOW_SELECTION_MAX : TRANSCRIPT_WINDOW_MAX;
-  if (total === 0) return { start: 0, end: 0, cap, hasOlder: false };
+  if (total === 0) return { start: 0, end: 0, cap, hasOlder: false, hasNewer: false };
 
   const hasPinnedEarlier =
     input.pinnedEntryIndex != null &&
@@ -507,12 +525,17 @@ export function computeTranscriptWindow(input: TranscriptWindowInput): Transcrip
 
   if (input.stagedFirstFrame && !hasPinnedEarlier && !input.selectionActive) {
     const start = Math.max(0, total - FIRST_FRAME_ROWS);
-    return { start, end: total, cap, hasOlder: start > 0 };
+    return { start, end: total, cap, hasOlder: start > 0, hasNewer: false };
   }
 
-  let size = Math.min(cap, Math.max(TRANSCRIPT_WINDOW_MIN, Math.round(input.requestedWindowSize)));
+  const size = Math.min(cap, Math.max(TRANSCRIPT_WINDOW_MIN, Math.round(input.requestedWindowSize)));
   let start = Math.max(0, total - size);
   let end = total;
+  // A window that slid toward older rows keeps its first row while newer messages arrive.
+  if (input.requestedStart != null && input.requestedStart + size < total) {
+    start = Math.max(0, Math.round(input.requestedStart));
+    end = start + size;
+  }
 
   // Keep a pinned jump target inside the rendered window.
   if (input.pinnedEntryIndex != null && input.pinnedEntryIndex >= 0 && input.pinnedEntryIndex < total) {
@@ -522,6 +545,9 @@ export function computeTranscriptWindow(input: TranscriptWindowInput): Transcrip
       if (end - start > cap) {
         end = Math.min(total, start + cap);
       }
+    } else if (input.pinnedEntryIndex >= end) {
+      start = Math.max(0, Math.min(input.pinnedEntryIndex - 10, total - size));
+      end = Math.min(total, start + size);
     }
   }
 
@@ -537,7 +563,29 @@ export function computeTranscriptWindow(input: TranscriptWindowInput): Transcrip
     }
   }
 
-  return { start, end, cap, hasOlder: start > 0 };
+  return { start, end, cap, hasOlder: start > 0, hasNewer: end < total };
+}
+
+/**
+ * The window one step on, as the reader nears its top ("older") or its bottom ("newer"): it grows
+ * up to `cap` rows, then slides, letting go of the rows at its other end. A window that reaches the
+ * newest row is pinned there again (`start: null`), so new messages join it.
+ */
+export function slideTranscriptWindow(
+  current: { start: number; end: number },
+  direction: "older" | "newer",
+  { totalRows, cap, step = TRANSCRIPT_WINDOW_STEP }: { totalRows: number; cap: number; step?: number },
+): { size: number; start: number | null } {
+  let start = current.start;
+  let end = Math.min(totalRows, current.end);
+  if (direction === "older") {
+    start = Math.max(0, start - step);
+    end = Math.min(end, start + cap);
+  } else {
+    end = Math.min(totalRows, end + step);
+    start = Math.max(start, end - cap);
+  }
+  return { size: Math.max(0, end - start), start: end >= totalRows ? null : start };
 }
 
 /**

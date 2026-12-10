@@ -413,13 +413,32 @@ onComputerChange(() => {
 });
 
 const NO_SPANS: PathSpan[] = [];
+// A chat's list mounts a message's row again each time it scrolls back into view. The paths in a
+// text are found once and kept by the text (the last SPAN_TEXTS texts), not looked for at every mount.
+const SPAN_TEXTS = 300;
+/** The texts themselves are the keys, so the cache is also bounded by how much text it holds. */
+const SPAN_CHARS = 600_000;
+const spansByText = new Map<string, PathSpan[]>();
+let spanChars = 0;
 function spansOf(text: string): PathSpan[] {
+  const held = spansByText.get(text);
+  if (held) return held;
+  let spans = NO_SPANS;
   try {
-    return detectPaths(text);
+    spans = detectPaths(text);
   } catch {
     // Whatever the text, a message is still shown.
-    return NO_SPANS;
   }
+  // A text too long to keep is looked through each time; it is rare, and it must not empty the cache.
+  if (text.length > SPAN_CHARS / 4) return spans;
+  spansByText.set(text, spans);
+  spanChars += text.length;
+  while (spansByText.size > SPAN_TEXTS || spanChars > SPAN_CHARS) {
+    const oldest = spansByText.keys().next().value!;
+    spansByText.delete(oldest);
+    spanChars -= oldest.length;
+  }
+  return spans;
 }
 
 /**

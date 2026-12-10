@@ -316,11 +316,11 @@ export default function RunActivity() {
   const saved = useApp((state) => state.chats[chatId]?.runs[runId]);
   const running = useApp((state) => state.running[chatId]);
   const run = running?.id === runId ? running : saved;
-  const thinkingMode = useChatPrefs((prefs) => prefs.thinking);
   const showUpdates = useChatPrefs((prefs) => prefs.updates);
   const markdown = useChatPrefs((prefs) => prefs.markdown);
   const live = running?.id === runId && running?.status === "Working";
-  const thinking = thinkingMode !== "hide";
+  // The activity is the whole log: its thoughts show whatever Work in chat is set to.
+  const thinking = true;
   // A turn under way sends its thoughts' text only to a screen that watches them.
   useWatchedReasoning(chatId, live && thinking);
   const allBots = useBots();

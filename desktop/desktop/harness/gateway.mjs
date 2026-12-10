@@ -280,7 +280,9 @@ export class Gateway {
         // Stale tool output cleared and only the newest images sent, per session and in batches so
         // the cached prefix holds, as the Standard engine does (next-context.mjs).
         const retention = bridge ? this.nextTimings?.getRetention?.(bridge) : undefined;
-        fitNextRequest(body, api, bridge ? this.nextContexts?.state(bridge) ?? null : null, { cacheRetention: retention ?? "short" });
+        const fitted = fitNextRequest(body, api, bridge ? this.nextContexts?.state(bridge) ?? null : null, { cacheRetention: retention ?? "short" });
+        // Kept with the chat, so a restart of Botkins sends the same again (next-context.mjs).
+        if (bridge) this.nextContexts?.keep?.(bridge, fitted.changed);
         // The model sees one stable name for Botkins' tools, so its prompt cache holds across chats;
         // the engine gets its own names back in the answer.
         if (bridge) {

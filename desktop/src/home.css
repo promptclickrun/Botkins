@@ -21,16 +21,6 @@
   position: relative;
   z-index: 3;
 }
-.home-composer .composer {
-  min-height: 60px;
-  padding: 9px 9px 9px 12px;
-  border-radius: 22px;
-  background: var(--card);
-}
-:root:not([data-backdrop="clean"]) .home-composer .composer {
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-}
 .need-row .bot-avatar {
   flex: none;
 }
@@ -303,10 +293,6 @@
   width: min(320px, 100%);
   height: 34px;
 }
-.chats-page .chatgroup + .chatgroup,
-.chats-page .chatgroups-loose > .chatgroup + .chatgroup {
-  margin-top: 4px;
-}
 .chatgroups-loose {
   display: flex;
   flex-direction: column;
@@ -352,11 +338,11 @@
   background: none;
 }
 /* Shift+Click bulk selection (src/chatSelection.ts). A skipped row keeps the mark but greys out. */
-.chat-item:has(> .row.chatrow.picked) {
+.chat-item.picked {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   box-shadow: inset 3px 0 0 var(--accent);
 }
-.chat-item:has(> .row.chatrow.pick-skipped) {
+.chat-item.pick-skipped {
   background: var(--sunken);
   box-shadow: inset 3px 0 0 var(--line, var(--muted));
 }

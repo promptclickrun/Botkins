@@ -27,7 +27,7 @@ function chat() {
   const page = (extra: Message[] = []) => fresh({ id: "c", from: 0, total: messages.length + extra.length, messages: [...messages, ...extra], runs });
   return { page };
 }
-const prefs = { steps: "fold", thinking: "fold", updates: true, foldFinishedSteps: true, island: false } as const;
+const prefs = { work: "lines", updates: true } as const;
 function rows() {
   const view = useApp.getState().chats.c!;
   return chatTimeline({ messages: view.messages, from: view.from, runs: view.runs, running: null, live: {}, marks: {}, timeline: true, group: false, prefs, ownership: indexMessageOwnership(view.messages) });

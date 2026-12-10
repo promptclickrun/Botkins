@@ -1,0 +1,9 @@
+{
+  "about": "What a new chat's first request on the Botkins harness carries, and every later request carries again (test/context-budget.test.mjs). Raise a figure only on purpose, in the change that needs it; lower it when the text shrinks.",
+  "measured": "2026-12-09: 25 tools, 37,456 characters of tool definitions, 27,201 characters of system prompt (about 16,000 tokens together).",
+  "newChat": {
+    "alwaysLoadedTools": 25,
+    "toolDefinitionChars": 38000,
+    "systemPromptChars": 27500
+  }
+}

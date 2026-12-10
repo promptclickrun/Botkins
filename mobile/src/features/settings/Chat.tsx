@@ -6,7 +6,6 @@ import { useCan, useOnline, usePart, useSettings } from "@/state/hooks";
 import { COMPLETION_POSITIONS } from "@/features/chat/completion";
 import { api, attempt } from "@/state/link";
 import { BOT_TAPS } from "@/features/chat/habits";
-import { islandOn } from "@/features/chat/islandModel";
 import { type ChatPrefs, setChatPrefs, useChatPrefs } from "@/state/chatPrefs";
 import { type Prefs, setPrefs, usePrefs } from "@/state/prefs";
 import { type Href, router } from "expo-router";
@@ -14,7 +13,6 @@ import { ShieldCheck } from "lucide-react-native";
 import { brand, Group, IconTile, Label, Page, Row, space, T, useTheme } from "@/ui";
 import { APPROVAL_SHORT } from "./Settings";
 
-// Open is the island (src/features/chat/islandModel.ts): one live window per running turn. The setting is "Steps", never "Tools".
 const USAGE_LINE: { value: ChatPrefs["usageLineShows"]; label: string }[] = [
   { value: "tokens", label: "Tokens" },
   { value: "cost", label: "Tokens + cost" },
@@ -24,15 +22,11 @@ const BUSY_DELIVERY: { value: ChatPrefs["busyDelivery"]; label: string; subtitle
   { value: "queue", label: "Queue", subtitle: "Waits and sends after the current reply finishes" },
   { value: "interrupt", label: "Interrupt & send", subtitle: "Stops the current reply and sends right away" },
 ];
-const STEPS: { value: ChatPrefs["steps"]; label: string; subtitle: string }[] = [
-  { value: "folded", label: "Folded", subtitle: "Steps stay in the working rail" },
-  { value: "show", label: "Open", subtitle: "A live window of the newest steps" },
-  { value: "failed", label: "Failed only", subtitle: "Show only failed steps in the chat" },
-];
-const THINKING: { value: ChatPrefs["thinking"]; label: string; subtitle: string }[] = [
-  { value: "folded", label: "Folded", subtitle: "Chain of thought stays in the working rail" },
-  { value: "show", label: "Open", subtitle: "Latest thoughts, shown inline" },
-  { value: "hide", label: "Hidden", subtitle: "Not shown while a bot works" },
+// Work in chat (src/features/chat/fold.ts; the words are the desktop app's too). It replaced Steps and Thinking.
+const WORK: { value: ChatPrefs["work"]; label: string; subtitle: string }[] = [
+  { value: "off", label: "Off", subtitle: "No line under a reply. Hold a reply to see its work" },
+  { value: "lines", label: "Lines", subtitle: "One quiet line under a reply. Tap it for the steps" },
+  { value: "full", label: "Full", subtitle: "That line opened, with thoughts and steps" },
 ];
 const THREADS_MENU_MODES: { value: Prefs["threadsMenuMode"]; label: string; subtitle: string }[] = [
   { value: "auto-close", label: "Auto-close", subtitle: "Closes when you pick a chat" },
@@ -40,10 +34,7 @@ const THREADS_MENU_MODES: { value: Prefs["threadsMenuMode"]; label: string; subt
 ];
 
 /** Under the row's title: what the choice made does. */
-const choiceLine = (options: { value: string; label: string; subtitle: string }[], value: string, fallback: string) => {
-  const option = options.find((entry) => entry.value === value);
-  return value === "show" && option ? option.label + ": " + option.subtitle.charAt(0).toLowerCase() + option.subtitle.slice(1) : fallback;
-};
+const choiceLine = (options: { value: string; label: string; subtitle: string }[], value: string, fallback: string) => options.find((entry) => entry.value === value)?.subtitle ?? fallback;
 
 /** Auto-summarize: off, or every 5 to 30 turns (the computer's desktop/summaries.mjs). */
 const SUMMARY_TURNS = [0, ...Array.from({ length: 26 }, (_, i) => i + 5)].map((turns) => ({
@@ -94,11 +85,8 @@ export default function Chat() {
       <View>
         <Label>What a reply shows</Label>
         <Group>
-          <ChoiceMenu title="Steps" subtitle={choiceLine(STEPS, prefs.steps, "A bot's work in a turn")} value={prefs.steps} options={STEPS} onChange={(steps) => setChatPrefs({ steps })} />
-          <ChoiceMenu title="Thinking" subtitle={choiceLine(THINKING, prefs.thinking, "Chain of thought while a bot works")} value={prefs.thinking} options={THINKING} onChange={(thinking) => setChatPrefs({ thinking })} />
+          <ChoiceMenu title="Work in chat" subtitle={choiceLine(WORK, prefs.work, "A bot's steps and thinking")} value={prefs.work} options={WORK} onChange={(work) => setChatPrefs({ work })} />
           <Row title="Updates" subtitle="Interim messages land in the chat" toggled={prefs.updates} onToggle={(updates) => setChatPrefs({ updates })} />
-          {/* One-bot chats always fold a finished turn into the island's receipt; the switch is for group chats, and does nothing with Open there either. */}
-          {!islandOn({ ...prefs, group: true }) && <Row title="Fold finished steps" subtitle="In group chats, one line with elapsed time and step count" subtitleLines={2} toggled={prefs.foldFinishedSteps} onToggle={(foldFinishedSteps) => setChatPrefs({ foldFinishedSteps })} />}
           <Row title="Text streaming" subtitle="Show the reply as it's written" toggled={prefs.textStreaming} onToggle={(textStreaming) => setChatPrefs({ textStreaming })} />
           <Row title="Rich cards" subtitle="Charts, tables and suggested replies" toggled={prefs.richCards} onToggle={(richCards) => setChatPrefs({ richCards })} />
           <Row title="Timestamps" toggled={prefs.timestamps} onToggle={(timestamps) => setChatPrefs({ timestamps })} />

@@ -273,6 +273,8 @@ function childRow(ws, run, agent) {
   const intent =
     clip(scrub(agent.intent ?? ask?.intent), 200) ??
     (activeNested ? clip(scrub(activeNested.intent) ?? activeNested.name, 200) : undefined);
+  // The start of its answer once it finished, for the row's one-line preview (childWorkDetail sends all of it).
+  const resultPreview = status === "done" ? clip(scrub(ask?.reply ?? agent.result)?.trim(), 200) : undefined;
   return {
     id: agent.id,
     kind: ask ? "teammate" : agent.childWork ? "subagent" : "helper",
@@ -296,6 +298,10 @@ function childRow(ws, run, agent) {
     ...(agent.stoppable && { stoppable: true }),
     // The requests it waits on, by id: the worker's view shows them where it answers them.
     ...(open.length && { requests: open.map((view) => view.id) }),
+    // The worker that started it. Router workers under a listed parent roll up into it (childWorkList),
+    // so today only a row whose parent isn't in its run carries this.
+    ...(agent.parentAgentId && { parentAgentId: agent.parentAgentId }),
+    ...(resultPreview && { resultPreview }),
   };
 }
 

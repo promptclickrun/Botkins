@@ -12,7 +12,7 @@ import type { AgentRequest, Message, Run } from "../src/link/types";
 const T0 = 1_700_000_000_000;
 const at = (seconds: number) => T0 + seconds * 1000;
 const run = (more: Partial<Run> = {}): Run => ({ id: "r1", chatId: "c1", title: "Do the thing", time: at(0), status: "Completed", finished: at(30), ...more });
-const SHOW = { steps: "show", thinking: "show", foldFinishedSteps: false } as const;
+const SHOW = { work: "full" } as const;
 const input = (more: Partial<TimelineInput>): TimelineInput => ({ messages: [], from: 0, runs: {}, timeline: true, group: false, prefs: SHOW, ...more });
 const shape = (items: Item[]) =>
   items.map((item) => (item.kind === "message" ? (item.message.interim ? "interim" : item.message.role) + ":" + item.message.text : item.kind === "kept" ? "kept:" + item.line : item.kind === "open" ? "open:" + item.line + (item.again ? " [Continue]" : "") : item.kind));
@@ -48,7 +48,8 @@ test("a run that was kept going draws its earlier reply where it came, then the 
 test("while a kept-going run works, its earlier reply is already shown and the line is above the live text", () => {
   const working = run({ status: "Working", finished: undefined, continued: { count: 1, limit: 8, reason: "plan", open: 2 } });
   const shown = chatTimeline(input({ messages: [ask, first], running: working, live: { stream: "Drafting the summary" } }));
-  assert.deepEqual(shape(shown), ["user:Do the thing", "assistant:I read the notes.", "kept:↻ Kept going: 2 plan steps were open", "live", "fold"]);
+  // The turn's step and clock are the rail's live segment: no status row under the live text.
+  assert.deepEqual(shape(shown), ["user:Do the thing", "assistant:I read the notes.", "kept:↻ Kept going: 2 plan steps were open", "live"]);
 });
 
 test("a run that stopped with open steps says so, and only the newest offers Continue", () => {
@@ -63,7 +64,7 @@ test("a run that stopped with open steps says so, and only the newest offers Con
   const hand = run({ status: "Stopped", ending: "stopped", detail: "", plan: { open: 1, total: 2 }, stoppedOpen: true });
   assert.deepEqual(shape(chatTimeline(input({ messages: [ask], runs: { r1: hand } }))), ["user:Do the thing", "ended", "open:Stopped with 1 open step [Continue]"]);
   // A folded turn keeps the line too.
-  const folded = chatTimeline(input({ messages: [ask, first, last], runs: { r1: { ...stopped, continued: { count: 8, limit: 8, reason: "plan", open: 2 } } }, prefs: { foldFinishedSteps: true } }));
+  const folded = chatTimeline(input({ messages: [ask, first, last], runs: { r1: { ...stopped, continued: { count: 8, limit: 8, reason: "plan", open: 2 } } }, prefs: { work: "lines" } }));
   const lines = shape(folded).filter((line) => /^(kept|open):/.test(line));
   assert.deepEqual(lines, ["kept:↻ Kept going: 2 plan steps were open", "open:Stopped with 2 open steps [Continue]"]);
   assert.equal(folded.filter((item) => item.kind === "message" && item.message.role === "assistant").length, 2);

@@ -6,24 +6,24 @@ import { ChatDivider, TurnTag } from "./TurnRoute";
 import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./modelSwitch";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
-import { BookOpen, Check, CheckSquare, ChevronDown, ChevronRight, CircleAlert, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, Layers, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
+import { BookOpen, Check, CheckSquare, ChevronDown, ChevronRight, CircleAlert, RotateCcw, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, Layers, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
 import { memo, useContext, useEffect, useLayoutEffect, useRef, type ComponentRef, type ReactNode, type RefObject } from "react";
 import { findNodeHandle, Platform, ScrollView, Share, StyleSheet, Text, View, type ViewStyle } from "react-native";
-import { GestureDetector, useTapGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
 import { captureViewToFile, exportMessagePdf, hasNativeExport } from "../../../modules/botkins-export";
 import type { Artifact, Bot, Message, Run, Step } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
-import { useChat, useModels, usePart, useWatchedChat } from "@/state/hooks";
+import { useModels, usePart, useWatchedChat } from "@/state/hooks";
 import { agentCaption } from "@/features/projects/projectChat";
 import { chatRuns } from "./contextMath";
 import { chatLine, type CostRun, runningApi } from "./costMeter";
 import { api, attempt } from "@/state/link";
-import { usePrefs } from "@/state/prefs";
 import { showToast, useApp } from "@/state/store";
 import { bubbleFitsContent, resolveAgentBubble } from "./agentBubble";
 import { MessageTimestamp } from "./MessageDates";
 import { speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
+import { useFeedLook, useFeedWidth } from "./feedLook";
+import { SwipeTarget, TwiceTarget } from "./FeedTouch";
 import { ArtifactChips, InlineMedia, MediaCarousel } from "@/features/artifacts/ArtifactBits";
 import { openArtifact, saveToPhotos, useMessageAttachments, useMessageLinks } from "@/features/artifacts/data";
 import { groupGalleryParts, isVisualMedia, type MessagePart, visualMediaFromParts } from "@/features/artifacts/logic";
@@ -41,15 +41,11 @@ import { ProjectResultCard } from "@/features/projects/ProjectResultCard";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { useChatPeople } from "./ChatPeopleLook";
 import { authorOf, personTag, sideOf } from "./chatSides";
-import { myself } from "./people";
 import { PersonBadge } from "./PersonBadge";
 import { accentOf, type PersonLook } from "./personLook";
-import { DOUBLE_TAP_MS, select, selectionTouch, useSelecting } from "./selecting";
-import { inlineFoldLabel, runActivityMenuSummary } from "./fold";
-import { flipFold, FoldBody, type FoldHold, useOpenFolds } from "./FoldRow";
-import { flipIsland, IslandReceiptExpanded, receiptChip, receiptKey, useIslandOpen } from "./Island";
-import type { IslandEnding } from "./islandModel";
-import { IslandChip } from "./IslandChip";
+import { select, selectionTouch, useSelecting } from "./selecting";
+import { runActivityMenuSummary } from "./fold";
+import { type FoldHold, WorkStory } from "./FoldRow";
 import { answerText, type Ending, type Item } from "./turn";
 import { FACE_INDENT, mostIcon } from "./WorkRows";
 import { openLink } from "@/ui/LinkHold";
@@ -58,7 +54,6 @@ import type { MessageMenuActions } from "./messageMenu";
 import { reminderExcerpt, type ReminderWhen } from "./messageReminder";
 import { formatAsPlainText, formatForIMessage, shareableMarkdown, type CopyFormat } from "./messageExport";
 import { openMessageMenu } from "./messageMenuOpen";
-import { SwipeMessage } from "./SwipeMessage";
 export type { Item };
 
 /** What a held message's drawer can do beyond copying, selecting and reading: react, quote it in a reply, set a reminder, fork the chat from it, mark the chat unread, and pin the message. */
@@ -184,19 +179,19 @@ function CardHold({
 }) {
   const { colors } = useTheme();
   const cardRef = useRef<ComponentRef<typeof View>>(null);
-  const reading = useSpeakingNow((state) => !!speech && state.id === speech.id);
-  const words = speech ? readAloudText(message) : "";
   return (
     <MessageHold
-      onHold={() =>
+      onHold={() => {
+        // Read when the drawer opens: a card at rest follows no store for it.
+        const words = speech ? readAloudText(message) : "";
         holdMenu(message, index, actions, {
           copy: copyText(copyContent),
           copyFormat: copyContent ? copyInFormat(copyContent, title) : undefined,
           saveCardImage: () => void saveCardViewToPhotos(cardRef, colors.surface),
           activity,
           ...(speech && words && { read: () => speakText(speech.id, words, { botId: speech.botId }), stop: stopSpeech }),
-        }, reading)
-      }
+        }, !!speech && useSpeakingNow.getState().id === speech.id);
+      }}
     >
       <View ref={cardRef} collapsable={false}>
         {children}
@@ -206,43 +201,16 @@ function CardHold({
 }
 
 /**
- * Where a turn's work is shown: "Ran 2 commands ›", a quiet row on the chat with the icon of the
- * kind most of its steps are (WorkRows.tsx), in the work's column under the face. A tap opens the turn's activity.
- */
-export function WorkLine({ chatId, runId, label, steps, failed }: { chatId: string; runId: string; label: string; steps?: Step[]; failed?: boolean }) {
-  const { colors } = useTheme();
-  const Icon = mostIcon(steps ?? []);
-  return (
-    <Tap
-      onPress={() => router.push({ pathname: "/chat/activity", params: { chatId, runId } })}
-      feel="select"
-      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-      accessibilityLabel={label + ", show activity"}
-      style={{ ...workWidth, alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, paddingLeft: FACE_INDENT }}
-    >
-      <View style={{ width: 20, alignItems: "center" }}>
-        <Icon size={14} color={failed ? colors.danger : colors.muted} strokeWidth={2.2} />
-      </View>
-      <T variant="subhead" color={failed ? "danger" : "muted"} numberOfLines={1} style={{ flexShrink: 1 }}>
-        {label}
-      </T>
-      <ChevronRight size={13} color={colors.faint} strokeWidth={2.4} />
-    </Tap>
-  );
-}
-
-/**
- * Wraps a message's text: a double tap turns it into text a part of which can be selected.
- * The phone itself recognizes the double tap (two quick presses on a view don't both arrive: the
- * text's own gestures take the second). One tap does nothing here, so a link inside still opens on
- * a tap, and a hold still opens the menu.
+ * Wraps a message's text: a double tap turns it into text a part of which can be selected. The
+ * list recognizes the double tap (FeedTouch.tsx): two quick presses on a view don't both arrive as
+ * taps, since the text's own gestures take the second. One tap does nothing here, so a link inside
+ * still opens on a tap, and a hold still opens the drawer.
  */
 function DoubleTap({ id, children }: { id: string; children: ReactNode }) {
-  const twice = useTapGesture({ runOnJS: true, numberOfTaps: 2, maxDelay: DOUBLE_TAP_MS, onActivate: () => select(id) });
   return (
-    <GestureDetector gesture={twice}>
-      <View collapsable={false}>{children}</View>
-    </GestureDetector>
+    <TwiceTarget id={id} onTwice={() => select(id)}>
+      {children}
+    </TwiceTarget>
   );
 }
 
@@ -381,15 +349,15 @@ function Reactions({ message }: { message: Message }) {
  * timestamps on, the time is already there, so only the reply swipe is left; with no reply either,
  * the bubble is drawn as it is.
  */
-function SwipeRow({ message, actions, timestamps, children }: { message: Message; actions?: MessageActions; timestamps: boolean; children: ReactNode }) {
+function SwipeRow({ id, message, actions, timestamps, children }: { /** The row's own name in the list: the swipe moves the row a touch began on. */ id: string; message: Message; actions?: MessageActions; timestamps: boolean; children: ReactNode }) {
   const format = useContext(MessageTimestamp);
   const onReply = actions && message.text?.trim() ? () => actions.onReply(message.text) : undefined;
   const time = timestamps ? undefined : message.time;
   if (!onReply && !time) return <>{children}</>;
   return (
-    <SwipeMessage onReply={onReply} time={time} format={format}>
+    <SwipeTarget id={id} onReply={onReply} time={time} format={format}>
       {children}
-    </SwipeMessage>
+    </SwipeTarget>
   );
 }
 
@@ -578,7 +546,7 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
           <MessageHold onHold={(link) => holdMenu(message, index, actions, { copy: copyText(rest), copyFormat: copyInFormat(rest, speaker ? "Message from " + speaker : "Message"), select: () => select(id), link: link ? linkChoices(link, open) : undefined })}>
             <DoubleTap id={id}>
               <View style={{ backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
-                <Markdown text={rest} inline color={colors.onBubble} paths={paths} />
+                <Markdown text={rest} inline color={colors.onBubble} paths={paths} highlight={false} wrapCode={false} />
                 {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={{ borderRadius: 20, ...corner }} />}
               </View>
             </DoubleTap>
@@ -645,15 +613,16 @@ function ReadAloud({ id, text, botId }: { id: string; text: string; botId?: stri
 /** A bot's reply. A hold opens its drawer: reactions, Turn activity (when the turn did work), Reply, Fork from here, Mark unread, Pin message, Copy message, Read aloud (or Stop reading), Select text and Share. */
 function Reply({ message, index, id, botId, bot, title, markdown, actions, activity, paths, parts }: { message: Message; index: number; id: string; /** The bot that wrote it, for its own voice. */ botId?: string; bot?: Bot; title?: string; markdown: boolean; actions?: MessageActions; activity?: MessageMenuActions["activity"]; paths?: PathLinks; /** The text and its MEDIA: attachments in order, when it has any the computer knows. */ parts?: MessagePart[] }) {
   const { colors } = useTheme();
-  const agentMessages = usePrefs((prefs) => prefs.agentMessages);
-  const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
-  const reading = useSpeakingNow((state) => state.id === id);
+  const { agentMessages, agentBubbleColor, highlight, wrapCode } = useFeedLook();
+  const feedWidth = useFeedWidth();
   const selecting = useSelecting((state) => state.id === id);
   const open = useMessageLink();
   const asBubble = agentMessages === "bubbles" && !!message.text.trim();
   const bubble = asBubble ? resolveAgentBubble(bot?.bubbleColor, agentBubbleColor, colors.surface, colors.ink) : null;
   const textColor = bubble?.isCustom ? bubble.textColor : undefined;
   const fits = bubbleFitsContent(message.text, !!parts?.some((part) => part.kind !== "text"));
+  // On the canvas a reply's text is as wide as the list's rows, so a table in it is drawn once. A bubble's width is its own.
+  const tableWidth = bubble || feedWidth <= 0 ? undefined : feedWidth;
   const wrapBubble = (body: ReactNode) =>
     bubble ? (
       <View
@@ -700,7 +669,8 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
           stop: stopSpeech,
           share: () => void Share.share({ message: message.text }).catch(() => {}),
           link: link ? linkChoices(link, open) : undefined,
-        }, reading)
+          // Read when the drawer opens: a reply at rest follows no store for it.
+        }, useSpeakingNow.getState().id === id)
       }
     >
       <DoubleTap id={id}>
@@ -714,7 +684,7 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
                 <View style={{ gap: space.md }}>
                   {display.map((part, at) =>
                     part.kind === "text" ? (
-                      <Markdown key={at} text={part.text} plain={!markdown} color={textColor} paths={paths} />
+                      <Markdown key={at} text={part.text} plain={!markdown} color={textColor} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id + ":" + at} width={tableWidth} />
                     ) : part.kind === "gallery" ? (
                       <MediaCarousel key={`g:${at}:${part.items[0]?.id ?? at}`} items={part.items} allItems={allVisual} />
                     ) : (
@@ -725,7 +695,7 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
               );
             })()
           ) : (
-            <Markdown text={message.text} plain={!markdown} color={textColor} paths={paths} />
+            <Markdown text={message.text} plain={!markdown} color={textColor} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id} width={tableWidth} />
           ),
         )}
       </DoubleTap>
@@ -733,13 +703,7 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
   );
 }
 
-/** A finished turn's chip under its reply: done, or how it ended (stopped, failed), with the outcome spoken first. */
-function receiptChipProps(fold: { run: Run; line: string; ending?: IslandEnding }) {
-  const { state, spoken } = receiptChip(fold.run, fold.line, fold.ending);
-  return { state, spoken };
-}
-
-/** Reply footer: Read aloud, timestamp, and an optional inline folded completion trigger that expands in place. */
+/** Reply footer: Read aloud and the time, and under them the turn's quiet line (FoldRow.tsx), which opens in place. */
 function ReplyFooter({
   chatId,
   itemKey,
@@ -747,8 +711,6 @@ function ReplyFooter({
   speaker,
   timestamps,
   fold,
-  bot,
-  bots,
   holdFold,
 }: {
   chatId: string;
@@ -757,114 +719,37 @@ function ReplyFooter({
   speaker?: string;
   timestamps: boolean;
   fold?: Extract<Item, { kind: "fold" }>;
-  bot?: Bot;
-  bots: Map<string, Bot>;
   holdFold?: FoldHold;
 }) {
-  const { colors } = useTheme();
   const spoken = message.actionCard ? "" : readAloudText(message);
   const showReadAloud = !!spoken;
   const showStamp = timestamps && !!message.time;
-  // The receipt has its own key and starts folded to its one row, whatever Steps and Thinking are set to.
-  const foldKey = fold ? (fold.island ? receiptKey(chatId, fold.run.id) : chatId + ":" + fold.run.id) : "";
-  const openIsland = useIslandOpen(foldKey, !!fold?.run.steps?.some((step) => step.status === "Failed"), true);
-  const openFold = useOpenFolds((state) => !!(fold && !fold.island && state[foldKey]));
-  const open = fold?.island ? openIsland : openFold;
-  // A turn that ended while this chat was open animates into its done chip; one from history is drawn still.
-  const fresh = useRef(!!fold?.island && useApp.getState().running[chatId]?.id === fold.run.id).current;
-  const lineRef = useRef<ComponentRef<typeof View>>(null);
-  const wholeRef = useRef<ComponentRef<typeof View>>(null);
-  const wasRef = useRef<number | null>(null);
-
-  const flipCurrent = () => {
-    if (!fold) return;
-    if (fold.island) flipIsland(foldKey, open);
-    else flipFold(foldKey);
-  };
-  const toggle = () => {
-    if (!fold) return;
-    const at = lineRef.current;
-    if (!at || !holdFold) return flipCurrent();
-    at.measureInWindow((_x, y) => {
-      wasRef.current = y;
-      flipCurrent();
-    });
-  };
-  useLayoutEffect(() => {
-    const before = wasRef.current;
-    if (before === null || !holdFold) return;
-    wasRef.current = null;
-    lineRef.current?.measureInWindow((_x, top) => wholeRef.current?.measureInWindow((_x2, y, _w, height) => holdFold({ was: before, top, bottom: y + height })));
-  }, [open, holdFold]);
-
   if (!showReadAloud && !showStamp && !fold) return null;
-  // With the island, the receipt is its done chip or finished card under the line, not words on it.
-  const inline = fold && !fold.island ? inlineFoldLabel(fold) : null;
-  const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <View ref={wholeRef} collapsable={false}>
-      <View ref={lineRef} collapsable={false} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 28 }}>
-        {showReadAloud && <ReadAloud id={chatId + ":" + itemKey} text={spoken} botId={speaker} />}
-        {showStamp && <Stamp time={message.time} align="flex-start" />}
-        {fold && inline && (
-          <>
-            {(showReadAloud || showStamp) && (
-              <T variant="footnote" color="faint" importantForAccessibility="no">
-                ·
-              </T>
-            )}
-            <Tap
-              onPress={toggle}
-              feel="select"
-              sink={0.98}
-              hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
-              accessibilityLabel={fold.line + (open ? ", hide work" : ", show work")}
-              accessibilityState={{ expanded: open }}
-              style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 28, flexShrink: 1 }}
-            >
-              {inline.failed ? (
-                <CircleAlert size={13} color={colors.danger} strokeWidth={2.5} />
-              ) : (
-                <Check size={13} color={colors.success} strokeWidth={2.8} />
-              )}
-              <T
-                variant="footnote"
-                color={inline.failed ? "danger" : "muted"}
-                numberOfLines={1}
-                style={{ flexShrink: 1, fontVariant: ["tabular-nums"] }}
-              >
-                {inline.label}
-              </T>
-              <Chevron size={12} color={inline.failed ? colors.danger : colors.faint} strokeWidth={2.6} />
-            </Tap>
-          </>
-        )}
-      </View>
-      {fold?.island ? (
-        open ? (
-          <IslandReceiptExpanded chatId={chatId} bot={bot} run={fold.run} line={fold.line} ending={fold.ending} onClose={toggle} />
-        ) : (
-          <IslandChip {...receiptChipProps(fold)} label={fold.line} fresh={fresh} onPress={toggle} hint="Shows the steps" />
-        )
-      ) : fold && open ? (
-        <FoldBody chatId={chatId} run={fold.run} entries={fold.entries} bot={bot} bots={bots} />
-      ) : null}
+    <View>
+      {(showReadAloud || showStamp) && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 28 }}>
+          {showReadAloud && <ReadAloud id={chatId + ":" + itemKey} text={spoken} botId={speaker} />}
+          {showStamp && <Stamp time={message.time} align="flex-start" />}
+        </View>
+      )}
+      {fold && (
+        <View style={workWidth}>
+          <WorkStory chatId={chatId} item={fold} hold={holdFold} />
+        </View>
+      )}
     </View>
   );
 }
 
 export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, onSend, onDraft, onOpenChat, actions, holdFold, replyRef, continues = false, highlightSeq = 0 }: { replyRef?: RefObject<ComponentRef<typeof View> | null>; item: Extract<Item, { kind: "message" }>; chatId: string; group: boolean; bots: Map<string, Bot>; /** It follows a message by the same person: no name or badge again. */ continues?: boolean; onSend: (text: string) => void; /** Text a custom view hands over, for the message box. */ onDraft?: (text: string) => void; onOpenChat?: (chatId: string) => void; actions?: MessageActions; holdFold?: FoldHold; highlightSeq?: number }) {
-  const rich = useChatPrefs((prefs) => prefs.richCards);
-  const markdown = useChatPrefs((prefs) => prefs.markdown);
-  const timestamps = useChatPrefs((prefs) => prefs.timestamps);
+  // The chat's settings and the chat itself come from the list, read once for all its rows (feedLook.ts).
+  const { rich, markdown, timestamps, me, chatBotId: chatBot, projectChat, usageLine } = useFeedLook();
   const { message, run, end, latest } = item;
   // Whose voice reads it: the bot that wrote it, or the chat's bot.
-  const chat = useChat(chatId);
-  const chatBot = chat?.botId;
   const speaker = message.botId ?? chatBot;
   // Someone else's message is on the left, with their name and badge (chatSides.ts).
   const people = useChatPeople();
-  const me = myself(usePart("meta"));
   // Paths the computer knows become links, and a reply's MEDIA: attachments are drawn where they were
   // written (under the text in the person's own message). A reply still
   // being written is left alone until it ends, so half a path is never asked about.
@@ -889,8 +774,8 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     const author = authorOf(message);
     const person = side === "left" ? (people.get(author) ?? { id: author, name: personTag(message, undefined, me, people) }) : undefined;
     return (
-      <SwipeRow message={message} actions={actions} timestamps={timestamps}>
-        <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} agentBots={chat?.projectChat ? bots : undefined} />
+      <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps}>
+        <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} agentBots={projectChat ? bots : undefined} />
       </SwipeRow>
     );
   }
@@ -935,7 +820,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       ) : message.voiceCaption ? (
         <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} />
       ) : message.textFromCards && message.a2uiSurfaces?.length ? null : (
-        <SwipeRow message={message} actions={actions} timestamps={timestamps}>
+        <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps}>
           <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={links.parts} />
         </SwipeRow>
       )}
@@ -960,7 +845,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
           {routerLabel(message.router)}
         </T>
       )}
-      {end && run && <UsageLine chatId={chatId} run={run as CostRun} />}
+      {usageLine && end && run && <UsageLine chatId={chatId} run={run as CostRun} />}
       {/* A proactive alert: what the bot offers to do, and "Not now". */}
       {!!message.alert && !!speaker && <AlertActions botId={speaker} alert={message.alert} chatId={chatId} />}
       <ReplyFooter
@@ -970,8 +855,6 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         speaker={speaker}
         timestamps={timestamps}
         fold={item.fold}
-        bot={speakerBot}
-        bots={bots}
         holdFold={holdFold}
       />
       {end && run && <Cards run={run} latest={latest} rich={rich} onSend={onSend} onDraft={onDraft} message={message} index={item.index} actions={actions} activity={activityAction} title={exportTitle} />}
@@ -985,11 +868,11 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
  * copied, exported, read aloud or sent to a model.
  */
 function UsageLine({ chatId, run }: { chatId: string; run: CostRun }) {
-  const on = useChatPrefs((prefs) => prefs.usageLine);
+  // Mounted only while the setting is on (MessageRow): with it off a reply reads none of this.
   const shows = useChatPrefs((prefs) => prefs.usageLineShows);
   const recent = usePart("runs");
   const view = useWatchedChat(chatId);
-  if (!on || run.status === "Working") return null;
+  if (run.status === "Working") return null;
   const chatApi = shows === "cost" ? runningApi(chatRuns(chatId, recent, view?.runs) as CostRun[]).get(run.id) : undefined;
   const line = chatLine(run, shows, chatApi);
   if (!line) return null;
@@ -1028,33 +911,42 @@ export function OpenNote({ line, again, onSend }: { line: string; again: boolean
 }
 
 /**
- * A turn that ended without finishing, in one line: how it ended and why, in the desktop app's
- * words ("Needs you · …", "Interrupted · …", "Stopped · Reply stopped."), or "Timed out". The
- * newest such turn offers Try again, which sends its message again.
+ * A turn that ended without finishing: one muted sentence that says why, in the desktop app's words,
+ * and Try again on the newest such turn (a text button, which sends its message again). No box:
+ * finished work is text. When the turn's line already says how it ended ("Stopped after 3m 10s",
+ * `lined`), the sentence is the reason alone; otherwise it leads with how, beside a warning mark.
  */
-export function EndedNote({ run, ending, retry }: { run: Run; ending: Ending; retry: boolean }) {
+export function EndedNote({ run, ending, retry, lined = false }: { run: Run; ending: Ending; retry: boolean; lined?: boolean }) {
   const { colors } = useTheme();
-  const line = ending.label + " · " + ending.detail;
-  if (ending.kind === "stopped")
-    return (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 32 }} accessibilityLabel={line}>
-        <CirclePause size={14} color={colors.faint} strokeWidth={2.3} />
-        <T variant="footnote" color="faint" numberOfLines={2} style={{ flexShrink: 1 }}>
-          {ending.label}
-        </T>
-        {retry && <Button title="Try again" size="sm" variant="ghost" onPress={() => void attempt(api.retry(run.id))} />}
-      </View>
-    );
-  const soft = ending.kind === "failed" ? colors.dangerSoft : colors.warningSoft;
-  const tone = ending.kind === "failed" ? "danger" : "warning";
-  const Icon = ending.kind === "timed-out" ? TimerOff : CircleAlert;
+  const line = lined ? ending.detail : ending.label + " · " + ending.detail;
+  const tone = ending.kind === "failed" || ending.kind === "timed-out" ? colors.danger : colors.muted;
+  const Icon = ending.kind === "timed-out" ? TimerOff : ending.kind === "stopped" ? CirclePause : CircleAlert;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, paddingLeft: space.lg, borderRadius: radius.lg, backgroundColor: soft }} accessible={!retry} accessibilityLabel={line}>
-      <Icon size={18} color={colors[tone]} strokeWidth={2.3} />
-      <T variant="subhead" color={tone} numberOfLines={3} style={{ flex: 1 }}>
-        {line}
-      </T>
-      {retry && <Button title="Try again" size="sm" variant="secondary" onPress={() => void attempt(api.retry(run.id))} />}
+    <View style={[workWidth, { gap: 2 }]}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }} accessible accessibilityLabel={line}>
+        {!lined && (
+          <View style={{ paddingTop: 3 }}>
+            <Icon size={14} color={tone} strokeWidth={2.3} />
+          </View>
+        )}
+        <T variant="subhead" color="muted" numberOfLines={3} style={{ flexShrink: 1, fontSize: 14, lineHeight: 20 }}>
+          {line}
+        </T>
+      </View>
+      {retry && (
+        <Tap
+          onPress={() => void attempt(api.retry(run.id))}
+          feel="select"
+          accessibilityRole="button"
+          accessibilityLabel="Try again"
+          style={{ alignSelf: "flex-start", minHeight: 44, minWidth: 44, flexDirection: "row", alignItems: "center", gap: 6 }}
+        >
+          <RotateCcw size={15} color={colors.ink} strokeWidth={2.3} />
+          <T variant="subhead" weight="600" color="ink">
+            Try again
+          </T>
+        </Tap>
+      )}
     </View>
   );
 }

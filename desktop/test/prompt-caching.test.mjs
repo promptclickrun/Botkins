@@ -419,6 +419,19 @@ test("a bot is told how working notes work when it has a task or a project to no
   assert.doesNotMatch(log.sent.at(-1)[1], /your tools changed/, "and nothing about its tools the first time");
 });
 
+test("with deferred loading, a chat that begins is told nothing about its tools: its tool list says it all", async (t) => {
+  const { ws, specs, log } = setup(t);
+  ws.setPreferences({ toolLoading: "deferred" });
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "First");
+  await ws.send(chatId, "Second");
+  assert.ok(specs[0].tools.some((tool) => tool.name === "tool_search"), "the session finds tools on demand");
+  const sent = log.sent.filter(([id]) => id === chatId).map(([, prompt]) => prompt);
+  // Nothing came or went: the first message is the person's own words, and so is the second.
+  assert.equal(sent[0], "First");
+  assert.equal(sent[1], "Second");
+});
+
 test("with deferred loading, a person's turn after a task's keeps the session's tool list: their tools join on demand, told once", async (t) => {
   const { ws, specs, log } = setup(t);
   ws.setPreferences({ toolLoading: "deferred" });

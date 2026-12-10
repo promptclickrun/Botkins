@@ -1,5 +1,13 @@
 // Chat display is a preference of the viewer, including when it connects to another host.
+import { isWorkInChat, workFromPair, type WorkInChat } from "./shared/workStory.ts";
+
 export type ChatDisplay = {
+  /**
+   * Settings › Chat › Work in chat (shared/workStory.ts): Off, no line under a reply; Lines (the
+   * default), one quiet line a click opens; Full, that line open. It replaced Steps and Thinking,
+   * which stay below for an older computer that still reads them (and are derived from it).
+   */
+  work: WorkInChat;
   completionPosition: "latest" | "beginning";
   /** How a turn's steps show in the chat. Open is the live island (ActivityIsland.tsx); the activity rail always keeps all of them. */
   steps: "folded" | "open" | "failed";
@@ -12,7 +20,7 @@ export type ChatDisplay = {
   /** What sending a message while a reply is running does by default. Steer is the default. */
   busyDelivery: "steer" | "queue" | "interrupt";
 };
-type Saved = Omit<Partial<ChatDisplay>, "steps" | "thinking"> & { steps?: unknown; thinking?: unknown; stepsPicked?: boolean; thinkingPicked?: boolean; foldTools?: boolean; showThinking?: boolean };
+type Saved = Omit<Partial<ChatDisplay>, "steps" | "thinking" | "work"> & { work?: unknown; steps?: unknown; thinking?: unknown; stepsPicked?: boolean; thinkingPicked?: boolean; foldTools?: boolean; showThinking?: boolean };
 const key = "botkins.chatDisplay";
 /**
  * Folded (one quiet line per turn, the full activity a click deeper) is the default for Steps and
@@ -36,7 +44,10 @@ export function settleChatDisplay(saved: Saved, showThinking = true): ChatDispla
     ? oldThinking === "folded" || oldThinking === "hidden" ? oldThinking : "open"
     : showThinking === false ? "hidden" : oldThinking === "hidden" ? "hidden" : "folded";
   const oldOpen = (oldSteps === "every" && saved.stepsPicked === true) || oldSteps === "open";
+  // Work in chat: the one saved since it came, else the old pair as settled here (Open steps or thinking is Full).
+  const work: WorkInChat = isWorkInChat(saved?.work) ? saved.work : workFromPair(steps, thinking);
   return {
+    work,
     completionPosition: saved?.completionPosition === "beginning" ? "beginning" : "latest",
     steps,
     thinking,

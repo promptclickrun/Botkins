@@ -6,6 +6,69 @@ The DejaVu Serif font includes the Bitstream Vera license.
 See the license files in assets/fonts and design/botkins-kit/fonts.
 
 The provider icons include artwork from T3 Code. Each provider owns its marks.
+The pull request view is adapted from T3 Code's pull request code. Each file below uses the
+T3 Code license below:
+- desktop/src/shared/pullRequest.ts (the computer's app's shared file, built into this app): states,
+  checks, reviews, words and the bounded word diff, from apps/web/src/components/pullRequest/
+  pullRequestPresentation.tsx, pullRequestIcons.tsx, apps/mobile/src/features/pull-requests/
+  pullRequestStatus.ts and the word diff limits of apps/mobile/src/features/review/nativeReviewDiffAdapter.ts.
+- src/features/pane/PullRequestSheet.tsx: the header and tabs, from apps/web/src/components/pullRequest/
+  PullRequestDetailLayout.tsx and apps/mobile/src/features/pull-requests/PullRequestRouteScreen.tsx.
+- src/features/chat/PullRequestCard.tsx: a chat's pull request rows, from apps/mobile/src/features/threads/
+  LinkedPullRequestList.tsx and apps/web/src/components/pullRequest/PullRequestListRow.tsx.
+
+The chat composer adapts design and code from T3 Code's phone app:
+- src/features/chat/composerLayout.ts and src/features/chat/Composer.tsx, from
+  apps/mobile/src/components/ComposerSurface.tsx, ComposerToolbar.tsx,
+  ComposerAttachmentStrip.tsx, and apps/mobile/src/features/threads/ThreadComposer.tsx,
+  ComposerAttachmentButton.tsx and compactEditorInsets.ts.
+- src/features/chat/Suggestions.tsx (the list), from
+  apps/mobile/src/features/threads/ComposerCommandPopover.tsx.
+- src/features/models/ModelPicker.tsx (its rows and provider headings), from
+  apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx, ThreadSettingsRows.tsx and
+  ThreadSettingsSheet.tsx.
+- src/features/chat/pasteInput.tsx (wrapping the message box's field in the paste package and reading
+  its pictures), from apps/mobile/src/native/T3ComposerEditor.tsx and
+  apps/mobile/src/lib/useNativePaste.ts.
+
+The Threads list adapts design and code from T3 Code's phone app:
+- src/features/chat/threadItems.ts (one flat array of typed items with stable keys, compared by
+  content), from apps/mobile/src/features/threads/threadListV2.ts.
+- src/features/chat/ChatBoard.tsx (the recycling list and its props), from
+  apps/mobile/src/features/home/HomeScreen.tsx.
+- src/features/chat/ThreadRows.tsx (a row's proportions), from
+  apps/mobile/src/features/threads/thread-list-v2-items.tsx and
+  apps/mobile/src/components/ui/ListRow.tsx, ListRowLayout.tsx and listMetrics.ts.
+- src/features/chat/threadBoard.ts (rows that take on gesture work only near a touch), from
+  apps/mobile/src/features/home/swipe-row-activation.ts and thread-swipe-actions.tsx.
+- src/features/chat/ChatList.tsx (the search field's pill), from
+  apps/mobile/src/components/ui/SearchField.tsx.
+
+The open chat's list follows T3 Code's thread feed. These files adapt its code or its design
+(from apps/mobile/src/features/threads/ThreadFeed.tsx, threadFeedEndFollow.ts and
+pending-thread-feed.ts, and packages/client-runtime/src/state/threadHistoryAutoLoad.ts):
+src/features/chat/ChatFeed.tsx, src/features/chat/feedModel.ts and
+src/features/chat/feedTimeline.ts.
+
+The rail over the message box and the Agents sheet adapt design and code from T3 Code's phone app:
+- src/features/chat/ContextRail.tsx (the glass capsule, its segments and hairlines, how a segment
+  fades in and out and the capsule's width follows), from
+  apps/mobile/src/features/threads/floating-working-control.tsx and
+  apps/mobile/src/features/devices/device-preview-button.tsx, with the shared segment rules in
+  ../desktop/src/shared/contextRail.ts from the subagent pill segment of
+  packages/client-runtime/src/state/threadSubagents.ts.
+- src/features/chat/workers.tsx (the Agents sheet and its rows), from
+  apps/mobile/src/features/threads/ThreadAgentsSheet.tsx and SubagentRow.tsx.
+
+A chat's files (src/features/files/) are adapted from T3 Code's file tree, under the T3 Code license
+below:
+- src/features/files/FilesScreen.tsx from apps/mobile/src/features/files/FileTreeBrowser.tsx (rows of
+  at least 46 points in a recycling list, the indent and the loading mark).
+- src/features/files/data.ts from apps/mobile/src/features/files/useFileTreeEntries.ts (folders read
+  when they open) and apps/web/src/components/files/useDirectoryEntries.ts (four reads at once).
+- ../desktop/src/shared/fileTree.ts (re-exported as src/features/files/tree.ts) from
+  apps/mobile/src/features/files/fileTree.ts and apps/web/src/components/files/ProjectFilePicker.logic.ts.
+- link-host/workspace-paths.mjs (the find's ranking) from apps/web/src/components/files/ProjectFilePicker.logic.ts.
 
 MIT License
 
@@ -34,6 +97,30 @@ QR Code Generator for JavaScript
 MIT License
 
 Copyright (c) 2009 Kazuhiko Arase
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+expo-paste-input (paste of pictures into the message box; a native module in the app)
+
+MIT License
+
+Copyright (c) 2026 Arunabh Verma
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -295,56 +295,7 @@ header {
   font-size: calc(13px * var(--text-scale));
 }
 
-/* The composer: one soft pill. + at the left, model and send at the right. In a chat it is a
-   glass card floating over the messages (canvas.css). */
-.composer {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  display: flex;
-  align-items: flex-end;
-  padding: 7px;
-  gap: 4px;
-  min-height: 52px;
-}
-.composer:focus-within {
-  border-color: var(--line-strong);
-}
-.composer textarea {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  background: transparent;
-  resize: none;
-  max-height: 160px;
-  field-sizing: content;
-  padding: 8px 6px;
-  line-height: 1.45;
-  align-self: center;
-}
-.composer textarea:focus-visible {
-  outline: none;
-}
-.composer textarea::placeholder {
-  color: var(--faint);
-}
-.send {
-  width: 36px;
-  height: 36px;
-  flex: none;
-  border-radius: 50%;
-  padding: 0;
-  background: var(--accent);
-  color: var(--on-accent);
-}
-.send:hover {
-  background: var(--accent);
-}
-.send:disabled {
-  background: transparent;
-  color: var(--faint);
-  filter: none;
-}
+/* The composer's look (shell, field, buttons) is in composer.css. */
 section + section,
 .content h1 + section,
 .content > section:not(.hero) {
@@ -969,24 +920,6 @@ article.user {
 article.user b,
 article.user a {
   color: var(--bubble-ink, var(--muted));
-}
-.composer-model {
-  color: var(--muted);
-  width: 36px;
-  height: 36px;
-  flex: none;
-  padding: 0;
-  border-radius: 50%;
-}
-.composer-model:hover,
-.composer-model:focus-visible {
-  color: var(--ink);
-  background: var(--hover);
-  filter: none;
-}
-/* The provider's mark on the model button is drawn in the text color, as on the phone. */
-.composer-model .provider-icon {
-  color: var(--ink);
 }
 .aliases {
   display: inline !important;

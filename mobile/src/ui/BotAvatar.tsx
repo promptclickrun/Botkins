@@ -290,6 +290,11 @@ export type BotAvatarProps = {
    * screen can't be seen, or whose app isn't active, holds still by itself.
    */
   animated?: boolean;
+  /**
+   * Holds everything still, the typing dots of a working state too. The Threads list passes it: a
+   * list holds still, and `animated={false}` alone leaves the dots moving (as other callers rely on).
+   */
+  still?: boolean;
   /** Kept so older callers compile; corner badges have been removed. */
   badge?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -680,7 +685,7 @@ function AnimatedAvatar({
   return <View style={style}>{figure}</View>;
 }
 
-export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated: asked, style }: BotAvatarProps) {
+export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated: asked, still, style }: BotAvatarProps) {
   const screenMoves = useAvatarMotion();
   const animations = usePrefs((prefs) => prefs.avatarAnimations);
   const installed = useFaces();
@@ -690,10 +695,10 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
   const clip: BotkinClip = CLIPS[CLIP_FOR[state] ?? "idle"];
   const eyes = clip.eyes === "oval" ? look.eyes : clip.eyes;
   const reducedMotion = useReducedMotion();
-  const moves = avatarCanMove(animations, reducedMotion, asked ?? screenMoves);
+  const moves = !still && avatarCanMove(animations, reducedMotion, asked ?? screenMoves);
   const working = isWorkingState(state);
   const dots = working ? typingDotSize(size) : null;
-  const dotsMove = !!dots && animations && !reducedMotion;
+  const dotsMove = !!dots && animations && !reducedMotion && !still;
 
   if (!moves && !dotsMove) {
     return <StillAvatar look={look} clip={clip} eyes={eyes} state={state} inner={size} dots={dots} style={style} />;

@@ -36,7 +36,7 @@ const countedStore = {
 const { LiveTurn } = phoneModule("../src/features/chat/LiveTurn", {
   "@/state/store": countedStore, "react-native": native, "@/ui": { Markdown, T: "T", space: { sm: 8 }, useTheme: () => ({ colors: { surface: "#ffffff", ink: "#111111", line: "#e5e5e5" } }) }, "@/state/chatPrefs": prefs,
   "@/state/prefs": { usePrefs: (sel: (p: { agentMessages: string; agentBubbleColor: string }) => unknown) => sel({ agentMessages: "canvas", agentBubbleColor: "theme" }) },
-  "@/state/hooks": { useChatActivity: () => "talking", activityLabel: () => "Replying" }, "./bits": {}, "./Aside": { Aside: "Aside" }, "./WorkRows": {},
+  "@/state/hooks": { useChatActivity: () => "talking", activityLabel: () => "Replying" }, "./Aside": { Aside: "Aside" }, "./LiveThought": { LiveThought: "LiveThought" },
 });
 
 for (const [on, otherWork] of [[true, false], [true, true], [false, false]]) {
@@ -48,7 +48,7 @@ for (const [on, otherWork] of [[true, false], [true, true], [false, false]]) {
     backend.changed();
     client.watch([mine.id]);
     await start();
-    const item = { kind: "live", bodyMode: "raw", key: "reply", text: "", thinking: "", steps: [] } as const;
+    const item = { kind: "live", bodyMode: "raw", key: "reply", text: "", thinking: "" } as const;
     const bots = new Map();
     let historyRenders = 0;
     function History() {
@@ -56,11 +56,10 @@ for (const [on, otherWork] of [[true, false], [true, true], [false, false]]) {
       historyRenders++;
       return null;
     }
-    const island = { kind: "fold", live: true, run: { id: "turn", time: Date.now(), status: "Working", steps: [] } };
     let clockRenders = 0;
     let draws = 0;
     const screen = await mount(el(Fragment, null, el(History),
-      el(Profiler, { id: "working", onRender: () => { clockRenders++; } }, el(WorkingChat, { chatId: mine.id, item: island })),
+      el(Profiler, { id: "working", onRender: () => { clockRenders++; } }, el(WorkingChat, { chatId: mine.id })),
       el(Profiler, { id: "reply", onRender: () => { draws++; } }, el(LiveTurn, { chatId: mine.id, bots, group: false, item }))));
     t.after(screen.unmount);
     await act(async () => {
@@ -122,24 +121,30 @@ for (const [on, otherWork] of [[true, false], [true, true], [false, false]]) {
 }
 
 
-test("scrolling the island out of view stops its shimmer and clock while the chat stays focused", async (t) => {
-  const { mine, start, advance, timers } = await setup(t);
+test("the rail's live segment shimmers and ticks only while the turn runs: once it ended, both stop", async (t) => {
+  const { backend, mine, start, advance, timers } = await setup(t);
+  backend.state.streams[mine.id] = "Ready ";
+  backend.changed();
   await start();
-  const item = { kind: "fold", live: true, run: { id: "island", time: Date.now(), steps: [], status: "Working" } };
-  const card = (inView: boolean) => el(WorkingChat, { chatId: mine.id, item, inView });
-  const screen = await mount(card(true));
+  await act(() => advance(100));
+  const screen = await mount(el(WorkingChat, { chatId: mine.id }));
   t.after(screen.unmount);
   await act(async () => {
     for (const view of screen.root.root.findAll((node) => node.type === "View" && typeof node.props.onLayout === "function")) {
       view.props.onLayout({ nativeEvent: { layout: { width: 120 } } });
     }
   });
-  assert.ok(timers.snapshot().active.includes("ui/shimmerSteps.ts"));
-  await act(async () => screen.root.update(card(false)));
+  assert.ok(timers.snapshot().active.includes("ui/shimmerSteps.ts"), "the words shimmer while the bot is on it");
+  assert.ok(timers.snapshot().active.includes("features/chat/useElapsedClock.ts"), "and the clock ticks");
+  // The reply lands and the turn ends: the segment leaves the rail with its moving parts.
+  delete backend.state.streams[mine.id];
+  mine.messages.push({ role: "assistant", text: "Ready." });
+  backend.changed();
+  await act(() => advance(200));
   timers.reset();
   for (let n = 0; n < 500; n++) await act(() => advance(20));
   const { fired, active } = timers.snapshot();
-  t.diagnostic(JSON.stringify({ hiddenShimmerTicks: fired["ui/shimmerSteps.ts"] ?? 0, hiddenClockTicks: fired["features/chat/useElapsedClock.ts"] ?? 0 }));
+  t.diagnostic(JSON.stringify({ shimmerTicksAfter: fired["ui/shimmerSteps.ts"] ?? 0, clockTicksAfter: fired["features/chat/useElapsedClock.ts"] ?? 0 }));
   assert.equal(fired["ui/shimmerSteps.ts"] ?? 0, 0);
   assert.equal(fired["features/chat/useElapsedClock.ts"] ?? 0, 0);
   assert.deepEqual(active, ["link/client.ts", "ui/avatarRest.ts"]);

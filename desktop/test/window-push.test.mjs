@@ -447,3 +447,46 @@ test("one hundred growing reply updates send each new character once and keep co
   pending();
   assert.deepEqual(page.held.state.streams, state.streams);
 });
+
+test("a running turn's thinking goes as appends, like reply text, and the window ends up with the same state", () => {
+  const state = makeState({ chats: 3, messages: 3, steps: 2 });
+  state.thinking = { "chat-0": "Thinking about it" };
+  const { page, tick } = setup(state);
+  tick();
+  for (let i = 0; i < 20; i++) {
+    state.runs[0].reasoning[0].text += " and more " + i;
+    state.thinking["chat-0"] = state.runs[0].reasoning[0].text;
+    tick();
+    const sent = page.log.at(-1);
+    assert.equal(sent.kind, "hot");
+    const run = sent.message.runs[0];
+    assert.equal(run.rest, undefined, "the run's fields are not sent again");
+    assert.deepEqual(run.reasoning, [{ at: 0, from: state.runs[0].reasoning[0].text.length - (" and more " + i).length, add: " and more " + i }]);
+    assert.deepEqual(withoutSeq(page.held.state), state);
+  }
+  // A new block, a block that finishes, and the run's own fields changing too.
+  state.runs[0].reasoning[0].finished = 7000;
+  state.runs[0].reasoning.push({ id: "r2", text: "Next", started: 7001 });
+  tick();
+  assert.deepEqual(page.log.at(-1).message.runs[0].reasoning.map((p) => [p.at, !!p.entry]), [[0, true], [1, true]]);
+  assert.deepEqual(withoutSeq(page.held.state), state);
+  state.runs[0].detail = "Reading files";
+  state.runs[0].reasoning[1].text += " step";
+  tick();
+  assert.ok(page.log.at(-1).message.runs[0].rest, "a change beside the thinking sends the fields whole");
+  assert.deepEqual(withoutSeq(page.held.state), state);
+  // Blocks that go away (a turn that ends drops empty ones) send the fields whole.
+  state.runs[0].reasoning.pop();
+  tick();
+  assert.ok(page.log.at(-1).message.runs[0].rest);
+  assert.deepEqual(withoutSeq(page.held.state), state);
+});
+
+test("a thinking append that does not fit the window's block asks for the whole state", () => {
+  const state = makeState({ chats: 3, messages: 3, steps: 2 });
+  const { page, tick } = setup(state);
+  tick();
+  const held = page.held.state;
+  assert.equal(applyHot(held, { base: held.seq, seq: held.seq + 1, runs: [{ id: "run-live", reasoning: [{ at: 0, from: 3, add: "x" }] }] }), null);
+  assert.equal(applyHot(held, { base: held.seq, seq: held.seq + 1, runs: [{ id: "run-live", reasoning: [{ at: 4, entry: { id: "x", text: "y" } }] }] }), null, "no gaps");
+});

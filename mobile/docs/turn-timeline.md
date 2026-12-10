@@ -255,23 +255,23 @@ after the person's message.
 { "streams": { "c1": "" }, "requests": [{ "id": "q1", "chatId": "c1", "botId": "b1", "kind": "question", "title": "Restart the staging server?", "choices": ["Yes", "No"], "freeform": true }], "steerable": { "c1": true } }
 ```
 
-With Steps and Thinking and updates both Open, the phone shows the work in order as it arrives.
-For this example the conversation reads as follows.
+While the turn runs, the conversation shows what the person and the bot said, in order (with
+Updates on), and the newest thought as it streams; the step the bot is on and its clock are the
+rail's live segment (Work in chat, 2026-12-09). Once the reply lands, the work is one quiet line
+under it, "Worked 15s · 5 steps", which opens to its story in the order it happened:
 
-> The person's message · “Read the deploy log before anything.” · “I'll look at the last deploy first.” · Ran a command, started a helper, read a web page ·
-> “Only staging, please” · “Staging only, then. One question first.” · Asked you a question ·
-> “Yes” (under “Restart the staging server?”) · Ran a command · the reply
+> “Read the deploy log before anything.” · “I'll look at the last deploy first.” · Ran a command,
+> ran a helper (one line for the stretch) · You: “Only staging, please” · “Staging only, then. One
+> question first.” · Asked a question · You: “Restart the staging server?: Yes” · Ran a command
 
-The helper's own step `s2` also appears in its activity sheet. Folded keeps the selected kind of
-work in the rail. Failed only shows failed tool calls in the conversation. Fold finished steps
-controls what happens when the reply lands. With it on, the person's messages and the reply
-stay in order and the work moves under “Worked for 15s · 5 steps”. With it off, the work stays
-where it appeared.
+The person's message, their steer and answer, and the reply stay in the conversation. The
+helper's own step `s2` is in its activity sheet. With Work in chat Off there is no line; Full
+opens it by default.
 
 An older computer sends the same turn as: the person's message, the steer, and one reply with no
 time (Copilot: "Restarted. Staging is healthy again."; Claude: all three texts joined), steps without
-`agentId`, no answer message. The phone reads: the person's message · Ran a command, started a
-helper, read a web page · "Only staging, please" · Asked you a question, ran a command · the reply.
+`agentId`, no answer message. The phone reads: the person's message · "Only staging, please" ·
+the reply, with the steps and the steer's place in the turn's line.
 
 ## For the desktop app's own screen
 

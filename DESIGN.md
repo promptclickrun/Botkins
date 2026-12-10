@@ -169,7 +169,7 @@ Published in `avatars/collections.json` and served via the Botkins avatar market
   - **Looping activities (8):** `listening`, `talking`, `thinking`, `planning`, `browsing`, `coding`, `working`, `retrying`.
   - **Rest beats (5):** `idle`, `needs-input`, `waiting`, `pending`, `sleeping` (sync to a shared wall-clock beat with a per-character offset).
   - **One-shot outcomes and reactions (8):** `completed`, `happy`, `error`, `like`, `love`, `laugh`, `sad`, `wave`.
-- **Active-bot-only motion.** Only the bot you are currently with moves: its own bot page (`/bot/[id]`), the active chat header, the working status capsule during a turn, the live voice dock, and the Bot Studio look preview (`LookStage`). Every list, picker, sheet, message bubble, Work card, and Home row holds still in its state pose with its badge.
+- **Active-bot-only motion.** Only the bot you are currently with moves: its own bot page (`/bot/[id]`), the active chat header, the rail's live segment during a turn (its dot and shimmering words), the live voice dock, and the Bot Studio look preview (`LookStage`). Every list, picker, sheet, message bubble, Work card, and Home row holds still in its state pose with its badge.
 - **Accessibility and visibility.** Show the state in words beside small avatars. Reduce Motion, the avatar animation toggle, and backgrounded/hidden views (`useOnShow`) still every avatar. Open eyes blink naturally on a 3.8 to 5 second per-character cycle when animating.
 
 ---

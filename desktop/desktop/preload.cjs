@@ -144,6 +144,10 @@ for (const name of [
   "artifacts.read",
   "artifacts.resolve",
   "artifacts.thumbnail",
+  // A chat's workspace files, read-only (desktop/workspace-files.mjs).
+  "files.places",
+  "files.list",
+  "files.find",
   "inspectChatPaths",
   "openChatPath",
   "previewChatPath",
@@ -487,6 +491,8 @@ for (const name of [
   "warmChat",
   "recordVoiceLine",
   "chooseFiles",
+  "savePastedFile",
+  "clipboardFiles",
   "unqueue",
   "sendNow",
   "reactToMessage",
@@ -607,6 +613,11 @@ for (const name of [
   "claudeArtifacts.setModel",
   "claudeArtifacts.setBotApproval",
   "claudeArtifacts.revokeBotApproval",
+  "images.settings",
+  "images.set",
+  "images.setKey",
+  "images.test",
+  "images.retry",
 ])
   api[name] = (...args) => ipcRenderer.invoke(name, ...args);
 // A dropped or pasted File's path on disk, or "" for in-memory data.

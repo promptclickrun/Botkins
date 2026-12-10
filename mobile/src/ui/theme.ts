@@ -1,6 +1,8 @@
 // Botkins' look: a theme's colors in light or dark, the type scale at the chosen text size, and
 // control sizes. The colors live in themes.ts; the choices in @/state/prefs.
+import { createContext, useContext } from "react";
 import { Platform, useColorScheme } from "react-native";
+import { veiledColors } from "../../../desktop/src/shared/backdropVeil";
 import { usePrefs } from "@/state/prefs";
 import { DEFAULT_FONT, fontFamilyOf, type FontId } from "./fonts";
 import { TEXT_SIZE_BASE, TEXT_SIZE_DEFAULT, TEXT_SIZE_MAX, TEXT_SIZE_MIN } from "./textSize";
@@ -130,8 +132,16 @@ export function badgeColors(theme: Pick<Theme, "colors" | "themeId">): { backgro
   return { background: [colors.accent, themeById(theme.themeId).light.accent, colors.faint].find(fits) ?? colors.faint, text: "#FFFFFF" };
 }
 
+/**
+ * The open chat on a colourful backdrop with its veil (src/features/chat/ChatScreen.tsx): what is
+ * drawn inside reads the lighter quiet and status colours (desktop/src/shared/backdropVeil.ts).
+ */
+export const VeiledChat = createContext(false);
+const veiledThemes = new WeakMap<Theme, Theme>();
+
 /** The theme in use: the person's light or dark theme, following the phone unless they chose a mode. */
 export function useTheme(): Theme {
+  const veiled = useContext(VeiledChat);
   const system = useColorScheme();
   const mode = usePrefs((prefs) => prefs.mode);
   const lightTheme = usePrefs((prefs) => prefs.lightTheme);
@@ -140,7 +150,15 @@ export function useTheme(): Theme {
   const controlSize = usePrefs((prefs) => prefs.controlSize);
   const font = usePrefs((prefs) => prefs.font);
   const dark = mode === "system" ? system === "dark" : mode === "dark";
-  return resolveTheme(dark ? darkTheme : lightTheme, dark, textSize, controlSize, font);
+  const theme = resolveTheme(dark ? darkTheme : lightTheme, dark, textSize, controlSize, font);
+  if (!veiled || !dark) return theme;
+  // One veiled theme per theme, so what reads it doesn't redraw for nothing.
+  let shown = veiledThemes.get(theme);
+  if (!shown) {
+    shown = { ...theme, colors: veiledColors(theme.colors, "mesh", true) ?? theme.colors };
+    veiledThemes.set(theme, shown);
+  }
+  return shown;
 }
 
 /** The type scale at the person's text size. */

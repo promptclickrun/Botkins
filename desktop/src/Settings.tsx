@@ -25,6 +25,7 @@ import {
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
+  ImagePlus,
   Sparkles,
   Users,
   UsersRound,
@@ -63,6 +64,7 @@ import ChannelsSettings from "./ChannelsSettings";
 import StorageSettings from "./StorageSettings";
 import GithubSettings from "./GithubSettings";
 import { ClaudeArtifactsSettings } from "./ClaudeArtifactsSettings";
+import { ImageGenSettings } from "./ImageGenSettings";
 import { NativeBrowserSection } from "./AccessSettings";
 import { memberTeam, teamCan } from "./teamAccess";
 import { UpdateHost } from "./UpdateHost";
@@ -122,6 +124,7 @@ const ICONS: Record<SectionId, LucideIcon> = {
   advanced: SlidersHorizontal,
   harness: SlidersHorizontal,
   router: SlidersHorizontal,
+  images: ImagePlus,
   experimental: FlaskConical,
   feedback: Bug,
   about: Info,
@@ -565,6 +568,7 @@ export default function Settings({
           {section === "channels" && <ChannelsSettings state={state} />}
           {section === "github" && <GithubSettings state={state} />}
           {section === "voice" && <VoiceSettings state={state} />}
+          {section === "images" && (!state.remote?.using || state.remote.using.capabilities.includes("image-gen-v1") ? <ImageGenSettings providerRevision={state.providers?.revision} fail={fail} /> : <UpdateHost name={state.remote.using.name} hostId={state.remote.using.id} what="choose how it makes pictures from here" />)}
           {section === "usage" && (
             <Usage
               key={state.remote?.unified ? (state.remote.settingsHost ?? "local") : (state.remote?.using?.id ?? "local")}

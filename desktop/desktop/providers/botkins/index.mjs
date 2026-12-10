@@ -52,8 +52,11 @@ export class BotkinsHarnessProvider extends SessionPool {
     this.options = options;
     this.engine = options.engine ?? (() => 'standard');
     this.next = options.next ?? null;
-    // Each Next session's settings the gateway fits its requests by (harness/next-context.mjs).
+    // Each Next session's settings the gateway fits its requests by, and what it changed in them
+    // (harness/next-context.mjs). The app's own registry keeps each chat's in the data folder, so
+    // a restart sends a conversation as it was last sent; a registry given by a test keeps its own.
     this.contexts = options.contexts ?? nextContexts;
+    if (!options.contexts && options.dataDir && this.next) this.contexts.keepIn(join(options.dataDir,'next','contexts'));
     // Which engine last ran each conversation: the other one's copy is then out of date.
     this.engines = new SessionStore(options.dataDir ? join(options.dataDir,'engines.json') : undefined);
     this.warnedPackages = false;
@@ -95,7 +98,8 @@ export class BotkinsHarnessProvider extends SessionPool {
     if (!spec.temporary && spec.sessionId && spec.handlers) {
       const last = this.engines.get(spec.sessionId)?.engine;
       if (last && last !== engine) {
-        if (engine === 'next') { await super.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); await this.next.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); this.next.sessions.delete(spec.sessionId); }
+        // To Next: its engine session begins anew, so what was kept for the old one (cleared results, meter lines) names nothing in it.
+        if (engine === 'next') { await super.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); await this.next.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); this.next.sessions.delete(spec.sessionId); this.contexts?.delete(this.bridgeOf(spec.sessionId)); }
         // Back to Standard: its Pi session (plans.json here, sessions.json and the session file in
         // the host) is missing the Next turns, so all of it goes and the turn rebuilds from the transcript.
         else { await this.next.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); await super.deleteSession(spec.sessionId); }
@@ -106,15 +110,19 @@ export class BotkinsHarnessProvider extends SessionPool {
       // The selected model's window sizes the engine's compaction keep and the gateway's micro-compaction.
       const contextWindow = contextWindowOf(spec);
       const session = await this.next.openSession(contextWindow && spec.compaction ? {...spec,compaction:{...spec.compaction,contextWindow}} : spec);
-      if (session?.bridgeName) this.contexts?.set(session.bridgeName,{compaction:spec.compaction,contextWindow});
+      if (session?.bridgeName) this.contexts?.set(session.bridgeName,{compaction:spec.compaction,contextWindow,...(spec.temporary && {temporary:true})});
       return session;
     }
     return super.openSession({...spec,packages:this.packagesFor(spec)});
   }
+  /** The name a conversation's Next session goes by at the gateway (OpenCodeSession.bridgeName). */
+  bridgeOf(id) { return BRIDGE_PREFIX + createHash('sha256').update(String(id)).digest('hex').slice(0,16); }
   async deleteSession(id) {
     await super.deleteSession(id);
-    this.contexts?.delete(BRIDGE_PREFIX + createHash('sha256').update(String(id)).digest('hex').slice(0,16));
     await this.next?.deleteSession(id).catch(()=>{});
+    // After the Next session is gone: a request or tool result of a turn still ending would
+    // otherwise write the deleted chat's kept state again (harness/next-context.mjs).
+    this.contexts?.delete(this.bridgeOf(id));
     this.engines.delete(id);
   }
   async forkSession(id,options) {

@@ -18,8 +18,11 @@ import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { Button, EmptyState, HtmlFrame, IconButton, Loading, Markdown, Page, radius, space, T, Tap, useTheme } from "@/ui";
 import { ArtifactThumb } from "./ArtifactBits";
+// Code with line numbers and colors (a chat's files open here too, "workspace-files-v1").
+import { CodeView } from "@/features/files/CodeView";
+import { cutNote } from "@/features/files/tree";
 import { download, folderHref, readArtifact, readPage, readText, remembered, saveToPhotos, stopDownload, useDownloads, useThumbnail } from "./data";
-import { canSaveToPhotos, isBig, isTextPreview, type PreviewKind, previewKind, rowLine, sizeWords, textView } from "./logic";
+import { canSaveToPhotos, isBig, isTextPreview, type PreviewKind, previewKind, rowLine, sizeWords, TEXT_LIMIT, textView } from "./logic";
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 
@@ -273,7 +276,7 @@ function PagePreview({ artifact }: { artifact: Artifact }) {
         </View>
       ) : (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space.xxl }}>
-          <TextBody text={now.text} cut={now.cut} kind="code" />
+          <TextBody text={now.text} cut={now.cut} kind="code" name={artifact.name} />
         </ScrollView>
       )}
     </View>
@@ -284,15 +287,15 @@ function TextPreview({ artifact, kind }: { artifact: Artifact; kind: PreviewKind
   const { now, retry } = useFileText(artifact);
   if (!now) return <Loading />;
   if (now.error || now.text === undefined) return <EmptyState icon={CircleAlert} title="Couldn't read this file" text={now.error} action="Try again" onAction={retry} />;
-  return <TextBody text={now.text} cut={now.cut} kind={kind} />;
+  return <TextBody text={now.text} cut={now.cut} kind={kind} name={artifact.name} size={artifact.size} />;
 }
 
-function TextBody({ text, cut, kind }: { text: string; cut?: boolean; kind: PreviewKind }) {
+function TextBody({ text, cut, kind, name, size }: { text: string; cut?: boolean; kind: PreviewKind; name: string; size?: number | null }) {
   const { colors, type } = useTheme();
   const now = { text, cut };
   const note = now.cut && (
     <T variant="footnote" color="muted" center>
-      Showing the first 512 KB
+      {cutNote(TEXT_LIMIT, size) ?? "Showing the first 512 KB"}
     </T>
   );
   if (!now.text.trim())
@@ -311,13 +314,7 @@ function TextBody({ text, cut, kind }: { text: string; cut?: boolean; kind: Prev
   if (kind === "code")
     return (
       <View style={{ gap: space.md }}>
-        <View style={{ borderRadius: radius.md, backgroundColor: colors.sunken, overflow: "hidden" }}>
-          <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ padding: space.md }}>
-            <Text selectable style={[type.mono, { color: colors.ink }]}>
-              {now.text}
-            </Text>
-          </ScrollView>
-        </View>
+        <CodeView text={now.text} name={name} />
         {note}
       </View>
     );

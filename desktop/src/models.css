@@ -123,6 +123,139 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* The list, its search line and (in the chat's model dialog) the provider rail share one well,
+   after T3 Code's model picker (MIT, Copyright (c) 2026 T3 Tools Inc.; THIRD-PARTY-NOTICES.txt). */
+.mp-panel {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--canvas);
+}
+.mp-panel .mp-list {
+  background: transparent;
+  border-radius: 0;
+}
+.mp-panel .mp-list:focus-visible {
+  outline-offset: -2px;
+}
+.mp-column {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.mp-panel.has-rail .mp-column {
+  border-left: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+/* The search line: a magnifier and a bare field over a hairline that darkens while you type. */
+.mp-find {
+  display: block;
+  flex: none;
+  min-width: 0;
+  padding: 10px 12px 0;
+  cursor: text;
+}
+.mp-find-line {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  transition: border-color 0.15s ease;
+}
+.mp-find-line:focus-within {
+  border-bottom-color: var(--ring);
+}
+.mp-find-line > svg {
+  position: absolute;
+  top: 5px;
+  left: 0;
+  color: var(--muted);
+  pointer-events: none;
+}
+.model-picker .mp-find input {
+  width: 100%;
+  max-width: none;
+  height: 26px;
+  margin: 0;
+  padding: 0 0 0 22px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font: inherit;
+  font-size: calc(14px * var(--text-scale));
+  line-height: 26px;
+  color: var(--ink);
+}
+.model-picker .mp-find input:focus,
+.model-picker .mp-find input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.model-picker .mp-find input::placeholder {
+  color: var(--faint);
+}
+/* The provider rail: a 44px column of square buttons, the picked one marked by a bar at its edge. */
+.mp-rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  width: 44px;
+  padding: 4px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  background: color-mix(in srgb, var(--sunken) 50%, transparent);
+}
+.mp-rail::-webkit-scrollbar {
+  display: none;
+}
+.mp-rail-button {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.mp-rail-button:hover,
+.mp-rail-button:focus-visible {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+  filter: none;
+}
+.mp-rail-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.mp-rail-button[aria-pressed="true"] {
+  color: var(--ink);
+}
+.mp-rail-button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -4px;
+  width: 3px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--accent);
+  translate: 0 -50%;
+}
+.mp-rail-button:active {
+  scale: 0.97;
+}
 .mp-group-head {
   position: sticky;
   top: 0;
@@ -211,31 +344,27 @@
   margin-top: 1px;
 }
 .mp-subhead {
-  padding: 7px 10px 2px 33px;
+  padding: 7px 10px 2px 32px;
   font-size: calc(12px * var(--text-scale));
   font-weight: 600;
   color: var(--muted);
 }
+/* A row, after T3 Code's: the provider's mark, the name, a check when chosen. 32px tall, a soft
+   fill under the pointer and under the arrow keys; the chosen row has no fill of its own. */
 .mp-option {
   display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 5px 10px 5px 6px;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 8px;
   margin-top: 2px;
-  border-radius: var(--radius-sm);
+  border-radius: 4px;
   cursor: pointer;
   font-size: calc(14px * var(--text-scale));
 }
-.mp-option:hover {
-  background: var(--hover);
-}
-/* The chosen model: the action color's soft step, its check and name in the action color. */
-.mp-option[aria-selected="true"] {
-  background: var(--accent-soft);
-}
-.mp-option[aria-selected="true"] .mp-name {
-  color: var(--accent-text);
-  font-weight: 600;
+.mp-option:hover,
+.mp-option.active {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
 }
 /* The list has focus: the row the arrow keys are on (the chosen one, or a "Show more" row) carries
    the ring, as a focused native list does. */
@@ -249,12 +378,9 @@
 .mp-option[aria-disabled="true"]:hover {
   background: none;
 }
-.mp-option.unavailable .mp-name {
+.mp-option.unavailable .mp-name-text {
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent);
-}
-.mp-option.unavailable[aria-selected="true"] .mp-name {
-  text-decoration: none;
 }
 /* "Show 25 more": quieter than a model, in the action color like a link. */
 .mp-more {
@@ -266,12 +392,17 @@
 .mp-inherit {
   margin-top: 4px;
 }
-.mp-check {
+.mp-lead {
   flex: none;
-  width: 18px;
-  height: 18px;
   display: grid;
   place-items: center;
+  width: 16px;
+  min-height: 16px;
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.mp-check {
+  flex: none;
   color: var(--accent-text);
 }
 .mp-text {
@@ -284,9 +415,14 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 3px 7px;
+  gap: 3px 8px;
+  min-width: 0;
   font-weight: 400;
-  line-height: 19px;
+  line-height: 20px;
+}
+.mp-name-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .model-picker .mp-text small {
   font-size: calc(12px * var(--text-scale));
@@ -665,6 +801,10 @@ dialog.model-dialog > .model-picker {
   display: flex;
   flex-direction: column;
   margin: 0;
+}
+dialog.model-dialog .mp-panel {
+  flex: 1 1 auto;
+  min-height: 150px;
 }
 dialog.model-dialog .mp-list {
   flex: 1 1 auto;

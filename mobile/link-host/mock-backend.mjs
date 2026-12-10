@@ -1,3 +1,4 @@
+import { DemoImages, IMAGE_TURN } from "./mock-images.mjs";
 import { setReaction } from "./message-reactions.mjs";
 import { changedFolders, repositoryName } from "./project-folders.mjs";
 // A stand-in for the desktop app, for developing and testing the phone app without it.
@@ -28,9 +29,10 @@ import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, visibl
 import { Failure } from "./tools.mjs";
 import { chatExport, exportOptions } from "./chat-export.mjs";
 import { setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
+import { byFolderThenName, rankFound, WORKSPACE_FILES } from "./workspace-paths.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
-import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP } from "./settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP } from "./settings-sync.mjs";
 import { TASK_FACTORY_CAPABILITY, taskFiltersField } from "./task-factory.mjs";
 
 const now = () => Date.now();
@@ -347,6 +349,9 @@ function crewRun(t) {
       step("crew-s2", 14, 3, "view", "Read cart.ts", { agentId: searcher, input: JSON.stringify({ path: "src/cart.ts" }) }),
       step("crew-s3", 18, 2, "view", "Read coupons.ts", { agentId: searcher, input: JSON.stringify({ path: "src/coupons.ts" }) }),
       { id: "crew-s4", name: "view", label: "Read subscription.ts", status: "Running", started: s(22), agentId: searcher, input: JSON.stringify({ path: "src/subscription.ts" }) },
+      // A worker the searcher started itself: the Workers panel nests it under "Code searcher".
+      step("crew-n1", 24, 4, "grep", "Searched for proration", { agentId: "task-searcher-sub", input: JSON.stringify({ pattern: "prorat" }), output: "3 hits" }),
+      { id: "crew-n2", name: "view", label: "Read billing.ts", status: "Running", started: s(30), agentId: "task-searcher-sub", input: JSON.stringify({ path: "src/billing.ts" }) },
       step("crew-r1", 11, 6, "web_fetch", "Read stripe.com coupons", { agentId: reader, input: JSON.stringify({ url: "https://stripe.com/docs/billing/subscriptions/coupons" }) }),
       step("crew-r2", 18, 5, "web_search", "Searched the web for coupon proration", { agentId: reader, input: JSON.stringify({ query: "stripe coupon proration" }) }),
       step("crew-test-1", 45, 6, "bash", "npm test -- checkout", { status: "Failed", input: JSON.stringify({ command: "npm test -- checkout" }), output: "✓ applies a percent coupon\n✓ applies a fixed coupon\n✗ applies a coupon once for subscriptions\n  expected 18.00, received 16.20\n\nTests: 1 failed, 47 passed, 48 total" }),
@@ -357,6 +362,7 @@ function crewRun(t) {
     agents: [
       { id: searcher, name: "Code searcher", description: "Find where discountTotal changes", status: "Running", started: s(8), prompt: "Find every place discountTotal is computed or changed. Report the file and line, and whether it runs per item or per cart.", intent: "Reading subscription.ts", stoppable: true },
       { id: reader, name: "Docs reader", description: "Read Stripe's coupon docs", status: "Done", started: s(9), finished: s(30), prompt: "Read Stripe's docs on coupons and say whether a coupon applies once per invoice or per line item.", result: "Stripe applies a coupon once per invoice, not per line item." },
+      { id: "task-searcher-sub", name: "Proration check", parentAgentId: searcher, status: "Running", started: s(23), prompt: "Check whether proration in billing.ts touches discountTotal.", intent: "Reading billing.ts", reasoning: [{ id: "sub-think", text: "Proration recomputes line totals, so it may apply the coupon again.", started: s(25), finished: s(26) }] },
     ],
   };
 }
@@ -1085,6 +1091,86 @@ function tinyWav() {
   return Buffer.concat([head, samples]);
 }
 const ARTIFACT_PAGE = 50;
+// ── A chat's workspace files ("workspace-files-v1"): a made-up disk, never the real one ──
+// A project's folders and each bot's own folder hold one of these two trees, held in memory, with the
+// folders above them up to "/" and a few more (demoDisk below). Ignored paths are what a .gitignore of
+// `node_modules/`, `dist/` and `.env.local` would ignore, so the phone has something dimmed to show.
+const DEMO_APP_FILES = {
+  "README.md": "# Website\n\nThe marketing site and the pricing page.\n\n- `npm run dev` starts it.\n- `npm run build` writes `dist/`.\n",
+  "package.json": '{\n  "name": "website",\n  "private": true,\n  "scripts": { "dev": "vite", "build": "vite build" },\n  "dependencies": { "react": "19.2.0" }\n}\n',
+  "tsconfig.json": '{\n  "compilerOptions": { "strict": true, "jsx": "react-jsx", "module": "esnext" }\n}\n',
+  ".gitignore": "node_modules/\ndist/\n.env.local\n",
+  ".env.local": "API_URL=http://localhost:8787\n",
+  "src/app.tsx": 'import { Header } from "./components/Header";\nimport { PricingTable } from "./components/PricingTable";\n\nexport function App() {\n  return (\n    <main>\n      <Header title="Plans for every team" />\n      <PricingTable />\n    </main>\n  );\n}\n',
+  "src/components/Header.tsx": 'export function Header({ title }: { title: string }) {\n  return <h1 className="header">{title}</h1>;\n}\n',
+  "src/components/PricingTable.tsx": 'import { price } from "../lib/format";\n\nconst PLANS = [\n  { name: "Starter", monthly: 0 },\n  { name: "Team", monthly: 24 },\n  { name: "Business", monthly: 79 },\n];\n\nexport function PricingTable() {\n  return (\n    <table>\n      <tbody>\n        {PLANS.map((plan) => (\n          <tr key={plan.name}>\n            <td>{plan.name}</td>\n            <td>{price(plan.monthly)}</td>\n          </tr>\n        ))}\n      </tbody>\n    </table>\n  );\n}\n',
+  "src/lib/format.ts": "/** A monthly price in words: \"Free\" or \"$24 a month\". */\nexport function price(monthly: number): string {\n  return monthly === 0 ? \"Free\" : \"$\" + monthly + \" a month\";\n}\n",
+  "src/lib/format.test.ts": 'import { price } from "./format";\n\ntest("free is a word", () => expect(price(0)).toBe("Free"));\n',
+  "src/styles/site.css": ":root {\n  color-scheme: light dark;\n  font-family: system-ui, sans-serif;\n}\n\n.header {\n  font-size: 2.5rem;\n}\n",
+  "public/favicon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#7c6cf0"/></svg>\n',
+  "docs/pricing-notes.md": "# Pricing notes\n\n- Team is the plan most people pick.\n- Annual billing takes two months off.\n",
+  "scripts/deploy.sh": "#!/bin/sh\nset -e\nnpm run build\nwrangler pages deploy dist\n",
+  "dist/index.html": "<!doctype html><title>Website</title><div id=root></div>\n",
+  "dist/assets/app.js": "console.log(\"built\");\n",
+  "node_modules/react/package.json": '{ "name": "react", "version": "19.2.0" }\n',
+};
+const DEMO_NOTES_FILES = {
+  "notes.md": "# Notes\n\nWhat I kept from our chats.\n",
+  "drafts/launch-email.md": "Subject: It's here\n\nHi there,\n\nThe new plans are live.\n",
+  "drafts/blog-outline.txt": "1. Why we changed the plans\n2. What stays free\n3. How to switch\n",
+  "data/prices.csv": "plan,monthly\nStarter,0\nTeam,24\nBusiness,79\n",
+};
+const DEMO_FILE_TIME = Date.UTC(2026, 11, 8, 15, 30);
+const demoIgnored = (path) => path === ".env.local" || path === "dist" || path.startsWith("dist/") || path === "node_modules" || path.startsWith("node_modules/");
+const DEMO_MIME = { md: "text/markdown", ts: "text/plain", tsx: "text/plain", json: "application/json", css: "text/css", svg: "image/svg+xml", sh: "application/x-sh", html: "text/html", js: "text/javascript", csv: "text/csv", txt: "text/plain" };
+/** A demo root's tree: each file and each folder on the way, by path inside the root. */
+function demoTree(files) {
+  const tree = new Map();
+  for (const [path, text] of Object.entries(files)) {
+    tree.set(path, { kind: "file", data: Buffer.from(text) });
+    for (let at = path.indexOf("/"); at > 0; at = path.indexOf("/", at + 1)) tree.set(path.slice(0, at), { kind: "folder" });
+  }
+  return tree;
+}
+const DEMO_TREES = { app: demoTree(DEMO_APP_FILES), notes: demoTree(DEMO_NOTES_FILES) };
+const DEMO_HOME = "/Users/demo";
+const DEMO_BOT_FILES = DEMO_HOME + "/Botkins/files/";
+/** The rest of the made-up disk: the home folder's own files, a few folders at the top, and what a Mac guards. */
+const DEMO_HOME_FILES = {
+  ".zshrc": 'export PATH="$HOME/bin:$PATH"\nalias gs="git status"\n',
+  ".gitconfig": "[user]\n  name = Demo\n",
+  "Code/notes-app/README.md": "# Notes app\n\nA small app for notes, kept for later.\n",
+  "Code/notes-app/index.html": "<!doctype html><title>Notes</title><p>Hello</p>\n",
+  "Downloads/invoice-1042.txt": "Invoice 1042\nWebsite hosting, December: $24.00\n",
+  "Downloads/meeting-notes.md": "# Monday\n\n- Pricing page ships Thursday.\n",
+};
+const DEMO_TOP_FOLDERS = ["/Applications/Botkins.app", "/Applications/Safari.app", "/Library/Fonts", "/System/Library", "/Users/Shared", "/Volumes/Backup/Photos", "/private/tmp", "/usr/local/bin"];
+/** Folders the made-up Mac refuses, as a real one does until the person allows Botkins in. */
+const DEMO_REFUSED = new Set([DEMO_HOME + "/Documents", DEMO_HOME + "/Desktop", DEMO_HOME + "/Library"]);
+/**
+ * The made-up disk, by whole path: each file and folder, with every folder on the way up to "/". A
+ * project's folders and each bot's own folder hold one of the two trees above (marked `repo`, with the
+ * paths a .gitignore of node_modules/, dist/ and .env.local ignores).
+ */
+function demoDisk(state) {
+  const disk = new Map([["/", { kind: "folder" }]]);
+  const add = (path, node) => {
+    disk.set(path, { ...disk.get(path), ...node });
+    for (let up = posix.dirname(path); !disk.has(up); up = posix.dirname(up)) disk.set(up, { kind: "folder" });
+  };
+  for (const [rel, text] of Object.entries(DEMO_HOME_FILES)) add(DEMO_HOME + "/" + rel, { kind: "file", data: Buffer.from(text) });
+  for (const path of [...DEMO_TOP_FOLDERS, ...DEMO_REFUSED]) add(path, { kind: "folder" });
+  const mount = (base, files, repo) => {
+    add(base, { kind: "folder", repo });
+    for (const [rel, node] of files) add(base + "/" + rel, { ...node, repo, ...(repo && demoIgnored(rel) && { ignored: true }) });
+  };
+  for (const folder of new Set(state.projects.flatMap((project) => project.folders ?? []))) mount(folder, DEMO_TREES.app, true);
+  for (const bot of state.bots) mount(DEMO_BOT_FILES + bot.id, DEMO_TREES.notes, false);
+  return disk;
+}
+const demoRefusal = (path) => "Botkins can't open “" + posix.basename(path) + "”: the computer doesn't allow it. To allow it, turn Botkins on under System Settings › Privacy & Security › Files and Folders (or Full Disk Access).";
+
+
 const ARTIFACT_CHUNK = 512 * 1024;
 const MEDIA_KINDS = ["image", "video", "audio"];
 
@@ -1557,7 +1643,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "bot-profile-files-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "bot-profile-files-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
@@ -1583,6 +1669,8 @@ export class MockBackend {
     if (process.env.BOTKINS_DEV_SIGNIN !== "off") this.capabilities.push("provider-signin-v1");
     // "keyed-providers-v1": OpenRouter, Azure Foundry and an OpenAI endpoint, on a key and settings.
     if (process.env.BOTKINS_DEV_KEYED !== "off") this.capabilities.push("keyed-providers-v1");
+    // Image generation ("image-gen-v1", link-host/mock-images.mjs): `image` and `image fail` in a message. BOTKINS_DEV_IMAGES=off leaves it out, as an older computer would.
+    if (process.env.BOTKINS_DEV_IMAGES !== "off") this.capabilities.push("image-gen-v1");
     this.keyed = { openrouter: { key: false, config: {} }, foundry: { key: false, config: { models: [] } }, "openai-api": { key: false, config: { api: "responses", models: [] } } };
     // "spaces-v1" (docs/spaces.md): pages of panels. The owner's four built-in spaces hold what was on
     // Today; "Launch" has an app panel people tick together, with notes; "Money" is private.
@@ -1602,6 +1690,8 @@ export class MockBackend {
     if (this.updates.capable) this.capabilities.push("app-update-v1");
     // "agent-templates-v1" (docs/agent-templates.md): made-up templates. Left out with BOTKINS_DEV_AGENTS=off.
     if (process.env.BOTKINS_DEV_AGENTS !== "off") this.capabilities.push("agent-templates-v1", "agent-template-bundles-v1");
+    // A chat's workspace files ("workspace-files-v1"): BOTKINS_DEV_FILES=off is a computer from before them.
+    if (process.env.BOTKINS_DEV_FILES !== "off") this.capabilities.push(WORKSPACE_FILES);
     // "plugins-v1" (docs/plugins.md): made-up catalogs and installs. One plugin starts installed.
     this.capabilities.push("pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "script-commands-v1", "mcp-catalog-v1", "a2ui-catalog-v3", "a2ui-recipes-market-v1");
     this.demoRecipesInstalled = new Map();
@@ -1637,6 +1727,7 @@ export class MockBackend {
     this.teamOf = null;
     state.artifacts = { revision: 1 };
     this.artifacts = demoArtifacts(state);
+    this.images = new DemoImages(this);
     // A server with no window of its own: a phone may set what phones do with its screen (grant.mjs).
     // BOTKINS_DEV_DISPLAY=off says its display isn't running.
     if (process.env.BOTKINS_DEV_HEADLESS === "1") {
@@ -1899,6 +1990,8 @@ export class MockBackend {
           ...(last && { latest: { id: last.id, ...(last.name && { name: last.name }), label: last.label ?? last.name, status: last.status, ...(last.started && { started: last.started }), ...(last.finished && { finished: last.finished }), ...(last.input || last.output ? { more: true } : {}) } }),
           steps: steps.length,
           ...(agent.stoppable && { stoppable: true }),
+          ...(agent.parentAgentId && { parentAgentId: agent.parentAgentId }),
+          ...(agent.status === "Done" && agent.result && { resultPreview: String(agent.result).slice(0, 200) }),
         };
       });
     }).filter((row) => row.status === "running" || (row.finished ?? row.started) > now() - 86_400_000);
@@ -1913,6 +2006,7 @@ export class MockBackend {
       ...row,
       ...(agent.prompt && { prompt: agent.prompt }),
       ...(agent.result && { result: agent.result }),
+      ...(agent.reasoning?.length && { reasoning: agent.reasoning }),
       log: (run.steps ?? []).filter((step) => step.agentId === id).map((step) => ({
         id: step.id,
         ...(step.name && { name: step.name }),
@@ -2277,6 +2371,32 @@ export class MockBackend {
     if (!chat) throw new Error("This chat no longer exists.");
     return chat;
   }
+  /**
+   * Where a demo chat's file browser starts, as the computer says (desktop/workspace-files.mjs,
+   * chatPlaces): the folder it works in, then its project's other folders; a one-bot chat with no
+   * project works in its bot's own folder. Throws for a chat that isn't here.
+   */
+  demoFileRoots(chatId) {
+    const chat = this.state.chats.find((c) => c.id === chatId);
+    if (!chat) throw new Error("This chat isn't on this computer.");
+    const project = chat.projectId ? this.state.projects.find((p) => p.id === chat.projectId) : undefined;
+    const folders = project?.folders ?? [];
+    const group = (chat.botIds?.length ?? 0) > 1;
+    const working = group ? null : folders.includes(chat.folder) ? chat.folder : project?.folder ?? (folders[0] || null) ?? DEMO_BOT_FILES + chat.botId;
+    const roots = [];
+    const add = (path, kind) => path && !roots.some((root) => root.path === path) && roots.push({ path, kind });
+    add(working, "working");
+    for (const folder of folders) add(folder, "project");
+    return roots;
+  }
+  /** A file of the made-up disk by its whole path, as an artifact entry ({ item, data }), or undefined. */
+  demoWorkspaceFile(id) {
+    if (typeof id !== "string" || !id.startsWith("/")) return undefined;
+    const node = demoDisk(this.state).get(id);
+    if (node?.kind !== "file") return undefined;
+    const ext = id.slice(id.lastIndexOf(".") + 1).toLowerCase();
+    return { data: node.data, item: { id, botId: this.state.bots[0]?.id ?? "", source: "tool", time: DEMO_FILE_TIME, name: posix.basename(id), kind: "file", mime: DEMO_MIME[ext] ?? "text/plain", size: node.data.length, path: id } };
+  }
   server(id) {
     const server = this.state.mcpServers.find((s) => s.id === id);
     if (!server) throw new Error("Unknown MCP server");
@@ -2565,6 +2685,9 @@ export class MockBackend {
         reply = "I couldn't use your phone for that. " + error.message;
       }
       this.changed();
+    } else if (live() && process.env.BOTKINS_DEV_IMAGES !== "off" && IMAGE_TURN.test(prompt)) {
+      // A picture made in the chat, in place: working with the provider's progress, then done or failed (mock-images.mjs).
+      reply = await this.images.turn(chat, run, prompt, live);
     } else if (live() && /show me the screen/i.test(prompt)) {
       // The bot shows the computer's screen: a side pane tab of kind "screen", opened from its card.
       // The chat draws a card for each such tab at the time it was made.
@@ -2840,7 +2963,7 @@ export class MockBackend {
       if (rest.chatDisplay) {
         rest.chatDisplay = chatDisplayField(rest.chatDisplay, settings.chatDisplay);
         if ("updates" in patch.chatDisplay) rest.showUpdates = rest.chatDisplay.updates;
-        if ("thinking" in patch.chatDisplay) rest.showThinking = rest.chatDisplay.thinking !== "hidden";
+        if ("thinking" in patch.chatDisplay || "work" in patch.chatDisplay) rest.showThinking = rest.chatDisplay.thinking !== "hidden";
         if ("foldFinishedSteps" in patch.chatDisplay) rest.foldTools = rest.chatDisplay.foldFinishedSteps;
       }
       if (rest.carouselOrder !== undefined) {
@@ -3557,6 +3680,22 @@ export class MockBackend {
     childWorkDetail(chatId, id) {
       return this.childWorkDetail(chatId, id);
     },
+    // Image generation ("image-gen-v1"; link-host/mock-images.mjs): made-up settings and Try again.
+    "images.settings"() {
+      return this.images.status();
+    },
+    "images.set"(patch) {
+      return this.images.set(patch);
+    },
+    "images.setKey"(provider, key) {
+      return this.images.setKey(provider, key);
+    },
+    "images.test"() {
+      return this.images.test();
+    },
+    "images.retry"(chatId, runId, id) {
+      return this.images.retry(chatId, runId, id);
+    },
     // One helper or background command of the chat's turn ("stop-helper-v1"): a helper's id is the
     // id of the step that started it. It ends Stopped and can't be stopped again.
     stopHelper(chatId, id) {
@@ -3565,21 +3704,36 @@ export class MockBackend {
       if (!run) throw new Error("That helper isn't in this chat.");
       const ended = now();
       const agent = run.agents?.find((one) => one.id === id);
-      if (agent && agent.status === "Running") {
-        Object.assign(agent, { status: "Stopped", finished: ended });
-        delete agent.stoppable;
-        delete agent.intent;
+      // A helper stops with the helpers it started (its children, and theirs).
+      const stopping = new Set([id]);
+      if (agent) {
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const one of run.agents ?? []) {
+            if (one.parentAgentId && stopping.has(one.parentAgentId) && !stopping.has(one.id)) {
+              stopping.add(one.id);
+              grew = true;
+            }
+          }
+        }
+      }
+      for (const one of run.agents ?? []) {
+        if (!stopping.has(one.id) || one.status !== "Running") continue;
+        Object.assign(one, { status: "Stopped", finished: ended });
+        delete one.stoppable;
+        delete one.intent;
       }
       // The step that started the helper, or the background command itself.
       for (const step of run.steps ?? []) {
-        if (step.id !== id || step.status !== "Running") continue;
+        if (!stopping.has(step.id) || step.status !== "Running") continue;
         Object.assign(step, { status: "Stopped", finished: ended });
         delete step.stoppable;
       }
-      // The helper's own steps still under way end with it.
+      // The helpers' own steps still under way end with them.
       if (agent)
         for (const step of run.steps ?? []) {
-          if (step.agentId !== id || step.status !== "Running") continue;
+          if (!stopping.has(step.agentId) || step.status !== "Running") continue;
           Object.assign(step, { status: "Stopped", finished: ended });
         }
       this.changed();
@@ -5342,7 +5496,8 @@ export class MockBackend {
       return { items: sorted.slice(from, from + ARTIFACT_PAGE), nextCursor: from + ARTIFACT_PAGE < sorted.length ? String(from + ARTIFACT_PAGE) : null };
     },
     "artifacts.read"(id, options) {
-      const entry = this.artifacts.find((each) => each.item.id === id || each.item.path === id);
+      // A file of a chat's workspace (files.list) is read by its whole path, as the computer reads one.
+      const entry = this.artifacts.find((each) => each.item.id === id || each.item.path === id) ?? this.demoWorkspaceFile(id);
       if (!entry) throw new Error("That file isn't available any more.");
       const data = entry.data ?? Buffer.alloc(0);
       const offset = Math.min(options?.offset ?? 0, data.length);
@@ -5355,6 +5510,41 @@ export class MockBackend {
       if (process.env.BOTKINS_DEV_THUMBS === "off") return null;
       const entry = this.artifacts.find((each) => each.item.id === id);
       return entry?.item.kind === "image" && entry.data ? { data: entry.data.toString("base64"), mime: entry.item.mime } : null;
+    },
+    // A chat's workspace files ("workspace-files-v1"): the made-up disk above, never the real one.
+    "files.places"(chatId) {
+      const roots = this.demoFileRoots(chatId);
+      const places = [...roots.map(({ path, kind }) => ({ path, name: posix.basename(path), kind })), { path: DEMO_HOME, name: "Home", kind: "home" }];
+      return { start: roots[0]?.path ?? DEMO_HOME, places };
+    },
+    "files.list"({ chatId, path }) {
+      const roots = this.demoFileRoots(chatId);
+      const at = path ?? roots[0]?.path ?? DEMO_HOME;
+      const disk = demoDisk(this.state);
+      const node = disk.get(at);
+      if (node?.kind !== "folder") throw new Error("That folder doesn't exist any more.");
+      if (DEMO_REFUSED.has(at)) throw new Error(demoRefusal(at));
+      const prefix = at === "/" ? "/" : at + "/";
+      const entries = [...disk.entries()]
+        .filter(([each]) => each !== at && each.startsWith(prefix) && !each.slice(prefix.length).includes("/"))
+        .map(([each, item]) => {
+          const name = each.slice(prefix.length);
+          return { name, path: each, kind: item.kind, size: item.kind === "file" ? item.data.length : null, mtime: DEMO_FILE_TIME, ...(name.startsWith(".") && { hidden: true }), ...(item.ignored && { ignored: true }) };
+        })
+        .sort(byFolderThenName);
+      return { path: at, name: at === "/" ? "/" : posix.basename(at), parent: at === "/" ? null : posix.dirname(at), repo: !!node.repo, entries, omitted: 0 };
+    },
+    "files.find"({ chatId, path, query, limit }) {
+      const roots = this.demoFileRoots(chatId);
+      const from = path ?? roots[0]?.path ?? DEMO_HOME;
+      const disk = demoDisk(this.state);
+      if (disk.get(from)?.kind !== "folder") throw new Error("That folder doesn't exist any more.");
+      const prefix = from === "/" ? "/" : from + "/";
+      const candidates = [...disk.entries()]
+        .filter(([each, item]) => each.startsWith(prefix) && !item.ignored && ![...DEMO_REFUSED].some((shut) => each === shut || each.startsWith(shut + "/")) && !each.slice(prefix.length).split("/").some((step) => step.startsWith(".")))
+        .map(([each, item]) => ({ path: each.slice(prefix.length), kind: item.kind }));
+      const ranked = rankFound(query, candidates, limit ?? 50);
+      return { path: from, query, items: ranked.items.map((item) => ({ ...item, path: prefix + item.path })), more: ranked.more, partial: false };
     },
     "artifacts.resolve"(query) {
       const chat = this.chat(query?.chatId);

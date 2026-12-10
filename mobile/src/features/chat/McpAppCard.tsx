@@ -51,13 +51,27 @@ function Summary({ card, failed }: { card: Card; failed?: boolean }) {
   );
 }
 
+/** The last height each card's page asked for (the newest 200 cards), so a card mounted again starts there. */
+const lastHeights = new Map<string, number>();
+function rememberHeight(id: string, height: number) {
+  lastHeights.delete(id);
+  lastHeights.set(id, height);
+  if (lastHeights.size > 200) lastHeights.delete(lastHeights.keys().next().value!);
+}
+
 export function McpAppCard({ chatId, card, rich }: { chatId: string; card: Card; rich: boolean }) {
   const { colors, dark } = useTheme();
   const supported = usePart("meta")?.capabilities.includes("mcp-apps-v1");
   const web = useRef<WebView<object>>(null);
   const [view, setView] = useState<McpAppView | null>(null);
   const [phase, setPhase] = useState<"loading" | "ready" | "failed">("loading");
-  const [height, setHeight] = useState(220);
+  // A card that scrolls out of the chat's list is mounted again when it comes back. It starts at
+  // the height it last had, so the rows under it don't jump while its page loads again.
+  const [height, setHeightNow] = useState(() => lastHeights.get(card.id) ?? 220);
+  const setHeight = (next: number) => {
+    rememberHeight(card.id, next);
+    setHeightNow(next);
+  };
   const theme = dark ? "dark" : "light";
 
   useEffect(() => {

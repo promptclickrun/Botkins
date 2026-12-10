@@ -4,7 +4,7 @@
 // before, so nothing is lost: Harness keeps tool loading, the prompt cache and the tool time limit;
 // the computer's page keeps the built-in browser.
 import { type Href, router } from "expo-router";
-import { Cpu, Globe, Sparkles } from "lucide-react-native";
+import { Cpu, Globe, ImagePlus, Sparkles } from "lucide-react-native";
 import { useCapability, usePart, useSettings } from "@/state/hooks";
 import { brand, Group, IconTile, Page, Row } from "@/ui";
 import { harnessName } from "./Harness";
@@ -14,6 +14,7 @@ export default function Advanced() {
   const meta = usePart("meta");
   const claudeArtifacts = useCapability("claude-artifacts-v1");
   const nativeBrowser = useCapability("native-browser-v1");
+  const images = useCapability("image-gen-v1");
   const owner = meta?.you?.kind !== "member";
   const name = meta?.name?.trim() || "your computer";
   const loading = settings?.toolLoading === "deferred" ? "On demand" : settings?.toolLoading === "always" ? "Always" : settings?.toolLoading === "auto" ? "Auto" : undefined;
@@ -37,6 +38,15 @@ export default function Advanced() {
             value={settings?.claudeArtifactModel ? settings.claudeArtifactModel[0].toUpperCase() + settings.claudeArtifactModel.slice(1) : "Haiku"}
             chevron
             onPress={() => router.push("/settings/claude-artifacts" as Href)}
+          />
+        )}
+        {owner && (
+          <Row
+            leading={<IconTile icon={ImagePlus} color={brand.rose} />}
+            title="Image generation"
+            subtitle={images ? "Which provider makes pictures" : "Update the app on your computer"}
+            chevron
+            onPress={() => router.push("/settings/images" as Href)}
           />
         )}
         {owner && nativeBrowser && (

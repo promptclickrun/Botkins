@@ -293,19 +293,19 @@ export function useComposerVoice({
     mic: (
       <button
         type="button"
-        className={"composer-model composer-mic" + (recorder ? " recording" : "")}
+        className={"composer-icon-button composer-mic" + (recorder ? " recording" : "")}
         aria-label={recorder ? "Stop dictating" : "Dictate"}
         aria-pressed={!!recorder}
         title={recorder ? "Done" : "Dictate"}
         disabled={writing}
         onClick={() => void dictate()}
       >
-        {recorder ? <Square size={15} /> : <Mic size={18} />}
+        {recorder ? <Square size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" /> : <Mic size={16} strokeWidth={2.2} aria-hidden="true" />}
       </button>
     ),
     live: (
-      <button type="button" className="send live-voice" aria-label="Live voice" title={"Talk with " + (botName || "the bot") + " out loud"} disabled={!!liveState && liveState.status !== "error"} onClick={() => void live()}>
-        <AudioLines size={18} />
+      <button type="button" className="composer-send live-voice" aria-label="Live voice" title={"Talk with " + (botName || "the bot") + " out loud"} disabled={!!liveState && liveState.status !== "error"} onClick={() => void live()}>
+        <AudioLines size={16} strokeWidth={2.2} aria-hidden="true" />
       </button>
     ),
   };

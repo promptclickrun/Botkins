@@ -1,12 +1,17 @@
-// Display choices and the words for a turn’s activity rail.
+// Settings › Chat › Work in chat, read from what an older phone saved, and a folded turn's story
+// lines with this phone's words for its steps (the rule itself is shared with the desktop app:
+// desktop/src/shared/workStory.ts).
 import type { Run, Step } from "@/link/types";
-import { isBridgeWrapperTool, isLookupStep, toolKind } from "./activityModel";
+import { classifyStep, isBridgeWrapperTool, isLookupStep, parseStepInput, stepHeadline, summarizeSteps, toolKind } from "./activityModel";
+import { errorExcerpt, isWorkInChat, type StoryEntry, type StoryLine, storyLines, type StoryWorkStep, workFromPair, type WorkInChat, workTime } from "../../../../desktop/src/shared/workStory";
 
-/** Settings › Chat › Steps. folded (the default): one line per turn, the activity rail a tap deeper. show (Open): the live island (islandModel.ts). failed: failed steps only. */
+export { WORK_IN_CHAT, type WorkInChat } from "../../../../desktop/src/shared/workStory";
+
+/** The old Settings › Chat › Steps, still read from what an older phone saved: folded (the default), show (Open), failed (failed steps only). */
 export type StepsChoice = "folded" | "show" | "failed";
 const CHOICES: readonly StepsChoice[] = ["folded", "show", "failed"];
 
-/** Settings › Chat › Thinking. show (Open): the island's lines of thought. folded: the activity rail. hide: nowhere. */
+/** The old Settings › Chat › Thinking, still read from what an older phone saved: show (Open), folded, hide. */
 export type ThinkingChoice = "show" | "folded" | "hide";
 
 /*
@@ -31,6 +36,15 @@ export function settleThinking(saved: { thinking?: unknown; thinkingPicked?: unk
   return value === "hide" ? "hide" : "folded";
 }
 
+/**
+ * Work in chat from a saved record: its own `work` once a phone saved one, else the old pair as it
+ * was read (settleSteps, settleThinking): Open steps or Open thinking is Full, anything else Lines.
+ */
+export function settleWork(saved: { work?: unknown; steps?: unknown; stepsPicked?: unknown; thinking?: unknown; thinkingPicked?: unknown }): WorkInChat {
+  if (isWorkInChat(saved.work)) return saved.work;
+  return workFromPair(settleSteps(saved), settleThinking(saved));
+}
+
 /** One thing in a fold, in the order it happened. */
 export type FoldEntry =
   /** Text the bot wrote before it moved on (an interim message, or a piece the phone noted). */
@@ -41,26 +55,51 @@ export type FoldEntry =
   | { kind: "person"; key: string; text: string };
 
 /** "52s", "1m 15s", "1h 1m". */
-export function spentTime(ms: number): string {
-  const seconds = Math.max(1, Math.round(ms / 1000));
-  if (seconds < 60) return seconds + "s";
-  if (seconds < 3600) return Math.floor(seconds / 60) + "m " + (seconds % 60) + "s";
-  return Math.floor(seconds / 3600) + "h " + Math.floor((seconds % 3600) / 60) + "m";
-}
+export const spentTime = workTime;
+
+/** A finished turn's line under its reply, and each row of its opened list: 44 points, a whole touch target (FoldRow.tsx). */
+export const WORK_LINE = 44;
 
 export const stepCount = (steps: number): string => steps ? steps + (steps === 1 ? " step" : " steps") : "";
 
-type FoldFacts = { took?: number; steps: number; onlyThinking: boolean };
-
-export function foldParts({ took, steps, onlyThinking }: FoldFacts): { lead: string; count: string } {
-  const count = stepCount(steps);
-  const lead = took && took > 0 ? (onlyThinking ? "Thought for " : "Worked for ") + spentTime(took) : "";
-  return { lead: lead || (count ? "" : "Show work"), count };
+/** A step as the story reads it: its kind and headline in this phone's words, an edit's lines, and what failed. */
+export function storyStep(step: Step): StoryWorkStep {
+  const kind = classifyStep(step) ?? "tool";
+  const parsed = kind === "edit" || kind === "write" || step.status === "Failed" ? parseStepInput(step) : undefined;
+  const diff = parsed?.diff;
+  const error = step.status === "Failed" ? errorExcerpt(step.output) : undefined;
+  return {
+    id: step.id,
+    status: step.status,
+    started: step.started,
+    ...(typeof step.finished === "number" && { finished: step.finished }),
+    kind,
+    headline: stepHeadline(step, parsed),
+    ...(diff && (kind === "edit" || kind === "write") && { added: diff.added, removed: diff.removed }),
+    ...(error && { error }),
+  };
 }
 
-export function foldLine(facts: FoldFacts): string {
-  const { lead, count } = foldParts(facts);
-  return [lead, count].filter(Boolean).join(" · ");
+/**
+ * A folded turn as story lines (workStory.ts): its thoughts, what the bot said and where the person
+ * steered, and one line for each stretch of steps between them, in this phone's words for steps.
+ * A phone that asks for light steps has no step input or output until a step is opened, so an
+ * edit's lines and a failure's excerpt show only where the computer sent them.
+ */
+export function foldStory(entries: readonly FoldEntry[]): StoryLine[] {
+  const byId = new Map<string, Step>();
+  const story: StoryEntry[] = [];
+  for (const entry of entries) {
+    if (entry.kind === "step") {
+      byId.set(entry.step.id, entry.step);
+      story.push({ kind: "step", key: entry.key, step: storyStep(entry.step) });
+    } else if (entry.kind === "text") {
+      // Its attachments are a row of their own in the chat (turn.ts): the line keeps the words.
+      const words = entry.text.split("\n").filter((line) => !/^\s*MEDIA:/.test(line)).join("\n").trim();
+      if (words) story.push({ kind: "said", key: entry.key, text: words });
+    } else story.push({ kind: entry.kind, key: entry.key, text: entry.text });
+  }
+  return storyLines(story, (steps) => summarizeSteps(steps.map((step) => byId.get(step.id)).filter((step): step is Step => !!step)) || "Used a tool");
 }
 
 export const liveLine = (steps: number) => [statusLead(), stepCount(steps)].filter(Boolean).join(" · ");
@@ -68,13 +107,6 @@ export const liveLine = (steps: number) => [statusLead(), stepCount(steps)].filt
 /** The words beside the bot's face and its typing dots: what it says it is doing, else "Working…". The count is a pill of its own. */
 export function statusLead(intent?: string): string {
   return intent?.trim() || "Working…";
-}
-
-/** Compact inline footer label for a finished folded turn: "42s · 7 steps". */
-export function inlineFoldLabel(fold: { line: string; run: Run }): { label: string; failed: boolean } {
-  const compact = fold.line.replace(/^Worked(?: for)?\s+/i, "").replace(/^Thought for\s+/i, "Thought ");
-  const failedDispatches = (fold.run.teamwork ?? []).some((ask) => ask.status === "failed");
-  return { label: compact || fold.line, failed: failedDispatches };
 }
 
 /** Summary for the always-on "Turn activity" entry in a held reply's menu; undefined when the run has no activity. */

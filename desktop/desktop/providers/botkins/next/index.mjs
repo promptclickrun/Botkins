@@ -88,7 +88,6 @@ export class NextSession extends OpenCodeSession {
     this.failedCalls = new Set();
     this.filtered = new Map();
     this.activeBridgeCalls = new Set();
-    this.meterLines = new Map();
     this.resultFilter = (result) => this.filterResult(result);
     provider.results.set(this.bridgeName, this.resultFilter);
     this.timingHook = (phase, at) => {
@@ -104,6 +103,8 @@ export class NextSession extends OpenCodeSession {
     };
     provider.timings.set(this.bridgeName, this.timingHook);
     provider.timings.setRetention?.(this.bridgeName, spec.cacheRetention ?? "short");
+    // A one-off session (a helper, a title) ends with its turn: nothing of it is kept on disk.
+    if (spec.temporary) provider.contexts.set(this.bridgeName, { ...provider.contexts.get(this.bridgeName)?.settings, temporary: true });
     this.parked = false;
     this.idleTimer = null;
     this.needsSync = false;
@@ -614,15 +615,14 @@ export class NextSession extends OpenCodeSession {
     }
     // Cache-safe model meter parity (capabilities/meter.capability.mjs): once attached to a tool
     // result id, the same line is re-attached byte-identically on every later request; when meter
-    // is on, the newest tool result gets a fresh line.
+    // is on, the newest tool result gets a fresh line. The lines are kept with the chat's state
+    // (harness/next-context.mjs), not with this session object: a session let go while idle, or a
+    // restart of Botkins, would otherwise send every earlier result without its line, and the
+    // model's cache of the conversation would be lost from the first tool result on.
     if (id) {
-      let line = this.meterLines.get(id);
-      if (!line && isLast && this.turn?.meterSpec?.on && this.turn?.meter) {
-        const spec = this.turn.meterSpec;
-        line = meterLine({ turn: this.turn.meter, chat: { apiCost: spec.chatApi ?? 0, priced: spec.chatPriced !== false } });
-        if (this.meterLines.size > 2000) this.meterLines.delete(this.meterLines.keys().next().value);
-        this.meterLines.set(id, line);
-      }
+      const spec = this.turn?.meterSpec;
+      const make = isLast && spec?.on && this.turn?.meter ? () => meterLine({ turn: this.turn.meter, chat: { apiCost: spec.chatApi ?? 0, priced: spec.chatPriced !== false } }) : null;
+      const line = this.provider.contexts.meterLine(this.bridgeName, id, make);
       if (line) out = out + "\n\n" + line;
     }
     return out;
@@ -768,7 +768,7 @@ export class NextSession extends OpenCodeSession {
     this.provider.timings.delete(this.bridgeName, this.timingHook);
     this.provider.timings.deleteRetention?.(this.bridgeName);
     // A one-shot session's fitting state goes with it, so it never pushes out a chat's.
-    if (this.spec.temporary && !hasReplacement()) nextContexts.delete(this.bridgeName);
+    if (this.spec.temporary && !hasReplacement()) this.provider.contexts.delete(this.bridgeName);
     if (this.engineId) this.provider.registry.delete(this.engineId, this);
     this.provider.forget(this);
   }
@@ -812,8 +812,9 @@ export class NextEngine extends OpenCodeProvider {
    */
   /**
    * @param options.trusted  The prompts the gateway trusts (harness/next-scrub.mjs), for tests.
+   * @param options.contexts Each session's kept request state (harness/next-context.mjs), for tests.
    */
-  constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, results = resultFilters, timings = nextTimings, sessions = nextSessions, idleMs = IDLE_MS, maxWarm = MAX_WARM, mcpWaitMs, ...rest }) {
+  constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, results = resultFilters, timings = nextTimings, sessions = nextSessions, contexts = nextContexts, idleMs = IDLE_MS, maxWarm = MAX_WARM, mcpWaitMs, ...rest }) {
     super({ dataDir: join(dataDir, "next"), bridge, ...rest });
     if (mcpWaitMs !== undefined) this.mcpWaitMs = mcpWaitMs;
     this.dirs = engineDirs(join(dataDir, "next"));
@@ -829,6 +830,9 @@ export class NextEngine extends OpenCodeProvider {
     this.results = results;
     // Each open session's turn-timing callback, by its bridge name; the gateway reports request/response (harness/next-timing.mjs).
     this.timings = timings;
+    // What each chat's requests were changed by (cleared tool output, images left out, meter lines),
+    // by its bridge name, shared with the gateway (harness/next-context.mjs).
+    this.contexts = contexts;
     // Compaction runs as the engine's compaction agent, with Botkins' (Standard's) prompt.
     this.trusted.set(this.dirs.root + "#compaction", COMPACTION_SYSTEM);
     // The engine's one entry per connection, by name (engineProviders). The config changes only when
@@ -1144,6 +1148,9 @@ export class NextEngine extends OpenCodeProvider {
         this.timings.deleteRetention?.(session.bridgeName);
         if (session.engineId) this.registry.delete(session.engineId, session);
       }
+      // What waits to be written of each chat's kept state (its last request's time, new meter
+      // lines): now, before the server stops, so a stop that fails still leaves it written.
+      this.contexts.flush?.();
       await super.stop();
       this.warm.clear();
       this.live.clear();

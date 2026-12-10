@@ -1,5 +1,6 @@
-// The activity island's rules (src/island.ts) and the defaults that make Open the island
-// (src/chatDisplay.ts): Steps and Thinking are Open unless the person chose.
+// What is left of the activity island's rules (src/island.ts: the turn's lines, a thought's heading,
+// the message menu's summary), and how the window reads its chat display (src/chatDisplay.ts): the
+// old pair, and Work in chat, which replaced it (direction C of the work display, 2026-12-09).
 import assert from "node:assert/strict";
 import test from "node:test";
 import { settleChatDisplay } from "../src/chatDisplay.ts";
@@ -112,6 +113,18 @@ test("Folded is the default for Steps and Thinking unless the person picked", ()
   assert.equal(settleChatDisplay({ thinking: "open", thinkingPicked: true }, false).thinking, "open");
 });
 
+test("Work in chat on this computer: its own saved choice, else the settled pair (Open steps or thinking is Full), never Off from the pair", () => {
+  assert.equal(settleChatDisplay({}, defaultSettings.showThinking).work, "lines", "Lines is the default");
+  assert.equal(settleChatDisplay({ work: "off" }).work, "off");
+  assert.equal(settleChatDisplay({ work: "off", steps: "open", stepsPicked: true }).work, "off", "its own choice wins over the pair beside it");
+  assert.equal(settleChatDisplay({ steps: "open", stepsPicked: true }).work, "full");
+  assert.equal(settleChatDisplay({ thinking: "open", thinkingPicked: true }).work, "full");
+  assert.equal(settleChatDisplay({ steps: "open" }).work, "lines", "an unpicked Open was a default");
+  assert.equal(settleChatDisplay({ thinking: "hidden" }).work, "lines", "hidden thinking with folded steps is Lines");
+  assert.equal(settleChatDisplay({ steps: "failed" }).work, "lines");
+  assert.equal(settleChatDisplay({ work: "every" }).work, "lines");
+});
+
 test("a finished turn's receipt holds its updates with the thinking, in the order they happened", () => {
   const run = { steps: [step("a", 10), step("b", 30)], reasoning: [thought("t1", 5, "**Planning** First the files.")] };
   const updates = [{ key: "u1", at: 20, text: "Found the config.\n\nChecking the tests next." }];
@@ -142,12 +155,4 @@ test("runActivityMenuSummary summarizes inspectable run activity regardless of d
     runActivityMenuSummary({ time: 0, finished: 6_000 }, true),
     { detail: "6s", failed: false },
   );
-});
-
-test("the island's animations never touch layout: no width or flex-grow transitions", async () => {
-  const { readFileSync } = await import("node:fs");
-  const css = readFileSync(new URL("../src/island.css", import.meta.url), "utf8");
-  for (const [, value] of css.matchAll(/transition:\s*([^;]+);/g)) {
-    assert.doesNotMatch(value, /\b(width|height|flex-grow|flex|margin|padding|top|left)\b/, "transition: " + value);
-  }
 });

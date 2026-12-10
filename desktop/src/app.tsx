@@ -7,7 +7,8 @@ import { PendingSends } from "../desktop/link/pending-sends";
 import { CompletionScroll } from "./completionScroll";
 import { resolveSwitchHold, SWITCH_HOLD_MS } from "./transcriptViewport";
 import { chatDisplayEvent, readChatDisplay, settleChatDisplay } from "./chatDisplay";
-import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { syncedWork } from "./shared/workStory";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowRight,
@@ -29,7 +30,9 @@ import { NeedsYou } from "./NeedsYou";
 import type { PaletteItem, PaletteSource } from "./shared/commandPalette";
 import { MOD, menuPlaces, placeLabel, placeOrder, type Arranged, type Place } from "./places";
 import { PlaceIcon } from "./PlaceIcon";
-import Composer from "./Composer";
+import DraftComposer from "./DraftComposer";
+import { DraftStore } from "./draftStore";
+import { useStableFunctions } from "./stable";
 import Today from "./Today";
 import BoardPanel from "./Board";
 import Settings, { openBotViewNext } from "./Settings";
@@ -42,7 +45,7 @@ import { isConnected, useModelCatalog, useProviders } from "./providers";
 import { AvatarAnimations, botActivity } from "./Avatar";
 import ChatView, { type SideAnswer } from "./ChatView";
 import { WindowState, type HotMessage } from "./hotState";
-import { BotsSection, ChatListColumn, ChatsPage, HomePage, type PageActions } from "./Pages";
+import { BotsSection, ChatListColumn, ChatsPage, HomePage, type PageActions, type WorkerLinks } from "./Pages";
 import { BotRow } from "./BotRow";
 import { FoldSide, SideColumn, WorkColumn, type SideColumnResize, type WorkPlace } from "./SideColumn";
 import { autoCompactSide, clampSideColumnWidth, maxSideColumnWidth } from "./sideColumnWidth";
@@ -119,6 +122,19 @@ const WORK_PAGES: Page[] = [...WORK_TABS, "Activity", "Usage"];
 type Modal = "" | "bot" | "chat" | "account" | "settings" | "model";
 const personalChat = (chat: Chat) =>
   !chat.hostDispatch && !chat.archived && (!chat.main || !!(chat.count ?? chat.messages.length)) && !chat.botIds && !chat.panelId && !chat.schedules?.some((entry) => entry.routine);
+// Worked out once per list of chats (the window keeps the list as the same array until a chat changes).
+const chatIdSets = new WeakMap<Chat[], Set<string>>();
+const chatIdsOf = (chats: Chat[]) => {
+  let ids = chatIdSets.get(chats);
+  if (!ids) chatIdSets.set(chats, (ids = new Set(chats.map((c) => c.id))));
+  return ids;
+};
+const unreadCounts = new WeakMap<Chat[], number>();
+const unreadCountOf = (chats: Chat[]) => {
+  let n = unreadCounts.get(chats);
+  if (n === undefined) unreadCounts.set(chats, (n = allUnreadChats(chats).length));
+  return n;
+};
 const visitKey = (host: string, bot: string) => "botkins.lastChat." + JSON.stringify([host, bot]);
 function App() {
   const [updates] = useState(() => new WindowState());
@@ -192,8 +208,12 @@ function App() {
     const incoming = snapshot?.settings?.chatDisplay;
     if (!incoming || hostChatDisplayJson === lastHostChatDisplay.current) return;
     lastHostChatDisplay.current = hostChatDisplayJson;
+    const saved = readChatDisplay();
+    // Work in chat: the computer's own, or an older device's pair (this window's own choice echoed back is kept).
+    const work = syncedWork(incoming, settleChatDisplay(saved).work);
     const merged = {
-      ...readChatDisplay(),
+      ...saved,
+      ...(work && { work }),
       steps: incoming.steps,
       stepsPicked: true,
       thinking: incoming.thinking,
@@ -244,6 +264,12 @@ function App() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
   const [chatId, setChatId] = useState("");
+  // Thinking that grows shows only in its own chat (src/hotState.ts, subscribeLive): beside Threads
+  // or on Main the window draws again for it only when it is the open chat's. Other pages may show
+  // any turn's thinking, and hear of everyone's.
+  const liveWatch = page === "Chats" || page === "Home" ? chatId : "*";
+  const subscribeLive = useCallback((fn: () => void) => updates.subscribeLive(liveWatch, fn), [updates, liveWatch]);
+  useSyncExternalStore(subscribeLive, () => updates.liveVersion(liveWatch));
   /** The space whose page is open (page "Space"). */
   const [spaceId, setSpaceId] = useState("");
   const [spacePanelTarget, setSpacePanelTarget] = useState<{ spaceId: string; panel: string; n: number } | null>(null);
@@ -417,7 +443,9 @@ function App() {
       go();
     });
   }
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // The drafts live outside React's state, so a keystroke draws only its message box (src/draftStore.ts).
+  const [drafts] = useState(() => new DraftStore());
+  const setDrafts = drafts.set;
   // In a project chat: the agent, and its model, that the person picked for the next message ("project-chat-v1").
   const [agentPicks, setAgentPicks] = useState<Record<string, { botId?: string; model?: ModelChoice }>>({});
   // Records picked with "@" and "#" stay with their draft (src/MentionMenu.tsx).
@@ -525,15 +553,15 @@ function App() {
   // The empty chats this window took out of the archive to show again (selecting a bot with "Start
   // a new chat"). Until the computer's answer arrives, the window still knows them as archived.
   const reopenedChats = useRef(new Set<string>());
-  const leaving = useRef({ state, drafts, sending });
-  leaving.current = { state, drafts, sending };
+  const leaving = useRef({ state, sending });
+  leaving.current = { state, sending };
   useEffect(() => {
     const before = lastShown.current;
     lastShown.current = { host, id: chatId };
     const now = leaving.current;
     if (!before.id || before.id === chatId || before.host !== host || now.sending || !now.state) return;
     const reopened = reopenedChats.current.delete(before.id);
-    if (leftEmpty(now.state.chats.find((c) => c.id === before.id), now.state, now.drafts[before.id], reopened))
+    if (leftEmpty(now.state.chats.find((c) => c.id === before.id), now.state, drafts.all()[before.id], reopened))
       void api.setChatFlags(before.id, { archived: true }).catch(() => {});
   }, [chatId, host]);
   // A reply that lands in the open chat marks it unread on the backend. It counts as read once the
@@ -848,7 +876,7 @@ function App() {
   }
   async function send(key: string, options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) {
     const fileCount = options?.attachments?.length ?? 0;
-    const rawPrompt = withRail((drafts[key] || "").trim(), draftRefs[key]);
+    const rawPrompt = withRail(drafts.get(key).trim(), draftRefs[key]);
     const prompt = rawPrompt || (fileCount === 1 ? "See the attached file." : fileCount > 1 ? "See the attached files." : draftMentions[key]?.length ? RECORDS_ONLY_TEXT : "");
     if (!prompt || prompt === "/" || sending) return;
     setSending(true);
@@ -933,7 +961,7 @@ function App() {
         from: key === "home" ? 0 : chat?.count ?? chat?.messages.length ?? 0,
         queued: new Set((state?.queued?.[id] ?? []).map(q => q.id)),
       } : undefined;
-      const savedDraft = drafts[key];
+      const savedDraft = drafts.all()[key];
       const savedMentions = draftMentions[key];
       const savedRefs = draftRefs[key];
       clear();
@@ -1022,14 +1050,15 @@ function App() {
       : undefined;
     const chatTeammates = !isGroupChat && !projectChat ? teammatesForBot(state!.bots, target.id, state!.settings.teamwork) : undefined;
     return (
-      <Composer
+      <DraftComposer
         key={key}
+        drafts={drafts}
+        draftKey={key}
         selection={state!.remote?.selection}
         botId={(agent ?? target).id}
         chatId={key === "home" ? undefined : key}
         listPulls={key !== "home" && !!chat?.projectId && !memberHost && (!state?.remote?.using || state.remote.using.capabilities.includes("prs-v1"))}
         sourceKey={JSON.stringify([state!.mcpServers, state!.skills, target.skillsOff, target.mcpOff, state!.plugins?.map((p) => [p.id, p.enabled, p.bots])])}
-        draft={drafts[key] || ""}
         placeholder={placeholder}
         model={modelLabel(
           (projectChat ? agentModel : undefined) ?? (key !== "home" ? chat?.model : undefined) ?? chatDefault(state!.settings, key !== "home" ? chat : undefined, target),
@@ -1109,6 +1138,32 @@ function App() {
     }
   }, [spaces, page, spaceId, !!openedSpace]);
   const migrationPrompt = useMigrationPrompt(state?.profile);
+  // The actions the pages call, each one function for the life of the window (it calls the newest
+  // code), so the rows that hold them are not drawn again on every change (src/stable.ts).
+  const actions = useStableFunctions<PageActions>({
+    open: (id) => open(id),
+    botChat: (b) => botChat(b),
+    markBotRead: (id) => markBotRead(id),
+    markAllRead: () => {
+      if (!state) return;
+      markChatsRead(chatsPageUnreadChats(state.chats).map((c) => c.id));
+    },
+    mainChat: id => void mainChat(id).catch(fail),
+    addBot: () => setModal("bot"),
+    newChat: () => setModal("chat"),
+    newChatIn: (projectId) => {
+      setChatProject(projectId);
+      setModal("chat");
+    },
+    showChats: () => nav("Chats"),
+    newChatWith: (id) => void newChat(id).catch(fail),
+    botPage: (id) => botPage(id),
+    proactiveSetup: (id) => botPage(id, true),
+    capabilities: (id) => settings("Capabilities", id),
+    fail: (e) => fail(e),
+  });
+  const workerOpen = useStableFunctions({ openWorker: (row: ChildWorkRow) => openWorker(row) }).openWorker;
+  const workerLinks = useRef<{ page: WorkerLinks; column?: WorkerLinks }>({ page: { open: workerOpen } });
   // A person in their first run was offered a profile on that very screen. The prompt for an
   // installation that already has bots would otherwise take the window the moment the first bot is
   // made, before its chat: it waits for another launch, and nothing about the profile is decided here.
@@ -1163,31 +1218,9 @@ function App() {
       />
     );
   const stream = state.streams[chatId];
-  const chatIds = new Set(state.chats.map((c) => c.id));
+  const chatIds = chatIdsOf(state.chats);
   const hostRequests = state.requests.filter((r) => r.nodeJob || !chatIds.has(r.chatId));
   const elsewhere = state.requests.find((r) => r.chatId !== chatId && !r.nodeJob && chatIds.has(r.chatId));
-  const actions: PageActions = {
-    open,
-    botChat,
-    markBotRead: (id) => markBotRead(id),
-    markAllRead: () => {
-      if (!state) return;
-      markChatsRead(chatsPageUnreadChats(state.chats).map((c) => c.id));
-    },
-    mainChat: id => void mainChat(id).catch(fail),
-    addBot: () => setModal("bot"),
-    newChat: () => setModal("chat"),
-    newChatIn: (projectId) => {
-      setChatProject(projectId);
-      setModal("chat");
-    },
-    showChats: () => nav("Chats"),
-    newChatWith: (id) => void newChat(id).catch(fail),
-    botPage: (id) => botPage(id),
-    proactiveSetup: (id) => botPage(id, true),
-    capabilities: (id) => settings("Capabilities", id),
-    fail,
-  };
   const profileBot = state.bots.find((b) => b.id === profileId);
   const deferredChat = chatSwitching ? switchHold.shown : (targetChatDeferred ?? targetChatNow);
   const deferredBot = deferredChat ? state.bots.find((b) => b.id === deferredChat.botId) : undefined;
@@ -1299,6 +1332,12 @@ function App() {
     : "";
   // The worker open in the chat pane, while it is still in the list and its chat is the one open.
   const openWorkerRow = worker && state && page === "Chats" && worker.chatId === chatId && showsWorkers(state) ? state.childWork?.find((row) => row.id === worker.id && row.chatId === worker.chatId) : undefined;
+  // The same object while the selected worker is, so the list column's rows are not drawn again.
+  const columnWorkers = (selected?: string) => {
+    const kept = workerLinks.current.column;
+    if (kept && kept.selected === selected) return kept;
+    return (workerLinks.current.column = { open: workerOpen, selected });
+  };
   // Asked for while the column is folded for the pane: it comes back for as long as that pane stays open.
   const foldSide = () => (compactedRef.current ? setSideKept(true) : toggleSidebarRef.current());
   const mainLens = page === "Home";
@@ -1319,7 +1358,7 @@ function App() {
           />
         ),
       }
-    : chat && bot ? { label: "Threads", what: "threads", node: <ChatListColumn state={state} actions={actions} selectedChatId={openWorkerRow ? undefined : chat.id} workers={{ open: openWorker, selected: openWorkerRow?.id }} fold={<FoldSide fold={foldSide} what="threads" />} /> }
+    : chat && bot ? { label: "Threads", what: "threads", node: <ChatListColumn state={state} actions={actions} selectedChatId={openWorkerRow ? undefined : chat.id} workers={columnWorkers(openWorkerRow?.id)} fold={<FoldSide fold={foldSide} what="threads" />} /> }
     : workAt ? {
         label: "Work",
         what: "Work's list",
@@ -1408,7 +1447,7 @@ function App() {
           arrange={arrange}
           notes={(p) => {
             const working = p === "Work" && Object.keys(state.streams).length > 0;
-            const unreadChats = p === "Chats" ? allUnreadChats(state.chats).length : 0;
+            const unreadChats = p === "Chats" ? unreadCountOf(state.chats) : 0;
             const waiting = p === "Work" ? work.waiting + (state.requests?.length ?? 0) : 0;
             return {
               described: [working && "Bots are working", unreadChats > 0 && unreadChats + " unread", waiting > 0 && waiting + " need you"].filter(Boolean).join(", ") || undefined,
@@ -1693,7 +1732,7 @@ function App() {
                 actions={actions}
                 query={query}
                 setQuery={setQuery}
-                workers={{ open: openWorker }}
+                workers={workerLinks.current.page}
               />
             )}
             {deferredPage === "Activity" && (
@@ -1797,6 +1836,7 @@ function App() {
                 key={chat.id + (agent?.id ?? "")}
                 scope="message"
                 id={chat.id}
+                rail
                 value={agentPicks[chat.id]?.model}
                 inherited={chatDefault(state.settings, undefined, agent)}
                 bot={agent}
@@ -1816,6 +1856,7 @@ function App() {
               key={chat.id}
               scope="chat"
               id={chat.id}
+              rail
               value={chat.model}
               speedSettings={!state.remote?.using || state.remote.using.capabilities.includes("fast-mode-v1") ? { value: chat.fastMode, inherited: bot.fastMode ?? state.settings.fastMode } : undefined}
               inherited={chatDefault(state.settings, chat, bot)}

@@ -31,7 +31,7 @@ async function fixture(t) {
   });
   const spec = { sessionId: "chat", folder: dir, sourcesOnly: true, model: { model: "claude-opus-5-5", source: "offline" },
     inference: { providers: [{ name: "offline", config: { baseUrl: "https://invalid.invalid", apiKey: "test", api: faux.api, models: faux.models, streamSimple: faux.streamSimple } }] } };
-  return { dir, faux, session: await provider.openSession(spec) };
+  return { dir, faux, provider, spec, session: await provider.openSession(spec) };
 }
 
 /** Each request's tool results, as the model saw them. */
@@ -103,6 +103,34 @@ test("a line once sent is sent again in later turns, so the prefix stays the sam
   const later = seenResults(contexts);
   assert.equal(later[0][0], first);
   assert.deepEqual(later[1], [first, "Ran"]);
+});
+
+test("a line once sent is sent again after the idle session was let go, and after the chat is deleted nothing of it is left", async (t) => {
+  const { faux, session, provider, spec, dir } = await fixture(t);
+  const contexts = [];
+  const record = (reply) => (context) => (contexts.push(structuredClone(context)), reply);
+  faux.setResponses([record(fauxAssistantMessage(fauxToolCall("example", {}), { stopReason: "toolUse" })), record(fauxAssistantMessage("Done"))]);
+  await session.send({ prompt: "First", meter: { on: true, chatApi: 0, chatPriced: true } });
+  const first = seenResults(contexts)[1][0];
+  assert.match(first, /\[meter\]/);
+  await session.close();
+  // Fifteen idle minutes later the pool lets the session go; the chat's next turn opens a new one from its file.
+  await provider.releaseSession("chat");
+  const again = await provider.openSession({ ...spec, established: true, hasReplies: true });
+  assert.notEqual(again, session);
+  contexts.length = 0;
+  faux.setResponses([record(fauxAssistantMessage(fauxToolCall("example", {}), { stopReason: "toolUse" })), record(fauxAssistantMessage("Done"))]);
+  await again.send({ prompt: "Second", meter: { on: false } });
+  const later = seenResults(contexts);
+  assert.equal(later[0][0], first, "the first request of the new session starts as the last one of the old did");
+  assert.deepEqual(later[1], [first, "Ran"]);
+  // The lines are kept beside the session's file, never in it, and go with the chat.
+  const files = () => readdirSync(join(dir, "sessions"), { recursive: true }).map(String);
+  assert.ok(files().some((name) => name.endsWith(".meter.json")));
+  for (const file of files().filter((name) => name.endsWith(".jsonl"))) assert.ok(!readFileSync(join(dir, "sessions", file), "utf8").includes("[meter]"));
+  await again.close();
+  await provider.deleteSession("chat");
+  assert.deepEqual(files().filter((name) => name.endsWith(".meter.json")), []);
 });
 
 test("the line's words, and when auto is on", () => {

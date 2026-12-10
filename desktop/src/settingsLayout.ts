@@ -38,7 +38,8 @@ export type SectionId =
   | "tools"
   | "advanced"
   | "harness"
-  | "router";
+  | "router"
+  | "images";
 
 /** The views of a bot's page that older callers opened in Settings ("Capabilities", "Bot", "Memory"…). */
 export type BotView = "profile" | "model" | "tools" | "capabilities" | "memory";
@@ -63,7 +64,7 @@ export const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
   this: ["running", "phone", "storage"],
   tools: ["skills", "mcp", "marketplace"],
   appearance: ["appearance", "sidebar"],
-  advanced: ["harness", "node"],
+  advanced: ["harness", "images", "node"],
   // Botkins Router ("model-router-v1") sits one step under the default models.
   general: ["general", "router"],
   about: ["about", "feedback"],
@@ -80,6 +81,7 @@ export const TAB_LABELS: Partial<Record<SectionId, string>> = {
   appearance: "Appearance",
   sidebar: "Side menu",
   harness: "Runtime",
+  images: "Image generation",
   general: "Default models",
   router: "Botkins Router",
   about: "About",
@@ -120,6 +122,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
     about: "Harness, tool loading, prompt cache, built-in browser and Claude artifacts.",
     words: "harness botkins pi omp copilot sdk provider cli codex claude code opencode tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
   },
+  images: { label: "Image generation", about: "Which provider makes pictures when a bot is asked for one.", words: "image images picture pictures generation generate dall-e gpt image nano banana gemini imagen fal flux stable diffusion automatic1111 forge comfyui chatgpt subscription azure foundry mai" },
   router: { label: "Botkins Router", about: "Pick the cheapest model and pattern for each turn from a pool of your models.", words: "router botkins router fusion pool lite balanced ultra cascade critique cheapest model tier frontier reviewer decision" },
   experimental: { label: "Experimental", about: "Early features in preview.", words: "proactive beta" },
   feedback: { label: "Send feedback", about: "Report a bug or request a feature.", words: "bug feature issue report diagnostics" },
@@ -225,6 +228,8 @@ export function sectionFor(tab: string): SectionId {
     runtime: "harness",
     "claude artifacts": "harness",
     "built-in browser": "harness",
+    "image generation": "images",
+    images: "images",
     advanced: "harness",
     router: "router",
     "botkins router": "router",

@@ -21,6 +21,7 @@ import { JOIN_ATTEMPT_KEY, resumeDecision } from "@/features/pair/joinLogic";
 import { chatRouteId } from "@/features/chat/chatNavigation";
 import { backdropBaseColor, ToastHost, useShape, useTheme } from "@/ui";
 import { LaunchCover } from "@/ui/LaunchCover";
+import { PerfProbe } from "@/dev/PerfProbe";
 import { homeBots } from "@/features/home/homeBot";
 import { LAUNCH_SLOW_MS, LAUNCH_STATUS_DELAY_MS, LAUNCH_TIMEOUT_MS, launchCovered, launchHolds, launchStatus } from "@/state/launch";
 import { useElapsedMarks, useHomeBotWait } from "@/state/useLaunchTiming";
@@ -147,6 +148,8 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: screenBg }}>
       <KeyboardProvider>
+        {/* A measuring probe, in the bundle only when Metro was started with EXPO_PUBLIC_BOTKINS_PERF=1 (src/dev/PerfProbe.tsx). */}
+        <PerfProbe where={pathname}>
         <ThemeProvider value={navigation}>
           <Stack screenOptions={page}>
             {/* Each guard names where it leads. Without it, a phone with no computer was sent to the first open route by file name, which is the team join sheet. */}
@@ -181,6 +184,8 @@ export default function RootLayout() {
               <Stack.Screen name="chat/helper" options={tall} />
               {/* A subagent or teammate worker as a read-only thread ("child-work-v1"): src/features/chat/WorkerThread.tsx. */}
               <Stack.Screen name="chat/worker" />
+              {/* A chat's files, read-only ("workspace-files-v1"): src/features/files/FilesScreen.tsx. */}
+              <Stack.Screen name="chat/files" />
               <Stack.Screen name="chat/command" options={tall} />
               <Stack.Screen name="chat/context" options={tall} />
               <Stack.Screen name="chat/people" options={half} />
@@ -337,6 +342,7 @@ export default function RootLayout() {
           <ToastHost />
           {covering && <LaunchCover holding={holding} status={launchStatus({ elapsedMs, unified, name })} onLayout={coverShown} onGone={coverGone} />}
         </ThemeProvider>
+        </PerfProbe>
       </KeyboardProvider>
     </GestureHandlerRootView>
   );

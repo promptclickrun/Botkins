@@ -1,0 +1,119 @@
+// The rail over the message box (src/shared/contextRail.ts), shared with the phone: one glass
+// capsule with a segment for each thing attached to the chat now. Which segments show, in what
+// order, the words each carries and what a screen reader hears. The phone runs these same cases
+// (mobile/tests/context-rail.test.ts imports this file).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { RAIL_ORDER, agentsRailSegment, clock, liveRailSegment, paneRailSegment, pullsRailSegment, railSegments } from "../src/shared/contextRail.ts";
+
+const T0 = 1_700_000_000_000;
+const row = (over) => ({ kind: "subagent", label: over.id, chatId: "c1", runId: "r1", status: "running", started: T0, steps: 0, ...over });
+
+test("Agents: hidden with no workers, or with only finished ones of an earlier turn (the notch's own rule)", () => {
+  assert.equal(agentsRailSegment([]), null);
+  assert.equal(agentsRailSegment([row({ id: "a", status: "done", finished: T0 + 1 })]), null);
+  assert.equal(agentsRailSegment([row({ id: "a", status: "done", finished: T0 + 1 })], "r2"), null, "the running turn ran none");
+});
+
+test("Agents: running of this turn's workers, with what a tap does", () => {
+  const rows = [
+    row({ id: "a" }),
+    row({ id: "b", status: "done", finished: T0 + 1 }),
+    row({ id: "c", runId: "r0", status: "done", finished: T0 + 1 }),
+  ];
+  const seg = agentsRailSegment(rows, "r1");
+  assert.deepEqual(
+    { key: seg.key, order: seg.order, icon: seg.icon, text: seg.text, tone: seg.tone, busy: seg.busy },
+    { key: "agents", order: RAIL_ORDER.agents, icon: "agents", text: "1/2", tone: "active", busy: true },
+    "an earlier turn's finished worker isn't counted",
+  );
+  assert.equal(seg.spoken, "Agents, 1 of 2 working");
+  assert.equal(seg.hint, "Opens this chat's agents");
+  // Without a running turn, a worker still running counts with the others of its own turn.
+  assert.equal(agentsRailSegment(rows).text, "1/2");
+  assert.equal(agentsRailSegment([row({ id: "solo" })]).spoken, "Agents, 1 of 1 working");
+});
+
+test("Agents: one waiting on the person is called out; a turn whose workers all finished says how many", () => {
+  const waiting = agentsRailSegment([row({ id: "a", status: "waiting" }), row({ id: "b" })], "r1");
+  assert.deepEqual({ text: waiting.text, tone: waiting.tone, spoken: waiting.spoken }, { text: "2/2", tone: "attention", spoken: "Agents, 2 of 2 working, 1 needs you" });
+  const idle = agentsRailSegment([row({ id: "a", status: "done", finished: T0 + 1 }), row({ id: "b", status: "failed", finished: T0 + 1 })], "r1");
+  assert.deepEqual({ text: idle.text, tone: idle.tone, busy: idle.busy, spoken: idle.spoken }, { text: "2 done", tone: "muted", busy: false, spoken: "Agents, 2 finished" });
+  assert.equal(agentsRailSegment([row({ id: "a", status: "done", finished: T0 + 1 })], "r1").spoken, "Agents, 1 finished");
+});
+
+test("Side pane: shown when the chat's pane has something; the icon follows the newest tab; a count past one", () => {
+  assert.equal(paneRailSegment(undefined, false), null);
+  assert.equal(paneRailSegment([], false), null);
+  const screen = paneRailSegment([{ id: "p1", kind: "rich_ui", title: "Plan" }, { id: "p2", kind: "screen", title: "Screen" }], false);
+  assert.deepEqual(
+    { key: screen.key, order: screen.order, icon: screen.icon, text: screen.text, selected: screen.selected },
+    { key: "pane", order: RAIL_ORDER.pane, icon: "screen", text: "2", selected: false },
+  );
+  assert.equal(screen.spoken, "Side pane, 2 tabs");
+  assert.equal(screen.hint, "Opens the side pane");
+  const one = paneRailSegment([{ id: "p1", kind: "rich_ui", title: "Trip plan" }], false);
+  assert.deepEqual({ icon: one.icon, text: one.text, spoken: one.spoken }, { icon: "panel", text: undefined, spoken: "Side pane, Trip plan" });
+  assert.equal(paneRailSegment([{ id: "s", kind: "screen", title: "" }], false).spoken, "Side pane, your computer's screen");
+  const open = paneRailSegment([{ id: "p1", kind: "table", title: "Costs" }], true);
+  assert.deepEqual({ selected: open.selected, hint: open.hint }, { selected: true, hint: "The side pane is open" });
+});
+
+test("segments: left out when absent, in their order, each key once", () => {
+  const a = { key: "agents", order: RAIL_ORDER.agents };
+  const p = { key: "pane", order: RAIL_ORDER.pane };
+  const later = { key: "files", order: 40 };
+  assert.deepEqual(railSegments([a, null, later, undefined, p]).map((s) => s.key), ["pane", "agents", "files"]);
+  assert.deepEqual(railSegments([a, { ...a, order: 1 }]).map((s) => s.order), [RAIL_ORDER.agents], "the first one with a key wins");
+  assert.deepEqual(railSegments([]), []);
+  assert.ok(RAIL_ORDER.pane < RAIL_ORDER.agents, "what is attached comes before the workers, as T3's device before agents");
+});
+
+test("Pull requests: shown when the chat names any, with the count past one, after the agents", () => {
+  assert.equal(pullsRailSegment(0), null);
+  const one = pullsRailSegment(1);
+  assert.equal(one.text, undefined, "one pull request needs no count");
+  assert.equal(one.spoken, "Pull request");
+  assert.equal(one.hint, "Opens this chat's pull request", "a tap opens it");
+  const three = pullsRailSegment(3, true);
+  assert.equal(three.text, "3");
+  assert.equal(three.spoken, "Pull requests, 3");
+  assert.equal(three.hint, "Shows this chat's pull requests", "several show as a list first");
+  assert.equal(three.selected, true, "selected while its list is open");
+  assert.equal(pullsRailSegment(3).selected, false);
+  // It sits after the side pane and the agents.
+  const pane = paneRailSegment([{ id: "p", kind: "screen" }], false);
+  const agents = agentsRailSegment([row({ id: "a" })], "r1");
+  assert.deepEqual(railSegments([three, agents, pane]).map((segment) => segment.key), ["pane", "agents", "pulls"]);
+  assert.ok(RAIL_ORDER.pulls > RAIL_ORDER.agents);
+});
+
+test("Live: the turn under way, first in the rail: what it is doing and its clock; nothing once it ended", () => {
+  assert.equal(liveRailSegment(null, T0), null);
+  const seg = liveRailSegment({ since: T0, steps: 2, doing: "Running tests", who: "Patch" }, T0 + 42_000);
+  assert.deepEqual(
+    { key: seg.key, order: seg.order, icon: seg.icon, text: seg.text, clock: seg.clock, tone: seg.tone, busy: seg.busy },
+    { key: "live", order: RAIL_ORDER.live, icon: "live", text: "Running tests", clock: "0:42", tone: "active", busy: true },
+  );
+  assert.equal(seg.spoken, "Patch is running tests, 42 seconds, 2 steps");
+  assert.equal(seg.hint, "Opens this turn's activity");
+  const pane = paneRailSegment([{ id: "p", kind: "screen" }], false);
+  const agents = agentsRailSegment([row({ id: "a" })], "r1");
+  assert.deepEqual(railSegments([agents, pane, seg]).map((segment) => segment.key), ["live", "pane", "agents"], "the live segment comes first");
+  assert.ok(RAIL_ORDER.live < RAIL_ORDER.pane);
+});
+
+test("Live: no words yet says Working; waiting on the person says so; no name, no steps", () => {
+  const plain = liveRailSegment({ since: T0, steps: 0 }, T0 + 1_000);
+  assert.deepEqual({ text: plain.text, spoken: plain.spoken }, { text: "Working", spoken: "Working, 1 second" });
+  const waiting = liveRailSegment({ since: T0, steps: 1, waiting: true, who: "Patch", doing: "Running tests" }, T0 + 61_000);
+  assert.deepEqual(
+    { text: waiting.text, tone: waiting.tone, busy: waiting.busy, spoken: waiting.spoken },
+    { text: "Needs you", tone: "attention", busy: false, spoken: "Patch needs you, 1 minute 1 second, 1 step" },
+  );
+  assert.equal(liveRailSegment({ since: T0, steps: 3, doing: "Reading cart.ts…" }, T0).text, "Reading cart.ts", "trailing dots go");
+});
+
+test("Live: the clock", () => {
+  assert.deepEqual([clock(0), clock(42_000), clock(725_000), clock(3_729_000)], ["0:00", "0:42", "12:05", "1:02:09"]);
+});

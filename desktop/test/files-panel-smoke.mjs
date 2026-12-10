@@ -1,0 +1,243 @@
+// The side pane's Files tab ("workspace-files-v1"), in the window, against the real main process,
+// in an isolated data folder. No turns. The chat works in a project folder that the smoke makes in
+// its temporary folder: folders and files, one git-ignored, one hidden, a link that leads back to
+// its own folder, and a folder the system refuses (chmod 000, restored at the end).
+//
+//   - the tab opens at the working folder (the path bar says so) and marks the hidden and ignored files;
+//   - a folder opens when clicked and a file opens in the preview with line numbers and coloured code;
+//   - Up goes to the parent and the path bar shows it; Back to the workspace returns;
+//   - find-by-name finds a file below (and once only, though a link leads back into its folder);
+//   - the arrow keys, Home, End and Enter move and open;
+//   - a folder the system refuses says so in plain words, and the tab goes on working.
+//
+// Set FILES_PANEL_SHOTS to a folder for pictures.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { _electron, expect } from "@playwright/test";
+import { home } from "./welcome-helper.mjs";
+import { seedApp } from "./starter.mjs";
+
+const dir = mkdtempSync(join(tmpdir(), "botkins-files-panel-"));
+const box = join(dir, "box");
+const proj = join(box, "proj");
+mkdirSync(join(proj, "src"), { recursive: true });
+mkdirSync(join(proj, "docs", "guide"), { recursive: true });
+mkdirSync(join(proj, "locked"));
+writeFileSync(join(proj, "README.md"), "# Project\n\nA small project for the Files tab.\n");
+writeFileSync(join(proj, ".gitignore"), "*.log\n");
+writeFileSync(join(proj, "ignored.log"), "noise\n");
+writeFileSync(join(proj, ".hidden-config"), "mode=quiet\n");
+writeFileSync(join(proj, "src", "app.js"), ["// The entry point.", 'const greeting = "hello";', "function main() {", "  console.log(greeting, 42);", "}", "main();", ""].join("\n"));
+writeFileSync(join(proj, "src", "util.js"), "export const twice = (n) => n * 2;\n");
+writeFileSync(join(proj, "docs", "guide", "needle-notes.md"), "Notes about the needle.\n");
+writeFileSync(join(proj, "locked", "secret.txt"), "not for you\n");
+symlinkSync(".", join(proj, "loop"));
+try {
+  execFileSync("git", ["init", "-q"], { cwd: proj });
+} catch (error) {
+  rmSync(dir, { recursive: true, force: true });
+  throw new Error("This smoke needs git to mark the ignored file: " + error.message);
+}
+chmodSync(join(proj, "locked"), 0o000);
+const work = realpathSync(proj);
+
+const env = { ...process.env, BOTKINS_DATA_DIR: join(dir, "app") };
+delete env.ELECTRON_RUN_AS_NODE;
+seedApp(join(dir, "app"));
+{
+  const file = join(dir, "app", "data", "workspace.json");
+  const data = JSON.parse(readFileSync(file, "utf8"));
+  const time = Date.now() - 60_000;
+  data.projects = [{ id: "p-files", name: "Files project", description: "", color: "teal", folder: work, folders: [work], todos: [], lastUsed: time, createdAt: time }];
+  data.chats.push({
+    id: "files", botId: "patch", projectId: "p-files", title: "Files chat", time, established: true, mode: "default",
+    messages: [{ role: "user", text: "Show me the project.", time }, { role: "assistant", text: "It is in the Files tab.", time, botId: "patch" }],
+  });
+  writeFileSync(file, JSON.stringify(data));
+}
+
+const shots = process.env.FILES_PANEL_SHOTS;
+if (shots) mkdirSync(shots, { recursive: true });
+const errors = [];
+const app = await _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : ["."], executablePath: process.env.BOTKINS_BINARY, env });
+try {
+  const page = await home(app);
+  page.on("pageerror", (e) => errors.push(e.message));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 860));
+  await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), "files");
+  await expect(page.locator("article.assistant")).toContainText("It is in the Files tab.", { timeout: 30000 });
+  const shot = (name) => shots && page.screenshot({ path: join(shots, name + ".png") });
+
+  // The side pane, on its Files tab.
+  const pane = page.getByRole("complementary", { name: "Side pane" });
+  if (!(await pane.count())) await page.getByRole("button", { name: "Details", exact: true }).click();
+  await pane.waitFor();
+  await pane.getByRole("tab", { name: "Files", exact: true }).click();
+  const files = pane.getByRole("region", { name: "Files" });
+  await files.waitFor();
+  const here = basename(work);
+  const tree = files.getByRole("tree");
+  const path = files.getByRole("navigation", { name: "Folder path" });
+  const here_ = () => path.locator('button[aria-current="location"]');
+  const up = files.getByRole("button", { name: "Up one folder" });
+  const back = files.getByRole("button", { name: "Back to the workspace" });
+  const find = files.getByRole("searchbox", { name: "Find a file by name" }).or(files.locator('input[type="search"]'));
+  const row = (name) => tree.getByRole("treeitem").filter({ has: page.locator(".files-name", { hasText: new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$") }) });
+  const focused = () => tree.locator(".files-row.focused .files-name").textContent();
+
+  // ---- It opens at the working folder.
+  await expect(tree).toHaveAttribute("aria-label", "Files in " + here);
+  await expect(here_()).toHaveText(here);
+  await expect(here_()).toHaveAttribute("title", work);
+  await expect(up).toBeEnabled();
+  await expect(back).toBeDisabled();
+  for (const name of ["docs", "locked", "loop", "src", "README.md", ".gitignore", ".hidden-config", "ignored.log"]) await row(name).waitFor();
+  assert.equal(await row("src").getAttribute("aria-expanded"), "false");
+  assert.equal(await row("README.md").getAttribute("aria-level"), "1");
+  // A hidden file and a git-ignored one are marked (dimmed, and the title says why for the ignored one).
+  await expect(row(".hidden-config")).toHaveClass(/dim/);
+  await expect(row("ignored.log")).toHaveClass(/dim/);
+  await expect(row("ignored.log")).toHaveAttribute("title", /\(ignored by git\)/);
+  await expect(row("README.md")).not.toHaveClass(/dim/);
+  await expect(row("loop")).toHaveAttribute("title", /\(a link\)/);
+  await shot("1-opens-at-the-workspace");
+
+  // ---- A folder opens when clicked; a file opens in the preview with line numbers and colours.
+  await row("src").click();
+  await expect(row("src")).toHaveAttribute("aria-expanded", "true");
+  await row("app.js").waitFor();
+  assert.equal(await row("app.js").getAttribute("aria-level"), "2", "a file in a folder is one level in");
+  await row("util.js").waitFor();
+  await row("app.js").click();
+  const preview = files.locator(".files-preview");
+  await preview.waitFor();
+  await expect(preview.locator(".files-preview-head strong")).toHaveText("app.js");
+  const code = preview.getByRole("region", { name: "app.js" });
+  await code.waitFor();
+  assert.deepEqual(await code.locator(".code-number").allTextContents(), ["1", "2", "3", "4", "5", "6"], "the code has line numbers");
+  await expect(code.locator(".code-line").nth(1)).toContainText('const greeting = "hello";');
+  const classes = await code.locator("[class*='hljs-']").evaluateAll((spans) => [...new Set(spans.map((span) => [...span.classList].find((name) => name.startsWith("hljs-"))))]);
+  assert.ok(classes.includes("hljs-keyword") && classes.includes("hljs-string"), "the code is coloured by its parts: " + classes.join(", "));
+  const colours = await code.evaluate((el) => ({
+    text: getComputedStyle(el.querySelector(".code-text")).color,
+    string: getComputedStyle(el.querySelector(".hljs-string")).color,
+    comment: getComputedStyle(el.querySelector(".hljs-comment")).color,
+  }));
+  assert.notEqual(colours.string, colours.text, "a string is not the colour of plain text: " + JSON.stringify(colours));
+  assert.notEqual(colours.comment, colours.text, "a comment is not the colour of plain text: " + JSON.stringify(colours));
+  await shot("2-code-preview");
+  await preview.getByRole("button", { name: "Close app.js" }).click();
+  await preview.waitFor({ state: "detached" });
+  await row("src").click();
+  await expect(row("src")).toHaveAttribute("aria-expanded", "false");
+  await expect(row("app.js")).toHaveCount(0);
+
+  // ---- A link that leads back into its own folder opens without trouble.
+  await row("loop").click();
+  await expect(row("loop")).toHaveAttribute("aria-expanded", "true");
+  // The link shows its folder's files again, one level in.
+  await expect(tree.getByRole("treeitem").filter({ has: page.locator(".files-name", { hasText: /^README\.md$/ }) })).toHaveCount(2);
+  await row("loop").first().click();
+  await expect(tree.getByRole("treeitem").filter({ has: page.locator(".files-name", { hasText: /^README\.md$/ }) })).toHaveCount(1);
+
+  // ---- A folder the system refuses says so in plain words, and the tab goes on working.
+  await row("locked").click();
+  const refusal = tree.locator(".files-note-row.error");
+  await refusal.waitFor();
+  const said = (await refusal.textContent()).trim();
+  assert.match(said, /^Botkins can't open “locked”: the computer doesn't allow it\./, "the refusal is in plain words: " + said);
+  assert.doesNotMatch(said, /EACCES|EPERM|errno|Error:|ENOENT/, "no system code in it: " + said);
+  await shot("3-folder-refused");
+  await row("locked").click();
+  await expect(refusal).toHaveCount(0);
+  await expect(row("README.md")).toBeVisible();
+
+  // ---- Up goes to the parent and the path bar shows it; find-by-name finds a file below, once.
+  await up.click();
+  await expect(tree).toHaveAttribute("aria-label", "Files in " + basename(dirname(work)));
+  await expect(here_()).toHaveText(basename(dirname(work)));
+  await expect(path.getByRole("button", { name: here, exact: true })).toHaveCount(0);
+  await expect(back).toBeEnabled();
+  await row(here).waitFor();
+  await shot("4-parent-folder");
+  await find.fill("needle");
+  const found = files.getByRole("listbox", { name: "Files found" });
+  await found.waitFor();
+  const options = found.getByRole("option");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toContainText("needle-notes.md");
+  await expect(options.first()).toContainText(here + "/docs/guide");
+  await shot("5-find-in-the-parent");
+  await find.press("Escape");
+  await expect(found).toHaveCount(0);
+  await expect(find).toHaveValue("");
+
+  // ---- Back to the workspace returns.
+  await back.click();
+  await expect(here_()).toHaveText(here);
+  await expect(tree).toHaveAttribute("aria-label", "Files in " + here);
+  await expect(back).toBeDisabled();
+  await row("README.md").waitFor();
+
+  // ---- Find a file below the workspace's folder, and open it from the list.
+  await find.fill("needle");
+  await expect(found.getByRole("option")).toHaveCount(1);
+  await expect(found.getByRole("option").first()).toContainText("docs/guide");
+  await found.getByRole("option").first().click();
+  await expect(preview.locator(".files-preview-head strong")).toHaveText("needle-notes.md");
+  await expect(preview).toContainText("Notes about the needle.");
+  await find.fill("nothing-by-this-name");
+  await files.getByText("Nothing found.").waitFor();
+  await find.press("Escape");
+  await preview.getByRole("button", { name: "Close needle-notes.md" }).click();
+
+  // ---- The keyboard: arrows move, Right opens a folder, Left goes back out, Enter opens a file.
+  await tree.focus();
+  const firstRow = (await tree.getByRole("treeitem").first().locator(".files-name").textContent()).trim();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Home");
+  assert.equal(await focused(), firstRow, "Home goes to the first row");
+  for (let step = 0; step < 20 && (await focused()) !== "docs"; step++) await page.keyboard.press("ArrowDown");
+  assert.equal(await focused(), "docs", "the arrows reach a folder");
+  await page.keyboard.press("ArrowRight");
+  await expect(row("docs")).toHaveAttribute("aria-expanded", "true");
+  await row("guide").waitFor();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(), "guide", "Right on an open folder goes into it");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await focused(), "docs", "Left on a closed folder goes to its parent");
+  await page.keyboard.press("ArrowLeft");
+  await expect(row("docs")).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("ArrowDown");
+  const next = await focused();
+  assert.notEqual(next, "docs", "Down moves to the next row: " + next);
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focused(), "docs", "Up moves to the one before");
+  assert.equal(await tree.getAttribute("aria-activedescendant"), await row("docs").getAttribute("id"), "the tree names the row in focus");
+  await page.keyboard.press("End");
+  const lastRow = (await tree.getByRole("treeitem").last().locator(".files-name").textContent()).trim();
+  assert.equal(await focused(), lastRow, "End goes to the last row");
+  await page.keyboard.press("Home");
+  for (let step = 0; step < 20 && (await focused()) !== "README.md"; step++) await page.keyboard.press("ArrowDown");
+  assert.equal(await focused(), "README.md", "the arrows reach a file");
+  await page.keyboard.press("Enter");
+  await expect(preview.locator(".files-preview-head strong")).toHaveText("README.md");
+  await expect(preview).toContainText("A small project for the Files tab.");
+  await shot("6-keyboard-opened-a-file");
+  // Backspace goes up a folder, as in a file manager.
+  await tree.focus();
+  await page.keyboard.press("Backspace");
+  await expect(here_()).toHaveText(basename(dirname(work)));
+
+  assert.deepEqual(errors, []);
+  console.log("Files tab: opens at the working folder with hidden and git-ignored files marked; folders open on a click; a file opens with line numbers and coloured code; Up and Back to the workspace move the path bar; find-by-name finds a file below, once; arrows, Home, End, Enter and Backspace move and open; a folder the system refuses says so in plain words.");
+} finally {
+  try {
+    chmodSync(join(proj, "locked"), 0o755);
+  } catch {}
+  await app.close().catch(() => {});
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}

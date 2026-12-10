@@ -25,6 +25,8 @@ import { botVoiceField } from "./voice.mjs";
 import { templateBundle } from "./template-bundle.mjs";
 import { cleanAvatar } from "./team.mjs";
 import { validateA2uiActionPayload, validateA2uiFunctionRpcPayload, validateA2uiPatchDataPayload } from "./a2ui.mjs";
+// A chat's workspace files ("workspace-files-v1"): the three owner calls and their shapes (workspace-paths.mjs).
+import { WORKSPACE_FILE_METHODS, workspaceFileArgs } from "./workspace-paths.mjs";
 
 /**
  * The plugin calls ("plugins-v1"), by their wire names. A rename is a change here and in pluginArgs.
@@ -88,6 +90,11 @@ export const ROUTER_METHODS = ["routerStatus", "setRouter"];
 export const PIPELINE_METHODS = ["taskPipelines", "saveTaskPipeline", "deleteTaskPipeline", "setProjectPipeline", "setTaskPipeline", "moveTaskStage", "taskStageGate"];
 export const JOB_METHODS = new Set(["projectJobSetup", "approveJobSetup", "startProjectJob", "projectJobStatus", "bringInJob", "catchUpJob", "removeJobWorktree", "startJobTurn"]);
 export const CLAUDE_ARTIFACT_METHODS = ["claudeArtifacts.status", "claudeArtifacts.setModel", "claudeArtifacts.setBotApproval", "claudeArtifacts.revokeBotApproval"];
+/**
+ * Image generation ("image-gen-v1", desktop/desktop/images): its settings, a provider's key (in, never
+ * out), "Make a test image", and "Try again" on a chat's image item. `imageArgs` cuts each to its shape.
+ */
+export const IMAGE_METHODS = ["images.settings", "images.set", "images.setKey", "images.test", "images.retry"];
 /** Live iOS Simulator and Android Emulator host/node calls ("simulators-v1", desktop/simulators.mjs). Owner-only. */
 export const SIMULATOR_METHODS = [
   "simulators.status",
@@ -220,6 +227,8 @@ export const REMOTE_METHODS = new Set([
   "listFolders", "addProjectFolder", "addSkillFolderAt",
   // What a bot made or was given ("artifacts-v1"): the app keeps an index, and these read only what is in it
   "artifacts.list", "artifacts.read", "artifacts.thumbnail", "artifacts.resolve",
+  // A chat's workspace files, read-only ("workspace-files-v1"): from the chat's working folder up to the top of the disk
+  ...WORKSPACE_FILE_METHODS,
   // The side pane a bot opened beside a chat: what the person does with it (the desktop app's docs/SIDE_PANE.md)
   "sidePane",
   // Plugins ("plugins-v1", docs/plugins.md): catalogs, installing, settings, bots, on and off
@@ -238,6 +247,8 @@ export const REMOTE_METHODS = new Set([
   ...MCP_APP_METHODS,
   // Claude artifacts ("claude-artifacts-v1")
   ...CLAUDE_ARTIFACT_METHODS,
+  // Image generation ("image-gen-v1")
+  ...IMAGE_METHODS,
   // Live iOS Simulator & Android Emulator viewer/control ("simulators-v1", owner-only)
   ...SIMULATOR_METHODS,
   // The node host and the tool servers' vault reset ("node-remote-v1"): the owner's own devices only.
@@ -659,6 +670,9 @@ function catalogArgs(method, args) {
  * path kept is the file's real one. Its mentions are cleaned to the shapes above.
  */
 export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
+  // A chat's workspace files: a whole path that never climbs, a query (workspace-paths.mjs).
+  const workspaceFiles = workspaceFileArgs(method, args);
+  if (workspaceFiles) return workspaceFiles;
   // Usage and diagnostics from a paired device always counts as the phone's choice, whatever it sends: a phone
   // may turn it off, and back on only what a phone turned off (desktop/telemetry.mjs). Never "here".
   if (method === "setTelemetry") return [args[0] === true, { by: "phone" }];
@@ -989,7 +1003,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
       return next;
     }
   }
-  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /**
@@ -1160,6 +1174,66 @@ function claudeArtifactArgs(method, args) {
     case "claudeArtifacts.revokeBotApproval":
       if (!clean(args[0])) refuse("Choose a bot.");
       return [args[0]];
+    default:
+      return null;
+  }
+}
+
+const IMAGE_PROVIDERS = ["openai", "chatgpt", "foundry", "gemini", "fal", "compatible", "a1111", "comfyui"];
+const IMAGE_KEYED = ["openai", "gemini", "fal", "compatible"];
+const IMAGE_ASPECTS = ["1:1", "3:2", "2:3", "16:9", "9:16"];
+/** A map of image provider ids to a text (or null, to clear it), at most `max` long. */
+function imageMap(value, ids, max) {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) refuse("Give the providers as a map.");
+  const out = {};
+  for (const [id, text] of Object.entries(value)) {
+    if (!ids.includes(id)) refuse("Unknown image provider.");
+    if (text !== null && (typeof text !== "string" || text.length > max)) refuse("Each value is a text of at most " + max + " characters, or null.");
+    out[id] = text;
+  }
+  return out;
+}
+
+/** Image generation calls ("image-gen-v1"), validated to their exact shapes. The computer checks each value again. */
+function imageArgs(method, args) {
+  if (!IMAGE_METHODS.includes(method)) return null;
+  switch (method) {
+    case "images.settings":
+      return args[0] === true ? [true] : [];
+    case "images.set": {
+      const patch = args[0];
+      if (!patch || typeof patch !== "object" || Array.isArray(patch)) refuse("Give the image settings to change.");
+      for (const key of Object.keys(patch)) if (!["provider", "aspect", "models", "servers", "foundryRoute"].includes(key)) refuse("Image settings don't take that.");
+      const out = {};
+      if ("provider" in patch) {
+        if (patch.provider !== null && !IMAGE_PROVIDERS.includes(patch.provider)) refuse("Choose an image provider.");
+        out.provider = patch.provider;
+      }
+      if ("aspect" in patch) {
+        if (!IMAGE_ASPECTS.includes(patch.aspect)) refuse("Choose a shape.");
+        out.aspect = patch.aspect;
+      }
+      if ("foundryRoute" in patch) {
+        if (!["auto", "images", "mai"].includes(patch.foundryRoute)) refuse("Choose auto, images or mai.");
+        out.foundryRoute = patch.foundryRoute;
+      }
+      const models = imageMap(patch.models, IMAGE_PROVIDERS, 160);
+      if (models) out.models = models;
+      const servers = imageMap(patch.servers, ["compatible", "a1111", "comfyui"], 300);
+      if (servers) out.servers = servers;
+      return [out];
+    }
+    case "images.setKey":
+      // The key is an argument inside the sealed session; nothing logs it and no answer holds it.
+      if (!IMAGE_KEYED.includes(args[0])) refuse("That provider takes no key here.");
+      if (args[1] !== null && (typeof args[1] !== "string" || !args[1].trim() || args[1].length > 8000)) refuse("Paste the key, or remove it.");
+      return [args[0], args[1]];
+    case "images.test":
+      return [];
+    case "images.retry":
+      if (!clean(args[0]) || !clean(args[1]) || !clean(args[2])) refuse("Choose the picture to make again.");
+      return [args[0], args[1], args[2]];
     default:
       return null;
   }

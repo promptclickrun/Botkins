@@ -96,6 +96,7 @@ import {
 import { Vault } from "./vault.mjs";
 import { Frames } from "./frames.mjs";
 import { ClaudeArtifacts } from "./claude-artifacts.mjs";
+import { ImageMaker } from "./images/index.mjs";
 import { Workflows } from "./workflows.mjs";
 import { GithubAgentManager, workflowGithubRevoked } from "./github-agent.mjs";
 import { ChannelManager } from "./channels/index.mjs";
@@ -703,6 +704,8 @@ export class Workspace {
     // (desktop/composio.mjs, desktop/connects.mjs).
     this.composio = createComposio(this);
     this.connects = new Connects(this);
+    // Image generation: the generate_image tool, its settings and the items it leaves in a chat (desktop/images, "image-gen-v1").
+    this.images = new ImageMaker(this, options?.images);
     // MCP servers with interactive views run through Botkins' own client, and their views show in the chat (desktop/mcp-apps.mjs).
     this.mcpApps = new McpApps(this, options?.mcpApps);
     // Each session's system prompt and tools as it began (desktop/session-prompts.mjs). Records of
@@ -2526,6 +2529,7 @@ export class Workspace {
       ...safe(() => this.claudeArtifacts.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => this.connects.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => reactionTool(this, probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.images.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => askPersonTool(this, probeBot, probeChat, probeRun, probeTask, () => {})),
       ...safe(() => this.sidepane.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.tasks.tools(probeBot, probeChat, probeRun, probeTask)),
@@ -2938,6 +2942,8 @@ export class Workspace {
                 // Connect cards for the apps of the computer's Composio account (desktop/connects.mjs).
                 ...this.connects.tools(bot, chat, run, task),
                 ...reactionTool(this, bot, chat, run, task),
+                // Pictures from a description, made by the provider chosen in Settings › Advanced › Image generation (desktop/images).
+                ...this.images.tools(bot, chat, run, task),
                 // A rich question card for every harness (desktop/ask.mjs); tool-policy.mjs keeps it out wherever ask_user is.
                 ...askPersonTool(this, bot, chat, run, task, task && ((request) => this.interactions.question(chat, task, request))),
                 // The chat's side pane, in a turn the person is there for.
@@ -3624,6 +3630,10 @@ export class Workspace {
         keepDeferral,
       });
     }
+    // Tools the session found on demand before this turn count as its own when a turn lacks them,
+    // as listed ones do. Read before this turn's own are kept: a session that begins had none, so it
+    // is told nothing about its tools (its tool list says it all, toolChanges).
+    const had = Object.entries(prompt.record.loading ?? {}).filter(([, how]) => how === "deferred").map(([name]) => name);
     this.keepLoading(prompt, loading);
     const current = prepared.exposed;
     // Which of its tools are new to the session, and which this turn hasn't, said with the turn's message (tellSession).
@@ -3632,8 +3642,6 @@ export class Workspace {
     const onDemand = new Set([...loading].filter(([, how]) => how === "deferred").map(([name]) => name));
     // How this turn's tools load, for Usage; their size is measured on the first request sent (recordToolSchema).
     if (run && !chat.helper) run.toolLoading = toolLoadingFor(this.state.settings, provider.id);
-    // Tools the session found on demand before count as its own when a turn lacks them, as listed ones do.
-    const had = Object.entries(prompt.record.loading ?? {}).filter(([, how]) => how === "deferred").map(([name]) => name);
     // A session opened without a turn (a prewarm, a side question, a menu) works this out too, so a
     // tool it is the first to see waits as untold; it sends nothing, so it tells nothing (tellSession).
     this.toolsFor(prompt, [...new Set([...listed, ...had])], current, { onDemand, seen });

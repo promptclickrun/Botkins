@@ -1,5 +1,8 @@
+// The model picker's rows and provider headings are adapted from T3 Code (MIT):
+// apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx, ThreadSettingsRows.tsx and the
+// ProviderHeader in ThreadSettingsSheet.tsx. See THIRD-PARTY-NOTICES.txt.
 import { router, useLocalSearchParams } from "expo-router";
-import { Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Info, Search } from "lucide-react-native";
+import { Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, Info, Search } from "lucide-react-native";
 import { memo, type ReactNode, useMemo, useState } from "react";
 import { TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -26,7 +29,10 @@ const SCOPES = ["routines", "subagents", "compaction", "backup", "botBackup", "b
 const same = (a: ModelChoice | null | undefined, b: ModelChoice | null | undefined) =>
   (a ?? null) === (b ?? null) || (!!a && !!b && a.model === b.model && (a.provider ?? "") === (b.provider ?? "") && (a.reasoningEffort ?? "") === (b.reasoningEffort ?? ""));
 
-/** A row in the list: a model, or "Use default". Checked when chosen. A model's row also has an info button. */
+/**
+ * A row in the list: a model, or "Use default" (T3 Code's model row). A 44pt row with the name and a
+ * muted line under it, and a checkmark at its end when chosen. A model's row also has an info button.
+ */
 function Choice({
   title,
   subtitle,
@@ -48,7 +54,7 @@ function Choice({
 }) {
   const { colors } = useTheme();
   return (
-    <View style={{ flexDirection: "row", alignItems: "center" }}>
+    <View style={{ minHeight: 44, flexDirection: "row", alignItems: "center", paddingLeft: space.lg, paddingRight: onInfo ? 0 : space.xs }}>
       <Tap
         onPress={onPress}
         disabled={disabled}
@@ -58,31 +64,27 @@ function Choice({
         accessibilityRole="radio"
         accessibilityLabel={title + (subtitle ? ", " + subtitle : "") + (badge ? ", " + badge : "")}
         accessibilityState={{ checked: selected, disabled: !!disabled }}
-        style={{ flex: 1, minWidth: 0 }}
+        style={{ flex: 1, minWidth: 0, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10 }}
       >
-        <View style={{ minHeight: 56, paddingLeft: space.lg, paddingRight: onInfo ? space.xs : space.lg, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: space.md }}>
-          {leading}
-          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexWrap: "wrap" }}>
-              <T variant="callout" weight={selected ? "600" : "500"} numberOfLines={2} style={{ flexShrink: 1 }}>
-                {title}
-              </T>
-              {!!badge && <Badge label={badge} tone="accent" />}
-            </View>
-            {!!subtitle && (
-              <T variant="footnote" color="muted" numberOfLines={2}>
-                {subtitle}
-              </T>
-            )}
+        {leading}
+        <View style={{ flex: 1, minWidth: 0, paddingVertical: 6 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+            <T variant="callout" weight="500" numberOfLines={1} style={{ flexShrink: 1 }}>
+              {title}
+            </T>
+            {!!badge && <Badge label={badge} tone="accent" />}
           </View>
-          <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: selected ? colors.accent : "transparent", borderWidth: selected ? 0 : 1.5, borderColor: colors.lineStrong, alignItems: "center", justifyContent: "center" }}>
-            {selected && <Check size={14} color={colors.onAccent} strokeWidth={3} />}
-          </View>
+          {!!subtitle && (
+            <T variant="footnote" color="muted" numberOfLines={1}>
+              {subtitle}
+            </T>
+          )}
         </View>
+        <View style={{ width: 24, alignItems: "center" }}>{selected && <Check size={16} color={colors.accentText} strokeWidth={2.8} />}</View>
       </Tap>
       {onInfo && (
-        <Tap onPress={onInfo} feel="select" sink={0.9} hitSlop={0} accessibilityRole="button" accessibilityLabel={"About " + title} style={{ width: 48, minHeight: 56, alignItems: "center", justifyContent: "center", paddingRight: space.xs }}>
-          <Info size={19} color={colors.faint} strokeWidth={2.2} />
+        <Tap onPress={onInfo} feel="select" sink={0.9} hitSlop={0} accessibilityRole="button" accessibilityLabel={"About " + title} style={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
+          <Info size={18} color={colors.faint} strokeWidth={2.2} />
         </Tap>
       )}
     </View>
@@ -345,7 +347,8 @@ function Picker() {
         <EmptyState title="No models yet" action="Model providers" onAction={() => router.dismissTo("/models")} />
       ) : (
         <>
-          {models.length > 8 && (
+          {/* T3 Code's sheet: search first, then the provider sections, then the options under the list. */}
+          {models.length > 0 && (
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
               <View style={{ flex: 1 }}>
                 <SearchField value={query} onChange={search} />
@@ -358,7 +361,7 @@ function Picker() {
             <Group>
               {fallback && (
                 <Choice
-                  leading={<ProviderIcon provider={fallback.provider} name={fallback.providerLabel} size={32} tile />}
+                  leading={<ProviderIcon provider={fallback.provider} name={fallback.providerLabel} size={16} />}
                   title={inheritTitle}
                   subtitle={scope === "subagents" ? "Whichever model the chat that starts it runs on" : scope === "compaction" ? "Whichever model the chat runs on" : scope === "backup" ? "A turn whose model can't answer ends and says why" : scope === "botBackup" && !settings?.backupModel ? "None set in Models" : fallback.label}
                   selected={choice === null}
@@ -366,7 +369,7 @@ function Picker() {
                 />
               )}
               {savedMissing && saved && (
-                <Choice leading={<ProviderIcon provider={saved.provider ?? defaultProvider} size={32} tile />} title={saved.model} subtitle="Unavailable" selected={same(choice, saved)} onPress={() => setChoice(saved)} />
+                <Choice leading={<ProviderIcon provider={saved.provider ?? defaultProvider} size={16} />} title={saved.model} subtitle="Unavailable" selected={same(choice, saved)} onPress={() => setChoice(saved)} />
               )}
             </Group>
           )}
@@ -376,13 +379,13 @@ function Picker() {
             const count = group.sections.reduce((sum, section) => sum + section.models.length, 0);
             // A folded provider still says which of its models is chosen.
             const holds = !!choice && !!chosen && group.sections.some((section) => section.models.includes(chosen));
-            const Fold = shut ? ChevronRight : ChevronDown;
+            const Fold = shut ? ChevronDown : ChevronUp;
             const usage = limits.of(group.provider);
             const left = limitLine(usage);
             const leftPercent = primaryLimit(usage)?.percentRemaining;
             const leftTone = leftPercent === undefined ? "ok" : limitTone(leftPercent);
             return (
-              <View key={group.provider} style={{ gap: space.sm }}>
+              <View key={group.provider} style={{ gap: space.xs }}>
                 <Tap
                   onPress={() => !searching && fold(group.provider)}
                   sink={1}
@@ -390,16 +393,17 @@ function Picker() {
                   accessibilityRole="button"
                   accessibilityLabel={group.name + ", " + count + (count === 1 ? " model" : " models") + (holds ? ", holds the chosen model" : "") + (left ? ", " + left : "")}
                   accessibilityState={{ expanded: !shut }}
-                  style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.xs }}
+                  style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.xs, paddingTop: space.sm }}
                 >
-                  <ProviderIcon provider={group.provider} name={group.name} size={26} tile />
+                  {/* T3 Code's section heading: the provider's mark, its name muted, the count while folded. */}
+                  <ProviderIcon provider={group.provider} name={group.name} size={15} />
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                      <T variant="headline" numberOfLines={1} style={{ flexShrink: 1 }}>
+                      <T variant="subhead" weight="500" color="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
                         {group.name}
                       </T>
-                      <T variant="subhead" color={shut && holds ? "accentText" : "faint"} weight={shut && holds ? "600" : "400"} numberOfLines={1} style={{ flex: 1 }}>
-                        {shut && holds && chosen ? chosen.name : String(count)}
+                      <T variant="footnote" color={shut && holds ? "accentText" : "faint"} weight={shut && holds ? "600" : "500"} numberOfLines={1} style={{ flex: 1, textAlign: "right" }}>
+                        {shut ? (holds && chosen ? chosen.name : String(count)) : ""}
                       </T>
                     </View>
                     {/* What is left of the provider's plan, when it says: "62% of weekly left · resets Mon". */}
@@ -409,7 +413,7 @@ function Picker() {
                       </T>
                     )}
                   </View>
-                  {!searching && <Fold size={18} color={colors.faint} strokeWidth={2.2} />}
+                  {!searching && <Fold size={12} color={colors.faint} strokeWidth={2.6} />}
                 </Tap>
                 {!shut && sections.map((section, at) => (
                   <View key={section.title ?? ""}>

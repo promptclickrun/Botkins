@@ -2,6 +2,7 @@
 // panel is a custom view, a table, a website or the computer's screen ("side-pane-v1"; the
 // contract is the desktop app's docs/SIDE_PANE.md).
 import { pullRequestUrl } from "../../../link-host/pr-url.mjs";
+import { ChatPullRequestsSheet } from "../chat/PullRequestCard";
 import { PullRequestSheet } from "./PullRequestSheet";
 import { MenuView } from "@react-native-menu/menu";
 import { router, useLocalSearchParams } from "expo-router";
@@ -107,11 +108,13 @@ function Body({ panel, chatId }: { panel: PanePanel; chatId: string }) {
 }
 
 export default function PaneSheet() {
-  const { pull } = useLocalSearchParams<{ pull?: string }>();
+  const { pull, pulls, chatId } = useLocalSearchParams<{ pull?: string; pulls?: string; chatId?: string }>();
   const meta = usePart("meta");
   const target = pullRequestUrl(pull);
-  if (target && meta?.capabilities.includes("pr-panel-v1") && meta.you?.kind !== "member")
-    return <PullRequestSheet key={target.url} url={target.url} />;
+  const canShowPulls = !!meta?.capabilities.includes("pr-panel-v1") && meta.you?.kind !== "member";
+  if (target && canShowPulls) return <PullRequestSheet key={target.url} url={target.url} />;
+  // The chat's pull requests as a list (the rail's segment, when the chat names several).
+  if (pulls && chatId && canShowPulls) return <ChatPullRequestsSheet chatId={chatId} />;
   return <BotPaneSheet />;
 }
 

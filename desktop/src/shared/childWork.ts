@@ -40,6 +40,10 @@ export type ChildWorkRow = {
   stoppable?: boolean;
   /** The ids of the requests it waits on (`status` "waiting"): they are among the chat's requests. */
   requests?: string[];
+  /** The worker that started this one, when another worker did: the Workers panel nests it under that row. */
+  parentAgentId?: string;
+  /** The start of its answer, once it finished: one short line for the row's preview. */
+  resultPreview?: string;
 };
 export type ChildWorkDetailView = ChildWorkRow & {
   prompt?: string;
@@ -247,6 +251,225 @@ export function childWorkGroups(list: readonly ChildWorkRow[] | undefined, filte
 
 /** How many workers run or wait now, for a filter chip's count. */
 export const workingCount = (list: readonly ChildWorkRow[] | undefined) => (list ?? []).filter(isWorking).length;
+
+/* ------------------------------------------------------------------ the Workers panel */
+
+/** How many levels a nested worker is indented by: deeper ones line up with the third. */
+export const WORKER_TREE_DEPTH_CAP = 3;
+
+/** One row of the Workers panel: a worker, where it sits in the tree, and what its rail draws. */
+export type WorkerTreeNode = {
+  row: ChildWorkRow;
+  /** How many workers above it started it (0 at the top). */
+  depth: number;
+  /** The level it is indented to: `depth`, at most WORKER_TREE_DEPTH_CAP. */
+  indent: number;
+  /** How many workers it started that are listed. */
+  children: number;
+  /** The last of its parent's children: its elbow ends the rail. */
+  last: boolean;
+  /** The indent levels (1 and up, under its own) where an ancestor's rail runs past this row to a later sibling. */
+  through: number[];
+};
+
+const finishedAt = (row: ChildWorkRow) => row.finished ?? row.started;
+
+/**
+ * A chat's workers as a tree: each under the worker that started it (`parentAgentId`, same chat),
+ * working ones first (a worker counts as working while any worker under it does), each part
+ * newest first (finished ones by when they finished). A row whose parent isn't listed, or that
+ * sits in a loop, shows at the top. Every row shows once.
+ */
+export function workerTree(rows: readonly ChildWorkRow[] | undefined): WorkerTreeNode[] {
+  const list = rows ?? [];
+  if (!list.length) return [];
+  const key = (chatId: string, id: string) => chatId + "\u0000" + id;
+  const byKey = new Map(list.map((row) => [key(row.chatId, row.id), row]));
+  // A parent counts only when it is listed and following parents up from it never comes back to the row.
+  const parentOf = (row: ChildWorkRow): ChildWorkRow | undefined => {
+    if (!row.parentAgentId || row.parentAgentId === row.id) return undefined;
+    const parent = byKey.get(key(row.chatId, row.parentAgentId));
+    if (!parent) return undefined;
+    const seen = new Set([row.id]);
+    for (let up: ChildWorkRow | undefined = parent; up; ) {
+      if (seen.has(up.id)) return undefined;
+      seen.add(up.id);
+      up = up.parentAgentId && up.parentAgentId !== up.id ? byKey.get(key(up.chatId, up.parentAgentId)) : undefined;
+    }
+    return parent;
+  };
+  const kids = new Map<ChildWorkRow, ChildWorkRow[]>();
+  const tops: ChildWorkRow[] = [];
+  for (const row of list) {
+    const parent = parentOf(row);
+    if (parent) kids.set(parent, [...(kids.get(parent) ?? []), row]);
+    else tops.push(row);
+  }
+  // A loop with no way out leaves its rows without a top: the newest of them becomes one.
+  const reached = new Set<ChildWorkRow>();
+  const reach = (row: ChildWorkRow) => {
+    if (reached.has(row)) return;
+    reached.add(row);
+    for (const kid of kids.get(row) ?? []) reach(kid);
+  };
+  tops.forEach(reach);
+  for (const row of [...list].sort((a, b) => b.started - a.started)) {
+    if (reached.has(row)) continue;
+    tops.push(row);
+    for (const [parent, group] of kids) kids.set(parent, group.filter((kid) => kid !== row));
+    reach(row);
+  }
+  const busy = new Map<ChildWorkRow, boolean>();
+  const working = (row: ChildWorkRow): boolean => {
+    const known = busy.get(row);
+    if (known !== undefined) return known;
+    busy.set(row, false);
+    const value = isWorking(row) || (kids.get(row) ?? []).some(working);
+    busy.set(row, value);
+    return value;
+  };
+  const order = (group: readonly ChildWorkRow[]) =>
+    [...group].sort((a, b) => {
+      const wa = working(a), wb = working(b);
+      if (wa !== wb) return wa ? -1 : 1;
+      return wa ? b.started - a.started : finishedAt(b) - finishedAt(a);
+    });
+  const out: WorkerTreeNode[] = [];
+  const walk = (group: readonly ChildWorkRow[], depth: number, through: number[]) => {
+    const sorted = order(group);
+    sorted.forEach((row, index) => {
+      const last = index === sorted.length - 1;
+      const children = kids.get(row) ?? [];
+      out.push({ row, depth, indent: Math.min(depth, WORKER_TREE_DEPTH_CAP), children: children.length, last, through });
+      if (!children.length) return;
+      // Below this row, its own rail (at its children's indent) is drawn by the children themselves;
+      // this row's parent's rail keeps running past them while this row has a sibling still to come.
+      const level = Math.min(depth, WORKER_TREE_DEPTH_CAP);
+      const next = depth > 0 && !last && level >= 1 && level < WORKER_TREE_DEPTH_CAP ? [...through, level] : through;
+      walk(children, depth + 1, next.filter((n) => n < Math.min(depth + 1, WORKER_TREE_DEPTH_CAP)));
+    });
+  };
+  walk(tops, 0, []);
+  return out;
+}
+
+const PREVIEW_MAX = 160;
+
+/** Text as one plain line: no Markdown marks, links as their words, at most `max` characters. */
+export function plainLine(text: string, max = PREVIEW_MAX): string {
+  const first = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
+  const plain = first
+    .replace(/\[([^\]]+)\]\([^)\s]*\)?/g, "$1")
+    .replace(/[*`#_~>]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (plain.length <= max) return plain;
+  const cut = plain.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return (space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd() + "…";
+}
+
+/**
+ * A row's one-line preview: its latest step or what it is doing while it works, its answer's
+ * first line (or latest step, or step count) once done, and why it ended when it failed or stopped.
+ */
+export function previewWords(row: ChildWorkRow): string {
+  if (row.status === "failed" || row.status === "stopped") return plainLine(row.detail ?? statusWords[row.status]);
+  if (row.status === "waiting") return plainLine(row.latest?.label ?? row.intent ?? statusWords.waiting);
+  if (row.status === "running") return plainLine(row.latest?.label ?? row.intent ?? "Starting");
+  const result = row.resultPreview ? plainLine(row.resultPreview) : "";
+  return result || plainLine(row.latest?.label ?? row.steps + (row.steps === 1 ? " step" : " steps"));
+}
+
+export type WorkerStatusTone = "active" | "attention" | "danger" | "muted";
+
+/** The words at a row's right: a short status, how long it ran, and how they are coloured. */
+export function workerStatusWords(row: ChildWorkRow, now = Date.now()): { status: string; elapsed: string; tone: WorkerStatusTone } {
+  const elapsed = elapsedWords(row, now);
+  if (row.status === "waiting") return { status: "Needs you", elapsed, tone: "attention" };
+  if (row.status === "running") return { status: statusWords.running, elapsed, tone: "active" };
+  if (row.status === "failed") return { status: statusWords.failed, elapsed, tone: "danger" };
+  return { status: statusWords[row.status], elapsed, tone: "muted" };
+}
+
+/** How long ago: "just now", "3m ago", "2h ago", "3d ago". A time ahead of `now` reads as just now. */
+export function agoWords(at: number, now = Date.now()): string {
+  const seconds = Math.max(0, Math.round((now - at) / 1000));
+  if (seconds < 60) return "just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return minutes + "m ago";
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours + "h ago";
+  return Math.floor(hours / 24) + "d ago";
+}
+
+/** When a finished worker ended, in words ("Finished 3m ago"); empty while it works. */
+export function endedWords(row: ChildWorkRow, now = Date.now()): string {
+  if (isWorking(row)) return "";
+  const verb = row.status === "failed" ? "Failed" : row.status === "stopped" ? "Stopped" : "Finished";
+  return verb + " " + agoWords(finishedAt(row), now);
+}
+
+/** One entry of a worker's history, read as a conversation. */
+export type WorkerHistoryItem =
+  | { kind: "task"; key: string; text: string }
+  | { kind: "step"; key: string; at?: number; step: ChildWorkStepView }
+  | { kind: "thought"; key: string; id: string; at?: number; text: string; finished?: number }
+  | { kind: "message"; key: string; at?: number; role: ChildWorkMessage["role"]; text: string }
+  | { kind: "reply"; key: string; text: string }
+  | { kind: "ended"; key: string; status: "failed" | "stopped"; text: string };
+
+const same = (a?: string, b?: string) => !!a && !!b && a.trim() === b.trim();
+
+/**
+ * A worker's history as a conversation: the task it was given first (its prompt, or the first
+ * message to it when there is no prompt), then its thinking, steps and messages in time order (a
+ * thought before a step that starts at the same moment; an entry with no time keeps its place
+ * after the one before it), then its answer, and how it ended when it failed or was stopped.
+ * The task's and the answer's own messages are not shown twice.
+ */
+export function workerHistory(detail: ChildWorkDetailView): WorkerHistoryItem[] {
+  const out: WorkerHistoryItem[] = [];
+  let messages = (detail.messages ?? []).filter((m) => m.text?.trim());
+  let task = detail.prompt?.trim() ? detail.prompt : undefined;
+  if (!task && messages[0]?.role === "user") {
+    task = messages[0].text;
+    messages = messages.slice(1);
+  }
+  if (task) {
+    out.push({ kind: "task", key: "task", text: task });
+    const echo = messages.findIndex((m) => m.role === "user" && same(m.text, task));
+    if (echo >= 0) messages = messages.filter((_, i) => i !== echo);
+  }
+  const reply = detail.result?.trim() ? detail.result : undefined;
+  if (reply) {
+    let echo = -1;
+    messages.forEach((m, i) => {
+      if (m.role === "assistant" && same(m.text, reply)) echo = i;
+    });
+    if (echo >= 0) messages = messages.filter((_, i) => i !== echo);
+  }
+  type Timed = { item: WorkerHistoryItem; at: number; rank: number; index: number };
+  const timed: Timed[] = [];
+  // An entry without a time takes the time of the one before it in its own list (or the worker's start).
+  const place = <T,>(list: readonly T[], rank: number, time: (entry: T) => number | undefined, make: (entry: T, at: number | undefined, index: number) => WorkerHistoryItem) => {
+    let previous = detail.started ?? 0;
+    list.forEach((entry, index) => {
+      const own = time(entry);
+      const at = typeof own === "number" && own > 0 ? own : previous;
+      previous = at;
+      timed.push({ item: make(entry, own, index), at, rank, index });
+    });
+  };
+  place(detail.reasoning?.filter((r) => r.text?.trim()) ?? [], 0, (r) => r.started, (r, at) => ({ kind: "thought", key: "thought-" + r.id, id: r.id, ...(at && { at }), text: r.text, ...(r.finished && { finished: r.finished }) }));
+  place(detail.log ?? [], 1, (s) => s.started, (s, at) => ({ kind: "step", key: "step-" + s.id, ...(at && { at }), step: s }));
+  place(messages, 2, (m) => m.time, (m, at, index) => ({ kind: "message", key: "message-" + index, ...(at && { at }), role: m.role, text: m.text }));
+  timed.sort((a, b) => a.at - b.at || a.rank - b.rank || a.index - b.index);
+  out.push(...timed.map((entry) => entry.item));
+  if (reply) out.push({ kind: "reply", key: "reply", text: reply });
+  if (detail.status === "failed" || detail.status === "stopped") out.push({ kind: "ended", key: "ended", status: detail.status, text: detail.detail?.trim() || statusWords[detail.status] });
+  return out;
+}
 
 /**
  * Returns a view of `run` with any teammate asks, helper agents, and rail-covered steps already

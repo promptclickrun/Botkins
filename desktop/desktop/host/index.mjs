@@ -27,7 +27,7 @@
 //   images           what makes thumbnails (Electron's nativeImage), or null
 //   screen           { displays(), capture(), permissions(), granted(), request(kind) }: pictures of the screen
 //   shell            { openExternal(url), openPath(path), showItemInFolder(path) }
-//   clipboard        { writeText(text) }
+//   clipboard        { writeText(text), readFilePaths()? → the absolute paths of files copied in a file manager (optional) }
 //   dialogs          { save(options) → path | null, open(options) → [paths] | null,
 //                      ask(options) → index of the button chosen, error(title, text) }
 //   paths            { documents() }

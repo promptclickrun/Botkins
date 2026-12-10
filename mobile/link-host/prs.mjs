@@ -48,6 +48,7 @@ function why(error) {
 }
 
 const DETAIL_FIELDS = FIELDS + ",body,createdAt,statusCheckRollup,reviewDecision,files";
+const PANEL_FIELDS = DETAIL_FIELDS + ",additions,deletions,changedFiles,mergeable,mergeStateStatus,labels,reviewRequests,mergedAt,closedAt";
 const PANEL_BYTES = 1024 * 1024;
 const FAILED_CHECKS = new Set(["failure", "error", "timed out", "cancelled", "action required", "startup failure", "stale"]);
 const FINISHED_CHECKS = new Set(["success", "neutral", "skipped"]);
@@ -59,19 +60,85 @@ function checkSummary(checks) {
   return checks.some((check) => check.result === "success") ? "Passing" : "Neutral";
 }
 
+const UNSET_TIME = /^0001-01-01/;
+const time = (value) => (typeof value === "string" && value && !UNSET_TIME.test(value) ? value.slice(0, 40) : undefined);
+const https = (value) => (typeof value === "string" && /^https:\/\/[^\s]+$/.test(value) && value.length <= 2048 ? value : undefined);
+const count = (value) => (Number.isInteger(value) && value >= 0 ? value : undefined);
+const words = (value) => (typeof value === "string" && value ? value.toLowerCase().replaceAll("_", " ") : undefined);
+const MERGEABLE = new Set(["mergeable", "conflicting", "unknown"]);
+const MERGE_STATES = new Set(["behind", "blocked", "clean", "dirty", "draft", "has hooks", "unknown", "unstable"]);
+
 function panelDetail(raw, target) {
   const pull = toPullRequest(raw);
   if (pull?.url.toLowerCase() !== target.url.toLowerCase() || pull.number !== target.number) throw new Error("Unexpected pull request");
   // Check runs have a status and conclusion, legacy commit statuses have a context and state.
-  const checks = (raw.statusCheckRollup ?? []).map((check) => ({
-    name: check.name || check.context || "Check",
-    result: (check.conclusion || check.state || check.status || "unknown").toLowerCase().replaceAll("_", " "),
-  }));
+  const checks = (raw.statusCheckRollup ?? []).map((check) => {
+    const url = https(check.detailsUrl) ?? https(check.targetUrl);
+    const startedAt = time(check.startedAt);
+    const completedAt = time(check.completedAt);
+    const workflow = text(check.workflowName, 200);
+    return {
+      name: check.name || check.context || "Check",
+      result: (check.conclusion || check.state || check.status || "unknown").toLowerCase().replaceAll("_", " "),
+      ...(url && { url }), ...(startedAt && { startedAt }), ...(completedAt && { completedAt }), ...(workflow && { workflow }),
+    };
+  });
   return {
     ...pull, body: raw.body ?? "", createdAt: raw.createdAt, checks, summary: checkSummary(checks),
     review: (raw.reviewDecision || "No review decision").toLowerCase().replaceAll("_", " "),
     files: (raw.files ?? []).map(({ path, additions, deletions }) => ({ path, additions, deletions })),
+    ...panelMore(raw),
   };
+}
+
+// "pr-panel-v2": mergeability, labels, reviewers and totals. Each field is left out when gh has none.
+function panelMore(raw) {
+  const more = {};
+  for (const key of ["additions", "deletions", "changedFiles"]) if (count(raw[key]) !== undefined) more[key] = raw[key];
+  const mergeable = words(raw.mergeable);
+  if (MERGEABLE.has(mergeable)) more.mergeable = mergeable;
+  const mergeState = words(raw.mergeStateStatus);
+  if (MERGE_STATES.has(mergeState)) more.mergeState = mergeState;
+  if (Array.isArray(raw.labels)) more.labels = raw.labels.flatMap((label) => {
+    const name = text(label?.name, 100);
+    const color = typeof label?.color === "string" && /^[0-9a-f]{6}$/i.test(label.color) ? label.color.toLowerCase() : undefined;
+    return name ? [{ name, ...(color && { color }) }] : [];
+  }).slice(0, 30);
+  // A person is asked by login; a team has a name (or only a slug).
+  if (Array.isArray(raw.reviewRequests)) more.reviewers = raw.reviewRequests.flatMap((request) => text(request?.login || request?.name || request?.slug, 100) ?? []).slice(0, 30);
+  for (const key of ["mergedAt", "closedAt"]) if (time(raw[key])) more[key] = time(raw[key]);
+  return more;
+}
+
+const TIMELINE_FIELDS = "comments,reviews,commits";
+const TIMELINE_MAX = 150;
+const REVIEW_STATES = new Set(["approved", "changes requested", "commented", "dismissed"]);
+
+/** Comments, reviews and commits, oldest first, the newest 150 at most. */
+function panelTimeline(raw) {
+  const author = (who) => text(who?.login || who?.name, 100);
+  const events = [
+    ...(Array.isArray(raw?.comments) ? raw.comments : []).map((comment) => {
+      const url = https(comment?.url);
+      return { kind: "comment", ...(author(comment?.author) && { author: author(comment.author) }), at: time(comment?.createdAt) ?? "", body: text(comment?.body, 4000) ?? "", ...(url && { url }) };
+    }),
+    // A review still being written (PENDING) is its writer's own.
+    ...(Array.isArray(raw?.reviews) ? raw.reviews : []).flatMap((review) => {
+      const state = words(review?.state);
+      if (!REVIEW_STATES.has(state)) return [];
+      return [{ kind: "review", ...(author(review.author) && { author: author(review.author) }), at: time(review.submittedAt) ?? "", body: text(review.body, 4000) ?? "", state }];
+    }),
+    ...(Array.isArray(raw?.commits) ? raw.commits : []).flatMap((commit) => {
+      const sha = text(commit?.oid, 40);
+      if (!sha) return [];
+      const by = Array.isArray(commit.authors) ? author(commit.authors[0]) : undefined;
+      return [{ kind: "commit", ...(by && { author: by }), at: time(commit.committedDate) ?? time(commit.authoredDate) ?? "", title: text(commit.messageHeadline, 300) ?? "", sha }];
+    }),
+  ];
+  const when = (event) => Date.parse(event.at) || 0;
+  events.sort((a, b) => when(a) - when(b));
+  if (events.length <= TIMELINE_MAX) return { timeline: events };
+  return { timeline: events.slice(-TIMELINE_MAX), timelineNote: "Showing the newest " + TIMELINE_MAX + " of " + events.length + " events." };
 }
 
 export class PullRequests {
@@ -133,8 +200,17 @@ export class PullRequests {
           if (Buffer.byteLength(file.patch) > 128 * 1024 || file.patch.split("\n").length > 3000) return { available: false, reason: "Diff too large to show here." };
           return { available: true, text: file.patch };
         }
-        const raw = JSON.parse(await this.run(["pr", "view", String(target.number), "--repo", "github.com/" + target.repository, "--json", DETAIL_FIELDS], undefined, PANEL_BYTES));
-        return { available: true, pull: panelDetail(raw, target) };
+        // The timeline is read beside the rest under its own limit, so a long discussion never stops the pull request from opening.
+        const view = (fields) => this.run(["pr", "view", String(target.number), "--repo", "github.com/" + target.repository, "--json", fields], undefined, PANEL_BYTES);
+        const [core, events] = await Promise.all([view(PANEL_FIELDS), view(TIMELINE_FIELDS).then((out) => ({ out }), (error) => ({ error }))]);
+        const pull = panelDetail(JSON.parse(core), target);
+        try {
+          if (events.error) throw events.error;
+          Object.assign(pull, panelTimeline(JSON.parse(events.out)));
+        } catch (error) {
+          pull.timelineNote = error?.kind === "output" ? "The timeline is too long to show here." : "The timeline couldn't be read.";
+        }
+        return { available: true, pull };
       } catch (error) {
         return { available: false, reason: error.kind === "output" ? (diff ? "Diff too large to show here." : "Pull request too large to show here.") : error.kind ? why(error) : "GitHub sent back something unexpected." };
       }

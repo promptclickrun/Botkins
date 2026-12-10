@@ -1,3 +1,4 @@
+// The list (SuggestionList) is adapted from T3 Code (MIT): ComposerCommandPopover.tsx. See THIRD-PARTY-NOTICES.txt.
 // The composer's pickers, as on the desktop: "/" for commands and skills, "#" for records
 // (projects, wiki pages, files and artifacts) and then the chat's pull requests, "@" for bots (a
 // group chat's members and "everyone", or a one-bot chat's teammates) and then the records too, so
@@ -10,7 +11,7 @@ import type { Bot, Capability, CommandOption, Mentionables, PullRequest } from "
 import { type DraftMention, matchCommandOptions } from "./compose";
 import type { RailRef } from "./rail";
 import { api } from "@/state/link";
-import { BotAvatar, haptic, radius, space, T, useTheme } from "@/ui";
+import { BotAvatar, Glass, haptic, space, T, tint, useTheme } from "@/ui";
 
 export { type DraftMention, findTrigger, MAX_MENTIONS, mentionKey, type Sigil, type Trigger } from "./compose";
 
@@ -68,8 +69,8 @@ export function slashOptions(query: string, items: Capability[] | undefined, ico
   const q = query.toLowerCase();
   const local: Option[] = atStart
     ? [
-        { key: "local:model", group: "Commands", title: "/model", subtitle: "Choose the model for this chat", leading: <Cpu size={18} color={iconColor} strokeWidth={2.2} />, action: "model" },
-        { key: "local:compact", group: "Commands", title: "/compact", subtitle: "Summarize the chat to free up room", leading: <Shrink size={18} color={iconColor} strokeWidth={2.2} />, action: "compact" },
+        { key: "local:model", group: "Commands", title: "/model", subtitle: "Choose the model for this chat", leading: <Cpu size={16} color={iconColor} strokeWidth={2.2} />, action: "model" },
+        { key: "local:compact", group: "Commands", title: "/compact", subtitle: "Summarize the chat to free up room", leading: <Shrink size={16} color={iconColor} strokeWidth={2.2} />, action: "compact" },
       ]
     : [];
   const nameOf = (item: Capability) => item.name.replace(/^\//, "");
@@ -106,9 +107,9 @@ export function slashOptions(query: string, items: Capability[] | undefined, ico
   };
   return [
     ...local.filter((option) => has(q, option.title.slice(1), option.subtitle)),
-    ...commands.map((item) => toOption(item, "Commands", <SquareSlash size={18} color={iconColor} strokeWidth={2.2} />)),
-    ...skills.map((item) => toOption(item, "Skills", <Sparkles size={18} color={iconColor} strokeWidth={2.2} />)),
-    ...tools.map((item) => toOption(item, "Tools", <Wrench size={18} color={iconColor} strokeWidth={2.2} />)),
+    ...commands.map((item) => toOption(item, "Commands", <SquareSlash size={16} color={iconColor} strokeWidth={2.2} />)),
+    ...skills.map((item) => toOption(item, "Skills", <Sparkles size={16} color={iconColor} strokeWidth={2.2} />)),
+    ...tools.map((item) => toOption(item, "Tools", <Wrench size={16} color={iconColor} strokeWidth={2.2} />)),
   ];
 }
 
@@ -122,7 +123,7 @@ export function optionRows(prefix: string, options: CommandOption[], query: stri
       group: "/" + cleanPrefix + " options",
       title: "/" + cleanPrefix + " " + option.name + (option.hint ? " " + option.hint : ""),
       subtitle: option.description || undefined,
-      leading: <SquareSlash size={18} color={iconColor} strokeWidth={2.2} />,
+      leading: <SquareSlash size={16} color={iconColor} strokeWidth={2.2} />,
       slashCommand: cleanPrefix + " " + option.name,
       option,
     }));
@@ -171,7 +172,7 @@ export function personOptions(query: string, people: { id: string; name: string;
     group: "People",
     title: person.name,
     subtitle: person.subtitle || undefined,
-    leading: <User size={18} color={iconColor} strokeWidth={2.2} />,
+    leading: <User size={16} color={iconColor} strokeWidth={2.2} />,
     ref: { kind: "person", id: person.id, name: person.name },
   }));
 }
@@ -184,10 +185,10 @@ export function botOptions(query: string, roster: Bot[], group: boolean, iconCol
     roster.filter((bot) => has(q, bot.name, bot.role)),
     (b) => b.name,
     q,
-  ).map((bot) => ({ key: "bot:" + bot.id, group: heading, title: bot.name, subtitle: bot.role || undefined, leading: <BotAvatar bot={bot} size={28} />, ref: { kind: "bot", id: bot.id, name: bot.name } }));
+  ).map((bot) => ({ key: "bot:" + bot.id, group: heading, title: bot.name, subtitle: bot.role || undefined, leading: <BotAvatar bot={bot} size={22} />, ref: { kind: "bot", id: bot.id, name: bot.name } }));
   // The desktop asks every member for "@everyone" (desktop/groups.mjs, `responders`).
   if (group && roster.length > 1 && has(q, "everyone", "all"))
-    out.push({ key: "bot:everyone", group: heading, title: "everyone", subtitle: "Every member answers", leading: <Users size={18} color={iconColor} strokeWidth={2.2} />, ref: { kind: "everyone" } });
+    out.push({ key: "bot:everyone", group: heading, title: "everyone", subtitle: "Every member answers", leading: <Users size={16} color={iconColor} strokeWidth={2.2} />, ref: { kind: "everyone" } });
   return out;
 }
 
@@ -200,7 +201,7 @@ export function recordOptions(query: string, data: Mentionables | undefined, ico
     group,
     title,
     subtitle: subtitle || undefined,
-    leading: <Icon size={18} color={iconColor} strokeWidth={2.2} />,
+    leading: <Icon size={16} color={iconColor} strokeWidth={2.2} />,
     mention,
   });
   const projects = ranked(
@@ -260,24 +261,32 @@ export function usePullRequests(active: boolean, supported: boolean, chatId: str
 export function pullOptions(items: PullRequest[], colors: { success: string; faint: string; info: string; danger: string }): Option[] {
   return items.slice(0, LIMIT).map((pull) => {
     const Icon = pull.state === "merged" ? GitMerge : pull.state === "closed" ? GitPullRequestClosed : pull.draft ? GitPullRequestDraft : GitPullRequest;
-    const tint = pull.state === "merged" ? colors.info : pull.state === "closed" ? colors.danger : pull.draft ? colors.faint : colors.success;
+    const stateColor = pull.state === "merged" ? colors.info : pull.state === "closed" ? colors.danger : pull.draft ? colors.faint : colors.success;
     const state = pull.draft && pull.state === "open" ? "draft" : pull.state;
     return {
       key: "pr:" + pull.number,
       group: "Pull requests",
       title: "#" + pull.number + " " + pull.title,
       subtitle: [state, pull.author].filter(Boolean).join(" · "),
-      leading: <Icon size={18} color={tint} strokeWidth={2.2} accessibilityLabel={state} />,
+      leading: <Icon size={16} color={stateColor} strokeWidth={2.2} accessibilityLabel={state} />,
       ref: { kind: "pr", number: pull.number, title: pull.title, url: pull.url },
     };
   });
 }
 
 // --- The list --------------------------------------------------------------------------------
+// Adapted from T3 Code (MIT): apps/mobile/src/features/threads/ComposerCommandPopover.tsx.
 
-const ROW = 48;
+/** Rows keep a 44pt target. */
+const ROW = 44;
+/** The list scrolls past this height. */
+const LIST_MAX = 220;
 
-/** The suggestions, directly above the composer. Taps keep the keyboard up and always register on first press. */
+/**
+ * The suggestions, directly above the composer, on glass (T3 Code's popover): a small uppercase
+ * heading for each group, then one line a row, the name and its description beside it. Taps keep the
+ * keyboard up and always register on first press.
+ */
 export function SuggestionList({ options, onPick, loading, note, label }: { options: Option[]; onPick: (option: Option) => void; loading?: boolean; note?: string; label: string }) {
   const { colors } = useTheme();
   const groups: { name: string; options: Option[] }[] = [];
@@ -286,67 +295,64 @@ export function SuggestionList({ options, onPick, loading, note, label }: { opti
     if (last?.name === option.group) last.options.push(option);
     else groups.push({ name: option.group, options: [option] });
   }
-  const quiet = (content: ReactNode) => <View style={{ minHeight: ROW, paddingHorizontal: space.lg, flexDirection: "row", alignItems: "center", gap: space.sm }}>{content}</View>;
+  const quiet = (content: ReactNode) => <View style={{ minHeight: ROW, paddingHorizontal: 14, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: space.sm }}>{content}</View>;
   return (
-    <View
-      accessibilityLabel={label}
-      style={{ maxHeight: 240, backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, overflow: "hidden" }}
-    >
-      <ScrollView keyboardShouldPersistTaps="always" keyboardDismissMode="none" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: space.xs }}>
-        {groups.map((group) => (
-          <View key={group.name} accessibilityRole="list">
-            {groups.length > 1 || group.name !== "Pull requests" ? (
-              <T variant="caption" color="muted" accessibilityRole="header" style={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: 2 }}>
-                {group.name}
-              </T>
-            ) : null}
-            {group.options.map((option) => (
-              <Touchable
-                key={option.key}
-                accessible
-                accessibilityRole="button"
-                accessibilityLabel={option.title + (option.subtitle ? ", " + option.subtitle : "")}
-                underlayColor={colors.sunken}
-                activeUnderlayOpacity={0.7}
-                onPress={() => {
-                  haptic.select();
-                  onPick(option);
-                }}
-                style={{ minHeight: ROW, paddingHorizontal: space.lg, paddingVertical: 4, flexDirection: "row", alignItems: "center", gap: space.md }}
-              >
-                <View pointerEvents="none" style={{ width: 28, alignItems: "center" }}>{option.leading}</View>
-                <View pointerEvents="none" style={{ flex: 1, minWidth: 0 }}>
-                  <T variant="subhead" weight="600" numberOfLines={1}>
+    <View accessibilityLabel={label} style={{ borderRadius: 16, overflow: "hidden" }}>
+      <Glass glassEffectStyle="clear" tintColor={tint(colors.surface, 0.55)} style={{ borderRadius: 16 }}>
+        <ScrollView keyboardShouldPersistTaps="always" keyboardDismissMode="none" showsVerticalScrollIndicator={false} style={{ maxHeight: LIST_MAX }}>
+          {groups.map((group) => (
+            <View key={group.name} accessibilityRole="list">
+              {groups.length > 1 || group.name !== "Pull requests" ? (
+                <T variant="label" color="muted" accessibilityRole="header" style={{ fontSize: 10, lineHeight: 13, letterSpacing: 0.8, textTransform: "uppercase", paddingHorizontal: 14, paddingTop: 10, paddingBottom: 4 }}>
+                  {group.name}
+                </T>
+              ) : null}
+              {group.options.map((option, index) => (
+                <Touchable
+                  key={option.key}
+                  accessible
+                  accessibilityRole="button"
+                  accessibilityLabel={option.title + (option.subtitle ? ", " + option.subtitle : "")}
+                  underlayColor={colors.sunken}
+                  activeUnderlayOpacity={0.6}
+                  onPress={() => {
+                    haptic.select();
+                    onPick(option);
+                  }}
+                  style={{ minHeight: ROW, paddingHorizontal: 14, paddingVertical: space.sm, flexDirection: "row", alignItems: "center", gap: 10, borderBottomWidth: index === group.options.length - 1 ? 0 : StyleSheet.hairlineWidth, borderColor: colors.line }}
+                >
+                  <View pointerEvents="none" style={{ width: 22, alignItems: "center" }}>{option.leading}</View>
+                  <T pointerEvents="none" variant="callout" weight="500" numberOfLines={1} style={{ flexShrink: 0, maxWidth: "60%" }}>
                     {option.title}
                   </T>
                   {!!option.subtitle && (
-                    <T variant="footnote" color="muted" numberOfLines={1}>
+                    <T pointerEvents="none" variant="footnote" color="muted" numberOfLines={1} style={{ flex: 1, minWidth: 0 }}>
                       {option.subtitle}
                     </T>
                   )}
-                </View>
-              </Touchable>
-            ))}
-          </View>
-        ))}
-        {loading &&
-          quiet(
-            <>
-              <ActivityIndicator size="small" color={colors.muted} />
-              <T variant="subhead" color="muted">
-                Loading…
-              </T>
-            </>,
-          )}
-        {!loading &&
-          options.length === 0 &&
-          quiet(
-            <T variant="subhead" color="muted" numberOfLines={2} style={{ flex: 1 }}>
-              {note || "No matches"}
-            </T>,
-          )}
-        {!loading && options.length > 0 && !!note && quiet(<T variant="footnote" color="muted" numberOfLines={2} style={{ flex: 1 }}>{note}</T>)}
-      </ScrollView>
+                </Touchable>
+              ))}
+            </View>
+          ))}
+          {loading &&
+            quiet(
+              <>
+                <ActivityIndicator size="small" color={colors.muted} />
+                <T variant="footnote" color="faint">
+                  Loading…
+                </T>
+              </>,
+            )}
+          {!loading &&
+            options.length === 0 &&
+            quiet(
+              <T variant="footnote" color="faint" numberOfLines={2} style={{ flex: 1 }}>
+                {note || "No matches"}
+              </T>,
+            )}
+          {!loading && options.length > 0 && !!note && quiet(<T variant="footnote" color="muted" numberOfLines={2} style={{ flex: 1 }}>{note}</T>)}
+        </ScrollView>
+      </Glass>
     </View>
   );
 }

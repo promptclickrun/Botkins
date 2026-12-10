@@ -71,10 +71,8 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
     allHidden: [] as string[],
   }));
   const chatStore = create(() => ({
-    steps: "show" as "show" | "folded" | "failed",
-    thinking: "show" as "show" | "folded" | "hide",
+    work: "full" as "off" | "lines" | "full",
     updates: true,
-    foldFinishedSteps: true,
     completionPosition: "latest" as "latest" | "beginning",
     botTap: "main" as "main" | "latest" | "new",
     richCards: true,
@@ -185,18 +183,31 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
   assert.equal(prefsStore.getState().agentBubbleColor, "#2563eb");
   assert.equal(prefsStore.getState().avatarAnimations, true, "Animations stays per device: the computer's switch never moves the phone's");
   assert.deepEqual(prefsStore.getState().bar, ["market", "chats"]);
-  assert.equal(chatStore.getState().steps, "folded");
-  assert.equal(chatStore.getState().thinking, "hide");
+  assert.equal(chatStore.getState().work, "lines", "an older computer's pair (folded steps, hidden thinking) is Work in chat Lines");
   assert.equal(chatStore.getState().updates, false);
   assert.equal(chatStore.getState().botTap, "new");
   assert.equal(chatStore.getState().timestamps, true);
 
   // User changes on mobile push back to the host.
   prefsStub.setPrefs({ mode: "light", backdrop: "grid", avatarAnimations: false });
-  chatStub.setChatPrefs({ steps: "failed", updates: true });
+  chatStub.setChatPrefs({ work: "off", updates: true });
   assert.equal(pushed.length, 2);
   assert.deepEqual(pushed[0], { appearance: { theme: "light", backdrop: "grid" } }, "the phone's Animations switch is not sent");
-  assert.deepEqual(pushed[1], { chatDisplay: { steps: "failed", updates: true }, showUpdates: true });
+  assert.deepEqual(pushed[1], { chatDisplay: { steps: "folded", thinking: "hidden", updates: true }, showUpdates: true }, "a computer from before Work in chat gets the old pair");
+
+  // That computer sends the pair back: Off has no pair of its own, and the phone keeps it.
+  const settings = (useApp.getState().parts as { settings: Record<string, unknown> }).settings;
+  useApp.setState({ parts: { ...useApp.getState().parts, settings: { ...settings, chatDisplay: { ...(settings.chatDisplay as object), steps: "folded", thinking: "hidden", updates: true } } } } as never);
+  assert.equal(chatStore.getState().work, "off");
+
+  // A computer with "work-in-chat-v1" gets the one choice, and its own choice comes back as it is.
+  useApp.setState({ parts: { ...useApp.getState().parts, meta: { capabilities: [SYNC_SETTINGS_CAP, "work-in-chat-v1"], you: { kind: "owner" } } } } as never);
+  chatStub.setChatPrefs({ work: "full" });
+  assert.deepEqual(pushed[2], { chatDisplay: { work: "full" } });
+  const now = (useApp.getState().parts as { settings: Record<string, unknown> }).settings;
+  useApp.setState({ parts: { ...useApp.getState().parts, settings: { ...now, chatDisplay: { ...(now.chatDisplay as object), work: "lines", steps: "folded", thinking: "folded" } } } } as never);
+  assert.equal(chatStore.getState().work, "lines", "another device chose Lines");
+  assert.equal(pushed.length, 3, "applying it sends nothing back");
 });
 
 test("mobile ensureFaces downloads missing faces once and works offline afterward", async (t) => {

@@ -335,6 +335,10 @@ const POLICY = {
   addProjectFolder: "owner",
   addSkillFolderAt: "owner",
   "artifacts.list": "owner",
+  // A chat's workspace files ("workspace-files-v1"): the owner's alone. It reaches any folder the computer lets the app read, as artifacts.read does for the owner.
+  "files.places": "owner",
+  "files.list": "owner",
+  "files.find": "owner",
   // A member sees the pictures and files of the chats they are in: the app answers a member from those chats'
   // artifacts alone, never any other file on the computer (desktop/artifacts.mjs, desktop/device-call.mjs).
   "artifacts.read": ["agents", "chat"],
@@ -520,6 +524,13 @@ const POLICY = {
   "claudeArtifacts.setModel": "owner",
   "claudeArtifacts.setBotApproval": "owner",
   "claudeArtifacts.revokeBotApproval": "owner",
+  // Image generation ("image-gen-v1"): its settings and keys spend the owner's providers. "Try again" on a chat's
+  // picture is for the people in that chat, as sending is.
+  "images.settings": "owner",
+  "images.set": "owner",
+  "images.setKey": "owner",
+  "images.test": "owner",
+  "images.retry": ["agents", "chat"],
   // Channel Hooks ("channels-v1"): strictly owner-only.
   channelsList: "owner",
   channelRemoteBots: "owner",
@@ -670,7 +681,7 @@ const SELF_METHODS = new Set([
   "link.feedback.send",
 ]);
 const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botLearning", "setBotLearning", "saveTemplate", "exportTemplateText", "link.setLook"]);
-const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "mentionables", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource"]);
+const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "mentionables", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource", "images.retry"]);
 /** What only the person who started a chat (or the owner) may do to it; someone invited may not. */
 const CREATOR_METHODS = new Set(["changeMainFork", "renameChat", "regenerateChatTitle", "deleteChat", "setChatProject", "changeSchedule", "setModel", "clearApprovals", "compact", "link.team.inviteToChat"]);
 /** A routine is its chat: these take the routine's (chat's) id first ("routine-owner-v1"). */
@@ -1330,6 +1341,8 @@ export const OWNER_DEVICE_ONLY = new Set([
   "link.credentials.protonPassInstall", "link.credentials.protonPassSignInStart", "link.credentials.protonPassSignInRead",
   "link.credentials.protonPassSignInInput", "link.credentials.protonPassSignInCancel", "link.credentials.protonPassDisconnect",
   "credentials", "removeCredential", "workflowCredentialChoices",
+  // A provider's key for image generation: set from the owner's phone or computer.
+  "images.setKey",
   "nodeStatus", "nodeSetup", "nodeRename", "nodePause", "nodeSetWholeComputer", "nodeSetExecMode",
   "nodeAddAllowlistRule", "nodeRemoveAllowlistRule", "nodeAuditLog", "nodeShareProject", "nodeRevokeGrant", "nodeDisconnect",
   "nodeConvertInspect", "nodeConvertPlan", "nodeConvertRun", "nodeConvertStatus", "nodeConvertUndo", "resetVault",

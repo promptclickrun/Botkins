@@ -123,9 +123,9 @@ export function Aside(props: ({ kind: "thinking" } & ThoughtProps) | { kind: "up
 }
 
 function Thought({ text, live, bot, state, label, shimmer = false }: ThoughtProps) {
-  const mode = useChatPrefs((prefs) => prefs.thinking);
-  const [open, setOpen] = useState(mode === "show");
-  useEffect(() => setOpen(mode === "show"), [mode]);
+  const full = useChatPrefs((prefs) => prefs.work === "full");
+  const [open, setOpen] = useState(full);
+  useEffect(() => setOpen(full), [full]);
   const toggle = () => setOpen(!open);
   const head = (label ?? (live ? "Thinking" : "Thought")).replace(/…$/, "");
   return (

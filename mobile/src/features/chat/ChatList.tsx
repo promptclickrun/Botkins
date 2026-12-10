@@ -1,26 +1,29 @@
-// The Chats tab: search, chips for every chat, the unread ones or one of the person's sections, the
-// pinned chats as a row of faces, then one list of the rest, newest first ("Recent"), and the
-// archived ones behind a row at the end. A held chat can still be dragged onto Pinned or a section,
-// which show above the list while it moves (ChatBoard, `arrangeChatsFlat` in sections.ts).
+// The Threads tab: one list that scrolls as a whole. Its header is the title and its actions, the
+// link banner, search, and chips for every chat, the unread ones, the running ones or one of the
+// person's sections; then the pinned chats as rows of faces, pinned messages, the rest newest first
+// under "Recent", and the archived ones under a row at the end. This file is the screen: what it
+// asks the store for, the work over the whole chat array (which runs only when its inputs change),
+// and the two panes. The list, its gestures and the drag are ChatBoard.tsx; the items are
+// threadItems.ts; the rows are ThreadRows.tsx.
+// The search field's pill follows T3 Code's (apps/mobile/src/components/ui/SearchField.tsx, MIT; see
+// THIRD-PARTY-NOTICES.txt).
 import { MenuView } from "@react-native-menu/menu";
-import { router, useIsFocused, useScrollToTop } from "expo-router";
-import { Archive, ChevronDown, ChevronUp, Ellipsis, FolderPlus, PanelLeftClose, Pin, Search, SquarePen, X } from "lucide-react-native";
-import { memo, type ReactNode, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
-import Animated, { FadeIn, ReduceMotion, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
+import { router, useIsFocused } from "expo-router";
+import { Ellipsis, FolderPlus, PanelLeftClose, Search, SquarePen, X } from "lucide-react-native";
+import { memo, type ReactNode, startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Platform, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { BoardScroll } from "@/features/home/BotBoard";
-import type { Bot, ChatSummary, MessagePin, Section } from "@/link/types";
-import { activityLabel, isConversation, useBots, useCan, useCapability, useChatActivity, useChats, useOnline, usePart, useSettings, useReady } from "@/state/hooks";
+import type { ChatSummary, MessagePin, Section } from "@/link/types";
+import { useBots, useCan, useCapability, useChats, useOnline, usePart, useSettings, useReady } from "@/state/hooks";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
-import { useApp } from "@/state/store";
+import { type AppState, useApp } from "@/state/store";
 import { isTablet } from "@/ui/shape";
-import { BackdropLayer, BotAvatar, Chip, EmptyState, foldGap, Glass, Group, HoldMenu, IconButton, IconTile, Label, LinkBanner, listWidth, Loading, LOADING_GRID_DELAY_MS, Mascot, radius, Row, Skeleton, space, T, Tap, tint, useFrozenWhenHidden, useShape, useTabReady, useTheme } from "@/ui";
-import { GroupFace } from "./bits";
-import { ChatBoard } from "./ChatBoard";
+import { BackdropLayer, Chip, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, T, Tap, tint, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
+import { ChatBoard, type ChatBoardFrame, useDropHold } from "./ChatBoard";
 import { ChatPane } from "./ChatScreen";
+import { workersByChat } from "./childWork";
 import { IPadThreadsSplit } from "./IPadThreadsDrawer";
 import { openChat } from "./navigate";
 import { markChatsPageRead } from "./open";
@@ -29,19 +32,28 @@ import { newSection, runSectionAction, sectionActions } from "./sectionMenus";
 import { messagePinKey, pinnedMessageRows } from "./messagePins";
 import { useMessagePins } from "./useMessagePins";
 import { ChatChips } from "./ChatChips";
-import { chatChips, type ChatFilter, chatsForFilter, runningChatIds } from "./sections";
+import { arrangeChatsFlat, chatChips, type ChatFilter, chatsForFilter, runningFromKey, runningKey } from "./sections";
+import { chatHaystack, createThreadItems, type ThreadEnv, type ThreadItem } from "./threadItems";
 import { orderThreads } from "./threadsOrder";
 import { chatsPageUnreadChats, isChatsPageArchived, isChatsPageChat } from "./unread";
+import { useChildWork } from "./workers";
 
-// Let the UI thread reveal the placeholder rows while JS is busy preparing the section's rows. It
-// is only a fade, so it runs with Reduce Motion too: skipping it would flash the rows on a fast switch.
-const FILTER_LOADER_ENTER = FadeIn.delay(LOADING_GRID_DELAY_MS).duration(60).reduceMotion(ReduceMotion.Never);
+const NO_ITEMS: ThreadItem[] = [];
+const NO_CHATS: ChatSummary[] = [];
+// One array for "no sections yet", so the list is not told its sections changed on every redraw.
+const NO_SECTIONS: Section[] = [];
 
+/** A pill: the magnifier, the words, and a clear button once there are some. */
 function SearchField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
   const { colors, dark, type, control } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
-  const inner = (
-    <>
+  return (
+    <View
+      style={[
+        { height: control.field, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.lg, borderRadius: radius.pill },
+        hasBackdrop ? { backgroundColor: tint(colors.surface, dark ? 0.58 : 0.78), borderWidth: StyleSheet.hairlineWidth, borderColor: tint(colors.line, 0.75) } : { backgroundColor: colors.sunken },
+      ]}
+    >
       <Search size={17} color={colors.muted} strokeWidth={2.3} />
       <TextInput
         value={value}
@@ -64,60 +76,9 @@ function SearchField({ value, onChange }: { value: string; onChange: (text: stri
           </View>
         </Tap>
       )}
-    </>
-  );
-  if (hasBackdrop) {
-    return (
-      <View
-        style={{
-          height: control.field,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: space.sm,
-          paddingLeft: space.md,
-          borderRadius: radius.md,
-          backgroundColor: tint(colors.surface, dark ? 0.58 : 0.78),
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: tint(colors.line, 0.75),
-        }}
-      >
-        {inner}
-      </View>
-    );
-  }
-  return (
-    <View style={{ height: control.field, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }}>
-      {inner}
     </View>
   );
 }
-
-/** A pinned chat as a face and its name, three to a row above the list. A hold unpins it. */
-const PinnedChat = memo(function PinnedChat({ chat, bots }: { chat: ChatSummary; bots: Map<string, Bot> }) {
-  const state = useChatActivity(chat.id);
-  const canChat = useCan("agents", "chat");
-  const bot = bots.get(chat.botId);
-  const group = chat.botIds && chat.botIds.length > 1;
-  const live = activityLabel(state);
-  const title = chat.title || bot?.name || "Chat";
-  return (
-    <View style={{ width: "33.33%", alignItems: "center" }}>
-      <HoldMenu
-        actions={canChat ? [{ id: "unpin", title: "Unpin", image: "pin.slash" }] : []}
-        onPressAction={({ nativeEvent }) => {
-          if (nativeEvent.event === "unpin") void attempt(api.setChatFlags(chat.id, { pinned: false }));
-        }}
-      >
-        <Tap onPress={() => openFromList(chat.id)} feel="select" sink={0.94} accessibilityLabel={title + (live ? ", " + live : "") + (chat.unread && !isRoutineChat(chat) ? ", unread" : "") + ", pinned"} accessibilityHint={canChat ? "Long press to unpin" : undefined} style={{ alignItems: "center", gap: 6, paddingHorizontal: space.xs, maxWidth: "100%" }}>
-          {group ? <GroupFace bots={chat.botIds!.slice(0, 2).map((id) => bots.get(id))} size={56} state={state} /> : <BotAvatar bot={bot} size={56} state={state} animated={false} />}
-          <T variant="footnote" weight={chat.unread && !isRoutineChat(chat) ? "700" : "600"} color="ink2" numberOfLines={1} center>
-            {title}
-          </T>
-        </Tap>
-      </HoldMenu>
-    </View>
-  );
-});
 
 async function openPinnedMessage(chat: ChatSummary, pin: MessagePin) {
   if (pin.fork && pin.fork !== chat.activeFork) {
@@ -126,6 +87,7 @@ async function openPinnedMessage(chat: ChatSummary, pin: MessagePin) {
   }
   openFromList(chat.id, messagePinKey(pin));
 }
+const openPin = (chat: ChatSummary, pin: MessagePin) => void openPinnedMessage(chat, pin);
 
 /** Thread list actions, plus management for the selected custom section. */
 function MoreMenu({ unread, filing, section, showRoutines, onToggleRoutines }: { unread: boolean; filing: boolean; section?: Section; showRoutines?: boolean; onToggleRoutines?: () => void }) {
@@ -157,172 +119,52 @@ function MoreMenu({ unread, filing, section, showRoutines, onToggleRoutines }: {
   );
 }
 
-/** The deferred results area under the search bar and chips. Memoized so chip/search commits skip it until the deferred value arrives. */
-const ChatListResults = memo(function ChatListResults({
-  chats,
-  conversations,
-  archived,
-  bots,
-  needle,
-  picked,
-  sections,
-  unreadIds,
-  runningIds,
-  showArchived,
-  setShowArchived,
-  showRoutineChats,
-  hasRoutineChats,
-  scroll,
-  onDragging,
-}: {
-  chats: ChatSummary[];
-  conversations: ChatSummary[];
-  archived: ChatSummary[];
-  bots: Map<string, Bot>;
-  needle: string;
-  picked: ChatFilter;
-  sections: ReturnType<typeof usePart<"chatSections">>;
-  unreadIds: ReadonlySet<string>;
-  runningIds: ReadonlySet<string>;
-  showArchived: boolean;
-  setShowArchived: (next: boolean) => void;
-  showRoutineChats: boolean;
-  hasRoutineChats: boolean;
-  scroll: BoardScroll;
-  onDragging: (on: boolean) => void;
-}) {
-  const { colors } = useTheme();
-  const { shown, archivedHere } = useMemo(() => {
-    const matches = (chat: ChatSummary) => {
-      if (!needle) return true;
-      const names = (chat.botIds ?? [chat.botId]).map((id) => bots.get(id)?.name ?? "").join(" ");
-      return (chat.title + " " + names + " " + (chat.last?.text ?? "")).toLowerCase().includes(needle);
-    };
-    return {
-      shown: chatsForFilter(conversations, picked, sections, unreadIds, runningIds).filter(matches),
-      archivedHere: (picked.startsWith("section:") ? chatsForFilter(archived, picked, sections, unreadIds, runningIds) : archived).filter(matches),
-    };
-  }, [conversations, archived, bots, needle, picked, sections, unreadIds, runningIds]);
-  const pinned = useMemo(() => orderThreads(shown.filter((chat) => chat.pinned), runningIds), [shown, runningIds]);
-  const { forChat, setPin } = useMessagePins();
-  const pins = useMemo(() => pinnedMessageRows(chatsForFilter(chats, picked, sections, unreadIds, runningIds), bots, needle, forChat),
-    [chats, picked, sections, unreadIds, runningIds, bots, needle, forChat]);
-  const old = showArchived ? archivedHere : [];
-  const nothing = shown.length === 0 && old.length === 0 && pins.length === 0;
+/** The list's header: "Threads" and its actions, the link banner, then search and the chips (or what stands in for the list while there is none). */
+function ThreadsHeader({ frame, actions, children }: { frame: ChatBoardFrame; actions?: ReactNode; children: ReactNode }) {
   return (
-    <>
-      {pinned.length > 0 && (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: space.lg, marginHorizontal: -space.xs, paddingTop: space.xs }}>
-          {pinned.map((chat) => (
-            <PinnedChat key={chat.id} chat={chat} bots={bots} />
-          ))}
-        </View>
-      )}
-      {pins.length > 0 && (
-        <View style={{ marginTop: pinned.length ? space.xl : 0 }}>
-          <Label style={{ paddingHorizontal: 0 }}>Pinned messages</Label>
-          <Group inset={52}>
-            {pins.map(({ chat, title, pin }) => (
-              <HoldMenu key={chat.id + messagePinKey(pin)} actions={[{ id: "unpin", title: "Unpin message", image: "pin.slash" }]}
-                onPressAction={() => void attempt(setPin(chat, pin, false), "Message unpinned")}>
-                <Row title={pin.preview} titleLines={2} subtitle={title} leading={<Pin size={17} color={colors.muted} />}
-                  chevron onPress={() => void openPinnedMessage(chat, pin)} />
-              </HoldMenu>
-            ))}
-          </Group>
-        </View>
-      )}
-      {nothing ? (
-        <View style={{ alignItems: "center", paddingVertical: space.huge, gap: space.sm }}>
-          <Search size={26} color={colors.faint} strokeWidth={2} />
-          <T variant="callout" color="muted">
-            {needle ? "No matches" : picked === "unread" ? "No unread chats" : picked === "running" ? "No chats running right now" : picked === "all" && !showRoutineChats && hasRoutineChats ? "Routine chats are hidden" : picked === "all" ? "No chats" : "No chats here yet"}
+    <View style={{ paddingLeft: frame.left, paddingRight: frame.right, paddingBottom: space.sm, gap: space.xl }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space.md, marginBottom: space.xs }}>
+        <View style={{ flex: 1 }}>
+          <T variant="display" accessibilityRole="header" numberOfLines={2}>
+            Threads
           </T>
         </View>
-      ) : (
-        <ChatBoard chats={shown} archived={old} sections={sections} bots={bots} searching={!!needle} scroll={scroll} onDragging={onDragging} flat active={runningIds} batchKey={`${picked}:${needle}:${showArchived ? 1 : 0}`} />
-      )}
-      {archivedHere.length > 0 && (
-        <Group>
-          <Row
-            leading={<IconTile icon={Archive} />}
-            title="Archived"
-            value={String(archivedHere.length)}
-            trailing={showArchived ? <ChevronUp size={18} color={colors.faint} strokeWidth={2.2} /> : <ChevronDown size={18} color={colors.faint} strokeWidth={2.2} />}
-            onPress={() => setShowArchived(!showArchived)}
-          />
-        </Group>
-      )}
-    </>
-  );
-});
-
-/**
- * Page's frame for a tab's root, with a scroll view the list can scroll itself: a dragged chat near
- * the top or bottom edge scrolls the page (Page has no handle on its scroll view). Keep it like
- * Page's, and like Home's own frame.
- */
-/** `inner`: the list is the first of two panes, so its right side meets the chat, not the rail. */
-function ChatsFrame({ children, scroll, scrollEnabled, actions, inner }: { children: ReactNode; scroll: BoardScroll; scrollEnabled: boolean; actions?: ReactNode; inner?: boolean }) {
-  useScrollToTop(scroll.ref);
-  const { colors } = useTheme();
-  const backdrop = usePrefs((prefs) => prefs.backdrop);
-  const hasBackdrop = backdrop !== "clean";
-  const insets = useSafeAreaInsets();
-  // Beside the side rail on iPhone Duo, and with no room for a tab bar that is in the rail.
-  const shape = useShape();
-  const { height } = useWindowDimensions();
-  const view = useSharedValue(0);
-  const content = useSharedValue(0);
-  const { edges, offset, max } = scroll;
-  useEffect(() => {
-    edges.value = { top: insets.top, bottom: height - shape.tabRoom - insets.bottom };
-  }, [edges, insets.top, insets.bottom, height, shape.tabRoom]);
-  const onScroll = useAnimatedScrollHandler({
-    onScroll: (event) => {
-      offset.value = event.contentOffset.y;
-    },
-  });
-  return (
-    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
-      {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      <Animated.ScrollView
-        ref={scroll.ref}
-        style={{ flex: 1, backgroundColor: "transparent" }}
-        contentContainerStyle={{ paddingLeft: space.xl + shape.left, paddingRight: inner ? space.lg : space.xl + shape.right, paddingTop: insets.top + space.md, paddingBottom: shape.tabRoom + insets.bottom + space.xxl, gap: space.xl }}
-        contentInsetAdjustmentBehavior="never"
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
-        showsVerticalScrollIndicator={false}
-        scrollEnabled={scrollEnabled}
-        onScroll={onScroll}
-        scrollEventThrottle={16}
-        onLayout={(event) => {
-          view.value = event.nativeEvent.layout.height;
-          max.value = Math.max(0, content.value - view.value);
-        }}
-        onContentSizeChange={(_, h) => {
-          content.value = h;
-          max.value = Math.max(0, content.value - view.value);
-        }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space.md, marginBottom: space.xs }}>
-          <View style={{ flex: 1 }}>
-            <T variant="display" accessibilityRole="header" numberOfLines={2}>
-              Threads
-            </T>
-          </View>
-          {!!actions && <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingBottom: 3 }}>{actions}</View>}
-        </View>
-        <LinkBanner />
-        {children}
-      </Animated.ScrollView>
+        {!!actions && <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingBottom: 3 }}>{actions}</View>}
+      </View>
+      <LinkBanner />
+      {children}
     </View>
   );
 }
 
 const leaveSplitPane = () => useChatSplit.setState({ id: null, pin: undefined });
 const openBookList = () => setChatListShown(true);
+
+// The chats with a turn under way, as one string: the screen hears of a turn starting or ending, and
+// of nothing else `live` carries. Worked out once per `live`, whoever asks.
+let keyedLive: AppState["parts"]["live"];
+let keyOfLive = "";
+function selectRunning(state: AppState): string {
+  const live = state.parts.live;
+  if (live !== keyedLive) {
+    keyedLive = live;
+    keyOfLive = runningKey(live);
+  }
+  return keyOfLive;
+}
+
+/** The time, kept to the half minute while the list is on show: a row's "5m" is redrawn when it becomes "6m". */
+function useNow(active: boolean): number {
+  const shown = useOnShow() && active;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!shown) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [shown]);
+  return now;
+}
 
 const ChatListSidebar = memo(function ChatListSidebar({
   ready,
@@ -333,6 +175,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
 }: {
   ready: boolean;
   active: boolean;
+  /** The list is the first of two panes, so its right side meets the chat, not the rail. */
   inner: boolean;
   pickedId: string | null;
   onCollapse?: () => void;
@@ -340,9 +183,10 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const rawChats = useChats();
   const rawBots = useBots();
   const rawSynced = useReady();
-  const rawLive = usePart("live");
+  const rawRunning = useApp(selectRunning);
   const rawSettings = useSettings();
   const rawHeld = usePart("chatSections");
+  const rawChildWork = useChildWork();
   // Freeze store snapshots while another tab is in front OR while the iPad side menu is collapsed
   // so background chat/live updates don't re-render the hidden sidebar.
   const frozen = useFrozenWhenHidden(
@@ -350,13 +194,33 @@ const ChatListSidebar = memo(function ChatListSidebar({
       chats: rawChats,
       allBots: rawBots,
       synced: rawSynced,
-      live: rawLive,
+      running: rawRunning,
       settings: rawSettings,
       held: rawHeld,
+      childWork: rawChildWork,
     },
     active,
   );
-  const { chats, allBots, synced, live, settings, held } = frozen;
+  const { chats: storeChats, allBots, synced, running, settings, held, childWork } = frozen;
+
+  const { colors } = useTheme();
+  const backdrop = usePrefs((prefs) => prefs.backdrop);
+  const hasBackdrop = backdrop !== "clean";
+  const insets = useSafeAreaInsets();
+  // Beside the side rail on iPhone Duo, and with no room for a tab bar that is in the rail.
+  const shape = useShape();
+  const { height } = useWindowDimensions();
+  const frame = useMemo<ChatBoardFrame>(
+    () => ({
+      top: insets.top + space.md,
+      bottom: shape.tabRoom + insets.bottom + space.xxl,
+      left: space.xl + shape.left,
+      right: inner ? space.lg : space.xl + shape.right,
+      edgeTop: insets.top,
+      edgeBottom: height - shape.tabRoom - insets.bottom,
+    }),
+    [insets.top, insets.bottom, shape.tabRoom, shape.left, shape.right, inner, height],
+  );
 
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
@@ -366,12 +230,25 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const canView = useCan("agents", "view");
   const canChat = useCan("agents", "chat");
   const online = useOnline();
+  const unified = useApp((state) => state.unified);
+  // With the chat open beside the list (two panes), its row is marked.
+  const paneActive = useChatSplit((split) => split.active);
+  const markedId = paneActive ? pickedId : null;
   const showRoutineChats = !!settings?.showRoutineChats;
-  const hasRoutineChats = useMemo(() => chats.some((chat) => isRoutineChat(chat)), [chats]);
-  const toggleRoutineChats = useCallback(() => void attempt(api.setPreferences({ showRoutineChats: !showRoutineChats })), [showRoutineChats]);
   // The person's own sections ("chat-sections-v1"). Without them the list is as it always was.
   const filing = useCapability("chat-sections-v1");
-  const sections = filing ? (held ?? []) : undefined;
+  const sections = filing ? (held ?? NO_SECTIONS) : undefined;
+  // A dropped chat shows where it was put at once, until the computer's own state arrives.
+  const hold = useDropHold(storeChats, sections);
+  const chats = hold.shown;
+  const dropNow = useRef(hold.drop);
+  useLayoutEffect(() => {
+    dropNow.current = hold.drop;
+  });
+  const onDrop = useCallback((chatId: string, group: string) => dropNow.current(chatId, group), []);
+
+  const hasRoutineChats = useMemo(() => chats.some((chat) => isRoutineChat(chat)), [chats]);
+  const toggleRoutineChats = useCallback(() => void attempt(api.setPreferences({ showRoutineChats: !showRoutineChats })), [showRoutineChats]);
 
   const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
   const needle = query.trim().toLowerCase();
@@ -381,47 +258,79 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const archived = useMemo(() => chats.filter((chat) => isChatsPageArchived(chat, listOptions)), [chats, listOptions]);
   const unreadIds = useMemo(() => new Set(chatsPageUnreadChats(chats).map((chat) => chat.id)), [chats]);
   const unreadCount = unreadIds.size;
-  const runningIds = useMemo(() => runningChatIds(live), [live?.active, live?.streams]);
+  const runningIds = useMemo(() => runningFromKey(running), [running]);
   const runningCount = useMemo(() => conversations.filter((chat) => runningIds.has(chat.id)).length, [conversations, runningIds]);
   const chips = useMemo(() => chatChips(sections, unreadCount, canView, runningCount, chipOrder), [sections, unreadCount, canView, runningCount, chipOrder]);
   // A chip that is gone (a deleted section, or Unread for someone who can't read) goes back to the first one.
   const picked: ChatFilter = filter && chips.some((chip) => chip.value === filter) ? filter : (chips[0]?.value ?? "all");
-  // Defer filter and search updates for the heavy list so the chip's selected state commits on the
-  // press frame and the list re-renders in a subsequent low-priority commit.
+  // The chip shows as chosen on the press frame; the list follows in the next commit. A windowed
+  // list draws a screenful either way, so nothing stands in for it meanwhile.
   const deferredPicked = useDeferredValue(picked);
   const deferredShowArchived = useDeferredValue(showArchived);
-  const listPending = deferredPicked !== picked || deferredNeedle !== needle || deferredShowArchived !== showArchived;
   const onPickFilter = useCallback((next: ChatFilter) => {
     setFilter(next);
   }, []);
-  const onToggleArchived = useCallback((next: boolean) => {
-    startTransition(() => setShowArchived(next));
+  const onToggleArchived = useCallback(() => {
+    startTransition(() => setShowArchived((shown) => !shown));
   }, []);
 
-  // The page, for scrolling it under a dragged chat; and whether a drag is under way, which stops its own scrolling.
-  const scrollRef = useAnimatedRef<Animated.ScrollView>();
-  const scrollOffset = useSharedValue(0);
-  const scrollMax = useSharedValue(0);
-  const scrollEdges = useSharedValue({ top: 0, bottom: 0 });
-  const scroll = useMemo<BoardScroll>(
-    () => ({ ref: scrollRef, offset: scrollOffset, max: scrollMax, edges: scrollEdges }),
-    [scrollRef, scrollOffset, scrollMax, scrollEdges],
-  );
-  const [dragging, setDragging] = useState(false);
-  const empty = synced && chats.length === 0;
+  // What the chips and the search leave, in order. All of it is over the whole chat array, so it
+  // runs only when a chat, the chip, the search or the running set changes: never for a redraw.
+  const listed = useMemo(() => {
+    const matches = (chat: ChatSummary) => !deferredNeedle || chatHaystack(chat, bots).includes(deferredNeedle);
+    const shown = chatsForFilter(conversations, deferredPicked, sections, unreadIds, runningIds).filter(matches);
+    const archivedHere = (deferredPicked.startsWith("section:") ? chatsForFilter(archived, deferredPicked, sections, unreadIds, runningIds) : archived).filter(matches);
+    return {
+      pinned: orderThreads(shown.filter((chat) => chat.pinned), runningIds),
+      recent: arrangeChatsFlat(shown, sections, { active: runningIds }).find((group) => group.key === "recent")?.chats ?? NO_CHATS,
+      archivedCount: archivedHere.length,
+      // Archived chats go by when they last finished, never first for working: they are put away.
+      archived: deferredShowArchived ? orderThreads(archivedHere) : NO_CHATS,
+    };
+  }, [conversations, archived, bots, deferredNeedle, deferredPicked, sections, unreadIds, runningIds, deferredShowArchived]);
+  const { forChat, setPin } = useMessagePins();
+  const pins = useMemo(() => pinnedMessageRows(chatsForFilter(chats, deferredPicked, sections, unreadIds, runningIds), bots, deferredNeedle, forChat),
+    [chats, deferredPicked, sections, unreadIds, runningIds, bots, deferredNeedle, forChat]);
+  const onUnpinMessage = useCallback((chat: ChatSummary, pin: MessagePin) => void attempt(setPin(chat, pin, false), "Message unpinned"), [setPin]);
+  // Subagents and teammates under their chat ("child-work-v1"), looked up once for the list.
+  const workers = useMemo(() => (childWork ? workersByChat(childWork, chats) : undefined), [childWork, chats]);
 
-  return (
-    <ChatsFrame
-      scroll={scroll}
-      scrollEnabled={!dragging}
-      inner={inner}
+  const now = useNow(active);
+  const env = useMemo<ThreadEnv>(
+    () => ({ bots, unified, canView, canChat, movable: canChat && !!sections, markedId, workers, now }),
+    [bots, unified, canView, canChat, sections, markedId, workers, now],
+  );
+  const emptyText = deferredNeedle
+    ? "No matches"
+    : deferredPicked === "unread"
+      ? "No unread chats"
+      : deferredPicked === "running"
+        ? "No chats running right now"
+        : deferredPicked === "all" && !showRoutineChats && hasRoutineChats
+          ? "Routine chats are hidden"
+          : deferredPicked === "all"
+            ? "No chats"
+            : "No chats here yet";
+  // The items keep their objects while their rows are the same (threadItems.ts).
+  const [build] = useState(createThreadItems);
+  const built = useMemo(() => build({ ...listed, pins, emptyText, archivedOpen: deferredShowArchived, env }), [build, listed, pins, emptyText, deferredShowArchived, env]);
+
+  const empty = synced && chats.length === 0;
+  const waiting = !ready || !synced;
+  const nothing = empty && !sections?.length;
+  const items = waiting || nothing ? NO_ITEMS : built;
+  const routineChip = online && canView && (hasRoutineChats || showRoutineChats);
+
+  const header = (
+    <ThreadsHeader
+      frame={frame}
       actions={
         <>
           <MoreMenu
             unread={unreadCount > 0 && canView}
             filing={!!sections && canView}
             showRoutines={showRoutineChats}
-            onToggleRoutines={online && canView && (hasRoutineChats || showRoutineChats) ? toggleRoutineChats : undefined}
+            onToggleRoutines={routineChip ? toggleRoutineChats : undefined}
             section={canView ? sections?.find((section) => picked === "section:" + section.id) : undefined}
           />
           {canChat && <IconButton icon={SquarePen} label="New chat" variant="accent" size={44} onPress={() => router.push("/chat/new")} />}
@@ -429,68 +338,37 @@ const ChatListSidebar = memo(function ChatListSidebar({
         </>
       }
     >
-      {!ready || !synced ? (
+      {waiting ? (
         <Loading />
-      ) : empty && !sections?.length ? (
+      ) : nothing ? (
         <EmptyState art={<Mascot size={104} />} title="No chats yet" action={canChat ? "New chat" : undefined} onAction={canChat ? () => router.push("/chat/new") : undefined} />
       ) : (
-        <Animated.View entering={FadeIn.duration(220)} style={{ gap: space.md }}>
-          <View style={{ gap: space.md }}>
-            <SearchField value={query} onChange={setQuery} />
-            {(chips.length > 1 || (sections && canView) || (online && canView && (hasRoutineChats || showRoutineChats))) && (
-              <ChatChips
-                chips={chips}
-                picked={picked}
-                saved={chipOrder}
-                onPick={onPickFilter}
-                trailing={
-                  <View style={{ flexDirection: "row", gap: space.sm, paddingRight: space.sm }}>
-                    {online && canView && (hasRoutineChats || showRoutineChats) && <Chip label="Show routine chats" selected={showRoutineChats} onPress={toggleRoutineChats} />}
-                    {sections && canView && <Chip label="New section" icon={FolderPlus} onPress={() => newSection()} />}
-                  </View>
-                }
-              />
-            )}
-          </View>
-          <View style={{ position: "relative" }}>
-            <View
-              collapsable={false}
-              pointerEvents={listPending ? "none" : "auto"}
-              accessibilityElementsHidden={listPending}
-              importantForAccessibility={listPending ? "no-hide-descendants" : "auto"}
-              style={{ opacity: listPending ? 0 : 1 }}
-            >
-              <ChatListResults
-                chats={chats}
-                conversations={conversations}
-                archived={archived}
-                bots={bots}
-                needle={deferredNeedle}
-                picked={deferredPicked}
-                sections={sections}
-                unreadIds={unreadIds}
-                runningIds={runningIds}
-                showArchived={deferredShowArchived}
-                setShowArchived={onToggleArchived}
-                showRoutineChats={showRoutineChats}
-                hasRoutineChats={hasRoutineChats}
-                scroll={scroll}
-                onDragging={setDragging}
-              />
-            </View>
-            {listPending && (
-              <Animated.View
-                pointerEvents="none"
-                entering={FILTER_LOADER_ENTER}
-                style={{ position: "absolute", top: 0, right: 0, left: 0 }}
-              >
-                <Skeleton delay={0} rows={6} avatar={48} rowHeight={72} label="Loading" />
-              </Animated.View>
-            )}
-          </View>
-        </Animated.View>
+        <View style={{ gap: space.md }}>
+          <SearchField value={query} onChange={setQuery} />
+          {(chips.length > 1 || (sections && canView) || routineChip) && (
+            <ChatChips
+              chips={chips}
+              picked={picked}
+              saved={chipOrder}
+              onPick={onPickFilter}
+              trailing={
+                <View style={{ flexDirection: "row", gap: space.sm, paddingRight: space.sm }}>
+                  {routineChip && <Chip label="Show routine chats" selected={showRoutineChats} onPress={toggleRoutineChats} />}
+                  {sections && canView && <Chip label="New section" icon={FolderPlus} onPress={() => newSection()} />}
+                </View>
+              }
+            />
+          )}
+        </View>
       )}
-    </ChatsFrame>
+    </ThreadsHeader>
+  );
+
+  return (
+    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+      {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
+      <ChatBoard items={items} header={header} sections={sections} bots={allBots} frame={frame} onDrop={onDrop} onToggleArchived={onToggleArchived} onOpenPin={openPin} onUnpinMessage={onUnpinMessage} />
+    </View>
   );
 });
 

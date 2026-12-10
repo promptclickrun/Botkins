@@ -102,3 +102,47 @@ export function parseStreamingMarkdown(text: string, lex: MarkdownLex, previous?
   const cache = count ? { sourcePrefix: text.slice(0, start + end), tokens: tokens.slice(0, (prefix?.tokens.length ?? 0) + count) } : prefix;
   return { tokens, cache: rememberFence(text, tokens, cache) };
 }
+
+// ---------------------------------------------------------------------------------------------
+// A finished message's parse, kept across mounts.
+//
+// A chat's list draws only the rows near the screen, so a message's row is unmounted when it
+// scrolls away and mounted again when it comes back. Without this its whole text was parsed again
+// each time. The parse is kept by the message's identity (`cacheKey`: its chat and its place in
+// it) and is only used while the text is still the same, so an edited message is parsed again.
+// Bounded both ways: by how many messages and by how much text, the oldest used going first.
+
+/** The most the cache holds: messages, and characters of their text together. */
+export const MARKDOWN_PARSE_LIMIT = { entries: 240, chars: 600_000 } as const;
+
+const parses = new Map<string, { text: string; value: unknown }>();
+let heldChars = 0;
+
+export function markdownParseCacheSize(): { entries: number; chars: number } {
+  return { entries: parses.size, chars: heldChars };
+}
+
+/** `parse(text)`, or what it gave the last time this `key` had the same text. */
+export function parsedOnce<T>(key: string | undefined, text: string, parse: (text: string) => T): T {
+  if (!key) return parse(text);
+  const hit = parses.get(key);
+  if (hit && hit.text === text) {
+    parses.delete(key);
+    parses.set(key, hit);
+    return hit.value as T;
+  }
+  const value = parse(text);
+  if (hit) heldChars -= hit.text.length;
+  parses.delete(key);
+  // One message longer than the whole budget is not worth holding everything else out for.
+  if (text.length > MARKDOWN_PARSE_LIMIT.chars / 4) return value;
+  parses.set(key, { text, value });
+  heldChars += text.length;
+  while (parses.size > MARKDOWN_PARSE_LIMIT.entries || heldChars > MARKDOWN_PARSE_LIMIT.chars) {
+    const oldest = parses.keys().next().value;
+    if (oldest === undefined) break;
+    heldChars -= parses.get(oldest)!.text.length;
+    parses.delete(oldest);
+  }
+  return value;
+}

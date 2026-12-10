@@ -1,4 +1,5 @@
 import { saveChatDisplay } from "./chatDisplay";
+import { pairOfWork, type WorkInChat } from "./shared/workStory";
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Check } from "lucide-react";
 import { Button, Slider } from "glisse";
@@ -705,35 +706,37 @@ const approvalHelp: Record<Values["approval"], string> = {
   all: "Approves every request, commands and file changes too. Managed policies still apply.",
 };
 
+/** What each Work in chat choice does (the phone's words too: mobile/src/features/settings/Chat.tsx). */
+const WORK_HELP: Record<WorkInChat, string> = {
+  off: "Off: no line under a reply. Right-click a reply to see its work",
+  lines: "Lines: one quiet line under a reply. Click it for the steps",
+  full: "Full: that line opened, with thoughts and steps",
+};
+
 export function ChatDisplaySettings({ settings, change, chatMode, mainChats = true, fail }: Pick<Props, "settings" | "change" | "fail"> & { chatMode?: "main" | "new"; mainChats?: boolean }) {
-  // With Steps or Thinking Open, a finished turn always folds into the island's receipt.
-  const island = settings.steps === "open" || settings.thinking === "open";
   const syncDisplay = (localPatch: Parameters<typeof saveChatDisplay>[0], hostPatch: NonNullable<Patch["chatDisplay"]>) => {
     saveChatDisplay(localPatch);
     void change({ chatDisplay: hostPatch }).catch(() => {});
   };
+  // Work in chat replaced Steps and Thinking. The computer gets the old pair first, which an older
+  // one keeps, then the one choice, which an older one refuses and a newer one keeps with the pair.
+  const syncWork = (work: WorkInChat) => {
+    saveChatDisplay({ work, ...pairOfWork(work), stepsPicked: true, thinkingPicked: true });
+    void change({ chatDisplay: pairOfWork(work) })
+      .then(() => change({ chatDisplay: { work } }))
+      .catch(() => {});
+  };
+  const work = settings.work ?? "lines";
   return (
     <Group title="Chat">
-      <Row label="Steps" help={({folded:"Folded: steps stay in the working line under the turn", open:"Open: a live window of the newest steps", failed:"Failed only: only failed steps show in the chat"})[settings.steps ?? "open"]}>
-        {(id, desc) => <select id={id} aria-describedby={desc} value={settings.steps ?? "open"} onChange={e => {
-          const steps = e.target.value as NonNullable<Values["steps"]>;
-          syncDisplay({ steps, stepsPicked: true, foldFinishedSteps: settings.foldFinishedSteps ?? true }, { steps, foldFinishedSteps: settings.foldFinishedSteps ?? true });
-        }}>
-          <option value="folded">Folded</option><option value="open">Open</option><option value="failed">Failed only</option>
-        </select>}
-      </Row>
-      {!island && <SwitchRow label="Fold finished steps" help="Collapse finished work into one expandable line with its time and step count." checked={settings.foldFinishedSteps ?? true} onChange={(on) => syncDisplay({ foldFinishedSteps: on }, { foldFinishedSteps: on })} />}
-      <Row label="Thinking" help={({ folded: "Folded: thinking stays in the working line under the turn", open: "Open: latest thoughts, shown inline", hidden: "Hidden: no thinking in the chat or the working line" })[settings.thinking ?? "open"]}>
-        {(id, desc) => <select id={id} aria-describedby={desc} value={settings.thinking ?? "open"} onChange={e => {
-          const thinking = e.target.value as NonNullable<Values["thinking"]>;
-          syncDisplay({ thinking, thinkingPicked: true }, { thinking });
-        }}>
-          <option value="folded">Folded</option><option value="open">Open</option><option value="hidden">Hidden</option>
+      <Row label="Work in chat" help={WORK_HELP[work]}>
+        {(id, desc) => <select id={id} aria-describedby={desc} value={work} onChange={e => syncWork(e.target.value as WorkInChat)}>
+          <option value="off">Off</option><option value="lines">Lines</option><option value="full">Full</option>
         </select>}
       </Row>
       <SwitchRow
         label="Updates"
-        help="Interim messages land in the chat, whatever Thinking is set to."
+        help="Interim messages land in the chat, whatever Work in chat is set to."
         checked={settings.showUpdates !== false}
         onChange={(on) => void change({ showUpdates: on, chatDisplay: { updates: on } }).catch(fail)}
       />

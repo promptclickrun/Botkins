@@ -31,7 +31,9 @@ export function ScreenCard(props: ScreenCardProps) {
 
 function Card({ chatId, panel, onOpen, inView }: ScreenCardProps) {
   const { colors } = useTheme();
-  const loaded = useApp((state) => !!state.chats[chatId]);
+  // A chat shown from the device has no side pane yet (it is never kept there): the card waits for
+  // the computer's page instead of saying its screen is gone.
+  const loaded = useApp((state) => !!state.chats[chatId] && state.fromDevice[chatId] === undefined);
   const pane = useApp((state) => state.chats[chatId]?.pane);
   const role = cardRole(loaded, pane, panel.id);
 

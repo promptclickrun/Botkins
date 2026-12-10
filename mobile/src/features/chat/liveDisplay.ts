@@ -1,22 +1,22 @@
 /**
  * Resolves what a live turn displays on mobile.
- * Chain of thought (`thinkingMode`) and interim messages / status updates (`showUpdates`) are controlled independently.
+ * Its thinking (none with Work in chat Off) and interim messages / status updates (`showUpdates`) are controlled independently.
  */
 export function liveTurnDisplay({
   stream,
   thinking,
   intent,
-  thinkingMode,
+  work,
   showUpdates,
 }: {
   stream: string;
   thinking?: string;
   intent?: string;
-  thinkingMode: "show" | "folded" | "hide";
+  work: "off" | "lines" | "full";
   showUpdates: boolean;
 }) {
   return {
-    thinking: thinkingMode !== "hide" && thinking ? thinking : undefined,
+    thinking: work !== "off" && thinking ? thinking : undefined,
     stream: showUpdates ? stream : "",
     intent: showUpdates ? intent : undefined,
   };

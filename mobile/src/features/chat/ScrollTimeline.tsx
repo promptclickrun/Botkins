@@ -19,9 +19,9 @@ import type { createChatViewport } from "./scroll";
 import {
   anchorIndexToTickIndex,
   computeRailLayout,
-  extractMobileTimelineAnchors,
+  extractTimelineAnchors,
   MOBILE_WAVE_CONFIG,
-  resolveMobileActiveAnchorIndex,
+  resolveActiveAnchorIndex,
   sampleTimelineTicks,
   type MobileTimelineAnchor,
 } from "./scrollTimelineModel";
@@ -103,9 +103,12 @@ function TimelineTickRow({ index, top, active, focusPos, mutedColor, inkColor, s
   );
 }
 
+const NO_SPAN = { first: -1, last: -1 };
+const NO_ROWS: readonly Item[] = [];
+
 export type ScrollTimelineProps = {
   chatId: string;
-  /** Inverted FlatList items (index 0 = newest at bottom). */
+  /** The chat's rows, oldest first (ChatFeed.tsx). */
   data: readonly Item[];
   viewport: ReturnType<typeof createChatViewport>;
   top: number;
@@ -118,13 +121,19 @@ export function ScrollTimeline({ chatId, data, viewport, top, bottom, atLatest, 
   const { colors } = useTheme();
   const still = !!useReducedMotion();
   const formatTime = useContext(MessageTimestamp);
-  const visibleKeys = useStore(viewport.rows);
   const visible = useStore(viewport.timeline.visible);
+  // The rail shows only while the reader scrolls. While it is away it follows nothing: not the rows
+  // on screen, and not the chat's rows, which change with every step of a turn.
+  const span = useStore(viewport.span, (now) => (visible ? now : NO_SPAN));
+  const [rows, setRows] = useState<readonly Item[]>(NO_ROWS);
+  useEffect(() => {
+    if (visible) setRows(data);
+  }, [visible, data]);
 
   const [containerHeight, setContainerHeight] = useState(380);
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
 
-  const anchors = useMemo(() => extractMobileTimelineAnchors(data), [data]);
+  const anchors = useMemo(() => extractTimelineAnchors(rows), [rows]);
   const layout = useMemo(
     () => computeRailLayout(anchors.length, Math.max(80, Math.round(containerHeight * 0.68))),
     [anchors.length, containerHeight],
@@ -132,8 +141,8 @@ export function ScrollTimeline({ chatId, data, viewport, top, bottom, atLatest, 
   const ticks = useMemo(() => sampleTimelineTicks(anchors, layout.maxTicks), [anchors, layout.maxTicks]);
 
   const activeAnchorIndex = useMemo(
-    () => resolveMobileActiveAnchorIndex(anchors, data, visibleKeys, atLatest),
-    [anchors, data, visibleKeys, atLatest],
+    () => resolveActiveAnchorIndex(anchors, span, atLatest),
+    [anchors, span, atLatest],
   );
   const activeTickIndex = useMemo(
     () => anchorIndexToTickIndex(activeAnchorIndex, ticks),

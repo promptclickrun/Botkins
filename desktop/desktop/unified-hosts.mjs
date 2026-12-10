@@ -1128,6 +1128,11 @@ const HOST_SCOPED_CALLS = new Set([
   "githubAgentUnbind",
   "claudeArtifacts.status",
   "claudeArtifacts.setModel",
+  // Image generation's settings are the settings computer's own ("image-gen-v1"); "Try again" goes by its chat.
+  "images.settings",
+  "images.set",
+  "images.setKey",
+  "images.test",
   "market.catalog",
   "market.skillImage",
   "market.skillPreview",

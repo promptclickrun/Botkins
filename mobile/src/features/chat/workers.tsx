@@ -1,49 +1,45 @@
 // Subagents and teammate workers ("child-work-v1") on the phone: a worker's mark, its rows under
-// the parent chat in Threads, and the quiet Workers notch anchored at the top-left edge of the
-// chat composer. Everything here holds still: no shimmer, no moving avatar. The plain logic is
-// shared (childWork.ts).
+// the parent chat in Threads, and the rail over the message box (where the Workers notch was) with
+// its Agents sheet: the chat's workers as a tree, after T3 Code's agents sheet
+// (apps/mobile/src/features/threads/ThreadAgentsSheet.tsx and SubagentRow.tsx, MIT; see
+// THIRD-PARTY-NOTICES.txt). Rows hold still: no shimmer, no moving avatar. The plain logic is
+// shared (childWork.ts, and contextRail.ts for the rail).
 import { router } from "expo-router";
-import { ChevronDown, ChevronRight } from "lucide-react-native";
-import { memo, useEffect, useState } from "react";
-import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { ChevronDown, ChevronRight, GitFork } from "lucide-react-native";
+import { memo, useEffect, useMemo, useState } from "react";
+import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Bot } from "@/link/types";
 import { useCapability, useChat, usePart } from "@/state/hooks";
-import { Badge, BotAvatar, Dot, Glass, lift, PipIcon, space, T, Tap, tint, type Tone, useOnShow, useTheme } from "@/ui";
+import { Badge, BotAvatar, Dot, lift, Glass, space, T, Tap, type Tone, useOnShow, useTheme } from "@/ui";
 import {
   CHILD_WORK_CAP,
   chatWorkersLine,
   elapsedWords,
+  endedWords,
   isWorking,
-  latestWords,
-  statusWords,
+  previewWords,
   workerSpecWords,
+  workerStatusWords,
+  workerTree,
   workersLedgerStats,
-  workersNotch,
   workersOf,
   type ChildWorkRow,
   type ChildWorkStatus,
+  type WorkerTreeNode,
 } from "./childWork";
+import { RAIL, RailCapsule, type RailSegment, useRailSegments } from "./ContextRail";
+import { agentsRailSegment } from "../../../../desktop/src/shared/contextRail";
 import { useElapsedClock } from "./useElapsedClock";
 
-const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
-
 /**
- * Geometry for the quiet Workers notch docked in real layout space directly above the composer's
- * top-left edge, clear of Send/Stop on the right. It is wider than an icon so it holds Pip,
- * "Workers" and a count: idle without a count, and one width for running and waiting so nothing
- * jumps between them. Keeping the trigger inside its ancestor bounds (never negative `top`) ensures
- * iOS `hitTest:withEvent:` and Android touch dispatch always reach it and prevents overlap with
- * StatusCapsule, SuggestionList, or approval cards above. Bottom `hitSlop` stays at 0 so taps
- * never steal touches from the Send button immediately below.
+ * Geometry for the rail over the message box, in real layout space directly above the composer
+ * (never a negative `top`, so iOS `hitTest:withEvent:` and Android touch dispatch always reach it,
+ * and nothing overlaps StatusCapsule, SuggestionList or approval cards above). The capsule is
+ * centred in a band a little taller than it; its touch reaches 44pt above, never below, so a tap
+ * never steals the Send button's.
  */
-export const WORKER_DOCK_TRIGGER = {
-  width: { idle: 112, count: 128 },
-  height: 36,
-  slotHeight: 36,
-  left: 22,
-  hitSlop: { top: 8, right: 6, bottom: 0, left: 6 },
-} as const;
+export const WORKER_DOCK_TRIGGER = { height: RAIL.height, slotHeight: RAIL.slotHeight, hitSlop: RAIL.hitSlop } as const;
 
 const WORKER_MODAL_ORIENTATIONS = ["portrait", "landscape", "landscape-left", "landscape-right"] as const;
 /** Minimum vertical room reserved for the modal header + at least two readable worker rows. */
@@ -152,24 +148,99 @@ export function activeWorkersOf(rows: readonly ChildWorkRow[]): ChildWorkRow[] {
   return rows.filter(isWorking);
 }
 
+/** One row of the Agents sheet: a still 8pt dot, name, status, elapsed and a chevron; its model and effort; up to three lines of progress or result; a hairline rail for each level it is nested. */
+const AgentSheetRow = memo(function AgentSheetRow({ node, first, now, onOpen }: { node: WorkerTreeNode; first: boolean; now: number; onOpen: (row: ChildWorkRow) => void }) {
+  const { colors } = useTheme();
+  const { row } = node;
+  const words = workerStatusWords(row, now);
+  const spec = workerSpecWords(row);
+  const preview = previewWords(row);
+  const ended = endedWords(row, now);
+  const statusColor = words.tone === "attention" ? "warning" : words.tone === "danger" ? "danger" : words.tone === "active" ? "info" : "muted";
+  const previewColor = row.status === "failed" ? "danger" : row.status === "waiting" ? "warning" : isWorking(row) ? "ink2" : "muted";
+  return (
+    <Tap
+      testID={`worker-dock-row-${row.id}`}
+      onPress={() => onOpen(row)}
+      feel="select"
+      sink={1}
+      accessibilityRole="button"
+      accessibilityLabel={`${row.label}, ${spec}, ${words.status}, ${words.elapsed}, ${preview}`}
+      accessibilityHint="Opens its history"
+      style={{
+        flexDirection: "row",
+        alignItems: "stretch",
+        minHeight: 44,
+        paddingVertical: 14,
+        paddingHorizontal: space.md,
+        borderTopWidth: first ? 0 : StyleSheet.hairlineWidth,
+        borderTopColor: colors.line,
+      }}
+    >
+      {Array.from({ length: node.indent }, (_, level) => (
+        <View key={level} testID="worker-dock-depth" style={{ width: StyleSheet.hairlineWidth, marginRight: space.md, backgroundColor: colors.line }} />
+      ))}
+      <View style={{ paddingTop: 6, marginRight: space.md }}>
+        <Dot tone={DOT[row.status]} size={8} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs + 2 }}>
+          <T variant="subhead" weight="600" color="ink" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {row.label}
+          </T>
+          {row.status === "waiting" ? (
+            <Badge label="Needs you" tone="warning" />
+          ) : (
+            <T variant="caption" weight="500" color={statusColor} numberOfLines={1}>
+              {words.status}
+            </T>
+          )}
+          <View style={{ flex: 1 }} />
+          <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+            {words.elapsed}
+          </T>
+          <ChevronRight size={14} color={colors.muted} strokeWidth={2.2} />
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs + 2 }}>
+          <T variant="caption" color="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {spec}
+          </T>
+          {node.children > 0 && (
+            <View accessibilityLabel={node.children === 1 ? "started 1 worker" : `started ${node.children} workers`} style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+              <GitFork size={11} color={colors.muted} strokeWidth={2.2} />
+              <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                {String(node.children)}
+              </T>
+            </View>
+          )}
+          {!!ended && (
+            <T variant="caption" color="faint" numberOfLines={1} style={{ marginLeft: "auto" }}>
+              {ended}
+            </T>
+          )}
+        </View>
+        <T variant="footnote" color={previewColor} numberOfLines={3}>
+          {preview}
+        </T>
+      </View>
+    </Tap>
+  );
+});
+
 /**
- * Quiet Workers notch anchored in real layout space directly above the top-left edge of the chat
- * composer:
- * - Shows Pip, "Workers" and, while any worker is active, a static count: info blue for running,
- *   amber (the island's "needs you") when one waits on the person, which wins. With only finished
- *   workers it rests idle (muted, no count); a chat that never had workers shows nothing. Workers
- *   also stay reachable from Threads via `ThreadWorkers`, the fallback when the composer is hidden.
- *   Nothing in it moves: no pulse, no spinner.
- * - Reserves real in-bounds layout height (`WORKER_DOCK_TRIGGER.slotHeight`) above the composer
- *   pill so iOS/Android hit-testing reaches every tap and nothing overlaps StatusCapsule,
- *   SuggestionList, or approval cards above.
- * - Conditionally mounts a translucent modal list anchored over the composer, dismissing the
- *   software keyboard on open and clamping insets/list height so rows are never obscured or clipped.
- * - Tap any row to open its read-only `WorkerThread` sheet.
+ * The rail over the message box, where the Workers notch was (the same name and props, so the chat
+ * mounts it as before), in a band of real layout space directly above the composer:
+ * - One glass capsule (ContextRail.tsx) with the side pane's segment, the Agents segment ("1/2":
+ *   running of this turn's workers, in info blue; amber when one waits on the person), and any
+ *   segment another feature registered. With none it takes no room at all.
+ * - A tap on Agents dismisses the keyboard and opens the Agents sheet over the composer (clamped
+ *   clear of the keyboard and the top), with the chat's workers as a tree: running first, then
+ *   newest, nested ones on a hairline rail. A tap on a row opens its history (`WorkerThread`).
+ * - Elapsed time ticks only while the sheet is open, a worker runs and the chat is on screen.
  */
 export const WorkerLedger = memo(function WorkerLedger({
   chatId,
-  bots,
+  bots: _bots,
   activeRunId,
   maxHeight,
   bottomOffset = 0,
@@ -185,7 +256,7 @@ export const WorkerLedger = memo(function WorkerLedger({
   keyboardHeight?: number;
 }) {
   const theme = useTheme();
-  const { colors, dark } = theme;
+  const { colors } = theme;
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const rows = useChatWorkers(chatId);
@@ -195,16 +266,26 @@ export const WorkerLedger = memo(function WorkerLedger({
   useEffect(() => {
     setOpen(false);
   }, [chatId, chat?.activeFork]);
-  const notch = workersNotch(rows, activeRunId);
+  const words = agentsRailSegment(rows, activeRunId);
+  const shownAgents = !!words;
   useEffect(() => {
-    if (notch.state === "hidden") setOpen(false);
-  }, [notch.state]);
+    if (!shownAgents) setOpen(false);
+  }, [shownAgents]);
   const onShow = useOnShow();
   const now = useElapsedClock(open && working && onShow);
-  if (notch.state === "hidden") return null;
+  const tree = useMemo(() => workerTree(rows), [rows]);
+  const close = () => setOpen(false);
+  const toggle = () => {
+    setOpen((was) => {
+      const next = !was;
+      if (next) Keyboard.dismiss();
+      return next;
+    });
+  };
+  const agents: RailSegment | null = words ? { ...words, testID: "worker-dock-trigger", expanded: open, onPress: toggle } : null;
+  const segments = useRailSegments(chatId, [agents]);
+  if (!segments.length) return null;
   const stats = workersLedgerStats(rows);
-  const waiting = notch.state === "waiting";
-  const fg = waiting ? colors.warning : notch.state === "idle" ? colors.muted : open ? colors.ink : colors.ink2;
   const modalLayout = workerDockModalLayout({
     windowHeight,
     safeTop: insets.top,
@@ -215,14 +296,6 @@ export const WorkerLedger = memo(function WorkerLedger({
     topPad: space.xl,
     maxHeight,
   });
-  const close = () => setOpen(false);
-  const toggle = () => {
-    setOpen((was) => {
-      const next = !was;
-      if (next) Keyboard.dismiss();
-      return next;
-    });
-  };
 
   return (
     <View
@@ -232,88 +305,11 @@ export const WorkerLedger = memo(function WorkerLedger({
         height: WORKER_DOCK_TRIGGER.slotHeight,
         width: "100%",
         flexDirection: "row",
-        justifyContent: "flex-start",
-        alignItems: "flex-end",
-        paddingLeft: WORKER_DOCK_TRIGGER.left,
+        justifyContent: "center",
+        alignItems: "flex-start",
       }}
     >
-      <Tap
-        testID="worker-dock-trigger"
-        onPress={toggle}
-        feel="select"
-        sink={0.95}
-        hitSlop={WORKER_DOCK_TRIGGER.hitSlop}
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        accessibilityLabel={notch.label}
-        accessibilityHint={open ? "Closes workers" : "Shows workers for this chat"}
-        style={{
-          minWidth: notch.count ? WORKER_DOCK_TRIGGER.width.count : WORKER_DOCK_TRIGGER.width.idle,
-          height: WORKER_DOCK_TRIGGER.height,
-          flexDirection: "row",
-          gap: 6,
-          paddingLeft: 12,
-          paddingRight: 14,
-          borderTopLeftRadius: 22,
-          borderTopRightRadius: 22,
-          borderBottomLeftRadius: 6,
-          borderBottomRightRadius: 6,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          <Glass
-            interactive
-            style={{
-              flex: 1,
-              borderTopLeftRadius: 22,
-              borderTopRightRadius: 22,
-              borderBottomLeftRadius: 6,
-              borderBottomRightRadius: 6,
-              borderBottomWidth: 0,
-            }}
-          />
-          {waiting && (
-            <View
-              testID="worker-dock-wait-fill"
-              style={[
-                StyleSheet.absoluteFill,
-                {
-                  borderTopLeftRadius: 22,
-                  borderTopRightRadius: 22,
-                  borderBottomLeftRadius: 6,
-                  borderBottomRightRadius: 6,
-                  // The island's "needs you" fill (Island.tsx NowRow).
-                  backgroundColor: dark ? tint(colors.warning, 0.14) : colors.warningSoft,
-                },
-              ]}
-            />
-          )}
-        </View>
-        <PipIcon size={17} color={fg} />
-        <T variant="footnote" weight="600" color={fg} numberOfLines={1}>
-          Workers
-        </T>
-        {notch.count > 0 && (
-          <View
-            testID="worker-dock-count"
-            style={{
-              minWidth: 18,
-              height: 18,
-              paddingHorizontal: 5,
-              borderRadius: 7,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: waiting ? colors.warning : colors.infoSoft,
-            }}
-          >
-            <T variant="caption" weight="700" color={waiting ? colors.warningSoft : colors.info} style={{ fontSize: 11.5, lineHeight: 14, fontVariant: ["tabular-nums"] }}>
-              {String(notch.count)}
-            </T>
-          </View>
-        )}
-      </Tap>
+      <RailCapsule segments={segments} />
       {open && (
         <Modal
           visible
@@ -336,7 +332,7 @@ export const WorkerLedger = memo(function WorkerLedger({
           >
             <Pressable
               testID="worker-dock-backdrop"
-              accessibilityLabel="Close workers"
+              accessibilityLabel="Close agents"
               accessibilityRole="button"
               onPress={close}
               style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]}
@@ -344,17 +340,8 @@ export const WorkerLedger = memo(function WorkerLedger({
             <View
               testID="worker-dock-sheet"
               accessibilityViewIsModal
-              accessibilityLabel={"Workers for this chat, " + stats}
-              style={[
-                {
-                  borderRadius: 16,
-                  overflow: "hidden",
-                  maxWidth: 468,
-                  width: "100%",
-                  alignSelf: "flex-end",
-                },
-                lift(theme, 2),
-              ]}
+              accessibilityLabel={"Agents in this chat, " + stats}
+              style={[{ borderRadius: 16, overflow: "hidden", maxWidth: 468, width: "100%", alignSelf: "center" }, lift(theme, 2)]}
             >
               <View pointerEvents="none" style={StyleSheet.absoluteFill}>
                 <Glass style={{ flex: 1, borderRadius: 16 }} />
@@ -371,7 +358,7 @@ export const WorkerLedger = memo(function WorkerLedger({
                 }}
               >
                 <T variant="footnote" weight="700" color="ink" accessibilityRole="header">
-                  Workers
+                  Agents
                 </T>
                 <T variant="caption" color="muted" numberOfLines={1} style={{ flex: 1, fontVariant: ["tabular-nums"] }}>
                   {stats}
@@ -382,7 +369,7 @@ export const WorkerLedger = memo(function WorkerLedger({
                   feel="select"
                   sink={1}
                   accessibilityRole="button"
-                  accessibilityLabel="Close workers"
+                  accessibilityLabel="Close agents"
                   hitSlop={10}
                   style={{ minHeight: 32, minWidth: 44, alignItems: "flex-end", justifyContent: "center", paddingHorizontal: space.xs }}
                 >
@@ -392,81 +379,24 @@ export const WorkerLedger = memo(function WorkerLedger({
                 </Tap>
               </View>
               <ScrollView style={{ maxHeight: modalLayout.maxListHeight }} nestedScrollEnabled keyboardShouldPersistTaps="handled" bounces={false}>
-                {rows.map((row, idx) => {
-                  const spec = workerSpecWords(row);
-                  const last = idx === rows.length - 1;
-                  const statusText = row.status === "waiting"
-                    ? "Needs you"
-                    : isWorking(row)
-                      ? `${row.steps} ${row.steps === 1 ? "step" : "steps"}`
-                      : statusWords[row.status];
-                  const detailColor = row.status === "waiting" ? "warning" : row.status === "failed" ? "danger" : "muted";
-                  const statusColor = row.status === "waiting" ? "warning" : row.status === "failed" ? "danger" : isWorking(row) ? "ink2" : "muted";
-                  return (
-                    <Tap
-                      key={row.id}
-                      testID={`worker-dock-row-${row.id}`}
-                      onPress={() => {
+                {tree.length === 0 ? (
+                  <View style={{ paddingVertical: space.xl, paddingHorizontal: space.md, alignItems: "center" }}>
+                    <T variant="footnote" color="muted">No agents in this chat yet</T>
+                  </View>
+                ) : (
+                  tree.map((node, index) => (
+                    <AgentSheetRow
+                      key={node.row.id}
+                      node={node}
+                      first={index === 0}
+                      now={now}
+                      onOpen={(row) => {
                         close();
                         openWorker(row);
                       }}
-                      feel="select"
-                      sink={1}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${row.label}, ${spec}, ${statusText}, ${latestWords(row)}`}
-                      accessibilityHint="Opens worker details"
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: space.sm,
-                        minHeight: 52,
-                        paddingHorizontal: space.md,
-                        paddingVertical: space.sm,
-                        borderBottomWidth: last ? 0 : StyleSheet.hairlineWidth,
-                        borderBottomColor: colors.line,
-                      }}
-                    >
-                      <Dot tone={DOT[row.status]} size={7} />
-                      <WorkerMark row={row} bots={bots} size={20} />
-                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                        <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.xs + 2 }}>
-                          <T variant="subhead" weight="600" color="ink" numberOfLines={1} style={{ flexShrink: 1 }}>
-                            {row.label}
-                          </T>
-                          <T
-                            variant="caption"
-                            color="muted"
-                            numberOfLines={1}
-                            style={{ flex: 1, fontFamily: MONO, fontSize: 11 }}
-                          >
-                            {spec}
-                          </T>
-                        </View>
-                        <T
-                          variant="caption"
-                          color={detailColor}
-                          numberOfLines={1}
-                        >
-                          {latestWords(row)}
-                        </T>
-                      </View>
-                      <View style={{ alignItems: "flex-end", gap: 1 }}>
-                        <T
-                          variant="caption"
-                          weight={row.status === "waiting" ? "600" : "500"}
-                          color={statusColor}
-                          style={{ fontVariant: ["tabular-nums"] }}
-                        >
-                          {statusText}
-                        </T>
-                        <T variant="caption" color="muted" style={{ fontSize: 11, fontVariant: ["tabular-nums"] }}>
-                          {elapsedWords(row, now)}
-                        </T>
-                      </View>
-                      <ChevronRight size={14} color={colors.muted} strokeWidth={2.2} />
-                    </Tap>
-                  );
-                })}
+                    />
+                  ))
+                )}
               </ScrollView>
             </View>
           </View>

@@ -67,10 +67,9 @@ try {
   await page.setViewportSize({ width: 1190, height: 830 }).catch(() => {});
   await atHome(page);
   await page.evaluate(() => window.botkins.setPreferences({ approval: "all" }));
-  // This smoke checks the working line and the folded turn: Steps and Thinking are Folded here,
-  // since Open (the island, chat-timeline-smoke.mjs) is the default.
+  // This smoke checks the turn's quiet line: Work in chat is Lines (the default; chat-timeline-smoke.mjs has the rest).
   await page.evaluate(() => {
-    localStorage.setItem("botkins.chatDisplay", JSON.stringify({ steps: "folded", stepsPicked: true, thinking: "folded", thinkingPicked: true }));
+    localStorage.setItem("botkins.chatDisplay", JSON.stringify({ work: "lines" }));
     window.dispatchEvent(new Event("botkins.chatDisplay"));
   });
 
@@ -133,15 +132,15 @@ try {
     assert.match(replies.at(-1).text, /QUEUED-OK/);
     assert.equal((await snap()).queued[id], undefined);
     console.log("Queued message was sent after the turn and answered.");
-    // Finished turn UI: one folded row with the summary.
+    // Finished turn UI: one quiet line under the reply.
     const trail = page.getByRole("region", { name: "Turn activity" }).first();
-    const summary = trail.getByRole("button", { name: /Worked for/ });
-    // The bot's own steps: a helper's are its crew card's, and quiet bookkeeping isn't counted.
+    const summary = trail.locator(".work-story-line");
+    // The bot's own steps: a helper's are the rail's Agents, and quiet bookkeeping isn't counted.
     await expect(summary).toContainText(/\d+ steps?/);
     await summary.click();
-    // The fold opens to the turn's chapters; Details opens the whole story in the side pane.
-    await expect(trail.locator(".chapter-summary li").first()).toBeVisible();
-    await trail.getByRole("button", { name: "Details", exact: true }).click();
+    // The line opens to its story lines; Log opens the whole story in the side pane.
+    await expect(trail.locator(".work-story-list li").first()).toBeVisible();
+    await trail.getByRole("button", { name: "Log", exact: true }).click();
     await expect(page.locator(".activity-inspector .insp-row").first()).toBeVisible();
     await summary.click();
     const rail = page.getByRole("button", { name: /^Todos / });

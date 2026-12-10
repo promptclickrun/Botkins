@@ -10,6 +10,8 @@ import { act, createElement as el, createRef } from "react";
 import { mount, phoneModule } from "./render-phone";
 
 type RenderedProps = Record<string, unknown>;
+// Reanimated's chainable layout animation builder, as a stand-in.
+const fadeIn: Record<string, unknown> = new Proxy({}, { get: () => () => fadeIn });
 
 function loadComposer(overrides: { canVoice?: boolean; onHapticTap?: () => void; drafts?: Map<string, unknown> } = {}) {
   const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
@@ -21,7 +23,9 @@ function loadComposer(overrides: { canVoice?: boolean; onHapticTap?: () => void;
     "lucide-react-native": iconProxy,
     "react-native": {
       Alert: { alert() {} },
+      Image: "Image",
       Linking: { openURL() {} },
+      Platform: { OS: "ios", isPad: false },
       ScrollView: "ScrollView",
       StyleSheet: { absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } },
       Text: "Text",
@@ -34,6 +38,8 @@ function loadComposer(overrides: { canVoice?: boolean; onHapticTap?: () => void;
     "react-native-reanimated": {
       __esModule: true,
       default: { View: "AnimatedView" },
+      FadeIn: fadeIn,
+      ReduceMotion: { System: "system" },
       useAnimatedStyle: (fn: () => unknown) => fn(),
       useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
       useReducedMotion: () => false,
@@ -59,8 +65,11 @@ function loadComposer(overrides: { canVoice?: boolean; onHapticTap?: () => void;
     "@/link/pr-reference": { draftPulls: () => [] },
     "@/ui/LinkHold": { MessageLink: { _currentValue: () => {}, Provider: "Provider", Consumer: "Consumer", $$typeof: Symbol.for("react.context") } },
     "@/ui": {
+      brand: { cream: "#FFF8EA" },
       Chip: "Chip",
       Glass: "Glass",
+      HoldMenu: (p: Record<string, unknown>) => el("HoldMenu", p, p.children as never),
+      tint: (hex: string) => hex,
       ProviderIcon: "ProviderIcon",
       T: "T",
       Tap: (p: RenderedProps) => el("Tap", p, p.children as never),
@@ -118,6 +127,8 @@ function loadComposer(overrides: { canVoice?: boolean; onHapticTap?: () => void;
     },
     "./rail": { addRef: (list: unknown[], ref: unknown) => [...list, ref], MAX_RAIL_REFS: 12, refKey: () => "", refLabel: () => "" },
     "./native": { documentPickerModule: () => null, imagePickerModule: () => null, NEEDS_UPDATE: "" },
+    // The paste package (expo-paste-input) and the clipboard need native code: stand-ins that pass the field through.
+    "./pasteInput": { PasteWrap: (p: { children?: unknown }) => p.children, useClipboardImage: () => false, clipboardAttachment: async () => ({ error: "" }) },
     "./Suggestions": {
       botOptions: () => [],
       findTrigger: () => null,
@@ -182,16 +193,19 @@ test("Send button uses an unclipped >=44x44 native Touchable with zero model-but
   assert.ok(Number(hitStyle.width) >= 44, `Send hit width must be >= 44pt, got ${String(hitStyle.width)}`);
   assert.ok(Number(hitStyle.height) >= 44, `Send hit height must be >= 44pt, got ${String(hitStyle.height)}`);
   assert.equal(hitStyle.transform, undefined, "outer touch target must stay stationary and never shrink on press");
-  // Net flex footprint remains 36x36 so pill dimensions stay visually unchanged.
+  // T3 Code's geometry (2026-12-09): the button's net flex footprint is its 44pt slot, with the
+  // 30pt circle centred in it; the hit box overhangs the slot without changing the row's size.
+  assert.equal(ComposerMod.SEND_SLOT, 44);
+  assert.equal(ComposerMod.SEND_VISUAL_SIZE, 30);
   assert.equal(
     Number(hitStyle.width) + Number(hitStyle.marginLeft ?? 0) + Number(hitStyle.marginRight ?? 0),
-    ComposerMod.SEND_VISUAL_SIZE,
-    "outer hit box overhangs without changing visual pill width",
+    ComposerMod.SEND_SLOT,
+    "outer hit box overhangs without changing the slot's width",
   );
   assert.equal(
     Number(hitStyle.height) + 2 * Number(hitStyle.marginVertical ?? 0),
-    ComposerMod.SEND_VISUAL_SIZE,
-    "outer hit box overhangs without changing visual pill height",
+    ComposerMod.SEND_SLOT,
+    "outer hit box overhangs without changing the slot's height",
   );
 
   // Inner visual circle handles the animated scale and ignores pointer events.
@@ -302,8 +316,8 @@ test("SendButton disables on empty draft and handles Stop and Voice states", asy
 });
 
 // Issue #611: with five or more files attached on an iPhone, the chips' row ran past the message
-// box's rounded corner and drew over its edge. The row must sit inset from the glass and clip its
-// chips to a radius smaller than the glass's own corner, so a full row never leaves the box.
+// box's rounded corner and drew over its edge. The files are now a strip of thumbnails (T3 Code's),
+// which must still sit inset from the glass and clip to a radius inside the glass's own corner.
 test("attachment chips stay clipped inside the glass when many files are attached", async (t) => {
   const files = Array.from({ length: 8 }, (_, i) => ({
     key: "f" + i,
@@ -336,10 +350,22 @@ test("attachment chips stay clipped inside the glass when many files are attache
   );
   t.after(screen.unmount);
 
+  // Unfocused, the files are small squares inside the one-row composer: the first and "+7".
+  const unfocused = screen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "composer-surface");
+  assert.equal(unfocused.findAll((n) => n.type === ("ScrollView" as never) && n.props.horizontal === true).length, 0, "no strip while the field isn't focused");
+  const compact = unfocused.find((n) => n.props.accessibilityLabel === "8 files attached");
+  assert.equal(compact.findAll((n) => n.type === ("Image" as never)).length, 1, "one compact thumbnail on a phone-width row");
+  assert.ok(compact.findAll((n) => n.type === ("T" as never) && n.props.children === "+7").length === 1, "the rest are counted");
+
+  // Focused, they are T3 Code's strip of removable thumbnails above the field.
+  const input = screen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "composer-input");
+  await act(async () => {
+    (input.props.onFocus as () => void)();
+  });
   const surface = screen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "composer-surface");
   const row = surface.find((n) => n.type === ("ScrollView" as never) && n.props.horizontal === true);
   const chips = row.findAll((n) => n.type === ("Tap" as never) && String(n.props.accessibilityLabel).startsWith("Remove photo-"));
-  assert.equal(chips.length, files.length, "every attached file shows as a chip in the one row");
+  assert.equal(chips.length, files.length, "every attached file shows as a removable thumbnail in the one row");
 
   const glass = flattenStyle(surface.find((n) => n.type === ("Glass" as never)).props.style);
   const style = flattenStyle(row.props.style);
@@ -372,12 +398,14 @@ test("SuggestionList rows use RNGH ScrollView and Touchable so first tap attache
     "@/state/link": { api: {} },
     "@/ui": {
       BotAvatar: "BotAvatar",
+      Glass: (p: RenderedProps) => el("Glass", p, p.children as never),
+      tint: (hex: string) => hex,
       haptic: { select: () => { haptics++; }, tap: () => {} },
       radius: { sm: 10, md: 14, lg: 20, xl: 28, pill: 999 },
       space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, huge: 32 },
       T: "T",
       useTheme: () => ({
-        colors: { surface: "#fff", lineStrong: "#ccc", sunken: "#eee", muted: "#666" },
+        colors: { surface: "#fff", line: "#ddd", lineStrong: "#ccc", sunken: "#eee", muted: "#666" },
       }),
     },
   });
@@ -430,4 +458,85 @@ test("SuggestionList rows use RNGH ScrollView and Touchable so first tap attache
       ["Tools", "tool:web_search"],
     ],
   );
+});
+
+// T3 Code's follow-up menu: while a reply runs, a tap sends the way Settings › Chat says, and a
+// hold on Send offers Steer, Queue and Interrupt & send (also as VoiceOver actions).
+test("a held Send offers the ways to send while a reply runs, and a pick sends with it", async (t) => {
+  const { ComposerMod } = loadComposer();
+  const sent: unknown[] = [];
+  const screen = await mount(
+    el(ComposerMod.Composer, {
+      chatId: "chat-1",
+      botId: "bot-1",
+      group: false,
+      bots: new Map(),
+      value: "Also check the tests",
+      onChange: () => {},
+      onSend: async (options: unknown) => {
+        sent.push(options);
+        return true;
+      },
+      onStop: () => {},
+      working: true,
+      placeholder: "Message Alfie",
+      model: { provider: "openai", name: "GPT" },
+      inputRef: createRef(),
+      keyboardProgress: { value: 1 },
+    }),
+  );
+  t.after(screen.unmount);
+
+  const menu = screen.root.root.find((n) => n.type === ("HoldMenu" as never));
+  const actions = menu.props.actions as { id: string; title: string; state: string }[];
+  assert.deepEqual(actions.map((a) => [a.id, a.title, a.state]), [
+    ["steer", "Steer", "on"],
+    ["queue", "Queue", "off"],
+    ["interrupt", "Interrupt & send", "off"],
+  ]);
+  const send = menu.find((n) => typeof n.type === "string" && n.props.testID === "composer-send");
+  assert.equal(send.props.accessibilityLabel, "Steer reply");
+  assert.equal(typeof send.props.onLongPress, "function", "a hold opens the menu and does not also send");
+  assert.deepEqual((send.props.accessibilityActions as { name: string }[]).map((a) => a.name), ["steer", "queue", "interrupt"]);
+
+  await act(async () => {
+    (menu.props.onPressAction as (e: { nativeEvent: { event: string } }) => void)({ nativeEvent: { event: "queue" } });
+  });
+  assert.deepEqual(sent, [{ delivery: "queue" }]);
+});
+
+test("the composer is one row until its text wraps, then the model's name shows in the control row", async (t) => {
+  const { ComposerMod } = loadComposer();
+  const props = {
+    chatId: "chat-1",
+    botId: "bot-1",
+    group: false,
+    bots: new Map(),
+    value: "A line",
+    onChange: () => {},
+    onSend: async () => true,
+    onStop: () => {},
+    working: false,
+    placeholder: "Message Alfie",
+    model: { provider: "openai", name: "GPT-5", effort: "High" },
+    inputRef: createRef(),
+    keyboardProgress: { value: 1 },
+  };
+  const screen = await mount(el(ComposerMod.Composer, props));
+  t.after(screen.unmount);
+
+  const modelLabel = () => screen.root.root.findAll((n) => n.type === ("T" as never) && n.props.children === "GPT-5").length;
+  assert.equal(modelLabel(), 0, "compact: the model is its mark and a chevron");
+
+  // The row is laid out (the copy measures at its width), then the copy reports two lines.
+  await act(async () => {
+    for (const node of screen.root.root.findAll((n) => n.type === ("View" as never) && typeof n.props.onLayout === "function"))
+      (node.props.onLayout as (e: unknown) => void)({ nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 44 } } });
+  });
+  const copy = screen.root.root.find((n) => n.type === ("Text" as never) && typeof n.props.onTextLayout === "function");
+  await act(async () => {
+    (copy.props.onTextLayout as (e: unknown) => void)({ nativeEvent: { lines: [{ width: 200, height: 24 }, { width: 80, height: 24 }] } });
+  });
+  assert.equal(modelLabel(), 1, "expanded: the model's name shows");
+  assert.equal(screen.root.root.findAll((n) => n.type === ("T" as never) && n.props.children === "High").length, 1, "with its thinking level");
 });

@@ -330,6 +330,70 @@ test("BotkinsHarnessSession executes live micro-compaction context_edit sweeps a
   assert.ok(branch.some((e) => e.type === "context_edit"), "context_edit persisted to session branch");
 });
 
+test("a session opened again for its chat takes up where it was: no second batch at once, and a long pause is still a cold cache", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-micro-resume-"));
+  const faux = createFauxCore({ provider: "offline", models: [{ id: "one", contextWindow: 1_000_000 }], tokensPerSecond: 100000 });
+  class TestProvider extends SessionPool {
+    createSession(spec) { return new BotkinsHarnessSession(this, spec); }
+  }
+  const provider = new TestProvider({
+    dataDir: dir,
+    toolsFor: () => ({ tools: [], names: [] }),
+    mcpFor: () => ({}),
+    gateFor: () => ({ prompt: (p) => ({ prompt: p }), sessionStart() {}, agentStop() {}, errorOccurred() {}, before: () => true, after: () => null }),
+  });
+  t.after(async () => { await provider.stop(); rmSync(dir, { recursive: true, force: true }); });
+  const spec = (id, over = {}) => ({
+    sessionId: id, folder: dir, sourcesOnly: false, coding: true, model: { model: "one", source: "offline" }, cacheRetention: "short",
+    compaction: { triggerPercent: 40, keepPercent: 15 },
+    inference: { providers: [{ name: "offline", config: { baseUrl: "https://invalid.invalid", apiKey: "test", api: faux.api, models: faux.models, streamSimple: faux.streamSimple } }] },
+    ...over,
+  });
+  let made = 0;
+  /** One turn that reads `count` new 48 KB files; resolves with the tool results the model saw at its end. */
+  const readTurn = async (session, count) => {
+    const responses = [];
+    for (let i = 0; i < count; i++) {
+      const file = join(dir, "r" + made++ + ".txt");
+      writeFileSync(file, ("LINE " + made + ": " + "x".repeat(90) + "\n").repeat(480));
+      responses.push(fauxAssistantMessage(fauxToolCall("read", { path: file, limit: 500, maxBytes: READ_HARD_MAX_BYTES }), { stopReason: "toolUse" }));
+    }
+    let seen = null;
+    responses.push((ctx) => ((seen = ctx.messages), fauxAssistantMessage("done")));
+    faux.setResponses(responses);
+    assert.deepEqual(await session.send({ prompt: "Read " + count + " files" }), { text: "done" });
+    return seen.filter((m) => m.role === "toolResult").map((m) => m.content?.[0]?.text ?? "");
+  };
+  const clearedIn = (results) => results.filter((text) => text.startsWith(CLEARED_MARKER)).length;
+
+  // 1. Past the trigger a batch is cleared. Six more reads pass it again inside the cooldown (twelve
+  //    results): no second batch, in the same session or in one opened again after the idle one was let go.
+  let session = await provider.openSession(spec("chat-resume"));
+  const first = await readTurn(session, 15);
+  const cleared = clearedIn(first);
+  assert.ok(cleared >= 4, "a batch was cleared past the trigger");
+  await session.close();
+  await provider.releaseSession("chat-resume");
+  session = await provider.openSession(spec("chat-resume", { established: true, hasReplies: true }));
+  const later = await readTurn(session, 6);
+  assert.equal(clearedIn(later), cleared, "a session opened again clears no second batch inside the cooldown");
+  assert.deepEqual(later.slice(0, first.length), first, "and what it sends starts as before");
+  await session.close();
+
+  // 2. Under the trigger nothing is cleared while the cache is warm. After a pause past the cache's
+  //    life the cache is cold, also when the idle session was let go meanwhile: stale output goes for free.
+  session = await provider.openSession(spec("chat-idle"));
+  assert.equal(clearedIn(await readTurn(session, 8)), 0);
+  await session.close();
+  await provider.releaseSession("chat-idle");
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 20 * 60 * 1000 });
+  session = await provider.openSession(spec("chat-idle", { established: true, hasReplies: true }));
+  const afterPause = await readTurn(session, 2);
+  t.mock.timers.reset();
+  assert.ok(clearedIn(afterPause) > 0, "old tool output is cleared when the chat is taken up after a long pause");
+  for (const recent of afterPause.slice(-6)) assert.equal(recent.startsWith(CLEARED_MARKER), false);
+});
+
 test("capNextRead cuts the Next engine's read to Standard's caps and keeps its continuation", () => {
   const lines = Array.from({ length: 733 }, (_, i) => `${i + 1}: line ${i} ` + "y".repeat(60));
   const engine = "Read file /a/big.txt, lines 1-733\n" + lines.join("\n") + "\n[Output truncated. Continue reading with offset: 734]";

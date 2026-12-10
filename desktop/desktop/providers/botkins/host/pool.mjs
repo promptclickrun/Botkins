@@ -137,7 +137,11 @@ export class SessionPool extends ModelProvider {
         await this.releaseOwner(owner);
       }
       const record = this.sessions.get(id);
-      if (record?.ref) rmSync(record.ref, { force: true });
+      if (record?.ref) {
+        rmSync(record.ref, { force: true });
+        // The meter's lines kept beside the session's file go with it (capabilities/meter.capability.mjs METER_FILE).
+        rmSync(record.ref + ".meter.json", { force: true });
+      }
       this.sessions.delete(id);
       await this.deleteRemote?.(id);
     });

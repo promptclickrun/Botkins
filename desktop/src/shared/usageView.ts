@@ -29,7 +29,8 @@ export type Totals = {
 export type BillingKind = "plan" | "api" | "credits" | "local" | "unknown";
 export type UsageGroup = "day" | "week" | "month";
 /** A rule-based tip (desktop/usage.mjs savingTips): its kind and its sentence with the numbers. */
-export type SavingTip = { kind: "cache" | "fast" | "long" | "unpriced"; text: string; model?: string; botId?: string };
+/** `perHost`: the tip is about one computer's own setting, so a report of several computers says whose it is. */
+export type SavingTip = { kind: "cache" | "fast" | "long" | "unpriced"; text: string; model?: string; botId?: string; perHost?: boolean };
 export type TopChat = Totals & { chatId: string; title: string; botId: string; botName: string };
 /** How the turns of a row went. Older computers leave it out. */
 export type Performance = {
@@ -1023,7 +1024,7 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
     ? topChatsList.sort((a, b) => (b.apiCost ?? 0) - (a.apiCost ?? 0) || b.turns - a.turns).slice(0, 10)
     : undefined;
 
-  // tips (deduplicated by text, prefixed only when multi-host cache tip names a bot)
+  // tips (deduplicated by text, prefixed when a tip is one computer's own: a cache tip names a bot, a perHost tip a setting)
   const seenTips = new Set<string>();
   const tips: SavingTip[] = [];
   let anyTips = false;
@@ -1031,7 +1032,7 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
     if (!report.tips) continue;
     anyTips = true;
     for (const tip of report.tips) {
-      const text = tip.kind === "cache" ? hostName + ": " + tip.text : tip.text;
+      const text = tip.kind === "cache" || tip.perHost ? hostName + ": " + tip.text : tip.text;
       if (seenTips.has(text)) continue;
       seenTips.add(text);
       tips.push({ ...tip, text });

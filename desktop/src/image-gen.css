@@ -1,0 +1,174 @@
+/* A picture generation in a chat (ImageGenItem.tsx) and its settings page (ImageGenSettings.tsx). */
+
+.image-gen {
+  margin: 6px 0 14px;
+  max-width: 440px;
+  width: 100%;
+}
+.image-gen-box {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--sunken);
+  max-width: 100%;
+  min-height: 120px;
+}
+.image-gen-grid {
+  display: grid;
+}
+.image-gen-grid.placeholders span {
+  display: block;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--line) 45%, transparent);
+}
+.image-gen-tile {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: transparent;
+  cursor: zoom-in;
+}
+.image-gen-tile img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 240ms ease-out;
+}
+.image-gen-tile.shown img {
+  opacity: 1;
+}
+.image-gen-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.image-gen-cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sunken);
+  transition: opacity 240ms ease-out;
+}
+.image-gen-cover.gone {
+  opacity: 0;
+  pointer-events: none;
+}
+.image-gen-failed {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px;
+  text-align: center;
+  color: var(--ink-2);
+}
+.image-gen-failed small {
+  color: var(--muted);
+  max-width: 34ch;
+  overflow-wrap: anywhere;
+}
+.image-gen-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.image-gen-actions .set-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.image-gen-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: calc(12px * var(--text-scale, 1));
+  color: var(--muted);
+}
+.image-gen-prompt {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.image-gen-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+}
+.image-gen-bar {
+  flex: 0 0 72px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.image-gen-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 400ms ease-out;
+}
+/* Reduce motion: the still placeholder, then the picture, with no fade. */
+.image-gen.still .image-gen-tile img,
+.image-gen.still .image-gen-cover,
+.image-gen.still .image-gen-bar span {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .image-gen-tile img,
+  .image-gen-cover,
+  .image-gen-bar span {
+    transition: none;
+  }
+}
+
+/* Settings */
+.image-gen-inline {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.image-gen-inline input {
+  min-width: 220px;
+}
+.image-gen-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--success);
+}
+.image-gen-test {
+  gap: 8px;
+}
+.image-gen-test-box {
+  width: 220px;
+  height: 220px;
+  border-radius: 12px;
+  background: var(--sunken);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.image-gen-test-picture {
+  display: block;
+  width: 220px;
+  height: 220px;
+  object-fit: cover;
+  border-radius: 12px;
+}
+.image-gen-test-failed {
+  color: var(--danger);
+}
+.image-gen-needs {
+  color: var(--warning);
+}
