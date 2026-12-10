@@ -115,18 +115,25 @@ function makeEntryId(prefix, now = Date.now()) {
 }
 
 function safeResolveUnder(rootDir, fullPath) {
-  const rootReal = existsSync(rootDir) ? realpathSync(rootDir) : resolve(rootDir);
+  const rootAbs = resolve(rootDir);
+  const rootReal = existsSync(rootAbs) ? realpathSync(rootAbs) : rootAbs;
   const abs = resolve(fullPath);
-  const rel = relative(rootReal, abs);
-  if (rel.startsWith("..") || resolve(rootReal, rel) !== abs) return null;
+  let rel = relative(rootAbs, abs);
+  if (rel.startsWith("..") || resolve(rootAbs, rel) !== abs) {
+    rel = relative(rootReal, abs);
+    if (rel.startsWith("..") || resolve(rootReal, rel) !== abs) return null;
+  }
   let cur = rootReal;
   for (const seg of rel.split(/[/\\]/).filter(Boolean)) {
     cur = join(cur, seg);
-    if (!existsSync(cur)) break;
+    if (!existsSync(cur)) {
+      cur = resolve(rootReal, rel);
+      break;
+    }
     const st = lstatSync(cur);
     if (st.isSymbolicLink()) return null;
   }
-  return abs;
+  return cur;
 }
 
 function safeReadUtf8(ws, relPath) {

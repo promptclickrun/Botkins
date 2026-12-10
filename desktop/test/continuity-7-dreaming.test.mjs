@@ -2,7 +2,7 @@
 // prompt injection & §5.4 trimming, cache warmth, voice digest hook, and fast repair threads (S9).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
@@ -1202,5 +1202,29 @@ test("buildDreamPrompt includes both S2 daily entries and unconsolidated same-da
   assert.ok(capturedPrompt.includes("UNCONSOLIDATED_EVENING_TURN_TWO"), "prompt must include unconsolidated same-day owner turns");
   assert.ok(capturedPrompt.includes("Evening reply two."), "prompt must include bot reply to unconsolidated owner turn");
   assert.ok(!capturedPrompt.includes("CONSOLIDATED_MORNING_TURN_ZERO"), "prompt should not duplicate turns already covered by S2");
+});
+
+test("safeResolveUnder reads synthesis through a symlinked workspace ancestor while rejecting symlinks inside workspace", (t) => {
+  const base = tempDir(t, "botkins-dream-sym-");
+  const realRoot = join(base, "real-ws");
+  const aliasRoot = join(base, "alias-ws");
+  mkdirSync(join(realRoot, "memory", "pip", "alignment"), { recursive: true });
+  symlinkSync(realRoot, aliasRoot);
+  const synthesis = [
+    "## Who this person is",
+    "- Direct engineer.",
+    "## Boundaries",
+    "- Never invent output.",
+  ].join("\n");
+  writeFileSync(join(realRoot, "memory", "pip", "alignment", "SYNTHESIS.md"), synthesis, "utf8");
+
+  assert.equal(readSynthesisMarkdown({ dir: aliasRoot }, "pip"), synthesis);
+
+  // A symlink inside the workspace itself must still be rejected.
+  const outside = join(base, "outside.md");
+  writeFileSync(outside, synthesis, "utf8");
+  mkdirSync(join(realRoot, "memory", "evil", "alignment"), { recursive: true });
+  symlinkSync(outside, join(realRoot, "memory", "evil", "alignment", "SYNTHESIS.md"));
+  assert.equal(readSynthesisMarkdown({ dir: aliasRoot }, "evil"), "");
 });
 
