@@ -3485,7 +3485,8 @@ export class Workspace {
     // §5.3 privacy boundary: if an established owner-only chat flips to non-owner-only, restart native sessions
     // so cached owner synthesis/memory never carry into a shared or member turn.
     const chatOwnerOnly = isOwnerOnlyChat(this, chat);
-    if (!chat.temporary && !chatOwnerOnly) {
+    const trackPrivacyFlip = !chat.temporary && !chat.helper && !chat.channel && !chat.panelId && !chat.hostDispatch && !chat.subagent;
+    if (trackPrivacyFlip && !chatOwnerOnly) {
       const priorEntries = chat.sessions ? Object.values(chat.sessions) : [];
       const hadOwnerSession = priorEntries.some((s) => s && s.ownerOnly !== false) || (chat.established && priorEntries.length === 0);
       if (hadOwnerSession) {
@@ -3937,11 +3938,13 @@ export class Workspace {
       const sessions = (chat.sessions ??= {});
       const prevEntry = sessions[provider.id];
       const nextThrough = prevEntry?.through ?? (chat.group || chat.helper ? 0 : priorEnd);
-      const entryChanged = !prevEntry || prevEntry.folder !== nextFolder || prevEntry.ownerOnly !== chatOwnerOnly || (entry?.ref && prevEntry.ref !== entry.ref);
+      const markNonOwner = trackPrivacyFlip && !chatOwnerOnly;
+      const prevNonOwner = prevEntry?.ownerOnly === false;
+      const entryChanged = !prevEntry || prevEntry.folder !== nextFolder || prevNonOwner !== markNonOwner || (entry?.ref && prevEntry.ref !== entry.ref);
       sessions[provider.id] = {
         ...(entry?.ref && { ref: entry.ref }),
         ...(nextFolder !== undefined && { folder: nextFolder }),
-        ownerOnly: chatOwnerOnly,
+        ...(markNonOwner && { ownerOnly: false }),
         through: nextThrough,
       };
       const metaChanged = !chat.established || chat.sessionProvider !== provider.id || chat.sessionFolder !== nextFolder;

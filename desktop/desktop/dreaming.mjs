@@ -8,7 +8,6 @@ import {
   ENTRY_ID_RE,
   HIDDEN,
   OWNER_SCOPE,
-  STORE_CAPS,
   continuityGuard,
   continuityTextHash,
   isOwnerOnlyChat,
@@ -55,10 +54,12 @@ export const REPAIR_LABELS = Object.freeze([
 
 export const ALIGNMENT_STATE_KINDS = Object.freeze(["friction", "boundary", "value"]);
 
-export const DREAM_MAX_BYTES = STORE_CAPS.dreamBytes;
-export const DREAM_MAX_NIGHTS = STORE_CAPS.dreamNights ?? 30;
-export const SYNTHESIS_MAX_BYTES = STORE_CAPS.synthesisBytes;
-export const ALIGNMENT_STATE_MAX_BYTES = STORE_CAPS.alignmentStateBytes;
+// Spec §4.3 / STORE_CAPS literals kept inline to avoid top-level TDZ reads across the
+// continuity-guard -> hill-climber -> upkeep-staging -> dreaming circular import.
+export const DREAM_MAX_BYTES = 8 * 1024;
+export const DREAM_MAX_NIGHTS = 30;
+export const SYNTHESIS_MAX_BYTES = 2_048;
+export const ALIGNMENT_STATE_MAX_BYTES = 32 * 1024;
 export const SYNTHESIS_SAFETY_FLOOR_BYTES = 256;
 export const WHOLE_PERSONAL_CONTEXT_MAX_BYTES = 49_152;
 export const MEMORY_PRESSURE_FLOOR_BYTES = 6_000;
