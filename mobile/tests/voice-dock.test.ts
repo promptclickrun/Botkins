@@ -82,11 +82,12 @@ for (const hero of [false, true]) {
 
     const menu = tree.root.root.findByType("HoldMenu");
     assert.deepEqual(menu.props.actions.map((item: { id: string }) => item.id), ["speaker", "keyboard"]);
+    assert.equal(menu.findAll((node) => node.props.testID === "voice-controls").length, 0);
     await act(async () => menu.props.onPressAction({ nativeEvent: { event: "speaker" } }));
     assert.equal(session.getState().speaker, true);
-    const reachable = tree.root.root.find((node) => Array.isArray(node.props.accessibilityActions));
-    assert.deepEqual(reachable.props.accessibilityActions.map((item: { name: string }) => item.name), ["speaker", "keyboard"]);
-    await act(async () => reachable.props.onAccessibilityAction({ nativeEvent: { actionName: "keyboard" } }));
+    const outer = tree.root.root.findByProps({ testID: hero ? "voice-dock-hero" : "voice-dock" });
+    assert.deepEqual(outer.props.accessibilityActions.map((item: { name: string }) => item.name), ["speaker", "keyboard"]);
+    await act(async () => outer.props.onAccessibilityAction({ nativeEvent: { actionName: "keyboard" } }));
     assert.equal(useLiveCall.getState().call?.typing, true);
     await act(async () => useLiveCall.setState(({ call }) => ({ call: call && { ...call, typing: false } })));
 
@@ -95,16 +96,24 @@ for (const hero of [false, true]) {
   });
 }
 
-test("push to talk keeps Mute and the hold strip in the row; a failed call shows Close and the error on line 2", async (t) => {
-  const push = dock({ push: true });
-  startLiveCall("chat", "a");
-  const tree = await mount(createElement(push.VoiceDock, { chatId: "chat" }));
-  t.after(tree.unmount);
-  const row = tree.root.root.findByProps({ testID: "voice-controls" });
-  assert.equal(row.findAllByType("IconButton").length, 2);
-  assert.ok(row.findByProps({ testID: "voice-hold" }));
-  assert.equal(row.findAllByType("IconButton")[0].props.icon, "mic");
+for (const hero of [false, true]) {
+  test((hero ? "hero" : "standard") + " push to talk keeps Mute and HoldStrip outside HoldMenu", async (t) => {
+    const push = dock({ push: true });
+    startLiveCall("chat", "a");
+    const tree = await mount(createElement(push.VoiceDock, { chatId: "chat", hero }));
+    t.after(tree.unmount);
+    const outer = tree.root.root.findByProps({ testID: hero ? "voice-dock-hero" : "voice-dock" });
+    assert.deepEqual(outer.props.accessibilityActions.map((item: { name: string }) => item.name), ["speaker", "keyboard"]);
+    const row = tree.root.root.findByProps({ testID: "voice-controls" });
+    assert.equal(row.findAllByType("IconButton").length, 2);
+    assert.ok(row.findByProps({ testID: "voice-hold" }));
+    assert.equal(row.findAllByType("IconButton")[0].props.icon, "mic");
+    const menu = tree.root.root.findByType("HoldMenu");
+    assert.equal(menu.findAll((node) => node.props.testID === "voice-controls" || node.props.testID === "voice-hold").length, 0);
+  });
+}
 
+test("a failed call shows Close and the error on line 2", async (t) => {
   const failed = dock({ failed: true, live: false, phase: "offline", status: "ended", blocked: "Microphone is blocked. Allow it in the phone's Settings." });
   startLiveCall("chat", "a");
   const broken = await mount(createElement(failed.VoiceDock, { chatId: "chat" }));

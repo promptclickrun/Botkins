@@ -14,7 +14,7 @@ import { stopSpeech } from "./tts";
 import { sttProvider, useSttProvider, voiceSettings } from "./state";
 import { encodeWav, pcm16ToMono, STT_RATE } from "../../../link-host/wav.mjs";
 import { currentHost, planFor, transcribeOnPhone } from "./phone/engine";
-import { phoneProblem, type VoiceProblem } from "./phase";
+import { phoneProblem, phoneProblemOf, type VoiceProblem } from "./phase";
 
 /** The longest recording sent to the computer, in seconds. */
 export const MAX_RECORDING = 100;
@@ -31,10 +31,12 @@ export type Handlers = {
 };
 
 /** Says what went wrong in the same words Talk and Live use: on the caller's line 2, else as a toast. */
-function fail(handlers: Handlers, problem: VoiceProblem) {
-  const words = phoneProblem(problem);
+function sayFailed(handlers: Handlers, words: string) {
   if (handlers.failed) handlers.failed(words);
   else showToast(words, "error");
+}
+function fail(handlers: Handlers, problem: VoiceProblem) {
+  sayFailed(handlers, phoneProblem(problem));
 }
 
 /** The phone's recognizer. */
@@ -228,8 +230,8 @@ async function startPcmRecording(handlers: Handlers): Promise<Session | null> {
       const language = voiceSettings()?.stt.language;
       const { text } = await api["link.voice.transcribe"]({ audio: toBase64(wav), format: "wav", language: language || undefined });
       if (text.trim()) handlers.onText(text.trim(), true);
-    } catch {
-      fail(handlers, "transcribe-failed");
+    } catch (error) {
+      sayFailed(handlers, phoneProblemOf(error, "transcribe-failed"));
     } finally {
       closed = true;
       handlers.ended();
@@ -348,13 +350,16 @@ async function startRecording(handlers: Handlers, botId?: string): Promise<Sessi
     handlers.quiet();
     const uri = await close();
     try {
-      if (!uri) throw new Error("Nothing was recorded.");
+      if (!uri) {
+        fail(handlers, "transcribe-failed");
+        return;
+      }
       // A tap, or a clip as quiet as the room: a speech model would make up a word for it. Without metering only the length is known.
       if (!hasSpeech(Date.now() - started, metered ? peak : 1)) return;
       const text = await readRecording(uri, () => new fs.File(uri).base64(), Platform.OS === "ios" ? "wav" : "m4a", botId);
       if (text.trim()) handlers.onText(text.trim(), true);
-    } catch {
-      fail(handlers, "transcribe-failed");
+    } catch (error) {
+      sayFailed(handlers, phoneProblemOf(error, "transcribe-failed"));
     } finally {
       remove(uri);
       closed = true;

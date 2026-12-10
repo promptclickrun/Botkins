@@ -188,42 +188,48 @@ function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId
 
   if (hero) {
     return (
-      <HoldMenu title={name} actions={menu} onPressAction={({ nativeEvent }) => onMenu(nativeEvent.event)}>
-        <View testID="voice-dock-hero" accessibilityActions={a11yActions} onAccessibilityAction={onA11yAction} style={{ alignItems: "center", gap: space.md, paddingTop: space.xs, paddingBottom: space.xs }}>
-          {interruptible ? (
-            <Tap onPress={call.interrupt} feel="none" sink={0.96} testID="voice-interrupt" accessibilityLabel={"Interrupt " + name}>
-              {heroFace}
-            </Tap>
-          ) : (
-            heroFace
-          )}
-          <View style={{ alignItems: "center", gap: space.xs }}>
-            {lines}
-            {strip}
-            {update}
+      <View testID="voice-dock-hero" accessibilityActions={a11yActions} onAccessibilityAction={onA11yAction} style={{ alignItems: "center", gap: space.md, paddingTop: space.xs, paddingBottom: space.xs }}>
+        {/* Wrap only the region above the buttons so HoldMenu's long-press never steals HoldStrip in push-to-talk. */}
+        <HoldMenu title={name} actions={menu} onPressAction={({ nativeEvent }) => onMenu(nativeEvent.event)} style={{ alignSelf: "stretch" }}>
+          <View style={{ alignItems: "center", gap: space.md }}>
+            {interruptible ? (
+              <Tap onPress={call.interrupt} feel="none" sink={0.96} testID="voice-interrupt" accessibilityLabel={"Interrupt " + name}>
+                {heroFace}
+              </Tap>
+            ) : (
+              heroFace
+            )}
+            <View style={{ alignItems: "center", gap: space.xs }}>
+              {lines}
+              {strip}
+              {update}
+            </View>
           </View>
-          <View testID="voice-controls" style={{ alignSelf: call.push ? "stretch" : "center", marginHorizontal: call.push ? space.md : 0 }}>
-            <Glass style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.xs, borderRadius: radius.pill, overflow: "hidden" }}>
-              {row}
-            </Glass>
-          </View>
+        </HoldMenu>
+        <View testID="voice-controls" style={{ alignSelf: call.push ? "stretch" : "center", marginHorizontal: call.push ? space.md : 0 }}>
+          <Glass style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.xs, borderRadius: radius.pill, overflow: "hidden" }}>
+            {row}
+          </Glass>
         </View>
-      </HoldMenu>
+      </View>
     );
   }
   return (
     // The room above the dock is the bot's: the chat ends over its head.
-    <View testID="voice-dock" style={{ paddingTop: RISE + space.xs }}>
-      <HoldMenu title={name} actions={menu} onPressAction={({ nativeEvent }) => onMenu(nativeEvent.event)}>
-        <View accessibilityActions={a11yActions} onAccessibilityAction={onA11yAction} style={{ backgroundColor: colors.surface, borderRadius: 32, borderWidth: 1, borderColor: colors.line, paddingTop: RISE + space.xs, paddingHorizontal: space.sm, paddingBottom: space.sm, alignItems: "center", gap: space.sm }}>
-          {lines}
-          {strip}
-          {update}
-          <View testID="voice-controls" style={{ alignSelf: "stretch", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-            {row}
+    <View testID="voice-dock" accessibilityActions={a11yActions} onAccessibilityAction={onA11yAction} style={{ paddingTop: RISE + space.xs }}>
+      <View style={{ backgroundColor: colors.surface, borderRadius: 32, borderWidth: 1, borderColor: colors.line, paddingTop: RISE + space.xs, paddingHorizontal: space.sm, paddingBottom: space.sm, alignItems: "center", gap: space.sm }}>
+        {/* Wrap only the region above the buttons so HoldMenu's long-press never steals HoldStrip in push-to-talk. */}
+        <HoldMenu title={name} actions={menu} onPressAction={({ nativeEvent }) => onMenu(nativeEvent.event)} style={{ alignSelf: "stretch" }}>
+          <View style={{ alignItems: "center", gap: space.sm }}>
+            {lines}
+            {strip}
+            {update}
           </View>
+        </HoldMenu>
+        <View testID="voice-controls" style={{ alignSelf: "stretch", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+          {row}
         </View>
-      </HoldMenu>
+      </View>
       {/* Beside the dock, not inside it, so a touch on the part above the dock's edge still lands. */}
       <View pointerEvents="box-none" style={{ position: "absolute", top: 0, left: 0, right: 0, alignItems: "center" }}>
         {interruptible ? (

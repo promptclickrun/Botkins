@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { desktopLivePhase, dictationPhase, livePhase, phaseLine, problemLine, problemWords, secondLine, talkPhase, VOICE_PROBLEMS, voiceProblem } = await import("../src/shared/voicePhase.ts");
+const { desktopLiveLines, desktopLivePhase, dictationPhase, livePhase, phaseLine, problemLine, problemWords, secondLine, talkPhase, VOICE_PROBLEMS, voiceProblem } = await import("../src/shared/voicePhase.ts");
 
 const live = (status, speaking = null, working = false) => ({ status, speaking, working });
 
@@ -50,5 +50,40 @@ test("failures are five plain messages; Electron's and the browser's words never
   assert.equal(problemLine(new Error("Error invoking remote method 'live:start': TypeError: x is undefined"), where), problemWords("start-failed", where));
   assert.equal(problemLine({ name: "AbortError", message: "The operation was aborted." }, where), problemWords("start-failed", where));
   assert.equal(problemLine(new Error("Sign in to ChatGPT in Settings › Model providers to use its live voice."), where), "Sign in to ChatGPT in Settings › Model providers to use its live voice.");
+  // Actionable host setup sentences survive transcribe-failed; technical and transcription failures still collapse.
+  const setup = "Add an OpenAI key in Settings › Voice first.";
+  const moved = "Speech to text changed in Settings › Voice while you spoke, so the recording wasn't sent. Try again.";
+  const rejected = "OpenAI returned 401: Incorrect API key provided.";
+  assert.equal(problemLine(new Error(setup), where, "transcribe-failed"), setup);
+  assert.equal(problemLine(new Error(moved), where, "transcribe-failed"), moved);
+  assert.equal(problemLine(new Error(rejected), where, "transcribe-failed"), rejected);
+  assert.equal(problemLine(new Error("No speech was recognized."), where, "transcribe-failed"), problemWords("transcribe-failed", where));
+  assert.equal(problemLine(new Error("Transcription failed (500)"), where, "transcribe-failed"), problemWords("transcribe-failed", where));
+  assert.equal(problemLine(new Error("Error invoking remote method 'voice:run': Error: socket hang up"), where, "transcribe-failed"), problemWords("transcribe-failed", where));
   for (const problem of VOICE_PROBLEMS) assert.equal(problemLine(new Error(problemWords(problem, where)), where), problemWords(problem, where), problem);
+});
+
+test("desktop LiveVoice names the active call's bot when viewed from another chat", () => {
+  const active = { status: "live", speaking: null, working: false, botName: "Mira", captions: [{ role: "user", text: "Hello" }] };
+  assert.deepEqual(desktopLiveLines(active, "Gordie", { elsewhere: true }), {
+    name: "Mira",
+    phase: "listening",
+    first: "Mira is listening",
+    second: "Live voice is on in another chat",
+  });
+  const broken = { status: "error", speaking: null, working: false, botName: "Mira", error: "Couldn't start voice. Try again." };
+  assert.deepEqual(desktopLiveLines(broken, "Gordie", { elsewhere: true }), {
+    name: "Mira",
+    phase: "offline",
+    first: "Mira is offline",
+    second: "Couldn't start voice. Try again.",
+  });
+  const unnamed = { status: "live", speaking: "bot", working: false };
+  assert.equal(desktopLiveLines(unnamed, "Gordie", { elsewhere: true }).first, "Your bot is speaking");
+  assert.deepEqual(desktopLiveLines(active, "Gordie", { elsewhere: false }), {
+    name: "Gordie",
+    phase: "listening",
+    first: "Gordie is listening",
+    second: "Hello",
+  });
 });

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Keyboard, Mic, MicOff, PhoneOff, Volume2, VolumeX, X } from "lucide-react";
 import { BotAvatar, type AvatarState, type BotAvatarProps } from "./Avatar";
-import { desktopLivePhase, phaseLine, secondLine } from "./shared/voicePhase";
+import { desktopLiveLines } from "./shared/voicePhase";
 import { closeLive, endLive, interruptLive, muteLive, pressLive, releaseLive, speakerLive, useLive, type LiveState } from "./voice";
 import "./voice.css";
 
@@ -33,9 +33,8 @@ function SoundStrip({ level, who, bars = WAVE.length }: { level: number; who: Li
 }
 
 /** The two lines every voice surface shows (shared/voicePhase.ts): what the bot is doing, then the error, an ask or the live caption. */
-export function liveLines(state: LiveState, bot: string, asking = false) {
-  const phase = desktopLivePhase(state);
-  return { phase, first: phaseLine(phase, bot), second: secondLine({ phase, bot, error: state.status === "error" ? state.error || null : null, asking, captions: state.captions }) };
+export function liveLines(state: LiveState, bot: string, asking = false, elsewhere = false) {
+  return desktopLiveLines(state, bot, { asking, elsewhere });
 }
 
 // Avatar clip names, not voice phases.
@@ -110,8 +109,7 @@ export default function LiveVoice({ chatId, bot, botName, typing, setTyping, ask
     return () => window.removeEventListener("keydown", key);
   }, [escapes]);
   if (!state) return null;
-  const name = botName || "Your bot";
-  const { first, second } = liveLines(state, name, asking && !elsewhere);
+  const { name, first, second } = liveLines(state, botName, !!asking, elsewhere);
   const failed = state.status === "error";
   const level = state.status === "live" ? state.level : 0;
   const end = (
@@ -128,7 +126,7 @@ export default function LiveVoice({ chatId, bot, botName, typing, setTyping, ask
         <Meter level={level} who={state.speaking} />
         <span className="voice-lines" role="status">
           <strong>{first}</strong>
-          {(elsewhere && !failed) || second ? <small className={failed ? "live-error" : undefined}>{elsewhere && !failed ? "Live voice is on in another chat" : second}</small> : null}
+          {second ? <small className={failed ? "live-error" : undefined}>{second}</small> : null}
         </span>
         <span className="voice-actions">
           {!elsewhere && (

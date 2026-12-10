@@ -21,8 +21,15 @@ export function livePhase(status: LiveStatus): VoicePhase {
   return status === "ended" ? "offline" : status;
 }
 
-/** The computer's live call (`desktop/src/voice.ts`, `LiveState`), reduced to what decides the phase. */
-export type DesktopLive = { status: "starting" | "live" | "ended" | "error"; speaking: "you" | "bot" | null; working: boolean };
+/** The computer's live call (`desktop/src/voice.ts`, `LiveState`), reduced to what decides the phase and lines. */
+export type DesktopLive = {
+  status: "starting" | "live" | "ended" | "error";
+  speaking: "you" | "bot" | null;
+  working: boolean;
+  botName?: string;
+  error?: string;
+  captions?: readonly VoiceCaption[];
+};
 
 export function desktopLivePhase(state: DesktopLive | null | undefined): VoicePhase {
   if (!state || state.status === "ended" || state.status === "error") return "offline";
@@ -30,6 +37,18 @@ export function desktopLivePhase(state: DesktopLive | null | undefined): VoicePh
   if (state.speaking === "bot") return "speaking";
   if (state.working) return "thinking";
   return "listening";
+}
+
+/** The bot name and two lines for desktop LiveVoice, using the call's own bot when the call belongs to another chat. */
+export function desktopLiveLines(state: DesktopLive, chatBot: string, options: { asking?: boolean; elsewhere?: boolean } = {}) {
+  const name = (options.elsewhere ? state.botName : chatBot)?.trim() || "Your bot";
+  const phase = desktopLivePhase(state);
+  const failed = state.status === "error";
+  const second =
+    options.elsewhere && !failed
+      ? "Live voice is on in another chat"
+      : secondLine({ phase, bot: name, error: failed ? state.error || null : null, asking: !options.elsewhere && !!options.asking, captions: state.captions });
+  return { name, phase, first: phaseLine(phase, name), second };
 }
 
 /** Dictation into the message box on the computer (`ComposerVoice.tsx`). */
@@ -96,30 +115,35 @@ function errorText(error: unknown) {
   return { name: field("name"), code: field("code"), message };
 }
 
-/**
- * Which of the five a failure is. It reads the error's name, code and text (a browser DOMException,
- * Electron's "Error invoking remote method …", a native module's code) so none of those reach the
- * screen; anything it can't place is `fallback`. The five sentences map back to themselves.
- */
-export function voiceProblem(error: unknown, fallback: VoiceProblem = "start-failed"): VoiceProblem {
+function classifyProblem(error: unknown): VoiceProblem | null {
   const { name, code, message } = errorText(error);
   const text = (name + " " + code + " " + message).toLowerCase();
   if (/notallowed|not-allowed|not allowed|securityerror|permission|denied|blocked|e_microphone|access is off|can't use the microphone/.test(text)) return "mic-blocked";
   if (/notfound|no microphone|no input device|devicesnotfound|no audio input|requested device not found/.test(text)) return "no-mic";
   if (/notreadable|trackstart|could not start audio source|audio-capture|e_audio|in use|busy|isn't available|not available|unavailable|couldn't be opened|could not be started|couldn't start the microphone|microphone couldn't start/.test(text)) return "mic-unavailable";
   if (/transcri|recogni|no-speech|didn't catch|couldn't hear|couldn't read that/.test(text)) return "transcribe-failed";
-  return fallback;
+  return null;
 }
 
 /**
- * A failure, as one line the person reads. A microphone or transcription failure is always one of the
- * five sentences. Anything else is "Couldn't start voice", unless it already is a plain sentence written
- * for a person (a setup step from the computer, such as a missing key): that one is kept, because it says
- * what to do. Technical text (Electron's IPC prefix, a DOMException or other `…Error` name, a stack) never is.
+ * Which of the five a failure is. It reads the error's name, code and text (a browser DOMException,
+ * Electron's "Error invoking remote method …", a native module's code) so none of those reach the
+ * screen; anything it can't place is `fallback`. The five sentences map back to themselves.
+ */
+export function voiceProblem(error: unknown, fallback: VoiceProblem = "start-failed"): VoiceProblem {
+  return classifyProblem(error) ?? fallback;
+}
+
+/**
+ * A failure, as one line the person reads. A known microphone or transcription failure is always one of the
+ * five sentences. Anything else uses `fallback`, unless it already is a plain sentence written for a person
+ * (a setup step from the computer, such as a missing key or a provider change): that one is kept, because it
+ * says what to do. Technical text (Electron's IPC prefix, a DOMException or other `…Error` name, a stack) never is.
  */
 export function problemLine(error: unknown, where: { micSettings: string }, fallback: VoiceProblem = "start-failed"): string {
-  const problem = voiceProblem(error, fallback);
-  if (problem !== fallback || fallback !== "start-failed") return problemWords(problem, where);
+  const matched = classifyProblem(error);
+  if (matched) return problemWords(matched, where);
+  if (fallback !== "start-failed" && fallback !== "transcribe-failed") return problemWords(fallback, where);
   const { name, message } = errorText(error);
   const plain = message.trim();
   // A DOMException or other named error is the platform's, never a sentence for the person.

@@ -210,7 +210,7 @@ export function useComposerVoice({
       const id = chatId ?? (await startChat?.());
       if (!id) return;
       // The Azure resource the call must reach, from the same settings that chose the provider (checked again in the main process).
-      startLive(id, provider, botVoice?.working, provider === "azure" ? azureOriginOf(settings.providers.azure.endpoint) : undefined, selection);
+      startLive(id, provider, botVoice?.working, provider === "azure" ? azureOriginOf(settings.providers.azure.endpoint) : undefined, selection, botName);
     } catch (e) {
       setNote({ text: voiceError(e), error: true });
     } finally {

@@ -602,6 +602,7 @@ const speaksOpenAi = usesOpenAiRealtimeClientEvents;
 
 export type LiveState = {
   chatId: string;
+  botName?: string;
   provider: string;
   /** `starting` until the provider answers; the voice phase is `desktopLivePhase` (shared/voicePhase.ts). */
   status: "starting" | "live" | "ended" | "error";
@@ -630,12 +631,12 @@ export function useLive() {
   return useSyncExternalStore(live.subscribe, live.get);
 }
 /** Starts a live voice for a chat, ending one that was already on. `working` is the bot's own working sound level, if it set one. */
-export function startLive(chatId: string, provider: string, working?: WorkingLevel, azureOrigin?: string, selection?: number) {
+export function startLive(chatId: string, provider: string, working?: WorkingLevel, azureOrigin?: string, selection?: number, botName?: string) {
   call?.end();
   // The voice does the talking now: nothing else is read aloud over it.
   stopReading();
   void workingSound.stop();
-  call = new LiveCall(chatId, provider, working);
+  call = new LiveCall(chatId, provider, working, botName);
   if (azureOrigin) call.azureOrigin = azureOrigin;
   call.selection = selection;
   void call.start();
@@ -776,9 +777,10 @@ class LiveCall {
   /** The bot's own working sound level; the shared one is read when it has none. */
   private readonly working?: WorkingLevel;
 
-  constructor(chatId: string, provider: string, working?: WorkingLevel) {
+  constructor(chatId: string, provider: string, working?: WorkingLevel, botName?: string) {
     this.working = working;
-    this.state = { chatId, provider, status: "starting", speaking: null, working: false, muted: false, speaker: true, level: 0, error: "", inputMode: this.inputMode, captions: [] };
+    const trimmed = botName?.trim();
+    this.state = { chatId, ...(trimmed && { botName: trimmed }), provider, status: "starting", speaking: null, working: false, muted: false, speaker: true, level: 0, error: "", inputMode: this.inputMode, captions: [] };
     this.gate = new MicGate(this.inputMode, Date.now, provider === "elevenlabs" ? "silence" : "drop");
     // The working sound plays while the microphone is live: it is kept from the provider like the
     // voice's own sound, so its voice detection never takes a chime or a tick for the person.

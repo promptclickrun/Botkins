@@ -58,6 +58,14 @@ test("five plain messages; a blocked microphone reads the same in Talk, Live and
   // No IPC prefix, error name or stack reaches the screen; a plain setup step from the computer stays.
   assert.equal(phoneProblemOf(new Error("Error invoking remote method 'x': TypeError: y is undefined")), phoneProblem("start-failed"));
   assert.equal(phoneProblemOf(new Error("Live voice by OpenAI needs an OpenAI key. Add it in Settings › Voice.")), "Live voice by OpenAI needs an OpenAI key. Add it in Settings › Voice.");
+  // Actionable host setup sentences also survive transcribe-failed; technical/transcription failures collapse.
+  const setup = "Add an OpenAI key in Settings › Voice first.";
+  const moved = "Speech to text changed in Settings › Voice while you spoke, so the recording wasn't sent. Try again.";
+  assert.equal(phoneProblemOf(Object.assign(new Error(setup), { code: "remote" }), "transcribe-failed"), setup);
+  assert.equal(phoneProblemOf(new Error(moved), "transcribe-failed"), moved);
+  assert.equal(phoneProblemOf(new Error("No speech was recognized."), "transcribe-failed"), phoneProblem("transcribe-failed"));
+  assert.equal(phoneProblemOf(new Error("Transcription failed (500)"), "transcribe-failed"), phoneProblem("transcribe-failed"));
+  assert.equal(phoneProblemOf(new Error("Error invoking remote method 'voice:transcribe': Error: socket hang up"), "transcribe-failed"), phoneProblem("transcribe-failed"));
   for (const problem of VOICE_PROBLEMS) assert.equal(phoneProblemOf(new Error(phoneProblem(problem))), phoneProblem(problem), problem);
 });
 
