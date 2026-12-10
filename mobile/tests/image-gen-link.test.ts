@@ -24,8 +24,10 @@ after(async () => {
   for (const folder of folders) rmSync(folder, { recursive: true, force: true });
 });
 
-async function demo() {
-  const backend = new MockBackend({ speed: 0.01 });
+/** `speed` scales the demo's waits. A test that must see a state between two steps runs slower, so a busy
+ * machine (whose link may send two quick changes as one) still shows it for a few hundred milliseconds. */
+async function demo({ speed = 0.01 }: { speed?: number } = {}) {
+  const backend = new MockBackend({ speed });
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "botkins-images-demo-")));
   folders.push(dir);
   const link = new LinkHost({ dir, backend, port: 0, extraHosts: ["127.0.0.1"], relay: false });
@@ -94,7 +96,8 @@ test("the demo computer: settings with no key in them, a key in and never out, a
 });
 
 test("`image`: the item works with the provider's progress at its own shape, then the picture takes its place", async () => {
-  const { call, chat, parts, until } = await demo();
+  // Each progress step lasts 180 ms here (1,800 ms at full speed), not 18: long enough to be seen.
+  const { call, chat, parts, until } = await demo({ speed: 0.1 });
   await call("send", chat.id, "Make me an image of a fox");
   const working = await until(() => runOf(parts, chat.id)?.images?.find((job) => job.status === "working" && job.progress), "the item's progress");
   assert.equal(working.width, 3);
