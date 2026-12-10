@@ -117,6 +117,7 @@ import {
   resolveHostFamilySetting,
   resolveMcpServerSetting,
   sanitizeScopePolicyMap,
+  scopeTargetsForMcpServer,
   summarizeBotTools,
 } from "./tool-policy.mjs";
 import {
@@ -4103,7 +4104,7 @@ export class Workspace {
       if (!name) return { scope: "inherit", isComposio: false };
       const rec = typeof server === "string" ? allIntegrationServers.find((s) => s.name === name) ?? { name } : server;
       const isComp = mcpServerFamilyId(name) === "composio" || isComposioServer(rec, allIntegrationServers);
-      const targets = [mcpServerFamilyId(name), "mcp", ...(isComp ? ["composio"] : [])].filter(Boolean);
+      const targets = scopeTargetsForMcpServer(rec, { isComposio: isComp });
       const eff = resolveEffectiveConnectorScope(this, chat, run, targets);
       return { scope: eff.scope, isComposio: isComp };
     };

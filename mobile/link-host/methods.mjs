@@ -630,7 +630,11 @@ function mcpAppArgs(method, args) {
       const [, , name, input = {}, options] = args;
       if (typeof name !== "string" || !name || name.length > 128) refuse("Name the tool.");
       if (!plain(input) || JSON.stringify(input).length > 200_000) refuse("Those arguments can't be sent.");
-      return [chatId, cardId, name, input, { approved: plain(options) && options.approved === true }];
+      const approvalId =
+        plain(options) && typeof options.approvalId === "string" && /^[0-9a-f-]{8,64}$/i.test(options.approvalId.trim())
+          ? options.approvalId.trim()
+          : undefined;
+      return [chatId, cardId, name, input, { approved: plain(options) && options.approved === true, ...(approvalId && { approvalId }) }];
     }
     case "mcpApps.readResource":
       if (typeof args[2] !== "string" || !args[2] || args[2].length > 2048) refuse("That resource can't be read.");

@@ -307,15 +307,38 @@ export function extractImessageSendTargets(args, { resolvedChat = null } = {}) {
   return { valid: false, isGroupOrUnresolved: true, recipients: [], account: "" };
 }
 
+/** Whether standing recipient grants may apply to an interactive card callback (private owner chat + owner caller only). */
+export function canUseRecipientGrantsForCard(ws, chat, run, caller = "owner") {
+  if (!ws || !chat) return false;
+  if (caller !== "owner") return false;
+  if (isBackgroundTurn(chat, run) || isRoutineChat(chat)) return false;
+  if (run?.taskId || run?.workflowRunId || run?.reaction || run?.recovery?.proactiveCheck) return false;
+  if (chat.helper || chat.subagent || chat.channel || chat.temporary || chat.hostDispatch) return false;
+  if (typeof ws.accessForTurn === "function" && ws.accessForTurn(chat)?.member) return false;
+  if (!isOwnerOnlyChat(ws, chat)) return false;
+  return membershipKnownPrivate(ws, chat);
+}
+
+/**
+ * Whether the authoritative membership source says the chat has no invited people. An unknown answer
+ * (a missing or expired team snapshot, or an error) is not proof of privacy, so a standing grant can't use it.
+ */
+function membershipKnownPrivate(ws, chat) {
+  if (typeof ws.peopleOf !== "function") return true;
+  try {
+    const told = ws.peopleOf(chat.id);
+    return Array.isArray(told?.invited) && told.invited.length === 0;
+  } catch {
+    return false;
+  }
+}
+
 /** Whether standing recipient grants may apply in this turn (interactive, private owner chat only). */
 export function canUseRecipientGrants(ws, chat, run, task) {
   if (!ws || !chat || !task) return false;
   if (task.unattended || task.stopped || task.ended) return false;
-  if (isBackgroundTurn(chat, run) || isRoutineChat(chat)) return false;
-  if (run?.taskId || run?.workflowRunId || run?.reaction || run?.recovery?.proactiveCheck) return false;
-  if (chat.helper || chat.subagent || chat.channel || chat.temporary || chat.hostDispatch) return false;
   if (typeof ws.accessForTurn === "function" && ws.accessForTurn(chat, task)?.member) return false;
-  return isOwnerOnlyChat(ws, chat);
+  return canUseRecipientGrantsForCard(ws, chat, run, "owner");
 }
 
 function makeGrantKey(botId, connector, recipient, account = "") {
@@ -682,6 +705,7 @@ export async function evaluateRecipientSendApproval({
   preview,
   resolvedChat = null,
   allowAngleBracket = false,
+  accountOverride = null,
 }) {
   if (!ws || !chat || !task || task.stopped || task.ended || ws.closing) return { allow: false };
   const grants = ws.recipientGrants ?? null;
@@ -692,6 +716,10 @@ export async function evaluateRecipientSendApproval({
     channel === "email"
       ? extractEmailSendTargets(args, { allowAngleBracket })
       : extractImessageSendTargets(args, { resolvedChat });
+  const effectiveAccount =
+    typeof accountOverride === "string" && accountOverride.trim()
+      ? normalizeRecipientAccount(accountOverride)
+      : targets.account;
 
   // Auto-approve ONLY in an interactive, private owner chat when EVERY target is valid & granted.
   if (grants && privateOwner && targets.valid && targets.recipients.length > 0) {
@@ -700,7 +728,7 @@ export async function evaluateRecipientSendApproval({
       channel,
       connector,
       recipients: targets.recipients,
-      account: targets.account,
+      account: effectiveAccount,
     });
     if (matched.allowed) {
       for (const grant of matched.grants) {
@@ -710,7 +738,7 @@ export async function evaluateRecipientSendApproval({
           channel,
           connector,
           recipient: grant.recipient,
-          account: targets.account,
+          account: effectiveAccount,
         });
       }
       return { allow: true, standing: true };
@@ -738,7 +766,7 @@ export async function evaluateRecipientSendApproval({
           recipientLabel: singleRecipient,
           channel,
           connector,
-          ...(targets.account && { account: targets.account }),
+          ...(effectiveAccount && { account: effectiveAccount }),
           remember: singleRecipient,
         }
       : { remember: null }),
@@ -752,7 +780,7 @@ export async function evaluateRecipientSendApproval({
       channel,
       connector,
       recipient: singleRecipient,
-      account: targets.account,
+      account: effectiveAccount,
     });
     grants.markUsed(saved.id, {
       botId,
@@ -760,7 +788,7 @@ export async function evaluateRecipientSendApproval({
       channel,
       connector,
       recipient: singleRecipient,
-      account: targets.account,
+      account: effectiveAccount,
     });
     return { allow: true, interactive: true, granted: true };
   }
@@ -773,7 +801,7 @@ export async function evaluateRecipientSendApproval({
           channel,
           connector,
           recipient: r,
-          account: targets.account,
+          account: effectiveAccount,
           outcome: "allowed_once",
         });
       }
@@ -789,7 +817,7 @@ export async function evaluateRecipientSendApproval({
         channel,
         connector,
         recipient: r,
-        account: targets.account,
+        account: effectiveAccount,
         outcome: "denied",
       });
     }

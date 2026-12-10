@@ -10,14 +10,11 @@ import { canonicalRecipientApprovalKey, evaluateRecipientSendApproval } from "./
 import { evaluateToolScopeDecision } from "./tool-policy.mjs";
 import { MAC_CHATS_MAX } from "./mactools.mjs";
 
+// Only actual outbound send operations may use standing send grants (never edit/unsend/tapback/poll).
 const MAC_RECIPIENT_SEND_TOOLS = new Set([
   "mail_send",
   "imessage_send",
   "imessage_send_rich",
-  "imessage_poll",
-  "imessage_tapback",
-  "imessage_edit",
-  "imessage_unsend",
 ]);
 
 export { displayValue } from "./display.mjs";
@@ -185,9 +182,19 @@ export class Interactions {
     if (task.stopped || task.ended || this.ws.closing) return { allow: false };
     // A Botkins Router reviewer (desktop/router.mjs) reads and reports: anything else is refused, never asked.
     if (chat.readOnlyWorker && (!request.readOnly || request.sandboxEscape)) return { allow: false };
-    // Route outbound Mail / iMessage tool approvals through per-recipient standing grants AFTER
-    // verifying readOnlyWorker and connector scopes so scope-blocked sends never prompt or log.
-    if (this.ws.recipientGrants && MAC_RECIPIENT_SEND_TOOLS.has(request?.toolName)) {
+    // Route outbound Mail / iMessage send approvals through per-recipient standing grants ONLY when
+    // provenance is Botkins's own local tool (never foreign MCP, hooks, managed approvals, or sandbox
+    // escalations), AFTER verifying readOnlyWorker and connector scopes.
+    if (
+      this.ws.recipientGrants &&
+      MAC_RECIPIENT_SEND_TOOLS.has(request?.toolName) &&
+      request.toolSource === "botkins" &&
+      !request.managed &&
+      !request.sandboxEscape &&
+      request.kind !== "mcp" &&
+      request.kind !== "hook" &&
+      !request.mcpServer
+    ) {
       const toolArgs = request.toolArgs && typeof request.toolArgs === "object" ? request.toolArgs : {};
       const isMail = request.toolName === "mail_send";
       const bot = this.ws.state?.bots?.find((b) => b.id === chat.botId) ?? { id: chat.botId };

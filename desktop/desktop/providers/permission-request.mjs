@@ -1,10 +1,12 @@
 import { isAbsolute, parse } from "node:path";
 
 /** A permission card and its policy flags, shared by the harness adapters. */
-export function permissionRequest({ kind, toolName, toolArgs, title, label, preview, detail, remember = null, readOnly = false, managed = false, sandboxEscape = false }) {
+export function permissionRequest({ kind, toolName, toolArgs, toolSource, mcpServer, title, label, preview, detail, remember = null, readOnly = false, managed = false, sandboxEscape = false }) {
   return {
     kind, toolName,
     ...(toolArgs && typeof toolArgs === "object" ? { toolArgs } : {}),
+    ...(toolSource ? { toolSource } : {}),
+    ...(mcpServer ? { mcpServer } : {}),
     title: title || `Approve ${toolName || kind}?`,
     label,
     preview,

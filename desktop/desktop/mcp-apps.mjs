@@ -35,8 +35,21 @@ import { defineTool } from "./providers/provider.mjs";
 import { displayValue } from "./display.mjs";
 import { searchPath } from "./providers/cli.mjs";
 import { composioServer, connectionResults, payloadOf } from "./composio.mjs";
-import { composioToolkitFromSlug, evaluateComposioMultiExecuteScopes, evaluateToolScopeDecision, mcpServerFamilyId } from "./tool-policy.mjs";
-import { evaluateRecipientSendApproval, isComposioEmailSendTool } from "./recipient-grants.mjs";
+import {
+  composioToolkitFromSlug,
+  evaluateComposioMultiExecuteScopes,
+  evaluateToolScopeDecision,
+  hasNarrowingComposioScope,
+  mcpServerFamilyId,
+  rawMcpOperationName,
+} from "./tool-policy.mjs";
+import {
+  canUseRecipientGrantsForCard,
+  evaluateRecipientSendApproval,
+  extractEmailSendTargets,
+  isComposioEmailSendTool,
+  normalizeRecipientAccount,
+} from "./recipient-grants.mjs";
 import { createSpanWriter, serverTimingMs } from "./mcp-spans.mjs";
 import { turnLive } from "./child-work.mjs";
 import { McpCatalog, unavailableReason } from "./mcp-tool-catalog.mjs";
@@ -548,8 +561,10 @@ export class Upstream {
       }
     });
   }
-  async read(uri) {
+  /** `alive` runs after the connection is open, right before the request goes out; it throws to stop it. */
+  async read(uri, { alive = () => {} } = {}) {
     const client = await this.open();
+    alive();
     return this.request(client, () => client.readResource({ uri }, { timeout: OPEN_MS }));
   }
   /**
@@ -651,6 +666,8 @@ export class McpApps {
     this.prune();
     /** server id → Upstream */
     this.upstreams = new Map();
+    /** approvalId → bound card send approval ticket ({ chatId, cardId, caller, serverId, toolName, argsDigest, expiresAt }) */
+    this.pendingCardApprovals = new Map();
     /** server id → { key, views: boolean } */
     this.known = this.read();
     this.looking = new Map();
@@ -1487,15 +1504,20 @@ export class McpApps {
         const isComposio = serverIsComposio || name.toLowerCase().startsWith("composio__");
         if (background && isComposio && composioToolBlockedInBackground(this.ws.state?.settings, tool.name)) continue;
         names.add(name);
+        const toolkit = isComposio ? composioToolkitFromSlug(tool.name) : "";
         const sourceMeta = Object.freeze({
           kind: trustedComposio ? "composio" : "mcp",
+          isComposio,
+          trustedComposio,
           serverId: ident.id,
+          serverFamily: ident.family,
           serverType: rawServer?.type === "stdio" ? "stdio" : "remote",
           ...(serverHost ? { serverHost } : {}),
           ...(rawServer?.type === "stdio" && typeof rawServer.command === "string" ? { command: rawServer.command } : {}),
           ...(rawServer?.type === "stdio" && Array.isArray(rawServer.args) ? { args: Object.freeze(rawServer.args.map((a) => String(a))) } : {}),
           operation: String(tool.name ?? ""),
-          readOnly: !!tool.annotations?.readOnlyHint,
+          ...(toolkit && { connector: `composio:${toolkit}` }),
+          readOnly: tool.annotations?.readOnlyHint === true && tool.annotations?.destructiveHint !== true,
         });
         const alive = () => {
           if (task?.stopped || this.ws.closing || (chat && task && !turnLive(this.ws, chat, task))) throw new Error("This turn is no longer active");
@@ -1554,6 +1576,182 @@ export class McpApps {
     return out;
   }
 
+  /** Whether `server` is a verified configured Composio connection eligible for standing recipient grants. */
+  isTrustedComposioGrantServer(server) {
+    if (!server || server._directConfig || String(server.id || "").startsWith("plugin-mcp:")) return false;
+    const allServers = this.ws.integrations?.servers ?? [];
+    const current = allServers.find((item) => item.id === server.id && item.enabled);
+    if (!current) return false;
+    return current === composioServer(allServers) || isComposioEndpoint(current);
+  }
+
+  /** Connection-bound standing grant account key for a verified Composio server (prevents cross-server grant reuse). */
+  composioGrantAccount(server, args = {}) {
+    const acct = normalizeRecipientAccount(
+      args?.connected_account_id ?? args?.connectedAccountId ?? args?.account ?? args?.from ?? args?.mailbox ?? args?.user_id ?? "",
+    );
+    const serverKeyId = String(server?.id || "").trim().toLowerCase();
+    return acct ? `conn:${serverKeyId}:${acct}` : `conn:${serverKeyId}`;
+  }
+
+  /** Canonical tool descriptor carrying trusted upstream operation and server family metadata for scope checks. */
+  canonicalToolMeta(server, tool, { isComposio = false, trustedComposio = false } = {}) {
+    const ident = this.identity(server);
+    const fullProxy = proxyName(server.name, tool.name);
+    const rawOp = String(tool.name ?? "");
+    const toolkit = isComposio ? composioToolkitFromSlug(rawOp) : "";
+    const serverFam = mcpServerFamilyId(server.name);
+    return {
+      name: fullProxy,
+      family: isComposio ? "composio" : ident.family,
+      sourceMeta: Object.freeze({
+        kind: trustedComposio ? "composio" : isComposio ? "composio" : "mcp",
+        isComposio,
+        trustedComposio,
+        serverId: ident.id,
+        serverName: server.name,
+        serverFamily: serverFam,
+        operation: rawOp,
+        ...(toolkit && { connector: `composio:${toolkit}` }),
+        readOnly: tool.annotations?.readOnlyHint === true && tool.annotations?.destructiveHint !== true,
+      }),
+      ...(tool.annotations && typeof tool.annotations === "object" && { annotations: tool.annotations }),
+    };
+  }
+
+  /**
+   * Shared argument-aware scope check used by BOTH model `invoke()` and card `callTool()` (including after waits).
+   * Enforces canonical routine/Space scopes (server, `composio:<toolkit>`, `composio`, parent `mcp`) and
+   * per-slug fail-closed `COMPOSIO_MULTI_EXECUTE_TOOL` checks.
+   */
+  /** Check whether `tool` on `server` may run in this turn; empty string when allowed, else a short reason. */
+  checkToolArgumentsPolicy({ bot, chat, run, task, server, live, tool, args, isComposio, trustedComposio = false }) {
+    const toolMeta = this.canonicalToolMeta(server, tool, { isComposio, trustedComposio });
+    const scopeCheck = evaluateToolScopeDecision(this.ws, bot, chat, run, task, toolMeta.name, { tool: toolMeta });
+    if (!scopeCheck.allowed) {
+      throw new Error(scopeCheck.reason || (server.name + " / " + tool.name + " is not allowed by this turn's connector scope."));
+    }
+    if (isComposio && rawMcpOperationName(tool.name).toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL") {
+      const innerLookup = (slug) =>
+        (Array.isArray(live) ? live : []).find(
+          (item) => item?.name === slug || String(item?.name || "").toUpperCase() === String(slug || "").toUpperCase(),
+        ) ?? null;
+      const multiCheck = evaluateComposioMultiExecuteScopes(this.ws, bot, chat, run, task, args, {
+        innerToolLookup: innerLookup,
+        serverFamily: mcpServerFamilyId(server.name),
+      });
+      if (!multiCheck.allowed) {
+        const summary = multiCheck.blocked.map((b) => `${b.slug}: ${b.reason}`).join("; ");
+        throw new Error("Blocked COMPOSIO_MULTI_EXECUTE_TOOL by connector scope (" + summary + ").");
+      }
+    }
+  }
+
+  /** Deterministic sorted-key JSON for binding card approval tickets to exact recipients/account/arguments. */
+  canonicalCardJson(value) {
+    if (value === null || typeof value !== "object") return JSON.stringify(value);
+    if (Array.isArray(value)) return "[" + value.map((v) => this.canonicalCardJson(v)).join(",") + "]";
+    const keys = Object.keys(value).sort();
+    return "{" + keys.map((k) => JSON.stringify(k) + ":" + this.canonicalCardJson(value[k])).join(",") + "}";
+  }
+
+  /** Parse scheme + authority host for resource URI namespace checks. */
+  resourceNamespace(rawUri) {
+    if (typeof rawUri !== "string" || !rawUri.trim()) return null;
+    try {
+      const parsed = new URL(rawUri.trim());
+      return { scheme: parsed.protocol.toLowerCase(), host: parsed.host.toLowerCase() };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Whether ANY Composio toolkit scope is narrowed (off/read) for this bot, routine, Space, or background turn. */
+  hasNarrowedComposioScope(bot, chat, run) {
+    if (hasNarrowingComposioScope(this.ws, chat, run)) return true;
+    const botPolicy = bot?.id && this.ws.getBotToolPolicy ? this.ws.getBotToolPolicy(bot.id) : null;
+    if (botPolicy?.families && typeof botPolicy.families === "object") {
+      for (const [k, v] of Object.entries(botPolicy.families)) {
+        if ((k === "composio" || k.startsWith("composio:")) && v === "off") return true;
+      }
+    }
+    if (botPolicy?.tools && typeof botPolicy.tools === "object") {
+      for (const [k, v] of Object.entries(botPolicy.tools)) {
+        if (k.startsWith("composio__") && v === "off") return true;
+      }
+    }
+    if (isBackgroundTurn(chat, run)) {
+      const bgComp = this.ws.state?.settings?.backgroundSync?.composio;
+      if (bgComp && typeof bgComp === "object") {
+        if (bgComp.default === "deny") return true;
+        if (bgComp.toolkits && Object.values(bgComp.toolkits).some((v) => v === "deny")) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Check whether an already-open card's server may still perform live resource reads under current
+   * Space/routine/bot scopes. On Composio connections, binds the read to the card's host-recorded
+   * originating toolkit and resource namespace; if unattributable on a narrowed connection, fails closed
+   * while cached `view()` display remains unaffected.
+   */
+  checkResourceScopeAllowed(bot, chat, run, server, { payload = null, card = null, uri = "" } = {}) {
+    const allServers = this.ws.integrations?.servers ?? [];
+    const rawServer = allServers.find((item) => item.id === server.id) ?? server;
+    const isComposio = isComposioServer(rawServer, allServers);
+    const trustedComposio = this.isTrustedComposioGrantServer(rawServer);
+    if (this.ws.mcpServerPolicy?.(bot, server.name)?.setting === "off") return "is set to Off";
+    const syntheticTool = { name: "__resource_read__", annotations: { readOnlyHint: true } };
+    const toolMeta = this.canonicalToolMeta(server, syntheticTool, { isComposio, trustedComposio });
+    const scopeCheck = evaluateToolScopeDecision(this.ws, bot, chat, run, null, toolMeta.name, { tool: toolMeta });
+    if (!scopeCheck.allowed) return scopeCheck.scope === "off" ? "is set to Off" : "is not allowed";
+
+    if (isComposio) {
+      // Derive originating toolkit ONLY from host-recorded card metadata (never from untrusted iframe URI).
+      const recordedToolkit =
+        (typeof payload?.toolkit === "string" && payload.toolkit.trim().toLowerCase()) ||
+        composioToolkitFromSlug(payload?.tool?.name || card?.tool || "");
+
+      const reqNs = this.resourceNamespace(uri);
+      if (payload?.uri) {
+        const origNs = this.resourceNamespace(payload.uri);
+        const sameNamespace =
+          Boolean(origNs && reqNs) &&
+          origNs.scheme === reqNs.scheme &&
+          (origNs.host ? origNs.host === reqNs.host : uri === payload.uri);
+        if (!sameNamespace) {
+          return "doesn't match this view's allowed resource origin";
+        }
+      }
+
+      // Every read from this card is held to the card's own toolkit.
+      if (recordedToolkit) {
+        const fakeToolkitOp = `${recordedToolkit.toUpperCase()}_RESOURCE_READ`;
+        if (isBackgroundTurn(chat, run) && composioToolBlockedInBackground(this.ws.state?.settings, fakeToolkitOp)) {
+          return "is denied for background sync";
+        }
+        const toolkitMeta = this.canonicalToolMeta(
+          server,
+          { name: fakeToolkitOp, annotations: { readOnlyHint: true } },
+          { isComposio: true, trustedComposio },
+        );
+        const toolkitCheck = evaluateToolScopeDecision(this.ws, bot, chat, run, null, toolkitMeta.name, { tool: toolkitMeta });
+        if (!toolkitCheck.allowed) {
+          return toolkitCheck.scope === "off" ? `has ${recordedToolkit} set to Off` : "is not allowed";
+        }
+      }
+
+      // Only the exact resource URI the host recorded for this card is attributed to its toolkit. Another path,
+      // even on the same authority, could belong to another toolkit, so while any app scope is narrowed it is refused.
+      const exactRecorded = Boolean(recordedToolkit) && typeof payload?.uri === "string" && uri === payload.uri;
+      if (!exactRecorded && this.hasNarrowedComposioScope(bot, chat, run)) {
+        return "can't attribute this resource while app scopes are narrowed";
+      }
+    }
+    return "";
+  }
+
   /** Why a tool may not run for this bot now (a reason), or "" when it may. Asked before connecting and after every wait. */
   blocked(bot, chat, run, task, server, tool) {
     const background = isBackgroundTurn(chat, run);
@@ -1574,20 +1772,15 @@ export class McpApps {
       this.identity(server).id === "composio" ||
       isComposioServer(current ?? server, allServers) ||
       proxyName(server.name, tool.name).toLowerCase().startsWith("composio__");
+    const trustedComposio = this.isTrustedComposioGrantServer(current ?? server);
     if (background && isComposio) {
       const canonical = findComposioServer(allServers);
       if (canonical && !isMcpServerAllowedInBackground(canonical)) return "is denied for background sync";
       if (composioToolBlockedInBackground(this.ws.state?.settings, tool.name)) return "is denied for background sync";
     }
     if (this.ws.mcpServerPolicy?.(bot, server.name)?.setting === "off") return "is set to Off";
-    const fullProxy = proxyName(server.name, tool.name);
-    const fam = isComposio ? "composio" : this.identity(server).family;
-    const toolMeta = {
-      name: fullProxy,
-      family: fam,
-      ...(tool.annotations && typeof tool.annotations === "object" && { annotations: tool.annotations }),
-    };
-    const scopeCheck = evaluateToolScopeDecision(this.ws, bot, chat, run, task, fullProxy, { tool: toolMeta });
+    const toolMeta = this.canonicalToolMeta(server, tool, { isComposio, trustedComposio });
+    const scopeCheck = evaluateToolScopeDecision(this.ws, bot, chat, run, task, toolMeta.name, { tool: toolMeta });
     if (!scopeCheck.allowed) return scopeCheck.scope === "read" ? "is set to Read only" : "is set to Off";
     return "";
   }
@@ -1681,31 +1874,17 @@ export class McpApps {
       throw await this.callFailed(server, stored, error, { commit });
     }
     const tool = live.find((item) => item?.name === stored.name);
-    const liveProxyName = proxyName(server.name, tool.name);
-    const liveFamily = isComposio ? "composio" : ident.family;
-    const liveScopeCheck = evaluateToolScopeDecision(this.ws, bot, chat, run, task, liveProxyName, {
-      tool: {
-        name: liveProxyName,
-        family: liveFamily,
-        ...(tool.annotations && typeof tool.annotations === "object" && { annotations: tool.annotations }),
-      },
-    });
-    if (!liveScopeCheck.allowed) {
-      throw new Error(liveScopeCheck.reason || (server.name + " / " + tool.name + " is not allowed by this turn's connector scope."));
-    }
-    if (isComposio && String(tool.name || "").toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL") {
-      const innerLookup = (slug) => live.find((item) => item?.name === slug || String(item?.name || "").toUpperCase() === String(slug || "").toUpperCase()) ?? null;
-      const multiCheck = evaluateComposioMultiExecuteScopes(this.ws, bot, chat, run, task, args, { innerToolLookup: innerLookup });
-      if (!multiCheck.allowed) {
-        const summary = multiCheck.blocked.map((b) => `${b.slug}: ${b.reason}`).join("; ");
-        throw new Error("Blocked COMPOSIO_MULTI_EXECUTE_TOOL by connector scope (" + summary + ").");
-      }
-    }
+    const liveAllServers = this.ws.integrations?.servers ?? [];
+    const liveRawServer = liveAllServers.find((item) => item.id === server.id) ?? server;
+    const trustedComposio = this.isTrustedComposioGrantServer(liveRawServer);
+    this.checkToolArgumentsPolicy({ bot, chat, run, task, server, live, tool, args, isComposio, trustedComposio });
     if ((run?.proactive || run?.upkeep) && !(tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true)) throw new Error(server.name + " / " + tool.name + " may change something, so a background check can't use it.");
     if (tool.annotations?.readOnlyHint !== true) {
       const label = server.name + " / " + tool.name;
       let handledByRecipientGrant = false;
-      if (isComposio && this.ws.recipientGrants && isComposioEmailSendTool(tool.name) && chat && task) {
+      // Standing recipient grants apply ONLY to verified configured Composio connections (never third-party
+      // servers renamed "composio" or plugin servers), scoped strictly to the configured connection ID.
+      if (trustedComposio && this.ws.recipientGrants && isComposioEmailSendTool(tool.name) && chat && task) {
         const toolkit = composioToolkitFromSlug(tool.name) || "email";
         const decision = await evaluateRecipientSendApproval({
           ws: this.ws,
@@ -1716,6 +1895,7 @@ export class McpApps {
           channel: "email",
           connector: `composio:${toolkit}`,
           args: args ?? {},
+          accountOverride: this.composioGrantAccount(liveRawServer, args),
           title: "Send email via " + server.name + "?",
           label,
           preview: displayValue(args, Infinity),
@@ -1723,7 +1903,7 @@ export class McpApps {
         });
         if (!decision.allow) throw new Error("The person didn't allow " + label + ".");
         handledByRecipientGrant = true;
-      } else if (isComposio && this.ws.recipientGrants && String(tool.name || "").toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL" && chat && task) {
+      } else if (trustedComposio && this.ws.recipientGrants && rawMcpOperationName(tool.name).toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL" && chat && task) {
         const batchItems = Array.isArray(args?.tools) ? args.tools : [];
         const emailItems = batchItems.filter((item) => isComposioEmailSendTool(item?.tool_slug ?? item?.toolSlug ?? item?.slug ?? item?.name ?? ""));
         if (emailItems.length > 0) {
@@ -1740,6 +1920,7 @@ export class McpApps {
               channel: "email",
               connector: `composio:${toolkit}`,
               args: innerArgs,
+              accountOverride: this.composioGrantAccount(liveRawServer, innerArgs),
               title: "Send email via " + server.name + " (" + slug + ")?",
               label: server.name + " / " + slug,
               preview: displayValue(innerArgs, Infinity),
@@ -1764,6 +1945,8 @@ export class McpApps {
       }
       // What was approved goes only where it was approved for, and only while the turn still runs.
       alive();
+      // Re-verify argument-aware policy after approval wait in case scopes changed while waiting.
+      this.checkToolArgumentsPolicy({ bot, chat, run, task, server, live, tool, args, isComposio, trustedComposio });
       // Nothing about the tool may have moved while the person was asked: the settings, the connection, and its list.
       if (!commit() || upstream.closed || this.upstreams.get(server.id) !== upstream || upstream.list !== live || this.relisting.get(slot))
         throw new Error(server.name + " changed while you were asked, so " + tool.name + " wasn't run. Try it again.");
@@ -1835,10 +2018,14 @@ export class McpApps {
     const html = typeof item.text === "string" ? item.text : typeof item.blob === "string" ? Buffer.from(item.blob, "base64").toString("utf8") : "";
     if (!html.trim() || html.length > MAX_VIEW_HTML) throw new Error("The view is empty or too big.");
     const ui = item._meta?.ui ?? {};
+    const allServers = this.ws.integrations?.servers ?? [];
+    const rawServer = allServers.find((s) => s.id === server.id) ?? server;
+    const originatingToolkit = isComposioServer(rawServer, allServers) ? composioToolkitFromSlug(tool?.name || "") : "";
     const payload = {
       server: server.id,
       key: serverKey(server),
       uri,
+      ...(originatingToolkit && { toolkit: originatingToolkit }),
       tool: { name: tool.name, ...(tool.title && { title: tool.title }), ...(tool.description && { description: clip(str(tool.description), 2000) }), inputSchema: tool.inputSchema ?? { type: "object" }, ...(tool._meta && { _meta: tool._meta }) },
       input: args ?? {},
       result: { content: Array.isArray(result.content) ? result.content : [], ...(result.structuredContent && { structuredContent: result.structuredContent }), ...(result._meta && { _meta: result._meta }), ...(result.isError && { isError: true }) },
@@ -1933,40 +2120,276 @@ export class McpApps {
   /**
    * A call from a card's view. It goes only to that card's server, only to a tool the view may call,
    * and a tool that may change something needs the person's yes (`approved`) unless the chat allows all.
+   * Outbound email sends (direct or inside COMPOSIO_MULTI_EXECUTE_TOOL) never consult standing grants
+   * outside eligible private owner chats, always expose recipients/account on approval prompts, and bind
+   * explicit approvals via a single-use `approvalId` digest to the exact recipients, account, and arguments.
    * Answers { result } (the tool's whole result, for the view), or { needsApproval } for the window or phone to ask first.
    */
-  async callTool(chatId, cardId, name, args = {}, { approved = false } = {}) {
+  async callTool(chatId, cardId, name, args = {}, { approved = false, approvalId = "", caller = "owner" } = {}) {
     const { chat, run, card } = this.find(chatId, cardId);
     const { server, upstream } = await this.origin(chat, card);
     if (typeof name !== "string" || !name) throw new Error("Name the tool.");
     if (args !== undefined && (typeof args !== "object" || args === null || Array.isArray(args) || JSON.stringify(args).length > MAX_ARGS)) throw new Error("Those arguments can't be sent.");
+    const callerKey = typeof caller === "string" && caller.trim() ? caller.trim() : "owner";
+    const bot = this.ws.state.bots.find((item) => item.id === chat.botId);
+    const allServers = this.ws.integrations?.servers ?? [];
+    const rawServer = allServers.find((item) => item.id === server.id) ?? server;
+    const isComposio = isComposioServer(rawServer, allServers);
+    const trustedComposio = this.isTrustedComposioGrantServer(rawServer);
     // Taken before any wait: the server's settings, sign-in and removal as they are now.
     const commit = this.commitGuard(server);
-    const tool = (await this.fetchList(server, upstream)).find((item) => item.name === name);
+    const live = await this.fetchList(server, upstream);
+    const tool = live.find((item) => item.name === name);
     if (!tool || !visibilityOf(tool).has("app")) throw new Error("This view can't use that tool.");
+
+    // Enforce the exact same argument-aware policy (routine/Space scopes + COMPOSIO_MULTI_EXECUTE_TOOL
+    // inner batch checks) BEFORE approval prompts and BEFORE upstream I/O.
+    const enforceCardPolicy = () => {
+      const currentBot = this.ws.state.bots.find((item) => item.id === chat.botId);
+      const why = this.blocked(currentBot, chat, run, null, server, tool);
+      if (why) throw new Error("This chat's bot can't use " + card.server + " / " + name + " any more (it " + why + ").");
+      this.checkToolArgumentsPolicy({ bot: currentBot, chat, run, task: null, server, live, tool, args, isComposio, trustedComposio });
+    };
+    enforceCardPolicy();
+
+    // Inspect outbound email sends (direct or inside COMPOSIO_MULTI_EXECUTE_TOOL).
+    const emailSends = [];
+    const collectEmailSend = (slug, emailArgs) => {
+      if (!isComposioEmailSendTool(slug)) return;
+      const targets = extractEmailSendTargets(emailArgs ?? {}, { allowAngleBracket: true });
+      const toolkit = composioToolkitFromSlug(slug) || "email";
+      const account = trustedComposio ? this.composioGrantAccount(rawServer, emailArgs) : "";
+      const displayAccount =
+        normalizeRecipientAccount(
+          emailArgs?.account ?? emailArgs?.account_id ?? emailArgs?.connected_account_id ?? emailArgs?.user_id ?? emailArgs?.from ?? emailArgs?.sender ?? "",
+        ) || card.server;
+      emailSends.push({
+        slug,
+        connector: `composio:${toolkit}`,
+        account,
+        displayAccount,
+        valid: targets.valid && targets.recipients.length > 0,
+        recipients: targets.valid ? targets.recipients : [],
+      });
+    };
+    if (isComposioEmailSendTool(tool.name)) {
+      collectEmailSend(tool.name, args);
+    } else if (isComposio && rawMcpOperationName(tool.name).toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL") {
+      const items = Array.isArray(args?.tools) ? args.tools : [];
+      for (const it of items) {
+        const slug = String(it?.tool_slug ?? it?.toolSlug ?? it?.slug ?? it?.name ?? "").trim();
+        collectEmailSend(slug, it?.arguments ?? it?.args ?? it?.input ?? {});
+      }
+    }
+
+    // An email approval names only recipients and account, so it can't also stand for other changes in the same
+    // batch. A send batched with any write that isn't verified read-only is refused; send them separately.
+    if (emailSends.length > 0 && rawMcpOperationName(tool.name).toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL") {
+      const items = Array.isArray(args?.tools) ? args.tools : [];
+      const otherWrites = items
+        .map((item) => String(item?.tool_slug ?? item?.toolSlug ?? item?.slug ?? item?.name ?? "").trim())
+        .filter((slug) => {
+          if (isComposioEmailSendTool(slug)) return false;
+          const meta = live.find((it) => it?.name === slug || String(it?.name || "").toUpperCase() === slug.toUpperCase());
+          return !(meta?.annotations?.readOnlyHint === true && meta?.annotations?.destructiveHint !== true);
+        });
+      if (otherWrites.length) {
+        throw new Error(
+          "This view batches an email send with other changes (" + otherWrites.slice(0, 5).join(", ") + "). Send the email and make the other changes separately.",
+        );
+      }
+    }
+
+    // A send whose recipients can't all be read and shown is refused: an approval of opaque arguments
+    // is not an approval of the people it goes to.
+    if (emailSends.some((send) => !send.valid || !send.recipients.length)) {
+      throw new Error("This view's email send names recipients that can't be shown, so it can't be approved. Use plain email addresses.");
+    }
+
+    // Whether the owner's standing grants cover every send, as things are right now: only for the owner in an
+    // eligible private chat, and only for exact recipient and account grants. Checked again at dispatch and retry.
+    const standingGrantCoversSends = () => {
+      if (!emailSends.length || !trustedComposio || !this.ws.recipientGrants) return false;
+      if (!canUseRecipientGrantsForCard(this.ws, chat, run, callerKey)) return false;
+      const currentBot = this.ws.state.bots.find((item) => item.id === chat.botId);
+      return emailSends.every(
+        (send) =>
+          this.ws.recipientGrants.checkAll({
+            botId: currentBot?.id ?? "",
+            channel: "email",
+            connector: send.connector,
+            recipients: send.recipients,
+            account: send.account,
+          }).allowed === true,
+      );
+    };
+
+    const standingGrantUsed = emailSends.length > 0 && standingGrantCoversSends();
+    const mustAskForEmail = emailSends.length > 0 && !standingGrantUsed;
+
     const mode = this.ws.effectiveApproval ? this.ws.effectiveApproval(chat) : (chat.approval ?? this.ws.state.settings?.approval);
-    if (tool.annotations?.readOnlyHint !== true && mode !== "all" && approved !== true) return { needsApproval: { tool: tool.name, title: clip(str(tool.title) || tool.name, 80), server: card.server } };
-    // Right before the call: the bot may still use the server, it is still on and as it was, and the connection is the held one.
+    const needsOrdinaryApproval = tool.annotations?.readOnlyHint !== true && mode !== "all";
+    // For batches, a standing grant only satisfies ordinary approval if every non-email item is verified read-only.
+    let standingCoversEntireCall = false;
+    if (standingGrantUsed) {
+      if (isComposioEmailSendTool(tool.name)) {
+        standingCoversEntireCall = true;
+      } else if (rawMcpOperationName(tool.name).toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL") {
+        const items = Array.isArray(args?.tools) ? args.tools : [];
+        const innerLookup = (slug) =>
+          live.find((it) => it?.name === slug || String(it?.name || "").toUpperCase() === String(slug || "").toUpperCase()) ?? null;
+        standingCoversEntireCall = items.every((item) => {
+          const slug = String(item?.tool_slug ?? item?.toolSlug ?? item?.slug ?? item?.name ?? "").trim();
+          if (isComposioEmailSendTool(slug)) return true;
+          const meta = innerLookup(slug);
+          return meta?.annotations?.readOnlyHint === true && meta?.annotations?.destructiveHint !== true;
+        });
+      }
+    }
+
+    const requiresExplicitApproval = mustAskForEmail || (needsOrdinaryApproval && !standingCoversEntireCall);
+    if (emailSends.length > 0 && requiresExplicitApproval) {
+      const now = this.now();
+      for (const [k, ticket] of this.pendingCardApprovals) {
+        if (ticket.expiresAt <= now) this.pendingCardApprovals.delete(k);
+      }
+      const argsDigest = createHash("sha256")
+        .update(
+          this.canonicalCardJson({
+            serverId: server.id,
+            toolName: tool.name,
+            args: args ?? {},
+            sends: emailSends.map((s) => ({
+              slug: s.slug,
+              connector: s.connector,
+              account: s.account,
+              recipients: s.recipients,
+            })),
+          }),
+        )
+        .digest("hex");
+
+      if (approved !== true) {
+        const ticketId = randomUUID();
+        this.pendingCardApprovals.set(ticketId, {
+          chatId: chat.id,
+          cardId: card.id,
+          caller: callerKey,
+          serverId: server.id,
+          toolName: tool.name,
+          argsDigest,
+          expiresAt: now + 5 * 60_000,
+        });
+        while (this.pendingCardApprovals.size > 128) {
+          const oldest = this.pendingCardApprovals.keys().next().value;
+          if (oldest === undefined) break;
+          this.pendingCardApprovals.delete(oldest);
+        }
+        const recipients = [...new Set(emailSends.flatMap((s) => s.recipients))];
+        const accounts = [...new Set(emailSends.map((s) => s.displayAccount).filter(Boolean))];
+        return {
+          needsApproval: {
+            tool: tool.name,
+            title: clip(str(tool.title) || tool.name, 80),
+            server: card.server,
+            recipients,
+            ...(accounts.length && { account: accounts.join(", ") }),
+            approvalId: ticketId,
+          },
+        };
+      }
+
+      // Explicit approval for any outbound email send MUST carry a valid, single-use ticket bound to the
+      // exact caller, chat, card, server, tool, recipients, account, and arguments.
+      const cleanApprovalId = typeof approvalId === "string" ? approvalId.trim() : "";
+      const ticket = cleanApprovalId ? this.pendingCardApprovals.get(cleanApprovalId) : null;
+      if (
+        !ticket ||
+        ticket.expiresAt <= now ||
+        ticket.chatId !== chat.id ||
+        ticket.cardId !== card.id ||
+        ticket.caller !== callerKey ||
+        ticket.serverId !== server.id ||
+        ticket.toolName !== tool.name ||
+        ticket.argsDigest !== argsDigest
+      ) {
+        throw new Error("Email send approval does not match the current recipients, account, or arguments; approve again.");
+      }
+      this.pendingCardApprovals.delete(cleanApprovalId);
+    } else if (requiresExplicitApproval && approved !== true) {
+      return { needsApproval: { tool: tool.name, title: clip(str(tool.title) || tool.name, 80), server: card.server } };
+    }
+
+    // A send that rests on a standing grant (not on the person's explicit yes) stops if the grant was revoked,
+    // the chat was shared or the caller changed while waiting.
+    const standingOnly = standingGrantUsed && !requiresExplicitApproval;
+    const recheckStanding = () => {
+      if (standingOnly && !standingGrantCoversSends()) {
+        throw new Error("The standing approval for these recipients no longer applies here, so nothing was sent. Ask again.");
+      }
+    };
+
+    // Right before the call: re-verify origin, scopes, batch policy, server state, held connection and recipients.
     await this.origin(chat, card);
-    const bot = this.ws.state.bots.find((item) => item.id === chat.botId);
-    const why = this.blocked(bot, chat, run, null, server, tool);
-    if (why || !commit() || this.upstreams.get(server.id) !== upstream || upstream.closed) throw new Error("This chat's bot can't use " + card.server + " / " + name + " any more" + (why ? " (it " + why + ")" : "") + ".");
+    enforceCardPolicy();
+    recheckStanding();
+    if (!commit() || this.upstreams.get(server.id) !== upstream || upstream.closed) throw new Error("This chat's bot can't use " + card.server + " / " + name + " any more.");
+    if (standingOnly && this.ws.recipientGrants?.recordAudit) {
+      for (const send of emailSends) {
+        for (const recipient of send.recipients) {
+          this.ws.recipientGrants.recordAudit({
+            botId: bot?.id ?? "",
+            botName: bot?.name || bot?.id || "",
+            channel: "email",
+            connector: send.connector,
+            recipient,
+            account: send.account,
+            outcome: "standing_allow",
+          });
+        }
+      }
+    }
     // Asked again before any second send on a new connection, as it was right before this one.
     const alive = () => {
-      const blocked = this.blocked(bot, chat, run, null, server, tool);
-      if (blocked || (this.ws.integrations?.servers ?? []).find((item) => item.id === server.id)?.enabled !== true || bot?.mcpOff?.includes(server.id) || !this.ws.accessForTurn?.(chat)?.mcp)
-        throw new Error("This chat's bot can't use " + card.server + " / " + name + " any more" + (blocked ? " (it " + blocked + ")" : "") + ".");
+      const currentBot = this.ws.state.bots.find((item) => item.id === chat.botId);
+      if ((this.ws.integrations?.servers ?? []).find((item) => item.id === server.id)?.enabled !== true || currentBot?.mcpOff?.includes(server.id) || !this.ws.accessForTurn?.(chat)?.mcp)
+        throw new Error("This chat's bot can't use " + card.server + " / " + name + " any more.");
+      enforceCardPolicy();
+      recheckStanding();
     };
     const result = await this.call(server, tool, args, { turn: run?.id ?? null, alive, commit });
     return { result: { content: Array.isArray(result?.content) ? result.content : [], ...(result?.structuredContent && { structuredContent: result.structuredContent }), ...(result?._meta && { _meta: result._meta }), ...(result?.isError && { isError: true }) } };
   }
 
-  /** A resource a card's view reads from its own server. */
-  async readResource(chatId, cardId, uri) {
-    const { chat, card } = this.find(chatId, cardId);
-    const { upstream } = await this.origin(chat, card);
+  /** A resource a card's view reads from its own server (checks current Space/routine/toolkit scopes BEFORE live I/O). */
+  async readResource(chatId, cardId, uri, { caller: _caller = "owner" } = {}) {
+    const { chat, run, card } = this.find(chatId, cardId);
     if (typeof uri !== "string" || !uri || uri.length > 2048) throw new Error("That resource can't be read.");
-    const read = await upstream.read(uri);
+    const payload = this.payload(card.id);
+    const bot = this.ws.state.bots.find((item) => item.id === chat.botId);
+    const currentServer = (this.ws.integrations?.servers ?? []).find((item) => item.id === payload.server);
+    if (bot && currentServer) {
+      const blocked = this.checkResourceScopeAllowed(bot, chat, run, currentServer, { payload, card, uri });
+      if (blocked) {
+        throw new Error("This chat's bot can't read resources from " + card.server + " any more (it " + blocked + ").");
+      }
+    }
+    const { server, upstream } = await this.origin(chat, card);
+    const blockedAfter = this.checkResourceScopeAllowed(bot, chat, run, server, { payload, card, uri });
+    if (blockedAfter) {
+      throw new Error("This chat's bot can't read resources from " + card.server + " any more (it " + blockedAfter + ").");
+    }
+    // Checked again after the connection opens, right before the request goes out.
+    const alive = () => {
+      const currentBot = this.ws.state.bots.find((item) => item.id === chat.botId);
+      const live = (this.ws.integrations?.servers ?? []).find((item) => item.id === server.id);
+      if (!currentBot || !live?.enabled || (currentBot.mcpOff ?? []).includes(server.id) || !this.ws.accessForTurn?.(chat)?.mcp) {
+        throw new Error("This chat's bot can't use " + card.server + " any more.");
+      }
+      const blockedNow = this.checkResourceScopeAllowed(currentBot, chat, run, live, { payload, card, uri });
+      if (blockedNow) throw new Error("This chat's bot can't read resources from " + card.server + " any more (it " + blockedNow + ").");
+    };
+    const read = await upstream.read(uri, { alive });
     if (JSON.stringify(read ?? {}).length > MAX_VIEW_HTML) throw new Error("That resource is too big.");
     return { contents: read?.contents ?? [] };
   }
@@ -1982,7 +2405,15 @@ export class McpApps {
 export function mcpAppHandlers(workspace) {
   return {
     "mcpApps.view": (chatId, cardId, options) => workspace.mcpApps.view(chatId, cardId, { html: options?.html === true }),
-    "mcpApps.callTool": (chatId, cardId, name, args, options) => workspace.mcpApps.callTool(chatId, cardId, name, args, { approved: options?.approved === true }),
-    "mcpApps.readResource": (chatId, cardId, uri) => workspace.mcpApps.readResource(chatId, cardId, uri),
+    "mcpApps.callTool": (chatId, cardId, name, args, options, person = "owner") =>
+      workspace.mcpApps.callTool(chatId, cardId, name, args, {
+        approved: options?.approved === true,
+        ...(typeof options?.approvalId === "string" && options.approvalId.trim() && { approvalId: options.approvalId.trim() }),
+        caller: typeof person === "string" && person.trim() ? person.trim() : "owner",
+      }),
+    "mcpApps.readResource": (chatId, cardId, uri, person = "owner") =>
+      workspace.mcpApps.readResource(chatId, cardId, uri, {
+        caller: typeof person === "string" && person.trim() ? person.trim() : "owner",
+      }),
   };
 }

@@ -150,7 +150,7 @@ export class Gate {
       if (Object.hasOwn(input, "__proto__")) return false;
       if (!own || ask || managed || sandboxEscape) {
         const request = ask ? describeRequest({ kind: "hook", toolName: name, toolArgs: input, hookMessage: out.permissionDecisionReason }) :
-          describeToolCall({ toolName: call.toolName, native, managed, sandboxEscape, registryServer: server, registryTool: entry?.tool, readOnly: entry?.readOnly === true, input }, { name, server, configured: !!server });
+          describeToolCall({ toolName: call.toolName, native, own, managed, sandboxEscape, registryServer: server, registryTool: entry?.tool, readOnly: entry?.readOnly === true, input }, { name, server, configured: !!server });
         if (ask) request.detail = displayValue({ toolName, input }, Infinity);
         // As on Pi (PiSession.permission): a hook's "ask", a managed call and a sandbox escape are
         // never remembered, and only a managed call skips every automatic approval. Interactions

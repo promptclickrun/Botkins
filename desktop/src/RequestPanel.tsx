@@ -368,7 +368,9 @@ function PlainRequestPanel({
           )}
           {req.otpGrant && (
             <small className="scred-pin-note">
-              One-time code stays hidden from the bot and is wiped immediately after this single fill.
+              {req.otpSubmit
+                ? "One-time code stays hidden from the bot and is wiped immediately after this single fill and submit."
+                : "One-time code stays hidden from the bot and is wiped immediately after this single fill."}
             </small>
           )}
           {req.recipientGrant && (
@@ -603,7 +605,7 @@ function PlainRequestPanel({
                 disabled={busy}
                 onClick={() => reply({ action: "approve" })}
               >
-                {req.otpGrant ? "Fill code" : req.dispatch ? "Allow this time" : req.artifactGrant ? "Allow for this chat" : "Allow once"}
+                {req.otpGrant ? (req.otpSubmit ? "Fill and submit code" : "Fill code") : req.dispatch ? "Allow this time" : req.artifactGrant ? "Allow for this chat" : "Allow once"}
               </button>
             </>
           ) : (

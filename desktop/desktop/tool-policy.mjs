@@ -936,10 +936,18 @@ export function sanitizeScopePolicyMap(raw) {
   return out;
 }
 
-/** Extract the Composio toolkit slug from a Composio tool name or inner slug (e.g. `GMAIL_SEND_EMAIL` -> `gmail`). */
-export function composioToolkitFromSlug(rawName) {
-  if (typeof rawName !== "string") return "";
-  const stripped = rawName.trim().replace(/^composio__/i, "");
+/** Extract the raw upstream operation name, stripping any `<server>__` proxy display prefix. */
+export function rawMcpOperationName(rawName, toolObj = null) {
+  const metaOp = typeof toolObj?.sourceMeta?.operation === "string" ? toolObj.sourceMeta.operation.trim() : "";
+  if (metaOp) return metaOp;
+  const s = typeof rawName === "string" ? rawName.trim() : String(toolObj?.name ?? "").trim();
+  const sep = s.indexOf("__");
+  return sep > 0 ? s.slice(sep + 2) : s;
+}
+
+/** Extract the Composio toolkit slug from a Composio operation name or proxy name (e.g. `GMAIL_SEND_EMAIL` or `work_apps__GMAIL_SEND_EMAIL` -> `gmail`). */
+export function composioToolkitFromSlug(rawName, toolObj = null) {
+  const stripped = rawMcpOperationName(rawName, toolObj);
   if (!stripped) return "";
   const upper = stripped.toUpperCase();
   if (COMPOSIO_META_TOOLS.has(upper) || upper.startsWith("COMPOSIO_")) return "";
@@ -949,7 +957,26 @@ export function composioToolkitFromSlug(rawName) {
 }
 
 /**
- * Ordered list of scope target keys that apply to `toolName` (from most specific connector to parent family).
+ * Canonical scope targets for an MCP server (shared across workspace routing and tool dispatch).
+ * Includes `composio` (when Composio), `mcp:<server>` (the server's own family), and parent `mcp`.
+ */
+export function scopeTargetsForMcpServer(server, { isComposio = false } = {}) {
+  const targets = [];
+  const add = (key) => {
+    const norm = normalizeScopeTarget(key);
+    if (norm && !targets.includes(norm)) targets.push(norm);
+  };
+  const name = typeof server === "string" ? server : server?.name;
+  const serverFam = name ? mcpServerFamilyId(name) : null;
+  if (isComposio || serverFam === "composio") add("composio");
+  if (serverFam) add(serverFam);
+  add("mcp");
+  return targets;
+}
+
+/**
+ * Ordered list of canonical scope target keys that apply to `toolName`
+ * (from most specific connector/toolkit to server family and parent `mcp` family).
  */
 export function scopeTargetsForTool(toolName, toolObj = null, catalogMap = null) {
   const name = typeof toolName === "string" ? toolName.trim() : String(toolObj?.name ?? "").trim();
@@ -968,12 +995,22 @@ export function scopeTargetsForTool(toolName, toolObj = null, catalogMap = null)
     const source = name.slice("phone_".length).split("_")[0];
     if (source) add(`phone_${source}`);
   }
-  if (family === "composio" || name.startsWith("composio__")) {
-    const slug = composioToolkitFromSlug(name);
+  const isComposioTool =
+    family === "composio" ||
+    toolObj?.sourceMeta?.kind === "composio" ||
+    toolObj?.sourceMeta?.isComposio === true ||
+    name.startsWith("composio__");
+  if (isComposioTool) {
+    const slug = composioToolkitFromSlug(name, toolObj);
     if (slug) add(`composio:${slug}`);
+    add("composio");
   }
+  const serverFam = typeof toolObj?.sourceMeta?.serverFamily === "string" ? toolObj.sourceMeta.serverFamily : null;
+  if (serverFam) add(serverFam);
   if (family) add(family);
-  if (isMcpServerFamily(family)) add("mcp");
+  if (isMcpServerFamily(family) || isComposioTool || toolObj?.sourceMeta?.kind === "mcp" || (serverFam && isMcpServerFamily(serverFam))) {
+    add("mcp");
+  }
   return targets;
 }
 
@@ -990,7 +1027,7 @@ export function isToolVerifiedReadOnly(toolName, toolObj = null, catalogMap = nu
   // MCP tools (including Composio proxy tools) MUST have explicit MCP annotations.readOnlyHint === true
   // and must not be marked destructive. Unannotated MCP tools default to write (fail-closed).
   if (isMcp) {
-    const bareUpper = name.replace(/^composio__/i, "").toUpperCase();
+    const bareUpper = rawMcpOperationName(name, toolObj).toUpperCase();
     // `COMPOSIO_MULTI_EXECUTE_TOOL` is a batch dispatcher whose inner slugs are each verified fail-closed
     // individually at dispatch via `evaluateComposioMultiExecuteScopes` before any upstream call runs.
     if (bareUpper === "COMPOSIO_MULTI_EXECUTE_TOOL" && toolObj?.__composioOuterDispatchCheck === true) {
@@ -1245,14 +1282,15 @@ export function evaluateToolScopeDecision(
     };
   }
   if (eff.scope === "read" && !readOnly) {
-    const bareUpper = String(toolName ?? "").replace(/^composio__/i, "").toUpperCase();
+    const bareUpper = rawMcpOperationName(toolName, tool).toUpperCase();
+    const isComposioTool =
+      family === "composio" ||
+      tool?.sourceMeta?.kind === "composio" ||
+      tool?.sourceMeta?.isComposio === true ||
+      String(toolName ?? "").startsWith("composio__");
     // Allow COMPOSIO_MULTI_EXECUTE_TOOL outer wrapper under `read` scope only because mcp-apps.mjs
     // enforces fail-closed inner-slug verification on every batch item before execution.
-    if (
-      allowMultiExecuteOuter &&
-      bareUpper === "COMPOSIO_MULTI_EXECUTE_TOOL" &&
-      (family === "composio" || String(toolName ?? "").startsWith("composio__"))
-    ) {
+    if (allowMultiExecuteOuter && bareUpper === "COMPOSIO_MULTI_EXECUTE_TOOL" && isComposioTool) {
       return {
         setting: baseline,
         allowed: true,
@@ -1294,17 +1332,27 @@ export function evaluateToolScopeDecision(
  * and Background Sync rules before execution. Fail-closed: unknown/unannotated inner slugs are treated as write.
  * Returns `{ allowed: boolean, blocked: Array<{ slug, target, reason }> }`.
  */
-export function evaluateComposioMultiExecuteScopes(context, bot, chat, run, task, args, { innerToolLookup = null } = {}) {
+export function evaluateComposioMultiExecuteScopes(
+  context,
+  bot,
+  chat,
+  run,
+  task,
+  args,
+  { innerToolLookup = null, serverFamily = null } = {},
+) {
   const hasToolsArray = Array.isArray(args?.tools);
   const items = hasToolsArray ? args.tools : [];
   const blocked = [];
+  const outerTargets = ["composio", "mcp", ...(serverFamily ? [serverFamily] : [])];
+  const outerScope = resolveEffectiveConnectorScope(context, chat, run, outerTargets).scope;
   if (!hasToolsArray || items.length === 0) {
-    // Fail closed when any narrowing Composio scope (`composio` or `composio:*` set to off/read) is active.
-    if (hasNarrowingComposioScope(context, chat, run)) {
+    // Fail closed when any narrowing Composio or parent MCP scope (`off`/`read`) is active.
+    if (outerScope === "off" || outerScope === "read" || hasNarrowingComposioScope(context, chat, run)) {
       blocked.push({
         slug: "(empty)",
         target: "composio",
-        reason: "COMPOSIO_MULTI_EXECUTE_TOOL requires a non-empty tools array when a Composio connector scope is active.",
+        reason: "COMPOSIO_MULTI_EXECUTE_TOOL requires a non-empty tools array when a Composio or MCP connector scope is active.",
       });
     }
     return { allowed: blocked.length === 0, blocked };
@@ -1315,7 +1363,7 @@ export function evaluateComposioMultiExecuteScopes(context, bot, chat, run, task
       blocked.push({ slug: "(missing)", target: "composio", reason: "Missing inner tool_slug in COMPOSIO_MULTI_EXECUTE_TOOL batch." });
       continue;
     }
-    const bareUpper = slug.replace(/^composio__/i, "").toUpperCase();
+    const bareUpper = rawMcpOperationName(slug).toUpperCase();
     if (bareUpper === "COMPOSIO_MULTI_EXECUTE_TOOL") {
       blocked.push({
         slug,
@@ -1324,12 +1372,19 @@ export function evaluateComposioMultiExecuteScopes(context, bot, chat, run, task
       });
       continue;
     }
-    const proxyName = slug.startsWith("composio__") ? slug : `composio__${slug}`;
-    const toolkit = composioToolkitFromSlug(slug);
-    const meta = typeof innerToolLookup === "function" ? innerToolLookup(slug) : null;
+    const rawOp = rawMcpOperationName(slug);
+    const proxyName = `composio__${rawOp}`;
+    const toolkit = composioToolkitFromSlug(rawOp);
+    const meta = typeof innerToolLookup === "function" ? innerToolLookup(rawOp) : null;
     const toolObj = {
       name: proxyName,
       family: "composio",
+      sourceMeta: {
+        kind: "composio",
+        isComposio: true,
+        operation: rawOp,
+        ...(serverFamily ? { serverFamily } : {}),
+      },
       ...(meta?.annotations && { annotations: meta.annotations }),
     };
     const decision = evaluateToolScopeDecision(context, bot, chat, run, task, proxyName, {

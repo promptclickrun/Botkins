@@ -71,9 +71,17 @@ export function McpAppCard({ chatId, card }: { chatId: string; card: Card }) {
       const args = (params.arguments ?? {}) as Record<string, unknown>;
       const first = await api["mcpApps.callTool"](chatId, card.id, params.name, args);
       if ("result" in first) return first.result;
-      const { title, server } = first.needsApproval;
-      if (!open || !(await question("Allow " + server + " to run “" + title + "” from this view?", "Allow"))) return refused("The person didn't allow this.");
-      const again = await api["mcpApps.callTool"](chatId, card.id, params.name, args, { approved: true });
+      const { title, server, recipients, account, approvalId } = first.needsApproval;
+      const isEmailSend = Array.isArray(recipients) && recipients.length > 0;
+      const recipientSummary = isEmailSend ? recipients.join(", ") : "";
+      const prompt = isEmailSend
+        ? `Allow ${server} to send email to ${recipientSummary}${account ? ` via ${account}` : ""} using “${title}” from this view?`
+        : "Allow " + server + " to run “" + title + "” from this view?";
+      if (!open || !(await question(prompt, "Allow"))) return refused("The person didn't allow this.");
+      const again = await api["mcpApps.callTool"](chatId, card.id, params.name, args, {
+        approved: true,
+        ...(approvalId ? { approvalId } : {}),
+      });
       return "result" in again ? again.result : refused("The person didn't allow this.");
     };
     bridge.onreadresource = (params) => api["mcpApps.readResource"](chatId, card.id, params.uri);

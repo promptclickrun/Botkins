@@ -257,6 +257,9 @@ export const BROWSER_TOOLS = [
 const BY_NAME = new Map(BROWSER_TOOLS.map((tool) => [tool.name, tool]));
 const SAFE_SECURE_CODES = new Set([
   "origin_mismatch",
+  "https_required",
+  "cross_site_action",
+  "cross_site_submit",
   "password_type_mismatch",
   "type_mismatch",
   "ambiguous_field",
@@ -264,6 +267,19 @@ const SAFE_SECURE_CODES = new Set([
   "disallowed_payment_iframe",
   "frame_changed",
   "payment_lock_failed",
+]);
+const SAFE_SECURE_ERROR_MESSAGES = new Map([
+  ["origin_mismatch", "Refused secure fill: tab origin does not match the approved page."],
+  ["https_required", "Refused secure fill: the page is not served over HTTPS."],
+  ["cross_site_action", "Refused secure fill: the form submits to a different origin than the approved page."],
+  ["cross_site_submit", "Blocked cross-origin credential submission at the browser boundary."],
+  ["password_type_mismatch", "Refused secure fill: a password value can only be filled into a password input."],
+  ["type_mismatch", "Refused secure fill: the target input type does not match the requested field kind."],
+  ["ambiguous_field", "Refused secure fill: multiple matching input fields were found on the page."],
+  ["no_matching_field", "Refused secure fill: no matching input field was found on the page."],
+  ["disallowed_payment_iframe", "Refused secure fill: target iframe host is not allowed."],
+  ["frame_changed", "Refused secure fill: target frame changed before filling."],
+  ["payment_lock_failed", "Refused secure fill: browser could not persist the tab lock."],
 ]);
 const ALLOWED_STEP_HINTS = new Set([
   "No password input visible; submit/continue then fill password.",
@@ -902,15 +918,24 @@ export class BrowserTools {
         }
         return entry.reject(error);
       }
-      const error = new Error(typeof answer?.error === "string" && answer.error ? answer.error.slice(0, 600) : "The browser extension couldn't complete that action.");
-      if (entry.tool.secure && typeof answer?.code === "string" && SAFE_SECURE_CODES.has(answer.code)) {
-        error.secureCode = answer.code;
-        if ((answer.code === "ambiguous_field" || answer.code === "no_matching_field") && Array.isArray(answer?.fieldKeys)) {
-          error.fieldKeys = answer.fieldKeys
-            .filter((k) => typeof k === "string" && SAFE_FIELD_KEY_RE.test(k))
-            .slice(0, 64);
+      if (entry.tool.secure) {
+        // Return only fixed allow-listed error codes/messages on secure fills so arbitrary adapter
+        // text can never echo short (4-5 digit) OTPs or secret values back into model output.
+        const rawCode = typeof answer?.code === "string" ? answer.code : "";
+        const safeMessage =
+          SAFE_SECURE_ERROR_MESSAGES.get(rawCode) || "The browser extension couldn't complete that secure fill action.";
+        const error = new Error(safeMessage);
+        if (SAFE_SECURE_CODES.has(rawCode)) {
+          error.secureCode = rawCode;
+          if ((rawCode === "ambiguous_field" || rawCode === "no_matching_field") && Array.isArray(answer?.fieldKeys)) {
+            error.fieldKeys = answer.fieldKeys
+              .filter((k) => typeof k === "string" && SAFE_FIELD_KEY_RE.test(k))
+              .slice(0, 64);
+          }
         }
+        return entry.reject(error);
       }
+      const error = new Error(typeof answer?.error === "string" && answer.error ? answer.error.slice(0, 600) : "The browser extension couldn't complete that action.");
       return entry.reject(error);
     }
     let result = answer.result ?? null;

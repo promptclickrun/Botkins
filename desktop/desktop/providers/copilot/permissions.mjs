@@ -80,10 +80,20 @@ export function describeRequest(req, invocation = {}) {
           : req.input && typeof req.input === "object"
             ? req.input
             : undefined;
+  const toolSource =
+    req.kind === "mcp" || req.serverName
+      ? "mcp"
+      : req.kind === "hook"
+        ? "hook"
+        : req.kind === "custom-tool"
+          ? "botkins"
+          : "builtin";
   return permissionRequest({
     kind: req.kind,
     toolName: req.toolName,
     toolArgs,
+    toolSource,
+    ...(req.serverName ? { mcpServer: req.serverName } : {}),
     // (For a hook's question the title says who asks: a plugin, not the bot.)
     title: req.kind === "hook" ? "A plugin asks before " + (req.toolName || "a tool") + " runs" : req.intention || req.toolTitle,
     remember,

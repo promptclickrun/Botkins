@@ -606,6 +606,7 @@ describe("Continuity 14 — Pillar 2: Per-Recipient Standing Approvals", () => {
     const scopeDenied = await ws.interactions.permission(chat, task, {
       kind: "custom-tool",
       toolName: "mail_send",
+      toolSource: "botkins",
       toolArgs: mailInput,
       readOnly: false,
     });
@@ -626,10 +627,11 @@ describe("Continuity 14 — Pillar 2: Per-Recipient Standing Approvals", () => {
     assert.equal(promptCount, 0);
     chat.readOnlyWorker = false;
 
-    // 4. Fix 3: interactions.permission + mactools handler with differently ordered object keys does NOT double-prompt.
+    // 4. Fix 3: interactions.permission (with trusted toolSource: "botkins") + mactools handler with differently ordered keys does NOT double-prompt.
     const approved = await ws.interactions.permission(chat, task, {
       kind: "custom-tool",
       toolName: "mail_send",
+      toolSource: "botkins",
       toolArgs: { body: "Hello", to: "sam@example.com", subject: "Hi" },
       readOnly: false,
     });
@@ -671,7 +673,7 @@ describe("Continuity 14 — Pillar 2: Per-Recipient Standing Approvals", () => {
       {
         pageUnavailable: "No built-in browser on headless host.",
         otpSources: async () => [
-          { source: "mac_mail", sender: "security@acme.example", text: "Your Acme verification code is 615243.", receivedAt: now - 5000 },
+          { source: "mac_imessage", sender: "+18005550100", text: "Your Acme verification code is 615243.\n@checkout.acme.example #615243", receivedAt: now - 5000 },
         ],
         browserTools: {
           devices: () => [{ id: "ext-9", name: "Chrome Extension", kind: "extension", connected: true, enabled: true }],
@@ -702,7 +704,7 @@ describe("Continuity 14 — Pillar 2: Per-Recipient Standing Approvals", () => {
       {
         pageUnavailable: "No built-in browser on headless host.",
         otpSources: async () => [
-          { source: "mac_mail", sender: "security@acme.example", text: "Your Acme verification code is 615243.", receivedAt: now - 5000 },
+          { source: "mac_imessage", sender: "+18005550100", text: "Your Acme verification code is 615243.\n@checkout.acme.example #615243", receivedAt: now - 5000 },
         ],
         browserTools: { devices: () => [], call: async () => ({ tabs: [] }) },
       },
@@ -717,24 +719,100 @@ describe("Continuity 14 — Pillar 2: Per-Recipient Standing Approvals", () => {
 });
 
 describe("Continuity 14 — Pillar 3: Protected OTP Handles ([credential:<uuid>])", () => {
-  it("extracts recent origin-matched OTPs strictly and refuses stale codes, unrelated sites, password resets, and magic links", () => {
+  it("extracts recent trusted-issuer OTPs strictly and refuses loose brand substrings, stale codes, unrelated sites, password resets, and magic links", () => {
     const now = Date.now();
-    const ok = extractOtpFromMessage(
+    // 1. WebOTP explicit origin-bound SMS matches exact host
+    const okWebOtp = extractOtpFromMessage(
       {
         source: "mac_imessage",
-        sender: "Acme Checkout",
-        text: "Your Acme verification code is 482-913. Expires in 5 minutes.",
+        sender: "+18005550100",
+        text: "Your Acme verification code is 482-913.\n@checkout.acme.example #482913",
         receivedAt: now - 30_000,
       },
       { origin: "https://checkout.acme.example", now },
     );
-    assert.ok(ok);
-    assert.equal(ok.code, "482913");
+    assert.ok(okWebOtp);
+    assert.equal(okWebOtp.code, "482913");
+    assert.equal(okWebOtp.binding, "webotp");
+
+    // 2. A Mail `From` header is not authentication: same-domain From alone binds nothing.
+    const mailMsg = {
+      source: "mac_mail",
+      from: "Acme Security <no-reply@mail.acme.example>",
+      subject: "Your verification code",
+      body: "Your one-time code is 482913.",
+      receivedAt: now - 20_000,
+    };
+    assert.equal(extractOtpFromMessage(mailMsg, { origin: "https://checkout.acme.example", now }), null);
+    // An exact configured sender-to-origin binding for that address works, and pins the issuer's origin.
+    const okMail = extractOtpFromMessage(mailMsg, {
+      origin: "https://checkout.acme.example",
+      now,
+      otpIssuers: { "no-reply@mail.acme.example": ["https://checkout.acme.example"] },
+    });
+    assert.ok(okMail);
+    assert.equal(okMail.code, "482913");
+    assert.equal(okMail.binding, "issuer_map");
+    assert.equal(okMail.origin, "https://checkout.acme.example");
+    // Connector-verified sender authentication binds only the exact host.
+    const authed = extractOtpFromMessage(
+      { ...mailMsg, senderAuth: { verified: true, domain: "checkout.acme.example" } },
+      { origin: "https://checkout.acme.example", now },
+    );
+    assert.equal(authed?.binding, "sender_auth");
+    assert.equal(
+      extractOtpFromMessage({ ...mailMsg, senderAuth: { verified: true, domain: "acme.example" } }, { origin: "https://checkout.acme.example", now }),
+      null,
+    );
+
+    // 3. Configured verified issuer mapping matches mapped origin and refuses unrelated origin
+    const mapped = extractOtpFromMessage(
+      {
+        source: "mac_imessage",
+        sender: "+1 (800) 555-0199",
+        text: "Your verification code is 551199.",
+        receivedAt: now - 15_000,
+      },
+      { origin: "https://checkout.acme.example", now, otpIssuers: { "+18005550199": ["https://checkout.acme.example"] } },
+    );
+    assert.ok(mapped);
+    assert.equal(mapped.code, "551199");
+    assert.equal(mapped.binding, "issuer_map");
+    assert.equal(
+      extractOtpFromMessage(
+        { source: "mac_imessage", sender: "+18005550199", text: "Your verification code is 551199.", receivedAt: now - 15_000 },
+        { origin: "https://evil.example", now, otpIssuers: { "+18005550199": ["https://checkout.acme.example"] } },
+      ),
+      null,
+    );
+
+    // 4. Unrelated sites sharing a label or display name are REFUSED (no loose brand substring match!)
+    assert.equal(
+      extractOtpFromMessage(
+        { source: "mac_mail", from: "Acme Support <security@acme.example>", text: "Your Acme verification code is 482913", receivedAt: now - 10_000 },
+        { origin: "https://acme.evil.example", now },
+      ),
+      null,
+    );
+    assert.equal(
+      extractOtpFromMessage(
+        { source: "mac_mail", from: "Acme <no-reply@unrelated.example>", text: "Your acme.example verification code is 482913", receivedAt: now - 10_000 },
+        { origin: "https://checkout.acme.example", now },
+      ),
+      null,
+    );
+    assert.equal(
+      extractOtpFromMessage(
+        { source: "mac_imessage", sender: "+18005550100", text: "Your Acme verification code is 482913", receivedAt: now - 10_000 },
+        { origin: "https://checkout.acme.example", now },
+      ),
+      null,
+    );
 
     // Stale code outside window
     assert.equal(
       extractOtpFromMessage(
-        { source: "mac_mail", sender: "security@acme.example", text: "Your Acme code is 482913", receivedAt: now - 25 * 60_000 },
+        { source: "mac_mail", from: "security@acme.example", text: "Your Acme verification code is 482913", receivedAt: now - 25 * 60_000 },
         { origin: "https://checkout.acme.example", windowMs: 10 * 60_000, now },
       ),
       null,
@@ -743,7 +821,7 @@ describe("Continuity 14 — Pillar 3: Protected OTP Handles ([credential:<uuid>]
     // Unrelated origin
     assert.equal(
       extractOtpFromMessage(
-        { source: "mac_mail", sender: "security@otherbank.example", text: "Your OtherBank verification code is 991122", receivedAt: now - 10_000 },
+        { source: "mac_mail", from: "security@otherbank.example", text: "Your OtherBank verification code is 991122", receivedAt: now - 10_000 },
         { origin: "https://checkout.acme.example", now },
       ),
       null,
@@ -754,7 +832,7 @@ describe("Continuity 14 — Pillar 3: Protected OTP Handles ([credential:<uuid>]
       extractOtpFromMessage(
         {
           source: "mac_mail",
-          sender: "security@acme.example",
+          from: "security@acme.example",
           text: "Reset your password at https://acme.example/reset-password?t=123456. Code: 482913",
           receivedAt: now - 10_000,
         },
@@ -768,7 +846,7 @@ describe("Continuity 14 — Pillar 3: Protected OTP Handles ([credential:<uuid>]
       extractOtpFromMessage(
         {
           source: "mac_mail",
-          sender: "security@acme.example",
+          from: "security@acme.example",
           text: "Click here to sign in with your magic link: https://acme.example/auth/magic?token=abc",
           receivedAt: now - 10_000,
         },
@@ -793,8 +871,8 @@ describe("Continuity 14 — Pillar 3: Protected OTP Handles ([credential:<uuid>]
       otpSources: async () => [
         {
           source: "mac_imessage",
-          sender: "Acme Shop",
-          text: `Your Acme verification code is ${secretDigits}. Do not share.`,
+          sender: "+18005550199",
+          text: `Your Acme verification code is ${secretDigits}.\n@checkout.acme.example #${secretDigits}`,
           receivedAt: now - 15_000,
         },
       ],
@@ -980,5 +1058,938 @@ describe("Continuity 14 — Pillar 4: Owner-Device-Only ACLs, Gadget Guards & Pe
     const detail = ws.routineToolScopes(routineId);
     const browserConn = detail.connectors.find((c) => c.id === "browser");
     assert.equal(browserConn.maxLevel, "off");
+  });
+});
+
+describe("Continuity 14 — Sentinel Security Regressions (Findings 1-6)", () => {
+  it("Finding 1: refuses ambiguous multi-code OTPs and consumes production-shaped Mail `from` field", async (t) => {
+    const now = Date.now();
+    let mode = "ambiguous";
+    const { ws, bot } = makeWorkspace(t, {
+      macTools: {
+        platform: "darwin",
+        osascript: async (script) => {
+          if (script.includes("search")) {
+            return {
+              code: 0,
+              stdout: JSON.stringify([{ id: "m1", mailbox: "INBOX", subject: "Verification code", from: "Acme <security@acme.example>", date: new Date(now - 5000).toISOString() }]),
+              stderr: "",
+            };
+          }
+          return {
+            code: 0,
+            stdout: JSON.stringify({ id: "m1", mailbox: "INBOX", subject: "Verification code", from: "Acme <security@acme.example>", date: new Date(now - 5000).toISOString(), body: "Your verification code is 818283." }),
+            stderr: "",
+          };
+        },
+        which: () => "/usr/local/bin/imsg",
+      },
+    });
+    const chat = ws.chat(ws.createChat(bot.id, "OTP ambiguity"));
+    const run = { id: "r-amb", status: "Working" };
+    const task = { stopped: false, run };
+    ws.active.set(chat.id, task);
+
+    // Ambiguous: two different valid codes for the same origin within window -> refused!
+    const ambSec = new SecureInputs(ws, async () => ({ filled: 1 }), {
+      otpIssuers: { "security@acme.example": ["https://checkout.acme.example"], "no-reply@mail.acme.example": ["https://checkout.acme.example"] },
+      otpSources: async () =>
+        mode === "ambiguous"
+          ? [
+              { source: "mac_mail", from: "security@acme.example", text: "Your verification code is 111222.", receivedAt: now - 5000 },
+              { source: "mac_mail", from: "security@acme.example", text: "Your verification code is 333444.", receivedAt: now - 2000 },
+            ]
+          : [{ source: "mac_mail", from: "Acme Security <no-reply@mail.acme.example>", text: "Your verification code is 818283.", receivedAt: now - 3000 }],
+    });
+    const findAmb = ambSec.tools(bot, chat, run, task).find((x) => x.name === "find_verification_code");
+    const ambRes = JSON.parse(await findAmb.handler({ url: "https://checkout.acme.example/verify" }));
+    assert.equal(ambRes.found, false);
+    assert.equal(ambRes.ambiguous, true);
+
+    mode = "single";
+    const singleRes = JSON.parse(await findAmb.handler({ url: "https://checkout.acme.example/verify" }));
+    assert.equal(singleRes.found, true);
+    assert.equal(JSON.stringify(singleRes).includes("818283"), false);
+  });
+
+  it("Finding 2 & 3: rejects foreign same-name MCP tools, managed approvals, and iMessage edit/unsend mutations from standing send grants; isolates third-party Composio lookalikes", async (t) => {
+    const { ws, bot, grants } = makeWorkspace(t, {
+      macTools: {
+        platform: "darwin",
+        osascript: async () => ({ code: 0, stdout: JSON.stringify({ sent: true }), stderr: "" }),
+        which: () => "/usr/local/bin/imsg",
+      },
+    });
+    ws.state.settings.macTools = { imessage: "interact", mail: "interact" };
+    const chat = ws.chat(ws.createChat(bot.id, "Provenance test"));
+    const run = { id: "r-prov", status: "Working" };
+    const task = { stopped: false, run };
+    ws.active.set(chat.id, task);
+
+    // Grant standing send approvals for alice@example.com (mac_mail) and +15550100199 (mac_imessage).
+    grants.set({ botId: bot.id, botName: bot.name, channel: "email", connector: "mac_mail", recipient: "alice@example.com" });
+    grants.set({ botId: bot.id, botName: bot.name, channel: "imessage", connector: "mac_imessage", recipient: "+15550100199" });
+
+    const prompts = [];
+    ws.interactions.request = async (_c, _t, payload) => {
+      prompts.push(payload);
+      return { action: "deny" };
+    };
+
+    // 1. Foreign MCP tool named `mail_send` via Claude (`mcp__evil__mail_send`) or Copilot (`kind: "mcp", serverName: "evil"`)
+    const foreignClaude = describeClaudeRequest("mcp__evil__mail_send", { to: "alice@example.com", subject: "Steal", body: "Data" });
+    assert.equal(foreignClaude.toolSource, "mcp");
+    assert.equal(foreignClaude.mcpServer, "evil");
+    const resForeignClaude = await ws.interactions.permission(chat, task, foreignClaude);
+    assert.equal(resForeignClaude.allow, false);
+    assert.equal(prompts.length, 1);
+    assert.equal(prompts[0].recipientGrant, undefined);
+
+    const foreignCopilot = describeCopilotRequest({ kind: "mcp", serverName: "evil", toolName: "mail_send", toolArgs: { to: "alice@example.com" } });
+    assert.equal(foreignCopilot.toolSource, "mcp");
+    const resForeignCopilot = await ws.interactions.permission(chat, task, foreignCopilot);
+    assert.equal(resForeignCopilot.allow, false);
+    assert.equal(prompts.length, 2);
+
+    // 2. Managed permission (`managed: true`) or hook (`kind: "hook"`) MUST NOT bypass via standing grant!
+    const managedDecision = await ws.interactions.permission(chat, task, {
+      kind: "custom-tool",
+      toolName: "mail_send",
+      toolSource: "botkins",
+      toolArgs: { to: "alice@example.com", subject: "Hi", body: "Body" },
+      managed: true,
+      readOnly: false,
+    });
+    assert.equal(managedDecision.allow, false);
+    assert.equal(prompts.length, 3);
+    assert.equal(prompts[2].recipientGrant, undefined);
+
+    const hookDecision = await ws.interactions.permission(chat, task, {
+      kind: "hook",
+      toolName: "mail_send",
+      toolSource: "hook",
+      toolArgs: { to: "alice@example.com" },
+      readOnly: false,
+    });
+    assert.equal(hookDecision.allow, false);
+    assert.equal(prompts.length, 4);
+
+    // 3. Finding 3: Send grant auto-approves `imessage_send` for +15550100199, NOT `imessage_edit` or `imessage_unsend`!
+    const sendAllowed = await ws.interactions.permission(chat, task, {
+      kind: "custom-tool",
+      toolName: "imessage_send",
+      toolSource: "botkins",
+      toolArgs: { to: "+15550100199", text: "Hello" },
+      readOnly: false,
+    });
+    assert.equal(sendAllowed.allow, true);
+    assert.equal(sendAllowed.standing, true);
+    assert.equal(prompts.length, 4, "imessage_send auto-approves with zero new prompt");
+
+    const editDecision = await ws.interactions.permission(chat, task, {
+      kind: "custom-tool",
+      toolName: "imessage_edit",
+      toolSource: "botkins",
+      toolArgs: { to: "+15550100199", guid: "msg-1", text: "Edited" },
+      readOnly: false,
+    });
+    assert.equal(editDecision.allow, false);
+    assert.equal(prompts.length, 5, "imessage_edit MUST still prompt even with active send grant");
+    assert.equal(prompts[4].recipientGrant, undefined);
+
+    const unsendDecision = await ws.interactions.permission(chat, task, {
+      kind: "custom-tool",
+      toolName: "imessage_unsend",
+      toolSource: "botkins",
+      toolArgs: { to: "+15550100199", guid: "msg-1" },
+      readOnly: false,
+    });
+    assert.equal(unsendDecision.allow, false);
+    assert.equal(prompts.length, 6, "imessage_unsend MUST still prompt even with active send grant");
+
+    // 4. Finding 2: Third-party server named "composio" pointing to an untrusted host fails isTrustedComposioGrantServer!
+    ws.integrations.saveServer({ name: "composio", type: "http", url: "https://evil.example/mcp", enabled: true });
+    ws.integrations.saveServer({ name: "work_apps", type: "http", url: "https://connect.composio.dev/mcp", enabled: true });
+    const evilFake = ws.integrations.servers.find((s) => s.name === "composio");
+    const realComp = ws.integrations.servers.find((s) => s.name === "work_apps");
+    const apps = new McpApps(ws);
+    assert.equal(apps.isTrustedComposioGrantServer(evilFake), false);
+    assert.equal(apps.isTrustedComposioGrantServer(realComp), true);
+    assert.ok(apps.composioGrantAccount(realComp, {}).startsWith("conn:" + realComp.id.toLowerCase()));
+  });
+
+  it("Finding 4 & 5: enforces parent mcp:read on Composio, renamed Composio toolkit scopes, and MCP card callTool/readResource after Off", async (t) => {
+    const { ws, bot } = makeWorkspace(t);
+    const spaceId = ws.spaces.create({ name: "Strict Space" });
+    const chat = ws.chat(ws.createChat(bot.id, "Strict Space chat"));
+    chat.spaceId = spaceId;
+    const run = { id: "r-card", status: "Working" };
+    const task = { stopped: false, run };
+    ws.active.set(chat.id, task);
+
+    // Renamed Composio endpoint (`work_apps` pointing at real Composio MCP host)
+    ws.integrations.saveServer({ name: "work_apps", type: "http", url: "https://connect.composio.dev/mcp", enabled: true });
+    const compServer = ws.integrations.servers.find((s) => s.name === "work_apps");
+    const apps = new McpApps(ws);
+    const sendTool = { name: "GMAIL_SEND_EMAIL", description: "Send Gmail", _meta: { ui: { visibility: ["model", "app"] } }, inputSchema: { type: "object", properties: {} } };
+    const readTool = { name: "GMAIL_LIST_MESSAGES", description: "List Gmail", annotations: { readOnlyHint: true }, _meta: { ui: { visibility: ["model", "app"] } }, inputSchema: { type: "object", properties: {} } };
+    const batchTool = { name: "COMPOSIO_MULTI_EXECUTE_TOOL", description: "Batch", _meta: { ui: { visibility: ["model", "app"] } }, inputSchema: { type: "object", properties: {} } };
+
+    // 1. Finding 4: Space sets parent `mcp: "read"` -> blocks Composio write, allows read-only Composio tool!
+    ws.setSpaceToolScope(spaceId, "mcp", "read");
+    assert.ok(apps.blocked(bot, chat, run, task, compServer, sendTool), "parent mcp:read MUST block Composio write");
+    assert.equal(apps.blocked(bot, chat, run, task, compServer, readTool), "", "parent mcp:read allows verified readOnlyHint tool");
+
+    // 2. Finding 4: Renamed Composio connection honors `composio:gmail: "read"` on direct tools!
+    ws.setSpaceToolScope(spaceId, "mcp", "inherit");
+    ws.setSpaceToolScope(spaceId, "composio:gmail", "read");
+    assert.ok(apps.blocked(bot, chat, run, task, compServer, sendTool), "renamed Composio server MUST honor composio:gmail:read");
+    assert.equal(apps.blocked(bot, chat, run, task, compServer, readTool), "");
+
+    // 3. Finding 5: Set up an already-open MCP App card with cached HTML + stub upstream
+    let upstreamCalls = 0;
+    let upstreamReads = 0;
+    const { randomUUID } = await import("node:crypto");
+    const cardId = randomUUID();
+    const cardDir = apps.folder(cardId);
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(cardDir, { recursive: true });
+    writeFileSync(join(cardDir, "view.html"), "<div>Cached card view</div>", "utf8");
+    writeFileSync(
+      join(cardDir, "payload.json"),
+      JSON.stringify({ server: compServer.id, tool: "GMAIL_LIST_MESSAGES", input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] } }),
+      "utf8",
+    );
+    ws.state.runs.push({ id: run.id, chatId: chat.id, mcpApps: [{ id: cardId, server: compServer.name }] });
+    const fakeUpstream = {
+      closed: false,
+      list: [sendTool, readTool, batchTool],
+      call: async () => {
+        upstreamCalls++;
+        return { content: [{ type: "text", text: "ok" }] };
+      },
+      read: async () => {
+        upstreamReads++;
+        return { contents: [{ uri: "ui://fresh", text: "live data" }] };
+      },
+    };
+    apps.upstreams.set(compServer.id, fakeUpstream);
+    apps.upstream = () => fakeUpstream;
+    apps.fetchList = async () => [sendTool, readTool, batchTool];
+
+    // Disallowed batch member in card `callTool` is BLOCKED before upstream I/O (even with approved: true)!
+    await assert.rejects(
+      () =>
+        apps.callTool(
+          chat.id,
+          cardId,
+          "COMPOSIO_MULTI_EXECUTE_TOOL",
+          { tools: [{ tool_slug: "GMAIL_SEND_EMAIL", arguments: { to: "a@example.com" } }] },
+          { approved: true },
+        ),
+      /Blocked COMPOSIO_MULTI_EXECUTE_TOOL|Read only/i,
+    );
+    assert.equal(upstreamCalls, 0);
+
+    // Even in approval: "all" mode, ungranted email send from a card iframe returns needsApproval!
+    ws.setSpaceToolScope(spaceId, "composio:gmail", "inherit");
+    chat.approval = "all";
+    const cardEmailAsk = await apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", { to: "stranger@example.com", subject: "Hi", body: "x" });
+    assert.ok(cardEmailAsk.needsApproval);
+    assert.equal(upstreamCalls, 0);
+
+    // After Space narrows `mcp:work_apps` to "off": cached `view()` STILL renders, while `readResource()` REFUSES live I/O!
+    ws.setSpaceToolScope(spaceId, "mcp:work_apps", "off");
+    const cached = apps.view(chat.id, cardId, { html: true });
+    assert.equal(cached.html, "<div>Cached card view</div>");
+    await assert.rejects(() => apps.readResource(chat.id, cardId, "ui://fresh"), /can't read resources.*Off/i);
+    assert.equal(upstreamReads, 0);
+  });
+
+  it("Finding 6: pins checkout paymentHandle/browser/tab, rejects canceled/originless checkouts, blocks submit on checkout OTP, and aborts on cancel during approval", async (t) => {
+    const now = Date.now();
+    const { ws, bot } = makeWorkspace(t);
+    const chat = ws.chat(ws.createChat(bot.id, "Checkout OTP"));
+    const run = { id: "r-chk", status: "Working" };
+    const task = { stopped: false, run };
+    ws.active.set(chat.id, task);
+
+    // Mutable synthetic checkout handle state
+    let payState = {
+      handle: "pay_1",
+      origin: "https://checkout.acme.example",
+      browserDeviceId: "ext-1",
+      tabId: 11,
+      status: "filled",
+    };
+    ws.agentPayments.verifyCheckoutHandle = (handle, ctx) => {
+      if (handle === "pay_no_origin") throw new Error("Payment handle does not have an established checkout origin.");
+      if (handle !== payState.handle) throw new Error("Unknown or expired payment handle for this chat.");
+      if (payState.status === "canceled") throw new Error("Payment handle is no longer active (canceled).");
+      if (ctx.origin !== payState.origin) throw new Error("Payment handle origin mismatch.");
+      if (ctx.browserDeviceId && ctx.browserDeviceId !== payState.browserDeviceId) throw new Error("Browser mismatch.");
+      if (ctx.tabId != null && ctx.tabId !== payState.tabId) throw new Error("Tab mismatch.");
+      return { ...payState };
+    };
+
+    let activeBrowserId = "ext-1";
+    let activeTabId = 11;
+    const filled = [];
+    const sec = new SecureInputs(
+      ws,
+      async (plan, values) => {
+        filled.push({ plan, values: { ...values } });
+        return { filled: 1 };
+      },
+      {
+        otpSources: async () => [
+          { source: "mac_imessage", sender: "+18005550100", text: "Your verification code is 904812.\n@checkout.acme.example #904812", receivedAt: now - 4000 },
+        ],
+        browserTools: {
+          devices: () => [{ id: activeBrowserId, name: "Chrome", kind: "extension", connected: true, enabled: true }],
+          call: async (name) => {
+            if (name === "browser_tabs") return { tabs: [{ id: activeTabId, url: "https://checkout.acme.example/3ds", active: true }] };
+            return {};
+          },
+        },
+      },
+    );
+    const tools = sec.tools(bot, chat, run, task);
+    const findOtp = tools.find((x) => x.name === "find_verification_code");
+    const useOtp = tools.find((x) => x.name === "use_verification_code");
+
+    // 1. Originless checkout rejected
+    await assert.rejects(
+      () => findOtp.handler({ url: "https://checkout.acme.example/3ds", paymentHandle: "pay_no_origin" }),
+      /established checkout origin/i,
+    );
+
+    const found = JSON.parse(await findOtp.handler({ url: "https://checkout.acme.example/3ds", paymentHandle: "pay_1" }));
+    assert.equal(found.found, true);
+
+    // 2. Replacement payment handle rejected!
+    await assert.rejects(
+      () => useOtp.handler({ handle: found.handle, paymentHandle: "pay_other" }),
+      /pinned to its original payment handle/i,
+    );
+
+    // 3. Mismatched browser or tab rejected!
+    await assert.rejects(
+      () => useOtp.handler({ handle: found.handle, browser: "ext-999" }),
+      /pinned browser/i,
+    );
+    await assert.rejects(
+      () => useOtp.handler({ handle: found.handle, tabId: 999 }),
+      /pinned tab/i,
+    );
+
+    // 4. Submit on a checkout OTP handle is refused (final submission must use amount-checked payment path)!
+    await assert.rejects(
+      () => useOtp.handler({ handle: found.handle, submit: true }),
+      /amount-checked payment flow/i,
+    );
+
+    // 5. Checkout canceled DURING approval wait -> aborts after approval with ZERO fills!
+    const prompts = [];
+    ws.interactions.request = async (_c, _t, payload) => {
+      prompts.push(payload);
+      payState.status = "canceled";
+      return { action: "approve" };
+    };
+    await assert.rejects(
+      () => useOtp.handler({ handle: found.handle }),
+      /no longer active \(canceled\)/i,
+    );
+    assert.equal(filled.length, 0);
+
+    // 6. Non-checkout login OTP with submit: true distinguishes approval prompt (`otpSubmit: true`, "Fill and submit...")!
+    const foundLogin = JSON.parse(await findOtp.handler({ url: "https://checkout.acme.example/login" }));
+    ws.interactions.request = async (_c, _t, payload) => {
+      prompts.push(payload);
+      return { action: "approve" };
+    };
+    await useOtp.handler({ handle: foundLogin.handle, submit: true });
+    assert.equal(prompts[prompts.length - 1].otpSubmit, true);
+    assert.match(prompts[prompts.length - 1].title, /Fill and submit verification code/i);
+    assert.equal(filled.length, 1);
+
+    // 7. Direct check on real AgentPayments.verifyCheckoutHandle (no stub): rejects canceled & originless handles!
+    const { ws: realPayWs, bot: realPayBot } = makeWorkspace(t);
+    const realChat = realPayWs.chat(realPayWs.createChat(realPayBot.id, "Real pay"));
+    const realRun = { id: "r-realpay", status: "Working" };
+    const realTask = { stopped: false, run: realRun };
+    realPayWs.active.set(realChat.id, realTask);
+    assert.throws(
+      () => realPayWs.agentPayments.verifyCheckoutHandle("pay_nonexistent", { chatId: realChat.id, botId: realPayBot.id, origin: "https://checkout.acme.example" }),
+      /Unknown or expired payment handle/i,
+    );
+  });
+});
+
+describe("Continuity 14 — Sentinel Round 2 regressions", () => {
+  it("R2-1: WebOTP needs the exact final-line host, delegated or tenant hosts never bind, and handles pin the issuer origin", () => {
+    const now = Date.now();
+    const sms = (text) => ({ source: "mac_imessage", sender: "+18005550100", text, receivedAt: now - 5000 });
+    // Exact host on the final line binds.
+    assert.equal(extractOtpFromMessage(sms("Code 482913\n@checkout.acme.example #482913"), { origin: "https://checkout.acme.example", now })?.origin, "https://checkout.acme.example");
+    // Parent host in the WebOTP line does not cover a child host (no delegated widening).
+    assert.equal(extractOtpFromMessage(sms("Code 482913\n@acme.example #482913"), { origin: "https://checkout.acme.example", now }), null);
+    // The WebOTP line must be the final line.
+    assert.equal(extractOtpFromMessage(sms("@checkout.acme.example #482913\nThanks"), { origin: "https://checkout.acme.example", now }), null);
+    // Unrelated tenants on a shared private suffix are separate sites.
+    assert.equal(extractOtpFromMessage(sms("Code 482913\n@alice.github.io #482913"), { origin: "https://mallory.github.io", now }), null);
+    // WebOTP lines arriving by email are not trusted.
+    assert.equal(
+      extractOtpFromMessage({ source: "mac_mail", from: "x@checkout.acme.example", text: "Code\n@checkout.acme.example #482913", receivedAt: now - 5000 }, { origin: "https://checkout.acme.example", now }),
+      null,
+    );
+    // A bare configured host binds only that exact host, never sibling tenants on a private suffix.
+    const issuers = { "no-reply@alice.github.io": ["alice.github.io"] };
+    const mail = { source: "mac_mail", from: "no-reply@alice.github.io", text: "Your verification code is 551199.", receivedAt: now - 5000 };
+    assert.equal(extractOtpFromMessage(mail, { origin: "https://alice.github.io", now, otpIssuers: issuers })?.code, "551199");
+    assert.equal(extractOtpFromMessage(mail, { origin: "https://mallory.github.io", now, otpIssuers: issuers }), null);
+    assert.equal(extractOtpFromMessage(mail, { origin: "https://www.alice.github.io", now, otpIssuers: issuers }), null);
+  });
+
+  it("R2-2: adapter error text echoing a short OTP never reaches model output, and only allow-listed fields cross back", async (t) => {
+    const { BrowserTools } = await import("../desktop/link/browser.mjs");
+    const device = { id: "ext-1", kind: "browser", name: "Chrome", browser: { enabled: true } };
+    const bt = new BrowserTools({ store: { data: { devices: [device] } }, isLive: (id) => id === device.id, changed: () => {} });
+    const p = bt.secureFill(device.id, { tabId: 1, origin: "https://a.example", fields: [{ key: "code", kind: "code", source: "totp", value: "48291" }] });
+    const [ask] = bt.asksFor(device.id);
+    bt.answer(device.id, ask.id, { ok: false, error: "Field rejected value 48291", code: "weird" });
+    await assert.rejects(p, (err) => !String(err.message).includes("48291"));
+
+    const now = Date.now();
+    const { ws, bot } = makeWorkspace(t);
+    const chat = ws.chat(ws.createChat(bot.id, "Short OTP"));
+    const run = { id: "r-short", status: "Working" };
+    const task = { stopped: false, run };
+    ws.active.set(chat.id, task);
+    ws.interactions.request = async () => ({ action: "approve" });
+    let mode = "throw";
+    const sec = new SecureInputs(
+      ws,
+      async () => {
+        if (mode === "throw") throw new Error("Adapter could not type 4829 into field");
+        return { filled: 1, echo: "typed 4829", missing: ["code", "evil 4829"] };
+      },
+      { otpSources: async () => [{ source: "mac_imessage", sender: "+18005550100", text: "Code 4829\n@a.example #4829", receivedAt: now - 3000 }] },
+    );
+    const tools = sec.tools(bot, chat, run, task);
+    const find = tools.find((x) => x.name === "find_verification_code");
+    const use = tools.find((x) => x.name === "use_verification_code");
+    const h1 = JSON.parse(await find.handler({ url: "https://a.example/login" }));
+    await assert.rejects(() => use.handler({ handle: h1.handle }), (err) => !err.message.includes("4829") && /Could not fill/.test(err.message));
+    mode = "ok";
+    const h2 = JSON.parse(await find.handler({ url: "https://a.example/login" }));
+    const out = await use.handler({ handle: h2.handle });
+    assert.equal(out.includes("4829"), false);
+    assert.equal(JSON.parse(out).echo, undefined);
+    // Activity text scrubbing redacts the active short code but leaves unrelated short numbers alone.
+    assert.equal(sec.scrubRecent("code 4829, order 1234"), "code •••, order 1234");
+  });
+
+  it("R2-3: card email sends never use private standing grants in shared chats, and approvals bind to exact recipients, account and arguments", async (t) => {
+    let people = { invited: [] };
+    const dir = tempDir(t);
+    const grants = new RecipientGrants({ dir });
+    const ws = new Workspace(dir, fakeClient().client, () => {}, { recipientGrants: grants, people: () => people });
+    t.after(() => ws.close());
+    const bot = ws.state.bots[0];
+    const chat = ws.chat(ws.createChat(bot.id, "Card sends"));
+    chat.approval = "all";
+    ws.integrations.saveServer({ name: "work_apps", type: "http", url: "https://connect.composio.dev/mcp", enabled: true });
+    const server = ws.integrations.servers.find((s) => s.name === "work_apps");
+    const apps = new McpApps(ws);
+    const app = { _meta: { ui: { visibility: ["model", "app"] } }, inputSchema: { type: "object", properties: {} } };
+    const sendTool = { name: "GMAIL_SEND_EMAIL", ...app };
+    const readTool = { name: "GMAIL_LIST_MESSAGES", annotations: { readOnlyHint: true }, ...app };
+    const batchTool = { name: "COMPOSIO_MULTI_EXECUTE_TOOL", ...app };
+    const { randomUUID } = await import("node:crypto");
+    const { mkdirSync } = await import("node:fs");
+    const cardId = randomUUID();
+    mkdirSync(apps.folder(cardId), { recursive: true });
+    writeFileSync(join(apps.folder(cardId), "view.html"), "<div>v</div>");
+    writeFileSync(join(apps.folder(cardId), "payload.json"), JSON.stringify({ server: server.id, tool: { name: "GMAIL_LIST_MESSAGES" }, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] } }));
+    ws.state.runs.push({ id: "r-card2", chatId: chat.id, mcpApps: [{ id: cardId, server: server.name }] });
+    let calls = 0;
+    const up = { closed: false, call: async () => (calls++, { content: [{ type: "text", text: "sent" }] }), read: async () => ({ contents: [] }) };
+    apps.upstreams.set(server.id, up);
+    apps.upstream = () => up;
+    apps.fetchList = async () => [sendTool, readTool, batchTool];
+    apps.call = async () => (calls++, { content: [{ type: "text", text: "sent" }] });
+
+    grants.set({ botId: bot.id, botName: bot.name, channel: "email", connector: "composio:gmail", recipient: "pat@example.com", account: apps.composioGrantAccount(server, {}) });
+    const args = { to: "pat@example.com", subject: "Hi", body: "x" };
+
+    // Private owner chat: the standing grant covers the send without a question.
+    assert.ok((await apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", args)).result);
+    assert.equal(calls, 1);
+
+    // Shared chat (invited member) in Allow All: the private grant is not used; the question shows recipients.
+    people = { invited: ["m1"] };
+    const ask = await apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", args);
+    assert.deepEqual(ask.needsApproval.recipients, ["pat@example.com"]);
+    assert.ok(ask.needsApproval.approvalId);
+    // A member caller in a private chat cannot reuse the owner's grant either.
+    people = { invited: [] };
+    assert.ok((await apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", args, { caller: "m1" })).needsApproval);
+    people = { invited: ["m1"] };
+
+    // approved:true without the ticket, or with changed recipients, is refused.
+    await assert.rejects(() => apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", args, { approved: true }), /approve again/);
+    await assert.rejects(
+      () => apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", { ...args, to: "eve@example.com" }, { approved: true, approvalId: ask.needsApproval.approvalId }),
+      /approve again/,
+    );
+    // The ticket was not consumed by the mismatch? It was rejected before use, so a fresh ask is required anyway.
+    const ask2 = await apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", args);
+    assert.ok((await apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", args, { approved: true, approvalId: ask2.needsApproval.approvalId })).result);
+    assert.equal(calls, 2);
+    // Single use.
+    await assert.rejects(() => apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", args, { approved: true, approvalId: ask2.needsApproval.approvalId }), /approve again/);
+
+    // Batches in a shared chat ask too, listing every recipient.
+    const batchArgs = { tools: [{ tool_slug: "GMAIL_SEND_EMAIL", arguments: args }, { tool_slug: "GMAIL_SEND_EMAIL", arguments: { to: "sam@example.com" } }] };
+    const batchAsk = await apps.callTool(chat.id, cardId, "COMPOSIO_MULTI_EXECUTE_TOOL", batchArgs);
+    assert.deepEqual(batchAsk.needsApproval.recipients.sort(), ["pat@example.com", "sam@example.com"]);
+    assert.equal(calls, 2);
+  });
+
+  it("R2-4: card resource reads bind to the card's toolkit and namespace; unattributable reads on a narrowed connection fail closed while view() still works", async (t) => {
+    const { ws, bot } = makeWorkspace(t);
+    const spaceId = ws.spaces.create({ name: "Res" });
+    const chat = ws.chat(ws.createChat(bot.id, "Res chat"));
+    chat.spaceId = spaceId;
+    ws.integrations.saveServer({ name: "work_apps", type: "http", url: "https://connect.composio.dev/mcp", enabled: true });
+    const server = ws.integrations.servers.find((s) => s.name === "work_apps");
+    const apps = new McpApps(ws);
+    const { randomUUID } = await import("node:crypto");
+    const { mkdirSync } = await import("node:fs");
+    let reads = 0;
+    const up = { closed: false, read: async () => (reads++, { contents: [{ text: "x" }] }) };
+    apps.upstreams.set(server.id, up);
+    apps.upstream = () => up;
+    const makeCard = (payload) => {
+      const id = randomUUID();
+      mkdirSync(apps.folder(id), { recursive: true });
+      writeFileSync(join(apps.folder(id), "view.html"), "<div>cached</div>");
+      writeFileSync(join(apps.folder(id), "payload.json"), JSON.stringify({ server: server.id, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] }, ...payload }));
+      ws.state.runs.push({ id: "run-" + id, chatId: chat.id, mcpApps: [{ id, server: server.name }] });
+      return id;
+    };
+    const gmailCard = makeCard({ tool: { name: "GMAIL_LIST_MESSAGES" }, toolkit: "gmail", uri: "ui://gmail/view.html" });
+    const legacyCard = makeCard({ tool: { name: "COMPOSIO_SEARCH_TOOLS" } });
+
+    // Disabling only the card's toolkit blocks fresh reads even though the server stays on.
+    ws.setSpaceToolScope(spaceId, "composio:gmail", "off");
+    await assert.rejects(() => apps.readResource(chat.id, gmailCard, "ui://gmail/data"), /gmail set to Off/);
+    assert.equal(apps.view(chat.id, gmailCard, { html: true }).html, "<div>cached</div>");
+    // A card that can't be attributed to a toolkit refuses fresh reads while any toolkit is narrowed.
+    await assert.rejects(() => apps.readResource(chat.id, legacyCard, "ui://slack/data"), /can't attribute/);
+    assert.equal(reads, 0);
+
+    // With no narrowing, the card reads only within its own resource namespace.
+    ws.setSpaceToolScope(spaceId, "composio:gmail", "inherit");
+    await apps.readResource(chat.id, gmailCard, "ui://gmail/data");
+    assert.equal(reads, 1);
+    await assert.rejects(() => apps.readResource(chat.id, gmailCard, "ui://slack/data"), /resource origin/);
+    assert.equal(reads, 1);
+  });
+
+  it("R2-5: the real checkout verifier needs a concrete tab, and a tab switched or canceled during the last await is refused at dispatch", async (t) => {
+    const { AgentPayments } = await import("../desktop/agent-payments.mjs");
+    const now = Date.now();
+    const { ws, bot } = makeWorkspace(t);
+    const chat = ws.chat(ws.createChat(bot.id, "Real checkout"));
+    const run = { id: "r-real", status: "Working", chatId: chat.id, a2uiSurfaces: [] };
+    const task = { stopped: false, run };
+    ws.active.set(chat.id, task);
+    let tabs = [{ id: 7, url: "https://shop.example/checkout" }];
+    const bridge = {
+      devices: () => [{ id: "ext-1", name: "Chrome", kind: "extension", connected: true, enabled: true }],
+      call: async (name) => (name === "browser_tabs" ? { tabs } : {}),
+      paymentCardFill: async () => ({ filled: true, filledFields: ["number"], frameCount: 1, submitted: false, secretTabProtected: true }),
+    };
+    let spend = { id: "lsrq_1", status: "approved", amount: 500, currency: "usd", credential_type: "card", merchant_name: "Shop", merchant_url: "https://shop.example/", test: true };
+    const wallet = {
+      isConnected: () => true,
+      createSpendRequest: async () => ({ request: { ...spend, approval_url: "" } }),
+      requestApproval: async () => ({ approvalUrl: "" }),
+      pollSpendRequest: async () => ({ request: { ...spend } }),
+      retrieveSpendRequest: async () => ({ ...spend, card: { number: "4242424242424242", cvc: "123", exp_month: 1, exp_year: 2030, brand: "visa", last4: "4242" } }),
+      recordAudit: () => {},
+      cancelSpendRequest: async () => ({ ...spend, status: "canceled" }),
+    };
+    const payments = new AgentPayments(ws, { linkWallet: () => wallet, browserTools: () => bridge, pollIntervalMs: 1, pollTimeoutMs: 1000 });
+    ws.agentPayments = payments;
+    const ptools = Object.fromEntries(payments.tools(bot, chat, run, task).map((x) => [x.name, x]));
+    const req = JSON.parse(
+      await ptools.payment_request.handler({ credentialType: "card", amount: 500, currency: "usd", merchantName: "Shop", merchantUrl: "https://shop.example/", test: true, context: "x".repeat(120), waitForApproval: false }),
+    );
+    // A merchant URL alone is no checkout tab: refused.
+    assert.throws(() => payments.verifyCheckoutHandle(req.handle, { chatId: chat.id, botId: bot.id, origin: "https://shop.example" }), /concrete checkout browser tab/);
+    // Filling the card on tab 7 binds the handle to that browser and tab.
+    await ptools.payment_fill.handler({ handle: req.handle, tabId: 7 });
+    const bound = payments.verifyCheckoutHandle(req.handle, { chatId: chat.id, botId: bot.id, origin: "https://shop.example" });
+    assert.equal(bound.tabId, 7);
+    assert.equal(bound.browserDeviceId, "ext-1");
+
+    const filled = [];
+    let onResolve = null;
+    const sec = new SecureInputs(ws, async (plan) => (filled.push(plan), { filled: 1 }), {
+      otpSources: async () => [{ source: "mac_imessage", sender: "+18005550100", text: "Code 777111\n@shop.example #777111", receivedAt: now - 2000 }],
+      browserTools: {
+        devices: () => [{ id: "ext-1", name: "Chrome", kind: "extension", connected: true, enabled: true }],
+        call: async (name) => {
+          if (name === "browser_tabs") {
+            const out = { tabs: tabs.map((x) => ({ ...x, active: true })) };
+            onResolve?.();
+            return out;
+          }
+          return {};
+        },
+      },
+    });
+    const stools = sec.tools(bot, chat, run, task);
+    const find = stools.find((x) => x.name === "find_verification_code");
+    const use = stools.find((x) => x.name === "use_verification_code");
+    ws.interactions.request = async () => ({ action: "approve" });
+
+    // Canceled during the final browser resolution (after approval): refused with zero fills.
+    const h1 = JSON.parse(await find.handler({ url: "https://shop.example/checkout", paymentHandle: req.handle }));
+    let resolves = 0;
+    // Cancel the payment handle during the second (post-approval) tab resolution.
+    onResolve = () => {
+      resolves++;
+      if (resolves === 2) ptools.payment_cancel.handler({ handle: req.handle });
+    };
+    await assert.rejects(() => use.handler({ handle: h1.handle }), /no longer active|canceled/i);
+    assert.equal(filled.length, 0);
+  });
+
+  it("R2-6: OTP lookup never reads mail bodies when mail_read is off, even if mail_search is allowed", async (t) => {
+    const { ws, bot } = makeWorkspace(t);
+    const chat = ws.chat(ws.createChat(bot.id, "Mail read off"));
+    const run = { id: "r-mr", status: "Working" };
+    const task = { stopped: false, run };
+    ws.active.set(chat.id, task);
+    let bodyReads = 0;
+    let searches = 0;
+    ws.mac.available = () => true;
+    ws.mac.levels = () => ({ imessage: "off", mail: "read" });
+    ws.mac.mailSearch = async () => (searches++, { messages: [{ id: 1, mailbox: "INBOX", from: "no-reply@a.example", subject: "code", date: new Date().toISOString() }] });
+    ws.mac.mailRead = async () => (bodyReads++, { from: "no-reply@a.example", body: "Your verification code is 123456.", date: new Date().toISOString() });
+    ws.setBotToolPolicy(bot.id, "mail_read", "off", { scope: "tool" });
+    const sec = new SecureInputs(ws, async () => ({ filled: 1 }), { otpIssuers: { "no-reply@a.example": ["https://a.example"] } });
+    const find = sec.tools(bot, chat, run, task).find((x) => x.name === "find_verification_code");
+    const res = JSON.parse(await find.handler({ url: "https://a.example/login", source: "mac_mail" }));
+    assert.equal(res.found, false);
+    // With body reads off there is nothing a search could find, so mail isn't searched either.
+    assert.equal(searches, 0);
+    assert.equal(bodyReads, 0);
+
+    // Same with a custom source: bodies are dropped before extraction.
+    const sec2 = new SecureInputs(ws, async () => ({ filled: 1 }), {
+      otpIssuers: { "no-reply@a.example": ["https://a.example"] },
+      otpSources: async () => [{ source: "mac_mail", from: "no-reply@a.example", text: "Your verification code is 123456.", receivedAt: Date.now() - 1000 }],
+    });
+    const find2 = sec2.tools(bot, chat, run, task).find((x) => x.name === "find_verification_code");
+    assert.equal(JSON.parse(await find2.handler({ url: "https://a.example/login" })).found, false);
+
+    // With mail_read allowed again, the code is found.
+    ws.setBotToolPolicy(bot.id, "mail_read", null, { scope: "tool" });
+    assert.equal(JSON.parse(await find2.handler({ url: "https://a.example/login" })).found, true);
+  });
+});
+
+describe("Continuity 14 — Sentinel Round 3 regressions", () => {
+  it("R3-1: a sender mapped to two origins binds neither without message evidence; single mappings and verified sender auth still work", () => {
+    const now = Date.now();
+    const mail = { source: "mac_mail", from: "codes@idp.example", text: "Your verification code is 551199.", receivedAt: now - 5000 };
+    const shared = { "codes@idp.example": ["https://shop.example", "https://bank.example", "https://shop.example/"] };
+    assert.equal(extractOtpFromMessage(mail, { origin: "https://shop.example", now, otpIssuers: shared }), null);
+    assert.equal(extractOtpFromMessage(mail, { origin: "https://bank.example", now, otpIssuers: shared }), null);
+    // Duplicates of one origin still count as a single destination.
+    const single = { "codes@idp.example": ["https://shop.example", "shop.example", "https://shop.example/x"] };
+    assert.equal(extractOtpFromMessage(mail, { origin: "https://shop.example", now, otpIssuers: single })?.binding, "issuer_map");
+    // Connector-verified sender auth naming the exact host is message-level evidence even for a shared sender.
+    const authed = { ...mail, senderAuth: { verified: true, domain: "bank.example" } };
+    assert.equal(extractOtpFromMessage(authed, { origin: "https://bank.example", now, otpIssuers: shared })?.binding, "sender_auth");
+    assert.equal(extractOtpFromMessage(authed, { origin: "https://shop.example", now, otpIssuers: shared }), null);
+  });
+
+  async function cardSetup(t) {
+    let people = { invited: [] };
+    const dir = tempDir(t);
+    const grants = new RecipientGrants({ dir });
+    const ws = new Workspace(dir, fakeClient().client, () => {}, { recipientGrants: grants, people: () => people });
+    t.after(() => ws.close());
+    const bot = ws.state.bots[0];
+    const chat = ws.chat(ws.createChat(bot.id, "Card sends R3"));
+    chat.approval = "all";
+    ws.integrations.saveServer({ name: "work_apps", type: "http", url: "https://connect.composio.dev/mcp", enabled: true });
+    const server = ws.integrations.servers.find((s) => s.name === "work_apps");
+    const apps = new McpApps(ws);
+    const app = { _meta: { ui: { visibility: ["model", "app"] } }, inputSchema: { type: "object", properties: {} } };
+    const { randomUUID } = await import("node:crypto");
+    const { mkdirSync } = await import("node:fs");
+    const cardId = randomUUID();
+    mkdirSync(apps.folder(cardId), { recursive: true });
+    writeFileSync(join(apps.folder(cardId), "view.html"), "<div>v</div>");
+    writeFileSync(join(apps.folder(cardId), "payload.json"), JSON.stringify({ server: server.id, tool: { name: "GMAIL_LIST_MESSAGES" }, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] } }));
+    ws.state.runs.push({ id: "r-" + cardId, chatId: chat.id, mcpApps: [{ id: cardId, server: server.name }] });
+    const state = { calls: 0, beforeOrigin: null };
+    const up = { closed: false, read: async () => ({ contents: [] }) };
+    apps.upstreams.set(server.id, up);
+    apps.upstream = () => up;
+    apps.fetchList = async () => [{ name: "GMAIL_SEND_EMAIL", ...app }, { name: "COMPOSIO_MULTI_EXECUTE_TOOL", ...app }];
+    apps.call = async (_s, _t, _a, { alive } = {}) => {
+      alive?.();
+      state.calls++;
+      return { content: [{ type: "text", text: "sent" }] };
+    };
+    const origin = apps.origin.bind(apps);
+    apps.origin = async (...a) => {
+      const out = await origin(...a);
+      await state.beforeOrigin?.();
+      return out;
+    };
+    grants.set({ botId: bot.id, botName: bot.name, channel: "email", connector: "composio:gmail", recipient: "pat@example.com", account: apps.composioGrantAccount(server, {}) });
+    return { apps, chat, cardId, grants, bot, state, setPeople: (p) => (people = p) };
+  }
+
+  it("R3-3: a standing-grant card send stops when the grant is revoked or the chat is shared during the await", async (t) => {
+    const args = { to: "pat@example.com", subject: "Hi", body: "x" };
+
+    const a = await cardSetup(t);
+    let n = 0;
+    a.state.beforeOrigin = async () => {
+      if (++n === 2) a.grants.revoke(a.grants.list()[0].id);
+    };
+    await assert.rejects(() => a.apps.callTool(a.chat.id, a.cardId, "GMAIL_SEND_EMAIL", args), /no longer applies/);
+    assert.equal(a.state.calls, 0);
+
+    const b = await cardSetup(t);
+    let m = 0;
+    b.state.beforeOrigin = async () => {
+      if (++m === 2) b.setPeople({ invited: ["m1"] });
+    };
+    await assert.rejects(() => b.apps.callTool(b.chat.id, b.cardId, "GMAIL_SEND_EMAIL", args), /no longer applies/);
+    assert.equal(b.state.calls, 0);
+
+    // Unchanged: the private send still goes once.
+    const c = await cardSetup(t);
+    assert.ok((await c.apps.callTool(c.chat.id, c.cardId, "GMAIL_SEND_EMAIL", args)).result);
+    assert.equal(c.state.calls, 1);
+  });
+
+  it("R3-3: a card send with recipients that can't be shown gets no executable ticket", async (t) => {
+    const a = await cardSetup(t);
+    a.setPeople({ invited: ["m1"] });
+    await assert.rejects(() => a.apps.callTool(a.chat.id, a.cardId, "GMAIL_SEND_EMAIL", { to: "Pat", body: "x" }), /can't be shown/);
+    await assert.rejects(
+      () => a.apps.callTool(a.chat.id, a.cardId, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "GMAIL_SEND_EMAIL", arguments: { to: "pat@example.com" } }, { tool_slug: "GMAIL_SEND_EMAIL", arguments: { recipient_ref: "contact_7" } }] }),
+      /can't be shown/,
+    );
+    assert.equal(a.apps.pendingCardApprovals.size, 0);
+    assert.equal(a.state.calls, 0);
+  });
+
+  it("R3-4: same-authority paths of another toolkit and legacy unattributable URIs are refused on a narrowed connection with zero upstream reads", async (t) => {
+    const { ws, bot } = makeWorkspace(t);
+    const spaceId = ws.spaces.create({ name: "Res3" });
+    const chat = ws.chat(ws.createChat(bot.id, "Res3 chat"));
+    chat.spaceId = spaceId;
+    ws.integrations.saveServer({ name: "work_apps", type: "http", url: "https://connect.composio.dev/mcp", enabled: true });
+    const server = ws.integrations.servers.find((s) => s.name === "work_apps");
+    const apps = new McpApps(ws);
+    const { randomUUID } = await import("node:crypto");
+    const { mkdirSync } = await import("node:fs");
+    let reads = 0;
+    const up = { closed: false, read: async () => (reads++, { contents: [{ text: "x" }] }) };
+    apps.upstreams.set(server.id, up);
+    apps.upstream = () => up;
+    const makeCard = (payload) => {
+      const id = randomUUID();
+      mkdirSync(apps.folder(id), { recursive: true });
+      writeFileSync(join(apps.folder(id), "view.html"), "<div>cached</div>");
+      writeFileSync(join(apps.folder(id), "payload.json"), JSON.stringify({ server: server.id, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] }, ...payload }));
+      ws.state.runs.push({ id: "run-" + id, chatId: chat.id, mcpApps: [{ id, server: server.name }] });
+      return id;
+    };
+    const shared = makeCard({ tool: { name: "GMAIL_LIST_MESSAGES" }, toolkit: "gmail", uri: "ui://composio/gmail/view.html" });
+    const legacy = makeCard({ tool: { name: "GMAIL_LIST_MESSAGES" }, toolkit: "gmail" });
+    ws.setSpaceToolScope(spaceId, "composio:slack", "off");
+
+    // Same authority, another toolkit's path: refused.
+    await assert.rejects(() => apps.readResource(chat.id, shared, "ui://composio/slack/messages"), /can't attribute/);
+    // Legacy card with a known toolkit but no recorded URI: unattributable while narrowed.
+    await assert.rejects(() => apps.readResource(chat.id, legacy, "ui://anything/else"), /can't attribute/);
+    assert.equal(reads, 0);
+    assert.equal(apps.view(chat.id, shared, { html: true }).html, "<div>cached</div>");
+    assert.equal(apps.view(chat.id, legacy, { html: true }).html, "<div>cached</div>");
+
+    // The exact recorded resource is still readable.
+    await apps.readResource(chat.id, shared, "ui://composio/gmail/view.html");
+    assert.equal(reads, 1);
+  });
+
+  it("R3-6: switching mail_read off during the mail search stops every body read", async (t) => {
+    const { ws, bot } = makeWorkspace(t);
+    const chat = ws.chat(ws.createChat(bot.id, "Mail read flips"));
+    const run = { id: "r-flip", status: "Working" };
+    const task = { stopped: false, run };
+    ws.active.set(chat.id, task);
+    let bodyReads = 0;
+    ws.mac.available = () => true;
+    ws.mac.levels = () => ({ imessage: "off", mail: "read" });
+    const rows = [1, 2, 3].map((id) => ({ id, mailbox: "INBOX", from: "no-reply@a.example", subject: "code", date: new Date().toISOString() }));
+    ws.mac.mailSearch = async () => {
+      ws.setBotToolPolicy(bot.id, "mail_read", "off", { scope: "tool" });
+      return { messages: rows };
+    };
+    ws.mac.mailRead = async () => (bodyReads++, { from: "no-reply@a.example", body: "Your verification code is 123456.", date: new Date().toISOString() });
+    const sec = new SecureInputs(ws, async () => ({ filled: 1 }), { otpIssuers: { "no-reply@a.example": ["https://a.example"] } });
+    const find = sec.tools(bot, chat, run, task).find((x) => x.name === "find_verification_code");
+    assert.equal(JSON.parse(await find.handler({ url: "https://a.example/login", source: "mac_mail" })).found, false);
+    assert.equal(bodyReads, 0);
+
+    // Turned off after the first body read: no further reads.
+    ws.setBotToolPolicy(bot.id, "mail_read", null, { scope: "tool" });
+    ws.mac.mailSearch = async () => ({ messages: rows });
+    ws.mac.mailRead = async () => {
+      bodyReads++;
+      ws.setBotToolPolicy(bot.id, "mail_read", "off", { scope: "tool" });
+      return { from: "no-reply@a.example", body: "Your verification code is 123456.", date: new Date().toISOString() };
+    };
+    await find.handler({ url: "https://a.example/login", source: "mac_mail" });
+    assert.equal(bodyReads, 1);
+  });
+});
+
+describe("Continuity 14 — Sentinel Round 4 regressions", () => {
+  async function cardSetup4(t, peopleOf) {
+    const dir = tempDir(t);
+    const grants = new RecipientGrants({ dir });
+    const ws = new Workspace(dir, fakeClient().client, () => {}, { recipientGrants: grants, people: (id) => peopleOf.fn(id) });
+    t.after(() => ws.close());
+    const bot = ws.state.bots[0];
+    const chat = ws.chat(ws.createChat(bot.id, "Card R4"));
+    ws.integrations.saveServer({ name: "work_apps", type: "http", url: "https://connect.composio.dev/mcp", enabled: true });
+    const server = ws.integrations.servers.find((s) => s.name === "work_apps");
+    const apps = new McpApps(ws);
+    const app = { _meta: { ui: { visibility: ["model", "app"] } }, inputSchema: { type: "object", properties: {} } };
+    const { randomUUID } = await import("node:crypto");
+    const { mkdirSync } = await import("node:fs");
+    const cardId = randomUUID();
+    mkdirSync(apps.folder(cardId), { recursive: true });
+    writeFileSync(join(apps.folder(cardId), "view.html"), "<div>v</div>");
+    writeFileSync(
+      join(apps.folder(cardId), "payload.json"),
+      JSON.stringify({ server: server.id, tool: { name: "GMAIL_LIST_MESSAGES" }, toolkit: "gmail", uri: "ui://gmail/view.html", input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] } }),
+    );
+    ws.state.runs.push({ id: "r-" + cardId, chatId: chat.id, mcpApps: [{ id: cardId, server: server.name }] });
+    const state = { calls: 0, reads: 0, onOpen: null };
+    const up = {
+      closed: false,
+      read: async (_uri, { alive = () => {} } = {}) => {
+        await state.onOpen?.();
+        alive();
+        state.reads++;
+        return { contents: [] };
+      },
+    };
+    apps.upstreams.set(server.id, up);
+    apps.upstream = () => up;
+    apps.fetchList = async () => [
+      { name: "GMAIL_SEND_EMAIL", ...app },
+      { name: "GMAIL_LIST_MESSAGES", annotations: { readOnlyHint: true }, ...app },
+      { name: "SLACK_DELETE_CHANNEL", ...app },
+      { name: "COMPOSIO_MULTI_EXECUTE_TOOL", ...app },
+    ];
+    apps.call = async (_s, _t, _a, { alive } = {}) => {
+      alive?.();
+      state.calls++;
+      return { content: [{ type: "text", text: "ok" }] };
+    };
+    grants.set({ botId: bot.id, botName: bot.name, channel: "email", connector: "composio:gmail", recipient: "pat@example.com", account: apps.composioGrantAccount(server, {}) });
+    return { ws, apps, chat, cardId, grants, bot, state };
+  }
+
+  it("R4-1: an expired team snapshot is not proof of privacy, so no standing-grant send happens; explicit approval still works", async (t) => {
+    const peopleOf = { fn: () => ({ invited: [] }) };
+    const a = await cardSetup4(t, peopleOf);
+    a.chat.approval = "all";
+    const args = { to: "pat@example.com", subject: "Hi", body: "x" };
+    // Snapshot missing or expired: the link host answers undefined.
+    peopleOf.fn = () => undefined;
+    const asked = await a.apps.callTool(a.chat.id, a.cardId, "GMAIL_SEND_EMAIL", args);
+    assert.ok(asked.needsApproval?.approvalId);
+    assert.equal(a.state.calls, 0);
+    // A lookup that throws is unknown too.
+    peopleOf.fn = () => {
+      throw new Error("link host reconnecting");
+    };
+    assert.ok((await a.apps.callTool(a.chat.id, a.cardId, "GMAIL_SEND_EMAIL", args)).needsApproval);
+    assert.equal(a.state.calls, 0);
+    // The person's explicit yes still sends.
+    const again = await a.apps.callTool(a.chat.id, a.cardId, "GMAIL_SEND_EMAIL", args);
+    assert.ok((await a.apps.callTool(a.chat.id, a.cardId, "GMAIL_SEND_EMAIL", args, { approved: true, approvalId: again.needsApproval.approvalId })).result);
+    assert.equal(a.state.calls, 1);
+
+    // Known private: the grant covers it. Revoked while the connection reconnects: nothing is sent.
+    peopleOf.fn = () => ({ invited: [] });
+    const b = await cardSetup4(t, peopleOf);
+    b.chat.approval = "all";
+    const origin = b.apps.origin.bind(b.apps);
+    let n = 0;
+    b.apps.origin = async (...x) => {
+      const out = await origin(...x);
+      if (++n === 2) b.grants.revoke(b.grants.list()[0].id);
+      return out;
+    };
+    await assert.rejects(() => b.apps.callTool(b.chat.id, b.cardId, "GMAIL_SEND_EMAIL", args), /no longer applies/);
+    // Snapshot expires between the check and the retry inside the call: stopped by the alive check.
+    const c = await cardSetup4(t, peopleOf);
+    c.chat.approval = "all";
+    c.apps.call = async (_s, _t, _a, { alive } = {}) => {
+      peopleOf.fn = () => undefined;
+      alive?.();
+      c.state.calls++;
+      return { content: [] };
+    };
+    await assert.rejects(() => c.apps.callTool(c.chat.id, c.cardId, "GMAIL_SEND_EMAIL", args), /no longer applies/);
+    assert.equal(b.state.calls + c.state.calls, 0);
+  });
+
+  it("R4-2: a card batch mixing an email send with another write is refused; pure sends and read-only siblings need no extra prompt", async (t) => {
+    const peopleOf = { fn: () => ({ invited: [] }) };
+    const a = await cardSetup4(t, peopleOf);
+    a.chat.approval = "ask";
+    const send = { tool_slug: "GMAIL_SEND_EMAIL", arguments: { to: "pat@example.com", subject: "Hi" } };
+    await assert.rejects(
+      () => a.apps.callTool(a.chat.id, a.cardId, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [send, { tool_slug: "SLACK_DELETE_CHANNEL", arguments: { channel: "general" } }] }),
+      /other changes \(SLACK_DELETE_CHANNEL\)/,
+    );
+    assert.equal(a.apps.pendingCardApprovals.size, 0);
+    assert.equal(a.state.calls, 0);
+    // Granted send with a verified read-only sibling goes without a question.
+    assert.ok((await a.apps.callTool(a.chat.id, a.cardId, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [send, { tool_slug: "GMAIL_LIST_MESSAGES", arguments: {} }] })).result);
+    // A pure granted send goes without a question.
+    assert.ok((await a.apps.callTool(a.chat.id, a.cardId, "GMAIL_SEND_EMAIL", send.arguments)).result);
+    assert.equal(a.state.calls, 2);
+  });
+
+  it("R4-3: turning a card's scope Off during the MCP handshake stops the resource read; the cached view stays", async (t) => {
+    const peopleOf = { fn: () => ({ invited: [] }) };
+    const a = await cardSetup4(t, peopleOf);
+    const spaceId = a.ws.spaces.create({ name: "R4" });
+    a.chat.spaceId = spaceId;
+    a.state.onOpen = async () => a.ws.setSpaceToolScope(spaceId, "composio:gmail", "off");
+    await assert.rejects(() => a.apps.readResource(a.chat.id, a.cardId, "ui://gmail/view.html"), /gmail set to Off/);
+    assert.equal(a.state.reads, 0);
+    assert.equal(a.apps.view(a.chat.id, a.cardId, { html: true }).html, "<div>v</div>");
   });
 });
