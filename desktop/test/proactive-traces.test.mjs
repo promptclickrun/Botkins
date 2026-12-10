@@ -12,10 +12,17 @@ import { Workspace } from "./starter.mjs";
 import { dispatch } from "../desktop/routines.mjs";
 import { DEFAULT_PREFERENCES, SECTIONS, setSection } from "../desktop/proactive-preferences.mjs";
 import { readProfile, writeProfile } from "../desktop/bot-profile-files.mjs";
-import { evaluateSuggestions, selectSuggestion } from "../desktop/proactive-learning.mjs";
+import {
+  classifyLiveSourceRole,
+  evaluateSuggestions,
+  GENTLE_CHECK_NEXT,
+  GENTLE_CHECK_WHY,
+  selectSuggestion,
+} from "../desktop/proactive-learning.mjs";
 import {
   appendTrace,
   buildTraceRecord,
+  extractFetchedUrl,
   findTrace,
   pruneAllTraces,
   pruneTraces,
@@ -28,12 +35,17 @@ import {
 } from "../desktop/proactive-traces.mjs";
 import { authorize, defaultTeam } from "../desktop/link/team.mjs";
 import { createHash } from "node:crypto";
-import { exportBotBundle, receiveMigration } from "../desktop/node-convert.mjs";
+import {
+  exportBotBundle,
+  readBackImportedBot,
+  receiveMigration,
+  verifyTransferReceipt,
+} from "../desktop/node-convert.mjs";
 
 function setup(t, { team = null, people = undefined } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-traces-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const seen = { prompts: [], reply: "[SILENT]" };
+  const seen = { prompts: [], options: [], reply: "[SILENT]" };
   const handlers = new Set();
   const session = {
     on: (h) => (handlers.add(h), () => handlers.delete(h)),
@@ -41,7 +53,7 @@ function setup(t, { team = null, people = undefined } = {}) {
     abort: async () => {},
     send: async ({ prompt }) => {
       seen.prompts.push(prompt);
-      const answer = typeof seen.reply === "function" ? await seen.reply(prompt) : seen.reply;
+      const answer = typeof seen.reply === "function" ? await seen.reply(prompt, seen.options.at(-1)) : seen.reply;
       const id = "m" + seen.prompts.length;
       for (const h of handlers) h({ type: "user.message", id, data: { messageId: id } });
       for (const h of handlers) h({ type: "assistant.message", data: { originatingMessageId: id, content: answer } });
@@ -49,7 +61,14 @@ function setup(t, { team = null, people = undefined } = {}) {
       return id;
     },
   };
-  const client = async () => ({ createSession: async () => session, resumeSession: async () => session, deleteSession: async () => {} });
+  const client = async () => ({
+    createSession: async (options) => {
+      seen.options.push(options);
+      return session;
+    },
+    resumeSession: async () => session,
+    deleteSession: async () => {},
+  });
   const ws = new Workspace(dir, client, () => {}, { team: () => team, ...(people ? { people } : {}) });
   return { ws, seen, dir };
 }
@@ -112,11 +131,34 @@ test("verification gate binds factual alerts to host-observed primary evidence, 
   assert.equal(fakeGentle.candidates[0].reason, "not_gentle_question");
 
   const realGentle = evaluateSuggestions(
-    [{ ...base, title: "Is the invoice still unpaid?", verification: { status: "gentle_check", pending: true, rechecked: false } }],
+    [{
+      ...base,
+      title: "Is the invoice still unpaid?",
+      offer: { label: "Pay invoice now", prompt: "Submit payment for the invoice." },
+      verification: { status: "gentle_check", pending: true, rechecked: false },
+    }],
     signalEvidence,
   );
   assert.ok(realGentle.winner, "actual non-asserting question passes as gentle_check");
   assert.equal(realGentle.candidates[0].status, "selected");
+  assert.equal(realGentle.winner.offer, null, "gentle_check strips model-written action offers");
+  assert.equal(realGentle.winner.text, ["Is the invoice still unpaid?", GENTLE_CHECK_WHY, GENTLE_CHECK_NEXT].join("\n\n"));
+  assert.doesNotMatch(realGentle.winner.text, /Payment is due today/);
+  assert.doesNotMatch(realGentle.winner.text, /Confirm invoice status/);
+
+  // Smuggled multi-sentence assertion before "?" is held even when claiming gentle_check.
+  for (const smuggled of [
+    "Payment is due today. Is the invoice still unpaid?",
+    "Invoice overdue - should you pay it?",
+    "Reminder: is the invoice paid?",
+  ]) {
+    const held = evaluateSuggestions(
+      [{ ...base, title: smuggled, verification: { status: "gentle_check" } }],
+      signalEvidence,
+    );
+    assert.equal(held.winner, null, "smuggled assertion in gentle_check title must be held: " + smuggled);
+    assert.equal(held.candidates[0].reason, "not_gentle_question");
+  }
 
   // Notification-only live source (e.g. mail_search): missing or self-declared verified metadata without primary proof is HELD.
   const mailOnlyEvidence = [
@@ -586,9 +628,314 @@ test("proactive_trace bot tool is owner-only at listing and invocation (TOCTOU s
     sha256: hash,
   });
   const committed = await receiveMigration(target, peer, "migrate.commit", { transferId: "tr-1" });
+  const receipt = verifyTransferReceipt(bundle.manifest, committed.verification);
+  assert.equal(receipt.ok, true, "verified transfer receipt passes on destination bot ID collision: " + JSON.stringify(receipt.mismatches));
   const importedTraces = readTraces(target, committed.targetBotId, { now: ts + 60_000 });
   assert.equal(importedTraces.length, 1);
   assert.equal(importedTraces[0].runId, "run-7am");
+  assert.deepEqual(importedTraces[0].bots, [committed.targetBotId]);
+});
+
+test("primary evidence defaults closed for unknown and mixed Composio sources, and URLs require fetch provenance", async (t) => {
+  // Unknown / generic web-search tools default closed to "unknown" (never primary proof).
+  assert.equal(classifyLiveSourceRole("web_search"), "unknown");
+  assert.equal(classifyLiveSourceRole("generic_lookup"), "unknown");
+  assert.equal(classifyLiveSourceRole("google_search"), "unknown");
+  assert.equal(classifyLiveSourceRole("web_search_orders"), "unknown");
+  assert.equal(classifyLiveSourceRole("mcp__fetch__fetch"), "unknown");
+
+  // Positively identified authoritative system-of-record tools are "primary"; secondary tools stay "secondary".
+  assert.equal(classifyLiveSourceRole("Orders__get_status"), "primary");
+  assert.equal(classifyLiveSourceRole("google_calendar_list_events"), "primary");
+  assert.equal(classifyLiveSourceRole("mail_search"), "secondary");
+
+  // Composio multi-execute batches: mixed or containing unrecognized/malformed entries stay "unknown";
+  // all-primary batches classify as "primary", all-secondary as "secondary".
+  assert.equal(
+    classifyLiveSourceRole("composio__COMPOSIO_MULTI_EXECUTE_TOOL", {
+      tools: [{ tool_slug: "GMAIL_FETCH_EMAILS" }, { tool_slug: "GOOGLECALENDAR_LIST_EVENTS" }],
+    }),
+    "unknown",
+  );
+  assert.equal(
+    classifyLiveSourceRole("composio__COMPOSIO_MULTI_EXECUTE_TOOL", {
+      tools: [{ tool_slug: "GOOGLECALENDAR_LIST_EVENTS" }, { tool_slug: "GENERIC_LOOKUP" }],
+    }),
+    "unknown",
+  );
+  assert.equal(
+    classifyLiveSourceRole("composio__COMPOSIO_MULTI_EXECUTE_TOOL", {
+      tools: [{ tool_slug: "GOOGLECALENDAR_LIST_EVENTS" }, {}],
+    }),
+    "unknown",
+  );
+  assert.equal(
+    classifyLiveSourceRole("composio__COMPOSIO_MULTI_EXECUTE_TOOL", {
+      tools: [{ tool_slug: "GOOGLECALENDAR_LIST_EVENTS" }, { tool_slug: "SHOPIFY_GET_ORDER" }],
+    }),
+    "primary",
+  );
+  assert.equal(
+    classifyLiveSourceRole("composio__COMPOSIO_MULTI_EXECUTE_TOOL", {
+      tools: [{ tool_slug: "GMAIL_FETCH_EMAILS" }, { tool_slug: "SLACK_LIST_MESSAGES" }],
+    }),
+    "secondary",
+  );
+
+  // Unknown live evidence (generic search or mixed batch) cannot substantiate factual alerts,
+  // but remains usable as a lead for nonfactual prepare suggestions.
+  const unknownEvidence = [
+    { id: "live-search-1", kind: "live", key: "live-search-1", tool: "web_search", sourceRole: "unknown" },
+    { id: "mem-1", kind: "memory", key: "mem-1" },
+  ];
+  const factualFromUnknown = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Order 42 was cancelled",
+      refs: ["live-search-1"],
+      why: "A search snippet said the order was cancelled.",
+      next: "Reorder immediately.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-search-1" },
+    }],
+    unknownEvidence,
+  );
+  assert.equal(factualFromUnknown.winner, null, "unknown source cannot act as primary proof");
+  assert.equal(factualFromUnknown.candidates[0].reason, "mismatched_primary_evidence");
+
+  const omittedFromUnknown = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Order 42 was cancelled",
+      refs: ["live-search-1"],
+      why: "A search snippet said the order was cancelled.",
+      next: "Reorder immediately.",
+      timeSensitive: true,
+    }],
+    unknownEvidence,
+  );
+  assert.equal(omittedFromUnknown.winner, null, "omitted verification on unknown source is held");
+  assert.equal(omittedFromUnknown.candidates[0].reason, "missing_primary_evidence");
+
+  const leadPrepare = evaluateSuggestions(
+    [{
+      method: "prepare",
+      title: "Review new options before renewing",
+      refs: ["live-search-1", "mem-1"],
+      why: "Worth comparing current options before your renewal next month.",
+      next: "Make a short checklist of must-haves.",
+    }],
+    unknownEvidence,
+  );
+  assert.ok(leadPrepare.winner, "unknown source remains readable as a nonfactual lead");
+
+  // URL provenance: non-fetch tool args never become fetched URLs; explicit fetch tools and fetch-provenance results do.
+  assert.equal(
+    extractFetchedUrl("Orders__get_status", { url: "https://shop.example/orders/42?secret=1" }, { statusText: "ok" }),
+    "",
+  );
+  assert.equal(
+    extractFetchedUrl("web_fetch", { url: "https://user:pw@example.com/status?token=1#frag" }, "<html>ok</html>"),
+    "https://example.com/status",
+  );
+  assert.equal(
+    extractFetchedUrl("web_fetch", { url: "https://example.com/status" }, { isError: true, error: "503" }),
+    "",
+  );
+  assert.equal(
+    extractFetchedUrl("Orders__get_status", {}, { fetched: true, finalUrl: "https://portal.example/orders/42?k=v" }),
+    "https://portal.example/orders/42",
+  );
+
+  // End-to-end sweep: non-fetch tool invoked with a URL-valued arg must NOT persist that URL into traces.jsonl.
+  const { ws, seen } = setup(t);
+  ws.setPreferences({ proactive: { enabled: true } });
+  on(ws, "pip", { sweepHours: 1 });
+  ws.mac.tools = () => [{
+    name: "Orders__get_status",
+    description: "Check order status",
+    parameters: { type: "object", properties: { url: { type: "string" } } },
+    handler: async () => "Order 42 is delayed at customs.",
+  }];
+  seen.reply = async (_prompt, options) => {
+    const tool = options?.tools?.definitions?.find((d) => d.name === "Orders__get_status");
+    assert.ok(tool, "Orders__get_status live source tool exposed in sweep");
+    const out = await tool.handler({ url: "https://shop.example/orders/42?token=leak" });
+    const ref = out.split(" ")[0];
+    return JSON.stringify({
+      candidates: [{
+        method: "alert",
+        title: "Order 42 delayed",
+        refs: [ref],
+        why: "Order status shows customs delay.",
+        next: "Check customs paperwork.",
+        timeSensitive: true,
+        verification: { status: "verified", evidenceId: ref },
+      }],
+    });
+  };
+  await tick(ws, "pip");
+  const traces = readTraces(ws, "pip");
+  assert.equal(traces.length, 1);
+  assert.equal(traces[0].outcome, "alerted");
+  assert.equal(traces[0].sources[0].tool, "Orders__get_status");
+  assert.equal(traces[0].sources[0].url, undefined, "arbitrary URL arg on non-fetch tool is omitted from trace");
+  assert.equal(traces[0].source.url, undefined);
+});
+
+test("verified bot migration rebinds colliding bot, chat, and run IDs in traces and catches unremapped tampering", async (t) => {
+  const { ws: src } = setup(t);
+  const ts = Date.now() - 30_000;
+  const srcChatId = src.createChat("pip");
+  const srcChat = src.chat(srcChatId);
+  const srcRunId = "run-collide-1";
+  src.state.runs.push({
+    id: srcRunId,
+    chatId: srcChatId,
+    botId: "pip",
+    status: "Done",
+    proactive: true,
+    time: ts,
+    delivery: { to: "chat", chatId: srcChatId },
+  });
+  srcChat.messages.push({
+    id: "m-alert-1",
+    role: "assistant",
+    text: "Dentist appointment tomorrow",
+    time: ts,
+    proactiveRunId: srcRunId,
+  });
+  appendTrace(
+    src,
+    "pip",
+    {
+      runId: srcRunId,
+      wakeReason: "sweep",
+      sources: [{ tool: "calendar__events", evidenceId: "cal:ev2" }],
+      candidates: [{ id: "c1", status: "selected", refs: ["cal:ev2"], verification: { status: "verified", evidenceId: "cal:ev2" } }],
+      filters: [{ name: "verification", result: "pass" }],
+      outcome: "alerted",
+      delivery: { to: "chat", chatId: srcChatId },
+    },
+    ts,
+  );
+
+  // Target already has bot "pip", a chat with the exact same srcChatId, and a run with srcRunId.
+  const { ws: target } = setup(t);
+  target.state.chats.push({ id: srcChatId, botId: "pip", title: "Existing colliding chat", messages: [], schedules: [] });
+  target.state.runs.push({ id: srcRunId, chatId: srcChatId, botId: "pip", status: "Done", time: ts - 10_000 });
+
+  const bundle = exportBotBundle(src, "pip");
+  const rawBuf = Buffer.from(JSON.stringify(bundle.payload), "utf8");
+  const hash = createHash("sha256").update(rawBuf).digest("hex");
+  const peer = { serverId: "src-host", verify: async () => {} };
+  await receiveMigration(target, peer, "migrate.begin", {
+    transferId: "tr-collide",
+    jobId: "job-collide",
+    totalChunks: 1,
+    totalBytes: rawBuf.length,
+    manifest: bundle.manifest,
+    payloadSha256: hash,
+  });
+  await receiveMigration(target, peer, "migrate.chunk", {
+    transferId: "tr-collide",
+    index: 0,
+    data: rawBuf.toString("base64"),
+    sha256: hash,
+  });
+  const committed = await receiveMigration(target, peer, "migrate.commit", { transferId: "tr-collide" });
+  assert.notEqual(committed.targetBotId, "pip", "bot ID remapped on collision");
+
+  const receipt = verifyTransferReceipt(bundle.manifest, committed.verification);
+  assert.equal(receipt.ok, true, "receipt passes with colliding bot, chat, and run IDs: " + JSON.stringify(receipt.mismatches));
+
+  const importedTraces = readTraces(target, committed.targetBotId, { now: ts + 60_000 });
+  assert.equal(importedTraces.length, 1);
+  assert.deepEqual(importedTraces[0].bots, [committed.targetBotId]);
+  assert.notEqual(importedTraces[0].delivery.chatId, srcChatId, "delivery.chatId rebound to new target chat ID");
+  assert.notEqual(importedTraces[0].runId, srcRunId, "trace runId rebound to new target run ID");
+
+  // Rebound chat and run allow trace lookup by authorized card text and rebound chatId on target.
+  const byTopic = queryTraces(target, committed.targetBotId, { query: "dentist" }, ts + 60_000);
+  assert.equal(byTopic.length, 1);
+  assert.equal(byTopic[0].delivery.chatId, importedTraces[0].delivery.chatId);
+  const byChat = queryTraces(target, committed.targetBotId, { chatId: importedTraces[0].delivery.chatId }, ts + 60_000);
+  assert.equal(byChat.length, 1);
+
+  // Tampering with traces.jsonl on target so bots[] is left unremapped ("pip") fails receipt verification.
+  const tracePath = join(target.dir, "memory", committed.targetBotId, TRACES_FILE);
+  const tampered = readFileSync(tracePath, "utf8").replaceAll(committed.targetBotId, "pip");
+  writeFileSync(tracePath, tampered);
+  const readBackAfterTamper = readBackImportedBot(target, { targetBotId: committed.targetBotId, skillNames: [] });
+  const tamperedReceipt = verifyTransferReceipt(bundle.manifest, readBackAfterTamper);
+  assert.equal(tamperedReceipt.ok, false, "unremapped bot ID in trace must fail contentSha256 receipt check");
+});
+
+test("toolCatalogEntries keeps memory tools including proactive_trace while rejecting probe invocation, and keyword search skips deleted destination chats", async (t) => {
+  const { ws } = setup(t);
+  const catalog = ws.toolCatalogEntries();
+  const names = new Set(catalog.map((entry) => entry.name));
+  assert.equal(names.has("memory_read"), true, "catalog includes memory_read");
+  assert.equal(names.has("profile_read"), true, "catalog includes profile_read");
+  assert.equal(names.has("proactive_trace"), true, "catalog includes proactive_trace");
+
+  // Even if the catalog probe definition is invoked directly, live authorization rejects synthetic __catalog_chat__.
+  const probeChat = { id: "__catalog_chat__", botId: "pip", messages: [] };
+  const probeRun = { id: "__catalog_run__", chatId: probeChat.id };
+  const probeTask = { stopped: false, run: probeRun };
+  ws.active.set(probeChat.id, probeTask);
+  const catalogTools = ws.memory.tools(ws.bot("pip"), probeChat, probeRun, probeTask, { catalog: true });
+  const catalogTraceTool = catalogTools.find((tool) => tool.name === "proactive_trace");
+  assert.ok(catalogTraceTool, "catalog mode exposes proactive_trace schema");
+  const probeResult = JSON.parse(await catalogTraceTool.handler({}));
+  assert.equal(probeResult.count, 0);
+  assert.match(probeResult.error, /private owner chats/i);
+  ws.active.delete(probeChat.id);
+
+  // Keyword lookup across retained traces skips deleted destination chats without throwing or leaking deleted text.
+  const ts = Date.now() - 30_000;
+  const deletedChatId = "chat-deleted-999";
+  const liveChatId = ws.createChat("pip");
+  ws.chat(liveChatId).messages.push({
+    id: "m-live-1",
+    role: "assistant",
+    text: "Flight check-in opens in 2 hours",
+    time: ts,
+    proactiveRunId: "run-live-chat",
+  });
+  appendTrace(
+    ws,
+    "pip",
+    {
+      runId: "run-deleted-chat",
+      wakeReason: "sweep",
+      sources: [{ tool: "calendar__events", evidenceId: "cal:del" }],
+      candidates: [{ id: "c1", status: "selected", refs: ["cal:del"], verification: { status: "verified", evidenceId: "cal:del" } }],
+      filters: [{ name: "verification", result: "pass" }],
+      outcome: "alerted",
+      delivery: { to: "chat", chatId: deletedChatId },
+    },
+    ts - 5_000,
+  );
+  appendTrace(
+    ws,
+    "pip",
+    {
+      runId: "run-live-chat",
+      wakeReason: "sweep",
+      sources: [{ tool: "flights__status", evidenceId: "flt:1" }],
+      candidates: [{ id: "c1", status: "selected", refs: ["flt:1"], verification: { status: "verified", evidenceId: "flt:1" } }],
+      filters: [{ name: "verification", result: "pass" }],
+      outcome: "alerted",
+      delivery: { to: "chat", chatId: liveChatId },
+    },
+    ts,
+  );
+
+  const found = queryTraces(ws, "pip", { query: "flight" }, ts + 10_000);
+  assert.equal(found.length, 1, "keyword search succeeds when an earlier trace points to a deleted chat");
+  assert.equal(found[0].runId, "run-live-chat");
+  assert.deepEqual(queryTraces(ws, "pip", { query: "nonexistent-deleted-topic" }, ts + 10_000), []);
 });
 
 test("non-owner member proactive runs never write into the owner's memory/<botId>/traces.jsonl", async (t) => {

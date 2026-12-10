@@ -125,10 +125,50 @@ export function safeFetchedUrl(value) {
   }
 }
 
-/** Extracts an explicitly fetched URL from tool arguments when a fetch tool was called. */
-export function extractFetchedUrl(args) {
+const FETCH_TOOL_NAMES = new Set([
+  "web_fetch",
+  "fetch_url",
+  "fetch_page",
+  "http_get",
+  "http_fetch",
+  "get_url",
+  "read_url",
+  "open_url",
+  "fetch",
+]);
+const FETCH_TOOL_SUFFIX_RE = /(?:^|__|_)(?:web_fetch|fetch_url|fetch_page|http_get|http_fetch|get_url|read_url)$/;
+
+function isExplicitFetchTool(toolName) {
+  if (typeof toolName !== "string" || !toolName.trim()) return false;
+  const lower = toolName.trim().toLowerCase();
+  const sep = lower.indexOf("__");
+  const base = sep >= 0 ? lower.slice(sep + 2) : lower;
+  return FETCH_TOOL_NAMES.has(base) || FETCH_TOOL_SUFFIX_RE.test(lower);
+}
+
+/**
+ * Extracts a fetched URL only when fetch provenance is established:
+ * either the non-error tool result explicitly reports a fetched URL, or a
+ * positively identified URL-fetch tool succeeded with a URL argument.
+ * Arbitrary URL-valued arguments on non-fetch tools are omitted.
+ */
+export function extractFetchedUrl(toolName, args, result) {
+  if (result && typeof result === "object" && (result.isError === true || result.ok === false || (typeof result.error === "string" && result.error))) {
+    return "";
+  }
+  if (result && typeof result === "object") {
+    const direct = safeFetchedUrl(result.fetchedUrl);
+    if (direct) return direct;
+    if (result.fetched === true || typeof result.status === "number") {
+      for (const key of ["finalUrl", "responseUrl", "url"]) {
+        const clean = safeFetchedUrl(result[key]);
+        if (clean) return clean;
+      }
+    }
+  }
+  if (!isExplicitFetchTool(toolName)) return "";
   if (!args || typeof args !== "object") return "";
-  for (const key of ["url", "uri", "href", "endpoint"]) {
+  for (const key of ["url", "uri"]) {
     const clean = safeFetchedUrl(args[key]);
     if (clean) return clean;
   }
@@ -416,15 +456,34 @@ function serializeCapped(entries, now = Date.now()) {
   return kept.length ? kept.join("\n") + "\n" : "";
 }
 
-/** Pure retention/sanitization helper for raw JSONL (used on import and export). */
-export function sanitizeTracesRaw(botId, raw, now = Date.now()) {
+/**
+ * Pure retention, sanitization, and optional identity-rebind helper for raw JSONL
+ * (used on migration import/export and maintenance).
+ */
+export function sanitizeTracesRaw(botId, raw, now = Date.now(), { chatIdMap, runIdMap } = {}) {
   if (!raw) return "";
   const cutoff = now - TRACE_RETENTION_MS;
   const retained = [];
   for (const entry of parseJsonl(raw)) {
     if (entryTime(entry) < cutoff) continue;
     if ((entry.person ?? "owner") !== "owner") continue;
-    const clean = sanitizeStoredRecord(entry, botId);
+    let candidate = entry;
+    const remappedChatId =
+      candidate.delivery?.chatId && chatIdMap?.has?.(candidate.delivery.chatId)
+        ? chatIdMap.get(candidate.delivery.chatId)
+        : null;
+    const remappedRunId =
+      candidate.runId && runIdMap?.has?.(candidate.runId)
+        ? runIdMap.get(candidate.runId)
+        : null;
+    if (remappedChatId || remappedRunId) {
+      candidate = {
+        ...candidate,
+        ...(remappedRunId && { runId: remappedRunId }),
+        ...(remappedChatId && { delivery: { ...candidate.delivery, chatId: remappedChatId } }),
+      };
+    }
+    const clean = sanitizeStoredRecord(candidate, botId);
     if (clean) retained.push(clean);
   }
   return serializeCapped(retained, now);
@@ -541,10 +600,25 @@ function resolveAuthorizedCardText(ws, botId, entry) {
     return cleanStr([item.title, item.summary].filter(Boolean).join(" "), 240);
   }
   if (entry.delivery.chatId) {
-    const chat = ws.chat?.(entry.delivery.chatId) ?? ws.state?.chats?.find?.((c) => c.id === entry.delivery.chatId);
+    let chat = null;
+    if (Array.isArray(ws.state?.chats)) {
+      chat = ws.state.chats.find((c) => c.id === entry.delivery.chatId) ?? null;
+    } else {
+      try {
+        chat = ws.chat?.(entry.delivery.chatId) ?? null;
+      } catch {
+        chat = null;
+      }
+    }
     if (!chat || chat.botId !== botId || chat.channel) return "";
     if (chat.createdBy && chat.createdBy !== "owner") return "";
-    if ((ws.chatPeople?.(chat.id)?.invited?.length ?? 0) > 0) return "";
+    let invitedCount = 0;
+    try {
+      invitedCount = ws.chatPeople?.(chat.id)?.invited?.length ?? 0;
+    } catch {
+      return "";
+    }
+    if (invitedCount > 0) return "";
     const msg = (chat.messages ?? []).findLast(
       (m) => m?.role === "assistant" && (m.proactiveRunId === entry.runId || m.runId === entry.runId),
     );

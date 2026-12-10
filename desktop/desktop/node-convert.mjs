@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { profileFiles, readProfile } from "./bot-profile-files.mjs";
-import { readRetainedTracesRaw, sanitizeTracesRaw, writeTracesRaw } from "./proactive-traces.mjs";
+import { readRetainedTracesRaw, readTracesRaw, sanitizeTracesRaw, writeTracesRaw } from "./proactive-traces.mjs";
 import { conversations } from "./link/main-chat.mjs";
 import { isGroup, GROUP_MIN, memberSessionId } from "./groups.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
@@ -598,12 +598,104 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
   return { payload, manifest };
 }
 
+function normalizeTracesForManifest(tracesRaw, { botId, chats, runs }) {
+  if (typeof tracesRaw !== "string" || !tracesRaw.trim()) return [];
+  const chatSigById = new Map();
+  for (const chat of chats ?? []) {
+    if (!chat?.id) continue;
+    chatSigById.set(
+      chat.id,
+      sha256(
+        canonicalJson({
+          title: chat.title ?? "",
+          main: !!chat.main,
+          messages: (chat.messages ?? []).map((msg) => ({
+            role: msg.role ?? "",
+            text: msg.text ?? "",
+            time: msg.time ?? 0,
+          })),
+        }),
+      ),
+    );
+  }
+  const runSigById = new Map();
+  for (const run of runs ?? []) {
+    if (!run?.id) continue;
+    runSigById.set(
+      run.id,
+      sha256(
+        canonicalJson({
+          chatRef: chatSigById.get(run.chatId) ?? run.chatId ?? "",
+          status: run.status ?? "",
+          proactive: !!run.proactive,
+          silent: !!run.silent,
+          time: run.time ?? run.createdAt ?? run.startedAt ?? 0,
+        }),
+      ),
+    );
+  }
+  for (const chat of chats ?? []) {
+    const chatRef = chatSigById.get(chat?.id);
+    if (!chatRef) continue;
+    const messages = chat.messages ?? [];
+    for (let idx = 0; idx < messages.length; idx++) {
+      const msg = messages[idx];
+      for (const refId of [msg?.proactiveRunId, msg?.runId]) {
+        if (typeof refId === "string" && refId && !runSigById.has(refId)) {
+          runSigById.set(refId, `msg:${chatRef}:${idx}`);
+        }
+      }
+    }
+  }
+
+  const out = [];
+  for (const line of tracesRaw.replace(/\r\n/g, "\n").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const entry = JSON.parse(trimmed);
+      if (!entry || typeof entry !== "object") {
+        out.push({ raw: trimmed });
+        continue;
+      }
+      const { bots, delivery, runId, ...rest } = entry;
+      const normalizedBots = Array.isArray(bots)
+        ? bots.map((id) => (botId && id === botId ? "<self>" : id))
+        : [];
+      let normalizedDelivery;
+      if (delivery && typeof delivery === "object") {
+        const { chatId, ...deliveryRest } = delivery;
+        normalizedDelivery = {
+          ...deliveryRest,
+          ...(chatId
+            ? chatSigById.has(chatId)
+              ? { chatRef: chatSigById.get(chatId) }
+              : { chatId }
+            : {}),
+        };
+      }
+      const normalizedRunId =
+        typeof runId === "string" && runId ? (runSigById.get(runId) ?? runId) : undefined;
+      out.push({
+        ...rest,
+        bots: normalizedBots,
+        ...(normalizedRunId !== undefined && { runId: normalizedRunId }),
+        ...(normalizedDelivery && { delivery: normalizedDelivery }),
+      });
+    } catch {
+      out.push({ raw: trimmed });
+    }
+  }
+  return out;
+}
+
 /**
  * Computes deterministic counts and SHA-256 checksum for a bot bundle.
  * Used on both source (before send) and target (read-back after persist) for verify-before-delete.
  */
 export function computeBundleManifest(bundle) {
   const chats = Array.isArray(bundle.chats) ? bundle.chats : [];
+  const runs = Array.isArray(bundle.runs) ? bundle.runs : [];
   const messageCount = chats.reduce((sum, chat) => sum + (chat.messages?.length ?? 0), 0);
   const routineCount = chats.reduce((sum, chat) => sum + (chat.schedules?.length ?? 0), 0);
   const panels = Array.isArray(bundle.panels) ? bundle.panels : [];
@@ -613,7 +705,11 @@ export function computeBundleManifest(bundle) {
   const pluginEnablement = Array.isArray(bundle.pluginEnablement) ? bundle.pluginEnablement : [];
   const projectRefs = Array.isArray(bundle.projectRefs) ? bundle.projectRefs : [];
   const memory = typeof bundle.memory === "string" ? bundle.memory : "";
-  const traces = typeof bundle.traces === "string" ? bundle.traces.replace(/\r\n/g, "\n").trim() : "";
+  const traces = normalizeTracesForManifest(bundle.traces, {
+    botId: bundle.bot?.id ?? "",
+    chats,
+    runs,
+  });
 
   const normalizedForHash = {
     bot: {
@@ -630,7 +726,7 @@ export function computeBundleManifest(bundle) {
         .sort(([a], [b]) => a.localeCompare(b)),
     ),
     memory: memory.replace(/\r\n/g, "\n").trim(),
-    ...(traces && { traces }),
+    ...(traces.length > 0 && { traces }),
     chats: chats
       .map((chat) => ({
         title: chat.title ?? "",
@@ -725,7 +821,9 @@ export function readBackImportedBot(ws, importRecord) {
   if (!bot) throw new Error("Imported bot is missing from target workspace.");
 
   const chats = ownedBotChats(ws, botId);
+  const chatIds = new Set(chats.map((chat) => chat.id));
   const panels = (ws.state.panels ?? []).filter((panel) => panel.botId === botId);
+  const runs = (ws.state.runs ?? []).filter((run) => chatIds.has(run.chatId));
   const memory = ws.memory?.read ? ws.memory.read(botId) : "";
   const profileMap = readBotProfileMap(ws, botId);
 
@@ -752,7 +850,7 @@ export function readBackImportedBot(ws, importRecord) {
 
   const pluginEnablement = Array.isArray(bot.migratedPluginEnablement) ? bot.migratedPluginEnablement : [];
   const projectRefs = Array.isArray(bot.migratedProjectRefs) ? bot.migratedProjectRefs : [];
-  const traces = readRetainedTracesRaw(ws, bot.id);
+  const traces = readTracesRaw(ws, bot.id);
 
   return computeBundleManifest({
     bot,
@@ -760,6 +858,7 @@ export function readBackImportedBot(ws, importRecord) {
     memory,
     ...(traces && { traces }),
     chats,
+    runs,
     panels,
     frames,
     skills,
@@ -855,17 +954,34 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest) 
   ws.state.chats.push(...importedChats);
 
   // Import runs associated with the imported chats.
+  const runIdMap = new Map();
   const importedRuns = [];
   for (const rawRun of bundle.runs ?? []) {
     const mappedChatId = chatIdMap.get(rawRun.chatId);
     if (!mappedChatId) continue;
     const run = structuredClone(rawRun);
-    if (ws.state.runs.some((r) => r.id === run.id)) run.id = randomUUID();
+    const oldRunId = run.id;
+    const newRunId = ws.state.runs.some((r) => r.id === oldRunId) ? randomUUID() : oldRunId;
+    if (oldRunId) runIdMap.set(oldRunId, newRunId);
+    run.id = newRunId;
     run.chatId = mappedChatId;
     if (run.botId === sourceBotId) run.botId = targetBotId;
+    if (run.delivery?.chatId && chatIdMap.has(run.delivery.chatId)) {
+      run.delivery = { ...run.delivery, chatId: chatIdMap.get(run.delivery.chatId) };
+    }
     importedRuns.push(run);
   }
   ws.state.runs.push(...importedRuns);
+
+  // Rebind chat message run references when colliding run IDs were remapped.
+  if (runIdMap.size > 0) {
+    for (const chat of importedChats) {
+      for (const msg of chat.messages ?? []) {
+        if (msg?.runId && runIdMap.has(msg.runId)) msg.runId = runIdMap.get(msg.runId);
+        if (msg?.proactiveRunId && runIdMap.has(msg.proactiveRunId)) msg.proactiveRunId = runIdMap.get(msg.proactiveRunId);
+      }
+    }
+  }
 
   // Import Today panels and remap panel IDs & frame owners cleanly.
   const panelIdMap = new Map();
@@ -912,7 +1028,7 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest) 
     ws.memory.write(targetBotId, bundle.memory);
   }
   if (typeof bundle.traces === "string" && bundle.traces.trim()) {
-    const cleanTraces = sanitizeTracesRaw(targetBotId, bundle.traces);
+    const cleanTraces = sanitizeTracesRaw(targetBotId, bundle.traces, Date.now(), { chatIdMap, runIdMap });
     if (cleanTraces) writeTracesRaw(ws, targetBotId, cleanTraces);
   }
   for (const [file, text] of Object.entries(bundle.profileFiles ?? {})) {

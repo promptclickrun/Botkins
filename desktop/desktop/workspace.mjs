@@ -2572,7 +2572,7 @@ export class Workspace {
     const raw = [
       ...safe(() => this.projects.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => this.coordinator.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
-      ...safe(() => this.memory.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.memory.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => this.wiki.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.notes.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.sessionSearch.tools(probeBot, probeChat, probeRun, probeTask)),

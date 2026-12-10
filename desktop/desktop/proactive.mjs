@@ -574,7 +574,7 @@ export class Proactive {
         const weight = gate.learning?.weights?.[id] ?? 0;
         return { id, text, ...(at && { observed: new Date(at).toISOString() }), ...(weight && { feedback: weight > 0 ? "favor this interest" : "less emphasis on this interest" }) };
       })),
-      'Return only JSON {"candidates":[{"method":"prepare","steps":["window","fit"],"refs":["evidence ID"],"title":"one short headline","why":"the concrete facts and why they matter now","next":"a suggested next step","timeSensitive":false,"verification":{"status":"verified","evidenceId":"primary evidence ID","pending":false,"rechecked":false},"offer":{"label":"a few words for a button","prompt":"the full request, as the person would ask it"}}]}. For factual alerts, set verification.status to "verified" and verification.evidenceId to the host-issued primary-source evidence ID in refs, or set verification.status to "gentle_check" and phrase the headline as a non-asserting question. Use "secondary_only", "unverified", or "failed" when unconfirmed. Cite 1 to 4 supplied evidence IDs per candidate. Offer at most 4 distinct candidates. Return {"candidates":[]} or ' + SILENT + ' to stay quiet.',
+      'Return only JSON {"candidates":[{"method":"prepare","steps":["window","fit"],"refs":["evidence ID"],"title":"one short headline","why":"the concrete facts and why they matter now","next":"a suggested next step","timeSensitive":false,"verification":{"status":"verified","evidenceId":"primary evidence ID","pending":false,"rechecked":false},"offer":{"label":"a few words for a button","prompt":"the full request, as the person would ask it"}}]}. For factual alerts, set verification.status to "verified" and verification.evidenceId to the host-issued primary-source evidence ID in refs, or set verification.status to "gentle_check" with a single neutral question headline (assertions and action offers are stripped on gentle checks). Use "secondary_only", "unverified", or "failed" when unconfirmed. Cite 1 to 4 supplied evidence IDs per candidate. Offer at most 4 distinct candidates. Return {"candidates":[]} or ' + SILENT + ' to stay quiet.',
     ].filter(Boolean).join("\n\n");
   }
   /** Reads use the existing Mac and enabled MCP connectors (never on-device phone tools, so
@@ -600,7 +600,7 @@ export class Proactive {
         if (live.length >= 24) throw new Error("Use the evidence already collected for this check.");
         live.push({ id, key: id, kind: "live", tool: tool.name, sourceRole: classifyLiveSourceRole(tool.name, args[0]) });
       }
-      const url = extractFetchedUrl(args[0]);
+      const url = extractFetchedUrl(tool.name, args[0], result);
       const traceSources = check.traceSources ??= [];
       if (!traceSources.some((entry) => entry.tool === tool.name && entry.evidenceId === id)) {
         traceSources.push({ tool: tool.name, evidenceId: id, ...(url && { url }) });

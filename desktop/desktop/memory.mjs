@@ -128,7 +128,7 @@ export class Memory {
    * Scheduled, task and panel runs and a teammate's help read fetched or delegated text with
    * nobody watching, so they can't write what every later conversation will be told.
    */
-  tools(bot, chat, run, task) {
+  tools(bot, chat, run, task, { catalog = false } = {}) {
     const readOnly = !!(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId);
     let changes = 0;
     const tool = (name, description, properties, required, handler) =>
@@ -182,15 +182,29 @@ export class Memory {
             limited(({ rule, topic }) => this.ws.proactive.learn(bot.id, rule, topic)),
           )]),
       ...(() => {
-        const canReadProactiveTraces = () => {
-          const currentChat = this.ws.chat?.(chat.id) ?? chat;
+        const lookupLiveChat = () => {
+          if (!chat?.id) return null;
+          if (Array.isArray(this.ws.state?.chats)) {
+            return this.ws.state.chats.find((c) => c.id === chat.id) ?? null;
+          }
+          try {
+            return this.ws.chat?.(chat.id) ?? null;
+          } catch {
+            return null;
+          }
+        };
+        const canReadProactiveTraces = ({ requirePersisted = false } = {}) => {
+          if (!chat?.id || chat.id === "__catalog_chat__") return false;
+          const live = lookupLiveChat();
+          if (requirePersisted && Array.isArray(this.ws.state?.chats) && !live) return false;
+          const currentChat = live ?? chat;
           if (!currentChat || currentChat.channel) return false;
           if (currentChat.createdBy && currentChat.createdBy !== "owner") return false;
           if (this.ws.accessForTurn?.(currentChat, task)?.member) return false;
           if ((this.ws.chatPeople?.(currentChat.id)?.invited?.length ?? 0) > 0) return false;
           return true;
         };
-        if (!canReadProactiveTraces()) return [];
+        if (!catalog && !canReadProactiveTraces()) return [];
         return [tool(
           "proactive_trace",
           "Look up your recent proactive run traces to answer questions like \"why did you ping me about X?\" or \"did my 7am check run?\". Returns wake reason, sources checked (tool and evidence ID), candidate outcomes, filters applied (hard silence, dedupe, verification), and final result.",
@@ -207,7 +221,7 @@ export class Memory {
           },
           [],
           (args) => {
-            if (!canReadProactiveTraces()) {
+            if (!canReadProactiveTraces({ requirePersisted: true })) {
               return { count: 0, traces: [], error: "Proactive traces are only available in private owner chats." };
             }
             const traces = this.ws.proactiveTraces(bot.id, args);

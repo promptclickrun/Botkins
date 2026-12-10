@@ -538,7 +538,7 @@ test("an enabled live read supplies an evidence ID, invented IDs cannot alert, o
     const ref = result.split(" ")[0];
     return JSON.stringify({ candidates: [
       { ...candidate("Check gate seven", ["live-unknown"]), timeSensitive: true },
-      { ...candidate("Leave for the train earlier?", [ref]), timeSensitive: true, verification: { status: "gentle_check" } },
+      { ...candidate("Should you leave for the train earlier?", [ref]), timeSensitive: true, verification: { status: "gentle_check" } },
     ] });
   };
   await tick(ws, "pip");
@@ -546,7 +546,11 @@ test("an enabled live read supplies an evidence ID, invented IDs cannot alert, o
   assert.equal(ws.board.items.length, 0);
   const run = ws.state.runs[0];
   assert.equal(run.delivery?.to, "chat");
-  assert.match(ws.chat(run.delivery.chatId).messages.at(-1).text, /Leave for the train/);
+  const deliveredText = ws.chat(run.delivery.chatId).messages.at(-1).text;
+  assert.match(deliveredText, /Should you leave for the train earlier\?/);
+  assert.match(deliveredText, /not been confirmed against the primary source/i);
+  assert.doesNotMatch(deliveredText, /This affects the next step\./);
+  assert.doesNotMatch(deliveredText, /Check the details today\./);
   assert.equal(ws.proactive.view("pip").pings, 1);
 });
 

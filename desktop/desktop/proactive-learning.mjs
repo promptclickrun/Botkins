@@ -37,8 +37,38 @@ const SECONDARY_SOURCE_TOKENS = new Set([
   "imessage", "sms", "mms", "message", "messages", "messaging", "text", "texts",
   "whatsapp", "telegram", "slack", "discord", "teams", "chat", "chats",
   "notification", "notifications", "notify", "digest", "feed", "mention", "mentions",
+  "newsletter", "newsletters",
 ]);
-const QUESTION_START_RE = /^(?:check|confirm|verify|double[- ]check|did|do|does|is|are|was|were|has|have|had|can|could|would|should|might|may|still|want|wondering|quick check|possible|unconfirmed)\b/i;
+// Generic web, news, social, or page-fetch tools are never authoritative systems of record,
+// even when paired with domain words like "web_search_orders" or "news_flights".
+const NON_PRIMARY_WEB_TOKENS = new Set([
+  "web", "browser", "browse", "scrape", "crawler", "crawl", "news",
+  "reddit", "twitter", "social", "bing", "duckduckgo", "tavily", "exa",
+  "perplexity", "serp", "http", "curl", "wikipedia", "wiki",
+]);
+// Positively recognized authoritative system-of-record domains (calendars, accounts, orders,
+// shipments, billing, bookings, issue/project trackers, device/home state, weather, contacts).
+// Unrecognized tools default closed to "unknown" (usable as leads, never as primary proof).
+const PRIMARY_AUTHORITATIVE_TOKENS = new Set([
+  "calendar", "calendars", "googlecalendar", "gcal", "ical", "caldav",
+  "event", "events", "appointment", "appointments", "schedule", "schedules",
+  "account", "accounts", "order", "orders", "shipment", "shipments",
+  "tracking", "package", "packages", "carrier", "parcel", "parcels",
+  "invoice", "invoices", "billing", "payment", "payments", "transaction", "transactions",
+  "receipt", "receipts", "subscription", "subscriptions", "bank", "banking", "balance", "balances",
+  "stripe", "shopify", "square", "quickbooks", "xero", "plaid", "paypal", "venmo",
+  "flight", "flights", "booking", "bookings", "reservation", "reservations", "itinerary",
+  "github", "gitlab", "bitbucket", "linear", "jira", "asana", "trello", "clickup", "monday",
+  "issue", "issues", "ticket", "tickets", "pull", "pulls", "commit", "commits", "release", "releases",
+  "workflow", "workflows", "deployment", "deployments", "incident", "incidents",
+  "pagerduty", "datadog", "sentry", "hubspot", "salesforce", "zendesk",
+  "task", "tasks", "todo", "todos", "todoist", "reminder", "reminders",
+  "homeassistant", "thermostat", "sensor", "sensors", "lock", "locks",
+  "weather", "forecast", "health", "contacts", "contact",
+]);
+const GENTLE_QUESTION_START_RE = /^(?:is|are|was|were|has|have|had|did|do|does|can|could|would|should|might|may|will|still|want|wondering|quick check|any update)\b/i;
+export const GENTLE_CHECK_WHY = "This has not been confirmed against the primary source yet.";
+export const GENTLE_CHECK_NEXT = "Reply if you want me to check the primary source, or ignore this if it is already handled.";
 
 const COMPOSIO_META_DISCOVERY_TOOLS = new Set(["composio_search_tools", "composio_manage_connections"]);
 const COMPOSIO_META_EXEC_TOOLS = new Set(["composio_multi_execute_tool"]);
@@ -52,8 +82,10 @@ function extractMetaToolSlugs(args) {
   for (const key of ["tools", "actions", "calls"]) {
     if (Array.isArray(args[key])) {
       for (const item of args[key]) {
-        if (!item || typeof item !== "object") continue;
-        push(item.tool_slug ?? item.toolSlug ?? item.slug ?? item.tool ?? item.name);
+        const slug = item && typeof item === "object"
+          ? (item.tool_slug ?? item.toolSlug ?? item.slug ?? item.tool ?? item.name)
+          : "";
+        slugs.push(typeof slug === "string" ? slug.trim() : "");
       }
     }
   }
@@ -63,7 +95,9 @@ function extractMetaToolSlugs(args) {
 
 /**
  * Classifies a host-observed live tool into "secondary" (email, texts, chat, notifications, digests),
- * "primary" (direct account, order, calendar, issue, or system-of-record tools), or "unknown".
+ * "primary" (positively identified authoritative account, order, calendar, issue, or system-of-record read),
+ * or "unknown" (default closed: readable as a lead, never primary proof).
+ * Mixed Composio meta-tool batches stay "unknown" because one result carries a single evidence ID.
  */
 export function classifyLiveSourceRole(toolName, args) {
   if (typeof toolName !== "string" || !toolName.trim()) return "unknown";
@@ -75,35 +109,41 @@ export function classifyLiveSourceRole(toolName, args) {
     const slugs = extractMetaToolSlugs(args);
     if (slugs.length === 0) return "unknown";
     const roles = slugs.map((slug) => classifyLiveSourceRole(slug));
-    if (roles.includes("primary")) return "primary";
-    if (roles.includes("secondary")) return "secondary";
+    if (roles.every((role) => role === "primary")) return "primary";
+    if (roles.every((role) => role === "secondary")) return "secondary";
     return "unknown";
   }
   const cleaned = lower.replace(/^composio__/, "");
   const tokens = cleaned.split(/[^a-z0-9]+/).filter(Boolean);
   if (tokens.length === 0) return "unknown";
   if (tokens.some((token) => SECONDARY_SOURCE_TOKENS.has(token))) return "secondary";
-  return "primary";
+  if (tokens.some((token) => NON_PRIMARY_WEB_TOKENS.has(token))) return "unknown";
+  if (tokens.some((token) => PRIMARY_AUTHORITATIVE_TOKENS.has(token))) return "primary";
+  return "unknown";
 }
 
 function liveSourceRole(fact) {
   if (!fact || fact.kind !== "live") return "unknown";
-  if (fact.sourceRole === "primary" || fact.sourceRole === "secondary") return fact.sourceRole;
+  if (fact.sourceRole === "primary" || fact.sourceRole === "secondary" || fact.sourceRole === "unknown") {
+    return fact.sourceRole;
+  }
   if (typeof fact.tool === "string" && fact.tool.trim()) return classifyLiveSourceRole(fact.tool);
   return "unknown";
 }
 
 /**
- * True only when the candidate actually asks gently rather than asserting an unverified fact:
- * either the headline itself is a question ("?"), or the headline uses non-asserting check/question
- * phrasing AND `why` asks a question ("?").
+ * True only when the candidate headline is a single neutral verification question
+ * (starts with an interrogative/check stem, ends with "?", and does not smuggle
+ * declarative sentences or assertion prefixes).
  */
-export function isGentleQuestion({ title = "", why = "" } = {}) {
+export function isGentleQuestion({ title = "" } = {}) {
   const cleanTitle = typeof title === "string" ? title.trim() : "";
-  const cleanWhy = typeof why === "string" ? why.trim() : "";
-  if (!cleanTitle) return false;
-  if (cleanTitle.includes("?")) return true;
-  return cleanWhy.includes("?") && QUESTION_START_RE.test(cleanTitle);
+  if (!cleanTitle || cleanTitle.includes("\n")) return false;
+  if (!cleanTitle.endsWith("?")) return false;
+  const body = cleanTitle.slice(0, -1).trim();
+  if (!body || body.includes("?") || body.includes("!") || body.includes(";")) return false;
+  if (/(?:\.\s+|:\s+|\s-\s|\s--\s|\u2014|\u2013)/.test(body)) return false;
+  return GENTLE_QUESTION_START_RE.test(body);
 }
 export const digest = (value) => createHash("sha256").update(value).digest("hex").slice(0, 20);
 const normalized = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -423,8 +463,9 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
       continue;
     }
     const title = shortText(proposal.title, 120);
-    const why = shortText(proposal.why, 600);
-    const next = shortText(proposal.next, 300);
+    const isGentle = verification?.status === "gentle_check";
+    const why = isGentle ? GENTLE_CHECK_WHY : shortText(proposal.why, 600);
+    const next = isGentle ? GENTLE_CHECK_NEXT : shortText(proposal.next, 300);
     if (!title || !why || !next || title.includes("\n")) {
       counts.invalid++;
       traceEntry.filter = "invalid";
@@ -476,7 +517,8 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
       candidates[winnerIndex].status = "outranked";
       candidates[winnerIndex].filter = "ranking";
     }
-    const offer = offerFrom(proposal.offer);
+    // Unverified gentle checks never carry model-written action offers.
+    const offer = isGentle ? null : offerFrom(proposal.offer);
     winnerIndex = i;
     traceEntry.status = "selected";
     winner = {
