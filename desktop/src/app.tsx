@@ -42,7 +42,7 @@ import MarketPage from "./MarketPage";
 import { warmMarketCache } from "./marketCache";
 import ModelPicker, { chatDefault, isRoutineChat, modelLabel } from "./ModelPicker";
 import ProviderIcon from "./ProviderIcon";
-import { isConnected, useModelCatalog, useProviders } from "./providers";
+import { isConnected, listHost, useModelCatalog, useProviders } from "./providers";
 import { AvatarAnimations, botActivity } from "./Avatar";
 import ChatView, { type SideAnswer } from "./ChatView";
 import { WindowState, type HotMessage } from "./hotState";
@@ -393,8 +393,6 @@ function App() {
   }, [!!state]);
   // The model providers, shared with the pickers and Settings (src/providers.ts); asked again when they change.
   const { providers } = useProviders();
-  const { models } = useModelCatalog();
-  const defaultProvider = providers?.find((p) => p.default)?.id;
   const [error, setError] = useState("");
   /** An onboarded person chose Not now on the signed-out welcome; lasts until the app restarts. */
   const [later, setLater] = useState(false);
@@ -533,6 +531,15 @@ function App() {
   }, [modal]);
   const chat = state?.chats.find((c) => c.id === chatId);
   const bot = state?.bots.find((b) => b.id === chat?.botId);
+  // The open chat's own computer's models and default provider, for its composer's model (the unified
+  // view shows chats of several computers; a chat's turn runs on its own). The Home composer is the
+  // first bot's.
+  const chatHost = listHost(state, chat?.hostId);
+  const homeHost = listHost(state, state?.bots[0]?.hostId);
+  const chatModels = useModelCatalog(chatHost).models;
+  const chatProviderDefault = useProviders(chatHost).providers?.find((p) => p.default)?.id;
+  const homeModels = useModelCatalog(homeHost).models;
+  const homeProviderDefault = useProviders(homeHost).providers?.find((p) => p.default)?.id;
   // Main comes back to the bot it last showed.
   useEffect(() => {
     if (page !== "Home" || !chat) return;
@@ -1039,6 +1046,8 @@ function App() {
         : null;
     }
     const target = key === "home" ? state!.bots[0] : bot!;
+    const composerModels = key === "home" ? homeModels : chatModels;
+    const composerDefault = key === "home" ? homeProviderDefault : chatProviderDefault;
     const chatPeople = key !== "home" && chat ? chatMentionPeople(state!, chat) : [];
     const canTyping =
       key !== "home" &&
@@ -1069,11 +1078,11 @@ function App() {
         placeholder={placeholder}
         model={modelLabel(
           (projectChat ? agentModel : undefined) ?? (key !== "home" ? chat?.model : undefined) ?? chatDefault(state!.settings, key !== "home" ? chat : undefined, target),
-          models,
-          defaultProvider,
+          composerModels,
+          composerDefault,
         )}
         modelProvider={
-          (projectChat ? agentModel : (key !== "home" ? chat?.model : undefined) ?? chatDefault(state!.settings, key !== "home" ? chat : undefined, target))?.provider ?? defaultProvider
+          (projectChat ? agentModel : (key !== "home" ? chat?.model : undefined) ?? chatDefault(state!.settings, key !== "home" ? chat : undefined, target))?.provider ?? composerDefault
         }
         pickModel={() => void pickModel(key).catch(fail)}
         busy={state?.streams[key] !== undefined}
@@ -1849,6 +1858,7 @@ function App() {
                 value={agentPicks[chat.id]?.model}
                 inherited={chatDefault(state.settings, undefined, agent)}
                 bot={agent}
+                hostId={listHost(state, chat.hostId)}
                 onChange={(model) => setAgentPicks((prev) => ({ ...prev, [chat.id]: { ...prev[chat.id], botId: prev[chat.id]?.botId ?? agent?.id, model } }))}
                 done={() => setModal("")}
                 openProviders={() => settings("Account")}
@@ -1871,6 +1881,7 @@ function App() {
               inherited={chatDefault(state.settings, chat, bot)}
               inheritLabel={isRoutineChat(chat) ? "Use the routines default" : undefined}
               bot={bot}
+              hostId={listHost(state, chat.hostId)}
               done={() => setModal("")}
               openProviders={() => settings("Account")}
             />

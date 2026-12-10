@@ -113,7 +113,7 @@ import { showsWorkers, WorkerLedger } from "./ChildWork";
 import { filterRunForWorkerLedger, workersOf, type ChildWorkRow } from "./shared/childWork";
 import ComputerScreen from "./ComputerScreen";
 import { chatDefault, ModelBadge, modelLabel, useDefaultProvider } from "./ModelPicker";
-import { useModelCatalog } from "./providers";
+import { listHost, useModelCatalog } from "./providers";
 import ProjectChanges, { ProjectPicker, modeLabels } from "./ProjectChanges";
 import { blockedBots } from "./access";
 import { FolderKanban, ShieldAlert, UserPlus } from "lucide-react";
@@ -443,8 +443,10 @@ function ChatViewBody({
   const threadName = !group && !chat.main && !!chat.title && chat.title !== "New chat";
   const ownMain = chat.main && chat.createdBy === (state.team && "me" in state.team ? state.team.me.memberId : undefined);
   // The model this chat runs on: its own choice, else (a routine's chat) the routines default, else its bot's, else the global default.
-  const { models } = useModelCatalog();
-  const defaultProvider = useDefaultProvider();
+  // The chat's own computer's models: its providers run the turn (the unified view shows several computers).
+  const chatHost = listHost(state, chat.hostId);
+  const { models } = useModelCatalog(chatHost);
+  const defaultProvider = useDefaultProvider(chatHost);
   const model = chat.model ?? chatDefault(state.settings, chat, bot);
   const speaker = group ? state.bots.find((b) => b.id === state.speakers?.[chat.id]) : bot;
   const nameOf = (m: Message) =>
@@ -1351,7 +1353,7 @@ function ChatViewBody({
   const resetContext = () => void window.botkins.changeMainFork(chat.id, "reset", undefined, chat.activeFork).catch((e) => setNotice(e.message));
   // What Details in the side pane offers for this chat (ChatSide.tsx).
   const chatDetails: ChatDetails = {
-    model: !group && canManageAgents ? { label: modelLabel(model, models, defaultProvider), badge: <ModelBadge choice={model} models={models} />, change: pickModel } : undefined,
+    model: !group && canManageAgents ? { label: modelLabel(model, models, defaultProvider), badge: <ModelBadge choice={model} models={models} hostId={chatHost} />, change: pickModel } : undefined,
     context: context && context.limit > 0 ? { current: context.current, limit: context.limit, percent } : undefined,
     busy,
     compact: (context && context.limit > 0) || ownMain ? compactNow : undefined,
@@ -2095,6 +2097,7 @@ function ChatViewBody({
               {contextOpen && (
                 <ContextDetails
                   chat={chat}
+                  hostId={chatHost}
                   runs={state.runs.filter((r) => r.chatId === chat.id)}
                   fallbackModel={model}
                   busy={busy}

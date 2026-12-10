@@ -1,16 +1,17 @@
 import { useOnShow } from "@/ui/useOnShow";
 import { useAppActive } from "./useAppActive";
 // How screens read the computer's state.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { botActivity, chatActivity, type AvatarState } from "./sessionActivity";
 import { isWorkingState, STATE_META } from "@/ui/avatarEngine";
 import { IDLE_SLEEP_MS } from "../../link-host/avatar-activity.mjs";
 import type { Bot, ChatSchedule, ChatSummary, ModelInfo, ProviderStatus, Scope, SkillInfo, Workflow, WorkflowRun } from "@/link/types";
 import { byId } from "./byId";
 import { api, callHost, watchChat } from "./link";
-import { type ChatView, type PhoneParts, useApp } from "./store";
+import { type ChatView, onComputerChange, type PhoneParts, useApp } from "./store";
 import { can } from "./team";
-import { activeSettingsHostId, shouldCommitHostList } from "./unified";
+import { activeSettingsHostId, itemListHost, shouldCommitHostList } from "./unified";
+import { createHostLists, hostListsWatch } from "./hostLists";
 import { isReady } from "./bootCacheLogic";
 export { isReady };
 
@@ -190,6 +191,76 @@ export function useModels(): ModelInfo[] | undefined {
 export function useProviders(): ProviderStatus[] | undefined {
   const revision = useApp((state) => state.parts.revs?.providers);
   return useAsked("providers", revision, loadProviders);
+}
+// The models and providers of one computer of the unified view, kept apart for each computer. A picker
+// for a bot, chat, routine or task on another computer than the one Settings applies to lists that
+// computer's models: its providers run the turn. Each computer's lists are asked again when its
+// providers revision goes up or it comes back online, and forgotten when it leaves the view or another
+// computer is paired. (Kept here, beside the Settings computer's lists, so it shares their link.)
+const listError = (e: unknown) => (e instanceof Error && e.message ? e.message : "Couldn't load the models.");
+let watchingHosts = false;
+const watchHostsOnFirstUse = () => watchHostLists();
+const hostModels = createHostLists<ModelInfo[]>((hostId) => callHost<ModelInfo[]>(hostId ?? "", "models"), { onFirstUse: watchHostsOnFirstUse, plainError: listError });
+const hostProviders = createHostLists<ProviderStatus[]>((hostId) => callHost<ProviderStatus[]>(hostId ?? "", "providers"), { onFirstUse: watchHostsOnFirstUse, plainError: listError });
+function watchHostLists() {
+  if (watchingHosts) return;
+  watchingHosts = true;
+  const seen = hostListsWatch();
+  const look = () => {
+    const { unified, unifiedHosts, settingsHostId } = useApp.getState();
+    for (const signal of seen({ remote: { unified, settingsHost: settingsHostId ?? undefined, unifiedHosts: unified ? unifiedHosts : [] } })) {
+      if (signal.kind === "reset") {
+        hostModels.reset(signal.key);
+        hostProviders.reset(signal.key);
+      } else {
+        hostModels.reloadIfUsed(signal.key);
+        hostProviders.reloadIfUsed(signal.key);
+      }
+    }
+  };
+  look();
+  useApp.subscribe((state, before) => {
+    if (state.unifiedHosts !== before.unifiedHosts || state.unified !== before.unified || state.settingsHostId !== before.settingsHostId) look();
+  });
+}
+// Another computer was paired or used: nothing of the last one's lists may show.
+onComputerChange(() => {
+  hostModels.resetAll();
+  hostProviders.resetAll();
+});
+const noSubscribe = () => () => {};
+const noValue = () => undefined;
+/** One computer's list, or undefined while it loads (the picker shows its loading grid) or with no computer. */
+function useHostList<T>(lists: ReturnType<typeof createHostLists<T>>, hostId: string | null): T | undefined {
+  return useSyncExternalStore(hostId ? lists.subscribe(hostId) : noSubscribe, hostId ? () => lists.get(hostId).value : noValue);
+}
+
+/**
+ * The computer whose models a picker for an item lists, when it is not the Settings computer: the
+ * item's own (`hostId` on a bot or chat of the unified view). Null: the Settings computer's.
+ */
+export function useItemListHost(hostId: string | null | undefined): string | null {
+  const unified = useApp((state) => state.unified);
+  const primaryHostId = useApp((state) => state.pairing?.serverId ?? null);
+  const settingsHost = useApp((state) => state.settingsHostId);
+  return itemListHost({ unified, settingsHost, primaryHostId }, hostId);
+}
+/**
+ * The models a picker for a bot, chat, routine or task shows: those of the computer it runs on (its
+ * `hostId` in the unified view), never another computer's. Undefined while they load.
+ */
+export function useModelsFor(hostId: string | null | undefined): ModelInfo[] | undefined {
+  const listHost = useItemListHost(hostId);
+  const settingsModels = useModels();
+  const own = useHostList(hostModels, listHost);
+  return listHost ? own : settingsModels;
+}
+/** The providers of the computer an item runs on, as for useModelsFor. */
+export function useProvidersFor(hostId: string | null | undefined): ProviderStatus[] | undefined {
+  const listHost = useItemListHost(hostId);
+  const settingsProviders = useProviders();
+  const own = useHostList(hostProviders, listHost);
+  return listHost ? own : settingsProviders;
 }
 /** The host ID that supplied the currently cached `useProviders()` list (used to bind provider writes to their source host). */
 export function useProvidersHostId(): string | null {

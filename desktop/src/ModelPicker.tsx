@@ -12,6 +12,7 @@ import { railFilter, railProviders, railStep } from "./modelRail";
 import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 import { FastSwitch, ThinkingSlider } from "./ThinkingSlider";
 import { fastFlip } from "./thinking";
+import { LoadingGrid } from "./LoadingGrid";
 import "./models.css";
 
 const FOLDED_KEY = storageKey("foldedProviders");
@@ -56,9 +57,9 @@ export function chatDefault(settings: Preferences, chat: Chat | undefined, bot: 
   return (isRoutineChat(chat) ? settings.routineModel : undefined) ?? bot?.model ?? settings.model;
 }
 
-/** The provider used for choices saved without one. */
-export function useDefaultProvider() {
-  return useProviders().providers?.find((p) => p.default)?.id;
+/** The provider used for choices saved without one, on that computer (`hostId` from listHost; none: the Settings computer). */
+export function useDefaultProvider(hostId?: string) {
+  return useProviders(hostId).providers?.find((p) => p.default)?.id;
 }
 
 /**
@@ -71,16 +72,19 @@ export function ModelBadge({
   effort = true,
   size = 14,
   className,
+  hostId,
 }: {
   choice: ModelChoice;
   models?: ModelInfo[];
+  /** The computer the choice runs on, in the unified view (listHost). */
+  hostId?: string;
   /** Show the thinking level after the name. */
   effort?: boolean;
   size?: number;
   className?: string;
 }) {
-  const catalog = useModelCatalog();
-  const fallback = useDefaultProvider();
+  const catalog = useModelCatalog(hostId);
+  const fallback = useDefaultProvider(hostId);
   const list = models ?? catalog.models;
   const info = findModel(list, choice, fallback);
   const provider = info?.provider ?? choice.provider ?? fallback;
@@ -182,6 +186,7 @@ export default function ModelPicker({
   onChange,
   openProviders,
   rail = false,
+  hostId,
 }: {
   /** "message": the model for one message in a project chat, held like a routine's and given by `onChange`. */
   scope: "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "routine" | "message";
@@ -200,12 +205,17 @@ export default function ModelPicker({
   openProviders?: () => void;
   /** A rail of provider marks beside the list, to show one provider's models (the chat's model dialog). */
   rail?: boolean;
+  /**
+   * The computer the bot, chat, routine or task runs on, in the unified view (listHost): its own models
+   * are listed, since its providers run the turn. None: the computer Settings applies to.
+   */
+  hostId?: string;
 }) {
   const held = scope === "routine" || scope === "message";
-  const catalog = useModelCatalog();
-  const { providers } = useProviders();
+  const catalog = useModelCatalog(hostId);
+  const { providers } = useProviders(hostId);
   // What is left of each provider's plan, for the line under its name.
-  const { usage } = useProviderUsage();
+  const { usage } = useProviderUsage(hostId);
   const now = useNow();
   // Botkins Router ("model-router-v1") is a model choice for chats, bots and the defaults, never a backup or compaction model.
   const models = ROUTER_SCOPES.includes(scope) ? catalog.models : catalog.models.filter((m) => m.provider !== "botkins-router");
@@ -606,8 +616,8 @@ export default function ModelPicker({
             </div>
           )}
           {catalog.loading && !models.length && (
-            <div className="mp-note" role="presentation">
-              Loading models…
+            <div className="mp-note mp-loading" role="presentation">
+              <LoadingGrid compact delay={0} label="Loading models" caption="Loading models…" />
             </div>
           )}
           {paged.groups.map((entry) => {

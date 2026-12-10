@@ -73,6 +73,8 @@ export type UnifiedHostStatus = {
   memberId?: string;
   team?: string;
   bots: number;
+  /** That computer's providers revision (`revs.providers`): its models are asked again when it goes up. */
+  providersRevision?: number;
 };
 
 export type PooledHostSnapshot = {
@@ -1068,6 +1070,19 @@ export function shouldCommitHostList(input: {
   return input.requestSeq === input.latestSeq && input.requestHostId === input.currentHostId;
 }
 
+/**
+ * The computer whose models a picker for a bot, chat, routine or task lists, when it is not the one
+ * Settings applies to: in the unified view a bot's turn runs on its own computer, with that computer's
+ * providers. Null means the Settings computer's list (`useModels()`) is the right one.
+ */
+export function itemListHost(
+  input: { unified: boolean; settingsHost: string | null; primaryHostId: string | null },
+  hostId: string | null | undefined,
+): string | null {
+  if (!input.unified || !hostId) return null;
+  return hostId === activeSettingsHostId(input) ? null : hostId;
+}
+
 /** Resolves the effective settings host ID for a host-scoped list (`models` / `providers` / `skills`). */
 export function activeSettingsHostId(input: {
   unified: boolean;
@@ -1665,6 +1680,7 @@ export function buildUnifiedHostsStatus(
       ...(team && { member: true, team }),
       ...(entry?.parts.meta?.you?.kind === "member" && { memberId: entry.parts.meta.you.memberId }),
       bots: entry?.parts.bots?.length ?? 0,
+      providersRevision: entry?.parts.revs?.providers ?? 0,
     };
   });
 }

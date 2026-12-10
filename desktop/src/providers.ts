@@ -1,12 +1,17 @@
-// The model providers and their models, loaded once and shared by every picker, Settings and the
-// welcome. Both lists are asked again whenever State.providers.revision goes up (a sign-in finished,
-// a slow provider finished starting, one was switched on or off).
+// The model providers and their models, loaded once per computer and shared by every picker, Settings
+// and the welcome. Both lists are asked again whenever that computer's providers revision goes up (a
+// sign-in finished, a slow provider finished starting, one was switched on or off).
+//
+// In the unified view (bots of several computers in one window) each computer has its own lists: a
+// bot's or chat's picker shows the models of the computer that runs it (`listHost`), never those of
+// the computer Settings applies to. A list is kept per computer (`hostLists`) and is never shown for
+// another one: while one loads the picker shows its loading grid.
 import { friendlyModel } from "../desktop/modelnames.mjs";
 import { useEffect, useSyncExternalStore } from "react";
-import type { ModelChoice, ModelInfo, ProviderStatus } from "./types";
+import type { ModelChoice, ModelInfo, ProviderStatus, ProviderUsage, State } from "./types";
+import { createHostLists, hostListKey, hostListsWatch, listHost, type HostListSignal } from "./shared/hostLists";
 
-type Entry<T> = { value?: T; error?: string; loading: boolean };
-const blank = <T,>(): Entry<T> => ({ loading: false });
+export { listHost };
 
 /** A main-process error as a sentence: drops Electron's "Error invoking remote method …" prefix. */
 export function plainError(e: unknown) {
@@ -16,88 +21,65 @@ export function plainError(e: unknown) {
     .trim();
 }
 
-/** One shared list with its loader: a load asked for while one runs waits for it, then runs once more. */
-function store<T>(load: (refresh: boolean) => Promise<T>) {
-  let entry: Entry<T> = blank();
-  let running: Promise<void> | undefined;
-  let again: boolean | undefined;
-  const listeners = new Set<() => void>();
-  const set = (next: Entry<T>) => {
-    entry = next;
-    listeners.forEach((l) => l());
-  };
-  function reload(refresh = false): Promise<void> {
-    if (running) {
-      again = again || refresh;
-      return running;
-    }
-    set({ ...entry, loading: true });
-    running = load(refresh)
-      .then(
-        (value) => set({ value, loading: false }),
-        // A failed reload keeps the list it had, so a picker doesn't empty out over a blip.
-        (e) => set({ value: entry.value, error: plainError(e) || "Something went wrong.", loading: false }),
-      )
-      .finally(() => {
-        running = undefined;
-        if (again !== undefined) {
-          const r = again;
-          again = undefined;
-          void reload(r);
-        }
-      });
-    return running;
-  }
-  return {
-    get: () => entry,
-    reload,
-    subscribe(fn: () => void) {
-      listeners.add(fn);
-      watchRevision();
-      if (!entry.value && !entry.loading && !entry.error) void reload();
-      return () => listeners.delete(fn);
-    },
-  };
-}
-
 const api = () => window.botkins;
-const catalog = store(() => api().models());
+const hostArg = (hostId: string | undefined) => (hostId ? { hostId } : undefined);
 // GitHub Copilot always signs in through the browser, though its status may not say so yet.
 const normalize = (p: ProviderStatus): ProviderStatus =>
   p.id === "copilot" && p.enabled && p.installed && !p.signIn && !p.starting && !p.error ? { ...p, signIn: "browser" } : p;
-const statuses = store((refresh) => api().providers(refresh).then((list) => list.map(normalize)));
 
+const onFirstUse = () => watchRevision();
+const catalogs = createHostLists<ModelInfo[]>((hostId) => api().models(hostArg(hostId)), { onFirstUse, plainError });
+const statuses = createHostLists<ProviderStatus[]>(
+  (hostId, refresh) => (hostId ? api().providers(refresh, { hostId }) : api().providers(refresh)).then((list) => list.map(normalize)),
+  { onFirstUse, plainError },
+);
 // Each connected provider's plan and what is left of its limits (docs/PROVIDER_USAGE.md).
-const limits = store((refresh) => api().providerUsage(refresh ? { refresh: true } : undefined));
+const limits = createHostLists<ProviderUsage[]>(
+  (hostId, refresh) => api().providerUsage(refresh || hostId ? { ...(refresh && { refresh: true }), ...hostArg(hostId) } : undefined),
+  { onFirstUse, plainError },
+);
 
 let watching = false;
-let revision: number | undefined;
-/** Asks both lists again when the main process says providers changed. */
+/** Asks a computer's lists again when its providers changed, and forgets them when it went away. */
 function watchRevision() {
   if (watching) return;
   watching = true;
+  const watch = hostListsWatch();
   api().subscribe((state) => {
-    const next = state.providers?.revision;
-    if (next === revision) return;
-    // The first revision seen also reloads: a slow provider may have finished after the first load began.
-    revision = next;
-    void catalog.reload();
-    void statuses.reload();
-    // A provider that was signed in, out or switched has other limits (or none).
-    if (limits.get().value) void limits.reload();
+    for (const signal of watch(state as Pick<State, "remote" | "providers">)) apply(signal);
   });
   // The app read a provider's limits again behind an earlier answer.
-  api().onProviderUsage?.(() => void limits.reload());
+  api().onProviderUsage?.(() => limits.reloadLoaded());
+}
+
+function apply(signal: HostListSignal) {
+  if (signal.kind === "reset") {
+    // Another computer now answers for this key: its old list must never show, not even for a moment.
+    catalogs.reset(signal.key);
+    statuses.reset(signal.key);
+    limits.reset(signal.key);
+    return;
+  }
+  // Only a computer whose lists were shown or loaded is asked: one nobody looked at costs nothing.
+  catalogs.reloadIfUsed(signal.key);
+  statuses.reloadIfUsed(signal.key);
+  // A provider that was signed in, out or switched has other limits (or none).
+  if (limits.get(signal.key).value) void limits.reload(signal.key);
 }
 
 /** Ask both lists again now (after an action that changes them, in case no revision arrives). */
-export function reloadProviders(refresh = false) {
-  return Promise.all([statuses.reload(refresh), catalog.reload()]).then(() => {});
+export function reloadProviders(refresh = false, hostId?: string) {
+  const key = hostListKey(hostId);
+  return Promise.all([statuses.reload(key, refresh), catalogs.reload(key)]).then(() => {});
 }
 
-/** Every model of every switched-on, connected provider, in one list. */
-export function useModelCatalog() {
-  const entry = useSyncExternalStore(catalog.subscribe, catalog.get);
+/**
+ * Every model of every switched-on, connected provider, in one list. `hostId` (from `listHost`) is the
+ * computer whose models these are; without it, the computer Settings applies to.
+ */
+export function useModelCatalog(hostId?: string) {
+  const key = hostListKey(hostId);
+  const entry = useSyncExternalStore(catalogs.subscribe(key), catalogs.getter(key));
   return {
     models: entry.value ?? [],
     /** True until the first answer arrives. */
@@ -105,19 +87,20 @@ export function useModelCatalog() {
     /** A reload is running (the old list is still shown). */
     refreshing: entry.loading,
     error: entry.error,
-    reload: () => catalog.reload(),
+    reload: () => catalogs.reload(key),
   };
 }
 
-/** Every model provider Botkins knows, switched on or off, in the registry's order. */
-export function useProviders() {
-  const entry = useSyncExternalStore(statuses.subscribe, statuses.get);
+/** Every model provider Botkins knows, switched on or off, in the registry's order. `hostId` as for useModelCatalog. */
+export function useProviders(hostId?: string) {
+  const key = hostListKey(hostId);
+  const entry = useSyncExternalStore(statuses.subscribe(key), statuses.getter(key));
   return {
     providers: entry.value,
     loading: entry.value === undefined && !entry.error,
     error: entry.error,
     /** `refresh` asks each provider again instead of using the half-minute answer. */
-    reload: (refresh = false) => statuses.reload(refresh),
+    reload: (refresh = false) => statuses.reload(key, refresh),
   };
 }
 
@@ -125,12 +108,13 @@ export function useProviders() {
  * Every connected provider's plan and limits. A screen that shows them asks when it opens; the
  * app answers from what it knows and reads a provider again when its answer is old, so asking is cheap.
  */
-export function useProviderUsage() {
-  const entry = useSyncExternalStore(limits.subscribe, limits.get);
+export function useProviderUsage(hostId?: string) {
+  const key = hostListKey(hostId);
+  const entry = useSyncExternalStore(limits.subscribe(key), limits.getter(key));
   useEffect(() => {
     // The first subscriber already made the store ask.
-    if (limits.get().value) void limits.reload();
-  }, []);
+    if (limits.get(key).value) void limits.reload(key);
+  }, [key]);
   return {
     usage: entry.value,
     /** True until the first answer arrives. */
@@ -138,12 +122,12 @@ export function useProviderUsage() {
     refreshing: entry.loading,
     error: entry.error,
     /** Reads every provider again now. */
-    refresh: () => limits.reload(true),
+    refresh: () => limits.reload(key, true),
   };
 }
 
 /** The providers as they were last read, for code that has just asked for them again. */
-export const currentProviders = () => statuses.get().value;
+export const currentProviders = (hostId?: string) => statuses.get(hostListKey(hostId)).value;
 
 /** Opens Settings › Model providers from anywhere (src/app.tsx listens). */
 export function openProviderSettings() {

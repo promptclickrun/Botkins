@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { FileText, Pencil } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { canUseProject } from "./access";
-import { useModelCatalog } from "./providers";
+import { listHost, useModelCatalog } from "./providers";
 import { RichText } from "./RichText";
 import { CoordinatorRoutingSettings, hasDecisionRouting } from "./DecisionRouting";
 import { briefByline, coordinatorSummary, THINKING_LEVELS, thinkingLabel, type CoordinatorSetting } from "./shared/projectCoordinator";
@@ -21,7 +21,8 @@ export const hasCoordinator = (state: State) => !!api.setProjectCoordinator && (
 
 export function CoordinatorSettings({ state, project }: { state: State; project: Project }) {
   const bots = state.bots.filter((b) => !b.hidden && canUseProject(state, b, project));
-  const { models } = useModelCatalog();
+  // The project's own computer runs its coordinator, with that computer's models.
+  const { models } = useModelCatalog(listHost(state, (project as Project & { hostId?: string }).hostId));
   const current = project.coordinator;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);

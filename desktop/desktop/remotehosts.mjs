@@ -589,6 +589,8 @@ export class RemoteHosts {
         capabilities: slot?.parts.meta?.capabilities ?? [],
         bots: Array.isArray(slot?.parts.bots) ? slot.parts.bots.filter((b) => !b.hidden).length : 0,
         requests: Array.isArray(slot?.parts.live?.requests) ? slot.parts.live.requests.length : 0,
+        // Its own model lists' revision: a window keeps each computer's models apart (src/providers.ts).
+        providersRevision: slot?.parts.revs?.providers ?? 0,
         ...(host.member && { member: true }),
         ...(team && { team }),
       };

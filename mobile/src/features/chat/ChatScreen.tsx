@@ -14,7 +14,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Bot, ChatContext, ChatSummary, Message, MessagePin, Preferences, Project, QueuedMessage, Run } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
-import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useChatActivity, useChatAvatarState, useModels, usePart, useSettings, useWatchedChat } from "@/state/hooks";
+import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useChatActivity, useChatAvatarState, useModelsFor, usePart, useSettings, useWatchedChat } from "@/state/hooks";
 import { api, attempt, hostView, loadEarlier, reactToMessage } from "@/state/link";
 import { parseScopedId } from "@/state/unified";
 import { detectClientTimeZone } from "@/state/timezones";
@@ -800,7 +800,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const allBots = useBots();
   const bots = useMemo(() => new Map(allBots.map((b) => [b.id, b])), [allBots]);
   const settings = useSettings();
-  const models = useModels();
+  // The chat's own computer's models: its providers run the turn (the unified view shows several computers).
+  const models = useModelsFor(chat?.hostId);
   const state = useChatActivity(chatId);
   const streaming = useApp((state) => Object.hasOwn(state.parts.live?.streams ?? {}, chatId));
   // The chat's run part: the turn under way, or its newest turn when that ended without a reply.

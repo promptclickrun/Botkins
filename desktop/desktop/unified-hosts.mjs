@@ -1267,7 +1267,45 @@ const PANEL_ID_ONLY_ROUTED_METHODS = new Set([
   "spaces.removeNote",
 ]);
 
+/**
+ * A host's model lists, asked for one computer by name: `models({ hostId })`, `providers(refresh, { hostId })`,
+ * `providerUsage({ refresh, hostId })`. A picker for a bot, chat, routine or task lists the models of the
+ * computer that runs it, whichever computer Settings applies to. Where the option sits in each call's arguments.
+ */
+const HOST_LIST_CALLS = new Map([
+  ["models", 0],
+  ["providers", 1],
+  ["providerUsage", 0],
+]);
+
+/**
+ * `{ hostId, args }` when a model-list call names its computer, else null. The host option is taken
+ * out of the arguments: a computer is never sent another computer's id.
+ */
+export function hostListRoute(name, args = []) {
+  const at = HOST_LIST_CALLS.get(name);
+  if (at === undefined) return null;
+  const option = args[at];
+  if (!option || typeof option !== "object" || Array.isArray(option) || !hasText(option.hostId)) return null;
+  const { hostId, ...rest } = option;
+  const next = [...args];
+  if (name === "providerUsage") next[at] = Object.keys(rest).length ? rest : undefined;
+  else next.length = at;
+  while (next.length && next[next.length - 1] === undefined) next.pop();
+  return { hostId, args: next };
+}
+
 export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID, availableHostIds = null } = {}) {
+  // A model list asked for one computer goes there, never to the Settings computer.
+  const listed = hostListRoute(name, args);
+  if (listed) {
+    if (listed.hostId === LOCAL_HOST_ID) return { kind: "local", args: listed.args };
+    if (Array.isArray(availableHostIds) && !availableHostIds.includes(listed.hostId)) {
+      return { kind: "unavailable", hostId: listed.hostId, error: "That computer is not connected." };
+    }
+    return { kind: "remote", hostId: listed.hostId, name, args: listed.args };
+  }
+
   // Panel DB, version, rollback, snapshot, state, and note calls route strictly by `args[0]`
   // (panel ID), NEVER scanning SQL, bound params, patches, or notes. Unscope only `args[0]`
   // and fail closed when the owning remote host is unavailable.

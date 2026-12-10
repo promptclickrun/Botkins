@@ -134,8 +134,11 @@ export default function ContextDetails({
   close,
   compact,
   reset,
+  hostId,
 }: {
   chat: Chat;
+  /** The chat's computer in the unified view (listHost): its models' facts are shown. */
+  hostId?: string;
   runs: Run[];
   /** Effective chat/bot model when no run has recorded one yet. */
   fallbackModel?: ModelChoice;
@@ -168,7 +171,7 @@ export default function ContextDetails({
   ].filter((p) => p.value !== undefined);
   const known = parts.reduce((s, p) => s + (p.value ?? 0), 0);
   // What the model's own provider states about it, for the model the chat last ran on (or its effective model).
-  const catalog = useModelCatalog();
+  const catalog = useModelCatalog(hostId);
   const ran = [...runs].sort((a, b) => b.time - a.time).find((r) => r.model)?.model ?? fallbackModel;
   const model = findModel(catalog.models, ran);
   const facts = model

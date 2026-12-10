@@ -42,10 +42,10 @@ import { Alert, StyleSheet, View } from "react-native";
 import { bubbleLabelFor, isValidHexColor } from "@/features/chat/agentBubble";
 import { openChat } from "@/features/chat/navigate";
 import { newBotChat, openBotChat } from "@/features/chat/open";
-import { describeChoice, useDefaultProvider } from "@/features/models/shared";
+import { defaultProviderOf, describeChoice } from "@/features/models/shared";
 import type { Bot } from "@/link/types";
 import { shareFrom } from "@/state/files";
-import { useBot, useBotActivity, useBots, useCan, useCapability, useChats, useMember, useModels, useOnline, usePart, useRoutines, useSettings, useSkills, useCanArrange } from "@/state/hooks";
+import { useBot, useBotActivity, useBots, useCan, useCapability, useChats, useMember, useModelsFor, useOnline, useProvidersFor, usePart, useRoutines, useSettings, useSkills, useCanArrange } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { setBotNotificationsMuted, usePush, usePushPrefs } from "@/state/push";
 import { isBotMuted } from "@/state/pushPrefs";
@@ -164,8 +164,9 @@ function BotDetail({ bot }: { bot: Bot }) {
   const live = usePart("live");
   const panels = usePart("panels");
   const settings = useSettings();
-  const models = useModels();
-  const defaultProvider = useDefaultProvider();
+  // The bot's own computer's models (the unified view shows several computers).
+  const models = useModelsFor(bot.hostId);
+  const defaultProvider = defaultProviderOf(useProvidersFor(bot.hostId));
   const skills = useSkills();
   const skillsOffForAll = usePart("skills")?.disabled;
   const servers = usePart("mcp");

@@ -32,9 +32,9 @@ import {
 } from "./workflowGraph";
 import { workflowGithubRevokedLabel, workflowRunStatusLabel } from "./shared/workflowGithub";
 import { memberTeam } from "./teamAccess";
+import { listHost, useModelCatalog } from "./providers";
 import type {
   Bot,
-  ModelInfo,
   State,
   Workflow,
   WorkflowEdge,
@@ -259,7 +259,6 @@ export function WorkflowsView({
   const [viewMode, setViewMode] = useState<WorkflowViewMode>(readViewMode);
   const [layoutVersion, setLayoutVersion] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [models, setModels] = useState<ModelInfo[]>([]);
   const [notice, setNotice] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -295,19 +294,9 @@ export function WorkflowsView({
     };
   }, [moreOpen]);
 
-  useEffect(() => {
-    let live = true;
-    api.models?.()
-      .then((list) => {
-        if (live) setModels(Array.isArray(list) ? list : []);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, []);
-
   const serverWorkflow = useMemo(() => workflows.find((w) => w.id === activeId) ?? null, [workflows, activeId]);
+  // A workflow's agent steps run on its own computer, with that computer's models (the unified view).
+  const { models } = useModelCatalog(listHost(state, (serverWorkflow as (Workflow & { hostId?: string }) | null)?.hostId));
 
   // Sync draft when switching workflows or when an agent/remote edits the workflow live.
   useEffect(() => {

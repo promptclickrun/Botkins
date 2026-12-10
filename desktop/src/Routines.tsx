@@ -24,6 +24,7 @@ import { categories as goalCategories } from "./Board";
 import type { Bot, Cadence, ChannelNotifyTarget, Chat, ChatSchedule, ModelChoice, PhoneLink, Run, RoutineDelivery, State } from "./types";
 import { BotChips, Folded, WorkBar, WorkNeeds, type WorkNav } from "./WorkBar";
 import ModelPicker, { ModelBadge } from "./ModelPicker";
+import { listHost } from "./providers";
 import {
   activeTargetsOnly,
   buildNotifyTargetView,
@@ -806,7 +807,7 @@ function RoutineDetail({
                 <span className="row-title">Model</span>
                 {!chat.model && <span className="row-sub">The routines default</span>}
               </span>
-              <ModelBadge choice={model} size={13} />
+              <ModelBadge choice={model} size={13} hostId={listHost(state, chat.hostId)} />
             </div>
           </div>
         </section>
@@ -1163,7 +1164,7 @@ function RoutineEditor({
                     <small className="counter" aria-live="off">
                       {prompt.length.toLocaleString()} / 4,000
                     </small>
-                    {modelsAllowed && <RoutineModel key={bot} bot={selectedBot} value={model} inherited={routinesDefault} change={setModel} />}
+                    {modelsAllowed && <RoutineModel key={bot} bot={selectedBot} value={model} inherited={routinesDefault} change={setModel} hostId={listHost(state, selectedBot?.hostId)} />}
                   </>
                 )}
               </div>
@@ -1184,7 +1185,7 @@ function RoutineEditor({
               <small className="counter" aria-live="off">
                 {prompt.length.toLocaleString()} / 4,000
               </small>
-              {modelsAllowed && <RoutineModel key={bot} bot={selectedBot} value={model} inherited={routinesDefault} change={setModel} />}
+              {modelsAllowed && <RoutineModel key={bot} bot={selectedBot} value={model} inherited={routinesDefault} change={setModel} hostId={listHost(state, selectedBot?.hostId)} />}
             </>
           )}
         </div>
@@ -1447,10 +1448,11 @@ function NotifyTargetPicker({
 }
 
 /** A routine's model and thinking, with the app's own picker; the choice is saved with the routine. */
-function RoutineModel({ bot, value, inherited, change }: { bot?: Bot; value?: ModelChoice; inherited?: ModelChoice; change: (choice: ModelChoice | undefined) => void }) {
+function RoutineModel({ bot, value, inherited, change, hostId }: { bot?: Bot; value?: ModelChoice; inherited?: ModelChoice; change: (choice: ModelChoice | undefined) => void; hostId?: string }) {
   return (
     <div className="routine-model">
-      <ModelPicker scope="routine" id={null} bot={bot} value={value} inherited={inherited} onChange={change} />
+      {/* The routine runs on its bot's computer, with that computer's models. */}
+      <ModelPicker scope="routine" id={null} bot={bot} value={value} inherited={inherited} onChange={change} hostId={hostId} />
     </div>
   );
 }

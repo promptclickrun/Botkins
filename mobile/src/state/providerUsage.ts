@@ -79,11 +79,14 @@ export function useProviderUsage(hostId?: string | null): ProviderUsageView {
       void loadProviderUsage(false, effectiveHost);
     }
   }, [supported, effectiveHost]);
+  // Another computer's answer never shows for this one, not even for the render before the ask.
+  const items = loadedHost === effectiveHost ? state.items : undefined;
   return {
     ...state,
+    items,
     supported,
     refresh: () => loadProviderUsage(true, effectiveHost),
-    of: (provider) => state.items?.find((item) => item.provider === provider),
+    of: (provider) => items?.find((item) => item.provider === provider),
   };
 }
 

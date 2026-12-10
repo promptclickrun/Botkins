@@ -7,7 +7,7 @@ import { memo, type ReactNode, useMemo, useState } from "react";
 import { TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { FastMode, ModelChoice, ModelInfo } from "@/link/types";
-import { useBot, useBots, useCan, useChat, useModels, usePart, useProviders, useSettings } from "@/state/hooks";
+import { useBot, useBots, useCan, useChat, useItemListHost, useModelsFor, usePart, useProvidersFor, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { chooseModel, effectiveModel, effortLabel, findModel, groupModels, type ModelGroup, modelKey, routineDefault } from "@/state/models";
@@ -94,6 +94,8 @@ function Choice({
 /** What a model's row says under its name: its window when known, then its description. */
 const modelSubtitle = (model: ModelInfo) => (model.available ? [contextFact(model), model.description].filter(Boolean).join(" · ") || undefined : "Not on this account");
 
+/** Pickers for one bot, chat, routine or message: they list the models of the computer it runs on. */
+const ITEM_SCOPES: ReadonlyArray<Scope> = ["chat", "bot", "botBackup", "routine", "message"];
 const openInfo = (model: ModelInfo) => router.push({ pathname: "/chat/model-info", params: { model: model.id, provider: model.provider ?? "" } });
 
 /**
@@ -165,10 +167,14 @@ function Picker() {
   const [speedEdit, setSpeedEdit] = useState<FastMode | null>();
   const speed = speedEdit === undefined ? savedSpeed : speedEdit;
   const effectiveSpeed = speed ?? (scope === "global" ? "off" : inheritedSpeed);
-  const catalog = useModels();
+  // A bot's, chat's or routine's own computer runs its turn, so its models are listed (the unified view
+  // shows several computers); the defaults in Settings are the Settings computer's.
+  const itemHost = ITEM_SCOPES.includes(scope) ? (bot?.hostId ?? chat?.hostId) : undefined;
+  const listHost = useItemListHost(itemHost);
+  const catalog = useModelsFor(itemHost);
   // Botkins Router ("model-router-v1") is a model choice for chats, bots and the defaults, never a backup, compaction or upkeep model.
   const models = useMemo(() => (["backup", "botBackup", "compaction", "upkeep"].includes(scope) ? catalog?.filter((m) => m.provider !== "botkins-router") : catalog), [catalog, scope]);
-  const providers = useProviders();
+  const providers = useProvidersFor(itemHost);
   const defaultProvider = defaultProviderOf(providers);
 
   const saved =
@@ -214,7 +220,7 @@ function Picker() {
   // A provider folds shut to get its models out of the way. A search opens them all while it lasts.
   const folded = usePrefs((prefs) => prefs.foldedProviders);
   // What is left of each provider's plan, shown under its name while a model is chosen.
-  const limits = useProviderUsage();
+  const limits = useProviderUsage(listHost ?? undefined);
   const searching = !!query.trim();
   // Only a page of each provider's models is drawn (a provider can list hundreds); the chosen one is
   // always among them. A search pages its matches across every provider.
@@ -342,7 +348,7 @@ function Picker() {
   return (
     <Sheet title="Model" action={scope === "routine" || scope === "message" ? "Done" : "Save"} onAction={() => void save()} actionDisabled={(same(choice, saved) && (speed ?? null) === (savedSpeed ?? null)) || (scope === "global" && !choice)} actionLoading={busy} footer={footer}>
       {!models ? (
-        <Loading />
+        <Loading label="Loading models" delay={0} />
       ) : models.length === 0 ? (
         <EmptyState title="No models yet" action="Model providers" onAction={() => router.dismissTo("/models")} />
       ) : (

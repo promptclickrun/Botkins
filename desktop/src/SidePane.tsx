@@ -36,7 +36,7 @@ import FilesPanel, { filesOffered } from "./FilesPanel";
 import { CodeView } from "./CodeView";
 import { codeLanguage, cutNote } from "./shared/fileTree";
 import { modelLabel, useDefaultProvider } from "./ModelPicker";
-import { useModelCatalog } from "./providers";
+import { listHost, useModelCatalog } from "./providers";
 import type { Artifact, Bot, Chat, PanePanel, State } from "./types";
 import "./blocks.css";
 import "./sidepane.css";
@@ -234,8 +234,9 @@ export default function SidePane({
   const crewRun = runOf(targets.crew?.runId) ?? latestRun;
   // The Route tab is there only once a turn's tag opened it, and shows that turn.
   const routeRun = runOf(targets.route?.runId);
-  const { models } = useModelCatalog();
-  const defaultProvider = useDefaultProvider();
+  const chatHost = listHost(state, chat.hostId);
+  const { models } = useModelCatalog(chatHost);
+  const defaultProvider = useDefaultProvider(chatHost);
   const filteredActivityRun = useMemo(() => (activityRun ? filterRunForWorkerLedger(activityRun, chatWorkerIds) : undefined), [activityRun, chatWorkerIds]);
   const filteredCrewRun = useMemo(() => (crewRun ? filterRunForWorkerLedger(crewRun, chatWorkerIds) : undefined), [crewRun, chatWorkerIds]);
   const crew = useMemo(() => (filteredCrewRun ? crewOf(filteredCrewRun) : null), [filteredCrewRun]);
