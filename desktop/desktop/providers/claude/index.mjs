@@ -79,8 +79,21 @@ export function describeRequest(toolName, input, hints = {}) {
   };
   const title = hints.title || undefined;
   const mcp = /^mcp__(.+?)__(.+)$/.exec(toolName);
-  if (mcp)
-    return { ...base, kind: "mcp", toolName: mcp[2], title: title ?? "Use " + mcp[1] + " / " + mcp[2] + "?", label: mcp[1] + " / " + mcp[2], preview: displayValue(input, Infinity), remember: ["MCP tool " + mcp[1] + "/" + mcp[2], mcp[1], mcp[2]], readOnly: false };
+  if (mcp) {
+    const isBotkins = mcp[1] === BRIDGE;
+    return {
+      ...base,
+      kind: isBotkins ? "custom-tool" : "mcp",
+      toolName: mcp[2],
+      toolSource: isBotkins ? "botkins" : "mcp",
+      ...(!isBotkins && { mcpServer: mcp[1] }),
+      title: title ?? "Use " + mcp[1] + " / " + mcp[2] + "?",
+      label: mcp[1] + " / " + mcp[2],
+      preview: displayValue(input, Infinity),
+      remember: ["MCP tool " + mcp[1] + "/" + mcp[2], mcp[1], mcp[2]],
+      readOnly: false,
+    };
+  }
   switch (toolName) {
     case "Bash":
     case "BashOutput":

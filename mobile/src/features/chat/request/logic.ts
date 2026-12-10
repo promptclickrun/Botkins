@@ -99,8 +99,9 @@ export function wordsFor(
   recipientGrant = false,
   recipientLabel?: string,
   otpGrant = false,
+  otpSubmit = false,
 ): { quiet: string; main: string; remember?: string } {
-  if (otpGrant && kind === "permission") return { quiet: "Deny", main: "Fill code" };
+  if (otpGrant && kind === "permission") return { quiet: "Deny", main: otpSubmit ? "Fill and submit code" : "Fill code" };
   if (recipientGrant && kind === "permission") {
     return {
       quiet: "Deny",

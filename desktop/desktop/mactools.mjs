@@ -20,13 +20,11 @@ import { evaluateToolScopeDecision } from "./tool-policy.mjs";
 import { canonicalRecipientApprovalKey, evaluateRecipientSendApproval } from "./recipient-grants.mjs";
 import { displayValue } from "./display.mjs";
 
+// Only actual outbound send operations may use standing send grants. Mutations (edit, unsend,
+// tapback, poll, mark_read) always retain their ordinary approval prompt.
 const IMESSAGE_RECIPIENT_SEND_TOOLS = new Set([
   "imessage_send",
   "imessage_send_rich",
-  "imessage_poll",
-  "imessage_tapback",
-  "imessage_edit",
-  "imessage_unsend",
 ]);
 
 export const MAC_TOOLS = ["imessage", "mail"];

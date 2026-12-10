@@ -23,7 +23,15 @@ export function describeToolCall(call, { name, server, configured }) {
   const target = input.path ?? input.file_path;
   const path = typeof target === "string" && (input.path == null || input.file_path == null || input.path === input.file_path) ? target : "";
   const detail = displayValue(call, Infinity);
-  const common = { toolName: name, toolArgs: input, detail, managed: !!call.managed, sandboxEscape: !!call.sandboxEscape };
+  const common = {
+    toolName: name,
+    toolArgs: input,
+    toolSource: server ? "mcp" : call.own === true ? "botkins" : "builtin",
+    ...(server ? { mcpServer: server } : {}),
+    detail,
+    managed: !!call.managed,
+    sandboxEscape: !!call.sandboxEscape,
+  };
   if (server)
     return permissionRequest({
       ...common, kind: "mcp",

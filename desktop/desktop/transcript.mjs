@@ -113,7 +113,7 @@ export function answerReceipt(view, answer) {
   }
   if (view.dispatch)
     return ({ approve: "Allow this time", today: "Allow for today", remember: "Always allow", deny: "Deny", deny_always: "Always deny" })[answer.action];
-  if (view.otpGrant) return ({ approve: "Fill code", deny: "Deny" })[answer.action] ?? "Denied";
+  if (view.otpGrant) return ({ approve: view.otpSubmit ? "Fill and submit code" : "Fill code", deny: "Deny" })[answer.action] ?? "Denied";
   if (view.recipientGrant) {
     const who = view.recipientLabel || view.recipient || "this recipient";
     return ({ approve: "Allow once", remember: "Always allow for " + who, deny: "Deny" })[answer.action] ?? "Denied";

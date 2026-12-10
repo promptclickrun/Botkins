@@ -2675,7 +2675,25 @@ declare global {
       // An MCP App's view in a chat ("mcp-apps-v1"): what it shows, and its calls to the server its card came from
       "mcpApps.view"(chatId: string, cardId: string, options?: { html?: boolean }): Promise<McpAppView>;
       /** The tool's whole result for the view, or `needsApproval` when the person must allow it first (then call again with `approved`). */
-      "mcpApps.callTool"(chatId: string, cardId: string, name: string, args: Record<string, unknown>, options?: { approved?: boolean }): Promise<{ result: McpToolResult } | { needsApproval: { tool: string; title: string; server: string } }>;
+      "mcpApps.callTool"(
+        chatId: string,
+        cardId: string,
+        name: string,
+        args: Record<string, unknown>,
+        options?: { approved?: boolean; approvalId?: string },
+      ): Promise<
+        | { result: McpToolResult }
+        | {
+            needsApproval: {
+              tool: string;
+              title: string;
+              server: string;
+              recipients?: string[];
+              account?: string;
+              approvalId?: string;
+            };
+          }
+      >;
       "mcpApps.readResource"(chatId: string, cardId: string, uri: string): Promise<ReadResourceResult>;
       /** Native folder chooser for local plugin installs. Remote hosts do not expose this method. */
       pickPluginFolder?(): Promise<string | null>;
@@ -4493,6 +4511,7 @@ export type AgentRequest = {
   account?: string;
   /** True on a one-tap protected OTP code fill approval card (single-use, never standing). */
   otpGrant?: true;
+  otpSubmit?: true;
   otpOrigin?: string;
   otpSource?: string;
   otpSender?: string;

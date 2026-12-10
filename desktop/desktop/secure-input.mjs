@@ -32,6 +32,14 @@ const OTP_LABELED_BEFORE_RE =
 const OTP_GOOGLE_RE = /\bG-([0-9]{6})\b/;
 
 /** Sanitize a sender label so no OTP digits or raw URLs ever leak in metadata. */
+const WEBOTP_FINAL_LINE_RE =
+  /^@([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)\s+#([0-9]{4,8})$/i;
+const WEBOTP_SOURCES = new Set(["mac_imessage", "imessage", "sms", "phone_sms"]);
+const STRICT_DNS_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+const BARE_OTP_EMAIL_RE = /^[a-z0-9.!#$%&'+/=^_`{|}~-]{1,64}@([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)$/i;
+const ANGLE_OTP_EMAIL_RE = /<\s*([^<>\s,;]+@[^<>\s,;]+)\s*>/;
+
+/** Sanitize a sender label so no OTP digits or raw URLs ever leak in metadata. */
 function safeOtpSender(raw) {
   if (typeof raw !== "string") return "";
   return raw
@@ -43,31 +51,141 @@ function safeOtpSender(raw) {
     .slice(0, 80);
 }
 
-/** Extract host tokens from an HTTPS origin for matching relevant OTP messages. */
-function originTokens(origin) {
+/** Extract only the email address from a Mail `From` header (never display name text; not authentication by itself). */
+function extractSenderEmail(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const angle = ANGLE_OTP_EMAIL_RE.exec(trimmed);
+  const candidate = angle ? angle[1].trim() : trimmed;
+  const m = BARE_OTP_EMAIL_RE.exec(candidate);
+  if (!m) return null;
+  return { email: candidate.toLowerCase(), domain: m[1].toLowerCase() };
+}
+
+/** Canonicalize a sender for exact configured issuer lookup (lowercase email, E.164 phone, or numeric short code). */
+function canonicalOtpSender(raw) {
+  if (typeof raw !== "string") return "";
+  const email = extractSenderEmail(raw);
+  if (email) return email.email;
+  const trimmed = raw.trim();
+  if (/^\+[\d\s().-]{6,25}$/.test(trimmed)) {
+    const compact = "+" + trimmed.slice(1).replace(/[\s().-]/g, "");
+    if (/^\+[1-9]\d{6,14}$/.test(compact)) return compact;
+  }
+  if (/^\d{4,8}$/.test(trimmed)) return trimmed;
+  return "";
+}
+
+/**
+ * Every exact destination origin configured for a sender in `otpIssuers`, normalized and deduplicated.
+ * A bare host means only that exact default-port HTTPS host: no suffix heuristics or subdomain widening.
+ */
+function configuredOtpIssuerOrigins(senderRaw, otpIssuers) {
+  if (!otpIssuers) return [];
+  const senderKey = canonicalOtpSender(senderRaw);
+  if (!senderKey) return [];
+  const entries = [];
+  if (Array.isArray(otpIssuers)) {
+    for (const row of otpIssuers) {
+      if (!row || typeof row !== "object") continue;
+      const key = canonicalOtpSender(row.sender ?? row.from ?? "");
+      if (!key || key !== senderKey) continue;
+      const targets = Array.isArray(row.origins)
+        ? row.origins
+        : Array.isArray(row.domains)
+          ? row.domains
+          : Array.isArray(row.hosts)
+            ? row.hosts
+            : row.origin
+              ? [row.origin]
+              : row.domain
+                ? [row.domain]
+                : [];
+      entries.push(...targets);
+    }
+  } else if (typeof otpIssuers === "object") {
+    for (const [rawKey, rawTargets] of Object.entries(otpIssuers)) {
+      if (canonicalOtpSender(rawKey) !== senderKey) continue;
+      const targets = Array.isArray(rawTargets) ? rawTargets : typeof rawTargets === "string" ? [rawTargets] : [];
+      entries.push(...targets);
+    }
+  }
+  const origins = new Set();
+  for (const rawTarget of entries) {
+    if (typeof rawTarget !== "string") continue;
+    const t = rawTarget.trim();
+    if (!t) continue;
+    if (/^https?:\/\//i.test(t)) {
+      try {
+        origins.add(new URL(t).origin);
+      } catch {}
+    } else {
+      const cleanHost = t.toLowerCase().replace(/\.$/, "");
+      if (STRICT_DNS_HOST_RE.test(cleanHost)) origins.add(`https://${cleanHost}`);
+    }
+  }
+  return [...origins];
+}
+
+/** Extract the exact search host strictly for inbox search queries (never used for issuer authorization). */
+function searchQueryTokens(origin) {
   try {
     const host = new URL(origin).hostname.toLowerCase();
-    const parts = host.split(".").filter(Boolean);
-    const tokens = new Set([host]);
-    if (parts.length >= 2) {
-      const reg = parts.slice(-2).join(".");
-      tokens.add(reg);
-      const sld = parts[parts.length - 2];
-      if (sld && sld.length >= 3) tokens.add(sld);
-    }
-    return [...tokens];
+    return host ? [host] : [];
   } catch {
     return [];
   }
 }
 
+/** Redact active short or full OTP digit codes (4-8 digits) without blanking unrelated short numbers. */
+function scrubActiveOtpCodes(text, codes) {
+  if (typeof text !== "string" || !text || !Array.isArray(codes) || !codes.length) return text;
+  const clean = [...new Set(codes.filter((c) => typeof c === "string" && /^\d{4,8}$/.test(c)))].sort((a, b) => b.length - a.length);
+  if (!clean.length) return text;
+  let out = text;
+  for (const code of clean) {
+    const standalone = new RegExp(`(?<!\\d)${code}(?!\\d)`, "g");
+    out = out.replace(standalone, "•••");
+    const buf = Buffer.from(code, "utf8");
+    try {
+      const b64 = buf.toString("base64");
+      const b64u = buf.toString("base64url");
+      if (b64.length >= 6) out = out.split(b64).join("•••");
+      if (b64u.length >= 6) out = out.split(b64u).join("•••");
+    } finally {
+      buf.fill(0);
+    }
+  }
+  return out;
+}
+
 /**
- * Strictly extract a short verification code from a recent message matching the requested origin.
- * Refuses stale messages, unrelated sites, password-reset links, magic sign-in URLs, and messages
- * without an explicit verification code. Returns `{ code, sender, source, receivedAt }` or `null`.
+ * Strictly extract a short verification code from a recent message with a trusted issuer-to-destination
+ * binding for `origin`:
+ *   1. Explicit WebOTP final-line form (`@<exact-host> #<digits>`) on SMS/iMessage, matching `origin`'s exact host (no child/delegated host widening).
+ *   2. Configured exact trusted sender-to-origin binding (`otpIssuers`) for cross-host email or verified SMS senders (no suffix heuristics).
+ *   3. Connector-verified cryptographic sender authentication (`message.senderAuth.verified === true` with exact `domain === targetHost`), never unauthenticated `From` headers.
+ * Always returns the issuer's exact bound `origin` for handle pinning.
  */
-export function extractOtpFromMessage(message, { origin, senderFilter = "", windowMs = OTP_DEFAULT_WINDOW_MS, now = Date.now() } = {}) {
+export function extractOtpFromMessage(
+  message,
+  { origin, senderFilter = "", windowMs = OTP_DEFAULT_WINDOW_MS, now = Date.now(), otpIssuers = null } = {},
+) {
   if (!message || typeof message !== "object") return null;
+  let parsedOrigin = null;
+  let targetHost = "";
+  let normalizedOrigin = "";
+  try {
+    parsedOrigin = new URL(origin);
+    targetHost = parsedOrigin.hostname.toLowerCase();
+    normalizedOrigin = parsedOrigin.origin;
+  } catch {
+    return null;
+  }
+  const sourceNorm =
+    typeof message.source === "string" && message.source.trim() ? message.source.trim().toLowerCase() : "inbox";
+  const bodyOnly = [message.text, message.body].filter((v) => typeof v === "string" && v.trim()).join("\n");
   const textBody = [message.subject, message.text, message.body].filter((v) => typeof v === "string" && v.trim()).join("\n");
   if (!textBody) return null;
 
@@ -78,22 +196,82 @@ export function extractOtpFromMessage(message, { origin, senderFilter = "", wind
   // Refuse password-reset links and magic sign-in links.
   if (RESET_OR_MAGIC_LINK_RE.test(textBody)) return null;
 
-  const senderRaw = typeof message.sender === "string" ? message.sender : typeof message.from === "string" ? message.from : "";
-  const haystack = `${senderRaw}\n${textBody}`.toLowerCase();
-  if (senderFilter && !haystack.includes(String(senderFilter).trim().toLowerCase())) return null;
+  // Real Mail adapter emits `from` (mactools-mail.mjs); prefer `from` or `sender`.
+  const senderRaw =
+    typeof message.from === "string" && message.from.trim()
+      ? message.from
+      : typeof message.sender === "string"
+        ? message.sender
+        : "";
+  if (senderFilter) {
+    const filterLow = String(senderFilter).trim().toLowerCase();
+    const senderCanon = canonicalOtpSender(senderRaw) || senderRaw.toLowerCase();
+    if (!senderCanon.includes(filterLow)) return null;
+  }
 
-  const tokens = originTokens(origin);
-  if (tokens.length > 0 && !tokens.some((tok) => haystack.includes(tok))) return null;
+  // Parse ONLY the supported WebOTP final non-empty line (`@<exact-host> #<digits>`).
+  const bodyLines = (bodyOnly || textBody)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const finalLine = bodyLines.length ? bodyLines[bodyLines.length - 1] : "";
+  const webOtp = WEBOTP_FINAL_LINE_RE.exec(finalLine);
+  let trustedBinding = "";
+  let boundOrigin = "";
+  let digits = "";
+  if (webOtp) {
+    const boundHost = webOtp[1].toLowerCase().replace(/\.$/, "");
+    const boundCode = webOtp[2];
+    const isDefaultHttps = parsedOrigin.protocol === "https:" && !parsedOrigin.port;
+    // If a final-line WebOTP tag is present, it must come from an SMS/iMessage channel AND match the exact target host.
+    if (!WEBOTP_SOURCES.has(sourceNorm) || !isDefaultHttps || boundHost !== targetHost) {
+      return null;
+    }
+    boundOrigin = `https://${boundHost}`;
+    if (boundOrigin !== normalizedOrigin) return null;
+    trustedBinding = "webotp";
+    digits = boundCode;
+  } else {
+    // 2. Connector-verified sender authentication naming the exact target host is message-level evidence.
+    let authOrigin = "";
+    if (
+      message.senderAuth &&
+      typeof message.senderAuth === "object" &&
+      message.senderAuth.verified === true &&
+      typeof message.senderAuth.domain === "string"
+    ) {
+      const authDomain = message.senderAuth.domain.trim().toLowerCase().replace(/\.$/, "");
+      const isDefaultHttps = parsedOrigin.protocol === "https:" && !parsedOrigin.port;
+      if (isDefaultHttps && STRICT_DNS_HOST_RE.test(authDomain) && authDomain === targetHost) {
+        authOrigin = `https://${authDomain}`;
+      }
+    }
+    // 3. A sender-only configured mapping counts only when it names exactly one destination; a sender shared
+    //    by several origins carries no evidence of which one this code is for.
+    const configured = configuredOtpIssuerOrigins(senderRaw, otpIssuers);
+    if (authOrigin) {
+      trustedBinding = "sender_auth";
+      boundOrigin = authOrigin;
+    } else if (configured.length === 1 && configured[0] === normalizedOrigin) {
+      trustedBinding = "issuer_map";
+      boundOrigin = configured[0];
+    } else {
+      return null;
+    }
 
-  const match = OTP_LABELED_AFTER_RE.exec(textBody) || OTP_LABELED_BEFORE_RE.exec(textBody) || OTP_GOOGLE_RE.exec(textBody);
-  if (!match) return null;
-  const digits = String(match[1] ?? "").replace(/[\s-]/g, "");
-  if (!/^\d{4,8}$/.test(digits)) return null;
+    const match = OTP_LABELED_AFTER_RE.exec(textBody) || OTP_LABELED_BEFORE_RE.exec(textBody) || OTP_GOOGLE_RE.exec(textBody);
+    if (!match) return null;
+    digits = String(match[1] ?? "").replace(/[\s-]/g, "");
+  }
+
+  if (!/^\d{4,8}$/.test(digits) || !boundOrigin || boundOrigin !== normalizedOrigin) return null;
 
   return {
     code: digits,
-    source: typeof message.source === "string" && message.source.trim() ? message.source.trim().toLowerCase() : "inbox",
-    sender: safeOtpSender(senderRaw) || (tokens[1] ?? tokens[0] ?? ""),
+    origin: boundOrigin,
+    binding: trustedBinding,
+    source: sourceNorm,
+    sender: safeOtpSender(senderRaw) || targetHost,
     receivedAt: Math.floor(receivedAt),
   };
 }
@@ -840,6 +1018,28 @@ function secureRefusal(err) {
   }
 }
 
+/** Fixed allow-listed refusal/error text for OTP fills (never reflects arbitrary adapter error strings). */
+function safeOtpFillError(err) {
+  const refusal = secureRefusal(err);
+  if (refusal) return refusal;
+  switch (err?.secureCode) {
+    case "ambiguous_field":
+      return "Refused verification code fill: multiple matching code inputs were found on the page.";
+    case "no_matching_field":
+      return "Refused verification code fill: no matching verification code input was found on the page.";
+    case "disallowed_payment_iframe":
+      return "Refused verification code fill: target iframe host is not allowed.";
+    case "frame_changed":
+      return "Refused verification code fill: target frame changed before filling.";
+    case "payment_lock_failed":
+      return "Refused verification code fill: browser could not persist the tab lock.";
+    default:
+      break;
+  }
+  if (err?.name === "AbortError") return "Verification code fill was canceled.";
+  return "Could not fill the verification code.";
+}
+
 function extensionFieldKindFor(entryKind, source) {
   if (source === "username" || source === "cardholderName" || source === "holderName" || source === "billingZip" || source === "billingAddress" || source === "brand" || source === "cardType" || source === "idType" || source === "issuer" || source === "state" || source === "country" || source === "address" || source === "last4") {
     return "text";
@@ -876,6 +1076,7 @@ function sanitizeCredentialHit(entry) {
 export class SecureInputs {
   #grants = new Map();
   #otpHandles = new Map(); // "[credential:<uuid>]" -> { id, handle, code, origin, source, sender, botId, botName, chatId, receivedAt, createdAt, expiresAt, paymentHandle, tabId, browserDeviceId, timer }
+  #activeOtpCodes = new Map(); // active 4-8 digit OTP code -> expiresAt (targeted short-OTP redaction without blanking unrelated short numbers)
   #inFlight = new Map();
   #recentSecrets = new Map(); // secret -> expiresAt (TTL 10 min) for host-side browser tool scrubbing
 
@@ -893,6 +1094,7 @@ export class SecureInputs {
       trustedExecDirs = null,
       settings,
       otpSources = null,
+      otpIssuers = null,
       otpTtlMs = OTP_TTL_MS,
       now = Date.now,
     } = {},
@@ -908,6 +1110,7 @@ export class SecureInputs {
       trustedExecDirs,
       settings,
       otpSources,
+      otpIssuers,
       otpTtlMs: Number.isFinite(Number(otpTtlMs)) && Number(otpTtlMs) > 0 ? Number(otpTtlMs) : OTP_TTL_MS,
       now: typeof now === "function" ? now : Date.now,
     });
@@ -1203,18 +1406,22 @@ export class SecureInputs {
     return true;
   }
 
-  #otpConnectorAllowed(bot, chat, run, task, source) {
+  #otpMacToolAllowed(bot, chat, run, task, toolName, connector) {
+    return evaluateToolScopeDecision(this.ws, bot, chat, run, task, toolName, {
+      tool: { name: toolName, family: "mac", readOnly: true, sourceMeta: { connector, readOnly: true } },
+    }).allowed;
+  }
+
+  #otpConnectorAllowed(bot, chat, run, task, source, { bodyRead = false } = {}) {
     const clean = String(source ?? "").trim().toLowerCase();
     if (!clean) return false;
     if (clean === "mac_imessage" || clean === "imessage") {
-      return evaluateToolScopeDecision(this.ws, bot, chat, run, task, "imessage_search", {
-        tool: { name: "imessage_search", family: "mac", readOnly: true, sourceMeta: { connector: "mac_imessage", readOnly: true } },
-      }).allowed;
+      return this.#otpMacToolAllowed(bot, chat, run, task, "imessage_search", "mac_imessage");
     }
     if (clean === "mac_mail" || clean === "mail") {
-      return evaluateToolScopeDecision(this.ws, bot, chat, run, task, "mail_search", {
-        tool: { name: "mail_search", family: "mac", readOnly: true, sourceMeta: { connector: "mac_mail", readOnly: true } },
-      }).allowed;
+      if (!this.#otpMacToolAllowed(bot, chat, run, task, "mail_search", "mac_mail")) return false;
+      if (bodyRead && !this.#otpMacToolAllowed(bot, chat, run, task, "mail_read", "mac_mail")) return false;
+      return true;
     }
     if (clean.startsWith("composio:")) {
       const toolkit = clean.slice("composio:".length);
@@ -1240,14 +1447,22 @@ export class SecureInputs {
     const wanted = String(source ?? "auto").trim().toLowerCase() || "auto";
     if (typeof this.otpSources === "function") {
       const custom = await this.otpSources({ origin, source: wanted, sender: senderFilter, windowMs, bot, chat, run, task });
-      return (Array.isArray(custom) ? custom : []).filter((msg) => {
+      const out = [];
+      for (const msg of Array.isArray(custom) ? custom : []) {
         const src = String(msg?.source ?? "").trim().toLowerCase();
-        if (wanted !== "auto" && src !== wanted && !src.startsWith(wanted + ":")) return false;
-        return this.#otpConnectorAllowed(bot, chat, run, task, src);
-      });
+        if (wanted !== "auto" && src !== wanted && !src.startsWith(wanted + ":")) continue;
+        if (!this.#otpConnectorAllowed(bot, chat, run, task, src)) continue;
+        // Enforce mail_read before allowing any email body text to be examined for codes.
+        if ((src === "mac_mail" || src === "mail") && !this.#otpMacToolAllowed(bot, chat, run, task, "mail_read", "mac_mail")) {
+          out.push({ ...msg, text: "", body: "" });
+          continue;
+        }
+        out.push(msg);
+      }
+      return out;
     }
     const candidates = [];
-    const tokens = originTokens(origin);
+    const tokens = searchQueryTokens(origin);
     const primaryQuery = senderFilter || tokens[tokens.length - 1] || "code";
     const sinceIso = new Date(this.now() - windowMs).toISOString();
 
@@ -1271,17 +1486,28 @@ export class SecureInputs {
     }
 
     if ((wanted === "auto" || wanted === "mac_mail") && this.ws.mac?.available?.() && this.ws.mac.levels().mail !== "off") {
-      if (this.#otpConnectorAllowed(bot, chat, run, task, "mac_mail")) {
+      // Mail on, search allowed and body reads allowed, as they are right now (rechecked before each read).
+      const canReadBodyNow = () =>
+        this.ws.mac?.available?.() === true &&
+        this.ws.mac.levels().mail !== "off" &&
+        this.#otpMacToolAllowed(bot, chat, run, task, "mail_search", "mac_mail") &&
+        this.#otpMacToolAllowed(bot, chat, run, task, "mail_read", "mac_mail");
+      if (this.#otpMacToolAllowed(bot, chat, run, task, "mail_search", "mac_mail") && canReadBodyNow()) {
         try {
           const res = await this.ws.mac.mailSearch({ subject: "code", since: sinceIso, limit: 10 });
           for (const row of (res?.messages ?? []).slice(0, 5)) {
             if (row?.id == null || !row?.mailbox) continue;
+            // Never call mailRead (body access) unless mail_read is allowed at this moment.
+            if (!canReadBodyNow()) break;
             const full = await this.ws.mac.mailRead({ id: row.id, mailbox: row.mailbox, ...(row.account && { account: row.account }), max_chars: 2000 }).catch(() => null);
             if (!full) continue;
             const receivedAt = Date.parse(full.date ?? row.date ?? "");
+            // mactools-mail.mjs emits `from` (not `sender`).
+            const fromAddr = full.from ?? row.from ?? full.sender ?? row.sender ?? "";
             candidates.push({
               source: "mac_mail",
-              sender: full.sender ?? row.sender ?? "",
+              from: fromAddr,
+              sender: fromAddr,
               subject: full.subject ?? row.subject ?? "",
               text: full.body ?? "",
               receivedAt: Number.isFinite(receivedAt) ? receivedAt : 0,
@@ -1319,7 +1545,13 @@ export class SecureInputs {
       }
     }
 
-    // Optional agent-payments checkout handle interoperability (verified against same chat, bot, origin, and tab).
+    // Pin original checkout paymentHandle, browser, and tab: never allow replacing them at fill time.
+    const requestedPayHandle = typeof paymentHandle === "string" ? paymentHandle.trim() : "";
+    if (entry.paymentHandle && requestedPayHandle && requestedPayHandle !== entry.paymentHandle) {
+      throw new Error("Verification code handle is pinned to its original payment handle and cannot be switched.");
+    }
+    const payHandle = entry.paymentHandle || requestedPayHandle || "";
+
     const rawTarget =
       target !== undefined
         ? target
@@ -1327,29 +1559,51 @@ export class SecureInputs {
           ? { ...(browser !== undefined && { browser }), ...(tabId !== undefined && { tabId }) }
           : undefined;
     let explicitTarget = parseTarget(rawTarget, "page_fill");
-    const payHandle = (typeof paymentHandle === "string" && paymentHandle.trim()) || entry.paymentHandle || "";
-    if (payHandle) {
+
+    let pinnedBrowser = entry.browserDeviceId || null;
+    let pinnedTab = entry.tabId ?? null;
+    const verifyCheckout = () => {
+      if (!payHandle) return null;
       if (!this.ws.agentPayments?.verifyCheckoutHandle) {
         throw new Error("Payment handle verification is unavailable on this host.");
       }
-      const verified = this.ws.agentPayments.verifyCheckoutHandle(payHandle, {
+      return this.ws.agentPayments.verifyCheckoutHandle(payHandle, {
         chatId: chat.id,
         botId: bot.id,
         origin: entry.origin,
+        browserDeviceId: pinnedBrowser,
+        tabId: pinnedTab,
       });
-      if (verified.tabId != null) {
-        if (explicitTarget?.tabId != null && explicitTarget.tabId !== verified.tabId) {
-          throw new Error("Target tab does not match the active checkout payment handle's pinned tab.");
-        }
-        explicitTarget = {
-          ...(explicitTarget ?? {}),
-          ...(verified.browserDeviceId && !explicitTarget?.browser ? { browser: verified.browserDeviceId } : {}),
-          tabId: verified.tabId,
-        };
+    };
+    const verified = verifyCheckout();
+    if (verified) {
+      if (!pinnedBrowser && verified.browserDeviceId) pinnedBrowser = verified.browserDeviceId;
+      if (pinnedTab == null && verified.tabId != null) pinnedTab = verified.tabId;
+      if (!pinnedBrowser || pinnedTab == null) {
+        throw new Error("Checkout payment handle is not bound to a concrete browser tab.");
       }
     }
 
+    // Keep final checkout submission on the amount-checked payment flow: checkout OTP handles only fill.
     const submitSpec = submit === undefined ? null : cleanSubmit(submit);
+    if (payHandle && submitSpec) {
+      throw new Error("Checkout verification code handles can only fill the code; final checkout submission must use the amount-checked payment flow.");
+    }
+
+    if (pinnedBrowser && explicitTarget?.browser && explicitTarget.browser !== pinnedBrowser) {
+      throw new Error("Target browser does not match the active checkout payment handle's pinned browser.");
+    }
+    if (pinnedTab != null && explicitTarget?.tabId != null && explicitTarget.tabId !== pinnedTab) {
+      throw new Error("Target tab does not match the active checkout payment handle's pinned tab.");
+    }
+    if (pinnedBrowser || pinnedTab != null) {
+      explicitTarget = {
+        ...(explicitTarget ?? {}),
+        ...(pinnedBrowser ? { browser: pinnedBrowser } : {}),
+        ...(pinnedTab != null ? { tabId: pinnedTab } : {}),
+      };
+    }
+
     const hasFields = Array.isArray(fields) && fields.length > 0;
     const planFields = hasFields
       ? fields.map((f, idx) => ({
@@ -1374,28 +1628,45 @@ export class SecureInputs {
       ...(this.allowLocalHttp && { allowLocalHttp: true }),
     };
 
-    const resolvedTarget = await this.#resolveBrowserTarget(plan, explicitTarget, {
-      botId: bot.id,
-      chatId: chat.id,
-      unattended: false,
-      member: false,
-      forUseCredential: false,
-    });
-    if (explicitTarget && !resolvedTarget) {
-      throw new Error(`Could not find the requested browser tab on ${entry.origin}.`);
-    }
-    if (!resolvedTarget && this.pageUnavailable) {
-      throw new Error(this.pageUnavailable);
-    }
+    const resolvePinnedTarget = async () => {
+      const targetMatch = await this.#resolveBrowserTarget(plan, explicitTarget, {
+        botId: bot.id,
+        chatId: chat.id,
+        unattended: false,
+        member: false,
+        forUseCredential: false,
+      });
+      if (explicitTarget && !targetMatch) {
+        throw new Error(`Could not find the requested browser tab on ${entry.origin}.`);
+      }
+      if (!targetMatch && this.pageUnavailable) {
+        throw new Error(this.pageUnavailable);
+      }
+      if (targetMatch) {
+        if (pinnedBrowser && targetMatch.deviceId !== pinnedBrowser) {
+          throw new Error("Resolved browser does not match the pinned checkout browser.");
+        }
+        if (pinnedTab != null && targetMatch.tabId !== pinnedTab) {
+          throw new Error("Resolved browser tab does not match the pinned checkout tab.");
+        }
+        if (targetMatch.origin && targetMatch.origin !== entry.origin) {
+          throw new Error(`Browser tab origin ${targetMatch.origin} does not match pinned origin ${entry.origin}.`);
+        }
+      }
+      return targetMatch;
+    };
+
+    const resolvedTarget = await resolvePinnedTarget();
 
     const host = new URL(entry.origin).host;
-    // One-tap owner approval only — never standing grants for OTP handles.
+    // One-tap owner approval only — never standing grants for OTP handles. Distinguish fill vs fill+submit.
     const answer = await this.ws.interactions.request(chat, task, {
       kind: "permission",
       otpGrant: true,
+      ...(submitSpec && { otpSubmit: true }),
       botId: bot.id,
       botName: bot.name || bot.id,
-      title: `Fill verification code on ${host}?`,
+      title: submitSpec ? `Fill and submit verification code on ${host}?` : `Fill verification code on ${host}?`,
       label: host,
       otpOrigin: entry.origin,
       otpSource: entry.source,
@@ -1408,17 +1679,39 @@ export class SecureInputs {
       throw new Error("The person did not allow filling the verification code.");
     }
 
-    // Re-verify handle after approval wait, then consume & wipe BEFORE awaiting fill (single-use).
+    // Re-resolve browser target after approval wait, then re-verify live OTP handle, private chat,
+    // active checkout status, and pinned target AFTER the final await immediately before dispatch.
+    const preCurrent = this.#otpHandles.get(cleanHandle);
+    if (!preCurrent || preCurrent !== entry || preCurrent.expiresAt <= this.now() || !preCurrent.code) {
+      throw new Error("Verification code handle is no longer valid.");
+    }
+    const finalTarget = resolvedTarget ? await resolvePinnedTarget() : null;
+    checkPrivate();
     const current = this.#otpHandles.get(cleanHandle);
     if (!current || current !== entry || current.expiresAt <= this.now() || !current.code) {
       throw new Error("Verification code handle is no longer valid.");
     }
+    const liveCheckout = verifyCheckout();
+    if (resolvedTarget && (!finalTarget || finalTarget.deviceId !== resolvedTarget.deviceId || finalTarget.tabId !== resolvedTarget.tabId)) {
+      throw new Error("Browser tab changed while waiting for approval; verification code was not filled.");
+    }
+    if (liveCheckout) {
+      if (
+        !finalTarget ||
+        finalTarget.deviceId !== liveCheckout.browserDeviceId ||
+        finalTarget.tabId !== liveCheckout.tabId ||
+        (finalTarget.origin && finalTarget.origin !== liveCheckout.origin)
+      ) {
+        throw new Error("Checkout browser tab no longer matches the active payment handle; verification code was not filled.");
+      }
+    }
+
     const code = current.code;
-    this.rememberSecrets([code], this.otpTtlMs);
+    this.rememberOtpCode(code, this.otpTtlMs);
     this.#forgetOtp(current, { notify: true });
 
     const values = Object.fromEntries(planFields.map((f) => [f.key, code]));
-    const execPlan = resolvedTarget ? { ...plan, extension: resolvedTarget } : plan;
+    const execPlan = finalTarget ? { ...plan, extension: finalTarget } : plan;
     const controller = new AbortController();
     this.#inFlight.set(controller, chat.id);
     try {
@@ -1427,22 +1720,60 @@ export class SecureInputs {
         fillExtension: this.#extensionFiller({ unattended: false, member: false }),
         settings: typeof this.settings === "function" ? this.settings() : this.ws.state?.settings ?? {},
       });
+      // Strictly allow-list output fields so adapter strings or echoed short OTP codes never cross to the model.
+      const allowedKeys = new Set(planFields.map((f) => f.key));
+      const safeResult = {};
+      if (typeof result?.filled === "number" && Number.isFinite(result.filled) && result.filled >= 0) {
+        safeResult.filled = Math.floor(result.filled);
+      } else if (Array.isArray(result?.filled)) {
+        safeResult.filled = result.filled.filter((k) => typeof k === "string" && allowedKeys.has(k));
+      }
+      if (Array.isArray(result?.missing)) {
+        safeResult.missing = result.missing.filter((k) => typeof k === "string" && allowedKeys.has(k));
+      }
+      if (typeof result?.stepHint === "string" && ALLOWED_STEP_HINTS.has(result.stepHint)) {
+        safeResult.stepHint = result.stepHint;
+      }
+      if (submitSpec) {
+        safeResult.submitted = result?.submitted === true;
+        const reason = Object.hasOwn(SUBMIT_REFUSED_MESSAGES, result?.submitRefused) ? result.submitRefused : null;
+        if (reason) {
+          safeResult.submitRefused = reason;
+          safeResult.message = SUBMIT_REFUSED_MESSAGES[reason];
+        }
+      }
       const payload = {
         applied: true,
         operation,
         origin: entry.origin,
         source: entry.source,
         ...(payHandle && { paymentHandle: payHandle }),
-        ...(result && typeof result === "object" ? result : {}),
+        ...safeResult,
       };
-      return this.scrubRecent(scrub(JSON.stringify(payload), [code]));
+      return this.scrubRecent(scrubActiveOtpCodes(scrub(JSON.stringify(payload), [code]), [code]));
     } catch (error) {
-      const safeMsg = this.scrubRecent(scrub(secureRefusal(error) || error?.message || "Could not fill the verification code.", [code]));
+      const safeMsg = this.scrubRecent(scrubActiveOtpCodes(scrub(safeOtpFillError(error), [code]), [code]));
       throw new Error(safeMsg);
     } finally {
       wipeValues(values);
       this.#inFlight.delete(controller);
     }
+  }
+
+  /** Track a specific active 4-8 digit OTP code for targeted output/activity redaction. */
+  rememberOtpCode(code, ttlMs = this.otpTtlMs) {
+    if (typeof code !== "string" || !/^\d{4,8}$/.test(code)) return;
+    const now = this.now();
+    for (const [k, exp] of this.#activeOtpCodes) {
+      if (exp <= now) this.#activeOtpCodes.delete(k);
+    }
+    this.#activeOtpCodes.set(code, now + ttlMs);
+    while (this.#activeOtpCodes.size > 32) {
+      const oldest = this.#activeOtpCodes.keys().next().value;
+      if (oldest === undefined) break;
+      this.#activeOtpCodes.delete(oldest);
+    }
+    if (code.length >= 6) this.rememberSecrets([code], ttlMs);
   }
 
   rememberSecrets(list, ttlMs = 10 * 60_000) {
@@ -1462,14 +1793,27 @@ export class SecureInputs {
   }
 
   scrubRecent(text) {
-    if (typeof text !== "string" || !text || !this.#recentSecrets.size) return text;
-    const now = Date.now();
-    const active = [];
-    for (const [secret, exp] of this.#recentSecrets) {
-      if (exp <= now) this.#recentSecrets.delete(secret);
-      else active.push(secret);
+    if (typeof text !== "string" || !text) return text;
+    let out = text;
+    if (this.#recentSecrets.size) {
+      const now = Date.now();
+      const active = [];
+      for (const [secret, exp] of this.#recentSecrets) {
+        if (exp <= now) this.#recentSecrets.delete(secret);
+        else active.push(secret);
+      }
+      if (active.length) out = scrub(out, active);
     }
-    return active.length ? scrub(text, active) : text;
+    if (this.#activeOtpCodes.size) {
+      const now = this.now();
+      const activeOtps = [];
+      for (const [code, exp] of this.#activeOtpCodes) {
+        if (exp <= now) this.#activeOtpCodes.delete(code);
+        else activeOtps.push(code);
+      }
+      if (activeOtps.length) out = scrubActiveOtpCodes(out, activeOtps);
+    }
+    return out;
   }
 
   #forget(grant) {
@@ -2665,6 +3009,9 @@ export class SecureInputs {
                   botId: bot.id,
                   origin,
                 });
+                if (!verifiedPay?.browserDeviceId || verifiedPay?.tabId == null) {
+                  throw new Error("Payment handle is not bound to a concrete checkout browser tab.");
+                }
               }
               const windowMs = Number.isFinite(Number(windowSeconds))
                 ? Math.max(30_000, Math.min(OTP_MAX_WINDOW_MS, Math.floor(Number(windowSeconds)) * 1000))
@@ -2680,13 +3027,36 @@ export class SecureInputs {
                 windowMs,
               });
               checkPrivate();
+              // Re-verify active checkout handle and concrete browser/tab AFTER reading candidates.
+              if (cleanPayHandle) {
+                verifiedPay = this.ws.agentPayments.verifyCheckoutHandle(cleanPayHandle, {
+                  chatId: chat.id,
+                  botId: bot.id,
+                  origin,
+                  browserDeviceId: verifiedPay?.browserDeviceId ?? null,
+                  tabId: verifiedPay?.tabId ?? null,
+                });
+                if (!verifiedPay?.browserDeviceId || verifiedPay?.tabId == null) {
+                  throw new Error("Payment handle is not bound to a concrete checkout browser tab.");
+                }
+              }
               const now = this.now();
+              const otpIssuers = this.otpIssuers ?? this.ws?.state?.settings?.otpIssuers ?? null;
               const extracted = candidates
-                .map((msg) => extractOtpFromMessage(msg, { origin, senderFilter: sender, windowMs, now }))
+                .map((msg) => extractOtpFromMessage(msg, { origin, senderFilter: sender, windowMs, now, otpIssuers }))
                 .filter(Boolean)
                 .sort((a, b) => b.receivedAt - a.receivedAt);
+              const distinctCodes = new Set(extracted.map((e) => e.code));
+              if (distinctCodes.size > 1) {
+                return JSON.stringify({
+                  found: false,
+                  origin,
+                  ambiguous: true,
+                  message: "Multiple matching verification codes found for this site; refusing ambiguous match.",
+                });
+              }
               const best = extracted[0] ?? null;
-              if (!best) {
+              if (!best || !best.origin || best.origin !== origin) {
                 return JSON.stringify({
                   found: false,
                   origin,
@@ -2705,11 +3075,13 @@ export class SecureInputs {
               const handle = `[credential:${id}]`;
               const createdAt = this.now();
               const expiresAt = createdAt + this.otpTtlMs;
+              // Pin the issuer's bound origin (never blindly the caller's argument).
+              const pinnedOrigin = best.origin;
               const entry = {
                 id,
                 handle,
                 code: best.code,
-                origin,
+                origin: pinnedOrigin,
                 source: best.source,
                 sender: best.sender,
                 botId: bot.id,
@@ -2726,20 +3098,20 @@ export class SecureInputs {
               entry.timer = setTimeout(() => this.#forgetOtp(entry, { notify: true }), this.otpTtlMs);
               entry.timer.unref?.();
               this.#otpHandles.set(handle, entry);
-              this.rememberSecrets([best.code], this.otpTtlMs);
+              this.rememberOtpCode(best.code, this.otpTtlMs);
               this.ws?.notify?.();
 
               const safeOut = {
                 found: true,
                 handle,
-                origin,
+                origin: pinnedOrigin,
                 source: entry.source,
                 sender: entry.sender,
                 receivedAt: entry.receivedAt,
                 expiresAt: entry.expiresAt,
                 ...(cleanPayHandle && { paymentHandle: cleanPayHandle }),
               };
-              return this.scrubRecent(scrub(JSON.stringify(safeOut), [best.code]));
+              return this.scrubRecent(scrubActiveOtpCodes(scrub(JSON.stringify(safeOut), [best.code]), [best.code]));
             },
           }),
           defineTool("use_verification_code", {

@@ -1377,6 +1377,7 @@ export type AgentRequest = {
   account?: string;
   /** True on a one-tap protected OTP code fill approval card (single-use, never standing). */
   otpGrant?: true;
+  otpSubmit?: true;
   otpOrigin?: string;
   otpSource?: string;
   otpSender?: string;
@@ -4120,7 +4121,24 @@ export type Calls = {
   /** What the view is shown with; `html` asks for the page too. Showing it never runs the tool again. */
   "mcpApps.view"(chatId: string, cardId: string, options?: { html?: boolean }): McpAppView;
   /** A call from the view to its own server: the tool's result, or `needsApproval` when the person must allow it first (then call again with `approved`). */
-  "mcpApps.callTool"(chatId: string, cardId: string, name: string, args: Record<string, unknown>, options?: { approved?: boolean }): { result: McpToolResult } | { needsApproval: { tool: string; title: string; server: string } };
+  "mcpApps.callTool"(
+    chatId: string,
+    cardId: string,
+    name: string,
+    args: Record<string, unknown>,
+    options?: { approved?: boolean; approvalId?: string },
+  ):
+    | { result: McpToolResult }
+    | {
+        needsApproval: {
+          tool: string;
+          title: string;
+          server: string;
+          recipients?: string[];
+          account?: string;
+          approvalId?: string;
+        };
+      };
   "mcpApps.readResource"(chatId: string, cardId: string, uri: string): { contents: Record<string, unknown>[] };
   // Spaces ("spaces-v1"; docs/spaces.md). The app's calls, then the link's own.
   "spaces.read"(id: string): SpaceContent;

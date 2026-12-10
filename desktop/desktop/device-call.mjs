@@ -35,6 +35,9 @@ const FOR_A_PERSON = {
   // A pipeline stage move or gate decision stamps the calling person too ("task-pipelines-v1").
   moveTaskStage: 3,
   taskStageGate: 3,
+  // MCP App card callbacks carry the authenticated calling person ("owner" or member id) for private-owner checks.
+  "mcpApps.callTool": 5,
+  "mcpApps.readResource": 3,
 };
 
 /**

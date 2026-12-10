@@ -112,6 +112,7 @@ function Permission({ request, danger, room }: { request: AgentRequest; danger: 
     request.recipientGrant,
     request.recipientLabel || request.recipient,
     request.otpGrant,
+    request.otpSubmit,
   );
   // A plain approval's "Always allow" is a checkbox above the buttons; the others keep their own buttons.
   const check = rememberAsCheck(request);
@@ -191,7 +192,11 @@ function Permission({ request, danger, room }: { request: AgentRequest; danger: 
           {!!request.otpOrigin && <T variant="footnote" color="muted">{"Pinned site: " + shownText(request.otpOrigin)}</T>}
           {!!request.otpSource && <T variant="footnote" color="muted">{"Source: " + shownText(request.otpSource)}</T>}
           {!!request.otpSender && <T variant="footnote" color="muted">{"Sender: " + shownText(request.otpSender)}</T>}
-          <T variant="footnote" color="muted">One-time code stays hidden from the bot and is wiped immediately after this single fill.</T>
+          <T variant="footnote" color="muted">
+            {request.otpSubmit
+              ? "One-time code stays hidden from the bot and is wiped immediately after this single fill and submit."
+              : "One-time code stays hidden from the bot and is wiped immediately after this single fill."}
+          </T>
         </View>
       )}
       {request.recipientGrant && (

@@ -54,6 +54,7 @@ export type AskRequest = {
   connector?: string;
   account?: string;
   otpGrant?: true;
+  otpSubmit?: true;
   otpOrigin?: string;
   otpSource?: string;
   otpSender?: string;

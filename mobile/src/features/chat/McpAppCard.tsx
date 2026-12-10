@@ -103,9 +103,17 @@ export function McpAppCard({ chatId, card, rich }: { chatId: string; card: Card;
         callTool: async (name, args) => {
           const first = await api["mcpApps.callTool"](chatId, card.id, name, args);
           if ("result" in first) return first.result;
-          const { title, server } = first.needsApproval;
-          if (!(await ask("Allow " + server + "?", "Run “" + title + "” from this view.", "Allow"))) return refused("The person didn't allow this.");
-          const again = await api["mcpApps.callTool"](chatId, card.id, name, args, { approved: true });
+          const { title, server, recipients, account, approvalId } = first.needsApproval;
+          const isEmailSend = Array.isArray(recipients) && recipients.length > 0;
+          const recipientSummary = isEmailSend ? recipients.join(", ") : "";
+          const detail = isEmailSend
+            ? `Send email to ${recipientSummary}${account ? ` via ${account}` : ""} using “${title}” from this view.`
+            : "Run “" + title + "” from this view.";
+          if (!(await ask("Allow " + server + "?", detail, "Allow"))) return refused("The person didn't allow this.");
+          const again = await api["mcpApps.callTool"](chatId, card.id, name, args, {
+            approved: true,
+            ...(approvalId ? { approvalId } : {}),
+          });
           return "result" in again ? again.result : refused("The person didn't allow this.");
         },
         readResource: (uri) => api["mcpApps.readResource"](chatId, card.id, uri),
