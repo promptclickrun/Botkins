@@ -612,6 +612,8 @@ export class Proactive {
             ...(classified.operation && { sourceOperation: classified.operation }),
             sourceRecordTypes: classified.recordTypes,
             sourceRecordIds: classified.recordIds,
+            // Held in memory for this check only to verify asserted record values; never written to traces.
+            sourceRecords: classified.records,
           });
         }
         const url = extractFetchedUrl(tool.name, args[0], result);

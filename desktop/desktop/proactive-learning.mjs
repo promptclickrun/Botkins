@@ -149,6 +149,186 @@ const SOURCE_ID_KEYS = new Set([
   "payment_intent_id", "paymentintentid",
 ]);
 
+const RECORD_COLLECTION_KEYS = [
+  "items", "orders", "events", "issues", "pulls", "pull_requests", "invoices",
+  "payments", "charges", "transactions", "subscriptions", "flights", "bookings",
+  "reservations", "tasks", "tickets", "shipments", "fulfillments", "deliveries",
+  "packages", "entities", "states", "records", "results", "value", "data", "response_data",
+];
+const SINGLE_RECORD_WRAPPER_KEYS = [
+  "order", "event", "invoice", "issue", "pull_request", "ticket", "flight",
+  "booking", "reservation", "task", "shipment", "package", "entity", "state",
+  "payment", "subscription", "charge", "item", "record", "result", "response", "data", "response_data",
+];
+const RECORD_STATUS_KEYS = new Set([
+  "status", "state", "fulfillment_status", "fulfillmentstatus", "delivery_status",
+  "deliverystatus", "shipment_status", "shipmentstatus", "shipping_status", "shippingstatus",
+  "payment_status", "paymentstatus", "financial_status", "financialstatus",
+  "invoice_status", "invoicestatus", "order_status", "orderstatus",
+  "flight_status", "flightstatus", "booking_status", "bookingstatus",
+  "event_status", "eventstatus", "check_status", "checkstatus",
+  "conclusion", "phase", "stage", "condition", "availability",
+]);
+const RECORD_BOOL_STATUS_KEYS = {
+  cancelled: ["cancelled", null],
+  canceled: ["cancelled", null],
+  paid: ["paid", "unpaid"],
+  closed: ["closed", "open"],
+  overdue: ["overdue", null],
+  delayed: ["delayed", null],
+  locked: ["locked", "unlocked"],
+  unlocked: ["unlocked", "locked"],
+  expired: ["expired", null],
+  refunded: ["refunded", null],
+  delivered: ["delivered", null],
+  shipped: ["shipped", null],
+  confirmed: ["confirmed", null],
+};
+const RECORD_WHEN_KEYS = new Set([
+  "start", "start_time", "starttime", "datetime", "date_time", "end", "end_time", "endtime",
+  "due", "due_date", "duedate", "due_at", "departure", "departure_time", "boarding",
+  "boarding_time", "arrival", "arrival_time", "scheduled_at", "scheduled", "eta",
+  "estimated_delivery", "time", "date", "expires_at", "renewal_date",
+]);
+const RECORD_LOCATION_KEYS = new Set([
+  "location", "gate", "terminal", "venue", "room", "suite", "platform", "airport", "origin", "destination",
+]);
+const RECORD_AMOUNT_KEYS = new Set([
+  "amount", "amount_due", "amount_paid", "amount_remaining", "total", "total_price", "balance", "subtotal", "price", "charge",
+]);
+const RECORD_LABEL_KEYS = new Set([
+  "title", "summary", "subject", "name", "detail", "reason", "status_detail", "headline", "event",
+]);
+const RECORD_SUBOBJECT_KEYS = new Set([
+  "fulfillment", "shipment", "payment", "departure", "arrival", "start", "end", "attributes",
+]);
+const LABEL_STOP_WORDS = new Set([
+  "this", "that", "with", "from", "your", "have", "been", "were", "will", "into", "about",
+  "order", "orders", "event", "events", "issue", "issues", "invoice", "invoices", "flight",
+  "flights", "task", "tasks", "status", "state", "check", "today", "tomorrow", "shows",
+  "showed", "currently", "item", "items", "record", "records", "account", "primary", "source",
+]);
+const MONTHS_BY_PREFIX = {
+  jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
+  jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12",
+};
+const WEEKDAYS_BY_INDEX = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const WEEKDAY_MAP = {
+  sunday: "sun", sun: "sun", monday: "mon", mon: "mon", tuesday: "tue", tue: "tue",
+  wednesday: "wed", wed: "wed", thursday: "thu", thu: "thu", friday: "fri", fri: "fri",
+  saturday: "sat", sat: "sat",
+};
+
+const CANONICAL_STATUS_RULES = [
+  {
+    key: "cancelled",
+    valueRe: /\b(?:cancel(?:led|ed|lation)?|void(?:ed)?|aborted|revoked|deleted)\b/i,
+    claimRe: /\b(?:cancel(?:led|ed|lation)|void(?:ed)?|aborted|revoked)\b/i,
+  },
+  {
+    key: "delivered",
+    valueRe: /\b(?:delivered|fulfilled|received|completed|complete|picked[\s_-]*up)\b/i,
+    claimRe: /\b(?:delivered|fulfilled|picked[\s-]+up)\b/i,
+  },
+  {
+    key: "shipped",
+    valueRe: /\b(?:shipped|in[\s_-]*transit|dispatched|out[\s_-]*for[\s_-]*delivery|en[\s_-]*route)\b/i,
+    claimRe: /\b(?:shipped|in[\s-]+transit|dispatched|out[\s-]+for[\s-]+delivery|en[\s-]+route)\b/i,
+  },
+  {
+    key: "delayed",
+    valueRe: /\b(?:delayed|delay|late|held|customs[\s_-]*hold|backorder(?:ed)?|stuck|postponed|pushed[\s_-]*back|behind[\s_-]*schedule)\b/i,
+    claimRe: /\b(?:delayed|delay|backorder(?:ed)?|postponed|pushed[\s-]+back|customs[\s-]+hold|behind[\s-]+schedule)\b/i,
+  },
+  {
+    key: "pending",
+    valueRe: /\b(?:pending|processing|unfulfilled|queued|awaiting|in[\s_-]*progress)\b/i,
+    claimRe: /\b(?:pending|processing|unfulfilled|awaiting)\b/i,
+  },
+  {
+    key: "returned",
+    valueRe: /\b(?:returned|return[\s_-]*initiated|rma)\b/i,
+    claimRe: /\b(?:returned|rma)\b/i,
+  },
+  {
+    key: "refunded",
+    valueRe: /\b(?:refunded|partially[\s_-]*refunded|credited)\b/i,
+    claimRe: /\b(?:refunded|credited)\b/i,
+  },
+  {
+    key: "paid",
+    valueRe: /\b(?:paid|settled|cleared)\b/i,
+    claimRe: /\b(?:paid|settled)\b/i,
+  },
+  {
+    key: "unpaid",
+    valueRe: /\b(?:unpaid|not[\s_-]*paid|uncollectible|open[\s_-]*invoice)\b/i,
+    claimRe: /\b(?:unpaid|not[\s-]+paid)\b/i,
+  },
+  {
+    key: "overdue",
+    valueRe: /\b(?:overdue|past[\s_-]*due|delinquent|late[\s_-]*payment)\b/i,
+    claimRe: /\b(?:overdue|past[\s-]+due|delinquent)\b/i,
+  },
+  {
+    key: "failed",
+    valueRe: /\b(?:failed|failure|failing|declined|rejected|bounced|error|broken|down|offline|outage|degraded|timed[\s_-]*out)\b/i,
+    claimRe: /\b(?:failed|failure|failing|declined|rejected|bounced|offline|outage|degraded|timed[\s-]+out)\b/i,
+  },
+  {
+    key: "confirmed",
+    valueRe: /\b(?:confirmed|accepted|booked|on[\s_-]*time|valid|active|healthy|passing|succeeded|success|online)\b/i,
+    claimRe: /\b(?:confirmed|booked|on[\s-]+time|passing|succeeded)\b/i,
+  },
+  {
+    key: "rescheduled",
+    valueRe: /\b(?:rescheduled|moved|shifted|changed)\b/i,
+    claimRe: /\b(?:rescheduled|moved\s+to|shifted\s+to)\b/i,
+  },
+  {
+    key: "closed",
+    valueRe: /\b(?:closed|merged|resolved|shut)\b/i,
+    claimRe: /\b(?:closed|merged|resolved)\b/i,
+  },
+  {
+    key: "open",
+    valueRe: /\b(?:open|opened|reopened)\b/i,
+    claimRe: /\b(?:(?:is|are|was|were|still|remains?|left|status[:\s]+)\s+open|reopened|open\s+(?:issue|pr|pull\s+request|ticket|invoice|incident))\b/i,
+  },
+  {
+    key: "locked",
+    valueRe: /\b(?:locked|armed|secured)\b/i,
+    claimRe: /\b(?:locked|armed)\b/i,
+  },
+  {
+    key: "unlocked",
+    valueRe: /\b(?:unlocked|disarmed|ajar|left[\s_-]*open)\b/i,
+    claimRe: /\b(?:unlocked|disarmed|ajar|left\s+open)\b/i,
+  },
+  {
+    key: "expired",
+    valueRe: /\b(?:expired|expiring|lapsed|suspended|terminated)\b/i,
+    claimRe: /\b(?:expired|expiring|lapsed|suspended|terminated)\b/i,
+  },
+  {
+    key: "boarding",
+    valueRe: /\b(?:boarding|now[\s_-]*boarding|final[\s_-]*call)\b/i,
+    claimRe: /\b(?:boarding|boards|final\s+call)\b/i,
+  },
+  {
+    key: "departed",
+    valueRe: /\b(?:departed|in[\s_-]*air|airborne|took[\s_-]*off)\b/i,
+    claimRe: /\b(?:departed|airborne|took\s+off)\b/i,
+  },
+  {
+    key: "arrived",
+    valueRe: /\b(?:arrived|landed)\b/i,
+    claimRe: /\b(?:arrived|landed)\b/i,
+  },
+];
+const NEGATION_PREFIX_SRC =
+  "(?:not|never|no\\s+longer|hasn't|haven't|wasn't|weren't|isn't|aren't|has\\s+not|have\\s+not|was\\s+not|were\\s+not|is\\s+not|are\\s+not)\\s+(?:yet\\s+|been\\s+)?";
+
 const GENTLE_QUESTION_START_RE = /^(?:is|are|was|were|has|have|had|did|do|does|can|could|would|should|might|may|will|still|want|wondering|any update)\b/i;
 const GENTLE_TOPIC_CHARS_RE = /^[A-Za-z0-9#'/ -]+$/;
 const GENTLE_TOPIC_FORBIDDEN_WORDS = new Set([
@@ -237,18 +417,339 @@ function collectIdsFromText(text, out) {
     if (id && /\d/.test(id) && out.size < 16) out.add(id);
   }
   for (const m of text.matchAll(
-    /\b(?:order|invoice|issue|pr|pull\s+request|ticket|booking|reservation|shipment|package|parcel|tracking|confirmation|flight|train|case|incident|account|bill)\s+(?:(?:no\.?|num\.?|number|id)\s+)?#?([a-z0-9][a-z0-9_-]{0,23})\b/gi,
+    /\b(?:order|invoice|issue|pr|pull\s+request|ticket|booking|reservation|shipment|package|parcel|tracking|confirmation|flight|train|case|incident|account|bill)s?\s+(?:(?:no\.?|num\.?|number|id)s?\s+)?((?:#?[a-z0-9][a-z0-9_-]{0,23})(?:(?:\s*,\s*(?:and\s+)?|\s+(?:and|&|\/)\s+)#?[a-z0-9][a-z0-9_-]{0,23})*)\b/gi,
   )) {
-    const raw = m[1];
-    if (/^\d{1,2}(?::\d{2})?\s*(?:am|pm)$/i.test(raw)) continue;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) continue;
-    const id = normalizeRecordId(raw);
-    if (id && /\d/.test(id) && out.size < 16) out.add(id);
+    for (const token of m[1].split(/(?:\s*,\s*(?:and\s+)?|\s+(?:and|&|\/)\s+)/i)) {
+      const raw = token.trim().replace(/^#+/, "");
+      if (!raw) continue;
+      if (/^\d{1,2}(?::\d{2})?\s*(?:am|pm)$/i.test(raw)) continue;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) continue;
+      const id = normalizeRecordId(raw);
+      if (id && /\d/.test(id) && out.size < 16) out.add(id);
+    }
   }
   for (const m of text.matchAll(/\b([A-Z]{2,8}-\d{1,7})\b/g)) {
     const id = normalizeRecordId(m[1]);
     if (id && out.size < 16) out.add(id);
   }
+}
+
+function extractSignificantWords(text, limit = 24) {
+  if (typeof text !== "string" || !text) return [];
+  const out = [];
+  const seen = new Set();
+  for (const m of text.toLowerCase().matchAll(/[a-z0-9]{4,24}/g)) {
+    const word = m[0];
+    if (LABEL_STOP_WORDS.has(word) || /^\d+$/.test(word) || seen.has(word)) continue;
+    seen.add(word);
+    out.push(word);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function extractClockTimeTokens(text) {
+  if (typeof text !== "string" || !text) return [];
+  const out = new Set();
+  if (/\bnoon\b/i.test(text)) out.add("t:12:00");
+  if (/\bmidnight\b/i.test(text)) out.add("t:00:00");
+  for (const m of text.matchAll(/\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)\b/gi)) {
+    let hour = Number(m[1]) % 12;
+    if (m[3].toLowerCase() === "pm") hour += 12;
+    const min = m[2] ? Number(m[2]) : 0;
+    out.add(`t:${pad2(hour)}:${pad2(min)}`);
+  }
+  for (const m of text.matchAll(/(?:^|[\sT(])([01]?\d|2[0-3]):([0-5]\d)(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?!\s*(?:am|pm)\b)/gi)) {
+    const hour = Number(m[1]);
+    const min = Number(m[2]);
+    out.add(`t:${pad2(hour)}:${pad2(min)}`);
+  }
+  for (const m of text.matchAll(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})\b/gi)) {
+    const parsed = new Date(m[0]);
+    if (Number.isFinite(parsed.getTime())) {
+      out.add(`t:${pad2(parsed.getHours())}:${pad2(parsed.getMinutes())}`);
+    }
+  }
+  return [...out];
+}
+
+function extractDateAndWeekdayTokens(text) {
+  if (typeof text !== "string" || !text) return [];
+  const out = new Set();
+  for (const m of text.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      out.add(`d:${m[1]}-${m[2]}-${m[3]}`);
+      out.add(`md:${m[2]}-${m[3]}`);
+      const dt = new Date(Date.UTC(y, mo - 1, d));
+      if (Number.isFinite(dt.getTime())) out.add(`w:${WEEKDAYS_BY_INDEX[dt.getUTCDay()]}`);
+    }
+  }
+  for (const m of text.matchAll(
+    /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/gi,
+  )) {
+    const month = MONTHS_BY_PREFIX[m[1].slice(0, 3).toLowerCase()];
+    const day = Number(m[2]);
+    if (month && day >= 1 && day <= 31) out.add(`md:${month}-${pad2(day)}`);
+  }
+  for (const m of text.matchAll(/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/gi)) {
+    const wd = WEEKDAY_MAP[m[1].toLowerCase()];
+    if (wd) out.add(`w:${wd}`);
+  }
+  return [...out];
+}
+
+function extractScheduleTokens(text) {
+  return [...new Set([...extractClockTimeTokens(text), ...extractDateAndWeekdayTokens(text)])];
+}
+
+function extractLocationTokens(text) {
+  if (typeof text !== "string" || !text) return [];
+  const out = new Set();
+  for (const m of text.matchAll(/\b(gate|terminal|platform|track|room|suite)\s+([a-z]{0,2}\d[a-z0-9-]{0,7})\b/gi)) {
+    out.add(`${m[1].toLowerCase()}:${m[2].toLowerCase()}`);
+  }
+  for (const m of text.matchAll(/\b(gate|terminal)\s+([A-Z])(?=\s|$|[.,?!])/g)) {
+    out.add(`${m[1].toLowerCase()}:${m[2].toLowerCase()}`);
+  }
+  return [...out];
+}
+
+function extractAmountTokens(text) {
+  if (typeof text !== "string" || !text) return [];
+  const out = new Set();
+  for (const m of text.matchAll(/\$\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/g)) {
+    const n = Number(m[1].replace(/,/g, ""));
+    if (Number.isFinite(n)) out.add(`$${n.toFixed(2)}`);
+  }
+  return [...out];
+}
+
+function extractObservedStatusesFromText(text, out) {
+  if (typeof text !== "string" || !text) return;
+  for (const rule of CANONICAL_STATUS_RULES) {
+    if (!rule.valueRe.test(text)) continue;
+    const negRe = new RegExp(`\\b${NEGATION_PREFIX_SRC}(?:${rule.valueRe.source})`, "i");
+    if (negRe.test(text)) continue;
+    out.add(rule.key);
+  }
+}
+
+function extractCandidateStatuses(text) {
+  const positive = [];
+  const negated = [];
+  if (typeof text !== "string" || !text) return { positive, negated };
+  for (const rule of CANONICAL_STATUS_RULES) {
+    const negRe = new RegExp(`\\b${NEGATION_PREFIX_SRC}(?:${rule.claimRe.source})`, "i");
+    if (negRe.test(text)) {
+      negated.push(rule.key);
+      continue;
+    }
+    if (rule.claimRe.test(text)) positive.push(rule.key);
+  }
+  return { positive, negated };
+}
+
+function collectRecordIdsShallow(obj, out) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return;
+  for (const [k, v] of Object.entries(obj)) {
+    const lower = k.toLowerCase();
+    if (SOURCE_ID_KEYS.has(lower) && (typeof v === "string" || typeof v === "number")) {
+      const id = normalizeRecordId(v);
+      if (id && (/\d/.test(id) || lower === "entity_id" || lower === "entityid")) out.add(id);
+    } else if (v && typeof v === "object" && !Array.isArray(v) && RECORD_SUBOBJECT_KEYS.has(lower)) {
+      for (const [sk, sv] of Object.entries(v)) {
+        const sLower = sk.toLowerCase();
+        if (SOURCE_ID_KEYS.has(sLower) && (typeof sv === "string" || typeof sv === "number")) {
+          const id = normalizeRecordId(sv);
+          if (id && /\d/.test(id)) out.add(id);
+        }
+      }
+    }
+  }
+}
+
+function buildRecordFromObject(obj, fallbackIds = []) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+  const ids = new Set();
+  const canonicalStatuses = new Set();
+  const whenTokens = new Set();
+  const locationTokens = new Set();
+  const amountTokens = new Set();
+  const labelTokens = new Set();
+  const hasCurrency = typeof obj.currency === "string" && obj.currency.trim().length > 0;
+
+  collectRecordIdsShallow(obj, ids);
+  if (ids.size === 0) {
+    for (const id of fallbackIds) ids.add(id);
+  }
+
+  const inspectFields = (source, allowRecurse) => {
+    if (!source || typeof source !== "object" || Array.isArray(source)) return;
+    for (const [k, v] of Object.entries(source)) {
+      const lower = k.toLowerCase();
+      if (typeof v === "boolean" && Object.hasOwn(RECORD_BOOL_STATUS_KEYS, lower)) {
+        const mapped = RECORD_BOOL_STATUS_KEYS[lower][v ? 0 : 1];
+        if (mapped) canonicalStatuses.add(mapped);
+      } else if (RECORD_STATUS_KEYS.has(lower) && typeof v === "string" && v.trim()) {
+        extractObservedStatusesFromText(v, canonicalStatuses);
+      }
+      if (RECORD_WHEN_KEYS.has(lower)) {
+        if (typeof v === "string" && v.trim()) {
+          for (const tok of extractScheduleTokens(v)) whenTokens.add(tok);
+        } else if (v && typeof v === "object" && !Array.isArray(v)) {
+          for (const subVal of Object.values(v)) {
+            if (typeof subVal === "string" && subVal.trim()) {
+              for (const tok of extractScheduleTokens(subVal)) whenTokens.add(tok);
+            }
+          }
+        }
+      }
+      if (RECORD_LOCATION_KEYS.has(lower) && typeof v === "string" && v.trim()) {
+        const trimmed = v.trim();
+        for (const tok of extractLocationTokens(trimmed)) locationTokens.add(tok);
+        if (lower === "gate" || lower === "terminal" || lower === "platform" || lower === "room" || lower === "suite") {
+          const cleanLoc = trimmed.replace(new RegExp(`^${lower}\\s+`, "i"), "").trim().toLowerCase();
+          if (cleanLoc && /^[a-z0-9][a-z0-9-]{0,10}$/.test(cleanLoc)) {
+            locationTokens.add(`${lower}:${cleanLoc}`);
+          }
+        }
+        for (const w of extractSignificantWords(trimmed, 8)) labelTokens.add(w);
+      }
+      if (RECORD_AMOUNT_KEYS.has(lower)) {
+        if (typeof v === "number" && Number.isFinite(v)) {
+          amountTokens.add(`$${v.toFixed(2)}`);
+          if (hasCurrency && Number.isInteger(v) && Math.abs(v) >= 100) {
+            amountTokens.add(`$${(v / 100).toFixed(2)}`);
+          }
+        } else if (typeof v === "string" && v.trim()) {
+          for (const tok of extractAmountTokens(v)) amountTokens.add(tok);
+          const numeric = Number(v.replace(/[$,\s]/g, ""));
+          if (Number.isFinite(numeric)) amountTokens.add(`$${numeric.toFixed(2)}`);
+        }
+      }
+      if (RECORD_LABEL_KEYS.has(lower) && typeof v === "string" && v.trim()) {
+        for (const w of extractSignificantWords(v, 16)) labelTokens.add(w);
+      }
+      if (allowRecurse && v && typeof v === "object" && !Array.isArray(v) && RECORD_SUBOBJECT_KEYS.has(lower)) {
+        inspectFields(v, false);
+      }
+    }
+  };
+
+  inspectFields(obj, true);
+  if (
+    ids.size === 0 &&
+    canonicalStatuses.size === 0 &&
+    whenTokens.size === 0 &&
+    locationTokens.size === 0 &&
+    amountTokens.size === 0 &&
+    labelTokens.size === 0
+  ) {
+    return null;
+  }
+  return {
+    ids: [...ids].slice(0, 8),
+    canonicalStatuses: [...canonicalStatuses],
+    whenTokens: [...whenTokens],
+    locationTokens: [...locationTokens],
+    amountTokens: [...amountTokens],
+    labelTokens: [...labelTokens].slice(0, 24),
+    structured: true,
+  };
+}
+
+function unwrapPrimaryPayload(value, depth = 0) {
+  if (depth > 3 || value == null) return value;
+  if (Array.isArray(value)) return value;
+  if (typeof value !== "object") return value;
+  for (const key of RECORD_COLLECTION_KEYS) {
+    if (Array.isArray(value[key])) return value[key];
+  }
+  for (const key of SINGLE_RECORD_WRAPPER_KEYS) {
+    const inner = value[key];
+    if (inner && typeof inner === "object") {
+      if (Array.isArray(inner)) return inner;
+      if (key === "data" || key === "response_data" || key === "result" || Object.keys(value).length <= 3) {
+        return unwrapPrimaryPayload(inner, depth + 1);
+      }
+    }
+  }
+  return value;
+}
+
+function extractPrimaryRecords(args, result) {
+  const argIds = new Set();
+  if (args && typeof args === "object") collectIdsFromObject(args, argIds);
+  const fallbackIds = [...argIds];
+
+  let parsed = result;
+  if (typeof result === "string") {
+    const trimmed = result.trim();
+    if (!trimmed) return [];
+    if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        parsed = trimmed;
+      }
+    }
+  }
+
+  if (parsed && typeof parsed === "object") {
+    const unwrapped = unwrapPrimaryPayload(parsed);
+    if (Array.isArray(unwrapped)) {
+      const records = [];
+      for (const item of unwrapped.slice(0, 16)) {
+        const inner = unwrapPrimaryPayload(item);
+        const rec = buildRecordFromObject(inner, unwrapped.length === 1 ? fallbackIds : []);
+        if (rec) records.push(rec);
+      }
+      return records;
+    }
+    if (unwrapped && typeof unwrapped === "object") {
+      const rec = buildRecordFromObject(unwrapped, fallbackIds);
+      return rec ? [rec] : [];
+    }
+  }
+
+  if (typeof parsed === "string" && parsed.trim()) {
+    const ids = new Set(fallbackIds);
+    collectIdsFromText(parsed, ids);
+    const canonicalStatuses = new Set();
+    extractObservedStatusesFromText(parsed, canonicalStatuses);
+    const whenTokens = extractScheduleTokens(parsed);
+    const locationTokens = extractLocationTokens(parsed);
+    const amountTokens = extractAmountTokens(parsed);
+    const labelTokens = extractSignificantWords(parsed, 24);
+    if (
+      ids.size === 0 &&
+      canonicalStatuses.size === 0 &&
+      whenTokens.length === 0 &&
+      locationTokens.length === 0 &&
+      amountTokens.length === 0 &&
+      labelTokens.length === 0
+    ) {
+      return [];
+    }
+    return [{
+      ids: [...ids].slice(0, 8),
+      canonicalStatuses: [...canonicalStatuses],
+      whenTokens,
+      locationTokens,
+      amountTokens,
+      labelTokens,
+      structured: false,
+    }];
+  }
+
+  return [];
 }
 
 function extractSourceRecordIds(args, result) {
@@ -336,7 +837,7 @@ function matchAuthoritativeRule(connector, operation) {
  *   mixed Composio batches). Usable as leads for nonfactual suggestions, never primary proof.
  */
 export function classifyLiveSource(toolName, args, sourceMeta = null, result = null) {
-  const empty = { role: "unknown", connector: "", operation: "", recordTypes: [], recordIds: [] };
+  const empty = { role: "unknown", connector: "", operation: "", recordTypes: [], recordIds: [], records: [] };
   if (typeof toolName !== "string" || !toolName.trim()) return empty;
   const lower = toolName.trim().toLowerCase();
   const sep = lower.indexOf("__");
@@ -354,6 +855,7 @@ export function classifyLiveSource(toolName, args, sourceMeta = null, result = n
       operation: rawOp,
       recordTypes: [],
       recordIds: [],
+      records: [],
     };
   }
 
@@ -375,18 +877,21 @@ export function classifyLiveSource(toolName, args, sourceMeta = null, result = n
       classifyLiveSource(entry.slug, entry.args, { kind: "composio", operation: entry.slug }, null),
     );
     if (items.every((item) => item.role === "secondary")) {
-      return { role: "secondary", connector: "composio", operation: rawOp, recordTypes: [], recordIds: [] };
+      return { role: "secondary", connector: "composio", operation: rawOp, recordTypes: [], recordIds: [], records: [] };
     }
     if (items.every((item) => item.role === "primary")) {
       const recordTypes = [...new Set(items.flatMap((item) => item.recordTypes))];
       const idSet = new Set(items.flatMap((item) => item.recordIds));
       for (const id of extractSourceRecordIds(null, result)) idSet.add(id);
+      const batchArgs = entries.length === 1 ? entries[0].args : null;
+      const records = extractPrimaryRecords(batchArgs, result);
       return {
         role: recordTypes.length > 0 ? "primary" : "unknown",
         connector: items.length === 1 ? items[0].connector : "composio",
         operation: items.length === 1 ? items[0].operation : rawOp,
         recordTypes,
         recordIds: [...idSet].slice(0, 16),
+        records,
       };
     }
     return { ...empty, connector: "composio", operation: rawOp };
@@ -397,7 +902,7 @@ export function classifyLiveSource(toolName, args, sourceMeta = null, result = n
   if (sourceMeta?.kind === "composio" || isCanonicalComposioSlug) {
     const { connector, operation } = parseComposioSlug(rawOp);
     if (SECONDARY_CONNECTORS.has(connector) || SECONDARY_OP_RE.test(rawOp) || SECONDARY_OP_RE.test(operation)) {
-      return { role: "secondary", connector, operation: operation || rawOp, recordTypes: [], recordIds: [] };
+      return { role: "secondary", connector, operation: operation || rawOp, recordTypes: [], recordIds: [], records: [] };
     }
     const rule = matchAuthoritativeRule(connector, operation);
     if (rule) {
@@ -407,6 +912,7 @@ export function classifyLiveSource(toolName, args, sourceMeta = null, result = n
         operation,
         recordTypes: [...rule.recordTypes],
         recordIds: extractSourceRecordIds(args, result),
+        records: extractPrimaryRecords(args, result),
       };
     }
     return { ...empty, connector, operation: operation || rawOp };
@@ -415,12 +921,12 @@ export function classifyLiveSource(toolName, args, sourceMeta = null, result = n
   // 5. MCP server tools with host-supplied provenance (never trusts server.name / proxyPrefix).
   if (sourceMeta?.kind === "mcp") {
     if (SECONDARY_OP_RE.test(rawOp)) {
-      return { role: "secondary", connector: "", operation: rawOp, recordTypes: [], recordIds: [] };
+      return { role: "secondary", connector: "", operation: rawOp, recordTypes: [], recordIds: [], records: [] };
     }
     const connector = resolveTrustedMcpConnector(sourceMeta);
     if (!connector) return { ...empty, operation: rawOp };
     if (SECONDARY_CONNECTORS.has(connector)) {
-      return { role: "secondary", connector, operation: rawOp, recordTypes: [], recordIds: [] };
+      return { role: "secondary", connector, operation: rawOp, recordTypes: [], recordIds: [], records: [] };
     }
     const strippedOp = rawOp.startsWith(connector + "_") ? rawOp.slice(connector.length + 1) : rawOp;
     const rule = matchAuthoritativeRule(connector, strippedOp) ?? matchAuthoritativeRule(connector, rawOp);
@@ -431,6 +937,7 @@ export function classifyLiveSource(toolName, args, sourceMeta = null, result = n
         operation: strippedOp,
         recordTypes: [...rule.recordTypes],
         recordIds: extractSourceRecordIds(args, result),
+        records: extractPrimaryRecords(args, result),
       };
     }
     return { ...empty, connector, operation: rawOp };
@@ -439,7 +946,7 @@ export function classifyLiveSource(toolName, args, sourceMeta = null, result = n
   // 6. Untrusted/unknown provenance (including bare "<DisplayName>__<op>" without trusted sourceMeta):
   // still flag secondary mail/messaging operations, but never grant primary status.
   if (SECONDARY_OP_RE.test(rawOp) || SECONDARY_CONNECTORS.has(proxyPrefix)) {
-    return { role: "secondary", connector: "", operation: rawOp, recordTypes: [], recordIds: [] };
+    return { role: "secondary", connector: "", operation: rawOp, recordTypes: [], recordIds: [], records: [] };
   }
   return { ...empty, operation: rawOp };
 }
@@ -453,7 +960,7 @@ export function classifyLiveSourceRole(toolName, args, sourceMeta = null, result
 
 function liveSourceMeta(fact) {
   if (!fact || fact.kind !== "live") {
-    return { role: "unknown", connector: "", operation: "", recordTypes: [], recordIds: [] };
+    return { role: "unknown", connector: "", operation: "", recordTypes: [], recordIds: [], records: [] };
   }
   if (fact.sourceRole === "primary" || fact.sourceRole === "secondary" || fact.sourceRole === "unknown") {
     return {
@@ -462,12 +969,13 @@ function liveSourceMeta(fact) {
       operation: typeof fact.sourceOperation === "string" ? fact.sourceOperation : "",
       recordTypes: Array.isArray(fact.sourceRecordTypes) ? fact.sourceRecordTypes : [],
       recordIds: Array.isArray(fact.sourceRecordIds) ? fact.sourceRecordIds : [],
+      records: Array.isArray(fact.sourceRecords) ? fact.sourceRecords : [],
     };
   }
   if (typeof fact.tool === "string" && fact.tool.trim()) {
-    return classifyLiveSource(fact.tool, null, fact.sourceMeta ?? null, null);
+    return classifyLiveSource(fact.tool, null, fact.sourceMeta ?? null, fact.sourceResult ?? null);
   }
-  return { role: "unknown", connector: "", operation: "", recordTypes: [], recordIds: [] };
+  return { role: "unknown", connector: "", operation: "", recordTypes: [], recordIds: [], records: [] };
 }
 
 function liveSourceRole(fact) {
@@ -546,14 +1054,20 @@ export function extractCandidateRecordIds({ title = "", why = "", next = "", off
   return [...out];
 }
 
-function recordIdsMatch(candidateIds, sourceIds) {
-  const matchPair = (a, b) =>
+function idMatches(a, b) {
+  return (
     a === b ||
     a.endsWith("-" + b) ||
     a.endsWith("_" + b) ||
     b.endsWith("-" + a) ||
-    b.endsWith("_" + a);
-  return candidateIds.some((cid) => sourceIds.some((sid) => matchPair(cid, sid)));
+    b.endsWith("_" + a)
+  );
+}
+
+function recordIdsMatch(candidateIds, sourceIds) {
+  if (!Array.isArray(candidateIds) || !candidateIds.length) return false;
+  if (!Array.isArray(sourceIds) || !sourceIds.length) return false;
+  return candidateIds.every((cid) => sourceIds.some((sid) => idMatches(cid, sid)));
 }
 
 /**
@@ -746,12 +1260,11 @@ function primaryProofFailure(target, candidate) {
 
   const candidateTypes = inferCandidateRecordTypes(candidate);
   const candidateIds = extractCandidateRecordIds(candidate);
-  if (candidateIds.length > 0 && !recordIdsMatch(candidateIds, meta.recordIds)) {
+  if (candidateTypes.length > 0 && !candidateTypes.every((rt) => meta.recordTypes.includes(rt))) {
     return "mismatched_primary_evidence";
   }
-
-  if (candidateTypes.length > 0 && candidateTypes.every((rt) => meta.recordTypes.includes(rt))) {
-    return "";
+  if (candidateIds.length > 0 && !recordIdsMatch(candidateIds, meta.recordIds)) {
+    return "mismatched_primary_evidence";
   }
 
   if (candidateTypes.length === 0) {
@@ -761,10 +1274,86 @@ function primaryProofFailure(target, candidate) {
       .join(" ")
       .toLowerCase();
     const mentionsConnector = Boolean(meta.connector && fullText.includes(meta.connector));
-    if (hasMatchingId || mentionsConnector) return "";
+    if (!hasMatchingId && !mentionsConnector) return "mismatched_primary_evidence";
   }
 
-  return "mismatched_primary_evidence";
+  // Bind the candidate to the specific observed primary record(s) held in memory for this run.
+  const allRecords = Array.isArray(meta.records) ? meta.records : [];
+  if (allRecords.length === 0) return "mismatched_primary_evidence";
+
+  let boundRecords;
+  if (candidateIds.length > 0) {
+    const matched = [];
+    for (const cid of candidateIds) {
+      const rec = allRecords.find((r) => Array.isArray(r.ids) && r.ids.some((sid) => idMatches(cid, sid)));
+      if (!rec) return "mismatched_primary_evidence";
+      if (!matched.includes(rec)) matched.push(rec);
+    }
+    boundRecords = matched;
+  } else {
+    boundRecords = allRecords;
+  }
+
+  const claimText = [candidate.title, candidate.why].filter((v) => typeof v === "string" && v.trim()).join("\n");
+  const allText = [
+    candidate.title,
+    candidate.why,
+    candidate.next,
+    typeof candidate.offer === "string" ? candidate.offer : candidate.offer?.label,
+  ]
+    .filter((v) => typeof v === "string" && v.trim())
+    .join("\n");
+
+  const { positive: assertedStatuses, negated: negatedStatuses } = extractCandidateStatuses(allText);
+  const assertedClockTimes = extractClockTimeTokens(allText);
+  const assertedDateTokens = extractDateAndWeekdayTokens(claimText);
+  const assertedLocations = extractLocationTokens(allText);
+  const assertedAmounts = extractAmountTokens(allText);
+  const claimWords = new Set(extractSignificantWords(claimText, 48));
+
+  const recordSupportsClaim = (rec) => {
+    const obsStatuses = new Set(Array.isArray(rec.canonicalStatuses) ? rec.canonicalStatuses : []);
+    const obsWhen = new Set(Array.isArray(rec.whenTokens) ? rec.whenTokens : []);
+    const obsLocations = new Set(Array.isArray(rec.locationTokens) ? rec.locationTokens : []);
+    const obsAmounts = new Set(Array.isArray(rec.amountTokens) ? rec.amountTokens : []);
+    const obsLabels = new Set(Array.isArray(rec.labelTokens) ? rec.labelTokens : []);
+
+    for (const neg of negatedStatuses) {
+      if (obsStatuses.has(neg)) return false;
+    }
+    for (const st of assertedStatuses) {
+      if (!obsStatuses.has(st)) return false;
+    }
+    for (const tok of assertedClockTimes) {
+      if (!obsWhen.has(tok)) return false;
+    }
+    for (const tok of assertedDateTokens) {
+      if (!obsWhen.has(tok)) return false;
+    }
+    for (const loc of assertedLocations) {
+      if (!obsLocations.has(loc)) return false;
+    }
+    for (const amt of assertedAmounts) {
+      if (!obsAmounts.has(amt)) return false;
+    }
+
+    const matchedStatus = assertedStatuses.some((st) => obsStatuses.has(st));
+    const matchedWhen = assertedClockTimes.some((t) => obsWhen.has(t)) || assertedDateTokens.some((t) => obsWhen.has(t));
+    const matchedLocation = assertedLocations.some((l) => obsLocations.has(l));
+    const matchedAmount = assertedAmounts.some((a) => obsAmounts.has(a));
+    const matchedLabel = [...obsLabels].some((w) => claimWords.has(w));
+    if (matchedStatus || matchedWhen || matchedLocation || matchedAmount) return true;
+    if (obsStatuses.size === 0 && obsWhen.size === 0 && obsAmounts.size === 0 && matchedLabel) return true;
+    return false;
+  };
+
+  if (candidateIds.length > 0) {
+    if (!boundRecords.every(recordSupportsClaim)) return "mismatched_primary_evidence";
+  } else if (!boundRecords.some(recordSupportsClaim)) {
+    return "mismatched_primary_evidence";
+  }
+
+  return "";
 }
 
 /**
@@ -784,7 +1373,6 @@ export function verificationFailure(
   const hasSignal = facts.some((e) => e.kind === "signal");
   const hasLive = liveFacts.length > 0;
   const finalCandidate = { title, why, next, offer };
-  const factualClaim = containsFactualClaim(finalCandidate);
 
   if (verification) {
     if (verification.status === "secondary_only") return "secondary_only";
@@ -806,7 +1394,7 @@ export function verificationFailure(
         if (proofErr) return proofErr;
       } else if (hasLive) {
         return "mismatched_primary_evidence";
-      } else if ((method === "alert" || factualClaim) && target.kind !== "signal") {
+      } else if (target.kind !== "signal") {
         return "mismatched_primary_evidence";
       }
     }
@@ -814,15 +1402,9 @@ export function verificationFailure(
 
   if (!hasFactsContext) return "";
 
-  const needsLivePrimaryProof =
-    hasLive &&
-    (factualClaim ||
-      method === "alert" ||
-      timeSensitive === true ||
-      secondaryLiveFacts.length > 0 ||
-      verification?.status === "verified");
-
-  if (needsLivePrimaryProof) {
+  // Any non-gentle_check candidate referencing live external tool reads must verify against a bound
+  // host-observed primary record; unverified live leads must use a neutral host-rendered gentle_check.
+  if (hasLive) {
     const id = verification?.evidenceId;
     if (verification?.status !== "verified" || !id) {
       return secondaryLiveFacts.length > 0 && primaryLiveFacts.length === 0
@@ -834,10 +1416,29 @@ export function verificationFailure(
     return primaryProofFailure(target, finalCandidate);
   }
 
-  // Factual claims or alerts grounded only in memory/chat/goal (neither a directly observed local Botkins
-  // signal nor a verified primary live source) must ask gently via safe metadata instead of asserting a fact.
-  if ((method === "alert" || factualClaim) && !hasSignal && !hasLive) {
-    return "missing_primary_evidence";
+  // Without a directly observed local Botkins signal or verified primary live source,
+  // alerts or record-specific assertions cannot be stated as fact from memory/chat/goal alone.
+  if (!hasSignal) {
+    const candidateTypes = inferCandidateRecordTypes(finalCandidate);
+    const candidateIds = extractCandidateRecordIds(finalCandidate);
+    const claimText = [title, why].filter((v) => typeof v === "string" && v.trim()).join("\n");
+    const allText = [title, why, next, typeof offer === "string" ? offer : offer?.label]
+      .filter((v) => typeof v === "string" && v.trim())
+      .join("\n");
+    const { positive: assertedStatuses } = extractCandidateStatuses(allText);
+    const assertedTimes = [...extractClockTimeTokens(allText), ...extractDateAndWeekdayTokens(claimText)];
+    const assertedLocations = extractLocationTokens(allText);
+    const assertedAmounts = extractAmountTokens(allText);
+    const hasRecordAssertion =
+      candidateIds.length > 0 ||
+      (candidateTypes.length > 0 &&
+        (assertedStatuses.length > 0 ||
+          assertedTimes.length > 0 ||
+          assertedLocations.length > 0 ||
+          assertedAmounts.length > 0));
+    if (method === "alert" || hasRecordAssertion || containsFactualClaim(finalCandidate)) {
+      return "missing_primary_evidence";
+    }
   }
 
   return "";

@@ -254,7 +254,13 @@ test("verification gate binds factual alerts to host-observed primary evidence, 
     "pointing evidenceId at nonexistent primary evidence is held",
   );
 
-  // Notification + host-observed trusted primary source: succeeds only when bound to matching domain/identity primary evidence ID.
+  // Notification + host-observed trusted primary source: succeeds only when bound to matching domain/identity and observed record values.
+  const delayedOrder = classifyLiveSource(
+    "composio__SHOPIFY_GET_ORDER",
+    { order_id: "77" },
+    { kind: "composio", operation: "SHOPIFY_GET_ORDER" },
+    { id: 77, status: "delayed", title: "Package delivery delayed" },
+  );
   const combinedEvidence = [
     { id: "live-mail-1", kind: "live", key: "live-mail-1", tool: "mail_search", sourceRole: "secondary" },
     {
@@ -262,11 +268,12 @@ test("verification gate binds factual alerts to host-observed primary evidence, 
       kind: "live",
       key: "live-order-1",
       tool: "composio__SHOPIFY_GET_ORDER",
-      sourceRole: "primary",
-      sourceConnector: "shopify",
-      sourceOperation: "get_order",
-      sourceRecordTypes: ["order"],
-      sourceRecordIds: [],
+      sourceRole: delayedOrder.role,
+      sourceConnector: delayedOrder.connector,
+      sourceOperation: delayedOrder.operation,
+      sourceRecordTypes: delayedOrder.recordTypes,
+      sourceRecordIds: delayedOrder.recordIds,
+      sourceRecords: delayedOrder.records,
     },
   ];
   const primaryVerified = evaluateSuggestions(
@@ -279,7 +286,7 @@ test("verification gate binds factual alerts to host-observed primary evidence, 
     ],
     combinedEvidence,
   );
-  assert.ok(primaryVerified.winner, "alert bound to host-observed primary evidence ID passes");
+  assert.ok(primaryVerified.winner, "alert bound to matching primary record values passes");
   assert.equal(primaryVerified.candidates[0].verification?.evidenceId, "live-order-1");
 
   // Nonfactual suggestion (method: "prepare") on personal memory is preserved without requiring a live primary source.
@@ -771,10 +778,13 @@ test("primary evidence binds to trusted connector operations and record domains/
     "composio__SHOPIFY_GET_ORDER",
     { order_id: "42" },
     { kind: "composio", operation: "SHOPIFY_GET_ORDER" },
+    { id: 42, status: "delivered" },
   );
   assert.equal(shopifyOrder.role, "primary");
   assert.deepEqual(shopifyOrder.recordTypes, ["order"]);
   assert.deepEqual(shopifyOrder.recordIds, ["42"]);
+  assert.equal(shopifyOrder.records.length, 1);
+  assert.deepEqual(shopifyOrder.records[0].canonicalStatuses, ["delivered"]);
 
   assert.equal(classifyLiveSourceRole("google_calendar_list_events"), "primary");
   assert.equal(classifyLiveSourceRole("mail_search"), "secondary");
@@ -886,14 +896,15 @@ test("primary evidence binds to trusted connector operations and record domains/
     sourceOperation: shopifyOrder.operation,
     sourceRecordTypes: shopifyOrder.recordTypes,
     sourceRecordIds: shopifyOrder.recordIds,
+    sourceRecords: shopifyOrder.records,
   };
   const mismatchedOrderId = evaluateSuggestions(
     [{
       method: "alert",
-      title: "Order 99 was cancelled",
+      title: "Order 99 was delivered",
       refs: ["live-ord-42"],
-      why: "Order #99 shows cancelled.",
-      next: "Reorder item.",
+      why: "Order #99 shows delivered.",
+      next: "Bring it inside.",
       timeSensitive: true,
       verification: { status: "verified", evidenceId: "live-ord-42" },
     }],
@@ -902,7 +913,7 @@ test("primary evidence binds to trusted connector operations and record domains/
   assert.equal(mismatchedOrderId.winner, null, "Order 42 read cannot verify Order 99 claim");
   assert.equal(mismatchedOrderId.candidates[0].reason, "mismatched_primary_evidence");
 
-  const matchedOrderId = evaluateSuggestions(
+  const contradictoryOrderStatus = evaluateSuggestions(
     [{
       method: "alert",
       title: "Order 42 was cancelled",
@@ -914,10 +925,90 @@ test("primary evidence binds to trusted connector operations and record domains/
     }],
     [order42Fact],
   );
-  assert.ok(matchedOrderId.winner, "matching domain and order ID passes primary proof");
+  assert.equal(contradictoryOrderStatus.winner, null, "delivered primary record holds contradictory 'Order 42 was cancelled'");
+  assert.equal(contradictoryOrderStatus.candidates[0].reason, "mismatched_primary_evidence");
+
+  const multiIdClaim = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Orders 42 and 99 were delivered",
+      refs: ["live-ord-42"],
+      why: "Both #42 and #99 show delivered.",
+      next: "Check the porch.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-ord-42" },
+    }],
+    [order42Fact],
+  );
+  assert.equal(multiIdClaim.winner, null, "read of #42 alone cannot verify a claim covering both #42 and #99");
+  assert.equal(multiIdClaim.candidates[0].reason, "mismatched_primary_evidence");
+
+  const matchedOrderRecord = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Order 42 was delivered",
+      refs: ["live-ord-42"],
+      why: "Order #42 shows delivered.",
+      next: "Bring the package inside.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-ord-42" },
+    }],
+    [order42Fact],
+  );
+  assert.ok(matchedOrderRecord.winner, "matching domain, order ID, and observed status passes primary proof");
+  assert.equal(matchedOrderRecord.winner.text.startsWith("Order 42 was delivered"), true);
+
+  // Multi-record list binding: a list containing #42 delivered and #99 cancelled must not mix #99's status onto #42.
+  const multiOrderList = classifyLiveSource(
+    "composio__SHOPIFY_LIST_ORDERS",
+    {},
+    { kind: "composio", operation: "SHOPIFY_LIST_ORDERS" },
+    { orders: [{ id: 42, status: "delivered" }, { id: 99, status: "cancelled" }] },
+  );
+  const multiOrderFact = {
+    id: "live-ord-list",
+    kind: "live",
+    key: "live-ord-list",
+    tool: "composio__SHOPIFY_LIST_ORDERS",
+    sourceRole: multiOrderList.role,
+    sourceConnector: multiOrderList.connector,
+    sourceOperation: multiOrderList.operation,
+    sourceRecordTypes: multiOrderList.recordTypes,
+    sourceRecordIds: multiOrderList.recordIds,
+    sourceRecords: multiOrderList.records,
+  };
+  const crossRecordContamination = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Order 42 was cancelled",
+      refs: ["live-ord-list"],
+      why: "Order #42 shows cancelled.",
+      next: "Reorder.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-ord-list" },
+    }],
+    [multiOrderFact],
+  );
+  assert.equal(crossRecordContamination.winner, null, "record #99's cancelled status cannot verify a claim about #42");
+  assert.equal(crossRecordContamination.candidates[0].reason, "mismatched_primary_evidence");
+
+  const boundListOrder99 = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Order 99 was cancelled",
+      refs: ["live-ord-list"],
+      why: "Order #99 shows cancelled.",
+      next: "Check whether to reorder.",
+      timeSensitive: true,
+      verification: { status: "verified", evidenceId: "live-ord-list" },
+    }],
+    [multiOrderFact],
+  );
+  assert.ok(boundListOrder99.winner, "claim bound to record #99's own observed status passes");
 
   // Unknown live evidence (generic search / code search) + goal:
-  // factual claims are held independent of method/timeSensitive, while nonfactual suggestions pass.
+  // unverified live claims are held regardless of method/phrasing, neutral gentle_check renders host template,
+  // and legitimate personal-only suggestions pass.
   const unknownEvidence = [
     { id: "live-search-1", kind: "live", key: "live-search-1", tool: "GitHub__search_code", sourceRole: "unknown", sourceRecordTypes: [], sourceRecordIds: [] },
     { id: "goal-1", kind: "goal", key: "goal-1" },
@@ -938,6 +1029,55 @@ test("primary evidence binds to trusted connector operations and record domains/
   );
   assert.equal(prepareMeetingMoved.winner, null, "prepare candidate asserting 'The meeting has moved to Thursday' without primary proof is held");
   assert.equal(prepareMeetingMoved.candidates[0].reason, "missing_primary_evidence");
+
+  const prepareFlightNoon = evaluateSuggestions(
+    [{
+      method: "prepare",
+      title: "Your flight boards at noon",
+      refs: ["live-search-1", "goal-1"],
+      why: "Leave early so you make boarding.",
+      next: "Head to the terminal.",
+      timeSensitive: false,
+    }],
+    unknownEvidence,
+  );
+  assert.equal(prepareFlightNoon.winner, null, "prepare title 'Your flight boards at noon' with unknown search + goal is held");
+  assert.equal(prepareFlightNoon.candidates[0].reason, "missing_primary_evidence");
+
+  const goalOnlyFlightNoon = evaluateSuggestions(
+    [{
+      method: "prepare",
+      title: "Your flight boards at noon",
+      refs: ["goal-1"],
+      why: "Leave early so you make boarding.",
+      next: "Head to the terminal.",
+      timeSensitive: false,
+    }],
+    [{ id: "goal-1", kind: "goal", key: "goal-1" }],
+  );
+  assert.equal(goalOnlyFlightNoon.winner, null, "unverified flight schedule claim on goal alone is also held");
+  assert.equal(goalOnlyFlightNoon.candidates[0].reason, "missing_primary_evidence");
+
+  const gentleCheckFlight = evaluateSuggestions(
+    [{
+      method: "prepare",
+      title: "Your flight boards at noon",
+      refs: ["live-search-1", "goal-1"],
+      why: "A note mentioned noon.",
+      next: "Check the airline.",
+      timeSensitive: false,
+      verification: { status: "gentle_check", topic: "your flight" },
+    }],
+    unknownEvidence,
+  );
+  assert.ok(gentleCheckFlight.winner, "unverified live lead may surface only as a neutral host-rendered gentle_check");
+  assert.equal(gentleCheckFlight.winner.text, [
+    "Could you confirm the current status of your flight?",
+    GENTLE_CHECK_WHY,
+    GENTLE_CHECK_NEXT,
+  ].join("\n\n"));
+  assert.equal(gentleCheckFlight.winner.offer, null);
+  assert.equal(/boards|noon/i.test(gentleCheckFlight.winner.text), false);
 
   const prepareHiddenInWhy = evaluateSuggestions(
     [{
@@ -982,7 +1122,7 @@ test("primary evidence binds to trusted connector operations and record domains/
   assert.equal(omittedFromUnknown.winner, null, "omitted verification on unknown source is held");
   assert.equal(omittedFromUnknown.candidates[0].reason, "missing_primary_evidence");
 
-  const leadPrepare = evaluateSuggestions(
+  const unverifiedLivePrepare = evaluateSuggestions(
     [{
       method: "prepare",
       title: "Review new options before renewing",
@@ -993,7 +1133,22 @@ test("primary evidence binds to trusted connector operations and record domains/
     }],
     unknownEvidence,
   );
-  assert.ok(leadPrepare.winner, "generic search remains usable as a lead for nonfactual suggestions");
+  assert.equal(unverifiedLivePrepare.winner, null, "unverified live citations cannot pass freeform model prose under prepare");
+  assert.equal(unverifiedLivePrepare.candidates[0].reason, "missing_primary_evidence");
+
+  const legitimatePersonalSuggestion = evaluateSuggestions(
+    [{
+      method: "prepare",
+      title: "Review new options before renewing",
+      refs: ["goal-1"],
+      why: "Worth comparing current options before your renewal next month.",
+      next: "Make a short checklist of must-haves.",
+      timeSensitive: false,
+    }],
+    unknownEvidence,
+  );
+  assert.ok(legitimatePersonalSuggestion.winner, "legitimate non-live suggestion backed by a personal goal passes");
+  assert.equal(legitimatePersonalSuggestion.winner.text.startsWith("Review new options before renewing"), true);
 
   // URL provenance: non-fetch tool args never become fetched URLs; explicit fetch tools and fetch-provenance results do.
   assert.equal(
@@ -1111,6 +1266,223 @@ test("primary evidence binds to trusted connector operations and record domains/
   assert.equal(classifyLiveSourceRole(ghIssueTool.name, { issue_number: 7 }, ghIssueTool.sourceMeta), "primary");
   assert.equal(compOrderTool.sourceMeta.kind, "composio");
   assert.equal(classifyLiveSourceRole(compOrderTool.name, { order_id: "42" }, compOrderTool.sourceMeta), "primary");
+});
+
+test("end-to-end sweep binds structured primary values, holds contradictions/multi-ID/unverified schedules, and keeps traces body-free", async (t) => {
+  // 1) Authoritative primary returns { id: 42, status: "delivered" }:
+  //    contradictory status ("Order 42 was cancelled") and multi-ID ("Orders 42 and 99 were delivered") are BOTH held,
+  //    zero cards are sent, and no evidence bodies leak into traces.jsonl.
+  {
+    const { ws, seen } = setup(t);
+    ws.setPreferences({ proactive: { enabled: true } });
+    on(ws, "pip", { sweepHours: 1 });
+    ws.mac.tools = () => [
+      {
+        name: "composio__SHOPIFY_GET_ORDER",
+        sourceMeta: { kind: "composio", operation: "SHOPIFY_GET_ORDER" },
+        description: "Check order status",
+        parameters: { type: "object", properties: { order_id: { type: "string" } } },
+        handler: async () => ({ id: 42, status: "delivered", secretNote: "PRIVATE_BODY_TOKEN_42" }),
+      },
+    ];
+    seen.reply = async (_prompt, options) => {
+      const orderTool = options?.tools?.definitions?.find((d) => d.name === "composio__SHOPIFY_GET_ORDER");
+      const orderOut = await orderTool.handler({ order_id: "42" });
+      const orderRef = orderOut.split(" ")[0];
+      return JSON.stringify({
+        candidates: [
+          {
+            method: "alert",
+            title: "Order 42 was cancelled",
+            refs: [orderRef],
+            why: "Order #42 shows cancelled.",
+            next: "Reorder now.",
+            timeSensitive: true,
+            verification: { status: "verified", evidenceId: orderRef },
+          },
+          {
+            method: "alert",
+            title: "Orders 42 and 99 were delivered",
+            refs: [orderRef],
+            why: "Both #42 and #99 arrived.",
+            next: "Check the porch.",
+            timeSensitive: true,
+            verification: { status: "verified", evidenceId: orderRef },
+          },
+        ],
+      });
+    };
+    await tick(ws, "pip");
+    const delivered = ws.state.chats.filter((c) => c.botId === "pip").flatMap((c) => c.messages).filter((m) => m.alert);
+    assert.equal(delivered.length, 0, "contradictory status and multi-ID claims must deliver zero cards");
+    const traces = readTraces(ws, "pip");
+    assert.equal(traces.length, 1);
+    assert.equal(traces[0].outcome, "held");
+    assert.deepEqual(
+      traces[0].candidates.map((c) => [c.status, c.reason]),
+      [
+        ["held", "mismatched_primary_evidence"],
+        ["held", "mismatched_primary_evidence"],
+      ],
+    );
+    const raw = readTracesRaw(ws, "pip");
+    assert.equal(raw.includes("PRIVATE_BODY_TOKEN_42"), false, "traces.jsonl never stores evidence bodies");
+    assert.equal(raw.includes("delivered"), false, "traces.jsonl never stores observed record values");
+  }
+
+  // 2) Unknown search result + personal goal:
+  //    a) 'Your flight boards at noon' under prepare is held.
+  //    b) Neutral gentle_check on the unverified lead delivers only host-templated text (never 'boards' or 'noon').
+  //    c) A legitimate personal-goal suggestion delivers its actual suggestion text.
+  {
+    const { ws, seen } = setup(t);
+    ws.setPreferences({ proactive: { enabled: true } });
+    on(ws, "pip", { sweepHours: 1 });
+    ws.board.post("pip", { kind: "goal", title: "Compare travel insurance plans before next renewal", category: "finance" });
+    ws.mac.tools = () => [
+      {
+        name: "GitHub__search_code",
+        sourceMeta: { kind: "mcp", serverHost: "api.githubcopilot.com", operation: "search_code" },
+        description: "Search code",
+        parameters: { type: "object", properties: { q: { type: "string" } } },
+        handler: async () => "itinerary.txt: flight boards at noon",
+      },
+    ];
+    let phase = 0;
+    seen.reply = async (_prompt, options) => {
+      phase += 1;
+      const searchTool = options?.tools?.definitions?.find((d) => d.name === "GitHub__search_code");
+      const searchOut = await searchTool.handler({ q: "flight" });
+      const searchRef = searchOut.split(" ")[0];
+      const goalRef = /"id":"(goal-[^"]+)"/.exec(_prompt)?.[1];
+      assert.ok(goalRef, "goal evidence ref should be present in sweep prompt");
+      if (phase === 1) {
+        return JSON.stringify({
+          candidates: [
+            {
+              method: "prepare",
+              title: "Your flight boards at noon",
+              refs: [searchRef, goalRef],
+              why: "Leave early to catch it.",
+              next: "Head to the airport.",
+              timeSensitive: false,
+            },
+          ],
+        });
+      }
+      if (phase === 2) {
+        return JSON.stringify({
+          candidates: [
+            {
+              method: "prepare",
+              title: "Your flight boards at noon",
+              refs: [searchRef, goalRef],
+              why: "Leave early to catch it.",
+              next: "Head to the airport.",
+              timeSensitive: false,
+              verification: { status: "gentle_check", topic: "your flight" },
+            },
+          ],
+        });
+      }
+      return JSON.stringify({
+        candidates: [
+          {
+            method: "prepare",
+            title: "Compare travel insurance options before renewal",
+            refs: [goalRef],
+            why: "Your renewal goal is still open and worth reviewing ahead of time.",
+            next: "List the coverage limits you want to compare.",
+            timeSensitive: false,
+          },
+        ],
+      });
+    };
+
+    const pipAlerts = () => ws.state.chats.filter((c) => c.botId === "pip").flatMap((c) => c.messages).filter((m) => m.alert);
+    const resetGate = () => {
+      const gate = ws.proactive.gate("pip");
+      gate.lastSweepAt = 0;
+      gate.pings = 0;
+      gate.day = "";
+      gate.told = {};
+      gate.seen = {};
+    };
+
+    // Phase 1: unverified flight schedule under prepare is held.
+    await tick(ws, "pip");
+    assert.equal(pipAlerts().length, 0, "unverified 'Your flight boards at noon' is held");
+    assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+    assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "missing_primary_evidence");
+
+    // Reset cadence gate and run Phase 2: neutral host-rendered gentle_check.
+    resetGate();
+    await tick(ws, "pip");
+    const gentleMsgs = pipAlerts();
+    assert.equal(gentleMsgs.length, 1, "neutral gentle_check card delivered");
+    assert.equal(gentleMsgs[0].text, [
+      "Could you confirm the current status of your flight?",
+      GENTLE_CHECK_WHY,
+      GENTLE_CHECK_NEXT,
+    ].join("\n\n"));
+    assert.equal(/boards|noon/i.test(gentleMsgs[0].text), false, "gentle_check never leaks unverified schedule prose");
+    assert.equal(gentleMsgs[0].alert.offer, undefined);
+
+    // Reset cadence gate and run Phase 3: legitimate personal-goal suggestion passes.
+    resetGate();
+    await tick(ws, "pip");
+    const allMsgs = pipAlerts();
+    assert.equal(allMsgs.length, 2, "legitimate goal suggestion delivered");
+    assert.equal(allMsgs[1].text.startsWith("Compare travel insurance options before renewal"), true);
+    assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
+    const raw = readTracesRaw(ws, "pip");
+    assert.equal(raw.includes("itinerary.txt"), false, "no raw search evidence leaks into traces.jsonl");
+    assert.equal(raw.includes("boards at noon"), false, "no unverified claim text leaks into traces.jsonl");
+  }
+
+  // 3) Matching primary order record { id: 42, status: "delivered" } delivers exact verified alert and keeps traces body-free.
+  {
+    const { ws, seen } = setup(t);
+    ws.setPreferences({ proactive: { enabled: true } });
+    on(ws, "pip", { sweepHours: 1 });
+    ws.mac.tools = () => [
+      {
+        name: "composio__SHOPIFY_GET_ORDER",
+        sourceMeta: { kind: "composio", operation: "SHOPIFY_GET_ORDER" },
+        description: "Check order status",
+        parameters: { type: "object", properties: { order_id: { type: "string" } } },
+        handler: async () => ({ id: 42, status: "delivered", carrierNote: "LEFT_AT_FRONT_PORCH_991" }),
+      },
+    ];
+    seen.reply = async (_prompt, options) => {
+      const orderTool = options?.tools?.definitions?.find((d) => d.name === "composio__SHOPIFY_GET_ORDER");
+      const orderOut = await orderTool.handler({ order_id: "42" });
+      const orderRef = orderOut.split(" ")[0];
+      return JSON.stringify({
+        candidates: [
+          {
+            method: "alert",
+            title: "Order 42 was delivered",
+            refs: [orderRef],
+            why: "Order #42 shows delivered.",
+            next: "Bring the package inside.",
+            timeSensitive: true,
+            verification: { status: "verified", evidenceId: orderRef },
+          },
+        ],
+      });
+    };
+    await tick(ws, "pip");
+    const msgs = ws.state.chats.filter((c) => c.botId === "pip").flatMap((c) => c.messages).filter((m) => m.alert);
+    assert.equal(msgs.length, 1);
+    assert.equal(msgs[0].text.startsWith("Order 42 was delivered"), true);
+    const traces = readTraces(ws, "pip");
+    assert.equal(traces.length, 1);
+    assert.equal(traces[0].outcome, "alerted");
+    assert.equal(traces[0].candidates[0].status, "selected");
+    const raw = readTracesRaw(ws, "pip");
+    assert.equal(raw.includes("LEFT_AT_FRONT_PORCH_991"), false, "primary evidence body never enters traces.jsonl");
+  }
 });
 
 test("verified bot migration rebinds colliding bot, chat, run, and nested alert.runId in traces and catches stale card refs", async (t) => {

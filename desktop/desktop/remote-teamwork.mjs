@@ -88,6 +88,9 @@ export async function peerCapabilities(peers, hostId) {
           ...(capabilities?.execPolicy && { execPolicy: capabilities.execPolicy }),
           unavailable: false,
           version: capabilities?.version ?? 1,
+          migrationReceiptVersion: Number.isInteger(capabilities?.migrationReceiptVersion)
+            ? capabilities.migrationReceiptVersion
+            : 1,
           bots: Array.isArray(capabilities?.bots) ? capabilities.bots : [],
           operations: Array.isArray(capabilities?.operations) ? capabilities.operations : [],
           projects: Array.isArray(capabilities?.projects) ? capabilities.projects : [],
