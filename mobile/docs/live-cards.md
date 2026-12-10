@@ -61,12 +61,21 @@ own. A request makes its sound through the card; a finished turn still gets its 
 - **How the pushes are sent.** Apple holds a priority 5 push back to save power, most of all on a
   locked phone, and allows only so many at priority 10. A push with an alert, and a change that
   matters (a chat needs the person, a chat ended, a new turn, the app left the front), goes at 10.
-  Steps and thinking use priority 5 at most once every 15 seconds. The app declares
+  Steps, the status line and thinking use priority 5 at most once every 15 seconds
+  (`CARD_STATUS_GAP_MS`). A new row title (a rename or an automatic title), a request, an end and a
+  row coming or going skip that wait (`cardMarks`); an update equal to the last one sent is not sent. The app declares
   `NSSupportsLiveActivitiesFrequentUpdates`. A push's `timestamp` is the second rounded up, and
   always later than the one before: Apple orders a card's updates by it, the phone's own too.
-- **A row's words** (`l`). The step that runs, else what the bot says it is doing, else the step it
-  did last, else "Thinking…". A step takes moments and the thinking between two takes most of a
-  turn, so a row never says only "Working…" once the turn has done something.
+- **A row's status** (`l`), the run's real state, in this order: "Waiting for approval" or "Waiting
+  for your answer" (an open request), the plan step under way (the to-do in progress), the step that
+  runs in plain words (`stepWords`: a bot's own sentence about it, else its kind, "Reading files",
+  "Running a command", else "Using <tool name in words>"; never a tool's id, an argument or a path),
+  what the computer says the turn does (`intents`), "Writing…" once the reply streams, "Thinking…"
+  while the computer runs the turn. "Working…" only when none of these is known.
+- **A row's Botkin.** Every row carries its Botkin's look as a key (character, palette, eyes, and
+  four colors for a custom palette), never a picture: the widget draws it from the pictures it has
+  (downloaded faces from the App Group). A Botkin with no saved look gets the character the apps
+  give it (`defaultLook`), so a row is never the default Bloub because a look was left out.
 - **The card's address** reaching the computer brings the whole card, never a chat's catch-up.
 
 The hold before the end, and the look at a restart, apply to a Botkin's card too (it never chimes).
@@ -100,8 +109,20 @@ phone's `live.active`, and has no request) and that showed no sign of life (its 
 that started or ended) for 10 minutes (`CARD_HEARTBEAT_MS`) has lost its ending: it leaves the card
 at once. A turn the computer runs stays however quiet it is.
 
-A row's title is the chat's, else its Botkin's name, else "Botkins" (`rowTitle`); never "Chat" or
-"New chat". Trimming the sealed part to fit shortens a row's title and Botkin's name, never drops them.
+A row's title is the chat's title as the chat list shows it, else the task's title for a task's run
+(by the run's `taskId`, or the task whose chat it is), else its Botkin's name, else "Botkins"
+(`rowTitle`). An empty title, "Chat" and "New chat" are skipped at every step, so a row is never
+called "Chat". A rename or an automatic title reaches the card's next update. Only the chats the
+phone's person can see in their own chat list are rows (`visible`): a member's phone never gets the
+owner's private chats, as a row, a title or a count.
+
+**Size.** Titles are cut to `ROW_TITLE_MAX` (60), status lines to `ROW_STATUS_MAX` (48) and a
+Botkin's name to `BOT_NAME_MAX` (40) characters as a person counts them, ending with "…" and never
+inside an emoji (`clipText`). A push stays under Apple's 4 KB (`CARD_PAYLOAD_MAX`, with
+`CARD_ENVELOPE` for what goes around the state): trimming the sealed part drops thinking, steps and
+the reply first, then shortens the words in steps, and only when even the shortest words don't fit
+does the card show a row fewer, counted in `more`. A row's title and Botkin's name are shortened,
+never dropped.
 
 ## 4. What Apple sees (`content-state`, plain)
 
@@ -146,9 +167,9 @@ The other AAD keeps an alert's box from being shown as a card, and a card's box 
 ```jsonc
 { "c": [{
   "id": "<chat id>",                    // the same order as `chats`
-  "t": "Fix login refresh",             // the chat's title, at most 60
+  "t": "Fix login refresh",             // the row's title (rowTitle), at most 60
   "m": "claude-fable-5-2",              // the model's id; the phone shows its name when it knows it
-  "l": "Running npm test",              // what it is doing now, at most 60
+  "l": "Running the tests",             // what it is doing now (section 0, "A row's status"), at most 48
   // Only when the card shows one chat:
   "s": [{ "k": "search" | "read" | "edit" | "run" | "web" | "helper" | "tool", "l": "Searched for renew(", "d": 0 | 1 | 2, "at": 1795200100 }],  // the last three steps; d: 0 running, 1 done, 2 failed
   "th": "If the retry waits for the first renew, the token rotates once.",          // the latest sentence of thinking, at most 140

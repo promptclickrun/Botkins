@@ -1,8 +1,10 @@
 // One Live Activity per Botkin: the plain rules in link-host/cards.mjs, which the computer and the
 // phone both use (docs/live-cards.md).
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askDetail, askOf, botCard, CARD_HEARTBEAT_MS, CARD_LINGER_MS, cardOver, cardRows, DANGER, latestThought, SEALED_MAX, stepKind } from "../link-host/cards.mjs";
+import { askDetail, askOf, botCard, CARD_ENVELOPE, CARD_HEARTBEAT_MS, CARD_LINGER_MS, CARD_PAYLOAD_MAX, cardMarks, cardOver, cardRows, clipText, DANGER, defaultLook, graphemes, latestThought, ROW_STATUS_MAX, ROW_TITLE_MAX, rowTitle, SEALED_MAX, sealedLength, stepKind, stepWords } from "../link-host/cards.mjs";
+import { originalHeadIds } from "../link-host/botkin-heads.mjs";
 import { looksDangerous } from "../src/features/chat/request/logic";
 
 const NOW = 1_795_200_000_000;
@@ -162,12 +164,12 @@ test("a card with several chats has one row each and no steps; one that needs th
   assert.equal(cardOver(card.state), false);
 });
 
-test("between two steps a row says what the bot did last, never only that it is working", () => {
+test("between two steps a row says the turn's real state, never only that it is working", () => {
   // A step takes moments; the thinking between two takes most of a turn.
   const state = world();
   for (const step of state.runs[0].steps!) step.status = "Done";
   const row = (id: string) => botCard(state, "patch", { now: NOW })!.detail!.c.find((item) => item.id === id)!;
-  assert.equal(row("login").l, "Running npm test", "the newest step");
+  assert.equal(row("login").l, "Thinking…", "the computer runs the turn and no reply is written yet");
   assert.equal(row("pr").l, "Thinking…", "nothing done yet");
   state.intents.login = "Checking the token's renewal";
   assert.equal(row("login").l, "Checking the token's renewal", "what the bot says it is doing comes first");
@@ -240,9 +242,12 @@ test("one card for all Botkins: every Botkin's chats in one order, each row with
   assert.equal(asking.state.chats[0].id, "week");
   assert.equal(asking.state.phase, "needs-you");
   assert.equal(asking.relevance, 100);
-  // Without a look (an older computer's bot), a row still has its Botkin's id.
-  assert.equal(botCard(state, null, { now: NOW })!.state.chats[0].head, undefined);
+  // Without a saved look, a row has its Botkin's id and the character the apps give that Botkin, never the default Bloub.
   assert.equal(botCard(state, null, { now: NOW })!.state.chats[0].bot, "mira");
+  assert.deepEqual(
+    (({ head, palette }) => ({ head, palette }))(botCard(state, null, { now: NOW })!.state.chats[0]),
+    defaultLook("mira"),
+  );
 });
 
 test("one card for all Botkins stays under Apple's 4 KB however long the words are", () => {
@@ -384,6 +389,163 @@ test("trimming the sealed part to fit keeps every row's title and Botkin", () =>
     assert.ok(row.t.startsWith("word") && row.t.length <= 30, "a title stays");
     assert.ok(row.b && row.b.length <= 24, "and so does the Botkin's name");
   }
+});
+
+// ── Each row's title, Botkin and real status (the lock screen of 2026-12-10, part two) ─────────
+
+test("a row's title falls back from the chat's title to the task's, to the Botkin's name, to 'Botkins', never 'Chat'", () => {
+  const untitled = ["", "   ", "Chat", "chat", "New chat", "\n\n"];
+  // Every step of the fallback, each with every kind of untitled value before it.
+  for (const blank of untitled) {
+    assert.equal(rowTitle({ title: "Fix login refresh" }, "Patch", "Ship 0.18"), "Fix login refresh");
+    assert.equal(rowTitle({ title: blank }, "Patch", "Ship 0.18"), "Ship 0.18", JSON.stringify(blank) + ": the task's title");
+    assert.equal(rowTitle({ title: blank }, "Patch", blank), "Patch", JSON.stringify(blank) + ": the Botkin's name");
+    assert.equal(rowTitle({ title: blank }, blank, blank), "Botkins", JSON.stringify(blank) + ": the last word");
+    for (const title of [rowTitle({ title: blank }, "Patch", blank), rowTitle({ title: blank }, blank, blank), rowTitle(undefined, undefined)]) assert.notEqual(title.toLowerCase(), "chat");
+  }
+  // The title as the chat list shows it: its first line, without Markdown.
+  assert.equal(rowTitle({ title: "**Plan** the trip\nmore" }, "Patch"), "Plan the trip");
+
+  // On a card: a task run's chat with no title yet is named by its task, by `taskId` or by the task's chat.
+  const state: any = busyWorld(3, ["patch"]);
+  for (const chat of state.chats) chat.title = "New chat";
+  state.runs[0].taskId = "t1";
+  state.tasks = [{ id: "t1", title: "iOS Live Activity titles" }, { id: "t2", title: "Fix the relay", chatId: "c1" }];
+  const card = botCard(state, null, { now: NOW })!;
+  assert.deepEqual(card.detail!.c.map((row) => row.t), ["iOS Live Activity titles", "Fix the relay", "Patch"]);
+  assert.ok(!card.detail!.c.some((row) => /^chat$/i.test(row.t)));
+});
+
+test("a rename or an automatic title reaches the card's next update, and it skips the status throttle", () => {
+  const state = busyWorld(2, ["patch", "mira"]);
+  state.chats[0]!.title = "New chat";
+  const before = botCard(state, null, { now: NOW })!;
+  assert.equal(before.detail!.c.find((row) => row.id === "c0")!.t, "Patch");
+  // The chat is auto-titled mid-run: the same card, the next update, the new title.
+  state.chats[0]!.title = "Fix the token refresh";
+  const after = botCard(state, null, { now: NOW + 1000 })!;
+  assert.equal(after.detail!.c.find((row) => row.id === "c0")!.t, "Fix the token refresh");
+  assert.deepEqual(after.state, before.state, "the plain state Apple sees is the same: nothing restarts");
+  assert.notEqual(cardMarks(after.state, after.detail), cardMarks(before.state, before.detail), "a rename is a milestone, sent at once");
+  // A status line alone is not.
+  state.intents.c1 = "Reading the logs";
+  const status = botCard(state, null, { now: NOW + 2000 })!;
+  assert.equal(cardMarks(status.state, status.detail), cardMarks(after.state, after.detail));
+});
+
+test("a row's status is the run's real state, in order, and says 'Working…' only when nothing is known", () => {
+  const state: any = busyWorld(1, ["patch"]);
+  const label = () => botCard(state, null, { now: NOW })!.detail!.c[0]!.l;
+  // The computer runs the turn and nothing is written yet.
+  assert.equal(label(), "Thinking…");
+  // The reply streams.
+  state.streams.c0 = "Here is";
+  assert.equal(label(), "Writing…");
+  // What the computer says the turn does comes before both.
+  state.intents.c0 = "Waiting on teammate";
+  assert.equal(label(), "Waiting on teammate");
+  // A step that runs, in plain words: never its tool's id, arguments or path.
+  state.runs[0].steps = [{ id: "s", name: "str_replace_editor", label: "/Users/colt/src/auth/session.ts", status: "Running", started: NOW }];
+  assert.equal(label(), "Editing files");
+  // The plan step under way comes before the step.
+  state.runs[0].todos = [{ title: "Write the tests", status: "done" }, { title: "Wire the rename", status: "in_progress" }];
+  assert.equal(label(), "Wire the rename");
+  // A request comes before everything.
+  state.requests.push({ id: "q", chatId: "c0", kind: "permission", title: "Run a command", preview: "npm test" });
+  assert.equal(label(), "Waiting for approval");
+  state.requests[0] = { id: "q", chatId: "c0", kind: "question", title: "Which day?" };
+  assert.equal(label(), "Waiting for your answer");
+  // A turn the computer says nothing more about (marked Working, not live, before the heartbeat).
+  const quiet: any = busyWorld(1, ["patch"]);
+  quiet.streams = {};
+  assert.equal(botCard(quiet, null, { now: NOW })!.detail!.c[0]!.l, "Working…");
+});
+
+test("a step's status line is plain words, never a tool id, an argument or a path", () => {
+  const cases: [string, string, string][] = [
+    ["bash", "Running the test suite", "Running the test suite"],
+    ["bash", "npm test -- --watch", "Running a command"],
+    ["bash", "Run ./scripts/build.sh", "Running a command"],
+    ["read_file", "Reading the notes", "Reading files"],
+    ["grep", "renew(", "Searching files"],
+    ["web_fetch", "https://example.com/a?b=c", "Searching the web"],
+    ["mcp__github__create_issue", "{\"title\":\"x\"}", "Using create issue"],
+    ["github.create_issue", "Filing the bug", "Filing the bug"],
+    ["delegate", "subagent_7f3a", "Working with a helper"],
+  ];
+  for (const [name, label, words] of cases) assert.equal(stepWords({ name, label }), words, name + " " + label);
+});
+
+test("titles and status lines are cut to their maximum with '…', never inside an emoji", () => {
+  assert.equal(clipText("short", 10), "short");
+  const long = "a".repeat(ROW_TITLE_MAX + 20);
+  assert.equal(graphemes(clipText(long, ROW_TITLE_MAX)).length, ROW_TITLE_MAX);
+  assert.ok(clipText(long, ROW_TITLE_MAX).endsWith("…"));
+  // A family (joined by zero-width joiners), a flag, a skin tone and an accent each stay whole.
+  for (const emoji of ["👨‍👩‍👧‍👦", "🇺🇸", "👋🏽", "é", "🏳️‍🌈"]) {
+    const text = emoji.repeat(ROW_TITLE_MAX + 5);
+    const cut = clipText(text, ROW_TITLE_MAX);
+    assert.ok(cut.endsWith("…"));
+    assert.equal(cut.slice(0, -1), emoji.repeat(ROW_TITLE_MAX - 1), emoji + ": cut between two, never inside one");
+  }
+  // On a card.
+  const state = busyWorld(1, ["patch"]);
+  state.chats[0]!.title = "🚀".repeat(200);
+  state.intents.c0 = "Reticulating " + "🦄".repeat(200);
+  const row = botCard(state, null, { now: NOW })!.detail!.c[0]!;
+  assert.equal(row.t, "🚀".repeat(ROW_TITLE_MAX - 1) + "…");
+  assert.ok(graphemes(row.l).length <= ROW_STATUS_MAX && row.l.endsWith("…"));
+});
+
+test("the worst card stays under Apple's 4 KB: words get shorter before rows go, and '+N more' stays right", () => {
+  // Chat ids are UUIDs (36 characters); `idLength` makes them longer than any real one.
+  const worst = (count: number, idLength = 36) => {
+    const state: any = busyWorld(count, ["patch", "mira", "gus"]);
+    const wide = "日本語のタイトル👨‍👩‍👧‍👦".repeat(40);
+    state.bots = state.bots.map((bot: any) => ({ ...bot, name: wide, model: { provider: "p".repeat(80), model: "m".repeat(200) } }));
+    const id = (chatId: string) => chatId.padEnd(idLength, "-");
+    state.chats = state.chats.map((chat: any) => ({ ...chat, id: id(chat.id), title: wide }));
+    state.runs = state.runs.map((run: any) => ({ ...run, chatId: id(run.chatId), todos: [{ title: wide, status: "in_progress" }] }));
+    state.streams = Object.fromEntries(state.chats.map((chat: any) => [chat.id, ""]));
+    state.requests = state.chats.slice(0, 2).map((chat: any, i: number) => ({ id: "q" + i + "x".repeat(60), chatId: chat.id, kind: "question", title: wide, preview: wide, choices: ["c".repeat(40), "d".repeat(40), "e".repeat(40)], freeform: true }));
+    return state;
+  };
+  const looks = (botId: string) => ({ head: "face-" + "f".repeat(64), palette: "custom", eyes: "wink", colors: ["#111111", "#222222", "#333333", "#444444"], botId });
+  for (const count of [1, 3, 12]) {
+    const card = botCard(worst(count), null, { now: NOW, look: looks })!;
+    const payload = Buffer.byteLength(JSON.stringify(card.state)) + sealedLength(card.detail) + CARD_ENVELOPE;
+    assert.ok(payload <= CARD_PAYLOAD_MAX, count + " chats: " + payload + " bytes");
+    assert.equal(card.state.chats.length + card.state.more, count, count + " chats: every chat is shown or counted in more");
+    assert.equal(card.state.chats.length, Math.min(3, count), "the words got shorter; no row was dropped");
+    for (const row of card.detail!.c) assert.ok(row.t.length > 0 && !/^chat$/i.test(row.t), "every row keeps a title");
+  }
+  // Ids too long for three rows even with the shortest words: a row goes into "+N more", and the payload still fits.
+  const crowded = botCard(worst(12, 160), null, { now: NOW, look: looks })!;
+  assert.ok(Buffer.byteLength(JSON.stringify(crowded.state)) + sealedLength(crowded.detail) + CARD_ENVELOPE <= CARD_PAYLOAD_MAX);
+  assert.ok(crowded.state.chats.length < 3);
+  assert.equal(crowded.state.chats.length + crowded.state.more, 12);
+  assert.equal(crowded.detail!.c.length, crowded.state.chats.length);
+});
+
+test("a member's phone never gets the owner's private chats: not as a row, a title or a count", () => {
+  const state: any = busyWorld(3, ["patch"]);
+  state.chats[0].title = "Owner's secret plan";
+  state.chats[1].createdBy = "m1";
+  state.chats[2].invited = ["m1"];
+  const member = (chat: any) => (chat.createdBy || "owner") === "m1" || (chat.invited ?? []).includes("m1");
+  const card = botCard(state, null, { now: NOW, visible: member })!;
+  assert.deepEqual(card.state.chats.map((chat) => chat.id).sort(), ["c1", "c2"]);
+  assert.equal(card.state.more, 0);
+  assert.equal(card.state.working, 2);
+  assert.ok(!JSON.stringify(card).includes("secret"));
+});
+
+test("the cards' default look is the apps' own (src/data/botLook.ts, defaultLook)", () => {
+  // The apps' rule, written out: src/data/botLook.ts loads pictures, so a Node test can't import it.
+  const hash = (text: string) => [...text].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 7);
+  for (const id of ["patch", "mira", "b-1", ""]) assert.deepEqual(defaultLook(id), { head: originalHeadIds[hash(id) % originalHeadIds.length], palette: "original" });
+  const source = readFileSync(new URL("../src/data/botLook.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("(sum * 31 + char.charCodeAt(0)) >>> 0, 7)") && source.includes("originalHeadIds[hash(botId) % originalHeadIds.length]"), "the apps' rule is still this one");
 });
 
 // ── What the widget extension decodes (targets/widgets) ────────────────────────────────────────

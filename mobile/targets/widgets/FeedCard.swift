@@ -12,6 +12,12 @@ import WidgetKit
 
 typealias CardChat = BotkinActivityAttributes.ContentState.Chat
 
+/// A name a person would recognize: not empty, and not the placeholder a new chat starts with.
+func named(_ text: String?) -> String? {
+  guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+  return ["chat", "new chat"].contains(text.lowercased()) ? nil : text
+}
+
 extension CardModel {
   /// A row's Botkin: its look on the card, else the snapshot's, else none (a plain face).
   func look(_ chat: CardChat) -> Look? {
@@ -21,13 +27,20 @@ extension CardModel {
   }
 
   /// A row's Botkin's name: sealed on the card, else the snapshot's.
-  func botName(_ chat: CardChat) -> String? { words(chat)?.b ?? chat.bot.flatMap { bots[$0]?.name } }
+  func botName(_ chat: CardChat) -> String? { named(words(chat)?.b) ?? named(chat.bot.flatMap { bots[$0]?.name }) }
 
-  /// A row's title: the chat's, else its Botkin's name, else "Botkins". Never "Chat" (link-host/cards.mjs, rowTitle).
+  /// A row's title, as the chat list names the chat: the sealed one (the chat's, else its task's,
+  /// else its Botkin's name), else the chat's in the snapshot, else its Botkin's name, else
+  /// "Botkins". Never "Chat" or "New chat" (link-host/cards.mjs, rowTitle).
   func title(_ chat: CardChat) -> String {
-    if let t = words(chat)?.t, !t.isEmpty { return t }
-    return botName(chat) ?? "Botkins"
+    if let t = named(words(chat)?.t) { return t }
+    let snapshotTitle = chat.bot.flatMap { bot in snapshotChats[bot]?.first { $0.id == chat.id }?.title }
+    return named(snapshotTitle) ?? botName(chat) ?? "Botkins"
   }
+
+  /// What a row is doing now: the sealed words ("Waiting for approval", the plan step, the tool's
+  /// words, "Thinking…", "Writing…"), else the phase's own word. "Working…" only with nothing better.
+  func status(_ chat: CardChat) -> String { label(chat) }
 
   // The counts are the whole card's (the chats in `more` too), from the computer. An older one
   // sends none: then the rows on show are counted.
@@ -59,16 +72,12 @@ extension CardModel {
     return more > 0 ? "+\(more) more" : ""
   }
 
-  /// A row's second line: the Botkin and what it is doing, or how the chat ended.
+  /// A row's status line: what the chat is doing, or how it ended (the Botkin's name has its own place).
   func feedLine(_ chat: CardChat) -> String {
     switch chat.phase {
     // The word on the right already says how it ended.
-    case "done", "failed": return words(chat)?.r ?? botName(chat) ?? label(chat)
-    case "needs-you": return label(chat)
-    default:
-      // With its steps shown under it (FeedStream), the row needn't say the current one again.
-      if chats.count == 1, words(chat)?.s?.isEmpty == false, let name = botName(chat) { return name }
-      return [botName(chat), label(chat)].compactMap { $0 }.joined(separator: " · ")
+    case "done", "failed": return words(chat)?.r ?? status(chat)
+    default: return status(chat)
     }
   }
 }
@@ -80,16 +89,12 @@ struct FeedFace: View {
   let size: CGFloat
 
   var body: some View {
-    Group {
-      if let look = model.look(chat) {
-        BotkinFace(look: look, expression: expression(chat.phase, own: look.eyes), size: size)
-      } else {
-        Circle().fill(Color(hex: "#d7984b")).frame(width: size, height: size)
+    // The computer sends every row's look; an older one may not, and then the snapshot's is used.
+    let look = model.look(chat) ?? Look(head: "", palette: "original", eyes: "oval")
+    return BotkinFace(look: look, expression: expression(chat.phase, own: look.eyes), size: size)
+      .overlay {
+        if chat.phase == "needs-you" { Circle().stroke(Tone.amber, lineWidth: 2).padding(-2) }
       }
-    }
-    .overlay {
-      if chat.phase == "needs-you" { Circle().stroke(Tone.amber, lineWidth: 2).padding(-2) }
-    }
   }
 }
 
@@ -131,14 +136,20 @@ struct FeedRow: View {
     HStack(spacing: compact ? 8 : 10) {
       FeedFace(model: model, chat: chat, size: compact ? 20 : 28)
       VStack(alignment: .leading, spacing: 1) {
-        // White, not the tint a Link gives its words.
-        Text(model.title(chat)).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1)
-        if !compact { Text(model.feedLine(chat)).font(.system(size: 12)).foregroundStyle(Tone.muted).lineLimit(1) }
+        // The chat's title, then its Botkin and what it is doing. White, not the tint a Link gives its words.
+        HStack(spacing: 5) {
+          Text(model.title(chat)).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1).layoutPriority(1)
+          if let name = model.botName(chat), name != model.title(chat) {
+            Text(name).font(.system(size: 12)).foregroundStyle(Tone.muted).lineLimit(1)
+          }
+        }
+        // The expanded island has room for one line: the status goes after the title there.
+        Text(model.feedLine(chat)).font(.system(size: compact ? 11 : 12)).foregroundStyle(chat.phase == "needs-you" ? Tone.amber : Tone.muted).lineLimit(1)
       }
       Spacer(minLength: 6)
       FeedStatus(model: model, chat: chat)
     }
-    .frame(height: compact ? 24 : 32)
+    .frame(height: compact ? 30 : 34)
   }
 }
 
@@ -187,7 +198,7 @@ struct FeedStrip: View {
       HStack(spacing: -5) {
         ForEach(Array(chats.prefix(3)), id: \.id) { chat in FeedFace(model: model, chat: chat, size: 16) }
       }
-      Text(others == 1 ? model.title(chats[0]) : "\(others) other chats").lineLimit(1)
+      Text(others == 1 ? model.title(chats[0]) + " · " + model.status(chats[0]) : "\(others) other chats").lineLimit(1)
       if others == 1, chats[0].phase == "working" || chats[0].phase == "thinking" {
         Text("·")
         Running(since: chats[0].startedAt).frame(maxWidth: 44, alignment: .leading)
@@ -295,7 +306,8 @@ struct FeedAdaptive: View {
   }
 }
 
-/// A one-chat summary for CarPlay and the Watch Smart Stack. The detailed FeedLock remains on iPhone.
+/// A one-chat summary for CarPlay and the Watch Smart Stack (the same payload): the top chat's
+/// title, its Botkin and what it is doing. The detailed FeedLock remains on iPhone.
 struct FeedSmall: View {
   let model: CardModel
 
@@ -304,8 +316,8 @@ struct FeedSmall: View {
       HStack(spacing: 10) {
         FeedFace(model: model, chat: chat, size: 38)
         VStack(alignment: .leading, spacing: 2) {
-          Text(model.botName(chat) ?? "Botkins").font(.system(size: 15, weight: .semibold)).lineLimit(1)
-          Text(model.stale ? "Open Botkins for the latest" : (model.words(chat)?.t ?? model.feedLine(chat))).font(.system(size: 12.5)).foregroundStyle(Tone.muted).lineLimit(1)
+          Text(model.title(chat)).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+          Text(model.stale ? "Open Botkins for the latest" : [model.botName(chat), model.feedLine(chat)].compactMap { $0 }.filter { $0 != model.title(chat) }.joined(separator: " · ")).font(.system(size: 12.5)).foregroundStyle(chat.phase == "needs-you" ? Tone.amber : Tone.muted).lineLimit(1)
         }
         Spacer(minLength: 4)
         FeedStatus(model: model, chat: chat)

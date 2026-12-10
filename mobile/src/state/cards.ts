@@ -14,7 +14,7 @@ import type { PhoneParts } from "./store";
 export const MAX_CARDS = 4;
 
 type Known = {
-  parts: Partial<Pick<PhoneParts, "bots" | "chats" | "runs" | "live" | "settings">>;
+  parts: Partial<Pick<PhoneParts, "bots" | "chats" | "runs" | "live" | "settings" | "tasks">>;
   /** The turn's detail for each chat the phone follows. */
   running: Record<string, Run | null | undefined>;
   /** The reply and thinking so far for each chat the phone follows. */
@@ -38,6 +38,8 @@ export function cardWorld({ parts, running, texts }: Known): CardWorld {
     intents: live?.intents,
     active: live?.active,
     settings: parts.settings as CardWorld["settings"],
+    // A task's title names a row whose chat has none yet (the owner's phone has tasks; a member's has its own).
+    tasks: parts.tasks as CardWorld["tasks"],
   };
 }
 
