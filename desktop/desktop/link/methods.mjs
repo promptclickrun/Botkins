@@ -95,6 +95,19 @@ export const CLAUDE_ARTIFACT_METHODS = ["claudeArtifacts.status", "claudeArtifac
  * out), "Make a test image", and "Try again" on a chat's image item. `imageArgs` cuts each to its shape.
  */
 export const IMAGE_METHODS = ["images.settings", "images.set", "images.setKey", "images.test", "images.retry"];
+/** Background continuity upkeep inspector calls ("upkeep-v1", desktop/upkeep.mjs). Owner-only. */
+export const UPKEEP_METHODS = ["upkeepRuns", "upkeepUndo", "upkeepStop"];
+/** Goal workspace, subgoal, progress log, Goal Briefing Letter and owner-only inferred goal lead calls ("goal-workspaces-v1"). */
+export const GOAL_METHODS = [
+  "goalCreate",
+  "goalRead",
+  "goalProgressAdd",
+  "goalDocSave",
+  "goalNoteSave",
+  "goalLetterRead",
+  "goalLeads",
+  "goalLeadRespond",
+];
 /** Live iOS Simulator and Android Emulator host/node calls ("simulators-v1", desktop/simulators.mjs). Owner-only. */
 export const SIMULATOR_METHODS = [
   "simulators.status",
@@ -169,8 +182,8 @@ export const REMOTE_METHODS = new Set([
   // Usage and diagnostics ("telemetry-v1"): the switch, and this computer's Object and Device IDs. The owner's only.
   "telemetryStatus", "setTelemetry",
   // Bots
-  "addBot", "updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
-  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botLearning", "setBotLearning",
+  "addBot", "updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
+  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", ...UPKEEP_METHODS,
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
   // Chats
@@ -194,12 +207,12 @@ export const REMOTE_METHODS = new Set([
   ...PAYMENT_METHODS,
   "saveTask", "moveTask", "startTask", "deleteTask", "reviewTask", "taskNotes",
   // Today
-  "refreshPanel", "changePanel", "routine", "boardAct",
+  "refreshPanel", "changePanel", "routine", "boardAct", "feedBrief", "setFeedBrief", ...GOAL_METHODS,
   // Spaces ("spaces-v1", docs/spaces.md): pages of panels, private or shared. Each is cut to its shape (spaceArgs).
   ...SPACE_METHODS,
   // Skills and MCP servers
   "skills", "readSkill", "saveSkill", "removeSkill", "setSkillEnabled", "removeSkillFolder",
-  "saveMcpServer", "setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer",
+  "saveMcpServer", "setMcpServerEnabled", "setBackgroundSync", "removeMcpServer", "testMcpServer", "signInMcpServer",
   "cancelMcpSignIn", "signOutMcpServer", "importMcpServers",
   "credentials", "removeCredential",
   // Projects
@@ -677,6 +690,10 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
   // may turn it off, and back on only what a phone turned off (desktop/telemetry.mjs). Never "here".
   if (method === "setTelemetry") return [args[0] === true, { by: "phone" }];
   if (method === "telemetryStatus") return [];
+  if (method === "botVoiceContext" || method === "rebuildBotVoiceContext") {
+    if (args.length !== 1 || !clean(args[0])) throw new Error("Choose a bot.");
+    return [args[0]];
+  }
   if (method === "markChatsRead") {
     if (args.length !== 1 || !Array.isArray(args[0]) || args[0].length > MAX_MARK_CHATS_READ || !args[0].every((id) => clean(id))) {
       throw new Error("Choose valid chats to mark as read.");
@@ -693,6 +710,16 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
   if (method === "setMyAvatar") {
     if (args.length > 1) throw new Error("Choose one picture.");
     return [cleanAvatar(args[0])];
+  }
+  if (method === "feedBrief") {
+    if (args.length > 0) throw new Error("Feed Brief takes no arguments.");
+    return [];
+  }
+  if (method === "setFeedBrief") {
+    if (args.length !== 1 || typeof args[0] !== "string" || args[0].length > 2000) {
+      throw new Error("Write up to 2,000 characters for your Feed Brief.");
+    }
+    return [args[0]];
   }
   if (method === "usage") {
     if (args.length < 1 || args.length > 2 || !Number.isInteger(args[0])) throw new Error("Choose a number of days.");
@@ -1003,7 +1030,48 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
       return next;
     }
   }
-  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  if (method === "setBackgroundSync") {
+    const kind = args[0];
+    if (kind !== "mcp" && kind !== "mac" && kind !== "composio") throw new Error("Choose mcp, mac or composio for background sync.");
+    const id = typeof args[1] === "string" ? args[1].trim() : "";
+    if (!id || id.length > 200 || /[\u0000-\u001f]/.test(id)) throw new Error("Name the connector for background sync.");
+    const setting = args[2] === "allow" || args[2] === "deny" ? args[2] : null;
+    if (!setting) throw new Error("Choose allow or deny for background sync.");
+    return [kind, id, setting];
+  }
+  if (method === "proactiveTraces") {
+    const botId = clean(args[0]) && args[0].length <= 200 ? args[0] : null;
+    if (!botId) throw new Error("Choose a bot.");
+    const raw = args[1];
+    if (raw === undefined || raw === null) return [botId, {}];
+    if (!plain(raw)) throw new Error("Give trace filters as an object.");
+    const out = {};
+    for (const key of ["runId", "itemId", "cardId", "chatId", "query", "topic", "date", "outcome"]) {
+      if (raw[key] !== undefined && raw[key] !== null) {
+        if (typeof raw[key] !== "string" || raw[key].length > 200 || /[\u0000-\u001f]/.test(raw[key])) throw new Error("Invalid trace filter: " + key + ".");
+        out[key] = raw[key];
+      }
+    }
+    for (const key of ["since", "until"]) {
+      if (raw[key] !== undefined && raw[key] !== null) {
+        if (typeof raw[key] === "number" && Number.isFinite(raw[key])) out[key] = raw[key];
+        else if (typeof raw[key] === "string" && raw[key].length <= 64 && !/[\u0000-\u001f]/.test(raw[key])) out[key] = raw[key];
+        else throw new Error("Invalid trace time filter: " + key + ".");
+      }
+    }
+    if (raw.limit !== undefined && raw.limit !== null) {
+      if (!Number.isInteger(raw.limit) || raw.limit < 1 || raw.limit > 50) throw new Error("Choose a trace limit from 1 to 50.");
+      out.limit = raw.limit;
+    }
+    return [botId, out];
+  }
+  if (method === "proactiveTrace") {
+    const botId = clean(args[0]) && args[0].length <= 200 ? args[0] : null;
+    const runId = clean(args[1]) && args[1].length <= 200 ? args[1] : null;
+    if (!botId || !runId) throw new Error("Choose a bot and proactive run.");
+    return [botId, runId];
+  }
+  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /**
@@ -1234,6 +1302,181 @@ function imageArgs(method, args) {
     case "images.retry":
       if (!clean(args[0]) || !clean(args[1]) || !clean(args[2])) refuse("Choose the picture to make again.");
       return [args[0], args[1], args[2]];
+    default:
+      return null;
+  }
+}
+
+/** Background continuity upkeep inspector calls ("upkeep-v1"), validated to bounded shapes. */
+function upkeepArgs(method, args) {
+  if (!UPKEEP_METHODS.includes(method)) return null;
+  const optId = (value) => {
+    if (value == null || value === "") return null;
+    if (typeof value !== "string" || value.trim().length > 160 || /[\r\n\0]/.test(value)) refuse("Invalid id.");
+    return value.trim();
+  };
+  switch (method) {
+    case "upkeepRuns": {
+      const botId = optId(args[0]);
+      const rawLimit = args[1];
+      if (rawLimit !== undefined && rawLimit !== null) {
+        if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 200) refuse("Limit must be an integer between 1 and 200.");
+        return [botId, rawLimit];
+      }
+      return botId ? [botId] : [];
+    }
+    case "upkeepUndo": {
+      const promoteId = optId(args[0]);
+      if (!promoteId) refuse("Give the promoteId to undo.");
+      return [promoteId];
+    }
+    case "upkeepStop": {
+      const botId = optId(args[0]);
+      return botId ? [botId] : [];
+    }
+    default:
+      return null;
+  }
+}
+
+/** Goal workspace, progress log, Goal Briefing Letter and owner-only lead calls ("goal-workspaces-v1"). */
+function goalArgs(method, args) {
+  if (!GOAL_METHODS.includes(method)) return null;
+  const utf8Bytes = (text) => new TextEncoder().encode(text).byteLength;
+  const reqId = (value, label) => {
+    if (typeof value !== "string" || !value.trim() || value.trim().length > 160 || /[\r\n\0]/.test(value)) {
+      refuse(`Choose a ${label}.`);
+    }
+    return value.trim();
+  };
+  const optId = (value, label) => {
+    if (value === undefined || value === null || value === "") return undefined;
+    return reqId(value, label);
+  };
+  switch (method) {
+    case "goalCreate": {
+      const data = args[0];
+      if (!data || typeof data !== "object" || Array.isArray(data)) refuse("Give the goal details.");
+      if (typeof data.title !== "string" || !data.title.trim() || data.title.trim().length > 200 || data.title.includes("\0")) {
+        refuse("Give the goal a title (up to 200 characters).");
+      }
+      const out = { title: data.title.trim() };
+      if (data.body !== undefined) {
+        if (typeof data.body !== "string" || data.body.length > 4000 || data.body.includes("\0")) refuse("Goal notes must be up to 4,000 characters.");
+        out.body = data.body;
+      }
+      if (data.category !== undefined) {
+        if (typeof data.category !== "string" || data.category.length > 80 || /[\r\n\0]/.test(data.category)) refuse("Goal category must be up to 80 characters.");
+        out.category = data.category.trim();
+      }
+      if (data.botId !== undefined) out.botId = optId(data.botId, "bot");
+      if (data.spaceId !== undefined) out.spaceId = optId(data.spaceId, "space");
+      if (data.parentGoalId !== undefined) out.parentGoalId = optId(data.parentGoalId, "parent goal");
+      if (data.notToday !== undefined) out.notToday = data.notToday === true;
+      if (data.links !== undefined) {
+        if (!Array.isArray(data.links) || data.links.length > 20) refuse("A goal may carry up to 20 links.");
+        out.links = data.links
+          .filter((l) => l && typeof l === "object" && typeof l.url === "string" && l.url.length <= 2000 && !l.url.includes("\0"))
+          .map((l) => ({ label: typeof l.label === "string" ? l.label.slice(0, 120) : "", url: l.url }));
+      }
+      if (data.linkedRoutineIds !== undefined) {
+        if (!Array.isArray(data.linkedRoutineIds) || data.linkedRoutineIds.length > 20) refuse("A goal may link up to 20 routines.");
+        out.linkedRoutineIds = data.linkedRoutineIds.map((r) => reqId(r, "routine"));
+      }
+      return [out];
+    }
+    case "goalRead": {
+      const goalId = reqId(args[0], "goal");
+      const raw = args[1];
+      if (raw === undefined || raw === null) return [goalId];
+      if (typeof raw !== "object" || Array.isArray(raw)) refuse("Invalid goal read options.");
+      const out = {};
+      if (raw.progressLimit !== undefined) {
+        if (!Number.isInteger(raw.progressLimit) || raw.progressLimit < 1 || raw.progressLimit > 200) refuse("progressLimit must be 1 to 200.");
+        out.progressLimit = raw.progressLimit;
+      }
+      const briefLimit = raw.briefLimit !== undefined ? raw.briefLimit : raw.briefsLimit;
+      if (briefLimit !== undefined) {
+        if (!Number.isInteger(briefLimit) || briefLimit < 1 || briefLimit > 20) refuse("briefLimit must be 1 to 20.");
+        out.briefLimit = briefLimit;
+      }
+      if (raw.includeBriefContent !== undefined) out.includeBriefContent = raw.includeBriefContent === true;
+      else if (raw.includeBriefText !== undefined) out.includeBriefContent = raw.includeBriefText === true;
+      if (raw.includeArchivedBriefs !== undefined) out.includeArchivedBriefs = raw.includeArchivedBriefs === true;
+      if (raw.notesLimit !== undefined) {
+        if (!Number.isInteger(raw.notesLimit) || raw.notesLimit < 1 || raw.notesLimit > 200) refuse("notesLimit must be 1 to 200.");
+        out.notesLimit = raw.notesLimit;
+      }
+      if (raw.includeNoteContent !== undefined) out.includeNoteContent = raw.includeNoteContent === true;
+      if (raw.filesLimit !== undefined) {
+        if (!Number.isInteger(raw.filesLimit) || raw.filesLimit < 1 || raw.filesLimit > 200) refuse("filesLimit must be 1 to 200.");
+        out.filesLimit = raw.filesLimit;
+      }
+      return [goalId, out];
+    }
+    case "goalProgressAdd": {
+      const goalId = reqId(args[0], "goal");
+      const raw = typeof args[1] === "string" ? { text: args[1] } : args[1];
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) refuse("Give a progress update.");
+      if (typeof raw.text !== "string" || !raw.text.trim() || raw.text.length > 4000 || raw.text.includes("\0")) {
+        refuse("Progress text must be 1 to 4,000 characters.");
+      }
+      const out = { text: raw.text.trim() };
+      if (raw.tags !== undefined) {
+        if (!Array.isArray(raw.tags) || raw.tags.length > 20) refuse("Up to 20 tags are allowed.");
+        out.tags = raw.tags.filter((t) => typeof t === "string" && t.trim() && t.length <= 60).map((t) => t.trim());
+      }
+      if (raw.evidence !== undefined && typeof raw.evidence === "object" && !Array.isArray(raw.evidence)) {
+        out.evidence = {};
+        if (typeof raw.evidence.chatId === "string" && raw.evidence.chatId.length <= 160) out.evidence.chatId = raw.evidence.chatId;
+        if (typeof raw.evidence.msgId === "string" && raw.evidence.msgId.length <= 160) out.evidence.msgId = raw.evidence.msgId;
+        if (typeof raw.evidence.quote === "string" && raw.evidence.quote.length <= 500) out.evidence.quote = raw.evidence.quote;
+      }
+      return [goalId, out];
+    }
+    case "goalDocSave": {
+      const goalId = reqId(args[0], "goal");
+      if (typeof args[1] !== "string" || args[1].includes("\0") || utf8Bytes(args[1]) > 16 * 1024) {
+        refuse("GOAL.md must be up to 16 KiB.");
+      }
+      return [goalId, args[1]];
+    }
+    case "goalNoteSave": {
+      const goalId = reqId(args[0], "goal");
+      const relPath = args[1];
+      if (typeof relPath !== "string" || !relPath.trim() || relPath.length > 200 || relPath.includes("\0") || relPath.includes("..") || relPath.startsWith("/")) {
+        refuse("Choose a valid note path.");
+      }
+      if (typeof args[2] !== "string" || args[2].includes("\0") || utf8Bytes(args[2]) > 256 * 1024) {
+        refuse("A goal note must be up to 256 KiB.");
+      }
+      return [goalId, relPath.trim(), args[2]];
+    }
+    case "goalLetterRead": {
+      const goalId = reqId(args[0], "goal");
+      const date = args[1];
+      if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) refuse("Choose a letter date (YYYY-MM-DD).");
+      const read = args[2] === undefined ? true : args[2] === true;
+      return [goalId, date, read];
+    }
+    case "goalLeads": {
+      const botId = optId(args[0], "bot");
+      const includeResolved = args[1] === true;
+      return [botId ?? null, includeResolved];
+    }
+    case "goalLeadRespond": {
+      const botId = reqId(args[0], "bot");
+      const leadId = reqId(args[1], "lead");
+      const decision = args[2];
+      if (decision !== "convert" && decision !== "dismiss") refuse("Choose convert or dismiss.");
+      const opts = args[3] && typeof args[3] === "object" && !Array.isArray(args[3]) ? args[3] : {};
+      const cleanOpts = {};
+      if (typeof opts.title === "string" && opts.title.trim() && opts.title.length <= 200) cleanOpts.title = opts.title.trim();
+      if (typeof opts.body === "string" && opts.body.length <= 4000) cleanOpts.body = opts.body;
+      if (typeof opts.category === "string" && opts.category.length <= 80) cleanOpts.category = opts.category.trim();
+      if (typeof opts.parentGoalId === "string" && opts.parentGoalId.trim()) cleanOpts.parentGoalId = reqId(opts.parentGoalId, "parent goal");
+      return [botId, leadId, decision, cleanOpts];
+    }
     default:
       return null;
   }

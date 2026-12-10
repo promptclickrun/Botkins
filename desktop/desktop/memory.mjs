@@ -12,7 +12,7 @@ import { turnLive } from "./child-work.mjs";
 
 export const MEMORY_MAX = 24000; // characters kept in the file
 const PROMPT_MAX = 12000; // characters placed in a conversation's instructions
-const ENTRY_MAX = 600;
+export const ENTRY_MAX = 600;
 const PER_TURN = 12;
 
 const entryText = (value) => {
@@ -62,9 +62,11 @@ export class Memory {
     // stay in a session's prompt or in its record: those begin afresh at their next turn.
     const now = new Set(clean.split("\n").map((line) => line.trim()).filter(Boolean));
     if (before.some((line) => !now.has(line))) this.ws.sessionPrompts?.staleWhere((record) => record.botId === botId);
+    this.ws.voiceContext?.schedule(botId);
     this.ws.notify();
   }
   remove(botId) {
+    this.ws.voiceContext?.removeBot(botId);
     rmSync(join(this.dir, botId), { recursive: true, force: true });
   }
   entries(botId) {
@@ -128,12 +130,12 @@ export class Memory {
    * Scheduled, task and panel runs and a teammate's help read fetched or delegated text with
    * nobody watching, so they can't write what every later conversation will be told.
    */
-  tools(bot, chat, run, task) {
+  tools(bot, chat, run, task, { catalog = false } = {}) {
     const readOnly = !!(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId);
     let changes = 0;
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
-        family: name.startsWith("profile_") || name === "proactive_rule" ? "profile" : "memory",
+        family: name.startsWith("profile_") || name === "proactive_rule" || name === "proactive_trace" ? "profile" : "memory",
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         handler: (args) => {
@@ -181,6 +183,54 @@ export class Memory {
             { rule: { type: "string", enum: ["never", "always"] }, topic: { type: "string" } }, ["rule", "topic"],
             limited(({ rule, topic }) => this.ws.proactive.learn(bot.id, rule, topic)),
           )]),
+      ...(() => {
+        const lookupLiveChat = () => {
+          if (!chat?.id) return null;
+          if (Array.isArray(this.ws.state?.chats)) {
+            return this.ws.state.chats.find((c) => c.id === chat.id) ?? null;
+          }
+          try {
+            return this.ws.chat?.(chat.id) ?? null;
+          } catch {
+            return null;
+          }
+        };
+        const canReadProactiveTraces = ({ requirePersisted = false } = {}) => {
+          if (!chat?.id || chat.id === "__catalog_chat__") return false;
+          const live = lookupLiveChat();
+          if (requirePersisted && Array.isArray(this.ws.state?.chats) && !live) return false;
+          const currentChat = live ?? chat;
+          if (!currentChat || currentChat.channel) return false;
+          if (currentChat.createdBy && currentChat.createdBy !== "owner") return false;
+          if (this.ws.accessForTurn?.(currentChat, task)?.member) return false;
+          if ((this.ws.chatPeople?.(currentChat.id)?.invited?.length ?? 0) > 0) return false;
+          return true;
+        };
+        if (!catalog && !canReadProactiveTraces()) return [];
+        return [tool(
+          "proactive_trace",
+          "Look up your recent proactive run traces to answer questions like \"why did you ping me about X?\" or \"did my 7am check run?\". Returns wake reason, sources checked (tool and evidence ID), candidate outcomes, filters applied (hard silence, dedupe, verification), and final result.",
+          {
+            runId: { type: "string", description: "Optional proactive run ID from an alert card." },
+            itemId: { type: "string", description: "Optional Feed item ID from a delivered proactive card." },
+            chatId: { type: "string", description: "Optional chat ID where an alert was delivered." },
+            query: { type: "string", description: "Optional topic, wake reason, or source tool keyword." },
+            date: { type: "string", description: "Optional YYYY-MM-DD date filter (UTC)." },
+            since: { type: "string", description: "Optional ISO 8601 start time or epoch milliseconds." },
+            until: { type: "string", description: "Optional ISO 8601 end time or epoch milliseconds." },
+            outcome: { type: "string", enum: ["alerted", "held", "silenced", "silent", "deferred", "failed"], description: "Optional outcome filter." },
+            limit: { type: "integer", description: "Max traces to return (1 to 50, default 10)." },
+          },
+          [],
+          (args) => {
+            if (!canReadProactiveTraces({ requirePersisted: true })) {
+              return { count: 0, traces: [], error: "Proactive traces are only available in private owner chats." };
+            }
+            const traces = this.ws.proactiveTraces(bot.id, args);
+            return { count: traces.length, traces };
+          },
+        )];
+      })(),
     ];
   }
 }

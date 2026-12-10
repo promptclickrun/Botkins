@@ -5,7 +5,7 @@ import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./shared/mode
 import { callDividers, dividerSlot } from "./shared/agentCalls";
 import { ImageGenItem } from "./ImageGenItem"; // Image generation mount
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
-import AlertActions, { hasProactiveTeam } from "./AlertActions";
+import AlertActions, { hasProactiveTeam, hasProactiveTraces } from "./AlertActions";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
 import WorkflowActionCard from "./WorkflowActionCard";
 import A2uiSurface from "./A2uiSurface";
@@ -200,7 +200,14 @@ function Attachments({ list, files }: { list: Message["attachments"]; files?: Ch
 
 /** A message's reactions and, under a proactive alert, what the person can do with it. */
 function Reactions({ message, state, botId }: { message: Message; state: State; botId: string }) {
-  const alert = message.alert && hasProactiveTeam(state) ? <AlertActions botId={message.botId ?? botId} alert={message.alert} /> : null;
+  const alert = message.alert?.runId ? (
+    <AlertActions
+      botId={message.botId ?? botId}
+      alert={message.alert}
+      showActions={hasProactiveTeam(state)}
+      showWhy={hasProactiveTraces(state)}
+    />
+  ) : null;
   if (!message.reactions?.length) return alert;
   return (
     <>

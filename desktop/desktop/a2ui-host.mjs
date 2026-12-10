@@ -1061,6 +1061,46 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
     workingSurface = { ...workingSurface, dataModel: action.dataModel, updatedAt: Date.now() };
   }
 
+  const normName = action.name.toLowerCase();
+
+  // (a0) Goal Briefing Letter read-state toggle: stateful toggle (not one-shot idempotent),
+  // zero-LLM in-place update with owner/space ACL enforced by board.mjs.
+  if (normName === "goal_letter_mark_read") {
+    const goalId = String(action.context?.goalId ?? workingSurface.dataModel?.goalId ?? "").trim();
+    const date = String(action.context?.date ?? workingSurface.dataModel?.date ?? "").trim();
+    if (!goalId || !date) throw new Error("Goal letter action is missing goalId or date.");
+    const prevModel = isPlainObject(workingSurface.dataModel) ? workingSurface.dataModel : {};
+    const currentBrief = ws.board.readGoalBrief(goalId, date, actor);
+    const currentRead = typeof currentBrief?.read === "boolean" ? currentBrief.read : Boolean(prevModel.read);
+    const nextRead = !currentRead;
+    const res = ws.board.markGoalLetterRead(goalId, date, nextRead, actor);
+    const nextDataModel = {
+      ...prevModel,
+      goalId,
+      date,
+      read: res.read,
+      readLabel: res.read ? "Read" : "New letter",
+      readButtonLabel: res.read ? "Mark unread" : "Mark read",
+    };
+    const nextSurface = {
+      ...workingSurface,
+      dataModel: nextDataModel,
+      updatedAt: Date.now(),
+    };
+    found.replace(nextSurface);
+    ws.save();
+    return {
+      ok: true,
+      idempotent: false,
+      actionId: action.actionId,
+      surface: nextSurface,
+      route: "goal_letter",
+      goalId,
+      date,
+      read: res.read,
+    };
+  }
+
   // (a) Idempotency: if this actionId already ran on this surface, return the recorded outcome.
   const acted = isPlainObject(workingSurface.acted) ? { ...workingSurface.acted } : {};
   if (Object.hasOwn(acted, action.actionId)) {
@@ -1095,8 +1135,6 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
       ...outcome,
     };
   };
-
-  const normName = action.name.toLowerCase();
 
   // (b) Built-in actions: dismiss / dispatch (strictly owner-only, matching PR #340 action cards).
   if (BUILTIN_ACTIONS.has(normName)) {

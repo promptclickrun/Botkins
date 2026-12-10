@@ -6,7 +6,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { listConversionSnapshots, receiveMigration, summarizeJob } from "./node-convert.mjs";
+import {
+  listConversionSnapshots,
+  MIGRATION_RECEIPT_VERSION,
+  receiveMigration,
+  summarizeJob,
+} from "./node-convert.mjs";
 import {
   inspectWriteTarget,
   nodeDelete,
@@ -763,6 +768,8 @@ export class NodeHost {
       : null;
     return {
       version: CAPABILITIES_VERSION,
+      migrationReceiptVersion: MIGRATION_RECEIPT_VERSION,
+      capabilities: ["continuity-v1"],
       role: this.enabled ? "node" : "standard",
       name: this.enabled && this.name ? this.name : undefined,
       online: this.enabled ? !this.paused : true,

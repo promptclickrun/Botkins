@@ -2,9 +2,13 @@ import {
   app,
   autoUpdater,
   BrowserWindow,
+  globalShortcut,
   ipcMain,
   Menu,
+  screen,
   ShareMenu,
+  shell,
+  systemPreferences,
   Tray,
   nativeImage,
   nativeTheme,
@@ -55,6 +59,8 @@ import { createWindowPush } from "./window-push.mjs";
 import { installTeamworkPeers } from "./teamwork-peers.mjs";
 import { ProfileManager } from "./profile.mjs";
 import { asPerson } from "./device-call.mjs";
+import { createQuickChatManager, quickChatField } from "./quick-chat.mjs";
+import { createHoldDictateManager, holdDictateField, SYSTEM_SETTINGS_URLS } from "./hold-dictate.mjs";
 
 // Use the Botkins path for an existing installation. A development run never changes it.
 if (app.isPackaged && !env("DATA_DIR")) adoptFolder({ appData: app.getPath("appData") });
@@ -74,6 +80,12 @@ const artifactMedia = new ArtifactMedia(APP_SCHEME);
 // HTML files shown rendered in the window (an artifact's preview), served like a bot's view.
 const filePages = new FilePages();
 let win,
+  quickChatWin,
+  dictationWin,
+  quickChatManager,
+  holdDictateManager,
+  dictationHideTimer = null,
+  pendingHoldEvents = [],
   tray,
   workspace,
   // The workspace as one running thing (desktop/runtime.mjs): its calls, the model providers and the phone link.
@@ -207,15 +219,33 @@ function frameIdOf(address) {
  * live parts of it (desktop/window-push.mjs).
  */
 const windowPush = createWindowPush({
-  visible: () => !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized(),
+  visible: () =>
+    (!!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) ||
+    (!!quickChatWin && !quickChatWin.isDestroyed() && quickChatWin.isVisible()),
   snapshot: () => appSnapshot(),
   send: (state) => {
-    if (!win || win.isDestroyed()) return false;
-    win.webContents.send("changed", state);
+    let sent = false;
+    if (win && !win.isDestroyed()) {
+      win.webContents.send("changed", state);
+      sent = true;
+    }
+    if (quickChatWin && !quickChatWin.isDestroyed() && quickChatWin.isVisible()) {
+      quickChatWin.webContents.send("changed", state);
+      sent = true;
+    }
+    return sent ? undefined : false;
   },
   sendHot: (message) => {
-    if (!win || win.isDestroyed()) return false;
-    win.webContents.send("changed-hot", message);
+    let sent = false;
+    if (win && !win.isDestroyed()) {
+      win.webContents.send("changed-hot", message);
+      sent = true;
+    }
+    if (quickChatWin && !quickChatWin.isDestroyed() && quickChatWin.isVisible()) {
+      quickChatWin.webContents.send("changed-hot", message);
+      sent = true;
+    }
+    return sent ? undefined : false;
   },
 });
 const push = (change) => windowPush.push(change);
@@ -248,6 +278,207 @@ function showWindow() {
   win.show();
   win.focus();
 }
+function openChatInMainWindow(chatId) {
+  hideQuickChat();
+  showWindow();
+  const id = typeof chatId === "string" && chatId.trim() ? chatId.trim() : "";
+  if (!id || !win || win.isDestroyed()) return;
+  if (win.webContents.isLoading()) {
+    win.webContents.once("did-finish-load", () => {
+      if (win && !win.isDestroyed()) win.webContents.send("open-chat", id);
+    });
+  } else {
+    win.webContents.send("open-chat", id);
+  }
+}
+function positionQuickChat(target) {
+  try {
+    const cursor = screen.getCursorScreenPoint();
+    const { workArea } = screen.getDisplayNearestPoint(cursor);
+    const [width, height] = target.getSize();
+    const x = Math.round(workArea.x + (workArea.width - width) / 2);
+    const y = Math.round(workArea.y + Math.max(48, Math.min(140, (workArea.height - height) * 0.22)));
+    target.setPosition(x, y, false);
+  } catch {}
+}
+function openQuickChatWindow() {
+  if (quickChatWin && !quickChatWin.isDestroyed()) return quickChatWin;
+  quickChatWin = new BrowserWindow({
+    width: 560,
+    height: 360,
+    minWidth: 420,
+    minHeight: 220,
+    maxWidth: 760,
+    maxHeight: 680,
+    title: APP_NAME + " Quick Chat",
+    backgroundColor: canvasColor(workspace?.state.settings.appearance, nativeTheme.shouldUseDarkColors),
+    frame: false,
+    show: false,
+    resizable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  quickChatWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  quickChatWin.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+  quickChatWin.webContents.on("will-navigate", (e) => e.preventDefault());
+  quickChatWin.webContents.on("will-frame-navigate", (e) => e.preventDefault());
+  quickChatWin.on("close", (event) => {
+    if (!quitting && !updateQuit) {
+      event.preventDefault();
+      quickChatWin.hide();
+    }
+  });
+  quickChatWin.on("closed", () => {
+    quickChatWin = null;
+    windowPush.visibilityChanged();
+  });
+  for (const change of ["show", "hide"]) quickChatWin.on(change, windowPush.visibilityChanged);
+  quickChatWin.webContents.on("did-finish-load", () => {
+    if (!quickChatWin || quickChatWin.isDestroyed()) return;
+    const snap = windowPush.whole();
+    quickChatWin.webContents.send("changed", snap);
+    if (win && !win.isDestroyed() && win.isVisible()) win.webContents.send("changed", snap);
+    if (quickChatWin.isVisible()) quickChatWin.webContents.send("quick-chat-focus");
+  });
+  quickChatWin.loadFile(html, { query: { mode: "quick-chat" } });
+  return quickChatWin;
+}
+function hideQuickChat() {
+  if (quickChatWin && !quickChatWin.isDestroyed() && quickChatWin.isVisible()) {
+    quickChatWin.hide();
+  }
+}
+function toggleQuickChat() {
+  if (!workspace) return;
+  if (quickChatWin && !quickChatWin.isDestroyed() && quickChatWin.isVisible() && quickChatWin.isFocused()) {
+    quickChatWin.hide();
+    return;
+  }
+  const target = openQuickChatWindow();
+  positionQuickChat(target);
+  try {
+    target.setAlwaysOnTop(true, "floating");
+    target.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  } catch {}
+  target.show();
+  target.focus();
+  windowPush.visibilityChanged();
+  if (!target.webContents.isLoading()) {
+    const snap = windowPush.whole();
+    target.webContents.send("changed", snap);
+    if (win && !win.isDestroyed() && win.isVisible()) win.webContents.send("changed", snap);
+    target.webContents.send("quick-chat-focus");
+  }
+}
+function positionDictationHud(target) {
+  try {
+    const cursor = screen.getCursorScreenPoint();
+    const { workArea } = screen.getDisplayNearestPoint(cursor);
+    const [width, height] = target.getSize();
+    const x = Math.round(workArea.x + (workArea.width - width) / 2);
+    const y = Math.round(workArea.y + workArea.height - height - 28);
+    target.setPosition(x, y, false);
+  } catch {}
+}
+function ensureDictationWindow() {
+  if (dictationWin && !dictationWin.isDestroyed()) return dictationWin;
+  dictationWin = new BrowserWindow({
+    width: 360,
+    height: 84,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    alwaysOnTop: true,
+    focusable: false,
+    skipTaskbar: true,
+    show: false,
+    webPreferences: {
+      preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  dictationWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  dictationWin.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+  dictationWin.webContents.on("will-navigate", (e) => e.preventDefault());
+  dictationWin.webContents.on("will-frame-navigate", (e) => e.preventDefault());
+  dictationWin.on("close", (event) => {
+    if (!quitting && !updateQuit) {
+      event.preventDefault();
+      dictationWin.hide();
+    }
+  });
+  dictationWin.on("closed", () => {
+    dictationWin = null;
+    pendingHoldEvents = [];
+  });
+  dictationWin.webContents.on("did-finish-load", () => {
+    if (!dictationWin || dictationWin.isDestroyed()) return;
+    const queued = pendingHoldEvents.splice(0);
+    for (const ev of queued) dictationWin.webContents.send("hold-dictate-event", ev);
+  });
+  dictationWin.loadFile(html, { query: { mode: "dictation-capture" } });
+  return dictationWin;
+}
+function showDictationHud() {
+  if (dictationHideTimer) {
+    clearTimeout(dictationHideTimer);
+    dictationHideTimer = null;
+  }
+  const target = ensureDictationWindow();
+  positionDictationHud(target);
+  try {
+    target.setAlwaysOnTop(true, "floating");
+    target.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    target.setIgnoreMouseEvents(true);
+  } catch {}
+  if (!target.isVisible()) target.showInactive();
+}
+function scheduleHideDictationHud(delayMs = 0) {
+  if (dictationHideTimer) {
+    clearTimeout(dictationHideTimer);
+    dictationHideTimer = null;
+  }
+  const hideNow = () => {
+    dictationHideTimer = null;
+    if (dictationWin && !dictationWin.isDestroyed() && dictationWin.isVisible()) dictationWin.hide();
+  };
+  if (delayMs <= 0) hideNow();
+  else dictationHideTimer = setTimeout(hideNow, delayMs);
+}
+function sendHoldDictateEvent(event) {
+  const target = ensureDictationWindow();
+  if (event.type === "start" || event.type === "stop") showDictationHud();
+  if (target.webContents.isLoading()) pendingHoldEvents.push(event);
+  else target.webContents.send("hold-dictate-event", event);
+}
+function broadcastQuickChatStatus() {
+  if (!quickChatManager) return;
+  const status = quickChatManager.status();
+  if (win && !win.isDestroyed()) win.webContents.send("quick-chat-status", status);
+  if (quickChatWin && !quickChatWin.isDestroyed()) quickChatWin.webContents.send("quick-chat-status", status);
+}
+function broadcastHoldDictateStatus() {
+  if (!holdDictateManager) return;
+  const status = holdDictateManager.status();
+  if (win && !win.isDestroyed()) win.webContents.send("hold-dictate-status", status);
+}
 /** Closing the window leaves Botkins running: when the person keeps it on (Settings › General), or while there is work to do. */
 function keepInBackground() {
   return (
@@ -272,6 +503,7 @@ function ensureTray() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Open " + APP_NAME, click: showWindow },
+      { label: "Quick Chat", click: toggleQuickChat },
       { type: "separator" },
       { label: "Quit " + APP_NAME, click: () => app.quit() },
     ]),
@@ -368,6 +600,13 @@ function openWindow() {
   });
   for (const change of ["show", "hide", "restore", "minimize"]) win.on(change, windowPush.visibilityChanged);
   win.on("show", syncTray);
+  win.on("focus", () => {
+    if (!holdDictateManager || !workspace?.state.settings.holdDictate?.enabled) return;
+    try {
+      holdDictateManager.apply(workspace.state.settings.holdDictate, { quickChat: workspace.state.settings.quickChat });
+    } catch {}
+    broadcastHoldDictateStatus();
+  });
   win.webContents.on("render-process-gone", (_event, details) => {
     remote?.stopScreen();
     // Usage and diagnostics: the reason is one of Electron's fixed words ("crashed", "oom"…), never page text.
@@ -595,17 +834,26 @@ else
     });
     // A website in the side pane's viewer gets no permission and downloads nothing.
     guardViewerSession(session.fromPartition(VIEWER_PARTITION));
-    // The microphone is for the app's own page (dictation and Live Voice) and only for sound: no
-    // camera, and never for a frame (an html block). Every other permission is decided as before.
-    const ownPage = (contents, url) => !!win && !win.isDestroyed() && contents === win.webContents && String(url ?? "").startsWith(pathToFileURL(html).href);
+    // The microphone is for the app's own main page (dictation and Live Voice) and the dictation
+    // capture window, and only for sound: no camera, and never for a frame or guest webview.
+    const htmlUrl = pathToFileURL(html).href;
+    const quickChatUrl = htmlUrl + "?mode=quick-chat";
+    const dictationCaptureUrl = htmlUrl + "?mode=dictation-capture";
+    const ownAudioPage = (contents, url) => {
+      if (!contents) return false;
+      const cleanUrl = String(url ?? "");
+      if (win && !win.isDestroyed() && contents === win.webContents && cleanUrl === htmlUrl) return true;
+      if (dictationWin && !dictationWin.isDestroyed() && contents === dictationWin.webContents && cleanUrl === dictationCaptureUrl) return true;
+      return false;
+    };
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
       if (permission !== "media") return callback(true);
       const kinds = details?.mediaTypes ?? [];
-      callback(ownPage(contents, details?.requestingUrl) && details?.isMainFrame !== false && kinds.length > 0 && kinds.every((kind) => kind === "audio"));
+      callback(ownAudioPage(contents, details?.requestingUrl) && details?.isMainFrame !== false && kinds.length > 0 && kinds.every((kind) => kind === "audio"));
     });
     session.defaultSession.setPermissionCheckHandler((contents, permission, origin, details) => {
       if (permission !== "media") return true;
-      return !!contents && ownPage(contents, details?.requestingUrl ?? contents.getURL()) && details?.isMainFrame !== false && details?.mediaType !== "video";
+      return !!contents && ownAudioPage(contents, details?.requestingUrl ?? contents.getURL()) && details?.isMainFrame !== false && details?.mediaType !== "video";
     });
     const faces = downloadedFaces(dataDir);
     // Reads an artifact in parts from the computer that has it: the paired computer in use, the
@@ -984,7 +1232,101 @@ else
         throw new Error("Choose a message on the paired computer.");
       },
       // The window's base for the small updates that follow (desktop/window-push.mjs).
-      snapshot: () => windowPush.whole(),
+      snapshot: () => {
+        const state = windowPush.whole();
+        if (win && !win.isDestroyed() && win.isVisible()) win.webContents.send("changed", state);
+        if (quickChatWin && !quickChatWin.isDestroyed() && quickChatWin.isVisible()) quickChatWin.webContents.send("changed", state);
+        return state;
+      },
+      setPreferences: async (patch) => {
+        const prevQuickChat = workspace.state.settings.quickChat;
+        const prevHoldDictate = workspace.state.settings.holdDictate;
+        let appliedQuickChat = false;
+        if (patch && typeof patch === "object" && Object.hasOwn(patch, "quickChat")) {
+          const candidate = quickChatField(patch.quickChat, prevQuickChat);
+          const applied = quickChatManager.apply(candidate);
+          if (!applied.ok) {
+            broadcastQuickChatStatus();
+            throw new Error(applied.error);
+          }
+          appliedQuickChat = true;
+        }
+        try {
+          await runtime.handlers.setPreferences(patch);
+        } catch (error) {
+          if (appliedQuickChat) {
+            quickChatManager.apply(prevQuickChat);
+            broadcastQuickChatStatus();
+          }
+          throw error;
+        }
+        if (patch && typeof patch === "object" && (Object.hasOwn(patch, "quickChat") || Object.hasOwn(patch, "holdDictate"))) {
+          if (Object.hasOwn(patch, "quickChat")) broadcastQuickChatStatus();
+          const holdRes = holdDictateManager.apply(workspace.state.settings.holdDictate, {
+            quickChat: workspace.state.settings.quickChat,
+          });
+          if (!holdRes.ok && holdRes.conflict && Object.hasOwn(patch, "holdDictate")) {
+            workspace.setPreferences({ holdDictate: prevHoldDictate });
+            holdDictateManager.apply(prevHoldDictate, { quickChat: workspace.state.settings.quickChat });
+            broadcastHoldDictateStatus();
+            throw new Error(holdRes.error);
+          }
+          broadcastHoldDictateStatus();
+        }
+      },
+      quickChatStatus: () => quickChatManager.status(),
+      quickChatHide: () => {
+        hideQuickChat();
+      },
+      quickChatOpenInBotkins: (chatId) => {
+        openChatInMainWindow(chatId);
+      },
+      holdDictateStatus: () => holdDictateManager.status(),
+      holdDictateRequestPermission: async (kind) => {
+        const res = await holdDictateManager.requestPermission(kind);
+        if (workspace.state.settings.holdDictate?.enabled) {
+          holdDictateManager.apply(workspace.state.settings.holdDictate, {
+            quickChat: workspace.state.settings.quickChat,
+          });
+        }
+        broadcastHoldDictateStatus();
+        return { granted: Boolean(res?.ok), status: holdDictateManager.status() };
+      },
+      holdDictateOpenPermissionSettings: async (kind) => {
+        const url = SYSTEM_SETTINGS_URLS[kind];
+        if (!url || process.platform !== "darwin") return false;
+        await shell.openExternal(url);
+        return true;
+      },
+      holdDictatePhase: (payload) => {
+        const phase = String(payload?.phase ?? "offline");
+        const detail = typeof payload?.detail === "string" ? payload.detail.trim() : "";
+        if (phase === "offline") {
+          if (detail) {
+            showDictationHud();
+            scheduleHideDictationHud(3200);
+          } else {
+            scheduleHideDictationHud(0);
+          }
+        } else {
+          showDictationHud();
+        }
+      },
+      holdDictateComplete: async (payload) => {
+        if (payload?.cancelled) {
+          scheduleHideDictationHud(0);
+          return { ok: true, inserted: false };
+        }
+        const text = typeof payload?.text === "string" ? payload.text : "";
+        if (!text.trim()) {
+          scheduleHideDictationHud(payload?.error ? 3200 : 200);
+          return { ok: !payload?.error, inserted: false, ...(payload?.error && { error: String(payload.error) }) };
+        }
+        scheduleHideDictationHud(0);
+        const res = await holdDictateManager.deliverTranscript(text);
+        if (!res.ok) broadcastHoldDictateStatus();
+        return res;
+      },
       openApp: (id) => appWindows.show(id, win),
       takePrefill: () => {
         const value = pendingPrefill;
@@ -1216,14 +1558,56 @@ else
       return undefined;
     };
 
+    quickChatManager = createQuickChatManager({
+      globalShortcut,
+      platform: process.platform,
+      onTrigger: toggleQuickChat,
+    });
+    holdDictateManager = createHoldDictateManager({
+      platform: process.platform,
+      systemPreferences,
+      openExternal: (url) => shell.openExternal(url),
+      getQuickChatConfig: () => workspace.state.settings.quickChat,
+      onKeyDown: (info) => sendHoldDictateEvent({ type: "start", key: info?.key, selection: remote.selection }),
+      onKeyUp: (info) => sendHoldDictateEvent({ type: "stop", key: info?.key }),
+      onStatusChange: () => broadcastHoldDictateStatus(),
+      onError: (message) => {
+        broadcastHoldDictateStatus();
+        sendHoldDictateEvent({ type: "cancel", error: message });
+        scheduleHideDictationHud(3200);
+      },
+    });
+    const DICTATION_IPC_ALLOWLIST = new Set([
+      "snapshot",
+      "voiceSettings",
+      "beginDictation",
+      "endDictation",
+      "transcribe",
+      "holdDictateComplete",
+      "holdDictatePhase",
+      "holdDictateStatus",
+    ]);
     // What this computer answers itself while another computer is in use: file dialogs, live voice, a picked skill file.
     const remoteHere = remoteWindow({ remote, host, local: (name, args) => handlers[name](...asPerson(name, args)) });
     for (const [name, fn] of Object.entries(handlers))
       ipcMain.handle(name, async (event, ...args) => {
-        if (
-          event.senderFrame?.url !== pathToFileURL(html).href ||
-          event.sender !== win.webContents
-        )
+        const senderUrl = event.senderFrame?.url ?? "";
+        const isMainSender =
+          !!win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && senderUrl === htmlUrl;
+        const isQuickChatSender =
+          !!quickChatWin &&
+          !quickChatWin.isDestroyed() &&
+          event.sender === quickChatWin.webContents &&
+          event.senderFrame === quickChatWin.webContents.mainFrame &&
+          senderUrl === quickChatUrl;
+        const isDictationSender =
+          !!dictationWin &&
+          !dictationWin.isDestroyed() &&
+          event.sender === dictationWin.webContents &&
+          event.senderFrame === dictationWin.webContents.mainFrame &&
+          senderUrl === dictationCaptureUrl &&
+          DICTATION_IPC_ALLOWLIST.has(name);
+        if (!isMainSender && !isQuickChatSender && !isDictationSender)
           throw new Error("Unknown window");
         // While another computer is in use, the window's calls go there. Calls about this window
         // itself stay here; synced settings update both local and remote hosts.
@@ -1249,7 +1633,7 @@ else
           }
           if (name !== "setPreferences") return remote.call(name, args);
           const { own, theirs } = splitPreferences(args[0]);
-          if (own) fn(own);
+          if (own) await fn(own);
           if (!theirs) return undefined;
           // Older remote hosts may not support newer synced fields (chatDisplay, carouselOrder); keep local save if remote rejects them.
           const remoteOnlyKeys = Object.keys(theirs).filter((k) => !SYNCED_SETTINGS.includes(k));
@@ -1285,7 +1669,7 @@ else
               return res;
             }
             const { own, theirs } = splitPreferences(patch);
-            if (own) fn(own);
+            if (own) await fn(own);
             const res = theirs ? await remote.callHost(settingsHost, name, [theirs]) : undefined;
             if (hasSynced) {
               await Promise.allSettled(
@@ -1350,10 +1734,37 @@ else
       }
     }
     runtime.begin();
+    // Arm saved Quick Chat shortcut and Hold-to-Dictate monitor without prompting for OS permissions at boot.
+    try {
+      quickChatManager.apply(workspace.state.settings.quickChat);
+    } catch (error) {
+      console.error("Quick Chat shortcut:", error?.message ?? error);
+    }
+    if (workspace.state.settings.holdDictate?.enabled) {
+      try {
+        holdDictateManager.apply(workspace.state.settings.holdDictate, {
+          quickChat: workspace.state.settings.quickChat,
+        });
+      } catch (error) {
+        console.error("Hold-to-dictate:", error?.message ?? error);
+      }
+    }
+    const cleanupShortcuts = () => {
+      quickChatManager?.dispose();
+      holdDictateManager?.dispose();
+      if (dictationHideTimer) {
+        clearTimeout(dictationHideTimer);
+        dictationHideTimer = null;
+      }
+    };
+    app.on("will-quit", cleanupShortcuts);
     app.on("window-all-closed", () => { if (!updateQuit) app.quit(); });
     app.on("before-quit", (event) => {
       if (quitting) return;
       quitting = true;
+      cleanupShortcuts();
+      if (quickChatWin && !quickChatWin.isDestroyed()) quickChatWin.destroy();
+      if (dictationWin && !dictationWin.isDestroyed()) dictationWin.destroy();
       appWindows?.closeAll();
       event.preventDefault();
       const force = setTimeout(() => app.exit(), 5000);

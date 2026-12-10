@@ -95,7 +95,7 @@ function schedule(spec) {
 
 const PANEL_CHANGES = ["hide", "show", "small", "wide", "tall", "earlier", "later"];
 const CARD_ACTIONS = ["read", "unread", "clear", "done", "reopen", "yes", "goal", "notToday", "up", "down", "delete"];
-const CARD_STATUSES = ["open", "done", "cleared"];
+const CARD_STATUSES = ["open", "done", "cleared", "retired"];
 
 /**
  * @param workspace  The app's workspace.
@@ -211,6 +211,17 @@ export function spacesApi({ workspace, handlers, bot }) {
     ...(c.rating && { rating: c.rating }),
     ...(c.reason && { reason: c.reason }),
     ...(c.snoozedUntil > Date.now() && { notToday: true }),
+    ...(Number.isFinite(c.deadlineAt) && { deadlineAt: iso(c.deadlineAt) }),
+    ...(Number.isFinite(c.expiresAt) && { expiresAt: iso(c.expiresAt) }),
+    ...(Number.isFinite(c.retiredAt) && { retiredAt: iso(c.retiredAt) }),
+    ...(c.retiredReason && { retiredReason: c.retiredReason }),
+    ...(c.provenance && { provenance: c.provenance }),
+    ...(c.parentGoalId && { parentGoalId: c.parentGoalId }),
+    ...(Array.isArray(c.linkedRoutineIds) && c.linkedRoutineIds.length > 0 && { linkedRoutineIds: c.linkedRoutineIds }),
+    ...(typeof c.progressCount === "number" && { progressCount: c.progressCount }),
+    ...(Number.isFinite(c.lastProgressAt) && { lastProgressAt: iso(c.lastProgressAt) }),
+    ...(typeof c.subgoalCount === "number" && { subgoalCount: c.subgoalCount }),
+    ...(c.latestBrief && { latestBrief: c.latestBrief }),
     bot: botName(c.botId),
     botId: c.botId,
     ...(c.source && { source: c.source }),
@@ -475,6 +486,74 @@ export function spacesApi({ workspace, handlers, bot }) {
       const after = cards().find((c) => c.id === found.id);
       const goal = created && cards().find((c) => c.id === created);
       return { card: after ? cardView(after) : before, action, ...(action === "delete" && { deleted: true }), ...(goal && { created: cardView(goal) }) };
+    },
+    "card.brief"() {
+      const brief = handlers.feedBrief();
+      return { text: brief.text, updatedAt: brief.updatedAt ? iso(brief.updatedAt) : null };
+    },
+    "card.setBrief"([value]) {
+      if (typeof value !== "string") throw new ControlError("Give the Feed Brief text (pass an empty string to clear it).", "BAD_ARGUMENT");
+      const saved = handlers.setFeedBrief(value);
+      return { ...saved, updatedAt: saved.updatedAt ? iso(saved.updatedAt) : null };
+    },
+
+    // ── Goal workspaces and inferred goal leads ("goal-workspaces-v1") ──
+    "goal.create"([spec = {}]) {
+      if (!isObject(spec)) throw new ControlError("Give goal options as an object.", "BAD_ARGUMENT");
+      const data = {
+        title: text(spec.title, 120, "the goal title (up to 120 characters)"),
+        ...(spec.body !== undefined && { body: String(spec.body) }),
+        ...(spec.category !== undefined && { category: oneOf(GOAL_CATEGORIES, spec.category, "A goal's category") }),
+        ...(spec.parent !== undefined && { parentGoalId: card(spec.parent).id }),
+        ...(spec.space !== undefined && { spaceId: space(spec.space).id }),
+        ...(spec.bot !== undefined && { botId: bot(spec.bot).id }),
+        ...(Array.isArray(spec.linkedRoutineIds) && { linkedRoutineIds: spec.linkedRoutineIds }),
+      };
+      return cardView(handlers.goalCreate(data));
+    },
+    "goal.read"([ref, opts = {}]) {
+      const found = card(ref);
+      const workspaceView = handlers.goalRead(found.id, isObject(opts) ? opts : {});
+      return {
+        ...workspaceView,
+        goal: cardView(workspaceView.goal),
+        subgoals: (workspaceView.subgoals ?? []).map(cardView),
+      };
+    },
+    "goal.progress"([ref, entry = {}]) {
+      const found = card(ref);
+      if (!isObject(entry)) throw new ControlError("Give a progress entry object.", "BAD_ARGUMENT");
+      return handlers.goalProgressAdd(found.id, {
+        text: text(entry.text, 2000, "the progress note (up to 2,000 characters)"),
+        ...(Array.isArray(entry.tags) && { tags: entry.tags }),
+        ...(entry.sensitivity !== undefined && { sensitivity: entry.sensitivity }),
+        by: "owner",
+      });
+    },
+    "goal.doc"([ref, value]) {
+      const found = card(ref);
+      if (typeof value !== "string") throw new ControlError("Give GOAL.md text.", "BAD_ARGUMENT");
+      return handlers.goalDocSave(found.id, value);
+    },
+    "goal.note"([ref, relPath, value]) {
+      const found = card(ref);
+      if (typeof relPath !== "string" || !relPath.trim()) throw new ControlError("Give a note file name under notes/.", "BAD_ARGUMENT");
+      if (typeof value !== "string") throw new ControlError("Give note text.", "BAD_ARGUMENT");
+      return handlers.goalNoteSave(found.id, relPath.trim(), value);
+    },
+    "goal.letterRead"([ref, date, read = true]) {
+      const found = card(ref);
+      if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new ControlError("Give the letter date as YYYY-MM-DD.", "BAD_ARGUMENT");
+      return handlers.goalLetterRead(found.id, date, Boolean(read));
+    },
+    "goal.leads"([botRef, includeResolved = false]) {
+      const ownerBot = bot(botRef);
+      return { bot: { id: ownerBot.id, name: ownerBot.name }, leads: handlers.goalLeads(ownerBot.id, Boolean(includeResolved)) };
+    },
+    "goal.leadRespond"([botRef, leadId, decision, opts = {}]) {
+      const ownerBot = bot(botRef);
+      const action = oneOf(["convert", "dismiss"], decision, "A decision");
+      return handlers.goalLeadRespond(ownerBot.id, text(leadId, 160, "the lead id"), action, isObject(opts) ? opts : {});
     },
   };
 }

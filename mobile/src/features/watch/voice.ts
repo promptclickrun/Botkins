@@ -8,12 +8,18 @@ import { watchPrimaryBot, watchTalkable, type WatchVoice } from "./model";
 import { usePrefs } from "@/state/prefs";
 import { api, attempt as tryLink, holdBackgroundLink, isSavedStorageLocked, syncForPush } from "@/state/link";
 import { useApp } from "@/state/store";
+import { liveWireStatus, type VoicePhase, wireStatus } from "@/features/voice/phase";
 
 type Listener = (voice: WatchVoice) => void;
 const listeners = new Set<Listener>();
 let controller: LiveSessionController | null = null;
 let generation = 0;
 let current: WatchVoice = { status: "idle", muted: false, push: false, level: 0 };
+
+// The Watch app reads the older words (`connecting`, `talking`, `ended`): `current` holds them, and every
+// phase is translated here, at the boundary, so the Watch needs no new build.
+const STARTING = wireStatus("starting");
+const ACTIVE = (["starting", "listening", "thinking", "speaking"] as VoicePhase[]).map((phase) => wireStatus(phase));
 
 function update(next: Partial<WatchVoice>) {
   current = { ...current, ...next };
@@ -52,9 +58,9 @@ export function watchPrimaryOf(state = useApp.getState()) {
 
 /** Starts the selected full live provider in the target chat. */
 export async function startWatchVoice(target: WatchVoiceTarget = {}) {
-  if (current.status === "connecting" || controller) return;
+  if (current.status === STARTING || controller) return;
   const attempt = ++generation;
-  update({ status: "connecting", sessionId: undefined, chatId: undefined, problem: undefined });
+  update({ status: STARTING, sessionId: undefined, chatId: undefined, problem: undefined });
   const releaseHold = holdBackgroundLink("watch");
   try {
     await connect(attempt, target);
@@ -108,7 +114,7 @@ async function connect(attempt: number, target: WatchVoiceTarget) {
     if (attempt !== generation) return;
     if (state.status === "ended") controller = null;
     update({
-      status: started || state.status === "ended" ? state.status : "connecting",
+      status: started || state.status === "ended" ? liveWireStatus(state.status) : STARTING,
       sessionId: state.status === "ended" ? undefined : id,
       chatId: state.status === "ended" ? undefined : chatId,
       muted: state.muted,
@@ -141,9 +147,9 @@ export function releaseWatchVoice() {
 }
 
 export function endWatchVoice(reason?: string) {
-  if (!controller && !["connecting", "listening", "thinking", "talking"].includes(current.status)) return;
+  if (!controller && !ACTIVE.includes(current.status)) return;
   generation += 1;
   controller?.end(reason);
   controller = null;
-  update({ status: "ended", muted: false, push: false, level: 0, sessionId: undefined, chatId: undefined, ...(reason ? { problem: reason } : { problem: undefined }) });
+  update({ status: wireStatus("offline"), muted: false, push: false, level: 0, sessionId: undefined, chatId: undefined, ...(reason ? { problem: reason } : { problem: undefined }) });
 }

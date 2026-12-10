@@ -12,6 +12,7 @@ import { liveContext } from "./context";
 import { chatTools, type Kit, type Line, type LiveStatus, type LiveTransport, planFor, socketTransport, watchRtcTransport, webrtcTransport } from "./index";
 import type { Connect, InputMode, WatchRtcLike } from "./types";
 import { chatAccess } from "../chatAccess";
+import { phoneProblemOf, type VoiceCaption } from "../phase";
 import { readLocation } from "../location";
 import { duplexAudio, webrtcModule } from "../native";
 import { loadPhoneVoice, usePhoneVoice } from "../prefs";
@@ -36,6 +37,8 @@ export type LiveSessionState = {
   botSound: boolean;
   savesTurns: boolean;
   savesHistory: boolean;
+  /** The newest line each side said, for the live caption (line 2). */
+  captions: VoiceCaption[];
 };
 type Listener = (state: LiveSessionState) => void;
 
@@ -87,7 +90,7 @@ export class LiveSessionController {
 
   constructor(private readonly options: LiveSessionOptions) {
     this.state = {
-      status: "connecting",
+      status: "starting",
       problem: null,
       started: false,
       muted: false,
@@ -99,6 +102,7 @@ export class LiveSessionController {
       botSound: false,
       savesTurns: options.savesTurns,
       savesHistory: options.savesHistory,
+      captions: [],
     };
   }
 
@@ -150,7 +154,10 @@ export class LiveSessionController {
         if (status === "ended") { this.end(this.state.problem ?? undefined); return; }
         this.update({ status });
       }),
-      next.on("line", history.heard),
+      next.on("line", (line) => {
+        this.caption(line);
+        history.heard(line);
+      }),
       next.on("level", (level) => {
         const now = Date.now();
         if (now - this.lastMeter < 80) return;
@@ -160,7 +167,7 @@ export class LiveSessionController {
       next.on("botSound", (botSound) => this.update({ botSound })),
       next.on("inputItem", history.inputItem),
       next.on("error", (problem) => {
-        this.update({ problem });
+        this.update({ problem: phoneProblemOf(problem) });
         if (this.errorTimer) clearTimeout(this.errorTimer);
         this.errorTimer = setTimeout(() => {
           if (!this.ended && next.status !== "ended") this.update({ problem: null });
@@ -270,7 +277,7 @@ export class LiveSessionController {
       if (this.ended) held.end();
     } catch (error) {
       if (this.ended) return;
-      this.end(error instanceof Error && error.message ? error.message : "Live voice couldn't start.");
+      this.end(phoneProblemOf(error));
     }
   }
 
@@ -299,13 +306,26 @@ export class LiveSessionController {
     this.transport?.holdMic?.(ms);
   }
 
+  /** The caption follows the newest line of each side; only the last two are kept. */
+  private caption(line: Line) {
+    const role = line.who === "you" ? "user" : "assistant";
+    const text = line.text.trim();
+    if (!text) return;
+    const others = this.state.captions.filter((caption) => caption.role !== role);
+    this.update({ captions: [...others, { role, text }] });
+  }
+
+  /** The dock shows listening at once; the transport stops the voice after. */
   interrupt() {
+    if (this.state.status === "speaking" || this.state.status === "thinking") this.update({ status: "listening", botSound: false });
     this.transport?.interrupt();
   }
 
+  /** Holding the strip is the person's turn: it interrupts the bot, and the dock shows listening at once. */
   press() {
     if (this.state.holding || !this.started || this.ended) return;
-    this.update({ holding: true });
+    const speaking = this.state.status === "speaking" || this.state.status === "thinking";
+    this.update(speaking ? { holding: true, status: "listening", botSound: false } : { holding: true });
     this.transport?.press();
   }
 

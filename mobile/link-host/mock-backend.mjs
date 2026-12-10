@@ -549,6 +549,7 @@ export function seed() {
       // Bots learn from the owner's corrections and their own failures (the desktop's desktop/hill-climber.mjs).
       selfImprovement: true,
       selfImprovementMaxChanges: 3,
+      upkeep: true,
       // Turns between a chat's summaries into a new title: 5 to 30, or 0 for off (the desktop's desktop/summaries.mjs).
       autoSummarize: 10,
       proactive: { enabled: true },
@@ -1640,10 +1641,12 @@ export class MockBackend {
     migrateMainChats(state.bots, state.chats);
     state.proactive ??= { enabled: true, bots: {} };
     state.proactive.chatMode = state.proactive.newChatPeople?.includes("owner") ? "new" : "main";
+    state.feedBriefs ??= {};
+    state.feedBriefRevision ??= 0;
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "bot-profile-files-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
@@ -2216,6 +2219,31 @@ export class MockBackend {
     chat.time = now();
     chat.unread = true;
     this.proactiveAlerts.set(runId, { botId: bot.id, person, chatId: chat.id, label: "Draft who takes what", prompt: "Draft who should take the press kit, the status page and the support macros, and show it to me before anything is sent." });
+    this.proactiveTraceList ??= [];
+    const iso = new Date(now()).toISOString();
+    this.proactiveTraceList.push({
+      v: 1,
+      id: "trc_" + runId,
+      kind: "trace",
+      text: "sweep: alerted (1 sources, 1 candidates, topic: launch checklist)",
+      confidence: 1,
+      sensitivity: "normal",
+      source: { type: "tool" },
+      by: "bot",
+      bots: [bot.id],
+      createdAt: iso,
+      observedAt: iso,
+      updatedAt: iso,
+      runId,
+      person,
+      wakeReason: "sweep",
+      sources: [{ tool: "tasks", evidenceId: "task:launch-checklist" }],
+      candidates: [{ id: "cand-1", status: "selected", refs: ["task:launch-checklist"], verification: { status: "verified", primarySource: "tasks" } }],
+      filters: [{ name: "verification", result: "pass" }, { name: "hard_silence", result: "pass" }],
+      outcome: "alerted",
+      topic: "launch checklist",
+      delivery: { to: "chat", chatId: chat.id },
+    });
   }
   async call(method, args, context = {}) {
     this.callContexts.push({ method, principal: context.principal ? structuredClone(context.principal) : null });
@@ -2943,6 +2971,7 @@ export class MockBackend {
       if ("modelMeter" in rest && !["auto", "on", "off"].includes(rest.modelMeter)) throw new Error("Choose auto, on or off for the model meter.");
       if ("pricing" in rest && (!rest.pricing || typeof rest.pricing !== "object" || Object.values(rest.pricing.overrides ?? {}).some((p) => !Number.isFinite(p?.input) || !Number.isFinite(p?.output)))) throw new Error("Invalid price overrides");
       if ("selfImprovementMaxChanges" in rest && !(Number.isInteger(rest.selfImprovementMaxChanges) && rest.selfImprovementMaxChanges >= 1 && rest.selfImprovementMaxChanges <= 10)) throw new Error("Changes per review is a whole number from 1 to 10.");
+      if ("upkeep" in rest && typeof rest.upkeep !== "boolean") throw new Error("Choose on or off for background upkeep.");
       if ("autoSummarize" in rest && !(rest.autoSummarize === 0 || (Number.isInteger(rest.autoSummarize) && rest.autoSummarize >= 5 && rest.autoSummarize <= 30))) throw new Error("Choose off, or every 5 to 30 turns.");
       if ("showThinking" in rest && typeof rest.showThinking !== "boolean") throw new Error("Choose whether to show thinking");
       if ("foldThinking" in rest && typeof rest.foldThinking !== "boolean") throw new Error("Choose a thinking display preference");
@@ -3220,6 +3249,25 @@ export class MockBackend {
       mark();
       return { chatId };
     },
+    proactiveTraces(id, query = {}) {
+      this.bot(id);
+      const list = (this.proactiveTraceList ?? []).filter((t) => Array.isArray(t.bots) && t.bots.includes(id) && t.person === "owner");
+      const itemId = query?.itemId || query?.cardId;
+      const needle = String(query?.query || query?.topic || "").trim().toLowerCase();
+      const filtered = list.filter((t) => {
+        if (query?.runId && t.runId !== query.runId && t.id !== query.runId) return false;
+        if (itemId && t.delivery?.itemId !== itemId) return false;
+        if (query?.chatId && t.delivery?.chatId !== query.chatId) return false;
+        if (query?.outcome && t.outcome !== query.outcome) return false;
+        if (needle && !`${t.topic ?? ""} ${t.text ?? ""}`.toLowerCase().includes(needle)) return false;
+        return true;
+      });
+      return filtered.slice(0, query?.limit ?? 20);
+    },
+    proactiveTrace(id, runId) {
+      this.bot(id);
+      return (this.proactiveTraceList ?? []).find((t) => Array.isArray(t.bots) && t.bots.includes(id) && t.person === "owner" && (t.runId === runId || t.id === runId)) ?? null;
+    },
     botMemory(id) {
       return this.memory.get(id) ?? (id === "bot-mira" ? "- Prefers short lists\n- Launch is on the 24th\n- Weekly review happens on Fridays" : "");
     },
@@ -3243,15 +3291,135 @@ export class MockBackend {
       this.profiles.set(id, { ...(this.profiles.get(id) ?? {}), [file]: text });
       return { file, text };
     },
+    // A bot's compiled voice context digest ("bot-voice-context-v1"; desktop/voice-context.mjs).
+    botVoiceContext(id) {
+      const bot = this.bot(id);
+      this.voiceDigests ??= new Map();
+      const stored = this.voiceDigests.get(id);
+      const body = stored?.body ?? `## Who I am\n- ${bot.name}${bot.role ? ` (${bot.role})` : ""}: calm, direct, concise.\n\n## Who you are\n- Alex Demo, Europe/Stockholm.\n\n## Active projects\n- Botkins launch this month.\n\n## Preferences\n- Prefers short, direct answers.\n\n## Standing rules and hard silences\n- Keep to quiet hours.\n\n## Recurring commitments\n- None noted yet.`;
+      return {
+        body,
+        generatedAt: stored?.generatedAt ?? "2026-12-10T12:00:00.000Z",
+        formatVersion: 1,
+        bytes: Buffer.byteLength(body, "utf8"),
+        maxBytes: 6144,
+        stale: false,
+        building: false,
+        sourceKeys: ["IDENTITY.md", "USER.md", "MEMORY.md", "PROACTIVE_PREFERENCES.md"],
+        lastError: null,
+      };
+    },
+    rebuildBotVoiceContext(id) {
+      const bot = this.bot(id);
+      this.voiceDigests ??= new Map();
+      const nowIso = new Date().toISOString();
+      const body = `## Who I am\n- ${bot.name}${bot.role ? ` (${bot.role})` : ""}: calm, direct, concise.\n\n## Who you are\n- Alex Demo, Europe/Stockholm.\n\n## Active projects\n- Botkins launch this month.\n\n## Preferences\n- Prefers short, direct answers.\n\n## Standing rules and hard silences\n- Keep to quiet hours.\n\n## Recurring commitments\n- None noted yet.`;
+      this.voiceDigests.set(id, { body, generatedAt: nowIso });
+      return { ...this.handlers.botVoiceContext.call(this, id), rebuilt: true };
+    },
     // A bot's self-improvement (the desktop's desktop/hill-climber.mjs): a sample of what one notes and changes.
     botLearning(id) {
       const bot = this.bot(id);
       const fresh = !this.learningReset?.has(id);
       const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString();
+      this.upkeepRunsByBot ??= new Map();
+      const runs = this.upkeepRunsByBot.get(id) ?? (fresh ? [{
+        promoteId: "demo-promote-1",
+        runId: "demo-run-1",
+        passId: "hill-climber",
+        botId: id,
+        scope: id,
+        at: day(1),
+        status: "promoted",
+        reason: null,
+        cost: 0.0042,
+        model: "cheap-model",
+        summary: "Updated AGENTS.md (1 change)",
+        recovered: false,
+        undone: false,
+        canUndo: true,
+        changes: [{ target: "AGENTS.md", op: "replace", summary: "Give times in Central" }],
+        targets: [{ path: "AGENTS.md", op: "replace", created: false }],
+      }] : []);
+      this.upkeepRunsByBot.set(id, runs);
+      const dailyCap = typeof bot.learning?.upkeepLimit === "number" ? bot.learning.upkeepLimit : 0.25;
       return {
         id, name: bot.name, on: bot.learning?.on !== false, report: bot.learning?.report !== false, hostOn: this.state.settings.selfImprovement !== false, running: false, turns30: fresh ? 42 : 0,
         maxChanges: bot.learning?.maxChanges ?? this.state.settings.selfImprovementMaxChanges ?? 3, maxChangesFrom: bot.learning?.maxChanges ? "bot" : "computer",
-        learnedSkills: (bot.learnedSkills ?? (fresh && id === "bot-mira" ? [{ name: "meeting-times", description: "Use when giving a meeting time.", instructions: "1. Read the calendar's zone.\n2. Convert to Central.\n3. Name the zone.\n\nCheck: the reply says Central." }] : [])).map((s) => ({ ...s, verdict: "watching" })),
+        upkeep: bot.learning?.upkeep !== false,
+        upkeepHostOn: this.state.settings.upkeep !== false,
+        upkeepLimit: typeof bot.learning?.upkeepLimit === "number" ? bot.learning.upkeepLimit : null,
+        upkeepLimitFrom: typeof bot.learning?.upkeepLimit === "number" ? "bot" : "default",
+        passes: { ...(bot.learning?.passes ?? {}) },
+        upkeepRunning: false,
+        upkeepActivePass: null,
+        upkeepOnBattery: false,
+        upkeepDailyCap: dailyCap,
+        upkeepSpendToday: 0.0042,
+        upkeepBudgetReached: dailyCap <= 0 || 0.0042 >= dailyCap,
+        upkeepPasses: [],
+        upkeepRuns: runs,
+        openRepairs: [],
+        learnedSkills: (
+          bot.learnedSkills ??
+          (fresh && id === "bot-mira"
+            ? [
+                {
+                  name: "meeting-times",
+                  description: "Use when giving a meeting time.",
+                  instructions: "1. Read the calendar's zone.\n2. Convert to Central.\n3. Name the zone.\n\nCheck: the reply says Central.",
+                  at: day(7),
+                  updatedAt: day(7),
+                  measure: {
+                    evidence: [{ type: "chat", chatId: "chat-mira", message: 0, messageTime: Date.now() - 8 * 86_400_000, botId: id }],
+                    proxy: "correction:central-time",
+                    successCriterion: "Matching timezone corrections drop after adding the skill.",
+                    windowDays: 21,
+                    reviewAfter: day(-14),
+                    status: "trial",
+                    rationale: "Recurring timezone corrections across chats.",
+                  },
+                },
+              ]
+            : [])
+        ).map((s) => ({
+          ...s,
+          verdict: s.measure?.status === "kept" ? "kept" : s.measure?.status === "retired" ? "reverted" : "watching",
+          ...(s.measure?.status !== "retired" && s.measure?.reviewAfter ? { nextReview: s.measure.reviewAfter } : {}),
+          trend: {
+            verdict: s.measure?.status === "kept" ? "keep" : "wait",
+            reason: s.measure?.status === "kept" ? "matching corrections fell 12.0 -> 0.0 / 100 turns" : "18/30 turns since start",
+            metric: "watched",
+            beforeRate: 12,
+            afterRate: s.measure?.status === "kept" ? 0 : 4,
+            beforeCount: 3,
+            afterCount: s.measure?.status === "kept" ? 0 : 1,
+            beforeTurns: 25,
+            afterTurns: s.measure?.status === "kept" ? 32 : 18,
+            minTurns: 30,
+            summary: s.measure?.status === "kept" ? "12.0/100 -> 0.0/100 (32 turns)" : "18/30 turns since start",
+          },
+          evidenceLinks: (s.measure?.evidence ?? []).map((ev) => {
+            if (ev.type === "chat") {
+              const chat = this.state.chats.find((c) => c.id === ev.chatId);
+              const available = Boolean(chat);
+              return {
+                type: "chat",
+                chatId: ev.chatId,
+                ...(chat ? { chatTitle: chat.title || "Chat" } : {}),
+                message: ev.message,
+                messageTime: ev.messageTime,
+                botId: ev.botId,
+                available,
+                ...(!available ? { status: "no longer in the chat" } : {}),
+              };
+            }
+            if (ev.type === "derived") {
+              return { type: "derived", label: "Derived from " + (ev.from?.join(", ") || "entries"), available: false };
+            }
+            return { type: ev.type, label: String(ev.type), available: false };
+          }),
+        })),
         pending: fresh ? [{ key: "said:correction:central-time", kind: "correction", count: 3, chats: ["a", "b"], first: day(9), last: day(1), samples: ["No, I told you to use Central time."], rule: false }] : [],
         open: fresh ? [{ id: "c1", at: day(5), target: "AGENTS.md", change: "Give times in Central", undo: "remove the line 'Give times in Central'", scope: "own", verdict: "wait", reason: "18/30 turns since the change" }] : [],
         recent: fresh ? [{ id: "c0", at: day(20), target: "memory", change: "Prefers short lists", scope: "own", verdict: "kept" }] : [],
@@ -3261,15 +3429,90 @@ export class MockBackend {
     setBotLearning(id, patch) {
       const bot = this.bot(id);
       const next = { ...bot.learning };
-      for (const key of ["on", "report"]) if (typeof patch?.[key] === "boolean") next[key] = patch[key];
+      for (const key of ["on", "report", "upkeep"]) if (typeof patch?.[key] === "boolean") next[key] = patch[key];
       if (patch?.maxChanges !== undefined && patch.maxChanges !== null && !(Number.isInteger(patch.maxChanges) && patch.maxChanges >= 1 && patch.maxChanges <= 10)) throw new Error("Changes per review is a whole number from 1 to 10.");
       if (patch?.maxChanges === null) delete next.maxChanges;
       else if (patch?.maxChanges !== undefined) next.maxChanges = patch.maxChanges;
-      if (patch?.forgetSkill) bot.learnedSkills = (bot.learnedSkills ?? []).filter((s) => s.name !== patch.forgetSkill);
-      for (const key of ["on", "report"]) if (next[key] !== false) delete next[key];
+      if (patch?.upkeepLimit === null) delete next.upkeepLimit;
+      else if (typeof patch?.upkeepLimit === "number" && Number.isFinite(patch.upkeepLimit) && patch.upkeepLimit >= 0 && patch.upkeepLimit <= 1000) next.upkeepLimit = Number(patch.upkeepLimit.toFixed(4));
+      if (patch?.passes && typeof patch.passes === "object") {
+        const passes = { ...(next.passes ?? {}) };
+        for (const [k, v] of Object.entries(patch.passes)) {
+          if (v === false) passes[k] = false;
+          else if (v === true) delete passes[k];
+        }
+        if (Object.keys(passes).length) next.passes = passes;
+        else delete next.passes;
+      }
+      const ensureSkills = () => {
+        if (!bot.learnedSkills && !this.learningReset?.has(id) && id === "bot-mira") {
+          bot.learnedSkills = this.handlers.botLearning.call(this, id).learnedSkills.map(({ name, description, instructions, at, updatedAt, measure }) => ({ name, description, instructions, at, updatedAt, measure }));
+        }
+        return bot.learnedSkills ?? [];
+      };
+      const transition = (name, status) => {
+        const list = ensureSkills();
+        const skill = list.find((s) => s.name === name);
+        if (!skill) throw new Error(bot.name + " has no learned skill named " + name + ".");
+        const now = Date.now();
+        const windowDays = skill.measure?.windowDays ?? 21;
+        skill.updatedAt = new Date(now).toISOString();
+        skill.measure = {
+          evidence: skill.measure?.evidence ?? [],
+          proxy: skill.measure?.proxy ?? "Matching friction signals",
+          successCriterion: skill.measure?.successCriterion ?? "Matching friction signal rate drops.",
+          windowDays,
+          reviewAfter: status === "trial" ? new Date(now + windowDays * 86_400_000).toISOString() : (skill.measure?.reviewAfter ?? new Date(now).toISOString()),
+          status,
+          rationale: status === "kept" ? "Marked kept by owner." : status === "retired" ? "Retired by owner." : "Restored by owner for a new review window.",
+        };
+      };
+      if (patch?.keepSkill) transition(patch.keepSkill, "kept");
+      if (patch?.retireSkill) transition(patch.retireSkill, "retired");
+      if (patch?.restoreSkill) transition(patch.restoreSkill, "trial");
+      if (patch?.forgetSkill) bot.learnedSkills = ensureSkills().filter((s) => s.name !== patch.forgetSkill);
+      for (const key of ["on", "report", "upkeep"]) if (next[key] !== false) delete next[key];
       bot.learning = Object.keys(next).length ? next : undefined;
       if (patch?.reset === true) (this.learningReset ??= new Set()).add(id);
       return this.handlers.botLearning.call(this, id);
+    },
+    upkeepRuns(botId, limit) {
+      const n = typeof limit === "number" && limit > 0 ? limit : 50;
+      const runs = botId ? (this.upkeepRunsByBot?.get(botId) ?? []) : [...(this.upkeepRunsByBot?.values() ?? [])].flat();
+      const cap = botId && typeof this.bot(botId).learning?.upkeepLimit === "number" ? this.bot(botId).learning.upkeepLimit : 0.25;
+      return {
+        scope: botId || "owner",
+        botId: botId ?? null,
+        enabled: this.state.settings.upkeep !== false && (!botId || this.bot(botId).learning?.upkeep !== false),
+        globalEnabled: this.state.settings.upkeep !== false,
+        botEnabled: botId ? this.bot(botId).learning?.upkeep !== false : this.state.settings.upkeep !== false,
+        onBattery: false,
+        running: false,
+        activePass: null,
+        dailySpendUsd: 0.0042,
+        dailyCapUsd: cap,
+        capReached: cap <= 0 || 0.0042 >= cap,
+        quietRunsToday: 0,
+        quietMaxPerDay: 6,
+        upkeepModel: this.state.settings.upkeepModel ?? null,
+        passes: [],
+        runs: runs.slice(0, n),
+      };
+    },
+    upkeepUndo(promoteId) {
+      for (const runs of (this.upkeepRunsByBot?.values() ?? [])) {
+        const row = runs.find((r) => r.promoteId === promoteId);
+        if (row) {
+          if (row.undone) return { ok: false, reason: "Already undone.", promoteId };
+          row.undone = true;
+          row.canUndo = false;
+          return { ok: true, promoteId, restored: row.targets?.map((t) => t.path) ?? [], revertedOps: 0 };
+        }
+      }
+      return { ok: false, reason: "Promote entry not found.", promoteId };
+    },
+    upkeepStop() {
+      return { stopped: [] };
     },
     addSection(name) {
       const section = { id: "sec-" + randomUUID().slice(0, 6), name: text(name, 40, "name") };
@@ -3956,6 +4199,9 @@ export class MockBackend {
       } else if (scope === "compaction") {
         if (value) this.state.settings.compactionModel = value;
         else delete this.state.settings.compactionModel;
+      } else if (scope === "upkeep") {
+        if (value) this.state.settings.upkeepModel = value;
+        else delete this.state.settings.upkeepModel;
       } else if (scope === "decision") {
         if (value) this.state.settings.decisionModel = { provider: value.provider, model: value.model };
         else delete this.state.settings.decisionModel;
@@ -4472,12 +4718,18 @@ export class MockBackend {
       const item = this.state.board.find((b) => b.id === id);
       if (!item) throw new Error("This item no longer exists.");
       item.updatedAt = now();
-      if (action === "delete") this.state.board = this.state.board.filter((b) => b !== item);
+      if (action === "delete") {
+        this.state.board = this.state.board.filter((b) => b !== item && b.parentGoalId !== item.id);
+      }
       else if (action === "read") item.read = true;
       else if (action === "unread") item.read = false;
       else if (action === "clear") item.status = "cleared";
       else if (action === "done") item.status = "done";
-      else if (action === "reopen") item.status = "open";
+      else if (action === "reopen") {
+        item.status = "open";
+        delete item.retiredAt;
+        delete item.retiredReason;
+      }
       // As desktop/board.mjs: up toggles, down is set with its reason ("Less like this because…").
       else if (action === "up") {
         item.rating = item.rating === "up" ? undefined : "up";
@@ -4502,6 +4754,153 @@ export class MockBackend {
         midnight.setHours(24, 0, 0, 0);
         item.snoozedUntil = midnight.getTime();
       } else throw new Error("Unknown board action");
+    },
+    feedBrief(person = "owner") {
+      const key = typeof person === "string" && person.trim() ? person.trim() : "owner";
+      const entry = this.state.feedBriefs?.[key];
+      return { text: typeof entry?.text === "string" ? entry.text : "", updatedAt: Number.isFinite(entry?.updatedAt) ? entry.updatedAt : null };
+    },
+    setFeedBrief(text, person = "owner") {
+      const key = typeof person === "string" && person.trim() ? person.trim() : "owner";
+      const next = typeof text === "string" ? text.trim().slice(0, 1200) : "";
+      const prev = this.feedBrief(key);
+      if (next === prev.text) {
+        return { ...prev, changed: false, queued: false, message: "Feed Brief unchanged." };
+      }
+      this.state.feedBriefs ??= {};
+      const updatedAt = now();
+      if (next) this.state.feedBriefs[key] = { text: next, updatedAt };
+      else delete this.state.feedBriefs[key];
+      this.state.feedBriefRevision = (this.state.feedBriefRevision ?? 0) + 1;
+      const queued = !!next;
+      return {
+        text: next,
+        updatedAt: next ? updatedAt : null,
+        changed: true,
+        queued,
+        message: next ? "Saved Feed Brief. Queued one fresh Feed check in the background." : "Cleared Feed Brief.",
+      };
+    },
+    // Goal workspaces (demo stand-in)
+    goalCreate(input = {}) {
+      const title = typeof input.title === "string" ? input.title.trim() : "";
+      if (!title) throw new Error("Goal title is required.");
+      const parentGoalId = typeof input.parentGoalId === "string" && input.parentGoalId.trim() ? input.parentGoalId.trim() : undefined;
+      if (parentGoalId) {
+        const parent = this.state.board.find((b) => b.id === parentGoalId && b.kind === "goal");
+        if (!parent) throw new Error("Parent goal not found.");
+        if (parent.parentGoalId) throw new Error("Subgoals can only be one level deep.");
+      }
+      const goal = {
+        id: "board-" + randomUUID().slice(0, 8),
+        botId: input.botId || this.state.bots[0]?.id || "bot-1",
+        kind: "goal",
+        title,
+        body: typeof input.body === "string" ? input.body : "",
+        status: "open",
+        read: true,
+        category: typeof input.category === "string" ? input.category : "other",
+        ...(parentGoalId ? { parentGoalId } : {}),
+        ...(input.spaceId ? { spaceId: input.spaceId } : {}),
+        progressCount: 0,
+        lastProgressAt: null,
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      this.state.board.unshift(goal);
+      this.state.goalWorkspaces ??= {};
+      this.state.goalWorkspaces[goal.id] = { goalMd: typeof input.goalMd === "string" ? input.goalMd : "", study: null, progress: [], briefs: [], notes: [], files: [] };
+      return goal;
+    },
+    goalRead(goalId, _options = {}) {
+      const id = typeof goalId === "string" ? goalId : goalId?.goalId;
+      const goal = this.state.board.find((b) => b.id === id && b.kind === "goal");
+      if (!goal) throw new Error("Goal not found.");
+      this.state.goalWorkspaces ??= {};
+      const ws = this.state.goalWorkspaces[goal.id] ?? { goalMd: "", study: null, progress: [], briefs: [], notes: [], files: [] };
+      const subgoals = this.state.board
+        .filter((b) => b.kind === "goal" && b.parentGoalId === goal.id)
+        .map((s) => ({ id: s.id, botId: s.botId, spaceId: s.spaceId, parentGoalId: s.parentGoalId, title: s.title, body: s.body ?? "", status: s.status, category: s.category, progressCount: s.progressCount ?? 0, lastProgressAt: s.lastProgressAt ?? null, createdAt: s.createdAt, updatedAt: s.updatedAt }));
+      const unreadBriefCount = ws.briefs.filter((b) => !b.read).length;
+      return {
+        exists: true,
+        goalId: goal.id,
+        goal,
+        subgoals,
+        latestBrief: goal.latestBrief ?? null,
+        goalMd: ws.goalMd,
+        study: ws.study,
+        progress: { total: ws.progress.length, entries: ws.progress },
+        briefs: ws.briefs,
+        archivedBriefCount: 0,
+        unreadBriefCount,
+        notes: { totalBytes: ws.notes.reduce((sum, n) => sum + (n.bytes || 0), 0), files: ws.notes },
+        files: { totalBytes: ws.files.reduce((sum, f) => sum + (f.bytes || 0), 0), files: ws.files },
+      };
+    },
+    goalProgressAdd(goalId, input = {}) {
+      const goal = this.state.board.find((b) => b.id === goalId && b.kind === "goal");
+      if (!goal) throw new Error("Goal not found.");
+      const text = typeof input.text === "string" ? input.text.trim() : "";
+      if (!text) throw new Error("Progress text is required.");
+      this.state.goalWorkspaces ??= {};
+      const ws = (this.state.goalWorkspaces[goal.id] ??= { goalMd: "", study: null, progress: [], briefs: [], notes: [], files: [] });
+      const ts = now();
+      const entry = { id: "gol_" + randomUUID().slice(0, 12), v: 1, kind: "progress", text, observedAt: ts, createdAt: ts, updatedAt: ts };
+      ws.progress.unshift(entry);
+      goal.progressCount = ws.progress.length;
+      goal.lastProgressAt = ts;
+      goal.updatedAt = ts;
+      return { entry, progressCount: goal.progressCount, lastProgressAt: ts };
+    },
+    goalDocSave(goalId, content = "") {
+      const goal = this.state.board.find((b) => b.id === goalId && b.kind === "goal");
+      if (!goal) throw new Error("Goal not found.");
+      this.state.goalWorkspaces ??= {};
+      const ws = (this.state.goalWorkspaces[goal.id] ??= { goalMd: "", study: null, progress: [], briefs: [], notes: [], files: [] });
+      ws.goalMd = typeof content === "string" ? content : "";
+      return { goalId: goal.id, path: "GOAL.md", bytes: Buffer.byteLength(ws.goalMd, "utf8") };
+    },
+    goalNoteSave(goalId, name, content = "") {
+      const goal = this.state.board.find((b) => b.id === goalId && b.kind === "goal");
+      if (!goal) throw new Error("Goal not found.");
+      const safePath = typeof name === "string" ? name.trim() : "";
+      if (!safePath) throw new Error("Note name is required.");
+      this.state.goalWorkspaces ??= {};
+      const ws = (this.state.goalWorkspaces[goal.id] ??= { goalMd: "", study: null, progress: [], briefs: [], notes: [], files: [] });
+      const text = typeof content === "string" ? content : "";
+      const bytes = Buffer.byteLength(text, "utf8");
+      const existing = ws.notes.find((n) => n.path === safePath);
+      if (existing) {
+        existing.content = text;
+        existing.bytes = bytes;
+        existing.updatedAt = now();
+      } else {
+        ws.notes.push({ path: safePath, content: text, bytes, updatedAt: now() });
+      }
+      const totalBytes = ws.notes.reduce((sum, n) => sum + (n.bytes || 0), 0);
+      return { goalId: goal.id, name: safePath, bytes, totalBytes };
+    },
+    goalLetterRead(goalId, date, read = true) {
+      const goal = this.state.board.find((b) => b.id === goalId && b.kind === "goal");
+      if (!goal) throw new Error("Goal not found.");
+      this.state.goalWorkspaces ??= {};
+      const ws = (this.state.goalWorkspaces[goal.id] ??= { goalMd: "", study: null, progress: [], briefs: [], notes: [], files: [] });
+      const nextRead = read !== false;
+      const brief = ws.briefs.find((b) => b.date === date) ?? ws.briefs[0];
+      if (brief) {
+        brief.read = nextRead;
+        brief.readAt = nextRead ? now() : null;
+      }
+      const unreadCount = ws.briefs.filter((b) => !b.read).length;
+      if (goal.latestBrief) goal.latestBrief = { ...goal.latestBrief, latestBriefRead: nextRead, unreadBriefCount: unreadCount };
+      return { goalId: goal.id, date: brief?.date ?? date ?? "", read: nextRead, readAt: nextRead ? now() : null, unreadCount };
+    },
+    goalLeads() {
+      return [];
+    },
+    goalLeadRespond() {
+      throw new Error("Goal lead not found.");
     },
     // Skills
     skills() {
@@ -4592,6 +4991,7 @@ export class MockBackend {
         name: text(input.name, 60, "name"),
         type: input.type,
         enabled: input.enabled ?? true,
+        ...(input.backgroundSync === "deny" ? { backgroundSync: "deny" } : input.backgroundSync === "allow" ? { backgroundSync: undefined } : {}),
         ...(input.command && { command: input.command, args: input.args ?? [] }),
         ...(input.url && { url: input.url }),
         ...(input.env && { env: Object.keys(input.env) }),
@@ -4608,6 +5008,32 @@ export class MockBackend {
     },
     setMcpServerEnabled(id, enabled) {
       this.server(id).enabled = !!enabled;
+    },
+    setBackgroundSync(kind, target, setting) {
+      if (setting !== "allow" && setting !== "deny") throw new Error("Choose allow or deny.");
+      if (kind === "mcp") {
+        const srv = this.server(target);
+        if (setting === "deny") srv.backgroundSync = "deny";
+        else delete srv.backgroundSync;
+        return { kind: "mcp", id: srv.id, setting };
+      }
+      this.state.settings.backgroundSync ??= {};
+      if (kind === "mac") {
+        if (target !== "imessage" && target !== "mail") throw new Error("Choose imessage or mail.");
+        this.state.settings.backgroundSync.mac ??= {};
+        if (setting === "deny") this.state.settings.backgroundSync.mac[target] = "deny";
+        else delete this.state.settings.backgroundSync.mac[target];
+        return { kind: "mac", id: target, setting };
+      }
+      if (kind === "composio") {
+        const slug = String(target ?? "").trim().toLowerCase();
+        if (!slug) throw new Error("Choose a Composio toolkit.");
+        this.state.settings.backgroundSync.composio ??= {};
+        if (setting === "deny") this.state.settings.backgroundSync.composio[slug] = "deny";
+        else delete this.state.settings.backgroundSync.composio[slug];
+        return { kind: "composio", id: slug, setting };
+      }
+      throw new Error("Choose mcp, mac, or composio.");
     },
     removeMcpServer(id) {
       this.server(id);

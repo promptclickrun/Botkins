@@ -15,9 +15,11 @@ import { LOOK_AT_PHONE, NO_REPLY, STILL_WORKING } from "./live/askBot";
 import { sttProvider } from "./state";
 import { speakText, stopSpeech, useSpeakingNow } from "./tts";
 import { phoneWorkingLevel, talkWorkingSound } from "./workingSound";
+import type { TalkPhase } from "./phase";
 
-export type TalkPhase = "off" | "listening" | "sending" | "waiting" | "speaking";
-export const useTalk = create<{ chatId: string | null; phase: TalkPhase; heard: string; level: number }>(() => ({ chatId: null, phase: "off", heard: "", level: 0 }));
+export type { TalkPhase } from "./phase";
+/** `problem` is the last failure in plain words (line 2 of the bar), cleared when the next turn starts. */
+export const useTalk = create<{ chatId: string | null; phase: TalkPhase; heard: string; level: number; problem: string }>(() => ({ chatId: null, phase: "off", heard: "", level: 0, problem: "" }));
 
 /** How long a pause ends what the person is saying. */
 const PAUSE_MS = 1700;
@@ -43,12 +45,29 @@ export function startTalk(chatId: string) {
   }
   const mine = ++generation;
   releaseBackgroundHold ??= holdBackgroundLink("voice");
-  useTalk.setState({ chatId, phase: "listening", heard: "", level: 0 });
+  useTalk.setState({ chatId, phase: "listening", heard: "", level: 0, problem: "" });
   void loop(chatId, () => generation === mine);
 }
 
 /** Ends the talk: stops listening and stops what is being read. */
 export function endTalk() {
+  stopTalk();
+  useTalk.setState({ chatId: null, phase: "off", heard: "", level: 0, problem: "" });
+}
+
+/** Ends the talk with a failure: the bar stays, offline, with the problem on its second line until tapped. */
+function failTalk(problem: string) {
+  const chatId = useTalk.getState().chatId;
+  stopTalk();
+  useTalk.setState({ chatId, phase: "off", heard: "", level: 0, problem });
+}
+
+/** Takes a failed talk's bar away. */
+export function clearTalkProblem() {
+  if (useTalk.getState().phase === "off") useTalk.setState({ chatId: null, problem: "" });
+}
+
+function stopTalk() {
   generation++;
   releaseBackgroundHold?.();
   releaseBackgroundHold = null;
@@ -56,7 +75,6 @@ export function endTalk() {
   session = null;
   void talkWorkingSound.stop();
   if (useTalk.getState().phase !== "off") stopSpeech();
-  useTalk.setState({ chatId: null, phase: "off", heard: "", level: 0 });
 }
 
 /** While the reply is read: stop reading and listen again. */
@@ -69,16 +87,18 @@ async function loop(chatId: string, alive: () => boolean) {
   const botId = useApp.getState().parts.chats?.find((chat) => chat.id === chatId)?.botId;
   let silent = 0;
   while (alive()) {
-    useTalk.setState({ phase: "listening", heard: "", level: 0 });
+    useTalk.setState({ phase: "listening", heard: "", level: 0, problem: "" });
     const said = await hearOnce(alive, botId);
     if (!alive()) return;
+    const failed = useTalk.getState().problem;
+    if (failed) return failTalk(failed);
     if (!said) {
       // Nothing was said: once more, then the talk ends by itself.
       if (++silent >= 2) break;
       continue;
     }
     silent = 0;
-    useTalk.setState({ phase: "waiting", heard: said, level: 0 });
+    useTalk.setState({ phase: "thinking", heard: said, level: 0 });
     // The bot works: a chime, then a quiet tick, unless the reply comes within the grace window.
     talkWorkingSound.start(phoneWorkingLevel(botId));
     let reply: string;
@@ -89,10 +109,7 @@ async function loop(chatId: string, alive: () => boolean) {
       await talkWorkingSound.stop();
     }
     if (!alive()) return;
-    if (reply.startsWith("The message didn't reach the bot")) {
-      showToast("That didn't reach your computer.", "error");
-      break;
-    }
+    if (reply.startsWith("The message didn't reach the bot")) return failTalk("That didn't reach your computer.");
     useTalk.setState({ phase: "speaking" });
     if (reply === LOOK_AT_PHONE) {
       // The bot asked for an approval or an answer: it is on the screen, and the talk stops for it.
@@ -154,6 +171,10 @@ function hearOnce(alive: () => boolean, botId?: string): Promise<string> {
         if (!done) useTalk.setState({ phase: "sending", level: 0 });
       },
       ended: finish,
+      // The same plain words Live and dictation use, on the bar's second line.
+      failed: (problem) => {
+        if (!done) useTalk.setState({ problem });
+      },
     };
     const nothing = setTimeout(() => {
       if (!spoke) session?.cancel();

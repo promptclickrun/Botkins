@@ -213,6 +213,16 @@ for (const name of [
   "regenerateChatTitle",
   "deleteChat",
   "boardAct",
+  "feedBrief",
+  "setFeedBrief",
+  "goalCreate",
+  "goalRead",
+  "goalProgressAdd",
+  "goalDocSave",
+  "goalNoteSave",
+  "goalLetterRead",
+  "goalLeads",
+  "goalLeadRespond",
   "openApp",
   "takePrefill",
   "linkPreview",
@@ -274,6 +284,7 @@ for (const name of [
   "openLink",
   "saveMcpServer",
   "setMcpServerEnabled",
+  "setBackgroundSync",
   "removeMcpServer",
   "testMcpServer",
   "signInMcpServer",
@@ -332,8 +343,15 @@ for (const name of [
   "setBotMemory",
   "botProfile",
   "setBotProfile",
+  "proactiveTraces",
+  "proactiveTrace",
+  "botVoiceContext",
+  "rebuildBotVoiceContext",
   "botLearning",
   "setBotLearning",
+  "upkeepRuns",
+  "upkeepUndo",
+  "upkeepStop",
   "mentionables",
   "link.pullRequests",
   "link.pullRequest",
@@ -604,6 +622,14 @@ for (const name of [
   "previewLocalVoiceModel",
   "previewLiveVoice",
   "startDictation",
+  "quickChatStatus",
+  "quickChatHide",
+  "quickChatOpenInBotkins",
+  "holdDictateStatus",
+  "holdDictateRequestPermission",
+  "holdDictateOpenPermissionSettings",
+  "holdDictateComplete",
+  "holdDictatePhase",
   "beginLiveVoice",
   "startLiveVoice",
   "liveVoiceTranscript",
@@ -677,6 +703,26 @@ api.onLiveVoice = (fn) => {
   const listener = (_, event) => fn(event);
   ipcRenderer.on("live-voice", listener);
   return () => ipcRenderer.removeListener("live-voice", listener);
+};
+api.onQuickChatFocus = (fn) => {
+  const listener = () => fn();
+  ipcRenderer.on("quick-chat-focus", listener);
+  return () => ipcRenderer.removeListener("quick-chat-focus", listener);
+};
+api.onQuickChatStatus = (fn) => {
+  const listener = (_, status) => fn(status);
+  ipcRenderer.on("quick-chat-status", listener);
+  return () => ipcRenderer.removeListener("quick-chat-status", listener);
+};
+api.onHoldDictateEvent = (fn) => {
+  const listener = (_, event) => fn(event);
+  ipcRenderer.on("hold-dictate-event", listener);
+  return () => ipcRenderer.removeListener("hold-dictate-event", listener);
+};
+api.onHoldDictateStatus = (fn) => {
+  const listener = (_, status) => fn(status);
+  ipcRenderer.on("hold-dictate-status", listener);
+  return () => ipcRenderer.removeListener("hold-dictate-status", listener);
 };
 // The person touched, clicked or pressed a key inside a custom view: { frame } is that view's id.
 // The main process says so only for real input in that frame (desktop/main.mjs, "frame-gesture").

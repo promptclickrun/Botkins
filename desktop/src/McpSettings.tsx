@@ -22,10 +22,10 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { Credential, Credentials, McpServer, McpServerInput, State } from "./types";
+import type { BackgroundSyncSetting, Credential, Credentials, McpServer, McpServerInput, State } from "./types";
 import { when } from "./wikiModel";
 import { useAsk } from "./Pages";
-import { Group, Sheet, errorText } from "./SettingsRows";
+import { Group, Sheet, SwitchRow, canSetBackgroundSync, errorText } from "./SettingsRows";
 import { stopCancel } from "./SkillsSettings";
 import MacTools from "./MacTools";
 import { CatalogSheet, supportsMcpCatalog } from "./McpCatalog";
@@ -33,6 +33,8 @@ import SavedCredentials, { CredentialsIntro } from "./SavedCredentials";
 import "./integrations.css";
 
 const api = window.botkins;
+
+export { canSetBackgroundSync };
 
 /** "a", "a and b", "a, b and c". */
 export const listText = (items: string[]) => (items.length < 2 ? items.join("") : items.slice(0, -1).join(", ") + " and " + items.at(-1));
@@ -152,6 +154,7 @@ export default function McpSettings({ state, credentials }: { state: State; cred
     </span>
   );
   const on = servers.filter((s) => s.enabled).length;
+  const canBgSync = canSetBackgroundSync(state);
   const vaultNote = (
     <>
       Keys and sign-ins are encrypted on this computer and never shown again.{" "}
@@ -242,11 +245,25 @@ export default function McpSettings({ state, credentials }: { state: State; cred
                     <span className="int-origin">
                       {s.type === "stdio" ? "Local" : s.type === "sse" ? "Remote · SSE" : "Remote"}
                       {method && " · " + method}
+                      {s.backgroundSync === "deny" && " · Interactive only"}
                     </span>
                   </span>
                   <small className="int-mono int-line" title={summary}>
                     {summary}
                   </small>
+                  {canBgSync && (
+                    <small className="int-note">
+                      {"Background sync: " + (s.backgroundSync === "deny" ? "Deny" : "Allow")}
+                      <button
+                        type="button"
+                        className="set-link int-more"
+                        aria-label={(s.backgroundSync === "deny" ? "Allow" : "Deny") + " background sync for " + s.name}
+                        onClick={() => void run(() => api.setBackgroundSync("mcp", s.id, s.backgroundSync === "deny" ? "allow" : "deny"))}
+                      >
+                        {s.backgroundSync === "deny" ? "Allow" : "Deny"}
+                      </button>
+                    </small>
+                  )}
                   {auth &&
                     (waiting ? (
                       <small className="int-note int-auth" role="status">
@@ -339,6 +356,7 @@ export default function McpSettings({ state, credentials }: { state: State; cred
       {editing && (
         <ServerSheet
           server={editing.server}
+          canBgSync={canBgSync}
           close={() => setEditing(null)}
           saved={(name) => {
             setEditing(null);
@@ -618,8 +636,9 @@ const METHODS: { id: Method; label: string; hint: string }[] = [
 ];
 
 /** Add server / Edit server. Secret values are write-only: the form says a value is saved and offers to replace it. */
-function ServerSheet({ server, close, saved }: { server?: McpServer; close: () => void; saved: (name: string) => void }) {
+function ServerSheet({ server, canBgSync, close, saved }: { server?: McpServer; canBgSync: boolean; close: () => void; saved: (name: string) => void }) {
   const [name, setName] = useState(server?.name ?? "");
+  const [backgroundSync, setBackgroundSync] = useState<BackgroundSyncSetting>(server?.backgroundSync === "deny" ? "deny" : "allow");
   const [remote, setRemote] = useState(server ? server.type !== "stdio" : false);
   const [transport, setTransport] = useState<"http" | "sse">(server?.type === "sse" ? "sse" : "http");
   const [command, setCommand] = useState(server?.command ?? "");
@@ -684,6 +703,7 @@ function ServerSheet({ server, close, saved }: { server?: McpServer; close: () =
         name: name.trim(),
         type: remote ? transport : "stdio",
         enabled: server?.enabled ?? true,
+        ...(canBgSync && { backgroundSync }),
         ...(remote
           ? { url: url.trim(), ...remoteAuth() }
           : {
@@ -931,6 +951,16 @@ function ServerSheet({ server, close, saved }: { server?: McpServer; close: () =
             <small className="int-hint">A full path. Leave empty to use the bot's own folder.</small>
           </label>
         </>
+      )}
+      {canBgSync && (
+        <div className="int-field">
+          <SwitchRow
+            label="Background sync"
+            help="Allow proactive sweeps, unattended routines, and upkeep passes to read this server. Deny keeps it working in interactive chats."
+            checked={backgroundSync !== "deny"}
+            onChange={(on) => setBackgroundSync(on ? "allow" : "deny")}
+          />
+        </div>
       )}
       {(!remote || method === "key" || method === "headers" || method === "oauth") && (
         <p className="int-hint int-secret-note">Keys and sign-ins are encrypted on this computer and never shown again.</p>

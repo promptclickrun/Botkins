@@ -1,7 +1,7 @@
 // The computer's own notifications (its Settings › Notifications): what it alerts about, and quiet
 // hours. These are the computer's alerts, not this phone's, so they sit in a group of their own.
 import DateTimePicker from "@react-native-community/datetimepicker";
-import { AlarmClock, BellOff, BellRing, CircleHelp, MessageCircle, Repeat } from "lucide-react-native";
+import { AlarmClock, BellOff, BellRing, CircleHelp, Mail, MessageCircle, Repeat } from "lucide-react-native";
 import { useState } from "react";
 import { Platform, View } from "react-native";
 import type { NotificationSettings } from "@/link/types";
@@ -23,6 +23,7 @@ export function ComputerAlerts() {
   const [picking, setPicking] = useState<"from" | "to">();
   const canTest = useCapability("maintenance-v1");
   const canRemind = useCapability("proactive-team-v1");
+  const canGoalLetters = useCapability("goal-workspaces-v1");
   if (!alerts) return null;
   // The computer takes the whole setting at once.
   const set = (patch: Partial<NotificationSettings>) => void hold(patch, () => api.setPreferences({ notifications: { ...alerts, ...patch } }));
@@ -72,6 +73,17 @@ export function ComputerAlerts() {
             disabled={!canRemind || !online}
             onToggle={(reminders) => set({ reminders })}
           />
+          {canGoalLetters && (
+            <Row
+              leading={<IconTile icon={Mail} color={colors.ink2} />}
+              title="Goal Briefing Letters"
+              subtitle="Opt-in alert when an overnight Goal Briefing Letter arrives"
+              subtitleLines={2}
+              toggled={alerts.goalLetters === true}
+              disabled={!online}
+              onToggle={(goalLetters) => set({ goalLetters })}
+            />
+          )}
           <Row
             leading={<IconTile icon={BellRing} color={colors.ink2} />}
             title="Send test"

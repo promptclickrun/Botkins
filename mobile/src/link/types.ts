@@ -225,8 +225,8 @@ export type Bot = {
   skillsOff?: string[];
   mcpOff?: string[];
   teamwork?: boolean;
-  /** Self-improvement: only an off is kept; on is the default (the computer's desktop/hill-climber.mjs). */
-  learning?: { on?: false; report?: false; maxChanges?: number; protectedSkills?: string[] };
+  /** Self-improvement and background upkeep: only overrides are kept; on is the default (the computer's desktop/hill-climber.mjs, desktop/upkeep.mjs). */
+  learning?: { on?: false; report?: false; maxChanges?: number; protectedSkills?: string[]; upkeep?: false; upkeepLimit?: number; passes?: Record<string, false> };
   /** Skills this bot's self-improvement wrote for itself: in its sessions only, never in a template or a copy. */
   learnedSkills?: { name: string; description: string; instructions: string; at?: string }[];
   avatar?: BotAvatarSpec;
@@ -1559,6 +1559,189 @@ export type SpaceContent = {
 };
 export type PanelStart = "checklist" | "tracker" | "chart" | "table" | "notes" | "app";
 export type SpaceShareInput = { access: SpaceAccess; grants?: { id: string; can: "view" | "edit" }[]; teamCan?: "view" | "edit" };
+export type ProvenanceSource =
+  | { type: "chat"; chatId: string; message: number; messageTime: number; botId: string; runId?: string }
+  | { type: "import"; importId: string; provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar"; file?: string; line?: number }
+  | { type: "legacy"; file: "MEMORY.md" | "USER.md" | "AGENTS.md" | "IDENTITY.md" | "proactive.instructions"; line: number; botId: string }
+  | { type: "derived"; from: string[] }
+  | { type: "tool"; tool: string; evidenceId: string; at: number; url?: string };
+
+export type CardProvenance = {
+  rationale: string;
+  evidence: ProvenanceSource[];
+};
+
+export type FeedBriefState = {
+  text: string;
+  updatedAt: number;
+};
+
+export type FeedBriefSaveResult = FeedBriefState & {
+  changed: boolean;
+  queued: boolean;
+};
+
+export type GoalLetterSummary = {
+  latestBriefDate: string;
+  latestBriefTitle: string;
+  latestBriefPreview: string;
+  latestBriefNextStep?: string;
+  latestBriefRead: boolean;
+  unreadBriefCount: number;
+  briefCount: number;
+};
+
+export type GoalStudyState = {
+  version?: number;
+  goalId?: string;
+  botId?: string;
+  updatedAt?: number;
+  standing?: string;
+  category?: string;
+  focus?: string;
+  mastery?: string;
+  mode?: string;
+  nextStep?: string;
+  nextReviewAt?: number | null;
+  rationale?: string;
+  valueContext?: string;
+  lastStudiedAt?: number;
+  lastLetterDate?: string | null;
+  lastLetterAt?: number | null;
+};
+
+export type GoalProgressEntry = {
+  id: string;
+  v?: number;
+  kind: string;
+  text: string;
+  confidence?: number;
+  sensitivity?: "normal" | "sensitive";
+  tags?: string[];
+  source?: ProvenanceSource;
+  by?: string;
+  bots?: string[];
+  observedAt?: number;
+  createdAt: number;
+  updatedAt?: number;
+};
+
+export type GoalBriefLetter = {
+  date: string;
+  filename: string;
+  title: string;
+  preview: string;
+  nextStep?: string;
+  bytes: number;
+  updatedAt?: number;
+  archived?: boolean;
+  read: boolean;
+  readAt?: number | null;
+  content?: string;
+};
+
+export type GoalNoteFile = {
+  path: string;
+  bytes: number;
+  updatedAt: number;
+  content?: string;
+};
+
+export type GoalBinaryFile = {
+  path: string;
+  bytes: number;
+  updatedAt: number;
+};
+
+export type GoalSubgoalSummary = {
+  id: string;
+  botId?: string;
+  spaceId?: string;
+  parentGoalId?: string;
+  title: string;
+  body?: string;
+  status: BoardItem["status"];
+  category?: string;
+  progressCount: number;
+  lastProgressAt: number | null;
+  createdAt?: number;
+  updatedAt: number;
+};
+
+export type GoalWorkspaceDetail = {
+  goal: BoardItem;
+  subgoals: GoalSubgoalSummary[];
+  latestBrief: GoalLetterSummary | null;
+  exists: boolean;
+  goalId: string;
+  goalMd: string;
+  study: GoalStudyState | null;
+  progress: { total: number; entries: GoalProgressEntry[] };
+  briefs: GoalBriefLetter[];
+  archivedBriefCount: number;
+  unreadBriefCount: number;
+  notes: { totalBytes: number; files: GoalNoteFile[] };
+  files: { totalBytes: number; files: GoalBinaryFile[] };
+};
+
+export type GoalCreateInput = {
+  title: string;
+  body?: string;
+  category?: string;
+  parentGoalId?: string;
+  linkedRoutineIds?: string[];
+  spaceId?: string;
+  botId?: string;
+  links?: { url: string; title?: string }[];
+  goalMd?: string;
+};
+
+export type GoalReadOptions = {
+  progressLimit?: number;
+  briefLimit?: number;
+  includeBriefContent?: boolean;
+  includeArchivedBriefs?: boolean;
+  notesLimit?: number;
+  includeNoteContent?: boolean;
+  filesLimit?: number;
+};
+
+export type GoalProgressAddInput = {
+  text: string;
+  tags?: string[];
+  sensitivity?: "normal" | "sensitive";
+  source?: ProvenanceSource;
+  botId?: string;
+};
+
+export type GoalProgressAddResult = {
+  entry: GoalProgressEntry;
+  progressCount: number;
+  lastProgressAt: number;
+};
+
+export type GoalLeadEntry = {
+  id: string;
+  v?: number;
+  kind: "goal-lead";
+  botId?: string;
+  text: string;
+  title: string;
+  rationale: string;
+  confidence: number;
+  category?: string;
+  evidence?: ProvenanceSource[];
+  whatWouldConfirm?: string[];
+  whatWouldReject?: string[];
+  gentleNextMoment?: string;
+  leadState: "pending" | "offered" | "converted" | "dismissed";
+  createdAt: number;
+  updatedAt: number;
+  offeredAt?: number;
+  resolvedAt?: number;
+  convertedGoalId?: string;
+};
+
 export type BoardItem = {
   id: string;
   botId: string;
@@ -1567,11 +1750,39 @@ export type BoardItem = {
   body: string;
   links?: { url: string; title: string }[];
   category?: string;
-  status: "open" | "done" | "cleared";
+  /** Optional space ID when the item lives in a space. */
+  spaceId?: string;
+  /** Optional level-1 parent goal ID (strictly 1 level deep). */
+  parentGoalId?: string;
+  /** Linked routine IDs working toward this goal. */
+  linkedRoutineIds?: string[];
+  /** Count of §4 progress entries in `<data>/goals/<id>/progress.jsonl`. */
+  progressCount?: number;
+  /** Epoch ms of the most recent progress entry. */
+  lastProgressAt?: number;
+  /** Number of level-1 subgoals under this top-level goal. */
+  subgoalCount?: number;
+  /** Summary of the latest Goal Briefing Letter and unread count. */
+  latestBrief?: GoalLetterSummary | null;
+  status: "open" | "done" | "cleared" | "retired";
   answer?: "yes" | "goal";
   read: boolean;
   rating?: "up" | "down";
   snoozedUntil?: number;
+  /** Optional deadline timestamp in epoch ms. */
+  deadlineAt?: number;
+  /** Optional expiry timestamp in epoch ms (ideas default to 14 days). */
+  expiresAt?: number;
+  /** When an idea was quietly retired. */
+  retiredAt?: number;
+  /** Why an idea was quietly retired (expired, task_done, task_cancelled, event_passed). */
+  retiredReason?: string;
+  /** Linked task ID for early idea auto-retire. */
+  linkedTaskId?: string;
+  /** Linked calendar event timestamp in epoch ms for early idea auto-retire. */
+  linkedEventAt?: number;
+  /** Why this card appeared, using unified provenance sources. */
+  provenance?: CardProvenance;
   /** A proactive alert's run and its actions ("proactive-team-v1"), as on a chat message. */
   proactiveRunId?: string;
   alert?: ProactiveAlert;
@@ -1713,11 +1924,17 @@ export type Project = {
 export type McpAuth =
   | { type: "none" | "header" }
   | { type: "oauth"; signedIn: boolean; needsSignIn?: boolean; signingIn: boolean; expiresAt?: number; canRenew: boolean; scope?: string; issuer?: string; clientId?: string; clientSecret: boolean };
+export type BackgroundSyncSetting = "allow" | "deny";
+export type BackgroundSyncSettings = {
+  mac?: { imessage?: BackgroundSyncSetting; mail?: BackgroundSyncSetting };
+  composio?: Record<string, BackgroundSyncSetting>;
+};
 export type McpServer = {
   id: string;
   name: string;
   type: "stdio" | "http" | "sse";
   enabled: boolean;
+  backgroundSync?: BackgroundSyncSetting;
   command?: string;
   args?: string[];
   /** Names only, never values. */
@@ -1733,6 +1950,7 @@ export type McpServerInput = {
   name: string;
   type: "stdio" | "http" | "sse";
   enabled?: boolean;
+  backgroundSync?: BackgroundSyncSetting;
   command?: string;
   args?: string[];
   /** null keeps the stored value. */
@@ -1790,6 +2008,8 @@ export type NotificationSettings = {
   requests: boolean;
   /** One plain reminder when something is left waiting on a person, with no model. On from the start. Missing on a computer without "proactive-team-v1". */
   reminders?: boolean;
+  /** Opt-in alerts when an overnight Goal Briefing Letter arrives ("goal-workspaces-v1"). Defaults to off. */
+  goalLetters?: boolean;
   quietHours: { enabled: boolean; from: string; to: string };
   bots?: BotNotificationFilter;
   mutedBots?: string[];
@@ -1821,6 +2041,8 @@ export type Preferences = {
   router?: RouterSetting;
   /** The Default compaction model ("compaction-models-v1"): compact-on-resume uses it before falling back to the chat's model. */
   compactionModel?: ModelChoice;
+  /** The Default upkeep model ("upkeep-v1"): background upkeep passes use it before falling back to each bot's cheap model. */
+  upkeepModel?: ModelChoice;
   /** The Backup model ("model-failover-v1"): a turn goes on with it when its model reaches a usage limit or its provider signs out. */
   backupModel?: ModelChoice;
   appearance: Appearance;
@@ -1887,6 +2109,10 @@ export type Preferences = {
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures. Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;
+  /** On (the default): background upkeep passes run on this computer. Each bot has its own switch too. Missing on an older computer. */
+  upkeep?: boolean;
+  /** On (the default): inject owner continuity prompt parts such as alignment synthesis. Set to "off" to suppress them cleanly. */
+  continuityParts?: "on" | "off";
   /** Changes one self-improvement review may make, for bots without their own number (1 to 10). Missing until set or on an older computer. */
   selfImprovementMaxChanges?: number;
   /** Turns between a chat's summaries into a new title, on the Default routines model: 5 to 30, or 0 for off. Missing on an older computer. */
@@ -1922,6 +2148,8 @@ export type Preferences = {
   pricing?: { overrides?: Record<string, { input: number; output: number; cacheRead?: number; cacheWrite?: number }> };
   /** Tools that run in Botkins on a Mac, switched there only: iMessage and Mail. Missing on an older computer or one that isn't a Mac. */
   macTools?: { imessage?: DeviceLevel; mail?: DeviceLevel };
+  /** Per-connector Background Sync ("background-sync-v1"): allow (default when omitted) or deny for Mac sources and Composio toolkits. */
+  backgroundSync?: BackgroundSyncSettings;
   /** Model used by headless Claude Code artifact sub-runs. */
   claudeArtifactModel?: "haiku" | "sonnet" | "opus";
 };
@@ -2207,7 +2435,66 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
   };
 };
 export type ProactivePart = { chatMode?: "main" | "new"; enabled: boolean; bots: Record<string, ProactiveBot | undefined> };
-export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "silenced" | "failed"; runId: string; said?: string; stage?: "term" | "model" | "error"; matched?: string };
+export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "silenced" | "held" | "failed"; runId: string; said?: string; stage?: "term" | "model" | "error"; matched?: string };
+export type ProactiveTraceSource = { tool: string; evidenceId: string; url?: string };
+export type ProactiveTraceVerification = {
+  status?: string;
+  evidenceId?: string;
+  pending?: boolean;
+  rechecked?: boolean;
+};
+export type ProactiveTraceCandidate = {
+  id: string;
+  status: "selected" | "held" | "silenced" | "deduped" | "outranked" | "rejected";
+  method?: string;
+  refs?: string[];
+  score?: number;
+  verification?: ProactiveTraceVerification;
+  filter?: string;
+  reason?: string;
+};
+export type ProactiveTraceFilter = {
+  name: string;
+  result: "pass" | "hold" | "drop" | "defer";
+  count?: number;
+  stage?: string;
+  reason?: string;
+};
+export type ProactiveTrace = {
+  v: 1;
+  id: string;
+  kind: "trace";
+  text: string;
+  confidence: number;
+  sensitivity: string;
+  source: { type: "tool"; url?: string };
+  by: string;
+  bots: string[];
+  createdAt: string;
+  observedAt: string;
+  updatedAt: string;
+  runId: string;
+  person: string;
+  wakeReason: "signal" | "signals" | "sweep" | "check" | "context" | "review" | "scheduled" | "manual" | "retry";
+  sources: ProactiveTraceSource[];
+  candidates: ProactiveTraceCandidate[];
+  filters: ProactiveTraceFilter[];
+  outcome: "alerted" | "silent" | "silenced" | "held" | "deferred" | "failed";
+  delivery?: { to?: "chat" | "feed"; chatId?: string; itemId?: string };
+};
+export type ProactiveTraceQuery = {
+  runId?: string;
+  itemId?: string;
+  cardId?: string;
+  chatId?: string;
+  query?: string;
+  topic?: string;
+  date?: string;
+  outcome?: string;
+  since?: string | number;
+  until?: string | number;
+  limit?: number;
+};
 export type ChannelKind = "slack" | "telegram" | "discord" | "imessage";
 export type ChannelDmPolicy = "pairing" | "allowlist" | "open" | "off";
 export type ChannelGroupMode = "mention" | "all";
@@ -2634,7 +2921,7 @@ export type Parts = {
   skills: { folders: { id: string; path: string }[]; plugins: { id: string; path: string }[]; disabled: string[] };
   templates: BotTemplate[];
   /** Each number goes up when what it names changes. `artifacts` (what bots made, "artifacts-v1") is missing on a computer without that index. */
-  revs: { wiki: number; providers: number; artifacts?: number };
+  revs: { wiki: number; providers: number; artifacts?: number; feedBrief?: number };
   /** The credentials saved or linked on the computer (never their values). */
   credentials?: Credential[];
   /** Choices made on the computer about what phones may do. */
@@ -2879,6 +3166,7 @@ export type PushPrefs = {
   activities: boolean;
   updates?: boolean;
   spaces?: boolean;
+  goalLetters?: boolean;
   bots?: BotNotificationFilter;
   mutedBots?: string[];
 };
@@ -3294,6 +3582,12 @@ export type Calls = {
    * what the alert was about back for a day. Only the person the alert was for has it; anyone else is told it is gone.
    */
   proactiveAct(botId: string, runId: string, action: "take" | "later"): { chatId?: string; until?: number };
+  /** Sets per-connector Background Sync ("background-sync-v1", owner only). */
+  setBackgroundSync(kind: "mcp" | "mac" | "composio", target: string, setting: BackgroundSyncSetting): void;
+  /** Queries proactive run traces for a bot ("proactive-traces-v1", owner only). */
+  proactiveTraces(botId: string, query?: ProactiveTraceQuery): ProactiveTrace[];
+  /** Looks up one proactive run trace by runId or trace id ("proactive-traces-v1", owner only). */
+  proactiveTrace(botId: string, runId: string): ProactiveTrace | null;
   botMemory(botId: string): string;
   setBotMemory(botId: string, text: string): void;
   /** A bot's profile files, the owner's alone. Needs "bot-profile-files-v1". */
@@ -3303,9 +3597,17 @@ export type Calls = {
    * refuses with a sentence that says to reload. Needs "bot-profile-files-v1".
    */
   setBotProfile(botId: string, file: BotProfileFileName, previous: string, text: string): { file: BotProfileFileName; text: string };
+  /** A bot's compiled voice context digest, the owner's alone. Needs "bot-voice-context-v1". */
+  botVoiceContext(botId: string): BotVoiceContext;
+  /** Rebuilds a bot's compiled voice context digest now. Owner-only; needs "bot-voice-context-v1". */
+  rebuildBotVoiceContext(botId: string): BotVoiceContext & { rebuilt?: boolean };
   /** What a bot learned, and its switch. Needs "self-improvement-v1". */
   botLearning(botId: string): BotLearning;
   setBotLearning(botId: string, patch: LearningPatch): BotLearning;
+  /** Background upkeep runs, undo, and stop. Needs "upkeep-v1". */
+  upkeepRuns(botId?: string, limit?: number): UpkeepRunsView;
+  upkeepUndo(promoteId: string): UpkeepUndoResult;
+  upkeepStop(botId?: string): UpkeepStopResult;
   saveTemplate(botId: string, name?: string): string;
   deleteTemplate(id: string): void;
   /** A template, or a bot as one, as the text of its file. Needs "files-v1". */
@@ -3381,8 +3683,8 @@ export type Calls = {
   respond(requestId: string, answer: RequestAnswer): void;
   clearApprovals(chatId?: string): void;
   models(): ModelInfo[];
-  /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"), "backup" the Backup model and "botBackup" a bot's own ("model-failover-v1"); null clears them. */
-  setModel(scope: "global" | "routines" | "subagents" | "compaction" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
+  /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"), "upkeep" the Default upkeep model ("upkeep-v1"), "backup" the Backup model and "botBackup" a bot's own ("model-failover-v1"); null clears them. */
+  setModel(scope: "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
   /** Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first. */
   modelHolds(): ModelHold[];
   /** Ends one hold early, by its key (the owner's); answers the holds left. */
@@ -3515,6 +3817,26 @@ export type Calls = {
   refreshPanel(id: string): void;
   changePanel(id: string, action: "delete" | "hide" | "show" | "small" | "wide" | "tall" | "earlier" | "later"): void;
   boardAct(id: string, action: "read" | "unread" | "clear" | "done" | "reopen" | "yes" | "goal" | "notToday" | "up" | "down" | "delete", value?: string): string | undefined;
+  /** Reads this person's steerable Feed Brief ("feed-brief-v1"). */
+  feedBrief(): FeedBriefState;
+  /** Saves this person's steerable Feed Brief ("feed-brief-v1") and queues one fresh Feed post when text changed. */
+  setFeedBrief(text: string): FeedBriefSaveResult;
+  /** Creates a top-level goal or 1-level subgoal ("goal-workspaces-v1"). */
+  goalCreate(input: GoalCreateInput): BoardItem;
+  /** Reads a goal's board record, subgoals, study state, progress, letters, notes and files ("goal-workspaces-v1"). */
+  goalRead(goalId: string, options?: GoalReadOptions): GoalWorkspaceDetail;
+  /** Appends a §4 provenance progress entry to a goal workspace ("goal-workspaces-v1"). */
+  goalProgressAdd(goalId: string, input: GoalProgressAddInput): GoalProgressAddResult;
+  /** Saves a goal's GOAL.md brief ("goal-workspaces-v1"). */
+  goalDocSave(goalId: string, content: string): { goalId: string; path: string; bytes: number };
+  /** Saves a markdown note inside a goal workspace ("goal-workspaces-v1"). */
+  goalNoteSave(goalId: string, name: string, content: string): { goalId: string; name: string; bytes: number; totalBytes: number };
+  /** Marks a Goal Briefing Letter as read or unread ("goal-workspaces-v1"). */
+  goalLetterRead(goalId: string, date: string, read?: boolean): { goalId: string; date: string; read: boolean; readAt: number | null; unreadCount: number };
+  /** Lists owner-only inferred goal leads ("goal-workspaces-v1"). */
+  goalLeads(botId?: string | null, includeResolved?: boolean): GoalLeadEntry[];
+  /** Converts or dismisses an inferred goal lead ("goal-workspaces-v1"). */
+  goalLeadRespond(botId: string, leadId: string, decision: "convert" | "dismiss", options?: { category?: string; title?: string; body?: string; parentGoalId?: string }): { lead: GoalLeadEntry; goal?: BoardItem };
   skills(): { skills: SkillInfo[] };
   readSkill(name: string): SkillDetail;
   saveSkill(skill: { name: string; description: string; instructions: string; original?: string }): string;
@@ -4003,12 +4325,84 @@ export type WikiVersion = { id: string; time: number; by: string };
 export type BotProfileFileName = "AGENTS.md" | "USER.md" | "IDENTITY.md" | "TOOLS.md" | "PROACTIVE_PREFERENCES.md";
 /** A bot's profile files as `botProfile` answers them: each with what it is for, its text, and a sentence when it can't be read. */
 export type BotProfileFiles = { maxBytes: number; files: { file: BotProfileFileName; purpose: string; text: string; error?: string }[] };
+/** A bot's compiled voice context digest (desktop/voice-context.mjs). */
+export type BotVoiceContext = {
+  body: string;
+  generatedAt: string | null;
+  formatVersion: number | null;
+  bytes: number;
+  maxBytes: number;
+  stale: boolean;
+  building: boolean;
+  sourceKeys: string[];
+  lastError: string | null;
+};
 
 /** A pattern of friction a bot noted and has not reviewed yet (the computer's desktop/hill-climber.mjs). */
 export type LearningPattern = { key: string; kind: "correction" | "preference" | "tool_failure" | "error"; count: number; chats: string[]; first: string; last: string; samples: string[]; rule?: boolean; costly?: boolean };
 /** A change a bot made to improve, with its verdict: keep, revert or wait while it is watched; kept or reverted once decided. */
 export type LearningChange = { id: string; at: string; target: string; change: string; undo?: string; scope: "own" | "shared"; verdict: "keep" | "revert" | "wait" | "kept" | "reverted"; reason?: string; note?: string };
-/** A bot's self-improvement, as `botLearning` answers it. */
+/** One registered upkeep pass and its status for a bot. */
+export type UpkeepPassInfo = { id: string; scopes: ("bot" | "owner")[]; cadence: string; enabled: boolean; lastRun: string | null };
+/** A currently running upkeep pass. */
+export type UpkeepActiveRun = { passId: string; botId: string | null; startedAt: string; trigger: string };
+/** One summarized change in a promoted upkeep run. */
+export type UpkeepRunChange = { target: string; op: string; summary: string };
+/** One file target touched by an upkeep run. */
+export type UpkeepRunTarget = { path: string; op: string; created: boolean };
+/** One entry in the background upkeep ledger as returned to the Learning inspector. */
+export type UpkeepRun = {
+  promoteId: string;
+  runId: string;
+  passId: string;
+  botId: string | null;
+  scope: string;
+  at: string;
+  status: string;
+  reason: string | null;
+  summary: string;
+  model: string;
+  cost: number;
+  recovered: boolean;
+  undone: boolean;
+  canUndo: boolean;
+  changes: UpkeepRunChange[];
+  targets: UpkeepRunTarget[];
+};
+/** Full upkeep status and recent runs for a bot or the owner scope (`upkeepRuns`). */
+export type UpkeepRunsView = {
+  scope: string;
+  botId: string | null;
+  enabled: boolean;
+  globalEnabled: boolean;
+  botEnabled: boolean;
+  onBattery: boolean;
+  running: boolean;
+  activePass: UpkeepActiveRun | null;
+  dailySpendUsd: number;
+  dailyCapUsd: number;
+  capReached: boolean;
+  quietRunsToday: number;
+  quietMaxPerDay: number;
+  upkeepModel: ModelChoice | null;
+  passes: UpkeepPassInfo[];
+  runs: UpkeepRun[];
+};
+/** Result of `upkeepUndo(promoteId)`. */
+export type UpkeepUndoResult = { ok: boolean; promoteId?: string; restored?: string[]; revertedOps?: number; reason?: string };
+/** Result of `upkeepStop(botId?)`. */
+export type UpkeepStopResult = { stopped: { passId: string; botId: string | null }[]; id?: string; name?: string };
+/** A content-free repair thread record (the computer's desktop/hill-climber.mjs). */
+export type RepairThread = {
+  id: string;
+  label: string;
+  openedAt: string;
+  status: string;
+  closedAt?: string;
+  changed?: string;
+  source?: { type: string; chatId?: string; message?: number; messageTime?: number }[];
+};
+/** A bot's self-improvement and background upkeep view, as `botLearning` answers it. */
 export type BotLearning = {
   id: string;
   name: string;
@@ -4026,11 +4420,100 @@ export type BotLearning = {
   recent: LearningChange[];
   lastRetro?: { at: string; mode: "quick" | "full"; reasons: string[]; status: string; changes?: number; error?: string };
   reviewedThrough?: string;
+  /** Background upkeep fields ("upkeep-v1"). */
+  upkeep?: boolean;
+  upkeepHostOn?: boolean;
+  upkeepLimit?: number | null;
+  upkeepLimitFrom?: "bot" | "computer" | "default";
+  passes?: Record<string, false>;
+  upkeepRunning?: boolean;
+  upkeepActivePass?: UpkeepActiveRun | null;
+  upkeepOnBattery?: boolean;
+  upkeepDailyCap?: number;
+  upkeepSpendToday?: number;
+  upkeepBudgetReached?: boolean;
+  upkeepRuns?: UpkeepRun[];
+  upkeepPasses?: UpkeepPassInfo[];
+  openRepairs?: RepairThread[];
+  repairs?: RepairThread[];
 };
-/** A skill a bot's self-improvement wrote for itself, with the verdict of its latest change. */
-export type LearnedSkill = { name: string; description: string; instructions: string; at?: string; verdict?: "watching" | "kept" | "reverted"; changeId?: string };
-/** What setBotLearning changes: only what it names. maxChanges null goes back to the computer's default. */
-export type LearningPatch = { on?: boolean; report?: boolean; maxChanges?: number | null; forgetSkill?: string; reset?: true };
+/** A §4.2 provenance reference attached to a learned skill's measure.evidence. */
+export type SkillEvidenceSource =
+  | { type: "chat"; chatId: string; message: number; messageTime: number; botId: string; runId?: string }
+  | { type: "tool"; tool: string; evidenceId: string; at: number }
+  | { type: "import"; importId: string; provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar"; file?: string; line?: number }
+  | { type: "legacy"; file: "MEMORY.md" | "USER.md" | "AGENTS.md" | "IDENTITY.md" | "proactive.instructions"; line: number; botId: string }
+  | { type: "derived"; from: string[] };
+/** Measurement metadata stored on bot.learnedSkills[i].measure (§4, §9). */
+export type SkillMeasure = {
+  evidence: SkillEvidenceSource[];
+  proxy: string;
+  successCriterion: string;
+  windowDays: number;
+  reviewAfter: string;
+  status: "trial" | "kept" | "retired";
+  rationale: string;
+};
+/** Proxy-metric trend computed from Hill Climber's friction ledger. */
+export type SkillTrend = {
+  verdict: "keep" | "revert" | "wait";
+  reason: string;
+  metric: "watched" | "friction";
+  beforeRate: number | null;
+  afterRate: number | null;
+  beforeCount: number;
+  afterCount: number;
+  beforeTurns: number;
+  afterTurns: number;
+  minTurns: number;
+  summary: string;
+};
+/** Resolved evidence link for the Learning inspector (clickable when the owner chat message still exists). */
+export type SkillEvidenceLink =
+  | {
+      type: "chat";
+      chatId: string;
+      chatTitle?: string;
+      message: number;
+      messageTime: number;
+      botId: string;
+      runId?: string;
+      available: boolean;
+      status?: string;
+    }
+  | {
+      type: "tool" | "import" | "legacy" | "derived";
+      label: string;
+      available: false;
+    };
+/** A skill a bot's self-improvement wrote for itself, with measurement metadata, trend and evidence links. */
+export type LearnedSkill = {
+  name: string;
+  description: string;
+  instructions: string;
+  at?: string;
+  updatedAt?: string;
+  measure?: SkillMeasure;
+  trend?: SkillTrend;
+  evidenceLinks?: SkillEvidenceLink[];
+  nextReview?: string | null;
+  verdict?: "watching" | "kept" | "reverted";
+  changeId?: string;
+};
+/** What setBotLearning changes: only what it names. maxChanges or upkeepLimit null goes back to the default. */
+export type LearningPatch = {
+  on?: boolean;
+  report?: boolean;
+  maxChanges?: number | null;
+  upkeep?: boolean;
+  upkeepLimit?: number | null;
+  passes?: Record<string, boolean>;
+  forgetSkill?: string;
+  keepSkill?: string;
+  retireSkill?: string;
+  restoreSkill?: string;
+  reset?: true;
+};
 
 /** One side of a model-switch divider: the choice and its label as the model picker names it. */
 export type ModelSwitchSide = { model: string; provider?: string; reasoningEffort?: string; label: string };

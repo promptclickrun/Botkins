@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { backgroundField } from "./startup.mjs";
+import { defaultQuickChat, quickChatField } from "./quick-chat.mjs";
+import { defaultHoldDictate, holdDictateField } from "./hold-dictate.mjs";
 import { DEFAULT_HARNESS, HARNESSES } from "./harness/index.mjs";
 import { AUTO_SUMMARIZE_DEFAULT, autoSummarizeField } from "./summaries.mjs";
 import { maxChangesField } from "./hill-climber.mjs";
@@ -14,10 +16,13 @@ import {
 } from "./tool-defer.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, usageViewsField } from "./link/settings-sync.mjs";
 import { taskFiltersField } from "./link/task-factory.mjs";
+import { backgroundSyncField, defaultBackgroundSync } from "./background-sync.mjs";
 
 export { DEFAULT_TOOL_LOADING, TOOL_LOADING_VALUES, toolLoadingField };
 /** The model meter's choices (Settings › General › Advanced). */
 export const MODEL_METER_VALUES = ["auto", "on", "off"];
+/** Continuity prompt-part injection kill switch (spec §5.3 / §11). */
+export const CONTINUITY_PARTS_VALUES = ["on", "off"];
 /** The Botkins harness's engines (Settings › Harness): "standard" (Pi's libraries, the default) or "next" (providers/botkins/next). */
 export const HARNESS_ENGINE_VALUES = ["standard", "next"];
 
@@ -278,6 +283,10 @@ export const defaultSettings = {
   teamwork: true,
   // Each bot learns from the owner's corrections and its own failures (desktop/hill-climber.mjs). Each bot has its own switch too.
   selfImprovement: true,
+  // Background continuity upkeep runner (desktop/upkeep.mjs). Each bot has its own switch too.
+  upkeep: true,
+  // Personal continuity prompt parts ("on" or "off" kill switch; "off" drops continuity parts without deleting files).
+  continuityParts: "on",
   // Off by default: native desktop computer use via bundled cua-driver (desktop/computer-use.mjs).
   // Owner chats only; turns on curated computer_apps / computer_observe / computer_act / computer_desktop tools.
   computerUse: false,
@@ -323,6 +332,7 @@ export const defaultSettings = {
   // iMessage and Mail as bot tools, on a Mac only: "off", "read" or "interact" each (desktop/mactools.mjs).
   // Changed only by the app's own window (setMacTool), never by a phone.
   macTools: { imessage: "off", mail: "off" },
+  backgroundSync: defaultBackgroundSync(),
   // What runs a turn around the model (desktop/harness): "botkins" (the default, built into
   // Botkins), "pi", "provider" (each provider's own tool), "copilot" (one harness for every plan)
   // or "omp".
@@ -330,6 +340,10 @@ export const defaultSettings = {
   // Model for headless Claude Code artifact sub-runs ("haiku" | "sonnet" | "opus").
   claudeArtifactModel: "haiku",
   background: backgroundField(),
+  // Global Quick Chat launcher shortcut, computer-local (desktop/quick-chat.mjs).
+  quickChat: defaultQuickChat(),
+  // Global hold-to-dictate into any focused app (macOS first, off by default, computer-local).
+  holdDictate: defaultHoldDictate(),
   // Model providers the person switched on or off: { [id]: { enabled } }. A provider that isn't
   // named here is on or off as it comes (desktop/providers). Changed with Workspace.setProviderEnabled.
   providers: {},
@@ -354,6 +368,8 @@ export const defaultSettings = {
     requests: true,
     // One plain nudge when something is left waiting on a person (desktop/reminders.mjs). No model.
     reminders: true,
+    // Opt-in alerts when the nightly goal-study pass writes a new Goal Briefing Letter.
+    goalLetters: false,
     quietHours: { enabled: false, from: "22:00", to: "07:00" },
     bots: { mode: "all", ids: [] },
     mutedBots: [],
@@ -463,6 +479,7 @@ export function changeSettings(settings, patch) {
       case "showRoutineChats":
       case "teamwork":
       case "selfImprovement":
+      case "upkeep":
       case "computerUse":
       case "nativeBrowserPersist":
       case "deviceSimulators":
@@ -532,10 +549,11 @@ export function changeSettings(settings, patch) {
           !value ||
           typeof value !== "object" ||
           Object.keys(n).some(
-            (k) => !["replies", "routines", "requests", "reminders", "quietHours", "bots", "mutedBots"].includes(k),
+            (k) => !["replies", "routines", "requests", "reminders", "goalLetters", "quietHours", "bots", "mutedBots"].includes(k),
           ) ||
           ["replies", "routines", "requests"].some((k) => typeof n[k] !== "boolean") ||
           (n.reminders !== undefined && typeof n.reminders !== "boolean") ||
+          (n.goalLetters !== undefined && typeof n.goalLetters !== "boolean") ||
           typeof n.quietHours.enabled !== "boolean" ||
           !clock.test(n.quietHours.from) ||
           !clock.test(n.quietHours.to)
@@ -565,6 +583,8 @@ export function changeSettings(settings, patch) {
           requests: n.requests,
           // Saved before reminders, it is on.
           reminders: n.reminders !== false,
+          // Goal Briefing Letter notifications stay opt-in.
+          goalLetters: n.goalLetters === true,
           quietHours: {
             enabled: n.quietHours.enabled,
             from: n.quietHours.from,
@@ -633,6 +653,12 @@ export function changeSettings(settings, patch) {
       case "background":
         next.background = backgroundField(value, backgroundField(settings.background));
         break;
+      case "quickChat":
+        next.quickChat = quickChatField(value, quickChatField(settings.quickChat));
+        break;
+      case "holdDictate":
+        next.holdDictate = holdDictateField(value, holdDictateField(settings.holdDictate));
+        break;
       case "proactive":
         next.proactive = proactiveField(value, settings.proactive);
         break;
@@ -672,6 +698,10 @@ export function changeSettings(settings, patch) {
         if (!MODEL_METER_VALUES.includes(value)) throw new Error("Choose auto, on or off for the model meter.");
         next.modelMeter = value;
         break;
+      case "continuityParts":
+        if (!CONTINUITY_PARTS_VALUES.includes(value)) throw new Error("Choose on or off for continuity prompt parts.");
+        next.continuityParts = value;
+        break;
       case "harnessEngine":
         if (!HARNESS_ENGINE_VALUES.includes(value)) throw new Error("Choose standard or next for the Botkins harness engine.");
         next.harnessEngine = value;
@@ -684,6 +714,9 @@ export function changeSettings(settings, patch) {
       case "macTools":
         // A phone can ask for setPreferences, so this one is refused here: only the app's own window may change it.
         throw new Error("iMessage and Mail tools can be changed only in Botkins on the computer, under Settings › MCP servers.");
+      case "backgroundSync":
+        next.backgroundSync = backgroundSyncField(value, settings.backgroundSync);
+        break;
       case "pricing": {
         // Per-model price overrides, USD per 1M tokens: { overrides: { [model]: { input, output, cacheRead?, cacheWrite? } } } (desktop/pricing).
         const overrides = value?.overrides;

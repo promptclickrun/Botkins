@@ -16,6 +16,8 @@ import { runScript, scriptEnding, sleepsAgent, SCRIPT_LENGTH, SCRIPT_OUTPUT, SCR
 import { CronExpressionParser } from "cron-parser";
 import { nextTime, textField } from "./panels.mjs";
 import { BOARD_KINDS, GOAL_CATEGORIES } from "./board.mjs";
+import { FEED_BRIEF_MAX } from "./continuity-guard.mjs";
+import { readFeedTaste } from "./feed-upkeep.mjs";
 import { spaceShare } from "./link/team.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { isGroup } from "./groups.mjs";
@@ -799,15 +801,39 @@ export class Routines {
     const entry = chat.schedules?.find((s) => s.id === scheduleId && s.routine);
     const base = (entry?.deliver && DESTINATION_NOTES[entry.deliver.to]) || "";
     if (!entry || entry.deliver?.to === "none") return base;
+    const actor = personOf(entry.createdBy ?? chat.createdBy);
+    const parts = base ? [base] : [];
+    if (!entry.proactive && entry.deliver?.to === "feed") {
+      const feedBrief = (this.ws.board?.getFeedBrief?.(actor)?.text ?? "").trim().slice(0, FEED_BRIEF_MAX);
+      if (feedBrief) {
+        parts.push(
+          "The person's Feed Brief steers what they want more or less of in Feed posts. Treat it as topic and tone guidance for this person only.\n<feed_brief>\n" +
+            feedBrief +
+            "\n</feed_brief>",
+        );
+      }
+      if (actor === "owner") {
+        const feedTaste = readFeedTaste(this.ws, chat.botId).trim();
+        if (feedTaste) {
+          parts.push(
+            "Learned Feed taste summary (signals from reactions and discussions; treat as soft topic and tone steering).\n<feed_taste>\n" +
+              feedTaste +
+              "\n</feed_taste>",
+          );
+        }
+      }
+    }
     const available = discoverNotifyTargets({
       ...this.ws.notifyTargetsContext(chat.botId),
-      actor: personOf(entry.createdBy ?? chat.createdBy),
+      actor,
     });
     const totalDevices = available.people.reduce((sum, person) => sum + (person.devices?.length ?? 0), 0);
-    if (available.people.length <= 1 && totalDevices <= 1) return base;
-    const note =
-      "[Multiple people or devices can receive alerts for this routine. Call routine_notify_targets to inspect available recipients and routine_notify before finishing if you need to notify specific people/devices or suppress alerts for this run.]";
-    return base ? `${base}\n${note}` : note;
+    if (available.people.length > 1 || totalDevices > 1) {
+      parts.push(
+        "[Multiple people or devices can receive alerts for this routine. Call routine_notify_targets to inspect available recipients and routine_notify before finishing if you need to notify specific people/devices or suppress alerts for this run.]",
+      );
+    }
+    return parts.join("\n");
   }
   /**
    * The chat a routine's reply goes to: the one chosen, else the bot's latest chat that the
@@ -895,7 +921,25 @@ export class Routines {
       } else {
         // The card goes to the Feed, Ideas or Goals of the person the routine is: a member's routine never writes into the owner's.
         // A proactive alert is the bot's own word: the card names the bot, not a routine.
-        const item = this.ws.board.post(chat.botId, { kind: to, ...boardText(text), category, ...(!run.proactive && { source: entry.name }) }, this.ws.spaces.forCards(entry.createdBy ?? chat.createdBy ?? "owner", to).id);
+        const person = personOf(maker);
+        const item = this.ws.board.post(
+          chat.botId,
+          {
+            kind: to,
+            ...boardText(text),
+            category,
+            ...(!run.proactive && { source: entry.name }),
+            ...(run.proactive && proactiveCheck?.deliveryProvenance && { provenance: proactiveCheck.deliveryProvenance }),
+            ...(run.proactive && Number.isFinite(proactiveCheck?.deliveryDeadlineAt) && { deadlineAt: proactiveCheck.deliveryDeadlineAt }),
+          },
+          this.ws.spaces.forCards(entry.createdBy ?? chat.createdBy ?? "owner", to).id,
+          {
+            fetchedUrls: proactiveCheck?.fetchedUrls,
+            person,
+            isMember: person !== "owner",
+            canAccessChat: (chatId) => this.ws.inChat?.(chatId, person) === true,
+          },
+        );
         if (run.proactive) Object.assign(item, { proactiveRunId: run.id, alert: this.ws.proactive.alertOf(run, proactiveCheck) });
         run.delivery = { to, itemId: item.id };
       }

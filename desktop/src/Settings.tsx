@@ -42,7 +42,7 @@ import type { AppUpdate, AppInfo, TelemetryStatus, Bot, MarketAgentTemplate, Pre
 import ModelPicker from "./ModelPicker";
 import ModelHolds from "./ModelHolds";
 import { useModelCatalog } from "./providers";
-import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, CompactOnResumeSettings, BackgroundSettings, HarnessSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
+import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, CompactOnResumeSettings, BackgroundSettings, HarnessSettings, QuickChatSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
 import Usage from "./Usage";
 import FleetSettings from "./FleetSettings";
 import AccessSettings from "./AccessSettings";
@@ -177,6 +177,8 @@ export default function Settings({
   const subagentModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("subagent-models-v1");
   // Compaction has its own default and compact-on-resume window from "compaction-models-v1".
   const compactionModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("compaction-models-v1");
+  // Background upkeep has its own default model from "upkeep-v1".
+  const upkeepModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("upkeep-v1");
   // A Backup model, and the holds it covers, from "model-failover-v1".
   const failover = !state.remote?.using || !!state.remote.using.capabilities?.includes("model-failover-v1");
   const modelCatalog = useModelCatalog();
@@ -448,6 +450,13 @@ export default function Settings({
                   <CompactOnResumeSettings settings={preferences} change={changePreferences} fail={fail} />
                 </Group>
               )}
+              {upkeepModels && !memberHost && (
+                <Group title="Default upkeep model" footer="Background upkeep passes use this model. With none set, each pass uses the cheap model picked from the bot's own model.">
+                  <div className="set-row stacked set-picker">
+                    <ModelPicker scope="upkeep" id={null} value={settings.upkeepModel} bot={bots[0]} openProviders={() => setSection("account")} />
+                  </div>
+                </Group>
+              )}
               {failover && (
                 <Group title="Backup model" footer="When a model reaches its usage limit or its provider signs out, the turn goes on with this one, also in routines, tasks and workflows. It is used only when it can do what the turn needs: its files, tools, browser and computer control, and pictures. With none set, the turn ends and says why.">
                   <div className="set-row stacked set-picker">
@@ -505,6 +514,7 @@ export default function Settings({
           )}
           {section === "running" && (
             <>
+              <QuickChatSettings settings={preferences} change={changePreferences} fail={fail} />
               <BackgroundSettings settings={preferences} change={changePreferences} fail={fail} />
               <TaskSettings settings={preferences} limits={state.taskLimits} change={changePreferences} fail={fail} />
             </>
@@ -567,7 +577,7 @@ export default function Settings({
           {section === "node" && <NodeHostSettings state={state} fail={fail} />}
           {section === "channels" && <ChannelsSettings state={state} />}
           {section === "github" && <GithubSettings state={state} />}
-          {section === "voice" && <VoiceSettings state={state} />}
+          {section === "voice" && <VoiceSettings state={state} preferences={preferences} changePreferences={changePreferences} />}
           {section === "images" && (!state.remote?.using || state.remote.using.capabilities.includes("image-gen-v1") ? <ImageGenSettings providerRevision={state.providers?.revision} fail={fail} /> : <UpdateHost name={state.remote.using.name} hostId={state.remote.using.id} what="choose how it makes pictures from here" />)}
           {section === "usage" && (
             <Usage
@@ -805,6 +815,8 @@ function NotificationPreferences({
   ];
   // One plain reminder for what is left waiting, for each person and their own phones too. No model. Missing on an older computer.
   const reminders = value.reminders;
+  // Opt-in notification when overnight goal study writes a new weekly Goal Briefing Letter.
+  const goalLetters = value.goalLetters;
   const toggleAllowed = (botId: string, on: boolean) => {
     const ids = new Set(botsFilter.ids);
     if (on) ids.add(botId);
@@ -824,6 +836,7 @@ function NotificationPreferences({
           <SwitchRow key={key} label={label} help={hint} checked={value[key] as boolean} onChange={(on) => set({ [key]: on })} />
         ))}
         {reminders !== undefined && <SwitchRow label="Reminders" help="Once, when a bot is left waiting on someone." checked={reminders} onChange={(on) => set({ reminders: on })} />}
+        {goalLetters !== undefined && <SwitchRow label="Goal Briefing Letters" help="When overnight study writes a new weekly Goal Briefing Letter." checked={goalLetters} onChange={(on) => set({ goalLetters: on })} />}
       </Group>
       {bots.length > 0 && (
         <Group

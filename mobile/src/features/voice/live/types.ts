@@ -2,9 +2,11 @@
 // keeps the transcript and runs tools. Pure (no React Native), so the tests run the transports
 // against a fake socket and a fake sound module. A transport never logs audio or a token.
 import { type InputMode, MicGate, SPEECH_LEVEL } from "./input";
+import type { LiveStatus } from "../phase";
 
 export type { InputMode } from "./input";
-export type LiveStatus = "connecting" | "listening" | "thinking" | "talking" | "ended";
+/** The phases a live call goes through (`starting`, `listening`, `thinking`, `speaking`), then `ended`. */
+export type { LiveStatus } from "../phase";
 export type Line = { id: string; who: "you" | "bot"; text: string; final: boolean };
 
 /** Runs a tool the voice called and answers with what the voice should hear (a string). */
@@ -134,7 +136,7 @@ export function argsOf(value: unknown): Record<string, unknown> {
 
 /** The transcript, the status and tool calls, the same for every transport. */
 export abstract class LiveBase implements LiveTransport {
-  status: LiveStatus = "connecting";
+  status: LiveStatus = "starting";
   private listeners: { [K in keyof Events]: Set<(value: Events[K]) => void> } = { status: new Set(), inputItem: new Set(), line: new Set(), error: new Set(), level: new Set(), botSound: new Set() };
   private lines = new Map<string, Line>();
   private toolsRunning = 0;
@@ -277,7 +279,7 @@ export abstract class LiveBase implements LiveTransport {
 }
 
 /**
- * The "talking" state from the level of what plays: talking while sound comes out, listening once
+ * The "speaking" state from the level of what plays: speaking while sound comes out, listening once
  * it has been quiet for a moment.
  */
 export class OutputLevel {

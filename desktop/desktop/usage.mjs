@@ -58,15 +58,16 @@ export function outcomeOf(run) {
   if (run.status === "Needs you" && run.detail) return "failed";
   return "finished";
 }
-/** What started a turn: a routine, a task, a workflow, a panel, or a person in a chat. */
+/** What started a turn: a routine, a task, a workflow, a panel, background upkeep, or a person in a chat. */
 export function sourceOf(run) {
+  if (run.upkeep) return "upkeep";
   if (run.scheduleId != null || run.trigger === "scheduled") return "routine";
   if (run.taskId || run.taskReviewId) return "task";
   if (run.workflowRunId) return "workflow";
   if (run.panelId) return "panel";
   return "chat";
 }
-export const SOURCE_LABELS = { chat: "Chats", routine: "Routines", task: "Tasks", workflow: "Workflows", panel: "Panels" };
+export const SOURCE_LABELS = { chat: "Chats", routine: "Routines", task: "Tasks", workflow: "Workflows", panel: "Panels", upkeep: "Upkeep" };
 const median = (list) => {
   if (!list.length) return null;
   const sorted = list.toSorted((a, b) => a - b);
@@ -342,10 +343,12 @@ export function usageFilters({ harness, botId, chatId, billing } = {}) {
   }
   return out;
 }
+const botIdOf = (run, botOf) => (run.chatId ? botOf.get(run.chatId) : undefined) ?? run.botId ?? "";
+
 function matches(run, filters, botOf) {
   if (filters.harness !== undefined && harnessOf(run) !== filters.harness) return false;
   if (filters.chatId !== undefined && run.chatId !== filters.chatId) return false;
-  if (filters.botId !== undefined && (botOf.get(run.chatId) ?? "") !== filters.botId) return false;
+  if (filters.botId !== undefined && botIdOf(run, botOf) !== filters.botId) return false;
   if (filters.billing !== undefined && billingOfRun(run) !== filters.billing) return false;
   return true;
 }
@@ -475,15 +478,17 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
     const period = groupKey(day.date, group);
     if (!byGroup.has(period)) byGroup.set(period, { key: period, ...blank() });
     add(byGroup.get(period), run);
-    if (!byChat.has(run.chatId)) {
-      const chat = state.chats.find((c) => c.id === run.chatId);
-      byChat.set(run.chatId, { chatId: run.chatId, title: chat?.title || "Deleted chat", botId: chat?.botId ?? "", ...blank() });
+    if (run.chatId) {
+      if (!byChat.has(run.chatId)) {
+        const chat = state.chats.find((c) => c.id === run.chatId);
+        byChat.set(run.chatId, { chatId: run.chatId, title: chat?.title || "Deleted chat", botId: chat?.botId ?? "", ...blank() });
+      }
+      add(byChat.get(run.chatId), run);
     }
-    add(byChat.get(run.chatId), run);
-    const pair = (botOfChat.get(run.chatId) ?? "") + "\n" + modelOf(run);
+    const runBotId = botIdOf(run, botOfChat);
+    const pair = runBotId + "\n" + modelOf(run);
     if (!byBotModel.has(pair)) {
-      const id = botOfChat.get(run.chatId) ?? "";
-      byBotModel.set(pair, { botId: id, name: state.bots.find((b) => b.id === id)?.name ?? "Deleted bot", model: modelOf(run), ...blank() });
+      byBotModel.set(pair, { botId: runBotId, name: state.bots.find((b) => b.id === runBotId)?.name ?? "Deleted bot", model: modelOf(run), ...blank() });
     }
     add(byBotModel.get(pair), run);
     // Each day's tokens by harness, for the share-over-time chart.
@@ -503,7 +508,7 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
     if (!byModel.has(key)) byModel.set(key, { model, ...(provider && { provider }), ...blank() });
     add(byModel.get(key), run);
     measure(byModel.get(key), run);
-    const botId = botOf.get(run.chatId) ?? "";
+    const botId = botIdOf(run, botOf);
     if (!byBot.has(botId))
       byBot.set(botId, { botId, name: state.bots.find((b) => b.id === botId)?.name ?? "Deleted bot", ...blank() });
     add(byBot.get(botId), run);
@@ -579,11 +584,13 @@ function cell(v) {
 /** One turn as the ledger shows it. `apiCost` null is unpriced. */
 export function turnRow(run, state) {
   const u = run.usage ?? {};
-  const chat = state?.chats.find((c) => c.id === run.chatId);
+  const chat = run.chatId ? state?.chats.find((c) => c.id === run.chatId) : undefined;
+  const botId = chat?.botId ?? run.botId;
   return {
     runId: run.id,
     chatId: run.chatId,
-    ...(chat && { title: chat.title, botId: chat.botId }),
+    ...(chat && { title: chat.title }),
+    ...(botId && { botId }),
     time: run.time,
     model: modelOf(run),
     harness: harnessOf(run),
@@ -788,16 +795,17 @@ export function usageCsv(state, { days = 30, now = Date.now(), timeZone, harness
   const rows = [["time", "date", "bot", "chat", "title", "status", "trigger", "model", "input_tokens", "output_tokens", "cache_read_tokens", "cost", "duration_ms", "provider", "cache_write_tokens", "harness", "billing", "api_cost", "speed", "decision_kind", "estimated_saved_tokens", "estimated_saved_usd"]];
   for (const run of (custom ? runsBetween(state, custom.from, custom.to) : usageRuns(state, days, now, timeZone)).toSorted((a, b) => a.time - b.time)) {
     if (only !== undefined && harnessOf(run) !== only) continue;
-    const chat = chats.get(run.chatId);
+    const chat = run.chatId ? chats.get(run.chatId) : undefined;
+    const botId = chat?.botId ?? run.botId;
     const u = run.usage ?? {};
     rows.push([
       new Date(run.time).toISOString(),
       dayKey(run.time, timeZone),
-      state.bots.find((b) => b.id === chat?.botId)?.name ?? "",
+      state.bots.find((b) => b.id === botId)?.name ?? "",
       chat?.title ?? "",
       run.title,
       run.status,
-      run.trigger ?? "manual",
+      run.trigger ?? (run.upkeep ? "upkeep" : "manual"),
       modelOf(run),
       u.input ?? "",
       u.output ?? "",

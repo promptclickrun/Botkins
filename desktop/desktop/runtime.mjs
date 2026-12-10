@@ -53,7 +53,7 @@ export const DECISION_CALLS = ["decisionModels", "testProjectRouting"];
 import { PIPELINE_CALLS, TASK_PIPELINES_CAPABILITY } from "./pipelines.mjs";
 import { TASK_FACTORY_CAPABILITY } from "./link/task-factory.mjs";
 import { JOB_CALLS, PROJECT_JOBS } from "./jobs.mjs";
-import { CHANNEL_METHODS, MCP_APP_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PI_PACKAGE_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SIMULATOR_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
+import { CHANNEL_METHODS, GOAL_METHODS, MCP_APP_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PI_PACKAGE_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SIMULATOR_METHODS, UPKEEP_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
 import { sanitizeSpendRequestForModel } from "./link-wallet.mjs";
 import { chunk, fileDetails, openChatPath, publicFile, thumbnail } from "./artifact-files.mjs";
 import { REMOTE_HOSTS } from "./remotehosts.mjs";
@@ -96,6 +96,8 @@ import { skillsCatalog } from "./skills-catalog.mjs";
 import { MARKETPLACE_V2, MARKET_V2_METHODS, MarketV2 } from "./catalog-v2.mjs";
 import { CURRENT_A2UI_CATALOG_VERSION } from "./link/recipe-market.mjs";
 import { RecipeMarketHost } from "./recipe-market-host.mjs";
+import { BACKGROUND_SYNC_CAPABILITY } from "./background-sync.mjs";
+import { PROACTIVE_TRACES_CAPABILITY } from "./proactive-traces.mjs";
 import { MCP_CATALOG_CAPABILITY, MCP_CATALOG_METHODS, mcpCatalog } from "./mcp-catalog.mjs";
 import { zip } from "./zip.mjs";
 import { LinkPreviews } from "./linkpreview.mjs";
@@ -115,7 +117,9 @@ import { ROUTINE_RUNS, routineRunDetail, routineRuns } from "./link/routine-runs
 import { CHANNEL_NOTIFY, ROUTINE_DELIVERY, ROUTINE_LIGHT_CONTEXT, ROUTINE_MODELS, ROUTINE_NOTIFY_TARGETS, ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_SELF_DESTRUCT, ROUTINE_SILENT } from "./routines.mjs";
 import { PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM } from "./proactive.mjs";
 import { SELF_IMPROVEMENT } from "./hill-climber.mjs";
+import { UPKEEP_CAPABILITY } from "./upkeep.mjs";
 import { BOT_PROFILE_FILES, botProfileView, setBotProfileFile } from "./bot-profile-files.mjs";
+import { BOT_VOICE_CONTEXT } from "./voice-context.mjs";
 import { SPACES } from "./spaces.mjs";
 import { HeldCut, teamFromCut } from "./headless/team-cut.mjs";
 import { LoginLookups } from "./headless/login-lookups.mjs";
@@ -210,13 +214,17 @@ export const PAYMENTS = "payments-v1";
 export const SIMULATORS_CAPABILITY = "simulators-v1";
 /** The node host and the tool vault's reset from an owner's own phone or computer (link/methods.mjs OWNER_REMOTE_METHODS). */
 export const NODE_REMOTE = "node-remote-v1";
-export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_LIGHT_CONTEXT, ROUTINE_RUNS, SUBAGENT_MODELS, MODEL_FAILOVER, COMPACTION_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PAYMENTS, SIMULATORS_CAPABILITY, NODE_REMOTE, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, SELF_IMPROVEMENT, BOT_PROFILE_FILES, BOARD_MENTIONS, PROVIDER_USAGE, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, PROJECT_CHAT, PROJECT_COORDINATOR, DECISION_ROUTING, MODEL_ROUTER, TASK_ROLES_CAPABILITY, TASK_PIPELINES_CAPABILITY, TASK_FACTORY_CAPABILITY, "project-folders-v1", WORKSPACE_FILES, "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY, IMAGE_GEN_CAPABILITY, USAGE_EXPORT, USAGE_COST, USAGE_RANGE];
+/** Per-person steerable Feed Brief, card provenance, deadline ranking and idea auto-retire ("feed-brief-v1"). */
+export const FEED_BRIEF = "feed-brief-v1";
+/** Goal workspaces, subgoals, progress logs, Goal Briefing Letters and owner-only inferred goal leads ("goal-workspaces-v1"). */
+export const GOAL_WORKSPACES = "goal-workspaces-v1";
+export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_LIGHT_CONTEXT, ROUTINE_RUNS, SUBAGENT_MODELS, MODEL_FAILOVER, COMPACTION_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PAYMENTS, SIMULATORS_CAPABILITY, NODE_REMOTE, FEED_BRIEF, GOAL_WORKSPACES, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, PROACTIVE_TRACES_CAPABILITY, BACKGROUND_SYNC_CAPABILITY, SELF_IMPROVEMENT, UPKEEP_CAPABILITY, BOT_PROFILE_FILES, BOT_VOICE_CONTEXT, BOARD_MENTIONS, PROVIDER_USAGE, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, PROJECT_CHAT, PROJECT_COORDINATOR, DECISION_ROUTING, MODEL_ROUTER, TASK_ROLES_CAPABILITY, TASK_PIPELINES_CAPABILITY, TASK_FACTORY_CAPABILITY, "project-folders-v1", WORKSPACE_FILES, "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY, IMAGE_GEN_CAPABILITY, USAGE_EXPORT, USAGE_COST, USAGE_RANGE];
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
  * (desktop/link/methods.mjs) is left out, so a device never asks for what it cannot reach.
  */
 export const linkCapabilities = (methods = REMOTE_METHODS) =>
-  CAPABILITIES.filter((name) => (name !== "agent-template-bundles-v1" || (methods.has("addBot") && methods.has("agents.template"))) && (name !== "message-reactions-v1" || methods.has("reactToMessage")) && (!["voice-history-v1", "voice-turns-v1"].includes(name) || methods.has("recordVoiceLine")) && (name !== "project-folders-v1" || (methods.has("editProjectFolder") && methods.has("setChatFolder") && methods.has("chatProjectFolder"))) && (name !== "project-clone-v1" || methods.has("cloneProjectRepository")) && (name !== WORKSPACE_FILES || WORKSPACE_FILE_METHODS.every((call) => methods.has(call))) && (name !== PROJECT_JOBS || JOB_CALLS.every((call) => methods.has(call))) && (name !== "project-mode-v1" || methods.has("updateProject")) && (name !== PROJECT_ARTIFACTS || PROJECT_ARTIFACT_CALLS.every((call) => methods.has(call))) && (name !== PROJECT_CHAT || methods.has("projectChat")) && (name !== PROJECT_COORDINATOR || COORDINATOR_CALLS.every((call) => methods.has(call))) && (name !== DECISION_ROUTING || DECISION_CALLS.every((call) => methods.has(call))) && (name !== MODEL_ROUTER || ROUTER_CALLS.every((call) => methods.has(call))) && (name !== TASK_ROLES_CAPABILITY || (methods.has("reviewTask") && methods.has("taskNotes"))) && (name !== TASK_PIPELINES_CAPABILITY || PIPELINE_CALLS.every((call) => methods.has(call))) && (name !== SPACES || SPACE_CALLS.every((call) => methods.has(call))) && (name !== MARKET_REFRESH || methods.has("plugins.refresh")) && (name !== "pi-packages-v1" || PI_PACKAGE_METHODS.every((call) => methods.has(call))) && (name !== "pi-packages-remove-v1" || methods.has("piPackages.remove")) && (name !== "skill-upload-v1" || methods.has("skills.upload")) && (name !== "skills-catalog-v1" || ["search", "preview", "install"].every(key => methods.has("skillsCatalog." + key))) && (name !== "skills-featured-v1" || methods.has("skillsCatalog.featured")) && (name !== MARKETPLACE_V2 || MARKET_V2_METHODS.every((call) => methods.has(call))) && (name !== RECIPE_MARKET_CAPABILITY || RECIPE_MARKET_METHODS.every((call) => methods.has(call))) && (name !== SCRIPT_COMMANDS_CAPABILITY || ["skills.saveScript", "skills.readScript"].every((call) => methods.has(call))) && (name !== MCP_CATALOG_CAPABILITY || MCP_CATALOG_METHODS.every((call) => methods.has(call))) && (name !== MCP_APPS || MCP_APP_METHODS.every((call) => methods.has(call))) && (name !== CLAUDE_ARTIFACTS_CAPABILITY || CLAUDE_ARTIFACT_METHODS.every((call) => methods.has(call))) && (name !== IMAGE_GEN_CAPABILITY || IMAGE_METHODS.every((call) => methods.has(call))) && (name !== CHAT_TITLE_REGENERATION || methods.has("regenerateChatTitle")) && (name !== CHAT_EXPORT || methods.has("exportChatText")) && (name !== USAGE_EXPORT || methods.has("exportUsageFile")) && (name !== USAGE_COST || ["usageTurns", "chatUsage", "usagePrices"].every((call) => methods.has(call))) && (name !== MARK_CHATS_READ || methods.has("markChatsRead")) && (name !== STOP_HELPER || methods.has("stopHelper")) && (name !== CHILD_WORK || (methods.has("stopHelper") && methods.has("childWorkDetail"))) && (name !== ROUTINE_RUNS || (methods.has("routineRuns") && methods.has("routineRunDetail"))) && (name !== WORKFLOWS || WORKFLOW_METHODS.every((call) => methods.has(call))) && (name !== CHANNELS || CHANNEL_METHODS.every((call) => methods.has(call))) && (name !== WORKSPACE_PRUNE || (methods.has("workspaceStats") && methods.has("workspacePrune"))) && (name !== TOOL_POLICY || (methods.has("botTools") && methods.has("setBotToolPolicy"))) && (name !== PAYMENTS || PAYMENT_METHODS.every((call) => methods.has(call))) && (name !== SIMULATORS_CAPABILITY || SIMULATOR_METHODS.every((call) => methods.has(call))) && (name !== NODE_REMOTE || OWNER_REMOTE_METHODS.every((call) => methods.has(call))));
+  CAPABILITIES.filter((name) => (name !== "agent-template-bundles-v1" || (methods.has("addBot") && methods.has("agents.template"))) && (name !== "message-reactions-v1" || methods.has("reactToMessage")) && (!["voice-history-v1", "voice-turns-v1"].includes(name) || methods.has("recordVoiceLine")) && (name !== "project-folders-v1" || (methods.has("editProjectFolder") && methods.has("setChatFolder") && methods.has("chatProjectFolder"))) && (name !== "project-clone-v1" || methods.has("cloneProjectRepository")) && (name !== WORKSPACE_FILES || WORKSPACE_FILE_METHODS.every((call) => methods.has(call))) && (name !== PROJECT_JOBS || JOB_CALLS.every((call) => methods.has(call))) && (name !== "project-mode-v1" || methods.has("updateProject")) && (name !== PROJECT_ARTIFACTS || PROJECT_ARTIFACT_CALLS.every((call) => methods.has(call))) && (name !== PROJECT_CHAT || methods.has("projectChat")) && (name !== PROJECT_COORDINATOR || COORDINATOR_CALLS.every((call) => methods.has(call))) && (name !== DECISION_ROUTING || DECISION_CALLS.every((call) => methods.has(call))) && (name !== MODEL_ROUTER || ROUTER_CALLS.every((call) => methods.has(call))) && (name !== TASK_ROLES_CAPABILITY || (methods.has("reviewTask") && methods.has("taskNotes"))) && (name !== TASK_PIPELINES_CAPABILITY || PIPELINE_CALLS.every((call) => methods.has(call))) && (name !== SPACES || SPACE_CALLS.every((call) => methods.has(call))) && (name !== MARKET_REFRESH || methods.has("plugins.refresh")) && (name !== "pi-packages-v1" || PI_PACKAGE_METHODS.every((call) => methods.has(call))) && (name !== "pi-packages-remove-v1" || methods.has("piPackages.remove")) && (name !== "skill-upload-v1" || methods.has("skills.upload")) && (name !== "skills-catalog-v1" || ["search", "preview", "install"].every(key => methods.has("skillsCatalog." + key))) && (name !== "skills-featured-v1" || methods.has("skillsCatalog.featured")) && (name !== MARKETPLACE_V2 || MARKET_V2_METHODS.every((call) => methods.has(call))) && (name !== RECIPE_MARKET_CAPABILITY || RECIPE_MARKET_METHODS.every((call) => methods.has(call))) && (name !== SCRIPT_COMMANDS_CAPABILITY || ["skills.saveScript", "skills.readScript"].every((call) => methods.has(call))) && (name !== MCP_CATALOG_CAPABILITY || MCP_CATALOG_METHODS.every((call) => methods.has(call))) && (name !== MCP_APPS || MCP_APP_METHODS.every((call) => methods.has(call))) && (name !== CLAUDE_ARTIFACTS_CAPABILITY || CLAUDE_ARTIFACT_METHODS.every((call) => methods.has(call))) && (name !== IMAGE_GEN_CAPABILITY || IMAGE_METHODS.every((call) => methods.has(call))) && (name !== CHAT_TITLE_REGENERATION || methods.has("regenerateChatTitle")) && (name !== CHAT_EXPORT || methods.has("exportChatText")) && (name !== USAGE_EXPORT || methods.has("exportUsageFile")) && (name !== USAGE_COST || ["usageTurns", "chatUsage", "usagePrices"].every((call) => methods.has(call))) && (name !== MARK_CHATS_READ || methods.has("markChatsRead")) && (name !== STOP_HELPER || methods.has("stopHelper")) && (name !== CHILD_WORK || (methods.has("stopHelper") && methods.has("childWorkDetail"))) && (name !== ROUTINE_RUNS || (methods.has("routineRuns") && methods.has("routineRunDetail"))) && (name !== WORKFLOWS || WORKFLOW_METHODS.every((call) => methods.has(call))) && (name !== CHANNELS || CHANNEL_METHODS.every((call) => methods.has(call))) && (name !== WORKSPACE_PRUNE || (methods.has("workspaceStats") && methods.has("workspacePrune"))) && (name !== TOOL_POLICY || (methods.has("botTools") && methods.has("setBotToolPolicy"))) && (name !== PAYMENTS || PAYMENT_METHODS.every((call) => methods.has(call))) && (name !== SIMULATORS_CAPABILITY || SIMULATOR_METHODS.every((call) => methods.has(call))) && (name !== NODE_REMOTE || OWNER_REMOTE_METHODS.every((call) => methods.has(call))) && (name !== BACKGROUND_SYNC_CAPABILITY || methods.has("setBackgroundSync")) && (name !== PROACTIVE_TRACES_CAPABILITY || (methods.has("proactiveTraces") && methods.has("proactiveTrace"))) && (name !== BOT_VOICE_CONTEXT || (methods.has("botVoiceContext") && methods.has("rebuildBotVoiceContext"))) && (name !== FEED_BRIEF || (methods.has("feedBrief") && methods.has("setFeedBrief"))) && (name !== GOAL_WORKSPACES || GOAL_METHODS.every((call) => methods.has(call))) && (name !== UPKEEP_CAPABILITY || UPKEEP_METHODS.every((call) => methods.has(call))));
 /** The calls of spaces (docs/spaces.md). The capability is named to a device only when the link carries them all. */
 export const SPACE_CALLS = ["read", "create", "rename", "remove", "setProject", "setPanelProject", "newPanel", "ask", "movePanel", "patchState", "note", "removeNote"].map((name) => "spaces." + name);
 
@@ -525,6 +533,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     phoneTools: () => (link ? { tools: () => link.deviceTools(), call: (name, args, options) => link.callDeviceTool(name, args, options) } : null),
     // Tools a bot runs on paired Chromium extensions or the built-in isolated Chromium browser (desktop/browser/router.mjs).
     browserTools: () => browserRouter,
+    // Host battery status probe for the background upkeep runner (desktop/upkeep.mjs).
+    onBattery: host.power?.onBattery,
   });
   // Conversations from builds that shared ~/.copilot keep their history.
   copilot.adoptSessions(workspace.sessionIds());
@@ -859,6 +869,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       turn?.catch((error) => console.error("Workspace turn:", error.message));
       return answer;
     },
+    proactiveTraces: (botId, query) => workspace.proactiveTraces(botId, query),
+    proactiveTrace: (botId, runId) => workspace.proactiveTrace(botId, runId),
     // Skills and MCP servers for every bot (desktop/integrations.mjs)
     // A server added or edited in Settings has its tool list read now, in the background (desktop/mcp-tool-catalog.mjs).
     saveMcpServer: (data) => {
@@ -870,6 +882,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       workspace.integrations.setServerEnabled(id, enabled);
       if (enabled === true && !workspace.mcpApps.catalog.has(workspace.mcpApps.identity(workspace.integrations.server(id)).id)) workspace.mcpApps.refresh(workspace.integrations.server(id));
     },
+    setBackgroundSync: (kind, target, setting) => workspace.setBackgroundSync(kind, target, setting),
     removeMcpServer: (id) => workspace.integrations.removeServer(id),
     testMcpServer: (id) => workspace.integrations.testServer(id),
     // Sign-in for a remote server (OAuth), and the vault that holds every credential.
@@ -977,9 +990,16 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     // PROACTIVE_PREFERENCES.md. A save names the text it replaces, so an edit made meanwhile is never lost.
     botProfile: (botId) => botProfileView(workspace, botId),
     setBotProfile: (botId, file, previous, text) => setBotProfileFile(workspace, botId, file, previous, text),
+    // Each bot's compiled voice context digest (desktop/voice-context.mjs): owner-only read and manual rebuild.
+    botVoiceContext: (botId) => workspace.voiceContext.view(botId),
+    rebuildBotVoiceContext: (botId) => workspace.voiceContext.rebuild(botId),
     // Each bot's self-improvement (desktop/hill-climber.mjs): what it learned and its switch.
     botLearning: (botId) => workspace.hillClimber.view(botId),
     setBotLearning: (botId, patch) => workspace.hillClimber.set(botId, patch),
+    // Per-host background upkeep runner ("upkeep-v1", desktop/upkeep.mjs): recent runs, undo and stop.
+    upkeepRuns: (botId, options) => workspace.upkeep.view(botId ?? null, options ?? {}),
+    upkeepUndo: (promoteId, maybeId) => (maybeId !== undefined ? workspace.upkeep.undo(promoteId, maybeId) : workspace.upkeep.undo(promoteId)),
+    upkeepStop: (botId) => workspace.upkeep.stop(botId ?? undefined),
     // What "@" and "#" can mention in a chat (desktop/mentions.mjs)
     mentionables: (chatId, botId) => workspace.mentions.candidates(chatId, botId),
     // Agent management (desktop/agents.mjs)
@@ -1045,6 +1065,16 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       workspace.spaces.need(workspace.spaces.of(workspace.board.item(id)), person, "change");
       return workspace.board.act(id, action, value, person);
     },
+    feedBrief: (person = "owner") => workspace.board.getFeedBrief(person),
+    setFeedBrief: (text, person = "owner") => workspace.board.setFeedBrief(text, person),
+    goalCreate: (data, person = "owner") => workspace.board.createGoal(data, person),
+    goalRead: (goalId, opts, person = "owner") => workspace.board.readGoal(goalId, person, opts),
+    goalProgressAdd: (goalId, input, person = "owner") => workspace.board.addGoalProgress(goalId, input, person),
+    goalDocSave: (goalId, text, person = "owner") => workspace.board.updateGoalDoc(goalId, text, person),
+    goalNoteSave: (goalId, relPath, text, person = "owner") => workspace.board.saveGoalNote(goalId, relPath, text, person),
+    goalLetterRead: (goalId, date, read = true, person = "owner") => workspace.board.markGoalLetterRead(goalId, date, read, person),
+    goalLeads: (botId, includeResolved = false, person = "owner") => workspace.board.listGoalLeads(botId, person, { includeResolved: Boolean(includeResolved) }),
+    goalLeadRespond: (botId, leadId, decision, opts, person = "owner") => workspace.board.respondGoalLead(botId, leadId, decision, opts, person),
     // Spaces (desktop/spaces.mjs; the contract is docs/spaces.md). The last argument is the person.
     // A device's call arrives with its person (desktop/device-call.mjs), and the link then does
     // its own part for that person. The owner's window names no one and has no device, so the
@@ -1988,6 +2018,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
   // A newer Botkins is out: the owner's phones are told, once for each version (the link keeps
   // count for each phone, and a phone that switched these off hears nothing).
   updates?.onAvailable?.((version) => void link.push.updateAvailable?.(version));
+  workspace.events.on("goal.letter", (payload) => void link.push.goalLetter?.(payload));
   // Until the person names this computer for their phones, it goes by the system's own name for
   // it (on a Mac the one in Sharing), not by a network host name such as a tailnet's.
   if (!link.store.data.locked && !link.store.data.name) {
@@ -2208,10 +2239,14 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       for (const turn of workspace.resumeActive()) turn.catch((error) => console.error("Resume chat:", error.message));
       timer = setInterval(tick, 5000);
       host.power.onResume(tick);
+      host.power.onResume(() => void workspace.upkeep?.tick().catch((error) => console.error("Upkeep:", error.message)));
       tick();
+      void workspace.upkeep?.start().catch((error) => console.error("Upkeep:", error.message));
       void workspace.channels.startAll().catch((error) => console.error("Channels:", error.message));
       // The default harness's runtime starts now, in the background, instead of with the first message.
       checking.push(setTimeout(() => void workspace.warmUp(), 1500));
+      // Check for source drift in each bot's compiled voice digest off the startup path.
+      checking.push(setTimeout(() => workspace.voiceContext?.checkAllDrift(), 3000));
       // Warm marketplace catalogs and agent templates in the background so opening Marketplace is instant.
       if (!trial) {
         const warmCatalog = () => void workspace.plugins.catalog.warm().catch(() => {});
@@ -2245,10 +2280,12 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       workspace.closing = true;
       void workspace.channels.stopAll().catch(() => {});
       workspace.reactionTurns?.close();
+      workspace.voiceContext?.close();
       workspace.hostDispatch.close();
       workspace.nodeHost.close();
       workspace.computerUse?.close();
       workspace.simulators?.close();
+      workspace.upkeep?.close();
       updates?.stopAuto?.();
       stopUpdateChecks?.();
       stopUpdateChecks = null;

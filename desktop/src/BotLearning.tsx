@@ -1,33 +1,79 @@
-// A bot's self-improvement (desktop/hill-climber.mjs), on the bot's page: its switch, one short list of
-// what it noted and changed with counts, each a tap away from its detail, and Reset behind a confirm.
+// A bot's self-improvement (desktop/hill-climber.mjs) and background upkeep (desktop/upkeep.mjs),
+// on the bot's page: switches, daily upkeep limit, active run Stop, open repairs, recent upkeep runs
+// with Undo behind a confirm, and Reset behind a confirm.
 // The phone has the same card (mobile/src/features/bots/BotLearning.tsx), in the same words.
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Switch } from "glisse";
-import { BookOpen, ChevronRight, Eye, History, ListChecks, Minus, Plus, X } from "lucide-react";
+import { BookOpen, ChevronRight, Clock, Eye, History, ListChecks, Minus, Plus, RotateCcw, SlidersHorizontal, Square, Wrench, X } from "lucide-react";
 import LoadingGrid from "./LoadingGrid";
 import { useAsk } from "./Pages";
 import { errorText } from "./SettingsRows";
-import type { Bot, BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, State } from "./types";
+import type { Bot, BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, RepairThread, State, UpkeepRun } from "./types";
 import "./access.css";
 
 /** Whether the computer this window uses has per-bot self-improvement. */
 export const hasLearning = (state: State) => !state.remote?.using || !!state.remote.using.capabilities?.includes("self-improvement-v1");
+const hasUpkeep = (state: State) => !state.remote?.using || !!state.remote.using.capabilities?.includes("upkeep-v1");
 
-type Detail = "pending" | "open" | "recent" | "skills";
-const TITLES: Record<Detail, string> = { pending: "Waiting to review", open: "Changes being watched", recent: "Recently decided", skills: "Learned skills" };
+type Detail = "pending" | "open" | "recent" | "skills" | "repairs" | "passes" | "upkeep";
+const TITLES: Record<Detail, string> = {
+  pending: "Waiting to review",
+  open: "Changes being watched",
+  recent: "Recently decided",
+  skills: "Learned skills",
+  repairs: "Repair threads",
+  passes: "Upkeep passes",
+  upkeep: "Recent upkeep runs",
+};
 const FROM = { bot: "This bot's own number.", computer: "The computer's default.", default: "The default." } as const;
 const KIND: Record<LearningPattern["kind"], string> = { correction: "Correction", preference: "Preference", tool_failure: "Tool failed", error: "Turn failed" };
 const VERDICT: Record<LearningChange["verdict"], string> = { keep: "Keep", revert: "Take back", wait: "Watching", kept: "Kept", reverted: "Taken back" };
+const UPKEEP_STATUS: Record<string, string> = { promoted: "Promoted", undone: "Undone", skipped: "Skipped", rejected: "Rejected" };
+const REPAIR_STATUS: Record<string, string> = { open: "Open", repaired: "Repaired", expired: "Closed" };
+const LIMIT_CHOICES = [0.1, 0.25, 0.5, 1, 2, 5];
+const fmtUsd = (n: number) => "$" + (Number.isFinite(n) ? n : 0).toFixed(2);
+const repairMeta = (r: RepairThread) =>
+  [
+    REPAIR_STATUS[r.status] ?? r.status,
+    "Opened " + new Date(r.openedAt).toLocaleString(),
+    r.closedAt ? "Closed " + new Date(r.closedAt).toLocaleString() : "",
+    r.source?.length ? r.source.length + (r.source.length === 1 ? " message ref" : " message refs") : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+const runSummary = (r: UpkeepRun) => {
+  if (r.summary) return r.summary;
+  if (r.changes?.length) return r.changes.map((c) => c.summary || `${c.op} ${c.target}`).join("; ");
+  if (r.targets?.length) return r.targets.map((t) => `${t.op} ${t.path}`).join(", ");
+  if (r.reason) return r.reason;
+  return r.status === "skipped" ? "Skipped" : "No changes";
+};
 
-export default function BotLearning({ state, bot }: { state: State; bot: Bot }) {
+const SKILL_STATUS: Record<string, string> = { trial: "Trial", kept: "Kept", retired: "Retired" };
+const skillStatus = (s: LearnedSkill) => {
+  if (s.measure?.status) return SKILL_STATUS[s.measure.status] ?? s.measure.status;
+  if (s.verdict) return s.verdict === "watching" ? "Watching" : s.verdict === "kept" ? "Kept" : "Taken back";
+  return "Legacy";
+};
+const fmtDate = (iso?: string | null) => {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? new Date(ms).toLocaleDateString() : "";
+};
+
+export default function BotLearning({ state, bot, openChat }: { state: State; bot: Bot; openChat?: (chatId: string, messageIndex?: number) => void }) {
   const [view, setView] = useState<Learning>();
   const [error, setError] = useState("");
+  const [busyId, setBusyId] = useState<string>();
+  const [busySkill, setBusySkill] = useState<string>();
+  const [stopping, setStopping] = useState(false);
   const [detail, setDetail] = useState<Detail>();
   const dialogs = useAsk();
   const id = useId();
+  const upkeepSupported = hasUpkeep(state);
   // Read again after each of this bot's turns: a turn adds signals, and a review changes things.
   const turns = state.runs.filter((r) => state.chats.some((c) => c.id === r.chatId && c.botId === bot.id)).map((r) => r.id + r.status).join();
-  useEffect(() => {
+  const reload = useCallback(() => {
     let live = true;
     window.botkins
       .botLearning(bot.id)
@@ -36,40 +82,123 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
     return () => {
       live = false;
     };
-  }, [bot.id, turns]);
+  }, [bot.id]);
+  useEffect(() => reload(), [reload, turns]);
   const set = (patch: LearningPatch) => {
     setError("");
+    const prev = view;
+    const skillTarget = patch.keepSkill ?? patch.retireSkill ?? patch.restoreSkill ?? patch.forgetSkill;
+    if (skillTarget) setBusySkill(skillTarget);
     // The control moves at once; the computer's answer then replaces it.
-    if (view)
+    if (view && !patch.keepSkill && !patch.retireSkill && !patch.restoreSkill)
       setView({
         ...view,
         ...(patch.on !== undefined && { on: patch.on }),
         ...(patch.report !== undefined && { report: patch.report }),
+        ...(patch.upkeep !== undefined && { upkeep: patch.upkeep }),
+        ...(patch.upkeepLimit === null && { upkeepLimit: null, upkeepDailyCap: 0.25, upkeepLimitFrom: "default" }),
+        ...(typeof patch.upkeepLimit === "number" && { upkeepLimit: patch.upkeepLimit, upkeepDailyCap: patch.upkeepLimit, upkeepLimitFrom: "bot" }),
+        ...(patch.passes && view.upkeepPasses && {
+          upkeepPasses: view.upkeepPasses.map((p) => (p.id in patch.passes! ? { ...p, enabled: patch.passes![p.id] !== false } : p)),
+        }),
         ...(typeof patch.maxChanges === "number" && { maxChanges: patch.maxChanges, maxChangesFrom: "bot" }),
         ...(patch.forgetSkill && { learnedSkills: view.learnedSkills?.filter((s) => s.name !== patch.forgetSkill) }),
       });
     void window.botkins
       .setBotLearning(bot.id, patch)
       .then(setView)
-      .catch((e) => setError(errorText(e)));
+      .catch((e) => {
+        if (prev) setView(prev);
+        setError(errorText(e));
+      })
+      .finally(() => {
+        if (skillTarget) setBusySkill(undefined);
+      });
+  };
+  const stopUpkeep = async () => {
+    setError("");
+    setStopping(true);
+    try {
+      await window.botkins.upkeepStop(bot.id);
+      const next = await window.botkins.botLearning(bot.id);
+      setView(next);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setStopping(false);
+    }
+  };
+  const undoRun = async (run: UpkeepRun) => {
+    const what = runSummary(run);
+    const yes = await dialogs.ask({
+      title: "Undo " + run.passId + "?",
+      body: "This restores the previous files and records from " + new Date(run.at).toLocaleString() + (what ? ": " + what : "."),
+      confirm: "Undo",
+      danger: true,
+    });
+    if (!yes) return;
+    setError("");
+    setBusyId(run.promoteId);
+    try {
+      const res = await window.botkins.upkeepUndo(run.promoteId);
+      if (!res.ok) setError(res.reason || "Could not undo this upkeep run.");
+      const next = await window.botkins.botLearning(bot.id);
+      setView(next);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyId(undefined);
+    }
   };
   const reset = async () => {
     const yes = await dialogs.ask({ title: "Reset what " + bot.name + " noted?", body: "This forgets every correction, failure, change and count it kept for self-improvement. Its memory and profile stay as they are.", confirm: "Reset", danger: true });
     if (yes) set({ reset: true });
   };
+  const keepSkill = (skill: LearnedSkill) => set({ keepSkill: skill.name });
+  const retireSkill = async (skill: LearnedSkill) => {
+    const yes = await dialogs.ask({
+      title: "Retire the skill " + skill.name + "?",
+      body: bot.name + " stops loading this skill in new sessions, while keeping its record and measurement history so you can restore it later.",
+      confirm: "Retire",
+      danger: true,
+    });
+    if (yes) set({ retireSkill: skill.name });
+  };
+  const restoreSkill = (skill: LearnedSkill) => set({ restoreSkill: skill.name });
   const forget = async (skill: LearnedSkill) => {
     const yes = await dialogs.ask({ title: "Remove the skill " + skill.name + "?", body: bot.name + " stops using what it learned here. Its other skills, memory and profile stay as they are.", confirm: "Remove", danger: true });
     if (yes) set({ forgetSkill: skill.name });
   };
+  const repairs = view?.repairs ?? view?.openRepairs ?? [];
+  const upkeepRuns = view?.upkeepRuns ?? [];
+  const upkeepPasses = view?.upkeepPasses ?? [];
   const rows: { key: Detail; icon: typeof Eye; title: string; count: number }[] = view
     ? [
+        ...(repairs.length > 0 || upkeepSupported ? [{ key: "repairs" as const, icon: Wrench, title: TITLES.repairs, count: repairs.length }] : []),
         { key: "pending", icon: ListChecks, title: TITLES.pending, count: view.pending.length },
         { key: "open", icon: Eye, title: TITLES.open, count: view.open.length },
         { key: "recent", icon: History, title: TITLES.recent, count: view.recent.length },
         ...(view.learnedSkills ? [{ key: "skills" as const, icon: BookOpen, title: TITLES.skills, count: view.learnedSkills.length }] : []),
+        ...(upkeepSupported && upkeepPasses.length > 0 ? [{ key: "passes" as const, icon: SlidersHorizontal, title: TITLES.passes, count: upkeepPasses.length }] : []),
+        ...(upkeepSupported ? [{ key: "upkeep" as const, icon: Clock, title: TITLES.upkeep, count: upkeepRuns.length }] : []),
       ]
     : [];
   const max = view?.maxChanges;
+  const dailyCap = view?.upkeepDailyCap ?? 0.25;
+  const spendToday = view?.upkeepSpendToday ?? 0;
+  const limitOptions = LIMIT_CHOICES.includes(dailyCap) ? LIMIT_CHOICES : [...LIMIT_CHOICES, dailyCap].sort((a, b) => a - b);
+  const upkeepEnabled = !!view && view.on && view.hostOn && view.upkeep !== false && view.upkeepHostOn !== false;
+  const upkeepStatusLine = !view
+    ? ""
+    : view.upkeepHostOn === false
+      ? "Off on this computer: Settings › Chat."
+      : view.upkeepRunning && view.upkeepActivePass
+        ? "Running " + view.upkeepActivePass.passId + " now."
+        : view.upkeepOnBattery
+          ? "Paused while on battery."
+          : view.upkeepBudgetReached
+            ? "Daily upkeep limit reached until midnight."
+            : "Quiet-moment and scheduled upkeep passes.";
   return (
     <section className="profile-card profile-manage" aria-labelledby={id + "-title"}>
       <h2 id={id + "-title"}>Self-improvement</h2>
@@ -94,6 +223,60 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
             </label>
             <Switch id={id + "-feed"} aria-label="Tell me in Feed" checked={view.report} disabled={!view.on || !view.hostOn} onCheckedChange={(report) => set({ report })} />
           </div>
+          {upkeepSupported && view.upkeep !== undefined && (
+            <>
+              <div className="switch-row compact">
+                <label htmlFor={id + "-upkeep"}>
+                  <strong>Background upkeep</strong>
+                  <small>{upkeepStatusLine}</small>
+                </label>
+                <Switch
+                  id={id + "-upkeep"}
+                  aria-label="Background upkeep"
+                  checked={view.upkeep}
+                  disabled={!view.on || !view.hostOn || view.upkeepHostOn === false}
+                  onCheckedChange={(upkeep) => set({ upkeep })}
+                />
+              </div>
+              {view.upkeepRunning && (
+                <div className="switch-row compact">
+                  <label>
+                    <strong>{view.upkeepActivePass ? "Running " + view.upkeepActivePass.passId : "Upkeep running"}</strong>
+                    <small>{view.upkeepActivePass?.startedAt ? "Started " + new Date(view.upkeepActivePass.startedAt).toLocaleTimeString() : "In progress"}</small>
+                  </label>
+                  <button type="button" className="textbutton danger learning-inline-btn" disabled={stopping} onClick={() => void stopUpkeep()}>
+                    <Square size={12} /> {stopping ? "Stopping…" : "Stop"}
+                  </button>
+                </div>
+              )}
+              <div className="switch-row compact">
+                <label htmlFor={id + "-limit"}>
+                  <strong>Daily upkeep limit</strong>
+                  <small>
+                    {fmtUsd(spendToday)} / {fmtUsd(dailyCap)} today.
+                    {view.upkeepBudgetReached ? " Paused until midnight." : " Priced at API rates across all billing kinds."}
+                  </small>
+                </label>
+                <select
+                  id={id + "-limit"}
+                  aria-label="Daily upkeep limit"
+                  value={view.upkeepLimit === null || view.upkeepLimit === undefined ? "default" : String(view.upkeepLimit)}
+                  disabled={!view.on || !view.hostOn || view.upkeep === false || view.upkeepHostOn === false}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    set({ upkeepLimit: raw === "default" ? null : Number(raw) });
+                  }}
+                >
+                  <option value="default">$0.25 (default)</option>
+                  {limitOptions.map((n) => (
+                    <option key={n} value={String(n)}>
+                      {fmtUsd(n)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          )}
           {max !== undefined && (
             <div className="switch-row compact">
               <label>
@@ -120,7 +303,7 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
                 <ChevronRight size={16} className="row-chevron" />
               </button>
             ))}
-            <button type="button" className="group-row danger" disabled={!rows.some((r) => r.count)} onClick={() => void reset()}>
+            <button type="button" className="group-row danger" disabled={!rows.some((r) => r.key !== "upkeep" && r.key !== "repairs" && r.key !== "passes" && r.count)} onClick={() => void reset()}>
               <span className="row-main">Reset…</span>
             </button>
           </div>
@@ -131,13 +314,63 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
           )}
         </>
       )}
-      {detail && view && <LearningDetail title={TITLES[detail]} view={view} detail={detail} forget={forget} close={() => setDetail(undefined)} />}
+      {detail && view && (
+        <LearningDetail
+          title={TITLES[detail]}
+          view={view}
+          detail={detail}
+          error={error}
+          busyId={busyId}
+          busySkill={busySkill}
+          upkeepEnabled={upkeepEnabled}
+          togglePass={(passId, enabled) => set({ passes: { [passId]: enabled } })}
+          keepSkill={keepSkill}
+          retireSkill={(s) => void retireSkill(s)}
+          restoreSkill={restoreSkill}
+          forget={(s) => void forget(s)}
+          openChat={openChat}
+          undoRun={undoRun}
+          close={() => setDetail(undefined)}
+        />
+      )}
       {dialogs.node}
     </section>
   );
 }
 
-function LearningDetail({ title, view, detail, forget, close }: { title: string; view: Learning; detail: Detail; forget: (skill: LearnedSkill) => void; close: () => void }) {
+function LearningDetail({
+  title,
+  view,
+  detail,
+  error,
+  busyId,
+  busySkill,
+  upkeepEnabled,
+  togglePass,
+  keepSkill,
+  retireSkill,
+  restoreSkill,
+  forget,
+  openChat,
+  undoRun,
+  close,
+}: {
+  title: string;
+  view: Learning;
+  detail: Detail;
+  error?: string;
+  busyId?: string;
+  busySkill?: string;
+  upkeepEnabled: boolean;
+  togglePass: (passId: string, enabled: boolean) => void;
+  keepSkill: (skill: LearnedSkill) => void;
+  retireSkill: (skill: LearnedSkill) => void;
+  restoreSkill: (skill: LearnedSkill) => void;
+  forget: (skill: LearnedSkill) => void;
+  openChat?: (chatId: string, messageIndex?: number) => void;
+  undoRun: (run: UpkeepRun) => void;
+  close: () => void;
+}) {
   const [open, setOpen] = useState<string>();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -151,26 +384,152 @@ function LearningDetail({ title, view, detail, forget, close }: { title: string;
           <X size={19} />
         </button>
       </div>
+      {error && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
+      )}
       <ul className="learning-list">
-        {detail === "skills"
-          ? (view.learnedSkills ?? []).map((s) => (
-              <li key={s.name}>
-                <strong>
-                  {s.name}
-                  {s.verdict && <span className="muted"> · {s.verdict === "watching" ? "Watching" : s.verdict === "kept" ? "Kept" : "Taken back"}</span>}
-                </strong>
-                <p className="muted">{s.description}</p>
-                {open === s.name && <pre className="memory-peek">{s.instructions}</pre>}
-                <span className="learning-actions">
-                  <button type="button" className="textbutton" onClick={() => setOpen(open === s.name ? undefined : s.name)}>
-                    {open === s.name ? "Hide" : "View"}
-                  </button>
-                  <button type="button" className="textbutton danger" onClick={() => forget(s)}>
-                    Remove…
-                  </button>
-                </span>
+        {detail === "passes"
+          ? (view.upkeepPasses ?? []).map((p) => (
+              <li key={p.id}>
+                <div className="switch-row compact">
+                  <label>
+                    <strong>{p.id}</strong>
+                    <small>{p.cadence}{p.lastRun ? " · Last " + new Date(p.lastRun).toLocaleString() : ""}</small>
+                  </label>
+                  <Switch
+                    aria-label={"Upkeep pass " + p.id}
+                    checked={p.enabled}
+                    disabled={!upkeepEnabled}
+                    onCheckedChange={(enabled) => togglePass(p.id, enabled)}
+                  />
+                </div>
               </li>
             ))
+          : detail === "repairs"
+          ? (view.repairs ?? view.openRepairs ?? []).map((r) => (
+              <li key={r.id}>
+                <strong>{r.label}</strong>
+                {r.changed && <p>{r.changed}</p>}
+                <small className="muted">{repairMeta(r)}</small>
+              </li>
+            ))
+          : detail === "upkeep"
+          ? (view.upkeepRuns ?? []).map((r) => (
+              <li key={r.promoteId || r.runId + r.at}>
+                <strong>
+                  {r.passId}
+                  <span className="muted"> · {UPKEEP_STATUS[r.status] ?? r.status}</span>
+                  {r.cost > 0 && <span className="muted"> · {fmtUsd(r.cost)}</span>}
+                  {r.recovered && <span className="muted"> · Recovered</span>}
+                </strong>
+                <p>{runSummary(r)}</p>
+                {r.changes?.length > 1 && (
+                  <small className="muted">{r.changes.map((c) => `${c.target}: ${c.summary || c.op}`).join(" · ")}</small>
+                )}
+                <small className="muted">
+                  {new Date(r.at).toLocaleString()}
+                  {r.model ? " · " + r.model : ""}
+                </small>
+                {r.canUndo && !r.undone && (
+                  <span className="learning-actions">
+                    <button
+                      type="button"
+                      className="textbutton danger learning-inline-btn"
+                      disabled={busyId === r.promoteId}
+                      onClick={() => undoRun(r)}
+                    >
+                      <RotateCcw size={13} /> {busyId === r.promoteId ? "Undoing…" : "Undo"}
+                    </button>
+                  </span>
+                )}
+              </li>
+            ))
+          : detail === "skills"
+          ? (view.learnedSkills ?? []).map((s) => {
+              const status = s.measure?.status;
+              const isRetired = status === "retired";
+              const isBusy = busySkill === s.name;
+              const nextReviewText = fmtDate(s.nextReview);
+              const links = s.evidenceLinks ?? [];
+              return (
+                <li key={s.name} className={isRetired ? "learning-skill-retired" : undefined}>
+                  <div className="learning-skill-head">
+                    <strong>{s.name}</strong>
+                    <span className={"learning-skill-status" + (status ? " status-" + status : "")}>{skillStatus(s)}</span>
+                  </div>
+                  <p className="muted">{s.description}</p>
+                  <div className="learning-skill-meta">
+                    {s.trend && <small className="muted">Trend: {s.trend.summary}</small>}
+                    {!isRetired && nextReviewText && <small className="muted">Next review: {nextReviewText}</small>}
+                    {isRetired && <small className="muted">Retired (not loaded in sessions)</small>}
+                    {s.measure?.proxy && <small className="muted">Proxy: {s.measure.proxy}</small>}
+                    {s.measure?.successCriterion && <small className="muted">Criterion: {s.measure.successCriterion}</small>}
+                    {s.measure?.rationale && <small className="muted">Note: {s.measure.rationale}</small>}
+                  </div>
+                  {links.length > 0 && (
+                    <div className="learning-evidence-row" aria-label="Evidence links">
+                      <small className="muted">Evidence:</small>
+                      {links.map((ev, idx) =>
+                        ev.type === "chat" && ev.available && openChat ? (
+                          <button
+                            key={ev.chatId + ":" + ev.message + ":" + idx}
+                            type="button"
+                            className="textbutton learning-evidence-link"
+                            onClick={() => {
+                              close();
+                              openChat(ev.chatId, ev.message);
+                            }}
+                          >
+                            {ev.chatTitle || "Chat"}
+                            {ev.messageTime ? " (" + new Date(ev.messageTime).toLocaleDateString() + ")" : ""}
+                          </button>
+                        ) : (
+                          <span key={idx} className="learning-evidence-muted">
+                            {ev.type === "chat"
+                              ? ev.available
+                                ? (ev.chatTitle || "Chat") + (ev.messageTime ? " (" + new Date(ev.messageTime).toLocaleDateString() + ")" : "")
+                                : (ev.chatTitle ? ev.chatTitle + ": " : "") + (ev.status || "no longer in the chat")
+                              : ev.label}
+                          </span>
+                        ),
+                      )}
+                    </div>
+                  )}
+                  {open === s.name && <pre className="memory-peek">{s.instructions}</pre>}
+                  <span className="learning-actions">
+                    <button type="button" className="textbutton" onClick={() => setOpen(open === s.name ? undefined : s.name)}>
+                      {open === s.name ? "Hide" : "View"}
+                    </button>
+                    {isRetired ? (
+                      <>
+                        <button type="button" className="textbutton" disabled={isBusy} onClick={() => restoreSkill(s)}>
+                          Restore
+                        </button>
+                        <button type="button" className="textbutton" disabled={isBusy} onClick={() => keepSkill(s)}>
+                          Keep
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {status !== "kept" && (
+                          <button type="button" className="textbutton" disabled={isBusy} onClick={() => keepSkill(s)}>
+                            Keep
+                          </button>
+                        )}
+                        <button type="button" className="textbutton danger" disabled={isBusy} onClick={() => retireSkill(s)}>
+                          Retire…
+                        </button>
+                      </>
+                    )}
+                    <button type="button" className="textbutton danger" disabled={isBusy} onClick={() => forget(s)}>
+                      Remove…
+                    </button>
+                  </span>
+                </li>
+              );
+            })
           : detail === "pending"
           ? view.pending.map((p) => (
               <li key={p.key}>

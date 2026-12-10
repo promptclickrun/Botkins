@@ -88,6 +88,10 @@ export async function peerCapabilities(peers, hostId) {
           ...(capabilities?.execPolicy && { execPolicy: capabilities.execPolicy }),
           unavailable: false,
           version: capabilities?.version ?? 1,
+          migrationReceiptVersion: Number.isInteger(capabilities?.migrationReceiptVersion)
+            ? capabilities.migrationReceiptVersion
+            : 1,
+          capabilities: Array.isArray(capabilities?.capabilities) ? capabilities.capabilities : [],
           bots: Array.isArray(capabilities?.bots) ? capabilities.bots : [],
           operations: Array.isArray(capabilities?.operations) ? capabilities.operations : [],
           projects: Array.isArray(capabilities?.projects) ? capabilities.projects : [],
@@ -101,6 +105,7 @@ export async function peerCapabilities(peers, hostId) {
             online: false,
             paused: false,
             unavailable: true,
+            capabilities: [],
             bots: [],
             operations: [],
             projects: [],
@@ -114,6 +119,7 @@ export async function peerCapabilities(peers, hostId) {
           paused: false,
           unavailable: true,
           error: String(error?.message || "Unavailable"),
+          capabilities: [],
           bots: [],
           operations: [],
           projects: [],

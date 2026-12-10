@@ -576,7 +576,7 @@ export const spacesCommands = {
         options: {
           space: { type: "string", value: "space", about: "Only the cards of this space (a Feed, Ideas or Goals)" },
           kind: { type: "string", value: "kind", about: "feed, idea or goal" },
-          status: { type: "string", value: "status", about: "open (the default), done, cleared, or all" },
+          status: { type: "string", value: "status", about: "open (the default), done, cleared, retired, or all" },
           bot: { type: "string", value: "bot", about: "Only the cards of this bot" },
         },
         async run(context) {
@@ -612,6 +612,171 @@ export const spacesCommands = {
           }
           const done = await context.client.call("card.act", ref, action, value ?? null, ...marks);
           context.print(done, (result) => (result.deleted ? "Deleted the card " + safe(result.card.title) + "." : "Done: " + action + " on the card " + safe(result.card.title) + " (now " + result.card.status + ")." + (result.created ? " The new goal is " + safe(result.created.title) + " (" + result.created.id + ")." : "")));
+        },
+      },
+      brief: {
+        summary: "Show your Feed Brief",
+        usage: "botkins cards brief",
+        async run(context) {
+          const brief = await context.client.call("card.brief");
+          context.print(brief, (result) => (result.text ? result.text : "No Feed Brief set."));
+        },
+      },
+      "set-brief": {
+        summary: "Update your Feed Brief to steer future Feed posts",
+        usage: "botkins cards set-brief <text> | --clear",
+        arguments: [{ name: "text", required: false }],
+        options: {
+          clear: { type: "boolean", about: "Clear your Feed Brief" },
+        },
+        async run(context) {
+          const value = context.options.clear ? "" : context.args.join(" ");
+          if (!context.options.clear && !context.args.length) throw usage("Give the Feed Brief text, or pass --clear.");
+          const saved = await context.client.call("card.setBrief", value);
+          context.print(saved, (result) => result.message);
+        },
+      },
+    },
+  },
+
+  goals: {
+    summary: "Goal workspaces: create goals/subgoals, log progress, read letters, and review leads",
+    details: "Manage top-level goals and one-level subgoals, inspect goal workspaces (GOAL.md, study state, progress logs, Goal Briefing Letters, notes and files), mark letters read, and act on owner-only inferred goal leads.",
+    commands: {
+      add: {
+        summary: "Create a top-level goal or a subgoal under an existing top-level goal",
+        usage: "botkins goals add <title> [--body <text>] [--category <cat>] [--parent <goal>] [--bot <bot>]",
+        arguments: [{ name: "title", required: true, many: true }],
+        options: {
+          body: { type: "string", value: "text", about: "Optional goal details" },
+          category: { type: "string", value: "cat", about: "health, relationships, finance, career, interests, productivity or other" },
+          parent: { type: "string", value: "goal", about: "Parent top-level goal (title or id) to create a subgoal" },
+          bot: { type: "string", value: "bot", about: "Bot that owns the goal (name or id)" },
+        },
+        async run(context) {
+          const title = context.args.join(" ").trim();
+          if (!title) throw usage("Give a goal title.");
+          const o = context.options;
+          const created = await context.client.call("goal.create", {
+            title,
+            ...(o.body !== undefined && { body: o.body }),
+            ...(o.category !== undefined && { category: o.category }),
+            ...(o.parent !== undefined && { parent: o.parent }),
+            ...(o.bot !== undefined && { bot: o.bot }),
+          });
+          context.print(created, (g) => "Created goal " + safe(g.title) + " (" + g.id + ")" + (g.parentGoalId ? " under " + g.parentGoalId : "") + ".");
+        },
+      },
+      show: {
+        summary: "Show a goal workspace: subgoals, study state, progress, letters, notes, and files",
+        usage: "botkins goals show <goal> [--limit <n>]",
+        options: {
+          limit: { type: "string", value: "n", about: "Number of recent progress entries to include (default 20)" },
+        },
+        async run(context) {
+          const ref = one(context, "Name the goal (its title or id: `botkins cards list --kind goal`).");
+          const limit = context.options.limit !== undefined ? Number(context.options.limit) : undefined;
+          const detail = await context.client.call("goal.read", ref, {
+            ...(Number.isInteger(limit) && limit > 0 ? { progressLimit: limit } : {}),
+            includeBriefText: true,
+          });
+          context.print(detail, (d) =>
+            [
+              cardText(d.goal),
+              ...(d.subgoals?.length ? ["", "Subgoals:", ...d.subgoals.map((s) => "  - [" + s.status + "] " + safe(s.title) + " (" + s.id + ")")] : []),
+              ...(d.study ? ["", "Study state:", "  Standing: " + safe(d.study.standing || "n/a"), "  Next step: " + safe(d.study.nextStep || "n/a")] : []),
+              ...(d.progress?.entries?.length ? ["", "Recent progress (" + d.progress.total + " total):", ...d.progress.entries.map((p) => "  - " + safe(p.at?.slice(0, 10) || "") + " " + safe(p.text))] : []),
+              ...(d.briefs?.length ? ["", "Goal Briefing Letters:", ...d.briefs.map((b) => "  - " + b.date + (b.read ? " (read)" : " (unread)"))] : []),
+            ].join("\n"),
+          );
+        },
+      },
+      progress: {
+        summary: "Add a progress entry to a goal",
+        usage: "botkins goals progress <goal> <text> [--tags <a,b>]",
+        arguments: [{ name: "goal", required: true }, { name: "text", required: true, many: true }],
+        options: {
+          tags: { type: "string", value: "a,b", about: "Comma-separated short tags" },
+        },
+        async run(context) {
+          const [ref, ...rest] = context.args;
+          const entryText = rest.join(" ").trim();
+          if (!ref || !entryText) throw usage("Name the goal and the progress note.");
+          const tags = context.options.tags ? context.options.tags.split(",").map((t) => t.trim()).filter(Boolean) : undefined;
+          const res = await context.client.call("goal.progress", ref, { text: entryText, ...(tags?.length && { tags }) });
+          context.print(res, (r) => "Logged progress (" + r.progressCount + " total): " + safe(r.entry.text));
+        },
+      },
+      doc: {
+        summary: "Save a goal's GOAL.md document",
+        usage: "botkins goals doc <goal> [<text>…] [--file <path>]",
+        arguments: [{ name: "goal", required: true }, { name: "text", required: false, many: true }],
+        options: {
+          file: { type: "string", value: "path", about: "Read GOAL.md from a file (\"-\" reads standard input)" },
+        },
+        async run(context) {
+          if (!context.args.length) throw usage("Name the goal.");
+          const textValue = await wordsOrFile(context, 1, "GOAL.md text");
+          const saved = await context.client.call("goal.doc", context.args[0], textValue);
+          context.print(saved, () => "Saved GOAL.md.");
+        },
+      },
+      note: {
+        summary: "Save a note file under a goal's notes/ folder",
+        usage: "botkins goals note <goal> <filename> [<text>…] [--file <path>]",
+        arguments: [{ name: "goal", required: true }, { name: "filename", required: true }, { name: "text", required: false, many: true }],
+        options: {
+          file: { type: "string", value: "path", about: "Read note content from a file (\"-\" reads standard input)" },
+        },
+        async run(context) {
+          if (context.args.length < 2) throw usage("Name the goal and note filename.");
+          const textValue = await wordsOrFile(context, 2, "note text");
+          const saved = await context.client.call("goal.note", context.args[0], context.args[1], textValue);
+          context.print(saved, (r) => "Saved note " + safe(r.path) + ".");
+        },
+      },
+      "letter-read": {
+        summary: "Mark a Goal Briefing Letter read or unread",
+        usage: "botkins goals letter-read <goal> <YYYY-MM-DD> [--unread]",
+        arguments: [{ name: "goal", required: true }, { name: "date", required: true }],
+        options: {
+          unread: { type: "boolean", about: "Mark the letter unread instead of read" },
+        },
+        async run(context) {
+          if (context.args.length !== 2) throw usage("Name the goal and letter date (YYYY-MM-DD).");
+          const res = await context.client.call("goal.letterRead", context.args[0], context.args[1], !context.options.unread);
+          context.print(res, (r) => "Marked letter " + r.date + " as " + (r.read ? "read" : "unread") + ".");
+        },
+      },
+      leads: {
+        summary: "List owner-only inferred goal leads for a bot",
+        usage: "botkins goals leads <bot> [--all]",
+        options: {
+          all: { type: "boolean", about: "Include converted and dismissed leads" },
+        },
+        async run(context) {
+          const botRef = one(context, "Name the bot.");
+          const res = await context.client.call("goal.leads", botRef, Boolean(context.options.all));
+          context.print(res, (r) =>
+            r.leads.length
+              ? table(["ID", "STATE", "CONF", "CANDIDATE"], r.leads.map((l) => [l.id, l.state, String(l.confidence ?? ""), safe(l.candidate ?? "")]))
+              : "No inferred goal leads for " + safe(r.bot.name) + ".",
+          );
+        },
+      },
+      "lead-respond": {
+        summary: "Convert or dismiss an inferred goal lead",
+        usage: "botkins goals lead-respond <bot> <leadId> <convert|dismiss> [--category <cat>]",
+        arguments: [{ name: "bot", required: true }, { name: "leadId", required: true }, { name: "decision", required: true }],
+        options: {
+          category: { type: "string", value: "cat", about: "Optional goal category when converting" },
+        },
+        async run(context) {
+          if (context.args.length !== 3) throw usage("Give <bot> <leadId> <convert|dismiss>.");
+          const [botRef, leadId, decision] = context.args;
+          const opts = context.options.category ? { category: context.options.category } : {};
+          const res = await context.client.call("goal.leadRespond", botRef, leadId, decision, opts);
+          context.print(res, (r) => (r.goal ? "Converted lead into goal " + safe(r.goal.title) + " (" + r.goal.id + ")." : "Dismissed lead " + safe(leadId) + "."));
         },
       },
     },

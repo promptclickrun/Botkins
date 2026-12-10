@@ -3,10 +3,10 @@
 // computer keeps the choices with the bot; keys stay shared. When the bot reads with "This phone"
 // its system voice is kept on this phone, because a system voice isn't portable.
 import { router, useLocalSearchParams } from "expo-router";
-import { Play, Square } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { Play, RotateCw, Square } from "lucide-react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
-import type { Bot, LiveProvider, TtsProvider, VoiceSettings } from "@/link/types";
+import type { Bot, BotVoiceContext, LiveProvider, TtsProvider, VoiceSettings } from "@/link/types";
 import { effectiveLive, effectiveTts, tidyVoice, unpinIfBare, withProvider, withSection, withWorking } from "@/features/voice/botVoice";
 import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, type WorkingLevel } from "@/features/voice/workingSound";
 import { LIVE_PROVIDERS, missing, providerName, TTS_PROVIDERS } from "@/features/voice/choices";
@@ -15,8 +15,11 @@ import { setBotDeviceVoice, usePhoneVoice } from "@/features/voice/prefs";
 import { Choice, Note, type Option, speedLabel, useSpeed, useWorkingSoundSupported } from "@/features/voice/settings/shared";
 import { builtFor } from "@/features/voice/settings/LiveVoice";
 import { useBotVoiceSupported, useLiveVoicePreviewSupported, useVoiceSettings } from "@/features/voice/state";
-import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
-import { useBot, useCapability, useOnline } from "@/state/hooks";
+import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, previewLocalModel, speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
+import { planBotVibePreview } from "@/features/voice/preview";
+import { VibeShortlist } from "@/features/voice/VibeShortlist";
+import type { VoiceOptionLike, VoiceVibeSuggestion } from "@/features/voice/engines";
+import { useBot, useCapability, useMember, useOnline } from "@/state/hooks";
 import { phoneModelVoices } from "@/features/voice/phone/engine";
 import { useBotLocalPicks, useHost } from "@/features/voice/phone/hooks";
 import { LOCAL_MODELS } from "@/features/voice/settings/LocalModels";
@@ -56,6 +59,7 @@ export default function BotVoice() {
       <PhoneRun bot={bot} voice={voice} />
       <Live bot={bot} voice={voice} />
       <Working bot={bot} voice={voice} />
+      <VoiceDigest bot={bot} />
     </Sheet>
   );
 }
@@ -115,7 +119,47 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
       ? listed("Default", (phoneModelVoiceIds ?? []).map((id) => ({ id, name: id })))
       : listed(none, options?.voices ?? []);
   const loadingVoices = onPhone ? voices === undefined : phonePick ? phoneModelVoiceIds === undefined : options === undefined;
-  const playing = useSpeakingNow((state) => state.id === "bot-voice-sample");
+  const previewSupported = useLiveVoicePreviewSupported();
+  const speakingId = useSpeakingNow((state) => state.id);
+  const playing = speakingId === "bot-voice-sample";
+  const vibePool: VoiceOptionLike[] = useMemo(() => {
+    if (onPhone) return (voices ?? []).map((item) => ({ id: item.id, name: item.name, language: item.language }));
+    if (phonePick) return (phoneModelVoiceIds ?? []).map((id) => ({ id, name: id }));
+    return (options?.voices ?? []).map((item) => ({ id: item.id, name: item.name, language: item.language }));
+  }, [onPhone, phonePick, voices, phoneModelVoiceIds, options]);
+  const selectedVoiceId = onPhone ? (local?.voice ?? "") : phonePick ? (localRow.voice ?? "") : (own?.voice ?? "");
+  const previewVibe = (item: VoiceVibeSuggestion) => {
+    const id = `bot-vibe:${bot.id}:${item.id}`;
+    if (speakingId === id) {
+      stopSpeech();
+      return;
+    }
+    const plan = planBotVibePreview({
+      item,
+      botId: bot.id,
+      provider,
+      onPhone,
+      phonePick,
+      speed,
+      hasSpeed,
+      livePreviewSupported: previewSupported,
+      canPreviewLive: canPreviewLiveProvider,
+    });
+    if (plan.kind === "device") {
+      speakText(id, plan.text, { provider: "device", voice: plan.voice, speed: plan.speed });
+      return;
+    }
+    if (plan.kind === "local") {
+      previewLocalModel(id, plan.modelId, plan.voice);
+      return;
+    }
+    if (plan.kind === "live") {
+      previewLiveVoice(id, { provider: plan.provider, voice: plan.voice, botId: plan.botId, text: plan.text });
+      return;
+    }
+    speakText(id, plan.text, { botId: plan.botId, voice: plan.voice, speed: plan.speed });
+  };
+  const previewingVibeId = speakingId?.startsWith(`bot-vibe:${bot.id}:`) ? speakingId.slice(`bot-vibe:${bot.id}:`.length) : null;
   return (
     <View>
       <Label>Reading aloud</Label>
@@ -132,7 +176,7 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
             }}
           />
         ) : !onPhone && !!options?.models.length && <Choice title="Model" value={own?.model ?? ""} options={listed(none, options.models.filter((item) => item.id))} onChange={(model) => saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(model ? { provider: own?.provider ?? provider } : {}), model: model || undefined }), "tts", voice.tts.provider))} />}
-        {loadingVoices ? <Row title="Voice" value="Loading…" disabled /> : voiceOptions.length > 1 && <Choice title="Voice" value={onPhone ? (local?.voice ?? "") : phonePick ? (localRow.voice ?? "") : (own?.voice ?? "")} options={voiceOptions} onChange={(next) => (phonePick ? localRow.setVoice(next || undefined) : onPhone ? setBotDeviceVoice(bot.id, { voice: next || undefined }) : saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(next ? { provider: own?.provider ?? provider } : {}), voice: next || undefined }), "tts", voice.tts.provider)))} />}
+        {loadingVoices ? <Row title="Voice" value="Loading…" disabled /> : voiceOptions.length > 1 && <Choice title="Voice" value={selectedVoiceId} options={voiceOptions} onChange={(next) => (phonePick ? localRow.setVoice(next || undefined) : onPhone ? setBotDeviceVoice(bot.id, { voice: next || undefined }) : saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(next ? { provider: own?.provider ?? provider } : {}), voice: next || undefined }), "tts", voice.tts.provider)))} />}
         {hasSpeed && (
           <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
             <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
@@ -148,6 +192,22 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
       {onPhone ? <Note>Voice and speed are saved on this phone.</Note> : !hasSpeed ? <Note>Gemini reads at its own speed.</Note> : null}
       <View style={{ alignItems: "flex-start", marginTop: space.md }}>
         <Button title={playing ? "Stop" : "Play sample"} icon={playing ? Square : Play} variant="secondary" size="sm" onPress={playing ? stopSpeech : () => speakText("bot-voice-sample", SAMPLE, { botId: bot.id })} />
+      </View>
+      <View style={{ marginTop: space.md }}>
+        <VibeShortlist
+          provider={provider}
+          voices={vibePool}
+          selectedVoice={selectedVoiceId}
+          previewingId={previewingVibeId}
+          onPreview={previewVibe}
+          onSelect={(next) =>
+            phonePick
+              ? localRow.setVoice(next || undefined)
+              : onPhone
+                ? setBotDeviceVoice(bot.id, { voice: next || undefined })
+                : saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(next ? { provider: own?.provider ?? provider } : {}), voice: next || undefined }), "tts", voice.tts.provider))
+          }
+        />
       </View>
     </View>
   );
@@ -249,6 +309,131 @@ function Working({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
         <Choice title="While it works" value={bot.voice?.working ?? ""} options={options} onChange={(next) => saveVoice(bot, withWorking(bot.voice, (next || undefined) as WorkingLevel | undefined))} />
       </Group>
       <Note>This bot's choice wins over Settings › Voice.</Note>
+    </View>
+  );
+}
+
+const VOICE_CONTEXT_CAPABILITY = "bot-voice-context-v1";
+
+function formatDigestSize(bytes: number, maxBytes: number): string {
+  const maxKb = Math.round(maxBytes / 1024);
+  if (bytes < 1024) return `${bytes} B of ${maxKb} KB`;
+  return `${(bytes / 1024).toFixed(1)} KB of ${maxKb} KB`;
+}
+
+function formatDigestTime(iso: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Owner-only read-only view of the compiled voice context digest with manual Rebuild. */
+function VoiceDigest({ bot }: { bot: Bot }) {
+  const member = useMember();
+  const supported = useCapability(VOICE_CONTEXT_CAPABILITY);
+  const [digest, setDigest] = useState<BotVoiceContext | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [rebuilding, setRebuilding] = useState(false);
+  const [error, setError] = useState("");
+  const visible = !member && supported;
+  const mountedRef = useRef(true);
+  const activeBotRef = useRef(bot.id);
+  const requestSeqRef = useRef(0);
+  activeBotRef.current = bot.id;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
+  const isCurrent = (seq: number, targetBotId: string) =>
+    mountedRef.current && activeBotRef.current === targetBotId && requestSeqRef.current === seq;
+  useEffect(() => {
+    const seq = ++requestSeqRef.current;
+    const targetBotId = bot.id;
+    setDigest(null);
+    setRebuilding(false);
+    setError("");
+    if (!visible) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    api
+      .botVoiceContext(targetBotId)
+      .then((next) => {
+        if (isCurrent(seq, targetBotId)) setDigest(next);
+      })
+      .catch((e) => {
+        if (isCurrent(seq, targetBotId)) setError(e instanceof Error ? e.message : "Couldn't read the voice digest.");
+      })
+      .finally(() => {
+        if (isCurrent(seq, targetBotId)) setLoading(false);
+      });
+    return () => {
+      if (requestSeqRef.current === seq) requestSeqRef.current += 1;
+    };
+  }, [bot.id, visible]);
+  if (!visible) return null;
+  const rebuild = async () => {
+    const targetBotId = bot.id;
+    const seq = ++requestSeqRef.current;
+    setRebuilding(true);
+    setError("");
+    try {
+      const next = await api.rebuildBotVoiceContext(targetBotId);
+      if (!isCurrent(seq, targetBotId)) return;
+      setDigest(next);
+      if (next.lastError) setError(next.lastError);
+    } catch (e) {
+      if (!isCurrent(seq, targetBotId)) return;
+      setError(e instanceof Error ? e.message : "Couldn't rebuild the voice digest.");
+    } finally {
+      if (isCurrent(seq, targetBotId)) setRebuilding(false);
+    }
+  };
+  const updated = formatDigestTime(digest?.generatedAt ?? null);
+  const metaParts = digest?.body
+    ? [updated ? `Updated ${updated}` : null, formatDigestSize(digest.bytes, digest.maxBytes), digest.stale ? "Update scheduled" : null].filter(Boolean)
+    : [];
+  const shownError = error || digest?.lastError || "";
+  return (
+    <View>
+      <Label>What your bot knows in voice</Label>
+      <Group>
+        <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
+          {loading ? (
+            <T variant="caption" color="muted">Reading voice digest…</T>
+          ) : digest?.body ? (
+            <>
+              {metaParts.length > 0 && (
+                <T variant="caption" color="muted">{metaParts.join(" · ")}</T>
+              )}
+              <T variant="body" selectable>{digest.body}</T>
+            </>
+          ) : (
+            <T variant="caption" color="muted">
+              Not built yet. Live voice uses IDENTITY.md and USER.md until the first digest is built.
+            </T>
+          )}
+          {!!shownError && (
+            <T variant="caption" color="danger">{shownError}</T>
+          )}
+        </View>
+      </Group>
+      <Note>Compiled automatically from your bot&apos;s identity, user profile, preferences, and memory when those files change.</Note>
+      <View style={{ alignItems: "flex-start", marginTop: space.md }}>
+        <Button
+          title={rebuilding ? "Rebuilding…" : "Rebuild"}
+          icon={RotateCw}
+          variant="secondary"
+          size="sm"
+          disabled={loading || rebuilding}
+          onPress={() => void rebuild()}
+        />
+      </View>
     </View>
   );
 }

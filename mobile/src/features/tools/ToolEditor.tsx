@@ -3,11 +3,12 @@ import * as Clipboard from "expo-clipboard";
 import { Check, ChevronDown, Copy, FlaskConical, LogIn, LogOut, Trash2 } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, View } from "react-native";
-import type { McpServer, McpServerInput } from "@/link/types";
-import { useCan, usePart } from "@/state/hooks";
+import type { BackgroundSyncSetting, McpServer, McpServerInput } from "@/link/types";
+import { useCan, useCapability, useMember, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { Badge, Button, EmptyState, Field, Group, IconTile, Loading, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
+import { BACKGROUND_SYNC } from "@/features/bots/proactive";
 import { CredentialPicker, PickedCredential } from "@/features/credentials/CredentialPicker";
 import { type PickedRef, refValue, SavedValue, type Secret, SecretList, secretRecord, storedSecret } from "./Secrets";
 import { keyHeaderOf } from "./shared";
@@ -41,6 +42,7 @@ type Draft = {
   args: string;
   env: Secret[];
   cwd: string;
+  backgroundSync: BackgroundSyncSetting;
 };
 
 function draftOf(server: McpServer | undefined): Draft {
@@ -70,6 +72,7 @@ function draftOf(server: McpServer | undefined): Draft {
     args: (server?.args ?? []).join("\n"),
     env: (server?.env ?? []).map((name) => storedSecret(name, !needs.includes(name))),
     cwd: server?.cwd ?? "",
+    backgroundSync: server?.backgroundSync === "deny" ? "deny" : "allow",
   };
 }
 
@@ -89,8 +92,12 @@ function problemsOf(draft: Draft) {
   return out;
 }
 
-function inputOf(draft: Draft, server: McpServer | undefined): McpServerInput {
-  const base = { ...(server ? { id: server.id } : { enabled: true }), name: draft.name.trim() };
+function inputOf(draft: Draft, server: McpServer | undefined, includeBackgroundSync = false): McpServerInput {
+  const base = {
+    ...(server ? { id: server.id } : { enabled: true }),
+    name: draft.name.trim(),
+    ...(includeBackgroundSync ? { backgroundSync: draft.backgroundSync } : {}),
+  };
   if (draft.where === "computer")
     return {
       ...base,
@@ -179,6 +186,9 @@ function FormLabel({ children }: { children: string }) {
 
 function Editor({ server }: { server: McpServer | undefined }) {
   const { colors } = useTheme();
+  const bgSyncSupported = useCapability(BACKGROUND_SYNC);
+  const member = useMember();
+  const canBgSync = !member && bgSyncSupported;
   const [start] = useState(() => draftOf(server));
   const [draft, setDraft] = useState(start);
   const [checked, setChecked] = useState(false);
@@ -218,7 +228,7 @@ function Editor({ server }: { server: McpServer | undefined }) {
     setChecked(true);
     if (Object.keys(problems).length) return;
     setSaving(true);
-    const id = await attempt(api.saveMcpServer(inputOf(draft, server)), isNew ? "Tool added" : "Saved");
+    const id = await attempt(api.saveMcpServer(inputOf(draft, server, canBgSync)), isNew ? "Tool added" : "Saved");
     // A typed client secret leaves the phone's memory once it was sent, whether or not that worked.
     if (draft.clientSecret) set({ clientSecret: "" });
     setSaving(false);
@@ -433,6 +443,18 @@ function Editor({ server }: { server: McpServer | undefined }) {
           </View>
           <Field label="Working folder" placeholder="/Users/you/projects/tools" hint="A full path. Leave empty for the bot's own folder." value={draft.cwd} onChangeText={(cwd) => set({ cwd })} autoCapitalize="none" autoCorrect={false} mono />
         </>
+      )}
+
+      {canBgSync && (
+        <Group>
+          <Row
+            title="Background sync"
+            subtitle="Allow proactive sweeps, unattended routines, and upkeep passes. Off keeps this server working in interactive chats."
+            subtitleLines={3}
+            toggled={draft.backgroundSync !== "deny"}
+            onToggle={(on) => set({ backgroundSync: on ? "allow" : "deny" })}
+          />
+        </Group>
       )}
 
       {server && (

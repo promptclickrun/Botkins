@@ -15,7 +15,7 @@ export const PROFILE_PURPOSE = {
   "TOOLS.md": "notes about this computer and the person's devices: device, speaker and camera names, hosts and their quirks",
   "PROACTIVE_PREFERENCES.md": "what you tell the person about on your own and what you never bring up (Tell me about, Never tell me about, how and when)",
 };
-const maxBytes = 64 * 1024;
+export const maxBytes = 64 * 1024;
 const promptChars = 8000;
 
 function profilePath(ws, botId, file, create = false) {
@@ -66,6 +66,9 @@ export function writeProfile(ws, botId, { file, previous, text }) {
     rmSync(tmp, { force: true });
   }
   ws.releaseBotSessions(botId, { busy: true });
+  if (file === "IDENTITY.md" || file === "USER.md" || file === "PROACTIVE_PREFERENCES.md") {
+    ws.voiceContext?.schedule(botId);
+  }
   return { saved: file };
 }
 

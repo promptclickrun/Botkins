@@ -11,7 +11,7 @@
 //    person gives the mark itself.
 import { MAX_CHANGES } from "../hill-climber.mjs";
 import { backgroundField } from "../startup.mjs";
-import { AGENT_MESSAGE_MODES, AUTO_COMPACT_PERCENT_MAX, AUTO_COMPACT_PERCENT_MIN, COMPACT_KEEP_PERCENT_MAX, COMPACT_KEEP_PERCENT_MIN, MODEL_METER_VALUES, HARNESS_ENGINE_VALUES, appearanceField, BACKDROPS, clarificationPrompts, COMPACT_ON_RESUME_MAX, COMPACT_ON_RESUME_MIN, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
+import { AGENT_MESSAGE_MODES, AUTO_COMPACT_PERCENT_MAX, AUTO_COMPACT_PERCENT_MIN, COMPACT_KEEP_PERCENT_MAX, COMPACT_KEEP_PERCENT_MIN, CONTINUITY_PARTS_VALUES, MODEL_METER_VALUES, HARNESS_ENGINE_VALUES, appearanceField, BACKDROPS, clarificationPrompts, COMPACT_ON_RESUME_MAX, COMPACT_ON_RESUME_MIN, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
 import { HARNESSES } from "../harness/index.mjs";
 import { AUTO_SUMMARIZE_MAX, AUTO_SUMMARIZE_MIN } from "../summaries.mjs";
 import { MAC_LEVELS, MAC_TOOLS } from "../mactools.mjs";
@@ -59,6 +59,8 @@ export const PREFERENCES = {
   showRoutineChats: switches("Show routine-owned chats in the chat list"),
   teamwork: switches("Bots may ask each other for help from a chat"),
   selfImprovement: switches("Bots learn from your corrections and their own failures (each bot's own switch is `botkins bots learning`)"),
+  upkeep: switches("Run background learning and memory upkeep passes when chats go quiet and overnight (each bot's own switch is `botkins bots learning`)"),
+  continuityParts: choice(CONTINUITY_PARTS_VALUES, "Include personal continuity prompt parts (such as alignment synthesis and repairs) in owner chats: on (default) or off"),
   nativeBrowser: switches("Allow interactive owner chats to use the built-in isolated Chromium browser"),
   nativeBrowserDisplay: choice(["auto", "visible", "headless"], "How the built-in Chromium browser displays: auto (visible on Linux X11 Screen, headless elsewhere), visible, or headless"),
   nativeBrowserArgs: { type: "text", max: 2000, about: "Extra Chromium flags for the built-in browser, separated by spaces (used from its next start; flags that weaken its isolation are refused)" },
@@ -172,6 +174,7 @@ function wholeSettings(settings = {}) {
     workspacePrune: workspacePruneField(settings.workspacePrune),
     toolLoading: toolLoadingField(settings.toolLoading),
     modelMeter: MODEL_METER_VALUES.includes(settings.modelMeter) ? settings.modelMeter : "auto",
+    continuityParts: CONTINUITY_PARTS_VALUES.includes(settings.continuityParts) ? settings.continuityParts : "on",
     harnessEngine: HARNESS_ENGINE_VALUES.includes(settings.harnessEngine) ? settings.harnessEngine : "standard",
     // The limits in force: the person's setting, else the environment's, else unlimited (0).
     tasksMax: taskLimits(settings).tasksMax,

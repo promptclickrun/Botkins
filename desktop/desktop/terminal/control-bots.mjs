@@ -264,6 +264,29 @@ export function botsApi({ workspace, handlers, bot }) {
       return { id: found.id, name: found.name, file: saved.file, characters: saved.text.length };
     },
 
+    // ── A bot's proactive run traces (desktop/proactive-traces.mjs) ──
+    async "bots.traces"([ref, query]) {
+      const found = bot(ref);
+      return { id: found.id, name: found.name, traces: await handlers.proactiveTraces(found.id, query ?? {}) };
+    },
+    async "bots.trace"([ref, runId]) {
+      const found = bot(ref);
+      if (typeof runId !== "string" || !runId.trim()) throw new ControlError("Give the proactive run id.", "BAD_ARGUMENT");
+      return handlers.proactiveTrace(found.id, runId.trim());
+    },
+
+    // ── A bot's compiled voice context digest (desktop/voice-context.mjs) ──
+    /** A bot's compiled voice context digest: body, timestamp, size, freshness and source list. */
+    async "bots.voiceContext"([ref]) {
+      const found = bot(ref);
+      return { id: found.id, name: found.name, ...(await handlers.botVoiceContext(found.id)) };
+    },
+    /** Rebuilds a bot's compiled voice context digest right away. */
+    async "bots.voiceContext.rebuild"([ref]) {
+      const found = bot(ref);
+      return { id: found.id, name: found.name, ...(await handlers.rebuildBotVoiceContext(found.id)) };
+    },
+
     // ── A bot's self-improvement (desktop/hill-climber.mjs) ──
     /** What a bot learned: its switch, the patterns waiting, its changes being watched with their verdicts, and the latest decided. */
     async "bots.learning"([ref]) {
@@ -274,6 +297,22 @@ export function botsApi({ workspace, handlers, bot }) {
       const found = bot(ref);
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new ControlError("Give what to change: on, report or reset.", "BAD_ARGUMENT");
       return handlers.setBotLearning(found.id, patch);
+    },
+    /** Background upkeep status and recent runs for a bot (or all bots on this host when ref is omitted). */
+    async "bots.upkeep"([ref, limit]) {
+      const found = ref ? bot(ref) : null;
+      return handlers.upkeepRuns(found?.id ?? null, limit);
+    },
+    /** Undo a promoted background upkeep run by its promoteId. */
+    async "bots.upkeep.undo"([promoteId]) {
+      if (typeof promoteId !== "string" || !promoteId.trim()) throw new ControlError("Give the promoteId of the run to undo.", "BAD_ARGUMENT");
+      return handlers.upkeepUndo(promoteId.trim());
+    },
+    /** Stop a currently running background upkeep pass for a bot (or all running passes when ref is omitted). */
+    async "bots.upkeep.stop"([ref]) {
+      const found = ref ? bot(ref) : null;
+      const result = handlers.upkeepStop(found?.id ?? null);
+      return found ? { ...result, id: found.id, name: found.name } : result;
     },
 
     // ── The sections that group the bots ──

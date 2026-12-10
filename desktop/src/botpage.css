@@ -608,7 +608,17 @@ form.botform .botform-face small {
 .learning-stepper button { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: inherit; }
 .learning-stepper button:disabled { opacity: 0.4; }
 .learning-stepper output { min-width: 2ch; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
-.learning-actions { display: flex; gap: 12px; }
+.learning-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.learning-inline-btn { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.learning-skill-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.learning-skill-status { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); }
+.learning-skill-status.status-kept { color: var(--accent); border-color: var(--line-strong); }
+.learning-skill-status.status-retired { color: var(--muted); }
+.learning-skill-retired > p, .learning-skill-retired .learning-skill-head strong { opacity: 0.75; }
+.learning-skill-meta { display: grid; gap: 2px; }
+.learning-evidence-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.learning-evidence-link { font-size: 12px; }
+.learning-evidence-muted { font-size: 12px; color: var(--muted); }
 /* The Credential Vault card: one line per standing grant, with Revoke at its end. */
 .profile-grants {
   list-style: none;

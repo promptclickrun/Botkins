@@ -2,7 +2,7 @@
 // notification shows, and Live Activities. The choices are kept on the computer for this phone, so
 // it knows what to send; the switch that turns everything on is this phone's own. Under them, the
 // computer's own notifications (ComputerAlerts).
-import { Bell, BellRing, CircleHelp, Download, Eye, LayoutGrid, MessageCircle, Repeat, Smartphone } from "lucide-react-native";
+import { Bell, BellRing, CircleHelp, Download, Eye, LayoutGrid, Mail, MessageCircle, Repeat, Smartphone } from "lucide-react-native";
 import { useState } from "react";
 import { Linking, View } from "react-native";
 import type { PushPrefs } from "@/link/types";
@@ -21,6 +21,7 @@ export default function Notifications() {
   const member = useMember();
   const canUpdate = useCapability("app-update-v1");
   const canSpaces = useCapability("space-alerts-v1");
+  const canGoalLetters = useCapability("goal-workspaces-v1");
   const bots = useBots();
   const { wanted, status, problem } = usePush();
   const saved = usePushPrefs();
@@ -84,6 +85,17 @@ export default function Notifications() {
               <Row leading={<IconTile icon={Repeat} color={colors.ink2} />} title="A routine finishes" subtitle="Each routine can also be made quiet" toggled={prefs.routines} onToggle={(routines) => void set({ routines })} />
               {/* "space-alerts-v1": each space has its own "Notify me" (Off, Once a day, Every change) in its Share sheet; this turns them all off for this phone. */}
               {canSpaces && <Row leading={<IconTile icon={LayoutGrid} color={colors.ink2} />} title="Spaces" subtitle="Notes and changes, as each space is set" toggled={prefs.spaces !== false} onToggle={(spaces) => void set({ spaces })} />}
+              {/* "goal-workspaces-v1": opt-in alerts when an overnight Goal Briefing Letter arrives (off by default). */}
+              {canGoalLetters && !member && (
+                <Row
+                  leading={<IconTile icon={Mail} color={colors.ink2} />}
+                  title="Goal Briefing Letters"
+                  subtitle="Opt-in alert when an overnight Goal Briefing Letter arrives"
+                  subtitleLines={2}
+                  toggled={prefs.goalLetters === true}
+                  onToggle={(goalLetters) => void set({ goalLetters })}
+                />
+              )}
               {/* "app-update-v1": a computer from before leaves the choice out, and it counts as on. */}
               {canUpdate && !member && (
                 <Row leading={<IconTile icon={Download} color={colors.ink2} />} title="A Botkins update is out" subtitle="For your computer" toggled={prefs.updates !== false} onToggle={(updates) => void set({ updates })} />

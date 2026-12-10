@@ -9,23 +9,30 @@
 // - CLI `botkins node convert --json` non-interactive mode
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import {
   buildConversionPlan,
+  computeBundleManifest,
+  CONVERT_SCHEMA_VERSION,
   DELETE_CONFIRM_PHRASE,
   exportBotBundle,
   inspectLocalWorkspace,
+  MIGRATION_RECEIPT_VERSION,
+  readBackImportedBot,
   receiveMigration,
   runConversion,
   undoConversion,
   verifyTransferReceipt,
 } from "../desktop/node-convert.mjs";
+import { appendTrace, buildTraceRecord } from "../desktop/proactive-traces.mjs";
 import { REMOTE_METHODS } from "../desktop/link/methods.mjs";
 import { remoteNodeControl, remoteNodeStatus } from "../desktop/remote-teamwork.mjs";
 import { writeProfile, readProfile } from "../desktop/bot-profile-files.mjs";
+import { writeFeedTaste } from "../desktop/feed-upkeep.mjs";
 import { main as cliMain } from "../cli/main.mjs";
 
 function makeWorkspace(t) {
@@ -1031,3 +1038,760 @@ test("verifyTransferReceipt catches count and checksum mismatches", () => {
   assert.equal(verifyTransferReceipt(base, { ...base, messageCount: 9 }).ok, false);
   assert.equal(verifyTransferReceipt(base, { ...base, contentSha256: "xyz" }).ok, false);
 });
+
+// Exact legacy v1 manifest digest from origin/main (8c875440):
+// ordinary messages hash only { role, text, time } (no runId, no traces).
+function legacyV1CanonicalJson(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item) => legacyV1CanonicalJson(item)).join(",")}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${legacyV1CanonicalJson(value[k])}`).join(",")}}`;
+}
+
+function legacySha256(text) {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function legacyV1ContentSha256(bundle) {
+  const chats = Array.isArray(bundle.chats) ? bundle.chats : [];
+  const panels = Array.isArray(bundle.panels) ? bundle.panels : [];
+  const profiles = bundle.profileFiles && typeof bundle.profileFiles === "object" ? bundle.profileFiles : {};
+  const skills = Array.isArray(bundle.skills) ? bundle.skills : [];
+  const pluginEnablement = Array.isArray(bundle.pluginEnablement) ? bundle.pluginEnablement : [];
+  const projectRefs = Array.isArray(bundle.projectRefs) ? bundle.projectRefs : [];
+  const memory = typeof bundle.memory === "string" ? bundle.memory : "";
+  const feedTaste = typeof bundle.feedTaste === "string" ? bundle.feedTaste.replace(/\r\n/g, "\n").trim() : "";
+  const normalized = {
+    bot: {
+      name: bundle.bot?.name ?? "",
+      role: bundle.bot?.role ?? "",
+      instructions: bundle.bot?.instructions ?? "",
+      summary: bundle.bot?.summary ?? "",
+      skillsOff: bundle.bot?.skillsOff ?? [],
+      mcpOff: bundle.bot?.mcpOff ?? [],
+    },
+    profileFiles: Object.fromEntries(
+      Object.entries(profiles)
+        .filter(([, text]) => typeof text === "string" && text.length > 0)
+        .sort(([a], [b]) => a.localeCompare(b)),
+    ),
+    memory: memory.replace(/\r\n/g, "\n").trim(),
+    ...(feedTaste && { feedTaste }),
+    chats: chats
+      .map((chat) => ({
+        title: chat.title ?? "",
+        main: !!chat.main,
+        messages: (chat.messages ?? []).map((msg) => ({
+          role: msg.role ?? "",
+          text: msg.text ?? "",
+          time: msg.time ?? 0,
+        })),
+        schedules: (chat.schedules ?? []).map((sched) => ({
+          name: sched.name ?? "",
+          prompt: sched.prompt ?? "",
+          cron: sched.cron ?? "",
+          timezone: sched.timezone ?? "",
+          recurring: !!sched.recurring,
+          routine: !!sched.routine,
+        })),
+      }))
+      .sort((a, b) => (a.main === b.main ? a.title.localeCompare(b.title) : a.main ? -1 : 1)),
+    panels: panels
+      .map((panel) => ({
+        key: panel.key ?? "",
+        title: panel.title ?? "",
+        blocks: panel.blocks ?? [],
+      }))
+      .sort((a, b) => a.key.localeCompare(b.key)),
+    skills: skills
+      .map((skill) => ({
+        name: skill.name,
+        files: (skill.files ?? []).map((f) => ({ relPath: f.relPath, sha256: legacySha256(f.contentBase64) })).sort((a, b) => a.relPath.localeCompare(b.relPath)),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    pluginEnablement: pluginEnablement
+      .map((item) => ({ id: item.id, name: item.name, scope: item.scope }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
+    projectRefs: projectRefs
+      .map((ref) => ({ id: ref.id, name: ref.name, folder: ref.folder ?? "" }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
+  };
+  return legacySha256(legacyV1CanonicalJson(normalized));
+}
+
+function legacyV1OnlyReceipt(manifest) {
+  return {
+    chatCount: manifest.chatCount,
+    messageCount: manifest.messageCount,
+    routineCount: manifest.routineCount,
+    panelCount: manifest.panelCount,
+    profileFileCount: manifest.profileFileCount,
+    skillCount: manifest.skillCount,
+    pluginCount: manifest.pluginCount,
+    projectRefCount: manifest.projectRefCount,
+    memoryBytes: manifest.memoryBytes,
+    contentSha256: manifest.contentSha256,
+  };
+}
+
+test("trace-free migration preserves legacy v1 digest across both host version directions when messages carry runId", async (t) => {
+  assert.equal(CONVERT_SCHEMA_VERSION, 2);
+  assert.equal(MIGRATION_RECEIPT_VERSION, 2);
+
+  // 1) Digest parity: ordinary chat message with runId matches legacy v1 contentSha256 exactly.
+  const { ws: srcWs } = makeWorkspace(t);
+  const botId = seedBot(srcWs, {
+    name: "OrdinaryRunIdBot",
+    memory: "Prefers morning summaries.",
+    routine: { name: "Daily Check", cron: "0 8 * * *", timezone: "UTC", enabled: true },
+  });
+  const srcChat = srcWs.state.chats.find((c) => c.botId === botId);
+  srcChat.messages.push({ role: "assistant", text: "Completed regular reply.", time: 1700000005000, runId: "run_chat_42" });
+  srcWs.save();
+
+  const exported = exportBotBundle(srcWs, botId);
+  assert.equal(exported.manifest.receiptVersion, MIGRATION_RECEIPT_VERSION);
+  assert.equal(exported.manifest.traceCount, 0);
+  assert.equal(exported.manifest.proactiveCardRefCount, 0);
+  assert.equal(exported.manifest.requiresExtendedReceipt, false);
+  assert.equal(exported.manifest.contentSha256, legacyV1ContentSha256(exported.payload), "v1 contentSha256 matches origin/main for ordinary messages with runId");
+  assert.equal(typeof exported.manifest.extendedSha256, "string");
+
+  // Adding/removing ordinary runId preserves v1 contentSha256 while updating v2 extendedSha256.
+  delete srcChat.messages[srcChat.messages.length - 1].runId;
+  srcWs.save();
+  const withoutRunId = exportBotBundle(srcWs, botId);
+  assert.equal(withoutRunId.manifest.contentSha256, exported.manifest.contentSha256);
+  assert.notEqual(withoutRunId.manifest.extendedSha256, exported.manifest.extendedSha256);
+  srcChat.messages[srcChat.messages.length - 1].runId = "run_chat_42";
+  srcWs.save();
+
+  // 2) Direction A (new v2 source -> legacy v1 destination):
+  //    legacy target omits migrationReceiptVersion, validates only legacy v1 contentSha256,
+  //    and returns only the 10 legacy v1 fields.
+  const { ws: legacyTgtWs } = makeWorkspace(t);
+  const keepIds = srcWs.state.bots.filter((b) => b.id !== botId).map((b) => b.id);
+  const planToLegacy = buildConversionPlan(
+    srcWs,
+    {
+      nodeName: "Edge Node",
+      botActions: [
+        ...keepIds.map((id) => ({ botId: id, action: "keep" })),
+        { botId, action: "move", targetHostId: "host-target" },
+      ],
+    },
+    [{ serverId: "host-target", name: "Legacy Mac", online: true }],
+  );
+  assert.equal(planToLegacy.valid, true, "trace-free bot can move to a legacy v1 host");
+
+  const legacyChunks = new Map();
+  let legacyExpectedSha = "";
+  let legacyReceipt = null;
+  let legacyCommitted = false;
+  const legacyPeers = makeDirectPeers(legacyTgtWs, {
+    intercept: async (_hostId, op, payload) => {
+      if (op === "capabilities") {
+        const caps = legacyTgtWs.nodeHost.capabilities();
+        delete caps.migrationReceiptVersion;
+        delete caps.capabilities;
+        return caps;
+      }
+      if (op === "migrate.begin") {
+        legacyChunks.clear();
+        legacyExpectedSha = payload.manifest.contentSha256;
+        return { status: "ready", alreadyImported: false, receivedChunks: [] };
+      }
+      if (op === "migrate.chunk") {
+        legacyChunks.set(payload.index, payload.data);
+        return { received: payload.index };
+      }
+      if (op === "migrate.commit") {
+        const ordered = [...legacyChunks.entries()].sort((a, b) => a[0] - b[0]).map(([, d]) => d).join("");
+        const bundle = JSON.parse(Buffer.from(ordered, "base64").toString("utf8"));
+        const computedV1 = legacyV1ContentSha256(bundle);
+        assert.equal(computedV1, legacyExpectedSha, "legacy v1 target accepts v2 source contentSha256");
+        legacyCommitted = true;
+        const { manifest } = exportBotBundle(srcWs, botId);
+        legacyReceipt = legacyV1OnlyReceipt({ ...manifest, contentSha256: computedV1 });
+        legacyTgtWs.addBot({ name: bundle.bot.name, role: bundle.bot.role, instructions: bundle.bot.instructions });
+        return { status: "committed", botId: "legacy-bot-1", verification: legacyReceipt };
+      }
+      if (op === "migrate.verify") {
+        assert.equal(legacyCommitted, true);
+        return { ok: true, botId: "legacy-bot-1", verification: legacyReceipt };
+      }
+      if (op === "migrate.activate") {
+        return { activated: true, routines: 1 };
+      }
+      return undefined;
+    },
+  });
+
+  const toLegacyResult = await runConversion(
+    srcWs,
+    {
+      nodeName: "Edge Node",
+      botActions: [
+        ...keepIds.map((id) => ({ botId: id, action: "keep" })),
+        { botId, action: "move", targetHostId: "host-target" },
+      ],
+    },
+    { peers: legacyPeers },
+  );
+  assert.equal(toLegacyResult.job.status, "completed");
+  assert.equal(srcWs.state.bots.some((b) => b.id === botId), false, "source bot deleted only after v1 receipt passed");
+  assert.equal(legacyTgtWs.state.bots.some((b) => b.name === "OrdinaryRunIdBot"), true);
+
+  // 3) Direction B (legacy v1 source -> new v2 destination):
+  //    legacy source sends only the 10-field v1 manifest (no extendedSha256, no receiptVersion) for a trace-free bot with runId;
+  //    new v2 receiveMigration accepts it and returns a receipt whose 10 v1 fields match the legacy source hash.
+  const { ws: legacySrcWs } = makeWorkspace(t);
+  const { ws: newTgtWs } = makeWorkspace(t);
+  assert.equal(newTgtWs.nodeHost.capabilities().migrationReceiptVersion, MIGRATION_RECEIPT_VERSION);
+  const oldBotId = seedBot(legacySrcWs, { name: "LegacyOriginBot", memory: "Kept on old host." });
+  const oldChat = legacySrcWs.state.chats.find((c) => c.botId === oldBotId);
+  oldChat.messages.push({ role: "assistant", text: "Regular chat reply.", time: 1700000009000, runId: "run_legacy_1" });
+  legacySrcWs.save();
+
+  const oldBundle = exportBotBundle(legacySrcWs, oldBotId);
+  const v1SourceManifest = legacyV1OnlyReceipt({
+    ...oldBundle.manifest,
+    contentSha256: legacyV1ContentSha256(oldBundle.payload),
+  });
+  const payloadBuf = Buffer.from(JSON.stringify(oldBundle.payload), "utf8");
+  const encoded = payloadBuf.toString("base64");
+  const chunkSha = createHash("sha256").update(payloadBuf).digest("hex");
+  const sender = { serverId: "host-legacy-src", name: "Old Mac", verify: async () => {} };
+
+  const begin = await receiveMigration(newTgtWs, sender, "migrate.begin", {
+    transferId: "mig-legacy-to-v2",
+    botId: oldBotId,
+    botName: "LegacyOriginBot",
+    manifest: v1SourceManifest,
+    totalChunks: 1,
+    totalBytes: payloadBuf.length,
+  });
+  assert.equal(begin.status, "ready");
+  assert.equal(begin.receiptVersion, MIGRATION_RECEIPT_VERSION);
+
+  await receiveMigration(newTgtWs, sender, "migrate.chunk", {
+    transferId: "mig-legacy-to-v2",
+    index: 0,
+    data: encoded,
+    sha256: chunkSha,
+  });
+  const commit = await receiveMigration(newTgtWs, sender, "migrate.commit", {
+    transferId: "mig-legacy-to-v2",
+  });
+  assert.equal(commit.status, "imported");
+  const verified = await receiveMigration(newTgtWs, sender, "migrate.verify", {
+    transferId: "mig-legacy-to-v2",
+  });
+  assert.equal(verified.status, "imported");
+  assert.deepEqual(
+    legacyV1OnlyReceipt(verified.verification),
+    v1SourceManifest,
+    "new v2 target verification matches legacy v1 source receipt byte-for-byte",
+  );
+  assert.equal(verifyTransferReceipt(v1SourceManifest, verified.verification).ok, true);
+});
+
+test("trace-bearing and proactive-card bots require an updated v2 target and refuse legacy v1 hosts safely", async (t) => {
+  // Case A: bot with proactive run trace in traces.jsonl.
+  {
+    const { ws: srcWs } = makeWorkspace(t);
+    const { ws: tgtWs } = makeWorkspace(t);
+    const botId = seedBot(srcWs, {
+      name: "TracedBot",
+      routine: { name: "Sweep", cron: "0 9 * * *", timezone: "UTC", enabled: true },
+    });
+    appendTrace(srcWs, botId, buildTraceRecord({
+      runId: "run_trace_compat_1",
+      at: Date.now(),
+      wake: { kind: "sweep" },
+      outcome: "alerted",
+      cardId: "card_trace_compat_1",
+    }));
+    const keepIds = srcWs.state.bots.filter((b) => b.id !== botId).map((b) => b.id);
+
+    const inspection = inspectLocalWorkspace(srcWs);
+    const botSummary = inspection.bots.find((b) => b.id === botId);
+    assert.equal(botSummary.traceCount, 1);
+    assert.equal(botSummary.requiresExtendedReceipt, true);
+
+    // Plan rejects legacy v1 target with explicit update guidance.
+    const planLegacy = buildConversionPlan(
+      srcWs,
+      {
+        nodeName: "Edge Node",
+        botActions: [
+          ...keepIds.map((id) => ({ botId: id, action: "keep" })),
+          { botId, action: "move", targetHostId: "host-target" },
+        ],
+      },
+      [{ serverId: "host-target", name: "Older Mac", online: true, migrationReceiptVersion: 1 }],
+    );
+    assert.equal(planLegacy.valid, false);
+    assert.match(planLegacy.errors.join("\n"), /Update Botkins on Older Mac/i);
+
+    // Plan accepts updated v2 target.
+    const planV2 = buildConversionPlan(
+      srcWs,
+      {
+        nodeName: "Edge Node",
+        botActions: [
+          ...keepIds.map((id) => ({ botId: id, action: "keep" })),
+          { botId, action: "move", targetHostId: "host-v2" },
+        ],
+      },
+      [{ serverId: "host-v2", name: "Updated Mac", online: true, migrationReceiptVersion: 2 }],
+    );
+    assert.equal(planV2.valid, true);
+
+    // Runtime transfer against a legacy target whose migrate.begin omits receiptVersion aborts BEFORE chunk upload,
+    // keeps source intact, and restores source routines.
+    const opsCalled = [];
+    const legacyPeers = makeDirectPeers(tgtWs, {
+      intercept: async (_hostId, op) => {
+        if (op === "capabilities") return tgtWs.nodeHost.capabilities();
+        if (op.startsWith("migrate.")) {
+          opsCalled.push(op);
+          if (op === "migrate.begin") {
+            return { status: "ready", alreadyImported: false, receivedChunks: [] };
+          }
+          throw new Error(`Should never reach ${op}`);
+        }
+        return undefined;
+      },
+    });
+    const res = await runConversion(
+      srcWs,
+      {
+        nodeName: "Edge Node",
+        botActions: [
+          ...keepIds.map((id) => ({ botId: id, action: "keep" })),
+          { botId, action: "move", targetHostId: "host-target" },
+        ],
+      },
+      { peers: legacyPeers },
+    );
+    assert.equal(res.job.status, "failed");
+    const item = res.job.items.find((i) => i.botId === botId);
+    assert.equal(item.stage, "failed");
+    assert.match(item.error, /Update Botkins/i);
+    assert.deepEqual(opsCalled, ["migrate.begin"], "must refuse before uploading chunks or committing");
+    assert.equal(srcWs.state.bots.some((b) => b.id === botId), true, "source bot stays intact");
+    assert.equal(srcWs.state.chats.find((c) => c.botId === botId).schedules[0].enabled, true, "source routine restored");
+
+    // verifyTransferReceipt itself fails closed with incompatible: true when target returns legacy v1 receipt.
+    const exp = exportBotBundle(srcWs, botId);
+    assert.equal(exp.payload.continuity?.files?.["traces.jsonl"], undefined, "traces.jsonl must stay in payload.traces, never continuity.files");
+    const receiptCheck = verifyTransferReceipt(exp.manifest, legacyV1OnlyReceipt(exp.manifest));
+    assert.equal(receiptCheck.ok, false);
+    assert.equal(receiptCheck.incompatible, true);
+    assert.match(receiptCheck.reason, /Update Botkins/i);
+  }
+
+  // Case B: bot with NO traces file, only a proactive alert card (alert.runId / proactiveRunId).
+  {
+    const { ws: srcWs } = makeWorkspace(t);
+    const botId = seedBot(srcWs, { name: "CardOnlyBot" });
+    const chat = srcWs.state.chats.find((c) => c.botId === botId);
+    chat.messages.push({
+      role: "assistant",
+      text: "Order 42 was delivered.",
+      time: 1700000012000,
+      proactiveRunId: "run_card_only_1",
+      alert: { cardId: "card_1", runId: "run_card_only_1", title: "Order 42 was delivered" },
+    });
+    srcWs.save();
+    const keepIds = srcWs.state.bots.filter((b) => b.id !== botId).map((b) => b.id);
+
+    const inspection = inspectLocalWorkspace(srcWs);
+    const botSummary = inspection.bots.find((b) => b.id === botId);
+    assert.equal(botSummary.traceCount, 0);
+    assert.equal(botSummary.proactiveCardRefCount, 1);
+    assert.equal(botSummary.requiresExtendedReceipt, true);
+
+    const planLegacy = buildConversionPlan(
+      srcWs,
+      {
+        nodeName: "Edge Node",
+        botActions: [
+          ...keepIds.map((id) => ({ botId: id, action: "keep" })),
+          { botId, action: "move", targetHostId: "host-target" },
+        ],
+      },
+      [{ serverId: "host-target", name: "Older Mac", online: true }],
+    );
+    assert.equal(planLegacy.valid, false);
+    assert.match(planLegacy.errors.join("\n"), /Update Botkins on Older Mac/i);
+
+    const exp = exportBotBundle(srcWs, botId);
+    const receiptCheck = verifyTransferReceipt(exp.manifest, legacyV1OnlyReceipt(exp.manifest));
+    assert.equal(receiptCheck.ok, false);
+    assert.equal(receiptCheck.incompatible, true);
+  }
+});
+
+test("saved-fork proactive alerts require v2 receipts before chunks and fail v2 read-back when stale or removed", async (t) => {
+  const { ws: srcWs } = makeWorkspace(t);
+  const { ws: tgtWs } = makeWorkspace(t);
+  const botId = seedBot(srcWs, {
+    name: "SavedForkAlertBot",
+    routine: { name: "Morning Check", cron: "0 8 * * *", timezone: "UTC", enabled: true },
+  });
+  const chat = srcWs.state.chats.find((c) => c.botId === botId);
+  const forkRunId = "run_fork_alert_1";
+  srcWs.state.runs.push({
+    id: forkRunId,
+    chatId: chat.id,
+    botId,
+    status: "Done",
+    proactive: true,
+    time: 1700000020000,
+    delivery: { to: "chat", chatId: chat.id },
+  });
+  chat.savedForks = {
+    "fork-archive-1": {
+      title: "Archived fork",
+      messages: [
+        { role: "user", text: "Check my shipments.", time: 1700000019000 },
+        {
+          role: "assistant",
+          text: "Order 88 was delivered.",
+          time: 1700000020000,
+          proactiveRunId: forkRunId,
+          alert: { runId: forkRunId, offer: { label: "Track", prompt: "Track 88" } },
+        },
+      ],
+    },
+  };
+  srcWs.save();
+  const keepIds = srcWs.state.bots.filter((b) => b.id !== botId).map((b) => b.id);
+
+  // Zero traces and zero top-level alerts, yet savedForks alert is counted and requires v2.
+  const inspection = inspectLocalWorkspace(srcWs);
+  const botSummary = inspection.bots.find((b) => b.id === botId);
+  assert.equal(botSummary.traceCount, 0);
+  assert.equal(botSummary.proactiveCardRefCount, 1);
+  assert.equal(botSummary.requiresExtendedReceipt, true);
+
+  const exported = exportBotBundle(srcWs, botId);
+  assert.equal(exported.manifest.traceCount, 0);
+  assert.equal(exported.manifest.proactiveCardRefCount, 1);
+  assert.equal(exported.manifest.requiresExtendedReceipt, true);
+  // v1 contentSha256 still matches origin/main (savedForkRefs only enters v2 extendedSha256).
+  assert.equal(exported.manifest.contentSha256, legacyV1ContentSha256(exported.payload));
+
+  // Plan refuses legacy v1 host.
+  const planLegacy = buildConversionPlan(
+    srcWs,
+    {
+      nodeName: "Edge Node",
+      botActions: [
+        ...keepIds.map((id) => ({ botId: id, action: "keep" })),
+        { botId, action: "move", targetHostId: "host-target" },
+      ],
+    },
+    [{ serverId: "host-target", name: "Older Mac", online: true }],
+  );
+  assert.equal(planLegacy.valid, false);
+  assert.match(planLegacy.errors.join("\n"), /Update Botkins on Older Mac/i);
+
+  // Runtime migration against a legacy v1 host aborts BEFORE sending any chunks.
+  const opsCalled = [];
+  const legacyPeers = makeDirectPeers(tgtWs, {
+    intercept: async (_hostId, op) => {
+      if (op === "capabilities") return tgtWs.nodeHost.capabilities();
+      if (op.startsWith("migrate.")) {
+        opsCalled.push(op);
+        if (op === "migrate.begin") {
+          return { status: "ready", alreadyImported: false, receivedChunks: [] };
+        }
+        throw new Error(`Should never reach ${op}`);
+      }
+      return undefined;
+    },
+  });
+  const legacyAttempt = await runConversion(
+    srcWs,
+    {
+      nodeName: "Edge Node",
+      botActions: [
+        ...keepIds.map((id) => ({ botId: id, action: "keep" })),
+        { botId, action: "move", targetHostId: "host-target" },
+      ],
+    },
+    { peers: legacyPeers },
+  );
+  assert.equal(legacyAttempt.job.status, "failed");
+  assert.deepEqual(opsCalled, ["migrate.begin"], "fork-only alert must abort before uploading chunks");
+  assert.equal(srcWs.state.bots.some((b) => b.id === botId), true, "source bot stays intact");
+  assert.equal(srcWs.state.chats.find((c) => c.botId === botId).schedules[0].enabled, true, "source routine restored");
+
+  // Full v2 import with colliding runId on target rebinds fork alert and passes receipt.
+  const { ws: v2Target } = makeWorkspace(t);
+  v2Target.state.runs.push({ id: forkRunId, chatId: "other-chat", botId: "other-bot", status: "Done", time: 1700000010000 });
+  const rawBuf = Buffer.from(JSON.stringify(exported.payload), "utf8");
+  const hash = createHash("sha256").update(rawBuf).digest("hex");
+  const peer = { serverId: "src-host", name: "Source Mac", verify: async () => {} };
+  await receiveMigration(v2Target, peer, "migrate.begin", {
+    transferId: "tr-fork-v2",
+    jobId: "job-fork-v2",
+    totalChunks: 1,
+    totalBytes: rawBuf.length,
+    manifest: exported.manifest,
+    payloadSha256: hash,
+  });
+  await receiveMigration(v2Target, peer, "migrate.chunk", {
+    transferId: "tr-fork-v2",
+    index: 0,
+    data: rawBuf.toString("base64"),
+    sha256: hash,
+  });
+  const committed = await receiveMigration(v2Target, peer, "migrate.commit", { transferId: "tr-fork-v2" });
+  const goodReceipt = verifyTransferReceipt(exported.manifest, committed.verification);
+  assert.equal(goodReceipt.ok, true, "v2 receipt passes with rebound fork alert: " + JSON.stringify(goodReceipt));
+
+  const importedChat = v2Target.state.chats.find((c) => c.botId === committed.targetBotId);
+  const importedForkMsg = importedChat.savedForks["fork-archive-1"].messages[1];
+  const reboundRunId = importedForkMsg.alert.runId;
+  assert.notEqual(reboundRunId, forkRunId, "colliding fork alert runId rebound on target");
+
+  // Stale fork alert.runId must fail v2 read-back verification.
+  importedForkMsg.alert = { ...importedForkMsg.alert, runId: forkRunId };
+  const staleReadBack = readBackImportedBot(v2Target, { targetBotId: committed.targetBotId, skillNames: [] });
+  assert.equal(verifyTransferReceipt(exported.manifest, staleReadBack).ok, false, "stale fork alert.runId fails v2 read-back");
+  importedForkMsg.alert = { ...importedForkMsg.alert, runId: reboundRunId };
+
+  // Removing the fork alert must also fail v2 read-back verification.
+  const removedForkAlert = importedChat.savedForks["fork-archive-1"].messages.pop();
+  const missingReadBack = readBackImportedBot(v2Target, { targetBotId: committed.targetBotId, skillNames: [] });
+  assert.equal(verifyTransferReceipt(exported.manifest, missingReadBack).ok, false, "removed fork alert fails v2 read-back");
+  assert.equal(missingReadBack.proactiveCardRefCount, 0);
+  importedChat.savedForks["fork-archive-1"].messages.push(removedForkAlert);
+});
+
+test("populated feedTaste round-trips across export, import, and v1/v2 receipts in both host directions", async (t) => {
+  const tasteText = "Likes concise morning digests.\nSkip noisy promo cards and weekend nudges.";
+
+  // 1) Direction A: v2 source with populated feedTaste -> legacy v1 target.
+  const { ws: srcWs } = makeWorkspace(t);
+  const { ws: legacyTgtWs } = makeWorkspace(t);
+  const botId = seedBot(srcWs, {
+    name: "FeedTasteBot",
+    memory: "Prefers short summaries.",
+    routine: { name: "Daily Digest", cron: "0 7 * * *", timezone: "UTC", enabled: true },
+  });
+  const tasteDir = join(srcWs.dir, "memory", botId);
+  mkdirSync(tasteDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(tasteDir, "feed-taste.md"), tasteText + "\n", { mode: 0o600 });
+
+  const exported = exportBotBundle(srcWs, botId);
+  assert.equal(exported.payload.feedTaste, tasteText);
+  assert.equal(exported.manifest.requiresExtendedReceipt, false);
+  assert.equal(
+    exported.manifest.contentSha256,
+    legacyV1ContentSha256(exported.payload),
+    "v1 contentSha256 includes normalized feedTaste matching origin/main",
+  );
+  // Confirm non-empty feedTaste actually changes v1 contentSha256 relative to empty feedTaste.
+  const withoutTastePayload = { ...exported.payload };
+  delete withoutTastePayload.feedTaste;
+  assert.notEqual(exported.manifest.contentSha256, legacyV1ContentSha256(withoutTastePayload));
+
+  const keepIds = srcWs.state.bots.filter((b) => b.id !== botId).map((b) => b.id);
+  const legacyChunks = new Map();
+  let legacyExpectedSha = "";
+  let legacyReceipt = null;
+  const legacyPeers = makeDirectPeers(legacyTgtWs, {
+    intercept: async (_hostId, op, payload) => {
+      if (op === "capabilities") {
+        const caps = legacyTgtWs.nodeHost.capabilities();
+        delete caps.migrationReceiptVersion;
+        delete caps.capabilities;
+        return caps;
+      }
+      if (op === "migrate.begin") {
+        legacyChunks.clear();
+        legacyExpectedSha = payload.manifest.contentSha256;
+        return { status: "ready", alreadyImported: false, receivedChunks: [] };
+      }
+      if (op === "migrate.chunk") {
+        legacyChunks.set(payload.index, payload.data);
+        return { received: payload.index };
+      }
+      if (op === "migrate.commit") {
+        const ordered = [...legacyChunks.entries()].sort((a, b) => a[0] - b[0]).map(([, d]) => d).join("");
+        const bundle = JSON.parse(Buffer.from(ordered, "base64").toString("utf8"));
+        assert.equal(bundle.feedTaste, tasteText);
+        const computedV1 = legacyV1ContentSha256(bundle);
+        assert.equal(computedV1, legacyExpectedSha, "origin/main v1 target accepts v2 source feedTaste contentSha256");
+        legacyReceipt = legacyV1OnlyReceipt({ ...exported.manifest, contentSha256: computedV1 });
+        legacyTgtWs.addBot({ name: bundle.bot.name, role: bundle.bot.role, instructions: bundle.bot.instructions });
+        return { status: "committed", botId: "legacy-taste-1", verification: legacyReceipt };
+      }
+      if (op === "migrate.verify") {
+        return { ok: true, botId: "legacy-taste-1", verification: legacyReceipt };
+      }
+      if (op === "migrate.activate") {
+        return { activated: true, routines: 1 };
+      }
+      return undefined;
+    },
+  });
+
+  const toLegacyRes = await runConversion(
+    srcWs,
+    {
+      nodeName: "Edge Node",
+      botActions: [
+        ...keepIds.map((id) => ({ botId: id, action: "keep" })),
+        { botId, action: "move", targetHostId: "host-target" },
+      ],
+    },
+    { peers: legacyPeers },
+  );
+  assert.equal(toLegacyRes.job.status, "completed");
+  assert.equal(srcWs.state.bots.some((b) => b.id === botId), false, "source deleted only after v1 feedTaste receipt passed");
+
+  // 2) Direction B: legacy v1 source with populated feedTaste -> new v2 target.
+  const { ws: legacySrcWs } = makeWorkspace(t);
+  const { ws: v2TgtWs } = makeWorkspace(t);
+  const oldBotId = seedBot(legacySrcWs, { name: "LegacyTasteSource", memory: "Kept concise." });
+  const oldTasteDir = join(legacySrcWs.dir, "memory", oldBotId);
+  mkdirSync(oldTasteDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(oldTasteDir, "feed-taste.md"), tasteText + "\n", { mode: 0o600 });
+
+  const oldBundle = exportBotBundle(legacySrcWs, oldBotId);
+  const v1SourceManifest = legacyV1OnlyReceipt({
+    ...oldBundle.manifest,
+    contentSha256: legacyV1ContentSha256(oldBundle.payload),
+  });
+  const payloadBuf = Buffer.from(JSON.stringify(oldBundle.payload), "utf8");
+  const chunkSha = createHash("sha256").update(payloadBuf).digest("hex");
+  const sender = { serverId: "host-legacy-src", name: "Old Mac", verify: async () => {} };
+
+  await receiveMigration(v2TgtWs, sender, "migrate.begin", {
+    transferId: "mig-taste-v1-to-v2",
+    botId: oldBotId,
+    botName: "LegacyTasteSource",
+    manifest: v1SourceManifest,
+    totalChunks: 1,
+    totalBytes: payloadBuf.length,
+  });
+  await receiveMigration(v2TgtWs, sender, "migrate.chunk", {
+    transferId: "mig-taste-v1-to-v2",
+    index: 0,
+    data: payloadBuf.toString("base64"),
+    sha256: chunkSha,
+  });
+  const committed = await receiveMigration(v2TgtWs, sender, "migrate.commit", {
+    transferId: "mig-taste-v1-to-v2",
+  });
+  assert.deepEqual(legacyV1OnlyReceipt(committed.verification), v1SourceManifest);
+  assert.equal(verifyTransferReceipt(v1SourceManifest, committed.verification).ok, true);
+
+  // Verify feed-taste.md was persisted to disk and tampering fails read-back verification (verify-before-delete).
+  const targetTastePath = join(v2TgtWs.dir, "memory", committed.targetBotId, "feed-taste.md");
+  assert.equal(readFileSync(targetTastePath, "utf8").trim(), tasteText);
+  writeFileSync(targetTastePath, "Tampered taste summary.\n", { mode: 0o600 });
+  const tamperedReadBack = readBackImportedBot(v2TgtWs, { targetBotId: committed.targetBotId, skillNames: [] });
+  assert.equal(verifyTransferReceipt(oldBundle.manifest, tamperedReadBack).ok, false, "tampered feed-taste.md fails v2 receipt");
+  assert.equal(verifyTransferReceipt(v1SourceManifest, tamperedReadBack).ok, false, "tampered feed-taste.md fails v1 receipt");
+});
+
+test("cross-version bot migration (v2->v1 and v1->v2) handles feed-taste.md cleanly without manifest or checksum drift", async (t) => {
+  // 1. v2 -> v1: bot has feed-taste.md (no goals or other continuity stores) moving to a v1 host that omits v2 manifest fields.
+  const { ws: srcV2 } = makeWorkspace(t);
+  const { ws: dstV1 } = makeWorkspace(t);
+  const moverId = seedBot(srcV2, { name: "FeedTasteBot", memory: "- Prefers deep technical essays" });
+  writeFeedTaste(srcV2, moverId, "# Feed Taste\n- Likes systems engineering.");
+  const keepIds = srcV2.state.bots.filter((b) => b.id !== moverId).map((b) => b.id);
+
+  // Confirm exportBotBundle does NOT put feed-taste.md into continuity.files (only feedTaste).
+  const exported = exportBotBundle(srcV2, moverId);
+  assert.match(exported.payload.feedTaste ?? "", /systems engineering/);
+  assert.equal(exported.payload.continuity?.files?.["feed-taste.md"], undefined);
+
+  // Simulate a v1 target: capabilities omit continuity-v1, and migrate.commit returns a v1 receipt (no goalCount/goalAttachmentCount/continuityFileCount).
+  let sentManifestToV1 = null;
+  const v1Peers = makeDirectPeers(dstV1, {
+    intercept: async (_hostId, op, payload) => {
+      if (op === "capabilities") return { capabilities: [] };
+      if (op === "migrate.begin") {
+        sentManifestToV1 = payload.manifest;
+        assert.equal(payload.manifest.goalCount, undefined, "v1 manifest must omit goalCount");
+        assert.equal(payload.manifest.goalAttachmentCount, undefined, "v1 manifest must omit goalAttachmentCount");
+        assert.equal(payload.manifest.continuityFileCount, undefined, "v1 manifest must omit continuityFileCount");
+      }
+      if (op === "migrate.commit") {
+        const res = await dstV1.nodeHost.receive(
+          { profileId: "owner-profile", serverId: "host-source", serverKey: "s", targetId: "host-target", targetKey: "t", name: "Source", targetName: "V1 Target", verify: async () => {} },
+          op,
+          payload,
+        );
+        // Strip v2 keys like an actual v1 host would.
+        const v1Verification = { ...res.verification };
+        delete v1Verification.goalCount;
+        delete v1Verification.goalAttachmentCount;
+        delete v1Verification.continuityFileCount;
+        return { ...res, verification: v1Verification };
+      }
+      return undefined;
+    },
+  });
+
+  const v2ToV1 = await runConversion(
+    srcV2,
+    {
+      nodeName: "Node V2",
+      botActions: [
+        ...keepIds.map((id) => ({ botId: id, action: "keep" })),
+        { botId: moverId, action: "move", targetHostId: "host-target" },
+      ],
+    },
+    { peers: v1Peers },
+  );
+  assert.equal(v2ToV1.job.status, "completed", v2ToV1.job.error || "v2->v1 conversion with feed-taste.md must succeed");
+  assert.ok(sentManifestToV1);
+  assert.match(readFileSync(join(dstV1.dir, "memory", moverId, "feed-taste.md"), "utf8"), /systems engineering/);
+
+  // 2. v1 -> v2: a v1 sender pushes a version:1 bundle with feedTaste to a v2 target; readBackImportedBot matches contentSha256 and omits v2 manifest fields.
+  const { ws: dstV2 } = makeWorkspace(t);
+  const v1Payload = { ...exported.payload, version: 1 };
+  delete v1Payload.continuity;
+  delete v1Payload.goals;
+  const v1Manifest = computeBundleManifest(v1Payload);
+  assert.equal(v1Manifest.goalCount, undefined);
+  assert.equal(v1Manifest.continuityFileCount, undefined);
+
+  const rawBuf = Buffer.from(JSON.stringify(v1Payload), "utf8");
+  const payloadSha = createHash("sha256").update(rawBuf).digest("hex");
+  const peer = { serverId: "host-v1-source", name: "V1 Source", verify: async () => {} };
+  const transferId = "xfer-v1-to-v2";
+  const jobId = "job-v1-to-v2";
+  const begin = await receiveMigration(dstV2, peer, "migrate.begin", {
+    transferId,
+    jobId,
+    botId: moverId,
+    manifest: v1Manifest,
+    payloadSha256: payloadSha,
+    totalChunks: 1,
+    totalBytes: rawBuf.length,
+  });
+  assert.equal(begin.status, "ready");
+  await receiveMigration(dstV2, peer, "migrate.chunk", {
+    transferId,
+    index: 0,
+    data: rawBuf.toString("base64"),
+    sha256: payloadSha,
+  });
+  const commit = await receiveMigration(dstV2, peer, "migrate.commit", { transferId });
+  assert.equal(commit.verification.goalCount, undefined, "v2 readback of a v1 bundle must omit v2 manifest keys");
+  assert.equal(commit.verification.contentSha256, v1Manifest.contentSha256, "v1->v2 contentSha256 must match without double-including feed-taste.md");
+  assert.equal(verifyTransferReceipt(v1Manifest, commit.verification).ok, true);
+  assert.match(readFileSync(join(dstV2.dir, "memory", moverId, "feed-taste.md"), "utf8"), /systems engineering/);
+});
+

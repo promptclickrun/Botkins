@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { contrastRatio, mixColors, oklabToSrgb, parseColor, srgbToOklab, toHex } from "../scripts/gates/color.mjs";
-import { parseCss } from "../scripts/gates/css.mjs";
+import { parseCss, readRules } from "../scripts/gates/css.mjs";
 import * as contrast from "../scripts/check-contrast.mjs";
 import * as parity from "../scripts/check-touch-parity.mjs";
 import * as layers from "../scripts/check-layer-imports.mjs";
@@ -110,4 +110,43 @@ test("gate: imports across the src/ and desktop/ layers do not go up", async () 
   const baseline = JSON.parse(readFileSync(layers.BASELINE, "utf8")).counts;
   const result = layers.compare(layers.count(layers.scan()), baseline);
   assert.deepEqual(result.over, [], `counts ${JSON.stringify(result.counts)} vs baseline ${JSON.stringify(baseline)}`);
+});
+
+test("carousel indicator dots stay readable (>= 3:1) on their pill track across every desktop theme", async () => {
+  const rules = readRules(new URL("../src/markdown.css", import.meta.url));
+  const valueOf = (selector, prop) =>
+    rules
+      .filter((r) => r.selectors.includes(selector))
+      .flatMap((r) => r.decls)
+      .findLast((d) => d.prop === prop)?.value;
+
+  const pillBg = valueOf(".chat-carousel-dots", "background") ?? valueOf(".chat-carousel-dots", "background-color");
+  const pillBorder = valueOf(".chat-carousel-dots", "border");
+  const inactiveBg = valueOf(".chat-carousel-dot", "background") ?? valueOf(".chat-carousel-dot", "background-color");
+  const inactiveOpacity = Number(valueOf(".chat-carousel-dot", "opacity") ?? "1");
+  const hoverBg = valueOf(".chat-carousel-dot:hover", "background") ?? valueOf(".chat-carousel-dot:hover", "background-color");
+  const hoverOpacity = Number(valueOf(".chat-carousel-dot:hover", "opacity") ?? "1");
+  const activeBg = valueOf(".chat-carousel-dot.active", "background") ?? valueOf(".chat-carousel-dot.active", "background-color");
+  const activeHoverBg = valueOf(".chat-carousel-dot.active:hover", "background") ?? valueOf(".chat-carousel-dot.active:hover", "background-color");
+
+  assert.ok(pillBg, ".chat-carousel-dots must paint an opaque pill background");
+  assert.ok(pillBorder && pillBorder !== "0" && pillBorder !== "none", ".chat-carousel-dots must paint a border");
+  assert.ok(hoverBg, ".chat-carousel-dot:hover must declare background to beat global button:hover");
+  assert.ok(activeHoverBg, ".chat-carousel-dot.active:hover must declare background to beat global button:hover");
+
+  const failures = [];
+  // The veiled backdrop palettes hold only the chat's text colours: the dots sit on their own opaque pill, which no veil changes.
+  for (const palette of (await contrast.palettes()).filter((p) => p.platform === "desktop" && !p.theme.startsWith("veiled-"))) {
+    const lookup = (name) => palette.vars[name];
+    const track = parseColor(pillBg, lookup);
+    assert.ok(track && track.a === 1, `${palette.theme} ${palette.mode}: pill track must be opaque`);
+    const inactive = { ...parseColor(inactiveBg, lookup), a: inactiveOpacity };
+    const hovered = { ...parseColor(hoverBg, lookup), a: hoverOpacity };
+    const active = parseColor(activeBg, lookup);
+    for (const [label, fg] of [["inactive", inactive], ["hover", hovered], ["active", active]]) {
+      const ratio = contrastRatio(fg, track);
+      if (ratio < contrast.FOCUS_MIN) failures.push(`${palette.theme} ${palette.mode} ${label}: ${ratio.toFixed(2)}:1`);
+    }
+  }
+  assert.deepEqual(failures, []);
 });

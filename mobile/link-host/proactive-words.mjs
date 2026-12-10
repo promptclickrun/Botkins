@@ -4,6 +4,8 @@
 import { OWNER, proactiveEligible } from "./proactive-rules.mjs";
 
 export const PROACTIVE_TEAM = "proactive-team-v1";
+export const PROACTIVE_TRACES = "proactive-traces-v1";
+export const BACKGROUND_SYNC = "background-sync-v1";
 
 /** The setup steps, in order. Each has a title and one short line. */
 export const WIZARD_STEPS = ["people", "notify", "matters", "often"];
@@ -42,6 +44,46 @@ export const ALERT = {
   later: "Not now",
   taken: "Taking care of it",
   held: "Not now. Back in a day if it still matters.",
+  why: "Why this appeared",
+  whyHide: "Hide details",
+  whyEmpty: "No trace recorded for this card.",
+};
+
+export const TRACE_REASON = {
+  signals: "Something changed",
+  sweep: "Look around",
+  check: "Check now",
+  context: "Personal context changed",
+  review: "Planned follow-up",
+};
+
+export const TRACE_OUTCOME = {
+  alerted: "Alert sent",
+  silent: "Nothing to say",
+  silenced: "Blocked by never list",
+  held: "Held for primary-source verification",
+  deferred: "Deferred",
+  failed: "Run failed",
+};
+
+export const TRACE_FILTER_REASON = {
+  secondary_only: "Not confirmed against primary source",
+  unverified: "Not verified against primary source",
+  failed: "Verification failed",
+  pending_unrechecked: "Pending record not rechecked",
+  missing_primary_evidence: "No primary source evidence in this run",
+  mismatched_primary_evidence: "Verification evidence did not match this run",
+  not_gentle_question: "Gentle check must ask a question",
+  missing_text: "Missing headline, reason, or next step",
+  missing_refs: "No matching evidence in this run",
+  invalid_method: "Unsupported suggestion type",
+  muted: "Muted by feedback",
+  duplicate: "Duplicate of recent alert",
+  below_rank: "Ranked below selected candidate",
+  rule_match: "Matched never list",
+  model_match: "Matched never list",
+  silence_check_failed: "Never list check failed",
+  run_failed: "Run failed",
 };
 
 const USUAL = { every: 30, sweepHours: 3, maxPerDay: 6, watch: ["runs", "tasks", "requests", "context"] };

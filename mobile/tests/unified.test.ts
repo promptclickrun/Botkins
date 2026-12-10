@@ -848,6 +848,42 @@ test("routeMobileCall routes usage, usageTurns, usagePrices, and exportUsage* to
   }
 });
 
+test("routeMobileCall routes proactiveTraces, proactiveTrace, and setBackgroundSync across hosts", () => {
+  const ctx = {
+    primaryId: "host-mac",
+    settingsHostId: "host-cloud",
+    poolIds: ["host-mac", "host-cloud"],
+  };
+  const remoteBot = scopeId("host-cloud", "bot-mira");
+  const remoteMcp = scopeId("host-cloud", "mcp-bank");
+
+  assert.deepEqual(routeMobileCall("proactiveTraces", [remoteBot, { outcome: "alerted" }], ctx), {
+    kind: "single",
+    hostId: "host-cloud",
+    args: ["bot-mira", { outcome: "alerted" }],
+  });
+  assert.deepEqual(routeMobileCall("proactiveTrace", [remoteBot, "run-7am"], ctx), {
+    kind: "single",
+    hostId: "host-cloud",
+    args: ["bot-mira", "run-7am"],
+  });
+  assert.deepEqual(routeMobileCall("setBackgroundSync", ["mcp", remoteMcp, "deny"], ctx), {
+    kind: "single",
+    hostId: "host-cloud",
+    args: ["mcp", "mcp-bank", "deny"],
+  });
+  assert.deepEqual(routeMobileCall("setBackgroundSync", ["mac", "imessage", "deny"], ctx), {
+    kind: "single",
+    hostId: "host-cloud",
+    args: ["mac", "imessage", "deny"],
+  });
+  assert.deepEqual(routeMobileCall("setBackgroundSync", ["composio", "gmail", "deny"], ctx), {
+    kind: "single",
+    hostId: "host-cloud",
+    args: ["composio", "gmail", "deny"],
+  });
+});
+
 test("mergeUsageReports combines multi-host Usage reports with billing separation, decision savings, and scoped bot IDs", () => {
   const mkReport = (turns: number, input: number, output: number, apiCost: number, botName: string, model: string, decisionSavedTokens: number, decisionSavedUsd: number) => ({
     days: 7,
@@ -1033,4 +1069,48 @@ test("resolvePrimaryHostChange rejects excluded unified hosts before persisting 
     { kind: "single", hostId: "host-cloud", args: [{ name: "test" }] },
   );
 });
+
+test("rescopeMobileResult rescopes spaceId and subgoal IDs for goalCreate, goalRead, and goalLeadRespond", () => {
+  const created = rescopeMobileResult(
+    "goalCreate",
+    { id: "g-1", botId: "b-1", spaceId: "sp-1", parentGoalId: "g-0", linkedRoutineIds: ["r-1"] },
+    "host-b",
+    "host-a",
+  );
+  assert.equal(created.id, scopeId("host-b", "g-1"));
+  assert.equal(created.botId, scopeId("host-b", "b-1"));
+  assert.equal(created.spaceId, scopeId("host-b", "sp-1"));
+  assert.equal(created.parentGoalId, scopeId("host-b", "g-0"));
+  assert.deepEqual(created.linkedRoutineIds, [scopeId("host-b", "r-1")]);
+
+  const read = rescopeMobileResult(
+    "goalRead",
+    {
+      goal: { id: "g-1", botId: "b-1", spaceId: "sp-1", linkedRoutineIds: ["r-1"] },
+      subgoals: [{ id: "g-2", botId: "b-1", parentGoalId: "g-1", spaceId: "sp-1", title: "Sub", status: "open" }],
+    },
+    "host-b",
+    "host-a",
+  );
+  assert.equal(read.goal.spaceId, scopeId("host-b", "sp-1"));
+  assert.equal(read.subgoals[0]?.id, scopeId("host-b", "g-2"));
+  assert.equal(read.subgoals[0]?.botId, scopeId("host-b", "b-1"));
+  assert.equal(read.subgoals[0]?.parentGoalId, scopeId("host-b", "g-1"));
+  assert.equal(read.subgoals[0]?.spaceId, scopeId("host-b", "sp-1"));
+
+  const responded = rescopeMobileResult(
+    "goalLeadRespond",
+    {
+      lead: { id: "gol_1", botId: "b-1", convertedGoalId: "g-9" },
+      goal: { id: "g-9", botId: "b-1", spaceId: "sp-1", parentGoalId: "g-1" },
+    },
+    "host-b",
+    "host-a",
+  );
+  assert.equal(responded.lead.botId, scopeId("host-b", "b-1"));
+  assert.equal(responded.lead.convertedGoalId, scopeId("host-b", "g-9"));
+  assert.equal(responded.goal.spaceId, scopeId("host-b", "sp-1"));
+  assert.equal(responded.goal.parentGoalId, scopeId("host-b", "g-1"));
+});
+
 

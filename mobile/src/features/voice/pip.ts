@@ -4,6 +4,7 @@ import { type FourColors, parseHex, TEMPLATES } from "@/data/lookTemplates";
 import type { BotkinLook } from "@/link/types";
 import type { VoicePiPAction, VoicePiPStartOptions, VoicePiPUpdateOptions } from "../../../modules/botkins-audio";
 import type { LiveStatus } from "./live/types";
+import { liveWireStatus } from "./phase";
 
 /** Warm Botkins default [shell, accent, faceplate, eyes] when no look or palette matches. */
 export const DEFAULT_PIP_COLORS: FourColors = ["#c75e35", "#788449", "#ffe5b7", "#502e1e"];
@@ -93,6 +94,7 @@ export type VoicePiPBridge = {
  * - starts/stops PiP cleanly with the call lifecycle
  * - throttles audio-level updates while sending status and mute changes immediately
  * - routes PiP controls back into the call (mute toggle, restore keeps call alive, close ends call)
+ * - sends the native window the older words (`connecting`, `talking`) it compares, so it needs no new build
  */
 export function createVoicePiPBridge(options: VoicePiPBridgeOptions): VoicePiPBridge {
   const { native, name, dark, colors, eyeStyle, onToggleMute, onClose, onRestore } = options;
@@ -159,7 +161,7 @@ export function createVoicePiPBridge(options: VoicePiPBridgeOptions): VoicePiPBr
         void Promise.resolve(
           native.start({
             name: name.trim() || "Botkin",
-            status: initial.status,
+            status: liveWireStatus(initial.status),
             muted: initial.muted,
             dark,
             colors,
@@ -189,7 +191,7 @@ export function createVoicePiPBridge(options: VoicePiPBridgeOptions): VoicePiPBr
       lastLevel = clamped;
       lastSentAt = current;
       try {
-        native.update({ status: next.status, muted: next.muted, level: clamped });
+        native.update({ status: liveWireStatus(next.status), muted: next.muted, level: clamped });
       } catch {
         // Ignore transient native update error.
       }

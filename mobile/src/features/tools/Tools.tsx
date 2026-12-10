@@ -56,12 +56,15 @@ export default function Tools() {
         <Group>
           {servers.map((server) => {
             const attention = attentionOf(server);
+            const where = whereOf(server);
+            const subtitle =
+              server.backgroundSync === "deny" ? (where ? where + " · Interactive only" : "Interactive only") : where || undefined;
             return (
               <Row
                 key={server.id}
                 leading={<IconTile icon={server.type === "stdio" ? Terminal : Globe} color={brand.clay} size={36} />}
                 title={server.name}
-                subtitle={whereOf(server) || undefined}
+                subtitle={subtitle}
                 trailing={attention ? <Badge label={attention} tone="warning" /> : undefined}
                 toggled={canManage ? (pending[server.id] ?? server.enabled) : undefined}
                 onToggle={canManage ? (on) => void toggle(server.id, on) : undefined}

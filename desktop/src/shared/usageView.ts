@@ -205,7 +205,7 @@ export function brandColor(id: string | undefined): string {
 export const markOf = (id: string | undefined) => (id ? (ALIASES[id] ?? id) : "");
 /** A neutral color for bots and sources, which have no brand: steady per name. */
 export const quietColor = (key: string) => SPARE[hash(key) % SPARE.length];
-export const SOURCE_COLORS: Record<string, string> = { chat: "#548376", routine: "#E8A945", task: "#BB6776", workflow: "#5B5FE6", panel: "#70834B" };
+export const SOURCE_COLORS: Record<string, string> = { chat: "#548376", routine: "#E8A945", task: "#BB6776", workflow: "#5B5FE6", panel: "#70834B", upkeep: "#7A6FA0" };
 
 // ── Words and numbers ─────────────────────────────────────────────────────────────────────────
 export const tokens = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "K" : String(Math.round(n)));
