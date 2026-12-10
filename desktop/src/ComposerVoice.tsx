@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { AudioLines, Info, Mic, Square } from "lucide-react";
+import { dictationPhase, phaseLine, secondLine } from "./shared/voicePhase";
 import { Recorder, startLive, toSttWav, useLive, voiceError } from "./voice";
 import { effectiveLive } from "./botVoice";
 import type { BotAvatarProps } from "./Avatar";
@@ -43,6 +44,7 @@ export function useComposerVoice({
   change,
   input,
   startChat,
+  asking,
 }: {
   /** The window's view generation in the state it drew (state.remote.selection): a click is bound to the view it was made in. */
   selection?: number;
@@ -56,6 +58,8 @@ export function useComposerVoice({
   change: (value: string) => void;
   input: RefObject<HTMLTextAreaElement | null>;
   startChat?: () => Promise<string>;
+  /** The bot asks the person something in this chat: line 2 says so. */
+  asking?: boolean;
 }) {
   const [recorder, setRecorder] = useState<Recorder | null>(null);
   const [writing, setWriting] = useState(false);
@@ -150,6 +154,7 @@ export function useComposerVoice({
       await next.start();
       setRecorder(next);
     } catch (e) {
+      // Only a start failure the computer explained in words keeps them; anything technical is one of the five.
       setNote({ text: voiceError(e), error: true });
     }
   }
@@ -167,7 +172,7 @@ export function useComposerVoice({
       if (text) insert(text);
       else setNote({ text: "Nothing was heard. Try again, closer to the mic." });
     } catch (e) {
-      setNote({ text: voiceError(e), error: true });
+      setNote({ text: voiceError(e, "transcribe-failed"), error: true });
     } finally {
       setWriting(false);
     }
@@ -235,12 +240,18 @@ export function useComposerVoice({
     return () => window.removeEventListener("keydown", key, true);
   }, [recorder]);
 
+  // Dictation's two lines, in the words every voice surface uses: the bot listens, then the words go to it.
+  const name = botName || "Your bot";
+  const phase = dictationPhase({ recording: !!recorder, busy: writing });
   let strip: ReactNode = null;
   if (recorder)
     strip = (
       <div className="voice-strip" role="status" aria-label="Recording">
         <span className="voice-dot" aria-hidden="true" />
-        <span>Listening… Press Done when finished.</span>
+        <span className="voice-lines">
+          <strong>{phaseLine(phase, name)}</strong>
+          <small>{secondLine({ phase, bot: name, asking }) || "Press Done when finished."}</small>
+        </span>
         <Meter level={level} who="you" />
         <span className="voice-actions">
           <button type="button" className="set-button primary" onClick={() => void finish()}>
@@ -255,7 +266,10 @@ export function useComposerVoice({
   else if (writing)
     strip = (
       <div className="voice-strip" role="status">
-        <span>Writing out what you said…</span>
+        <span className="voice-lines">
+          <strong>{phaseLine(phase, name)}</strong>
+          <small>Writing out what you said…</small>
+        </span>
       </div>
     );
   else if (note)
@@ -286,7 +300,7 @@ export function useComposerVoice({
     docked,
     strip: (
       <>
-        {liveState && <LiveVoice chatId={chatId} bot={bot} botName={botName ?? ""} typing={typing} setTyping={setTyping} />}
+        {liveState && <LiveVoice chatId={chatId} bot={bot} botName={botName ?? ""} typing={typing} setTyping={setTyping} asking={asking} />}
         {strip}
       </>
     ),

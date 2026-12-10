@@ -21,7 +21,7 @@ export function pcmRate(format: unknown): number | null {
 export class ElevenLabsTransport extends LiveBase {
   private socket: SocketLike | null = null;
   private subscriptions: { remove(): void }[] = [];
-  private talking = new OutputLevel((on) => this.setStatus(on ? "talking" : "listening"));
+  private talking = new OutputLevel((on) => this.setStatus(on ? "speaking" : "listening"));
   private rates: { input: number; output: number };
   private count = 0;
   private lastBot = "";

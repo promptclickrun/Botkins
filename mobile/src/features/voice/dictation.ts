@@ -14,15 +14,28 @@ import { stopSpeech } from "./tts";
 import { sttProvider, useSttProvider, voiceSettings } from "./state";
 import { encodeWav, pcm16ToMono, STT_RATE } from "../../../link-host/wav.mjs";
 import { currentHost, planFor, transcribeOnPhone } from "./phone/engine";
+import { phoneProblem, type VoiceProblem } from "./phase";
 
 /** The longest recording sent to the computer, in seconds. */
 export const MAX_RECORDING = 100;
 
-const MIC_REFUSED = "Allow the microphone and speech recognition for Botkins in the phone's Settings.";
-const MIC_ONLY_REFUSED = "Allow the microphone for Botkins in the phone's Settings.";
-
 export type Session = { stop(): void; cancel(): void };
-export type Handlers = { onText(text: string, final: boolean): void; setLevel(level: number): void; /** Listening stopped; the text may still come. */ quiet(): void; ended(): void };
+export type Handlers = {
+  onText(text: string, final: boolean): void;
+  setLevel(level: number): void;
+  /** Listening stopped; the text may still come. */
+  quiet(): void;
+  ended(): void;
+  /** A failure in plain words (`phoneProblem`). Without it the words are a toast. */
+  failed?(problem: string): void;
+};
+
+/** Says what went wrong in the same words Talk and Live use: on the caller's line 2, else as a toast. */
+function fail(handlers: Handlers, problem: VoiceProblem) {
+  const words = phoneProblem(problem);
+  if (handlers.failed) handlers.failed(words);
+  else showToast(words, "error");
+}
 
 /** The phone's recognizer. */
 async function startOnPhone(handlers: Handlers): Promise<Session | null> {
@@ -30,7 +43,7 @@ async function startOnPhone(handlers: Handlers): Promise<Session | null> {
   if (!module) return null;
   const permission = await module.requestPermissionsAsync().catch(() => null);
   if (!permission?.granted) {
-    showToast(MIC_REFUSED, "error");
+    fail(handlers, "mic-blocked");
     return null;
   }
   let partial = "";
@@ -70,11 +83,12 @@ async function startOnPhone(handlers: Handlers): Promise<Session | null> {
     module.addListener("error", (event) => {
       // Silence and stopping aren't failures worth a word.
       if (event.error === "no-speech" || event.error === "aborted" || event.error === "speech-timeout") return;
-      if (event.error === "not-allowed" || event.error === "service-not-allowed") showToast(MIC_REFUSED, "error");
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") fail(handlers, "mic-blocked");
+      else if (event.error === "audio-capture") fail(handlers, "mic-unavailable");
       // Nothing was heard yet and the on-device recognizer gave up: the other way is tried, once, when this run has ended.
       else if (onDevice && !heard && !closed) restarting = true;
       else if (event.error === "language-not-supported") showToast("This phone can't take dictation in that language.", "error");
-      else showToast("Dictation stopped. Try again.", "error");
+      else fail(handlers, "transcribe-failed");
     }),
     module.addListener("end", () => {
       if (restarting && !closed) {
@@ -84,7 +98,7 @@ async function startOnPhone(handlers: Handlers): Promise<Session | null> {
           begin(false);
           return;
         } catch {
-          showToast("Dictation stopped. Try again.", "error");
+          fail(handlers, "transcribe-failed");
         }
       }
       finish();
@@ -107,7 +121,7 @@ async function startOnPhone(handlers: Handlers): Promise<Session | null> {
     begin(onDevice);
   } catch {
     finish();
-    showToast("Dictation couldn't start. Try again.", "error");
+    fail(handlers, "start-failed");
     return null;
   }
   return {
@@ -155,7 +169,7 @@ async function startPcmRecording(handlers: Handlers): Promise<Session | null> {
   }
   const permission = await audio.requestRecordingPermissionsAsync().catch(() => null);
   if (!permission?.granted) {
-    showToast(MIC_ONLY_REFUSED, "error");
+    fail(handlers, "mic-blocked");
     return null;
   }
   await audio.setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }).catch(() => {});
@@ -183,7 +197,7 @@ async function startPcmRecording(handlers: Handlers): Promise<Session | null> {
   } catch {
     subscription.remove();
     await audio.setAudioModeAsync({ allowsRecording: false }).catch(() => {});
-    showToast("The microphone couldn't start. Try again.", "error");
+    fail(handlers, "mic-unavailable");
     return null;
   }
   let closed = false;
@@ -214,8 +228,8 @@ async function startPcmRecording(handlers: Handlers): Promise<Session | null> {
       const language = voiceSettings()?.stt.language;
       const { text } = await api["link.voice.transcribe"]({ audio: toBase64(wav), format: "wav", language: language || undefined });
       if (text.trim()) handlers.onText(text.trim(), true);
-    } catch (error) {
-      showToast(error instanceof Error && error.message ? error.message : "Your computer couldn't read that.", "error");
+    } catch {
+      fail(handlers, "transcribe-failed");
     } finally {
       closed = true;
       handlers.ended();
@@ -270,7 +284,7 @@ async function startRecording(handlers: Handlers, botId?: string): Promise<Sessi
   if (!audio || !fs) return null;
   const permission = await audio.requestRecordingPermissionsAsync().catch(() => null);
   if (!permission?.granted) {
-    showToast(MIC_ONLY_REFUSED, "error");
+    fail(handlers, "mic-blocked");
     return null;
   }
   await audio.setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, shouldRouteThroughEarpiece: true }).catch(() => {});
@@ -281,7 +295,7 @@ async function startRecording(handlers: Handlers, botId?: string): Promise<Sessi
   } catch {
     recorder.release();
     await audio.setAudioModeAsync({ allowsRecording: false }).catch(() => {});
-    showToast("The microphone couldn't start. Try again.", "error");
+    fail(handlers, "mic-unavailable");
     return null;
   }
   let closed = false;
@@ -339,8 +353,8 @@ async function startRecording(handlers: Handlers, botId?: string): Promise<Sessi
       if (!hasSpeech(Date.now() - started, metered ? peak : 1)) return;
       const text = await readRecording(uri, () => new fs.File(uri).base64(), Platform.OS === "ios" ? "wav" : "m4a", botId);
       if (text.trim()) handlers.onText(text.trim(), true);
-    } catch (error) {
-      showToast(error instanceof Error && error.message ? error.message : "Your computer couldn't read that.", "error");
+    } catch {
+      fail(handlers, "transcribe-failed");
     } finally {
       remove(uri);
       closed = true;
@@ -361,7 +375,7 @@ async function startRecording(handlers: Handlers, botId?: string): Promise<Sessi
 /** Whether this build can listen with the chosen provider (the phone's recognizer, or a recording for the computer). */
 export const canListen = () => (sttProvider() === "device" ? canRecognize() : canRecord());
 
-/** Starts listening with the chosen provider, for `botId` when a bot is listening. Resolves to null when it could not start (a toast said why). */
+/** Starts listening with the chosen provider, for `botId` when a bot is listening. Resolves to null when it could not start (`failed`, or a toast, said why). */
 export function listen(handlers: Handlers, botId?: string): Promise<Session | null> {
   stopSpeech();
   return sttProvider() === "device" ? startOnPhone(handlers) : startRecording(handlers, botId);
@@ -418,7 +432,7 @@ export function useDictationImpl(options: { onText(text: string, final: boolean)
         session.current = started;
         setListening(!!started);
       })
-      .catch(() => showToast("Dictation couldn't start. Try again.", "error"))
+      .catch(() => showToast(phoneProblem("start-failed"), "error"))
       .finally(() => {
         starting.current = false;
       });

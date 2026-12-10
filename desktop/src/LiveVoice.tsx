@@ -1,10 +1,9 @@
 import { useEffect } from "react";
 import { Keyboard, Mic, MicOff, PhoneOff, Volume2, VolumeX, X } from "lucide-react";
 import { BotAvatar, type AvatarState, type BotAvatarProps } from "./Avatar";
+import { desktopLivePhase, phaseLine, secondLine } from "./shared/voicePhase";
 import { closeLive, endLive, interruptLive, muteLive, pressLive, releaseLive, speakerLive, useLive, type LiveState } from "./voice";
 import "./voice.css";
-
-const PROVIDERS: Record<string, string> = { codex: "ChatGPT", openai: "OpenAI", gemini: "Gemini", elevenlabs: "ElevenLabs" };
 
 /** Five bars that rise with the sound. */
 export function Meter({ level, who }: { level: number; who?: "you" | "bot" | null }) {
@@ -33,18 +32,16 @@ function SoundStrip({ level, who, bars = WAVE.length }: { level: number; who: Li
   );
 }
 
-function title(state: LiveState, bot: string) {
-  if (state.status === "error") return "Live voice stopped";
-  if (state.status === "connecting") return "Connecting to " + bot + "…";
-  if (state.working && state.speaking !== "bot") return bot + " is working on it…";
-  if (state.speaking === "bot") return bot + " is speaking";
-  if (state.speaking === "you") return "You're speaking";
-  return state.muted ? "Muted" : "Listening";
+/** The two lines every voice surface shows (shared/voicePhase.ts): what the bot is doing, then the error, an ask or the live caption. */
+export function liveLines(state: LiveState, bot: string, asking = false) {
+  const phase = desktopLivePhase(state);
+  return { phase, first: phaseLine(phase, bot), second: secondLine({ phase, bot, error: state.status === "error" ? state.error || null : null, asking, captions: state.captions }) };
 }
 
+// Avatar clip names, not voice phases.
 function face(state: LiveState): AvatarState {
   if (state.status === "error") return "error";
-  if (state.status === "connecting") return "pending";
+  if (state.status === "starting") return "pending";
   if (state.speaking === "bot") return "talking";
   return state.working ? "working" : "listening";
 }
@@ -67,11 +64,11 @@ function holdToTalk() {
 
 /**
  * Live voice in the composer. In the call's own chat it is the voice dock, drawn in place of the
- * message box: the bot stands on its top edge, large, then who is speaking, the sound strip, Mute,
- * Sound, the keyboard (back to typing, the call goes on) and End. While the person types, or in
- * another chat, it is one line above the message box.
+ * message box: the bot stands on its top edge, large, then its two lines (what it is doing, then the
+ * error, an ask or the live caption), the sound strip, Mute, Sound, the keyboard (back to typing, the
+ * call goes on) and End. While the person types, or in another chat, it is a strip above the message box.
  */
-export default function LiveVoice({ chatId, bot, botName, typing, setTyping }: { chatId?: string; bot?: BotAvatarProps["bot"]; botName: string; typing: boolean; setTyping: (typing: boolean) => void }) {
+export default function LiveVoice({ chatId, bot, botName, typing, setTyping, asking }: { chatId?: string; bot?: BotAvatarProps["bot"]; botName: string; typing: boolean; setTyping: (typing: boolean) => void; /** The bot asks the person something in the call's chat. */ asking?: boolean }) {
   const state = useLive();
   const elsewhere = !!chatId && !!state && state.chatId !== chatId;
   const push = !!state && state.inputMode === "push" && !elsewhere;
@@ -113,8 +110,8 @@ export default function LiveVoice({ chatId, bot, botName, typing, setTyping }: {
     return () => window.removeEventListener("keydown", key);
   }, [escapes]);
   if (!state) return null;
-  const name = botName || "The bot";
-  const by = PROVIDERS[state.provider] ?? state.provider;
+  const name = botName || "Your bot";
+  const { first, second } = liveLines(state, name, asking && !elsewhere);
   const failed = state.status === "error";
   const level = state.status === "live" ? state.level : 0;
   const end = (
@@ -129,7 +126,10 @@ export default function LiveVoice({ chatId, bot, botName, typing, setTyping }: {
     return (
       <div className={"voice-strip" + (failed ? " error" : "")} role="region" aria-label="Live voice">
         <Meter level={level} who={state.speaking} />
-        <span role="status">{elsewhere && !failed ? "Live voice is on in another chat" : failed ? state.error || "Live voice stopped" : title(state, name)}</span>
+        <span className="voice-lines" role="status">
+          <strong>{first}</strong>
+          {(elsewhere && !failed) || second ? <small className={failed ? "live-error" : undefined}>{elsewhere && !failed ? "Live voice is on in another chat" : second}</small> : null}
+        </span>
         <span className="voice-actions">
           {!elsewhere && (
             <button type="button" className="set-button" onClick={() => setTyping(false)}>
@@ -141,21 +141,16 @@ export default function LiveVoice({ chatId, bot, botName, typing, setTyping }: {
       </div>
     );
 
-  const hint = failed ? "" : push ? "Hold the bar or the Space key to talk" : speaking ? "Click " + name + " or press Esc to interrupt" : "Live voice by " + by;
   return (
     <div className="voice-dock" role="region" aria-label="Live voice">
       <button type="button" className="voice-dock-face" aria-label={"Interrupt " + name} disabled={!interruptible || push} onClick={interruptLive}>
         <BotAvatar bot={bot} state={face(state)} size={108} badge animated />
       </button>
-      <div className="voice-dock-who">
-        <strong role="status">{title(state, name)}</strong>
-        {failed ? (
-          <small className="live-error" role="alert">
-            {state.error}
-          </small>
-        ) : (
-          <small>{hint}</small>
-        )}
+      <div className="voice-dock-who" title={push ? "Hold the bar or the Space key to talk" : speaking ? "Click " + name + " or press Esc to interrupt" : undefined}>
+        <strong role="status">{first}</strong>
+        <small className={failed ? "live-error" : undefined} role={failed ? "alert" : undefined}>
+          {second}
+        </small>
       </div>
       {failed ? (
         <span className="voice-dock-sound" />

@@ -1,16 +1,17 @@
 // The voice dock: a chat's message box, turned into its live voice call. The bot stands on the
-// dock's top edge, large; under it one line says what is happening, then the controls: the keyboard
-// (back to typing, the call goes on), Mute, the sound strip, Speaker and End. The chat above stays
-// as it is and shows what is said. In push to talk the sound strip is the button and Mute is gone,
-// because the microphone is open only while the strip is held.
-import { Keyboard, Mic, MicOff, Phone, PhoneOff, Speaker, Volume1, Volume2 } from "lucide-react-native";
+// dock's top edge, large; under it two lines (what the bot is doing, then the error, an ask or the live
+// caption), then at most three controls: Mute, Interrupt while the bot speaks (the hold strip in push to
+// talk) and End. Speaker and Keyboard open from a long press on the dock. The chat above stays as it is
+// and shows what is said.
+import { Hand, Mic, MicOff, PhoneOff } from "lucide-react-native";
 import { useEffect } from "react";
 import { Animated, View } from "react-native";
 import { useBot } from "@/state/hooks";
 import { useApp } from "@/state/store";
-import { BotAvatar, Glass, IconButton, radius, space, T, Tap, useTheme } from "@/ui";
+import { BotAvatar, Glass, HoldMenu, IconButton, radius, space, T, Tap, useTheme } from "@/ui";
+import { type DockControl, dockControls, dockMenu } from "./dockControls";
 import { endLiveCall, setLiveTyping, useLiveCall } from "./liveCall";
-import type { LiveStatus } from "./live/types";
+import { phaseLine, secondLine } from "./phase";
 import { VoiceAvatarAnchor } from "./VoiceAvatarTransition";
 import { useLiveSession } from "./useLiveSession";
 
@@ -69,7 +70,7 @@ function HoldStrip({ holding, disabled, level, onDown, onUp }: { holding: boolea
         if (holding) onUp();
         else onDown();
       }}
-      style={{ flex: 1, height: 56, borderRadius: 28, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, paddingHorizontal: space.md, backgroundColor: holding ? colors.accent : colors.sunken, borderWidth: 4, borderColor: holding ? colors.accentSoft : "transparent" }}
+      style={{ height: 56, borderRadius: 28, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, paddingHorizontal: space.md, backgroundColor: holding ? colors.accent : colors.sunken, borderWidth: 4, borderColor: holding ? colors.accentSoft : "transparent" }}
     >
       <SoundStrip shape={holding ? "voice" : "quiet"} color={ink} bars={7} level={level} />
       <T variant="subhead" weight="600" color={ink} numberOfLines={1} style={{ flexShrink: 1 }}>
@@ -79,18 +80,39 @@ function HoldStrip({ holding, disabled, level, onDown, onUp }: { holding: boolea
   );
 }
 
-function statusLine(status: LiveStatus): string {
-  switch (status) {
-    case "connecting":
-      return "Connecting…";
-    case "listening":
-      return "Listening";
-    case "thinking":
-      return "Working on it…";
-    case "talking":
-      return "Speaking";
-    default:
-      return "Call ended";
+/** Line 1 and line 2 of the dock, from the shared phase rules: what the bot is doing, then the error, an ask or the live caption. */
+function dockLines(call: ReturnType<typeof useLiveSession>, name: string) {
+  const first = phaseLine(call.phase, name);
+  const second = secondLine({ phase: call.phase, bot: name, error: call.blocked, asking: call.asking, captions: call.captions });
+  return { first, second };
+}
+
+/** One control of the row, by its slot. The row never changes shape: a slot left empty keeps its place. */
+function Control({ control, call, name, size, soft }: { control: DockControl; call: ReturnType<typeof useLiveSession>; name: string; size: number; soft: boolean }) {
+  const { colors } = useTheme();
+  const variant = soft ? "soft" : undefined;
+  switch (control) {
+    case "mute":
+      return (
+        <IconButton
+          icon={call.muted ? MicOff : Mic}
+          variant={variant}
+          size={size}
+          testID="voice-mute"
+          label={call.muted ? "Unmute microphone" : "Mute microphone"}
+          accessibilityState={{ selected: call.muted }}
+          onPress={call.toggleMute}
+          style={call.muted ? { backgroundColor: colors.ink } : undefined}
+          color={call.muted ? colors.surface : undefined}
+        />
+      );
+    case "interrupt":
+      return <IconButton icon={Hand} variant={variant} size={size} testID="voice-interrupt-button" label={"Interrupt " + name} onPress={call.interrupt} />;
+    case "hold":
+      return <HoldStrip holding={call.holding} disabled={!call.live} level={call.level} onDown={call.talkDown} onUp={call.talkUp} />;
+    case "end":
+    case "close":
+      return <IconButton icon={PhoneOff} size={size} testID="voice-end" color={colors.danger} label={control === "close" ? "Close" : "End live voice"} onPress={endLiveCall} style={{ backgroundColor: colors.dangerSoft }} />;
   }
 }
 
@@ -98,119 +120,110 @@ function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId
   const { colors } = useTheme();
   const bot = useBot(botId);
   const call = useLiveSession({ chatId, botId, computer });
-  const name = bot?.name ?? "the bot";
-  // Hands-free, a tap on the bot stops it while it talks or while a tool is running.
-  const interruptible = call.live && !call.push && (call.status === "talking" || call.status === "thinking");
-  const line =
-    call.blocked ??
-    (call.asking ? "Needs you"
-      : call.holding && call.live ? "Listening to you"
-      : call.muted ? "Muted"
-      : call.push && call.status === "listening" ? "Your turn"
-      : call.status === "talking" && interruptible && !typing ? "Speaking · tap " + name + " to interrupt"
-      : statusLine(call.status));
+  const name = bot?.name ?? "Your bot";
+  const speaking = call.phase === "speaking";
+  // Hands-free, a tap on the bot also stops it while it talks or while a tool is running.
+  const interruptible = call.live && !call.push && (speaking || call.phase === "thinking");
+  const { first, second } = dockLines(call, name);
+  const controls = dockControls({ failed: call.failed, push: call.push, speaking });
+  const menu = dockMenu({ failed: call.failed, speaker: call.speaker });
+  const onMenu = (id: string) => {
+    if (id === "keyboard") setLiveTyping(true);
+    else if (id === "speaker" && call.live) call.toggleSpeaker();
+  };
+  // VoiceOver and TalkBack reach the long-press menu's choices as actions on the dock.
+  const a11yActions = menu.map((item) => ({ name: item.id, label: item.title }));
+  const onA11yAction = (event: { nativeEvent: { actionName: string } }) => onMenu(event.nativeEvent.actionName);
 
   // The message box is back: the call goes on, as one quiet row above the box that opens the dock again.
   if (typing)
     return (
-      <Tap onPress={() => setLiveTyping(false)} testID="voice-dock-row" accessibilityLabel={"Live voice with " + name + ". " + line + ". Show the call"} style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 44, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: radius.lg, backgroundColor: colors.surface }}>
+      <Tap onPress={() => setLiveTyping(false)} testID="voice-dock-row" accessibilityLabel={"Live voice with " + name + ". " + first + (second ? ". " + second : "") + ". Show the call"} style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 44, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: radius.lg, backgroundColor: colors.surface }}>
         <BotAvatar bot={bot} size={28} state={call.avatar} animated />
-        <T variant="subhead" color={call.failed ? "danger" : "muted"} numberOfLines={1} style={{ flex: 1 }}>
-          {line}
-        </T>
-        <SoundStrip shape={call.status === "talking" ? "voice" : call.live && !call.muted ? "open" : "quiet"} color={call.status === "talking" ? colors.accent : call.live && !call.muted ? colors.success : colors.lineStrong} bars={7} level={call.level} />
+        <View style={{ flex: 1 }}>
+          <T variant="subhead" color="ink" numberOfLines={1}>
+            {first}
+          </T>
+          {!!second && (
+            <T variant="footnote" color={call.blocked ? "danger" : "muted"} numberOfLines={1}>
+              {second}
+            </T>
+          )}
+        </View>
+        <SoundStrip shape={speaking ? "voice" : call.live && !call.muted ? "open" : "quiet"} color={speaking ? colors.accent : call.live && !call.muted ? colors.success : colors.lineStrong} bars={7} level={call.level} />
       </Tap>
     );
 
   // Live voice is the agent you're with: its face moves.
   const faceSize = hero ? HERO_AVATAR : AVATAR;
   const face = <BotAvatar bot={bot} size={faceSize} state={call.avatar} animated />;
-  const speaking = call.status === "talking";
-  const open = call.live && !call.muted && call.status === "listening";
+  const open = call.live && !call.muted && call.phase === "listening";
   const heroFace = <VoiceAvatarAnchor place="dock" size={faceSize}>{face}</VoiceAvatarAnchor>;
+  const lines = (
+    <View style={{ alignItems: "center", gap: 2, paddingHorizontal: space.md }} accessibilityLiveRegion="polite">
+      <T variant="subhead" weight="600" color="ink" center numberOfLines={1} testID="voice-line-1">
+        {first}
+      </T>
+      <T variant="footnote" color={call.blocked ? "danger" : "muted"} center numberOfLines={2} testID="voice-line-2" style={{ minHeight: 18 }}>
+        {second}
+      </T>
+    </View>
+  );
+  const strip = !call.failed && !call.push && <SoundStrip shape={speaking ? "voice" : open ? "open" : "quiet"} color={speaking ? colors.accent : open ? colors.success : colors.lineStrong} bars={hero ? 11 : WAVE.length} level={call.level} />;
+  const update = !call.savesTurns && !call.failed && (
+    <T variant="footnote" color="muted" center>
+      Update the app on your computer to save the whole call in this chat.
+    </T>
+  );
+  const size = hero ? HERO_CONTROL : CONTROL;
+  const row = controls.map((control) =>
+    control === "hold" ? (
+      <View key={control} style={{ flex: 1 }}>
+        <Control control={control} call={call} name={name} size={size} soft={!hero} />
+      </View>
+    ) : (
+      <Control key={control} control={control} call={call} name={name} size={size} soft={!hero} />
+    ),
+  );
 
   if (hero) {
     return (
-      <View testID="voice-dock-hero" style={{ alignItems: "center", gap: space.md, paddingTop: space.xs, paddingBottom: space.xs }}>
-        {interruptible ? (
-          <Tap onPress={call.interrupt} feel="none" sink={0.96} testID="voice-interrupt" accessibilityLabel={"Interrupt " + name}>
-            {heroFace}
-          </Tap>
-        ) : (
-          heroFace
-        )}
-        <View style={{ alignItems: "center", gap: space.xs }}>
-          <T variant="subhead" color={call.failed ? "danger" : "muted"} center numberOfLines={2} accessibilityLiveRegion="polite" style={{ paddingHorizontal: space.lg }}>
-            {line}
-          </T>
-          {!call.failed && !call.push && (
-            <SoundStrip shape={speaking ? "voice" : open ? "open" : "quiet"} color={speaking ? colors.accent : open ? colors.success : colors.lineStrong} bars={11} level={call.level} />
+      <HoldMenu title={name} actions={menu} onPressAction={({ nativeEvent }) => onMenu(nativeEvent.event)}>
+        <View testID="voice-dock-hero" accessibilityActions={a11yActions} onAccessibilityAction={onA11yAction} style={{ alignItems: "center", gap: space.md, paddingTop: space.xs, paddingBottom: space.xs }}>
+          {interruptible ? (
+            <Tap onPress={call.interrupt} feel="none" sink={0.96} testID="voice-interrupt" accessibilityLabel={"Interrupt " + name}>
+              {heroFace}
+            </Tap>
+          ) : (
+            heroFace
           )}
-          {!call.savesTurns && !call.failed && (
-            <T variant="footnote" color="muted" center>
-              Update the app on your computer to save the whole call in this chat.
-            </T>
-          )}
-        </View>
-        {!call.failed && call.push && (
-          <View style={{ alignSelf: "stretch", paddingHorizontal: space.md }}>
-            <HoldStrip holding={call.holding} disabled={!call.live} level={call.level} onDown={call.talkDown} onUp={call.talkUp} />
+          <View style={{ alignItems: "center", gap: space.xs }}>
+            {lines}
+            {strip}
+            {update}
           </View>
-        )}
-        <Glass style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.xs, borderRadius: radius.pill, overflow: "hidden" }}>
-          <IconButton icon={Keyboard} size={HERO_CONTROL} label="Type a message" onPress={() => setLiveTyping(true)} />
-          {!call.failed && !call.push && (
-            <IconButton
-              icon={call.muted ? MicOff : Mic}
-              size={HERO_CONTROL}
-              label={call.muted ? "Unmute microphone" : "Mute microphone"}
-              onPress={call.toggleMute}
-            />
-          )}
-          {!call.failed && (
-            <IconButton
-              icon={call.speaker ? Volume2 : Phone}
-              size={HERO_CONTROL}
-              disabled={!call.live}
-              label={call.speaker ? "Use headset or earpiece" : "Use phone speaker"}
-              onPress={call.toggleSpeaker}
-            />
-          )}
-          <IconButton icon={PhoneOff} size={HERO_CONTROL} color={colors.danger} label={call.failed ? "Close" : "End live voice"} onPress={endLiveCall} style={{ backgroundColor: colors.dangerSoft }} />
-        </Glass>
-      </View>
+          <View testID="voice-controls" style={{ alignSelf: call.push ? "stretch" : "center", marginHorizontal: call.push ? space.md : 0 }}>
+            <Glass style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.xs, borderRadius: radius.pill, overflow: "hidden" }}>
+              {row}
+            </Glass>
+          </View>
+        </View>
+      </HoldMenu>
     );
   }
   return (
     // The room above the dock is the bot's: the chat ends over its head.
     <View testID="voice-dock" style={{ paddingTop: RISE + space.xs }}>
-      <View style={{ backgroundColor: colors.surface, borderRadius: 32, borderWidth: 1, borderColor: colors.line, paddingTop: RISE + space.xs, paddingHorizontal: space.sm, paddingBottom: space.sm, alignItems: "center", gap: space.sm }}>
-        <T variant="subhead" color={call.failed ? "danger" : "muted"} center numberOfLines={3} accessibilityLiveRegion="polite" style={{ paddingHorizontal: space.sm }}>
-          {line}
-        </T>
-        {!call.savesTurns && !call.failed && (
-          <T variant="footnote" color="muted" center>
-            Update the app on your computer to save the whole call in this chat.
-          </T>
-        )}
-        <View style={{ alignSelf: "stretch", flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <IconButton icon={Keyboard} variant="soft" size={CONTROL} label="Type a message" onPress={() => setLiveTyping(true)} />
-          {call.failed ? (
-            <View style={{ flex: 1 }} />
-          ) : call.push ? (
-            <HoldStrip holding={call.holding} disabled={!call.live} level={call.level} onDown={call.talkDown} onUp={call.talkUp} />
-          ) : (
-            <>
-              <IconButton icon={call.muted ? MicOff : Mic} variant="soft" size={CONTROL} label={call.muted ? "Unmute" : "Mute"} onPress={call.toggleMute} />
-              <View style={{ flex: 1 }}>
-                <SoundStrip shape={speaking ? "voice" : open ? "open" : "quiet"} color={speaking ? colors.accent : open ? colors.success : colors.lineStrong} level={call.level} />
-              </View>
-            </>
-          )}
-          {!call.failed && <IconButton icon={call.speaker ? Speaker : Volume1} variant="soft" size={CONTROL} disabled={!call.live} label={call.speaker ? "Use headset or earpiece" : "Use the phone speaker"} onPress={call.toggleSpeaker} />}
-          <IconButton icon={PhoneOff} size={CONTROL} color={colors.danger} label={call.failed ? "Close" : "End live voice"} onPress={endLiveCall} style={{ backgroundColor: colors.dangerSoft }} />
+      <HoldMenu title={name} actions={menu} onPressAction={({ nativeEvent }) => onMenu(nativeEvent.event)}>
+        <View accessibilityActions={a11yActions} onAccessibilityAction={onA11yAction} style={{ backgroundColor: colors.surface, borderRadius: 32, borderWidth: 1, borderColor: colors.line, paddingTop: RISE + space.xs, paddingHorizontal: space.sm, paddingBottom: space.sm, alignItems: "center", gap: space.sm }}>
+          {lines}
+          {strip}
+          {update}
+          <View testID="voice-controls" style={{ alignSelf: "stretch", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+            {row}
+          </View>
         </View>
-      </View>
+      </HoldMenu>
       {/* Beside the dock, not inside it, so a touch on the part above the dock's edge still lands. */}
       <View pointerEvents="box-none" style={{ position: "absolute", top: 0, left: 0, right: 0, alignItems: "center" }}>
         {interruptible ? (

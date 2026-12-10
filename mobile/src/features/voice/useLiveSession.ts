@@ -12,6 +12,7 @@ import { useReducedMotion } from "@/ui/BotAvatar";
 import { endLiveCall } from "./liveCall";
 import { LiveSessionController, type LiveSessionState, phoneLiveKit } from "./live/session";
 import type { LiveStatus } from "./live/types";
+import { livePhase, type VoiceCaption } from "./phase";
 import { liveWorkingSound, phoneWorkingLevel } from "./workingSound";
 import { effectiveLive } from "./botVoice";
 import { createVoicePiPBridge, resolveBotPiPColors } from "./pip";
@@ -21,16 +22,17 @@ import { useVoiceSupported, useVoiceSettings } from "./state";
 
 const UPDATE_APP = "Update the app to use this live voice.";
 
+// Avatar clip names, not voice phases: the "talking" clip plays while the bot speaks.
 const AVATAR: Record<LiveStatus, AvatarState> = {
-  connecting: "pending",
+  starting: "pending",
   listening: "listening",
   thinking: "thinking",
-  talking: "talking",
+  speaking: "talking",
   ended: "idle",
 };
 
 const INITIAL: LiveSessionState = {
-  status: "connecting",
+  status: "starting",
   problem: null,
   started: false,
   muted: false,
@@ -42,6 +44,7 @@ const INITIAL: LiveSessionState = {
   botSound: false,
   savesTurns: false,
   savesHistory: false,
+  captions: [] as VoiceCaption[],
 };
 
 const display = (state: LiveSessionState) => ({
@@ -54,6 +57,7 @@ const display = (state: LiveSessionState) => ({
   holding: state.holding,
   savesTurns: state.savesTurns,
   savesHistory: state.savesHistory,
+  captions: state.captions,
 });
 
 /**
@@ -164,8 +168,8 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
   }, [keepAwake, computer]);
 
   const blocked = !supported ? UPDATE_APP + "." : state.problem;
-  const failed = !!blocked && (state.status === "ended" || state.status === "connecting" || !controller.current);
-  const live = !failed && !!controller.current && state.status !== "connecting" && state.status !== "ended";
+  const failed = !!blocked && (state.status === "ended" || state.status === "starting" || !controller.current);
+  const live = !failed && !!controller.current && state.status !== "starting" && state.status !== "ended";
   const over = state.status === "ended" && !blocked;
   useEffect(() => {
     if (over) endLiveCall();
@@ -173,6 +177,9 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
 
   return {
     status: state.status,
+    /** One of the shared voice phases; a failed call is offline, and `blocked` says why. */
+    phase: failed ? "offline" as const : livePhase(state.status),
+    captions: state.captions,
     blocked,
     failed,
     live,
@@ -186,6 +193,7 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
     level: levels && !still ? level : undefined,
     toggleMute() {
       if (!controller.current) return showToast(state.problem ?? "The call has not started.", "error");
+      haptic.select();
       controller.current.toggleMute();
     },
     toggleSpeaker() {

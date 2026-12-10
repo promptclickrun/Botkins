@@ -307,7 +307,7 @@ test("a Watch microphone startup failure reaches the call before the socket ends
   transport.on("status", (status) => events.push(status));
   const started = transport.start();
   h.sockets[0]!.open();
-  assert.equal(transport.status, "connecting");
+  assert.equal(transport.status, "starting");
   refuse(new Error(reason));
   await assert.rejects(started, { message: reason });
   assert.deepEqual(events, [reason, "ended"]);
